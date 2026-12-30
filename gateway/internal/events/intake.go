@@ -619,6 +619,16 @@ func (in *Intake) gapEvent(ctx context.Context, wsp core.WorkspaceID, o core.Own
 	}
 }
 
+// wellFormed reports whether a summary names its receipts as reconcile reads them (tlog.ReconcilePolls): a range from
+// position 1 and a hash when it counts polls, neither when it only counts dropped stream messages (a source read
+// from a stream alone has no polls and so no receipts).
+func wellFormed(s *brokerv1.PollSummary) bool {
+	if s.GetPolls() == 0 {
+		return s.GetStreamDropped() > 0 && s.GetFirstReceipt() == 0 && s.GetLastReceipt() == 0 && len(s.GetReceiptsHash()) == 0
+	}
+	return s.GetFirstReceipt() > 0 && s.GetFirstReceipt() <= s.GetLastReceipt() && len(s.GetReceiptsHash()) == sha256.Size
+}
+
 // Summary implements core.WatchIntake: a PollSummary of a source the broker holds becomes one watch.polls entry
 // (receipt range, poll count, stream messages dropped, receipts hash), which reconcile matches with the broker's
 // receipt log.
@@ -626,7 +636,7 @@ func (in *Intake) Summary(ctx context.Context, wsp core.WorkspaceID, brk core.Br
 	if s == nil {
 		return errors.New("events: nil summary")
 	}
-	if s.GetFirstReceipt() > s.GetLastReceipt() || len(s.GetReceiptsHash()) != sha256.Size {
+	if !wellFormed(s) {
 		return fmt.Errorf("events: malformed poll summary from %s", trim(string(brk), 64))
 	}
 	return in.cfg.Tx(ctx, wsp, func(q *store.Queries) error {

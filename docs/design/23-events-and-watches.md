@@ -748,7 +748,7 @@ message PollSummary {          // BrokerFrame 11: polls that produced no batch
   uint64 last_receipt = 3;
   uint32 polls = 4;            // polls in the range that sent no batch: empty, failed or refused
   uint32 stream_dropped = 5;   // stream messages dropped by the target filter
-  bytes receipts_hash = 6;     // SHA-256 over the receipts in the range
+  bytes receipts_hash = 6;     // SHA-256 over the receipts in the range; empty when polls is 0
 }
 message WatchAck {             // GatewayFrame 10
   string source_id = 1;
@@ -800,7 +800,9 @@ batch `gap`; the broker stores the gap flag with the cursor in one transaction, 
 **Polls without a batch produce receipts and summaries.** Every poll has a receipt, but a poll that found nothing
 (`304`, an empty page), failed or was refused sends no `WatchBatch`. The broker counts each such receipt in the
 source's open `PollSummary` and sends it every 15 minutes or 100 polls, whichever comes first; the gateway records it
-as one `watch.polls` audit entry, and reconcile matches the receipt range with it. Open summaries and summaries not
+as one `watch.polls` audit entry, and reconcile matches the receipt range with it. A summary that only counts dropped
+stream messages (always so for a source read from its stream alone) has no receipts: its `polls`, `first_receipt` and
+`last_receipt` are 0 and its `receipts_hash` is empty. The gateway refuses any other mix of the two forms. Open summaries and summaries not
 yet sent are stored with the source, so a restart or a shutdown sends them later instead of losing them. The only
 receipt reconcile can't match is the one of a batch lost in a crash before its ack: its poll is repeated under the
 new epoch with a new receipt.

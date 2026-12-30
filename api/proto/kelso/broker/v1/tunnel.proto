@@ -648,7 +648,9 @@ message PollSummary {
   uint64 last_receipt = 3;
   uint32 polls = 4; // polls in the range that sent no batch: empty, failed or refused (each has a receipt)
   uint32 stream_dropped = 5; // stream messages dropped by the target filter
-  bytes receipts_hash = 6; // SHA-256 over the receipts in the range (pkg/watchwire.ReceiptsHash)
+  // SHA-256 over the receipts in the range (pkg/watchwire.ReceiptsHash). A summary without polls has no receipts: this
+  // is empty, and first_receipt and last_receipt are 0.
+  bytes receipts_hash = 6;
 }
 
 // WatchAck says a batch's events are committed to the queues. An ack for another epoch is ignored.
