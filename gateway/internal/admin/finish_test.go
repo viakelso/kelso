@@ -442,7 +442,7 @@ func TestAnAccountNeedsTheReportedRecord(t *testing.T) {
 				t.Fatal(err)
 			}
 			w.clock.Advance(time.Second)
-			if err := routing.NewState(w.st.WithWorkspace, w.clock).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+			if _, err := routing.NewState(w.st.WithWorkspace, w.clock).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
 				Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: c.Id, Sha256: d.SHA256[:]}}}); err != nil {
 				t.Fatal(err)
 			}

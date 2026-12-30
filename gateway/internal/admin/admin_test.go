@@ -2371,7 +2371,7 @@ func upgradedWorld(t *testing.T, second func(*manifest.Manifest)) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: con.Id, Object: obj,
 			Label: "work"}}}); err != nil {
 		t.Fatal(err)
