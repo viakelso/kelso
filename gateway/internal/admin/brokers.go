@@ -602,13 +602,14 @@ func (a *Admin) NarrowBrokerSettings(ctx context.Context, req gen.NarrowBrokerSe
 	}
 	out, err := a.cfg.Hub.Propose(ctx, a.cfg.Workspace, core.BrokerID(b.ID), &brokerv1.ChangeProposal{
 		ChangeId: ids.New(ids.PrefixChange), Kind: brokerv1.ChangeProposal_SETTINGS, Object: obj})
+	if err == nil {
+		err = outcomeErr(out)
+	}
 	if err != nil {
+		a.recordUnknown(ctx, "broker.settings_narrowed", p.ID, map[string]any{"broker": b.ID}, err)
 		return nil, err
 	}
-	if err := outcomeErr(out); err != nil {
-		return nil, err
-	}
-	if err := a.tx(ctx, func(q *store.Queries) error {
+	if err := a.recordRan(ctx, func(ctx context.Context, q *store.Queries) error {
 		return a.audit(ctx, q, "broker.settings_narrowed", p.ID, map[string]any{"broker": b.ID})
 	}); err != nil {
 		return nil, err

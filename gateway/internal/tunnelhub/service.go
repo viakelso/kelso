@@ -333,7 +333,6 @@ func (s *service) receive(ctx context.Context, ss *session, stream *tunnelStream
 				return connect.NewError(connect.CodeInvalidArgument, err)
 			}
 		case *brokerv1.BrokerFrame_State:
-			ss.onChanges(fr.State.GetChanges())
 			ss.setApproverCreds(fr.State.GetApproverCreds())
 			ss.setManagement(fr.State.GetManagementMode(), fr.State.GetLocks(), fr.State.GetCredentials())
 			now := h.cfg.Clock.Now()
@@ -345,6 +344,8 @@ func (s *service) receive(ctx context.Context, ss *session, stream *tunnelStream
 					h.cfg.Log.WarnContext(ctx, "broker state report", "broker", string(ss.brk), "err", err)
 				}
 			}
+			// Last: who waits for an outcome compares it with the digests this report stored (routing.Applied).
+			ss.onChanges(fr.State.GetChanges())
 		case *brokerv1.BrokerFrame_Health:
 			_ = h.cfg.Tx(ctx, h.cfg.Workspace, func(q *store.Queries) error {
 				return q.BrokerSeen(ctx, h.cfg.Clock.Now(), string(h.cfg.Workspace), string(ss.brk))

@@ -147,6 +147,38 @@ func (a *Admin) recordRan(ctx context.Context, fn func(ctx context.Context, q *s
 	})
 }
 
+// finish runs fn, which stores what a broker has already changed and audits event in the same transaction, also when the
+// caller has gone. If fn fails, the entry is written alone with the outcome unfinished: the broker made the change, and
+// the gateway doesn't show it. When that fails too, the entry is counted as lost (audit.Ran). The error is fn's.
+func (a *Admin) finish(ctx context.Context, event string, by core.PrincipalID, fields map[string]any, fn func(ctx context.Context) error) error {
+	var failed error
+	_ = audit.Ran(ctx, a.cfg.Workspace, core.AuditAdmin, func(ctx context.Context) error {
+		if failed = fn(ctx); failed == nil {
+			return nil
+		}
+		a.cfg.Log.Error("store what the broker changed", "event", event, "code", string(kelso.CodeOf(failed)))
+		f := maps.Clone(fields)
+		f["outcome"] = "unfinished"
+		return a.tx(ctx, func(q *store.Queries) error { return a.audit(ctx, q, event, by, f) })
+	})
+	return failed
+}
+
+// recordUnknown audits event with the outcome unknown when err leaves open whether the broker made the change sent to
+// it (its answer never came). Any other err means that it didn't, or was never asked.
+func (a *Admin) recordUnknown(ctx context.Context, event string, by core.PrincipalID, fields map[string]any, err error) {
+	if kelso.CodeOf(err) != problem.UnknownOutcome {
+		return
+	}
+	f := maps.Clone(fields)
+	f["outcome"] = "unknown"
+	if aerr := a.recordRan(ctx, func(ctx context.Context, q *store.Queries) error {
+		return a.audit(ctx, q, event, by, f)
+	}); aerr != nil {
+		a.cfg.Log.Error("audit a change of unknown outcome", "event", event, "code", string(kelso.CodeOf(aerr)))
+	}
+}
+
 // caller returns the authenticated principal of this workspace.
 func (a *Admin) caller(ctx context.Context) (core.Principal, error) {
 	p, ok := core.PrincipalFrom(ctx)

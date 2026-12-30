@@ -14,6 +14,7 @@ import (
 
 	"viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -877,6 +878,7 @@ func (a *Admin) CreateConnection(ctx context.Context, req gen.CreateConnectionRe
 		return nil, err
 	}
 	var brk store.Broker
+	var pending store.Connection
 	err = a.tx(ctx, func(q *store.Queries) error {
 		gs, err := q.BrokerGroupGet(ctx, string(a.cfg.Workspace), body.BrokerGroup)
 		if err != nil {
@@ -912,7 +914,7 @@ func (a *Admin) CreateConnection(ctx context.Context, req gen.CreateConnectionRe
 		if owner != "" {
 			ownerID = &owner
 		}
-		_, err = q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: string(a.cfg.Workspace), ID: rec.ID,
+		pending, err = q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: string(a.cfg.Workspace), ID: rec.ID,
 			Label: body.Label, Connector: rec.Connector, ConnectorMajor: int32(major), ConnectorVersion: m.Version, //nolint:gosec // a registered major
 			Scope: scope, OwnerUserID: ownerID, BrokerGroupID: gs[0].ID, BrokerID: &brk.ID, Config: configJSON,
 			Status: "pending", Health: "unknown", Origin: "tunnel", RequestedCeiling: routing.CeilingJSON(s.ceiling),
@@ -922,6 +924,8 @@ func (a *Admin) CreateConnection(ctx context.Context, req gen.CreateConnectionRe
 	if err != nil {
 		return nil, err
 	}
+	entry := map[string]any{"connection": rec.ID, "label": body.Label, "connector": rec.Connector, "broker": brk.ID,
+		"shortcut": shortcut, "config": s.config, "confirmed_with": cf.credential}
 	out, err := a.cfg.Hub.Propose(ctx, a.cfg.Workspace, core.BrokerID(brk.ID), &brokerv1.ChangeProposal{
 		ChangeId: ids.New(ids.PrefixChange), Kind: brokerv1.ChangeProposal_CREATE, ConnectionId: rec.ID, Object: obj,
 		Statement: cf.statement, Evidence: cf.evidence})
@@ -929,8 +933,11 @@ func (a *Admin) CreateConnection(ctx context.Context, req gen.CreateConnectionRe
 		err = outcomeErr(out)
 	}
 	if err != nil {
+		a.recordUnknown(ctx, "connection.created", p.ID, entry, err)
 		if kelso.CodeOf(err) != problem.UnknownOutcome {
 			// Nothing was created at the broker: the label is free again.
+			ctx, cancel := audit.Outlive(ctx)
+			defer cancel()
 			_ = a.tx(ctx, func(q *store.Queries) error {
 				return q.ConnectionAbandon(ctx, a.now(), string(a.cfg.Workspace), rec.ID)
 			})
@@ -943,27 +950,36 @@ func (a *Admin) CreateConnection(ctx context.Context, req gen.CreateConnectionRe
 			rec, stored = got, out.GetObject()
 		}
 	}
-	if _, err := a.cfg.Policy.EnsureConnection(ctx, a.cfg.Workspace, newRef, shortcut, defaultLocks(m), p.ID); err != nil {
-		return nil, err
-	}
 	var row store.Connection
 	var joined []core.AppRef
-	err = a.tx(ctx, func(q *store.Queries) error {
-		if err := routing.Reported(ctx, q, a.cfg.Workspace, core.BrokerID(brk.ID), rec, stored, a.now()); err != nil {
-			return internal(err)
-		}
-		if err := q.ConnectionSetStatus(ctx, "active", a.now(), string(a.cfg.Workspace), rec.ID); err != nil {
-			return internal(err)
-		}
-		if row, err = a.connection(ctx, q, rec.ID, false); err != nil {
+	entry["outcome"] = out.GetStatus()
+	err = a.finish(ctx, "connection.created", p.ID, entry, func(ctx context.Context) error {
+		if _, err := a.cfg.Policy.EnsureConnection(ctx, a.cfg.Workspace, newRef, shortcut, defaultLocks(m), p.ID); err != nil {
 			return err
 		}
-		if joined, err = a.joinApps(ctx, q, p, newRef); err != nil {
-			return err
-		}
-		return a.audit(ctx, q, "connection.created", p.ID, map[string]any{"connection": rec.ID, "label": body.Label,
-			"connector": rec.Connector, "broker": brk.ID, "shortcut": shortcut, "outcome": out.GetStatus(), "config": s.config,
-			"confirmed_with": cf.credential})
+		return a.tx(ctx, func(q *store.Queries) error {
+			applied, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(brk.ID), pending, rec, stored, a.now())
+			if err != nil {
+				return internal(err)
+			}
+			if row, err = a.connection(ctx, q, rec.ID, false); err != nil { // removed meanwhile, for one
+				return err
+			}
+			status := rec.Status
+			if newer, err := brokerlocal.DecodeRecord(row.Record); !applied && err == nil {
+				status = newer.Status // the host's operator may have disabled it already
+			}
+			if err := q.ConnectionSetStatus(ctx, status, a.now(), string(a.cfg.Workspace), rec.ID); err != nil {
+				return internal(err)
+			}
+			if row, err = a.connection(ctx, q, rec.ID, false); err != nil {
+				return err
+			}
+			if joined, err = a.joinApps(ctx, q, p, newRef); err != nil {
+				return err
+			}
+			return a.audit(ctx, q, "connection.created", p.ID, superseded(entry, !applied))
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -1228,24 +1244,30 @@ func current(c store.Connection) (brokerlocal.ConnectionRecord, error) {
 	return rec, nil
 }
 
-// narrow proposes a narrowed record to the broker that holds the connection and records what it applied.
-func (a *Admin) narrow(ctx context.Context, c store.Connection, next brokerlocal.ConnectionRecord) error {
+// narrow proposes a narrowed record to the broker that holds the connection and returns the record as sent. The caller
+// stores it (routing.Applied).
+func (a *Admin) narrow(ctx context.Context, c store.Connection, next brokerlocal.ConnectionRecord) ([]byte, error) {
 	obj, err := brokerlocal.Marshal(next)
 	if err != nil {
-		return internal(err)
+		return nil, internal(err)
 	}
-	brk := core.BrokerID(*c.BrokerID)
-	out, err := a.cfg.Hub.Propose(ctx, a.cfg.Workspace, brk, &brokerv1.ChangeProposal{ChangeId: ids.New(ids.PrefixChange),
-		Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: c.ID, Object: obj})
+	out, err := a.cfg.Hub.Propose(ctx, a.cfg.Workspace, core.BrokerID(*c.BrokerID), &brokerv1.ChangeProposal{
+		ChangeId: ids.New(ids.PrefixChange), Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: c.ID, Object: obj})
 	if err == nil {
 		err = outcomeErr(out)
 	}
-	if err != nil {
-		return err
+	return obj, err
+}
+
+// superseded returns the fields of an entry for a change the broker made, marked when a newer change of the connection
+// was stored first: what the gateway shows is that one.
+func superseded(fields map[string]any, newer bool) map[string]any {
+	if !newer {
+		return fields
 	}
-	return a.tx(ctx, func(q *store.Queries) error {
-		return internal(routing.Reported(ctx, q, a.cfg.Workspace, brk, next, obj, a.now()))
-	})
+	f := maps.Clone(fields)
+	f["superseded"] = true
+	return f
 }
 
 // NarrowConnectionCeiling narrows the stored ceiling; widening is `kelso-broker ceiling apply` on the host.
@@ -1275,17 +1297,35 @@ func (a *Admin) NarrowConnectionCeiling(ctx context.Context, req gen.NarrowConne
 	// file_hosts are local only and not in the API's ceiling: a narrowing keeps those the broker holds.
 	next.FileHosts = rec.Ceiling.FileHosts
 	rec.Ceiling = next
-	if err := a.narrow(ctx, c, rec); err != nil {
+	entry := map[string]any{"connection": c.ID, "label": c.Label}
+	obj, err := a.narrow(ctx, c, rec)
+	if err != nil {
+		a.recordUnknown(ctx, "connection.ceiling_narrowed", p.ID, entry, err)
+		return nil, err
+	}
+	var row store.Connection
+	if err := a.finish(ctx, "connection.ceiling_narrowed", p.ID, entry, func(ctx context.Context) error {
+		return a.tx(ctx, func(q *store.Queries) error {
+			stored, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(*c.BrokerID), c, rec, obj, a.now())
+			if err != nil {
+				return internal(err)
+			}
+			if row, err = a.connection(ctx, q, c.ID, false); err != nil {
+				return err
+			}
+			return a.audit(ctx, q, "connection.ceiling_narrowed", p.ID, superseded(entry, !stored))
+		})
+	}); err != nil {
 		return nil, err
 	}
 	a.changed(ctx, connStates(c.ID))
-	return a.after(ctx, p, c.ID, "connection.ceiling_narrowed", nil)
+	return gen.NarrowConnectionCeiling200JSONResponse(a.connectionView(row)), nil
 }
 
-// after reloads a connection and audits a change to it.
+// after reloads a connection and audits a change to it that was already made, also when the caller has gone.
 func (a *Admin) after(ctx context.Context, p core.Principal, con, event string, fields map[string]any) (gen.NarrowConnectionCeiling200JSONResponse, error) {
 	var c store.Connection
-	err := a.tx(ctx, func(q *store.Queries) (err error) {
+	err := a.recordRan(ctx, func(ctx context.Context, q *store.Queries) (err error) {
 		if c, err = a.connection(ctx, q, con, false); err != nil {
 			return err
 		}
@@ -1326,9 +1366,18 @@ func (a *Admin) disableAtBroker(ctx context.Context, c store.Connection) bool {
 		return err == nil
 	}
 	rec.Status = brokerlocal.StatusDisabled
-	if err := a.narrow(ctx, c, rec); err != nil {
+	obj, err := a.narrow(ctx, c, rec)
+	if err != nil {
 		a.cfg.Log.Warn("disable at the broker", "connection", c.ID, "code", string(kelso.CodeOf(err)))
 		return false
+	}
+	ctx, cancel := audit.Outlive(ctx)
+	defer cancel()
+	if err := a.tx(ctx, func(q *store.Queries) error {
+		_, err := routing.Applied(ctx, q, a.cfg.Workspace, core.BrokerID(*c.BrokerID), c, rec, obj, a.now())
+		return err
+	}); err != nil {
+		a.cfg.Log.Error("disable at the broker: record", "connection", c.ID, "code", string(kelso.CodeOf(err)))
 	}
 	return true
 }
