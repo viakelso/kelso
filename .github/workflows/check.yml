@@ -2,6 +2,8 @@
 # parallel jobs: a hosted runner has 4 CPUs, and all of check at once on it starves the end-to-end tests, which bound
 # delivery and page actions in wall time. scripts/ci-guard.mjs (make ci-guard) fails when the jobs leave a part out.
 # The one check to require is `gate`; the names of the other jobs change with the shards.
+# A draft pull request runs only the cheap jobs, leaks and lint; the others are skipped, so its gate fails. Everything
+# runs once it is marked ready for review.
 # Actions are pinned by commit; the tag is in the comment.
 name: check
 
@@ -9,14 +11,16 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
 
-# A pull request's new push cancels its older run. Every push to main has a group of its own: in a shared one, a newer
-# push would replace a run that still waits, and that commit would stay unchecked.
+# A pull request's new run cancels its older one, and so does closing or merging it (pull-request-closed.yml, which has
+# this group too). Every push to main has a group of its own: in a shared one, a newer push would replace a run that still
+# waits, and that commit would stay unchecked.
 concurrency:
-  group: check-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: check-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # GitHub runs only so many jobs of an account at once. The go jobs are the longest, so the others wait for the short
@@ -25,7 +29,7 @@ jobs:
   # The Markdown links, the generated code, the admin build.
   generate:
     needs: leaks
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -59,7 +63,7 @@ jobs:
 
   analysis:
     needs: leaks
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -75,6 +79,7 @@ jobs:
 
   # The Go tests under the race detector, by the shards of scripts/test-shards.txt.
   go:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
@@ -106,7 +111,7 @@ jobs:
   # The end-to-end stacks: a browser and the TypeScript SDK against real processes, and the MCP conformance suite.
   stack:
     needs: leaks
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -131,7 +136,7 @@ jobs:
 
   web-static:
     needs: leaks
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -145,7 +150,7 @@ jobs:
   # the page loads in flight (scripts/pg.sh).
   web-e2e:
     needs: leaks
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -198,9 +203,10 @@ jobs:
           make check-names
 
   # The one result to require for a merge. It runs whatever happened to the jobs it needs and passes only when every one
-  # of them succeeded: GitHub counts a skipped job as passed, also a required one.
+  # of them succeeded: GitHub counts a skipped job as passed, also a required one. In a cancelled run it ends as
+  # cancelled, which doesn't pass either; with always() that run would wait for a runner first, and the newer run for it.
   gate:
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [generate, lint, analysis, go, stack, web-static, web-e2e, leaks]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -209,6 +215,8 @@ jobs:
       - name: Every job succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
+          if [[ $DRAFT == true ]]; then echo "::notice::A draft runs only leaks and lint. Mark it ready for review to run the rest."; fi
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
           jq -e 'length > 0 and all(.[]; .result == "success")' <<<"$NEEDS"

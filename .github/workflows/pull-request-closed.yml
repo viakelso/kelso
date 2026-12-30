@@ -1,0 +1,21 @@
+# Cancels the run of check that a closed or merged pull request leaves behind: this run joins its concurrency group and
+# has nothing to do itself. It is not an event of check.yml, because check's gate would be skipped there, and GitHub
+# counts a skipped check as passed for that commit.
+name: pull-request-closed
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+concurrency:
+  group: check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  cancel:
+    if: ${{ github.event.action != 'closed' }} # never: joining the group is all, and needs no runner
+    runs-on: ubuntu-24.04
+    steps:
+      - run: "true"
