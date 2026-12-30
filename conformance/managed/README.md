@@ -145,10 +145,11 @@ under test; it needs two registered apps and the gateway for itself.
 
 ## What the fake leaves out
 
-It has four GitHub operations, one of each risk. It has no approvals API (order `approve` or `deny`), no server-sent
-events and no derived tokens, and answers those with `501 not_implemented`. It keeps nothing after it ends, and checks no
-rate except the two hourly limits. It says nothing about a gateway's own safety: it is a tool for tests and must not
-hold a real credential.
+It has four GitHub operations, one of each risk, and lists them in the catalog without their input schemas. It names one
+kind of watch, but takes no watches: the order `deliver` brings an event. It has no approvals API (order `approve` or
+`deny`), no server-sent events and no derived tokens, and answers those with `501 not_implemented`. It keeps nothing
+after it ends, and checks no rate except the two hourly limits. It says nothing about a gateway's own safety: it is a
+tool for tests and must not hold a real credential.
 
 ## What the product suite can't see
 

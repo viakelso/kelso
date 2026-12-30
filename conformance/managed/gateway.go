@@ -56,6 +56,7 @@ var GatewayCases = []Case{
 	{"hourly limits", caseLimits}, {"a call and its outcome", caseCall}, {"events", caseEvents}, {"connecting", caseConnecting},
 	{"the link", caseLink}, {"a stranger's browser", caseStranger}, {"another person completes", caseOtherPerson},
 	{"the code's deadline", caseCodeDeadline}, {"a sign-in that fails", caseSignInFails}, {"reconnecting", caseReconnecting},
+	{"two sign-ins to one account", caseTwoSignIns}, {"catalog and watch kinds", caseCatalog},
 	{"broker away", caseBrokerAway}, {"a suspension ends open work", caseOpenWork}, {"retiring a key", caseRetire},
 	{"a restored backup", caseRestored},
 }
@@ -667,6 +668,69 @@ func caseReconnecting(r *run) {
 	r.ended(r.is(r.complete(ws, second, next.Get("code"), "u1"), http.StatusOK), "completed", "")
 	r.refused(r.manage(post, "/"+ws+"/connect-sessions", object{"user": "u2", "connector": "github", "return_url": r.ReturnURL,
 		"state": sessionState, "connection": con}), "not_found", "")
+}
+
+// Two sessions for a new connection, both signed in to one account: one connection stays, with the newer sign-in.
+func caseTwoSignIns(r *run) {
+	completed := func(a answer, reconnected bool) any {
+		r.ended(r.is(a, http.StatusOK), "completed", "")
+		r.check(a.body["reconnected"] == reconnected, "%s: reconnected isn't %t", a.what, reconnected)
+		return a.object("connection")["id"]
+	}
+	one := func(ws string, con any) {
+		k := r.is(r.manage(get, "/"+ws+"/connections", nil), http.StatusOK).items()
+		r.check(len(k) == 1 && k[0]["id"] == con, "%d connections to one account, want the first", len(k))
+	}
+
+	ws := r.workspace()
+	first, back1 := r.browser().connect(ws, "u1", octocat)
+	second, back2 := r.browser().connect(ws, "u1", octocat)
+	con := completed(r.complete(ws, first, back1.Get("code"), "u1"), false)
+	r.check(completed(r.complete(ws, second, back2.Get("code"), "u1"), true) == con, "the newer sign-in made another connection")
+	one(ws, con)
+
+	ws = r.workspace()
+	first, back1 = r.browser().connect(ws, "u1", octocat)
+	second, back2 = r.browser().connect(ws, "u1", octocat)
+	con = completed(r.complete(ws, second, back2.Get("code"), "u1"), false)
+	r.ended(r.is(r.complete(ws, first, back1.Get("code"), "u1"), http.StatusOK), "cancelled", "superseded")
+	r.ended(r.read(ws, second), "completed", "")
+	one(ws, con)
+
+	// The older one is still at the service when the newer one is connected.
+	ws = r.workspace()
+	slow, b := r.session(ws, "u1"), r.browser()
+	b.open(slow.text("url"))
+	b.press("start")
+	con = r.connected(ws, "u1", octocat)
+	r.order(Order{Do: NextSignIn, SignIn: &octocat})
+	b.open(b.at.String())
+	r.check(!b.returned().Has("code"), "a sign-in that was superseded brings a code")
+	r.ended(r.read(ws, slow.text("id")), "cancelled", "superseded")
+	one(ws, con)
+
+	ws = r.workspace()
+	first, back1 = r.browser().connect(ws, "u1", octocat)
+	second, back2 = r.browser().connect(ws, "u2", octocat)
+	con = completed(r.complete(ws, first, back1.Get("code"), "u1"), false)
+	r.ended(r.is(r.complete(ws, second, back2.Get("code"), "u2"), http.StatusOK), "failed", "already_connected")
+	one(ws, con)
+}
+
+func caseCatalog(r *run) {
+	ws := r.workspace()
+	con := r.connected(ws, "u1", octocat)
+	act := r.acting(ws, "u1")
+	ops := r.is(r.api(act, get, "/v1/catalog", nil), http.StatusOK)
+	r.check(strings.Contains(ops.raw, con) && strings.Contains(ops.raw, "github.issue.get"), "the catalog lacks the connection's operations")
+	r.is(r.api(act, get, "/v1/connections/"+con+"/watch-kinds", nil), http.StatusOK)
+
+	other := r.acting(ws, "u2")
+	r.check(!strings.Contains(r.is(r.api(other, get, "/v1/catalog", nil), http.StatusOK).raw, con), "the catalog shows another user's connection")
+	r.refused(r.api(other, get, "/v1/connections/"+con+"/watch-kinds", nil), "not_found", "")
+	narrow := r.is(r.exchange(r.App, ws, "u1", "events:read"), http.StatusOK).text("access_token")
+	r.refused(r.api(narrow, get, "/v1/catalog", nil), "insufficient_scope", "")
+	r.refused(r.api(narrow, get, "/v1/connections/"+con+"/watch-kinds", nil), "insufficient_scope", "")
 }
 
 func caseBrokerAway(r *run) {

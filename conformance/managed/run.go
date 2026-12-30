@@ -285,7 +285,7 @@ func (r *run) userForm(app Credentials, key *Key, assertion string) url.Values {
 	return f
 }
 
-const allScopes = "ops:read ops:write events:read"
+const allScopes = "catalog:read ops:read ops:write events:read events:watch"
 
 // exchange asks for a user's token.
 func (r *run) exchange(app Credentials, ws, user, scope string) answer {

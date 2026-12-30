@@ -64,6 +64,7 @@ type state struct {
 	Workspaces []*workspace
 	Tokens     map[string]*token
 	Used       map[string]bool // spent jti, with whose and what for
+	Clicks     int             // sign-ins begun, for their order
 	Users      []counted       // for the hourly limits
 	Destroyed  []counted
 }
@@ -123,6 +124,7 @@ var Checks = []string{
 	"operator suspension", "operator deletion", "history", "new history", "tokens after a restore",
 	"link once", "link deadline", "cookie", "origin", "return address", "code hidden", "code", "code deadline", "other person",
 	"accepted user", "final state", "account hidden", "other account", "other user's account", "same account", "superseded",
+	"account at activation", "newer sign-in",
 	"cancelled by suspension", "destroy order", "backup days", "outcome while suspended", "outcome of another", "idempotency",
 	"key of another request", "ack",
 }
@@ -149,7 +151,7 @@ func New(o Options) (*Gateway, error) {
 
 // DefaultCeiling is the ceiling an app starts with.
 func DefaultCeiling() managed.Ceiling {
-	return managed.Ceiling{Scopes: []string{"ops:read", "ops:write", "events:read", "approvals:read"}, Connectors: []string{"github"},
+	return managed.Ceiling{Scopes: []string{"catalog:read", "ops:read", "ops:write", "events:read", "events:watch", "approvals:read"}, Connectors: []string{"github"},
 		Permissions: map[string]string{"read": "allow", "write": "allow", "outward": "ask", "high_risk": "ask"}}
 }
 
