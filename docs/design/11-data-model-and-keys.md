@@ -132,6 +132,13 @@ CREATE POLICY workspace_isolation ON connections
   as a savepoint of the open transaction: it commits or rolls back with it. What must survive a rollback runs after
   the transaction, and what only this process sees of a change (a wake-up, a cached key) waits for the commit
   (`store.AfterCommit`). Questions to the identity side are asked before the transaction.
+- **Order of locks:** a transaction that locks more than one of these rows takes them in this order: the broker, its group,
+  the owners in `users` by id, then the connections by id, all of them in one statement (`ConnectionLockAll`) before it
+  writes the first. An `UPDATE` locks its row too, one of several rows locks them in no defined order, and an insert locks
+  the rows it refers to (`FOR KEY SHARE`): a transaction that has locked connections and then inserts takes those rows
+  before them (`BrokerGroupHold`, `UserHoldAll`). Two transactions with different orders can wait for each other, and
+  Postgres then ends one of them. A state report is stored once more then, because the broker names a connection that its
+  host added only once. If that fails too, the connection is missing at the gateway until its host changes it again.
 - **What checks it:** builds with the race detector or the `kelso_e2e` tag panic when a goroutine opens a transaction
   while it holds one, without exceptions. A plain `go test` does not check, and no build sees a connection taken by
   another goroutine or without a transaction (a ping, a listener); the bounded wait below covers those.

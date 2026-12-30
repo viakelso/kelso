@@ -1,8 +1,11 @@
 package admin_test
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -14,6 +17,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/pkg/hpke"
 )
 
@@ -230,5 +234,49 @@ func TestStateSweepAfterAnActionIsScoped(t *testing.T) {
 	}
 	if got := announced(); !slices.Equal(got, []string{a.Id, b.Id}) {
 		t.Fatalf("after the full sweep: %v", got)
+	}
+}
+
+// A sweep changes the state of two connections whose labels sort the other way round than their ids, while another
+// transaction (a broker's report) locks both by id. In the order of the list, by label, they would wait for each other.
+func TestASweepLocksConnectionsByID(t *testing.T) {
+	w := newWorld(t)
+	ctx, cancel := context.WithTimeout(w.ctx, time.Minute)
+	defer cancel()
+	// More connections until two are in that order.
+	first, last := w.create("c0", gen.ShortcutReadOnly, nil).Id, ""
+	for i := 1; last == ""; i++ {
+		if id := w.create(fmt.Sprintf("c%d", i), gen.ShortcutReadOnly, nil).Id; id < first {
+			first, last = id, first
+		} else {
+			first = id
+		}
+	}
+	if _, err := w.admin.SweepConnectionStates(w.ctx); err != nil {
+		t.Fatal(err)
+	}
+	w.q(func(q *store.Queries) error { // the next sweep changes the state of both
+		return errors.Join(q.ConnectionSetStatus(ctx, "disabled", time.Now(), string(w.wsp), first),
+			q.ConnectionSetStatus(ctx, "disabled", time.Now(), string(w.wsp), last))
+	})
+	locks, swept := storetest.Open(t, w.db.AppDSN), make(chan error, 1)
+	if err := w.st.WithWorkspace(ctx, w.wsp, func(q *store.Queries) error {
+		if _, err := q.ConnectionGetForUpdate(ctx, string(w.wsp), first); err != nil {
+			return err
+		}
+		go func() {
+			_, err := w.admin.SweepConnectionStates(ctx)
+			swept <- err
+		}()
+		if !locks.WaitBlocked(ctx) {
+			t.Error("the sweep didn't wait")
+		}
+		_, err := q.ConnectionGetForUpdate(ctx, string(w.wsp), last)
+		return err
+	}); err != nil {
+		t.Errorf("the other transaction: %v", err)
+	}
+	if err := <-swept; err != nil {
+		t.Errorf("the sweep: %v", err)
 	}
 }

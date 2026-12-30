@@ -51,6 +51,11 @@ SELECT * FROM brokers WHERE workspace_id = @workspace_id AND id = @id;
 -- name: BrokerGetForUpdate :many
 SELECT * FROM brokers WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
 
+-- name: BrokerLockReport :many
+-- Holds a broker's row while one of its reports is stored: before its connections (11 Workspace isolation, Order of locks),
+-- and one report at a time, since two that add the same new connections would wait for each other too.
+SELECT * FROM brokers WHERE workspace_id = @workspace_id AND id = @id FOR NO KEY UPDATE;
+
 -- name: BrokerList :many
 -- Brokers by id after the cursor (empty: from the start), optionally of one group.
 SELECT * FROM brokers
@@ -129,6 +134,10 @@ VALUES (@workspace_id, @seq, @document, @doc_hash, @now);
 
 -- name: BrokerGroupGetForUpdate :many
 SELECT * FROM broker_groups WHERE workspace_id = @workspace_id AND (id = @ref OR name = @ref) FOR UPDATE;
+
+-- name: BrokerGroupHold :many
+-- Holds a group's row as an insert that refers to it does, but before the connections (11 Workspace isolation, Order of locks).
+SELECT id FROM broker_groups WHERE workspace_id = @workspace_id AND id = @id FOR KEY SHARE;
 
 -- name: BrokerGroupUpdate :one
 -- Change a group's name, labels or required assurance (brokers group-set).

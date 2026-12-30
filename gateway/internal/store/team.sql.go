@@ -475,7 +475,9 @@ const teamLockUser = `-- name: TeamLockUser :many
 SELECT workspace_id, id, handle, display_name, email, status, created_at, updated_at, left_at, account_id FROM users WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
-// A user row, locked until the transaction ends: two changes of one user (a role and a removal) serialise.
+// A user row, locked until the transaction ends: two changes of one user (a role and a removal) serialise. FOR UPDATE, not
+// FOR NO KEY UPDATE: it waits for a transaction that adds something of the user (a personal connection, a device), whose
+// foreign key holds the row, so that a removal finds and ends what that one added.
 func (q *Queries) TeamLockUser(ctx context.Context, workspaceID string, iD string) ([]User, error) {
 	rows, err := q.db.Query(ctx, teamLockUser, workspaceID, iD)
 	if err != nil {
@@ -718,4 +720,30 @@ func (q *Queries) TeamWorkspaceOffer(ctx context.Context, workspaceID string) (T
 	var i TeamWorkspaceOfferRow
 	err := row.Scan(&i.Name, &i.ConfirmMethod)
 	return i, err
+}
+
+const userHoldAll = `-- name: UserHoldAll :many
+SELECT id FROM users WHERE workspace_id = $1 AND id = ANY($2::text[]) ORDER BY id FOR KEY SHARE
+`
+
+// Holds users' rows as an insert that refers to them does, but before the connections (11 Workspace isolation, Order of
+// locks).
+func (q *Queries) UserHoldAll(ctx context.Context, workspaceID string, ids []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, userHoldAll, workspaceID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

@@ -269,6 +269,31 @@ func (q *Queries) BrokerGroupGetForUpdate(ctx context.Context, workspaceID strin
 	return items, nil
 }
 
+const brokerGroupHold = `-- name: BrokerGroupHold :many
+SELECT id FROM broker_groups WHERE workspace_id = $1 AND id = $2 FOR KEY SHARE
+`
+
+// Holds a group's row as an insert that refers to it does, but before the connections (11 Workspace isolation, Order of locks).
+func (q *Queries) BrokerGroupHold(ctx context.Context, workspaceID string, iD string) ([]string, error) {
+	rows, err := q.db.Query(ctx, brokerGroupHold, workspaceID, iD)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const brokerGroupInsert = `-- name: BrokerGroupInsert :one
 
 INSERT INTO broker_groups (workspace_id, id, name, labels, auto_approve, required_assurance, created_at)
@@ -602,6 +627,58 @@ SELECT workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, s
 // Pending and active brokers of a group: every one must meet the group's required assurance.
 func (q *Queries) BrokerListLiveInGroup(ctx context.Context, workspaceID string, groupID string) ([]Broker, error) {
 	rows, err := q.db.Query(ctx, brokerListLiveInGroup, workspaceID, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Broker{}
+	for rows.Next() {
+		var i Broker
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.GroupID,
+			&i.IdentityPub,
+			&i.SealingPub,
+			&i.SealingPubSig,
+			&i.Status,
+			&i.Assurance,
+			&i.Version,
+			&i.Sas,
+			&i.HostClaims,
+			&i.StoreMode,
+			&i.StateDigest,
+			&i.Manifests,
+			&i.JoinTokenID,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.CertNotAfter,
+			&i.LastSeen,
+			&i.CreatedAt,
+			&i.JoinGid,
+			&i.DisconnectedAt,
+			&i.RegisteredFrom,
+			&i.Name,
+			&i.Runs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const brokerLockReport = `-- name: BrokerLockReport :many
+SELECT workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, assurance, version, sas, host_claims, store_mode, state_digest, manifests, join_token_id, approved_by, approved_at, cert_not_after, last_seen, created_at, join_gid, disconnected_at, registered_from, name, runs FROM brokers WHERE workspace_id = $1 AND id = $2 FOR NO KEY UPDATE
+`
+
+// Holds a broker's row while one of its reports is stored: before its connections (11 Workspace isolation, Order of locks),
+// and one report at a time, since two that add the same new connections would wait for each other too.
+func (q *Queries) BrokerLockReport(ctx context.Context, workspaceID string, iD string) ([]Broker, error) {
+	rows, err := q.db.Query(ctx, brokerLockReport, workspaceID, iD)
 	if err != nil {
 		return nil, err
 	}

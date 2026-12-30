@@ -23,6 +23,11 @@ SELECT * FROM connections WHERE workspace_id = @workspace_id AND (id = @ref OR l
 -- name: ConnectionGetForUpdate :many
 SELECT * FROM connections WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
 
+-- name: ConnectionLockAll :many
+-- Locks connections before a transaction that writes more than one of them does so. All in one statement and by id: this is
+-- the one order for them (11 Workspace isolation, Order of locks).
+SELECT id FROM connections WHERE workspace_id = @workspace_id AND id = ANY(@ids::text[]) ORDER BY id FOR UPDATE;
+
 -- name: ConnectionInsert :one
 INSERT INTO connections (workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id,
                          broker_group_id, broker_id, config, env, status, health, origin, requested_ceiling,
@@ -191,7 +196,12 @@ UPDATE connections SET status = 'removed', label = id, updated_at = @now
 WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending';
 
 -- name: ConnectionMoveWithBroker :many
--- A moved broker's connections go with it (brokers move): every connection it holds is bound to its new group.
+-- A moved broker's connections go with it (brokers move): every connection it holds is bound to its new group. An UPDATE
+-- alone would lock them in the order it finds them, so they are locked by id first (ConnectionLockAll).
+WITH held AS MATERIALIZED (
+  SELECT c.id FROM connections c
+  WHERE c.workspace_id = @workspace_id AND c.broker_id = @broker_id::text AND c.status <> 'removed'
+  ORDER BY c.id FOR UPDATE)
 UPDATE connections SET broker_group_id = @broker_group_id, updated_at = @now::timestamptz
-WHERE workspace_id = @workspace_id AND broker_id = @broker_id::text AND status <> 'removed'
-RETURNING id;
+FROM held WHERE connections.workspace_id = @workspace_id AND connections.id = held.id
+RETURNING connections.id;

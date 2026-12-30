@@ -185,6 +185,12 @@ func IsUniqueViolation(err error) bool {
 	return errors.As(err, &pg) && pg.Code == "23505"
 }
 
+// IsDeadlock reports whether Postgres ended the transaction to resolve a deadlock (SQLSTATE 40P01).
+func IsDeadlock(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "40P01"
+}
+
 // IsCheckViolation reports whether err is a check violation (SQLSTATE 23514), which the schema's triggers also raise.
 func IsCheckViolation(err error) bool {
 	var pg *pgconn.PgError
