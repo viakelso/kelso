@@ -7861,7 +7861,7 @@ components:
         note: { type: string }
         items:
           type: array
-          description: One item reference per item of the result, for kelso_taint_from.
+          description: The item references of the result, for kelso_taint_from. An item whose id screening changed has none.
           items: { $ref: "#/components/schemas/ItemRef" }
     CallDecision:
       type: object

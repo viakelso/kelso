@@ -223,10 +223,10 @@ func (f *Filter) rand() io.Reader {
 	return rand.Reader
 }
 
-// items returns the item references of a result, at the JSON pointer of each item. An item without a usable id, or
-// whose identity is scoped by an argument the call's partitions don't name, gets none: nothing can name it in
-// kelso_taint_from, which fails safe. An item's version comes with it when the op declares one and screening left it
-// as the service gave it: a version a data rule touched isn't repeated outside the item.
+// items returns the item references of a result, at the JSON pointer of each item. An item without a usable id, whose
+// id screening changed, or whose identity is scoped by an argument the call's partitions don't name, gets none:
+// nothing can name it in kelso_taint_from, which fails safe. An item's version comes with it when the op declares one and screening
+// left it as the service gave it: a version a data rule touched isn't repeated outside the item.
 func (f *Filter) items(ctx context.Context, wsp core.WorkspaceID, conn screen.Connection, op screen.Op, root any,
 	output, screened []byte) []screen.ItemRef {
 	id, err := f.Identities.Identity(ctx, wsp, conn, op)
@@ -243,11 +243,15 @@ func (f *Filter) items(ctx context.Context, wsp core.WorkspaceID, conn screen.Co
 	if err != nil {
 		return nil
 	}
+	shown, err := manifest.ItemIDs(screened, id.List, id.ID)
+	if err != nil || len(shown) != len(itemIDs) {
+		return nil
+	}
 	versions := itemVersions(id, output, screened)
 	_, isList := pointerValue(root, id.List).([]any)
 	var refs []screen.ItemRef
 	for i, raw := range itemIDs {
-		if raw == "" {
+		if raw == "" || shown[i] != raw {
 			continue
 		}
 		ref, err := eventref.ItemRef(eventref.Item{Connection: conn.ID, Type: id.Type, ID: manifest.ItemKey(scope, raw)})

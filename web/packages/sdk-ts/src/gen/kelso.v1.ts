@@ -5291,7 +5291,7 @@ export interface components {
             unscreened: string[];
             escaped_markers: number;
             note?: string;
-            /** @description One item reference per item of the result, for kelso_taint_from. */
+            /** @description The item references of the result, for kelso_taint_from. An item whose id screening changed has none. */
             items?: components["schemas"]["ItemRef"][];
         };
         CallDecision: {

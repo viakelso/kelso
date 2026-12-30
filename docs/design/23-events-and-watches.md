@@ -1053,7 +1053,8 @@ first untrusted comment, and push users to turn the protection off. So ([ADR-003
   `kelso_session=child` and `kelso_taint_from=…` (at most 100 references) in the token exchange
   ([05](05-identity-and-tokens.md#work-sessions)). A reference is an event id (`evt_…`) or an **item reference**
   (`itm_…`) that every op result carries per item in its `screening` block: `itm_` + base32(SHA-256("kelso-item-v1"
-  ‖ lp(connection) ‖ lp(item type) ‖ lp(item id))[:16]). Each read op declares its item identity in the manifest
+  ‖ lp(connection) ‖ lp(item type) ‖ lp(item id))[:16]). An item whose id screening changed has none.
+  Each read op declares its item identity in the manifest
   (the item type, fully qualified as `<connector>.<noun>`, a pointer to the items and one to the id); a watch kind
   that reuses the op locates its items with the same id pointer and carries the same type in `subject.type`, so an
   item read through an op and the same item in an event have one reference. The gateway creates a child of the app's
