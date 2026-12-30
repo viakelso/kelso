@@ -319,7 +319,7 @@ type TokenAdmin interface {
 	CreateAgent(ctx context.Context, p Principal, name, jkt string) (AgentRecord, error)
 	// DeleteAgent revokes an agent p registered (or one in p's tree) and every family it holds.
 	DeleteAgent(ctx context.Context, p Principal, agent AgentID) error
-	// CreateSession creates a work session (users and devices only; agents get session_inherit_required).
+	// CreateSession creates a work session (users and devices only; an app gets insufficient_scope, an agent session_inherit_required).
 	CreateSession(ctx context.Context, p Principal, req SessionRequest) (WorkSession, error)
 	// GetSession returns a work session in p's lineage.
 	GetSession(ctx context.Context, p Principal, id SessionID) (WorkSession, error)

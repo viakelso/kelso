@@ -478,7 +478,7 @@ func TestChildSessions(t *testing.T) {
 }
 
 // TestMintFloorEverySession: an agent an app mints starts at least at the app's mint_taint_floor whatever
-// kelso_session says (absent, new or child), in a session of its own, never the app's; naming a session is refused.
+// kelso_session says (absent or child), in a session of its own, never the app's; naming a session is refused.
 func TestMintFloorEverySession(t *testing.T) {
 	e := setup(t)
 	for _, floor := range []core.Taint{core.TaintNone, core.TaintBase, core.TaintHigh} {
@@ -487,7 +487,7 @@ func TestMintFloorEverySession(t *testing.T) {
 		c := e.register(&reg)
 		tok := c.connect(e.owner, "ops:read agents:mint", nil)
 		ap := e.mustVerify(tok.AccessToken)
-		for _, session := range []string{"", "new", "child"} {
+		for _, session := range []string{"", "child"} {
 			r, _, err := c.mintAgent(ap, tok.AccessToken, session, "")
 			if err != nil {
 				t.Fatalf("floor %s, kelso_session %q: %v", floor, session, err)
@@ -507,25 +507,22 @@ func TestMintFloorEverySession(t *testing.T) {
 		if _, _, err := c.mintAgent(ap, tok.AccessToken, string(ap.Session), ""); oauthCode(err) != "invalid_request" {
 			t.Errorf("floor %s: joining the app's session: %v", floor, err)
 		}
-		// A starting taint raises the default and the new mint above the floor, never below it.
+		// A starting taint raises the default mint above the floor, never below it.
 		for _, asked := range []core.Taint{core.TaintNone, core.TaintBase, core.TaintHigh} {
-			for _, session := range []string{"", "new"} {
-				c.mintTaint = string(asked)
-				r, _, err := c.mintAgent(ap, tok.AccessToken, session, "")
-				c.mintTaint = ""
-				if err != nil {
-					t.Fatalf("floor %s, kelso_session %q, kelso_session_taint %s: %v", floor, session, asked, err)
-				}
-				p := e.mustVerify(r.AccessToken)
-				ws, err := e.svc.GetSession(e.ctx, p, p.Session)
-				want := floor
-				if asked == core.TaintHigh || (asked == core.TaintBase && floor == core.TaintNone) {
-					want = asked
-				}
-				if err != nil || ws.Taint != want {
-					t.Errorf("floor %s, kelso_session %q, kelso_session_taint %s: %s %v, want %s", floor, session, asked,
-						ws.Taint, err, want)
-				}
+			c.mintTaint = string(asked)
+			r, _, err := c.mintAgent(ap, tok.AccessToken, "", "")
+			c.mintTaint = ""
+			if err != nil {
+				t.Fatalf("floor %s, kelso_session_taint %s: %v", floor, asked, err)
+			}
+			p := e.mustVerify(r.AccessToken)
+			ws, err := e.svc.GetSession(e.ctx, p, p.Session)
+			want := floor
+			if asked == core.TaintHigh || (asked == core.TaintBase && floor == core.TaintNone) {
+				want = asked
+			}
+			if err != nil || ws.Taint != want {
+				t.Errorf("floor %s, kelso_session_taint %s: %s %v, want %s", floor, asked, ws.Taint, err, want)
 			}
 		}
 	}

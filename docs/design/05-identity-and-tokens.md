@@ -486,8 +486,10 @@ scope taint and pseudonyms ([ADR-0017](../adr/0017-work-sessions.md)). kelso def
 content, then trade its token for a clean one and write. So:
 
 - **Only `user` and `device` principals** may create sessions, through `kelso_session=new` or `POST /v1/sessions`. Apps
-  may create sessions for agents they mint, but only if a policy rule grants them `sessions:create`. Agents and
-  reviewer agents never create sessions.
+  may create sessions for agents they mint, but only if a policy rule grants them `sessions:create`. There is no such
+  rule yet, so an app is refused `kelso_session=new`, for its agents and for itself, and `POST /v1/sessions`
+  (`insufficient_scope`; at the token endpoint `invalid_scope`). An app's own token never moves to another session
+  either: a resource exchange stays in the app's session. Agents and reviewer agents never create sessions.
 - **Child sessions for an app's agents** ([23](23-events-and-watches.md#taint-who-read-what)). An app with
   `agents:mint` may mint an agent with `kelso_session=child`: a new session whose parent is the app family's
   session, in its lineage, starting at the highest of the parent's taint, the app's `mint_taint_floor` and the

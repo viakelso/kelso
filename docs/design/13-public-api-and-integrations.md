@@ -47,7 +47,7 @@ Kelso was pre-release when the rename landed, so the old forms (`ten_…`, `kels
 | Approvals | `GET /v1/approvals`, `GET /v1/approvals/{id}`, `POST /v1/approvals/{id}/decision`, `GET /v1/approvals/{id}/wait`, `POST /v1/approvals/{id}/cancel` | decisions need a passkey assertion or reviewer-level DPoP proof |
 | Content | `POST /v1/content/releases` (`{withheld_id}`) → approval; `GET /v1/sessions/{ws}` | |
 | Agents | `POST /v1/agents` (`{name, jkt}`), `GET`, `DELETE` | registers an agent principal and its DPoP key under the calling device or app ([05](05-identity-and-tokens.md#act-chains)) |
-| Sessions | `POST /v1/sessions`, `POST /v1/sessions/{ws}/close` | work sessions; creating one needs a `user` or `device` principal, or an app with `sessions:create` ([05](05-identity-and-tokens.md#work-sessions)) |
+| Sessions | `POST /v1/sessions`, `POST /v1/sessions/{ws}/close` | work sessions; creating one needs a `user` or `device` principal, or an app with `sessions:create`, which nothing grants yet ([05](05-identity-and-tokens.md#work-sessions)) |
 | Events | `GET /v1/subscriptions/{s}/events` (long-poll), `…/stream` (SSE), `POST …/ack`; `…/webhook-endpoints` planned | |
 | Audit | [12](12-audit-log.md#api) | |
 | Admin | `/v1/admin/{policies, permissions, connections, brokers, broker-groups, users, invites, identity-providers, apps, change-sets, setup-mode, settings, workspace-settings, recovery-key}` | user sessions with `admin:*`; widening needs step-up |

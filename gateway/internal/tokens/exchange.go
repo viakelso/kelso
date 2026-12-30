@@ -457,11 +457,19 @@ func (s *Service) resolveSession(ctx context.Context, q *store.Queries, r sessio
 		inherited = deref(r.subject.leaf().Wsid)
 	}
 	agentMinter := minter != ids.KindUser && minter != ids.KindDevice
+	// An app acts as its user, but starts no session: that needs a policy rule (sessions:create, 05 Work sessions), and
+	// there is none yet. Its own token stays in its own session, whose taint it would leave behind in another one.
+	if r.subject != nil && appOwn(r.subject) {
+		own := r.session == "" || r.session == "child" || r.session == inherited
+		if r.session == "new" || !own && !r.forAgent {
+			return "", kelso.New(problem.InsufficientScope, "sessions:create")
+		}
+	}
 	// An agent an app mints starts at least at the app's mint_taint_floor, whatever kelso_session says (23 Taint,
 	// ADR-0031): absent means a child of the app's session with no references (or, should the app's family have no
-	// session, a new one), "new" starts at the floor or above, and naming a session is refused, since joining one
-	// would skip the floor (and could taint the app's own). With no kelso_session, a kelso_session_taint raises the
-	// child after it is minted.
+	// session, a new one at the floor or above), and naming a session is refused, since joining one would skip
+	// the floor (and could taint the app's own). With no kelso_session, a kelso_session_taint raises the child after it
+	// is minted.
 	var raiseChild core.Taint
 	if !agentMinter && r.forAgent && r.subject != nil && r.subject.app() != "" {
 		switch r.session {
@@ -471,9 +479,9 @@ func (s *Service) resolveSession(ctx context.Context, q *store.Queries, r sessio
 			} else {
 				r.session = "new"
 			}
-		case "child", "new":
+		case "child":
 		default:
-			return "", kelso.New(problem.InvalidInput, "kelso_session: an app's agent takes kelso_session=child or new")
+			return "", kelso.New(problem.InvalidInput, "kelso_session: an app's agent takes kelso_session=child")
 		}
 		if r.session == "new" {
 			floor, err := s.mintFloor(ctx, q, r.wsp, r.subject.app())

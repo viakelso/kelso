@@ -1215,7 +1215,7 @@ paths:
       operationId: createSession
       x-kelso-workspace: any
       x-kelso-scopes: []
-      summary: Create a work session (user or device principals only).
+      summary: Create a work session (user or device principals only, not an app).
       x-kelso-stability: beta
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -6496,7 +6496,8 @@ components:
         kelso_session:
           type: string
           description: >-
-            "new", a ws_ id to join within the lineage, or (scope agents:mint) "child": a child of the actor's
+            "new" or a ws_ id to join within the lineage (neither for an app, whose own token stays in its session), or
+            (scope agents:mint) "child": a child of the actor's
             family session, tainted by kelso_taint_from and the app's mint_taint_floor.
         kelso_session_taint: { $ref: "#/components/schemas/Taint" }
         kelso_taint_from:

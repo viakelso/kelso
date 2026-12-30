@@ -8901,7 +8901,7 @@ type TokenForm struct {
 	// KelsoConstraints JSON constraints (connections
 	KelsoConstraints *string `json:"kelso_constraints,omitempty"`
 
-	// KelsoSession "new", a ws_ id to join within the lineage, or (scope agents:mint) "child": a child of the actor's family session, tainted by kelso_taint_from and the app's mint_taint_floor.
+	// KelsoSession "new" or a ws_ id to join within the lineage (neither for an app, whose own token stays in its session), or (scope agents:mint) "child": a child of the actor's family session, tainted by kelso_taint_from and the app's mint_taint_floor.
 	KelsoSession      *string `json:"kelso_session,omitempty"`
 	KelsoSessionTaint *Taint  `json:"kelso_session_taint,omitempty"`
 
@@ -11610,7 +11610,7 @@ type ServerInterface interface {
 	// TestPolicy Replay recent audit descriptors against a draft and list every decision that would change.
 	// (POST /v1/policy/test)
 	TestPolicy(w http.ResponseWriter, r *http.Request)
-	// CreateSession Create a work session (user or device principals only).
+	// CreateSession Create a work session (user or device principals only, not an app).
 	// (POST /v1/sessions)
 	CreateSession(w http.ResponseWriter, r *http.Request, params CreateSessionParams)
 	// GetSession A work session's taint, confidentiality high-water mark and expiry.
@@ -28753,7 +28753,7 @@ type StrictServerInterface interface {
 	// TestPolicy Replay recent audit descriptors against a draft and list every decision that would change.
 	// (POST /v1/policy/test)
 	TestPolicy(ctx context.Context, request TestPolicyRequestObject) (TestPolicyResponseObject, error)
-	// CreateSession Create a work session (user or device principals only).
+	// CreateSession Create a work session (user or device principals only, not an app).
 	// (POST /v1/sessions)
 	CreateSession(ctx context.Context, request CreateSessionRequestObject) (CreateSessionResponseObject, error)
 	// GetSession A work session's taint, confidentiality high-water mark and expiry.
