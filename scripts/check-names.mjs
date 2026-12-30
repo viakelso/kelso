@@ -16,6 +16,7 @@
 // there but still in the index, from the index): the path, the text, \x, \u, octal, %, &#; and quoted-printable escapes, and what base64,
 // hex, gzip, zlib, deflate, zip and zstd data in it decodes to, recursively; brotli only as a .br file. A match in decoded
 // data is reported at the line where the data starts. xz, bzip2 and 7z data, and data nested too deep, is refused.
+// The API document embedded in the gateway's generated code is checked unpacked only (apiDocument).
 //
 // Not found: a single word split over lines or string literals; HTML's named entities (&uuml;); a base64 value under 16
 // characters that holds an =entry or an entry of 5 letters or fewer; hex of an entry of 3 letters; base32; 8-bit encodings
@@ -301,6 +302,34 @@ function scan(buf, report, line = null, via = [], { noise = false, start = true 
   }
 }
 
+// The generated file that embeds the compressed API document. Its encoded text is over 100,000 random letters and digits,
+// new after every change of the API, so a short entry turns up in it by chance. It is therefore checked only unpacked.
+const API_DOCUMENT = "gateway/internal/httpapi/gen/api.gen.go";
+const EMBEDDED = /^var swaggerSpec = \[\]string\{\n((?:\t"[A-Za-z0-9+/]+={0,2}",\n)+)\}$/m;
+
+// Splits buf, the content of that file, into the unpacked document (data, starting at line) and the rest, with the encoded
+// lines left empty. Null unless those lines are exactly one compressed JSON document: then nothing else can be in them.
+function apiDocument(buf) {
+  const text = buf.toString("utf8");
+  const m = EMBEDDED.exec(text);
+  if (!m || !Buffer.from(text).equals(buf)) return null; // the rest would lose bytes that are not UTF-8
+  const encoded = m[1].replace(/[\t",\n]/g, "");
+  const packed = Buffer.from(encoded, "base64");
+  if (packed.toString("base64") !== encoded) return null;
+  let data;
+  try {
+    const r = zlib.inflateRawSync(packed, { maxOutputLength: MAX_OUTPUT, info: true });
+    if (r.engine.bytesWritten !== packed.length) return null; // more data after the document
+    data = r.buffer;
+    JSON.parse(data.toString("utf8"));
+  } catch {
+    return null;
+  }
+  const start = m.index + m[0].indexOf("\n") + 1;
+  const rest = text.slice(0, start) + m[1].replace(/[^\n]/g, "") + text.slice(start + m[1].length);
+  return { data, line: lineAt(text, start), rest: Buffer.from(rest) };
+}
+
 // How a path is printed: as it is, with control and invisible characters escaped (a line break in a name must not start a
 // line of its own), or, when it holds an entry, only as its number. Hiding a path costs little, so it takes less than a match.
 function* pathForms(text) {
@@ -372,7 +401,9 @@ lsFiles("--cached", "--others", "--exclude-standard", "--deduplicate").forEach((
     const buf = read(file);
     if (!buf) return;
     count++;
-    scan(buf, report);
+    const doc = file.toString("latin1") === API_DOCUMENT ? apiDocument(buf) : null;
+    scan(doc?.rest ?? buf, report);
+    if (doc) scan(doc.data, report, () => doc.line, ["base64", "deflate"]);
     if (/\.br$/i.test(file.toString("latin1"))) {
       let data;
       try {
