@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -313,6 +314,9 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 	case "check":
 		if f.checkRefusal != "" {
 			return refused(f.checkRefusal)
+		}
+		if a.GetSlot() == "mcp" { // the MCP server's own slot has no probe
+			break
 		}
 		res.AccountId, res.AccountLabel, res.AccountKind, res.AccountContext = "1234", "octocat", "bot", "Acme"
 		res.AccountAdmin = f.checkAdmin
@@ -2258,6 +2262,104 @@ func TestConnectionNamesTheMCPSignInSlot(t *testing.T) {
 	}
 	if c := gen.Connection(res.(gen.CreateConnection201JSONResponse)); c.McpSignInSlot == nil || *c.McpSignInSlot != "mcp" {
 		t.Fatalf("notion: %v", c.McpSignInSlot)
+	}
+}
+
+// The MCP server's own slot is never tried, so its check says nothing of the connection: neither that it works, over a
+// probe that failed, nor that it doesn't. The answer says what the broker knows of the slot, also right after a probe.
+func TestCheckOfTheMCPSlotIsNoHealth(t *testing.T) {
+	w := newWorld(t)
+	preset := gen.ShortcutReadOnly
+	if _, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: "notion", Label: "notes", Shortcut: &preset}}); err != nil {
+		t.Fatal(err)
+	}
+	refusal := func(code string) {
+		w.broker.mu.Lock()
+		w.broker.checkRefusal = code
+		w.broker.mu.Unlock()
+	}
+	check := func(slot string) gen.Connection {
+		t.Helper()
+		out, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "notes", Body: &gen.ConnectionCheck{Slot: &slot}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gen.Connection(out.(gen.CheckConnection200JSONResponse))
+	}
+	expect := func(step string, c gen.Connection, health gen.ConnectionHealth, code string, state gen.ConnectionSlotCheckState, why string) {
+		t.Helper()
+		str := func(s *string) string {
+			if s == nil {
+				return ""
+			}
+			return *s
+		}
+		if c.Health != health || str(c.HealthCode) != code {
+			t.Errorf("%s: health %s %q, want %s %q", step, c.Health, str(c.HealthCode), health, code)
+		}
+		if state == "" {
+			if c.SlotCheck != nil {
+				t.Errorf("%s: slot_check %+v", step, *c.SlotCheck)
+			}
+			return
+		}
+		if c.SlotCheck == nil || c.SlotCheck.Slot != "mcp" || c.SlotCheck.State != state || str(c.SlotCheck.Code) != why {
+			t.Errorf("%s: slot_check %+v, want %s %q", step, c.SlotCheck, state, why)
+		}
+	}
+	const unknown, failing, ok = gen.ConnectionHealthUnknown, gen.ConnectionHealthFailing, gen.ConnectionHealthOk
+	expect("before any probe", check("mcp"), unknown, "", gen.ConnectionSlotCheckStateStored, "")
+	refusal(grant.RefusalAccountProbeFailed)
+	expect("a failed probe", check("default"), failing, grant.RefusalAccountProbeFailed, "", "")
+	refusal("")
+	expect("after it", check("mcp"), failing, grant.RefusalAccountProbeFailed, gen.ConnectionSlotCheckStateStored, "")
+	w.clock.Advance(admin.CheckInterval)
+	expect("a probe that worked", check("default"), ok, "", "", "")
+	refusal(grant.RefusalChangeRequired)
+	expect("an empty slot", check("mcp"), ok, "", gen.ConnectionSlotCheckStateUnusable, grant.RefusalChangeRequired)
+}
+
+// The broker's operator upgraded a connection to a major whose files go to another server. The servers a credential is
+// sealed for are the record's, or the broker refuses every credential entered from then on.
+func TestSealTargetAfterAMajorUpgrade(t *testing.T) {
+	c := github.Connector()
+	mf, err := manifests.Get(c.ID, c.Major)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var srcs []catalog.Source
+	for major, uploads := range map[int]string{1: "uploads.github.com", 2: "uploads2.github.com"} {
+		m, err := manifest.Decode([]byte(strings.ReplaceAll(string(mf.JSON), "uploads.github.com", uploads)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Major, m.Version = major, strconv.Itoa(major)+".0.0"
+		srcs = append(srcs, catalog.Source{Connector: c, Manifest: m, Digest: mf.Digest})
+	}
+	reg, err := catalog.NewRegistry(srcs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWorldWith(t, func(cfg *admin.Config) { cfg.Registry = reg })
+	con := w.create("work", gen.ShortcutReadOnly, nil)
+	rec := w.broker.records[con.Id]
+	rec.Major = 2
+	obj, err := brokerlocal.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: con.Id, Object: obj,
+			Label: "work"}}}); err != nil {
+		t.Fatal(err)
+	}
+	target, err := w.admin.GetSealTarget(w.as(), gen.GetSealTargetRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if to := strings.Join(target.(gen.GetSealTarget200JSONResponse).Destination, "\n"); !strings.Contains(to, "https://uploads2.github.com") {
+		t.Errorf("sealed for\n%s", to)
 	}
 }
 

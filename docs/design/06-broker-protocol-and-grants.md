@@ -1332,7 +1332,8 @@ these: gateway and broker each take them from their manifest of the connector, a
   nothing (finding the secret in an answer) are listed in a test, which fails when one is added.
 - **A slot is checked at its own servers.** The MCP server's own slot has no identity probe, when a credential is stored or
   checked later: the service's API isn't where it was entered for. Such a check says only that the credential is there and
-  not moved.
+  not moved, so the gateway answers with that alone (`slot_check`) and leaves the connection's health as the last probe
+  left it.
 - **It isn't deleted.** Entering it again binds it to the present servers, and a connection that goes back can use it
   again. `kelso-broker connection set`, `upgrade` and `list` say which credential to enter again (`enter_again`), the
   refresh's step-up screen says it before the change, and the gateway's health after it.

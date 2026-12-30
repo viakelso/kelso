@@ -708,6 +708,9 @@ type ClientInterface interface {
 	// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 	// change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
+	// The slot of the connector's MCP server (mcp_sign_in_slot) is never probed: the broker says only whether a
+	// credential is there that was entered for the server the connection uses now. That is slot_check in the answer;
+	// the connection's health stays as the last probe left it.
 	// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 	// is running, the answer is the connection as last checked and the broker is not asked again.
 	// An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
@@ -725,6 +728,9 @@ type ClientInterface interface {
 	// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 	// change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
+	// The slot of the connector's MCP server (mcp_sign_in_slot) is never probed: the broker says only whether a
+	// credential is there that was entered for the server the connection uses now. That is slot_check in the answer;
+	// the connection's health stays as the last probe left it.
 	// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 	// is running, the answer is the connection as last checked and the broker is not asked again.
 	// An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
@@ -4163,6 +4169,9 @@ func (c *Client) NarrowConnectionCeiling(ctx context.Context, connection Connect
 // health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 // change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
+// The slot of the connector's MCP server (mcp_sign_in_slot) is never probed: the broker says only whether a
+// credential is there that was entered for the server the connection uses now. That is slot_check in the answer;
+// the connection's health stays as the last probe left it.
 // A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 // is running, the answer is the connection as last checked and the broker is not asked again.
 // An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
@@ -4190,6 +4199,9 @@ func (c *Client) CheckConnectionWithBody(ctx context.Context, connection Connect
 // health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 // change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
+// The slot of the connector's MCP server (mcp_sign_in_slot) is never probed: the broker says only whether a
+// credential is there that was entered for the server the connection uses now. That is slot_check in the answer;
+// the connection's health stays as the last probe left it.
 // A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 // is running, the answer is the connection as last checked and the broker is not asked again.
 // An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
@@ -19551,6 +19563,9 @@ type ClientWithResponsesInterface interface {
 	// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 	// change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
+	// The slot of the connector's MCP server (mcp_sign_in_slot) is never probed: the broker says only whether a
+	// credential is there that was entered for the server the connection uses now. That is slot_check in the answer;
+	// the connection's health stays as the last probe left it.
 	// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 	// is running, the answer is the connection as last checked and the broker is not asked again.
 	// An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
@@ -19568,6 +19583,9 @@ type ClientWithResponsesInterface interface {
 	// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 	// change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
+	// The slot of the connector's MCP server (mcp_sign_in_slot) is never probed: the broker says only whether a
+	// credential is there that was entered for the server the connection uses now. That is slot_check in the answer;
+	// the connection's health stays as the last probe left it.
 	// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 	// is running, the answer is the connection as last checked and the broker is not asked again.
 	// An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
@@ -33000,6 +33018,9 @@ func (c *ClientWithResponses) NarrowConnectionCeilingWithResponse(ctx context.Co
 // health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 // change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
+// The slot of the connector's MCP server (mcp_sign_in_slot) is never probed: the broker says only whether a
+// credential is there that was entered for the server the connection uses now. That is slot_check in the answer;
+// the connection's health stays as the last probe left it.
 // A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 // is running, the answer is the connection as last checked and the broker is not asked again.
 // An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
@@ -33023,6 +33044,9 @@ func (c *ClientWithResponses) CheckConnectionWithBodyWithResponse(ctx context.Co
 // health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 // change_required when the slot holds no credential, account_mismatch, account_probe_failed) or offline
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
+// The slot of the connector's MCP server (mcp_sign_in_slot) is never probed: the broker says only whether a
+// credential is there that was entered for the server the connection uses now. That is slot_check in the answer;
+// the connection's health stays as the last probe left it.
 // A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 // is running, the answer is the connection as last checked and the broker is not asked again.
 // An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a

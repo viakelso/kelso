@@ -2,28 +2,37 @@ package store
 
 import (
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 )
 
 // Secret is the plaintext of a credential. It can't be read from the credential directly: Credential.SecretFor hands it
 // out for one server and refuses one it wasn't entered for, so a request that skips the comparison has nothing to send.
-type Secret struct{ b []byte }
+//
+// Printing it with fmt never shows the plaintext, with any verb. In a private field of another struct fmt can't call
+// Format and prints what is inside; so that is a function, of which it prints the address. A pointer wouldn't do: for a
+// verb that doesn't fit, such as %s, fmt follows it.
+type Secret struct{ plaintext func() []byte }
 
 // NewSecret wraps a plaintext. It keeps b, which the caller goes on owning.
-func NewSecret(b []byte) Secret { return Secret{b: b} }
+func NewSecret(b []byte) Secret { return Secret{plaintext: func() []byte { return b }} }
 
 // Empty reports whether there is no plaintext.
-func (s Secret) Empty() bool { return len(s.b) == 0 }
+func (s Secret) Empty() bool { return s.plaintext == nil || len(s.plaintext()) == 0 }
 
 // Clear zeroes the plaintext.
-func (s Secret) Clear() { clear(s.b) }
+func (s Secret) Clear() {
+	if s.plaintext != nil {
+		clear(s.plaintext())
+	}
+}
 
 // String never prints the secret.
 func (s Secret) String() string { return "secret{…}" }
 
-// GoString never prints the secret.
-func (s Secret) GoString() string { return s.String() }
+// Format never prints the secret, whatever the verb.
+func (s Secret) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.String()) }
 
 // SecretFor returns the plaintext to be sent to server, an origin as brokerlocal.FenceEntry.Server writes it. Everything
 // that sends a stored credential gets it here, for the server the request itself names. A credential a person typed (a
@@ -33,12 +42,17 @@ func (c Credential) SecretFor(server string) ([]byte, error) {
 	if c.Kind != KindOAuth2 && !slices.Contains(c.Servers, server) {
 		return nil, &Moved{Slot: c.Slot, For: c.Servers, New: []string{server}}
 	}
-	return c.Secret.b, nil
+	return c.SecretUnsent(), nil
 }
 
 // SecretUnsent returns the plaintext for a use that sends it nowhere: finding it in an answer, renewing a sign-in, storing
 // it again. TestWhoReadsSecrets lists every caller.
-func (c Credential) SecretUnsent() []byte { return c.Secret.b }
+func (c Credential) SecretUnsent() []byte {
+	if c.Secret.plaintext == nil {
+		return nil
+	}
+	return c.Secret.plaintext()
+}
 
 // Moved is why a stored credential isn't used: it would go to a server it wasn't entered for. It names servers from the
 // broker's own records, never the credential, so a refusal may carry it (refusal_detail).

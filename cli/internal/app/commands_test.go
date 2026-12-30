@@ -330,6 +330,30 @@ func TestCheckShowsHealthAndWhen(t *testing.T) {
 	}
 }
 
+// The MCP server's own slot isn't tried by a check, and the health beside it is another credential's: the command says so.
+func TestCheckOfASlotThatIsNotTried(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	h.g.Connections = []gen.Connection{{Id: conID, Label: "notes", Connector: "notion", Status: gen.ConnectionStatusActive,
+		Origin: gen.ConnectionOriginTunnel, Scope: gen.ConnectionScopePersonal, Health: gen.ConnectionHealthOk, BrokerGroup: "default"}}
+	code := "change_required"
+	for want, sc := range map[string]gen.ConnectionSlotCheck{
+		"It wasn't tried":                 {State: gen.ConnectionSlotCheckStateStored},
+		"can't be used (change_required)": {State: gen.ConnectionSlotCheckStateUnusable, Code: &code},
+		"the broker could not be reached": {State: gen.ConnectionSlotCheckStateOffline},
+	} {
+		sc.Slot = "mcp"
+		h.g.SlotCheck = &sc
+		if r := h.run("connections", "check", "notes", "--slot", "mcp"); r.code != 0 || !strings.Contains(r.err, want) ||
+			!strings.Contains(r.err, "connection's own credential") {
+			t.Errorf("%s: %d\n%s\n%s", sc.State, r.code, r.out, r.err)
+		}
+	}
+	if r := h.run("connections", "check", "notes"); r.code != 0 || strings.Contains(r.err, "slot") {
+		t.Errorf("another check: %d\n%s", r.code, r.err)
+	}
+}
+
 // A Mattermost system admin's token is a warning on stderr from connections list, show and check; the
 // command still succeeds and stdout carries the result alone.
 func TestConnectionsWarnAboutAnAdminToken(t *testing.T) {
