@@ -10378,6 +10378,7 @@ components:
           - required: [connection]
           - required: [reconnected]
           - required: [account_id]
+          - required: [account_host]
           - required: [account_label]
       properties:
         id: { type: string, pattern: "^cse_[a-z2-7]{26}$", description: "No secret, and proves nothing." }
@@ -10399,6 +10400,7 @@ components:
           - required: [connection]
           - required: [reconnected]
           - required: [account_id]
+          - required: [account_host]
           - required: [account_label]
       properties:
         id: { type: string, pattern: "^cse_[a-z2-7]{26}$", description: "No secret, and proves nothing." }
@@ -10420,6 +10422,7 @@ components:
           - required: [connection]
           - required: [reconnected]
           - required: [account_id]
+          - required: [account_host]
           - required: [account_label]
       properties:
         id: { type: string, pattern: "^cse_[a-z2-7]{26}$", description: "No secret, and proves nothing." }
@@ -10443,7 +10446,7 @@ components:
         user: { $ref: "#/components/schemas/ManagedExternalId" }
         connector: { type: string }
         connection: { $ref: "#/components/schemas/ConnectedAccount" }
-        reconnected: { type: boolean, description: "The account already belonged to a connection of this user, which kept its id." }
+        reconnected: { type: boolean, description: "The account belonged to a connection of this user when the session was completed; that connection kept its id. Also when another session made it a moment before." }
     ConnectSessionFailed:
       type: object
       required: [id, state, user, connector, reason]
@@ -10457,6 +10460,7 @@ components:
           - required: [connection]
           - required: [reconnected]
           - required: [account_id]
+          - required: [account_host]
           - required: [account_label]
       properties:
         id: { type: string, pattern: "^cse_[a-z2-7]{26}$", description: "No secret, and proves nothing." }
@@ -10487,6 +10491,7 @@ components:
           - required: [connection]
           - required: [reconnected]
           - required: [account_id]
+          - required: [account_host]
           - required: [account_label]
       properties:
         id: { type: string, pattern: "^cse_[a-z2-7]{26}$", description: "No secret, and proves nothing." }
@@ -10506,6 +10511,7 @@ components:
           - required: [connection]
           - required: [reconnected]
           - required: [account_id]
+          - required: [account_host]
           - required: [account_label]
       properties:
         id: { type: string, pattern: "^cse_[a-z2-7]{26}$", description: "No secret, and proves nothing." }
@@ -10516,15 +10522,21 @@ components:
           type: string
           enum: [by_person, by_app, superseded, access_ended]
           description: |
-            by_person, "Back" on kelso's page. by_app, the product cancelled it. superseded, a later reconnect of the same
-            connection took its place. access_ended, the workspace, the user or the app no longer allows it.
+            by_person, "Back" on kelso's page. by_app, the product cancelled it. superseded, a newer sign-in of the same user
+            to the same account took its place, whichever was completed first. access_ended, the workspace, the user or the app no longer allows it.
     ConnectedAccount:
       type: object
       required: [id, account_id, account_label, limited]
       description: Only in completed. Before that nothing names the account, because it may be a stranger's.
       properties:
         id: { type: string, pattern: "^con_[a-z2-7]{26}$" }
-        account_id: { type: string, description: "The service's own, stable id of the account." }
+        account_id:
+          type: string
+          description: |
+            The account at the service. It stays the same when the account is connected again. Two connections have the same
+            account if connector, account_host and account_id are all equal, as strings. Opaque: don't take it apart. Where
+            the service names an app's bot instead of a person (notion; slack with a bot), another OAuth app gives another id.
+        account_host: { type: string, description: "The service's server, for a connector whose services people can host themselves, such as gitlab.com. Absent for the others." }
         account_label: { type: string, description: Text from the service; escape it. }
         limited: { type: boolean, description: "The connection may do less than the ceiling allows, because of a limit that belongs to the account." }
     BackupDays:
@@ -10548,7 +10560,8 @@ components:
             no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
             of keys the operator made; for backups see backup_days.
         health: { $ref: "#/components/schemas/ConnectionState", description: "In active: as on GET /v1/connections. Connect the account again on no_access, sign_in_expired and disconnected." }
-        account_id: { type: string }
+        account_id: { type: string, description: "The account at the service; compare it together with connector and account_host, see ConnectedAccount." }
+        account_host: { type: string, description: "The service's server, for a connector whose services people can host themselves, such as gitlab.com. Absent for the others." }
         account_label: { type: string, description: Text from the service; escape it. }
         limited: { type: boolean }
         created_at: { $ref: "#/components/schemas/Time" }

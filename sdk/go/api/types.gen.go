@@ -5570,8 +5570,8 @@ type ConnectSessionCancelled struct {
 	// Id No secret, and proves nothing.
 	Id string `json:"id"`
 
-	// Reason by_person, "Back" on kelso's page. by_app, the product cancelled it. superseded, a later reconnect of the same
-	// connection took its place. access_ended, the workspace, the user or the app no longer allows it.
+	// Reason by_person, "Back" on kelso's page. by_app, the product cancelled it. superseded, a newer sign-in of the same user
+	// to the same account took its place, whichever was completed first. access_ended, the workspace, the user or the app no longer allows it.
 	Reason ConnectSessionCancelledReason `json:"reason"`
 	State  ConnectSessionCancelledState  `json:"state"`
 
@@ -5579,8 +5579,8 @@ type ConnectSessionCancelled struct {
 	User ManagedExternalId `json:"user"`
 }
 
-// ConnectSessionCancelledReason by_person, "Back" on kelso's page. by_app, the product cancelled it. superseded, a later reconnect of the same
-// connection took its place. access_ended, the workspace, the user or the app no longer allows it.
+// ConnectSessionCancelledReason by_person, "Back" on kelso's page. by_app, the product cancelled it. superseded, a newer sign-in of the same user
+// to the same account took its place, whichever was completed first. access_ended, the workspace, the user or the app no longer allows it.
 type ConnectSessionCancelledReason string
 
 // ConnectSessionCancelledState defines model for ConnectSessionCancelled.State.
@@ -5595,7 +5595,7 @@ type ConnectSessionCompleted struct {
 	// Id No secret, and proves nothing.
 	Id string `json:"id"`
 
-	// Reconnected The account already belonged to a connection of this user, which kept its id.
+	// Reconnected The account belonged to a connection of this user when the session was completed; that connection kept its id. Also when another session made it a moment before.
 	Reconnected bool                         `json:"reconnected"`
 	State       ConnectSessionCompletedState `json:"state"`
 
@@ -5734,7 +5734,12 @@ type ConnectSessionState string
 
 // ConnectedAccount Only in completed. Before that nothing names the account, because it may be a stranger's.
 type ConnectedAccount struct {
-	// AccountId The service's own, stable id of the account.
+	// AccountHost The service's server, for a connector whose services people can host themselves, such as gitlab.com. Absent for the others.
+	AccountHost *string `json:"account_host,omitempty"`
+
+	// AccountId The account at the service. It stays the same when the account is connected again. Two connections have the same
+	// account if connector, account_host and account_id are all equal, as strings. Opaque: don't take it apart. Where
+	// the service names an app's bot instead of a person (notion; slack with a bot), another OAuth app gives another id.
 	AccountId string `json:"account_id"`
 
 	// AccountLabel Text from the service; escape it.
@@ -7070,6 +7075,10 @@ type MCPToolList struct {
 
 // ManagedConnection defines model for ManagedConnection.
 type ManagedConnection struct {
+	// AccountHost The service's server, for a connector whose services people can host themselves, such as gitlab.com. Absent for the others.
+	AccountHost *string `json:"account_host,omitempty"`
+
+	// AccountId The account at the service; compare it together with connector and account_host, see ConnectedAccount.
 	AccountId string `json:"account_id"`
 
 	// AccountLabel Text from the service; escape it.

@@ -7308,7 +7308,7 @@ export interface components {
             user: components["schemas"]["ManagedExternalId"];
             connector: string;
             connection: components["schemas"]["ConnectedAccount"];
-            /** @description The account already belonged to a connection of this user, which kept its id. */
+            /** @description The account belonged to a connection of this user when the session was completed; that connection kept its id. Also when another session made it a moment before. */
             reconnected: boolean;
         };
         /** @description Nothing was connected. */
@@ -7348,8 +7348,8 @@ export interface components {
             user: components["schemas"]["ManagedExternalId"];
             connector: string;
             /**
-             * @description by_person, "Back" on kelso's page. by_app, the product cancelled it. superseded, a later reconnect of the same
-             *     connection took its place. access_ended, the workspace, the user or the app no longer allows it.
+             * @description by_person, "Back" on kelso's page. by_app, the product cancelled it. superseded, a newer sign-in of the same user
+             *     to the same account took its place, whichever was completed first. access_ended, the workspace, the user or the app no longer allows it.
              * @enum {string}
              */
             reason: "by_person" | "by_app" | "superseded" | "access_ended";
@@ -7357,8 +7357,14 @@ export interface components {
         /** @description Only in completed. Before that nothing names the account, because it may be a stranger's. */
         ConnectedAccount: {
             id: string;
-            /** @description The service's own, stable id of the account. */
+            /**
+             * @description The account at the service. It stays the same when the account is connected again. Two connections have the same
+             *     account if connector, account_host and account_id are all equal, as strings. Opaque: don't take it apart. Where
+             *     the service names an app's bot instead of a person (notion; slack with a bot), another OAuth app gives another id.
+             */
             account_id: string;
+            /** @description The service's server, for a connector whose services people can host themselves, such as gitlab.com. Absent for the others. */
+            account_host?: string;
             /** @description Text from the service; escape it. */
             account_label: string;
             /** @description The connection may do less than the ceiling allows, because of a limit that belongs to the account. */
@@ -7381,7 +7387,10 @@ export interface components {
             state: "active" | "disabled" | "destruction_pending" | "destroyed";
             /** @description In active: as on GET /v1/connections. Connect the account again on no_access, sign_in_expired and disconnected. */
             health?: components["schemas"]["ConnectionState"];
+            /** @description The account at the service; compare it together with connector and account_host, see ConnectedAccount. */
             account_id: string;
+            /** @description The service's server, for a connector whose services people can host themselves, such as gitlab.com. Absent for the others. */
+            account_host?: string;
             /** @description Text from the service; escape it. */
             account_label: string;
             limited: boolean;

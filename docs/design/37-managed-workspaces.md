@@ -350,7 +350,7 @@ product server → POST …/connect-sessions/{id}/complete {code, user}         
 ```
 
 `connection` names the connection to sign in to again; then only the same account will do. Without it any account is
-taken, and one the user has connected already is [reconnected](#staged-credentials). `state` is the product's own random
+taken, and one the user has connected already is [reconnected](#two-sign-ins-to-one-account). `state` is the product's own random
 value for this browser and has nothing to do with the session's `state`, which says how far it is.
 
 ### What each side must do
@@ -408,7 +408,7 @@ completing a session all answer with the same object:
 | `deadline` | in `created`, `started`, `awaiting_completion` | when this state expires |
 | `url` | only in the answer that creates the session | the link for the browser. It is given once; a lost one means a new session |
 | `reason` | in `failed`, `cancelled` | from the list below |
-| `connection` | only in `completed` | `id`, `account_id` (the service's own, stable id), `account_label` (text from the service, to be escaped), `limited` |
+| `connection` | only in `completed` | `id`, `account_id` and, for some services, `account_host` ([which account it is](#knowing-an-account-again)), `account_label` (text from the service, to be escaped), `limited` |
 | `reconnected` | only in `completed` | whether the account already belonged to a connection of this user, which then kept its id |
 
 ```
@@ -451,7 +451,7 @@ read names it: no session, list of connections, event, log entry or error.
 | `failed` | `kelso_error` | an error of kelso |
 | `cancelled` | `by_person` | "Back" on kelso's page |
 | `cancelled` | `by_app` | the product cancelled it |
-| `cancelled` | `superseded` | a later reconnect of the same connection took its place |
+| `cancelled` | `superseded` | a newer sign-in of the same user to the same account [took its place](#two-sign-ins-to-one-account) |
 | `cancelled` | `access_ended` | the workspace, the user or the app no longer allows it |
 
 The provider's own error is mapped to this list and never passed on, as on the setup page
@@ -490,7 +490,7 @@ one staged credential, and only these transitions, each one transaction at the b
 | Order | Effect | Otherwise |
 |---|---|---|
 | **Stage N** | after the exchange and the identity probe: if N isn't retired and is newer than every generation the slot ever staged, stores it as staged, with a deadline, and retires an earlier staged one | N was staged before: the first answer again, nothing changes; else refused |
-| **Activate N** | if N is staged and its deadline hasn't passed: checks pin, account index and limits again, makes N live and destroys the old live one | N was activated before, even if it has been replaced since: the same answer again; else refused |
+| **Activate N** | if N is staged and its deadline hasn't passed: checks pin, account index and limits again, makes N live and destroys the old live one. If the same user has the account connected by now, N goes to [that connection](#two-sign-ins-to-one-account) | N was activated before, even if it has been replaced since: the same answer again; else refused |
 | **Drop N** | retires N and destroys it if it is staged. If N isn't staged yet, it can't be any more | N was activated: says so, and changes nothing |
 | **Destroy up to N** | retires every generation up to N and destroys the live and the staged credential among them | nothing left: the same answer again |
 
@@ -505,8 +505,7 @@ one staged credential, and only these transitions, each one transaction at the b
 - **Races end at the broker.** Cancelling sends *drop*. If a signed activation arrived first, the session ends
   `completed`; if not, the activation is refused and the session ends `cancelled`. Until the broker answers, the session
   stays `completing`. A suspended or stopped product can't use the connection in either case.
-- **Two reconnects at once:** the later one drops the earlier staged credential, so an old session can't replace a newer
-  sign-in. A refresh that ends after its generation is gone is thrown away.
+- A refresh that ends after its generation is gone is thrown away.
 - A lost answer is harmless: every order can be sent again.
 
 **Reconnecting** stages the new credential next to the live one, which keeps working until activation. A session for a
@@ -515,6 +514,51 @@ after a lost sign-in or in a second tab, and shouldn't have to agree twice. The 
 policy, and the session says `reconnected`. If the account's old credential is still to be destroyed, the broker does
 that first; if it can't, the session fails with `account_busy`. Another user's account is refused, before the credential
 is stored and again at activation, without naming the connection.
+
+#### Two sign-ins to one account
+
+**The newer sign-in always wins**, for new connections and reconnects alike. Newer means the higher generation, which
+the broker gives when the person clicks on kelso's page, not the later `complete`. The broker compares the account with
+the user's connections twice, when it stages a credential and when it activates one, because another session may have
+connected the account in between:
+
+| The same user's connection to the account | At staging | At activation |
+|---|---|---|
+| none | staged for a new connection | a new connection; `reconnected: false` |
+| one, whose sign-ins are all older | staged for that connection. Every older sign-in to the account that is still staged is dropped, and its session ends `cancelled` with `superseded` | goes live in that connection, which keeps its id; `reconnected: true` |
+| one, with a newer sign-in, live or staged | not staged: `cancelled` with `superseded` | dropped: `cancelled` with `superseded`; the connection keeps the newer credential |
+| one that is being destroyed | `failed` with `account_busy`, unless that can be finished first | the same |
+
+So of two sessions for a new connection, both signed in to the same account, the older one completed first makes the
+connection and the newer one reconnects it. Completed the other way round, the newer one makes the connection and the
+older one is superseded. Both orders leave one connection, with the newer credential. If the connection belongs to
+another user, the session ends `failed` with `already_connected`, at staging or at activation.
+
+#### Knowing an account again
+
+A product may want to know an account again after it was disconnected, to keep old links alive. Two connections have the
+same account if `connector`, `account_host` and `account_id` are all equal, as strings. `account_label` is for people and
+may change. `account_host` is the server, for a connector whose services people can host themselves; it is absent for the
+others. `account_id` is opaque: what it is made of differs, and a product must not take it apart.
+
+| Connector | `account_id` | Unique with | With another OAuth app |
+|---|---|---|---|
+| github | the numeric user id | the connector | the same |
+| gitlab | the numeric user id | also `account_host` | the same |
+| google | the account's `sub`, see below | the connector | the same |
+| slack | team and user id | the connector | the same for a person; a bot is the app's own user, so another one |
+| linear | organization and user id | the connector | the same for a person |
+| notion | the id of the integration's bot, not of the person | the connector | **another one**. Notion doesn't say whether signing in again keeps it |
+| atlassian | the user's address in the API: it holds the site, and the user name on Data Center | the connector | tokens only |
+| mattermost | the server's user id | also `account_host` | tokens only |
+| telegram | the bot's numeric id | the connector | tokens only |
+| mail | the login and the IMAP server | the connector | passwords only |
+
+- **What changes an id anyway:** a Slack workspace that joins an Enterprise organization can give its people new ids; an
+  Atlassian site or a user name on Data Center can be renamed. The account then counts as another one.
+- **Google** isn't offered through a connect session before the broker takes `sub` from the userinfo endpoint, which
+  needs the `openid` scope. Today it pins the mail address ([06](06-broker-protocol-and-grants.md#identity-probe)),
+  which can change and can later belong to somebody else.
 
 A compromised gateway can activate without the product. It gains the use of an account a person has just connected,
 within the cap, as it could today ([04](04-threat-model.md#compromised-gateway)).
