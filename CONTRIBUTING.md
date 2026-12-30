@@ -18,9 +18,10 @@ report the difference instead of silently picking one.
 
 ## Setup
 
-You need Go (any version from 1.21; the `toolchain` lines download Go 1.27.5), Node 22 or newer with pnpm 9
-(`corepack enable`), a C compiler for `-race`, and Docker usable without sudo or rootless Podman for the test
-database. No other setup: tools are built from pinned modules in `tools/` into `.bin/`.
+You need GNU make 4.0 or newer (macOS ships 3.81; `make` says what to install), Go (any version from 1.21; the
+`toolchain` lines download Go 1.27.5), Node 22 or newer with pnpm 9 (`corepack enable`), a C compiler for `-race`,
+and Docker usable without sudo or rootless Podman for the test database. No other setup: tools are built from pinned
+modules in `tools/` into `.bin/`.
 
 ```sh
 make tools        # golangci-lint, govulncheck, sqlc, buf, protoc-gen-go(-connect), oapi-codegen, shellcheck, gitleaks
