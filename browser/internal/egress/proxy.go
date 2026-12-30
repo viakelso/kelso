@@ -39,11 +39,17 @@ type Lease interface {
 	Done() <-chan struct{}
 }
 
-// Serve accepts connections from ln until the lease ends or ln fails, and returns when every connection is closed.
+// Serve accepts connections from ln until the lease ends or ln fails, and returns when the port and every
+// connection are closed.
 func (p *Proxy) Serve(ln net.Listener) error {
 	ctx, cancel := context.WithCancel(context.Background())
-	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
-	defer stop()
+	closed := make(chan struct{})
+	context.AfterFunc(ctx, func() {
+		defer close(closed)
+		_ = ln.Close()
+	})
+	// Accept fails a moment before the port is closed. Until then the system goes on taking connections.
+	defer func() { <-closed }()
 	go func() {
 		select {
 		case <-p.Lease.Done():
