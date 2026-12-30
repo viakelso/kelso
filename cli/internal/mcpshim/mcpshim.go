@@ -539,6 +539,8 @@ func transportError(err error) (code, msg string) {
 		err = ue.Err // the http.Client's wrapper is a net.Error whatever it wraps
 	}
 	switch {
+	case errors.Is(err, kelso.ErrSessionEnded): // before ErrSignedOut, which it is too
+		return "session_ended", describe("session_ended")
 	case errors.Is(err, kelso.ErrSignedOut):
 		return "unauthenticated", describe("unauthenticated")
 	case errors.As(err, &oe):
@@ -577,6 +579,8 @@ func describe(code string) string {
 	switch code {
 	case "unauthenticated", "invalid_dpop":
 		return "not signed in to kelso; run `kelso login`"
+	case "session_ended":
+		return "the work session of this kelso login has ended, and only a person can start another one; ask whoever set it up for a new login"
 	case "unavailable":
 		return "cannot reach the kelso gateway"
 	case "rate_limited", "transient":

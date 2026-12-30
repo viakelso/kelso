@@ -238,14 +238,11 @@ func (t *Tracker) showSession(ctx context.Context, q *store.Queries, wsp core.Wo
 	if sc == nil || sc.Session == nil || session == "" || sc.Session.ID != string(session) {
 		return nil
 	}
-	ws, err := q.GetWorkSession(ctx, string(wsp), string(session))
+	now, err := current(ctx, q, wsp, session)
 	if err != nil {
-		if store.IsNotFound(err) {
-			return kelso.New(problem.NotFound, "work session")
-		}
-		return kelso.Wrap(problem.Internal, err, "work session")
+		return err
 	}
-	sc.Session.Taint = string(Max(core.Taint(sc.Session.Taint), normal(core.Taint(ws.Taint))))
+	sc.Session.Taint = string(Max(core.Taint(sc.Session.Taint), now))
 	return nil
 }
 
@@ -282,28 +279,49 @@ func (t *Tracker) RaiseIn(ctx context.Context, q *store.Queries, wsp core.Worksp
 	return t.raise(ctx, q, wsp, session, to, "raise", nil)
 }
 
-// raise raises a session in q's transaction and logs session.tainted when the taint rose.
+// raise raises a session in q's transaction and logs session.tainted when the taint rose. A call that began before an
+// app's session went on in another one (work_sessions.continued_by) still names the old one: the raise goes to both, or
+// the app would write untainted after what it read. The old row's lock is taken first, so a renewal that is continuing
+// the session either copies the raised taint or has named the new session by the time it is read here.
 func (t *Tracker) raise(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, session core.SessionID, to core.Taint,
 	cause string, refs []string) error {
-	before, err := q.LockWorkSessionTaint(ctx, string(wsp), string(session))
-	if err != nil {
-		if store.IsNotFound(err) {
-			return kelso.New(problem.NotFound, "work session")
+	for next := string(session); next != ""; {
+		before, err := q.LockWorkSessionTaint(ctx, string(wsp), next)
+		if err != nil {
+			return sessionErr(err)
 		}
-		return kelso.Wrap(problem.Internal, err, "work session")
+		if err := t.raiseOne(ctx, q, wsp, next, normal(core.Taint(before.Taint)), to, cause, refs); err != nil {
+			return err
+		}
+		next = ""
+		if before.ContinuedBy != nil {
+			next = *before.ContinuedBy
+		}
 	}
-	from := normal(core.Taint(before))
+	return nil
+}
+
+func sessionErr(err error) error {
+	if store.IsNotFound(err) {
+		return kelso.New(problem.NotFound, "work session")
+	}
+	return kelso.Wrap(problem.Internal, err, "work session")
+}
+
+// raiseOne raises one session, whose row is locked and tainted from.
+func (t *Tracker) raiseOne(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, session string, from, to core.Taint,
+	cause string, refs []string) error {
 	if Rank(to) <= Rank(from) {
 		return nil
 	}
-	after, err := q.RaiseWorkSessionTaint(ctx, string(normal(to)), string(wsp), string(session))
+	after, err := q.RaiseWorkSessionTaint(ctx, string(normal(to)), string(wsp), session)
 	if err != nil {
 		return kelso.Wrap(problem.Internal, err, "raise taint")
 	}
 	if t.cfg.Audit == nil || after.Taint == string(from) {
 		return nil
 	}
-	fields := map[string]any{"session": string(session), "from": string(from), "to": after.Taint, "cause": cause}
+	fields := map[string]any{"session": session, "from": string(from), "to": after.Taint, "cause": cause}
 	if len(refs) > 0 {
 		if len(refs) > 100 {
 			refs = refs[:100]
@@ -314,6 +332,20 @@ func (t *Tracker) raise(ctx context.Context, q *store.Queries, wsp core.Workspac
 		Time: t.cfg.Clock.Now(), Fields: fields})
 }
 
+// current returns a session's taint: that of the session it went on in, if it did, which is never lower.
+func current(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, session core.SessionID) (core.Taint, error) {
+	for id := string(session); ; {
+		ws, err := q.GetWorkSession(ctx, string(wsp), id)
+		if err != nil {
+			return "", sessionErr(err)
+		}
+		if ws.ContinuedBy == nil {
+			return normal(core.Taint(ws.Taint)), nil
+		}
+		id = *ws.ContinuedBy
+	}
+}
+
 // Current implements core.TaintTracker.
 func (t *Tracker) Current(ctx context.Context, wsp core.WorkspaceID, session core.SessionID) (core.Taint, error) {
 	if session == "" {
@@ -321,15 +353,9 @@ func (t *Tracker) Current(ctx context.Context, wsp core.WorkspaceID, session cor
 	}
 	var out core.Taint
 	err := t.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
-		ws, err := q.GetWorkSession(ctx, string(wsp), string(session))
-		if err != nil {
-			if store.IsNotFound(err) {
-				return kelso.New(problem.NotFound, "work session")
-			}
-			return kelso.Wrap(problem.Internal, err, "work session")
-		}
-		out = normal(core.Taint(ws.Taint))
-		return nil
+		var err error
+		out, err = current(ctx, q, wsp, session)
+		return err
 	})
 	return out, err
 }

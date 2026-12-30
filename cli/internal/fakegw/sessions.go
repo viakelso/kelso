@@ -89,23 +89,36 @@ func (g *Gateway) joinSession(family, session string) gen.OauthTokenResponseObje
 	if !known || creator != family {
 		return oauthRefusal{status: http.StatusBadRequest, code: "invalid_request", desc: "kelso_session: outside the lineage"}
 	}
-	for _, ws := range g.Sessions {
-		if ws.Id == session && (ws.ClosedAt != nil || !g.now().Before(ws.ExpiresAt)) {
-			return oauthRefusal{status: http.StatusConflict, code: "session_ended", desc: "kelso_session"}
-		}
+	if g.sessionOver(session) {
+		return oauthRefusal{status: http.StatusConflict, code: "session_ended", desc: "kelso_session"}
 	}
 	return nil
+}
+
+// sessionOver reports whether a session the fake created was closed or has expired. g.mu is held.
+func (g *Gateway) sessionOver(session string) bool {
+	for _, ws := range g.Sessions {
+		if ws.Id == session {
+			return ws.ClosedAt != nil || !g.now().Before(ws.ExpiresAt)
+		}
+	}
+	return false
 }
 
 // oauthRefusal is an OAuth error with a status and description the generated responses don't cover (409).
 type oauthRefusal struct {
 	status     int
 	code, desc string
+	cause      string // the member code, beside the standard error
 }
 
 func (o oauthRefusal) VisitOauthTokenResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(o.status)
-	return json.NewEncoder(w).Encode(map[string]string{"error": o.code, "error_description": o.desc})
+	body := map[string]any{"error": o.code, "error_description": o.desc}
+	if o.cause != "" {
+		body["code"], body["can_pass"] = o.cause, false
+	}
+	return json.NewEncoder(w).Encode(body)
 }

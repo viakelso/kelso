@@ -112,6 +112,7 @@ func (s *Service) spendActor(ctx context.Context, q *store.Queries, wsp ids.Work
 //     DPoP-bound token can't be exchanged; for an unbound subject it is by the agent's key;
 //   - scopes, connections, ops, IP prefixes and the expiry may only narrow (refused otherwise), agents never get
 //     admin or deciding scopes, and the chain stays within MaxChainLen;
+//   - the subject's work session is open, whatever session is asked for (checkExchangeSession);
 //   - the work session follows the rules of 05 Work sessions (resolveSession).
 func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req core.TokenRequest) (core.TokenResult, error) {
 	if req.SubjectTokenType != TokenTypeAccess || req.SubjectToken == "" {
@@ -192,7 +193,13 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 			return asOAuth(err)
 		}
 		leaf := l.leaf()
-		if !tokenMatchesFamily(subj, l) {
+		ws, err := s.enterSession(ctx, q, l)
+		if err != nil {
+			return asOAuth(err)
+		}
+		if ok, err := tokenMatchesFamily(ctx, q, subj, l); err != nil {
+			return asOAuth(err)
+		} else if !ok {
 			return oauthErr("invalid_grant", "subject_token")
 		}
 		if core.Level(leaf.Level) != core.LevelStandard {
@@ -222,6 +229,9 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		}
 		if disabled {
 			return asOAuth(errUserDisabled)
+		}
+		if err := s.checkExchangeSession(ctx, l, ws); err != nil {
+			return err
 		}
 		if err := s.spendActor(ctx, q, wsp, actor); err != nil {
 			return err
@@ -358,7 +368,13 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 			return asOAuth(err)
 		}
 		leaf := l.leaf()
-		if !tokenMatchesFamily(subj, l) {
+		ws, err := s.enterSession(ctx, q, l)
+		if err != nil {
+			return asOAuth(err)
+		}
+		if ok, err := tokenMatchesFamily(ctx, q, subj, l); err != nil {
+			return asOAuth(err)
+		} else if !ok {
 			return oauthErr("invalid_grant", "subject_token")
 		}
 		if core.Level(leaf.Level) != core.LevelStandard {
@@ -377,6 +393,9 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		}
 		if disabled {
 			return asOAuth(errUserDisabled)
+		}
+		if err := s.checkExchangeSession(ctx, l, ws); err != nil {
+			return err
 		}
 		served := resourceScopes(aud, s.issuer)
 		scopes := reqScopes
@@ -629,9 +648,7 @@ func (s *Service) joinSession(ctx context.Context, q *store.Queries, r sessionRe
 		return kelso.New(problem.SessionEnded, "kelso_session")
 	}
 	if taint != "" && taint != core.TaintNone {
-		if _, err := q.RaiseWorkSessionTaint(ctx, string(taint), string(r.wsp), id); err != nil {
-			return kelso.Wrap(problem.Internal, err, "")
-		}
+		return raiseSession(ctx, q, r.wsp, id, taint)
 	}
 	return nil
 }

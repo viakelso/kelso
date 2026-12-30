@@ -210,6 +210,20 @@ RETURNING *;
 -- name: GetWorkSession :one
 SELECT * FROM work_sessions WHERE workspace_id = @workspace_id AND id = @id;
 
+-- name: LockWorkSession :one
+-- The session, with its row locked for the transaction: two renewals that would continue it do so one after the other,
+-- and a concurrent taint raise is either in the row read here or follows continued_by.
+SELECT * FROM work_sessions WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
+
+-- name: ContinueWorkSession :execrows
+-- Records that a session goes on in another one, once, and never for a closed session.
+UPDATE work_sessions SET continued_by = @continued_by::text
+WHERE workspace_id = @workspace_id AND id = @id AND continued_by IS NULL AND closed_at IS NULL;
+
+-- name: MoveFamilySession :execrows
+UPDATE token_families SET wsid = @wsid::text
+WHERE workspace_id = @workspace_id AND id = @id AND revoked_at IS NULL;
+
 -- name: TouchWorkSession :exec
 -- Records activity at most once per interval: only rows last touched before @before are written.
 UPDATE work_sessions SET last_active_at = @now

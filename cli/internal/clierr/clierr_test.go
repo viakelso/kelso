@@ -48,6 +48,7 @@ func TestLocalErrors(t *testing.T) {
 	for err, want := range map[error]string{
 		&argv.UsageError{Msg: "x"}:                             "usage",
 		fmt.Errorf("w: %w", kelso.ErrSignedOut):                "unauthenticated",
+		fmt.Errorf("w: %w", kelso.ErrSessionEnded):             "session_ended",
 		kelso.ErrDeviceDenied:                                  "access_denied",
 		&kelso.OAuthError{Code: "invalid_grant"}:               "invalid_grant",
 		context.DeadlineExceeded:                               "timeout",

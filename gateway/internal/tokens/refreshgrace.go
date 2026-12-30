@@ -125,6 +125,10 @@ func (s *Service) graceRetry(ctx context.Context, wsp ids.WorkspaceID, req core.
 		if leaf.DpopJkt == nil || pr.jkt != *leaf.DpopJkt || req.ClientID != deref(leaf.ClientID) || appClient(ctx, l) != nil {
 			return nil
 		}
+		// The rotation's tokens are of no use once the session was closed. A refusal, not reuse: the client did nothing wrong.
+		if err := s.checkRenewalSession(ctx, q, l); err != nil {
+			return err
+		}
 		ok = true
 		return s.appendAudit(ctx, q, wsp, "token.refresh_retried", map[string]any{"family": family, "refresh_token": id})
 	})

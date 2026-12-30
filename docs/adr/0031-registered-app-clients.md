@@ -37,7 +37,8 @@ shortcut that R4 would have to break.
    sign-in and a confirmation in the tenant's method, then a consent page that lists the scopes and the connections
    the app may use, with the user able to untick connections. The access token's subject is the user and its `act`
    names the app, so policy can match `principal.app` and the audit log says "app X for user Y". The family gets a
-   new work session. *Extended by
+   new work session, which goes on in another one when it ends by time
+   ([ADR-0063](0063-an-app-outlives-its-work-session.md)). *Extended by
    [27 Connection grant rules](../design/27-platforms-and-tenancy.md#connection-grant-rules-for-apps):* the consent
    may hold rules for connections the user adds later, and the user adds or removes one connection without a new
    consent; the app's families follow the consent's connections at once.

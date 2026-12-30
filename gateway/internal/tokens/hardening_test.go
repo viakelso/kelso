@@ -704,3 +704,55 @@ func TestTopLevelClientsAreTheDeviceBoundOnes(t *testing.T) {
 		t.Fatalf("top-level clients: %v", got)
 	}
 }
+
+// That a work session ended is the holder's business: a bearer client, which proves nothing, gets the bare refusal, and one
+// with a key gets the cause.
+func TestEndedSessionIsNamedOnlyToAProvenClient(t *testing.T) {
+	e := setup(t, func(c *tokens.Config) {
+		c.Clients = append(tokens.DefaultClients(), tokens.Client{ID: "legacy-mcp", Grants: []string{tokens.GrantDeviceCode, tokens.GrantRefreshToken}, AllowBearer: true})
+	})
+	g, err := e.svc.DeviceAuthorization(e.ctx, e.wsp, core.DeviceAuthorizationRequest{ClientID: "legacy-mcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.approve(e.owner, g.UserCode); err != nil {
+		t.Fatal(err)
+	}
+	bearer, err := e.svc.Token(e.ctx, e.wsp, e.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantDeviceCode, ClientID: "legacy-mcp", DeviceCode: g.DeviceCode}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := tokenstest.NewEd25519()
+	proven := e.login(e.owner, k, "ops:read")
+	for name, tc := range map[string]struct {
+		tok    core.TokenResult
+		key    *tokenstest.Key
+		client string
+		cause  problem.Code
+	}{"bearer": {bearer, nil, "legacy-mcp", ""}, "with a key": {proven, k, "kelso-cli", problem.SessionEnded}} {
+		ws, err := e.svc.CreateSession(e.ctx, e.web(e.owner), core.SessionRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rt, _, err := tokens.ParseSecret(tokens.KindRefresh, tc.tok.RefreshToken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var row store.RefreshToken
+		if err := e.st.WithWorkspace(e.ctx, e.wsp, func(q *store.Queries) (err error) {
+			row, err = q.GetRefreshToken(e.ctx, string(e.wsp), rt)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		storetest.SetFamilySession(t, e.db, row.FamilyID, string(ws.ID))
+		if err := e.svc.CloseSession(e.ctx, e.web(e.owner), ws.ID); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		_, err = e.svc.Token(e.ctx, e.wsp, e.tokenReq(tc.key, core.TokenRequest{GrantType: tokens.GrantRefreshToken, ClientID: tc.client, RefreshToken: tc.tok.RefreshToken}))
+		var oe *core.OAuthError
+		if !errors.As(err, &oe) || oe.Code != "invalid_grant" || oe.Problem != tc.cause || (oe.CanPass != nil) != (tc.cause != "") {
+			t.Errorf("%s: %+v", name, err)
+		}
+	}
+}

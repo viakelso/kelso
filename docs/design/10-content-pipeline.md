@@ -451,7 +451,8 @@ repositories (a search, notifications, a watch), an attacker's issue on their ow
 ### Taint
 
 - `taint: base` after reading any field from an untrusted author. `high` after any `high` or `blocked` field.
-- Taint never decreases within a work session, and child sessions inherit it. Agents can't start fresh sessions,
+- Taint never decreases within a work session, and child sessions inherit it. So does the session an app's goes on in when
+  it ends by time ([05](05-identity-and-tokens.md#an-apps-session-goes-on)). Agents can't start fresh sessions,
   and families can start tainted ([05](05-identity-and-tokens.md#work-sessions)).
 - The **taint gate** is in the policy engine ([07](07-policy-model.md#taint-gate)): outward (`public_sink`) writes
   in tainted sessions need approval; raw and tier-2 writes are denied. It applies where the protection against

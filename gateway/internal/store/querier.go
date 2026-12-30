@@ -436,6 +436,8 @@ type Querier interface {
 	// The value an approval releases and the connection's screening configuration, for the approver's preview: read
 	// without locks (a view never waits for an execution).
 	ContentReleasePreview(ctx context.Context, workspaceID string, approvalID string) ([]ContentReleasePreviewRow, error)
+	// Records that a session goes on in another one, once, and never for a closed session.
+	ContinueWorkSession(ctx context.Context, continuedBy string, workspaceID string, iD string) (int64, error)
 	// Active users holding a role workspace-wide (14 Roles: there is at least one owner).
 	CountActiveRoleHolders(ctx context.Context, workspaceID string, roleName string) (int64, error)
 	// Open requests (pending or approved and not expired) of the workspace; and of one DPoP key, or without a key of one
@@ -739,9 +741,13 @@ type Querier interface {
 	// tokens.sql); these are the reader sessions and the read-taint record.
 	// Serialises the creation of one family's reader session within the transaction (a row lock on the family).
 	LockReaderSession(ctx context.Context, workspaceID string, familyID string) error
+	// The session, with its row locked for the transaction: two renewals that would continue it do so one after the other,
+	// and a concurrent taint raise is either in the row read here or follows continued_by.
+	LockWorkSession(ctx context.Context, workspaceID string, iD string) (WorkSession, error)
 	// The session's taint, with its row locked for the transaction: a raise reads the old value and logs the change
-	// once, even when two reads raise the same session concurrently.
-	LockWorkSessionTaint(ctx context.Context, workspaceID string, iD string) (string, error)
+	// once, even when two reads raise the same session concurrently. With it the session this one went on in: a raise goes
+	// there too.
+	LockWorkSessionTaint(ctx context.Context, workspaceID string, iD string) (LockWorkSessionTaintRow, error)
 	// Serializes rotations of one workspace and purpose until the end of the transaction. A row lock isn't enough: the
 	// rows change status under it, and READ COMMITTED re-checks the WHERE clause against the new version.
 	LockWorkspaceKeyPurpose(ctx context.Context, workspaceID string, purpose string) error
@@ -785,6 +791,7 @@ type Querier interface {
 	// (none: every member of the workspace may use it), whether the user is one of them (by user or by a role the user
 	// holds workspace-wide), and whether the user is an active member of the workspace.
 	MemberVisibility(ctx context.Context, userID string, workspaceID string, connectionID string) ([]MemberVisibilityRow, error)
+	MoveFamilySession(ctx context.Context, wsid string, workspaceID string, iD string) (int64, error)
 	// Replaces a family's own constraints and scopes (the caller checked they only narrow) and bumps the constraints
 	// version, so tokens carrying the old cv are recognisable.
 	NarrowTokenFamily(ctx context.Context, constraints json.RawMessage, scopes []string, workspaceID string, iD string) (int64, error)

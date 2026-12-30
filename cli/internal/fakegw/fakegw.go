@@ -155,6 +155,7 @@ type Gateway struct {
 	Exchanges       []Exchange          // granted token exchanges
 	Sessions        []gen.WorkSession   // work sessions created (POST /v1/sessions)
 	sessionFamily   map[string]string   // the family that created each session (sessions.go)
+	familySession   map[string]string   // the session each exchanged family joined
 	DeviceScopes    []string            // the scope of each device authorization request
 	Authorizations  []gen.OauthAuthorizeParams
 	codes           map[string]*authCode
@@ -632,6 +633,9 @@ func (g *Gateway) OauthToken(ctx context.Context, req gen.OauthTokenRequestObjec
 		if r.jkt != jkt {
 			return tokenErr("invalid_dpop_proof"), nil
 		}
+		if g.sessionOver(g.familySession[r.family]) { // the renewal is refused, the token stays unused (05 Work sessions)
+			return oauthRefusal{status: http.StatusBadRequest, code: "invalid_grant", desc: "session ended", cause: "session_ended"}, nil
+		}
 		if r.used {
 			g.families[r.family] = true // reuse of a rotated refresh token revokes the family (05)
 			return tokenErr("invalid_grant"), nil
@@ -750,7 +754,12 @@ func (g *Gateway) exchange(jkt, resource string, f *gen.OauthTokenFormdataReques
 		Constraints: deref(f.KelsoConstraints), Session: deref(f.KelsoSession), Taint: taint,
 	})
 	g.n++
-	resp, _ := g.issue(actor.JKT, resource, fmt.Sprintf("fam_%d", g.n))
+	fam := fmt.Sprintf("fam_%d", g.n)
+	if g.familySession == nil {
+		g.familySession = map[string]string{}
+	}
+	g.familySession[fam] = deref(f.KelsoSession)
+	resp, _ := g.issue(actor.JKT, resource, fam)
 	return resp
 }
 

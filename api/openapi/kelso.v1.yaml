@@ -1178,7 +1178,7 @@ paths:
                   maxItems: 100
                   description: Connection labels the agent may use. Absent - every connection the user can use.
                   items: { type: string, maxLength: 63 }
-                ttl: { type: string, description: "Go duration, 1m to 720h: the login ends then, used or not." }
+                ttl: { type: string, description: "Go duration, 1m to 720h: the login ends then, used or not. Its work session may end it sooner: after a day without use, and after 7 days." }
                 scopes:
                   type: array
                   maxItems: 16
@@ -6359,8 +6359,9 @@ components:
         code:
           allOf: [{ $ref: "#/components/schemas/ErrorCode" }]
           description: >-
-            The cause, when it has a stable code of its own beside the standard error (user_disabled, and for a managing
-            app every cause of 37 Refusals). Only a client that has proven who it is gets it.
+            The cause, when it has a stable code of its own beside the standard error (user_disabled; session_ended with
+            invalid_grant, when the work session is over and doesn't go on; and for a managing app every cause of 37
+            Refusals). Only a client that has proven who it is gets it.
         detail: { type: string, description: "With code, as in Problem.detail: for assertion_invalid the claim, for ceiling_denied the scope." }
         can_pass:
           type: boolean

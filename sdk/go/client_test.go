@@ -134,6 +134,12 @@ func (a *as) serve(w http.ResponseWriter, r *http.Request) {
 			ok := rt == a.refresh && !a.used[rt]
 			a.used[rt] = true
 			a.mu.Unlock()
+			if rt == "rt-ended" {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"session ended","code":"session_ended","can_pass":false}`))
+				return
+			}
 			if !ok {
 				oauthErr(w, "invalid_grant")
 				return
@@ -295,6 +301,20 @@ func TestRefusedRefreshMeansSignedOut(t *testing.T) {
 	}
 	c2 := newClient(t, a, NewMemoryTokenStore(nil))
 	if _, err := c2.accessToken(t.Context(), ResourceAPI, false); !errors.Is(err, ErrSignedOut) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// Signing in again is no help to a client whose work session is over, so it learns that apart. Code that knows only
+// ErrSignedOut still takes it for that.
+func TestEndedSessionIsToldApart(t *testing.T) {
+	a := newAS(t)
+	c := newClient(t, a, NewMemoryTokenStore(&Tokens{Refresh: "rt-ended"}))
+	if _, err := c.accessToken(t.Context(), ResourceAPI, false); !errors.Is(err, ErrSessionEnded) || !errors.Is(err, ErrSignedOut) {
+		t.Fatalf("err = %v", err)
+	}
+	c = newClient(t, a, NewMemoryTokenStore(&Tokens{Refresh: "rt-unknown"}))
+	if _, err := c.accessToken(t.Context(), ResourceAPI, false); errors.Is(err, ErrSessionEnded) {
 		t.Fatalf("err = %v", err)
 	}
 }

@@ -387,7 +387,8 @@ func (s *Service) GetSession(ctx context.Context, p core.Principal, id core.Sess
 	return out, asKelso(err)
 }
 
-// CloseSession implements core.TokenAdmin. Closing narrows, so a session (or token) in the lineage suffices.
+// CloseSession implements core.TokenAdmin. Closing narrows, so a session (or token) in the lineage suffices. It closes the
+// sessions this one went on in too: whoever names an app's earlier session means to end its access, not a part of it.
 func (s *Service) CloseSession(ctx context.Context, p core.Principal, id core.SessionID) error {
 	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
 		ws, err := s.visibleSession(ctx, q, p, id)
@@ -395,13 +396,24 @@ func (s *Service) CloseSession(ctx context.Context, p core.Principal, id core.Se
 			return err
 		}
 		now := s.now()
-		if _, err := q.CloseWorkSession(ctx, &now, string(p.Workspace), ws.ID); err != nil {
-			if store.IsNotFound(err) {
-				return nil // already closed
+		for next := &ws.ID; next != nil; {
+			// The update waits for a renewal that is continuing the session, and returns the row with continued_by.
+			closed, err := q.CloseWorkSession(ctx, &now, string(p.Workspace), *next)
+			switch {
+			case store.IsNotFound(err): // already closed
+				if closed, err = q.GetWorkSession(ctx, string(p.Workspace), *next); err != nil {
+					return kelso.Wrap(problem.Internal, err, "")
+				}
+			case err != nil:
+				return kelso.Wrap(problem.Internal, err, "")
+			default:
+				if err := s.appendAudit(ctx, q, p.Workspace, "session.closed", map[string]any{"session": closed.ID, "by": string(p.ID)}); err != nil {
+					return err
+				}
 			}
-			return kelso.Wrap(problem.Internal, err, "")
+			next = closed.ContinuedBy
 		}
-		return s.appendAudit(ctx, q, p.Workspace, "session.closed", map[string]any{"session": ws.ID, "by": string(p.ID)})
+		return nil
 	})
 	return asKelso(err)
 }

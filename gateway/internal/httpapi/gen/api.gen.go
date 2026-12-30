@@ -7639,7 +7639,7 @@ type OAuthError struct {
 	// CanPass With code: whether the same request may succeed later as it is. Keep the refresh token while it is true.
 	CanPass *bool `json:"can_pass,omitempty"`
 
-	// Code The cause, when it has a stable code of its own beside the standard error (user_disabled, and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it.
+	// Code The cause, when it has a stable code of its own beside the standard error (user_disabled; session_ended with invalid_grant, when the work session is over and doesn't go on; and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it.
 	Code *ErrorCode `json:"code,omitempty"`
 
 	// Detail With code, as in Problem.detail: for assertion_invalid the claim, for ceiling_denied the scope.
@@ -9787,7 +9787,7 @@ type CreateAgentLoginJSONBody struct {
 	Resources *[]CreateAgentLoginJSONBodyResources `json:"resources,omitempty"`
 	Scopes    *[]string                            `json:"scopes,omitempty"`
 
-	// Ttl Go duration, 1m to 720h: the login ends then, used or not.
+	// Ttl Go duration, 1m to 720h: the login ends then, used or not. Its work session may end it sooner: after a day without use, and after 7 days.
 	Ttl string `json:"ttl"`
 }
 

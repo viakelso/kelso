@@ -908,7 +908,7 @@ func (q *Queries) AppUpsertConsent(ctx context.Context, arg AppUpsertConsentPara
 }
 
 const childParentSession = `-- name: ChildParentSession :one
-SELECT workspace_id, id, root_principal_id, creator_family_id, parent_session_id, taint, conf_max, created_at, last_active_at, expires_at, closed_at, creator_principal_id FROM work_sessions WHERE workspace_id = $1 AND id = $2 FOR SHARE
+SELECT workspace_id, id, root_principal_id, creator_family_id, parent_session_id, taint, conf_max, created_at, last_active_at, expires_at, closed_at, creator_principal_id, continued_by FROM work_sessions WHERE workspace_id = $1 AND id = $2 FOR SHARE
 `
 
 // A child session's parent, read FOR SHARE: a taint raise on it waits for the child, or the child sees it.
@@ -928,6 +928,7 @@ func (q *Queries) ChildParentSession(ctx context.Context, workspaceID string, iD
 		&i.ExpiresAt,
 		&i.ClosedAt,
 		&i.CreatorPrincipalID,
+		&i.ContinuedBy,
 	)
 	return i, err
 }

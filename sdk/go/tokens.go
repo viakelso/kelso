@@ -3,6 +3,7 @@ package kelso
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -50,6 +51,18 @@ type TokenStore interface {
 
 // ErrSignedOut is returned when there are no tokens, or the refresh token was refused; the user signs in again.
 var ErrSignedOut = errors.New("kelso: not signed in")
+
+// ErrSessionEnded is the ErrSignedOut of a client whose work session is over, such as an agent that made no request for
+// a day. Signing in again doesn't bring it back: a person gives the agent a new login, or connects the app again.
+var ErrSessionEnded = fmt.Errorf("%w: its work session has ended", ErrSignedOut)
+
+// signedOut is the error for a refresh token the gateway refused for good.
+func signedOut(e *OAuthError) error {
+	if e.Cause == "session_ended" {
+		return ErrSessionEnded
+	}
+	return ErrSignedOut
+}
 
 // MemoryTokenStore is a TokenStore for one process (tests, short-lived programs).
 type MemoryTokenStore struct {

@@ -99,6 +99,8 @@ func from(err error, method string) *Error {
 			e.Status = info.Status
 		}
 		return e
+	case errors.Is(err, kelso.ErrSessionEnded): // before ErrSignedOut, which it is too
+		return New(string(problem.SessionEnded), ExitDenied, "the work session of this login has ended", hintFor(string(problem.SessionEnded)))
 	case errors.Is(err, kelso.ErrSignedOut):
 		return New("unauthenticated", ExitDenied, "not signed in", "run `kelso login`")
 	case errors.Is(err, kelso.ErrDeviceDenied):
@@ -277,6 +279,8 @@ func hintFor(code string) string {
 	switch code {
 	case "unauthenticated", "invalid_dpop":
 		return "run `kelso login`"
+	case "session_ended":
+		return "only a person can start another one; ask whoever set this up for a new login"
 	case "not_found":
 		return "`kelso connections list` and `kelso ops list` show what this token can see"
 	case "step_up_required":

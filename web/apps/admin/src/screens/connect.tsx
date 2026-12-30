@@ -168,7 +168,6 @@ const ttls = [
   { value: "8h", label: "8 hours" },
   { value: "24h", label: "1 day" },
   { value: "168h", label: "7 days" },
-  { value: "720h", label: "30 days" },
 ];
 const defaultScopes = ["ops:read", "ops:write", "catalog:read", "approvals:wait"];
 const optionalScopes = ["http:raw", "graphql:raw", "events:read", "events:watch", "content:release"];
@@ -282,7 +281,7 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
             <p className="mt-1 text-xs text-muted-foreground">Policy still decides each call, and asks you for approval where it says so. An agent can never decide approvals or change settings.</p>
           </fieldset>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Login ends after" htmlFor="agent-ttl" hint="It stops working then, used or not.">
+            <Field label="Login ends after" htmlFor="agent-ttl" hint="It stops working then, used or not, and sooner after a day without use.">
               <Select id="agent-ttl" value={ttl} onChange={(e) => setTTL(e.target.value)}>
                 {ttls.map((t) => (
                   <option key={t.value} value={t.value}>

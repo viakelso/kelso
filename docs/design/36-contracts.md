@@ -196,11 +196,17 @@ without `profile.json` reads as a login profile.
 `config.toml` decodes to `api/schemas/cli-config.v1.json`; unknown and duplicate keys are refused. The schema's
 description lists the rules JSON Schema can't state.
 
-**Joining a work session.** A token exchange that names `kelso_session` is checked for lineage first: a session that is
+**Joining a work session.** If the presented token's own session has ended, the exchange is refused as a renewal is
+(below), whatever `kelso_session` names. Otherwise a session it names is checked for lineage first: a session that is
 unknown or outside the caller's lineage is `invalid_request`. One that ended, expired or went idle inside the lineage is
 `session_ended` (409). A registered app joins no session: for its own token every session but the token's own is
 `invalid_scope`, whether it exists or not, and for an agent it starts, a session named by id is `invalid_request`
 ([05](05-identity-and-tokens.md#work-sessions)).
+
+**Renewing after a work session.** A request in an ended session is 401 `unauthenticated`, detail `session ended`. A
+renewal is `invalid_grant`, with `code: session_ended` and `can_pass: false` for a client that proved who it is, unless the
+session is an app's that ended by time: then the renewal succeeds in another session, and `kelso_session` in the answer
+names it ([13](13-public-api-and-integrations.md#when-an-apps-access-ends)).
 
 ## Event ids and item references
 

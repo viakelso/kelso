@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Date: 2026-12-05
-- Related: [05 work sessions](../design/05-identity-and-tokens.md#work-sessions)
+- Related: [05 work sessions](../design/05-identity-and-tokens.md#work-sessions); extended by
+  [ADR-0063](0063-an-app-outlives-its-work-session.md) (an app's session goes on)
 
 ## Context
 
