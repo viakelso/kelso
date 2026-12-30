@@ -519,7 +519,15 @@ func (s *Server) WaitApproval(ctx context.Context, req gen.WaitApprovalRequestOb
 	if s.cfg.Results != nil {
 		switch a.Status {
 		case core.ApprovalExecuted, core.ApprovalFailed, core.ApprovalUnknown:
-			if resp, rerr, ok := s.cfg.Results.For(ctx, p.Workspace, p, a); ok {
+			var ended error // what the wait said, asked again as the last step
+			resp, rerr, ok := s.cfg.Results.For(ctx, p.Workspace, p, a, func(ctx context.Context) error {
+				_, _, ended = s.cfg.Approvals.Wait(ctx, p, id, 0)
+				return ended
+			})
+			if ended != nil {
+				return nil, ended
+			}
+			if ok {
 				if rerr != nil {
 					pr := problemOf(rerr)
 					out.Problem = &pr

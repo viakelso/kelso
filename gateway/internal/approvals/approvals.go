@@ -159,6 +159,9 @@ type Config struct {
 	// Sessions reads the web session a family-less request came from, at execution (web sessions are identity-side
 	// rows). nil: such a request's session counts as ended, and its execution is refused.
 	Sessions core.WebSessions
+	// Recording reports whether this gateway is still recording the end of the approval's call (pipeline Results.Recording);
+	// it is asked after the approval was read. nil: never.
+	Recording func(core.WorkspaceID, core.ApprovalID) bool
 	// Access follows the caller of a Wait that has to wait; nil: such a call is refused.
 	Access core.AccessWatcher
 	// Clients verifies a client app's signed decisions (35 Client approvals; the apps registry). nil: no app may

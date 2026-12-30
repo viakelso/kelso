@@ -46,7 +46,7 @@ func TestResultsFor(t *testing.T) {
 		"an app on a device":  {core.Principal{ID: "dev_b", Kind: ids.KindDevice, Chain: chain("usr_a", "dev_b"), App: "app_x"}, false},
 		"root's device again": {core.Principal{ID: "dev_b", Kind: ids.KindDevice, Chain: chain("usr_a", "dev_b")}, true},
 	} {
-		resp, err, ok := r.For(t.Context(), wsp, c.p, a)
+		resp, err, ok := r.For(t.Context(), wsp, c.p, a, nil)
 		if err != nil || ok != c.want || (ok && resp.Call != "call_a") {
 			t.Errorf("%s: %v %v %+v", name, ok, err, resp)
 		}
@@ -56,13 +56,13 @@ func TestResultsFor(t *testing.T) {
 	}
 	in := core.Approval{ID: "apr_b", Requester: agent.Chain, Session: "ses_a", Op: core.InternalOpPrefix + "content.release@1"}
 	r.put(wsp, in.ID, CallResponse{Call: "call_b"}, nil, false)
-	if _, _, ok := r.For(t.Context(), wsp, core.Principal{ID: "dev_b", Kind: ids.KindDevice, Chain: chain("usr_a", "dev_b")}, in); ok {
+	if _, _, ok := r.For(t.Context(), wsp, core.Principal{ID: "dev_b", Kind: ids.KindDevice, Chain: chain("usr_a", "dev_b")}, in, nil); ok {
 		t.Fatal("the root read an internal op's value")
 	}
-	if _, _, ok := r.For(t.Context(), wsp, agent, in); !ok {
+	if _, _, ok := r.For(t.Context(), wsp, agent, in, nil); !ok {
 		t.Fatal("the session the release raised did not get its value")
 	}
-	if _, _, ok := r.For(t.Context(), wsp, agent, in); ok {
+	if _, _, ok := r.For(t.Context(), wsp, agent, in, nil); ok {
 		t.Fatal("an internal op's value was handed out twice")
 	}
 }
@@ -175,42 +175,31 @@ func TestResultsBeingReadCount(t *testing.T) {
 	}
 }
 
-// A waiter that sees the approval's end before the result is stored waits for it, instead of hearing that there is none.
-// It holds nothing up: it goes on when the result comes, when it is known not to come, and when its own request ends.
-func TestResultsWaitForTheirCall(t *testing.T) {
-	const wsp, id = core.WorkspaceID("wsp_a"), core.ApprovalID("apr_a")
-	p := core.Principal{ID: "usr_a", Kind: ids.KindUser, Chain: core.Chain{IDs: []core.PrincipalID{"usr_a"}}}
-	a := core.Approval{ID: id, Requester: p.Chain, Op: "github.issue.create@1"}
-	for name, stored := range map[string]bool{"stored": true, "not coming": false} {
+// The access is asked last. When it has ended by then, nothing is handed out, and nothing is used up: a value that is
+// released once is still there for whoever may have it.
+func TestResultsAskForTheAccessLast(t *testing.T) {
+	const wsp = core.WorkspaceID("wsp_a")
+	p := core.Principal{ID: "usr_a", Kind: ids.KindUser, Chain: core.Chain{IDs: []core.PrincipalID{"usr_a"}}, Session: "ses_b"}
+	refused := kelso.New(problem.Unauthenticated, "")
+	for name, a := range map[string]core.Approval{
+		"a call's result": {ID: "apr_a", Requester: p.Chain, Session: "ses_a", Op: "github.issue.create@1"},
+		"a value once":    {ID: "apr_b", Requester: p.Chain, Session: "ses_b", Op: core.InternalOpPrefix + "content.release@1"},
+	} {
+		tr := &fakes.Taints{}
 		r := NewResults(nil, 0, 0)
-		done := r.expect(wsp, id)
-		got := make(chan bool)
-		go func() {
-			_, _, ok := r.For(t.Context(), wsp, p, a)
-			got <- ok
-		}()
-		select {
-		case ok := <-got:
-			t.Fatalf("%s: answered %v before the end was recorded", name, ok)
-		case <-time.After(20 * time.Millisecond):
+		r.taints = tr
+		r.put(wsp, a.ID, CallResponse{Call: "call_a", Screening: &screen.Screening{Session: &screen.SessionState{ID: "ses_a", Taint: string(core.TaintHigh)}}}, nil, false)
+		resp, err, ok := r.For(t.Context(), wsp, p, a, func(context.Context) error {
+			if got, _ := tr.Current(t.Context(), wsp, p.Session); a.Session != p.Session && got != core.TaintHigh {
+				t.Errorf("%s: asked before the reader's session was raised, which can take long", name)
+			}
+			return refused
+		})
+		if !ok || !errors.Is(err, refused) || resp.Call != "" {
+			t.Errorf("%s: %+v %v %v after the access ended", name, resp, err, ok)
 		}
-		if stored {
-			r.put(wsp, id, CallResponse{Call: "call_a"}, nil, false)
+		if resp, err, ok := r.For(t.Context(), wsp, p, a, func(context.Context) error { return nil }); !ok || err != nil || resp.Call != "call_a" {
+			t.Errorf("%s: %+v %v %v for a caller with access", name, resp, err, ok)
 		}
-		done()
-		done() // once more is harmless
-		if ok := <-got; ok != stored {
-			t.Errorf("%s: %v", name, ok)
-		}
-		if len(r.expected) != 0 {
-			t.Errorf("%s: still expected", name)
-		}
-	}
-	r := NewResults(nil, 0, 0)
-	defer r.expect(wsp, id)()
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, _, ok := r.For(ctx, wsp, p, a); ok {
-		t.Error("a result for a request that ended")
 	}
 }

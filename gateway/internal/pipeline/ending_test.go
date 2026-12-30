@@ -1,10 +1,12 @@
 package pipeline_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"testing"
 
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -83,7 +85,9 @@ func (x *txWorld) Verify(ctx context.Context, wsp core.WorkspaceID, from, to uin
 
 // An approval ends in the transaction of its call's entry, once, however many declared reads the call made. A result is
 // handed out only beside the end it belongs to: not when the transaction failed, not when it is unknown whether it did,
-// and not when the approval was taken for lost meanwhile. The call runs once in every case.
+// and not when the approval was taken for lost meanwhile. While the end is there and its result isn't, the gateway says so
+// to who reads it, and never longer. A call that was refused or failed ends its approval too, also when its entry is lost.
+// The call runs once in every case.
 func TestApprovalEndsWithItsCallsEntry(t *testing.T) {
 	for name, tc := range map[string]struct {
 		commit func() (bool, error)
@@ -91,16 +95,26 @@ func TestApprovalEndsWithItsCallsEntry(t *testing.T) {
 		status core.ApprovalStatus
 		result bool // the success is handed out
 		last   []string
+		fails  problem.Code // what the call ends with instead
+		unsent bool         // it is refused before anything is sent
 	}{
 		"committed":                {status: core.ApprovalExecuted, result: true, last: []string{"approval executed", "call.completed"}},
 		"rolled back":              {commit: func() (bool, error) { return false, errCommit }, status: core.ApprovalUnknown},
 		"committed, answer lost":   {commit: func() (bool, error) { return true, errCommit }, status: core.ApprovalExecuted, last: []string{"approval executed", "call.completed"}},
 		"taken for lost meanwhile": {lost: true, status: core.ApprovalUnknown, last: []string{"call.completed"}},
+		"failed":                   {status: core.ApprovalFailed, fails: problem.Transient, last: []string{"approval failed", "call.failed"}},
+		"failed, rolled back":      {commit: func() (bool, error) { return false, errCommit }, status: core.ApprovalFailed, fails: problem.Transient},
+		"refused":                  {status: core.ApprovalFailed, fails: problem.TargetUnresolved, unsent: true, last: []string{"approval failed", "call.refused"}},
+		"refused, rolled back":     {commit: func() (bool, error) { return false, errCommit }, status: core.ApprovalFailed, fails: problem.TargetUnresolved, unsent: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
+			approved := false
 			w.policy.Func = func(d core.Descriptor, dc core.DecisionContext) core.Decision {
 				if d.Op == nil || d.Op.ID != "github.issue.comment.create" {
+					if approved && tc.unsent {
+						return core.Decision{Outcome: core.OutcomeDeny}
+					}
 					return allowAll(d, dc) // the write's own lookup
 				}
 				return core.Decision{Outcome: core.OutcomeAsk, Rules: []string{"ask"}}
@@ -118,7 +132,11 @@ func TestApprovalEndsWithItsCallsEntry(t *testing.T) {
 				Evidence: []byte{1}}); err != nil {
 				t.Fatal(err)
 			}
+			approved = true
 			w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+				if tc.fails != "" {
+					return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_FAILED}}, nil
+				}
 				if tc.lost {
 					if err := w.approvals.Finish(ctx, w.wsp, id, core.ExecutionResult{Status: core.ApprovalUnknown}); err != nil {
 						t.Error(err)
@@ -126,9 +144,20 @@ func TestApprovalEndsWithItsCallsEntry(t *testing.T) {
 				}
 				return okComment(req)
 			}
-			early := false
-			x.read = func() { _, _, early = w.results.Take(w.wsp, id) }
+			early, reads := false, 0
+			x.read = func() {
+				reads++
+				if _, _, early = w.results.Take(w.wsp, id); !w.results.Recording(w.wsp, id) {
+					t.Error("who reads the end now hears that no result comes with it")
+				}
+			}
 			_, _ = p.ExecuteApproved(ctx, w.wsp, id)
+			if w.results.Recording(w.wsp, id) {
+				t.Error("the end is still being recorded, after the call")
+			}
+			if want := tc.last != nil && !tc.lost; (reads > 0) != want {
+				t.Errorf("the end was read %d times before its result", reads)
+			}
 
 			if a, err := w.approvals.Get(ctx, w.wsp, id); err != nil || a.Status != tc.status {
 				t.Errorf("approval %s %v, want %s", a.Status, err, tc.status)
@@ -140,15 +169,18 @@ func TestApprovalEndsWithItsCallsEntry(t *testing.T) {
 			if success := ok && rerr == nil; success != tc.result {
 				t.Errorf("result %+v %v %v, want it handed out: %v", got, rerr, ok, tc.result)
 			}
-			if ok && rerr != nil && kelso.CodeOf(rerr) != problem.UnknownOutcome {
-				t.Errorf("a waiter is told %v, want unknown_outcome", rerr)
+			if want := cmp.Or(tc.fails, problem.UnknownOutcome); ok && rerr != nil && kelso.CodeOf(rerr) != want {
+				t.Errorf("a waiter is told %v, want %s", rerr, want)
+			}
+			if tc.fails != "" && !ok {
+				t.Error("a waiter isn't told why the call failed")
 			}
 			if tc.last != nil {
 				if last := x.commits[len(x.commits)-1]; len(last) != len(tc.last) || last[0] != tc.last[0] || last[len(last)-1] != tc.last[len(tc.last)-1] {
 					t.Errorf("the last transaction holds %q, want %q", last, tc.last)
 				}
 			}
-			if len(w.router.Requests) != 1 {
+			if want := map[bool]int{false: 1}[tc.unsent]; len(w.router.Requests) != want {
 				t.Errorf("sent %d times", len(w.router.Requests))
 			}
 		})

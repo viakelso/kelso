@@ -342,12 +342,23 @@ func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.Ca
 	// for (pipeline Results.For); anyone else waiting on the same approval sees its status only. An internal op's
 	// result (a released value) goes only to the session the release raised, once.
 	if sess.s.cfg.Results != nil {
-		if resp, rerr, ok := sess.s.cfg.Results.For(ctx, sess.p.Workspace, sess.p, ap); ok {
+		account := sess.approvalAccount(ctx, ap)
+		check := func(ctx context.Context) error { // the access once more, as the last step
+			_, _, err := sess.s.cfg.Approvals.Wait(ctx, sess.p, id, 0)
+			return err
+		}
+		if resp, rerr, ok := sess.s.cfg.Results.For(ctx, sess.p.Workspace, sess.p, ap, check); ok {
 			if rerr != nil {
 				return sess.errorResult(ctx, rerr)
 			}
 			// a held download's approval has its file block
-			return sess.callResult(ctx, resp, ap.File != nil, sess.approvalAccount(ctx, ap))
+			res := sess.callResult(ctx, resp, ap.File != nil, account)
+			if ap.File != nil { // an image was fetched meanwhile, which can take long
+				if err := check(ctx); err != nil {
+					return sess.errorResult(ctx, err)
+				}
+			}
+			return res
 		}
 	}
 	if ap.Status == core.ApprovalUnknown {

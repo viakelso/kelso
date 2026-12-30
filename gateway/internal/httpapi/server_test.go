@@ -32,7 +32,9 @@ import (
 	"viakelso.com/kelso/gateway/internal/downloads"
 	"viakelso.com/kelso/gateway/internal/httpapi"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/reqbody"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/evidence"
 )
 
@@ -663,6 +665,64 @@ func TestApprovedResultsGoToTheRequesterOnly(t *testing.T) {
 	if r.code != http.StatusOK || wt.Approval.Status != gen.ApprovalStatusExecuted || wt.Result == nil {
 		t.Fatalf("requester's wait: %d %s", r.code, r.body)
 	}
+}
+
+// An access that ends while a waited result is made ready gets the refusal. The result stays for a caller with access, also
+// a value that is handed out once.
+func TestAWaitedResultNeedsTheAccessToTheEnd(t *testing.T) {
+	var results *pipeline.Results
+	w := newWorld(t, func(cfg *httpapi.Config) {
+		cfg.Approvals, results = &endingAccess{ApprovalService: cfg.Approvals}, cfg.Results
+	})
+	const op, value = "kelso.content.release", "the value"
+	pl, err := pipeline.New(pipeline.Config{Catalog: &fakes.Catalog{}, Runtime: &fakes.OpRuntime{}, Policy: w.policy,
+		Approvals: w.approvals, Filter: &fakes.ContentFilter{}, Audit: w.audit, Results: results,
+		Tx: func(_ context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) },
+		InternalOps: core.InternalOps{op + "@1": fakes.InternalOp(func(core.Approval) ([]byte, error) {
+			return json.Marshal(value)
+		})}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	me := w.principal()
+	a, err := w.approvals.Hold(t.Context(), core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), DH: [32]byte{1},
+		Descriptor: core.Descriptor{Workspace: w.wsp, Tier: core.TierOp, Action: core.ActionRelease, Principal: me,
+			Op: &core.OpRef{ID: op, Version: 1, Kind: "read"}}, Input: json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := me
+	other.ID, other.Chain = "usr_approver", core.Chain{IDs: []core.PrincipalID{"usr_approver"}}
+	if _, err := w.approvals.Decide(t.Context(), other, core.DecisionInput{IDs: []core.ApprovalID{a.ID}, Verdict: "approve",
+		Evidence: []byte{1}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pl.ExecuteApproved(t.Context(), w.wsp, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	path := "/v1/approvals/" + string(a.ID) + "/wait?timeout=5"
+	if r := w.send(me, http.MethodGet, path, nil); r.code != http.StatusUnauthorized || strings.Contains(string(r.body), value) {
+		t.Fatalf("after the access ended: %d %s", r.code, r.body)
+	}
+	if r := w.send(me, http.MethodGet, path, nil); r.code != http.StatusOK || !strings.Contains(string(r.body), value) {
+		t.Fatalf("with access: %d %s", r.code, r.body)
+	}
+	if r := w.send(me, http.MethodGet, path, nil); r.code != http.StatusOK || strings.Contains(string(r.body), value) {
+		t.Fatalf("a second time: %d %s", r.code, r.body)
+	}
+}
+
+// endingAccess is an approval service whose second Wait finds that the caller's access has ended.
+type endingAccess struct {
+	core.ApprovalService
+	waits int
+}
+
+func (a *endingAccess) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, d time.Duration) (core.Approval, core.Principal, error) {
+	if a.waits++; a.waits == 2 {
+		return core.Approval{}, core.Principal{}, kelso.New(problem.Unauthenticated, "")
+	}
+	return a.ApprovalService.Wait(ctx, p, id, d)
 }
 
 // The owner's web session, where they approve, shares the leaf of their own CLI's calls: its wait on the approval shows

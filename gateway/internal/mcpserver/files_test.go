@@ -173,6 +173,21 @@ func TestWaitedImageIsFetchedWithTheAccessByThen(t *testing.T) {
 	}
 }
 
+// An access that ends while the image of a waited download is fetched gets the refusal, and neither result nor image.
+func TestWaitedImageNeedsTheAccessToTheEnd(t *testing.T) {
+	access := &endingAccess{}
+	w := newWorld(t, func(c *mcpserver.Config) {
+		access.ApprovalService = waitedDownload{c.Approvals, func(*core.Principal) {}}
+		c.Approvals, c.Results = access, imageResult(func(core.Principal) {})
+		c.Files = fetchSpy(func(core.Principal) { access.endsAt = access.waits + 1 })
+	})
+	res, err := w.client(w.principal(), mcpserver.Revision, nil).CallTool(t.Context(), &mcp.CallToolParams{Name: mcpserver.ToolApprovalWait,
+		Arguments: map[string]any{"approval_id": "apr_x", "timeout_s": 1}})
+	if err != nil || !res.IsError || access.endsAt == 0 || strings.Contains(strings.Join(texts(res), " "), "a.png") {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
 // waitedDownload is an approval service whose wait ends with an executed download and a caller with less access.
 type waitedDownload struct {
 	core.ApprovalService
@@ -187,7 +202,7 @@ func (a waitedDownload) Wait(_ context.Context, p core.Principal, id core.Approv
 // imageResult keeps the result of a download of an image, and says who asked for it.
 type imageResult func(core.Principal)
 
-func (f imageResult) For(_ context.Context, _ core.WorkspaceID, p core.Principal, _ core.Approval) (pipeline.CallResponse, error, bool) {
+func (f imageResult) For(_ context.Context, _ core.WorkspaceID, p core.Principal, _ core.Approval, _ func(context.Context) error) (pipeline.CallResponse, error, bool) {
 	f(p)
 	size := int64(4)
 	out, _ := json.Marshal(kit.FileResult{File: kit.FileInfo{Name: "a.png", Type: "image/png", Size: &size},

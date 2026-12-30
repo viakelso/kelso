@@ -70,8 +70,8 @@ type Caller interface {
 
 // ResultStore hands the result of an approved call to the principals it belongs to. *pipeline.Results implements it.
 type ResultStore interface {
-	// For is an approved call's result for p, when p may have it (pipeline Results.For).
-	For(ctx context.Context, wsp core.WorkspaceID, p core.Principal, a core.Approval) (pipeline.CallResponse, error, bool)
+	// For is an approved call's result for p, when p may have it and check, asked last, allows it (pipeline Results.For).
+	For(ctx context.Context, wsp core.WorkspaceID, p core.Principal, a core.Approval, check func(context.Context) error) (pipeline.CallResponse, error, bool)
 }
 
 // NonceSource issues the current DPoP server nonce. core.AuthorizationServer implements it.

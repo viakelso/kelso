@@ -59,7 +59,8 @@ Rules:
 
 1. **Exactly once.** `approved → executing` is a compare-and-set in one transaction. Two concurrent approvals, a
    double tap or a replayed link can't execute twice. An approval left in `executing` by a gateway that ended
-   becomes `unknown` ([16](16-operations.md#background-work)). It is never re-run.
+   becomes `unknown` ([16](16-operations.md#background-work)). It is never re-run. While a gateway records the end of a
+   call, it says `executing` to who asks for the approval, until it knows whether a result comes with that end.
 2. **Execute the stored input, not a new one.** The requester cannot change the request after asking. The gateway
    re-validates the stored input against the op version in the approval.
 3. **Re-decide at execution.** Steps 2–5 of the [pipeline](02-architecture.md#the-call-path) run again with the

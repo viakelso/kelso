@@ -943,9 +943,18 @@ func TestIdempotentWriteBrokenOffIsUnknown(t *testing.T) {
 // The outcome under a key is recorded with the call's entry. When that transaction fails the caller of a write hears
 // unknown_outcome, and so does every retry: nothing is sent again.
 func TestIdempotencyKeyEndsWithTheCallsEntry(t *testing.T) {
+	t.Run("a named connection", func(t *testing.T) { keyEndsWithTheCallsEntry(t, commentPath) })
+	t.Run("the gateway's choice", func(t *testing.T) { keyEndsWithTheCallsEntry(t, "/v1/ops/github.issue.comment.create") })
+}
+
+func keyEndsWithTheCallsEntry(t *testing.T, call string) {
+	t.Helper()
 	w := newIdemWorld(t)
 	me, real := w.principal(), w.tx
-	path := "/v1/idempotency-key"
+	path, in := "/v1/idempotency-key", comment("LGTM")
+	if call != commentPath {
+		in = callAny(in, "")
+	}
 	var inTx string
 	w.tx = func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
 		return real(ctx, wsp, func(q *store.Queries) error {
@@ -957,7 +966,7 @@ func TestIdempotencyKeyEndsWithTheCallsEntry(t *testing.T) {
 			return err
 		})
 	}
-	if r := w.send(me, http.MethodPost, commentPath, comment("LGTM"), "Idempotency-Key", "k1"); r.code != http.StatusOK || inTx != "200" {
+	if r := w.send(me, http.MethodPost, call, in, "Idempotency-Key", "k1"); r.code != http.StatusOK || inTx != "200" {
 		t.Fatalf("%d %s; the entry's transaction holds outcome %q", r.code, r.body, inTx)
 	}
 
@@ -965,7 +974,7 @@ func TestIdempotencyKeyEndsWithTheCallsEntry(t *testing.T) {
 		return real(ctx, wsp, func(q *store.Queries) error { return cmp.Or(fn(q), errors.New("no commit")) })
 	}
 	for i := range 2 {
-		r := w.send(me, http.MethodPost, commentPath, comment("LGTM"), "Idempotency-Key", "k2")
+		r := w.send(me, http.MethodPost, call, in, "Idempotency-Key", "k2")
 		if r.problem()["code"] != string(problem.UnknownOutcome) || r.problem()["reached_service"] == "no" {
 			t.Fatalf("try %d: %d %s", i, r.code, r.body)
 		}

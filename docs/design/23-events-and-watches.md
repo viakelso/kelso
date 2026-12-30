@@ -1279,6 +1279,7 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
   - The wait for an approval ([08](08-approvals.md)) and the MCP `subscriptions/listen` stream
     ([24](24-agent-interface.md#mcp)) follow the same check, narrower access included. Every answer of a wait is checked,
     also one that needed no waiting, and a read of the approval without an answer after 5 s ends the wait with `transient`.
+    A result is made ready first and goes out after one more check; one that is handed out once stays when that refuses.
 
 ### Outbound webhooks to apps (R2b)
 

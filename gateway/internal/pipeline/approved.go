@@ -35,19 +35,14 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 	ctx = core.WithCall(ctx, a.Call) // the op runtime's declared reads carry the call id
 	r := &run{p: p, call: a.Call, pr: cl.Descriptor.Principal, input: cl.Input, approval: a.ID, desc: cl.Descriptor,
 		summary: a.Summary, decision: cl.Decision, decided: true}
-	// A waiter may read the approval's end before the result is stored, so it waits for the result (Results.expect). The
-	// result is stored only by who ended the approval: beside another end it would contradict it.
+	// The approval's end can be read before the result is stored, so until then it reads as executing (Results.Recording).
+	// The result is stored only by who ended the approval: beside another end it would contradict it.
 	var resp CallResponse
-	settle := func() {}
-	defer func() { settle() }()
-	expect := func() {
-		settle()
-		settle = p.cfg.Results.expect(wsp, id)
-	}
+	defer p.cfg.Results.recorded(wsp, id)
 	ended, after := false, (func(context.Context))(nil)
 	r.joint = &Ending{
 		In: func(ctx context.Context, q *store.Queries, _ CallResponse, err error) (ferr error) {
-			expect()
+			p.cfg.Results.record(wsp, id)
 			after, ferr = p.cfg.Approvals.FinishIn(ctx, q, wsp, id, resultOf(err))
 			return ferr
 		},
@@ -55,7 +50,7 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 	}
 	finish := func(res core.ExecutionResult, err error) {
 		if !ended { // the call's end couldn't be recorded, or an internal op has none
-			expect()
+			p.cfg.Results.record(wsp, id)
 			after = nil
 			if ferr := p.cfg.Approvals.Finish(ctx, wsp, id, res); ferr == nil {
 				after = func(context.Context) {}
@@ -67,7 +62,7 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 			return
 		}
 		p.cfg.Results.put(wsp, id, resp, err, r.isRead())
-		settle()
+		p.cfg.Results.recorded(wsp, id)
 		after(ctx)
 	}
 	fail := func(code problem.Code, err error) (CallResponse, error) {
@@ -263,11 +258,11 @@ type Results struct {
 	max     int
 	clock   core.Clock
 	entries map[resultKey]*resultEntry
-	// expected holds the approvals whose end is being recorded, until their result is stored or known not to come.
-	expected map[resultKey]chan struct{}
-	size     int64 // of all entries, in bytes, and of all being read
-	held     core.Parts
-	reading  core.Parts
+	// recording holds the approvals whose end is being recorded, until their result is stored or known not to come.
+	recording map[resultKey]struct{}
+	size      int64 // of all entries, in bytes, and of all being read
+	held      core.Parts
+	reading   core.Parts
 }
 
 type resultKey struct {
@@ -301,39 +296,40 @@ func NewResults(clock core.Clock, ttl time.Duration, maxEntries int) *Results {
 		maxEntries = 1000
 	}
 	return &Results{ttl: ttl, max: maxEntries, clock: clock, entries: map[resultKey]*resultEntry{},
-		expected: map[resultKey]chan struct{}{}, size: ResultBytes}
+		recording: map[resultKey]struct{}{}, size: ResultBytes}
 }
 
-// expect makes For wait for the result of approval id until done is called. The wait is short: the caller has the call's
-// outcome, and only records it in between.
-func (s *Results) expect(wsp core.WorkspaceID, id core.ApprovalID) (done func()) {
-	if s == nil {
-		return func() {}
-	}
-	k, ch := resultKey{wsp, id}, make(chan struct{})
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.expected[k] = ch
-	return sync.OnceFunc(func() {
+// record says that the end of approval id is about to be recorded, and recorded that its result is stored or won't come.
+func (s *Results) record(wsp core.WorkspaceID, id core.ApprovalID) {
+	if s != nil {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		delete(s.expected, k)
-		close(ch)
-	})
+		s.recording[resultKey{wsp, id}] = struct{}{}
+	}
 }
 
-// settled waits until the result k is stored or known not to come, or ctx ends.
-func (s *Results) settled(ctx context.Context, k resultKey) {
+func (s *Results) recorded(wsp core.WorkspaceID, id core.ApprovalID) {
+	if s != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.recording, resultKey{wsp, id})
+	}
+}
+
+// Recording reports whether this gateway is still recording the end of approval id. Who reads that end meanwhile doesn't
+// know yet whether a result comes with it. Ask after reading the approval: once this is false, the result is there or
+// won't come.
+func (s *Results) Recording(wsp core.WorkspaceID, id core.ApprovalID) bool {
 	s.mu.Lock()
-	ch := s.expected[k]
-	s.mu.Unlock()
-	if ch == nil {
-		return
-	}
-	select {
-	case <-ch:
-	case <-ctx.Done():
-	}
+	defer s.mu.Unlock()
+	_, ok := s.recording[resultKey{wsp, id}]
+	return ok
+}
+
+func (s *Results) has(k resultKey) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.entries[k] != nil
 }
 
 func (s *Results) put(wsp core.WorkspaceID, id core.ApprovalID, resp CallResponse, err error, read bool) {
@@ -481,13 +477,20 @@ func sameStage(now, approved *core.StageFacts) bool {
 // session than the call's has that session's taint raised to the result's first, as any content read does; if that
 // fails, the result is not handed out: a read's reader gets internal, a write's unknown_outcome, since the write ran. An internal op's value (a released value) is still taken once, by the session
 // the release raised.
-func (s *Results) For(ctx context.Context, wsp core.WorkspaceID, p core.Principal, a core.Approval) (CallResponse, error, bool) {
+//
+// check, unless nil, is asked last, before a result is handed out or used up: when it refuses, its error is the answer and
+// the result stays for somebody who may have it.
+func (s *Results) For(ctx context.Context, wsp core.WorkspaceID, p core.Principal, a core.Approval, check func(context.Context) error) (CallResponse, error, bool) {
 	if s == nil {
 		return CallResponse{}, nil, false
 	}
-	s.settled(ctx, resultKey{wsp, a.ID})
 	if strings.HasPrefix(a.Op, core.InternalOpPrefix) {
-		if a.MadeBy(p) && a.Session == p.Session {
+		if a.MadeBy(p) && a.Session == p.Session && s.has(resultKey{wsp, a.ID}) {
+			if check != nil {
+				if err := check(ctx); err != nil {
+					return CallResponse{}, err, true
+				}
+			}
 			return s.take(ctx, wsp, a.ID)
 		}
 		return CallResponse{}, nil, false
@@ -507,6 +510,11 @@ func (s *Results) For(ctx context.Context, wsp core.WorkspaceID, p core.Principa
 				ke.Code, ke.Detail = problem.UnknownOutcome, "the call ran, but this session can't take its result; check at the service before trying again"
 			}
 			return CallResponse{}, ke, true
+		}
+	}
+	if check != nil {
+		if err := check(ctx); err != nil {
+			return CallResponse{}, err, true
 		}
 	}
 	return e.resp, e.err, true

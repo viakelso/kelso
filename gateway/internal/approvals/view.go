@@ -31,12 +31,20 @@ func (s *Service) load(ctx context.Context, wsp core.WorkspaceID, id core.Approv
 	if ids.Check(ids.PrefixApproval, string(id)) != nil || ids.Check(ids.PrefixWorkspace, string(wsp)) != nil {
 		return record{}, nil, kelso.New(problem.NotFound, "approval")
 	}
+	rec, decs, err := s.read(ctx, wsp, id)
+	if err != nil || !rec.due(s.now()) {
+		return rec, decs, err
+	}
 	if err := s.expireIfDue(ctx, wsp, id); err != nil {
 		return record{}, nil, err
 	}
-	var rec record
-	var decs []store.ApprovalDecision
-	err := s.tx(ctx, wsp, func(q *store.Queries) error {
+	return s.read(ctx, wsp, id)
+}
+
+// read is load without the expiry. It takes no lock: the transaction that ends a call holds the approval's row until it is
+// over, and readers waiting for it would use up the database connections.
+func (s *Service) read(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) (rec record, decs []store.ApprovalDecision, err error) {
+	err = s.tx(ctx, wsp, func(q *store.Queries) error {
 		rows, err := q.ApprovalGet(ctx, string(wsp), string(id))
 		if err != nil {
 			return internal("get", err)
@@ -63,7 +71,15 @@ func (s *Service) Get(ctx context.Context, wsp core.WorkspaceID, id core.Approva
 	if err != nil {
 		return core.Approval{}, err
 	}
-	return rec.view(decs, true), nil
+	return s.known(rec).view(decs, true), nil
+}
+
+// known is rec as its readers may be told: an end this gateway is still recording isn't one yet, so the call executes.
+func (s *Service) known(rec record) record {
+	if s.cfg.Recording != nil && Terminal(rec.status()) && s.cfg.Recording(rec.workspace(), rec.id()) {
+		rec.row.Status = string(core.ApprovalExecuting)
+	}
+	return rec
 }
 
 // see decides what p may see of rec: invisible (not_found), the record without its preview (the requester's
@@ -123,6 +139,7 @@ func (s *Service) View(ctx context.Context, p core.Principal, id core.ApprovalID
 	if err != nil {
 		return core.ApprovalView{}, err
 	}
+	rec = s.known(rec)
 	visible, decider := see(p, rec, s.clientGrant(ctx, p))
 	if !visible {
 		return core.ApprovalView{}, kelso.New(problem.NotFound, "approval")

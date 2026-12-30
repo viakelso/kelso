@@ -378,8 +378,14 @@ func (ft *fetch) deliver(ctx context.Context, w http.ResponseWriter, tr *oprunti
 			}
 		}
 		return audit.FileFetched(p.Workspace, ft.claim.Call, ft.id, out, step, obj, cfg.Clock.Now()), nil
-	}); aerr != nil && derr == nil {
-		derr = aerr
+	}); aerr != nil {
+		if derr == nil {
+			derr = aerr
+		} else { // nothing whole was delivered: the entry is lost (and counted), but the handle can still be fetched
+			octx, cancel := audit.Outlive(ctx)
+			_ = cfg.Handles.Finish(octx, p.Workspace, ft.id, ft.claim.Attempt, outcome)
+			cancel()
+		}
 	}
 	if derr == nil {
 		derr = closed
