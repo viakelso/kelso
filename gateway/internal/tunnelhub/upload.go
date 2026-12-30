@@ -63,38 +63,17 @@ func (h *Hub) ExecuteUpload(ctx context.Context, req core.ExecRequest, body io.R
 }
 
 func (s *session) executeUpload(ctx context.Context, req core.ExecRequest, body io.Reader) (core.ExecResult, error) {
-	if err := s.h.responses.admit(s.wsp, 0); err != nil {
-		return core.ExecResult{}, err
-	}
 	id := req.Exec.GetExecId()
 	size := req.Exec.GetHttp().GetBodySize()
 	if m := req.Exec.GetMail(); m != nil { // a mail upload (32 Attachments): the message streams as the body
 		size = m.GetBodySize()
 	}
-	p := &pending{out: make(chan core.ExecResult, 1)}
 	cr := &uploadCredit{allowed: InitialWindow, wake: make(chan struct{}, 1)}
-	s.mu.Lock()
-	if _, dup := s.execs[id]; dup {
-		s.mu.Unlock()
-		return core.ExecResult{}, kelso.New(problem.Internal, "")
+	p, err := s.begin(ctx, id, cr)
+	if err != nil {
+		return core.ExecResult{}, err
 	}
-	if n := s.hello.GetMaxInflight(); n > 0 && len(s.execs) >= int(min(n, maxInflightCap)) {
-		s.mu.Unlock()
-		return core.ExecResult{}, inflightLimited()
-	}
-	s.execs[id] = p
-	if s.uploads == nil {
-		s.uploads = map[string]*uploadCredit{}
-	}
-	s.uploads[id] = cr
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.execs, id)
-		delete(s.uploads, id)
-		s.release(p)
-		s.mu.Unlock()
-	}()
+	defer s.finish(ctx, id, p)
 	if err := s.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Exec{Exec: req.Exec}}); err != nil {
 		if errors.Is(err, errClosed) {
 			return core.ExecResult{}, kelso.New(problem.BrokerUnavailable, "the broker disconnected")

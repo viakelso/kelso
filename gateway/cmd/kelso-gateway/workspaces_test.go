@@ -96,7 +96,9 @@ func newSides(t *testing.T) (home, other *side, op *fakes.OIDC) {
 // cookie is a web session of the owner's account, with a grant for the side's workspace only.
 func (s *side) cookie() string {
 	s.t.Helper()
-	v, id := b64.EncodeToString([]byte(rand.Text())), ids.New(ids.PrefixWebSession)
+	secret := make([]byte, 32) // the form of a real one, or it is refused for that
+	_, _ = rand.Read(secret)
+	v, id := b64.EncodeToString(secret), ids.New(ids.PrefixWebSession)
 	sum := sha256.Sum256([]byte(v))
 	fix := team.New(s.t, s.db)
 	fix.Exec(`INSERT INTO `+fix.Ident("account_sessions")+` (id, id_hash, account_id, idle_expires_at, absolute_expires_at)

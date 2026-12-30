@@ -505,7 +505,7 @@ func (s *Service) Update(ctx context.Context, p core.Principal, id core.UserID, 
 		return core.TeamUser{}, s.hold(ctx, p, held)
 	}
 	if err == nil {
-		s.dropLocators(ctx, revoked)
+		s.dropLocators(ctx, p.Workspace, revoked)
 	}
 	return out, internal(err)
 }

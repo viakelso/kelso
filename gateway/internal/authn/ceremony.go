@@ -782,12 +782,28 @@ type newSession struct {
 	idle, abs  time.Time
 }
 
+// sessionSecret is the size of the secret in a web session's cookie, in bytes.
+const sessionSecret = 32
+
+func newSessionCookie() string {
+	secret := make([]byte, sessionSecret)
+	_, _ = rand.Read(secret)
+	return base64.RawURLEncoding.EncodeToString(secret)
+}
+
+// sessionCookie reports whether c has the form of a web session's cookie.
+func sessionCookie(c string) bool {
+	if len(c) != base64.RawURLEncoding.EncodedLen(sessionSecret) {
+		return false
+	}
+	_, err := base64.RawURLEncoding.Strict().DecodeString(c)
+	return err == nil
+}
+
 // createSession creates, in q's transaction, a web session of account admitted by passkey, with its one grant for
 // the gateway's workspace (method passkey, 29 Web sessions and the switcher), and records the sign-in on the account.
 func (s *Service) createSession(ctx context.Context, q *identitydb.Queries, account string, passkey, jkt *string, now time.Time) (newSession, error) {
-	secret := make([]byte, 32)
-	_, _ = rand.Read(secret)
-	ns := newSession{id: ids.New(ids.PrefixWebSession), cookie: base64.RawURLEncoding.EncodeToString(secret),
+	ns := newSession{id: ids.New(ids.PrefixWebSession), cookie: newSessionCookie(),
 		idle: now.Add(s.cfg.IdleTimeout), abs: now.Add(s.cfg.AbsoluteTimeout)}
 	if _, err := q.InsertAccountSession(ctx, identitydb.InsertAccountSessionParams{
 		ID: ns.id, IDHash: sha([]byte(ns.cookie)), AccountID: account, PasskeyID: passkey, DpopJkt: jkt, Now: now,

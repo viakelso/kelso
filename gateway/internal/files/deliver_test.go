@@ -479,6 +479,24 @@ func TestDelivererNeedsItsRecord(t *testing.T) {
 	}
 }
 
+// A file read over MCP counts with the copies its response makes of it, until that response is written.
+func TestBlobCountsUntilAnswered(t *testing.T) {
+	e := newDelivEnv(t, false)
+	body := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{7}, 1<<20)...)
+	ctx, answered := core.HoldAnswers(context.Background(), core.MCPCopies)
+	d := e.delivery(t, "image/png", fakes.NewFileSource(body), int64(len(body)), body)
+	if _, _, err := e.d.Blob(ctx, d, 8<<20); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.budget.Used(); n < core.MCPCopies*int64(len(body)) {
+		t.Fatalf("%d bytes counted for a file of %d", n, len(body))
+	}
+	answered()
+	if n := e.budget.Used(); n != 0 {
+		t.Fatalf("%d bytes left behind", n)
+	}
+}
+
 func TestDeliverBlob(t *testing.T) {
 	e := newDelivEnv(t, false)
 	body := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{7}, 6<<20)...)

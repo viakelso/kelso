@@ -689,6 +689,15 @@ type BrokerRouter struct {
 	Broker   core.BrokerID
 	Func     func(req core.ExecRequest) (core.ExecResult, error)
 	Requests []core.ExecRequest
+	held     int
+}
+
+// Held returns how many answers belong to requests that have not been answered yet, as the hub counts their memory: each
+// with its copies (core.AnswerCopies).
+func (b *BrokerRouter) Held() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.held
 }
 
 // Pick implements core.BrokerRouter.
@@ -700,11 +709,18 @@ func (b *BrokerRouter) Pick(context.Context, core.WorkspaceID, core.ConnectionID
 }
 
 // Execute implements core.BrokerRouter.
-func (b *BrokerRouter) Execute(_ context.Context, req core.ExecRequest) (core.ExecResult, error) {
+func (b *BrokerRouter) Execute(ctx context.Context, req core.ExecRequest) (core.ExecResult, error) {
 	b.mu.Lock()
 	b.Requests = append(b.Requests, req)
 	fn := b.Func
+	copies := int(core.AnswerCopies(ctx))
+	b.held += copies
 	b.mu.Unlock()
+	defer core.UntilAnswered(ctx, func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.held -= copies
+	})
 	if fn != nil {
 		return fn(req)
 	}

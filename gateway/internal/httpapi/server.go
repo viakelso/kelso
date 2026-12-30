@@ -287,7 +287,9 @@ func (s *Server) Handler() http.Handler {
 	})
 	all := s.cfg.Bodies.Handler(s.capture(s.viewMiddleware(h)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		all.ServeHTTP(w, r.WithContext(audit.OneLimit(r.Context())))
+		ctx, end := core.HoldAnswers(audit.OneLimit(r.Context()), core.APICopies)
+		defer end()
+		all.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

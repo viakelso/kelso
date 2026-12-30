@@ -47,7 +47,8 @@ The field `ten` below names the workspace ([29](29-workspaces-and-teams.md)): th
   (a signed `Hello` bound to a TLS exporter) would let a trusted interception proxy sit in between. It is not
   planned unless users need it.
 - **Multiplexing and flow control:** HTTP/2 stream windows plus application credit: the broker advertises
-  `max_inflight` (default 32) and the gateway never exceeds it. Bodies stream in `ExecBody` chunks of ≤ 64 KiB.
+  `max_inflight` (default 32) and the gateway never exceeds it, nor its own limit
+  of 1024, which also holds for a broker that announces none. Bodies stream in `ExecBody` chunks of ≤ 64 KiB.
   No message from a broker exceeds 128 KiB, the size the gateway reads: an MCP answer larger than a chunk (a vendor's tool
   listing) follows its result in `ExecBody` chunks too (`McpResult.result_size`, to a gateway whose `Welcome` says
   `mcp_result_body`), and an answer over a cap fails that execution alone (`response_too_large`), never the tunnel

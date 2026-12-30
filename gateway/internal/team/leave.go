@@ -171,7 +171,7 @@ func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, r
 		return Left{}, s.hold(ctx, p, held)
 	}
 	dctx, cancel := audit.Outlive(ctx)
-	s.dropLocators(dctx, invites)
+	s.dropLocators(dctx, p.Workspace, invites)
 	cancel()
 	s.afterLeave(ctx, p.Workspace, id, account, conns, &out)
 	return out, nil
@@ -188,7 +188,7 @@ func (s *Service) afterLeave(ctx context.Context, wsp core.WorkspaceID, id core.
 	}
 	if s.cfg.Identity != nil && account != nil {
 		step(func(ctx context.Context) {
-			if err := s.cfg.Identity.WithIdentity(ctx, func(q *identitydb.Queries) error {
+			if err := s.cfg.Identity.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
 				if _, err := q.EndMembership(ctx, s.now(), *account, string(wsp), string(id)); err != nil {
 					return err
 				}

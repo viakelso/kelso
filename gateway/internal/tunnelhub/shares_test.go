@@ -237,6 +237,50 @@ func TestResponseMemoryRefusesBeforeSending(t *testing.T) {
 	}
 }
 
+// An answer counts until the request it was for has been answered, not only until it arrived.
+func TestAnswerCountsUntilItIsWritten(t *testing.T) {
+	const size = tunnelwire.MinMaxResponse
+	w := newWorld(t, func(c *tunnelhub.Config) { c.MaxResponse, c.ResponseMemory = size, size })
+	b := newBroker(t)
+	w.join(b)
+	s := w.session(b)
+	go func() {
+		for {
+			f, err := s.Receive()
+			if err != nil {
+				return
+			}
+			id := f.GetExec().GetExecId()
+			_ = s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Result{Result: &brokerv1.ExecResult{ExecId: id,
+				Status: brokerv1.ExecResult_OK, Http: &brokerv1.HttpResponse{Status: 200, BodySize: size}}}})
+			for from := 0; from < size; from += tunnelhub.ChunkSize {
+				_ = s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Body{Body: &brokerv1.ExecBody{ExecId: id,
+					Seq: uint32(from / tunnelhub.ChunkSize), Data: make([]byte, tunnelhub.ChunkSize), Last: from+tunnelhub.ChunkSize == size}}})
+			}
+		}
+	}()
+	call := func(ctx context.Context, id string) error {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		_, err := w.hub.Execute(ctx, httpExec(w, b, id))
+		return err
+	}
+	request, answered := core.HoldAnswers(w.ctx, 1)
+	if err := call(request, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := call(w.ctx, "while it is written"); kelso.CodeOf(err) != problem.RateLimited {
+		t.Fatalf("a call while the memory is used up: %v", err)
+	}
+	answered()
+	// Work of no request, and of one that has been answered, counts until its answer arrived.
+	for _, ctx := range []context.Context{w.ctx, request, w.ctx} {
+		if err := call(ctx, "after"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // An answer that would take a workspace past twice the memory is given up alone, and an answer of another workspace still
 // gets in.
 func TestAnswersEndAtTwiceTheMemory(t *testing.T) {

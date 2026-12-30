@@ -188,7 +188,7 @@ func (s *Service) RevokeInvite(ctx context.Context, p core.Principal, id core.In
 	if err != nil {
 		return internal(err)
 	}
-	s.dropLocator(ctx, id)
+	s.dropLocator(ctx, p.Workspace, id)
 	return nil
 }
 
@@ -211,17 +211,17 @@ func (s *Service) revokeInvitesBy(ctx context.Context, q *store.Queries, p core.
 	return out, nil
 }
 
-func (s *Service) dropLocators(ctx context.Context, revoked []core.InviteID) {
+func (s *Service) dropLocators(ctx context.Context, wsp core.WorkspaceID, revoked []core.InviteID) {
 	for _, id := range revoked {
-		s.dropLocator(ctx, id)
+		s.dropLocator(ctx, wsp, id)
 	}
 }
 
-func (s *Service) dropLocator(ctx context.Context, id core.InviteID) {
+func (s *Service) dropLocator(ctx context.Context, wsp core.WorkspaceID, id core.InviteID) {
 	if s.cfg.Identity == nil {
 		return
 	}
-	if err := s.cfg.Identity.DropLocator(ctx, store.LocatorInvite, string(id)); err != nil {
+	if err := s.cfg.Identity.DropLocator(ctx, store.LocatorInvite, string(id), wsp); err != nil {
 		s.cfg.Log.Warn("invite locator", "invite", string(id), "err", err.Error())
 	}
 }
@@ -394,7 +394,7 @@ func (s *Service) accept(ctx context.Context, wsp core.WorkspaceID, open func(ct
 func (s *Service) writeIndex(ctx context.Context, wsp core.WorkspaceID, user core.UserID, account core.AccountID, name string) error {
 	var err error
 	for range 2 {
-		if err = s.cfg.Identity.WithIdentity(ctx, func(q *identitydb.Queries) error {
+		if err = s.cfg.Identity.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
 			return ensureIndex(ctx, q, wsp, user, account, name)
 		}); err == nil {
 			return nil
@@ -448,7 +448,7 @@ func (s *Service) Reconcile(ctx context.Context, wsp core.WorkspaceID) (int, err
 		byUser[u.ID] = u
 	}
 	n := 0
-	err := s.cfg.Identity.WithIdentity(ctx, func(q *identitydb.Queries) error {
+	err := s.cfg.Identity.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
 		idx, err := q.ActiveMembershipsOfWorkspace(ctx, string(wsp))
 		if err != nil {
 			return err

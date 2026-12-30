@@ -12,6 +12,7 @@ import (
 
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/identitydb"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
 )
 
@@ -325,4 +326,53 @@ func TestEveryTransactionGivesItsTurnBack(t *testing.T) {
 		}
 	}
 	wholePool(t, s, 2)
+}
+
+// On the identity side, work of a workspace waits in that workspace's line, and lookups by a kind of credential in one of
+// that kind: a workspace with many refreshes holds up neither a sign-in nor the use of a code.
+func TestIdentityLines(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	db := testkit.NewDB(t, migrations.FS)
+	idn, err := store.OpenIdentity(ctx, db.IdentityDSN, db.IdentitySchema, store.Options{MaxConns: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(idn.Close)
+	busy, held, release := newWorkspace(), make(chan struct{}), make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(free) // or closing the pool waits for ever once the test failed
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if err := idn.WithIdentityFor(ctx, busy, func(*identitydb.Queries) error { close(held); <-release; return nil }); err != nil {
+			t.Error(err)
+		}
+	})
+	<-held
+	expires := time.Now().Add(time.Hour)
+	for line, f := range map[string]func() error{
+		string(busy): func() error {
+			return errors.Join(idn.AddLocator(ctx, store.LocatorRefreshToken, "rt", busy, &expires),
+				idn.KeepLocator(ctx, store.LocatorRefreshToken, "rt", busy), idn.DropLocator(ctx, store.LocatorRefreshToken, "rt", busy))
+		},
+		"locate refresh_token": func() error { _, err := idn.Locate(ctx, store.LocatorRefreshToken, "none"); return err },
+		"web session":          func() error { return idn.WithWebSession(ctx, func(*identitydb.Queries) error { return nil }) },
+		"locate enrol_code":    func() error { _, err := idn.Locate(ctx, store.LocatorEnrolCode, "none"); return err },
+		"":                     func() error { return idn.WithIdentity(ctx, func(*identitydb.Queries) error { return nil }) },
+	} {
+		before := idn.Waiting()[line]
+		wg.Go(func() {
+			if err := f(); err != nil && !errors.Is(err, store.ErrNoLocator) {
+				t.Errorf("%q: %v", line, err)
+			}
+		})
+		for idn.Waiting()[line] == before {
+			if ctx.Err() != nil {
+				t.Fatalf("nobody waits in the line %q: %v", line, idn.Waiting())
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	free()
+	wg.Wait()
 }

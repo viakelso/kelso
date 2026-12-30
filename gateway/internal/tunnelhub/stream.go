@@ -60,7 +60,6 @@ func (t *streamTable) remove(st *Stream) {
 	defer t.mu.Unlock()
 	if t.m[st.id] == st {
 		delete(t.m, st.id)
-		st.s.h.responses.give(st.s.wsp, streamMemory)
 	}
 }
 
@@ -98,32 +97,42 @@ func (h *Hub) ExecuteStream(ctx context.Context, req core.ExecRequest) (*Stream,
 	return s.executeStream(ctx, req)
 }
 
+// beginStream registers st, or refuses it before anything is sent. It looks for a place and takes it under one lock, as
+// begin does: otherwise a call or another stream could take the broker's last place in between.
+func (s *session) beginStream(st *Stream) error {
+	if err := s.h.responses.admit(s.wsp, streamMemory); err != nil {
+		return err
+	}
+	err := func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if _, dup := s.execs[st.id]; dup {
+			return kelso.New(problem.Internal, "")
+		}
+		if s.full() {
+			return inflightLimited()
+		}
+		if !s.streams.add(st) {
+			return kelso.New(problem.Internal, "")
+		}
+		return nil
+	}()
+	if err != nil {
+		st.giveMemory()
+	}
+	return err
+}
+
 func (s *session) executeStream(ctx context.Context, req core.ExecRequest) (*Stream, error) {
 	id := req.Exec.GetExecId()
 	st := &Stream{s: s, id: id, head: make(chan *brokerv1.ExecResult, 1), wake: make(chan struct{}, 1),
 		cr: newCredit(), sum: sha256.New()}
-	s.mu.Lock()
-	_, dup := s.execs[id]
-	busy := false
-	if n := s.hello.GetMaxInflight(); n > 0 && len(s.execs)+s.streams.len() >= int(min(n, maxInflightCap)) {
-		busy = true
-	}
-	s.mu.Unlock()
-	if dup {
-		return nil, kelso.New(problem.Internal, "")
-	}
-	if busy {
-		return nil, inflightLimited()
-	}
-	if err := s.h.responses.admit(s.wsp, streamMemory); err != nil {
+	if err := s.beginStream(st); err != nil {
 		return nil, err
-	}
-	if !s.streams.add(st) {
-		s.h.responses.give(s.wsp, streamMemory)
-		return nil, kelso.New(problem.Internal, "")
 	}
 	if err := s.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Exec{Exec: req.Exec}}); err != nil {
 		s.streams.remove(st)
+		st.giveMemory()
 		if errors.Is(err, errClosed) {
 			return nil, kelso.New(problem.BrokerUnavailable, "the broker disconnected")
 		}
@@ -151,6 +160,7 @@ func (s *session) executeStream(ctx context.Context, req core.ExecRequest) (*Str
 		st.result = unknownOutcome(id).Result
 		st.mu.Unlock()
 		s.streams.remove(st)
+		st.giveMemory()
 		return st, nil
 	case <-timeout:
 		st.Close()
@@ -180,6 +190,14 @@ type Stream struct {
 	sum     hash.Hash // SHA-256 of the body received
 	err     error     // the stream was cut
 	closed  bool
+	memory  sync.Once // its part of Hub.responses is given back once
+}
+
+// giveMemory gives back what the stream counts in Hub.responses, when nothing of its body is buffered any more: its
+// reader took the last of it, or the stream was cut or closed. Not when the broker is done: a slow reader's file may have
+// arrived long before.
+func (st *Stream) giveMemory() {
+	st.memory.Do(func() { st.s.h.responses.give(st.s.wsp, streamMemory) })
 }
 
 var _ core.FileSource = (*Stream)(nil)
@@ -246,7 +264,11 @@ func (st *Stream) Read(p []byte) (int, error) {
 			}
 			grant := st.cr.consume(n)
 			done := st.trailer != nil
+			read := done && len(st.buf) == 0
 			st.mu.Unlock()
+			if read {
+				st.giveMemory()
+			}
 			if grant > 0 && !done {
 				st.sendCredit(grant)
 			}
@@ -300,6 +322,7 @@ func (st *Stream) Close() {
 		return
 	}
 	st.s.streams.remove(st)
+	st.giveMemory()
 	if !finished {
 		st.fail(ErrStreamCut)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -317,6 +340,7 @@ func (st *Stream) fail(err error) {
 		st.buf = nil
 	}
 	st.mu.Unlock()
+	st.giveMemory()
 	st.notify()
 }
 
@@ -344,6 +368,7 @@ func (st *Stream) onResult(r *brokerv1.ExecResult) error {
 	st.mu.Unlock()
 	if !r.GetStream() {
 		st.s.streams.remove(st)
+		st.giveMemory()
 	}
 	select {
 	case st.head <- r:
@@ -417,8 +442,12 @@ func (st *Stream) onTrailer(t *brokerv1.ExecTrailer) error {
 		return errStream(bad)
 	}
 	st.trailer = t
+	read := len(st.buf) == 0
 	st.mu.Unlock()
 	st.s.streams.remove(st)
+	if read {
+		st.giveMemory()
+	}
 	st.notify()
 	return nil
 }

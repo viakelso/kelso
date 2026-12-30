@@ -476,11 +476,11 @@ func (c *runCtx) inline(fr *fileRequest, meta kit.FileMeta, bind map[string]stri
 		return &kit.Delivery{Result: res}, nil
 	}
 	size := inlineSize(meta)
-	release, err := f.Budget.Reserve(c.call.Descriptor.Workspace, size)
+	release, err := f.Budget.Reserve(c.call.Descriptor.Workspace, core.AnswerCopies(c)*size)
 	if err != nil {
 		return nil, err
 	}
-	defer release()
+	defer core.UntilAnswered(c, release) // the text becomes part of the response
 	tr, err := c.fileStep(fr, meta, size)
 	if err != nil {
 		if tr != nil {

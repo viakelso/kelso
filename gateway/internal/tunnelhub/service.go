@@ -823,7 +823,7 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 	if row.Status != "active" {
 		// The broker asks with its token until somebody approves it, also past the token's expiry. Each time, so that a
 		// failure is made good by the next; the sweep leaves a day for that.
-		if err := h.cfg.Locators.KeepLocator(ctx, store.LocatorJoinToken, tok.ID); err != nil {
+		if err := h.cfg.Locators.KeepLocator(ctx, store.LocatorJoinToken, tok.ID, wsp); err != nil {
 			h.cfg.Log.WarnContext(ctx, "the locator of a waiting broker's join token still expires", "workspace", string(wsp), "err", err)
 		}
 		return connect.NewResponse(res), nil
@@ -841,7 +841,7 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("registration failed"))
 	}
 	// Nothing joins with the token any more. A locator that stays only takes a row.
-	if err := h.cfg.Locators.DropLocator(ctx, store.LocatorJoinToken, tok.ID); err != nil {
+	if err := h.cfg.Locators.DropLocator(ctx, store.LocatorJoinToken, tok.ID, wsp); err != nil {
 		h.cfg.Log.WarnContext(ctx, "the locator of a used join token stays", "workspace", string(wsp), "err", err)
 	}
 	gc, err := dcbor.Marshal(map[string]any{"v": 1, "group": group})

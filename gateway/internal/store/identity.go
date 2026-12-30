@@ -141,8 +141,42 @@ func (i *Identity) Close() { i.pool.p.Close() }
 // one open while it runs the other, the workspace side first where it writes (29 Directory, not data). An
 // identity-side change that the workspace logs record writes its entries to the audit outbox in its own
 // transaction, and they are appended to each workspace's log after it commits (authn's outbox).
-func (i *Identity) WithIdentity(ctx context.Context, fn func(q *identitydb.Queries) error) (err error) {
-	tx, done, err := i.pool.begin(ctx, "")
+//
+// It waits for a connection in the line of work that belongs to no workspace, such as a sign-in. Work for a workspace
+// uses WithIdentityFor: a busy workspace must not hold up everybody's sign-ins.
+func (i *Identity) WithIdentity(ctx context.Context, fn func(q *identitydb.Queries) error) error {
+	return i.in(ctx, "", fn)
+}
+
+// WithIdentityFor is WithIdentity for work of the workspace wsp, which waits for a connection in the line of wsp. It
+// limits nothing that fn may read.
+func (i *Identity) WithIdentityFor(ctx context.Context, wsp ids.WorkspaceID, fn func(q *identitydb.Queries) error) error {
+	return i.in(ctx, string(wsp), fn)
+}
+
+// WithWebSession is WithIdentity for the lookup of a web session by its cookie. It comes before the workspace is known to
+// be the caller's, and before the cookie is known to be anybody's, so it has a line of its own: made-up cookies hold up
+// neither a sign-in nor a workspace.
+func (i *Identity) WithWebSession(ctx context.Context, fn func(q *identitydb.Queries) error) error {
+	return i.in(ctx, "web session", fn)
+}
+
+// Waiting returns how many callers wait for a connection in each line. For tests: a wait in the wrong line
+// shows only under load.
+func (i *Identity) Waiting() map[string]int {
+	t := i.pool.turns
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := map[string]int{}
+	for line, l := range t.lines {
+		out[line] = len(l)
+	}
+	return out
+}
+
+// in runs fn in a transaction whose connection comes by the turns of line.
+func (i *Identity) in(ctx context.Context, line string, fn func(q *identitydb.Queries) error) (err error) {
+	tx, done, err := i.pool.begin(ctx, line)
 	if err != nil {
 		return fmt.Errorf("store: begin identity: %w", err)
 	}
@@ -160,7 +194,7 @@ func CheckMembership(ctx context.Context, st *Store, idn *Identity, account stri
 		return "", ErrNotMember
 	}
 	var user string
-	err := idn.WithIdentity(ctx, func(q *identitydb.Queries) error {
+	err := idn.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
 		m, err := q.GetActiveMembership(ctx, account, string(wsp))
 		if err != nil {
 			return err

@@ -42,7 +42,7 @@ func (i *Identity) AddLocator(ctx context.Context, kind LocatorKind, publicID st
 	if ids.Check(ids.PrefixWorkspace, string(wsp)) != nil {
 		return ErrBadWorkspace
 	}
-	return i.WithIdentity(ctx, func(q *identitydb.Queries) error {
+	return i.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
 		return q.InsertCredentialLocator(ctx, string(kind), publicID, string(wsp), expires)
 	})
 }
@@ -50,12 +50,15 @@ func (i *Identity) AddLocator(ctx context.Context, kind LocatorKind, publicID st
 // Locate returns the workspace of the credential with publicID, or ErrNoLocator, also for an id no credential can
 // have: publicID comes from an unauthenticated request. The answer proves nothing. The caller verifies the secret, its
 // expiry and its state inside that workspace, and answers ErrNoLocator as it answers a wrong secret.
+//
+// Whose work it is comes out only here, so each kind of credential has a line of its own for the connection: many
+// refreshes of one workspace hold up neither a sign-in nor the use of a code.
 func (i *Identity) Locate(ctx context.Context, kind LocatorKind, publicID string) (ids.WorkspaceID, error) {
 	if !text(publicID, 1, maxPublicID) {
 		return "", ErrNoLocator
 	}
 	var wsp ids.WorkspaceID
-	err := i.WithIdentity(ctx, func(q *identitydb.Queries) error {
+	err := i.in(ctx, "locate "+string(kind), func(q *identitydb.Queries) error {
 		l, err := q.GetCredentialLocator(ctx, string(kind), publicID)
 		wsp = ids.WorkspaceID(l.WorkspaceID)
 		return err
@@ -78,17 +81,17 @@ func (i *Identity) Located(ctx context.Context, kind LocatorKind) (out []string,
 	return out, err
 }
 
-// KeepLocator takes the expiry off the locator of a credential that is now used past its own. A missing locator is not an
-// error.
-func (i *Identity) KeepLocator(ctx context.Context, kind LocatorKind, publicID string) error {
-	return i.WithIdentity(ctx, func(q *identitydb.Queries) error {
+// KeepLocator takes the expiry off the locator of a credential of wsp that is now used past its own. A missing locator is
+// not an error.
+func (i *Identity) KeepLocator(ctx context.Context, kind LocatorKind, publicID string, wsp ids.WorkspaceID) error {
+	return i.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
 		return q.KeepCredentialLocator(ctx, string(kind), publicID)
 	})
 }
 
-// DropLocator removes the locator of a credential that was spent or revoked. A missing one is not an error.
-func (i *Identity) DropLocator(ctx context.Context, kind LocatorKind, publicID string) error {
-	return i.WithIdentity(ctx, func(q *identitydb.Queries) error {
+// DropLocator removes the locator of a credential of wsp that was spent or revoked. A missing one is not an error.
+func (i *Identity) DropLocator(ctx context.Context, kind LocatorKind, publicID string, wsp ids.WorkspaceID) error {
+	return i.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
 		_, err := q.DeleteCredentialLocator(ctx, string(kind), publicID)
 		return err
 	})

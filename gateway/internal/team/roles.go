@@ -215,7 +215,7 @@ func (s *Service) RevokeRole(ctx context.Context, p core.Principal, id core.User
 		return RoleChange{}, s.hold(ctx, p, held)
 	}
 	if err == nil {
-		s.dropLocators(ctx, revoked)
+		s.dropLocators(ctx, p.Workspace, revoked)
 	}
 	return out, internal(err)
 }
