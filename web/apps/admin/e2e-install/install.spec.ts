@@ -98,6 +98,7 @@ const HOST_COMMANDS = [
   "kelso-broker manage reset", // back to remote with no locks
   "kelso-broker lock set", // the host-created connection, at most read-only, then fully
   "kelso-broker lock clear",
+  "kelso-broker limit reset", // refused: this broker's store is not a pool's
 ] as const;
 
 const ran = new Set<string>();
@@ -648,6 +649,9 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       await asRoot(`kelso-broker lock set ${local} --full`);
       await asRoot("kelso-broker manage reset --mode remote");
       expect(await asRootJSON<Management>("kelso-broker manage show")).toMatchObject({ mode: "remote", locks: [] });
+      const reset = await asRootResult("kelso-broker limit reset --all");
+      expect(reset.code, reset.out).not.toBe(0);
+      expect(reset.out).toContain("only in a broker pool");
       expect(await asRoot("kelso-broker state log")).not.toBe("");
       await asRoot("kelso-broker receipts export --out /root/receipts.cbor");
       await expectStat("/root/receipts.cbor", "600", "root", "root");
