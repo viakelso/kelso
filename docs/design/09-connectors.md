@@ -1224,8 +1224,10 @@ API gives `account_host` with every connection, the server the id belongs to;
 [37](37-managed-workspaces.md#knowing-an-account-again) says how to compare accounts and what each connector's id is.
 
 A connector whose fence takes config says in `account.per_server` which it is: `true` for GitLab and Mattermost, `false`
-for Atlassian, whose id is a URL on the site. The lint asks for it (`account_per_server`), and a change needs a new major.
-`account_host` is the host of the connection's first `default` fence entry, with its port unless that is the scheme's.
+for Atlassian, whose id is a URL on the site. The lint asks for it, and with `true` for a config value in the host of the
+first `default` fence entry (`account_per_server`); a change needs a new major. `account_host` is the host of that entry,
+with its port unless that is the scheme's. When a connection goes to another server, its account doesn't go along
+([06](06-broker-protocol-and-grants.md#account-pin-and-the-account-index)).
 
 ### Connector updates
 

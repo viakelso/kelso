@@ -628,7 +628,7 @@ func TestLocalOperator(t *testing.T) {
 		t.Fatalf("pin after the holder was deleted: %v", err)
 	}
 	// Upgrading to an unknown major is refused.
-	if _, err := e.st.LocalUpgradeConnection(ctx, other.ID, 2); state.Code(err) != brokerlocal.CodeManifestUnknown {
+	if _, err := e.st.LocalUpgradeConnection(ctx, other.ID, 2, nil); state.Code(err) != brokerlocal.CodeManifestUnknown {
 		t.Fatalf("upgrade: %v", err)
 	}
 }

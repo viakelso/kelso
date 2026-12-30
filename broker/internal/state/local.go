@@ -1,7 +1,9 @@
 package state
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 
@@ -109,8 +111,9 @@ type LocalEdit struct {
 	FileHosts          *[]brokerlocal.FenceEntry // `connection set --file-host`; replaces the ceiling's file_hosts
 }
 
-// LocalEditConnection changes a connection record as the local operator. Moving the account pin, or moving the
-// connection to another instance (a new host in its config), re-keys the account index; a pin on an account another
+// LocalEditConnection changes a connection record as the local operator. Moving the connection to another instance (a
+// new host in its config) needs the account named with it (accountStays). Moving the account pin or the instance
+// re-keys the account index; a pin on an account another
 // connection holds on that instance needs AllowSharedAccount on this connection.
 func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (brokerlocal.ConnectionRecord, error) {
 	s.mu.Lock()
@@ -140,6 +143,11 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 			next.Config, next.Fence = maps.Clone(e.Config), fence
 			if slot := s.signInMoved(tx, prev, next); slot != "" {
 				return refuse(brokerlocal.CodeInvalidObject, "slot "+slot+" holds a sign-in made at the present host: kelso-broker credential delete first")
+			}
+			if e.Account == nil {
+				if err := s.accountStays(prev, next); err != nil {
+					return err
+				}
 			}
 		}
 		if e.Ceiling != nil {
@@ -208,9 +216,9 @@ func (s *State) signInMoved(tx *store.Tx, prev, next brokerlocal.ConnectionRecor
 }
 
 // LocalUpgradeConnection moves a connection to another major of its connector (`connection upgrade`), re-deriving
-// fence and slots. Credentials and the account pin stay; the pin is re-keyed if the new major puts the account on
-// another instance.
-func (s *State) LocalUpgradeConnection(_ context.Context, id string, major uint) (brokerlocal.ConnectionRecord, error) {
+// fence and slots. Credentials and the account pin stay; account moves the pin ("" removes it) and is needed when the
+// new major puts the account on another instance (accountStays).
+func (s *State) LocalUpgradeConnection(_ context.Context, id string, major uint, account *string) (brokerlocal.ConnectionRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var next brokerlocal.ConnectionRecord
@@ -232,6 +240,11 @@ func (s *State) LocalUpgradeConnection(_ context.Context, id string, major uint)
 		}
 		next = prev
 		next.Major, next.Fence, next.Slots = major, fence, manifest.Slots(m.Manifest)
+		if account != nil {
+			next.Account = *account
+		} else if err := s.accountStays(prev, next); err != nil {
+			return err
+		}
 		if err := s.rekeyAccount(tx, prev, next); err != nil {
 			return err
 		}
@@ -386,6 +399,33 @@ func (s *State) accountInstance(r brokerlocal.ConnectionRecord) (string, error) 
 		return "", refuse(brokerlocal.CodeInvalidObject, "config")
 	}
 	return store.FenceInstance(fence), nil
+}
+
+// accountStays refuses a change of the local operator that would leave the pinned account beside another server (06
+// Account pin and the account index): the same id can be another person's there. Over the tunnel nothing gets that far:
+// a refresh keeps config and major, and within a major a connector's server stays (manifest compat_account).
+func (s *State) accountStays(prev, next brokerlocal.ConnectionRecord) error {
+	if prev.Account == "" {
+		return nil
+	}
+	to, err := s.accountInstance(next)
+	if err != nil {
+		return err
+	}
+	from, err := s.accountInstance(prev)
+	if err != nil { // its major isn't loaded: the fence it had is what is known
+		from = store.FenceInstance(prev.Fence)
+	}
+	if from == "" && to == "" { // no config in either fence: one service, wherever its API is
+		return nil
+	}
+	from, to = cmp.Or(from, store.FenceInstance(prev.Fence)), cmp.Or(to, store.FenceInstance(next.Fence))
+	if from == to {
+		return nil
+	}
+	return refuse(brokerlocal.CodeInvalidObject, fmt.Sprintf("the pinned account %q is one of %s, and the connection would "+
+		"go to %s: add --account <id> to pin an account of %s, or --account '' to pin the one of the next credential",
+		prev.Account, from, to, to))
 }
 
 // rekeyAccount keeps the account index in step with a record change: when the pinned account or the connection's

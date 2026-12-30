@@ -223,8 +223,9 @@ func connectionSet(ctx context.Context, a *app, raw json.RawMessage) (any, error
 }
 
 type connectionUpgradeArgs struct {
-	ID    string `json:"id"`
-	Major uint   `json:"major"`
+	ID      string  `json:"id"`
+	Major   uint    `json:"major"`
+	Account *string `json:"account,omitempty"`
 }
 
 func connectionUpgrade(ctx context.Context, a *app, raw json.RawMessage) (any, error) {
@@ -232,7 +233,7 @@ func connectionUpgrade(ctx context.Context, a *app, raw json.RawMessage) (any, e
 	if err := decode(raw, &in); err != nil {
 		return nil, err
 	}
-	rec, err := a.state.LocalUpgradeConnection(ctx, in.ID, in.Major)
+	rec, err := a.state.LocalUpgradeConnection(ctx, in.ID, in.Major, in.Account)
 	if err != nil {
 		return nil, err
 	}

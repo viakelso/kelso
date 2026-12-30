@@ -206,3 +206,20 @@ func TestCompatPerServer(t *testing.T) {
 		t.Errorf("said for the first time: %v", fs)
 	}
 }
+
+// The first default entry names the server the pinned accounts belong to (AccountHost, the broker's account index). A
+// connector update keeps the pin, so it can't put another server there.
+func TestCompatAccountServer(t *testing.T) {
+	prev, next := load(t, "jira"), load(t, "jira")
+	first := prev.Fence["default"][0]
+	const other = "https://files.example.org/"
+	prev.Fence["default"], next.Fence["default"] = []string{first, other}, []string{other, first}
+	moved := func(f Finding) bool { return f.Code == "compat_account" }
+	if fs := CompatFindings(prev, next); !slices.ContainsFunc(fs, moved) {
+		t.Errorf("another server first: %v", fs)
+	}
+	next.Fence["default"] = []string{first + "sub/", other}
+	if fs := CompatFindings(prev, next); slices.ContainsFunc(fs, moved) {
+		t.Errorf("a narrower path on the same server: %v", fs)
+	}
+}
