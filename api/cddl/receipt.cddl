@@ -83,14 +83,15 @@ log-checkpoint = {
   brk: tstr,                       ; the broker id; equals the COSE kid and is derived from the verifying key
   seq: uint,                       ; the entry the checkpoint covers
   head: bstr .size 32,             ; hash(entry seq)
-  at: uint                         ; ms
+  at: uint                         ; ms; in an export's head, just before the log was read
 }
 
 ; A log export (`kelso-broker receipts export`, `kelso-broker state log --export`). The log rotates by size and
 ; keeps one checkpoint per rotated segment (anchors, oldest first, seq strictly increasing). With from = 0 the first
 ; entry must chain to the newest anchor's head (or to all zero without anchors); with from > 0 the export is
 ; partial and its first prev is taken as given. head is signed at export time over the last exported entry and is
-; present whenever entries is not empty. pub is the broker identity key, so the export verifies offline (pkg/brokerlog):
+; present whenever entries is not empty; its time is the end of the period the export covers: no entry it lacks (after
+; its last) was appended before then. pub is the broker identity key, so the export verifies offline (pkg/brokerlog):
 ; a reader trusts it only after comparing its broker id (grant.BrokerID(pub), the brk of every checkpoint and receipt)
 ; with the broker id it already knows, as `kelso audit reconcile --broker brk_…` does.
 log-export = {

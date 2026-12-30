@@ -113,7 +113,7 @@ old keys open nothing new; step 6 rotates the secrets themselves at their source
 - [ ] Reconcile receipts with the audit log for the time window: `kelso-broker receipts export` on each broker host,
   then `kelso audit reconcile --broker brk_… --receipts FILE`
   ([12 Reconciliation](../design/12-audit-log.md#reconciliation)). A receipt without an entry is an action the
-  attacker hid.
+  attacker hid. Exports in parts must overlap by at least the grace: start the next one at the result's `next_since`.
 
 ## 6. Credentials and secrets
 

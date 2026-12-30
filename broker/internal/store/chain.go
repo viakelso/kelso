@@ -314,11 +314,14 @@ func (c *Chain) checkpoint(ctx context.Context) ([]byte, error) {
 // anchor (or to all zero). A partial export proves its entries are a contiguous chain ending at a signed head.
 type ChainExport = brokerlog.Export
 
-// Export returns the anchors and the entries with seq ≥ from, with a freshly signed head checkpoint.
+// Export returns the anchors and the entries with seq ≥ from, with a freshly signed head checkpoint. The head's time is
+// from just before the log was read, so an entry the export lacks was never appended before it: reconciliation takes it
+// as the end of the period the export covers, and reading a long log takes seconds.
 func (c *Chain) Export(ctx context.Context, from uint64) (ChainExport, error) {
 	ex := ChainExport{From: from}
 	var last []byte
 	var seq uint64
+	at := c.nowMs() // before the view: an entry committed after the view opens is then never older
 	err := c.st.View(func(tx *Tx) error {
 		var err error
 		if ex.Anchors, err = c.anchors(tx); err != nil {
@@ -334,7 +337,7 @@ func (c *Chain) Export(ctx context.Context, from uint64) (ChainExport, error) {
 		return ex, err
 	}
 	h := HashEntry(c.spec.Tag, last)
-	ex.Head, err = c.sign(ctx, Checkpoint{V: CheckpointVersion, Brk: c.signer.KeyID(), Seq: seq, Head: h[:], At: c.nowMs()})
+	ex.Head, err = c.sign(ctx, Checkpoint{V: CheckpointVersion, Brk: c.signer.KeyID(), Seq: seq, Head: h[:], At: at})
 	return ex, err
 }
 

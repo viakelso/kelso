@@ -296,3 +296,50 @@ func TestAppendKeepsCallerVersion(t *testing.T) {
 		t.Fatal("v1 receipt with a source appended")
 	}
 }
+
+// A receipt appended while an export runs is in the export or not older than its signed end. Reconciliation takes that
+// time as the end of the period: a missing receipt from before it would read as a call without a receipt.
+func TestExportEndsBeforeReceiptsItLacks(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	var l *receipts.Log
+	exporting := false
+	l, pub, _ := setup(t, receipts.Options{Now: func() time.Time {
+		if exporting { // the export asks for the time: a call finishes just before it is told
+			exporting = false
+			if _, _, err := l.Append(ctx, receipt(2)); err != nil {
+				t.Error(err)
+			}
+		}
+		now = now.Add(time.Second)
+		return now
+	}})
+	if _, _, err := l.Append(ctx, receipt(1)); err != nil {
+		t.Fatal(err)
+	}
+	exporting = true
+	ex, err := l.Export(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exporting {
+		t.Fatal("the export did not ask for the time")
+	}
+	seq, _, err := receipts.Verify(ex, pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := receipts.VerifyCheckpoint(ex.Head, pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := l.Export(ctx, 0)
+	if err != nil || len(all.Entries) != 2 {
+		t.Fatalf("%d entries %v", len(all.Entries), err)
+	}
+	for _, b := range all.Entries[seq:] {
+		if e, err := receipts.Decode(b); err != nil || e.At < head.At {
+			t.Fatalf("receipt %d of %d ms is not in the export, whose end is %d ms (%v)", e.Seq, e.At, head.At, err)
+		}
+	}
+}

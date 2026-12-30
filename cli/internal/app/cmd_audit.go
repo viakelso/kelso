@@ -195,6 +195,19 @@ func runAuditReconcile(ctx context.Context, inv *invocation) error {
 				fmt.Sprintf("%d receipt(s) belong to entries the gateway redacts for you and were not compared (withheld_receipts lists each with its connection)", res.Withheld),
 				"the gateway says these connections are another member's: ask the owner whether they know these calls. If one is shared or your own whatever the gateway says, it is hiding what the broker did: treat it as compromised (docs/design/04, Response)")
 		}
+		if res.Undecided > 0 {
+			msg := fmt.Sprintf("%d gateway entry(ies) without a receipt may be newer than the export and were not compared (undecided_entries)", res.Undecided)
+			if res.Pending > 0 {
+				msg += fmt.Sprintf(", and %d receipt(s) are newer than the gateway's checkpointed log (pending_grants)", res.Pending)
+			}
+			from := "without --from or --since"
+			if res.NextSince != "" {
+				from = "with --since " + res.NextSince + " or earlier (next_since)"
+			}
+			return clierr.New("reconcile_incomplete", clierr.ExitRetry, msg,
+				"this file gives the same answer each time: wait a minute (longer than --grace), export the receipts again on the broker host "+from+
+					", and run the command with the new file. It then finds each receipt or reports entry_without_receipt; an export that starts later would leave these entries out. If each new export has other undecided entries, compare the clocks of the two hosts")
+		}
 		return clierr.New("reconcile_incomplete", clierr.ExitRetry,
 			fmt.Sprintf("%d receipt(s) are newer than the gateway's checkpointed log and were not compared (pending_grants)", res.Pending),
 			"the gateway signs a checkpoint about a minute after its next call; run the command again then. A result that stays incomplete across checkpoints means the gateway does not log what the broker did: treat the gateway as compromised (docs/design/04, Response)")
@@ -204,7 +217,7 @@ func runAuditReconcile(ctx context.Context, inv *invocation) error {
 	}
 	return clierr.New("reconcile_mismatch", clierr.ExitOther,
 		fmt.Sprintf("the broker's receipts and the gateway's audit log disagree (%d finding(s); first: %s)", len(res.Findings), res.Findings[0].Kind),
-		"a receipt without an entry, an entry naming another op or connection than the receipt, or one redacted for you on a shared connection or your own (redacted_not_personal), is the gateway hiding or misdescribing what the broker did: treat the gateway as compromised (docs/design/04, Response); keep both files. A poll without a batch or summary (poll_unlogged) also has honest causes: a broker crash before a batch's ack, summaries dropped or lost while the tunnel was down or the session ended (both sides log these), or a tunnel outage still going on. Check the broker's connection and restarts at that time and the source's status, and run again after it reconnects; poll_unlogged that persists on a connected broker is the gateway hiding polls (docs/design/12, Polls)")
+		"a receipt without an entry, an entry naming another op or connection than the receipt, or one redacted for you on a shared connection or your own (redacted_not_personal), is the gateway hiding or misdescribing what the broker did: treat the gateway as compromised (docs/design/04, Response); keep both files. A poll without a batch or summary (poll_unlogged) also has honest causes: a broker crash before a batch's ack, summaries dropped or lost while the tunnel was down or the session ended (both sides log these), or a tunnel outage still going on. Check the broker's connection and restarts at that time and the source's status, and run again after it reconnects; poll_unlogged that persists on a connected broker is the gateway hiding polls (docs/design/12, Polls). An entry without a receipt (entry_without_receipt) is a call the broker has no record of: the gateway invented it, or the broker's log lost it. Shortly before the export was taken it can also come from a broker older than this kelso, which dates a long export late: update the broker, or compare a newer export that reaches back before the entry, or use a --grace longer than the export took")
 }
 
 // readableConnections are the connections the user can see, removed ones included, with whether the gateway shows them
