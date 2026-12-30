@@ -130,6 +130,12 @@ func Join(ctx context.Context, q *Queries) context.Context {
 	return ctx
 }
 
+// Joined reports whether ctx carries an open transaction (Join), so a WithWorkspace with it needs no connection.
+func Joined(ctx context.Context) bool {
+	t, _ := ctx.Value(joinKey{}).(*openTx)
+	return t != nil
+}
+
 // AfterCommit runs fn once the transaction ctx joined has committed, and never if it rolled back, or the savepoint fn
 // was given in did; without a joined transaction it runs fn at once. It is for what only this process sees of a change
 // (a wake-up, a dropped cache): run inside the transaction, it would act on what isn't there yet. fn gets ctx without

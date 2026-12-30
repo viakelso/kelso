@@ -1,5 +1,16 @@
 package authn
 
+import (
+	"context"
+
+	"viakelso.com/kelso/gateway/internal/core"
+)
+
+// Failed is the end of every refused ceremony, for a client that is gone by then.
+func (s *Service) Failed(ctx context.Context, c core.ClientInfo, reason string) error {
+	return s.failed(ctx, c, reason, "", nil)
+}
+
 // SetSignInHook runs f at the points of a sign-in where a concurrent change can commit ("checked": the assertion
 // is checked, the transaction not begun; "recorded": inside it, the use recorded) until the returned func resets it.
 // It sets a package variable without synchronisation: fine while no test of this package calls t.Parallel.

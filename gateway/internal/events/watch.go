@@ -34,6 +34,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -681,7 +682,8 @@ func (s *Watches) checkLimits(ctx context.Context, q *store.Queries, wsp core.Wo
 }
 
 // limitReached audits a refusal at a watch limit (watch.limit_reached), at most once an hour for the same principal
-// and setting, in a transaction of its own (the refused one rolled back). Best effort: a failure is logged.
+// and setting, in a transaction of its own (the refused one rolled back), also when the caller has gone. Best effort: a
+// failure is logged.
 func (s *Watches) limitReached(ctx context.Context, wsp core.WorkspaceID, h limitHit, now time.Time) {
 	due, suppressed := s.notes.due(wsp, h, now)
 	if !due {
@@ -689,8 +691,10 @@ func (s *Watches) limitReached(ctx context.Context, wsp core.WorkspaceID, h limi
 	}
 	fields := h.fields()
 	fields["suppressed"] = suppressed
-	if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
-		return s.audit(ctx, q, wsp, EventWatchLimitReached, now, fields)
+	if err := audit.Refused(ctx, wsp, core.AuditConfig, func(ctx context.Context) error {
+		return s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+			return s.audit(ctx, q, wsp, EventWatchLimitReached, now, fields)
+		})
 	}); err != nil {
 		s.notes.forget(wsp, h, suppressed)
 		s.cfg.Log.WarnContext(ctx, "watch limit audit", "setting", h.setting, "err", err.Error())

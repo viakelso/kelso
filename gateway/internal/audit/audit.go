@@ -94,6 +94,8 @@ type Log struct {
 	st  *store.Store
 	km  *keys.Manager
 	cfg Config
+	// detached counts the entries lost (Ran, Refused), which Run records.
+	detached *detacher
 }
 
 var (
@@ -138,7 +140,7 @@ func New(st *store.Store, km *keys.Manager, cfg Config) (*Log, error) {
 	if cfg.OnError == nil {
 		cfg.OnError = func(error) {}
 	}
-	return &Log{st: st, km: km, cfg: cfg}, nil
+	return &Log{st: st, km: km, cfg: cfg, detached: detached}, nil
 }
 
 // Origin is the log origin of a workspace ("<host>/t/<workspace>"), the first line of its checkpoints and the name of
@@ -147,7 +149,7 @@ func (l *Log) Origin(wsp core.WorkspaceID) string { return tlog.Origin(l.cfg.Hos
 
 func (l *Log) now() time.Time { return l.cfg.Now().UTC() }
 
-// Run sequences and checkpoints one workspace's log until ctx ends (the instance holding the workspace's sequencer
+// Run sequences and checkpoints one workspace's log, and records in it what it lost, until ctx ends (the instance holding the workspace's sequencer
 // lease runs it; there is one instance). Errors go to Config.OnError and the loop goes on.
 func (l *Log) Run(ctx context.Context, wsp core.WorkspaceID) {
 	t := time.NewTicker(l.cfg.SequenceInterval)
@@ -164,6 +166,9 @@ func (l *Log) Run(ctx context.Context, wsp core.WorkspaceID) {
 			}
 		}
 		if _, err := l.MaybeCheckpoint(ctx, wsp); err != nil {
+			l.runError(ctx, err)
+		}
+		if err := l.recordLosses(ctx, wsp); err != nil {
 			l.runError(ctx, err)
 		}
 		select {

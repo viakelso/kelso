@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 )
@@ -50,7 +51,9 @@ func (s *Server) auditRefusal(r *http.Request, p *core.Principal, err error) {
 		}
 	}
 	e := core.AuditEntry{Workspace: s.cfg.Workspace, Kind: kind, Event: EventRequestRefused, Time: s.now(), Fields: f}
-	if aerr := s.cfg.Refusals(context.WithoutCancel(r.Context()), e); aerr != nil {
+	if aerr := audit.Refused(r.Context(), s.cfg.Workspace, kind, func(ctx context.Context) error {
+		return s.cfg.Refusals(ctx, e)
+	}); aerr != nil {
 		s.cfg.Log.ErrorContext(r.Context(), "audit refusal", "err", aerr)
 	}
 }

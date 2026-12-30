@@ -874,7 +874,13 @@ func TestAuditListTimeFilters(t *testing.T) {
 func TestRefusalsBeforeThePipelineAreAudited(t *testing.T) {
 	var got []core.AuditEntry
 	w := newWorld(t, func(cfg *httpapi.Config) {
-		cfg.Refusals = func(_ context.Context, e core.AuditEntry) error { got = append(got, e); return nil }
+		cfg.Refusals = func(ctx context.Context, e core.AuditEntry) error {
+			if _, ok := ctx.Deadline(); !ok {
+				t.Error("the entry's write has no time limit")
+			}
+			got = append(got, e)
+			return nil
+		}
 	})
 	w.do(http.MethodGet, "/v1/me", nil, "X-Fake-Unauthenticated", "1")
 	w.do(http.MethodPost, "/v1/auth/sign-out", map[string]any{})

@@ -250,7 +250,16 @@ func TestToolsFollowScopes(t *testing.T) {
 // TestRefusalsAtTheBoundaryAreAudited: every refusal before the pipeline is an audit entry without the token, and
 // unauthenticated floods are rate limited per client address.
 func TestRefusalsAtTheBoundaryAreAudited(t *testing.T) {
-	w := newWorld(t, func(c *mcpserver.Config) { c.RefusalLimit = mcpserver.RateLimit{Burst: 3, Every: 1 << 62} })
+	w := newWorld(t, func(c *mcpserver.Config) {
+		c.RefusalLimit = mcpserver.RateLimit{Burst: 3, Every: 1 << 62}
+		write := c.Refusals
+		c.Refusals = func(ctx context.Context, e core.AuditEntry) error {
+			if _, ok := ctx.Deadline(); !ok {
+				t.Error("the entry's write has no time limit")
+			}
+			return write(ctx, e)
+		}
+	})
 	secret := canary.New("refused-token")
 	for range 10 {
 		w.list("Authorization", "Bearer "+secret)

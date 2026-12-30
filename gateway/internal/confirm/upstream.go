@@ -256,7 +256,8 @@ func (s *Service) Refused(ctx context.Context, res upstream.Result, err error) e
 	return s.failed(ctx, res, r)
 }
 
-// failed appends confirm.failed for a refused confirmation and returns the refusal's problem.
+// failed appends confirm.failed for a refused confirmation, also when the caller has gone, and returns the refusal's
+// problem.
 func (s *Service) failed(ctx context.Context, res upstream.Result, r *refusal) error {
 	if r.cause != nil {
 		return r.cause
@@ -269,14 +270,21 @@ func (s *Service) failed(ctx context.Context, res upstream.Result, r *refusal) e
 	if res.Subject != "" {
 		f["iss"], f["sub"] = res.Issuer, res.Subject
 	}
-	if err := s.tx(ctx, func(q *store.Queries) error {
-		return s.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: s.cfg.Workspace, Kind: core.AuditAuth,
-			Event: audit.EventConfirmFailed, Time: s.now(), Fields: f})
-	}); err != nil {
+	if err := s.refused(ctx, f); err != nil {
 		return internal("audit confirm.failed", err)
 	}
 	s.cfg.Log.Info("confirmation refused", "workspace", s.wsp(), "reason", r.reason, "challenge", string(res.Challenge))
 	return r.err
+}
+
+// refused appends confirm.failed with the fields f, also when the caller has gone.
+func (s *Service) refused(ctx context.Context, f map[string]any) error {
+	return audit.Refused(ctx, s.cfg.Workspace, core.AuditAuth, func(ctx context.Context) error {
+		return s.tx(ctx, func(q *store.Queries) error {
+			return s.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: s.cfg.Workspace, Kind: core.AuditAuth,
+				Event: audit.EventConfirmFailed, Time: s.now(), Fields: f})
+		})
+	})
 }
 
 func deref(p *string) string {

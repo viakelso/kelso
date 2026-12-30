@@ -807,8 +807,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		AuditMembers:     members,
 		TwoPerson:        tp,
 
-		Ready:          system.StoreReadiness(cfg.Workspace, st, kr, an.OutboxHealth, log).Check, // /readyz
-		AdvisoryChecks: map[string]bool{system.CheckOutbox: true},                                // a stuck entry is shown, the gateway stays ready
+		Ready:          system.StoreReadiness(cfg.Workspace, st, kr, an.OutboxHealth, alog.LossHealth(cfg.Workspace), log).Check, // /readyz
+		AdvisoryChecks: map[string]bool{system.CheckOutbox: true, system.CheckLosses: true},                                      // shown, the gateway stays ready
 		// The Kelso-Workspace header may name the workspace by its slug.
 		WorkspaceSlugs: func(ctx context.Context, wsp core.WorkspaceID) (slug string, err error) {
 			err = st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {

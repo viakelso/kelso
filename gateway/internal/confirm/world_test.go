@@ -68,6 +68,10 @@ type world struct {
 	binder string
 	ran    []core.ApprovalID // what the Service handed its executor (WireExecutor)
 
+	// leave, when set, runs inside a decision's or a spend's transaction, right before it returns: the caller goes
+	// away just before the transaction commits or rolls back.
+	leave func()
+
 	ownerID, bobID core.UserID
 	owner          core.Principal // the owner's web session (admitted by the provider)
 	agent          core.Principal
@@ -168,7 +172,7 @@ func newWorld(t *testing.T, o opts) *world {
 	w.idp = p.ID
 	op.Register(fakes.OIDCClient{ID: clientID, Secret: secret, RedirectURIs: []string{w.up.RedirectURI()}})
 	w.authn, err = authn.New(authn.Config{Workspace: w.wsp, Store: st, Identity: idn, Audit: sink,
-		Keys: km, Clock: clock, AllowUnboundSessions: true, Upstream: w.up, Confirmer: w.conf,
+		Keys: km, Clock: clock, AllowUnboundSessions: true, Upstream: w.up, Confirmer: leavingConfirmer{w.conf, w},
 		RegistrationGate: w.conf})
 	if err != nil {
 		t.Fatal(err)
@@ -186,7 +190,7 @@ func newWorld(t *testing.T, o opts) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.conf.Wire(w.apr, w.authn)
+	w.conf.Wire(leavingApprovals{w.apr, w}, w.authn)
 	w.conf.WireExecutor(func(_ context.Context, ids []core.ApprovalID) { w.ran = append(w.ran, ids...) })
 	w.tp.Use(w.apr, nil)
 
@@ -230,6 +234,32 @@ func (t teeAudit) Append(ctx context.Context, q *store.Queries, e core.AuditEntr
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// leavingApprovals and leavingConfirmer run w.leave at the end of a decision and of a spend.
+type leavingApprovals struct {
+	*approvals.Service
+	w *world
+}
+
+func (l leavingApprovals) DecideUpstream(ctx context.Context, q *store.Queries, p core.Principal, d approvals.UpstreamDecision) ([]core.ApprovalID, error) {
+	if l.w.leave != nil {
+		defer l.w.leave()
+	}
+	return l.Service.DecideUpstream(ctx, q, p, d)
+}
+
+type leavingConfirmer struct {
+	*confirm.Service
+	w *world
+}
+
+func (l leavingConfirmer) Spend(ctx context.Context, q *store.Queries, p core.Principal, id core.ConfirmChallengeID, purpose core.ConfirmPurpose,
+	bound []byte) ([]core.ConfirmEvidence, error) {
+	if l.w.leave != nil {
+		defer l.w.leave()
+	}
+	return l.Service.Spend(ctx, q, p, id, purpose, bound)
+}
 
 // confRef is the Confirmer the relying party asks for the method, set once the Confirmer exists.
 type confRef struct{ core.Confirmer }

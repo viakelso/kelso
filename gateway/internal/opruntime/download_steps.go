@@ -600,9 +600,8 @@ func (c *runCtx) auditTransfer(tr *Transfer, facts audit.FileFacts, cause error)
 	}
 	e := audit.FileFetched(d.Workspace, c.call.Call, "", outcome, step, obj, now)
 	e = audit.WithCaller(e, d.Principal, d.Connection.ID, manifest.OpRef(c.op))
-	actx, cancel := audit.Detached(c) // the step ran: logged though the caller went, within a bound
-	defer cancel()
-	if err := c.rt.cfg.Audit(actx, e); err != nil {
+	// The step ran: logged though the caller went.
+	if err := audit.Ran(c, e.Workspace, e.Kind, func(ctx context.Context) error { return c.rt.cfg.Audit(ctx, e) }); err != nil {
 		return &kelso.Error{Code: problem.Internal, Call: string(c.call.Call), Err: err}
 	}
 	return nil

@@ -26,6 +26,8 @@ const (
 	// Advisory (httpapi.Config.AdvisoryChecks): shown failing, the gateway stays ready. A stuck passkey.registered
 	// keeps its passkey out of sign-in; the remedy is in 16 Operations, Audit outbox.
 	CheckOutbox = "audit_outbox"
+	// CheckLosses: no audit entry was lost that the log doesn't say so of yet (ReadinessConfig.Losses). Advisory too.
+	CheckLosses = "audit_losses"
 )
 
 // Readiness defaults.
@@ -84,6 +86,8 @@ type ReadinessConfig struct {
 	Sequencer SequencerLag
 	// Outbox, when set, is the audit_outbox check (authn.Service.OutboxHealth): an error when an entry is stuck.
 	Outbox func(ctx context.Context) error
+	// Losses, when set, is the audit_losses check (audit.Log.LossHealth).
+	Losses func(ctx context.Context) error
 	// Purposes are the workspace key purposes the keys check asks the backend for (default keys.Purposes). The
 	// deployment's identity key (keywrap.PurposeGatewayIdentity under keywrap.WorkspaceDeployment) is always asked for.
 	Purposes []keywrap.Purpose
@@ -128,13 +132,13 @@ func NewReadiness(cfg ReadinessConfig) (*Readiness, error) {
 }
 
 // StoreReadiness is the gateway's readiness over its store and key backend, logging every change of a check to log
-// (serve's wiring; only outbox may be nil): Postgres, the keys of the workspace and the gateway identity, the audit
-// sequencer's lag read from the store, and the audit outbox (outbox, when set).
-func StoreReadiness(wsp core.WorkspaceID, st *store.Store, kw KeyBackend, outbox func(context.Context) error, log *slog.Logger) *Readiness {
+// (serve's wiring; only outbox and losses may be nil): Postgres, the keys of the workspace and the gateway identity, the audit
+// sequencer's lag read from the store, the audit outbox (outbox, when set) and lost entries (losses, when set).
+func StoreReadiness(wsp core.WorkspaceID, st *store.Store, kw KeyBackend, outbox, losses func(context.Context) error, log *slog.Logger) *Readiness {
 	return newReadiness(ReadinessConfig{Workspace: wsp, Database: st, Keys: kw, Sequencer: StoreSequencerLag(st.WithWorkspace),
-		Outbox: outbox,
+		Outbox: outbox, Losses: losses,
 		OnChange: func(check string, failing error) {
-			advisory := check == CheckOutbox // shown failing, the gateway stays ready (httpapi.Config.AdvisoryChecks)
+			advisory := check == CheckOutbox || check == CheckLosses // shown failing, the gateway stays ready (httpapi.Config.AdvisoryChecks)
 			switch {
 			case failing != nil && advisory:
 				log.Warn("advisory check failing", "check", check, "reason", failing.Error())
@@ -201,6 +205,9 @@ func (r *Readiness) evaluate(ctx context.Context) map[string]error {
 	}
 	if r.cfg.Outbox != nil {
 		checks[CheckOutbox] = r.cfg.Outbox
+	}
+	if r.cfg.Losses != nil {
+		checks[CheckLosses] = r.cfg.Losses
 	}
 	type result struct {
 		name string

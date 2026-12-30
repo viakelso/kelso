@@ -95,13 +95,14 @@ func (s *Service) verifyUpstreamStepUp(ctx context.Context, p core.Principal, bi
 }
 
 // upstreamStepUpFailed counts a refused upstream step-up against the user and appends confirm.failed with the
-// challenge and why it couldn't be spent, read from the challenge as it stands (the spend was rolled back).
+// challenge and why it couldn't be spent, read from the challenge as it stands (the spend was rolled back), also when
+// the caller has gone.
 func (s *Service) upstreamStepUpFailed(ctx context.Context, p core.Principal, id, userKey string, cause error) error {
 	now := s.now()
 	if !s.limiter.fail(userKey, now) {
 		return nil
 	}
-	return s.tx(ctx, func(q *store.Queries) error {
+	entry := func(ctx context.Context, q *store.Queries) error {
 		reason := audit.ConfirmFailedRequest
 		if kelsoCode(cause) == problem.NotFound {
 			ch, err := q.ConfirmGet(ctx, s.wsp(), id)
@@ -126,6 +127,9 @@ func (s *Service) upstreamStepUpFailed(ctx context.Context, p core.Principal, id
 		}
 		return s.audit(ctx, q, core.AuditAuth, audit.EventConfirmFailed, map[string]any{"reason": reason,
 			"challenge_id": id, "user": string(p.Root()), "principal": string(p.ID), "method": string(core.ConfirmUpstream)})
+	}
+	return audit.Refused(ctx, s.cfg.Workspace, core.AuditAuth, func(ctx context.Context) error {
+		return s.tx(ctx, func(q *store.Queries) error { return entry(ctx, q) })
 	})
 }
 
