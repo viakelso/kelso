@@ -43,7 +43,7 @@ type minted struct {
 }
 
 // createFamily inserts a family (and its first refresh token when refreshable) and returns what to sign.
-func (s *Service) createFamily(ctx context.Context, q *store.Queries, f familySpec) (minted, error) {
+func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refreshIDs, f familySpec) (minted, error) {
 	now := s.now()
 	depth := int32(0)
 	chain := []core.PrincipalID{core.PrincipalID(f.root)}
@@ -94,7 +94,7 @@ func (s *Service) createFamily(ctx context.Context, q *store.Queries, f familySp
 	}
 	var refresh string
 	if f.refreshable {
-		if refresh, err = s.insertRefresh(ctx, q, f.wsp, f.id, nil, expires); err != nil {
+		if refresh, err = s.insertRefresh(ctx, q, r, f.wsp, f.id, nil, expires); err != nil {
 			return minted{}, err
 		}
 	}
@@ -147,16 +147,57 @@ func minPtr(a *time.Time, parent *lineage) *time.Time {
 	return a
 }
 
-func (s *Service) insertRefresh(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, fam string, from *string, expires time.Time) (string, error) {
-	id := ids.New(ids.PrefixRefreshToken)
-	secret := NewSecret()
-	// The locator comes before the commit, and its failure rolls the grant back. After a commit it could fail with the
-	// old token spent and the new one unusable, and the client's retry would end the family as a reuse.
-	if s.locators != nil {
-		if err := s.locators.AddLocator(ctx, store.LocatorRefreshToken, id, wsp, &expires); err != nil {
-			return "", kelso.Wrap(problem.Internal, err, "")
-		}
+// refreshIDs are the ids of the refresh tokens a grant issues. Each has its locator before the grant commits.
+type refreshIDs struct {
+	located []string
+	next    int
+	expires time.Time // of the token that has no id yet
+}
+
+// errNoRefreshID ends a round of withRefreshIDs: the grant is allowed, and needs one more id.
+var errNoRefreshID = errors.New("tokens: a refresh token needs its locator first")
+
+func (r *refreshIDs) take(expires time.Time) (string, error) {
+	if r.next == len(r.located) {
+		r.expires = expires
+		return "", errNoRefreshID
 	}
+	r.next++
+	return r.located[r.next-1], nil
+}
+
+// withRefreshIDs runs a grant in a transaction. A locator is on the identity side, whose connections are never waited for
+// while a transaction holds one here, and a stranger must not be able to fill the table. So the grant runs until it needs
+// an id, which means that it checked everything, and is rolled back; the locator is written; and the grant runs again from
+// its start, since a revocation or another use of the credential may have come between. The locator comes before the
+// commit: after it, a failure would leave the old token spent and the new one unusable, and the client's retry would end
+// the family as a reuse. One whose grant then fails names a token that doesn't exist, and is swept when it expires.
+//
+// fn runs more than once: what it does outside the transaction must stand a repetition.
+func (s *Service) withRefreshIDs(ctx context.Context, wsp ids.WorkspaceID, fn func(q *store.Queries, r *refreshIDs) error) error {
+	r := &refreshIDs{}
+	for {
+		r.next = 0
+		err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error { return fn(q, r) })
+		if !errors.Is(err, errNoRefreshID) {
+			return err
+		}
+		id := ids.New(ids.PrefixRefreshToken)
+		if s.locators != nil {
+			if err := s.locators.AddLocator(ctx, store.LocatorRefreshToken, id, wsp, &r.expires); err != nil {
+				return kelso.Wrap(problem.Internal, err, "")
+			}
+		}
+		r.located = append(r.located, id)
+	}
+}
+
+func (s *Service) insertRefresh(ctx context.Context, q *store.Queries, r *refreshIDs, wsp ids.WorkspaceID, fam string, from *string, expires time.Time) (string, error) {
+	id, err := r.take(expires)
+	if err != nil {
+		return "", err
+	}
+	secret := NewSecret()
 	if _, err := q.InsertRefreshToken(ctx, store.InsertRefreshTokenParams{
 		WorkspaceID: string(wsp), ID: id, FamilyID: fam, SecretHash: HashSecret(secret), RotatedFrom: from,
 		ExpiresAt: expires,
@@ -468,7 +509,7 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		retry  *graceEntry // reused within the grace window of a rotation this instance did
 		rotate *graceEntry // this rotation, for its retries
 	)
-	err = s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+	err = s.withRefreshIDs(ctx, wsp, func(q *store.Queries, fresh *refreshIDs) error {
 		rt, err := q.GetRefreshToken(ctx, string(wsp), id)
 		if err != nil {
 			if store.IsNotFound(err) {
@@ -544,7 +585,9 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		if err := s.spendOAuth(pr); err != nil {
 			return err
 		}
-		if leaf.DpopJkt != nil && s.cfg.RefreshGrace > 0 {
+		// Only in the round that can commit: an entry of the round before it would be left over, and settling that one
+		// after a failure would drop the entry of the refresh that won.
+		if leaf.DpopJkt != nil && s.cfg.RefreshGrace > 0 && len(fresh.located) > 0 {
 			rotate = s.grace.begin(wsp, id, now, s.cfg.RefreshGrace)
 		}
 		if scopes == nil {
@@ -571,7 +614,7 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		if err := q.SlideTokenFamily(ctx, expires, string(wsp), leaf.ID); err != nil {
 			return oauthInternal(err)
 		}
-		refresh, err := s.insertRefresh(ctx, q, wsp, leaf.ID, &id, expires)
+		refresh, err := s.insertRefresh(ctx, q, fresh, wsp, leaf.ID, &id, expires)
 		if err != nil {
 			return oauthInternal(err)
 		}

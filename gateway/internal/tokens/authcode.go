@@ -499,7 +499,7 @@ func (s *Service) grantAuthorizationCode(ctx context.Context, wsp ids.WorkspaceI
 		m      minted
 		reused bool
 	)
-	err = s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+	err = s.withRefreshIDs(ctx, wsp, func(q *store.Queries, fresh *refreshIDs) error {
 		ac, err := q.GetAuthorizationCode(ctx, string(wsp), HashSecret(req.Code))
 		if err != nil {
 			if store.IsNotFound(err) {
@@ -598,7 +598,7 @@ func (s *Service) grantAuthorizationCode(ctx context.Context, wsp ids.WorkspaceI
 				return err
 			}
 		}
-		m, err = s.createFamily(ctx, q, spec)
+		m, err = s.createFamily(ctx, q, fresh, spec)
 		return err
 	})
 	if err != nil {

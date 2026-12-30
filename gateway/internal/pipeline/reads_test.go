@@ -145,6 +145,36 @@ func TestPullMergeHeldApprovedExecuted(t *testing.T) {
 	}
 }
 
+// A declared read, a download's or a write's read, and a preview are screened under the settings of the caller's workspace,
+// also when no caller is in the context.
+func TestScreeningNamesTheCallersWorkspace(t *testing.T) {
+	w := newWorld(t)
+	var under []core.WorkspaceID
+	w.filter.Under = func(wsp core.WorkspaceID) { under = append(under, wsp) }
+	ctx, out := context.Background(), json.RawMessage(`{"title":"x"}`)
+	for name, screened := range map[string]func() error{
+		"declared read": func() error {
+			_, err := w.p.ScreenRead(ctx, w.principal(), w.conn.Ref.ID, "github.pull.get", 1, out)
+			return err
+		},
+		"read of a download or write": func() error {
+			return w.p.RefuseFilteredItem(ctx, w.principal(), w.conn.Ref.ID, "github.pull.get", 1, out)
+		},
+		"preview": func() error {
+			_, err := w.call("github.issue.comment.create", map[string]any{"owner": "acme", "name": "api", "number": 7, "body": "x"})
+			return err
+		},
+	} {
+		under = nil
+		if err := screened(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(under) == 0 || slices.ContainsFunc(under, func(wsp core.WorkspaceID) bool { return wsp != w.wsp }) {
+			t.Errorf("%s: screened under %q, want %s", name, under, w.wsp)
+		}
+	}
+}
+
 // ScreenRead screens a declared op read for a preview as a call of the read op would be: through the op's field map
 // and the connection's rules in the content filter, only for an op the principal can resolve on the connection.
 func TestScreenRead(t *testing.T) {

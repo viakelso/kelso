@@ -397,21 +397,24 @@ admin, the MCP endpoint, the tunnel). They hold for every request a listener tak
 ### Broker handshakes
 
 A client certificate is checked in the TLS handshake, before anybody is authenticated, and a broker that joins has only
-its join token. Finding the workspace of either takes a read of the database ([29](29-workspaces-and-teams.md)). These limits are fixed; together they stay below the smallest default
-connection pool (4), which all workspaces share.
+its join token. Finding the workspace of either takes a read of the database ([29](29-workspaces-and-teams.md)). These
+limits are fixed; together they stay below the smallest default connection pool (4), which all workspaces share.
 
 | Limit | Value |
 |---|---|
 | reads of a CA at once for brokers of a known CA, and for the sessions' own checks (which then read the broker's record, outside this limit) | 2; the others wait, each CA once however many of its brokers ask |
 | reads at once for a certificate of an unknown CA, or a join token | 1 |
 | such reads that wait | 64; the client networks (an IPv4 address, an IPv6 /64) take turns, and when it is full the network with the most makes room |
-| how long a handshake or a joining broker waits | 5 s, then it is refused and the broker tries again |
+| how long a handshake or a joining broker waits | 5 s, then it is refused. A connecting broker tries again by itself; `kelso-broker join` ends and has to be run again |
 
 - A CA is known once it was read. The gateway reads them all when it starts, for 30 s at most, and makes most new
   ones itself. So many brokers behind one address, or all of them after a restart, share a few reads, and strangers don't
   delay their handshakes.
 - A flood from many networks can keep out a broker that joins, and one whose CA the gateway doesn't know: because another
   process made it since the start, or because it couldn't be read then.
+- The turns need the client's own address. Behind a TCP proxy that sends no PROXY header
+  ([03](03-deployment-and-topology.md)), or behind one NAT, all clients are one network, and one machine is enough for
+  such a flood.
 
 ## Refresh retries
 

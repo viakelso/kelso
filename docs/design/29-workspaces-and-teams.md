@@ -455,7 +455,9 @@ An instance with one workspace and one provider shows "Sign in with <provider>" 
   (never the secret or its hash) to the workspace id, written with the credential. The token endpoint, the PAT
   authenticator, the join and invite routes read the locator, then verify the secret inside `WithWorkspace` of that
   workspace only. A locator that can't be written fails the request before anything is committed: a rotated refresh
-  token nobody can present would make the client's retry a reuse, which ends the family. A refresh token without a
+  token nobody can present would make the client's retry a reuse, which ends the family. A refresh token's locator is
+  written between two runs of the grant, never while a transaction is open: the first checks everything and is rolled
+  back, the second checks it all again, since the credential may have been revoked or used meanwhile. A refresh token without a
   locator is one from before they had them and is looked up in the gateway's own workspace. A device authorization
   started without a workspace (`kelso login` with no `--workspace`) is held on the identity side until the approval page
   names the workspace, and its family is created there. Enrol codes, invites, join tokens and refresh tokens have

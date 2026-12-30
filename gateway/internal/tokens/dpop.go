@@ -43,16 +43,19 @@ type proof struct {
 	key       crypto.PublicKey
 	jkt       string
 	replayKey string
+	spent     bool
 }
 
-// spend records a verified proof's jti; a proof used a second time is a replay. A nil proof is nothing to spend.
+// spend records a verified proof's jti; a proof used a second time is a replay. A nil proof is nothing to spend, and a
+// grant that runs again (withRefreshIDs) spends its own once.
 func (s *Service) spend(pr *proof) error {
-	if pr == nil {
+	if pr == nil || pr.spent {
 		return nil
 	}
 	if !s.replay.add(pr.replayKey, s.now(), ProofWindow+proofFutureMax) {
 		return errReplay
 	}
+	pr.spent = true
 	return nil
 }
 

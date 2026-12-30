@@ -452,7 +452,7 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 		}
 	}
 	var out core.AgentLogin
-	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+	err := s.withRefreshIDs(ctx, p.Workspace, func(q *store.Queries, fresh *refreshIDs) error {
 		a, err := q.GetAgent(ctx, string(p.Workspace), string(agent))
 		if err != nil {
 			if store.IsNotFound(err) {
@@ -508,7 +508,7 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 			} else {
 				wsid = deref(parent.leaf().Wsid)
 			}
-			m, err := s.createFamily(ctx, q, familySpec{
+			m, err := s.createFamily(ctx, q, fresh, familySpec{
 				wsp: p.Workspace, id: famID, principal: core.PrincipalID(a.ID), parent: parent, root: root,
 				level: core.LevelStandard, scopes: famScopes, cons: cons, wsid: wsid, jkt: a.Jkt, aud: aud,
 				notAfter: &notAfter, refreshable: true, grant: "web-agent-login",

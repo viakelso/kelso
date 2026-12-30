@@ -97,7 +97,7 @@ type Keys struct {
 	retention time.Duration
 
 	mu      sync.Mutex
-	running map[runKey]int // the requests this process runs (Running); one gateway serves a workspace
+	running map[runKey]int // the requests this process runs (Running)
 }
 
 type runKey struct{ wsp, scope, key string }

@@ -30,6 +30,7 @@ type env struct {
 	t       *testing.T
 	ctx     context.Context
 	st      *store.Store
+	idn     *store.Identity
 	db      *testkit.DB
 	kw      *fakes.KeyWrapper
 	clock   *testkit.Clock
@@ -74,7 +75,13 @@ func setupDeps(t *testing.T, dm func(*tokens.Deps), mod ...func(*tokens.Config))
 	for _, m := range mod {
 		m(&cfg)
 	}
-	deps := tokens.Deps{Store: st, Keys: e.keys, Clock: e.clock, Audit: e.audit, StepUp: e.stepUp}
+	// The real identity side, so that every grant of these tests writes its locators as in production: a build with -race
+	// panics on one written while the grant's transaction is open.
+	if e.idn, err = store.OpenIdentity(ctx, db.IdentityDSN, db.IdentitySchema, store.Options{MaxConns: 4}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.idn.Close)
+	deps := tokens.Deps{Store: st, Keys: e.keys, Clock: e.clock, Audit: e.audit, StepUp: e.stepUp, Locators: e.idn}
 	if dm != nil {
 		dm(&deps)
 	}

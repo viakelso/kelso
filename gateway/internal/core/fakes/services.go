@@ -668,10 +668,15 @@ func (l *AuditLog) ApprovalEvidence(_ context.Context, _ core.WorkspaceID, apr c
 // ContentFilter passes output through unchanged with an empty screening block, or calls Func.
 type ContentFilter struct {
 	Func func(conn screen.Connection, op screen.Op, fm screen.FieldMap, output []byte) (screen.FilteredOutput, screen.Screening)
+	// Under, when set, is told the workspace whose settings each call is screened under.
+	Under func(wsp core.WorkspaceID)
 }
 
 // FilterResponse implements core.ContentFilter.
-func (f *ContentFilter) FilterResponse(_ context.Context, conn screen.Connection, op screen.Op, fm screen.FieldMap, output []byte) (screen.FilteredOutput, screen.Screening) {
+func (f *ContentFilter) FilterResponse(ctx context.Context, conn screen.Connection, op screen.Op, fm screen.FieldMap, output []byte) (screen.FilteredOutput, screen.Screening) {
+	if f.Under != nil {
+		f.Under(core.ScreeningFrom(ctx))
+	}
 	if f.Func != nil {
 		return f.Func(conn, op, fm, output)
 	}
