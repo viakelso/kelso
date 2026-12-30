@@ -147,7 +147,7 @@ func (s *Store) WithWorkspace(ctx context.Context, wsp ids.WorkspaceID, fn func(
 	if ids.Check(ids.PrefixWorkspace, string(wsp)) != nil {
 		return ErrBadWorkspace
 	}
-	if t, ok := ctx.Value(joinKey{}).(*openTx); ok && t.st == s {
+	if t, ok := ctx.Value(joinKey{}).(*openTx); ok && t != nil && t.st == s {
 		if t.wsp != string(wsp) {
 			return ErrJoinedWorkspace
 		}
@@ -157,13 +157,23 @@ func (s *Store) WithWorkspace(ctx context.Context, wsp ids.WorkspaceID, fn func(
 	if err != nil {
 		return fmt.Errorf("store: begin: %w", err)
 	}
-	defer done()
-	return finish(ctx, tx, "transaction", func() error {
-		if _, err := tx.Exec(ctx, `SELECT set_config('kelso.workspace', $1, true)`, string(wsp)); err != nil {
-			return fmt.Errorf("store: set workspace: %w", redact(err))
-		}
-		return fn(New(&openTx{Tx: tx, st: s, wsp: string(wsp)}))
-	})
+	var after []func()
+	err = func() error {
+		defer done()
+		return finish(ctx, tx, "transaction", func() error {
+			if _, err := tx.Exec(ctx, `SELECT set_config('kelso.workspace', $1, true)`, string(wsp)); err != nil {
+				return fmt.Errorf("store: set workspace: %w", redact(err))
+			}
+			return fn(New(&openTx{Tx: tx, st: s, wsp: string(wsp), after: &after}))
+		})
+	}()
+	if err != nil {
+		return err
+	}
+	for _, f := range after {
+		f()
+	}
+	return nil
 }
 
 // IsNotFound reports whether err is the "no rows" result of a :one query.

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/apps"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
@@ -136,6 +137,98 @@ func TestFailedRotationLeavesNoKeyBehind(t *testing.T) {
 	if _, err := w.km.Rotate(w.ctx, w.wsp, keywrap.PurposeTokenSign); err != nil {
 		t.Fatalf("the next rotation: %v", err)
 	}
+}
+
+// A data key opened in a transaction that made its key version is cached only if the transaction commits. After a
+// rollback the next version gets the same reference with other key material, and a cached entry would open what no
+// stored key can.
+func TestRolledBackKeyIsNotCached(t *testing.T) {
+	kr := newKeyring(t)
+	w := newWorldWith(t, store.Options{}, func(st *store.Store) keywrap.KeyWrapper { return keys.Envelope(kr, st) })
+	aad, boom := []byte("aad"), errors.New("boom")
+	var wrapped keys.Wrapped
+	seal := func(open func(context.Context, *store.Queries) error, then error) error {
+		return w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
+			if _, err := w.km.Rotate(store.Join(w.ctx, q), w.wsp, keywrap.PurposeData); err != nil {
+				return err
+			}
+			dek, wr, err := w.km.NewDEKIn(w.ctx, q, w.wsp, aad)
+			if err != nil {
+				return err
+			}
+			clear(dek)
+			wrapped = wr
+			if err := open(w.ctx, q); err != nil {
+				return err
+			}
+			return then
+		})
+	}
+	for name, open := range map[string]func(context.Context, *store.Queries) error{
+		"OpenDEKIn": func(ctx context.Context, q *store.Queries) error {
+			_, err := w.km.OpenDEKIn(ctx, q, w.wsp, wrapped, aad)
+			return err
+		},
+		"OpenDEK": func(ctx context.Context, q *store.Queries) error {
+			_, err := w.km.OpenDEK(store.Join(ctx, q), w.wsp, wrapped, aad)
+			return err
+		},
+	} {
+		if err := seal(open, boom); !errors.Is(err, boom) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		k, err := w.km.Rotate(w.ctx, w.wsp, keywrap.PurposeData)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ref := keys.FormatRef(k.Ref); ref != wrapped.KeyRef {
+			t.Fatalf("%s: the next version is %s, not %s again", name, ref, wrapped.KeyRef)
+		}
+		if _, err := w.km.OpenDEK(w.ctx, w.wsp, wrapped, aad); err == nil {
+			t.Errorf("%s: a data key of the rolled-back version opened", name)
+		}
+		if err := seal(open, nil); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, err := w.km.OpenDEK(w.ctx, w.wsp, wrapped, aad); err != nil {
+			t.Errorf("%s: after the commit: %v", name, err)
+		}
+	}
+}
+
+// A read that can't load the policy because the database is busy fails as something to try again, and the event stays
+// queued.
+func TestBusyPolicyReadIsWorthRepeating(t *testing.T) {
+	w := newWorldWith(t, store.Options{}, func(*store.Store) keywrap.KeyWrapper { return fakes.NewKeyWrapper() })
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	wt := w.mustCreate(p, sub, project42, "issue.updated")
+	w.sync()
+	if _, err := w.intake.Batch(w.ctx, w.wsp, "brk_test", batch(wt.Source, 1, 1, false,
+		page(issue(1, "2026-12-06T09:00:00Z", "updated", nil)))); err != nil {
+		t.Fatal(err)
+	}
+	was := w.watches.cfg.Policy
+	w.watches.cfg.Policy = policy.NewEngine(busyPolicies{})
+	_, err := w.sink.Read(w.ctx, p, sub, "", 10, 0)
+	if a := core.AnswerOf(err); err == nil || a.Code != problem.Transient || a.RetryAfter != core.BusyRetryAfter {
+		t.Fatalf("read: %v, answered %+v", err, a)
+	}
+	w.watches.cfg.Policy = was
+	if pg, err := w.sink.Read(w.ctx, p, sub, "", 10, 0); err != nil || len(pg.Events) != 1 {
+		t.Fatalf("the next read: %d events, %v", len(pg.Events), err)
+	}
+}
+
+// busyPolicies is a policy source whose database has no free connection.
+type busyPolicies struct{}
+
+func (busyPolicies) ActivePolicy(context.Context, core.WorkspaceID) (*policy.Policy, error) {
+	return nil, store.ErrBusy
+}
+
+func (busyPolicies) PolicyByHash(context.Context, core.WorkspaceID, [32]byte) (*policy.Policy, error) {
+	return nil, store.ErrBusy
 }
 
 // failingPublic is a key backend that creates keys and then can't read their public half.

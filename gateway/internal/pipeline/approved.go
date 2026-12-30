@@ -100,7 +100,7 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 	if cl.Decision.Outcome != core.OutcomeAllow {
 		// Claim refuses itself when the re-decision doesn't allow; a decision that still asks or denies here never
 		// runs.
-		return fail(problem.PolicyDenied, denial(cl.Decision))
+		return fail(problem.PolicyDenied, core.Denial(cl.Decision))
 	}
 	// A lock this op waits on, taken since the call was held (a send of the same draft approved meanwhile).
 	if err := r.checkLocks(ctx, cl.Descriptor); err != nil {
@@ -164,7 +164,7 @@ func (p *Pipeline) executeInternal(ctx context.Context, wsp core.WorkspaceID, cl
 		return CallResponse{}, err
 	}
 	if cl.Decision.Outcome != core.OutcomeAllow {
-		return fail(denial(cl.Decision))
+		return fail(core.Denial(cl.Decision))
 	}
 	name := a.Op
 	if d := cl.Descriptor.Op; d != nil {

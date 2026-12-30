@@ -166,3 +166,56 @@ func TestABurstWaitsItsTurn(t *testing.T) {
 		}
 	}
 }
+
+// AfterCommit runs once the outermost transaction has committed, with a context that opens a transaction of its own, and
+// never for work that was rolled back: a wake-up sent inside the transaction would find nothing changed.
+func TestAfterCommitWaitsForTheOuterTransaction(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, s := open(t, 1)
+	wsp, boom := newWorkspace(), errors.New("boom")
+	var ran []string
+	after := func(ctx context.Context, name string) {
+		store.AfterCommit(ctx, func(ctx context.Context) {
+			if err := s.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+				_, err := q.GetWorkspace(ctx, string(wsp))
+				return err
+			}); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			ran = append(ran, name)
+		})
+	}
+	outer := func(then error) error {
+		return s.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+			if then == nil {
+				if err := createWorkspace(ctx, q, string(wsp)); err != nil {
+					return err
+				}
+			}
+			in := store.Join(ctx, q)
+			for name, err := range map[string]error{"kept": nil, "undone": boom} {
+				if got := s.WithWorkspace(in, wsp, func(q *store.Queries) error {
+					after(store.Join(ctx, q), name)
+					return err
+				}); !errors.Is(got, err) {
+					return got
+				}
+			}
+			if len(ran) != 0 {
+				t.Errorf("ran before the commit: %v", ran)
+			}
+			return then
+		})
+	}
+	if err := outer(boom); !errors.Is(err, boom) || len(ran) != 0 {
+		t.Fatalf("rolled back: %v, ran %v", err, ran)
+	}
+	if err := outer(nil); err != nil {
+		t.Fatal(err)
+	}
+	after(ctx, "alone")
+	if len(ran) != 2 || ran[0] != "kept" || ran[1] != "alone" {
+		t.Fatalf("ran %v, want kept, alone", ran)
+	}
+}

@@ -187,7 +187,7 @@ func (r *run) mcp1to6(ctx context.Context, req MCPCallRequest) (*CallResponse, e
 	switch r.decision.Outcome {
 	case core.OutcomeAllow, core.OutcomeAsk, core.OutcomeAskJudge:
 	default:
-		return nil, denial(r.decision)
+		return nil, core.Denial(r.decision)
 	}
 	// A tool the owner hasn't pinned runs on the definition the server lists now: the grant (and an approval)
 	// binds that hash, so a tool changed after it was shown is refused.
@@ -393,7 +393,7 @@ func (r *run) approvedMCP(ctx context.Context, cl core.Claimed) (core.RunRequest
 	}
 	r.desc, r.summary = cl.Descriptor, cl.Approval.Summary
 	if cl.Decision.Outcome != core.OutcomeAllow {
-		return core.RunRequest{}, denial(cl.Decision)
+		return core.RunRequest{}, core.Denial(cl.Decision)
 	}
 	return core.RunRequest{Call: r.call, Descriptor: cl.Descriptor, Decision: cl.Decision, Def: r.def,
 		Input: cl.Input, DH: r.dh, Approval: r.approval, MCP: r.mcp}, nil
@@ -447,7 +447,7 @@ func (r *run) listMCP(ctx context.Context, req MCPListRequest, forCall bool) (MC
 	r.decided = true
 	if r.decision.Outcome != core.OutcomeAllow {
 		// A listing is never held: reads of this connection must be allowed to see its tools.
-		return MCPToolList{}, r.refuse(ctx, denial(r.decision))
+		return MCPToolList{}, r.refuse(ctx, core.Denial(r.decision))
 	}
 	var pins map[string][]byte
 	if p.cfg.Pins != nil {

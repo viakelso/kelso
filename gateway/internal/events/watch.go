@@ -375,6 +375,10 @@ func (s *Watches) evaluate(ctx context.Context, p core.Principal, con core.Conne
 	if policyUnavailable(d) {
 		// Not the policy's answer: the version couldn't be loaded. An internal failure, so re-evaluation backs off
 		// and tries again instead of recording a deny that would stick until the next activation.
+		// A busy database stays its cause, so a caller is told to try again (core.AnswerOf).
+		if d.DenyCode == string(problem.Transient) {
+			return core.Decision{}, kelso.Wrap(problem.Internal, store.ErrBusy, "policy unavailable")
+		}
 		return core.Decision{}, kelso.New(problem.Internal, "policy unavailable")
 	}
 	return d, nil
