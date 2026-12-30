@@ -764,6 +764,15 @@ func (s *session) handle(ctx context.Context, f *brokerv1.GatewayFrame) *time.Du
 		}
 	case *brokerv1.GatewayFrame_ApproverOffer:
 		s.cl.approverOffer(fr.ApproverOffer) // 26: the answer to RefreshApprovers
+	case *brokerv1.GatewayFrame_RecordRequest:
+		id := fr.RecordRequest.GetConnectionId()
+		obj, err := s.cl.c.State.RecordObject(id)
+		if err != nil {
+			s.cl.c.Log.Warn("tunnel: record request", "err", err)
+			return nil
+		}
+		s.send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_RecordAnswer{RecordAnswer: &brokerv1.RecordAnswer{
+			ConnectionId: id, Object: obj}}})
 	case *brokerv1.GatewayFrame_Drain:
 		d := time.Duration(fr.Drain.GetDeadlineMs()) * time.Millisecond
 		if d <= 0 || d > MaxDrain {

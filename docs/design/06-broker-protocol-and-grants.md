@@ -287,6 +287,7 @@ message BrokerFrame {
     // 9 reserved: EvidenceReport (broker-verified approvals, later)
     WatchBatch watch_batch = 10; // R2: a source's poll or stream result, with cursor_after, epoch, hash, receipt (23)
     PollSummary poll_summary = 11; // R2: receipt range of polls that produced no batch (23)
+    RecordAnswer record_answer = 19; // the answer to a RecordRequest: the stored record
   }
 }
 
@@ -335,6 +336,7 @@ message GatewayFrame {
     WatchAck watch_ack = 10;   // R2: the batch is queued; the broker commits the cursor (23)
     SourceRenew source_renew = 11; // R2: extends a source's exp
     // 12, 13 reserved: PollNow, WebhookVerify (webhook ingress, later; WebhookVerify carries the raw body, capped)
+    RecordRequest record_request = 16; // the record behind a digest the gateway doesn't know
   }
 }
 
@@ -848,6 +850,35 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
 - **Digests.** `ObjectDigest{kind, id, sha256(dCBOR(object))}` per connection record and for the settings. The
   `state_digest` is SHA-256 over the dCBOR array of all object digests sorted by `(kind, id)`, followed by the
   manifest digests and the trust-bundle hash.
+- **Lost outcomes.** For a change applied as proposed the broker reports no record, only the new digest. If the outcome
+  is lost (the tunnel dropped, the gateway could not store it), the gateway has a digest without its record, and
+  refuses to narrow or refresh the connection (`conflict`). It then asks for the record with
+  `RecordRequest{connection_id}`.
+  - **When.** After a report, once per session for each such digest, and each time someone tries to change the
+    connection. Reading a connection asks for nothing. If storing the answer fails, the session asks again, at most
+    three times. A session keeps one place per connection with something left to settle, for at most 4096 of them.
+  - **The answer**, `RecordAnswer{connection_id, object}`, is stored only if the session asked for that connection and
+    the record's digest is the one the broker reported last. An older one is dropped: the report of the newer change
+    asks again. Every answer that changes the record is audited ([12](12-audit-log.md)).
+  - **The broker** sends no more than it does after a change on its host, and a record holds no secret. A broker before
+    this frame ignores it, and the connection stays refused until that broker reports the record for another reason,
+    such as a change on its host.
+  - **Known gap.** If another report comes after a caller got the outcome of a change and before the gateway stored it,
+    the gateway asks although nothing was lost, and the change can have two entries: the caller's and the answer's.
+- **Disabled at the gateway only.** A connection can be disabled at the gateway while the broker can't be told, because
+  it is away or its record isn't known. An answer never enables it, and a report with an active record doesn't enable it
+  either. Once the gateway has the record, it sends the broker the disabling (`NARROW`), once per session until the broker
+  has made it. It checks just before sending that the disabling is still wanted.
+- **Enabling** is a change on the broker's host. It enables the connection at the gateway only if the gateway knew the
+  broker's record as disabled, and is then audited as `connection.enabled_at_broker`. Otherwise it can't be told from an
+  old state: the connection stays disabled (`connection.kept_disabled`), the broker is sent the disabling, and the
+  operator enables the connection again after that. The connection's page says so.
+- **Known gap: records have no order.** The gateway can't tell a late report from a new one. Reports that arrive late and
+  in separate parts can therefore enable a connection that was disabled only at the gateway. One gateway takes a
+  broker's reports in order; with several gateway instances, one of them can be behind. An order of the records closes
+  this, and is needed before several instances serve one broker.
+- **Shown as active for a moment.** If only an old active record arrives after the broker made the disabling, the gateway
+  shows the connection as active until the broker's next report and its answer; the broker refuses its calls meanwhile.
 - **Change log.** `kelso-broker state log` prints the broker's hash-chained change log, the same structure as the
   receipt log ([12](12-audit-log.md#broker-receipt-log)). An entry is `{seq, at, source: "tunnel" | "local",
   change_id?, kind, id, prev_digest, new_digest, outcome}`. Changes made locally are also reported to the gateway in

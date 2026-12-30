@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"slices"
@@ -272,6 +273,40 @@ func TestSessionChangeProposals(t *testing.T) {
 	o := rep.GetChanges()[len(rep.GetChanges())-1]
 	if o.GetStatus() != brokerlocal.OutcomeRefused || o.GetCode() != brokerlocal.CodeSealMismatch {
 		t.Fatalf("app put over the tunnel: %v", o)
+	}
+}
+
+// The gateway asks for a record whose change's outcome it lost: the broker answers with what it holds now, the digest of
+// which it reported, and with nothing for a connection it doesn't have.
+func TestRecordRequest(t *testing.T) {
+	gw := tunneltest.Start(t)
+	b := newBroker(t, gw)
+	s := gw.Session(t)
+	s.Next(t, func(f *brokerv1.BrokerFrame) bool { return f.GetState() != nil })
+	rec, err := b.state.LocalAddConnection(context.Background(), state.LocalConnection{Connector: "github", Major: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := func(id string) []byte {
+		t.Helper()
+		if err := s.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_RecordRequest{RecordRequest: &brokerv1.RecordRequest{ConnectionId: id}}}); err != nil {
+			t.Fatal(err)
+		}
+		a := s.Next(t, func(f *brokerv1.BrokerFrame) bool { return f.GetRecordAnswer() != nil }).GetRecordAnswer()
+		if a.GetConnectionId() != id {
+			t.Errorf("answered for %q", a.GetConnectionId())
+		}
+		return a.GetObject()
+	}
+	want, err := brokerlocal.RecordDigest(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sha256.Sum256(ask(rec.ID)); got != want.SHA256 {
+		t.Error("the record isn't the one whose digest the broker reports")
+	}
+	if obj := ask("con_unknown"); len(obj) != 0 {
+		t.Errorf("a record for an unknown connection: %x", obj)
 	}
 }
 

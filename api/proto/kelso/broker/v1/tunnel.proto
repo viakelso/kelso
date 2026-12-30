@@ -123,6 +123,7 @@ message BrokerFrame {
     // More request body bytes the gateway may send for one upload step, beyond the implicit initial window of
     // 1 MiB (25 Grant and broker). Only for executions whose grant is xfer upload.
     BodyCredit upload_credit = 18;
+    RecordAnswer record_answer = 19; // the answer to a RecordRequest
   }
   reserved 9; // EvidenceReport (broker-verified approvals, later)
   reserved "evidence_report";
@@ -145,6 +146,7 @@ message GatewayFrame {
     SourceRenew source_renew = 11; // a live source's new exp
     BodyCredit body_credit = 14; // more bytes the broker may send for one streamed execution
     ApproverOffer approver_offer = 15; // 26: the answer to an ApproversRequest
+    RecordRequest record_request = 16; // the record behind a digest the gateway doesn't know
   }
   reserved 9; // ApprovalOffer (broker-verified approvals, later)
   reserved "approval_offer";
@@ -245,6 +247,21 @@ message ApproversRequest {
 message ApproverOffer {
   string request_id = 1;
   bytes approvers = 2;
+}
+
+// RecordRequest asks for the record a broker holds for one connection (06 Change proposals). The gateway sends it when
+// a StateReport's digest isn't that of the record it has: the outcome of a change was lost, and an outcome names no record
+// for a change applied as proposed. A broker that doesn't know the frame ignores it.
+message RecordRequest {
+  string connection_id = 1;
+}
+
+// RecordAnswer answers a RecordRequest with the record as it is now. Never secrets: records hold no secret fields.
+message RecordAnswer {
+  string connection_id = 1;
+  // The stored dCBOR record. Empty: the broker has none, or it has file fields and the gateway of the session
+  // announced none (Welcome.file_protocol).
+  bytes object = 2;
 }
 
 message Health {

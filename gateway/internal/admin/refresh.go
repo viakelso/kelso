@@ -230,7 +230,7 @@ func (a *Admin) RefreshStepUpDetails(ctx context.Context, p core.Principal, req 
 	if err != nil {
 		return nil, err
 	}
-	pl, err := a.planRefresh(c)
+	pl, err := a.planRefresh(a.toChange(c))
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +310,7 @@ func (a *Admin) RefreshConnection(ctx context.Context, req gen.RefreshConnection
 	if err != nil {
 		return nil, err
 	}
-	pl, err := a.planRefresh(c)
+	pl, err := a.planRefresh(a.toChange(c))
 	if err != nil {
 		return nil, err
 	}
@@ -401,7 +401,7 @@ func (a *Admin) PrepareConnectionRefreshConfirmation(ctx context.Context, req ge
 	if err != nil {
 		return nil, err
 	}
-	pl, err := a.planRefresh(c)
+	pl, err := a.planRefresh(a.toChange(c))
 	if err != nil {
 		return nil, err
 	}

@@ -2162,7 +2162,12 @@ function Lifecycle({ c, onDone, offboarding }: { c: Connection; onDone: () => vo
             {t.offboarding(offboarding)}
           </Alert>
         ) : null}
-        {status === "disabled" ? <Command label={t.enable} command={enable} /> : null}
+        {status === "disabled" ? (
+          <>
+            <Command label={t.enable} command={enable} />
+            <p className="text-sm text-muted-foreground">{t.enableAgain}</p>
+          </>
+        ) : null}
         {status === "removed" ? (
           <>
             <Alert>{t.removed}</Alert>

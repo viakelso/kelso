@@ -1,0 +1,414 @@
+package tunnelhub_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
+	"viakelso.com/kelso/pkg/brokerlocal"
+)
+
+// recordSink is a gateway that has the record of no connection reported to it. It follows up an answer with todo, and
+// fails to store the first failures of them.
+type recordSink struct {
+	answered chan string
+	disabled chan string
+	reported chan struct{} // if set, takes one for each report
+	todo     core.RecordFollowUp
+	disable  atomic.Pointer[[]byte] // the record of the disabling to send, nil for none
+	failures int
+}
+
+func newRecordSink() *recordSink {
+	return &recordSink{answered: make(chan string, 16), disabled: make(chan string, 16)}
+}
+
+func (n *recordSink) BrokerState(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, r *brokerv1.StateReport) (core.RecordFollowUp, error) {
+	if n.reported != nil {
+		n.reported <- struct{}{}
+	}
+	return core.RecordFollowUp{Unknown: r.GetObjects()}, nil
+}
+
+// BrokerRecord is called by the receive loop only.
+func (n *recordSink) BrokerRecord(_ context.Context, wsp core.WorkspaceID, _ core.BrokerID, con string, object []byte) (core.RecordFollowUp, error) {
+	n.answered <- string(wsp) + " " + con + " " + string(object)
+	if n.failures > 0 {
+		n.failures--
+		return core.RecordFollowUp{}, errors.New("the database is away")
+	}
+	return n.todo, nil
+}
+
+func (n *recordSink) Disabling(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con string) (*brokerv1.ChangeProposal, error) {
+	obj := n.disable.Load()
+	if obj == nil {
+		return nil, nil
+	}
+	return &brokerv1.ChangeProposal{Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: con, Object: *obj}, nil
+}
+
+func (n *recordSink) BrokerDisabled(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con string) error {
+	n.disabled <- con
+	return nil
+}
+
+// recordBroker is a connected broker whose frames the test reads and sends itself.
+type recordBroker struct {
+	*world
+	b *fakeBroker
+	s interface {
+		Send(*brokerv1.BrokerFrame) error
+		Receive() (*brokerv1.GatewayFrame, error)
+	}
+}
+
+func (w *world) recordBroker() *recordBroker {
+	w.t.Helper()
+	b := newBroker(w.t)
+	w.join(b)
+	return &recordBroker{world: w, b: b, s: w.session(b)}
+}
+
+func (r *recordBroker) report(con, digest string, changes ...*brokerv1.ChangeOutcome) {
+	r.t.Helper()
+	if err := r.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
+		Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: con, Sha256: []byte(digest)}}, Changes: changes}}}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *recordBroker) answer(con, object string) {
+	r.t.Helper()
+	if err := r.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_RecordAnswer{RecordAnswer: &brokerv1.RecordAnswer{
+		ConnectionId: con, Object: []byte(object)}}}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// asked reads the next frame, which must be a request for con: one request too many fails the step after it.
+func (r *recordBroker) asked(con string) {
+	r.t.Helper()
+	f, err := r.s.Receive()
+	if err != nil || f.GetRecordRequest().GetConnectionId() != con {
+		r.t.Fatalf("got %v, %v; want a request for %s", f, err, con)
+	}
+}
+
+func (r *recordBroker) proposed() *brokerv1.ChangeProposal {
+	r.t.Helper()
+	f, err := r.s.Receive()
+	if err != nil || f.GetChange() == nil {
+		r.t.Fatalf("got %v, %v; want a proposal", f, err)
+	}
+	return f.GetChange()
+}
+
+func take(t *testing.T, ch <-chan string, want string) {
+	t.Helper()
+	select {
+	case got := <-ch:
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("nothing came, want %q", want)
+	}
+}
+
+// The hub asks for the record behind a digest the gateway doesn't know: once, so a broker that doesn't answer isn't asked
+// by every report, and not while a caller waits for the change, who stores its record itself. An answer to nothing is
+// dropped. The broker is of the second workspace: the answer is recorded there, not in the one the gateway was set up with.
+func TestAnUnknownRecordIsAskedForOnce(t *testing.T) {
+	sink := newRecordSink()
+	w := newWorld(t, func(c *tunnelhub.Config) { c.State = sink })
+	o := w.second()
+	r := o.recordBroker()
+	r.report("con_a", "one")
+	r.asked("con_a")
+	r.report("con_a", "one")
+	r.report("con_a", "two")
+	r.asked("con_a")
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.hub.Propose(w.ctx, o.wsp, r.b.id, &brokerv1.ChangeProposal{Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: "con_a"})
+		done <- err
+	}()
+	r.report("con_a", "three", &brokerv1.ChangeOutcome{ChangeId: r.proposed().GetChangeId(), Id: "con_a", Status: "applied"})
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	r.report("con_b", "one")
+	r.asked("con_b")
+
+	r.answer("con_c", "never asked for")
+	r.answer("con_b", "record")
+	r.answer("con_b", "a second answer")
+	r.answer("con_a", "record")
+	take(t, sink.answered, string(o.wsp)+" con_b record")
+	take(t, sink.answered, string(o.wsp)+" con_a record")
+}
+
+// A broker that reports more unknown records than the send queue holds, and reads none of the requests, holds up neither
+// its own reports nor a person who tries to change a connection; it gets every request once when it reads.
+func TestRequestsForRecordsHoldUpNothing(t *testing.T) {
+	const cons, rounds = 200, 5
+	sink := newRecordSink()
+	sink.reported = make(chan struct{}, cons*rounds)
+	w := newWorld(t, func(c *tunnelhub.Config) { c.State = sink })
+	r := w.recordBroker()
+	for i := range rounds {
+		for c := range cons {
+			r.report(fmt.Sprintf("con_%d", c), fmt.Sprint(i))
+		}
+	}
+	for i := range cons * rounds {
+		select {
+		case <-sink.reported:
+		case <-time.After(20 * time.Second):
+			t.Fatalf("the hub stopped at report %d", i)
+		}
+	}
+	tried := make(chan error, 1)
+	go func() { tried <- w.hub.AskRecord(w.wsp, r.b.id, "con_0") }()
+	select {
+	case err := <-tried:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a person's try waits for the broker")
+	}
+	seen := map[string]bool{}
+	for len(seen) < cons {
+		f, err := r.s.Receive()
+		if err != nil || f.GetRecordRequest() == nil {
+			t.Fatalf("%v, %v", f, err)
+		}
+		seen[f.GetRecordRequest().GetConnectionId()] = true
+	}
+}
+
+// Storing an answer failed: the hub asks again after a while, and gives up after some tries.
+func TestAFailedAnswerIsAskedForAgain(t *testing.T) {
+	sink := newRecordSink()
+	sink.failures = 100
+	w := newWorld(t, func(c *tunnelhub.Config) { c.State, c.AskAgain = sink, 10*time.Millisecond })
+	r := w.recordBroker()
+	r.report("con_a", "one")
+	for range 4 { // the first request and three more
+		r.asked("con_a")
+		r.answer("con_a", "record")
+		take(t, sink.answered, string(w.wsp)+" con_a record")
+	}
+	time.Sleep(100 * time.Millisecond)
+	r.report("con_b", "one")
+	r.asked("con_b")
+}
+
+// disablingWorld is a connected broker that holds connections the gateway disabled while it couldn't tell the broker.
+type disablingWorld struct {
+	*recordBroker
+	sink *recordSink
+	off  []byte // the record of the disabling
+}
+
+func newDisablingWorld(t *testing.T, cons ...string) *disablingWorld {
+	t.Helper()
+	off, err := brokerlocal.Marshal(brokerlocal.ConnectionRecord{V: 1, ID: "con_a", Connector: "github", Major: 1,
+		Config: map[string]string{}, Fence: map[string][]brokerlocal.FenceEntry{"default": {{Scheme: "https", Host: "api.github.com", PathPrefix: "/"}}},
+		Slots: []string{"default"}, Scope: "shared", Status: brokerlocal.StatusDisabled,
+		Ceiling: brokerlocal.Ceiling{Access: "read", Ops: []string{"*"}, Raw: brokerlocal.TierDeny, MCP: brokerlocal.TierDeny}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := newRecordSink()
+	sink.todo.Disable = cons
+	sink.disable.Store(&off)
+	w := newWorld(t, func(c *tunnelhub.Config) { c.State = sink })
+	return &disablingWorld{recordBroker: w.recordBroker(), sink: sink, off: off}
+}
+
+// learn has the gateway ask for con_a's record and get it, which says what to disable.
+func (w *disablingWorld) learn(digest string) {
+	w.t.Helper()
+	w.report("con_a", digest)
+	w.asked("con_a")
+	w.answer("con_a", "on")
+	take(w.t, w.sink.answered, string(w.wsp)+" con_a on")
+}
+
+func (w *disablingWorld) proposedDisabling() *brokerv1.ChangeProposal {
+	w.t.Helper()
+	p := w.proposed()
+	if p.GetKind() != brokerv1.ChangeProposal_NARROW || string(p.GetObject()) != string(w.off) {
+		w.t.Fatalf("proposed %v", p)
+	}
+	return p
+}
+
+func (w *disablingWorld) outcome(status string, ps ...*brokerv1.ChangeProposal) {
+	w.t.Helper()
+	r := &brokerv1.StateReport{}
+	for _, p := range ps {
+		r.Changes = append(r.Changes, &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Id: p.GetConnectionId(), Status: status})
+	}
+	if err := w.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: r}}); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// disableAs has a caller disable con_a, as an admin does; the channel gives its error.
+func (w *disablingWorld) disableAs() <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.hub.Propose(w.ctx, w.wsp, w.b.id, &brokerv1.ChangeProposal{ChangeId: "chg_caller",
+			Kind: brokerv1.ChangeProposal_NARROW, ConnectionId: "con_a", Object: w.off})
+		done <- err
+	}()
+	return done
+}
+
+// A connection was disabled while its broker couldn't be told. Once the gateway has the record, the hub sends the broker
+// the disabling and records that the broker made it. One the broker refuses isn't sent again by every report.
+func TestALateDisablingIsSent(t *testing.T) {
+	w := newDisablingWorld(t, "con_a")
+	w.learn("one")
+	w.outcome("applied", w.proposedDisabling())
+	take(t, w.sink.disabled, "con_a")
+	w.learn("two") // the same connection, enabled and disabled again
+	w.outcome("refused", w.proposedDisabling())
+	w.learn("three")
+	w.learn("four") // a second proposal would come before this request
+	if len(w.sink.disabled) != 0 {
+		t.Error("a refused disabling is recorded as made")
+	}
+}
+
+// While one disabling is with the broker, the host enables the next connection for good: its disabling isn't sent.
+func TestAQueuedDisablingIsCheckedAgain(t *testing.T) {
+	w := newDisablingWorld(t, "con_a", "con_b")
+	w.learn("one")
+	first := w.proposedDisabling()
+	w.sink.disable.Store(nil)
+	w.outcome("applied", first)
+	take(t, w.sink.disabled, first.GetConnectionId())
+	w.learn("two") // a proposal would come before this request
+}
+
+// A caller disables the connection too: its entry says that the broker did, so the hub adds none.
+func TestOneDisablingHasOneEntry(t *testing.T) {
+	t.Run("the caller first", func(t *testing.T) {
+		w := newDisablingWorld(t, "con_a")
+		done := w.disableAs()
+		p := w.proposed()
+		w.learn("one") // the hub's own proposal would come before the next request
+		w.report("con_b", "one")
+		w.asked("con_b")
+		w.sink.disable.Store(nil) // the broker made it
+		w.outcome("applied", p)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		w.report("con_c", "one")
+		w.asked("con_c")
+		if len(w.sink.disabled) != 0 {
+			t.Error("a second entry")
+		}
+	})
+	t.Run("the caller's change fails", func(t *testing.T) {
+		w := newDisablingWorld(t, "con_a")
+		done := w.disableAs()
+		p := w.proposed()
+		w.learn("one")
+		w.outcome("refused", p)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		w.outcome("applied", w.proposedDisabling())
+		take(t, w.sink.disabled, "con_a")
+	})
+	t.Run("the hub first", func(t *testing.T) {
+		w := newDisablingWorld(t, "con_a")
+		w.learn("one")
+		p := w.proposedDisabling()
+		done := w.disableAs()
+		w.outcome("applied", p, w.proposed())
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case con := <-w.sink.disabled:
+			t.Errorf("a second entry for %s", con)
+		case <-time.After(200 * time.Millisecond):
+		}
+	})
+}
+
+// A session keeps a place only for what isn't settled: after more connections than it has places, all answered, it still
+// asks for the next one's record.
+func TestPlacesAreFreedByAnswers(t *testing.T) {
+	const places, batch = 4096, 512
+	sink := newRecordSink()
+	sink.answered = make(chan string, places+batch)
+	w := newWorld(t, func(c *tunnelhub.Config) { c.State = sink })
+	r := w.recordBroker()
+	for from := 0; from < places+batch; from += batch {
+		rep := &brokerv1.StateReport{}
+		for i := range batch {
+			rep.Objects = append(rep.Objects, &brokerv1.ObjectDigest{Kind: "connection", Id: fmt.Sprintf("con_%d", from+i), Sha256: []byte("one")})
+		}
+		if err := r.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: rep}}); err != nil {
+			t.Fatal(err)
+		}
+		for range batch {
+			f, err := r.s.Receive()
+			if err != nil || f.GetRecordRequest() == nil {
+				t.Fatalf("%v, %v", f, err)
+			}
+			r.answer(f.GetRecordRequest().GetConnectionId(), "record")
+		}
+		for range batch {
+			<-sink.answered // so the places are free before the next report
+		}
+	}
+}
+
+// A broker that answers nothing gets no more requests in a session than there are places.
+func TestPlacesAreBounded(t *testing.T) {
+	const places = 4096
+	w := newWorld(t, func(c *tunnelhub.Config) { c.State = newRecordSink() })
+	r := w.recordBroker()
+	rep := &brokerv1.StateReport{}
+	for i := range places + 100 {
+		rep.Objects = append(rep.Objects, &brokerv1.ObjectDigest{Kind: "connection", Id: fmt.Sprintf("con_%d", i), Sha256: []byte("one")})
+	}
+	if err := r.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: rep}}); err != nil {
+		t.Fatal(err)
+	}
+	for range places {
+		if f, err := r.s.Receive(); err != nil || f.GetRecordRequest() == nil {
+			t.Fatalf("%v, %v", f, err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.hub.Propose(w.ctx, w.wsp, r.b.id, &brokerv1.ChangeProposal{ChangeId: "chg_x", Kind: brokerv1.ChangeProposal_SETTINGS})
+		done <- err
+	}()
+	p := r.proposed() // one request too many would come before it
+	if err := r.s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
+		Changes: []*brokerv1.ChangeOutcome{{ChangeId: p.GetChangeId(), Status: "applied"}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

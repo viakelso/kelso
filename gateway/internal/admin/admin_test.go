@@ -63,8 +63,9 @@ func (s signer) GrantSigner(context.Context, core.WorkspaceID) (grant.Signer, er
 // fakeBroker is the hub with one broker behind it: it keeps the records the gateway proposes (clipped to the
 // default creation cap, narrowing only), holds credential proposals, and verifies every grant it receives.
 type fakeBroker struct {
-	answered func() // runs as the broker answers
-	lost     bool   // the broker makes a change, and its answer never comes
+	answered func()   // runs as the broker answers
+	lost     bool     // the broker makes a change, and its answer never comes
+	asked    []string // the connections whose records were asked for
 	t        *testing.T
 	wsp      core.WorkspaceID
 	brk      core.BrokerID
@@ -137,6 +138,11 @@ func (f *fakeBroker) Disconnect(core.WorkspaceID, core.BrokerID) {
 	f.mu.Lock()
 	f.online = false
 	f.mu.Unlock()
+}
+
+func (f *fakeBroker) AskRecord(_ core.WorkspaceID, _ core.BrokerID, con string) error {
+	f.asked = append(f.asked, con)
+	return nil
 }
 
 func (f *fakeBroker) Propose(_ context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (_ *brokerv1.ChangeOutcome, err error) {
@@ -1859,7 +1865,7 @@ func TestAdoptALocallyCreatedConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: con, Object: obj,
 			Label: "local-gh"}}}); err != nil {
 		t.Fatal(err)
@@ -1885,7 +1891,7 @@ func TestAdoptALocallyCreatedConnection(t *testing.T) {
 	prec := rec
 	prec.ID, prec.Account = person, "1234"
 	pobj, _ := brokerlocal.Marshal(prec)
-	if err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: person, Object: pobj,
 			Label: "local-me", AccountKind: "person", AccountLabel: "alex"}}}); err != nil {
 		t.Fatal(err)
@@ -1924,7 +1930,7 @@ func TestAdoptALocallyCreatedConnection(t *testing.T) {
 	// The local operator disables it: the gateway mirrors that and keeps the new record.
 	rec.Status = brokerlocal.StatusDisabled
 	obj, _ = brokerlocal.Marshal(rec)
-	if err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_NARROW, Id: con, Object: obj}}}); err != nil {
 		t.Fatal(err)
 	}

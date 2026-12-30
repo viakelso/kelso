@@ -40,7 +40,7 @@ type session struct {
 	// assembling is the announced size of the response bodies being assembled (pending.held): at most
 	// tunnelwire.Window of the hub's MaxResponse, so a session's memory stays within what is in flight.
 	assembling uint64
-	changes    map[string]chan *brokerv1.ChangeOutcome
+	changes    map[string]proposed
 	streams    streamTable              // streamed executions (stream.go)
 	uploads    map[string]*uploadCredit // the request-side credit of each upload in flight (upload.go)
 	// approverCreds are the credential ids the broker reported pinned in its last StateReport (26 Pinned
@@ -48,6 +48,7 @@ type session struct {
 	approverCreds [][]byte
 	// management is what the broker reported of its management mode and locks (27); zero until one arrives.
 	management Management
+	records    *records // the records to ask the broker for (records.go)
 }
 
 // pending is an execution waiting for its result and response body.
@@ -69,7 +70,7 @@ func newSession(h *Hub, p peer, group string, hello *brokerv1.Hello) *session {
 	}
 	return &session{h: h, wsp: p.wsp, brk: p.brk, ca: p.ca, group: group, hello: hello, manifests: manifests,
 		send: make(chan *brokerv1.GatewayFrame, sendBuffer), done: make(chan struct{}),
-		execs: map[string]*pending{}, changes: map[string]chan *brokerv1.ChangeOutcome{}}
+		execs: map[string]*pending{}, changes: map[string]proposed{}, records: newRecords()}
 }
 
 func (s *session) key() sessionKey { return sessionKey{s.wsp, s.brk} }
@@ -182,12 +183,13 @@ func (s *session) propose(ctx context.Context, p *brokerv1.ChangeProposal) (*bro
 		s.mu.Unlock()
 		return nil, kelso.New(problem.Conflict, "change proposal in flight")
 	}
-	s.changes[p.GetChangeId()] = ch
+	s.changes[p.GetChangeId()] = proposed{ch: ch, con: p.GetConnectionId()}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		delete(s.changes, p.GetChangeId())
 		s.mu.Unlock()
+		s.records.unpark(p.GetConnectionId())
 	}()
 	if err := s.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Change{Change: p}}); err != nil {
 		if errors.Is(err, errClosed) {
@@ -325,18 +327,37 @@ func deliver(p *pending, r core.ExecResult) {
 	}
 }
 
+// proposed is a change whose outcome a caller of propose waits for.
+type proposed struct {
+	ch  chan *brokerv1.ChangeOutcome
+	con string // the connection it changes, "" for none
+}
+
 // onChanges hands change outcomes to the proposals waiting for them.
 func (s *session) onChanges(cs []*brokerv1.ChangeOutcome) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, c := range cs {
-		if ch := s.changes[c.GetChangeId()]; ch != nil && c.GetChangeId() != "" {
+		if p, ok := s.changes[c.GetChangeId()]; ok && c.GetChangeId() != "" {
 			select {
-			case ch <- c:
+			case p.ch <- c:
 			default:
 			}
 		}
 	}
+}
+
+// awaited are the connections among cs whose change a caller of propose waits for.
+func (s *session) awaited(cs []*brokerv1.ChangeOutcome) map[string]bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string]bool{}
+	for _, c := range cs {
+		if _, ok := s.changes[c.GetChangeId()]; ok {
+			out[c.GetId()] = true
+		}
+	}
+	return out
 }
 
 // setApproverCreds records the pinned credential ids a StateReport carried (26 Pinned approvers). An older broker

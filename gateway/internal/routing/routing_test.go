@@ -147,7 +147,7 @@ func TestLocallyCreatedConnectionsBecomeAdoptable(t *testing.T) {
 	brk := w.broker()
 	con := ids.New(ids.PrefixConnection)
 	st := routing.NewState(w.st.WithWorkspace, nil)
-	err := st.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+	_, err := st.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
 		Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: con, Object: record(t, con),
 		Label: "work-github", Preset: "github-readonly"}}})
 	if err != nil {
@@ -158,14 +158,14 @@ func TestLocallyCreatedConnectionsBecomeAdoptable(t *testing.T) {
 		t.Fatalf("%+v %v", c, err)
 	}
 	// Reported again: nothing changes.
-	if err := st.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+	if _, err := st.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
 		Status: "applied_locally", Id: con, Object: record(t, con), Label: "other"}}}); err != nil {
 		t.Fatal(err)
 	}
 	// Another broker can't claim the record.
 	other := w.broker()
 	digest := make([]byte, 32)
-	if err := st.BrokerState(w.ctx, w.wsp, other, &brokerv1.StateReport{Objects: []*brokerv1.ObjectDigest{{
+	if _, err := st.BrokerState(w.ctx, w.wsp, other, &brokerv1.StateReport{Objects: []*brokerv1.ObjectDigest{{
 		Kind: "connection", Id: con, Sha256: digest}}}); err == nil {
 		t.Fatal("a second broker claimed the record")
 	}
@@ -181,7 +181,7 @@ func TestAccountLabelOfALocalCredential(t *testing.T) {
 	st := routing.NewState(w.st.WithWorkspace, nil)
 	report := func(status, account, label string) {
 		t.Helper()
-		if err := st.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+		if _, err := st.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
 			Status: status, Kind: brokerv1.ChangeProposal_CREDENTIAL, Id: con, Object: recordOf(t, con, account),
 			Label: "gh-local", AccountLabel: label}}}); err != nil {
 			t.Fatal(err)
@@ -256,7 +256,7 @@ func TestAccountKindOfALocalCredential(t *testing.T) {
 	report := func(account, label, kind, context string) {
 		t.Helper()
 		defer func() { status = "applied" }()
-		if err := st.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+		if _, err := st.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
 			Status: status, Kind: brokerv1.ChangeProposal_CREDENTIAL, Id: con, Object: recordOf(t, con, account),
 			Label: "slack-local", AccountLabel: label, AccountKind: kind, AccountContext: context}}}); err != nil {
 			t.Fatal(err)
@@ -323,7 +323,7 @@ func TestAccountAdminOfALocalCredential(t *testing.T) {
 	report := func(account, label string, admin bool) {
 		t.Helper()
 		defer func() { status = "applied" }()
-		if err := st.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+		if _, err := st.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
 			Status: status, Kind: brokerv1.ChangeProposal_CREDENTIAL, Id: con, Object: recordOf(t, con, account),
 			Label: "mm-local", AccountLabel: label, AccountKind: "person", AccountAdmin: admin}}}); err != nil {
 			t.Fatal(err)
@@ -433,7 +433,7 @@ func TestAppliedKeepsWhatTheBrokerHolds(t *testing.T) {
 			base := get()
 			state := routing.NewState(w.st.WithWorkspace, nil)
 			for _, obj := range c.reported {
-				if err := state.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Objects: []*brokerv1.ObjectDigest{
+				if _, err := state.BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{Objects: []*brokerv1.ObjectDigest{
 					{Kind: "connection", Id: con, Sha256: digest(obj)}}}); err != nil {
 					t.Fatal(err)
 				}
@@ -461,7 +461,7 @@ func TestAReportsDigestIsItsLastWord(t *testing.T) {
 	w := newWorld(t)
 	brk, con := w.broker(), ids.New(ids.PrefixConnection)
 	now := sha256.Sum256([]byte("the record a later change left"))
-	if err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{
+	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, brk, &brokerv1.StateReport{
 		Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: con, Sha256: now[:]}},
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Id: con, Object: record(t, con), Label: "mail"}}}); err != nil {
 		t.Fatal(err)

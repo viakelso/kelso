@@ -3,6 +3,7 @@ package admin_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"testing"
@@ -96,7 +97,7 @@ func (w *confirmWorld) reported(id string, rec brokerlocal.ConnectionRecord) []b
 		w.t.Fatal(err)
 	}
 	w.clock.Advance(time.Second)
-	if err := routing.NewState(w.st.WithWorkspace, w.clock).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+	if _, err := routing.NewState(w.st.WithWorkspace, w.clock).BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
 		Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: id, Sha256: d.SHA256[:]}},
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Id: id, Object: obj}}}); err != nil {
 		w.t.Fatal(err)
@@ -165,6 +166,115 @@ func TestAnUnfinishedBrokerChangeIsAudited(t *testing.T) {
 				t.Errorf("logged %+v", got)
 			}
 		})
+	}
+}
+
+// The broker makes a change and its answer is lost: its next report names a record the gateway doesn't have. Until the
+// gateway gets it, the connection is neither narrowed nor refreshed, and each try to change it asks for the record; looking
+// at the refresh asks for nothing. Afterwards both work.
+func TestALostAnswerIsMadeGood(t *testing.T) {
+	w := newConfirmWorld(t)
+	con, err := w.createJira(jiraBody("jira", cloudHost))
+	if err != nil {
+		t.Fatal(err)
+	}
+	narrow := func(ops ...string) error {
+		next := *w.get(con.Id).StoredCeiling
+		next.Ops = ops
+		_, err := w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: con.Id, Body: &next})
+		return err
+	}
+	w.broker.lost = true
+	if err := narrow("jira.issue.*"); kelso.CodeOf(err) != problem.UnknownOutcome {
+		t.Fatal(err)
+	}
+	w.broker.lost = false
+
+	d, err := brokerlocal.RecordDigest(w.broker.records[con.Id])
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := routing.NewState(w.st.WithWorkspace, w.clock)
+	todo, err := st.BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+		Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: con.Id, Sha256: d.SHA256[:]}}})
+	if err != nil || len(todo.Unknown) != 1 || todo.Unknown[0].GetId() != con.Id {
+		t.Fatalf("unknown records %v, %v", todo.Unknown, err)
+	}
+	_, planErr := w.admin.GetConnectionRefresh(w.as(), gen.GetConnectionRefreshRequestObject{Connection: con.Id})
+	if len(w.broker.asked) != 0 {
+		t.Errorf("a read asked for %v", w.broker.asked)
+	}
+	plan := "any"
+	_, refreshErr := w.admin.RefreshConnection(w.as(), gen.RefreshConnectionRequestObject{Connection: con.Id, Body: &gen.ConnectionRefresh{Plan: &plan}})
+	for _, err := range []error{planErr, refreshErr, narrow("jira.issue.get")} {
+		if kelso.CodeOf(err) != problem.Conflict {
+			t.Errorf("without the record: %v", err)
+		}
+	}
+	if len(w.broker.asked) != 2 || w.broker.asked[0] != con.Id || w.broker.asked[1] != con.Id {
+		t.Errorf("asked for %v", w.broker.asked)
+	}
+
+	obj, err := brokerlocal.Marshal(w.broker.records[con.Id])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.BrokerRecord(w.ctx, w.wsp, w.broker.brk, con.Id, obj); err != nil {
+		t.Fatal(err)
+	}
+	if ops := w.get(con.Id).StoredCeiling.Ops; len(ops) != 1 || ops[0] != "jira.issue.*" {
+		t.Errorf("shown ceiling %v", ops)
+	}
+	w.refreshPlan(con.Id)
+	if err := narrow("jira.issue.get"); err != nil {
+		t.Error(err)
+	}
+}
+
+// An admin disables a connection whose record the gateway lacks: the broker can't be told, and still has it active. Its
+// record, asked for by that same try, leaves the connection disabled and says what the broker is to be sent.
+func TestAnAnswerDoesNotUndoADisabling(t *testing.T) {
+	w := newConfirmWorld(t)
+	con, err := w.createJira(jiraBody("jira", cloudHost))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := w.broker.records[con.Id]
+	rec.Ceiling.Ops = []string{"jira.issue.*"}
+	w.broker.records[con.Id] = rec // a change whose outcome was lost
+	obj, err := brokerlocal.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := sha256.Sum256(obj)
+	st := routing.NewState(w.st.WithWorkspace, w.clock)
+	if _, err := st.BrokerState(w.ctx, w.wsp, w.broker.brk, &brokerv1.StateReport{
+		Objects: []*brokerv1.ObjectDigest{{Kind: "connection", Id: con.Id, Sha256: d[:]}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: con.Id}); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.broker.asked) != 1 || w.broker.records[con.Id].Status != "active" {
+		t.Fatalf("asked for %v, the broker has %s", w.broker.asked, w.broker.records[con.Id].Status)
+	}
+	todo, err := st.BrokerRecord(w.ctx, w.wsp, w.broker.brk, con.Id, obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := w.row(con.Id); row.Status != "disabled" || !bytes.Equal(row.Record, obj) {
+		t.Errorf("status %s after the answer", row.Status)
+	}
+	if len(todo.Disable) != 1 {
+		t.Fatalf("to disable %v", todo.Disable)
+	}
+	p, err := st.Disabling(w.ctx, w.wsp, w.broker.brk, con.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := w.broker.Propose(w.ctx, w.wsp, w.broker.brk, p); err != nil || out.GetStatus() != "applied" ||
+		w.broker.records[con.Id].Status != "disabled" {
+		t.Errorf("the broker: %v, %v", out, err)
 	}
 }
 

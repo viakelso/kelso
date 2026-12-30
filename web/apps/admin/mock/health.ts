@@ -76,7 +76,7 @@ const sources = (n: number) => (n === 1 ? "1 event source" : `${n} event sources
 const words = {
   en: {
     pending: ["A broker's operator created this connection on the broker host; it takes no calls until it is adopted.", "Adopt it"],
-    disabled: ["The connection is disabled; only the broker host can enable it again.", "Enable it on the broker host"],
+    disabled: ["The connection is disabled; only the broker host can enable it again.", "Enable it on the broker host. If it stays disabled, wait a moment and run the command again"],
     unassigned: ["No broker holds this connection yet: none of its group's brokers has recorded it.", "Start a broker in its group"],
     offline: ["The broker that holds this connection isn't connected to the gateway, so no call can reach the service.", "Check the broker is running"],
     signInExpired: ["The service no longer renews this connection's sign-in: its refresh token expired or was revoked, so every call fails until you sign in again.", "Sign in to the service again"],

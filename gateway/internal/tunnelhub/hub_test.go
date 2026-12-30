@@ -511,8 +511,20 @@ func TestProposeWaitsForTheOutcome(t *testing.T) {
 // stateSink runs f for each state report.
 type stateSink func()
 
-func (f stateSink) BrokerState(context.Context, core.WorkspaceID, core.BrokerID, *brokerv1.StateReport) error {
+func (f stateSink) BrokerState(context.Context, core.WorkspaceID, core.BrokerID, *brokerv1.StateReport) (core.RecordFollowUp, error) {
 	f()
+	return core.RecordFollowUp{}, nil
+}
+
+func (stateSink) BrokerRecord(context.Context, core.WorkspaceID, core.BrokerID, string, []byte) (core.RecordFollowUp, error) {
+	return core.RecordFollowUp{}, nil
+}
+
+func (stateSink) Disabling(context.Context, core.WorkspaceID, core.BrokerID, string) (*brokerv1.ChangeProposal, error) {
+	return nil, nil
+}
+
+func (stateSink) BrokerDisabled(context.Context, core.WorkspaceID, core.BrokerID, string) error {
 	return nil
 }
 

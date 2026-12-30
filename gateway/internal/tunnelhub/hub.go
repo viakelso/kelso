@@ -50,6 +50,9 @@ const DefaultRecheck = time.Minute
 // ends no session.
 const DefaultRecheckLimit = 5 * time.Minute
 
+// DefaultAskAgain is the default of Config.AskAgain.
+const DefaultAskAgain = 30 * time.Second
+
 // InflightLimitDetail is the detail of the rate_limited error a call gets when its broker already has as many calls
 // and streams in flight as its hello allows: the broker's own limit, not the service's (the health view tells them
 // apart by it).
@@ -75,9 +78,16 @@ type Locators interface {
 
 // StateSink is told what a broker reports about its local state: every StateReport (object digests and change
 // outcomes, including connections the local operator created) after its session's Hello (routing updates the
-// connection records).
+// connection records). What they return is left to do at the broker, which the session does (records.go).
 type StateSink interface {
-	BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, r *brokerv1.StateReport) error
+	BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, r *brokerv1.StateReport) (core.RecordFollowUp, error)
+	// BrokerRecord records the encoded record a broker answered with when it was asked for connection con's.
+	BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, object []byte) (core.RecordFollowUp, error)
+	// Disabling returns the proposal that disables con at the broker, one of RecordFollowUp.Disable, or nil when nothing is
+	// to be sent any more.
+	Disabling(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string) (*brokerv1.ChangeProposal, error)
+	// BrokerDisabled is told that the broker made it.
+	BrokerDisabled(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string) error
 }
 
 // Config configures a Hub.
@@ -113,6 +123,9 @@ type Config struct {
 	// RecheckLimit ends a session whose admission couldn't be confirmed for that long, whatever the store does. 0:
 	// DefaultRecheckLimit.
 	RecheckLimit time.Duration
+	// AskAgain is how long the hub waits before it asks a broker again for a record it could not store. 0:
+	// DefaultAskAgain.
+	AskAgain time.Duration
 	// OAuthCallback is the gateway's OAuth callback URL (its public origin + "/oauth/callback"), told to every
 	// broker in Welcome: the redirect URI its authorization requests name. Empty: Welcome names none.
 	OAuthCallback string
@@ -259,6 +272,9 @@ func New(cfg Config) (*Hub, error) {
 	}
 	if cfg.RecheckLimit <= 0 {
 		cfg.RecheckLimit = DefaultRecheckLimit
+	}
+	if cfg.AskAgain <= 0 {
+		cfg.AskAgain = DefaultAskAgain
 	}
 	if cfg.MaxResponse == 0 {
 		cfg.MaxResponse = tunnelwire.DefaultMaxResponse
@@ -445,7 +461,21 @@ func (h *Hub) Propose(ctx context.Context, wsp core.WorkspaceID, brk core.Broker
 		return &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: "refused", Code: brokerlocal.CodeUnsupported,
 			Kind: p.GetKind()}, nil
 	}
+	if disables(p) {
+		s.records.callerDisables(p.GetConnectionId())
+	}
 	return s.propose(ctx, p)
+}
+
+// AskRecord asks a connected broker for the record it holds for connection con. It waits for nothing: the answer is stored
+// when it comes (StateSink), and a broker before RecordRequest never answers.
+func (h *Hub) AskRecord(wsp core.WorkspaceID, brk core.BrokerID, con string) error {
+	s, err := h.session(wsp, brk)
+	if err != nil {
+		return err
+	}
+	s.records.want(con)
+	return nil
 }
 
 // RenewSource sends a SourceRenew to a connected broker that speaks the watch protocol. The broker clamps exp to at
