@@ -202,6 +202,11 @@ func (a *Admin) connectionView(c store.Connection) gen.Connection {
 		LocalEnableCommand:     ptr("kelso-broker connection enable " + c.ID),
 	}
 	if m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor)); ok && m.Account != nil {
+		if config, _ := connectionConfig(c); config != nil {
+			if h := manifest.AccountHost(*m, *config); h != "" {
+				v.AccountHost = &h
+			}
+		}
 		if k := m.Account.Kind.Fixed(); k != "" {
 			v.AccountKind = (*gen.ConnectionAccountKind)(&k) // every account of the connector is of this kind
 		}

@@ -19,7 +19,8 @@ This will be the first public release. **There is no upgrade path from an instal
   before they are sent; and a service's own MCP tools through kelso, where it has them.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
-- Several accounts per service. A call that doesn't name one never picks silently between them.
+- Several accounts per service. A call that doesn't name one never picks silently between them. A connection says which
+  account it holds: `account_id`, and `account_host` where the id is unique only within one server (GitLab, Mattermost).
 - A pasted token or OAuth app secret is only for the servers shown where it is typed, a service's file hosts included. If the connection gets another
   server, by a config change or a connector update, before the token is stored or at any time after, the broker doesn't
   send it (`credential_moved`, naming the old and the new server) until it is entered again. Fewer servers change nothing.

@@ -192,3 +192,17 @@ func TestCompatRouteDocuments(t *testing.T) {
 		}
 	}
 }
+
+// A change of per_server makes two accounts of one, or one of two. Saying it for the first time is no change.
+func TestCompatPerServer(t *testing.T) {
+	on, pinned := true, func(f Finding) bool { return f.Code == "compat_account" }
+	prev, next := load(t, "jira"), load(t, "jira")
+	next.Account.PerServer = &on
+	if fs := CompatFindings(prev, next); !slices.ContainsFunc(fs, pinned) {
+		t.Errorf("changed: %v", fs)
+	}
+	prev.Account.PerServer = nil
+	if fs := CompatFindings(prev, next); slices.ContainsFunc(fs, pinned) {
+		t.Errorf("said for the first time: %v", fs)
+	}
+}

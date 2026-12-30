@@ -298,6 +298,43 @@ func TestConfirmationNeedsOwnerAndPins(t *testing.T) {
 	}
 }
 
+// TestConnectionsNameTheAccountsServer: GitLab numbers its accounts per server, so account_id 7 at gitlab.com isn't
+// account 7 of another server, and a client that compares accounts needs the server. Jira's id names its site itself.
+func TestConnectionsNameTheAccountsServer(t *testing.T) {
+	w := newConfirmWorld(t)
+	want := map[string]string{}
+	for _, body := range []*gen.ConnectionCreate{jiraBody("jira", cloudHost), {BrokerGroup: "default", Connector: "gitlab",
+		Label: "gitlab", Config: &map[string]string{"host": "gitlab.com"}}} {
+		c, err := w.createJira(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[c.Id] = ""
+		if body.Connector == "gitlab" {
+			want[c.Id] = "gitlab.com"
+		}
+	}
+	list, err := w.admin.ListConnections(w.as(), gen.ListConnectionsRequestObject{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := gen.ConnectionPage(list.(gen.ListConnections200JSONResponse)).Items
+	if len(items) != len(want) {
+		t.Fatalf("%d connections", len(items))
+	}
+	for _, listed := range items {
+		one, err := w.admin.GetConnection(w.as(), gen.GetConnectionRequestObject{Connection: listed.Id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for from, c := range map[string]gen.Connection{"list": listed, "get": one.(gen.GetConnection200JSONResponse).Body} {
+			if got := c.AccountHost; (got == nil) != (want[c.Id] == "") || got != nil && *got != want[c.Id] {
+				t.Errorf("%s of %s: account_host %v, want %q", from, c.Label, got, want[c.Id])
+			}
+		}
+	}
+}
+
 // A connector whose fence takes no config may still declare settings (Google's sizes): a create carries them
 // without a confirmation, checked against their patterns, and nothing else.
 func TestCreateCarriesSettings(t *testing.T) {

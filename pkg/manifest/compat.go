@@ -53,6 +53,9 @@ func CompatFindings(prev, next Manifest) []Finding {
 	}
 	l.compatFence(prev)
 	l.compatAuth(prev)
+	if p := prev.Account; p != nil && p.PerServer != nil && (next.Account == nil || !jsonEqual(p.PerServer, next.Account.PerServer)) {
+		l.add("account.per_server", "compat_account", "it tells accounts apart; changing it needs a new major")
+	}
 	if !jsonEqual(pinOf(prev.Account), pinOf(next.Account)) {
 		l.add("account", "compat_account", "the identity probe defines the account pin; changing it needs a new major")
 	}
@@ -379,6 +382,6 @@ func pinOf(a *Account) *Account {
 		return nil
 	}
 	c := *a
-	c.Label, c.Kind, c.Context, c.Admin = "", nil, "", nil
+	c.Label, c.Kind, c.Context, c.Admin, c.PerServer = "", nil, "", nil, nil
 	return &c
 }

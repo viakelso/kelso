@@ -24,6 +24,7 @@ import (
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/connectors/atlassian"
 	"viakelso.com/kelso/connectors/github"
+	"viakelso.com/kelso/connectors/gitlab"
 	"viakelso.com/kelso/connectors/google"
 	"viakelso.com/kelso/connectors/kit"
 	mailc "viakelso.com/kelso/connectors/mail"
@@ -372,11 +373,13 @@ type world struct {
 }
 
 // githubRegistry is the registry of the tests: GitHub, Jira, whose fence takes a host (26), Notion, whose MCP server
-// takes its own sign-in, mail, and Google, whose config is settings no fence template uses.
+// takes its own sign-in, mail, Google, whose config is settings no fence template uses, and GitLab, whose account ids are
+// one server's.
 func githubRegistry(t *testing.T) *catalog.Registry {
 	t.Helper()
 	var srcs []catalog.Source
-	for _, c := range []kit.Connector{github.Connector(), atlassian.Connector(), notion.Connector(), mailc.Connector(), google.Connector()} {
+	for _, c := range []kit.Connector{github.Connector(), atlassian.Connector(), notion.Connector(), mailc.Connector(), google.Connector(),
+		gitlab.Connector()} {
 		mf, err := manifests.Get(c.ID, c.Major)
 		if err != nil {
 			t.Fatal(err)

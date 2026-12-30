@@ -177,6 +177,10 @@ type Account struct {
 	Label string     `json:"label,omitempty"`
 	Alt   *AltProbe  `json:"alt,omitempty"`   // second probe, e.g. Gmail send-only via OIDC userinfo
 	Lower bool       `json:"lower,omitempty"` // lower-case the account id (Gmail addresses)
+	// PerServer says whether two servers of the service can give the same id to different accounts, so that it takes the
+	// server to tell them apart (AccountHost). A connector whose fence takes config, for a service people host themselves,
+	// says true or false; false when the id names the server already.
+	PerServer *bool `json:"per_server,omitempty"`
 	// Kind says whether the account is a person or a bot (06 Identity probe); absent: the kind is unknown.
 	Kind *AccountKind `json:"kind,omitempty"`
 	// Context is a JSON pointer to where the account is, for display (Slack's workspace name).

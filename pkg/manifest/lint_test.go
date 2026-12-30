@@ -120,6 +120,12 @@ func TestLintRules(t *testing.T) {
 		}},
 		{"account_missing", func(m *Manifest) { m.Account = nil }},
 		{"account_kind", func(m *Manifest) { m.Account.Kind = &AccountKind{} }},
+		// A new connector for a service people host themselves can't leave it open, and one that isn't can't claim it.
+		{"account_per_server", func(m *Manifest) {
+			m.Config = []ConfigField{{Name: "host", Pattern: "^[a-z.]+$"}}
+			m.Fence["default"] = append(m.Fence["default"], "https://{config.host}/api/")
+		}},
+		{"account_per_server", func(m *Manifest) { m.Account.PerServer = new(bool) }},
 		{"account_kind", func(m *Manifest) { m.Account.Kind = &AccountKind{BotWhen: "/type", Constant: ActorBot} }},
 		{"account_kind", func(m *Manifest) { m.Account.Kind = &AccountKind{Constant: "robot"} }},
 		{"account_kind", func(m *Manifest) { m.Account.Kind = &AccountKind{BotWhen: "type"} }},

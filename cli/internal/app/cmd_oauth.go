@@ -61,6 +61,7 @@ type oauthOutcome struct {
 	Result       string `json:"result"`
 	Reason       string `json:"reason,omitempty"`
 	AccountLabel string `json:"account_label,omitempty"`
+	AccountHost  string `json:"account_host,omitempty"`
 	Title        string `json:"title"`
 	Detail       string `json:"detail"`
 	Warning      bool   `json:"warning,omitempty"`
@@ -154,6 +155,9 @@ func runConnectionsOAuth(ctx context.Context, inv *invocation) error {
 	if o.Result == "connected" {
 		if c, err := getConnection(ctx, s, id); err == nil && c.AccountLabel != nil {
 			o.AccountLabel = *c.AccountLabel
+			if c.AccountHost != nil {
+				o.AccountHost = *c.AccountHost
+			}
 		}
 	}
 	o.Title, o.Detail, o.Warning = describeOAuth(o.Result, o.Reason)

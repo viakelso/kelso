@@ -2,6 +2,7 @@
   "account": {
     "id": "/self",
     "label": "/displayName",
+    "per_server": false,
     "probe": {
       "method": "GET",
       "path": "/myself"
@@ -1770,7 +1771,7 @@
     }
   ],
   "title": "Atlassian",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "watches": {
     "atlassian.jira.issue.changed": {
       "cadence": {

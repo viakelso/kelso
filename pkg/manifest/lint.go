@@ -372,6 +372,12 @@ func (l *linter) account() {
 		}
 		return
 	}
+	switch takes := TakesConfig(l.m); {
+	case takes && a.PerServer == nil:
+		l.add("account.per_server", "account_per_server", "the fence takes config: say whether two servers can give one id to different accounts")
+	case !takes && a.PerServer != nil:
+		l.add("account.per_server", "account_per_server", "per_server is for a connector whose fence takes config")
+	}
 	l.probe("account", a.Probe, a.OK, a.ID, a.Label)
 	if a.Alt != nil {
 		l.probe("account.alt", a.Alt.Probe, a.Alt.OK, a.Alt.ID, a.Alt.Label)
