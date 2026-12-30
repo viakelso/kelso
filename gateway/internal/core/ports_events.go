@@ -67,8 +67,8 @@ const (
 	EventSessionTainted         = "session.tainted"            // AuditContent: session, from, to, cause (refs, never content)
 )
 
-// Ref is an event or item reference: "evt_…" or "itm_…" (pkg/eventref). An agent's child session is tainted by the
-// references it is handed (kelso_taint_from).
+// Ref is an event or item reference, "evt_…" or "itm_…" (pkg/eventref), or the handle a file was downloaded with, "fh_…".
+// An agent's child session is tainted by the references it is handed (kelso_taint_from).
 type Ref string
 
 // MaxTaintFrom is the most references kelso_taint_from may name.
@@ -755,7 +755,7 @@ type TaintTracker interface {
 	// RaiseTo raises a session's taint to at least t (deliveries, child sessions); never lowers it.
 	RaiseTo(ctx context.Context, wsp WorkspaceID, session SessionID, t Taint) error
 	// RaiseRead raises the session that p's own reads raise, as Observe does, to at least t: for content that isn't a
-	// call's result, such as a file's.
+	// call's result, such as a file's. Without a session it raises nothing.
 	RaiseRead(ctx context.Context, p Principal, session SessionID, t Taint) error
 	// Current is a session's taint now.
 	Current(ctx context.Context, wsp WorkspaceID, session SessionID) (Taint, error)

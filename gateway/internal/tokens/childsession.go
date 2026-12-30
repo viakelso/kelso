@@ -14,7 +14,7 @@ import (
 
 // Child sessions (23 Taint: "Agents get child sessions tainted by what they were handed"; ADR-0030 §3). An app with
 // agents:mint mints an agent with kelso_session=child and kelso_taint_from=<refs>; the token exchange checks the
-// request's shape (only a non-agent subject, at most core.MaxTaintFrom references, each evt_ or itm_) and calls
+// request's shape (only a non-agent subject, at most core.MaxTaintFrom references, each evt_, itm_ or fh_) and calls
 // Mint in its transaction. The child is a new work session under the parent (the minting family's session), in its
 // lineage, whose taint is the highest of:
 //
@@ -97,7 +97,7 @@ func (c *ChildSessions) Mint(ctx context.Context, q *store.Queries, wsp core.Wor
 	}
 	refs := make([]core.Ref, 0, len(r.TaintFrom))
 	for _, ref := range r.TaintFrom {
-		if ids.Check(ids.PrefixEvent, string(ref)) != nil && ids.Check(ids.PrefixItem, string(ref)) != nil {
+		if ids.CheckTaintSource(string(ref)) != nil {
 			return core.WorkSession{}, kelso.New(problem.InvalidInput, "kelso_taint_from")
 		}
 		if !slices.Contains(refs, ref) {

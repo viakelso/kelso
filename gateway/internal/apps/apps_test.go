@@ -405,8 +405,8 @@ func TestChildSessions(t *testing.T) {
 	}
 	owner := core.OwnerOf(ap)
 	injected, trusted := core.Ref(ids.New(ids.PrefixEvent)), core.Ref(ids.New(ids.PrefixEvent))
-	item := core.Ref(ids.New(ids.PrefixItem))
-	_ = e.taints.Record(e.ctx, nil, e.wsp, owner, []core.Ref{injected}, core.TaintHigh)
+	item, handle := core.Ref(ids.New(ids.PrefixItem)), core.Ref(ids.New(ids.PrefixFileHandle))
+	_ = e.taints.Record(e.ctx, nil, e.wsp, owner, []core.Ref{injected, handle}, core.TaintHigh)
 	_ = e.taints.Record(e.ctx, nil, e.wsp, owner, []core.Ref{trusted}, core.TaintNone)
 	_ = e.taints.Record(e.ctx, nil, e.wsp, owner, []core.Ref{item}, core.TaintBase)
 	foreign := core.Ref(ids.New(ids.PrefixEvent))
@@ -432,6 +432,7 @@ func TestChildSessions(t *testing.T) {
 		{"injected event", string(injected), core.TaintHigh},
 		{"trusted events", string(trusted), core.TaintNone},
 		{"an item the app read", string(item), core.TaintBase},
+		{"a file the app downloaded", string(handle), core.TaintHigh},
 		{"nothing named", "", core.TaintNone},
 	} {
 		r, _, err := c.mintAgent(ap, st.AccessToken, "child", tc.from)
@@ -445,6 +446,7 @@ func TestChildSessions(t *testing.T) {
 	for name, from := range map[string]string{
 		"another chain's": string(foreign),
 		"unknown":         ids.New(ids.PrefixEvent),
+		"unknown handle":  ids.New(ids.PrefixFileHandle),
 	} {
 		if _, _, err := c.mintAgent(ap, st.AccessToken, "child", from); oauthCode(err) != "invalid_request" && code(err) != problem.TaintSourceUnknown {
 			t.Errorf("%s: %v", name, err)

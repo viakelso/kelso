@@ -648,8 +648,14 @@ Taint follows what the **reader** gets ([ADR-0030](../adr/0030-event-ingestion.m
   no byte is sent. A transfer cut afterwards by the client, the broker or the cap leaves the taint in place, and
   `file.fetched` records the outcome either way.
 - A path delivery counts as delivered to the chain that fetched the handle.
-- The file's `itm_` reference (item type `<connector>.file`) is recorded with its taint, so an app can name it in
-  `kelso_taint_from` when it hands the file to an agent.
+- **An app names the handle when it hands the file to an agent:** `kelso_taint_from` takes the `fh_…` id
+  ([23](23-events-and-watches.md#taint-who-read-what)). The taint is recorded under the handle, for the app and its
+  user, in the step that commits it, so before the first byte, also for withheld content and for `resources/read`. It is
+  kept for 7 days, though the handle itself is gone after 10 minutes. A handle that delivered nothing names nothing.
+  For an `interactive` app this matters most: its download raises its reader session, and not the one its agents start
+  from.
+- The file's `itm_` reference (item type `<connector>.file`) is recorded with its taint too, but no answer carries it:
+  for some services the file's name goes into it, and the name can be one that the filter hides.
 - Attachments of an `auth_mail` item stay refused (`withheld_by_filter`): the mail op's metadata step computes the
   item class from the message before any byte is fetched. A write's declared reads are screened the same way, and
   the mail writes that change a message read it before their own request (mail's flags, move, trash, untrash and

@@ -142,6 +142,17 @@ func Check(p Prefix, s string) error {
 	return nil
 }
 
+// CheckTaintSource reports whether s has the form of something kelso_taint_from may name: an event, an item reference or
+// a file handle.
+func CheckTaintSource(s string) error {
+	for _, p := range []Prefix{PrefixEvent, PrefixItem, PrefixFileHandle} {
+		if Check(p, s) == nil {
+			return nil
+		}
+	}
+	return ErrMalformed
+}
+
 // PrincipalKind is the kind of a principal.
 type PrincipalKind string
 

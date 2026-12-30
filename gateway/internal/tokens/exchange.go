@@ -591,7 +591,7 @@ func (s *Service) childSession(ctx context.Context, q *store.Queries, r sessionR
 	}
 	from := make([]core.Ref, len(refs))
 	for i, ref := range refs {
-		if ids.Check(ids.PrefixEvent, ref) != nil && ids.Check(ids.PrefixItem, ref) != nil {
+		if ids.CheckTaintSource(ref) != nil {
 			return "", kelso.New(problem.InvalidInput, "kelso_taint_from")
 		}
 		from[i] = core.Ref(ref)

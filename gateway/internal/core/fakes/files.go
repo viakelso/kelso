@@ -245,7 +245,7 @@ func (f *FileDeliverer) commit(ctx context.Context, d core.FileDelivery) error {
 	case f.Commit != nil:
 		err = f.Commit(ctx, d.Workspace, d.Session, d.Taint)
 	case f.Taints != nil:
-		err = f.Taints.RaiseTo(ctx, d.Workspace, d.Session, d.Taint)
+		err = f.Taints.RaiseRead(ctx, d.Principal, d.Session, d.Taint)
 	}
 	if err != nil {
 		f.log("commit-failed")

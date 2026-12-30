@@ -2,7 +2,9 @@ package taint_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -13,8 +15,10 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/files"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/policy"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -514,6 +518,83 @@ func TestRaiseReadFollowsReads(t *testing.T) {
 		}
 		if got := w.current(tc.p.Session); got != want {
 			t.Errorf("%s: own session %s, want %s", name, got, want)
+		}
+	}
+}
+
+// nameScreen passes a file's name; the test's files are binary.
+type nameScreen struct{}
+
+func (nameScreen) ScreenItems(_ context.Context, _ core.Principal, _ core.SessionRef, _ core.OpDef, items json.RawMessage,
+	_ pipeline.ScreenOpts) (pipeline.Screened, error) {
+	return pipeline.Screened{Output: items}, nil
+}
+
+// An interactive app's download no longer taints the session its agents start from. So it must be able to pass the taint
+// on: an agent it hands the file to, by the handle, starts at the file's taint, also when the content was withheld and
+// after the handle is gone. A handle that delivered nothing, and another app's, are as unknown as an invented one.
+func TestAgentHandedADownloadStartsAtItsTaint(t *testing.T) {
+	w := newWorld(t, collaboratorsTrusted(), policy.Modes{})
+	p := w.actor(w.register(core.AutomationInteractive), ids.KindUser)
+	stranger := w.actor(w.register(core.AutomationInteractive), ids.KindUser)
+	dl, err := files.NewDeliverer(files.DelivererConfig{Screen: nameScreen{}, Taints: w.tracker, Budget: files.NewBudget(0),
+		Tx: func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
+			return w.st.WithWorkspace(ctx, wsp, fn)
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	download := func(p core.Principal, body string, cut bool) (core.Ref, core.FileSent, error) {
+		src := fakes.NewFileSource([]byte(body))
+		if cut {
+			src.Cut = len(body) / 2
+		}
+		h := core.FileHandleID(ids.New(ids.PrefixFileHandle))
+		sent, err := dl.HTTP(w.ctx, httptest.NewRecorder(), core.FileDelivery{Workspace: w.wsp, Session: p.Session,
+			Taint: core.TaintHigh, Type: "application/pdf", Class: core.FileClassBinary, Size: int64(len(body)), Source: src,
+			Principal: p, Handle: h})
+		return core.Ref(h), sent, err
+	}
+	children := tokens.NewChildSessions(tokens.ChildConfig{Taints: w.tracker, Audit: w.audit, Clock: w.clock})
+	mint := func(from ...core.Ref) (ws core.WorkSession, err error) {
+		err = w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) (err error) {
+			ws, err = children.Mint(w.ctx, q, w.wsp, core.ChildRequest{Parent: p.Session, Owner: core.OwnerOf(p),
+				Subject: p.Chain, TaintFrom: from})
+			return err
+		})
+		return ws, err
+	}
+
+	plain, _, err := download(p, "%PDF-1.7 plain", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withheld, sent, err := download(p, "%PDF-1.7\nYour verification code is 482913.\n", false)
+	if err != nil || !sent.Withheld {
+		t.Fatalf("withheld %t, %v", sent.Withheld, err)
+	}
+	if ws, err := mint(); err != nil || ws.Taint != core.TaintNone {
+		t.Fatalf("nothing named: %s, %v", ws.Taint, err)
+	}
+	w.clock.Advance(time.Hour)
+	for name, h := range map[string]core.Ref{"plain": plain, "withheld": withheld} {
+		if ws, err := mint(h); err != nil || ws.Taint != core.TaintHigh {
+			t.Errorf("%s: the agent starts at %s, %v", name, ws.Taint, err)
+		}
+	}
+
+	undelivered, _, err := download(p, "%PDF-1.7 cut short", true)
+	if err == nil {
+		t.Fatal("a cut transfer was delivered")
+	}
+	theirs, _, err := download(stranger, "%PDF-1.7 theirs", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, h := range map[string]core.Ref{"undelivered": undelivered, "another app's": theirs,
+		"invented": core.Ref(ids.New(ids.PrefixFileHandle))} {
+		if _, err := mint(h); kelso.CodeOf(err) != problem.TaintSourceUnknown {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

@@ -2312,7 +2312,8 @@ type ClientInterface interface {
 	// with a length loses its trailers): the body is chunked, and a known size is in Kelso-File-Size, which a
 	// client checks the bytes against. A transfer cut by the broker or a cap is reset, never closed as
 	// complete. Text-like files are screened first and sent transformed with Kelso-Transformed true. Taint is
-	// committed before the first byte. Kelso-Untrusted says why the content is untrusted beyond the session's
+	// committed before the first byte. An app that hands the file to an agent names the handle in kelso_taint_from,
+	// within 7 days, also when the content was withheld. Kelso-Untrusted says why the content is untrusted beyond the session's
 	// taint: injection (the injection screen hit the text) or unscreened (binary content sent as it is); a client
 	// that writes the file says so to its user, since the bytes carry no delimiters.
 	//
@@ -7429,7 +7430,8 @@ func (c *Client) ListCLIDownloads(ctx context.Context, reqEditors ...RequestEdit
 // with a length loses its trailers): the body is chunked, and a known size is in Kelso-File-Size, which a
 // client checks the bytes against. A transfer cut by the broker or a cap is reset, never closed as
 // complete. Text-like files are screened first and sent transformed with Kelso-Transformed true. Taint is
-// committed before the first byte. Kelso-Untrusted says why the content is untrusted beyond the session's
+// committed before the first byte. An app that hands the file to an agent names the handle in kelso_taint_from,
+// within 7 days, also when the content was withheld. Kelso-Untrusted says why the content is untrusted beyond the session's
 // taint: injection (the injection screen hit the text) or unscreened (binary content sent as it is); a client
 // that writes the file says so to its user, since the bytes carry no delimiters.
 //
@@ -21293,7 +21295,8 @@ type ClientWithResponsesInterface interface {
 	// with a length loses its trailers): the body is chunked, and a known size is in Kelso-File-Size, which a
 	// client checks the bytes against. A transfer cut by the broker or a cap is reset, never closed as
 	// complete. Text-like files are screened first and sent transformed with Kelso-Transformed true. Taint is
-	// committed before the first byte. Kelso-Untrusted says why the content is untrusted beyond the session's
+	// committed before the first byte. An app that hands the file to an agent names the handle in kelso_taint_from,
+	// within 7 days, also when the content was withheld. Kelso-Untrusted says why the content is untrusted beyond the session's
 	// taint: injection (the injection screen hit the text) or unscreened (binary content sent as it is); a client
 	// that writes the file says so to its user, since the bytes carry no delimiters.
 	//
@@ -35744,7 +35747,8 @@ func (c *ClientWithResponses) ListCLIDownloadsWithResponse(ctx context.Context, 
 // with a length loses its trailers): the body is chunked, and a known size is in Kelso-File-Size, which a
 // client checks the bytes against. A transfer cut by the broker or a cap is reset, never closed as
 // complete. Text-like files are screened first and sent transformed with Kelso-Transformed true. Taint is
-// committed before the first byte. Kelso-Untrusted says why the content is untrusted beyond the session's
+// committed before the first byte. An app that hands the file to an agent names the handle in kelso_taint_from,
+// within 7 days, also when the content was withheld. Kelso-Untrusted says why the content is untrusted beyond the session's
 // taint: injection (the injection screen hit the text) or unscreened (binary content sent as it is); a client
 // that writes the file says so to its user, since the bytes carry no delimiters.
 //

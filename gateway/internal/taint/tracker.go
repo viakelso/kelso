@@ -13,7 +13,6 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
-	"viakelso.com/kelso/pkg/eventref"
 	"viakelso.com/kelso/screen"
 	"viakelso.com/kelso/screen/inject"
 )
@@ -408,7 +407,7 @@ func (t *Tracker) Record(ctx context.Context, q *store.Queries, wsp core.Workspa
 	}
 	rs := make([]string, 0, len(refs))
 	for _, r := range refs {
-		if _, err := eventref.Parse(string(r)); err != nil {
+		if ids.CheckTaintSource(string(r)) != nil {
 			return kelso.New(problem.InvalidInput, "reference")
 		}
 		rs = append(rs, string(r))
@@ -446,7 +445,7 @@ func (t *Tracker) TaintOf(ctx context.Context, wsp core.WorkspaceID, owner core.
 	}
 	rs := make([]string, 0, len(refs))
 	for _, r := range refs {
-		if _, err := eventref.Parse(string(r)); err != nil {
+		if ids.CheckTaintSource(string(r)) != nil {
 			return "", kelso.New(problem.TaintSourceUnknown, "")
 		}
 		rs = append(rs, string(r))

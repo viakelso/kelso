@@ -317,8 +317,8 @@ func (dl *Deliverer) withhold(pl *plan, d core.FileDelivery, reason string) erro
 	return nil
 }
 
-// commit raises the session that the requester's reads raise to the delivery's taint, then records the item reference
-// and the withheld values in one transaction (step 3).
+// commit raises the session that the requester's reads raise to the delivery's taint, then records it under the
+// handle and the item reference, and the withheld values, in one transaction (step 3).
 func (dl *Deliverer) commit(ctx context.Context, d core.FileDelivery, pl *plan) error {
 	if d.Session != "" {
 		if err := dl.cfg.Taints.RaiseRead(ctx, d.Principal, d.Session, pl.taint); err != nil {
@@ -328,14 +328,19 @@ func (dl *Deliverer) commit(ctx context.Context, d core.FileDelivery, pl *plan) 
 	if dl.cfg.Tx == nil {
 		return nil
 	}
-	rec := d.Item != ""
+	var refs []core.Ref
+	for _, ref := range []core.Ref{core.Ref(d.Handle), d.Item} {
+		if ref != "" {
+			refs = append(refs, ref)
+		}
+	}
 	put := dl.cfg.Withheld != nil && len(pl.values) > 0
-	if !rec && !put {
+	if len(refs) == 0 && !put {
 		return nil
 	}
 	return dl.cfg.Tx(ctx, d.Workspace, func(q *store.Queries) error {
-		if rec {
-			if err := dl.cfg.Taints.Record(ctx, q, d.Workspace, core.OwnerOf(d.Principal), []core.Ref{d.Item}, pl.taint); err != nil {
+		if len(refs) > 0 {
+			if err := dl.cfg.Taints.Record(ctx, q, d.Workspace, core.OwnerOf(d.Principal), refs, pl.taint); err != nil {
 				return err
 			}
 		}
