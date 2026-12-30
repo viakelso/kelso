@@ -379,7 +379,9 @@ func (r *Runtime) run(ctx context.Context, call core.RunRequest) (core.RunResult
 		} else {
 			failed = rc.unconfirmed(ErrorFor(rc.uploadRefusal(err)))
 		}
-		res.BrokenOff = !kit.IsNotDone(err) && rc.brokenOff(failed)
+		if !kit.IsNotDone(err) {
+			res.BrokenOff, failed = rc.brokenOff(failed), rc.withoutWait(failed)
+		}
 		return res, failed
 	}
 	b, err := json.Marshal(out)
@@ -518,6 +520,7 @@ type runCtx struct {
 	upAnswer   *kit.Response         // the service's answer when the last request sent was an upload step
 	paced      time.Duration         // How long the run waited for the ceiling's pace (pace)
 	wrote      bool                  // the service answered a write of the run's own and didn't refuse it (brokenOff)
+	earlier    bool                  // the last answer came after one that set wrote (withoutWait)
 	stopped    bool                  // after that, a request of the run's own failed without the service's answer (brokenOff)
 }
 
@@ -866,6 +869,7 @@ func (c *runCtx) response(res core.ExecResult, gid, rh []byte) (*kit.Response, e
 	c.httpStatus = c.status
 	c.blank = isBlank(c.status, res.Body)
 	// A refusal made no change; a 5xx or a 408 may have.
+	c.earlier = c.wrote
 	c.wrote = c.wrote || c.status < 400 || c.status >= 500 || c.status == http.StatusRequestTimeout
 	c.mu.Unlock()
 	header := http.Header{}

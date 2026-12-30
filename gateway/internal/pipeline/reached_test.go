@@ -3,7 +3,9 @@ package pipeline_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
@@ -11,6 +13,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
+	"viakelso.com/kelso/gateway/internal/store"
 )
 
 // A refused write says "no" only when no request of it was sent. A wrong "no" is a write done twice.
@@ -72,8 +75,23 @@ func (w wakes) Finish(ctx context.Context, wsp core.WorkspaceID, id core.Approva
 }
 
 // The result of an approved kelso.* op that ran and failed says "unknown" from the moment its waiter can read it: kelso
-// doesn't follow what the op did.
+// doesn't follow what the op did. An op with transactions of its own may have committed one before the database was too
+// busy for the next, so neither a wait nor a code that means "try again" comes with it.
 func TestFailedInternalOpIsUnknownToItsWaiter(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		code problem.Code
+	}{
+		"refused":       {kelso.New(problem.Conflict, "halfway"), problem.Conflict},
+		"busy database": {fmt.Errorf("store: begin: %w", store.ErrBusy), problem.Internal},
+		"told to wait":  {&kelso.Error{Code: problem.RateLimited, RetryAfter: time.Second}, problem.RateLimited},
+	} {
+		t.Run(name, func(t *testing.T) { failedInternalOp(t, tc.err, tc.code) })
+	}
+}
+
+func failedInternalOp(t *testing.T, opErr error, code problem.Code) {
+	t.Helper()
 	w := newWorld(t)
 	p := w.principal()
 	ap, err := w.approvals.Hold(context.Background(), core.HoldRequest{Call: "call_internal",
@@ -86,7 +104,7 @@ func TestFailedInternalOpIsUnknownToItsWaiter(t *testing.T) {
 	var read kelso.Reached
 	w.p = w.with(func(c *pipeline.Config) {
 		c.InternalOps = core.InternalOps{"kelso.demo.run@1": fakes.InternalOp(func(core.Approval) ([]byte, error) {
-			return nil, kelso.New(problem.Conflict, "halfway")
+			return nil, opErr
 		})}
 		c.Approvals = wakes{w.approvals, func() {
 			_, rerr, ok := w.results.Take(w.wsp, ap.ID)
@@ -96,9 +114,12 @@ func TestFailedInternalOpIsUnknownToItsWaiter(t *testing.T) {
 				return
 			}
 			read = ke.ReachedService()
+			if a := core.AnswerOf(rerr); a.Code != code || a.RetryAfter != 0 {
+				t.Errorf("the waiter is told %s, retry after %s", a.Code, a.RetryAfter)
+			}
 		}}
 	})
-	if _, err := w.approveAndExecute(ap.ID); kelso.CodeOf(err) != problem.Conflict {
+	if _, err := w.approveAndExecute(ap.ID); kelso.CodeOf(err) != code {
 		t.Fatalf("executed: %v", err)
 	}
 	if read != kelso.ReachedUnknown {

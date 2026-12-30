@@ -1,6 +1,7 @@
 package opruntime_test
 
 import (
+	"errors"
 	"testing"
 
 	"viakelso.com/kelso/api/problem"
@@ -65,5 +66,31 @@ func TestMailBrokenOff(t *testing.T) {
 	}
 	if res, err = e.runApproved(t, "mail.message.send", sendInput); err == nil || !res.BrokenOff {
 		t.Fatalf("send: %v, broken off %v", err, res.BrokenOff)
+	}
+}
+
+// A wait says that the same call may be sent again. Once an earlier request of a write was answered it may not: a client
+// that only reads the wait would upload the file twice. When the only request was refused, the wait stays.
+func TestNoWaitAfterAnAnsweredWrite(t *testing.T) {
+	for name, tc := range map[string]struct {
+		set  func(*upEnv)
+		wait bool
+	}{
+		"the note is rate limited":   {func(e *upEnv) { e.router.Func = answer(429, map[string]string{"Retry-After": "30"}, `{}`) }, false},
+		"the upload is rate limited": {func(e *upEnv) { e.up.status, e.up.answer = 429, `{}` }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newUpEnv(t)
+			tc.set(e)
+			def, op, d, in, err := e.describe(t, upInput)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = e.run(t, in, def, op, d, "")
+			var ke *kelso.Error
+			if !errors.As(err, &ke) || ke.Code != problem.RateLimited || (ke.RetryAfter > 0) != tc.wait {
+				t.Fatalf("%+v, want rate_limited with a wait: %v", err, tc.wait)
+			}
+		})
 	}
 }

@@ -161,6 +161,7 @@ of the same call that kelso or its broker then stopped: no grant could be signed
 refused it) is never the call's result. A write ends as `unknown_outcome`, whatever failed, unless the service had
 refused every write before it. A read ends as the step's error, `internal` in place of a `not_found`. A refusal by the
 service stays, a `not_found` too, and so does the finding of an op that knows that nothing was done (`kit.NotDone`).
+Another session of the requester that waits for an approved write and can't take its result gets `unknown_outcome` too.
 
 ## Where each concern lives
 

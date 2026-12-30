@@ -199,3 +199,68 @@ func TestRefusedRawWriteIsNotUnknown(t *testing.T) {
 		}
 	}
 }
+
+// An approved call that ran, waited for from another session of the requester that can't take its result: a write is
+// unknown_outcome there too, since any other code invites a second one.
+func TestResultAnotherSessionCannotTake(t *testing.T) {
+	for op, tc := range map[string]struct {
+		in     map[string]any
+		answer func(core.ExecRequest) (core.ExecResult, error)
+		want   problem.Code
+	}{
+		"github.issue.comment.create": {commentIn, okComment, problem.UnknownOutcome},
+		"github.repo.get":             {repoIn, okRepo, problem.Internal},
+	} {
+		t.Run(op, func(t *testing.T) {
+			w := newWorld(t)
+			w.policy.Func = func(d core.Descriptor, dc core.DecisionContext) core.Decision {
+				if d.Op == nil || d.Op.ID != op {
+					return allowAll(d, dc) // the write's own lookup
+				}
+				return core.Decision{Outcome: core.OutcomeAsk, Rules: []string{"ask"}}
+			}
+			w.router.Func = tc.answer
+			taints := &endedSession{TaintTracker: &fakes.Taints{}}
+			p := w.with(func(c *pipeline.Config) { c.Taints = taints })
+			resp, err := w.callOn(p, op, tc.in)
+			if err != nil || resp.Approval == nil {
+				t.Fatalf("not held: %+v %v", resp, err)
+			}
+			ctx := context.Background()
+			other := w.principal()
+			other.ID, other.Chain.IDs = "usr_approver", []core.PrincipalID{"usr_approver"}
+			if _, err := w.approvals.Decide(ctx, other, core.DecisionInput{IDs: []core.ApprovalID{resp.Approval.ID},
+				Verdict: "approve", Evidence: []byte{1}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := p.ExecuteApproved(ctx, w.wsp, resp.Approval.ID); err != nil {
+				t.Fatal(err)
+			}
+			a, err := w.approvals.Get(ctx, w.wsp, resp.Approval.ID)
+			if err != nil || a.Status != core.ApprovalExecuted {
+				t.Fatalf("approval %s %v", a.Status, err)
+			}
+			reader := w.principal()
+			reader.Session = "ses_ended"
+			taints.ended = true
+			_, err, ok := w.results.For(ctx, w.wsp, reader, a)
+			var ke *kelso.Error
+			if !ok || !errors.As(err, &ke) || ke.Code != tc.want || ke.ReachedService() != kelso.ReachedUnknown {
+				t.Fatalf("%v %+v, want %s", ok, err, tc.want)
+			}
+		})
+	}
+}
+
+// endedSession is a taint tracker whose sessions can't be raised once ended is set.
+type endedSession struct {
+	core.TaintTracker
+	ended bool
+}
+
+func (e *endedSession) Observe(ctx context.Context, p core.Principal, s core.SessionID, sc *screen.Screening) (core.Taint, error) {
+	if e.ended {
+		return "", kelso.New(problem.NotFound, "work session")
+	}
+	return e.TaintTracker.Observe(ctx, p, s, sc)
+}
