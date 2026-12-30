@@ -315,6 +315,25 @@ func (t *Tx) DeleteCredential(con, slot string) (bool, error) {
 	return true, b.Delete(k)
 }
 
+// DeleteCredentials destroys every credential of a connection but those in the slots of keep. It goes by the rows' keys, so
+// a row that can't be read goes too.
+func (t *Tx) DeleteCredentials(con string, keep ...string) error {
+	p := con + "\x00"
+	var slots []string // first, because deleting moves the cursor
+	c := t.tx.Bucket(bucketCreds).Cursor()
+	for k, _ := c.Seek([]byte(p)); k != nil && strings.HasPrefix(string(k), p); k, _ = c.Next() {
+		if slot := string(k[len(p):]); !slices.Contains(keep, slot) {
+			slots = append(slots, slot)
+		}
+	}
+	for _, slot := range slots {
+		if _, err := t.DeleteCredential(con, slot); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Credential opens the current credential of a slot. ErrNotFound if the slot is empty; ErrCorrupt if the row
 // doesn't open (moved, tampered, or wrapped under a key the backend no longer has).
 func (s *Store) Credential(ctx context.Context, con, slot string) (Credential, error) {

@@ -820,7 +820,24 @@ func TestEveryoneHearsWhatWent(t *testing.T) {
 		"deleted":            {remove, []string{con1}},
 		"destroyed":          {func(s *store.Store) error { return destroy(s, con1, 1) }, []string{con1}},
 		"connection deleted": {func(s *store.Store) error { return s.Update(func(tx *store.Tx) error { return tx.DeleteRecord(con1) }) }, []string{con1}},
-		"nothing went":       {func(s *store.Store) error { return destroy(s, con1, 0) }, nil},
+		"connection without a credential": {func(s *store.Store) error {
+			return s.Update(func(tx *store.Tx) error { return tx.DeleteRecord(con3) })
+		}, []string{con3}},
+		"connection with an unreadable credential": {func(s *store.Store) error {
+			if err := s.Update(func(tx *store.Tx) error { return tx.PutRawCredential(con1, "default", []byte{0}) }); err != nil {
+				return err
+			}
+			if err := s.Update(func(tx *store.Tx) error { return tx.DeleteRecord(con1) }); err != nil {
+				return err
+			}
+			return s.View(func(tx *store.Tx) error {
+				if len(tx.RawCredential(con1, "default")) != 0 {
+					t.Error("the row is still there")
+				}
+				return nil
+			})
+		}, []string{con1}},
+		"nothing went": {func(s *store.Store) error { return destroy(s, con1, 0) }, nil},
 		"undone": {func(s *store.Store) error {
 			return s.Update(func(tx *store.Tx) error {
 				_, err := tx.DeleteCredential(con1, "default")
@@ -836,6 +853,9 @@ func TestEveryoneHearsWhatWent(t *testing.T) {
 				}
 			}
 			generation(t, s)
+			if err := s.Update(func(tx *store.Tx) error { return tx.PutRecord(record(con3)) }); err != nil {
+				t.Fatal(err)
+			}
 			var first, second []string
 			s.OnGone(func(con string) { first = append(first, con) })
 			s.OnGone(func(con string) { second = append(second, con) })

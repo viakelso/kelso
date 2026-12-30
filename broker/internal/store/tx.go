@@ -98,11 +98,10 @@ func (t *Tx) DeleteRecord(id string) error {
 	if err := t.UnindexConnection(id); err != nil {
 		return err
 	}
-	for _, m := range t.Credentials(id) {
-		if _, err := t.DeleteCredential(id, m.Slot); err != nil {
-			return err
-		}
+	if err := t.DeleteCredentials(id); err != nil {
+		return err
 	}
+	t.goes(id) // whoever keeps something of the connection hears of it, also when it had no credential
 	return t.tx.Bucket(bucketRecords).Delete([]byte(id))
 }
 

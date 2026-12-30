@@ -26,6 +26,7 @@ const (
 	group     = "grp_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	con1      = "con_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	con2      = "con_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+	con3      = "con_cccccccccccccccccccccccccc"
 )
 
 func keyring(t *testing.T, dir string) *localfile.Keyring {

@@ -276,12 +276,8 @@ func (s *State) LocalUpgradeConnection(ctx context.Context, id string, major uin
 				return err
 			}
 		}
-		for _, c := range tx.Credentials(id) {
-			if !slices.Contains(next.Slots, c.Slot) {
-				if _, err := tx.DeleteCredential(id, c.Slot); err != nil {
-					return err
-				}
-			}
+		if err := tx.DeleteCredentials(id, next.Slots...); err != nil {
+			return err
 		}
 		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceLocal, Kind: brokerlocal.KindConnection,
 			ID: id, PrevDigest: recordDigest(prev), NewDigest: recordDigest(next), Outcome: brokerlocal.OutcomeAppliedLocally})
