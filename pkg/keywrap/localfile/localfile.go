@@ -25,6 +25,7 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -450,6 +451,9 @@ func (k *Keyring) ScheduleDestroy(_ context.Context, workspace keywrap.Workspace
 	if next.Keys == nil {
 		next.Keys = []fileKey{}
 	}
+	if err := k.removeLeftovers(); err != nil {
+		return err
+	}
 	return k.commit(next)
 }
 
@@ -472,6 +476,9 @@ func (k *Keyring) Prune(_ context.Context, workspace keywrap.WorkspaceID, purpos
 		}
 		next.Keys = append(next.Keys, fk)
 	}
+	if err := k.removeLeftovers(); err != nil {
+		return nil, err
+	}
 	if len(removed) == 0 {
 		return nil, nil
 	}
@@ -484,13 +491,13 @@ func (k *Keyring) Prune(_ context.Context, workspace keywrap.WorkspaceID, purpos
 // Retire removes the given versions of the workspace's key for purpose, in one change of the file. It refuses the
 // current version, and a version the keyring doesn't hold, and then removes none. As with Prune, the caller first proves
 // nothing still needs them (ADR-0046: no stored key wrapped under an old root version, and no backup within its
-// retention that holds one).
+// retention that holds one). Without versions it only removes what an interrupted change left beside the file.
 func (k *Keyring) Retire(_ context.Context, workspace keywrap.WorkspaceID, purpose keywrap.Purpose, versions []uint32) error {
-	if len(versions) == 0 {
-		return nil
-	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if len(versions) == 0 {
+		return k.removeLeftovers()
+	}
 	cur, ok := k.current(workspace, purpose)
 	if !ok {
 		return fmt.Errorf("%w: %s %s", keywrap.ErrNotFound, workspace, purpose)
@@ -510,7 +517,33 @@ func (k *Keyring) Retire(_ context.Context, workspace keywrap.WorkspaceID, purpo
 	if removed != len(slices.Compact(slices.Sorted(slices.Values(versions)))) {
 		return fmt.Errorf("%w: a version of %s %s to retire is not in the keyring", keywrap.ErrNotFound, workspace, purpose)
 	}
+	if err := k.removeLeftovers(); err != nil {
+		return err
+	}
 	return k.commit(next)
+}
+
+// removeLeftovers removes the siblings that replace writes and an interrupted process leaves, whole or half-written: they
+// hold every key the keyring had then. A change that removes keys calls it before it writes, so that one that fails can
+// be repeated. It goes by their names alone and never opens one, so a link is removed and not followed. Called with mu
+// held, and by a process that holds the writer lock (Lock) or is the only one to change the keyring.
+func (k *Keyring) removeLeftovers() error {
+	dir := filepath.Dir(k.path)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("localfile: look for interrupted replacements: %w", err)
+	}
+	for _, e := range entries {
+		rest, ours := strings.CutPrefix(e.Name(), filepath.Base(k.path)+".")
+		suffix, tmp := strings.CutSuffix(rest, ".tmp")
+		if b, err := hex.DecodeString(suffix); !ours || !tmp || err != nil || len(b) != tmpSuffixLen {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("localfile: remove an interrupted replacement: %w", err)
+		}
+	}
+	return syncDir(dir) // also when none is left: an earlier removal may not have been flushed
 }
 
 // Version is one key version of the keyring and when it was made.
@@ -582,11 +615,14 @@ func (k *Keyring) commit(next file) error {
 	return nil
 }
 
+// tmpSuffixLen is the length of the random part of a replacement's name, in bytes.
+const tmpSuffixLen = 6
+
 // replace writes b to a fresh 0600 sibling, flushes it, reads it back, renames it over the keyring and flushes the
 // directory. On any error the old keyring is untouched and the sibling is removed.
 func (k *Keyring) replace(b []byte) (err error) {
 	dir := filepath.Dir(k.path)
-	suffix := make([]byte, 6)
+	suffix := make([]byte, tmpSuffixLen)
 	if _, err := rand.Read(suffix); err != nil {
 		return err
 	}

@@ -246,7 +246,9 @@ its change.
   every stored key had moved off it (its final check, recorded in `root-rewrapped.json` in the state directory),
   since a dump taken before then may hold keys wrapped under it. Without that record (a keyring restored into a new
   state directory), old versions are kept until `keys rotate-root --rewrap-only` makes one. The retention is
-  required: how long dumps are kept, `0` if none are. `--dry-run` says what it would retire and changes nothing.
+  required: how long dumps are kept, `0` if none are. `--dry-run` says what it would retire and changes nothing. The
+  command also removes the files (`keyring.json.<12 hex digits>.tmp`) that a change of the keyring leaves when it dies
+  half-way, because they hold the old versions too; if one can't be removed, nothing is retired and it says so.
 
 **The trade-off.** A retired version is gone from the keyring and from every export made after the prune. A dump
 taken while keys were wrapped under it then restores only with an export made before the prune: keep each export as

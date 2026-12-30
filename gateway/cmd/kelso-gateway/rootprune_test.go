@@ -209,8 +209,20 @@ func TestPruneRootRetiresOnlyWhatNothingNeeds(t *testing.T) {
 	if h := kr.History(keywrap.WorkspaceDeployment, keywrap.PurposeRoot); len(h) != 1 || h[0].Ref.Version != 2 {
 		t.Fatalf("root versions left: %+v", h)
 	}
+	// A command that died before this release removed such files left one with the retired version in it.
+	leftover := keyring + ".00112233aabb.tmp"
+	if err := os.WriteFile(leftover, before, 0o600); err != nil { // #nosec G703 -- a test temp dir
+		t.Fatal(err)
+	}
+	cli(t, "keys", "prune-root", "--backup-retention", "0", "--dry-run")
+	if _, err := os.Stat(leftover); err != nil {
+		t.Fatalf("a dry run removed a file: %v", err)
+	}
 	if got := cli(t, "keys", "prune-root", "--backup-retention", "0"); !strings.Contains(got, "nothing to retire") {
 		t.Fatalf("second prune-root:\n%s", got)
+	}
+	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
+		t.Fatalf("a retired version is still beside the keyring: %v", err)
 	}
 	serves()
 }
