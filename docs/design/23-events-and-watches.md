@@ -37,6 +37,7 @@ without the app ever holding a service credential and without the changes skippi
 - **Bounded cost.** Polls share the connection's rate budget with calls, and calls win.
 - **Not a sync engine.** kelso keeps events only until they are acked or expire. It doesn't keep a copy of a
   service, and it doesn't answer "what did this list look like last week". Copies would be a separate component.
+  [Long reads](39-long-reads.md) (proposed) ask the service for what was written since a time.
 
 ## Overview
 
