@@ -10,9 +10,16 @@ require (
 	golang.org/x/sys v0.50.0
 	google.golang.org/protobuf v1.36.12
 	viakelso.com/kelso/api v0.0.0
+	viakelso.com/kelso/conformance v0.0.0
 	viakelso.com/kelso/pkg v0.0.0
 )
+
+require connectrpc.com/connect v1.21.1 // indirect
 
 replace viakelso.com/kelso/pkg => ../pkg
 
 replace viakelso.com/kelso/api => ../api
+
+replace viakelso.com/kelso/conformance => ../conformance
+
+replace viakelso.com/kelso/sdk/go => ../sdk/go

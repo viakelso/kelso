@@ -35,6 +35,9 @@ var cases = []struct {
 	{name: "a lease counts from the question", run: leaseCountsFromQuestion},
 	{name: "a lease is too long", run: leaseTooLong},
 	{name: "a lease of less than nothing", run: leaseOfLessThanNothing},
+	{name: "the gateway never answers", run: gatewayNeverAnswers},
+	{name: "other hosts in a hand-over", run: otherHosts},
+	{name: "sessions end with questions open", run: endsWithQuestionsOpen},
 	{name: "a yes comes after the lease", run: yesAfterTheLease},
 	{name: "an answer nobody asked for", run: unaskedLease},
 	{name: "a lease answer crosses a hand-over", run: leaseCrossesHandOver},
@@ -45,6 +48,7 @@ var cases = []struct {
 	{name: "the host restarts", run: hostRestarts},
 	{name: "the host restarts before it says that a browser runs", run: hostRestartsBeforeItsWord},
 	{name: "the host restarts during a hand-over", run: hostRestartsDuringHandOver},
+	{name: "the host comes back with an old copy", run: hostWithOldCopy},
 	{name: "the gateway restarts", run: gatewayRestarts},
 	{name: "a restored gateway has the same number", run: restoredWithSameNumber},
 	{name: "a restored gateway is behind", run: restoredBehind},
@@ -263,28 +267,92 @@ func (w *world) askedAnew() (id uint64) {
 	return w.link.toGateway.last(w, func(f *v1.HostFrame) bool { return f.GetRenew().GetRequestId() > before }).GetRenew().GetRequestId()
 }
 
-func yes(id uint64, d time.Duration) *v1.GatewayFrame {
-	return &v1.GatewayFrame{Frame: &v1.GatewayFrame_Renewed{Renewed: &v1.RenewResult{RequestId: id, Lease: durationpb.New(d)}}}
-}
-
+// The gateway has no such lease to give, so nobody can say what it meant.
 func leaseTooLong(w *world) {
-	w.open(w.p)
-	before := w.host.LeaseEnd(w.p)
-	id := w.askedAnew()
-	w.link.toHost.forge(w, yes(id, 5*Lease))
-	w.until("the answer counts", func() bool { return w.host.LeaseEnd(w.p).After(before) })
-	if got, want := w.host.LeaseEnd(w.p), w.clock.Now().Add(Lease); !got.Equal(want) {
-		w.Errorf("the lease ends at %v, not at %v", got, want)
+	for _, d := range []*durationpb.Duration{durationpb.New(Lease + 1), durationpb.New(5 * Lease), {Seconds: 60, Nanos: -1}, {Seconds: 1 << 40}} {
+		w.endsOn(&v1.RenewResult{Lease: d})
 	}
 }
 
 // Whatever it was meant to say, it isn't a yes.
 func leaseOfLessThanNothing(w *world) {
 	for _, d := range []time.Duration{0, -time.Minute} {
+		w.endsOn(&v1.RenewResult{Lease: durationpb.New(d)})
+	}
+}
+
+// endsOn opens a session and checks that this answer to a renewal ends it.
+func (w *world) endsOn(r *v1.RenewResult) {
+	w.Helper()
+	s := w.open(w.p)
+	r.RequestId = w.askedAnew()
+	w.link.toHost.forge(w, &v1.GatewayFrame{Frame: &v1.GatewayFrame_Renewed{Renewed: r}})
+	w.until("the browser stops", func() bool { return w.host.Running(w.p) == "" })
+	w.link.toHost.free()
+	w.state(s, Ended)
+}
+
+// The link is up and takes every question, but no answer comes. The session doesn't wait for ever, and the questions don't
+// pile up. A late answer brings nothing back.
+func gatewayNeverAnswers(w *world) {
+	w.heard() // connected
+	w.link.toHost.stop()
+	s := w.gw.Open(w.p)
+	w.link.toHost.forge(w, w.link.toHost.last(w, w.wanted(s)))
+	hello := func(f *v1.HostFrame) bool { return f.GetHello() != nil }
+	before := len(w.link.toGateway.all(w, hello))
+	for passed := renewEvery; passed < Lease; passed += renewEvery {
+		w.askedAnew()
+		if n := w.host.Asked(); w.host.Running(w.p) != s || n > maxQuestions {
+			w.Errorf("after %v: %q waits, with %d questions", passed, w.host.Running(w.p), n)
+		}
+	}
+	if len(w.link.toGateway.all(w, hello)) == before {
+		w.Error("the host stays on a link that brings no answer")
+	}
+	w.advance(renewEvery)
+	w.until("the session ends", func() bool { return w.host.Running(w.p) == "" })
+	w.state(s, Ended)
+	if n := w.host.Asked(); n != 0 {
+		w.Errorf("%d questions stay", n)
+	}
+	w.link.toHost.free()
+	w.open(w.p)
+}
+
+// A browser can't take other hosts while it runs, and "reached" would say that it had. So it ends, and the agent opens anew.
+func otherHosts(w *world) {
+	s := w.open(w.p)
+	number := w.link.toHost.last(w, w.wanted(s)).GetWant().GetNumber()
+	w.link.toHost.stop()
+	w.gw.TakeOver(s, "viewer")
+	next := proto.CloneOf(w.link.toHost.last(w, func(f *v1.GatewayFrame) bool { return f.GetWant().GetNumber() == number+1 }))
+	next.GetWant().GetRunning().Hosts = append(next.GetWant().GetRunning().GetHosts(), "other.test")
+	w.link.toHost.forge(w, next)
+	w.state(s, Ended)
+	if got := w.host.Running(w.p); got != "" {
+		w.Errorf("%q runs", got)
+	}
+}
+
+// Nothing of a session, or of an earlier number, stays with the host.
+func endsWithQuestionsOpen(w *world) {
+	for range 5 {
 		s := w.open(w.p)
-		id := w.askedAnew()
-		w.link.toHost.forge(w, yes(id, d))
-		w.until("the browser stops", func() bool { return w.host.Running(w.p) == "" })
+		for range 2 {
+			w.askedAnew()
+		}
+		number := w.link.toHost.last(w, w.wanted(s)).GetWant().GetNumber()
+		next := func() {
+			number++
+			w.link.toHost.forge(w, w.link.toHost.last(w, func(f *v1.GatewayFrame) bool { return f.GetWant().GetNumber() == number }))
+		}
+		w.gw.TakeOver(s, "viewer")
+		next()
+		w.until("only the question for the new number is open", func() bool { return w.host.Asked() == 1 })
+		w.gw.End(s)
+		next()
+		w.until("no question is open", func() bool { return w.host.Asked() == 0 })
 		w.link.toHost.free()
 		w.state(s, Ended)
 	}
@@ -292,9 +360,11 @@ func leaseOfLessThanNothing(w *world) {
 
 func yesAfterTheLease(w *world) {
 	s := w.open(w.p)
+	const later = 10 * time.Second // so that the lease ends before the host leaves a link without answers
+	w.clock.Advance(later)
 	id := w.askedAnew()
 	late := w.link.toHost.last(w, func(f *v1.GatewayFrame) bool { return f.GetRenewed().GetRequestId() == id })
-	w.advance(Lease - renewEvery)
+	w.advance(Lease - renewEvery - later)
 	w.state(s, Ended)
 	reached := func(f *v1.HostFrame) bool { return f.GetReached().GetProfileId() == w.p }
 	n := len(w.link.toGateway.all(w, reached))
@@ -659,12 +729,40 @@ func eventsStoredOnce(w *world) {
 	w.link.drop()
 	w.host.MoveFile(w.p)
 	w.host.Restart()
-	w.host.MoveFile(w.p)
 	w.link.restore()
+	w.host.MoveFile(w.p)
 	w.until("all are stored", func() bool { return len(w.gw.Stored()) >= 4 })
 	w.heard()
 	if got := w.gw.Stored(); !slices.Equal(got, []uint64{1, 2, 3, 4, 5}) {
 		w.Errorf("stored %v", got)
+	}
+}
+
+// A host whose disk was put back to an earlier time has forgotten which sessions it has started, and looks fine to itself.
+// Only the gateway's number of events shows it. It must not start the session a second time, nor any other.
+func hostWithOldCopy(w *world) {
+	w.heard()
+	restore := w.host.Backup()
+	w.heard()
+	w.link.toGateway.stop() // the gateway doesn't hear that the session has started, so it will want it again
+	s := w.gw.Open(w.p)
+	w.until("the browser runs", func() bool { return w.host.Running(w.p) == s })
+	w.link.drop()
+	w.link.toGateway.lose()
+	w.link.toHost.stop()
+	restore()
+	w.link.restore()
+	for w.link.toHost.nextUnless(w, stored) {
+		time.Sleep(5 * time.Millisecond) // too short only hides a fault
+		if got := w.host.Running(w.p); got != "" {
+			w.Errorf("%s runs before the gateway has said how many events it has", got)
+		}
+	}
+	w.link.toHost.free()
+	w.state(s, Ended)
+	w.state(w.gw.Open(w.q), Ended)
+	if p, q := w.host.Running(w.p), w.host.Running(w.q); p != "" || q != "" {
+		w.Errorf("%q and %q run", p, q)
 	}
 }
 
@@ -680,7 +778,7 @@ func refusedEventNotConfirmed(w *world) {
 		w.link.toGateway.forge(w, &v1.HostFrame{Frame: &v1.HostFrame_Events{Events: &v1.Events{Events: []*v1.Event{
 			refused, {Sequence: 3, ProfileId: w.p, Event: &v1.Event_FileMoved{FileMoved: &v1.FileMoved{}}},
 		}}}})
-		w.until("it is answered", func() bool { return len(w.link.toHost.all(w, stored)) >= i+2 })
+		w.until("it is answered", func() bool { return len(w.link.toHost.all(w, stored)) >= i+3 }) // after the Hello's and the first
 	}
 	for _, f := range w.link.toHost.all(w, stored) {
 		if n := f.GetEventsStored().GetSequence(); n > 1 {

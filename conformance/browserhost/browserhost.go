@@ -17,6 +17,10 @@ import (
 const (
 	Lease      = 2 * time.Minute
 	renewEvery = 30 * time.Second
+	// maxQuestions is how many questions about one browser can be open. The answer to an earlier one couldn't give any time.
+	maxQuestions = int(Lease / renewEvery)
+	// silence is how long the host stays on a connection that brings no answer to its questions.
+	silence = 3 * renewEvery
 )
 
 // State is a session's state as the gateway shows it to people.
@@ -66,14 +70,18 @@ type Host interface {
 	Running(profile string) string
 	// LeaseEnd is when that browser stops by itself.
 	LeaseEnd(profile string) time.Time
+	// Asked is how many questions about leases it still keeps an answer's place for.
+	Asked() int
 	// Accepts reports whether an agent with this token may use the profile's browser now.
 	Accepts(profile, token string) bool
 	Watching(viewer string) bool
-	// MoveFile makes an event, of the session whose browser runs.
+	// MoveFile makes an event, of the session whose browser runs. It waits until the gateway has confirmed the host's memory.
 	MoveFile(profile string)
 	// Restart is a crash: everything that isn't on disk is lost, browsers and the connection to the gateway too, also a
 	// connection that is still being made. Then it connects again.
 	Restart()
+	// Backup copies the disk. The function it returns is a crash after which the copy is there instead.
+	Backup() (restore func())
 	Tick()
 }
 
@@ -101,6 +109,11 @@ const (
 	knowsOnlyLastSession = "host knows only the last session"
 	needsNoAnswer        = "host gives a lease before the first answer"
 	takesAnyLength       = "host takes a lease of any length"
+	cutsLongLease        = "host cuts a lease that is too long"
+	waitsForever         = "host waits for a first answer for ever"
+	keepsQuestions       = "host keeps every question"
+	staysOnSilentLink    = "host stays on a link without answers"
+	keepsOldHosts        = "host goes on with other allowed hosts"
 	takesLateYes         = "host starts a browser again on a late yes"
 	takesEarlierAnswer   = "host takes an answer for an earlier number"
 	renewsEarlierNumber  = "gateway renews an earlier number"
@@ -111,6 +124,8 @@ const (
 	refusesLostProfile   = "gateway refuses an event of a profile it has lost"
 	refusesUnknownKind   = "gateway refuses an event of a kind it doesn't know"
 	takesOthersSession   = "gateway takes an event of another profile's session"
+	trustsOldCopy        = "host trusts an old copy of its memory"
+	startsUnconfirmed    = "host starts a browser before the gateway has confirmed its memory"
 )
 
 // Run plays every case. Replace one side of Fakes by the real one.

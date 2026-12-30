@@ -591,7 +591,8 @@ type Running struct {
 	//	*Running_Agent
 	//	*Running_ViewerId
 	Control isRunning_Control `protobuf_oneof:"control"`
-	// The profile's allowed hosts, as in "example.com", "*.example.com" or "example.com:8443".
+	// The profile's allowed hosts, as in "example.com", "*.example.com" or "example.com:8443". A running browser can't take
+	// others: if they differ in a higher number for the same session, the host ends it and answers FAILURE_GONE.
 	Hosts []string `protobuf:"bytes,4,rep,name=hosts,proto3" json:"hosts,omitempty"`
 	// Where the browser starts. Empty: a blank page.
 	StartUrl string `protobuf:"bytes,5,opt,name=start_url,json=startUrl,proto3" json:"start_url,omitempty"`
@@ -746,7 +747,7 @@ func (*Agent) Descriptor() ([]byte, []int) {
 }
 
 // Reached answers a Want once the profile is in the wanted state. For Stopped, and for a new session, that includes that
-// the browser before is gone. The host also sends one with FAILURE_GONE for the number it has reached when the browser
+// the browser before is gone, and so does every failure. The host also sends one with FAILURE_GONE for the number it has reached when the browser
 // ends without being told to.
 type Reached struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
@@ -810,7 +811,8 @@ func (x *Reached) GetFailure() Failure {
 }
 
 // Renew asks whether a browser may go on running, or a viewer go on watching. A browser gets no way out before the first
-// answer.
+// answer. If none comes within 2 minutes, the session ends (FAILURE_START). The host forgets a question after 2 minutes, when
+// no answer could give any time now, and when the number rises or the browser or viewer ends.
 type Renew struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Names the question. Never used twice between two starts of the host.
@@ -965,12 +967,13 @@ func (x *Held) GetNumber() uint64 {
 }
 
 // RenewResult answers a Renew. The host counts the lease from when it asked, and ignores an answer to a question it didn't
-// ask, that is answered already, or that was asked for an earlier number or on an earlier connection.
+// ask, that is answered already, or that was asked for an earlier number or on an earlier connection, or 2 minutes ago.
 type RenewResult struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	RequestId uint64                 `protobuf:"varint,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	// At most 2 minutes; the host takes a longer one as 2 minutes. None, zero or less: refused, and the browser is stopped,
-	// or the viewer ended, at once. The gateway stores the end of the lease before it answers.
+	// At most 2 minutes. None, zero or less: refused, and the browser is stopped, or the viewer ended, at once. The same
+	// happens after a longer one or one that isn't a valid duration, which is a fault of the gateway. A browser that is still starting
+	// is stopped as soon as the start is over, and its way out ends with the lease that it was started with at the latest. The gateway stores the end of the lease before it answers.
 	Lease         *durationpb.Duration `protobuf:"bytes,2,opt,name=lease,proto3" json:"lease,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1364,7 +1367,8 @@ func (x *EndView) GetViewerId() string {
 	return ""
 }
 
-// Events are on the host's disk before they are sent, and are sent again after a Hello until they are stored.
+// Events are on the host's disk before they are sent, and are sent again after a Hello until they are stored. The host sends
+// this after every Hello, also without an event, because it needs the answer: see EventsStored.
 type Events struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Events        []*Event               `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
@@ -1414,6 +1418,11 @@ func (x *Events) GetEvents() []*Event {
 // that isn't this host's profile, a session of another profile, or with an id that isn't kelso's. The host would repeat
 // a refused one for ever, so the gateway stores one about a session or profile that it doesn't know, or of a kind that
 // it doesn't know, with a note. It changes nothing else.
+//
+// The gateway answers every Events with it, also an empty one; 0: it has none. A process of the host starts no browser and
+// makes no event before the first answer. If the number is higher than that of any event the host has made, its disk was put
+// back to an earlier time. It has then forgotten which sessions it has started, and starts none any more (FAILURE_START).
+// A lower number is fine: the gateway was restored from a backup.
 type EventsStored struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Sequence      uint64                 `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`

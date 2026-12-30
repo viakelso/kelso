@@ -1,6 +1,6 @@
 # 38. Browser sessions
 
-> **State:** proposed ([ADR-0062](../adr/0062-browser-sessions.md)). In progress: the relay, the egress proxy and the gateway's part of [opening](#opening), [leases](#leases) and [the wanted state](#wanted-state) exist, and nothing uses them yet: no browser host can enrol, nobody can watch, and access that ends reaches a session at its next renewal, not yet at once. Nothing runs the sweep yet, so a lease that runs out and a session that waits too long are noticed only when the host speaks, and an approval that ended when the agent asks. A second connection of a host replaces the first but isn't in the audit log yet.
+> **State:** proposed ([ADR-0062](../adr/0062-browser-sessions.md)). In progress: the relay, the egress proxy, the core of the browser host and the gateway's part of [opening](#opening), [leases](#leases) and [the wanted state](#wanted-state) exist, and nothing uses them yet: no browser host can enrol, nobody can watch, and access that ends reaches a session at its next renewal, not yet at once. Nothing runs the sweep yet, so a lease that runs out and a session that waits too long are noticed only when the host speaks, and an approval that ended when the agent asks. A second connection of a host replaces the first but isn't in the audit log yet.
 
 An agent works in a real browser that is already signed in, for the services that have no usable API. The browser and
 its profile live on a machine you run. The agent drives it with the tools it already has (Playwright, Puppeteer,
@@ -188,7 +188,8 @@ anybody's help.
 A lease is the answer to a renewal: "go on for 2 minutes". It is a duration, so the clocks needn't agree. The host
 counts from the moment it **asked**, on a clock that also runs while the machine sleeps, so that a late answer never
 makes it longer. It asks every 30 seconds. There is no first lease without asking: a browser gets no way out before
-the first answer.
+the first answer. If none comes within 2 minutes, the session ends and the gateway hears that it didn't start. The host
+keeps a question for at most 2 minutes, because after that no answer could give any time, so at most four per browser.
 
 **The lease doesn't depend on `kelso-browserd` staying alive.** The deadline is handed to two processes that run without
 it:
@@ -200,7 +201,7 @@ it:
 
 Neither container is ever restarted by itself. `kelso-browserd` can only move the deadline by passing on an answer of
 the gateway, as a point in time on the machine's clock since boot, which containers share. So an answer that comes late,
-twice or in the wrong order gives no more time than the gateway did, one that reaches more than 2 minutes ahead ends the
+twice or in the wrong order gives no more time than the gateway did, one that is longer than 2 minutes or no valid duration ends the
 lease, and nothing revives a lease that is over. The answers go to the process's standard input, which nothing in the
 browser container can reach. When that input ends, the lease does too. When it starts, it stops every browser it finds before it reports to the gateway, and doesn't continue any
 session: after a restart of the host, agents open anew.
@@ -255,6 +256,10 @@ The host brings the profile there and answers with the number it has reached.
   browser and names none, that counts as well: it lost the browser before it could say that it ran, and the same `Want`
   would only repeat the old answer.
 - If the session changes, the host stops the old browser and confirms that before it starts the new one.
+- If the allowed hosts change, a running browser can't take them. The host ends it and answers with a failure, and the agent
+  opens anew.
+- The host answers with a failure only after the browser before is certainly gone, too: the gateway then gives the profile to
+  the next session.
 - What to send is the gateway's row for the profile. It is sent until confirmed, and again every time the host connects,
   so a lost message costs time and nothing else. That the host names the same number proves nothing about the content.
 - **A gateway restored from a backup** has forgotten numbers, sessions and leases. If the host's number is higher than its
@@ -280,6 +285,12 @@ The host brings the profile there and answers with the number it has reached.
 - Each connection of a host gets a number in the database, higher than the one before. A gateway checks it in the
   transaction in which it acts on what the host says, so an older connection counts for nothing, also when the newer one is
   to another gateway on the same database.
+- After every `Hello` the host sends its events that wait, also if there are none, and the gateway answers with the number of
+  the last one it has. Before that a process of the host starts nothing ([What the host remembers](#what-the-host-remembers)).
+- A network can drop a connection without a word. The host's client sends pings every 15 seconds, as the broker's does, and
+  the host ends a connection on which no question about a lease got an answer for 90 seconds.
+- After a write to its disk that failed, the host can change nothing until its process starts anew, so `kelso-browserd` ends
+  then. Its browsers end with it or with their leases.
 - A connection belongs to one run of `kelso-browserd`. Its `Hello` says what that run has, so the connection never outlives
   it, and whatever loses the host's state ends the connection.
 - An event is on the host's disk before the host reports success to the agent. It is sent until the gateway confirms
@@ -338,7 +349,8 @@ gateway against the real `kelso-browserd`, over a link that holds messages back,
 ones: lost and repeated answers, a restart on either side, two opens at once, a hand-over that crosses an end, a
 refused renewal, a second connection with the same certificate. Two fakes that agree prove nothing, so the contract
 stays a draft until both the real gateway and the real `kelso-browserd` have passed every case. The gateway passes all but
-those about viewers, which it doesn't have yet. `kelso-browserd` doesn't exist yet.
+those about viewers, which it doesn't have yet. So does the core of `kelso-browserd` (`browser/internal/host`), which has no
+viewers and no program around it yet either.
 
 ## The browser host
 

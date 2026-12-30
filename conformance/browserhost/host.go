@@ -3,7 +3,9 @@ package browserhost
 import (
 	"context"
 	"crypto/rand"
+	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -25,12 +27,15 @@ type FakeHost struct {
 	send func(*v1.HostFrame) error // nil: not connected
 	seen uint64                    // the highest request on this connection
 	cut  context.CancelFunc        // ends the connection, also one that is still being made
+	// since is when the first question was asked that no answer came after, on this connection. Zero: none.
+	since time.Time
 
 	// On disk.
 	profiles map[string]*hostProfile
 	started  map[string]bool // every session a browser was started for
 	events   []*v1.Event     // not stored by the gateway yet
 	sequence uint64
+	old      bool // an old copy: the gateway has more events than this host has ever made
 
 	// Lost in a crash.
 	browsers map[string]*lease // by profile
@@ -38,6 +43,9 @@ type FakeHost struct {
 	tokens   map[string]string // by profile
 	asked    map[uint64]question
 	question uint64
+	// confirmed: the gateway has said to this process how many events it has. held waits for that.
+	confirmed bool
+	held      []*v1.Want
 
 	wrong string // the rule it breaks, in TestWrongFakes
 }
@@ -48,8 +56,8 @@ type hostProfile struct {
 }
 
 type lease struct {
-	profile, session string
-	asked, until     time.Time
+	profile, session    string
+	began, asked, until time.Time
 }
 
 type question struct {
@@ -82,6 +90,7 @@ func newFakeHost(t *testing.T, c *clock.Fake, url string, client *http.Client, w
 func (h *FakeHost) forget() {
 	h.browsers, h.viewers, h.tokens = map[string]*lease{}, map[string]*lease{}, map[string]string{}
 	h.asked = map[uint64]question{}
+	h.confirmed, h.held = false, nil
 }
 
 func (h *FakeHost) connect(ctx context.Context, c browserhostv1connect.LinkClient) {
@@ -100,10 +109,8 @@ func (h *FakeHost) connect(ctx context.Context, c browserhostv1connect.LinkClien
 	}
 	err := s.Send(&v1.HostFrame{Frame: &v1.HostFrame_Hello{Hello: hello}})
 	if err == nil {
-		h.send, h.seen = s.Send, 0
-		if len(h.events) > 0 {
-			h.say(&v1.HostFrame{Frame: &v1.HostFrame_Events{Events: &v1.Events{Events: h.events}}})
-		}
+		h.send, h.seen, h.since = s.Send, 0, time.Time{}
+		h.say(&v1.HostFrame{Frame: &v1.HostFrame_Events{Events: &v1.Events{Events: h.events}}})
 		for _, b := range h.browsers {
 			h.ask(b, "")
 		}
@@ -172,6 +179,13 @@ func (h *FakeHost) handle(f *v1.GatewayFrame) {
 		for len(h.events) > 0 && h.events[0].GetSequence() <= f.EventsStored.GetSequence() {
 			h.events = h.events[1:]
 		}
+		h.confirmed = true
+		h.old = h.old || f.EventsStored.GetSequence() > h.sequence && h.wrong != trustsOldCopy
+		held := h.held
+		h.held = nil
+		for _, w := range held {
+			h.want(w)
+		}
 	}
 }
 
@@ -189,7 +203,6 @@ func (h *FakeHost) want(w *v1.Want) {
 	p := h.profiles[id]
 	if p == nil {
 		p = &hostProfile{}
-		h.profiles[id] = p
 	}
 	switch have := p.want.GetNumber(); {
 	case w.GetNumber() < have:
@@ -204,21 +217,31 @@ func (h *FakeHost) want(w *v1.Want) {
 		h.reached(id, w.GetNumber(), p.failure)
 		return
 	}
+	run := w.GetRunning()
+	other := h.wrong != keepsOldHosts && !slices.Equal(run.GetHosts(), p.want.GetRunning().GetHosts())
+	if !h.confirmed && run != nil && h.browsers[id] == nil && h.wrong != startsUnconfirmed {
+		h.held = append(h.held, w)
+		return
+	}
+	h.profiles[id] = p
 	p.want, p.failure = w, 0
 	delete(h.tokens, id)
-	run := w.GetRunning()
-	if b := h.browsers[id]; b != nil && b.session != run.GetSessionId() {
+	h.prune()
+	if b := h.browsers[id]; b != nil && (b.session != run.GetSessionId() || other) {
 		h.stop(id)
 	}
 	if run != nil && h.browsers[id] == nil {
-		if s := run.GetSessionId(); h.started[s] {
+		switch s := run.GetSessionId(); {
+		case h.started[s]:
 			p.failure = v1.Failure_FAILURE_GONE
-		} else {
+		case h.old:
+			p.failure = v1.Failure_FAILURE_START
+		default:
 			if h.wrong == knowsOnlyLastSession {
 				clear(h.started)
 			}
 			h.started[s] = true
-			h.browsers[id] = &lease{profile: id, session: s}
+			h.browsers[id] = &lease{profile: id, session: s, began: h.clock.Now()}
 			if h.wrong == needsNoAnswer {
 				h.browsers[id].until = h.clock.Now().Add(Lease)
 			}
@@ -238,6 +261,7 @@ func (h *FakeHost) reached(id string, number uint64, failure v1.Failure) {
 func (h *FakeHost) stop(id string) {
 	delete(h.browsers, id)
 	delete(h.tokens, id)
+	h.prune()
 	for v, l := range h.viewers {
 		if l != nil && l.profile == id {
 			h.viewers[v] = nil
@@ -245,11 +269,23 @@ func (h *FakeHost) stop(id string) {
 	}
 }
 
-// lost is a browser that ended although the gateway wants it.
-func (h *FakeHost) lost(id string) {
+// prune forgets the questions whose answer can't count any more.
+func (h *FakeHost) prune() {
+	if h.wrong == keepsQuestions {
+		return
+	}
+	maps.DeleteFunc(h.asked, func(_ uint64, q question) bool {
+		return h.clock.Now().Sub(q.at) >= Lease || q.viewer != "" && h.viewers[q.viewer] == nil ||
+			q.viewer == "" && (h.browsers[q.browser] == nil || h.profiles[q.browser].want.GetNumber() != q.number) &&
+				h.wrong != takesLateYes && h.wrong != takesEarlierAnswer
+	})
+}
+
+// lost is a browser that ended, or never began, although the gateway wants it.
+func (h *FakeHost) lost(id string, why v1.Failure) {
 	h.stop(id)
 	p := h.profiles[id]
-	p.failure = v1.Failure_FAILURE_GONE
+	p.failure = why
 	h.reached(id, p.want.GetNumber(), p.failure)
 }
 
@@ -258,8 +294,12 @@ func (h *FakeHost) ask(l *lease, viewer string) {
 	if h.send == nil {
 		return
 	}
+	h.prune()
 	h.question++
 	l.asked = h.clock.Now()
+	if h.since.IsZero() {
+		h.since = l.asked
+	}
 	q := question{viewer: viewer, at: l.asked}
 	r := &v1.Renew{RequestId: h.question, Idle: durationpb.New(0)}
 	if viewer == "" {
@@ -275,6 +315,9 @@ func (h *FakeHost) ask(l *lease, viewer string) {
 func (h *FakeHost) renewed(r *v1.RenewResult) {
 	q, ok := h.asked[r.GetRequestId()]
 	delete(h.asked, r.GetRequestId())
+	if ok {
+		h.since = time.Time{}
+	}
 	l := h.viewers[q.viewer]
 	if q.viewer == "" {
 		l = h.browsers[q.browser]
@@ -287,8 +330,12 @@ func (h *FakeHost) renewed(r *v1.RenewResult) {
 		return
 	}
 	length := r.GetLease().AsDuration()
-	if h.wrong != takesAnyLength {
+	switch {
+	case h.wrong == takesAnyLength:
+	case h.wrong == cutsLongLease:
 		length = min(length, Lease)
+	case r.GetLease() != nil && !r.GetLease().IsValid() || length > Lease:
+		length = 0
 	}
 	switch {
 	case length > 0 || r.GetLease() != nil && h.wrong == takesAnyLength:
@@ -298,7 +345,7 @@ func (h *FakeHost) renewed(r *v1.RenewResult) {
 	case q.viewer != "":
 		h.viewers[q.viewer] = nil
 	default:
-		h.lost(q.browser)
+		h.lost(q.browser, v1.Failure_FAILURE_GONE)
 	}
 }
 
@@ -307,6 +354,10 @@ func (h *FakeHost) Tick() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.clock.Now()
+	if h.send != nil && !h.since.IsZero() && now.Sub(h.since) >= silence && h.wrong != staysOnSilentLink {
+		h.cut()
+		h.send = nil
+	}
 	for id, l := range h.viewers {
 		switch {
 		case l == nil:
@@ -319,7 +370,9 @@ func (h *FakeHost) Tick() {
 	for id, l := range h.browsers {
 		switch {
 		case !l.until.IsZero() && !now.Before(l.until):
-			h.lost(id)
+			h.lost(id, v1.Failure_FAILURE_GONE)
+		case l.until.IsZero() && now.Sub(l.began) >= Lease && h.wrong != waitsForever:
+			h.lost(id, v1.Failure_FAILURE_START)
 		case now.Sub(l.asked) >= renewEvery:
 			h.ask(l, "")
 		}
@@ -346,6 +399,13 @@ func (h *FakeHost) LeaseEnd(profile string) time.Time {
 	return time.Time{}
 }
 
+// Asked implements Host.
+func (h *FakeHost) Asked() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.asked)
+}
+
 // Accepts implements Host.
 func (h *FakeHost) Accepts(profile, token string) bool {
 	h.mu.Lock()
@@ -364,6 +424,10 @@ func (h *FakeHost) Watching(viewer string) bool {
 func (h *FakeHost) MoveFile(profile string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	for end := time.Now().Add(patience); !h.confirmed && time.Now().Before(end); h.mu.Lock() {
+		h.mu.Unlock()
+		time.Sleep(time.Millisecond)
+	}
 	h.sequence++
 	e := &v1.Event{Sequence: h.sequence, Time: timestamppb.New(h.clock.Now()), ProfileId: profile,
 		Event: &v1.Event_FileMoved{FileMoved: &v1.FileMoved{Direction: v1.FileMoved_DIRECTION_UPLOAD, Size: 1}}}
@@ -372,6 +436,22 @@ func (h *FakeHost) MoveFile(profile string) {
 	}
 	h.events = append(h.events, e)
 	h.say(&v1.HostFrame{Frame: &v1.HostFrame_Events{Events: &v1.Events{Events: []*v1.Event{e}}}})
+}
+
+// Backup implements Host.
+func (h *FakeHost) Backup() (restore func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	profiles, started, events, sequence := map[string]*hostProfile{}, maps.Clone(h.started), slices.Clone(h.events), h.sequence
+	for id, p := range h.profiles {
+		profiles[id] = &hostProfile{want: p.want, failure: p.failure}
+	}
+	return func() {
+		h.mu.Lock()
+		h.profiles, h.started, h.events, h.sequence = profiles, started, events, sequence
+		h.mu.Unlock()
+		h.Restart()
+	}
 }
 
 // Restart implements Host. The connection ends with the process. If it went on, the gateway would believe its Hello from

@@ -21,6 +21,9 @@ option go_package = "viakelso.com/kelso/api/gen/kelso/browserhost/v1;browserhost
 service Link {
   // Connect lasts as long as the host is connected. A new connection of a host ends its older one, and nothing that
   // still arrives on the older one counts. Each side handles the frames of one connection in their order.
+  //
+  // A network can drop a connection without a word. So the host's HTTP client sends pings, at least every 15 seconds, and
+  // the host ends a connection on which none of its questions about leases got an answer for 90 seconds.
   rpc Connect(stream HostFrame) returns (stream GatewayFrame);
 }
 
@@ -80,7 +83,8 @@ message Running {
     Agent agent = 2;
     string viewer_id = 3;
   }
-  // The profile's allowed hosts, as in "example.com", "*.example.com" or "example.com:8443".
+  // The profile's allowed hosts, as in "example.com", "*.example.com" or "example.com:8443". A running browser can't take
+  // others: if they differ in a higher number for the same session, the host ends it and answers FAILURE_GONE.
   repeated string hosts = 4;
   // Where the browser starts. Empty: a blank page.
   string start_url = 5;
@@ -93,7 +97,7 @@ message Running {
 message Agent {}
 
 // Reached answers a Want once the profile is in the wanted state. For Stopped, and for a new session, that includes that
-// the browser before is gone. The host also sends one with FAILURE_GONE for the number it has reached when the browser
+// the browser before is gone, and so does every failure. The host also sends one with FAILURE_GONE for the number it has reached when the browser
 // ends without being told to.
 message Reached {
   string profile_id = 1;
@@ -117,7 +121,8 @@ enum Failure {
 // ---------------------------------------------------------------------------------------------------------------
 
 // Renew asks whether a browser may go on running, or a viewer go on watching. A browser gets no way out before the first
-// answer.
+// answer. If none comes within 2 minutes, the session ends (FAILURE_START). The host forgets a question after 2 minutes, when
+// no answer could give any time now, and when the number rises or the browser or viewer ends.
 message Renew {
   // Names the question. Never used twice between two starts of the host.
   uint64 request_id = 1;
@@ -136,11 +141,12 @@ message Held {
 }
 
 // RenewResult answers a Renew. The host counts the lease from when it asked, and ignores an answer to a question it didn't
-// ask, that is answered already, or that was asked for an earlier number or on an earlier connection.
+// ask, that is answered already, or that was asked for an earlier number or on an earlier connection, or 2 minutes ago.
 message RenewResult {
   uint64 request_id = 1;
-  // At most 2 minutes; the host takes a longer one as 2 minutes. None, zero or less: refused, and the browser is stopped,
-  // or the viewer ended, at once. The gateway stores the end of the lease before it answers.
+  // At most 2 minutes. None, zero or less: refused, and the browser is stopped, or the viewer ended, at once. The same
+  // happens after a longer one or one that isn't a valid duration, which is a fault of the gateway. A browser that is still starting
+  // is stopped as soon as the start is over, and its way out ends with the lease that it was started with at the latest. The gateway stores the end of the lease before it answers.
   google.protobuf.Duration lease = 2;
 }
 
@@ -191,7 +197,8 @@ message EndView {
 // Events
 // ---------------------------------------------------------------------------------------------------------------
 
-// Events are on the host's disk before they are sent, and are sent again after a Hello until they are stored.
+// Events are on the host's disk before they are sent, and are sent again after a Hello until they are stored. The host sends
+// this after every Hello, also without an event, because it needs the answer: see EventsStored.
 message Events {
   repeated Event events = 1;
 }
@@ -201,6 +208,11 @@ message Events {
 // that isn't this host's profile, a session of another profile, or with an id that isn't kelso's. The host would repeat
 // a refused one for ever, so the gateway stores one about a session or profile that it doesn't know, or of a kind that
 // it doesn't know, with a note. It changes nothing else.
+//
+// The gateway answers every Events with it, also an empty one; 0: it has none. A process of the host starts no browser and
+// makes no event before the first answer. If the number is higher than that of any event the host has made, its disk was put
+// back to an earlier time. It has then forgotten which sessions it has started, and starts none any more (FAILURE_START).
+// A lower number is fine: the gateway was restored from a backup.
 message EventsStored {
   uint64 sequence = 1;
 }

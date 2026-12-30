@@ -55,7 +55,13 @@ func TestWrongFakes(t *testing.T) {
 		{knowsOnlyLastSession, "a session starts once"},
 		{needsNoAnswer, "no lease before the first answer"},
 		{takesAnyLength, "a lease is too long"},
+		{cutsLongLease, "a lease is too long"},
 		{takesAnyLength, "a lease of less than nothing"},
+		{waitsForever, "the gateway never answers"},
+		{keepsQuestions, "the gateway never answers"},
+		{staysOnSilentLink, "the gateway never answers"},
+		{keepsOldHosts, "other hosts in a hand-over"},
+		{keepsQuestions, "sessions end with questions open"},
 		{takesLateYes, "a yes comes after the lease"},
 		{takesEarlierAnswer, "a lease answer crosses two hand-overs"},
 		{renewsEarlierNumber, "a question for an earlier number"},
@@ -66,6 +72,8 @@ func TestWrongFakes(t *testing.T) {
 		{refusesLostProfile, "events of what the gateway doesn't know"},
 		{refusesUnknownKind, "events of what the gateway doesn't know"},
 		{takesOthersSession, "a refused event isn't confirmed"},
+		{trustsOldCopy, "the host comes back with an old copy"},
+		{startsUnconfirmed, "the host comes back with an old copy"},
 	} {
 		t.Run(c.rule+", "+c.inCase, func(t *testing.T) {
 			t.Parallel()
