@@ -214,8 +214,9 @@ type Querier interface {
 	BrokerRunsPrune(ctx context.Context, workspaceID string, brokerID string, keep int64, silentSecs float64) error
 	BrokerSeen(ctx context.Context, now time.Time, workspaceID string, iD string) error
 	BrokerStateDigest(ctx context.Context, stateDigest []byte, now time.Time, workspaceID string, iD string) error
-	BrowserHostEventsLock(ctx context.Context, workspaceID string, iD string) ([]int64, error)
+	BrowserHostConnected(ctx context.Context, workspaceID string, iD string) (int64, error)
 	BrowserHostGet(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
+	BrowserHostLock(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
 	BrowserHostSetEvents(ctx context.Context, eventsStored int64, workspaceID string, iD string) error
 	// The profile's connection and its host's status.
 	BrowserProfileConnection(ctx context.Context, workspaceID string, ref string) ([]BrowserProfileConnectionRow, error)
@@ -241,6 +242,8 @@ type Querier interface {
 	BrowserSessionsForgetAsked(ctx context.Context, workspaceID string, before time.Time) error
 	// The queue, without the session that has the profile.
 	BrowserSessionsQueued(ctx context.Context, workspaceID string, connectionID string) ([]BrowserSession, error)
+	// How many in the queue are of the person who is at the root of a token family, with any of their agents.
+	BrowserSessionsQueuedBy(ctx context.Context, workspaceID string, connectionID string, familyID string) (int64, error)
 	// Proposals past their expiry become expired.
 	ChangeSetExpire(ctx context.Context, workspaceID string, now time.Time) (int64, error)
 	ChangeSetGet(ctx context.Context, workspaceID string, iD string) (ChangeSet, error)

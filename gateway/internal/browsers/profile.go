@@ -25,7 +25,9 @@ type profile struct {
 	row    store.BrowserProfile
 	con    store.Connection
 	hostOK bool
-	cur    *store.BrowserSession // the session that has the profile
+	// hostConnection is the number of the host's newest connection, to whichever gateway.
+	hostConnection int64
+	cur            *store.BrowserSession // the session that has the profile
 
 	dirty bool // row has to be stored
 	tell  bool // the host has to hear the wanted state
@@ -54,6 +56,7 @@ func (s *Service) changeIn(ctx context.Context, q *store.Queries, con string, fn
 		return notFound("browser profile")
 	}
 	p.con, p.hostOK = cons[0].Connection, cons[0].HostStatus == "active"
+	p.hostConnection = cons[0].HostConnection
 	if id := deref(p.row.SessionID); id != "" {
 		if p.cur, err = p.session(id); err != nil {
 			return err
@@ -238,7 +241,7 @@ func (p *profile) lost(b *store.BrowserSession) (string, error) {
 		}
 		return "access_ended", nil
 	}
-	if string(who.Session) != deref(b.WorkSessionID) {
+	if string(who.Session) != b.WorkSessionID {
 		return "access_ended", nil
 	}
 	x, err := p.s.decide(p.ctx, who, d)

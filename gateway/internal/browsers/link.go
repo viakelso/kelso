@@ -39,8 +39,9 @@ type line struct {
 }
 
 type conn struct {
-	out chan *v1.GatewayFrame
-	end context.CancelFunc
+	from from // set before line.conn is
+	out  chan *v1.GatewayFrame
+	end  context.CancelFunc
 }
 
 type question struct {
@@ -63,6 +64,10 @@ func (s *Service) line(host string) *line {
 func (l *line) replace(c *conn) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.replaceLocked(c)
+}
+
+func (l *line) replaceLocked(c *conn) {
 	if l.conn != nil {
 		l.conn.end()
 	}
@@ -97,14 +102,15 @@ func (l *line) sendLocked(f *v1.GatewayFrame) {
 	}
 }
 
-// token asks the host for a token for the agent that has control at this number.
-func (l *line) token(ctx context.Context, con string, number int64) (string, error) {
+// token asks the host for a token for the agent that has control at this number. It says on which of the host's connections.
+func (l *line) token(ctx context.Context, con string, number int64) (tok string, connection int64, err error) {
 	q := &question{number: number, answer: make(chan string, 1)}
 	l.mu.Lock()
 	if l.conn == nil {
 		l.mu.Unlock()
-		return "", kelso.New(problem.Transient, "the browser host isn't connected")
+		return "", 0, kelso.New(problem.Transient, "the browser host isn't connected")
 	}
+	connection = l.conn.from.number
 	l.asked++
 	id := l.asked
 	l.pending[id] = q
@@ -121,11 +127,11 @@ func (l *line) token(ctx context.Context, con string, number int64) (string, err
 	select {
 	case t, ok := <-q.answer:
 		if ok {
-			return t, nil
+			return t, connection, nil
 		}
 	case <-ctx.Done():
 	}
-	return "", kelso.New(problem.Transient, "the browser host gave no token")
+	return "", 0, kelso.New(problem.Transient, "the browser host gave no token")
 }
 
 func (l *line) answered(r *v1.TokenResult) {
@@ -221,9 +227,7 @@ func (ls linkService) Connect(ctx context.Context, st *stream) error {
 	}()
 	defer func() {
 		cancel()
-		if l.is(c) {
-			l.gone(c)
-		}
+		l.gone(c)
 	}()
 	for {
 		select {
@@ -242,10 +246,9 @@ func (ls linkService) Connect(ctx context.Context, st *stream) error {
 // gone forgets c, unless another connection has replaced it.
 func (l *line) gone(c *conn) {
 	l.mu.Lock()
-	same := l.conn == c
-	l.mu.Unlock()
-	if same {
-		l.replace(nil)
+	defer l.mu.Unlock()
+	if l.conn == c {
+		l.replaceLocked(nil)
 	}
 }
 
@@ -274,8 +277,11 @@ func (s *Service) receive(ctx context.Context, l *line, c *conn, host string, st
 	if err := func() error {
 		l.turn.Lock()
 		defer l.turn.Unlock()
+		if c.from, err = s.connected(ctx, host); err != nil {
+			return err
+		}
 		l.replace(c)
-		return s.hello(ctx, host, f.GetHello())
+		return s.hello(ctx, c.from, f.GetHello())
 	}(); err != nil {
 		s.cfg.Log.ErrorContext(ctx, "browser host: hello", "host", host, "err", err.Error())
 		return connect.NewError(connect.CodeUnavailable, errors.New("store unavailable"))
@@ -285,14 +291,14 @@ func (s *Service) receive(ctx context.Context, l *line, c *conn, host string, st
 		if err != nil {
 			return connect.NewError(connect.CodeUnavailable, errors.New("the host is gone"))
 		}
-		if !s.handle(ctx, l, c, host, f) {
+		if !s.handle(ctx, l, c, f) {
 			return connect.NewError(connect.CodeUnavailable, errors.New("replaced"))
 		}
 	}
 }
 
 // handle handles one frame. It reports whether the connection is still the host's.
-func (s *Service) handle(ctx context.Context, l *line, c *conn, host string, f *v1.HostFrame) bool {
+func (s *Service) handle(ctx context.Context, l *line, c *conn, f *v1.HostFrame) bool {
 	l.turn.Lock()
 	defer l.turn.Unlock()
 	if !l.is(c) {
@@ -301,12 +307,12 @@ func (s *Service) handle(ctx context.Context, l *line, c *conn, host string, f *
 	var err error
 	switch f := f.GetFrame().(type) {
 	case *v1.HostFrame_Reached:
-		if err = s.reached(ctx, host, f.Reached); err != nil {
+		if err = s.reached(ctx, c.from, f.Reached); err != nil {
 			c.end() // it says this only once: its next Hello has to
 		}
 	case *v1.HostFrame_Renew:
 		var ok bool
-		if ok, err = s.renew(ctx, host, f.Renew); err == nil {
+		if ok, err = s.renew(ctx, c.from, f.Renew); err == nil {
 			r := &v1.RenewResult{RequestId: f.Renew.GetRequestId()}
 			if ok {
 				r.Lease = durationpb.New(Lease)
@@ -317,12 +323,15 @@ func (s *Service) handle(ctx context.Context, l *line, c *conn, host string, f *
 		l.answered(f.Token)
 	case *v1.HostFrame_Events:
 		var last uint64
-		if last, err = s.events(ctx, host, f.Events.GetEvents()); err == nil {
+		if last, err = s.events(ctx, c.from, f.Events.GetEvents()); err == nil {
 			l.send(&v1.GatewayFrame{Frame: &v1.GatewayFrame_EventsStored{EventsStored: &v1.EventsStored{Sequence: last}}})
 		}
 	}
+	if errors.Is(err, errReplaced) {
+		return false
+	}
 	if err != nil {
-		s.cfg.Log.ErrorContext(ctx, "browser host: frame", "host", host, "kind", fmt.Sprintf("%T", f.GetFrame()), "err", err.Error())
+		s.cfg.Log.ErrorContext(ctx, "browser host: frame", "host", c.from.host, "kind", fmt.Sprintf("%T", f.GetFrame()), "err", err.Error())
 	}
 	return true
 }

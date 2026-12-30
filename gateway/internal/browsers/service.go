@@ -28,6 +28,8 @@ const (
 	MaxUnused = 10 * time.Minute // until the agent connects, and without anybody using the browser
 	MaxLength = 4 * time.Hour    // from the session's turn, people's time included
 	MaxQueue  = 20               // sessions that wait for one profile
+	// MaxQueueEach is how many of them can be one person's, all their agents together.
+	MaxQueueEach = 5
 	// askedFor is how long a session that waits for a person is kept: longer than any approval can still run.
 	askedFor = 25 * time.Hour
 )

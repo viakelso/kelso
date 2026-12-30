@@ -152,7 +152,7 @@ func (r OpenRequest) check() error {
 // approval that waits.
 func input(b store.BrowserSession) (json.RawMessage, error) {
 	return json.Marshal(map[string]any{"purpose": b.Purpose, "start_url": b.StartUrl, "length_s": b.LengthS, "family": b.FamilyID,
-		"work_session": deref(b.WorkSessionID)})
+		"work_session": b.WorkSessionID})
 }
 
 func (s *Service) descriptorHash(b store.BrowserSession, in json.RawMessage) ([]byte, error) {
@@ -167,6 +167,9 @@ func (s *Service) Request(ctx context.Context, p core.Principal, r OpenRequest) 
 	}
 	if p.Family == "" {
 		return Opened{}, kelso.New(problem.PolicyDenied, "a browser session is opened with a token")
+	}
+	if p.Session == "" {
+		return Opened{}, kelso.New(problem.PolicyDenied, "a browser session needs a work session, which records that its agent has read untrusted pages")
 	}
 	if !slices.Contains(p.Scopes, core.ScopeOpsWrite) {
 		return Opened{}, kelso.New(problem.InsufficientScope, core.ScopeOpsWrite)
@@ -197,7 +200,7 @@ func (s *Service) Request(ctx context.Context, p core.Principal, r OpenRequest) 
 		return Opened{}, kelso.New(problem.Conflict, "the browser profile is off")
 	}
 	b := store.BrowserSession{WorkspaceID: string(s.cfg.Workspace), ID: ids.New(ids.PrefixBrowserSession), ConnectionID: con.ID,
-		FamilyID: string(p.Family), WorkSessionID: optional(string(p.Session)), Purpose: r.Purpose, StartUrl: r.StartURL,
+		FamilyID: string(p.Family), WorkSessionID: string(p.Session), Purpose: r.Purpose, StartUrl: r.StartURL,
 		LengthS: int32(r.Length / time.Second), State: stateAsked} //nolint:gosec // at most MaxLength (check)
 	d := s.descriptor(con, b.Purpose, b.StartUrl, int(b.LengthS))
 	who, err := s.cfg.Tokens.CheckLineage(ctx, s.cfg.Workspace, p.Family, d)
@@ -301,8 +304,13 @@ func (p *profile) open(b *store.BrowserSession, approval string, by core.Princip
 	if len(queue) >= MaxQueue {
 		return kelso.New(problem.Conflict, "too many sessions wait for this browser profile")
 	}
+	if own, err := p.q.BrowserSessionsQueuedBy(p.ctx, b.WorkspaceID, b.ConnectionID, b.FamilyID); err != nil {
+		return err
+	} else if own >= MaxQueueEach {
+		return kelso.New(problem.Conflict, "too many sessions of this person wait for this browser profile")
+	}
 	// It will read pages that kelso never sees.
-	if err := p.s.cfg.Taints.RaiseIn(p.ctx, p.q, p.s.cfg.Workspace, core.SessionID(deref(b.WorkSessionID)), core.TaintBase); err != nil {
+	if err := p.s.cfg.Taints.RaiseIn(p.ctx, p.q, p.s.cfg.Workspace, core.SessionID(b.WorkSessionID), core.TaintBase); err != nil {
 		return err
 	}
 	if n, err := p.q.BrowserSessionQueue(p.ctx, p.now, optional(approval), b.WorkspaceID, b.ID); err != nil {
@@ -344,7 +352,7 @@ func (s *Service) of(ctx context.Context, p core.Principal, id string, fn func(p
 		if err != nil {
 			return err
 		}
-		if len(rows) != 1 || p.Family == "" || rows[0].FamilyID != string(p.Family) || deref(rows[0].WorkSessionID) != string(p.Session) {
+		if len(rows) != 1 || p.Family == "" || rows[0].FamilyID != string(p.Family) || rows[0].WorkSessionID != string(p.Session) {
 			return notFound("browser session")
 		}
 		return s.changeIn(ctx, q, rows[0].ConnectionID, func(p *profile) error {
@@ -397,17 +405,20 @@ func (s *Service) Token(ctx context.Context, p core.Principal, id string) (strin
 	if lost != "" {
 		return "", kelso.New(problem.PolicyDenied, "the browser session ends: "+lost)
 	}
-	tok, err := s.line(host).token(ctx, con, number)
+	tok, connection, err := s.line(host).token(ctx, con, number)
 	if err != nil {
 		return "", err
 	}
-	// Control may have changed while the host answered.
+	// Control may have changed while the host answered, or the host may have connected to another gateway.
 	if err := s.of(ctx, p, id, func(p *profile, b *store.BrowserSession) error {
 		if err := p.agentHas(b); err != nil {
 			return err
 		}
 		if p.row.Number != number {
 			return kelso.New(problem.Conflict, "control of the browser changed; fetch a token again")
+		}
+		if p.hostConnection != connection {
+			return kelso.New(problem.Transient, "the browser host connected anew; fetch a token again")
 		}
 		return nil
 	}); err != nil {

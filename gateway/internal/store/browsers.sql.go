@@ -11,32 +11,19 @@ import (
 	"time"
 )
 
-const browserHostEventsLock = `-- name: BrowserHostEventsLock :many
-SELECT events_stored FROM browser_hosts WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+const browserHostConnected = `-- name: BrowserHostConnected :one
+UPDATE browser_hosts SET connection = connection + 1 WHERE workspace_id = $1 AND id = $2 RETURNING connection
 `
 
-func (q *Queries) BrowserHostEventsLock(ctx context.Context, workspaceID string, iD string) ([]int64, error) {
-	rows, err := q.db.Query(ctx, browserHostEventsLock, workspaceID, iD)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []int64{}
-	for rows.Next() {
-		var events_stored int64
-		if err := rows.Scan(&events_stored); err != nil {
-			return nil, err
-		}
-		items = append(items, events_stored)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+func (q *Queries) BrowserHostConnected(ctx context.Context, workspaceID string, iD string) (int64, error) {
+	row := q.db.QueryRow(ctx, browserHostConnected, workspaceID, iD)
+	var connection int64
+	err := row.Scan(&connection)
+	return connection, err
 }
 
 const browserHostGet = `-- name: BrowserHostGet :many
-SELECT workspace_id, id, name, status, events_stored, created_at FROM browser_hosts WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, name, status, events_stored, connection, created_at FROM browser_hosts WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) BrowserHostGet(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error) {
@@ -54,6 +41,39 @@ func (q *Queries) BrowserHostGet(ctx context.Context, workspaceID string, iD str
 			&i.Name,
 			&i.Status,
 			&i.EventsStored,
+			&i.Connection,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const browserHostLock = `-- name: BrowserHostLock :many
+SELECT workspace_id, id, name, status, events_stored, connection, created_at FROM browser_hosts WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+`
+
+func (q *Queries) BrowserHostLock(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error) {
+	rows, err := q.db.Query(ctx, browserHostLock, workspaceID, iD)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserHost{}
+	for rows.Next() {
+		var i BrowserHost
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.Name,
+			&i.Status,
+			&i.EventsStored,
+			&i.Connection,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -76,14 +96,15 @@ func (q *Queries) BrowserHostSetEvents(ctx context.Context, eventsStored int64, 
 }
 
 const browserProfileConnection = `-- name: BrowserProfileConnection :many
-SELECT c.workspace_id, c.id, c.label, c.connector, c.connector_major, c.connector_version, c.scope, c.owner_user_id, c.broker_group_id, c.config, c.fence, c.env, c.status, c.health, c.origin, c.requested_ceiling, c.stored_ceiling, c.record_digest, c.account_id, c.account_label, c.app_client_id, c.preset_hint, c.adopted_by, c.adopted_at, c.created_at, c.updated_at, c.broker_id, c.record, c.former_labels, c.health_checked_at, c.health_code, c.app_state, c.account_kind, c.account_context, c.account_admin, c.credential_scopes, c.scopes_run, c.scopes_revision, c.browser_host_id, c.record_run, c.record_revision, c.record_ahead, c.stops, c.stops_confirmed, c.stops_noted, h.status AS host_status FROM connections c
+SELECT c.workspace_id, c.id, c.label, c.connector, c.connector_major, c.connector_version, c.scope, c.owner_user_id, c.broker_group_id, c.config, c.fence, c.env, c.status, c.health, c.origin, c.requested_ceiling, c.stored_ceiling, c.record_digest, c.account_id, c.account_label, c.app_client_id, c.preset_hint, c.adopted_by, c.adopted_at, c.created_at, c.updated_at, c.broker_id, c.record, c.former_labels, c.health_checked_at, c.health_code, c.app_state, c.account_kind, c.account_context, c.account_admin, c.credential_scopes, c.scopes_run, c.scopes_revision, c.record_run, c.record_revision, c.record_ahead, c.stops, c.stops_confirmed, c.stops_noted, c.browser_host_id, h.status AS host_status, h.connection AS host_connection FROM connections c
 JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
 WHERE c.workspace_id = $1 AND (c.id = $2 OR c.label = $2)
 `
 
 type BrowserProfileConnectionRow struct {
-	Connection Connection
-	HostStatus string
+	Connection     Connection
+	HostStatus     string
+	HostConnection int64
 }
 
 // The profile's connection and its host's status.
@@ -135,14 +156,15 @@ func (q *Queries) BrowserProfileConnection(ctx context.Context, workspaceID stri
 			&i.Connection.CredentialScopes,
 			&i.Connection.ScopesRun,
 			&i.Connection.ScopesRevision,
-			&i.Connection.BrowserHostID,
 			&i.Connection.RecordRun,
 			&i.Connection.RecordRevision,
 			&i.Connection.RecordAhead,
 			&i.Connection.Stops,
 			&i.Connection.StopsConfirmed,
 			&i.Connection.StopsNoted,
+			&i.Connection.BrowserHostID,
 			&i.HostStatus,
+			&i.HostConnection,
 		); err != nil {
 			return nil, err
 		}
@@ -412,7 +434,7 @@ type BrowserSessionInsertParams struct {
 	ID            string
 	ConnectionID  string
 	FamilyID      string
-	WorkSessionID *string
+	WorkSessionID string
 	Purpose       string
 	StartUrl      string
 	LengthS       int32
@@ -537,4 +559,21 @@ func (q *Queries) BrowserSessionsQueued(ctx context.Context, workspaceID string,
 		return nil, err
 	}
 	return items, nil
+}
+
+const browserSessionsQueuedBy = `-- name: BrowserSessionsQueuedBy :one
+SELECT count(*) FROM browser_sessions s
+JOIN browser_profiles p ON p.workspace_id = s.workspace_id AND p.connection_id = s.connection_id
+JOIN token_families f ON f.workspace_id = s.workspace_id AND f.id = s.family_id
+JOIN token_families own ON own.workspace_id = f.workspace_id AND own.root_principal_id = f.root_principal_id
+WHERE s.workspace_id = $1 AND s.connection_id = $2 AND s.state = 'waiting'
+  AND s.id IS DISTINCT FROM p.session_id AND own.id = $3
+`
+
+// How many in the queue are of the person who is at the root of a token family, with any of their agents.
+func (q *Queries) BrowserSessionsQueuedBy(ctx context.Context, workspaceID string, connectionID string, familyID string) (int64, error) {
+	row := q.db.QueryRow(ctx, browserSessionsQueuedBy, workspaceID, connectionID, familyID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }

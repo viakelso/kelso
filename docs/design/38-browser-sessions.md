@@ -92,7 +92,11 @@ after the approval is one database transaction in the gateway that puts the sess
 the taint. The browser host learns of it afterwards. So there is no new way to run an operation.
 
 The session exists from the request on, as `asked`: its approval names it, and what runs is only what was approved. It
-isn't in the queue, and it is forgotten when nobody can approve it any more. At most 20 sessions wait for one profile.
+isn't in the queue, and it is forgotten when nobody can approve it any more. At most 20 sessions wait for one profile,
+and at most 5 of them are one person's, with all their agents together.
+
+It needs a work session. The browser shows the agent pages that kelso never sees, and the work session is where that taint
+is kept, so a token without one is refused.
 
 The start page may hold what only the agent and the approver should see. It can't have a user name or password, and it
 gets into no log, audit entry or error; the audit log has its origin.
@@ -102,7 +106,9 @@ It is marked `explicit` and falls in `high_risk`: a category's allow never opens
 bold above.
 
 Where a workspace allows high-risk actions in general, an explicit one without a rule of its own is refused. So making a
-profile writes "ask" for this action on this profile, and opening asks in every workspace.
+profile writes "ask" for this action on this profile. It writes nothing where high-risk actions are denied, for the
+workspace or for this profile, or where something is written about this action already: opening then stays denied until
+somebody changes that on purpose.
 
 **Without asking** only if somebody allows it on purpose, for one agent on one profile. It is written with
 the general rules, not with a new kind: this action is allowed on this profile, and a rule asks for every agent but the
@@ -110,6 +116,8 @@ one. The page for it writes both together, and a test has to show that every oth
 
 Reading the state of a session, fetching a token for it and closing it are plain requests of the one that opened it.
 "The one" is its token family and work session, not only its agent: two tokens of one agent can have different limits.
+When an app's work session [goes on](05-identity-and-tokens.md#an-apps-session-goes-on) in another one, the app's browser
+session ends: like every approval, its own belongs to the work session it was asked for in.
 
 ## A session from start to end
 
@@ -267,6 +275,9 @@ The host brings the profile there and answers with the number it has reached.
 - Every answer names the request it belongs to. The gateway refuses an answer or event it didn't ask for or that names a
   profile, session or viewer of another host.
 - A new connection of a host replaces the older one, and answers from the older one no longer count.
+- Each connection of a host gets a number in the database, higher than the one before. A gateway checks it in the
+  transaction in which it acts on what the host says, so an older connection counts for nothing, also when the newer one is
+  to another gateway on the same database.
 - A connection belongs to one run of `kelso-browserd`. Its `Hello` says what that run has, so the connection never outlives
   it, and whatever loses the host's state ends the connection.
 - An event is on the host's disk before the host reports success to the agent. It is sent until the gateway confirms

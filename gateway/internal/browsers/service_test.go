@@ -175,6 +175,66 @@ func TestPolicyDeniesOpening(t *testing.T) {
 	}
 }
 
+// Making a profile doesn't loosen what somebody has denied, whichever of the two comes first.
+func TestAProfileLoosensNoDenial(t *testing.T) {
+	w := testWorld(t)
+	const denied = `{version: 1, connections: {%s}, permissions: {shortcut: read-only}}`
+	w.rules(denied, "")
+	w.profile("shop")
+	agent := w.agent(w.owner.ID)
+	_, err := w.s().Request(w.ctx, agent, request("shop"))
+	w.refused(err, problem.PolicyDenied)
+
+	made := "shop: {}"
+	for i := range 6 {
+		label := fmt.Sprintf("shop-%d", i)
+		made += ", " + label + ": {}"
+		w.rules(`{version: 1, connections: {%s}, permissions: {shortcut: full-access}}`, strings.TrimSuffix(made, ", "+label+": {}"))
+		v, err := w.policy.Create(w.ctx, w.wsp, w.owner.ID, fmt.Sprintf(denied, made))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var both sync.WaitGroup
+		both.Go(func() {
+			time.Sleep(time.Duration(i) * 2 * time.Millisecond)
+			if _, err := w.policy.Activate(w.ctx, w.wsp, v.Version, w.owner.ID, "", true); err != nil {
+				t.Error(err)
+			}
+		})
+		both.Go(func() {
+			if _, err := w.s().CreateProfile(w.ctx, w.owner, Profile{Label: label, Host: w.host, Hosts: []string{"a.example"}}); err != nil {
+				t.Error(err)
+			}
+		})
+		both.Wait()
+		_, err = w.s().Request(w.ctx, agent, request(label))
+		w.refused(err, problem.PolicyDenied)
+	}
+}
+
+// Without a work session, nothing would say that the agent has read pages kelso never sees.
+func TestOpeningNeedsAWorkSession(t *testing.T) {
+	w := testWorld(t)
+	w.profile("asks")
+	w.profile("allows")
+	w.rules(`{version: 1, connections: {asks: {}, allows: {}}, permissions: {shortcut: approve-writes, services: {
+	  allows: {ops: {kelso.browser.open: {permission: allow, categories: [high_risk]}}},
+	  asks: {ops: {kelso.browser.open: {permission: ask, categories: [high_risk]}}}}}}`)
+	p := w.agent(w.owner.ID)
+	w.exec("UPDATE token_families SET wsid = NULL")
+	p.Session = ""
+	if who, err := w.tokens.CheckLineage(w.ctx, w.wsp, p.Family, core.Descriptor{}); err != nil || who.Session != "" {
+		t.Fatalf("%+v, %v", who, err) // a token without one is good otherwise
+	}
+	for _, profile := range []string{"asks", "allows"} {
+		_, err := w.s().Request(w.ctx, p, request(profile))
+		w.refused(err, problem.PolicyDenied)
+	}
+	if n := w.count("browser_sessions") + w.count("approvals"); n != 0 {
+		t.Errorf("%d sessions and approvals", n)
+	}
+}
+
 func (w *world) revoke(p core.Principal) {
 	w.Helper()
 	if err := w.tokens.RevokeFamily(w.ctx, w.wsp, p.Family, "test"); err != nil {
@@ -268,16 +328,19 @@ func (w *world) ran(p core.Principal, con string) string {
 	return id
 }
 
+// from is the host on its newest connection, without one.
+func (w *world) from() from { return from{host: w.host} }
+
 func (w *world) reach(con string, f v1.Failure) {
 	w.Helper()
-	if err := w.s().reached(w.ctx, w.host, &v1.Reached{ProfileId: con, Number: uint64(w.wanted(con).Number), Failure: f}); err != nil {
+	if err := w.s().reached(w.ctx, w.from(), &v1.Reached{ProfileId: con, Number: uint64(w.wanted(con).Number), Failure: f}); err != nil {
 		w.Fatal(err)
 	}
 }
 
 func (w *world) renew(con string, idle time.Duration) bool {
 	w.Helper()
-	ok, err := w.s().renew(w.ctx, w.host, w.question(con, idle))
+	ok, err := w.s().renew(w.ctx, w.from(), w.question(con, idle))
 	if err != nil {
 		w.Fatal(err)
 	}
@@ -311,6 +374,9 @@ func TestRenewalChecksAccess(t *testing.T) {
 		}, "access_ended"},
 		"work session closed": {func(w *world, p core.Principal, _ string) {
 			w.exec("UPDATE work_sessions SET closed_at = now() WHERE id = '%s'", p.Session)
+		}, "access_ended"},
+		"in another work session": {func(w *world, p core.Principal, _ string) {
+			storetest.SetFamilySession(w, w.db, string(p.Family), string(w.agent(p.Root()).Session))
 		}, "access_ended"},
 		"member gone": {func(w *world, p core.Principal, _ string) {
 			w.exec("UPDATE users SET status = 'disabled' WHERE id = '%s'", p.Root())
@@ -364,7 +430,7 @@ func TestRevokedDuringARenewal(t *testing.T) {
 			return err
 		}
 		go func() {
-			ok, err := w.s().renew(w.ctx, w.host, q)
+			ok, err := w.s().renew(w.ctx, w.from(), q)
 			answer <- ok || err != nil
 		}()
 		w.waits()
@@ -403,7 +469,7 @@ func TestRenewalWithoutAnAnswer(t *testing.T) {
 	before := w.wanted(con)
 	w.cfg.Policy = brokenPolicy{w.cfg.Policy}
 	w.restart()
-	if ok, err := w.s().renew(w.ctx, w.host, w.question(con, 0)); ok || err == nil {
+	if ok, err := w.s().renew(w.ctx, w.from(), w.question(con, 0)); ok || err == nil {
 		t.Errorf("%v, %v", ok, err)
 	}
 	w.isOver(id, stateReady, "")
@@ -460,14 +526,32 @@ func TestQueueIsBounded(t *testing.T) {
 	w := testWorld(t)
 	w.rules(allowed, "shop")
 	con := w.profile("shop")
-	p := w.agent(w.owner.ID)
-	for range MaxQueue + 1 { // one has the profile
-		w.approved(p, con)
+	w.approved(w.agent(w.owner.ID), con) // has the profile
+	for i := range MaxQueue / MaxQueueEach {
+		p := w.agent(w.member(fmt.Sprintf("member-%d", i)))
+		for range MaxQueueEach {
+			w.approved(p, con)
+		}
 	}
-	_, err := w.s().Request(w.ctx, p, request("shop"))
+	_, err := w.s().Request(w.ctx, w.agent(w.owner.ID), request("shop"))
 	w.refused(err, problem.Conflict)
 	if n := w.count("browser_sessions"); n != MaxQueue+1 {
 		t.Errorf("%d sessions", n)
+	}
+}
+
+// One person's agents can't take every place in a queue that others wait in too.
+func TestQueueIsShared(t *testing.T) {
+	w := testWorld(t)
+	w.rules(allowed, "shop")
+	con := w.profile("shop")
+	for range MaxQueueEach + 1 { // one has the profile
+		w.approved(w.agent(w.owner.ID), con)
+	}
+	_, err := w.s().Request(w.ctx, w.agent(w.owner.ID), request("shop"))
+	w.refused(err, problem.Conflict)
+	if o, err := w.s().Request(w.ctx, w.agent(w.member("bob")), request("shop")); err != nil || w.row(o.Session).State != stateWaiting {
+		t.Errorf("another person's: %+v, %v", o, err)
 	}
 }
 
@@ -564,7 +648,7 @@ func TestLimits(t *testing.T) {
 func (w *world) event(n uint64, con, session string, e *v1.Event) uint64 {
 	w.Helper()
 	e.Sequence, e.ProfileId, e.SessionId = n, con, session
-	last, err := w.s().events(w.ctx, w.host, []*v1.Event{e})
+	last, err := w.s().events(w.ctx, w.from(), []*v1.Event{e})
 	if err != nil {
 		w.Fatal(err)
 	}
@@ -640,7 +724,7 @@ func TestQuestionFromBeforeAHandOver(t *testing.T) {
 	}
 	before := w.wanted(con)
 	w.clock.Advance(Lease / 2)
-	if ok, err := w.s().renew(w.ctx, w.host, old); ok || err != nil {
+	if ok, err := w.s().renew(w.ctx, w.from(), old); ok || err != nil {
 		t.Errorf("the old number: %t, %v", ok, err)
 	}
 	if after := w.wanted(con); !after.LeaseEnd.Equal(*before.LeaseEnd) || after.Number != before.Number {
@@ -658,7 +742,7 @@ func TestTokenFromBeforeAPerson(t *testing.T) {
 	con := w.profile("shop")
 	p := w.agent(w.owner.ID)
 	id := w.ran(p, con)
-	l, c := w.s().line(w.host), &conn{out: make(chan *v1.GatewayFrame, maxOutgoing), end: func() {}}
+	l, c := w.s().line(w.host), &conn{from: w.from(), out: make(chan *v1.GatewayFrame, maxOutgoing), end: func() {}}
 	l.replace(c)
 	got := make(chan error, 1)
 	go func() {
@@ -683,15 +767,15 @@ func TestFrameOfAReplacedConnection(t *testing.T) {
 	con := w.profile("shop")
 	id := w.ran(w.agent(w.owner.ID), con)
 	l := w.s().line(w.host)
-	old, c := &conn{end: func() {}}, &conn{out: make(chan *v1.GatewayFrame, maxOutgoing), end: func() {}}
+	old, c := &conn{from: w.from(), end: func() {}}, &conn{from: w.from(), out: make(chan *v1.GatewayFrame, maxOutgoing), end: func() {}}
 	l.replace(old)
 	l.replace(c)
 	gone := &v1.HostFrame{Frame: &v1.HostFrame_Reached{Reached: &v1.Reached{ProfileId: con, Number: uint64(w.wanted(con).Number), Failure: v1.Failure_FAILURE_GONE}}}
-	if w.s().handle(w.ctx, l, old, w.host, gone) {
+	if w.s().handle(w.ctx, l, old, gone) {
 		t.Error("the old connection goes on")
 	}
 	w.isOver(id, stateReady, "")
-	if !w.s().handle(w.ctx, l, c, w.host, gone) {
+	if !w.s().handle(w.ctx, l, c, gone) {
 		t.Error("the new connection ends")
 	}
 	w.isOver(id, stateEnded, "browser_gone")
@@ -706,16 +790,16 @@ func TestAnotherHostsProfile(t *testing.T) {
 	other := ids.New(ids.PrefixBrowserHost)
 	w.exec("INSERT INTO browser_hosts (workspace_id, id, name) VALUES ('%s', '%s', 'other')", w.wsp, other)
 	s, n := w.s(), uint64(before.Number)
-	if err := s.hello(w.ctx, other, &v1.Hello{Profiles: []*v1.ProfileState{{ProfileId: con, Number: n + 10}}}); err != nil {
+	if err := s.hello(w.ctx, from{host: other}, &v1.Hello{Profiles: []*v1.ProfileState{{ProfileId: con, Number: n + 10}}}); err != nil {
 		t.Error(err)
 	}
-	if err := s.reached(w.ctx, other, &v1.Reached{ProfileId: con, Number: n, Failure: v1.Failure_FAILURE_GONE}); err != nil {
+	if err := s.reached(w.ctx, from{host: other}, &v1.Reached{ProfileId: con, Number: n, Failure: v1.Failure_FAILURE_GONE}); err != nil {
 		t.Error(err)
 	}
-	if ok, err := s.renew(w.ctx, other, w.question(con, 0)); ok || err != nil {
+	if ok, err := s.renew(w.ctx, from{host: other}, w.question(con, 0)); ok || err != nil {
 		t.Errorf("renewed: %v, %v", ok, err)
 	}
-	if last, err := s.events(w.ctx, other, []*v1.Event{{Sequence: 1, ProfileId: con, SessionId: id, Event: &v1.Event_AgentConnected{AgentConnected: &v1.AgentConnected{}}}}); last != 0 || err != nil {
+	if last, err := s.events(w.ctx, from{host: other}, []*v1.Event{{Sequence: 1, ProfileId: con, SessionId: id, Event: &v1.Event_AgentConnected{AgentConnected: &v1.AgentConnected{}}}}); last != 0 || err != nil {
 		t.Errorf("events: %d, %v", last, err)
 	}
 	w.isOver(id, stateReady, "")

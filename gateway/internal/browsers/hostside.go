@@ -3,6 +3,7 @@ package browsers
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"math"
 	"net/url"
 	"time"
@@ -15,32 +16,58 @@ import (
 // What a browser host says. Everything here takes the host from its connection, and changes nothing for a profile of
 // another one.
 
-// ofHost is change for a profile of host. Any other one is left alone.
-func (s *Service) ofHost(ctx context.Context, host, con string, fn func(p *profile) error) error {
+// from is who says something: a host, on its connection with this number. The number rises with every connection of the
+// host, also over several gateways on one database, so a gateway can tell that a connection has been replaced on another.
+type from struct {
+	host   string
+	number int64
+}
+
+var errReplaced = errors.New("browsers: the host has a newer connection")
+
+// ofHost is change for a profile of the host. Any other one is left alone. It returns errReplaced, and changes nothing, if
+// the connection isn't the host's newest. It looks under the profile's lock: what a newer connection's Hello does to the
+// profile comes either after this or is seen here.
+func (s *Service) ofHost(ctx context.Context, f from, con string, fn func(p *profile) error) error {
 	return s.tx(ctx, func(q *store.Queries) error {
 		cons, err := q.BrowserProfileConnection(ctx, string(s.cfg.Workspace), con)
-		if err != nil || len(cons) != 1 || cons[0].Connection.ID != con || deref(cons[0].Connection.BrowserHostID) != host {
+		if err != nil || len(cons) != 1 || cons[0].Connection.ID != con || deref(cons[0].Connection.BrowserHostID) != f.host {
 			return err
 		}
-		return s.changeIn(ctx, q, con, fn)
+		return s.changeIn(ctx, q, con, func(p *profile) error {
+			if p.hostConnection != f.number {
+				return errReplaced
+			}
+			return fn(p)
+		})
 	})
 }
 
+// connected gives a new connection of host its number, which ends every older one.
+func (s *Service) connected(ctx context.Context, host string) (f from, err error) {
+	f.host = host
+	err = s.tx(ctx, func(q *store.Queries) (err error) {
+		f.number, err = q.BrowserHostConnected(ctx, string(s.cfg.Workspace), host)
+		return err
+	})
+	return f, err
+}
+
 // hello compares what the host has with what is wanted, and sends it everything that is wanted.
-func (s *Service) hello(ctx context.Context, host string, h *v1.Hello) error {
+func (s *Service) hello(ctx context.Context, f from, h *v1.Hello) error {
 	has := map[string]*v1.ProfileState{}
 	for _, p := range h.GetProfiles() {
 		has[p.GetProfileId()] = p
 	}
 	var cons []string
 	if err := s.tx(ctx, func(q *store.Queries) (err error) {
-		cons, err = q.BrowserProfilesOfHost(ctx, string(s.cfg.Workspace), host)
+		cons, err = q.BrowserProfilesOfHost(ctx, string(s.cfg.Workspace), f.host)
 		return err
 	}); err != nil {
 		return err
 	}
 	for _, con := range cons {
-		if err := s.ofHost(ctx, host, con, func(p *profile) error {
+		if err := s.ofHost(ctx, f, con, func(p *profile) error {
 			p.tell = true
 			number, ok := numberOf(has[con].GetNumber())
 			switch {
@@ -83,8 +110,8 @@ func (p *profile) behind(number int64) error {
 }
 
 // reached is the host's word that the profile is in the wanted state, or can't be.
-func (s *Service) reached(ctx context.Context, host string, r *v1.Reached) error {
-	return s.ofHost(ctx, host, r.GetProfileId(), func(p *profile) error {
+func (s *Service) reached(ctx context.Context, f from, r *v1.Reached) error {
+	return s.ofHost(ctx, f, r.GetProfileId(), func(p *profile) error {
 		if number, ok := numberOf(r.GetNumber()); !ok || number != p.row.Number {
 			return nil
 		}
@@ -150,12 +177,12 @@ func (p *profile) save(b *store.BrowserSession) error {
 
 // renew reports whether a profile's browser may go on for Lease, after storing the end of that. On an error nobody could
 // tell, and the host gets no answer: the lease it has goes on.
-func (s *Service) renew(ctx context.Context, host string, r *v1.Renew) (ok bool, err error) {
+func (s *Service) renew(ctx context.Context, f from, r *v1.Renew) (ok bool, err error) {
 	held := r.GetProfile()
 	if held == nil {
 		return false, nil // a viewer: there are none
 	}
-	err = s.ofHost(ctx, host, held.GetProfileId(), func(p *profile) error {
+	err = s.ofHost(ctx, f, held.GetProfileId(), func(p *profile) error {
 		number, valid := numberOf(held.GetNumber())
 		switch {
 		case p.cur == nil || !valid || number != p.row.Number || p.row.Want == nil || p.cur.State == stateEnding:
@@ -210,34 +237,37 @@ func personTime(b *store.BrowserSession, now time.Time) time.Duration {
 
 // events stores what the host reports with its audit entries, each once and in order, and returns the last one stored. It
 // stops at one that it refuses, because a confirmation covers everything before it.
-func (s *Service) events(ctx context.Context, host string, list []*v1.Event) (last uint64, err error) {
+func (s *Service) events(ctx context.Context, f from, list []*v1.Event) (last uint64, err error) {
 	err = s.tx(ctx, func(q *store.Queries) error {
-		rows, err := q.BrowserHostEventsLock(ctx, string(s.cfg.Workspace), host)
+		rows, err := q.BrowserHostLock(ctx, string(s.cfg.Workspace), f.host)
 		if err != nil || len(rows) != 1 {
 			return err
 		}
-		stored := rows[0]
+		if rows[0].Connection != f.number {
+			return errReplaced
+		}
+		stored := rows[0].EventsStored
 		for _, e := range list {
 			n, ok := numberOf(e.GetSequence())
 			if ok && n <= stored {
 				continue
 			}
 			if ok {
-				if ok, err = s.event(ctx, q, host, e, n-stored-1); err != nil {
+				if ok, err = s.event(ctx, q, f.host, e, n-stored-1); err != nil {
 					return err
 				}
 			}
 			if !ok {
-				s.cfg.Log.WarnContext(ctx, "a browser host's event is refused", "host", host)
+				s.cfg.Log.WarnContext(ctx, "a browser host's event is refused", "host", f.host)
 				break
 			}
 			stored = n
 		}
 		last = uint64(stored) //nolint:gosec // never negative: a CHECK
-		if stored == rows[0] {
+		if stored == rows[0].EventsStored {
 			return nil
 		}
-		return q.BrowserHostSetEvents(ctx, stored, string(s.cfg.Workspace), host)
+		return q.BrowserHostSetEvents(ctx, stored, string(s.cfg.Workspace), f.host)
 	})
 	return last, err
 }

@@ -18,7 +18,7 @@ WHERE workspace_id = @workspace_id AND connection_id = @connection_id;
 
 -- name: BrowserProfileConnection :many
 -- The profile's connection and its host's status.
-SELECT sqlc.embed(c), h.status AS host_status FROM connections c
+SELECT sqlc.embed(c), h.status AS host_status, h.connection AS host_connection FROM connections c
 JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
 WHERE c.workspace_id = @workspace_id AND (c.id = @ref OR c.label = @ref);
 
@@ -38,8 +38,11 @@ ORDER BY p.connection_id;
 -- name: BrowserHostGet :many
 SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND id = @id;
 
--- name: BrowserHostEventsLock :many
-SELECT events_stored FROM browser_hosts WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
+-- name: BrowserHostConnected :one
+UPDATE browser_hosts SET connection = connection + 1 WHERE workspace_id = @workspace_id AND id = @id RETURNING connection;
+
+-- name: BrowserHostLock :many
+SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
 
 -- name: BrowserHostSetEvents :exec
 UPDATE browser_hosts SET events_stored = @events_stored WHERE workspace_id = @workspace_id AND id = @id;
@@ -47,7 +50,7 @@ UPDATE browser_hosts SET events_stored = @events_stored WHERE workspace_id = @wo
 -- name: BrowserSessionInsert :exec
 INSERT INTO browser_sessions (workspace_id, id, connection_id, family_id, work_session_id, purpose, start_url, length_s, state,
                               created_at)
-VALUES (@workspace_id, @id, @connection_id, @family_id, sqlc.narg(work_session_id), @purpose, @start_url, @length_s, 'asked',
+VALUES (@workspace_id, @id, @connection_id, @family_id, @work_session_id, @purpose, @start_url, @length_s, 'asked',
         @now);
 
 -- name: BrowserSessionGet :many
@@ -60,6 +63,15 @@ JOIN browser_profiles p ON p.workspace_id = s.workspace_id AND p.connection_id =
 WHERE s.workspace_id = @workspace_id AND s.connection_id = @connection_id AND s.state = 'waiting'
   AND s.id IS DISTINCT FROM p.session_id
 ORDER BY s.queued_at, s.place;
+
+-- name: BrowserSessionsQueuedBy :one
+-- How many in the queue are of the person who is at the root of a token family, with any of their agents.
+SELECT count(*) FROM browser_sessions s
+JOIN browser_profiles p ON p.workspace_id = s.workspace_id AND p.connection_id = s.connection_id
+JOIN token_families f ON f.workspace_id = s.workspace_id AND f.id = s.family_id
+JOIN token_families own ON own.workspace_id = f.workspace_id AND own.root_principal_id = f.root_principal_id
+WHERE s.workspace_id = @workspace_id AND s.connection_id = @connection_id AND s.state = 'waiting'
+  AND s.id IS DISTINCT FROM p.session_id AND own.id = @family_id;
 
 -- name: BrowserSessionQueue :execrows
 UPDATE browser_sessions SET state = 'waiting', queued_at = @now::timestamptz, approval_id = sqlc.narg(approval_id)

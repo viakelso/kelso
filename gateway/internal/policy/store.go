@@ -981,9 +981,9 @@ func ensureDoc(prev *Document, con core.ConnectionRef, shortcut string, locks []
 	return doc, changed, nil
 }
 
-// askToOpen writes that opening the browser profile label asks a person, unless the document says something about it
-// already. The operation is explicit: where high-risk actions are allowed in general, it would be refused without this
-// (38 Opening).
+// askToOpen writes that opening the browser profile label asks a person. The operation is explicit: where high-risk
+// actions are allowed in general, it would be refused without this (38 Opening). It writes nothing where the document says
+// something about the operation already, or denies the categories it is in: an override would win over that denial.
 func askToOpen(doc *Document, label string) bool {
 	op := core.OpBrowserOpen()
 	if doc.Permissions == nil {
@@ -995,6 +995,16 @@ func askToOpen(doc *Document, label string) bool {
 	svc := doc.Permissions.Services[label]
 	if _, ok := svc.Ops[op.ID]; ok {
 		return false
+	}
+	chosen, _ := ShortcutPermissions(svc.Shortcut) // written out only when the version is regenerated
+	for _, c := range op.Categories() {
+		v := doc.Permissions.effective(label, c)
+		if chosen != nil && svc.Get(c) == "" {
+			v = chosen.Get(c)
+		}
+		if v == core.OutcomeDeny {
+			return false
+		}
 	}
 	if svc.Ops == nil {
 		svc.Ops = map[string]OpPermission{}

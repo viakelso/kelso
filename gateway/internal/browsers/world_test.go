@@ -163,9 +163,15 @@ func (w *world) restart() {
 func (w *world) s() *Service { return w.svc.Load() }
 
 // serve makes the service reachable for a host. After a restart the same address leads to the new one.
-func (w *world) serve() (string, *http.Client) {
+func (w *world) serve() (string, *http.Client) { return w.serveFrom(w.s) }
+
+func (w *world) serveOne(s *Service) (string, *http.Client) {
+	return w.serveFrom(func() *Service { return s })
+}
+
+func (w *world) serveFrom(from func() *Service) (string, *http.Client) {
 	s := httptest.NewUnstartedServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		_, h := w.s().Handler()
+		_, h := from().Handler()
 		h.ServeHTTP(rw, r)
 	}))
 	s.EnableHTTP2 = true
@@ -358,10 +364,10 @@ func session(w *world, p core.Principal, con string) store.BrowserSession {
 	w.Helper()
 	ws := string(p.Session)
 	b := store.BrowserSession{WorkspaceID: string(w.wsp), ID: ids.New(ids.PrefixBrowserSession), ConnectionID: con, FamilyID: string(p.Family),
-		WorkSessionID: &ws, Purpose: "order paper", StartUrl: "https://shop.example/basket", LengthS: 3600, State: stateAsked}
+		WorkSessionID: ws, Purpose: "order paper", StartUrl: "https://shop.example/basket", LengthS: 3600, State: stateAsked}
 	w.tx(func(q *store.Queries) error {
 		return q.BrowserSessionInsert(w.ctx, store.BrowserSessionInsertParams{WorkspaceID: b.WorkspaceID, ID: b.ID, ConnectionID: con,
-			FamilyID: b.FamilyID, WorkSessionID: &ws, Purpose: b.Purpose, StartUrl: b.StartUrl, LengthS: b.LengthS, Now: w.clock.Now()})
+			FamilyID: b.FamilyID, WorkSessionID: ws, Purpose: b.Purpose, StartUrl: b.StartUrl, LengthS: b.LengthS, Now: w.clock.Now()})
 	})
 	return b
 }

@@ -355,6 +355,7 @@ type BrowserHost struct {
 	Name         string
 	Status       string
 	EventsStored int64
+	Connection   int64
 	CreatedAt    time.Time
 }
 
@@ -375,7 +376,7 @@ type BrowserSession struct {
 	ConnectionID  string
 	Place         int64
 	FamilyID      string
-	WorkSessionID *string
+	WorkSessionID string
 	ApprovalID    *string
 	Purpose       string
 	StartUrl      string
@@ -511,13 +512,13 @@ type Connection struct {
 	CredentialScopes []string
 	ScopesRun        int64
 	ScopesRevision   int64
-	BrowserHostID    *string
 	RecordRun        int64
 	RecordRevision   int64
 	RecordAhead      bool
 	Stops            int64
 	StopsConfirmed   int64
 	StopsNoted       int64
+	BrowserHostID    *string
 }
 
 type ConnectionActivity struct {

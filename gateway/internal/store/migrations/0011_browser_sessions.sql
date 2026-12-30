@@ -1,13 +1,15 @@
 -- +goose Up
 -- Browser sessions (docs/design/38-browser-sessions.md).
 
--- Machines that run browsers. events_stored is the highest sequence number of the host's events that is in the audit log.
+-- Machines that run browsers. events_stored is the highest sequence number of the host's events that is in the audit log;
+-- connection rises with every connection of the host, and what an older one says counts for nothing, on any gateway.
 CREATE TABLE browser_hosts (
   workspace_id  text        NOT NULL REFERENCES workspaces (workspace_id),
   id            text        NOT NULL CHECK (id LIKE 'brh\_%'),
   name          text        NOT NULL,
   status        text        NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'removed')),
   events_stored bigint      NOT NULL DEFAULT 0 CHECK (events_stored >= 0),
+  connection    bigint      NOT NULL DEFAULT 0,
   created_at    timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (workspace_id, id),
   UNIQUE (workspace_id, name)
@@ -41,7 +43,7 @@ CREATE TABLE browser_sessions (
   connection_id   text        NOT NULL,
   place           bigint      NOT NULL GENERATED ALWAYS AS IDENTITY,
   family_id       text        NOT NULL,
-  work_session_id text,
+  work_session_id text        NOT NULL,
   approval_id     text,
   purpose         text        NOT NULL,
   start_url       text        NOT NULL,
