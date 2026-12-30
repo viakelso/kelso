@@ -225,7 +225,10 @@ func (s *State) activate(tx *store.Tx, rec brokerlocal.ConnectionRecord, source 
 // Without proof the earlier id can have been another account's before (Account.ActsAsFixed). Then the two stay two accounts, and
 // rec's takes over what limits the earlier id, once: when its pin gets the stable form.
 func (s *State) knowAccount(tx *store.Tx, rec brokerlocal.ConnectionRecord, earlier string, proof bool) error {
-	if earlier == "" || !proof && tx.PinIsStable(rec.ID) {
+	if earlier == "" {
+		return tx.SetPinShown(rec.ID)
+	}
+	if !proof && tx.PinIsStable(rec.ID) {
 		return nil
 	}
 	instance, err := s.accountInstance(rec)

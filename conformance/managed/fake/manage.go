@@ -378,9 +378,17 @@ func (g *Gateway) outcome(c *call) (int, any, *refusal) {
 	return http.StatusOK, m, nil
 }
 
+// sayIDSteady adds that an account id is the account's own: a GitHub account's always is.
+func (g *Gateway) sayIDSteady(m map[string]any) {
+	if g.has("account id steady") {
+		m["account_id_steady"] = true
+	}
+}
+
 func (g *Gateway) viewConnection(k *connection) map[string]any {
 	m := map[string]any{"id": k.ID, "user": k.User, "connector": k.Connector, "state": k.State, "account_id": k.Account,
 		"account_label": k.Label, "limited": false, "created_at": stamp(k.Created)}
+	g.sayIDSteady(m)
 	switch k.State {
 	case "active":
 		m["health"] = "ok"

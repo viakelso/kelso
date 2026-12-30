@@ -5,7 +5,8 @@
     "probe": {
       "method": "GET",
       "path": "/user"
-    }
+    },
+    "steady": "always"
   },
   "auth": {
     "variants": [
@@ -1666,7 +1667,7 @@
     "rate_group": "core"
   },
   "title": "GitHub",
-  "version": "1.15.0",
+  "version": "1.16.0",
   "watches": {
     "github.issue.changed": {
       "cadence": {

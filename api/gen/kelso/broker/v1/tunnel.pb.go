@@ -2763,8 +2763,10 @@ type CredentialResult struct {
 	// The account_acts_as until now, when a sign-in gave the pinned account another one that rules may name (manifest
 	// account.acts_as_fixed).
 	AccountActsAsWas string `protobuf:"bytes,16,opt,name=account_acts_as_was,json=accountActsAsWas,proto3" json:"account_acts_as_was,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Whether account_id is the account's own (CredentialSlotState.account_id_steady).
+	AccountIdSteady *bool `protobuf:"varint,17,opt,name=account_id_steady,json=accountIdSteady,proto3,oneof" json:"account_id_steady,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *CredentialResult) Reset() {
@@ -2907,6 +2909,13 @@ func (x *CredentialResult) GetAccountActsAsWas() string {
 		return x.AccountActsAsWas
 	}
 	return ""
+}
+
+func (x *CredentialResult) GetAccountIdSteady() bool {
+	if x != nil && x.AccountIdSteady != nil {
+		return *x.AccountIdSteady
+	}
+	return false
 }
 
 type ExecResult struct {
@@ -3791,11 +3800,17 @@ type CredentialSlotState struct {
 	ExpiresAtUnix int64                  `protobuf:"varint,4,opt,name=expires_at_unix,json=expiresAtUnix,proto3" json:"expires_at_unix,omitempty"` // when the stored access token expires; 0 if it doesn't
 	StoredAtUnix  int64                  `protobuf:"varint,5,opt,name=stored_at_unix,json=storedAtUnix,proto3" json:"stored_at_unix,omitempty"`    // when this version was stored: put, sign-in or renewal
 	// As CredentialResult.scopes and no_scopes, for the stored version: a renewal can come back with fewer scopes.
-	Scopes        []string `protobuf:"bytes,6,rep,name=scopes,proto3" json:"scopes,omitempty"`
-	NoScopes      bool     `protobuf:"varint,7,opt,name=no_scopes,json=noScopes,proto3" json:"no_scopes,omitempty"`
-	Revision      int64    `protobuf:"varint,8,opt,name=revision,proto3" json:"revision,omitempty"` // as CredentialResult.revision
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Scopes   []string `protobuf:"bytes,6,rep,name=scopes,proto3" json:"scopes,omitempty"`
+	NoScopes bool     `protobuf:"varint,7,opt,name=no_scopes,json=noScopes,proto3" json:"no_scopes,omitempty"`
+	Revision int64    `protobuf:"varint,8,opt,name=revision,proto3" json:"revision,omitempty"` // as CredentialResult.revision
+	// Of the default slot only: whether the connection's account id, account_id, is the account's own, which stays the same
+	// whichever integration signs in and when a name or address changes. Said where only the broker can tell (manifest
+	// account.steady: stable_id, sign_in). Absent: it can't tell either, the gateway goes by the manifest alone, or the broker
+	// is from before this field.
+	AccountId       string `protobuf:"bytes,9,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	AccountIdSteady *bool  `protobuf:"varint,10,opt,name=account_id_steady,json=accountIdSteady,proto3,oneof" json:"account_id_steady,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *CredentialSlotState) Reset() {
@@ -3882,6 +3897,20 @@ func (x *CredentialSlotState) GetRevision() int64 {
 		return x.Revision
 	}
 	return 0
+}
+
+func (x *CredentialSlotState) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *CredentialSlotState) GetAccountIdSteady() bool {
+	if x != nil && x.AccountIdSteady != nil {
+		return *x.AccountIdSteady
+	}
+	return false
 }
 
 // ConnectionLock is a connection's lock as the broker reports it (27 Locks, ADR-0039).
@@ -4875,7 +4904,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\toauth_iss\x18\b \x01(\tR\boauthIss\x12\x1e\n" +
 	"\n" +
 	"generation\x18\t \x01(\x04R\n" +
-	"generation\"\xb0\x04\n" +
+	"generation\"\xf7\x04\n" +
 	"\x10CredentialResult\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12#\n" +
@@ -4897,7 +4926,9 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x0faccount_acts_as\x18\x0e \x01(\tR\raccountActsAs\x12\x1f\n" +
 	"\vaccount_was\x18\x0f \x01(\tR\n" +
 	"accountWas\x12-\n" +
-	"\x13account_acts_as_was\x18\x10 \x01(\tR\x10accountActsAsWas\"\x91\x04\n" +
+	"\x13account_acts_as_was\x18\x10 \x01(\tR\x10accountActsAsWas\x12/\n" +
+	"\x11account_id_steady\x18\x11 \x01(\bH\x00R\x0faccountIdSteady\x88\x01\x01B\x14\n" +
+	"\x12_account_id_steady\"\x91\x04\n" +
 	"\n" +
 	"ExecResult\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12:\n" +
@@ -4993,7 +5024,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x0fmanagement_mode\x18\x05 \x01(\tR\x0emanagementMode\x125\n" +
 	"\x05locks\x18\x06 \x03(\v2\x1f.kelso.broker.v1.ConnectionLockR\x05locks\x12F\n" +
 	"\vcredentials\x18\a \x03(\v2$.kelso.broker.v1.CredentialSlotStateR\vcredentials\x12'\n" +
-	"\x0frecord_revision\x18\b \x01(\x03R\x0erecordRevision\"\x81\x02\n" +
+	"\x0frecord_revision\x18\b \x01(\x03R\x0erecordRevision\"\xe7\x02\n" +
 	"\x13CredentialSlotState\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x12\n" +
 	"\x04slot\x18\x02 \x01(\tR\x04slot\x12\x12\n" +
@@ -5002,7 +5033,12 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x0estored_at_unix\x18\x05 \x01(\x03R\fstoredAtUnix\x12\x16\n" +
 	"\x06scopes\x18\x06 \x03(\tR\x06scopes\x12\x1b\n" +
 	"\tno_scopes\x18\a \x01(\bR\bnoScopes\x12\x1a\n" +
-	"\brevision\x18\b \x01(\x03R\brevision\"[\n" +
+	"\brevision\x18\b \x01(\x03R\brevision\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\t \x01(\tR\taccountId\x12/\n" +
+	"\x11account_id_steady\x18\n" +
+	" \x01(\bH\x00R\x0faccountIdSteady\x88\x01\x01B\x14\n" +
+	"\x12_account_id_steady\"[\n" +
 	"\x0eConnectionLock\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x10\n" +
 	"\x03max\x18\x02 \x01(\fR\x03max\x12\x12\n" +
@@ -5254,6 +5290,8 @@ func file_kelso_broker_v1_tunnel_proto_init() {
 		(*ExecRequest_Stream)(nil),
 		(*ExecRequest_Mail)(nil),
 	}
+	file_kelso_broker_v1_tunnel_proto_msgTypes[28].OneofWrappers = []any{}
+	file_kelso_broker_v1_tunnel_proto_msgTypes[38].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

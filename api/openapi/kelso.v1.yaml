@@ -7253,6 +7253,13 @@ components:
           description: >-
             The account at the service, once one is connected. Two connections have the same account if connector,
             account_host and account_id are all equal, as strings; an account_host absent on both sides is equal. Opaque.
+        account_id_steady:
+          type: boolean
+          description: >-
+            Whether account_id belongs to the account itself. true: it stays the same whichever OAuth app signs in and when a
+            name or an address changes. false: it is the id of an integration or holds a name or an address, or it is an
+            earlier id that the connection's next check replaces. Absent: kelso can't tell, for example for a pasted token of
+            some services, or the broker doesn't say it.
         account_host:
           type: string
           description: >-
@@ -10463,6 +10470,7 @@ components:
           - required: [connection]
           - required: [reconnected]
           - required: [account_id]
+          - required: [account_id_steady]
           - required: [account_host]
           - required: [account_label]
       properties:
@@ -10485,6 +10493,7 @@ components:
           - required: [connection]
           - required: [reconnected]
           - required: [account_id]
+          - required: [account_id_steady]
           - required: [account_host]
           - required: [account_label]
       properties:
@@ -10507,6 +10516,7 @@ components:
           - required: [connection]
           - required: [reconnected]
           - required: [account_id]
+          - required: [account_id_steady]
           - required: [account_host]
           - required: [account_label]
       properties:
@@ -10545,6 +10555,7 @@ components:
           - required: [connection]
           - required: [reconnected]
           - required: [account_id]
+          - required: [account_id_steady]
           - required: [account_host]
           - required: [account_label]
       properties:
@@ -10579,6 +10590,7 @@ components:
           - required: [connection]
           - required: [reconnected]
           - required: [account_id]
+          - required: [account_id_steady]
           - required: [account_host]
           - required: [account_label]
       properties:
@@ -10599,6 +10611,7 @@ components:
           - required: [connection]
           - required: [reconnected]
           - required: [account_id]
+          - required: [account_id_steady]
           - required: [account_host]
           - required: [account_label]
       properties:
@@ -10627,6 +10640,7 @@ components:
             equal. Opaque: don't take it apart. A service can change it, for example when a site is renamed; the account then
             counts as another one, and connecting it again makes a second connection. A Slack bot belongs to the OAuth app, so
             another app gives another id.
+        account_id_steady: { type: boolean, description: "Whether account_id belongs to the account itself, as on GET /v1/connections. Absent when kelso can't tell." }
         account_host: { type: string, description: "The service's server, such as gitlab.com. Present only where an account_id is unique within one server (gitlab, mattermost)." }
         account_label: { type: string, description: Text from the service; escape it. }
         limited: { type: boolean, description: "The connection may do less than the ceiling allows, because of a limit that belongs to the account." }
@@ -10652,6 +10666,7 @@ components:
             of keys the operator made; for backups see backup_days.
         health: { $ref: "#/components/schemas/ConnectionState", description: "In active: as on GET /v1/connections. Connect the account again on no_access, sign_in_expired and disconnected." }
         account_id: { type: string, description: "The account at the service; compare it together with connector and account_host, see ConnectedAccount." }
+        account_id_steady: { type: boolean, description: "Whether account_id belongs to the account itself, as on GET /v1/connections. Absent when kelso can't tell." }
         account_host: { type: string, description: "The service's server, such as gitlab.com. Present only where an account_id is unique within one server (gitlab, mattermost)." }
         account_label: { type: string, description: Text from the service; escape it. }
         limited: { type: boolean }

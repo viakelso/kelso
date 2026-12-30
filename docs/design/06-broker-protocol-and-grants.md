@@ -798,6 +798,10 @@ server. kelso neither refuses nor loosens anything because of it, and a missing 
     another one has taken the better id by then (the same person through another OAuth app), the move is refused with
     `account_pinned_elsewhere` until the operator allows sharing or removes one. Until then the connection's checks fail
     and its calls go on. The health view names the other connection to whoever may see it.
+- **Whether an id is steady** ([09](09-connectors.md#steady-account-ids)) depends for some connectors on the form of the pin
+  or on how the default slot was filled. The broker says it in `account_id_steady`, in a credential action's result and with
+  the default slot in every `StateReport`, together with the account id it speaks of. The gateway shows it only while the
+  connection has that account. A report from before the record it knows, or about an older credential, changes nothing.
 - **The id in the service's answers** can be another one still: Notion names the bot as the author of its writes. The
   manifest's `account.acts_as` points to it; the broker reports it with the account, and the gateway compares the
   author of an event with it. It is never a pin. It belongs to the credential: the same person has another bot through
@@ -821,7 +825,10 @@ server. kelso neither refuses nor loosens anything because of it, and a missing 
     as for one account: it can be. In a broker pool that ends once the old credential is destroyed.
 - **An account given by hand** (`kelso-broker connection set --account`) may be the stable id or the earlier one. For
   Google an address is enough, in any case. It is the operator's order, also when it repeats the address that is pinned
-  already: the next check, sign-in or token whose verified address it is moves the pin to that account's stable id.
+  already: the next check, sign-in or token whose verified address it is moves the pin to that account's stable id. An
+  answer that confirms the account uses the order up: a pin that a credential has shown is no longer moved on the operator's
+  word. **Check the connection right after.** Until then rules see the id as it was given, so with a stable id a rule that
+  names the address, a deny rule too, doesn't match.
 - **App-level tokens.** A socket-mode stream's own slot (Slack's `stream` slot) holds a token of the service app,
   which names no account: the identity probe can't run with it. The broker checks it with the stream's connect call
   instead (Slack's `apps.connections.open`: a 2xx answer with a `wss://` URL at `connect.url_pointer`, whose

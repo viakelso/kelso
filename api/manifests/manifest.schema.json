@@ -327,6 +327,17 @@
         "lower": {
           "type": "boolean"
         },
+        "steady": {
+          "description": "When the account id belongs to the account itself, so that it stays the same whichever integration signs in and when a name or an address changes: always; never; person (a person's does, a bot's doesn't: kind); stable_id (once the connection is pinned with stable_id); sign_in (after a sign-in with OAuth; for a pasted token it can't be told). The API's account_id_steady (09 Steady account ids). Every connector says it.",
+          "type": "string",
+          "enum": [
+            "always",
+            "never",
+            "person",
+            "stable_id",
+            "sign_in"
+          ]
+        },
         "per_server": {
           "description": "Two servers of the service can give the same id to different accounts. Required, true or false, when the fence takes config; false when the id names the server already (pkg/manifest.AccountHost).",
           "type": "boolean"

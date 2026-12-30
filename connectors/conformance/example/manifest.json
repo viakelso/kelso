@@ -8,7 +8,7 @@
       {"id": "pat", "kind": "bearer", "header": {"name": "Authorization", "scheme": "Bearer"}}
     ]
   },
-  "account": {"probe": {"method": "GET", "path": "/user"}, "id": "/id", "label": "/login"},
+  "account": {"probe": {"method": "GET", "path": "/user"}, "id": "/id", "label": "/login", "steady": "always"},
   "fence": {"default": ["https://api.github.com/"]},
   "headers": {
     "request": ["Accept", "X-GitHub-Api-Version"],

@@ -232,6 +232,7 @@ func (g *Gateway) viewSession(w *workspace, s *session, withURL bool) map[string
 	if s.Phase == "completed" {
 		m["reconnected"] = s.Reconnected
 		m["connection"] = map[string]any{"id": s.Connection, "account_id": s.Account, "account_label": s.Label, "limited": false}
+		g.sayIDSteady(m["connection"].(map[string]any))
 	}
 	if s.Phase == "awaiting_completion" && !g.has("account hidden") {
 		m["account_label"] = s.Label

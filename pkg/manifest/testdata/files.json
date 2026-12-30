@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "contract": 1,
   "auth": {"variants": [{"id": "token", "kind": "bearer", "header": {"name": "Authorization", "scheme": "Bearer"}}]},
-  "account": {"probe": {"method": "POST", "path": "/auth.test"}, "id": ["/team_id", "/user_id"]},
+  "account": {"probe": {"method": "POST", "path": "/auth.test"}, "id": ["/team_id", "/user_id"], "steady": "always"},
   "fence": {"default": ["https://chat.example/api/"]},
   "files": {
     "hosts": [

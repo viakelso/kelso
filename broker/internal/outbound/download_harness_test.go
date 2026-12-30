@@ -61,7 +61,7 @@ var svcHosts = []string{hostAPI, hostMedia, hostMedia2, hostStore, hostExtra, ho
 var filesManifests = map[string]string{
 	"filesvc": `{"id":"filesvc","version":"1.0.0","contract":1,
  "auth":{"variants":[{"id":"pat","kind":"bearer","header":{"name":"Authorization","scheme":"Bearer"}}]},
- "account":{"id":"/id","probe":{"method":"GET","path":"/user"}},
+ "account":{"id":"/id","probe":{"method":"GET","path":"/user"},"steady":"always"},
  "fence":{"default":["https://api.filesvc.test/"]},
  "raw":{"base":"https://api.filesvc.test","prefixes":["/files/","/items/"]},
  "files":{"hosts":[
@@ -86,7 +86,7 @@ var filesManifests = map[string]string{
    "file":{"binding":"route"}}]}`,
 	"slack": `{"id":"slack","version":"1.0.0","contract":1,
  "auth":{"variants":[{"id":"bot","kind":"bearer","header":{"name":"Authorization","scheme":"Bearer"}}]},
- "account":{"id":"/id","probe":{"method":"GET","path":"/api/auth.test"}},
+ "account":{"id":"/id","probe":{"method":"GET","path":"/api/auth.test"},"steady":"always"},
  "fence":{"default":["https://slack.com/api/"]},
  "files":{"hosts":[{"id":"slack-files","host":"files.slack.com","cred":"inject","note":"Slack's own file host"}],"max_hops":1},
  "ops":[
@@ -96,7 +96,7 @@ var filesManifests = map[string]string{
    "bind":["file_ref","name"],"file":{"binding":"metadata"}}]}`,
 	"linear": `{"id":"linear","version":"1.0.0","contract":1,
  "auth":{"variants":[{"id":"key","kind":"header","header":{"name":"Authorization","scheme":""}}]},
- "account":{"id":"/id","probe":{"method":"GET","path":"/me"}},
+ "account":{"id":"/id","probe":{"method":"GET","path":"/me"},"steady":"always"},
  "fence":{"default":["https://api.linear.app/"]},
  "files":{"hosts":[{"id":"linear-uploads","host":"uploads.linear.app","cred":"inject","note":"Linear's upload host"}],"max_hops":0},
  "ops":[
@@ -106,7 +106,7 @@ var filesManifests = map[string]string{
    "bind":["org","file","name"],"file":{"binding":"metadata"}}]}`,
 	"notion": `{"id":"notion","version":"1.0.0","contract":1,
  "auth":{"variants":[{"id":"int","kind":"bearer","header":{"name":"Authorization","scheme":"Bearer"}}]},
- "account":{"id":"/id","probe":{"method":"GET","path":"/v1/users/me"}},
+ "account":{"id":"/id","probe":{"method":"GET","path":"/v1/users/me"},"steady":"always"},
  "fence":{"default":["https://api.notion.com/v1/"]},
  "files":{"hosts":[{"id":"notion-files","host":"prod-files-secure.s3.us-west-2.amazonaws.com","cred":"none"}],"max_hops":1},
  "ops":[
@@ -117,7 +117,7 @@ var filesManifests = map[string]string{
 	// selfhost: a self-hosted server whose fence and inject file host both come from config (25 Self-hosted).
 	"selfhost": `{"id":"selfhost","version":"1.0.0","contract":1,
  "auth":{"variants":[{"id":"pat","kind":"bearer","header":{"name":"Authorization","scheme":"Bearer"}}]},
- "account":{"id":"/id","probe":{"method":"GET","path":"/user"}},
+ "account":{"id":"/id","probe":{"method":"GET","path":"/user"},"steady":"always"},
  "config":[
   {"name":"host","description":"The server's host name.","pattern":"^[a-z0-9.-]+$"},
   {"name":"files","description":"The server's file host name.","pattern":"^[a-z0-9.-]+$"}],
@@ -130,7 +130,7 @@ var filesManifests = map[string]string{
    "bind":["name"],"file":{"binding":"metadata"}}]}`,
 	"telegram": `{"id":"telegram","version":"1.0.0","contract":1,
  "auth":{"variants":[{"id":"bot","kind":"path","path":{"prefix":"bot"}}]},
- "account":{"id":"/result/id","probe":{"method":"GET","path":"/getMe"}},
+ "account":{"id":"/result/id","probe":{"method":"GET","path":"/getMe"},"steady":"always"},
  "fence":{"default":["https://api.telegram.org/"]},
  "files":{"path":{"prefix":"file/bot"},"max_hops":0,"max_bytes":20971520},
  "ops":[

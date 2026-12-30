@@ -469,6 +469,9 @@ type Querier interface {
 	// be ordered and changes nothing.
 	ConnectionSetScopes(ctx context.Context, arg ConnectionSetScopesParams) error
 	ConnectionSetStatus(ctx context.Context, status string, now time.Time, workspaceID string, iD string) error
+	// Whether an account id is the account's own, in the broker's word, with the id it speaks of. It can depend on the
+	// credential, so one of an older credential than the scopes' changes nothing.
+	ConnectionSetSteady(ctx context.Context, arg ConnectionSetSteadyParams) error
 	// The gateway disables a connection, which stays disabled until its broker has confirmed that (ConnectionStopConfirmed).
 	// Returns the number of this disabling.
 	ConnectionStop(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)

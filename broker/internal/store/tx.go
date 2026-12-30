@@ -201,7 +201,7 @@ func (t *Tx) IndexAccountAt(connector, instance, account, con string) error {
 		bytes.IndexByte([]byte(connector+instance+account+con), 0) >= 0 {
 		return fmt.Errorf("%w: account index key", ErrInvalid)
 	}
-	return t.tx.Bucket(bucketAccounts).Put(append(accountPrefix(connector, instance, account), con...), []byte{1})
+	return t.tx.Bucket(bucketAccounts).Put(append(accountPrefix(connector, instance, account), con...), plainPin)
 }
 
 // UnindexAccount removes the index entry of con for (connector, account), on a connector without config.
@@ -214,6 +214,9 @@ func (t *Tx) UnindexAccountAt(connector, instance, account, con string) error {
 	t.unpinned = true
 	return t.tx.Bucket(bucketAccounts).Delete(append(accountPrefix(connector, instance, account), con...))
 }
+
+// plainPin is an index entry's value when nothing more is known of the pin.
+var plainPin = []byte{1}
 
 // stablePin is an index entry's value once a service's answer showed that the pin is the manifest's account.stable_id.
 var stablePin = []byte{2}
@@ -233,6 +236,14 @@ func (t *Tx) SetPinGiven(con string) error {
 		return nil
 	}
 	return t.markPin(con, givenPin)
+}
+
+// SetPinShown records that the service's answer named con's pin: from now on it isn't the operator's word alone.
+func (t *Tx) SetPinShown(con string) error {
+	if !t.PinIsGiven(con) {
+		return nil
+	}
+	return t.markPin(con, plainPin)
 }
 
 func (t *Tx) markPin(con string, as []byte) error {

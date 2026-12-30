@@ -367,6 +367,7 @@ func (l *linter) account() {
 		}
 		return
 	}
+	l.steady(a)
 	if a.Probe.Mail { // ADR-0060: the mail probe has no request and no pointers (lintMail)
 		if a.Alt != nil || a.OK != nil || len(a.ID) > 0 {
 			l.add("account", "mail_probe", "the mail probe takes no alt, ok or id")
@@ -400,6 +401,22 @@ func (l *linter) account() {
 		case k.Constant != "" && k.Constant != ActorBot && k.Constant != ActorPerson:
 			l.add("account.kind.constant", "account_kind", "constant is %s or %s", ActorBot, ActorPerson)
 		}
+	}
+}
+
+// steady makes every connector say when its account ids are the accounts' own, by a rule it has the means for.
+func (l *linter) steady(a *Account) {
+	oauth := slices.ContainsFunc(l.m.Auth.Variants, func(v AuthVariant) bool { return v.Kind == "oauth2" })
+	switch {
+	case !slices.Contains(SteadyRules, a.Steady):
+		l.add("account.steady", "account_steady", "say when the account id stays the same whichever integration signs in and "+
+			"when a name or an address changes: %s", strings.Join(SteadyRules, ", "))
+	case (a.Steady == SteadyStableID) != (len(a.StableID) > 0):
+		l.add("account.steady", "account_steady", "stable_id goes with account.stable_id")
+	case a.Steady == SteadyPerson && (a.Kind == nil || a.Kind.BotWhen == ""):
+		l.add("account.steady", "account_steady", "person needs account.kind to tell a person from a bot")
+	case a.Steady == SteadySignIn && !oauth:
+		l.add("account.steady", "account_steady", "sign_in needs an oauth2 variant")
 	}
 }
 

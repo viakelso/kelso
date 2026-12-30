@@ -20,6 +20,9 @@ This will be the first public release. **There is no upgrade path from an instal
   address, and rules go on naming it. A connection made before gets the new id at its next check, not at a sign-in: after
   the update, check each Google connection once, while its credential works. If the address changes later, the connection
   asks for a new sign-in.
+- `account_id_steady`, beside a connection's `account_id`, says whether the id is the account's own, so that it stays the
+  same whichever OAuth app signs in and when a name or an address changes. It is absent where kelso can't tell, for example
+  for a pasted GitLab or Linear token.
 - GitLab.com connects with a sign-in (your own GitLab.com application) as well as with an access token. A self-managed
   instance takes an access token.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified

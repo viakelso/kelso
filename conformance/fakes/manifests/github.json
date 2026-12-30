@@ -5,7 +5,8 @@
     "probe": {
       "method": "GET",
       "path": "/user"
-    }
+    },
+    "steady": "always"
   },
   "auth": {
     "variants": [

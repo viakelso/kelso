@@ -12,7 +12,8 @@
       },
       "method": "POST",
       "path": "/graphql"
-    }
+    },
+    "steady": "sign_in"
   },
   "auth": {
     "variants": [
@@ -1263,7 +1264,7 @@
     }
   },
   "title": "Linear",
-  "version": "1.15.0",
+  "version": "1.16.0",
   "watches": {
     "linear.comment.created": {
       "cadence": {

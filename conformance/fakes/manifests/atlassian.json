@@ -5,7 +5,8 @@
     "probe": {
       "method": "GET",
       "path": "/myself"
-    }
+    },
+    "steady": "never"
   },
   "auth": {
     "variants": [
@@ -1754,7 +1755,7 @@
     }
   ],
   "title": "Atlassian (test manifest for conformance/fakes)",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "watches": {
     "atlassian.jira.issue.changed": {
       "cadence": {

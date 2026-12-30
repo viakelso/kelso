@@ -14,7 +14,8 @@
     "stable_id": [
       "/bot/workspace_id",
       "/bot/owner/user/id"
-    ]
+    ],
+    "steady": "stable_id"
   },
   "auth": {
     "variants": [
@@ -867,7 +868,7 @@
     ]
   },
   "title": "Notion",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "watches": {
     "notion.page.changed": {
       "cadence": {

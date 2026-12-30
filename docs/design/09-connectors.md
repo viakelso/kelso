@@ -50,6 +50,7 @@ auth:
 account:                            # identity probe for the broker's account pin
   probe: { method: GET, path: /user }
   id: "/id"
+  steady: always                    # when the id is the account's own ("Steady account ids")
   # stable_id, acts_as: where the id can change, or the service's answers name the account by another one (06)
   label: "/login"
 # config:                           # only for fences with {config.*}; e.g. Jira's site host
@@ -1258,6 +1259,42 @@ for Atlassian, whose id is a URL on the site. The lint asks for it, and with `tr
 first `default` fence entry (`account_per_server`); a change needs a new major. `account_host` is the host of that entry,
 with its port unless that is the scheme's. When a connection goes to another server, its account doesn't go along
 ([06](06-broker-protocol-and-grants.md#account-pin-and-the-account-index)).
+
+### Steady account ids
+
+An app that keeps something under an `account_id` wants to know whether the id is the account's own: whether it stays the
+same whichever OAuth app signs in and when a name or an address changes. The API says it with every connection, in
+`account_id_steady`. `false` is an id of an integration, one that holds a name or an address, or an earlier id that the
+connection's next check replaces ([06](06-broker-protocol-and-grants.md#identity-probe)). Where kelso can't tell, the field
+is left out; an app then treats the id as one that can change.
+
+Every connector says in `account.steady` when its ids are steady, and the lint refuses one that doesn't
+(`account_steady`):
+
+| Connector | `account.steady` | `account_id_steady` | Why |
+|---|---|---|---|
+| atlassian | `never` | `false` | the id is a URL that holds the site's name, and on Data Center the user name; both can change |
+| github | `always` | `true` | GitHub's number for the user, with every kind of token |
+| gitlab | `sign_in` | `true` after a sign-in with OAuth, absent for a pasted token | the server's number for the user; a project's or a group's access token has a bot user of its own, which goes with the token, and kelso doesn't tell it from a person |
+| google | `stable_id` | `true` for the `sub`, `false` for an address | an address can change and later be somebody else's |
+| linear | `sign_in` | `true` after a sign-in with OAuth, absent for a pasted token | organization and user; a pasted token can be of an app's own user, and kelso doesn't tell it from a person |
+| mail | `never` | `false` | the id is the login and the server |
+| mattermost | `always` | `true` | the server's id for the user; a bot account is an account of its own, whatever token it has |
+| notion | `stable_id` | `true` for the workspace and the person, `false` for a bot | an integration's bot is another one for every integration |
+| slack | `person` | `true` for a person, `false` for a bot, absent while the kind isn't known | the bot belongs to the app that was installed |
+| telegram | `always` | `true` | the bot is the account; its number stays when its name or its token changes |
+
+- **Who decides.** For `always`, `never` and `person` the gateway reads the manifest and the account's kind. For `stable_id`
+  and `sign_in` only the broker knows how the connection is pinned and signed in: it says so in the answer to a credential
+  action and in its reports, with the account id it speaks of. If the broker is from before this field, or the operator gave
+  the account by hand and no check has confirmed it, the field is absent.
+- **It isn't a promise of the service.** A few things change an id all the same;
+  [37](37-managed-workspaces.md#knowing-an-account-again) lists them.
+- **The rule isn't part of the pin**, so a minor version may change it.
+- **Later: Atlassian.** Its ids would be steady if they were Atlassian's own account id together with the id of the site,
+  instead of the URL with the site's name. The answer the identity probe reads has the account id but not the site's id, so
+  the probe would need a second request. Connections would then move as Notion's and Google's do, with
+  `account.stable_id`. Data Center has no such account id and would stay as it is.
 
 ### Connector updates
 

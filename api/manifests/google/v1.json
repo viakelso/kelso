@@ -15,7 +15,8 @@
     },
     "stable_id": [
       "/sub"
-    ]
+    ],
+    "steady": "stable_id"
   },
   "auth": {
     "variants": [
@@ -1765,7 +1766,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {

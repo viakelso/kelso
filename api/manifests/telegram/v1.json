@@ -12,7 +12,8 @@
     "probe": {
       "method": "GET",
       "path": "/getMe"
-    }
+    },
+    "steady": "always"
   },
   "auth": {
     "variants": [
@@ -1433,7 +1434,7 @@
     }
   ],
   "title": "Telegram",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "watches": {
     "telegram.update.membership_changed": {
       "cadence": {

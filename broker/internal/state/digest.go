@@ -234,6 +234,11 @@ func (s *State) CredentialStates() []*brokerv1.CredentialSlotState {
 			for _, m := range tx.Credentials(r.ID) {
 				st := &brokerv1.CredentialSlotState{ConnectionId: r.ID, Slot: m.Slot, Kind: m.Kind, StoredAtUnix: m.StoredAt.Unix(),
 					Scopes: m.Scopes, NoScopes: brokerlocal.NoScopes(m.Scopes), Revision: m.Revision}
+				if m.Slot == brokerlocal.SlotDefault {
+					if st.AccountIdSteady = s.accountIDSteady(tx, r); st.AccountIdSteady != nil {
+						st.AccountId = r.Account
+					}
+				}
 				if !m.ExpiresAt.IsZero() {
 					st.ExpiresAtUnix = m.ExpiresAt.Unix()
 				}

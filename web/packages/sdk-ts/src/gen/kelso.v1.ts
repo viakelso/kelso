@@ -4841,6 +4841,8 @@ export interface components {
             stored_ceiling?: components["schemas"]["Ceiling"];
             /** @description The account at the service, once one is connected. Two connections have the same account if connector, account_host and account_id are all equal, as strings; an account_host absent on both sides is equal. Opaque. */
             account_id?: string;
+            /** @description Whether account_id belongs to the account itself. true: it stays the same whichever OAuth app signs in and when a name or an address changes. false: it is the id of an integration or holds a name or an address, or it is an earlier id that the connection's next check replaces. Absent: kelso can't tell, for example for a pasted token of some services, or the broker doesn't say it. */
+            account_id_steady?: boolean;
             /** @description The service's server, such as gitlab.com, for a service people host themselves where an account_id is unique only within one server (gitlab, mattermost). Present there also before an account is connected; absent where the connector alone is enough. */
             account_host?: string;
             /** @description Display-escaped. */
@@ -7418,6 +7420,8 @@ export interface components {
              *     another app gives another id.
              */
             account_id: string;
+            /** @description Whether account_id belongs to the account itself, as on GET /v1/connections. Absent when kelso can't tell. */
+            account_id_steady?: boolean;
             /** @description The service's server, such as gitlab.com. Present only where an account_id is unique within one server (gitlab, mattermost). */
             account_host?: string;
             /** @description Text from the service; escape it. */
@@ -7444,6 +7448,8 @@ export interface components {
             health?: components["schemas"]["ConnectionState"];
             /** @description The account at the service; compare it together with connector and account_host, see ConnectedAccount. */
             account_id: string;
+            /** @description Whether account_id belongs to the account itself, as on GET /v1/connections. Absent when kelso can't tell. */
+            account_id_steady?: boolean;
             /** @description The service's server, such as gitlab.com. Present only where an account_id is unique within one server (gitlab, mattermost). */
             account_host?: string;
             /** @description Text from the service; escape it. */

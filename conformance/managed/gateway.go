@@ -528,6 +528,13 @@ func caseConnecting(r *run) {
 	r.ended(a, "completed", "")
 	account := a.object("connection")
 	r.check(a.body["reconnected"] == false && account["account_id"] == octocat.Account && account["account_label"] == octocat.Label, "completed with %v", a.body)
+	// GitHub's ids are its own numbers for the accounts. An app that isn't told takes them for ids that can change.
+	r.check(account["account_id_steady"] == true, "a completed session doesn't say that a GitHub account's id is steady")
+	for who, list := range map[string]answer{"the app's": r.manage(get, "/"+ws+"/connections", nil),
+		"the user's": r.api(r.acting(ws, "u1"), get, "/v1/connections", nil)} {
+		items := r.is(list, http.StatusOK).items()
+		r.check(len(items) == 1 && items[0]["account_id_steady"] == true, "%s list doesn't say it: %v", who, items)
+	}
 	again := r.is(r.complete(ws, id, code, "u1"), http.StatusOK)
 	r.check(again.object("connection")["id"] == account["id"], "completing again makes another connection")
 	r.codeRefused(r.complete(ws, id, code, "u2"))

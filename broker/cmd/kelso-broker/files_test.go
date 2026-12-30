@@ -20,7 +20,7 @@ import (
 var testFilesManifests = []string{
 	`{"id":"filesvc","version":"1.0.0","contract":1,
  "auth":{"variants":[{"id":"pat","kind":"bearer","header":{"name":"Authorization","scheme":"Bearer"}}]},
- "account":{"id":"/id","probe":{"method":"GET","path":"/user"}},
+ "account":{"id":"/id","probe":{"method":"GET","path":"/user"},"steady":"always"},
  "fence":{"default":["https://api.filesvc.test/"]},
  "files":{"hosts":[
    {"id":"media","host":"media.filesvc.test","cred":"inject","note":"the service's own media host"},
@@ -35,7 +35,7 @@ var testFilesManifests = []string{
    "bind":["name"],"file":{"binding":"metadata"}}]}`,
 	`{"id":"selfhost","version":"1.0.0","contract":1,
  "auth":{"variants":[{"id":"pat","kind":"bearer","header":{"name":"Authorization","scheme":"Bearer"}}]},
- "account":{"id":"/id","probe":{"method":"GET","path":"/user"}},
+ "account":{"id":"/id","probe":{"method":"GET","path":"/user"},"steady":"always"},
  "config":[
   {"name":"host","description":"The server's host name.","pattern":"^[a-z0-9.-]+$"},
   {"name":"files","description":"The server's file host name.","pattern":"^[a-z0-9.-]+$"}],

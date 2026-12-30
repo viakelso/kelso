@@ -6,7 +6,8 @@
     "probe": {
       "method": "GET",
       "path": "/myself"
-    }
+    },
+    "steady": "never"
   },
   "auth": {
     "variants": [
@@ -1771,7 +1772,7 @@
     }
   ],
   "title": "Atlassian",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "watches": {
     "atlassian.jira.issue.changed": {
       "cadence": {
