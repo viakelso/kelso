@@ -277,7 +277,7 @@ export function problemsByLine(c: Schemas["PolicyCheck"] | undefined): Map<numbe
 
 /** The structured rules the form writes (draftPolicyRule), as the admin reads them. */
 export const draftKinds: { kind: Schemas["PolicyRuleDraft"]["kind"]; title: string; detail: string }[] = [
-  { kind: "allow_op", title: "Allow one explicit op", detail: "Allows exactly this op on this connection; no permission setting ever does. The settings' asks and refusals still apply." },
+  { kind: "allow_op", title: "Allow one explicit op", detail: "Allows exactly this op on this connection; no permission setting ever does. The settings' asks and refusals still apply. A search returns results from everything the account can read, also when your other rules allow only some repositories." },
   { kind: "read_only", title: "Read-only", detail: "Refuses every write on this connection, whatever the permission settings allow." },
   { kind: "ask_writes", title: "Ask for writes", detail: "Every write on this connection waits for an approval." },
 ];

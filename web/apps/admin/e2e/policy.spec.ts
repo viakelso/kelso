@@ -71,6 +71,8 @@ test("a connection's explicit op: add a narrow rule, test, save and activate it"
   await go(page, `/connections/${github}`);
   const op = page.getByTestId("explicit-op-github.search.issues");
   await expect(op).toContainText("needs a rule");
+  const reach = "from everything the account can read, also when your other rules allow only some repositories";
+  await expect(page.getByTestId("explicit-ops")).toContainText(reach);
   await axe(page, "connection with explicit ops");
   await op.getByRole("link", { name: "Add rule" }).click();
   await expect(page).toHaveURL(/\/policy\?draft=allow_op&connection=work-github&op=github.search.issues/);
@@ -80,6 +82,7 @@ test("a connection's explicit op: add a narrow rule, test, save and activate it"
   await expect(src).toHaveValue(/- id: allow-github\.search\.issues\n {8}match: \{ tier: \[op\], op: \{ id: \[github\.search\.issues\] \} \}\n {8}outcome: allow/);
   await expect(page.getByTestId("policy-rule-form").getByLabel("Connection")).toHaveValue("work-github");
   await expect(page.getByTestId("policy-rule-form").getByLabel("Op")).toHaveValue("github.search.issues");
+  await expect(page.getByTestId("policy-rule-form")).toContainText(reach);
 
   await page.getByRole("button", { name: "Test against recent decisions" }).click();
   const t = page.getByTestId("policy-test");
