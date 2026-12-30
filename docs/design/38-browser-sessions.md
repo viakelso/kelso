@@ -417,8 +417,30 @@ change it. Session events and files are also in the gateway's [audit log](12-aud
 
 The journal is kept as long as the workspace's audit log, 400 days by default
 ([12](12-audit-log.md#retention-pruning-and-erasure)). The host deletes older lines itself, from the first version on,
-although nothing prunes the audit log yet. A session that writes more than its share ends, and a host whose journal is
-full starts no new one. It never makes room by deleting early: otherwise an agent could flush out its own traces.
+although nothing prunes the audit log yet. A session that writes more than its share (64 MB, about 400,000 commands) ends.
+The whole journal holds 8 GB, and a session starts only if its share still fits in, next to the shares of those that run. A
+session that has ended counts what it wrote, but at least 4 KB, so that empty files don't come together without end. A full
+journal never makes room by deleting early: otherwise an agent could flush out its own traces. The price is that many busy
+sessions can fill the journal, and then nobody starts one on this host until lines are old enough.
+
+**The 400 days rest on the host's clock**, which must be synchronised like a gateway's
+([16](16-operations.md#background-work)). With a wrong clock, lines can go too early. A guard helps with the worst case
+and replaces no right clock: the journal remembers the last time it saw, and when the clock is more than 30 days from
+it, the host deletes nothing until its operator has confirmed the clock; sessions go on starting. That also happens
+after a host was off for so long. The guard sees only a single jump of more than 30 days. Smaller ones aren't noticed,
+and several in a row can add up to any length. A session that starts while the clock is behind counts from the last time
+seen.
+
+Only one process has the journal open. A second one is refused, because each would count only its own sessions and could
+delete a file the other one still writes. That rests on a lock of the operating system, which holds on a local disk. **A
+journal on a network disk isn't supported** (NFS, SMB and the like): the lock may not hold there, and the host doesn't
+notice.
+
+A line is with the operating system before its command is sent, so it outlives a crash of `kelso-browserd`. When the machine
+itself crashes, the lines of the last seconds can be lost. A disk that doesn't answer within two seconds counts as one that
+can't be written: the session ends, because whoever takes control waits for the line that is being written. The same holds
+for making and deleting files, and no session waits for the disk operation of another. As long as the outcome of one is
+unknown, its room stays taken and no session starts.
 
 ### Profile data on disk
 
