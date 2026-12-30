@@ -496,6 +496,23 @@ func TestWatchLimitSettings(t *testing.T) {
 	if r := w.audited(EventWatchLimitReached); len(r) != 2 || r[1].Fields["suppressed"] != 2 {
 		t.Fatalf("reached, an hour later: %+v", r)
 	}
+	// A caller that goes away as the refused transaction ends is audited all the same.
+	w.clock.Advance(LimitReachedEvery)
+	tx, was := w.watches.cfg.Tx, w.ctx
+	ctx, leave := context.WithCancel(was)
+	defer leave()
+	w.ctx, w.watches.cfg.Tx = ctx, func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
+		err := tx(ctx, wsp, fn)
+		if err != nil {
+			leave()
+		}
+		return err
+	}
+	refused(core.SettingWatchesPerPrincipal, 5)
+	w.ctx, w.watches.cfg.Tx = was, tx
+	if r := w.audited(EventWatchLimitReached); ctx.Err() == nil || len(r) != 3 {
+		t.Fatalf("reached, the caller gone: %+v", r)
+	}
 	if len(w.audited(EventWatchLimitNear)) != 1 {
 		t.Fatal("near audited again")
 	}
@@ -516,15 +533,15 @@ func TestWatchLimitSettings(t *testing.T) {
 	refused(core.SettingWatchesPerWorkspace, 6)
 	// A refusal at the workspace's limit names the principal whose create it was, throttled per principal: another
 	// principal's refusal is audited too, so one principal's retries can't hide who else runs into the limit.
-	if r := w.audited(EventWatchLimitReached); len(r) != 3 || r[2].Fields["principal"] != string(w.owner) ||
-		r[2].Fields["count"] != 6 {
+	if r := w.audited(EventWatchLimitReached); len(r) != 4 || r[3].Fields["principal"] != string(w.owner) ||
+		r[3].Fields["count"] != 6 {
 		t.Fatalf("workspace reached: %+v", r)
 	}
 	q := w.user(w.newUser(), "")
 	if _, err := w.create(q, w.subscription(q, "full"), project42, "issue.updated"); settingOf(err) != core.SettingWatchesPerWorkspace {
 		t.Fatalf("another principal at the workspace's limit: %v", err)
 	}
-	if r := w.audited(EventWatchLimitReached); len(r) != 4 || r[3].Fields["principal"] != string(q.Root()) {
+	if r := w.audited(EventWatchLimitReached); len(r) != 5 || r[4].Fields["principal"] != string(q.Root()) {
 		t.Fatalf("another principal's refusal: %+v", r)
 	}
 }

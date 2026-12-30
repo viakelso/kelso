@@ -720,8 +720,8 @@ func (s *Service) spendConfirm(ctx context.Context, id, purpose string, now time
 	return ch, err
 }
 
-// failed records a failed attempt for the client's address (rate limit) and, within the cap, an audit entry, and
-// returns the one public refusal. An internal error is returned as such.
+// failed records a failed attempt for the client's address (rate limit) and, within the cap, an audit entry, also when
+// the client has gone, and returns the one public refusal. An internal error is returned as such.
 func (s *Service) failed(ctx context.Context, c core.ClientInfo, reason, passkey string, cause error) error {
 	if cause != nil && kelsoCode(cause) == problem.Internal {
 		return cause
@@ -731,6 +731,8 @@ func (s *Service) failed(ctx context.Context, c core.ClientInfo, reason, passkey
 		if passkey != "" {
 			fields["passkey"] = passkey
 		}
+		ctx, cancel := audit.Detached(ctx)
+		defer cancel()
 		_ = s.tx(ctx, func(q *store.Queries) error {
 			return s.audit(ctx, q, core.AuditAuth, EventAssertionFailed, fields)
 		})

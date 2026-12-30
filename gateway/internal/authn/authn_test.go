@@ -784,6 +784,17 @@ func TestFailedAttemptsAreRateLimited(t *testing.T) {
 	}
 }
 
+// A refused ceremony is logged also when the client hung up before the entry was written.
+func TestFailureIsLoggedWhenTheClientIsGone(t *testing.T) {
+	w := newWorld(t)
+	ctx, leave := context.WithCancel(w.ctx)
+	leave()
+	code(t, w.svc.Failed(ctx, core.ClientInfo{RemoteAddr: "203.0.113.1"}, "challenge"), problem.Unauthenticated)
+	if n := len(w.events(authn.EventAssertionFailed)); n != 1 {
+		t.Fatalf("%d failure entries", n)
+	}
+}
+
 func TestBrowserRequestChecks(t *testing.T) {
 	w := newWorld(t)
 	c := w.mustEnrol().Cookie

@@ -173,7 +173,8 @@ func (s *Service) discovery(ctx context.Context, p Provider) (Discovery, error) 
 	return doc, nil
 }
 
-// logHostsChanged appends upstream.hosts_changed (result refused), at most once per discoveryTTL per provider.
+// logHostsChanged appends upstream.hosts_changed (result refused), at most once per discoveryTTL per provider, also when
+// the caller has gone: the refusal wouldn't be logged again before that.
 func (s *Service) logHostsChanged(ctx context.Context, p Provider, hosts []string) {
 	now := s.now()
 	s.mu.Lock()
@@ -184,6 +185,8 @@ func (s *Service) logHostsChanged(ctx context.Context, p Provider, hosts []strin
 	}
 	s.changed[p.ID] = now
 	s.mu.Unlock()
+	ctx, cancel := audit.Detached(ctx)
+	defer cancel()
 	err := s.tx(ctx, func(q *store.Queries) error {
 		return s.audit(ctx, q, core.AuditAdmin, audit.EventUpstreamHostsChanged, map[string]any{
 			"idp": string(p.ID), "iss": p.Issuer, "hosts": hosts, "pinned": p.Hosts, "result": "refused"})

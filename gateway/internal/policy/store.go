@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -129,8 +130,10 @@ func (s *Store) recordingRefusals(tx TxRunner) TxRunner {
 	}
 }
 
-// record appends r's audit entry in a transaction of its own and returns r's error.
+// record appends r's audit entry in a transaction of its own, also when the caller has gone, and returns r's error.
 func (s *Store) record(ctx context.Context, tx TxRunner, wsp core.WorkspaceID, r *refusal) error {
+	ctx, cancel := audit.Detached(ctx)
+	defer cancel()
 	if aerr := tx(ctx, wsp, func(q *store.Queries) error {
 		return s.appendAudit(ctx, q, wsp, r.event, r.by, r.fields)
 	}); aerr != nil {

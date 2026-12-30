@@ -77,6 +77,8 @@ type env struct {
 	// after runs once, after the next transaction of the two-person service ends: another request landing between
 	// two of its transactions.
 	after func()
+	// refused runs after each transaction of the policy store that failed.
+	refused func()
 
 	a    core.Principal
 	aKey *webauthntest.Key
@@ -131,7 +133,13 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.pol = policy.NewStore(policy.StoreConfig{WithWorkspace: st.WithWorkspace, Clock: clock, Audit: storedRefusals{e.audit}, Gate: e.tp})
+	e.pol = policy.NewStore(policy.StoreConfig{WithWorkspace: func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
+		err := st.WithWorkspace(ctx, wsp, fn)
+		if err != nil && e.refused != nil {
+			e.refused()
+		}
+		return err
+	}, Clock: clock, Audit: storedRefusals{e.audit}, Gate: e.tp})
 	e.tp.Use(e.appr, e.pol)
 	e.teams, err = teamsvc.New(teamsvc.Config{Store: st, Identity: idn, Audit: e.audit, Clock: clock, TwoPerson: e.tp, Reassigner: e.appr})
 	if err != nil {
@@ -264,7 +272,7 @@ func (e *env) execute(id core.ApprovalID) error {
 	if err != nil {
 		res = core.ExecutionResult{Status: core.ApprovalFailed, Code: string(kelso.CodeOf(err))}
 	}
-	if ferr := e.appr.Finish(e.ctx, e.wsp, id, res); ferr != nil {
+	if ferr := e.appr.Finish(context.WithoutCancel(e.ctx), e.wsp, id, res); ferr != nil {
 		e.t.Fatal(ferr)
 	}
 	return err
@@ -1075,7 +1083,17 @@ func TestHeldOwnerWideningCoversOnlyWhatWasConfirmed(t *testing.T) {
 	if _, err := e.approve(b, bKey, h.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.execute(h.ID); kelso.CodeOf(err) != problem.PersonalConnection || !strings.Contains(err.Error(), "my-mail") {
+	// The caller goes away as the refused transaction ends: neither that nor the rollback keeps the refusal out of the log.
+	was := e.ctx
+	ctx, leave := context.WithCancel(was)
+	defer leave()
+	e.ctx, e.refused = ctx, leave
+	err = e.execute(h.ID)
+	e.ctx, e.refused = was, nil
+	if ctx.Err() == nil {
+		t.Fatal("the activation was not refused in its transaction")
+	}
+	if kelso.CodeOf(err) != problem.PersonalConnection || !strings.Contains(err.Error(), "my-mail") {
 		t.Fatalf("the run widens %s, which the owner didn't confirm: %v", later, err)
 	}
 	if e.active() != narrow {

@@ -256,7 +256,8 @@ func (s *Service) Refused(ctx context.Context, res upstream.Result, err error) e
 	return s.failed(ctx, res, r)
 }
 
-// failed appends confirm.failed for a refused confirmation and returns the refusal's problem.
+// failed appends confirm.failed for a refused confirmation, also when the caller has gone, and returns the refusal's
+// problem.
 func (s *Service) failed(ctx context.Context, res upstream.Result, r *refusal) error {
 	if r.cause != nil {
 		return r.cause
@@ -269,6 +270,8 @@ func (s *Service) failed(ctx context.Context, res upstream.Result, r *refusal) e
 	if res.Subject != "" {
 		f["iss"], f["sub"] = res.Issuer, res.Subject
 	}
+	ctx, cancel := audit.Detached(ctx)
+	defer cancel()
 	if err := s.tx(ctx, func(q *store.Queries) error {
 		return s.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: s.cfg.Workspace, Kind: core.AuditAuth,
 			Event: audit.EventConfirmFailed, Time: s.now(), Fields: f})
