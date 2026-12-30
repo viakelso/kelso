@@ -172,7 +172,11 @@ func TestClaimAndDecide(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Claim(e.ctx, e.wsp, v.ID, "00"+v.Digest[2:], core.PrincipalID(e.owner), ""); code(err) != problem.Conflict {
+	wrong := "0" + v.Digest[1:]
+	if wrong == v.Digest {
+		wrong = "1" + v.Digest[1:]
+	}
+	if _, err := e.svc.Claim(e.ctx, e.wsp, v.ID, wrong, core.PrincipalID(e.owner), ""); code(err) != problem.Conflict {
 		t.Fatalf("wrong digest: %v", err)
 	}
 	c, err := e.svc.Claim(e.ctx, e.wsp, v.ID, v.Digest, core.PrincipalID(e.owner), "")

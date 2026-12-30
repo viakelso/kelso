@@ -622,6 +622,12 @@ func TestPaginationSealedCursors(t *testing.T) {
 		t.Fatalf("page 3 = %+v", p3)
 	}
 
+	tampered := []byte(p1.Next) // one character differs for certain; a fixed ending could be the one it already has
+	if i := len(tampered) - 5; tampered[i] != 'A' {
+		tampered[i] = 'A'
+	} else {
+		tampered[i] = 'B'
+	}
 	replays := map[string]struct {
 		ctx kit.Ctx
 		op  kit.AnyOp
@@ -632,7 +638,7 @@ func TestPaginationSealedCursors(t *testing.T) {
 		"other connection": {sealingCtx{&testCtx{Context: ctx.Context, op: mThingList, conn: kit.Connection{ID: "con_other"}}, sealer}, thingList, `{"owner":"acme","cursor":"` + p1.Next + `"}`},
 		"other key":        {sealingCtx{newCtx(mThingList, nil), newSealer(t)}, thingList, `{"owner":"acme","cursor":"` + p1.Next + `"}`},
 		"other version":    {ctx, withVersion(thingList, 2), `{"owner":"acme","cursor":"` + p1.Next + `"}`},
-		"tampered":         {ctx, thingList, `{"owner":"acme","cursor":"` + p1.Next[:len(p1.Next)-2] + `AA"}`},
+		"tampered":         {ctx, thingList, `{"owner":"acme","cursor":"` + string(tampered) + `"}`},
 		"not sealed":       {ctx, thingList, `{"owner":"acme","cursor":"2"}`},
 		"bad base64":       {ctx, thingList, `{"owner":"acme","cursor":"kc1.***"}`},
 		"too long":         {ctx, thingList, `{"owner":"acme","cursor":"kc1.` + strings.Repeat("A", kit.MaxCursorLen) + `"}`},

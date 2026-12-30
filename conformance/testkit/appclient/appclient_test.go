@@ -199,6 +199,12 @@ func TestVerifyAssertionRefuses(t *testing.T) {
 	other, _ := New("https://gw.test", "", nil)
 	other.ClientID = "app_x"
 	as, _ := app.Assertion()
+	tampered := []byte(as) // one character differs for certain; a fixed ending could be the one it already has
+	if i := len(tampered) - 5; tampered[i] != 'A' {
+		tampered[i] = 'A'
+	} else {
+		tampered[i] = 'B'
+	}
 	now := time.Now()
 	for name, tc := range map[string]struct {
 		jwks         json.RawMessage
@@ -209,7 +215,7 @@ func TestVerifyAssertionRefuses(t *testing.T) {
 		"other cid":   {app.JWKS(), as, "app_y", "https://gw.test", now},
 		"other aud":   {app.JWKS(), as, "app_x", "https://other", now},
 		"expired":     {app.JWKS(), as, "app_x", "https://gw.test", now.Add(2 * time.Minute)},
-		"tampered":    {app.JWKS(), as[:len(as)-4] + "AAAA", "app_x", "https://gw.test", now},
+		"tampered":    {app.JWKS(), string(tampered), "app_x", "https://gw.test", now},
 		"not a JWS":   {app.JWKS(), "x.y", "app_x", "https://gw.test", now},
 		"garbage b64": {app.JWKS(), "!!.!!.!!", "app_x", "https://gw.test", now},
 	} {
