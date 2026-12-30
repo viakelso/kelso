@@ -89,6 +89,7 @@ type Manager struct {
 
 type pendingAuth struct {
 	con, slot, source string
+	rec               brokerlocal.ConnectionRecord // as Begin read it: the sign-in is for this destination only
 	verifier          string
 	scopes            []string
 	expires           time.Time
@@ -193,13 +194,18 @@ func (m *Manager) Begin(ctx context.Context, con, slot string, scopes []string, 
 		}
 		return m.beginMCP(ctx, rec, mf, slot, scopes, source)
 	}
-	_, mf, o, err := m.lookup(con, slot)
+	rec, mf, o, err := m.lookup(con, slot)
 	if err != nil {
 		return Begun{}, err
 	}
 	variant, o, ok := chooseVariant(mf.Manifest, variant, scopes, o) // token_at.go
 	if !ok {
 		return Begun{}, refusal(grant.RefusalRequestMismatch, "no such OAuth variant")
+	}
+	if !manifest.OAuthInFence(o, rec.Fence) {
+		// Refused before the person is sent anywhere: the code couldn't be exchanged (tokenRequest checks again).
+		return Begun{}, refusal(grant.RefusalFenceViolation, "this connection's fence has no such sign-in: it is for another "+
+			"host, or the connection needs a refresh")
 	}
 	clientID, ok := m.appClientID(con)
 	if !ok {
@@ -253,7 +259,7 @@ func (m *Manager) Begin(ctx context.Context, con, slot string, scopes []string, 
 	}
 	au.RawQuery = q.Encode()
 	if err := m.addPending(st, pendingAuth{con: con, slot: slot, source: source, verifier: verifier, scopes: scopes,
-		variant: variant, redirect: redirect}, nil); err != nil {
+		variant: variant, redirect: redirect, rec: rec}, nil); err != nil {
 		return Begun{}, err
 	}
 	return Begun{AuthorizeURL: au.String(), State: st, ClientID: clientID, Scopes: scopes}, nil
@@ -403,6 +409,12 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 		// The manifest changed between Begin and Complete and lost the variant: nothing to exchange the code for.
 		return state.Committed{}, refusal(grant.RefusalRequestMismatch, "the OAuth variant is gone from the manifest")
 	}
+	if !manifest.OAuthInFence(o, rec.Fence) {
+		return state.Committed{}, refusal(grant.RefusalFenceViolation, "token url")
+	}
+	if !state.SameDestination(p.rec, rec) {
+		return state.Committed{}, refusal(grant.RefusalRequestMismatch, "the connection changed since the sign-in began: start again")
+	}
 	a, err := m.app(ctx, con)
 	if err != nil {
 		return state.Committed{}, err
@@ -424,6 +436,9 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 		return state.Committed{}, refusal(grant.RefusalRequestMismatch, "the token holds scopes beyond the "+
 			"variant ("+strings.Join(extra, ", ")+"); revoke the app's access for this user at the service, then sign in again")
 	}
+	if o.RefreshRedirectURI {
+		is.tokens.Redirect = p.redirect
+	}
 	secret, err := EncodeTokens(is.tokens)
 	if err != nil {
 		return state.Committed{}, refusal(grant.RefusalUpstreamError, "token answer")
@@ -434,7 +449,7 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 		scopes = p.scopes
 	}
 	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: con, Slot: slot, Kind: store.KindOAuth2,
-		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Source: p.source})
+		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Source: p.source, Record: &p.rec})
 	if err != nil {
 		return state.Committed{}, refusal(grantCode(err), "")
 	}
@@ -487,7 +502,8 @@ func grantCode(err error) string {
 		return grant.RefusalAccountProbeFailed
 	case brokerlocal.CodeAppSecretLocalOnly:
 		return grant.RefusalLocalOnly
-	case grant.RefusalConnectionUnknown, grant.RefusalStoreUnavailable, grant.RefusalChangeRequired:
+	case grant.RefusalConnectionUnknown, grant.RefusalStoreUnavailable, grant.RefusalChangeRequired,
+		grant.RefusalRequestMismatch:
 		return c
 	}
 	return grant.RefusalStoreUnavailable

@@ -53,6 +53,8 @@ type fakeProber struct {
 	hold    bool
 	entered chan struct{}
 	release chan struct{}
+	during  func()   // runs inside a probe: what happens elsewhere meanwhile
+	hosts   []string // the host of each probe's default fence
 }
 
 func (p *fakeProber) set(secret, account string) {
@@ -63,6 +65,15 @@ func (p *fakeProber) set(secret, account string) {
 
 func (p *fakeProber) Probe(_ context.Context, req state.ProbeRequest) (state.Account, error) {
 	p.mu.Lock()
+	if f := req.Record.Fence[brokerlocal.SlotDefault]; len(f) > 0 {
+		p.hosts = append(p.hosts, f[0].Host)
+	}
+	if during := p.during; during != nil {
+		p.during = nil
+		p.mu.Unlock()
+		during()
+		p.mu.Lock()
+	}
 	if p.hold {
 		entered, release := p.entered, p.release
 		p.mu.Unlock()

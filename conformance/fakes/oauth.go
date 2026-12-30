@@ -52,6 +52,8 @@ type Client struct {
 	// NoScopes: the service has no scopes. A scope parameter is refused, a token gets everything in Scopes (what the app
 	// may do is set at the service) and the token answer names no scope (Notion).
 	NoScopes bool
+	// RefreshRedirect: a renewal must name the redirect URI of the authorization request, as GitLab documents.
+	RefreshRedirect bool
 }
 
 // Fixture clients. Confidential ones have canary secrets.
@@ -73,6 +75,10 @@ var (
 	// NotionClient's endpoints are Notion's own (NotionAuthorizePath, NotionTokenPath). Its tokens name no lifetime.
 	NotionClient = Client{ID: "kelso-test-notion", Secret: canary.ClientSecret("notion"), Service: ServiceNotion,
 		Scopes: notionCapabilities, Account: NotionBotID, JSONBody: true, NoScopes: true}
+	// GitLabClient's endpoints are GitLab.com's own (GitLab.handler).
+	GitLabClient = Client{ID: "kelso-test-gitlab", Secret: canary.ClientSecret("gitlab"), Service: ServiceGitLab,
+		Scopes: []string{GitLabScopeAPI, GitLabScopeReadAPI}, RequirePKCE: true, Account: GitLabUsername,
+		RefreshRedirect: true}
 	PublicClient = Client{ID: "kelso-test-public", Service: ServiceGitHub, Scopes: []string{"repo"}, RequirePKCE: true, Account: GitHubLogin}
 )
 
@@ -114,13 +120,14 @@ type authCode struct {
 type refreshToken struct {
 	client, account string
 	scopes          []string
+	redirect        string // the authorization request's redirect URI
 	used            bool
 }
 
 func newOAuthServer(t *Tokens) *OAuthServer {
 	s := &OAuthServer{tokens: t, clients: map[string]Client{}, codes: map[string]*authCode{}, refresh: map[string]*refreshToken{},
 		grantOnly: map[string][]string{}, AccessTTL: time.Hour, CodeTTL: time.Minute}
-	for _, c := range []Client{GitHubClient, SlackClient, SlackUserClient, GoogleClient, NotionClient, PublicClient} {
+	for _, c := range []Client{GitHubClient, SlackClient, SlackUserClient, GoogleClient, GitLabClient, NotionClient, PublicClient} {
 		s.clients[c.ID] = c
 	}
 	return s
@@ -337,6 +344,7 @@ func (s *OAuthServer) token(w http.ResponseWriter, r *http.Request) {
 		ac.issued = append(ac.issued, at)
 		if rt != "" {
 			ac.issued = append(ac.issued, rt)
+			s.refresh[rt].redirect = ac.redirect
 		}
 		s.respond(w, c, at, rt, ac.account, ac.scopes)
 	case "refresh_token":
@@ -345,8 +353,15 @@ func (s *OAuthServer) token(w http.ResponseWriter, r *http.Request) {
 			oauthError(w, http.StatusBadRequest, "invalid_grant", "unknown, used or revoked refresh token")
 			return
 		}
+		if c.RefreshRedirect && f.Get("redirect_uri") != old.redirect {
+			oauthError(w, http.StatusBadRequest, "invalid_grant", "redirect_uri mismatch")
+			return
+		}
 		old.used = true
 		at, rt := s.issue(c, old.account, old.scopes)
+		if rt != "" {
+			s.refresh[rt].redirect = old.redirect
+		}
 		s.respond(w, c, at, rt, old.account, old.scopes)
 	default:
 		oauthError(w, http.StatusBadRequest, "unsupported_grant_type", "")

@@ -105,18 +105,29 @@ func TestCatalog(t *testing.T) {
 }
 
 // TestManifestShape: the host comes from config, so a connection can only be set up by the broker's local operator;
-// the fence holds the API only (the REST root and, since 1.4.0, the GraphQL URL); there is no OAuth variant (a GitLab.com token must never be sent to another host).
+// the default slot's fence holds the API only (the REST root and, since 1.4.0, the GraphQL URL). A GitLab.com token must
+// never be sent to another host: every OAuth variant signs in at gitlab.com, and only a connection to gitlab.com holds
+// its token URL.
 func TestManifestShape(t *testing.T) {
 	m := loadManifest(t)
 	if !manifest.TakesConfig(m) || len(m.Config) != 2 || m.Config[0].Name != "host" || m.Config[1].Name != "max_items" {
 		t.Errorf("config %+v", m.Config)
 	}
-	if got := m.Fence["default"]; len(m.Fence) != 1 || !slices.Equal(got, []string{"https://{config.host}/api/v4/", "https://{config.host}/api/graphql"}) {
+	if got := m.Fence["default"]; len(m.Fence) != 2 || !slices.Equal(got, []string{"https://{config.host}/api/v4/", "https://{config.host}/api/graphql"}) {
 		t.Errorf("fence %v", m.Fence)
 	}
 	for _, v := range m.Auth.Variants {
-		if v.Kind == manifest.AuthOAuth2 {
-			t.Errorf("variant %s is OAuth", v.ID)
+		if v.Kind != manifest.AuthOAuth2 {
+			continue
+		}
+		if !strings.HasPrefix(v.OAuth.AuthorizeURL, "https://gitlab.com/") || !strings.HasPrefix(v.OAuth.TokenURL, "https://gitlab.com/") {
+			t.Errorf("variant %s signs in at %s and %s", v.ID, v.OAuth.AuthorizeURL, v.OAuth.TokenURL)
+		}
+		for host, want := range map[string]bool{"gitlab.com": true, "gitlab.example.com": false, "gitlab.com.example.com": false} {
+			fence, err := manifest.ResolveFence(m, map[string]string{"host": host})
+			if err != nil || manifest.OAuthInFence(v.OAuth, fence) != want {
+				t.Errorf("variant %s on %s: usable %v, want %v (%v)", v.ID, host, !want, want, err)
+			}
 		}
 	}
 	if m.Partitions == nil || m.Partitions.Field != "project" {

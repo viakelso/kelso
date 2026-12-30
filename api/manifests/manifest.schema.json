@@ -132,6 +132,10 @@
                       "form",
                       "json"
                     ]
+                  },
+                  "refresh_redirect_uri": {
+                    "type": "boolean",
+                    "description": "a renewal names the authorization request's redirect_uri again (GitLab)"
                   }
                 },
                 "required": [

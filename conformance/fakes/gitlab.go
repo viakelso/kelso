@@ -32,6 +32,7 @@ import (
 // a body of nothing but commands answers 202 with no note.
 type GitLab struct {
 	tokens *Tokens
+	oauth  *OAuthServer
 
 	mu       sync.Mutex
 	users    map[string]GLUser // username → user
@@ -204,11 +205,14 @@ type glProjectState struct {
 // HostGitLab is the fake GitLab host: the API is under /api/v4, as on GitLab.com.
 const HostGitLab = "gitlab.com"
 
+// GitLabTokenPath is GitLab's OAuth token endpoint.
+const GitLabTokenPath = "/oauth/token"
+
 func init() { Hosts = append(Hosts, HostGitLab) }
 
 // newGitLab returns the fake with its fixtures and its change script on clk.
-func newGitLab(t *Tokens, clk *clock.Fake) *GitLab {
-	g := &GitLab{tokens: t, users: map[string]GLUser{}, projects: map[int64]*glProjectState{}, nextID: 9100000, nextTodo: 8000}
+func newGitLab(t *Tokens, o *OAuthServer, clk *clock.Fake) *GitLab {
+	g := &GitLab{tokens: t, oauth: o, users: map[string]GLUser{}, projects: map[int64]*glProjectState{}, nextID: 9100000, nextTodo: 8000}
 	g.Script = NewScript(clk, g.scriptAuth)
 	g.Script.Apply = g.apply
 	t.mu.Lock()
@@ -391,6 +395,8 @@ func (g *GitLab) addNote(ps *glProjectState, it *GLIssue, body string, author GL
 
 func (g *GitLab) handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /oauth/authorize", g.oauth.authorize)
+	mux.HandleFunc("POST "+GitLabTokenPath, g.oauth.token)
 	mux.HandleFunc("GET /api/v4/user", g.auth(g.getUser))
 	mux.HandleFunc("GET /api/v4/projects", g.auth(g.listProjects))
 	mux.HandleFunc("GET /api/v4/projects/{project}", g.auth(g.project(g.getProject)))

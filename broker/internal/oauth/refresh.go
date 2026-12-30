@@ -222,6 +222,7 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 	if len(next.Refresh) == 0 { // the server keeps the refresh token (Google)
 		next.Refresh = append([]byte(nil), old.Refresh...)
 	}
+	next.Redirect = old.Redirect
 	if old.Client != nil {
 		c := *old.Client
 		c.Secret = slices.Clone(c.Secret)
@@ -275,6 +276,9 @@ func (m *Manager) renew(ctx context.Context, con, slot string, old Tokens) (issu
 	rec, mf, o, err := m.lookup(con, slot)
 	if err != nil {
 		return issued{}, err
+	}
+	if o.RefreshRedirectURI && old.Redirect != "" {
+		form.Set("redirect_uri", old.Redirect)
 	}
 	a, err := m.app(ctx, con)
 	if err != nil {

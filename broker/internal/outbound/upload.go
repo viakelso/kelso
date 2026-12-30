@@ -85,7 +85,7 @@ func (o *Outbound) Upload(ctx context.Context, c verify.UploadCall) (*verify.Res
 	req.Header.Set("User-Agent", o.c.userAgent())
 	var injected [][]byte
 	if service {
-		cred, err := o.credential(ctx, c.Record.ID, c.Slot)
+		cred, err := o.credential(ctx, c.Record, c.Slot)
 		if err != nil {
 			return nil, credentialFailure(err)
 		}

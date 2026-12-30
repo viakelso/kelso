@@ -14,6 +14,44 @@
           "name": "Authorization",
           "scheme": "Bearer"
         },
+        "id": "oauth_app",
+        "kind": "oauth2",
+        "oauth": {
+          "authorize_url": "https://gitlab.com/oauth/authorize",
+          "client_auth": "post",
+          "pkce": "S256",
+          "refresh": true,
+          "refresh_redirect_uri": true,
+          "scopes": [
+            "api"
+          ],
+          "token_url": "https://gitlab.com/oauth/token"
+        }
+      },
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "oauth_app_read",
+        "kind": "oauth2",
+        "oauth": {
+          "authorize_url": "https://gitlab.com/oauth/authorize",
+          "client_auth": "post",
+          "pkce": "S256",
+          "refresh": true,
+          "refresh_redirect_uri": true,
+          "scopes": [
+            "read_api"
+          ],
+          "token_url": "https://gitlab.com/oauth/token"
+        }
+      },
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
         "id": "token",
         "kind": "bearer"
       }
@@ -40,6 +78,9 @@
     "default": [
       "https://{config.host}/api/v4/",
       "https://{config.host}/api/graphql"
+    ],
+    "oauth": [
+      "https://{config.host}/oauth/token"
     ]
   },
   "files": {
@@ -2103,7 +2144,7 @@
     ]
   },
   "title": "GitLab",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "watches": {
     "gitlab.issue.changed": {
       "cadence": {

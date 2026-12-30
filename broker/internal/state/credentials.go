@@ -3,6 +3,8 @@ package state
 import (
 	"context"
 	"errors"
+	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -43,10 +45,24 @@ type Commit struct {
 	// fails with a store.ErrVersionConflict ChangeError if the slot holds another version by then. When nil, the
 	// version is read before the probe, so a concurrent commit during the probe still conflicts.
 	Expect *uint32
+	// Record, when set, is the connection's record as the caller read it when the credential was asked for (a sign-in
+	// that began, a sealed token that was held). The commit is refused (request_mismatch) once the connection has
+	// another destination (SameDestination), so the credential is neither tried nor stored for a host it isn't for.
+	Record *brokerlocal.ConnectionRecord
 	// AccountChecked says the credential is an MCP sign-in whose account the broker checked against the
 	// connection's (mcp.identity; oauth completeMCP). A credential for the MCP server's slot of a manifest that sets
 	// mcp.identity is refused without it: a pasted token can't be checked.
 	AccountChecked bool
+}
+
+// SameDestination reports whether a and b send a credential to the same places: the same connector and major with the
+// same config and fence.
+func SameDestination(a, b brokerlocal.ConnectionRecord) bool {
+	return a.Connector == b.Connector && a.Major == b.Major && maps.Equal(a.Config, b.Config) && reflect.DeepEqual(a.Fence, b.Fence)
+}
+
+func destinationChanged() *ChangeError {
+	return refuse(grant.RefusalRequestMismatch, "the connection's host or fence changed meanwhile: start again")
 }
 
 // Committed is what may be reported about a committed credential: metadata only.
@@ -104,6 +120,9 @@ func (s *State) commit(ctx context.Context, c Commit) (Committed, error) {
 	}
 	if !ok {
 		return Committed{}, refuse(grant.RefusalConnectionUnknown, "")
+	}
+	if c.Record != nil && !SameDestination(*c.Record, rec) {
+		return Committed{}, destinationChanged()
 	}
 	if !slices.Contains(rec.Slots, c.Slot) {
 		return Committed{}, refuse(brokerlocal.CodeInvalidObject, "slot")
@@ -194,6 +213,9 @@ func (s *State) store(ctx context.Context, rec brokerlocal.ConnectionRecord, c C
 		}
 		if !ok {
 			return refuse(grant.RefusalConnectionUnknown, "")
+		}
+		if !SameDestination(rec, cur) { // rec is what the probe used
+			return destinationChanged()
 		}
 		if !slices.Contains(cur.Slots, c.Slot) {
 			return refuse(brokerlocal.CodeInvalidObject, "slot")
@@ -300,12 +322,13 @@ func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.C
 		if !ok {
 			return nil, &grant.Error{Code: grant.RefusalChangeRequired, Reason: "no held change for this grant"}
 		}
-		c := Commit{Connection: g.Con, Slot: slot, Kind: store.KindToken, Source: SourceTunnel, ChangeID: a.GetChangeId()}
+		c := Commit{Connection: g.Con, Slot: slot, Kind: store.KindToken, Source: SourceTunnel, ChangeID: a.GetChangeId(),
+			Record: &pc.rec}
 		if s.sealing == nil {
 			s.reportCredential(c, Committed{}, refuse(brokerlocal.CodeSealMismatch, ""))
 			return nil, &grant.Error{Code: grant.RefusalSealMismatch}
 		}
-		secret, err := hpke.Open(s.sealing, s.workspace, s.broker, pc.con, pc.slot, pc.sealed)
+		secret, err := hpke.Open(s.sealing, s.workspace, s.broker, pc.rec.ID, pc.slot, pc.sealed)
 		if err != nil {
 			s.reportCredential(c, Committed{}, refuse(brokerlocal.CodeSealMismatch, ""))
 			return nil, &grant.Error{Code: grant.RefusalSealMismatch}
@@ -418,6 +441,12 @@ func (s *State) Check(ctx context.Context, con, slot string) (Committed, error) 
 		}
 	}
 	defer clear(cred.Secret)
+	// The connection can move while the credential is renewed, and then hold another host's: don't try that here.
+	if now, ok, err := s.Record(con); err != nil {
+		return Committed{}, refuse(grant.RefusalStoreUnavailable, "")
+	} else if !ok || !SameDestination(rec, now) {
+		return Committed{}, destinationChanged()
+	}
 	req := ProbeRequest{Record: rec, Manifest: m.Manifest, Slot: slot, Kind: cred.Kind, Secret: cred.Secret,
 		Scopes: cred.Scopes}
 	if st, ok := SocketSlot(m.Manifest, slot); ok {

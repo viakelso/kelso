@@ -120,6 +120,9 @@ type OAuth struct {
 	// TokenBody is how a token request carries its parameters: TokenBodyForm (the default, RFC 6749) or TokenBodyJSON,
 	// one JSON object of strings (Notion).
 	TokenBody string `json:"token_body,omitempty"`
+	// RefreshRedirectURI: a renewal names the authorization request's redirect_uri again, which RFC 6749 leaves out
+	// and GitLab documents.
+	RefreshRedirectURI bool `json:"refresh_redirect_uri,omitempty"`
 }
 
 // OAuth scope parameters and token locations (OAuth.ScopeParam, OAuth.TokenAt).

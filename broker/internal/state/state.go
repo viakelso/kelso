@@ -240,7 +240,7 @@ func (b *bucket) take(now time.Time) bool {
 }
 
 type pendingCredential struct {
-	con     string
+	rec     brokerlocal.ConnectionRecord // as it was when the change was held
 	slot    string
 	sealed  []byte
 	expires time.Time

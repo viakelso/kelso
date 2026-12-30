@@ -1027,8 +1027,8 @@ first, as usual.
   an OAuth token holds the scopes it was granted: an existing connection gets the new entries when an owner
   refreshes it (`REFRESH`, [09 Connector updates](09-connectors.md#connector-updates)) and the new scopes when it
   signs in again. Until then its requests to the new roots are refused at step 10 (`fence`).
-  notion 1.12.0 added an OAuth variant in the same way: a connection made before it has neither the `app` slot nor
-  the token endpoint in its fence, so it can't start that sign-in until an owner refreshes it.
+  notion 1.12.0 and gitlab 1.13.0 added OAuth variants in the same way: a connection made before them has neither the
+  `app` slot nor the token endpoint in its fence, so it can't start that sign-in until an owner refreshes it.
 - **Connection records pin `connector` and `major`**, not the minor. The broker checks routes against its newest
   manifest of that major. Upgrading a broker within a major therefore needs no change to records, and it isn't a
   widening of broker-local state: the release that adds a route is itself reviewed and signed.

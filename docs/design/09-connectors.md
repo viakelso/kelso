@@ -154,6 +154,21 @@ without scopes: the authorization request then has no scope parameter, and `scop
 `oauth_scopes`); without it an empty list is refused, so a forgotten one can't pass. The manifest's fixed headers go to
 the variant's token endpoint too, but not to the authorization server an MCP server names.
 
+**A sign-in at one host.** A connector whose fence takes its host from the connection's config can offer OAuth at one
+well-known host: the variant's URLs name that host (`https://gitlab.com/oauth/token`), and the `oauth` fence entry
+takes the config (`https://{config.host}/oauth/token`). Only a connection to that host then has the token URL in its
+fence. For any other, `oauth.begin` is refused with `fence_violation` before the person is sent anywhere, and the setup
+page leaves the variant out. The token can't leave the host later either: the tunnel can't change a connection's host,
+and the broker's local operator can't while a sign-in is stored in a slot whose host would change. A change made while
+a sign-in is under way ends it: the broker keeps the record the sign-in began with, tries the new token only there, and
+stores it only if the connection still has the same config and fence (`request_mismatch` otherwise). The same holds for
+every credential, a pasted or sealed token included, from the moment the broker holds it until it is stored, and a call
+that waits for a renewal is refused (`fence_violation`) if its host is gone from the fence by then.
+Lint: the token URL is an exact entry of the `oauth` fence, filled with a well-known host.
+
+`refresh_redirect_uri: true` is for a service whose renewals must name the authorization request's `redirect_uri` again
+(GitLab documents it): the broker keeps that URI with the tokens, since the gateway's own can change after the sign-in.
+
 **Pasted tokens and several token variants.** A pasted token (`credential set`, or sealed from the admin) records no
 variant. The broker injects it as the first variant other than oauth2 that can carry it (`manifest.PastedVariant`),
 and a `basic` variant carries only `user-id:password` (RFC 7617). So Jira's two token variants are told apart by the
