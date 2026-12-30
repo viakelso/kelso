@@ -135,7 +135,8 @@ func TestALateFinishKeepsTheNewerRecord(t *testing.T) {
 }
 
 // If the gateway can't store what the broker changed, the entry still says that the broker did, and the state stays as it
-// was: never one without the other as if all were well.
+// was: never one without the other as if all were well. The caller learns that the change may have been made, whatever
+// step failed.
 func TestAnUnfinishedBrokerChangeIsAudited(t *testing.T) {
 	for _, c := range connectionChanges {
 		t.Run(c.event, func(t *testing.T) {
@@ -154,8 +155,8 @@ func TestAnUnfinishedBrokerChangeIsAudited(t *testing.T) {
 				})
 				before = w.row(id)
 			})
-			if err == nil {
-				t.Error("the caller got no error")
+			if kelso.CodeOf(err) != problem.UnknownOutcome {
+				t.Errorf("the caller got %v", err)
 			}
 			if after := w.row(id); !bytes.Equal(after.Record, before.Record) || after.ConnectorVersion != before.ConnectorVersion || after.Status != before.Status {
 				t.Errorf("the state changed: %+v", after)
@@ -209,6 +210,20 @@ func TestABrokerChangeWithoutAnEntryIsCounted(t *testing.T) {
 	}
 }
 
+// The gateway keeps no copy of the broker's settings: without the entry nothing here tells of the change, so the caller
+// must learn that it may have been made.
+func TestBrokerSettingsWithoutAnEntry(t *testing.T) {
+	w := newConfirmWorldWith(t, func(cfg *admin.Config) {
+		cfg.Audit, cfg.Log = failingLog{AuditLog: cfg.Audit, event: "broker.settings_narrowed"}, slog.New(slog.DiscardHandler)
+	})
+	_, err := w.admin.NarrowBrokerSettings(w.as(), gen.NarrowBrokerSettingsRequestObject{Broker: string(w.broker.brk),
+		Body: &gen.BrokerSettings{MaxInflight: 4, CreationCap: gen.Ceiling{Access: gen.CeilingAccessRead, Ops: []string{"*"},
+			Raw: gen.CeilingRawDeny, Mcp: gen.CeilingMcpDeny}}})
+	if w.broker.settings != 1 || kelso.CodeOf(err) != problem.UnknownOutcome {
+		t.Errorf("%d changes at the broker, error %v", w.broker.settings, err)
+	}
+}
+
 // A connection that is disabled on the broker's host, or removed here, while its creation finishes stays that way.
 func TestALateCreationReactivatesNothing(t *testing.T) {
 	created := connectionChanges[1]
@@ -228,7 +243,7 @@ func TestALateCreationReactivatesNothing(t *testing.T) {
 		id, got, err := w.change(created, func(id string) {
 			w.q(func(q *store.Queries) error { return q.ConnectionRemove(w.ctx, w.clock.Now(), string(w.wsp), id) })
 		})
-		if row := w.row(id); err == nil || row.Status != "removed" {
+		if row := w.row(id); kelso.CodeOf(err) != problem.UnknownOutcome || row.Status != "removed" { // never the gateway's own not_found
 			t.Errorf("%v, status %s", err, row.Status)
 		}
 		if len(got) != 1 || got[0].Fields["outcome"] != "unfinished" {

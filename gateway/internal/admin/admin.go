@@ -151,7 +151,7 @@ func (a *Admin) recordRan(ctx context.Context, fn func(ctx context.Context, q *s
 // finish runs fn, which stores what a broker has already changed and audits event in the same transaction, also when the
 // caller has gone. If fn fails, the entry is written alone with the outcome unfinished: the broker made the change, and
 // the gateway doesn't show it. When that fails too, or fn gets no turn to run, the entry is counted as lost (audit.Ran)
-// and the state isn't stored: the caller gets unknown_outcome. Otherwise the error is fn's.
+// and the state isn't stored. The caller gets unknown_outcome for every failure (unrecorded).
 func (a *Admin) finish(ctx context.Context, event string, by core.PrincipalID, fields map[string]any, fn func(ctx context.Context) error) error {
 	var failed error
 	lost := audit.Ran(ctx, a.cfg.Workspace, core.AuditAdmin, func(ctx context.Context) error {
@@ -163,14 +163,15 @@ func (a *Admin) finish(ctx context.Context, event string, by core.PrincipalID, f
 		f["outcome"] = "unfinished"
 		return a.tx(ctx, func(q *store.Queries) error { return a.audit(ctx, q, event, by, f) })
 	})
-	if lost != nil {
-		return unrecorded(cmp.Or(failed, lost))
+	if err := cmp.Or(failed, lost); err != nil {
+		return unrecorded(err)
 	}
-	return failed
+	return nil
 }
 
-// unrecorded is the answer when a broker acted and the gateway could neither store nor log it. As with any unknown
-// outcome, the caller must look before trying again.
+// unrecorded is the answer when a broker acted and the gateway could not store or log it. The code of the step that
+// failed isn't the change's result: a not_found or a transient would invite a second try of a change that was made. The
+// pipeline does the same for a write the service answered (afterAnswer).
 func unrecorded(err error) error {
 	return kelso.Wrap(problem.UnknownOutcome, err, "the broker may have made the change, and the gateway could not record it: "+
 		"check the connection or the broker before you try again")
