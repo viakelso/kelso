@@ -514,7 +514,6 @@ type Connection struct {
 	ScopesRevision   int64
 	RecordRun        int64
 	RecordRevision   int64
-	RecordAhead      bool
 	Stops            int64
 	StopsConfirmed   int64
 	StopsNoted       int64

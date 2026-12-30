@@ -199,7 +199,7 @@ func TestCertificateOfAnotherWorkspace(t *testing.T) {
 	t.Cleanup(func() { _ = s.CloseRequest(); _ = s.CloseResponse() })
 	s.RequestHeader().Set("Kelso-Workspace", string(o.wsp))
 	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{
-		BrokerId: string(inB.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, MaxInflight: 8}}}); err != nil {
+		BrokerId: string(inB.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, Run: "start", MaxInflight: 8}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := ends(t, s, 10*time.Second); connect.CodeOf(err) == connect.CodeCanceled {
@@ -330,7 +330,7 @@ func TestHandshakeRefusals(t *testing.T) {
 	}
 	s := c.Connect(w.ctx)
 	_ = s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{BrokerId: string(b.id),
-		Version: "1.0.0", ProtocolVersions: []uint32{1}}}})
+		Version: "1.0.0", ProtocolVersions: []uint32{1}, Run: "start"}}})
 	if err := ends(t, s, 10*time.Second); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("a session without a certificate: %v", err)
 	}
@@ -425,7 +425,7 @@ func TestRemovedCAEndsItsSessions(t *testing.T) {
 // that fails then ends it; frames are read only after it.
 func (w *world) admitted(b *fakeBroker, s *connect.BidiStreamForClient[brokerv1.BrokerFrame, brokerv1.GatewayFrame]) {
 	w.t.Helper()
-	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
+	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: 1,
 		ManagementMode: "local"}}}); err != nil {
 		w.t.Fatal(err)
 	}

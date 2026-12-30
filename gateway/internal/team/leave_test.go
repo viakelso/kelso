@@ -29,7 +29,7 @@ func (h *fakeHub) Propose(_ context.Context, _ core.WorkspaceID, _ core.BrokerID
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.proposals = append(h.proposals, p)
-	return core.ChangeOutcome{ChangeOutcome: &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: brokerlocal.OutcomeApplied}}, nil
+	return core.ChangeOutcome{ChangeOutcome: &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: brokerlocal.OutcomeApplied, RecordRevision: 1}, Run: 1}, nil
 }
 
 func (h *fakeHub) narrowed() map[string]brokerlocal.ConnectionRecord {

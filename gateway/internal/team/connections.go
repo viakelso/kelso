@@ -230,7 +230,7 @@ func (s *Service) disableAtBroker(ctx context.Context, wsp core.WorkspaceID, c s
 		return false
 	}
 	if err := s.tx(ctx, wsp, func(q *store.Queries) error {
-		if _, err := routing.Applied(ctx, q, wsp, brk, c, rec, obj, out.Place(), s.now()); err != nil {
+		if _, err := routing.Applied(ctx, q, wsp, brk, c.ID, rec, obj, out.Place(), s.now()); err != nil {
 			return err
 		}
 		return q.ConnectionStopConfirmed(ctx, c.Stops, string(wsp), c.ID, *c.BrokerID)

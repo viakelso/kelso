@@ -22,7 +22,7 @@ func TestBrokerCeilingChangeIsAudited(t *testing.T) {
 	st := routing.NewState(w.st.WithWorkspace, nil).WithAudit(alog)
 	report := func(obj []byte) {
 		t.Helper()
-		if _, err := st.BrokerState(w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
+		if _, err := sendReport(st, w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{
 			Status: "applied_locally", Id: con, Object: obj, Label: "work-github"}}}); err != nil {
 			t.Fatal(err)
 		}

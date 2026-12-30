@@ -55,7 +55,7 @@ func TestApproversAtJoinWelcomeAndState(t *testing.T) {
 	s := w.client(b.tlsCert()).Connect(w.ctx)
 	t.Cleanup(func() { _ = s.CloseRequest(); _ = s.CloseResponse() })
 	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{
-		BrokerId: string(b.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, MaxInflight: 8}}}); err != nil {
+		BrokerId: string(b.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, Run: "start", MaxInflight: 8}}}); err != nil {
 		t.Fatal(err)
 	}
 	f, err := s.Receive()
@@ -65,7 +65,7 @@ func TestApproversAtJoinWelcomeAndState(t *testing.T) {
 	if _, ok := w.hub.ApproverCreds(w.wsp, b.id); ok {
 		t.Fatal("pins known before the broker reported them")
 	}
-	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
+	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: 1,
 		StateDigest: make([]byte, 32), ApproverCreds: [][]byte{key.CredentialID(), {}, make([]byte, 2000)}}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestApproversAtJoinWelcomeAndState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
+	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: 1,
 		StateDigest: make([]byte, 32), ApproverCreds: [][]byte{key.CredentialID()}, ManagementMode: brokerlocal.ModeLocal,
 		Locks: []*brokerv1.ConnectionLock{{ConnectionId: "con_b", Max: readOnly, Full: true}, {ConnectionId: "con_a", Max: readOnly},
 			{ConnectionId: "usr_x", Max: readOnly}, {ConnectionId: "con_c", Max: []byte{0x01}}}}}}); err != nil {

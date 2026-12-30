@@ -373,7 +373,7 @@ func (a *Admin) RefreshConnection(ctx context.Context, req gen.RefreshConnection
 	var row store.Connection
 	err = a.finish(ctx, "connection.refreshed", p.ID, entry, func(ctx context.Context) error {
 		return a.tx(ctx, func(q *store.Queries) (err error) {
-			stored, err := routing.Applied(ctx, q, a.cfg.Workspace, brk, c, pl.next, pl.obj, at, a.now())
+			stored, err := routing.Applied(ctx, q, a.cfg.Workspace, brk, c.ID, pl.next, pl.obj, at, a.now())
 			if err != nil {
 				return internal(err)
 			}

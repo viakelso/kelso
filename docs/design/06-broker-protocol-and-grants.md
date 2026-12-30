@@ -921,17 +921,14 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
     reported last. An older one is dropped: the report of the newer change asks again. Every answer that changes the
     record is audited ([12](12-audit-log.md)).
   - **The broker** sends no more than it does after a change on its host, and a record holds no secret. A broker before
-    this frame ignores it, and the connection stays refused until that broker reports the record for another reason,
-    such as a change on its host. After a change whose report was lost (*Order*) that isn't enough: the broker must be
-    updated.
+    this frame is refused (*Order*).
   - **Known gap.** If another report comes after a caller got the outcome of a change and before the gateway stored it,
     the gateway asks although nothing was lost, and the change can have two entries: the caller's and the answer's.
 - **Order.** A state report carries `record_revision`, how many writes to connection records the broker's store has
   counted. With the number of the broker's run (`Hello.run`) it orders the reports, whichever tunnel brings them. The
   gateway stores with each connection the place of the last report it took, and takes nothing about records from an
   earlier one. There is one exception: an outcome goes out on one tunnel only, and the digest of its record can come
-  first on another. Such an outcome still counts if its record is the newest. A broker without the field has no order, and
-  its reports count as they come: it must not serve several gateway instances.
+  first on another. Such an outcome still counts if its record is the newest.
   - **A repeated report** is from the place the gateway knows already. Of its outcomes only one with the newest record
     counts.
   - **Outcomes and answers** carry a `record_revision` of their own: the write that made the change, and up to which write
@@ -942,17 +939,10 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
   - **A `record_revision` that is negative or the highest int64**, in a report, an outcome or an answer, ends the session
     with an error that names it, and nothing of its frame counts. No later change of the run could come after the
     highest.
-  - **A broker whose outcomes have no place** (from before that field): the outcomes of a report count from the report's
-    place, which is compared once per report, so that several outcomes of one connection all count. The gateway stores a
-    change it proposed when the broker's outcome says that it was applied. If the report with that outcome couldn't be
-    stored, the change's place isn't known, only that it comes after the stored one. Until it is known, a report from
-    the stored place changes nothing. Of a later report the gateway can't tell whether it comes before the change or
-    after it, so it keeps its record and asks the broker for the one it holds (*Lost outcomes*). The record counts when
-    the broker answers with it. A broker from before that frame doesn't answer and must be updated. If such a report
-    says that the host enabled the connection, this doesn't enable it at the gateway, and there is no entry: the
-    operator enables it again. If a report was lost and another gateway instance is behind, the gateway can therefore
-    show an older record, or an enabled connection, or refuse to change the connection, until such a broker's next
-    report. The broker enforces its own record all the time. Such a broker must not serve several gateway instances.
+  - **A broker that names no place** is refused, with an error that says to update it: at once if its `Hello` has no `run`,
+    else at the first report without `record_revision`, or the first outcome or answer with a record without its own. The
+    gateway couldn't tell its old records from its new ones. An outcome that wrote no record (a refusal, the settings, a
+    source, a deletion on the host) needs none.
 - **Disabled at the gateway only.** When the gateway disables a connection, it waits for the broker to confirm that, by
   the outcome of a change that disables it. The gateway counts its disablings, and an outcome confirms the one it was
   proposed for: a late confirmation doesn't stand for a later disabling. Until then nothing the broker sends enables the

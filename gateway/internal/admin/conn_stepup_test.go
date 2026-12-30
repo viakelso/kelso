@@ -67,7 +67,7 @@ func TestAdoptStepUpNamesTheFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := routing.NewState(w.st.WithWorkspace, nil).BrokerState(w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
+	if _, err := sendReport(routing.NewState(w.st.WithWorkspace, nil), w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
 		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: con, Object: obj,
 			Label: "local-gh"}}}); err != nil {
 		t.Fatal(err)

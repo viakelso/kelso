@@ -188,7 +188,7 @@ func newBroker(t *testing.T) *fakeBroker {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &fakeBroker{id: core.BrokerID(grant.BrokerID(pub)), idKey: priv, sealing: sk}
+	return &fakeBroker{id: core.BrokerID(grant.BrokerID(pub)), idKey: priv, sealing: sk, run: "start"}
 }
 
 func (b *fakeBroker) csr(t *testing.T) []byte {
@@ -530,7 +530,7 @@ func TestProposeWaitsForTheOutcome(t *testing.T) {
 		if err != nil || f.GetChange() == nil {
 			return
 		}
-		_ = s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
+		_ = s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: 1,
 			Changes: []*brokerv1.ChangeOutcome{{ChangeId: f.GetChange().GetChangeId(), Status: "refused", Code: "connection_exists"}}}}})
 	}()
 	out, err := w.hub.Propose(w.ctx, w.wsp, b.id, &brokerv1.ChangeProposal{Kind: brokerv1.ChangeProposal_CREATE})
@@ -574,7 +574,7 @@ func TestAReportIsStoredBeforeItsOutcomeIsKnown(t *testing.T) {
 	s := w.session(b)
 	go func() {
 		if f, err := s.Receive(); err == nil && f.GetChange() != nil {
-			_ = s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{
+			_ = s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: 1,
 				Changes: []*brokerv1.ChangeOutcome{{ChangeId: f.GetChange().GetChangeId(), Status: "applied"}}}}})
 		}
 	}()
@@ -646,7 +646,7 @@ func TestConnectNeedsACertificateOfTheCA(t *testing.T) {
 	b.cert = der
 	s := w.client(b.tlsCert()).Connect(w.ctx)
 	_ = s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{BrokerId: string(b.id),
-		ProtocolVersions: []uint32{1}}}})
+		ProtocolVersions: []uint32{1}, Run: "start"}}})
 	if _, err := s.Receive(); err == nil {
 		t.Fatal("connected with a certificate the CA didn't issue")
 	}

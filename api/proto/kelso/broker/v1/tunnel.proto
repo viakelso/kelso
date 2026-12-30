@@ -188,8 +188,8 @@ message Hello {
   // stores number their sign-ins and take CredentialAction "destroy" (37 Destroying a credential).
   uint32 destroy_protocol = 12;
   // A random id the broker makes when it starts, the same in the Hello of each of its tunnels. It orders what depends on
-  // the broker's store, which can come back from a backup only with a new start (CredentialResult.revision). Empty: a
-  // broker from before this field.
+  // the broker's store, which can come back from a backup only with a new start (CredentialResult.revision). The
+  // gateway refuses a broker that names none.
   string run = 13;
 }
 
@@ -269,8 +269,8 @@ message RecordAnswer {
   // The stored dCBOR record. Empty: the broker has none, or it has file fields and the gateway of the session
   // announced none (Welcome.file_protocol).
   bytes object = 2;
-  // Up to which write of a connection record this is the record: as StateReport.record_revision, as of object. 0: a broker
-  // from before this field.
+  // Up to which write of a connection record this is the record: as StateReport.record_revision, as of object. The
+  // gateway refuses an object without it.
   int64 record_revision = 3;
 }
 
@@ -589,7 +589,7 @@ message ChangeOutcome {
   // As CredentialResult.account_admin: the probe found the account to be the service's administrator (a warning).
   bool account_admin = 13;
   // The write that made this change of a connection record: as StateReport.record_revision, right after it. 0: the change
-  // wrote no record, or the broker is from before this field.
+  // wrote no record. The gateway refuses the outcome of one that did without it.
   int64 record_revision = 14;
   // As CredentialResult.account_acts_as; kept only for the pinned account, like account_kind.
   string account_acts_as = 15;
@@ -617,7 +617,7 @@ message StateReport {
   // How many writes to its connection records the broker's store has counted, as of objects. It orders the reports of one
   // run of the broker (Hello.run), whichever tunnel brings them, and a later run comes after an earlier one: of a report
   // from before what the gateway knows, it takes nothing about records. A broker restored from a backup counts on from the
-  // backup's, in a new run. 0: a broker from before this field, whose reports count as they come.
+  // backup's, in a new run. Never 0: the gateway refuses such a report.
   int64 record_revision = 8;
 }
 

@@ -431,8 +431,7 @@ type Querier interface {
 	// scopes now), the stored ceiling and the pinned account (a changed account drops the stored account label). The connection is bound to its broker's group (03 Broker groups and
 	// binding), so the group follows the broker's, which also repairs a creation that raced a move. Only a broker that
 	// already held the connection moves it: a broker claiming an unheld (legacy) row takes the broker_id, never the group.
-	// run and revision are the report's place in the broker's order, and ahead says whether the record is from after that place;
-	// NULL keeps what the connection has.
+	// run and revision are the record's place in the broker's order; NULL keeps what the connection has.
 	ConnectionReported(ctx context.Context, arg ConnectionReportedParams) error
 	// The account a credential action pinned (put, rotate, oauth.complete, check), as the broker returned it, until its
 	// next report carries the record. A label the broker didn't return keeps the stored one. The broker probed the
