@@ -60,7 +60,48 @@ func (c *compiledRule) conditions() []string {
 //
 // The floor only raises allow to ask, so it never changes the status. Checks that depend on the caller alone (the
 // level, a personal connection's owner, the taint gate) are not part of it.
+//
+// As a call is decided as every op its op covers, the coverage is the strictest among them, with the rules of all;
+// DecidedAs names the covered ops that are stricter than the op itself.
 func (p *Policy) Coverage(con core.ConnectionRef, op core.OpRef) core.OpCoverage {
+	own := p.coverage(con, op)
+	out := own
+	for _, c := range p.covers.Covered(op.ID) {
+		o := p.coverage(con, c)
+		for _, r := range o.Rules {
+			if !slices.ContainsFunc(out.Rules, func(h core.RuleCoverage) bool { return h.ID == r.ID }) {
+				out.Rules = append(out.Rules, r)
+			}
+		}
+		if coverageStrictness(o.Status) <= coverageStrictness(own.Status) {
+			continue
+		}
+		if !slices.Contains(out.DecidedAs, c.ID) {
+			out.DecidedAs = append(out.DecidedAs, c.ID)
+		}
+		if coverageStrictness(o.Status) > coverageStrictness(out.Status) {
+			out.Status, out.Reason = o.Status, o.Reason
+		}
+	}
+	return out
+}
+
+// coverageStrictness orders coverage statuses: a higher one leaves less to call.
+func coverageStrictness(status string) int {
+	switch status {
+	case core.CoverageCovered:
+		return 0
+	case core.CoverageConditional:
+		return 1
+	case core.CoverageNeedsRule:
+		return 2
+	default:
+		return 3
+	}
+}
+
+// coverage is Coverage of op alone.
+func (p *Policy) coverage(con core.ConnectionRef, op core.OpRef) core.OpCoverage {
 	d := core.Descriptor{Connection: con, Tier: core.TierOp, Action: core.ActionCall, Op: &op}
 	out := core.OpCoverage{Op: op.ID, Status: core.CoverageNeedsRule, Rules: []core.RuleCoverage{}}
 	norm, ok := normaliseDescriptor(&d)

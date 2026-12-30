@@ -5346,6 +5346,8 @@ export interface components {
             /** @enum {string} */
             outcome: "allow" | "ask" | "ask_judge" | "deny";
             rules: string[];
+            /** @description The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are. */
+            decided_as?: string[];
             approvers?: components["schemas"]["JSONObject"];
             descriptor_hash?: components["schemas"]["Hash"];
         };
@@ -5752,6 +5754,8 @@ export interface components {
                 explicit: boolean;
                 /** @enum {string} */
                 status: "needs_rule" | "conditional" | "covered" | "refused";
+                /** @description The operations this one covers (design 09) that the policy is stricter on; the status is theirs. */
+                decided_as?: string[];
                 /** @description A check outside the rules that refuses every call (no entry, a write on a read-only connection, no eligible approver). */
                 reason?: string;
                 rules: {
@@ -5964,6 +5968,9 @@ export interface components {
              * @enum {string}
              */
             decided_by: "category" | "override" | "rules";
+            effective?: components["schemas"]["Permission"];
+            /** @description Present with effective when the settings are stricter on operations this one covers (design 09) than on it: a call follows effective, the strictest, and decided_as names those operations. permission stays the action's own setting. */
+            decided_as?: string[];
             changed_since_set?: boolean;
             /** @description What the whole policy does with a call of it, as POST /v1/admin/policies/coverage says: needs_rule, conditional, covered or refused. */
             coverage: string;
@@ -6169,6 +6176,8 @@ export interface components {
             outcome: "allow" | "ask" | "ask_judge" | "deny";
             rules: string[];
             reasons?: string[];
+            /** @description The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are. */
+            decided_as?: string[];
             matched: {
                 id: string;
                 outcome: string;

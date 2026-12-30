@@ -24,7 +24,7 @@ import (
 // ceiling or rule written for github.issue.* doesn't widen to it), declares no covers, and is explicit in the
 // manifest: no preset allows it, only a rule the admin writes (any rule that matches it counts: its id, a glob such
 // as github.* or *, or a kind-only rule). It is typed only, so the raw tier can't send a free query to its route. A deny of github.issue.list or github.pull.list does not
-// reach it (covers aren't enforced by the policy evaluator); deny it by name.
+// reach it, since it declares no covers; deny it by name.
 //
 // Rate limits. GitHub's search API has its own limit (30 requests a minute for a user, shared by every client of
 // the account) and secondary limits that flag the whole token. A primary or secondary limit (a 403 or 429 with

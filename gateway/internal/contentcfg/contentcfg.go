@@ -157,11 +157,20 @@ func needsMailbox(c screen.Connection) (scoped, restricting bool) {
 // FieldMaps indexes the field maps of every connector in the registry, for the policy's save-time checks of data
 // rules (policy.WithFieldMaps, policy.Store.UseFieldMaps) and the content fixtures of `kelso policy test`.
 func FieldMaps(reg *catalog.Registry) *policy.FieldMapIndex {
+	return policy.NewFieldMapIndex(registered(reg)...)
+}
+
+// Covers indexes which ops each op of the registry covers, for the policy's decisions (policy.WithCovers).
+func Covers(reg *catalog.Registry) *policy.CoverIndex {
+	return policy.NewCoverIndex(registered(reg)...)
+}
+
+func registered(reg *catalog.Registry) []*manifest.Manifest {
 	var ms []*manifest.Manifest
 	for _, c := range reg.Connectors() {
 		if m, ok := reg.Manifest(c.ID, c.Major); ok {
 			ms = append(ms, m)
 		}
 	}
-	return policy.NewFieldMapIndex(ms...)
+	return ms
 }

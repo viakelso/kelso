@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -29,6 +30,9 @@ func Denial(d Decision) *kelso.Error {
 	}
 	if len(d.Rules) > 0 {
 		e.Rule, e.Detail = d.Rules[0], d.Rules[0]
+		if len(d.DecidedAs) > 0 {
+			e.Detail += ", decided as " + strings.Join(d.DecidedAs, ", ")
+		}
 	}
 	return e
 }

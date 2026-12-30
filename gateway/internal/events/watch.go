@@ -720,8 +720,12 @@ func chainStrings(c core.Chain) []string {
 }
 
 func decisionFields(d core.Decision) map[string]any {
-	return map[string]any{"outcome": string(d.Outcome), "rules": nonNilStrings(d.Rules),
+	f := map[string]any{"outcome": string(d.Outcome), "rules": nonNilStrings(d.Rules),
 		"policy_version": hex.EncodeToString(d.PolicyVersion[:])}
+	if len(d.DecidedAs) > 0 {
+		f["decided_as"] = d.DecidedAs
+	}
+	return f
 }
 
 func (s *Watches) audit(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, event string, now time.Time, f map[string]any) error {

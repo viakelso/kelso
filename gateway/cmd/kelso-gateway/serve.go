@@ -529,7 +529,9 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	sets := changeset.New(changeset.Config{Tx: st.WithWorkspace, Audit: alog, Events: g.events, Clock: clock,
 		ApplyTimeout: f.applyTimeout, DiffTimeout: f.diffTimeout, Sessions: accountsRef, Passkeys: accountsRef})
 	pstore.UseFieldMaps(contentcfg.FieldMaps(reg))
-	engine := policy.NewEngine(pstore, policy.WithTargetCanon(targets))
+	covers := contentcfg.Covers(reg)
+	pstore.UseCovers(covers)
+	engine := policy.NewEngine(pstore, policy.WithTargetCanon(targets), policy.WithCovers(covers))
 	hub, err := tunnelhub.New(tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Data: km, Grant: km,
 		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log,
 		Intake: intake, Sources: g.sources, OAuthCallback: cfg.Origin + httpapi.OAuthCallbackPath,

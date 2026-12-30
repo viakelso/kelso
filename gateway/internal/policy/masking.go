@@ -436,8 +436,9 @@ type contentRule struct {
 }
 
 // compileContent converts the masking section to the content filter's rules and checks them as the filter will
-// compile them.
-func compileContent(doc *Document) (*contentConfig, error) {
+// compile them. A rule that names an op holds for the results of the ops that cover it too, at the same paths; a keep,
+// which only loosens, stays with the ops it names.
+func compileContent(doc *Document, covers *CoverIndex) (*contentConfig, error) {
 	cc := &contentConfig{}
 	if doc.Masking == nil {
 		return cc, nil
@@ -445,6 +446,13 @@ func compileContent(doc *Document) (*contentConfig, error) {
 	rules := make([]screen.DataRule, 0, len(doc.Masking.Rules))
 	for _, r := range doc.Masking.Rules {
 		sr := r.screenRule()
+		if len(sr.Match.Op) > 0 && sr.Action != screen.ActionKeep {
+			gs, err := compileGlobs(r.Match.Op, globID)
+			if err != nil {
+				return nil, perr("masking", "a rule names an op by an invalid glob")
+			}
+			sr.Match.Op = append(sr.Match.Op, covers.covering(gs)...)
+		}
 		rules = append(rules, sr)
 		cc.rules = append(cc.rules, contentRule{connection: r.Match.Connection, rule: sr})
 	}

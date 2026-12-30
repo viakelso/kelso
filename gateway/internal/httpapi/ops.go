@@ -25,6 +25,7 @@ func callDecision(d core.Decision, dh [32]byte) (gen.CallDecision, error) {
 	if out.Rules == nil {
 		out.Rules = []string{}
 	}
+	out.DecidedAs = optList(d.DecidedAs)
 	if dh != ([32]byte{}) {
 		h := b64s(dh[:])
 		out.DescriptorHash = &h

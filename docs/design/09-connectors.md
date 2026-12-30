@@ -339,8 +339,9 @@ type CommentCreateIn struct {
   line of graphic characters, and the same label only on ops with the same categories and the same `explicit` flag
   (they are then shown, and set, as one action).
 - **Create and update are separate ops**, never one upsert: risk and summaries differ.
-- **`covers(input)`**: an op that also reaches another op's effect (e.g. `reply` that reads the parent message)
-  names it. A policy that denies the covered op also closes this one (no side doors).
+- **`covers`**: an op that also reaches another op's effect (a list that shows what a get shows) names it. The policy
+  decides the op as itself and as everything it covers, the strictest winning: a rule that denies or asks for the
+  covered op holds for this one too ([07](07-policy-model.md#covered-ops)).
 - **Computed rule fields** (`ruleFields`): e.g. all recipients of a mail, so `targets.recipient` rules hold.
 - **`explicit`**: an op that reaches past the targets a preset author thinks in (GitHub's issue search across
   every repository the account can read) is marked `explicit: true`. No preset allows it: a preset's allow rules skip

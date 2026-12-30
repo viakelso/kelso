@@ -701,6 +701,8 @@ func (l *linter) ops() {
 		for _, c := range op.Covers {
 			if !ids[c] || c == op.ID {
 				l.add(p+".covers", "op_covers_unknown", "covers %q names no other op of this connector", c)
+			} else if coversReach(l.m.Ops, c, op.ID) {
+				l.add(p+".covers", "op_covers_circle", "covers %q, which covers this op", c)
 			}
 		}
 		if op.ReplacedBy != "" && (!ids[op.ReplacedBy] || op.ReplacedBy == op.ID) {
@@ -853,4 +855,26 @@ func (l *linter) rawBases() {
 			}
 		}
 	}
+}
+
+// coversReach reports whether op id from covers op id to, through any number of steps.
+func coversReach(ops []Op, from, to string) bool {
+	seen := map[string]bool{from: true}
+	for todo := []string{from}; len(todo) > 0; todo = todo[1:] {
+		for _, op := range ops {
+			if op.ID != todo[0] {
+				continue
+			}
+			for _, c := range op.Covers {
+				if c == to {
+					return true
+				}
+				if !seen[c] {
+					seen[c] = true
+					todo = append(todo, c)
+				}
+			}
+		}
+	}
+	return false
 }

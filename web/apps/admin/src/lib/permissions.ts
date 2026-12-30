@@ -236,7 +236,7 @@ export interface ActionChange {
 type Flat = Map<string, { service: string; connector?: string; label: string; perm: Perm | undefined }>;
 function flatten(p: Preview): Flat {
   const m: Flat = new Map();
-  for (const s of p.services) for (const c of s.categories) for (const a of c.actions ?? []) for (const op of a.ops) m.set(`${s.connection}\u0000${op}`, { service: s.connection, ...(s.connector ? { connector: s.connector } : {}), label: a.label, perm: a.permission });
+  for (const s of p.services) for (const c of s.categories) for (const a of c.actions ?? []) for (const op of a.ops) m.set(`${s.connection}\u0000${op}`, { service: s.connection, ...(s.connector ? { connector: s.connector } : {}), label: a.label, perm: a.effective ?? a.permission });
   return m;
 }
 
@@ -378,6 +378,7 @@ export const text = {
     notSet: "Not set: agents can't use it",
     changedSince: "Changed since you set it: it now follows its category.",
     ruleDecides: "A policy rule decides",
+    follows: (ops: string[], p: string) => `${p}, because it also does what ${ops.join(", ")} does`,
     steeringService: "Protection against steering",
     steeringAsWorkspace: (v: string) => `As above (${v})`,
     off: "Off",

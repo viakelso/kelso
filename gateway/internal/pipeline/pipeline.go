@@ -968,6 +968,9 @@ func decisionField(d core.Decision) map[string]any {
 	if d.Relaxed {
 		m["relaxed"] = true
 	}
+	if len(d.DecidedAs) > 0 {
+		m["decided_as"] = d.DecidedAs
+	}
 	return m
 }
 

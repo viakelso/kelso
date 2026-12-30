@@ -5177,6 +5177,9 @@ type CallAccountKind string
 type CallDecision struct {
 	Approvers *JSONObject `json:"approvers,omitempty"`
 
+	// DecidedAs The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are.
+	DecidedAs *[]string `json:"decided_as,omitempty"`
+
 	// DescriptorHash SHA-256, base64url without padding (43 characters).
 	DescriptorHash *Hash               `json:"descriptor_hash,omitempty"`
 	Outcome        CallDecisionOutcome `json:"outcome"`
@@ -6710,6 +6713,9 @@ type Explanation struct {
 	// Content The data rules and locks that apply to the call's results on its connection. Which of them act depends on the output; kelso policy test content fixtures check that. Never carries a matched value.
 	Content *[]ContentExplanation `json:"content,omitempty"`
 
+	// DecidedAs The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are.
+	DecidedAs *[]string `json:"decided_as,omitempty"`
+
 	// Floor The minimums in code that applied: raw requests without a raw rule, the top_direct relaxation. Risky actions are the permission settings' high_risk category, not listed here.
 	Floor   *[]string `json:"floor,omitempty"`
 	Hard    *[]string `json:"hard,omitempty"`
@@ -7796,12 +7802,18 @@ type PermissionAction struct {
 	// Coverage What the whole policy does with a call of it, as POST /v1/admin/policies/coverage says: needs_rule, conditional, covered or refused.
 	Coverage string `json:"coverage"`
 
+	// DecidedAs Present with effective when the settings are stricter on operations this one covers (design 09) than on it: a call follows effective, the strictest, and decided_as names those operations. permission stays the action's own setting.
+	DecidedAs *[]string `json:"decided_as,omitempty"`
+
 	// DecidedBy What in the settings decides it; rules when the settings don't (permission is then absent).
 	DecidedBy   PermissionActionDecidedBy `json:"decided_by"`
 	Description *string                   `json:"description,omitempty"`
-	Explicit    bool                      `json:"explicit"`
-	Label       string                    `json:"label"`
-	Ops         []string                  `json:"ops"`
+
+	// Effective allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Effective *Permission `json:"effective,omitempty"`
+	Explicit  bool        `json:"explicit"`
+	Label     string      `json:"label"`
+	Ops       []string    `json:"ops"`
 
 	// Permission allow (Allowed), ask (Ask me) or deny (Forbidden).
 	Permission *Permission       `json:"permission,omitempty"`
@@ -8016,8 +8028,10 @@ type PolicyCoverage struct {
 	// Connection The connection's label.
 	Connection string `json:"connection"`
 	Items      []struct {
-		Explicit bool   `json:"explicit"`
-		Op       string `json:"op"`
+		// DecidedAs The operations this one covers (design 09) that the policy is stricter on; the status is theirs.
+		DecidedAs *[]string `json:"decided_as,omitempty"`
+		Explicit  bool      `json:"explicit"`
+		Op        string    `json:"op"`
 
 		// Reason A check outside the rules that refuses every call (no entry, a write on a read-only connection, no eligible approver).
 		Reason *string `json:"reason,omitempty"`

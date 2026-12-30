@@ -77,6 +77,11 @@ func TestLintRules(t *testing.T) {
 		{"route_outside_fence", func(m *Manifest) { op(m, "github.issue.get").Routes[0].Slot = "oauth" }},
 		{"route_account", func(m *Manifest) { op(m, "github.repo.get").Routes[0].Account = "owner/id" }},
 		{"op_covers_unknown", func(m *Manifest) { op(m, "github.issue.get").Covers = []string{"github.nothing.get"} }},
+		{"op_covers_circle", func(m *Manifest) {
+			op(m, "github.issue.get").Covers = []string{"github.issue.list"}
+			op(m, "github.issue.list").Covers = []string{"github.repo.get"}
+			op(m, "github.repo.get").Covers = []string{"github.issue.get"}
+		}},
 		{"op_replaced_by_unknown", func(m *Manifest) { op(m, "github.issue.get").ReplacedBy = "github.issue.get" }},
 		{"op_cache_ttl", func(m *Manifest) { op(m, "github.issue.list").CacheTTL = 61 }},
 		{"op_cache_ttl", func(m *Manifest) { op(m, "github.issue.comment.create").CacheTTL = 10 }},

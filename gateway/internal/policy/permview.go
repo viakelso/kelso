@@ -497,6 +497,23 @@ func connectionActions(p *Policy, con core.ConnectionRef, ops []core.OpDef, loca
 				a.DecidedBy = "override"
 			}
 		}
+		for _, c := range p.covers.Covered(op.ID) { // decided as what it covers too (Evaluate)
+			desc := core.Descriptor{Connection: con, Tier: core.TierOp, Action: core.ActionCall, Op: &c}
+			norm, ok := normaliseDescriptor(&desc)
+			if !ok {
+				continue
+			}
+			as := p.permissionRule(&desc, norm, descriptorCategories(&desc, norm))
+			if as.rule == nil || a.Permission == "" || as.rule.outcome.Restrictiveness() <= a.Permission.Restrictiveness() {
+				continue
+			}
+			switch {
+			case a.Effective == "" || as.rule.outcome.Restrictiveness() > a.Effective.Restrictiveness():
+				a.Effective, a.DecidedAs = as.rule.outcome, []string{c.ID}
+			case as.rule.outcome == a.Effective && !slices.Contains(a.DecidedAs, c.ID):
+				a.DecidedAs = append(a.DecidedAs, c.ID)
+			}
+		}
 		cov := p.Coverage(con, op)
 		a.Coverage = cov.Status
 		var ruleIDs []string
@@ -508,7 +525,7 @@ func connectionActions(p *Policy, con core.ConnectionRef, ops []core.OpDef, loca
 			ruleIDs = append(ruleIDs, r.ID+"="+string(r.Outcome))
 		}
 		key := strings.ToLower(a.Label) + "\x00" + strings.Join(cats, ",") + fmt.Sprintf("\x00%v\x00%s\x00%s\x00%v\x00%s\x00",
-			a.Explicit, a.Permission, a.DecidedBy, a.ChangedSinceSet, a.Coverage) + strings.Join(ruleIDs, ",")
+			a.Explicit, a.Permission, a.DecidedBy, a.ChangedSinceSet, a.Coverage) + strings.Join(ruleIDs, ",") + "\x00" + string(a.Effective) + strings.Join(a.DecidedAs, ",")
 		if i, ok := index[key]; ok {
 			if !slices.Contains(out[i].Ops, op.ID) {
 				out[i].Ops = append(out[i].Ops, op.ID)

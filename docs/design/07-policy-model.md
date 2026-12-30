@@ -127,7 +127,8 @@ Structured matchers cover the common cases and stay editable in a form-based UI:
 | `targets.<field>` | list membership on canonical targets. On a **list** argument (several recipients), an `allow` holds only if **every** element is listed; a `deny`/`ask` holds if **any** is. A missing or empty target field counts as "all values": a deny holds, an allow does not |
 | `args.<field>` | comparisons `{eq, ne, lt, lte, gt, gte, in, not_in, glob}`, type-checked against the op's input schema at save |
 
-A target rule holds for the ops its `op` scope names, and only for them. Ops that act alike are still separate ops:
+A target rule holds for the ops its `op` scope names and for the ops that [cover](#covered-ops) them, and only for
+those. Ops that act alike, with no cover declared, are still separate ops:
 a recipient rule scoped to `google.message.send` doesn't hold for `google.draft.send`. Where several ops name the same
 rule field (Google's `recipient` on mail and draft writes), scope one rule to all of them; keep the scope, since an
 op without the field counts as "all values" ([setup/google.md](../setup/google.md)).
@@ -217,8 +218,41 @@ flowchart TD
 5. **Taint gate** (below) may raise the outcome.
 6. **Hard invariants**, in code, may only lower to `deny`: connection `access: read` refuses writes; personal
    connections refuse chains rooted elsewhere; the token's level and constraints.
-7. The result carries the deciding rule ids, the policy version hash and human-readable reasons. These go into the
+7. The call is decided this way as every op it [covers](#covered-ops) too; the strictest decision stands.
+8. The result carries the deciding rule ids, the policy version hash and human-readable reasons. These go into the
    audit entry and the grant (`dec`).
+
+### Covered ops
+
+A manifest names the ops an op also reaches ([09](09-connectors.md#operation-definition), `covers`):
+`slack.dm.message.post` covers `slack.message.post`, and `github.issue.list` covers `github.pull.list`, since GitHub
+lists pull requests as issues. **A rule for an op also applies to the ops that cover it.** The engine decides a call as
+its own op and as every op that one covers, through any number of steps, each with that op's kind, risk, effects and
+categories and the call's own caller, targets and arguments. The strictest decision stands. When it is `ask`, all that
+ask are joined as asking rules are: approver sets intersect, the largest quorum, the shortest expiry. A high-risk call
+stays a person's to decide even when only a rule on the read it covers asks.
+
+- **Everywhere the policy is asked**: calls, raw requests on the op's route (with each of its candidates), the catalog
+  people and agents see, watches and their events, steps and files, approvals decided again before they run, kept
+  items, `policy explain`, coverage and the permission settings' preview. Per-action overrides count as rules do.
+- **Conditions.** A target or argument the call doesn't have counts as for any rule: a `deny` or `ask` holds, an
+  `allow` doesn't. So a `deny` of `slack.message.post` for one channel also refuses direct messages, whose call names a
+  user and no channel.
+- **Data rules** ([10](10-content-pipeline.md#data-rules)) that name an op hold for the results of the ops that cover
+  it, at the paths they name. A `keep`, which only loosens, stays with the ops it names.
+- **What decided** is named: `decided_as` on the decision, the explanation and the audit entry lists the covered ops
+  whose rules are part of the answer, and a refusal's `detail` says "decided as".
+- **Allowing one of the two.** An `allow` on an op doesn't lift a `deny` on what it covers. To refuse only the covering
+  op, name it. Refusing only the covered op while the covering one stays open isn't possible by op id, because the
+  second does what the first does. Where their inputs differ, a condition on an input only the covered op takes says so:
+  `{match: {op: {id: [slack.message.post]}}, when: 'has(args.channel)', outcome: deny}` refuses posts to a channel id
+  and leaves direct messages by user open.
+- **Not in the policy.** An agent's `ops` constraint and a connection's ceiling are allow lists of the ops themselves:
+  they name what may be called and don't follow covers.
+- **Which manifest.** The gateway decides, with the manifests it ships. A broker reads no `covers`, so one with an
+  older manifest changes nothing. The manifest check refuses an unknown name (`op_covers_unknown`) and a circle
+  (`op_covers_circle`); if one got through, the unknown name would still close the op for a rule on it, and the circle
+  would end where it closes.
 
 ### `ask_judge`
 

@@ -134,6 +134,10 @@ type PermissionAction struct {
 	Permission Outcome `json:"permission,omitempty"`
 	// DecidedBy is category, override (a per-action override) or rules (the settings don't decide it).
 	DecidedBy string `json:"decided_by"`
+	// Effective is what the settings give a call of it when they are stricter on an op it covers than Permission, the
+	// setting of the action itself; DecidedAs names those ops.
+	Effective Outcome  `json:"effective,omitempty"`
+	DecidedAs []string `json:"decided_as,omitempty"`
 	// ChangedSinceSet: an override was set when the op had fewer categories, so it follows its categories until
 	// set again.
 	ChangedSinceSet bool `json:"changed_since_set,omitempty"`

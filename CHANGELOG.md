@@ -88,6 +88,10 @@ This will be the first public release. **There is no upgrade path from an instal
 - The gateway decides, and never holds a service credential; a separate broker holds it and makes the call.
 - Agent permissions by category (read, write, outward, high-risk), per service and per action, and a policy language
   with conditions for what they don't cover.
+- **Look at your policies:** a rule for an operation now also applies to the operations that cover it, as the design
+  says. The same holds for data rules and for the settings of single actions. The permission shortcuts decide as
+  before. `decided_as` in a decision, an explanation and the audit log names the operation whose rule decided
+  ([Covered ops](docs/design/07-policy-model.md#covered-ops)).
 - Approvals in the web admin or the CLI, confirmed with a passkey or a fresh sign-in at the workspace's identity
   provider; approving in bulk; notifications through Telegram, ntfy or a signed webhook.
 - Content filters that remove secrets, one-time codes and sign-in links, and hold back sign-in mail; data rules for
