@@ -546,3 +546,42 @@ func TestRenewOpKeeperOnly(t *testing.T) {
 		t.Fatalf("resolving slack.draft.create: %v", err)
 	}
 }
+
+// TestRawOff: with raw requests off for a connector, no raw REST or GraphQL request resolves on any of its
+// connections, whichever way it is named, while its typed ops and its MCP tools do, and so do raw requests to other
+// connectors. A connection the caller can't see stays not_found: the refusal names no connection.
+func TestRawOff(t *testing.T) {
+	ctx := context.Background()
+	p := core.Principal{Workspace: "wsp_x", ID: "usr_a", Chain: core.Chain{IDs: []core.PrincipalID{"usr_a"}}}
+	list := conns{conn("con_a", "a", "shared", "", catalog.StatusActive), conn("con_b", "b", "personal", "usr_a", catalog.StatusActive),
+		conn("con_other", "other", "personal", "usr_b", catalog.StatusActive)}
+	raws := []string{manifest.OpHTTPRaw, manifest.OpGraphQLRaw}
+
+	c := catalog.New(registry(t), list, nil)
+	c.UseRawOff([]string{"github"})
+	for _, op := range raws {
+		for _, con := range []string{"a", "con_a", "github@a", "b"} {
+			_, err := c.RawConnection(ctx, p, con, op)
+			if kelso.CodeOf(err) != problem.PolicyDenied || !strings.Contains(err.Error(), "github") {
+				t.Errorf("%s on %s: %v, want policy_denied naming the connector", op, con, err)
+			}
+		}
+		if _, err := c.RawConnection(ctx, p, "other", op); kelso.CodeOf(err) != problem.NotFound {
+			t.Errorf("%s on another person's connection: %v, want not_found", op, err)
+		}
+	}
+	if _, err := c.RawConnection(ctx, p, "a", manifest.ToolOp); err != nil {
+		t.Errorf("an MCP tool call: %v", err)
+	}
+	if _, _, err := c.Resolve(ctx, p, "a", "github.issue.get", 0); err != nil {
+		t.Errorf("a typed op: %v", err)
+	}
+
+	c = catalog.New(registry(t), list, nil)
+	c.UseRawOff([]string{"slack"})
+	for _, op := range raws {
+		if _, err := c.RawConnection(ctx, p, "a", op); err != nil {
+			t.Errorf("%s with only slack off: %v", op, err)
+		}
+	}
+}

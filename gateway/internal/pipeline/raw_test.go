@@ -176,6 +176,42 @@ func TestApprovedRawRunsOnlyTheApprovedRequest(t *testing.T) {
 	}
 }
 
+// TestRawOffSendsNothing: with raw requests off for the connector, a raw read, a dry run and a request approved
+// before the switch was set are refused, and nothing is sent.
+func TestRawOffSendsNothing(t *testing.T) {
+	w := newWorld(t)
+	w.router.Func = okJSON(`{"number":2}`)
+	ctx := context.Background()
+	held, err := w.raw(core.TierHTTP, reach.Input{Method: "POST", Path: "/repos/acme/api/issues",
+		Body: []byte(`{"title":"x"}`), ContentType: "application/json"})
+	if err != nil || held.Status != pipeline.StatusApprovalRequired {
+		t.Fatalf("call: %+v %v", held, err)
+	}
+	other := w.principal()
+	other.ID, other.Chain.IDs = "usr_approver", []core.PrincipalID{"usr_approver"}
+	if _, err := w.approvals.Decide(ctx, other, core.DecisionInput{IDs: []core.ApprovalID{held.Approval.ID},
+		Verdict: "approve", Evidence: []byte{1}}); err != nil {
+		t.Fatal(err)
+	}
+	w.cat.UseRawOff([]string{"github"})
+	if _, err := w.p.ExecuteApproved(ctx, w.wsp, held.Approval.ID); kelso.CodeOf(err) != problem.PolicyDenied {
+		t.Errorf("the approved request: %v, want policy_denied", err)
+	}
+	if _, err := w.raw(core.TierHTTP, reach.Input{Method: "GET", Path: "/user"}); kelso.CodeOf(err) != problem.PolicyDenied {
+		t.Errorf("a raw read: %v, want policy_denied", err)
+	}
+	if _, err := w.raw(core.TierGraphQL, reach.Input{GraphQL: "{ viewer { id } }"}); kelso.CodeOf(err) != problem.PolicyDenied {
+		t.Errorf("a GraphQL query: %v, want policy_denied", err)
+	}
+	if _, err := w.p.CallRaw(ctx, pipeline.RawCallRequest{Principal: w.principal(core.ScopeHTTPRaw), Connection: "work-github",
+		Tier: core.TierHTTP, Input: reach.Input{Method: "GET", Path: "/user"}, DryRun: true}); kelso.CodeOf(err) != problem.PolicyDenied {
+		t.Errorf("a dry run: %v, want policy_denied", err)
+	}
+	if n := len(w.router.Requests); n != 0 {
+		t.Fatalf("%d requests were sent", n)
+	}
+}
+
 // TestRawRefusedWhenPatternsFail: a request isn't classified without the owner's patterns when reading them fails
 // (a GET a write pattern names would be a read); no active policy (not_found) has no patterns.
 func TestRawRefusedWhenPatternsFail(t *testing.T) {

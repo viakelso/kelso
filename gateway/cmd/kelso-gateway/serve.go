@@ -104,6 +104,7 @@ type serveFlags struct {
 	adminSessionMax        time.Duration // the longest admin session (kelso login --admin --ttl) a user may choose
 	cliDownloads           string        // optional: a directory of CLI builds, <os>_<arch>/kelso
 	notifyPrivate          stringList    // hosts approval notifications may reach on private addresses (ADR-0054)
+	rawOff                 stringList    // connectors without raw requests (catalog.UseRawOff)
 	maxResponseMiB         uint64        // the largest response body a call returns (tunnelhub.Config.MaxResponse)
 	limits                 requestLimits // what a request may cost the gateway (limits.go)
 	tunnelSendTimeout      time.Duration // how long a frame to a broker may wait to be written (tunnelhub.Config.SendTimeout)
@@ -161,6 +162,10 @@ func cmdServe(ctx context.Context, args []string, _, stderr io.Writer) error {
 	fs.Var(&f.notifyPrivate, "notify-private-hosts",
 		"a host name approval notifications may reach on a private address, e.g. a LAN ntfy server (repeatable; "+
 			"KELSO_NOTIFY_PRIVATE_HOSTS, comma-separated)")
+	f.rawOff = stringList(strings.Fields(strings.ReplaceAll(env("KELSO_RAW_OFF", ""), ",", " ")))
+	fs.Var(&f.rawOff, "raw-off",
+		"a connector whose raw HTTP and GraphQL requests are refused on every connection, whatever policies and "+
+			"ceilings allow, e.g. slack (repeatable; KELSO_RAW_OFF, comma-separated)")
 	maxResp, err := envUint("KELSO_MAX_RESPONSE_MIB", tunnelwire.DefaultMaxResponse>>20)
 	if err != nil {
 		return err
@@ -247,6 +252,17 @@ func cmdServe(ctx context.Context, args []string, _, stderr io.Writer) error {
 	if err := tunnelwire.CheckMaxResponse(f.maxResponseMiB << 20); err != nil || f.maxResponseMiB > tunnelwire.MaxMaxResponse>>20 {
 		return fmt.Errorf("--max-response-mib %d: from %d to %d", f.maxResponseMiB, tunnelwire.MinMaxResponse>>20,
 			tunnelwire.MaxMaxResponse>>20)
+	}
+	if len(f.rawOff) > 0 {
+		reg, _, _, err := registry()
+		if err != nil {
+			return err
+		}
+		for _, id := range f.rawOff {
+			if !reg.Has(id) {
+				return fmt.Errorf("--raw-off %q: not a connector", id)
+			}
+		}
 	}
 	for _, p := range ppFrom {
 		pfx, err := netip.ParsePrefix(p)
@@ -505,6 +521,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	g.sources.SetTunnel(hub)
 	conns := routing.NewConnections(st.WithWorkspace)
 	cat := catalog.New(reg, conns, nil)
+	cat.UseRawOff(f.rawOff)
 	members := team.NewMembership(st) // who may see a connection
 	cat.UseMembership(members)
 	// policy test and apply replay the recent raw decisions the audit log can rebuild exactly (07 Dry run).

@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -102,6 +103,7 @@ type Catalog struct {
 	conns   Connections
 	support OpSupport
 	members core.Membership // optional (UseMembership)
+	rawOff  []string        // connectors without raw requests (UseRawOff)
 }
 
 var _ core.Catalog = (*Catalog)(nil)
@@ -117,6 +119,11 @@ func (c *Catalog) Registry() *Registry { return c.reg }
 // UseMembership sets who may see a shared connection (connection members) on a catalog that is not in use yet. Without
 // it everyone in the workspace sees every shared connection.
 func (c *Catalog) UseMembership(m core.Membership) { c.members = m }
+
+// UseRawOff switches raw REST and GraphQL requests off for the named connectors, on every connection and for everyone,
+// on a catalog that is not in use yet: the operator's switch (serve --raw-off). Typed ops and the services' own MCP
+// tools go on.
+func (c *Catalog) UseRawOff(connectors []string) { c.rawOff = connectors }
 
 // visible reports whether p may see connection conn at all (status aside). The membership port can only narrow it; its
 // error hides the connection (fail closed).
@@ -382,7 +389,8 @@ func personTokenShared(conn Connection) error {
 // RawConnection returns the connection a principal sends a raw request on: visible, active, not a person's token shared
 // against its connector's rule, and a token whose op constraints allow the tier's grant op ("http.raw", "graphql.raw").
 // con is an id or a label, or either after the connector's id and an @ (github@work), as the CLI takes it; the
-// connection must then be of that connector.
+// connection must then be of that connector. A held request resolves here again when it runs, so UseRawOff stops one
+// that was approved before too.
 func (c *Catalog) RawConnection(ctx context.Context, p core.Principal, con string, grantOp string) (core.ConnectionRef, error) {
 	connector, ref, qualified := strings.Cut(con, "@")
 	if !qualified {
@@ -398,6 +406,10 @@ func (c *Catalog) RawConnection(ctx context.Context, p core.Principal, con strin
 	entry, ok := c.reg.lookup(conn.Ref.Connector, conn.Major)
 	if !ok || !tokens.OpAllowed(p.Constraints, grantOp, 0) {
 		return core.ConnectionRef{}, kelso.New(problem.NotFound, "op")
+	}
+	if grantOp != manifest.ToolOp && slices.Contains(c.rawOff, conn.Ref.Connector) {
+		return core.ConnectionRef{}, kelso.New(problem.PolicyDenied, "this gateway's operator switched raw requests off for "+
+			conn.Ref.Connector+"; its typed ops work")
 	}
 	asPerson := grantOp == manifest.ToolOp && entry.manifest.MCPAsPerson()
 	if asPerson {
