@@ -465,7 +465,8 @@ An instance with one workspace and one provider shows "Sign in with <provider>" 
   tunnel finds the CA of a client certificate. A locator whose credential expired a day ago is deleted,
   and a join token's when its broker has joined; while a broker waits for its approval, its token's doesn't expire. A
   used refresh token of a workspace other than the gateway's own is unknown after that day, so its reuse is refused as
-  ever but no longer ends the family.
+  ever but no longer ends the family. Neither does revoking with it, although a family exchanged from it may live on: a
+  client that ends its access revokes every refresh token it has.
 - The **API paths don't change.** Putting the workspace in every path (`/v1/w/{ws}/…`) would double the OpenAPI
   document and the generated CLI and SDKs, and gain nothing for token callers, whose workspace is in the token.
 - **New routes** are listed under [API changes](#api-changes).

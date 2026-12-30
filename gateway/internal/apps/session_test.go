@@ -610,6 +610,12 @@ func TestNextSessionIsNoLonger(t *testing.T) {
 // has read the state from before it, and meets its locks.
 func (e *env) during(hold func(q *store.Queries) error, grant func()) {
 	e.t.Helper()
+	e.overlapping(hold, func(*store.Queries) error { return nil }, grant)
+}
+
+// overlapping is during with a transaction that goes on with then, once the grant has met its locks.
+func (e *env) overlapping(hold, then func(q *store.Queries) error, grant func()) {
+	e.t.Helper()
 	held := make(chan error, 1)
 	e.between = func() {
 		ready := make(chan struct{})
@@ -617,8 +623,11 @@ func (e *env) during(hold func(q *store.Queries) error, grant func()) {
 			held <- e.st.WithWorkspace(e.ctx, e.wsp, func(q *store.Queries) error {
 				err := hold(q)
 				close(ready)
+				if err != nil {
+					return err
+				}
 				time.Sleep(300 * time.Millisecond)
-				return err
+				return then(q)
 			})
 		}()
 		<-ready

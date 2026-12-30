@@ -349,7 +349,7 @@ Delegation is how a user hands work to devices and agents. Rules:
    session's scopes, plus `http:raw`, `graphql:raw` and `approvals:wait` for a user who may use connections). The
    consent page, the device flow and every use apply that bound, so taking a role away narrows the tokens already
    issued.
-2. **Depth ≤ 8.**
+2. **Depth ≤ 8** families, exchanged ones for another resource included.
 3. **Revoking any ancestor revokes the subtree** (family index; immediate at the gateway).
 4. **The chain is recorded** in every audit entry and every grant (root and leaf ids, plus the chain hash).
 5. **Root binding:** personal connections are usable only by chains rooted at their owner; no policy can change
@@ -451,7 +451,17 @@ user or device) qualifies: an agent's family stays bound to the resource it was 
 new refreshable family for the **same principal and chain**, a child of the subject's family (revoking the login
 revokes it), bound to the same key, with scopes narrowed to those the resource serves (asking for any other scope
 is `invalid_scope`). The CLI caches that family's refresh token beside the login and refreshes it for `/mcp`; when
-it is gone it exchanges again. A registered app exchanges the same way: the new family stores a connection list only
+it is gone it exchanges again.
+
+The exchanged family stands for the use of the login: while it is renewed, it works also when the login's own 30 days
+without a renewal are over, so who uses only one resource stays signed in. Everything else about the login still counts
+at each use: revocation, its ceiling, its scopes and limits, its user and its app. An agent's family doesn't stand for the
+login that started it. Nothing is written to the login, and its own refresh token still runs out 30 days after its last
+use. What only that one could reach is lost then, because an exchange never gives more than its subject has. So a client
+renews the login's own token too ([13](13-public-api-and-integrations.md#when-an-apps-access-ends)). The CLI doesn't yet:
+who uses only `kelso mcp` for 30 days signs in again for the other commands.
+
+A registered app exchanges the same way: the new family stores a connection list only
 when `kelso_constraints` names one, and otherwise follows its parent's, so the user's changes to the app's consent
 ([27](27-platforms-and-tenancy.md#changing-a-consent)) reach it both ways.
 
@@ -571,7 +581,7 @@ stay a short list that consent screens can explain.
 | Artefact | Default lifetime | Revocation reaches the gateway | Reaches other verifiers |
 |---|---|---|---|
 | Access token | 10 min (`top` ≤ 15 min) | immediately (the family chain is read on every call) | ≤ token TTL |
-| Refresh family | 30 days sliding | immediately | n/a |
+| Refresh family | 30 days without a renewal; a family [exchanged](#act-chains) from it for the same principal has its own 30 days and goes on without it | immediately | n/a |
 | Web session | 2 h idle / 12 h (configurable) | immediately | n/a |
 | PAT | ≤ 90 days | immediately | n/a |
 | Work session | 24 h idle, 7 days max; an app's [goes on](#an-apps-session-goes-on) in another one | immediately | n/a |

@@ -68,11 +68,13 @@ This will be the first public release. **There is no upgrade path from an instal
   the user is enabled.
 - A watch lives as long as its subscription: deleting a subscription, revoking or disabling an app and removing a user
   delete the watches too, so none stays behind and counts against the limits.
-- An app stays connected as long as it renews at least every 30 days. When its work session ends, after a day without use or
-  after 7 days, the next renewal starts another one with the same taint. A session that was closed stays closed. Agents
-  keep the limits, and for them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing
-  tokens that no request accepts. [13](docs/design/13-public-api-and-integrations.md#when-an-apps-access-ends) says what an
-  app does at each answer.
+- An app stays connected as long as it renews at least every 30 days, also if it renews only a token it exchanged for
+  another resource. The same holds for a CLI login of which only `kelso mcp` is used; after 30 days of that the other
+  commands ask to sign in again. When an app's work session ends, after a day without use or after 7 days, the next
+  renewal starts another one with the same taint. A session that was closed stays closed. Agents keep the limits, and for
+  them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing tokens that no request
+  accepts.
+  [13](docs/design/13-public-api-and-integrations.md#when-an-apps-access-ends) says what an app does at each answer.
 - `Idempotency-Key` on writes, watches and subscriptions, with a lookup of what became of a request.
 - The error of a refused call says in `reached_service` whether the call may have reached the service: `no` when it
   certainly didn't, else `unknown`. The lookup of an `Idempotency-Key` says the same for a client that lost the answer.

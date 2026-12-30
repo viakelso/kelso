@@ -227,7 +227,16 @@ var (
 // A missing ancestor, a parent cycle or an over-long chain fails closed (revoked). A lineage whose only fault is a
 // disabled root user is returned with errUserDisabled; every other fault comes first, so that error says the lineage
 // can come back.
+//
+// A family exchanged from another one of the same principal (05 Resource exchange) stands for the use of it: its own idle
+// expiry is checked, and that of the one above isn't, so a client that renews only the exchanged token keeps its access.
+// An agent's family has another principal and doesn't stand for its parent's.
 func (s *Service) loadLineage(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, fam string) (*lineage, error) {
+	return s.lineageOf(ctx, q, wsp, fam, false)
+}
+
+// lineageOf is loadLineage; with idleLeaf the family itself may be past its idle expiry.
+func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, fam string, idleLeaf bool) (*lineage, error) {
 	rows, err := q.GetTokenFamilyChain(ctx, string(wsp), fam)
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
@@ -259,7 +268,11 @@ func (s *Service) loadLineage(ctx context.Context, q *store.Queries, wsp ids.Wor
 		if f.RevokedAt != nil || f.PrincipalStatus != "active" && (f.PrincipalID != root || !disabled) {
 			return nil, errRevoked
 		}
-		if !now.Before(f.ExpiresAt) || (f.NotAfter != nil && !now.Before(*f.NotAfter)) {
+		idle := !now.Before(f.ExpiresAt)
+		if i == 0 && idleLeaf || i > 0 && rows[i-1].PrincipalID == f.PrincipalID {
+			idle = false
+		}
+		if idle || (f.NotAfter != nil && !now.Before(*f.NotAfter)) {
 			return nil, errExpired
 		}
 		var cs constraintSet
@@ -641,7 +654,8 @@ func (s *Service) NarrowFamily(ctx context.Context, wsp core.WorkspaceID, family
 			return kelso.New(problem.InvalidInput, "constraints: "+fieldOf(err))
 		}
 		// Narrowing to nothing along the chain is a revocation in disguise: refuse it, the caller revokes instead.
-		l, err := s.loadLineage(ctx, q, wsp, f.ID)
+		// An idle family can still be narrowed: one exchanged from it may live on.
+		l, err := s.lineageOf(ctx, q, wsp, f.ID, true)
 		if err != nil {
 			return err
 		}
