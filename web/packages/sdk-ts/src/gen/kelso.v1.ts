@@ -7192,7 +7192,7 @@ export interface components {
             restorable_until?: components["schemas"]["Time"];
             /** @description In deleting and deleted: when the broker had confirmed all destructions. Absent until then. */
             credentials_destroyed_at?: components["schemas"]["Time"];
-            /** @description With credentials_destroyed_at: copies of the credentials, still encrypted, may be in the operator's backups for this many days after it. Absent when the operator states nothing. */
+            /** @description With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing. */
             backup_days?: components["schemas"]["BackupDays"];
             /** @description In deleted. */
             rows_removed_at?: components["schemas"]["Time"];
@@ -7364,7 +7364,7 @@ export interface components {
             /** @description The connection may do less than the ceiling allows, because of a limit that belongs to the account. */
             limited: boolean;
         };
-        /** @description How many days the operator keeps a backup, as the operator states it; kelso can't check it. 0, none is kept. */
+        /** @description How many days the operator keeps a backup of the stores or of their keys, whichever is longer, as the operator states it; kelso can't check it. 0, none is kept. */
         BackupDays: number;
         ManagedConnection: {
             id: string;
@@ -7373,7 +7373,9 @@ export interface components {
             /**
              * @description active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
              *     destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
-             *     repeated. destroyed: no key that is still kept opens the credential.
+             *     repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
+             *     no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
+             *     of keys the operator made; for backups see backup_days.
              * @enum {string}
              */
             state: "active" | "disabled" | "destruction_pending" | "destroyed";
@@ -7386,7 +7388,7 @@ export interface components {
             created_at: components["schemas"]["Time"];
             /** @description In destroyed. */
             destroyed_at?: components["schemas"]["Time"];
-            /** @description In destroyed: a copy of the credential, still encrypted, may be in the operator's backups for this many days after destroyed_at. Absent when the operator states nothing. */
+            /** @description In destroyed: the operator's backups may still hold the encrypted credential, or the key it was encrypted with, for this many days after destroyed_at. Whoever has both can read it. Absent when the operator states nothing. */
             backup_days?: components["schemas"]["BackupDays"];
             /**
              * @description Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.

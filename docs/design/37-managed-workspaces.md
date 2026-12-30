@@ -529,8 +529,13 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
 | `destruction_pending` | the broker hasn't confirmed, for example because it is offline or its key store failed; the order is repeated |
 | `destroyed` | the broker confirmed it |
 
-- **What `destroyed` means:** no key that is still kept can open the credential. Its ciphertext may stay in the file
-  until the space is reused. The same holds for a replaced credential and for a staged one that was dropped.
+- **What `destroyed` means:** the credential can no longer be read through the store and its key backend, by anybody.
+  The same holds for a replaced credential and for a staged one that was dropped. It is **no** promise about
+  - a call that already runs, which ends with the credential it has read, or what is left of one in the broker's memory;
+  - old blocks and snapshots of the disk. The ciphertext may stay there, and with a key file the old key too;
+  - copies of keys that the operator made.
+- **What the operator must do:** back up the store keys apart from the stores, or not at all, and keep neither longer
+  than the days stated as `backup_days`. Whoever has a copy of both from before can still read the credential.
 - **How:** each credential has its own data key, wrapped with the workspace's store key, as today. The broker makes a
   new store key, wraps the remaining data keys with it, and destroys the old store key. Only then it confirms. After a
   crash it goes on from there. One such change can serve several orders. A pool needs a key backend that can destroy one
@@ -538,10 +543,11 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
 - **Repeating an order carries it out again,** also when it was confirmed before. After a [restore](#after-a-restore)
   that is how a product makes sure.
 - Copies in the operator's backups last as long as those backups do. The operator states how long that is, in days, and
-  the API passes it on as `backup_days`: with a connection that is `destroyed`, counted from `destroyed_at`, and with a
-  workspace in deletion once all its credentials are destroyed, counted from `credentials_destroyed_at`. It is absent
-  when the operator states nothing, and 0 when none is kept. Until when a backup may still hold a deleted workspace's
-  rows is another fact, `backups_until`.
+  the API passes it on as `backup_days`. It covers backups of the stores and of their keys, whichever last longer. It
+  stands with a connection that is `destroyed`, counted from `destroyed_at`, and with a workspace in deletion once all
+  its credentials are destroyed, counted from `credentials_destroyed_at`. It is absent when the operator states
+  nothing, and 0 when none is kept. Until when a backup may still hold a deleted workspace's rows is another fact,
+  `backups_until`.
 - **At the service.** kelso doesn't revoke the token there in the first version, and says so in the answer
   (`provider_revocation: not_attempted`). At Google, for example, revoking can end other grants of the same user and
   project, so each connector needs its own analysis first.

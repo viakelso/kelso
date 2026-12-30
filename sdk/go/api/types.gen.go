@@ -4892,7 +4892,7 @@ type AuthorizeParams struct {
 	State        *string `json:"state,omitempty"`
 }
 
-// BackupDays How many days the operator keeps a backup, as the operator states it; kelso can't check it. 0, none is kept.
+// BackupDays How many days the operator keeps a backup of the stores or of their keys, whichever is longer, as the operator states it; kelso can't check it. 0, none is kept.
 type BackupDays = int
 
 // Broker defines model for Broker.
@@ -7075,7 +7075,7 @@ type ManagedConnection struct {
 	// AccountLabel Text from the service; escape it.
 	AccountLabel string `json:"account_label"`
 
-	// BackupDays In destroyed: a copy of the credential, still encrypted, may be in the operator's backups for this many days after destroyed_at. Absent when the operator states nothing.
+	// BackupDays In destroyed: the operator's backups may still hold the encrypted credential, or the key it was encrypted with, for this many days after destroyed_at. Whoever has both can read it. Absent when the operator states nothing.
 	BackupDays *BackupDays `json:"backup_days,omitempty"`
 	Connector  string      `json:"connector"`
 	CreatedAt  Time        `json:"created_at"`
@@ -7093,7 +7093,9 @@ type ManagedConnection struct {
 
 	// State active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
 	// destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
-	// repeated. destroyed: no key that is still kept opens the credential.
+	// repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
+	// no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
+	// of keys the operator made; for backups see backup_days.
 	State ManagedConnectionState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
@@ -7105,7 +7107,9 @@ type ManagedConnectionProviderRevocation string
 
 // ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
 // destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
-// repeated. destroyed: no key that is still kept opens the credential.
+// repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
+// no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
+// of keys the operator made; for backups see backup_days.
 type ManagedConnectionState string
 
 // ManagedConnector defines model for ManagedConnector.
@@ -7224,7 +7228,7 @@ type ManagedUser struct {
 
 // ManagedWorkspace defines model for ManagedWorkspace.
 type ManagedWorkspace struct {
-	// BackupDays With credentials_destroyed_at: copies of the credentials, still encrypted, may be in the operator's backups for this many days after it. Absent when the operator states nothing.
+	// BackupDays With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing.
 	BackupDays *BackupDays `json:"backup_days,omitempty"`
 
 	// BackupsUntil In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing.
@@ -7271,7 +7275,7 @@ type ManagedWorkspaceSuspendedBy string
 
 // ManagedWorkspaceAnswer defines model for ManagedWorkspaceAnswer.
 type ManagedWorkspaceAnswer struct {
-	// BackupDays With credentials_destroyed_at: copies of the credentials, still encrypted, may be in the operator's backups for this many days after it. Absent when the operator states nothing.
+	// BackupDays With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing.
 	BackupDays *BackupDays `json:"backup_days,omitempty"`
 
 	// BackupsUntil In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing.

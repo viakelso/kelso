@@ -10267,7 +10267,7 @@ components:
         deleted_by: { type: string, enum: [by_app, by_operator], description: In deleting and deleted. }
         restorable_until: { $ref: "#/components/schemas/Time", description: "In deleting: the end of the grace period. Absent without one, and once the rows are being removed." }
         credentials_destroyed_at: { $ref: "#/components/schemas/Time", description: "In deleting and deleted: when the broker had confirmed all destructions. Absent until then." }
-        backup_days: { $ref: "#/components/schemas/BackupDays", description: "With credentials_destroyed_at: copies of the credentials, still encrypted, may be in the operator's backups for this many days after it. Absent when the operator states nothing." }
+        backup_days: { $ref: "#/components/schemas/BackupDays", description: "With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing." }
         rows_removed_at: { $ref: "#/components/schemas/Time", description: In deleted. }
         backups_until: { $ref: "#/components/schemas/Time", description: "In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing." }
     ManagedWorkspaceAnswer:
@@ -10530,7 +10530,7 @@ components:
     BackupDays:
       type: integer
       minimum: 0
-      description: How many days the operator keeps a backup, as the operator states it; kelso can't check it. 0, none is kept.
+      description: How many days the operator keeps a backup of the stores or of their keys, whichever is longer, as the operator states it; kelso can't check it. 0, none is kept.
     ManagedConnection:
       type: object
       required: [id, user, connector, state, account_id, account_label, limited, created_at]
@@ -10544,14 +10544,16 @@ components:
           description: |
             active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
             destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
-            repeated. destroyed: no key that is still kept opens the credential.
+            repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
+            no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
+            of keys the operator made; for backups see backup_days.
         health: { $ref: "#/components/schemas/ConnectionState", description: "In active: as on GET /v1/connections. Connect the account again on no_access, sign_in_expired and disconnected." }
         account_id: { type: string }
         account_label: { type: string, description: Text from the service; escape it. }
         limited: { type: boolean }
         created_at: { $ref: "#/components/schemas/Time" }
         destroyed_at: { $ref: "#/components/schemas/Time", description: In destroyed. }
-        backup_days: { $ref: "#/components/schemas/BackupDays", description: "In destroyed: a copy of the credential, still encrypted, may be in the operator's backups for this many days after destroyed_at. Absent when the operator states nothing." }
+        backup_days: { $ref: "#/components/schemas/BackupDays", description: "In destroyed: the operator's backups may still hold the encrypted credential, or the key it was encrypted with, for this many days after destroyed_at. Whoever has both can read it. Absent when the operator states nothing." }
         provider_revocation: { type: string, enum: [not_attempted], description: "Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does." }
     ManagingAppKey:
       type: object
