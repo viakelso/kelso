@@ -72,7 +72,7 @@ func (s *PollScheduler) PollNow(ids []string) {
 		// reconnect into a poll of a failing source.
 		if src, ok := s.srcs[id]; ok && src.failures == 0 {
 			src.again = true
-			src.due = minTime(src.due, now)
+			src.due, src.regular = minTime(src.due, now), time.Time{}
 		}
 	}
 	s.mu.Unlock()
