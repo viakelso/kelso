@@ -141,10 +141,9 @@ func (s *Service) View(ctx context.Context, p core.Principal, id core.ApprovalID
 
 // seen is an approval as a caller may see it, with what decided that.
 type seen struct {
-	view    core.ApprovalView
-	rec     record
-	grant   clientGrant
-	decider bool
+	view  core.ApprovalView
+	rec   record
+	grant clientGrant
 }
 
 func (s *Service) look(ctx context.Context, p core.Principal, id core.ApprovalID) (seen, error) {
@@ -166,7 +165,7 @@ func (s *Service) look(ctx context.Context, p core.Principal, id core.ApprovalID
 			s.viewerReason(ctx, d, &v)
 		}
 	}
-	return seen{rec: rec, grant: grant, decider: decider,
+	return seen{rec: rec, grant: grant,
 		view: core.ApprovalView{Approval: v, CanDecide: decider && open, ByPasskey: open && byPasskey(p, rec)}}, nil
 }
 
@@ -174,7 +173,7 @@ func (s *Service) look(ctx context.Context, p core.Principal, id core.ApprovalID
 func (s *Service) access(ctx context.Context, p core.Principal, sn seen) core.ApprovalAccess {
 	decides, err := s.mayDecide(ctx, p, sn.rec, sn.grant)
 	_, cerr := s.cfg.Connection(ctx, p, string(sn.rec.connection()))
-	return core.ApprovalAccess{Principal: p, Preview: sn.decider, Decides: decides && err == nil, Connection: cerr == nil}
+	return core.ApprovalAccess{Principal: p, Decides: decides && err == nil, Connection: cerr == nil}
 }
 
 // MayDecide implements core.ApprovalService: the checks a decision of p would meet that don't depend on the approval's

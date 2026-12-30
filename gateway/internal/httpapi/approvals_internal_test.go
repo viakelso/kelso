@@ -63,7 +63,7 @@ func (m mayDecide) MayDecide(context.Context, core.Principal, core.ApprovalID) (
 // that ended while the answer was prepared.
 func TestWaitedApprovalFollowsTheAccessByThen(t *testing.T) {
 	p := core.Principal{Kind: ids.KindUser, App: "app_x", Roles: []string{"approver"}}
-	came := core.ApprovalAccess{Principal: p, Preview: true, Decides: true}
+	came := core.ApprovalAccess{Principal: p, Decides: true}
 	without := p
 	without.Roles = nil
 	for name, now := range map[string]core.ApprovalAccess{
@@ -99,7 +99,7 @@ func (w *waited) Wait(context.Context, core.Principal, core.ApprovalID, time.Dur
 	}
 	a := core.Approval{Op: "github.file.download@1", Status: core.ApprovalPending,
 		Bind: map[string]string{"owner": "acme", "sha": "2fd4e1c67a2d28fced849ee1bb76e7391b93eb12"}}
-	if access.Preview {
+	if access.Decides {
 		a.Preview.Text = "what it does"
 	}
 	return a, access, nil

@@ -481,7 +481,7 @@ func (s *ApprovalService) Wait(ctx context.Context, p core.Principal, id core.Ap
 		a, err := s.Get(ctx, p.Workspace, id)
 		if err != nil || (a.Status != core.ApprovalPending && a.Status != core.ApprovalApproved && a.Status != core.ApprovalExecuting) || time.Now().After(deadline) {
 			decides, _ := s.MayDecide(ctx, p, id)
-			return a, core.ApprovalAccess{Principal: p, Preview: true, Decides: decides, Connection: true}, err
+			return a, core.ApprovalAccess{Principal: p, Decides: decides, Connection: true}, err
 		}
 		select {
 		case <-ctx.Done():

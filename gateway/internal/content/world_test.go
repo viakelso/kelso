@@ -179,7 +179,7 @@ func newWorld(t *testing.T) *world {
 		Connection: func(context.Context, core.Principal, string) (core.ConnectionRef, error) {
 			return core.ConnectionRef{}, nil
 		},
-		Taint: w.tracker.Current, Taints: w.tracker, Poll: 20 * time.Millisecond}); err != nil {
+		Access: &fakes.AccessWatcher{}, Taint: w.tracker.Current, Taints: w.tracker, Poll: 20 * time.Millisecond}); err != nil {
 		t.Fatal(err)
 	}
 	w.cfg = content.Config{Tx: st.WithWorkspace, Keys: km, Audit: w.audit, Approvals: w.apr, Raise: w.tracker,

@@ -516,14 +516,14 @@ func TestAWaitFollowsTheAppsGrant(t *testing.T) {
 		return got, access
 	}
 	got, before := wait()
-	if !before.Preview || !before.Decides || got.Preview.After != "the app's own" {
+	if !before.Decides || got.Preview.After != "the app's own" {
 		t.Fatalf("with the grant: %+v %+v", before, got.Preview)
 	}
 	if _, err := c.reg.Change(apps.WithHost(w.ctx), w.owner, c.app.App, core.AppPatch{Scopes: []string{core.ScopeOpsWrite}}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	got, after := wait()
-	if after.Preview || after.Decides || got.Preview.After != "" {
+	if after.Decides || got.Preview.After != "" {
 		t.Errorf("without it: %+v %+v", after, got.Preview)
 	}
 	if !core.SameAccess(before.Principal, after.Principal) || before.Same(after) {

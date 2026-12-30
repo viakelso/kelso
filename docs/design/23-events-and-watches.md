@@ -1279,9 +1279,9 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
   - The wait for an approval ([08](08-approvals.md)) and the MCP `subscriptions/listen` stream
     ([24](24-agent-interface.md#mcp)) follow the same check, narrower access included. Every answer of a wait is checked,
     also one that needed no waiting, and a read of the approval without an answer after 5 s ends the wait with `transient`.
-    An answer is prepared first and goes out after one more check, only if the access is still the same: the
-    caller's, what its app may see and decide of the approval, and whether it sees the connection. After another one it is
-    prepared again, a few times at most and within the caller's timeout; then the answer is `transient`. What is handed
+    An answer is prepared first and goes out after one more look, only if the caller would still be shown the very same
+    approval with the same access. If anything differs (a data rule that was tightened, a grant, a decision) it is prepared
+    again, a few times at most and within the caller's timeout; then the answer is `transient`. What is handed
     out once is used up only by the answer that has it.
 
 ### Outbound webhooks to apps (R2b)

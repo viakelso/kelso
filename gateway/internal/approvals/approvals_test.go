@@ -953,7 +953,7 @@ func TestWaitSaysWhetherTheConnectionIsSeen(t *testing.T) {
 		return core.ConnectionRef{}, nil
 	}})
 	for _, shared = range []bool{true, false} {
-		if _, access, err := w.svc.Wait(w.ctx, w.agent, a.ID, 0); err != nil || access.Connection != shared || access.Preview || access.Decides {
+		if _, access, err := w.svc.Wait(w.ctx, w.agent, a.ID, 0); err != nil || access.Connection != shared || access.Decides {
 			t.Errorf("shared %v: %+v %v", shared, access, err)
 		}
 	}

@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
@@ -115,34 +117,68 @@ func TestAnswersFollowTheAccessTheyLeaveWith(t *testing.T) {
 	}
 }
 
-// accesses is an approval service whose n-th Wait ends with the n-th of them, the last one from then on.
-type accesses struct {
+// views is an approval service whose n-th Wait ends with the n-th of them, the last one from then on.
+type views struct {
 	core.ApprovalService
-	list  []core.ApprovalAccess
+	list  []view
 	waits int
 }
 
-func (a *accesses) Wait(_ context.Context, _ core.Principal, id core.ApprovalID, _ time.Duration) (core.Approval, core.ApprovalAccess, error) {
-	a.waits++
-	return core.Approval{ID: id}, a.list[min(a.waits, len(a.list))-1], nil
+type view struct {
+	core.Approval
+	core.ApprovalAccess
 }
 
-// Rights that don't belong to the caller count as well: with the same principal, an answer that was prepared for more than
-// the last check finds never leaves.
-func TestAnswersFollowTheRightsBesideThePrincipal(t *testing.T) {
+func (a *views) Wait(_ context.Context, _ core.Principal, _ core.ApprovalID, _ time.Duration) (core.Approval, core.ApprovalAccess, error) {
+	a.waits++
+	v := a.list[min(a.waits, len(a.list))-1]
+	return v.Approval, v.ApprovalAccess, nil
+}
+
+// An answer leaves only while its caller would be shown the same: whatever changes in the approval, or in the rights beside it,
+// means another preparation from what the last check found.
+func TestAnswersFollowWhatTheCallerIsShown(t *testing.T) {
 	p := core.Principal{Workspace: "wsp_a", ID: "usr_a"}
-	all := core.ApprovalAccess{Principal: p, Preview: true, Decides: true, Connection: true}
-	for name, lose := range map[string]func(*core.ApprovalAccess){
-		"the preview":    func(a *core.ApprovalAccess) { a.Preview = false },
-		"the decision":   func(a *core.ApprovalAccess) { a.Decides = false },
-		"the connection": func(a *core.ApprovalAccess) { a.Connection = false },
+	all := view{core.Approval{ID: "apr_a", Status: core.ApprovalPending, Preview: kit.Preview{Text: "mail review@example.com"},
+		Bind: map[string]string{"sha": "2fd4e1"}}, core.ApprovalAccess{Principal: p, Decides: true, Connection: true}}
+	for name, change := range map[string]func(*view){
+		"the preview":    func(v *view) { v.Preview = kit.Preview{Text: "mail ***@example.com"} },
+		"a bind":         func(v *view) { v.Bind = map[string]string{"sha": ""} },
+		"the status":     func(v *view) { v.Status = core.ApprovalApproved },
+		"the decision":   func(v *view) { v.Decides = false },
+		"the connection": func(v *view) { v.ApprovalAccess.Connection = false },
 	} {
-		less := all
-		lose(&less)
-		out, err := pipeline.AnswerWait(t.Context(), &accesses{list: []core.ApprovalAccess{all, less}}, nil, p, "apr_a", time.Minute,
-			func(_ context.Context, w pipeline.Waited) (core.ApprovalAccess, error) { return w.ApprovalAccess, nil })
-		if err != nil || !out.Same(less) || out.Same(all) {
-			t.Errorf("%s lost: answered with %+v, %v", name, out, err)
-		}
+		t.Run(name, func(t *testing.T) {
+			after := all
+			change(&after)
+			for _, c := range []struct {
+				timeout time.Duration
+				list    []view
+				want    problem.Code
+			}{
+				{time.Minute, []view{all, after}, ""},
+				{0, []view{all, after}, problem.Transient},
+				{time.Minute, []view{all, after, all, after}, problem.Transient},
+			} {
+				store := &onceStore{there: true}
+				for i := range c.list {
+					if c.list[i].Status = core.ApprovalExecuted; name == "the status" && i%2 == 1 {
+						c.list[i].Status = core.ApprovalUnknown
+					}
+				}
+				last := c.list[len(c.list)-1]
+				out, err := pipeline.AnswerWait(t.Context(), &views{list: c.list}, store, p, "apr_a", c.timeout,
+					func(_ context.Context, w pipeline.Waited) (view, error) {
+						return view{w.Approval, w.ApprovalAccess}, nil
+					})
+				if c.want != "" {
+					if kelso.CodeOf(err) != c.want || !reflect.DeepEqual(out, view{}) || !store.there {
+						t.Errorf("%d views in %v: %+v %v, the result is there: %v", len(c.list), c.timeout, out, err, store.there)
+					}
+				} else if err != nil || !reflect.DeepEqual(out, last) || store.there {
+					t.Errorf("answered with %+v, %v, the result is there: %v", out, err, store.there)
+				}
+			}
+		})
 	}
 }

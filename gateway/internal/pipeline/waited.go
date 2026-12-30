@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"reflect"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -35,8 +36,10 @@ type ResultStore interface {
 const waitTries = 3
 
 // AnswerWait waits for approval id as p and returns the answer that prepare makes of what p may see by then. It is the only
-// way to such an answer, for REST and MCP: what a preparation reads or fetches takes time, so the access is checked last,
-// and the answer goes out only when it is the access it was prepared with. Otherwise it is prepared again with the new one,
+// way to such an answer, for REST and MCP: what a preparation reads or fetches takes time, so the approval is read and the
+// access checked once more, last, and the answer goes out only when p would be shown the very same approval with the same
+// access. All of the approval is compared, so that whatever narrows it (a data rule, a grant, a role) or moves it on counts
+// without being named here; nothing in it changes by the mere passing of time. Otherwise the answer is prepared again,
 // a few times and within the caller's timeout, and then the answer is transient. A result that is handed out once is used
 // up only after that check, and never by a preparation.
 func AnswerWait[T any](ctx context.Context, approvals core.ApprovalService, results ResultStore, p core.Principal, id core.ApprovalID,
@@ -62,7 +65,7 @@ func AnswerWait[T any](ctx context.Context, approvals core.ApprovalService, resu
 		if a, now, err = approvals.Wait(ctx, p, id, 0); err != nil {
 			return none, err
 		}
-		same := access.Same(now)
+		same := access.Same(now) && reflect.DeepEqual(w.Approval, a)
 		access = now
 		switch {
 		case same && perr != nil:
@@ -70,7 +73,7 @@ func AnswerWait[T any](ctx context.Context, approvals core.ApprovalService, resu
 		case same && (!w.Once || results.Use(p.Workspace, id)):
 			return out, nil
 		case try >= waitTries || !same && !time.Now().Before(deadline):
-			return none, kelso.New(problem.Transient, "the access changed while the answer was prepared; wait for the approval again")
+			return none, kelso.New(problem.Transient, "the approval or the access changed while the answer was prepared; wait for the approval again")
 		}
 	}
 }
