@@ -205,12 +205,16 @@ func okStream(req core.ExecRequest, body []byte, cut int) *fakeStream {
 }
 
 type handleStore struct {
-	mu    sync.Mutex
-	specs []core.FileHandleSpec
-	plain [][]byte
+	created func() // runs once a handle is stored
+	mu      sync.Mutex
+	specs   []core.FileHandleSpec
+	plain   [][]byte
 }
 
 func (h *handleStore) Create(_ context.Context, _ *store.Queries, _ core.WorkspaceID, spec core.FileHandleSpec) (core.FileHandle, error) {
+	if h.created != nil {
+		defer h.created()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.specs = append(h.specs, spec)
@@ -459,6 +463,18 @@ func TestDownloadHandle(t *testing.T) {
 		t.Fatalf("sealed input %s: %v", e.handles.plain[0], err)
 	}
 	if ev := e.events(); len(ev) == 0 || ev[len(ev)-1] != audit.EventFileHandle {
+		t.Fatalf("events %v", ev)
+	}
+}
+
+// A stored handle has its entry also when the caller went away right after it was stored.
+func TestDownloadHandleIsAuditedWhenTheCallerIsGone(t *testing.T) {
+	e := newDLEnv(t, dlOpts{})
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	e.handles.created = leave
+	_, _ = e.call(t, ctx, dlInput("handle"), "")
+	if ev := e.events(); ctx.Err() == nil || len(ev) == 0 || ev[len(ev)-1] != audit.EventFileHandle {
 		t.Fatalf("events %v", ev)
 	}
 }

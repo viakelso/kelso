@@ -43,6 +43,7 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -649,14 +650,18 @@ func (c *runCtx) unexecuted(notSent bool, r *brokerv1.ExecResult, gid, rh []byte
 		}
 		// The proof reads the broker's key as the return writes: past the run's own end, so a refusal that arrives
 		// as the run is cancelled is still proved.
-		if err := c.rt.refusalProof(context.WithoutCancel(c), wsp, c.broker, c.call.Call, r, gid, rh); err != nil {
+		ctx, cancel := audit.Outlive(c)
+		defer cancel()
+		if err := c.rt.refusalProof(ctx, wsp, c.broker, c.call.Call, r, gid, rh); err != nil {
 			if c.rt.cfg.OnGrantKept != nil {
 				c.rt.cfg.OnGrantKept(wsp, c.broker, c.call.Call, r.GetRefusal(), err)
 			}
 			return
 		}
 	}
-	_ = c.rt.cfg.Approvals.ReturnGrant(context.WithoutCancel(c), wsp, c.call.Approval)
+	ctx, cancel := audit.Outlive(c)
+	defer cancel()
+	_ = c.rt.cfg.Approvals.ReturnGrant(ctx, wsp, c.call.Approval)
 }
 
 // ranNothing reports whether the broker's answer says its grant ran nothing at the service: refused (the status
@@ -953,11 +958,14 @@ func (c *runCtx) receipt(b, gid, rh []byte) {
 }
 
 // verifyReceipt checks a receipt against the broker's identity key, the grant, the request and the call when broker
-// keys are configured, and tells OnReceiptError when it doesn't verify.
+// keys are configured, and tells OnReceiptError when it doesn't verify. A caller that has gone is no reason for that, so
+// the key is read past the run's end.
 func (r *Runtime) verifyReceipt(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, call core.CallID, b, gid, rh []byte) {
 	if r.cfg.Brokers == nil {
 		return
 	}
+	ctx, cancel := audit.Outlive(ctx)
+	defer cancel()
 	if _, err := r.checkReceipt(ctx, wsp, brk, call, b, gid, rh); err != nil && r.cfg.OnReceiptError != nil {
 		r.cfg.OnReceiptError(wsp, brk, call, err)
 	}

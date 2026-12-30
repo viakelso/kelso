@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
@@ -389,7 +390,9 @@ func (s *Server) decide(ctx context.Context, p core.Principal, in core.DecisionI
 func (s *Server) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, ids []core.ApprovalID) {
 	bg := context.WithoutCancel(ctx)
 	for _, id := range ids {
-		a, err := s.cfg.Approvals.Get(bg, wsp, id)
+		gctx, cancel := audit.Outlive(ctx)
+		a, err := s.cfg.Approvals.Get(gctx, wsp, id)
+		cancel()
 		if err != nil || a.Status != core.ApprovalApproved {
 			continue
 		}

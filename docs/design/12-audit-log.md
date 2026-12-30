@@ -133,9 +133,12 @@ flowchart LR
 
 A change and its entry share a transaction, so neither exists without the other. Two sorts of entries have no such
 transaction: those of something that already ran (a call at the broker, a file step), and those of refusals. They are
-written after the fact, also when the caller has gone, within 30 s including the wait for a turn: two at a time for what
-ran, and one at a time for refusals, of which at most 1000 wait. Refusals, which anyone can cause, never take the turns
-of what ran, and together the writes leave a connection of the smallest default pool to everyone else.
+written after the fact, also when the caller has gone, within 30 s including the wait for a turn. That is the limit for
+all such entries of one request together: only the time spent on writing them counts, and an entry for which nothing is
+left is lost. The entry of the call itself has 10 s more, which the request's reads, file steps and refusals can't use
+up. Two writes run at a time for what ran, and one at a time for refusals, of which at most 1000 wait. Refusals, which
+anyone can cause, never take the turns of what ran, and together the writes leave a connection of the smallest default
+pool to everyone else.
 
 If the database doesn't answer in that time, such an entry is lost. The chain is valid without it, so verification can't
 show it; reconciliation finds a call that has a broker receipt and no entry, but not a refusal. So the gateway says it:

@@ -56,6 +56,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/keys"
@@ -227,7 +228,8 @@ func (s *Service) emit(ctx context.Context, wsp core.WorkspaceID, aud core.Audie
 	if s.cfg.Events == nil || aud.Root == "" {
 		return
 	}
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := audit.Outlive(ctx)
+	defer cancel()
 	_ = s.cfg.Events.System(ctx, wsp, s.inboxAudience(ctx, wsp, id, aud), typ, string(id), data)
 }
 

@@ -173,8 +173,10 @@ func finish(ctx context.Context, tx pgx.Tx, what string, fn func() error) error 
 	defer func() {
 		if !committed {
 			// Rollback on a context that is already done would fail; the connection is then closed by pgx, which
-			// also ends the transaction.
-			_ = tx.Rollback(context.WithoutCancel(ctx))
+			// also ends the transaction. A rollback waits for no lock, so the bound is for a server that is gone.
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultAcquireTimeout)
+			defer cancel()
+			_ = tx.Rollback(rctx)
 		}
 	}()
 	if err := fn(); err != nil {

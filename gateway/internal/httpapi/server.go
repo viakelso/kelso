@@ -281,7 +281,10 @@ func (s *Server) Handler() http.Handler {
 		}
 		checked.ServeHTTP(w, r)
 	})
-	return s.cfg.Bodies.Handler(s.capture(s.viewMiddleware(h)))
+	all := s.cfg.Bodies.Handler(s.capture(s.viewMiddleware(h)))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		all.ServeHTTP(w, r.WithContext(audit.OneLimit(r.Context())))
+	})
 }
 
 // ceremony reports the unauthenticated requests that start a web session: the passkey ceremonies and the upstream

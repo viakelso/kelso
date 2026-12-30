@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -136,6 +137,14 @@ func (a *Admin) now() time.Time { return a.cfg.Clock.Now().UTC() }
 
 func (a *Admin) tx(ctx context.Context, fn func(q *store.Queries) error) error {
 	return a.cfg.Tx(ctx, a.cfg.Workspace, fn)
+}
+
+// recordRan runs fn, which records what a broker has already done, in a transaction, also when the caller has gone
+// (audit.Ran): the broker's change stays whatever happens to the request, so its entry must too.
+func (a *Admin) recordRan(ctx context.Context, fn func(ctx context.Context, q *store.Queries) error) error {
+	return audit.Ran(ctx, a.cfg.Workspace, core.AuditAdmin, func(ctx context.Context) error {
+		return a.tx(ctx, func(q *store.Queries) error { return fn(ctx, q) })
+	})
 }
 
 // caller returns the authenticated principal of this workspace.

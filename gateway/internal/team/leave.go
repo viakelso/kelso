@@ -169,48 +169,64 @@ func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, r
 	if held != nil {
 		return Left{}, s.hold(ctx, p, held)
 	}
-	s.dropLocators(context.WithoutCancel(ctx), invites)
+	dctx, cancel := audit.Outlive(ctx)
+	s.dropLocators(dctx, invites)
+	cancel()
 	s.afterLeave(ctx, p.Workspace, id, account, conns, &out)
 	return out, nil
 }
 
 // afterLeave runs the steps of the leave procedure outside the workspace transaction. The membership has ended when
 // it starts: a failure here is logged, and each step's own sweep finishes it (the reconcile for the index, the
-// brokers' sync, the watch service's loop).
+// brokers' sync, the watch service's loop). It goes on though the caller has gone, each step within a time limit.
 func (s *Service) afterLeave(ctx context.Context, wsp core.WorkspaceID, id core.UserID, account *string, conns []store.Connection, out *Left) {
-	ctx = context.WithoutCancel(ctx)
+	step := func(run func(ctx context.Context)) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), audit.DetachedTimeout)
+		defer cancel()
+		run(ctx)
+	}
 	if s.cfg.Identity != nil && account != nil {
-		if err := s.cfg.Identity.WithIdentity(ctx, func(q *identitydb.Queries) error {
-			if _, err := q.EndMembership(ctx, s.now(), *account, string(wsp), string(id)); err != nil {
+		step(func(ctx context.Context) {
+			if err := s.cfg.Identity.WithIdentity(ctx, func(q *identitydb.Queries) error {
+				if _, err := q.EndMembership(ctx, s.now(), *account, string(wsp), string(id)); err != nil {
+					return err
+				}
+				_, err := q.EndSessionGrants(ctx, s.now(), "member_left", *account, string(wsp))
 				return err
+			}); err != nil {
+				s.cfg.Log.Warn("leave: membership index", "user", string(id), "err", err.Error())
 			}
-			_, err := q.EndSessionGrants(ctx, s.now(), "member_left", *account, string(wsp))
-			return err
-		}); err != nil {
-			s.cfg.Log.Warn("leave: membership index", "user", string(id), "err", err.Error())
-		}
+		})
 	}
 	for _, c := range conns {
-		if s.disableAtBroker(ctx, wsp, c) {
-			out.Told = append(out.Told, core.ConnectionID(c.ID))
-		}
+		step(func(ctx context.Context) {
+			if s.disableAtBroker(ctx, wsp, c) {
+				out.Told = append(out.Told, core.ConnectionID(c.ID))
+			}
+		})
 	}
 	if s.cfg.CatalogChanged != nil {
 		s.cfg.CatalogChanged()
 	}
 	if s.cfg.Reassigner != nil {
-		if err := s.cfg.Reassigner.ReassignFor(ctx, wsp, id); err != nil {
-			s.cfg.Log.Warn("leave: reassign approvals", "user", string(id), "err", err.Error())
-		}
+		step(func(ctx context.Context) {
+			if err := s.cfg.Reassigner.ReassignFor(ctx, wsp, id); err != nil {
+				s.cfg.Log.Warn("leave: reassign approvals", "user", string(id), "err", err.Error())
+			}
+		})
 	}
 	if s.cfg.Subscriptions != nil {
-		if _, err := s.cfg.Subscriptions.DeleteForChain(ctx, wsp, core.PrincipalID(id), ""); err != nil {
-			s.cfg.Log.Warn("leave: subscriptions", "user", string(id), "err", err.Error())
-		}
+		step(func(ctx context.Context) {
+			if _, err := s.cfg.Subscriptions.DeleteForChain(ctx, wsp, core.PrincipalID(id), ""); err != nil {
+				s.cfg.Log.Warn("leave: subscriptions", "user", string(id), "err", err.Error())
+			}
+		})
 	}
 	if s.cfg.Watches != nil {
-		if _, err := s.cfg.Watches.Enforce(ctx, wsp); err != nil {
-			s.cfg.Log.Warn("leave: watches", "user", string(id), "err", err.Error())
-		}
+		step(func(ctx context.Context) {
+			if _, err := s.cfg.Watches.Enforce(ctx, wsp); err != nil {
+				s.cfg.Log.Warn("leave: watches", "user", string(id), "err", err.Error())
+			}
+		})
 	}
 }

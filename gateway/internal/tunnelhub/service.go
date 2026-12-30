@@ -24,6 +24,7 @@ import (
 	"viakelso.com/kelso/api/gen/kelso/broker/v1/brokerv1connect"
 	"viakelso.com/kelso/api/openapi"
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -216,7 +217,9 @@ func (s *service) Connect(ctx context.Context, stream *tunnelStream) error {
 	defer func() {
 		ss.close()
 		h.remove(ss)
-		_ = h.cfg.Tx(context.WithoutCancel(ctx), h.cfg.Workspace, func(q *store.Queries) error {
+		ctx, cancel := audit.Outlive(ctx)
+		defer cancel()
+		_ = h.cfg.Tx(ctx, h.cfg.Workspace, func(q *store.Queries) error {
 			return q.BrokerDisconnected(ctx, h.cfg.Clock.Now(), string(h.cfg.Workspace), string(brk))
 		})
 	}()

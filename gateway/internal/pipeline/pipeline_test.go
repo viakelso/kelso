@@ -8,13 +8,16 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"pgregory.net/rapid"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/testkit/canary"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
@@ -237,6 +240,59 @@ func TestRefusalsAreTypedAndLogged(t *testing.T) {
 				t.Fatalf("stopped at %v, want %s", last, tc.step)
 			}
 		})
+	}
+}
+
+// A refused call is logged also when its caller hung up before the entry was written.
+func TestRefusalIsLoggedWhenTheCallerIsGone(t *testing.T) {
+	w := newWorld(t)
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	w.policy.Func = func(core.Descriptor, core.DecisionContext) core.Decision {
+		leave()
+		return core.Decision{Outcome: core.OutcomeDeny, Rules: []string{"no-github"}, DenyCode: "policy_denied"}
+	}
+	in, err := json.Marshal(repoIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.p.Call(ctx, pipeline.CallRequest{Principal: w.principal(), Connection: "work-github", Op: "github.repo.get", Input: in})
+	if es := w.audit.Entries(); kelso.CodeOf(err) != problem.PolicyDenied || len(es) != 1 || es[0].Event != "call.refused" {
+		t.Fatalf("%v, entries %+v", err, es)
+	}
+}
+
+// A call that failed before anything was sent is logged as a refusal, though it reached the execution: it doesn't wait
+// for, or take, the turns of the entries of calls that ran.
+func TestAFailureBeforeSendingTakesNoTurnOfWhatRan(t *testing.T) {
+	w := newWorld(t)
+	w.router.Broker = ""
+	free, held := make(chan struct{}), make(chan struct{})
+	var writes sync.WaitGroup
+	for range 2 { // all turns of what ran
+		writes.Go(func() {
+			_ = audit.Ran(context.Background(), w.wsp, core.AuditCall, func(context.Context) error {
+				held <- struct{}{}
+				<-free
+				return nil
+			})
+		})
+		<-held
+	}
+	defer writes.Wait()
+	defer close(free)
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.call("github.repo.get", repoIn)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if es := w.audit.Entries(); kelso.CodeOf(err) != problem.BrokerUnavailable || len(es) != 1 || es[0].Event != "call.refused" {
+			t.Fatalf("%v, entries %+v", err, es)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the refusal waits for the entries of calls that ran")
 	}
 }
 

@@ -278,6 +278,7 @@ func (s *Server) Handler() http.Handler { return s.cfg.Bodies.Handler(http.Handl
 var mcpScopes = core.MCPScopes
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(audit.OneLimit(r.Context()))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set(tunnelwire.Header, strconv.FormatUint(s.cfg.MaxResponse, 10))
 	addr := core.ClientAddr(r, s.cfg.TrustedProxies)

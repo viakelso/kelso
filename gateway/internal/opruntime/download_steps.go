@@ -193,7 +193,9 @@ func (c *runCtx) fileStep(fr *fileRequest, meta kit.FileMeta, atMost int64) (*Tr
 			// The grant may have reached the broker, which counts it against the approval's n: count it here too,
 			// whatever that answers, as Do adds a grant the request may have left with.
 			if c.call.Approval != "" {
-				_ = f.Approvals.UseFileGrant(context.WithoutCancel(c), wsp, c.call.Approval)
+				ctx, cancel := audit.Outlive(c)
+				_ = f.Approvals.UseFileGrant(ctx, wsp, c.call.Approval)
+				cancel()
 			}
 			tr.status, tr.code = "failed", problem.Transient
 			return tr, kelso.Wrap(problem.Transient, err, "broker timeout")
@@ -231,7 +233,9 @@ func (c *runCtx) fileStepRanNothing(r *brokerv1.ExecResult, gid, rh []byte) bool
 		return false
 	}
 	wsp := c.call.Descriptor.Workspace
-	if err := c.rt.refusalProof(context.WithoutCancel(c), wsp, c.broker, c.call.Call, r, gid, rh); err != nil {
+	ctx, cancel := audit.Outlive(c)
+	defer cancel()
+	if err := c.rt.refusalProof(ctx, wsp, c.broker, c.call.Call, r, gid, rh); err != nil {
 		if c.rt.cfg.OnGrantKept != nil {
 			c.rt.cfg.OnGrantKept(wsp, c.broker, c.call.Call, r.GetRefusal(), err)
 		}
@@ -601,7 +605,7 @@ func (c *runCtx) auditTransfer(tr *Transfer, facts audit.FileFacts, cause error)
 	e := audit.FileFetched(d.Workspace, c.call.Call, "", outcome, step, obj, now)
 	e = audit.WithCaller(e, d.Principal, d.Connection.ID, manifest.OpRef(c.op))
 	// The step ran: logged though the caller went.
-	if err := audit.Ran(c, e.Workspace, e.Kind, func(ctx context.Context) error { return c.rt.cfg.Audit(ctx, e) }); err != nil {
+	if err := audit.Step(c, e.Workspace, e.Kind, func(ctx context.Context) error { return c.rt.cfg.Audit(ctx, e) }); err != nil {
 		return &kelso.Error{Code: problem.Internal, Call: string(c.call.Call), Err: err}
 	}
 	return nil

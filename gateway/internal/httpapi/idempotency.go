@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
@@ -82,7 +83,8 @@ func (s *Server) idempotent(ctx context.Context, p core.Principal, key string, r
 	defer keys.Running(p.Workspace, scope, key)()
 	res, err := call()
 	o, keep := outcomeOf(res, err)
-	bg := context.WithoutCancel(ctx)
+	bg, cancel := audit.Outlive(ctx)
+	defer cancel()
 	if !keep {
 		if rerr := keys.Release(bg, p.Workspace, scope, key, h); rerr != nil {
 			s.cfg.Log.ErrorContext(ctx, "idempotency release", "err", rerr)
@@ -133,7 +135,9 @@ func (s *Server) idempotentCreate(ctx context.Context, p core.Principal, key *st
 			idempotency.Outcome{Status: http.StatusCreated, Ref: id, Meta: m})
 	})
 	if err != nil {
-		if rerr := keys.Release(context.WithoutCancel(ctx), p.Workspace, scope, *key, h); rerr != nil {
+		bg, cancel := audit.Outlive(ctx)
+		defer cancel()
+		if rerr := keys.Release(bg, p.Workspace, scope, *key, h); rerr != nil {
 			s.cfg.Log.ErrorContext(ctx, "idempotency release", "err", rerr)
 		}
 	}

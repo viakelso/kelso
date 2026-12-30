@@ -180,7 +180,9 @@ func (s *Service) InviteRegister(ctx context.Context, token string, resp core.We
 	}); err != nil {
 		// The workspace and identity sides are two databases, so the join and the passkey can't commit together:
 		// a passkey that can't be stored undoes the join, and no member is left without a credential.
-		if uerr := inv.UndoJoin(context.WithoutCancel(ctx), s.cfg.Workspace, u.ID); uerr != nil {
+		ctx, cancel := audit.Outlive(ctx)
+		defer cancel()
+		if uerr := inv.UndoJoin(ctx, s.cfg.Workspace, u.ID); uerr != nil {
 			s.cfg.Log.Error("invite registration: undoing the join failed", "user", string(u.ID), "err", uerr.Error())
 		}
 		return core.SignedIn{}, err

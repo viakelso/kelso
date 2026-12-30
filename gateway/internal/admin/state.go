@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
@@ -176,9 +177,11 @@ func (a *Admin) sweepStates(ctx context.Context, scope stateScope) (int, error) 
 		return len(changes), err
 	}
 	for _, ch := range changes {
-		_ = a.cfg.Events.System(context.WithoutCancel(ctx), a.cfg.Workspace, stateAudience(ch.conn, ch.apps),
+		ctx, cancel := audit.Outlive(ctx)
+		_ = a.cfg.Events.System(ctx, a.cfg.Workspace, stateAudience(ch.conn, ch.apps),
 			SystemConnectionState, ch.conn.ID, map[string]any{"connection": ch.conn.ID, "label": ch.conn.Label,
 				"state": string(ch.state), "previous": ch.previous})
+		cancel()
 	}
 	return len(changes), nil
 }
@@ -192,7 +195,9 @@ func (a *Admin) changed(ctx context.Context, scope stateScope) {
 
 // refreshStates runs the sweep over scope after an admin action; its errors are logged, never the action's.
 func (a *Admin) refreshStates(ctx context.Context, scope stateScope) {
-	if _, err := a.sweepStates(context.WithoutCancel(ctx), scope); err != nil && a.cfg.Log != nil {
+	ctx, cancel := audit.Outlive(ctx)
+	defer cancel()
+	if _, err := a.sweepStates(ctx, scope); err != nil && a.cfg.Log != nil {
 		a.cfg.Log.Warn("connection state sweep", "err", err.Error())
 	}
 }

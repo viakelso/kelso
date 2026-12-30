@@ -642,7 +642,7 @@ func (a *Admin) auditCredential(ctx context.Context, by core.PrincipalID, c stor
 }
 
 // auditCredentialWith is auditCredential with more fields (none of them secret), such as an OAuth begin's variant
-// and scopes.
+// and scopes. The broker has run the action by then, so the entry is written also when the caller has gone.
 func (a *Admin) auditCredentialWith(ctx context.Context, by core.PrincipalID, c store.Connection, event, slot string, ex execution, err error, extra map[string]any) {
 	outcome := "ok"
 	if err != nil {
@@ -653,7 +653,7 @@ func (a *Admin) auditCredentialWith(ctx context.Context, by core.PrincipalID, c 
 		f[k] = v
 	}
 	ex.fields(f)
-	if aerr := a.tx(ctx, func(q *store.Queries) error {
+	if aerr := a.recordRan(ctx, func(ctx context.Context, q *store.Queries) error {
 		return a.audit(ctx, q, event, by, f)
 	}); aerr != nil {
 		a.cfg.Log.Error("audit credential action", "connection", c.ID, "code", string(kelso.CodeOf(aerr)))
@@ -871,7 +871,7 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 	}
 	if began || err == nil || accepted != "" {
 		var c store.Connection
-		if terr := a.tx(ctx, func(q *store.Queries) (err error) {
+		if terr := a.recordRan(ctx, func(ctx context.Context, q *store.Queries) (err error) { // read as the entry is written
 			c, err = a.connection(ctx, q, f.con, false)
 			return err
 		}); terr == nil {
