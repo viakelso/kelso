@@ -104,8 +104,9 @@ able to tell the two apart: `user_disabled`, with `can_pass: true`, means wait; 
 - Only a client that proved who it is learns it: by the key the family is bound to, or as the app's authenticated
   client. A bearer token proves nobody, so its holder gets the answer of a revoked one (401, `invalid_grant`),
   before any other check: a second fault in the request must not tell the two apart.
-- Any other fault of the access is answered before it: a family that is revoked or expired, an ended work session, an
-  address outside `ip_allow`, an app's lowered ceiling. The refused refresh token stays unused.
+- Any other fault of the access is answered before it: a family that is revoked or expired, a work session that ended and
+  doesn't [go on](#an-apps-session-goes-on), an address outside `ip_allow`, an app's lowered ceiling. The refused
+  refresh token stays unused.
 - A client that lost the answer of a refresh and repeats it within the grace window still gets that answer. Without it,
   its next try once the user is enabled would count as reuse and end the family. The access token in it is refused
   like any other of the user's.
@@ -415,8 +416,9 @@ the agent with `POST /v1/agents {name, jkt}` under the web session (`parent` = t
 gateway mints, for that agent only, a refreshable family for `/v1` (a new work session) and a child family for `/mcp`,
 both bound to the agent's key, rooted at the user (chain user → agent), at the standard level, with the scopes asked
 for (default `ops:read ops:write catalog:read approvals:wait`) within the user's roles and never an `admin:*` or
-deciding scope, ending `ttl` (1 minute to 30 days) after issue. The answer carries the refresh tokens once; the page
-puts them and the key into one file for `kelso agent import` and keeps nothing. The key is extractable only because
+deciding scope, ending `ttl` (1 minute to 30 days) after issue, and sooner with its work session. The answer carries the
+refresh tokens once; the page puts them and the key into one file for `kelso agent import` and keeps nothing. The key is
+extractable only because
 it must leave the browser in that file: the same trust as `kelso agent token` writing a 0600 file for the agent.
 `kelso agent import` warns when the file's mode lets other users of the host read it.
 
@@ -483,6 +485,10 @@ scope taint and pseudonyms ([ADR-0017](../adr/0017-work-sessions.md)). kelso def
   through `POST /v1/sessions`. Every token in the family carries the same `wsid`.
 - Taint level, confidentiality high-water mark, issued pseudonyms and withheld items attach to the work session.
 - A session ends on explicit close, on family revocation, or after its TTL (default 24 h of inactivity, max 7 days).
+  Only an app's session that ended by its TTL goes on in another one ([below](#an-apps-session-goes-on)).
+- The token endpoint doesn't renew a family whose session has ended: every request with the new token would be refused. It
+  answers `invalid_grant`, with `code: session_ended` and `can_pass: false` for a client that proved who it is. The
+  refused refresh token stays unused.
 
 **Who may start or join a session.** If an agent could start a fresh session, it could launder taint: read untrusted
 content, then trade its token for a clean one and write. So:
@@ -507,9 +513,32 @@ content, then trade its token for a clean one and write. So:
   browse the open web or read files outside kelso ([04](04-threat-model.md#out-of-scope)), whose context kelso can't
   see. The setting can also be a default per agent name or per device. In a managed workspace it is allowed with
   `kelso_session=child` too ([37](37-managed-workspaces.md#what-the-product-must-do), not built).
-- Taint never decreases within a session, and a session that inherits starts at its parent's taint.
+- Taint never decreases within a session, a session that inherits starts at its parent's taint, and an app's session that
+  goes on starts at the taint of the one before.
 - Bearer/PAT clients without token exchange get one implicit session per PAT per day. That is coarse, so the docs
   steer such clients to `kelso mcp`.
+
+### An app's session goes on
+
+A person connects a registered app once, and its access lasts as long as its grant
+([ADR-0063](../adr/0063-an-app-outlives-its-work-session.md)). So a renewal of the app's own family starts another
+session when the last one has ended by its TTL, or has less left than an access token lives:
+
+- **Whose:** the family the app was connected with, and those exchanged from it for another resource, while they are in a
+  session their own grant started. Not an agent the app minted, a child profile, a device, nor a session the person
+  created and the app joined. Those end at their limits, and nothing starts another one for them by itself.
+- **When:** in the renewal's transaction, after the client, the key, the grant and the user were checked. A refused
+  renewal starts nothing.
+- **What goes along:** the taint and the confidentiality mark. Pseudonyms and withheld items don't, and the new session is
+  not a child of the old one.
+- **One line of sessions:** the old session names the new one (`continued_by`), once. A second renewal at the same time,
+  and the app's other families, get the same new session. Taint raised on the old session later (a call that was under
+  way) is raised on the new one too. An access token issued before acts in the new session until it expires.
+- **Closed is closed:** a session that somebody closed never goes on, also when its time had run out before. Closing an
+  earlier session of the app closes the one it went on in.
+- **Audit:** `session.created` with `continues`, the old session's id.
+
+The family itself has no absolute end. If one is wanted, it caps the family's end where a renewal slides it.
 
 ## Scopes
 
@@ -541,7 +570,7 @@ stay a short list that consent screens can explain.
 | Refresh family | 30 days sliding | immediately | n/a |
 | Web session | 2 h idle / 12 h (configurable) | immediately | n/a |
 | PAT | ≤ 90 days | immediately | n/a |
-| Work session | 24 h idle, 7 days max | immediately | n/a |
+| Work session | 24 h idle, 7 days max; an app's [goes on](#an-apps-session-goes-on) in another one | immediately | n/a |
 | Grant (gateway → broker) | ≤ 60 s, single use | n/a | n/a |
 
 ## MCP specifics

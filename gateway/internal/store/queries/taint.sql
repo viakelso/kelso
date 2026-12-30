@@ -40,5 +40,6 @@ DELETE FROM read_taints WHERE workspace_id = @workspace_id AND expires_at <= @no
 
 -- name: LockWorkSessionTaint :one
 -- The session's taint, with its row locked for the transaction: a raise reads the old value and logs the change
--- once, even when two reads raise the same session concurrently.
-SELECT taint FROM work_sessions WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
+-- once, even when two reads raise the same session concurrently. With it the session this one went on in: a raise goes
+-- there too.
+SELECT taint, continued_by FROM work_sessions WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;

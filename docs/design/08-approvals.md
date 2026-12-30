@@ -65,8 +65,11 @@ Rules:
 3. **Re-decide at execution.** Steps 2–5 of the [pipeline](02-architecture.md#the-call-path) run again with the
    approval counted. Step 1 can't run as written, because the requester's access token has usually expired by then.
    Instead, the stored chain is checked: the requester's token family and every ancestor must still be unrevoked,
-   and the request must still fit the family's current constraints. The **current** session taint is used, not the
-   taint at request time. A revoked requester, a narrowed policy, raised taint or a broker ceiling refusal fails the
+   the family must still be in the work session the request was made in, and the request must still fit the family's
+   current constraints. An app's session that ended by time [goes on](05-identity-and-tokens.md#an-apps-session-goes-on)
+   in another one, but its approvals don't: they fail as `unauthenticated` ("session ended"), and the app asks again. The
+   **current** session taint is used, not the taint at request time. A revoked requester, a narrowed policy, raised taint
+   or a broker ceiling refusal fails the
    approval, and nothing is sent. An approval decided but not executed within 10 minutes needs one more passkey
    touch. (The same window applies to the later broker-verified statements, which name one broker and expire 10
    minutes after they are built: [06](06-broker-protocol-and-grants.md#approval-statement-and-checks).)

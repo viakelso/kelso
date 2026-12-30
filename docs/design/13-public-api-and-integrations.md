@@ -188,7 +188,7 @@ write whose first one is done. So does a wait for an approved call that failed, 
 | Code | HTTP | Meaning |
 |---|---|---|
 | `invalid_input` | 400 | schema violations (paths and messages, never values) |
-| `unauthenticated`, `invalid_dpop` | 401 | |
+| `unauthenticated`, `invalid_dpop` | 401 | the token isn't accepted; for an app, [renew once](#when-an-apps-access-ends) |
 | `insufficient_scope`, `level_required` | 403 | with step-up hint |
 | `policy_denied`, `floor_denied`, `taint_denied` | 403 | the deciding rule's id, never more |
 | `source_forbidden` | 403 | the service refused (permission at the service) |
@@ -351,6 +351,27 @@ sequenceDiagram
   keep chosen actions on kelso's page (`kelso_page_only`) or ask for a stronger step-up (`client_step_up`).
 - **App-specific agents:** an app may mint agent tokens for its users through token exchange (with `act` = app →
   agent), within what the user consented to. Useful for apps that run their own agents.
+
+### When an app's access ends
+
+A person connects an app once, and the app stays connected while it renews at least every 30 days. Its work session ends
+sooner, but a renewal starts the next one by itself
+([05](05-identity-and-tokens.md#an-apps-session-goes-on)). An app has two answers to handle, and they are part of the
+contract:
+
+| Answer | Means | What the app does |
+|---|---|---|
+| a request: 401 `unauthenticated`, for example with detail `session ended` | the access token is no longer accepted: expired, its session ended, or the access is gone. The answer doesn't say whether it can be renewed | renew once with the refresh token, then repeat the request with the new access token. If the token endpoint refuses, its answer decides. If the repeated request gets 401 again, stop and report it; don't renew in a loop |
+| the token endpoint: 400 `invalid_grant` | the access is over for good: revoked, 30 days without a renewal, or its session was closed (`code: session_ended`) | delete both tokens and ask the person to connect the app again. Trying again never helps |
+| the token endpoint: 400 `unauthorized_client` with `code: user_disabled` and `can_pass: true` | an admin disabled the person | keep the refresh token and try again later |
+| the token endpoint: 429, a 5xx, or no answer | nothing was decided | keep the refresh token and send the same one again, soon: a repeat within 30 seconds by the same client with the same DPoP key gets the answer that was lost |
+
+- Renew from one place. A refresh token is good for one renewal, and using an old one ends the access.
+- After a renewal the token answer may name another `kelso_session`. Don't store it as something that stays.
+- With the old session go its pseudonyms (`[PERSON_3]`), its withheld items and its undecided approvals. Read again what is
+  needed, and ask again for what still has to be done.
+- **An agent the app started** ends at its session's limits. Its token endpoint answers `invalid_grant` with
+  `code: session_ended`. Start another agent; the person has nothing to do.
 
 ### Connection state for apps
 

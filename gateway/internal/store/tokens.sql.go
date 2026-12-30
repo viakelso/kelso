@@ -14,7 +14,7 @@ import (
 const closeWorkSession = `-- name: CloseWorkSession :one
 UPDATE work_sessions SET closed_at = $1
 WHERE workspace_id = $2 AND id = $3 AND closed_at IS NULL
-RETURNING workspace_id, id, root_principal_id, creator_family_id, parent_session_id, taint, conf_max, created_at, last_active_at, expires_at, closed_at, creator_principal_id
+RETURNING workspace_id, id, root_principal_id, creator_family_id, parent_session_id, taint, conf_max, created_at, last_active_at, expires_at, closed_at, creator_principal_id, continued_by
 `
 
 func (q *Queries) CloseWorkSession(ctx context.Context, closedAt *time.Time, workspaceID string, iD string) (WorkSession, error) {
@@ -33,6 +33,7 @@ func (q *Queries) CloseWorkSession(ctx context.Context, closedAt *time.Time, wor
 		&i.ExpiresAt,
 		&i.ClosedAt,
 		&i.CreatorPrincipalID,
+		&i.ContinuedBy,
 	)
 	return i, err
 }
@@ -92,6 +93,20 @@ func (q *Queries) ConsumeDeviceAuthorization(ctx context.Context, arg ConsumeDev
 		&i.ClientAddress,
 	)
 	return i, err
+}
+
+const continueWorkSession = `-- name: ContinueWorkSession :execrows
+UPDATE work_sessions SET continued_by = $1::text
+WHERE workspace_id = $2 AND id = $3 AND continued_by IS NULL AND closed_at IS NULL
+`
+
+// Records that a session goes on in another one, once, and never for a closed session.
+func (q *Queries) ContinueWorkSession(ctx context.Context, continuedBy string, workspaceID string, iD string) (int64, error) {
+	result, err := q.db.Exec(ctx, continueWorkSession, continuedBy, workspaceID, iD)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const countDeviceAuthorizations = `-- name: CountDeviceAuthorizations :one
@@ -546,7 +561,7 @@ func (q *Queries) GetTokenFamilyChain(ctx context.Context, workspaceID string, i
 }
 
 const getWorkSession = `-- name: GetWorkSession :one
-SELECT workspace_id, id, root_principal_id, creator_family_id, parent_session_id, taint, conf_max, created_at, last_active_at, expires_at, closed_at, creator_principal_id FROM work_sessions WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, root_principal_id, creator_family_id, parent_session_id, taint, conf_max, created_at, last_active_at, expires_at, closed_at, creator_principal_id, continued_by FROM work_sessions WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) GetWorkSession(ctx context.Context, workspaceID string, iD string) (WorkSession, error) {
@@ -565,6 +580,7 @@ func (q *Queries) GetWorkSession(ctx context.Context, workspaceID string, iD str
 		&i.ExpiresAt,
 		&i.ClosedAt,
 		&i.CreatorPrincipalID,
+		&i.ContinuedBy,
 	)
 	return i, err
 }
@@ -924,7 +940,7 @@ INSERT INTO work_sessions (
 VALUES (
   $1, $2, $3, $4, $5,
   $6, $7, $8, $9, $9, $10)
-RETURNING workspace_id, id, root_principal_id, creator_family_id, parent_session_id, taint, conf_max, created_at, last_active_at, expires_at, closed_at, creator_principal_id
+RETURNING workspace_id, id, root_principal_id, creator_family_id, parent_session_id, taint, conf_max, created_at, last_active_at, expires_at, closed_at, creator_principal_id, continued_by
 `
 
 type InsertWorkSessionParams struct {
@@ -970,6 +986,7 @@ func (q *Queries) InsertWorkSession(ctx context.Context, arg InsertWorkSessionPa
 		&i.ExpiresAt,
 		&i.ClosedAt,
 		&i.CreatorPrincipalID,
+		&i.ContinuedBy,
 	)
 	return i, err
 }
@@ -1472,6 +1489,46 @@ func (q *Queries) LockPrincipalFamilies(ctx context.Context, workspaceID string,
 	return items, nil
 }
 
+const lockWorkSession = `-- name: LockWorkSession :one
+SELECT workspace_id, id, root_principal_id, creator_family_id, parent_session_id, taint, conf_max, created_at, last_active_at, expires_at, closed_at, creator_principal_id, continued_by FROM work_sessions WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+`
+
+// The session, with its row locked for the transaction: two renewals that would continue it do so one after the other,
+// and a concurrent taint raise is either in the row read here or follows continued_by.
+func (q *Queries) LockWorkSession(ctx context.Context, workspaceID string, iD string) (WorkSession, error) {
+	row := q.db.QueryRow(ctx, lockWorkSession, workspaceID, iD)
+	var i WorkSession
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.ID,
+		&i.RootPrincipalID,
+		&i.CreatorFamilyID,
+		&i.ParentSessionID,
+		&i.Taint,
+		&i.ConfMax,
+		&i.CreatedAt,
+		&i.LastActiveAt,
+		&i.ExpiresAt,
+		&i.ClosedAt,
+		&i.CreatorPrincipalID,
+		&i.ContinuedBy,
+	)
+	return i, err
+}
+
+const moveFamilySession = `-- name: MoveFamilySession :execrows
+UPDATE token_families SET wsid = $1::text
+WHERE workspace_id = $2 AND id = $3 AND revoked_at IS NULL
+`
+
+func (q *Queries) MoveFamilySession(ctx context.Context, wsid string, workspaceID string, iD string) (int64, error) {
+	result, err := q.db.Exec(ctx, moveFamilySession, wsid, workspaceID, iD)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const narrowTokenFamily = `-- name: NarrowTokenFamily :execrows
 UPDATE token_families
 SET constraints = $1, scopes = $2, constraints_version = constraints_version + 1
@@ -1547,7 +1604,7 @@ SET taint = CASE
   WHEN $1::text = 'base' OR taint = 'base' THEN 'base'
   ELSE 'none' END
 WHERE workspace_id = $2 AND id = $3
-RETURNING workspace_id, id, root_principal_id, creator_family_id, parent_session_id, taint, conf_max, created_at, last_active_at, expires_at, closed_at, creator_principal_id
+RETURNING workspace_id, id, root_principal_id, creator_family_id, parent_session_id, taint, conf_max, created_at, last_active_at, expires_at, closed_at, creator_principal_id, continued_by
 `
 
 // Taint never decreases within a session (05 Work sessions): the new value is the higher of the two.
@@ -1567,6 +1624,7 @@ func (q *Queries) RaiseWorkSessionTaint(ctx context.Context, taint string, works
 		&i.ExpiresAt,
 		&i.ClosedAt,
 		&i.CreatorPrincipalID,
+		&i.ContinuedBy,
 	)
 	return i, err
 }

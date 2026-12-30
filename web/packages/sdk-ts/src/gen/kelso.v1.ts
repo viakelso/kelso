@@ -4138,7 +4138,7 @@ export interface components {
         OAuthError: {
             error: string;
             error_description?: string;
-            /** @description The cause, when it has a stable code of its own beside the standard error (user_disabled, and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it. */
+            /** @description The cause, when it has a stable code of its own beside the standard error (user_disabled; session_ended with invalid_grant, when the work session is over and doesn't go on; and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it. */
             code?: components["schemas"]["ErrorCode"];
             /** @description With code, as in Problem.detail: for assertion_invalid the claim, for ceiling_denied the scope. */
             detail?: string;
@@ -8636,7 +8636,7 @@ export interface operations {
                 "application/json": {
                     /** @description Connection labels the agent may use. Absent - every connection the user can use. */
                     connections?: string[];
-                    /** @description Go duration, 1m to 720h: the login ends then, used or not. */
+                    /** @description Go duration, 1m to 720h: the login ends then, used or not. Its work session may end it sooner: after a day without use, and after 7 days. */
                     ttl: string;
                     scopes?: string[];
                     /** @description Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both. */

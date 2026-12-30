@@ -304,19 +304,30 @@ func (s *Service) loadLineage(ctx context.Context, q *store.Queries, wsp ids.Wor
 	return l, nil
 }
 
-// tokenMatchesFamily reports whether an access token is its family's: same subject, chain, level, session and key.
-func tokenMatchesFamily(c accessClaims, l *lineage) bool {
+// tokenMatchesFamily reports whether an access token is its family's: same subject, chain, level, session and key. l has
+// entered its session (enterSession). A token of an app that names an earlier session matches when that one went on in
+// the family's: it acts in the family's session, so a renewal doesn't cut off the tokens still in use.
+func tokenMatchesFamily(ctx context.Context, q *store.Queries, c accessClaims, l *lineage) (bool, error) {
 	leaf := l.leaf()
-	return c.Sub == leaf.PrincipalID && slices.Equal(chainOfAct(c.Sub, c.Act), l.chain) && c.Kelso.Lvl == leaf.Level &&
-		c.Kelso.Wsid == deref(leaf.Wsid) && (c.Cnf == nil) == (leaf.DpopJkt == nil) &&
-		(c.Cnf == nil || c.Cnf.JKT == *leaf.DpopJkt)
+	if c.Sub != leaf.PrincipalID || !slices.Equal(chainOfAct(c.Sub, c.Act), l.chain) || c.Kelso.Lvl != leaf.Level ||
+		(c.Cnf == nil) != (leaf.DpopJkt == nil) || (c.Cnf != nil && c.Cnf.JKT != *leaf.DpopJkt) {
+		return false, nil
+	}
+	if c.Kelso.Wsid == deref(leaf.Wsid) {
+		return true, nil
+	}
+	if c.Kelso.Wsid == "" || leaf.Wsid == nil || !appOwn(l) {
+		return false, nil
+	}
+	ws, err := currentSession(ctx, q, l.wsp, c.Kelso.Wsid)
+	return err == nil && ws.ID == *leaf.Wsid, err
 }
 
-// sessionUsable checks a work session for use by a lineage: open, inside its lifetime and idle limit, and rooted at
-// the same user.
+// sessionUsable checks a work session for use by a lineage: open, inside its lifetime and idle limit, not continued by
+// another one, and rooted at the same user.
 func (s *Service) sessionUsable(ws store.WorkSession, root core.UserID) bool {
 	now := s.now()
-	return ws.ClosedAt == nil && now.Before(ws.ExpiresAt) && now.Before(ws.LastActiveAt.Add(s.cfg.SessionIdle)) &&
+	return ws.ClosedAt == nil && ws.ContinuedBy == nil && now.Before(ws.ExpiresAt) && now.Before(ws.LastActiveAt.Add(s.cfg.SessionIdle)) &&
 		ws.RootPrincipalID == string(root)
 }
 
@@ -434,19 +445,17 @@ func (s *Service) VerifyAccess(ctx context.Context, req core.AccessRequest) (cor
 		if disabled && c.Cnf == nil { // a bearer token proves nobody: no other fault may tell this from a revoked one
 			return errRevoked
 		}
-		leaf := l.leaf()
-		if !tokenMatchesFamily(c, l) {
+		ws, err := s.enterSession(ctx, q, l)
+		if err != nil {
+			return err
+		}
+		if ok, err := tokenMatchesFamily(ctx, q, c, l); err != nil {
+			return err
+		} else if !ok {
 			return errRevoked
 		}
-		if leaf.Wsid != nil {
-			ws, err := q.GetWorkSession(ctx, string(wsp), *leaf.Wsid)
-			if err != nil {
-				if store.IsNotFound(err) {
-					return errRevoked
-				}
-				return kelso.Wrap(problem.Internal, err, "")
-			}
-			if !s.sessionUsable(ws, l.root) {
+		if ws != nil {
+			if !s.sessionUsable(*ws, l.root) {
 				return kelso.New(problem.Unauthenticated, "session ended")
 			}
 			now := s.now()
@@ -518,12 +527,17 @@ func scopeFor(d core.Descriptor) string {
 }
 
 // CheckLineage implements core.TokenService: at approval execution (08 rule 3) the family and every ancestor must
-// still be valid, and the stored request must still be inside the family's current effective constraints. It
+// still be valid, the session it was asked for in (d.Session, when named) must still be the family's, and the stored
+// request must still be inside the family's current effective constraints. It
 // returns the requester with the session's current taint (read by the caller through the descriptor).
 func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family core.FamilyID, d core.Descriptor) (core.Principal, error) {
 	var p core.Principal
 	err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		l, err := s.loadLineage(ctx, q, wsp, string(family))
+		if err != nil {
+			return err
+		}
+		ws, err := s.enterSession(ctx, q, l)
 		if err != nil {
 			return err
 		}
@@ -547,17 +561,10 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 		if sc := scopeFor(d); sc != "" && !slices.Contains(p.Scopes, sc) {
 			return kelso.New(problem.InsufficientScope, sc)
 		}
-		if p.Session != "" {
-			ws, err := q.GetWorkSession(ctx, string(wsp), string(p.Session))
-			if err != nil {
-				if store.IsNotFound(err) {
-					return errRevoked
-				}
-				return kelso.Wrap(problem.Internal, err, "")
-			}
-			if !s.sessionUsable(ws, l.root) {
-				return kelso.New(problem.Unauthenticated, "session ended")
-			}
+		// What was asked for in a session is not carried out in the one it went on in: the person decided on a request of
+		// the old one, and what it had read (its pseudonyms, its withheld items) is not there any more.
+		if d.Session.ID != "" && d.Session.ID != p.Session || ws != nil && !s.sessionUsable(*ws, l.root) {
+			return kelso.New(problem.Unauthenticated, "session ended")
 		}
 		return nil
 	})

@@ -1077,6 +1077,26 @@ first untrusted comment, and push users to turn the protection off. So ([ADR-003
   that hands an agent content without naming it under-taints that agent, and the floor narrows it. A compromised
   app gains nothing from either: it can already write as the user within policy.
 
+#### An app that keeps its taint
+
+An app's work session goes on when it ends by time, with its taint
+([05](05-identity-and-tokens.md#an-apps-session-goes-on)). For an `interactive` app that changes little: its own reads
+raise its reader session, which nothing writes under. An **`automated`** app reads and writes in one session. Once it has
+read untrusted text it stays tainted for as long as it is connected, and so do the agents it starts, whose sessions begin
+at its taint. With the protection against steering off (the default) nothing follows from that. With it on, the app's
+outward writes always ask, after a detector hit all its writes ask, and opaque writes are refused.
+
+This is on purpose: a model that read such text may act on it a week later, and no waiting changes that. What an automated
+app can do:
+
+- **Read with agents, not with its own token.** One agent per task, in a child session, takes the taint of what that task
+  reads. The app's own session stays clean as long as the app's own token reads no untrusted content, events included. The
+  next task's agent starts at the app's floor again.
+- **Let the person decide.** A tainted write waits for an approval, which the app can show.
+- **Be registered as what it is.** If no model reads under the app's own token, only its code and people, then it is
+  `interactive`, and the admin can say so. That is a widening and needs a step-up.
+- **Be connected again.** That is a person's act and starts a clean session. An app must not ask for it routinely.
+
 ### Audit
 
 - `watch.created`, `watch.paused`, `watch.resumed`, `watch.deleted` with the owner chain and the policy decision (a

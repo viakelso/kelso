@@ -192,7 +192,12 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 			return asOAuth(err)
 		}
 		leaf := l.leaf()
-		if !tokenMatchesFamily(subj, l) {
+		if _, err := s.enterSession(ctx, q, l); err != nil {
+			return asOAuth(err)
+		}
+		if ok, err := tokenMatchesFamily(ctx, q, subj, l); err != nil {
+			return asOAuth(err)
+		} else if !ok {
 			return oauthErr("invalid_grant", "subject_token")
 		}
 		if core.Level(leaf.Level) != core.LevelStandard {
@@ -358,7 +363,12 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 			return asOAuth(err)
 		}
 		leaf := l.leaf()
-		if !tokenMatchesFamily(subj, l) {
+		if _, err := s.enterSession(ctx, q, l); err != nil {
+			return asOAuth(err)
+		}
+		if ok, err := tokenMatchesFamily(ctx, q, subj, l); err != nil {
+			return asOAuth(err)
+		} else if !ok {
 			return oauthErr("invalid_grant", "subject_token")
 		}
 		if core.Level(leaf.Level) != core.LevelStandard {
@@ -629,9 +639,7 @@ func (s *Service) joinSession(ctx context.Context, q *store.Queries, r sessionRe
 		return kelso.New(problem.SessionEnded, "kelso_session")
 	}
 	if taint != "" && taint != core.TaintNone {
-		if _, err := q.RaiseWorkSessionTaint(ctx, string(taint), string(r.wsp), id); err != nil {
-			return kelso.Wrap(problem.Internal, err, "")
-		}
+		return raiseSession(ctx, q, r.wsp, id, taint)
 	}
 	return nil
 }

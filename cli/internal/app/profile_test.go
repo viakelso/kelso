@@ -18,6 +18,7 @@ import (
 	"viakelso.com/kelso/cli/internal/fakegw"
 	"viakelso.com/kelso/cli/internal/fakegw/gen"
 	"viakelso.com/kelso/conformance/testkit/canary"
+	kelso "viakelso.com/kelso/sdk/go"
 )
 
 // profiles runs the CLI with a home directory and the user config in it (no KELSO_CONFIG_DIR), against one fake
@@ -388,6 +389,18 @@ func (p *profiles) dropChildTokens() {
 	}
 }
 
+// expireChildAccess leaves the child its refresh tokens only.
+func (p *profiles) expireChildAccess() {
+	p.t.Helper()
+	st := config.Store{Dir: p.dir("acme-ro")}
+	if err := st.Tokens().Update(p.t.Context(), func(t *kelso.Tokens) (*kelso.Tokens, error) {
+		t.Access = nil
+		return t, nil
+	}); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
 func TestChildProfileSessions(t *testing.T) {
 	p := newProfiles(t)
 	p.childSetup()
@@ -437,6 +450,11 @@ func TestChildProfileSessions(t *testing.T) {
 
 	// A session that ended, the parent still signed in: session_ended, never a new session by itself.
 	p.g.EndSession(ws)
+	p.expireChildAccess() // the renewal of its own tokens is refused, and so is a new mint into the session
+	r = p.fails(p.run("whoami", "--profile", "acme-ro"), "session_ended", 4)
+	if !slices.Contains(errNext(t, r), "kelso session new --profile acme-ro") {
+		t.Fatal(r.err)
+	}
 	p.dropChildTokens()
 	r = p.fails(p.run("whoami", "--profile", "acme-ro"), "session_ended", 4)
 	if !slices.Contains(errNext(t, r), "kelso session new --profile acme-ro") {

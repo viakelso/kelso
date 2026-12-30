@@ -452,7 +452,10 @@ only when a family of the **subject's** chain created it (`inLineage` in `gatewa
    `session_ended` (409), which X0 adds: the gateway checks the lineage first and answers `session_ended` only for a
    session in the caller's lineage, so the code reveals nothing about other lineages. The command fails with
    `session_ended` (exit 4); nothing creates a new session automatically, because a new session on a timer would
-   reset taint. The person runs `kelso session new --profile acme-ro` on a terminal. A weekly prompt for a
+   reset taint (an app's session goes on by itself because it keeps its taint,
+   [05](05-identity-and-tokens.md#an-apps-session-goes-on)). A renewal of the child's own tokens is refused as well, with
+   `invalid_grant` and `code: session_ended`, and leads to the same message. The person runs
+   `kelso session new --profile acme-ro` on a terminal. A weekly prompt for a
    child that runs every day is the accepted cost.
 5. **After the parent signs in again** the parent has a new device family, and the old session's creator is no
    longer in the chain, so the exchange refuses the join as outside the lineage (R1's `invalid_input`, unchanged).

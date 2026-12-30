@@ -1238,6 +1238,7 @@ type WorkSession struct {
 	ExpiresAt          time.Time
 	ClosedAt           *time.Time
 	CreatorPrincipalID *string
+	ContinuedBy        *string
 }
 
 type Workspace struct {

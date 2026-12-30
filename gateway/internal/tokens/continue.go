@@ -1,0 +1,179 @@
+package tokens
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
+)
+
+// An app's own family outlives its work session (05 Work sessions, ADR-0063): when the session has ended by time, or is
+// about to, a renewal starts another one of the same grant, tainted as the old one, and the old one names it in
+// continued_by. Nobody else's session goes on: an agent that got a new one by waiting could launder its taint, and a
+// person starts those.
+
+// currentSession returns the session that id goes on in: itself, or the last of the sessions that continued it.
+func currentSession(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, id string) (store.WorkSession, error) {
+	for {
+		ws, err := q.GetWorkSession(ctx, string(wsp), id)
+		if err != nil {
+			if store.IsNotFound(err) {
+				return store.WorkSession{}, errRevoked
+			}
+			return store.WorkSession{}, kelso.Wrap(problem.Internal, err, "")
+		}
+		if ws.ContinuedBy == nil {
+			return ws, nil
+		}
+		id = *ws.ContinuedBy
+	}
+}
+
+// enterSession reads the lineage's work session (nil without one). An app's own lineage gets the session its own goes on
+// in, and the lineage acts in that one from here on: a second family of the app may still name the old session.
+func (s *Service) enterSession(ctx context.Context, q *store.Queries, l *lineage) (*store.WorkSession, error) {
+	if l.leaf().Wsid == nil {
+		return nil, nil
+	}
+	id := *l.leaf().Wsid
+	if appOwn(l) {
+		ws, err := currentSession(ctx, q, l.wsp, id)
+		if err != nil {
+			return nil, err
+		}
+		l.fams[0].Wsid = &ws.ID
+		return &ws, nil
+	}
+	ws, err := q.GetWorkSession(ctx, string(l.wsp), id)
+	if err != nil {
+		if store.IsNotFound(err) {
+			return nil, errRevoked
+		}
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	return &ws, nil
+}
+
+// errRenewalSessionEnded refuses the renewal of a family whose work session is over: every request with the tokens
+// would be refused. The cause is named only to a client that proved who it is.
+func errRenewalSessionEnded(ctx context.Context, l *lineage) error {
+	e := oauthErr("invalid_grant", "session ended")
+	if l.leaf().DpopJkt != nil || clientAuthenticated(ctx, deref(l.leaf().ClientID)) {
+		no := false
+		e.Problem, e.CanPass = problem.SessionEnded, &no
+	}
+	return e
+}
+
+// lasts reports whether a usable session outlives an access token minted now.
+func (s *Service) lasts(ws store.WorkSession, ttl time.Duration) bool {
+	end := ws.LastActiveAt.Add(s.cfg.SessionIdle)
+	if ws.ExpiresAt.Before(end) {
+		end = ws.ExpiresAt
+	}
+	return !end.Before(s.now().Add(ttl))
+}
+
+// goesOn reports whether a renewal by the lineage continues ws once it ended by time: the lineage is an app's own, and
+// its grant started the session. A closed session never goes on, nor one the person started for the app to join.
+func (l *lineage) goesOn(ws store.WorkSession) bool {
+	return appOwn(l) && ws.ClosedAt == nil && ws.RootPrincipalID == string(l.root) &&
+		ws.CreatorFamilyID != nil && slices.Contains(l.familyIDs(), *ws.CreatorFamilyID)
+}
+
+// checkRenewalSession refuses a renewal whose tokens no request would accept, because the family's session ended and
+// doesn't go on. It writes nothing.
+func (s *Service) checkRenewalSession(ctx context.Context, q *store.Queries, l *lineage) error {
+	ws, err := s.enterSession(ctx, q, l)
+	if err != nil || ws == nil {
+		return err
+	}
+	if !s.sessionUsable(*ws, l.root) && !l.goesOn(*ws) {
+		return errRenewalSessionEnded(ctx, l)
+	}
+	return nil
+}
+
+// renewSession gives a renewed family, whose stored session is stored, a session that outlives the access token (ttl):
+// the one it has, the one another renewal of the same grant just started, or a new one. The caller has passed every
+// check of the client, the key and the grant, and holds the family's row: revocation locks families before sessions.
+func (s *Service) renewSession(ctx context.Context, q *store.Queries, l *lineage, stored string, ttl time.Duration) error {
+	if stored == "" || !appOwn(l) {
+		return nil
+	}
+	ws, err := currentSession(ctx, q, l.wsp, stored)
+	if err != nil {
+		return err
+	}
+	if !s.sessionUsable(ws, l.root) || (!s.lasts(ws, ttl) && l.goesOn(ws)) {
+		if ws, err = s.continueSession(ctx, q, l, ws.ID, ttl); err != nil {
+			return err
+		}
+	}
+	l.fams[0].Wsid = &ws.ID
+	if ws.ID == stored {
+		return nil
+	}
+	n, err := q.MoveFamilySession(ctx, ws.ID, string(l.wsp), l.leaf().ID)
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	if n == 0 {
+		return errRevoked
+	}
+	return nil
+}
+
+// continueSession starts the session that id goes on in. It decides on the locked row, so that of two renewals the
+// second finds the first one's session, and a taint raised meanwhile is copied.
+func (s *Service) continueSession(ctx context.Context, q *store.Queries, l *lineage, id string, ttl time.Duration) (store.WorkSession, error) {
+	var old store.WorkSession
+	for {
+		var err error
+		if old, err = q.LockWorkSession(ctx, string(l.wsp), id); err != nil {
+			return store.WorkSession{}, kelso.Wrap(problem.Internal, err, "")
+		}
+		if old.ContinuedBy == nil {
+			break
+		}
+		id = *old.ContinuedBy
+	}
+	if s.sessionUsable(old, l.root) && s.lasts(old, ttl) {
+		return old, nil
+	}
+	if !l.goesOn(old) {
+		return store.WorkSession{}, errRenewalSessionEnded(ctx, l)
+	}
+	now := s.now()
+	ws, err := q.InsertWorkSession(ctx, store.InsertWorkSessionParams{WorkspaceID: string(l.wsp),
+		ID: ids.New(ids.PrefixSession), RootPrincipalID: old.RootPrincipalID, CreatorFamilyID: old.CreatorFamilyID,
+		Taint: old.Taint, ConfMax: old.ConfMax, CreatedAt: now, ExpiresAt: now.Add(s.cfg.SessionMax)})
+	if err != nil {
+		return store.WorkSession{}, kelso.Wrap(problem.Internal, err, "")
+	}
+	n, err := q.ContinueWorkSession(ctx, ws.ID, string(l.wsp), old.ID)
+	if err != nil || n != 1 {
+		return store.WorkSession{}, kelso.Wrap(problem.Internal, err, "continue work session")
+	}
+	return ws, s.appendAudit(ctx, q, l.wsp, "session.created", map[string]any{"session": ws.ID, "family": l.leaf().ID,
+		"taint": ws.Taint, "conf_max": ws.ConfMax, "continues": old.ID})
+}
+
+// raiseSession raises a session's taint, and that of the sessions it went on in.
+func raiseSession(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, id string, to core.Taint) error {
+	for {
+		ws, err := q.RaiseWorkSessionTaint(ctx, string(to), string(wsp), id)
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		if ws.ContinuedBy == nil {
+			return nil
+		}
+		id = *ws.ContinuedBy
+	}
+}

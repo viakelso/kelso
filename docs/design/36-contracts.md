@@ -202,6 +202,11 @@ unknown or outside the caller's lineage is `invalid_request`. One that ended, ex
 `invalid_scope`, whether it exists or not, and for an agent it starts, a session named by id is `invalid_request`
 ([05](05-identity-and-tokens.md#work-sessions)).
 
+**Renewing after a work session.** A request in an ended session is 401 `unauthenticated`, detail `session ended`. A
+renewal is `invalid_grant`, with `code: session_ended` and `can_pass: false` for a client that proved who it is, unless the
+session is an app's that ended by time: then the renewal succeeds in another session, and `kelso_session` in the answer
+names it ([13](13-public-api-and-integrations.md#when-an-apps-access-ends)).
+
 ## Event ids and item references
 
 `pkg/eventref` derives them ([23](23-events-and-watches.md#item-versions)):

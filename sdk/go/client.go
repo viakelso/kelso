@@ -517,7 +517,7 @@ func (c *Client) accessToken(ctx context.Context, resource string, force bool) (
 		if err != nil {
 			var oe *OAuthError
 			if errors.As(err, &oe) && oe.Code == "invalid_grant" {
-				return nil, ErrSignedOut
+				return nil, signedOut(oe)
 			}
 			if errors.As(err, &oe) && oe.Code == "invalid_target" && resource != ResourceAPI {
 				exchange = true

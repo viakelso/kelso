@@ -618,12 +618,19 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 			}
 			aud = named
 		}
+		stored := deref(leaf.Wsid)
+		if err := s.checkRenewalSession(ctx, q, l); err != nil {
+			return asOAuth(err)
+		}
 		if disabled { // the transaction rolls back: the refresh token stays unused, for when the user is enabled
 			return asOAuth(errUserDisabled)
 		}
 		expires := minTime(now.Add(s.refreshIdle(leaf.DpopJkt != nil)), l.notAfter)
 		if err := q.SlideTokenFamily(ctx, expires, string(wsp), leaf.ID); err != nil {
 			return oauthInternal(err)
+		}
+		if err := s.renewSession(ctx, q, l, stored, s.accessTTL(core.Level(leaf.Level))); err != nil {
+			return asOAuth(err)
 		}
 		refresh, err := s.insertRefresh(ctx, q, fresh, wsp, leaf.ID, &id, expires)
 		if err != nil {
@@ -635,7 +642,7 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		m = minted{
 			issue: issue{
 				wsp: wsp, family: leaf.ID, chain: l.chain, aud: aud, scopes: scopes, level: core.Level(leaf.Level),
-				wsid: deref(leaf.Wsid), cv: leaf.ConstraintsVersion, jkt: deref(leaf.DpopJkt), clientID: deref(leaf.ClientID),
+				wsid: deref(l.leaf().Wsid), cv: leaf.ConstraintsVersion, jkt: deref(leaf.DpopJkt), clientID: deref(leaf.ClientID),
 				notAfter: l.notAfter, ttl: s.accessTTL(core.Level(leaf.Level)),
 			},
 			refresh: refresh,

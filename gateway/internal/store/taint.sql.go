@@ -50,16 +50,22 @@ func (q *Queries) LockReaderSession(ctx context.Context, workspaceID string, fam
 }
 
 const lockWorkSessionTaint = `-- name: LockWorkSessionTaint :one
-SELECT taint FROM work_sessions WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT taint, continued_by FROM work_sessions WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
+type LockWorkSessionTaintRow struct {
+	Taint       string
+	ContinuedBy *string
+}
+
 // The session's taint, with its row locked for the transaction: a raise reads the old value and logs the change
-// once, even when two reads raise the same session concurrently.
-func (q *Queries) LockWorkSessionTaint(ctx context.Context, workspaceID string, iD string) (string, error) {
+// once, even when two reads raise the same session concurrently. With it the session this one went on in: a raise goes
+// there too.
+func (q *Queries) LockWorkSessionTaint(ctx context.Context, workspaceID string, iD string) (LockWorkSessionTaintRow, error) {
 	row := q.db.QueryRow(ctx, lockWorkSessionTaint, workspaceID, iD)
-	var taint string
-	err := row.Scan(&taint)
-	return taint, err
+	var i LockWorkSessionTaintRow
+	err := row.Scan(&i.Taint, &i.ContinuedBy)
+	return i, err
 }
 
 const readTaintsOf = `-- name: ReadTaintsOf :many
