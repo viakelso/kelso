@@ -71,3 +71,24 @@ func TestAppStartsNoSession(t *testing.T) {
 		})
 	}
 }
+
+// An app whose family has no work session has none to start an agent from, and gets no new one for it either.
+func TestAppWithoutSessionMintsNoAgent(t *testing.T) {
+	e := setup(t)
+	reg := registration(tokenstest.NewES256(), core.ScopeOpsRead, core.ScopeAgentsMint)
+	c := e.register(&reg)
+	tok := c.connect(e.owner, "ops:read agents:mint", nil)
+	p := e.mustVerify(tok.AccessToken)
+	if _, err := e.db.Admin.Exec(e.ctx, `UPDATE token_families SET wsid = NULL WHERE id = $1`, string(p.Family)); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := c.refresh(tok.RefreshToken)
+	if err != nil || tok.Session != "" {
+		t.Fatalf("renewed into session %q: %v", tok.Session, err)
+	}
+	for session, want := range map[string]string{"": "invalid_scope", "new": "invalid_scope", "child": "invalid_request"} {
+		if r, _, err := c.mintAgent(p, tok.AccessToken, session, ""); oauthCode(err) != want {
+			t.Errorf("kelso_session %q: in %q, %v, want %s", session, r.Session, err, want)
+		}
+	}
+}
