@@ -172,7 +172,7 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 		if e.Account != nil {
 			next.Account = *e.Account
 		}
-		if err := s.fileFieldsAllowed(next.Ceiling); err != nil && (!brokerlocal.HasFileFields(prev.Ceiling) || !onlyNarrows(prev, next)) {
+		if err := s.fileFieldsAllowed(prev.Ceiling, next.Ceiling); err != nil && (!brokerlocal.HasFileFields(prev.Ceiling) || !onlyNarrows(prev, next)) {
 			return err
 		}
 		if e.Ceiling != nil || e.FileHosts != nil {
@@ -327,7 +327,7 @@ func (s *State) LocalEditSettings(_ context.Context, edit func(*brokerlocal.Brok
 		if !edit(&next) {
 			return nil
 		}
-		if err := s.fileFieldsAllowed(next.CreationCap); err != nil {
+		if err := s.fileFieldsAllowed(prev.CreationCap, next.CreationCap); err != nil {
 			was, _, rerr := tx.Settings() // read again: edit may have changed prev's slices through next
 			if rerr != nil {
 				return rerr
@@ -502,14 +502,15 @@ func onlyNarrows(prev, next brokerlocal.ConnectionRecord) bool {
 	return ok
 }
 
-// fileFieldsAllowed refuses a local change whose resulting ceiling carries file fields while the gateway of the
+// fileFieldsAllowed refuses a local change with file fields in one of the ceilings (before, after) while the gateway of the
 // current session doesn't announce Welcome.file_protocol: a gateway before file support decodes records strictly, so it
 // couldn't mirror the record, the connection couldn't be adopted, and the gateway's next narrowing, built from its
 // stale copy, would turn files off (25 Broker-local state; upgrade every gateway instance first). Before the first
 // Welcome of a run nothing is announced, nor while the broker is stopped. So the callers let a change through that only
 // narrows what has file fields already: the gateway loses no copy by it, and the operator can always disable a connection.
-func (s *State) fileFieldsAllowed(c brokerlocal.Ceiling) error {
-	if !brokerlocal.HasFileFields(c) || s.gatewayDecodesFiles() {
+// Dropping the fields is no way around this: without them a ceiling allows reading files up to the manifest's size.
+func (s *State) fileFieldsAllowed(ceilings ...brokerlocal.Ceiling) error {
+	if s.gatewayDecodesFiles() || !slices.ContainsFunc(ceilings, brokerlocal.HasFileFields) {
 		return nil
 	}
 	return refuse(brokerlocal.CodeGatewayUpgradeNeeded,

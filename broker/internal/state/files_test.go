@@ -58,16 +58,15 @@ func TestLocalFileFieldsNeedAFilesGateway(t *testing.T) {
 	if _, err := e.st.LocalAddConnection(ctx, state.LocalConnection{Connector: "github", Major: 1, Ceiling: ptr(files)}); err != nil {
 		t.Fatal(err)
 	}
-	// Back on a pre-files gateway, a change that keeps file fields and widens is refused, and one that drops them goes
-	// through. One that only narrows: TestLocalNarrowingNeedsNoFilesGateway.
+	// Back on a pre-files gateway, a change that widens is refused, whether it keeps the file fields or drops them. One
+	// that only narrows: TestLocalNarrowingNeedsNoFilesGateway.
 	e.st.SetGatewayFileProtocol(0)
 	more := files
 	more.MaxFileBytes = ptr(uint64(2 << 20))
 	_, err = e.st.LocalEditConnection(ctx, rec.ID, state.LocalEdit{Ceiling: &more})
 	upgrade("an edit that keeps file fields", err)
-	if _, err := e.st.LocalEditConnection(ctx, rec.ID, state.LocalEdit{Ceiling: ptr(wide())}); err != nil {
-		t.Fatal(err)
-	}
+	_, err = e.st.LocalEditConnection(ctx, rec.ID, state.LocalEdit{Ceiling: ptr(wide())})
+	upgrade("an edit that drops the size limit", err)
 }
 
 // What only takes away works on the broker's host at any time, also for a connection with file limits while the broker is
@@ -83,17 +82,18 @@ func TestLocalNarrowingNeedsNoFilesGateway(t *testing.T) {
 		change(&c)
 		return &c
 	}
-	add := func(t *testing.T) string {
+	addWith := func(t *testing.T, c brokerlocal.Ceiling, shared bool) string {
 		t.Helper()
 		e.st.SetGatewayFileProtocol(grant.FileProtocol)
 		defer e.st.SetGatewayFileProtocol(0)
-		rec, err := e.st.LocalAddConnection(ctx, state.LocalConnection{Connector: "github", Major: 1, Ceiling: &files,
-			AllowSharedAccount: true})
+		rec, err := e.st.LocalAddConnection(ctx, state.LocalConnection{Connector: "github", Major: 1, Ceiling: &c,
+			AllowSharedAccount: shared})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return rec.ID
 	}
+	add := func(t *testing.T) string { t.Helper(); return addWith(t, files, true) }
 	off, on := brokerlocal.StatusDisabled, brokerlocal.StatusActive
 	for name, edit := range map[string]state.LocalEdit{
 		"disable":                {Status: &off},
@@ -123,6 +123,34 @@ func TestLocalNarrowingNeedsNoFilesGateway(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a shared account", func(t *testing.T) {
+		con := addWith(t, files, false)
+		if _, err := e.st.LocalEditConnection(ctx, con, state.LocalEdit{AllowSharedAccount: ptr(true)}); state.Code(err) != brokerlocal.CodeGatewayUpgradeNeeded {
+			t.Errorf("not refused: %v", err)
+		}
+	})
+	// Without file fields a ceiling allows reading files up to the manifest's size.
+	denied, unlimited := wide(), wide()
+	denied.Files, unlimited.Files = brokerlocal.TierDeny, brokerlocal.TierRead
+	t.Run("no file fields, where files were off", func(t *testing.T) {
+		if _, err := e.st.LocalEditConnection(ctx, addWith(t, denied, false), state.LocalEdit{Ceiling: ptr(wide())}); state.Code(err) != brokerlocal.CodeGatewayUpgradeNeeded {
+			t.Errorf("not refused: %v", err)
+		}
+	})
+	t.Run("no file fields, enabled with it", func(t *testing.T) {
+		con := addWith(t, unlimited, false)
+		if _, err := e.st.LocalEditConnection(ctx, con, state.LocalEdit{Status: &off}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.st.LocalEditConnection(ctx, con, state.LocalEdit{Status: &on, Ceiling: ptr(wide())}); state.Code(err) != brokerlocal.CodeGatewayUpgradeNeeded {
+			t.Errorf("not refused: %v", err)
+		}
+	})
+	t.Run("no file fields, which allows the same", func(t *testing.T) {
+		if _, err := e.st.LocalEditConnection(ctx, addWith(t, unlimited, false), state.LocalEdit{Ceiling: ptr(wide())}); err != nil {
+			t.Error(err)
+		}
+	})
 	t.Run("enable", func(t *testing.T) {
 		con := add(t)
 		if _, err := e.st.LocalEditConnection(ctx, con, state.LocalEdit{Status: &off}); err != nil {
@@ -164,6 +192,7 @@ func TestLocalNarrowingNeedsNoFilesGateway(t *testing.T) {
 		for name, change := range map[string]func(*brokerlocal.BrokerSettings){
 			"more at once":      func(st *brokerlocal.BrokerSettings) { st.MaxInflight = 3 },
 			"another file host": func(st *brokerlocal.BrokerSettings) { st.CreationCap.FileHosts[0].Host = "other.example.com" },
+			"no file fields":    func(st *brokerlocal.BrokerSettings) { st.CreationCap = wide() },
 		} {
 			if err := edit(change); state.Code(err) != brokerlocal.CodeGatewayUpgradeNeeded {
 				t.Errorf("%s isn't refused: %v", name, err)
