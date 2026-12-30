@@ -305,6 +305,11 @@ One container per running profile: no capability it doesn't need, no privilege g
 folder but its profile and transfer folder, no container socket. Chromium's own sandbox stays on where the host allows
 it. Where it can't, `kelso-browserd` says so at the start, and the container is the only wall left.
 
+The network it shares with the egress proxy gives the machine itself no address. Docker's "internal" networks alone
+don't do that: they have no route out, but a browser in one still reaches the machine. So `kelso-browserd` doesn't reach
+the browser over the network either, but over sockets in a directory it shares with the first process of the container.
+That process passes them on to CDP and to the live view, and the browser's user can't open the directory.
+
 `kelso-browserd` itself needs the Docker or Podman socket, which with Docker means root on that machine. So a browser
 host is a machine for that purpose.
 
@@ -340,6 +345,12 @@ The picture comes from [Neko](https://github.com/m1k1o/neko) over WebRTC. `kelso
   stolen, the thief sees the picture, the person's own page says that the link was used, and they can end that viewer.
 - Every profile's view has an origin of its own, with a strict content security policy.
 - **Who may type is decided by `kelso-browserd`,** not by Neko alone.
+- **`kelso-browserd` closes the connection of an ended viewer itself,** and refuses it from then on. Neko 3.2 closes it
+  only for a viewer who is already watching: one who is ended while still connecting gets picture and sound afterwards.
+  The connection's first message names it (the ICE user name), so it can be told from those of other viewers. That is one
+  more reason why the picture runs over TCP through `kelso-browserd`, and not over UDP past it.
+- Neko gets no STUN server. With none in its settings it takes a public one and names it to the viewers too, so the
+  image sets an entry that leads nowhere.
 - Neko's chat, file transfer and own accounts are off or unreachable.
 
 A viewer sees everything on the screen. Watching is therefore a permission, not a convenience.
