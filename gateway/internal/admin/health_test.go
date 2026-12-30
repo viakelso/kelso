@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -149,6 +150,26 @@ func TestConnectionHealth(t *testing.T) {
 	w.broker.Disconnect(w.wsp, w.broker.brk)
 	r = w.health("work")
 	wantIssues(t, r, gen.ConnectionHealthReportStateFailing, "broker_offline/broker_online", "rate_limited/wait")
+	if r.Broker.Refused != nil {
+		t.Fatalf("refused for %q", *r.Broker.Refused)
+	}
+
+	// A broker the gateway refuses is as offline as one that is switched off: only the reason says that starting it won't help.
+	w.broker.mu.Lock()
+	w.broker.refused = "it is too old"
+	w.broker.mu.Unlock()
+	r = w.health("work")
+	wantIssues(t, r, gen.ConnectionHealthReportStateFailing, "broker_offline/broker_online", "rate_limited/wait")
+	if r.Broker.Refused == nil || *r.Broker.Refused != "it is too old" || !strings.Contains(r.Issues[0].Summary, "it is too old") {
+		t.Fatalf("%+v", r)
+	}
+	got, err := w.admin.GetBroker(w.as(), gen.GetBrokerRequestObject{Broker: string(w.broker.brk)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := gen.Broker(got.(gen.GetBroker200JSONResponse)); b.Refused == nil || *b.Refused != "it is too old" {
+		t.Fatalf("%+v", b)
+	}
 
 	// The list holds the same report.
 	res, err := w.admin.ListConnectionHealth(w.as(), gen.ListConnectionHealthRequestObject{})

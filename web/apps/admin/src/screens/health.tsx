@@ -204,6 +204,7 @@ function Facts({ r, t, lang }: { r: Report; t: HealthText; lang: Lang }) {
               </Link>
               {" · "}
               <span className={r.broker.online ? "" : "font-medium text-destructive"}>{r.broker.online ? t.online : t.offline}</span>
+              {!r.broker.online && r.broker.refused ? <span className="[overflow-wrap:anywhere]"> · {t.refused(r.broker.refused)}</span> : null}
               {!r.broker.online && r.broker.last_seen ? <span className="text-muted-foreground"> · {t.lastSeen(rel(r.broker.last_seen))}</span> : null}
             </>
           ) : (

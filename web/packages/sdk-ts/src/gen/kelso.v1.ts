@@ -5195,6 +5195,8 @@ export interface components {
             name?: string;
             /** @description The broker holds an open tunnel to this gateway now. */
             online: boolean;
+            /** @description Why this gateway refused the broker's last tunnel, for people. Absent while it is online. */
+            refused?: string;
             last_seen?: components["schemas"]["Time"];
         };
         ConnectionHealthCalls: {
@@ -6330,6 +6332,8 @@ export interface components {
             /** @description What the broker host runs to change (raise) the broker settings. Raising is local only. */
             local_settings_command?: string;
             connected?: boolean;
+            /** @description Why this gateway refused the last tunnel of an active broker, for people. Absent while it is connected. */
+            refused?: string;
             last_seen?: components["schemas"]["Time"];
             manifests?: {
                 id: string;

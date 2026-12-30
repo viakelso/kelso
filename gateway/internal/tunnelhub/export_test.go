@@ -16,3 +16,10 @@ func (h *Hub) SessionOf(wsp core.WorkspaceID, brk core.BrokerID) any {
 	}
 	return nil
 }
+
+// Attempts is how many attempts to open a session began.
+func (h *Hub) Attempts() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.attempts
+}

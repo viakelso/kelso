@@ -418,6 +418,9 @@ func (a *Admin) brokerView(b store.Broker, isConnected bool) gen.Broker {
 	if m, ok := a.cfg.Hub.Management(a.cfg.Workspace, core.BrokerID(b.ID)); ok && isConnected {
 		v.ManagementMode = ptr(gen.BrokerManagementMode(m.Mode)) // 27: as the broker reports it
 	}
+	if !isConnected && b.Status == "active" { // any other status says itself why
+		v.Refused = nonEmpty(a.cfg.Hub.Refused(a.cfg.Workspace, core.BrokerID(b.ID)))
+	}
 	if b.ApprovedAt != nil {
 		v.ApprovedAt = ptr(b.ApprovedAt.UTC())
 	}

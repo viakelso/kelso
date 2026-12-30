@@ -156,6 +156,8 @@ type Hub struct {
 
 	mu        sync.Mutex
 	sessions  map[sessionKey]*session
+	refusals  map[sessionKey]*refusal // refusals.go
+	attempts  uint64                  // how many attempts to open a session began
 	approverF func(ctx context.Context, wsp core.WorkspaceID) (brokerlocal.ApproverSet, error)
 }
 
@@ -314,7 +316,8 @@ func New(cfg Config) (*Hub, error) {
 	if cfg.ResponseMemory == 0 {
 		cfg.ResponseMemory = responseMemory(cfg.MaxResponse)
 	}
-	h := &Hub{cfg: cfg, responses: newMemory(cfg.ResponseMemory), sessions: map[sessionKey]*session{}}
+	h := &Hub{cfg: cfg, responses: newMemory(cfg.ResponseMemory), sessions: map[sessionKey]*session{},
+		refusals: map[sessionKey]*refusal{}}
 	h.trust = newTrust(cfg)
 	return h, nil
 }

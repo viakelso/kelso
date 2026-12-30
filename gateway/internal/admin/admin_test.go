@@ -79,6 +79,7 @@ type fakeBroker struct {
 
 	mu           sync.Mutex
 	online       bool
+	refused      string // why the gateway refuses the broker
 	records      map[string]brokerlocal.ConnectionRecord
 	held         map[string]*brokerv1.ChangeProposal // change id → CREDENTIAL proposal
 	grants       []grant.Grant
@@ -116,6 +117,15 @@ func (f *fakeBroker) Connected(core.WorkspaceID) []core.BrokerID {
 		return nil
 	}
 	return []core.BrokerID{f.brk}
+}
+
+func (f *fakeBroker) Refused(wsp core.WorkspaceID, brk core.BrokerID) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.online || wsp != f.wsp || brk != f.brk {
+		return ""
+	}
+	return f.refused
 }
 
 func (f *fakeBroker) Management(wsp core.WorkspaceID, brk core.BrokerID) (tunnelhub.Management, bool) {

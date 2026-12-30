@@ -10,6 +10,8 @@ type healthWords struct {
 	disabled, enable           string
 	unassigned, startBroker    string
 	offline, checkBroker       string
+	refused                    func(reason string) string
+	endRefusal                 string
 	signInExpired, signInAgain string
 	clientRejected, giveSecret string
 	moved, enterAgain          string
@@ -45,14 +47,18 @@ type healthWords struct {
 }
 
 var healthEn = healthWords{ //nolint:gosec // G101: words for people, not a credential
-	pending:        "A broker's operator created this connection on the broker host; it takes no calls until it is adopted.",
-	adopt:          "Adopt it",
-	disabled:       "The connection is disabled; only the broker host can enable it again.",
-	enable:         "Enable it on the broker host. If it stays disabled, wait a moment and run the command again",
-	unassigned:     "No broker holds this connection yet: none of its group's brokers has recorded it.",
-	startBroker:    "Start a broker in its group",
-	offline:        "The broker that holds this connection isn't connected to the gateway, so no call can reach the service.",
-	checkBroker:    "Check the broker is running",
+	pending:     "A broker's operator created this connection on the broker host; it takes no calls until it is adopted.",
+	adopt:       "Adopt it",
+	disabled:    "The connection is disabled; only the broker host can enable it again.",
+	enable:      "Enable it on the broker host. If it stays disabled, wait a moment and run the command again",
+	unassigned:  "No broker holds this connection yet: none of its group's brokers has recorded it.",
+	startBroker: "Start a broker in its group",
+	offline:     "The broker that holds this connection isn't connected to the gateway, so no call can reach the service.",
+	checkBroker: "Check the broker is running",
+	refused: func(reason string) string {
+		return "The gateway refuses the broker that holds this connection: " + reason + "."
+	},
+	endRefusal:     "Fix the reason for the refusal",
 	signInExpired:  "The service no longer renews this connection's sign-in: its refresh token expired or was revoked, so every call fails until you sign in again.",
 	signInAgain:    "Sign in to the service again",
 	clientRejected: "The service refused the OAuth app's client ID or secret when the broker renewed the sign-in: the secret was reset or deleted.",

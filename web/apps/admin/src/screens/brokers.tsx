@@ -125,6 +125,7 @@ export function Brokers() {
                 <span className="flex flex-wrap gap-1.5 text-xs text-muted-foreground">
                   <Badge variant={b.status === "active" ? "secondary" : "destructive"}>{b.status}</Badge>
                   <Badge variant="outline">{b.connected ? "connected" : "offline"}</Badge>
+                  {!b.connected && b.refused ? <span className="font-medium text-destructive [overflow-wrap:anywhere]">the gateway refuses it: {b.refused}</span> : null}
                   {b.management_mode && b.management_mode !== "remote" ? <Badge variant="outline">managed {b.management_mode === "local" ? "on its host" : "with confirmations"}</Badge> : null}
                   <span>
                     group <PlainText text={groups.data?.items.find((g) => g.id === b.group)?.name ?? b.group} /> · <PlainText text={b.version || "version unknown"} max={40} /> · assurance {b.assurance}
@@ -403,7 +404,8 @@ export function BrokerDetail({ id }: { id: string }) {
             </dd>
             <dt className="text-muted-foreground">Status</dt>
             <dd>
-              <Badge variant={b.status === "active" ? "secondary" : "destructive"}>{b.status}</Badge> {b.connected ? "connected" : "offline"} · last seen {when(b.last_seen)}
+              <Badge variant={b.status === "active" ? "secondary" : "destructive"}>{b.status}</Badge> {b.connected ? "connected" : "offline"}
+              {!b.connected && b.refused ? <span className="[overflow-wrap:anywhere]"> · the gateway refuses it: {b.refused}</span> : null} · last seen {when(b.last_seen)}
             </dd>
             <dt className="text-muted-foreground">Version</dt>
             <dd>

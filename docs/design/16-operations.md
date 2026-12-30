@@ -340,7 +340,11 @@ read-only audit-gap mode and its acknowledgement come in R3.
   receive one, and a missing broker fails only the connections it holds, whose calls answer
   `broker_unavailable` (503). Brokers report health over the tunnel; `kelso brokers list` and the
   admin's broker page show each broker's status, and `kelso connections list` and `kelso connections check` each
-  connection's. Alerts (below) cover a broker group that is offline.
+  connection's. A broker the gateway refuses (too old, no longer active, no room for its session) is also
+  not connected: the gateway logs `broker refused` with the broker's name and the reason, once per reason until the
+  broker is accepted again, and the admin's pages, `kelso connections status <label>` and the API show the reason beside
+  "offline". Each gateway process knows only its own refusals, and forgets them when it restarts. Alerts (below) cover a
+  broker group that is offline.
 - **Versions:** `kelso-gateway version` prints the gateway's release; `kelso-broker version` prints the broker's
   release, the source commit it was built from and the protocols it speaks to a gateway
   (`protocol tunnel 1, watch 1, file N`: the tunnel's major version and the watch and file protocols it announces in
