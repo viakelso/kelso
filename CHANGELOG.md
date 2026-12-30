@@ -69,8 +69,7 @@ This will be the first public release. **There is no upgrade path from an instal
 - A watch lives as long as its subscription: deleting a subscription, revoking or disabling an app and removing a user
   delete the watches too, so none stays behind and counts against the limits.
 - An app stays connected as long as it renews at least every 30 days, also if it renews only a token it exchanged for
-  another resource. The same holds for a CLI login of which only `kelso mcp` is used; after 30 days of that the other
-  commands ask to sign in again. When an app's work session ends, after a day without use or after 7 days, the next
+  another resource. The same holds for a CLI login of which only `kelso mcp` is used. When an app's work session ends, after a day without use or after 7 days, the next
   renewal starts another one with the same taint. A session that was closed stays closed. Agents keep the limits, and for
   them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing tokens that no request
   accepts.
@@ -80,7 +79,10 @@ This will be the first public release. **There is no upgrade path from an instal
   certainly didn't, else `unknown`. The lookup of an `Idempotency-Key` says the same for a client that lost the answer.
 - A CLI for people and agents, with profiles, a folder map and `kelso init`, and an MCP server that can serve several
   profiles.
-- A public REST API and a Go SDK.
+- A public REST API and a Go SDK. `kelso mcp` uses only an exchanged token, and now also renews the sign-in once a
+  week, so that the other commands go on working; other long-lived clients can ask the SDK for it (`Client.KeepLogin`). If
+  the gateway's answer to that is lost, the refresh token isn't sent again, because that could end the exchanged token too.
+  The SDK reports `ErrLoginLost`, and the CLI asks to sign in again.
 - The contract of managed workspaces, for a product that runs a workspace for each of its customers, is in the OpenAPI
   document. No gateway serves it yet: these operations answer 501 `not_implemented`. A fake gateway and a suite
   (`conformance/managed`) let a product be built and tested against it already.

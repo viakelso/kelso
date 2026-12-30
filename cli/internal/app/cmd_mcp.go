@@ -60,10 +60,11 @@ func runMCP(ctx context.Context, inv *invocation) error {
 	case len(served) == 1 && served[0] != entry.Folder.Default:
 		// A login profile and its child: the child, whatever the folder's default (or none) says, since the
 		// parent's power is the person's.
-		shim, err := inv.mcpProfileShim(ctx, served[0], services, resolve.RuleFolderChild)
+		shim, s, err := inv.mcpProfileShim(ctx, served[0], services, resolve.RuleFolderChild)
 		if err != nil {
 			return err
 		}
+		defer inv.keepLogin(s)()
 		shim.In, shim.Out = inv.env.Stdin, inv.env.Stdout
 		return shim.Run(ctx)
 	}
@@ -81,8 +82,18 @@ func runMCP(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
+	defer inv.keepLogin(s)()
 	shim.In, shim.Out = inv.env.Stdin, inv.env.Stdout
 	return shim.Run(ctx)
+}
+
+// keepLogin renews the sign-in itself while a server runs that uses only its exchanged token. The caller calls stop at
+// the server's end.
+func (inv *invocation) keepLogin(s *session) (stop func()) {
+	return s.client.KeepLogin(func(error) {
+		inv.note("This sign-in couldn't be renewed. `kelso mcp` goes on. " +
+			"For every other command, sign in again with `kelso login`; for a profile, name it with `--profile`.")
+	})
 }
 
 // mcpShim is the relay of one resolved profile, without its stdio.
@@ -154,7 +165,7 @@ func (inv *invocation) runMCPProfiles(ctx context.Context, names []string, entry
 	var profiles []mcpshim.MuxProfile
 	for _, name := range names {
 		mp := mcpshim.MuxProfile{Name: name}
-		shim, err := inv.mcpProfileShim(ctx, name, services, resolve.RuleFolderProfiles)
+		shim, s, err := inv.mcpProfileShim(ctx, name, services, resolve.RuleFolderProfiles)
 		if err != nil {
 			e := clierr.From(err)
 			mp.Err, mp.Fix = errors.New(e.Message), e.Hint
@@ -163,6 +174,7 @@ func (inv *invocation) runMCPProfiles(ctx context.Context, names []string, entry
 			}
 		} else {
 			mp.Serve = func(ctx context.Context, in io.Reader, out io.Writer) error {
+				defer inv.keepLogin(s)()
 				shim.In, shim.Out = in, out
 				return shim.Run(ctx)
 			}
@@ -176,7 +188,7 @@ func (inv *invocation) runMCPProfiles(ctx context.Context, names []string, entry
 
 // mcpProfileShim resolves one of the folder's profiles (its view from the folder's settings for it) and builds its
 // relay on an invocation of its own, so each profile keeps its session, catalog and connections apart.
-func (inv *invocation) mcpProfileShim(ctx context.Context, name string, services []string, rule resolve.Rule) (*mcpshim.Shim, error) {
+func (inv *invocation) mcpProfileShim(ctx context.Context, name string, services []string, rule resolve.Rule) (*mcpshim.Shim, *session, error) {
 	pi := *inv
 	pi.resolved, pi.local, pi.sess, pi.cache, pi.conns = nil, nil, nil, nil, nil
 	pi.services = services
@@ -188,7 +200,7 @@ func (inv *invocation) mcpProfileShim(ctx context.Context, name string, services
 	}
 	r, err := rv.Resolve(ctx, in)
 	if err != nil {
-		return nil, resolveErr(err)
+		return nil, nil, resolveErr(err)
 	}
 	r.Rule, r.OverridesDefault = rule, ""
 	if r.Accounts.Source == nil {
@@ -197,10 +209,11 @@ func (inv *invocation) mcpProfileShim(ctx context.Context, name string, services
 	pi.resolved, pi.local = &r, &r
 	s, err := pi.openResolved(r)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	pi.sess = s
-	return pi.mcpShim(r, s)
+	shim, err := pi.mcpShim(r, s)
+	return shim, s, err
 }
 
 // ambiguity is the local server's account of a resolution that found several profiles and nothing to choose one,

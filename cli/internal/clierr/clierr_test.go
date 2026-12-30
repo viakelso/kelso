@@ -49,6 +49,7 @@ func TestLocalErrors(t *testing.T) {
 		&argv.UsageError{Msg: "x"}:                             "usage",
 		fmt.Errorf("w: %w", kelso.ErrSignedOut):                "unauthenticated",
 		fmt.Errorf("w: %w", kelso.ErrSessionEnded):             "session_ended",
+		fmt.Errorf("w: %w", kelso.ErrLoginLost):                "reauth_required",
 		kelso.ErrDeviceDenied:                                  "access_denied",
 		&kelso.OAuthError{Code: "invalid_grant"}:               "invalid_grant",
 		context.DeadlineExceeded:                               "timeout",
