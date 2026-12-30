@@ -366,7 +366,8 @@ type Querier interface {
 	// list).
 	ConnectionRename(ctx context.Context, arg ConnectionRenameParams) (int64, error)
 	// A record a broker reported in a change outcome, or one it applied: who holds it, the record and its digest, its
-	// config when given (a setting the local operator changed reaches op code), the stored ceiling and the pinned account (a changed
+	// config when given (a setting the local operator changed reaches op code), its connector's major when given (an upgrade
+	// on the broker's host; the version recorded is one of the old major and is dropped), the stored ceiling and the pinned account (a changed
 	// account drops the stored account label). The connection is bound to its broker's group (03 Broker groups and
 	// binding), so the group follows the broker's, which also repairs a creation that raced a move. Only a broker that
 	// already held the connection moves it: a broker claiming an unheld (legacy) row takes the broker_id, never the group.

@@ -2320,9 +2320,10 @@ func TestCheckOfTheMCPSlotIsNoHealth(t *testing.T) {
 	expect("an empty slot", check("mcp"), ok, "", gen.ConnectionSlotCheckStateUnusable, grant.RefusalChangeRequired)
 }
 
-// The broker's operator upgraded a connection to a major whose files go to another server. The servers a credential is
-// sealed for are the record's, or the broker refuses every credential entered from then on.
-func TestSealTargetAfterAMajorUpgrade(t *testing.T) {
+// upgradedWorld is a gateway that knows two majors of a connector, whose uploads go to a server of each major's own, and
+// a connection "work" that its broker's host has moved from the first to the second.
+func upgradedWorld(t *testing.T) *world {
+	t.Helper()
 	c := github.Connector()
 	mf, err := manifests.Get(c.ID, c.Major)
 	if err != nil {
@@ -2342,7 +2343,16 @@ func TestSealTargetAfterAMajorUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := newWorldWith(t, func(cfg *admin.Config) { cfg.Registry = reg })
-	con := w.create("work", gen.ShortcutReadOnly, nil)
+	major, preset := 1, gen.ShortcutReadOnly
+	res, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: c.ID, Major: &major, Label: "work", Shortcut: &preset}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	con := gen.Connection(res.(gen.CreateConnection201JSONResponse))
+	if con.ConnectorMajor != 1 {
+		t.Fatalf("made with major %d", con.ConnectorMajor)
+	}
 	rec := w.broker.records[con.Id]
 	rec.Major = 2
 	obj, err := brokerlocal.Marshal(rec)
@@ -2354,12 +2364,40 @@ func TestSealTargetAfterAMajorUpgrade(t *testing.T) {
 			Label: "work"}}}); err != nil {
 		t.Fatal(err)
 	}
+	return w
+}
+
+// The broker's operator upgraded a connection to a major whose files go to another server. The servers a credential is
+// sealed for are the record's, or the broker refuses every credential entered from then on.
+func TestSealTargetAfterAMajorUpgrade(t *testing.T) {
+	w := upgradedWorld(t)
 	target, err := w.admin.GetSealTarget(w.as(), gen.GetSealTargetRequestObject{Connection: "work"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if to := strings.Join(target.(gen.GetSealTarget200JSONResponse).Destination, "\n"); !strings.Contains(to, "https://uploads2.github.com") {
 		t.Errorf("sealed for\n%s", to)
+	}
+}
+
+// TestAMajorUpgradeReachesTheGateway: the upgrade on the broker's host comes back in the reported record. A gateway that
+// kept the old major would offer the old major's ops and refresh the record to the old major's servers.
+func TestAMajorUpgradeReachesTheGateway(t *testing.T) {
+	w := upgradedWorld(t)
+	res, err := w.admin.GetConnection(w.as(), gen.GetConnectionRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := res.(gen.GetConnection200JSONResponse).Body
+	if v.ConnectorMajor != 2 || v.ConnectorVersion != nil {
+		t.Errorf("major %d, a version recorded: %v; want major 2 and no version of the old one", v.ConnectorMajor, v.ConnectorVersion != nil)
+	}
+	plan, err := w.admin.GetConnectionRefresh(w.as(), gen.GetConnectionRefreshRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if to := fmt.Sprint(plan.(gen.GetConnectionRefresh200JSONResponse).Added); !strings.Contains(to, "uploads2.github.com") {
+		t.Errorf("a refresh adds %s", to)
 	}
 }
 
