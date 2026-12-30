@@ -72,6 +72,11 @@ func run(in io.Reader, out io.Writer, dial netguard.DialFunc) error {
 		ExtraForbidden: append(own, cfg.Forbidden...),
 		Dial:           dial,
 	}}
+	if os.Getenv("KELSO_TRACE") != "" { // for tests: a line per broken connection is too much for every day
+		p.Trace = func(from net.Addr, host, side string, err error) {
+			fmt.Fprintf(os.Stderr, "kelso-browser-egress: %s %s to %s, %s: %v\n", time.Now().UTC().Format("15:04:05.000"), from, host, side, err)
+		}
+	}
 	served := make(chan error, 1)
 	go func() { served <- p.Serve(ln) }()
 	select {

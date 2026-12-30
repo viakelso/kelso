@@ -281,7 +281,7 @@ func TestNothingPassesOnceTheLeaseIsOver(t *testing.T) {
 	defer lease.End()
 	browser, from := net.Pipe()
 	to, host := net.Pipe()
-	go (&Proxy{Lease: slept{lease}}).copy(to, from)
+	go (&Proxy{Lease: slept{lease}}).copy(to, from, func(bool, error) {})
 	go func() { _, _ = io.WriteString(browser, "late") }()
 	_ = host.SetReadDeadline(time.Now().Add(10 * time.Second))
 	if b, err := io.ReadAll(host); err != nil || len(b) != 0 {

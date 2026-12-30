@@ -66,7 +66,7 @@ type (
 
 func (p plan) config(log io.Writer) Config {
 	return Config{Name: p.Name, Image: p.Image, Dir: p.Dir, Memory: memory, Log: log, Private: []string{"site.test"},
-		View: netip.AddrPortFrom(netip.MustParseAddr(p.Far), viewPort), proxyArgs: []string{"--add-host", "site.test:" + p.Far}}
+		View: netip.AddrPortFrom(netip.MustParseAddr(p.Far), viewPort), proxyArgs: []string{"--add-host", "site.test:" + p.Far, "-e", "KELSO_TRACE=1"}}
 }
 
 // browserd starts a browser and prolongs its lease every second.
@@ -124,6 +124,7 @@ type site struct {
 	beat  time.Time // the last request of the page
 	flood int       // downloads that never end
 	open  int       // connections that are held open
+	said  []string  // what the site and the page say about the end of one, for a failed TestLimits
 	cut   time.Time // when the last of them broke
 }
 
@@ -135,7 +136,7 @@ func newSite(t *testing.T, socket string) *site {
 		_, _ = io.WriteString(w, `<!doctype html><title>site</title><textarea autofocus style="width:90vw;height:80vh"></textarea><script>
 			onkeydown = e => fetch('/typed?key=' + e.key, {method: 'POST'});
 			setInterval(() => { fetch('/beat'); document.querySelector('textarea').value = Date.now(); }, 200);
-			new WebSocket('ws://' + location.host + '/hold');
+			new WebSocket('ws://' + location.host + '/hold').onclose = e => fetch('/lost?code=' + e.code + '&clean=' + e.wasClean + '&visible=' + document.visibilityState);
 		</script>`)
 	})
 	mux.HandleFunc("/typed", func(_ http.ResponseWriter, r *http.Request) {
@@ -148,6 +149,7 @@ func newSite(t *testing.T, socket string) *site {
 		defer s.mu.Unlock()
 		s.beat = time.Now()
 	})
+	mux.HandleFunc("/lost", func(_ http.ResponseWriter, r *http.Request) { s.say("the page: closed, %s", r.URL.RawQuery) })
 	mux.HandleFunc("/flood", func(w http.ResponseWriter, _ *http.Request) {
 		s.mu.Lock()
 		s.flood++
@@ -166,7 +168,8 @@ func newSite(t *testing.T, socket string) *site {
 		s.mu.Lock()
 		s.open++
 		s.mu.Unlock()
-		_, _, _ = c.Read(context.Background())
+		_, _, err = c.Read(context.Background())
+		s.say("the site: %v", err)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.open--
@@ -180,6 +183,12 @@ func (s *site) last() time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.beat
+}
+
+func (s *site) say(format string, args ...any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.said = append(s.said, time.Now().UTC().Format("15:04:05.000 ")+fmt.Sprintf(format, args...))
 }
 
 func listen(t *testing.T, socket string) net.Listener {
@@ -540,13 +549,34 @@ func TestLimits(t *testing.T) {
 		if !r.alive("-egress") {
 			t.Fatal("the load ended the proxy")
 		}
+		if !r.held() {
+			break
+		}
 	}
 	t.Log(run(t, "exec", r.full("-egress"), "sh", "-c", "cd /sys/fs/cgroup && echo peak $(cat memory.peak), $(grep -E '^(anon|kernel|sock) ' memory.stat), threads $(cat pids.peak)"))
+	if !r.held() {
+		_ = exec.Command("docker", "rm", "-f", r.name+"-load").Run() // or its connections fill what the proxy says
+		time.Sleep(2 * time.Second)                                  // for the page's word, and the proxy's
+		r.site.mu.Lock()
+		defer r.site.mu.Unlock()
+		b, _ := os.ReadFile(filepath.Join(r.dir, "log"))
+		var proxy []string
+		for l := range strings.Lines(string(b)) {
+			if strings.HasPrefix(l, "kelso-browser-egress:") {
+				proxy = append(proxy, l)
+			}
+		}
+		t.Errorf("the page lost its connection under the load (%d open, %d downloads, last request %v ago):\n%s\nthe proxy, first of %d lines:\n%s",
+			r.site.open, r.site.flood, time.Since(r.site.beat).Round(time.Millisecond), strings.Join(r.site.said, "\n"),
+			len(proxy), strings.Join(proxy[:min(len(proxy), 40)], ""))
+	}
+}
+
+// held reports whether the page's connection is still the one it opened.
+func (r *running) held() bool {
 	r.site.mu.Lock()
 	defer r.site.mu.Unlock()
-	if r.site.open != 1 {
-		t.Error("the page lost its connection under the load")
-	}
+	return r.site.open == 1 && len(r.site.said) == 0
 }
 
 // Chromium's own sandbox is on, and the profile that lets it is no way to what Docker's default one refuses. The other
