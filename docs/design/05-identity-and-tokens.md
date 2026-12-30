@@ -505,7 +505,8 @@ content, then trade its token for a clean one and write. So:
   or use that session's pseudonym labels or withheld items.
 - **Starting tainted.** A family can be minted with `kelso_session_taint=base` or `high`. This is for agents that also
   browse the open web or read files outside kelso ([04](04-threat-model.md#out-of-scope)), whose context kelso can't
-  see. The setting can also be a default per agent name or per device.
+  see. The setting can also be a default per agent name or per device. In a managed workspace it is allowed with
+  `kelso_session=child` too ([37](37-managed-workspaces.md#what-the-product-must-do), not built).
 - Taint never decreases within a session, and a session that inherits starts at its parent's taint.
 - Bearer/PAT clients without token exchange get one implicit session per PAT per day. That is coarse, so the docs
   steer such clients to `kelso mcp`.
