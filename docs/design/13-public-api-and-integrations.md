@@ -380,6 +380,12 @@ contract:
 | the token endpoint, for a renewal: a 5xx, a timeout or no answer | unknown: the gateway may have renewed, and then the refresh token is used up | don't just repeat it later; see [below](#a-renewal-without-an-answer) |
 | the token endpoint, for an exchange: a 5xx, a timeout or no answer | unknown, but the token presented isn't used up by it | exchange it again |
 
+- *Decided, not built yet ([ADR-0066](../adr/0066-an-access-ends-when-it-is-not-used.md)):* the access will end after 30 days
+  without **use** instead of 30 days without a renewal ([what counts](05-identity-and-tokens.md#how-long-an-access-lasts)).
+  Whoever runs the gateway can set another time, or that it never ends.
+  `GET /v1/me` and the token answer will say when it ends if nothing more happens, so an app can ask its person in time.
+  `invalid_grant` will have `code: authorization_inactive` or `authorization_expired`; both mean: ask the person to connect
+  the app again.
 - Renew from one place. A refresh token is good for one renewal, and using an old one ends the access.
 - An app that exchanged its token for another resource has a refresh token for each, and each runs out by itself after 30
   days without a renewal. Renew the first one, from the connection, too, well within the 30 days: for example whenever you

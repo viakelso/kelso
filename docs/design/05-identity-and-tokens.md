@@ -559,7 +559,36 @@ session when the last one has ended by its TTL, or has less left than an access 
   earlier session of the app closes the one it went on in.
 - **Audit:** `session.created` with `continues`, the old session's id.
 
-The family itself has no absolute end. If one is wanted, it caps the family's end where a renewal slides it.
+The family itself has no absolute end.
+
+### How long an access lasts
+
+*Decided in [ADR-0066](../adr/0066-an-access-ends-when-it-is-not-used.md), not built yet. Until then an access lasts while
+one of its refresh tokens is renewed at least every 30 days, as described above.*
+
+An access is what a person gave: the consent to an app, or a sign-in on a device. It lasts while it is used:
+
+| | Default | Operator | Workspace |
+|---|---|---|---|
+| ends after a time without use | 30 days | shorter (at least 1 day), longer or never | only stricter than the operator's |
+| absolute end, counted from the consent or the sign-in | none | any | only stricter than the operator's |
+
+Whoever doesn't want an unused access to end sets one line in `gateway.env` and restarts: `KELSO_ACCESS_IDLE_MAX='never'`.
+It holds for apps and for people's own sign-ins.
+
+- **What counts** is what kelso carried out for the app: a request that was sent, an approved call when it runs, an
+  authorized read of an existing subscription's events (also an empty one), an open event stream, a round of a watch it
+  holds, a delivery that was accepted. Renewals, exchanges, refused requests, dry runs, `GET /v1/me`, the state of
+  connections and lists don't count.
+- **Whose use:** the first token, the exchanged ones and the app's agents count for the app's access. A person's agents don't
+  count for the person's sign-in (still open).
+- **Enforced** at each request, exchange and renewal, from the smaller of the two limits as they are then. A tightened limit
+  ends accesses at once. A loosened one brings none back.
+- **Recorded** at most once a day for each access, or once in a thirtieth of a shorter limit. The access ends later by that
+  much, never earlier.
+- **Ended** means what revoking means: the tokens, the agents and what waits under the access end with it. Its entry stays,
+  with the time and the reason (`authorization_inactive`, `authorization_expired`).
+- A change of an app's key that is marked as compromised ends all accesses of the app, as disabling it does.
 
 ## Scopes
 
