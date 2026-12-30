@@ -19,8 +19,9 @@ list reviews for a repository.
 ## Decision
 
 1. **One new read operation per service,** with the same input and output for all. Existing operations and watches don't
-   change. The ability belongs to the core and is open to every service with a history. kelso keeps nothing it reads
-   beyond the call.
+   change, except that ordinary reads through a shared app without the permission reach back a limited time (item 11).
+   The ability belongs to the core and is open to every service with a history. kelso keeps nothing it reads beyond the
+   call.
 2. **The position is made of times and ids.** `next` goes on within a read. `resume`, on the last page, starts the next
    one. Where GitHub takes neither (reviews), it is the number of reviews looked at, with the id of the last one as a
    condition to check, and a sign when that fails.
@@ -37,8 +38,9 @@ list reviews for a repository.
 9. **Possible and permitted are two answers, for each connection.** The first comes from the service and the credential,
    the second from whoever answers for the app. A client sees both before it starts, and a refusal says why.
 10. **Slack through an organisation's own internal app,** after an owner of the workspace has stated that it is one.
-    The statement holds for that verified app only and ends with it. **Through a shared app it is off** until the
-    service has authorized this use. Only the app's operator turns it on, for one app.
+    The statement holds for that verified app only and ends with it; where the app of a credential can't be determined,
+    it holds for that credential alone. **Through a shared app it is off** until the service has authorized this use.
+    Only the app's operator turns it on, for one app.
 11. **Without the permission of a shared app, ordinary reads go back 30 days at most** and raw requests for messages are
     refused. The broker holds this on every way to the messages. The number is kelso's first value, not the service's.
 

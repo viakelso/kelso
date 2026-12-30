@@ -42,7 +42,9 @@ The promises rest on what the services document. [To check first](#to-check-firs
 | `slack.channel.activity.list` | `channel` | messages and thread replies |
 | `github.repo.activity.list` | `owner`, `name` | issues, pull requests, their comments, review comments on code, reviews |
 
-They are new operations. `slack.message.list`, `github.issue.list` and the others keep their order and contents.
+They are new operations. `slack.message.list`, `github.issue.list` and the others keep their order and contents, with
+one exception: through a shared app without the permission they [go back 30 days at
+most](#without-the-permission-of-a-shared-app).
 [Watches](23-events-and-watches.md) stay as they are too: a subscription's queue expires and holds at most 10 000
 events, so it is no place for history.
 
@@ -218,6 +220,7 @@ doesn't make a read incomplete.
 | What the operation doesn't read at all. Slack: files, canvases, reactions. GitHub: commits and their comments, discussions, releases, files | `not_covered: other_content`, with the `kinds` |
 | GitHub: changes to earlier reviews | `not_covered: review_changes` |
 | GitHub: a pull request whose reviews [shifted twice](#going-through-a-pull-requests-reviews) while they were read | `not_covered: reviews`, with the pull request |
+| GitHub: any answer with reviews, if their list has no lasting order or a review doesn't change the pull request's time ([to be checked](#to-check-first)) | `not_covered: reviews`, without a pull request |
 | GitHub: more changes around one second than one answer holds | `not_covered: same_second`, with the time |
 | An item too large to read | `incomplete: withheld` and `not_covered: too_large`, with the time of the item before it |
 | Slack: a retention rule | `not_covered: retention`, with the days where Slack names the channel's own rule. Slack doesn't say that messages have expired |
