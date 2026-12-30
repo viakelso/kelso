@@ -49,6 +49,34 @@ export const collector = () => {
   });
 };
 
+// A load Chromium gave up because the host's network changed under it: a container that starts or stops on the same
+// machine adds and removes interfaces. Nothing the page does causes it.
+const hostNetwork = /net::ERR_(NETWORK_CHANGED|INTERNET_DISCONNECTED)$/;
+
+/**
+ * reloadLost makes goto and reload load the page once more when it lost a stylesheet or a script that way. Without its
+ * styles a page fails the layout checks, and nothing in their messages names the cause.
+ */
+function reloadLost(page: Page): void {
+  let lost: string[] = [];
+  page.on("requestfailed", (r) => {
+    if (["stylesheet", "script"].includes(r.resourceType()) && hostNetwork.test(r.failure()?.errorText ?? "")) lost.push(r.url());
+  });
+  const reload = page.reload.bind(page);
+  const twice = async (load: () => ReturnType<Page["goto"]>, waitUntil?: NonNullable<Parameters<Page["reload"]>[0]>["waitUntil"]) => {
+    lost = [];
+    const first = await load();
+    if (lost.length === 0) return first;
+    lost = [];
+    const second = await reload({ waitUntil });
+    if (lost.length > 0) throw new Error(`the host's network changed during both loads of the page, which lost ${lost.join(", ")}`);
+    return second;
+  };
+  const goto = page.goto.bind(page);
+  page.goto = (url, options) => twice(() => goto(url, options), options?.waitUntil);
+  page.reload = (options) => twice(() => reload(options), options?.waitUntil);
+}
+
 interface WorkerFixtures {
   mockServer: string; // the worker's mock origin ("" against the real gateway)
   warm: boolean; // the worker's browser has loaded the build once
@@ -86,6 +114,11 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     { scope: "worker", auto: true, timeout: 120_000 },
   ],
   baseURL: async ({}, use) => use(origin()),
+  // Not against the real gateway: its pages take one-time codes, and that suite checks no layout.
+  page: async ({ page }, use) => {
+    if (!process.env.KELSO_E2E_REAL) reloadLost(page);
+    await use(page);
+  },
   violations: async ({ page }, use) => {
     const found: string[] = [];
     if (!process.env.KELSO_E2E_REAL) await page.request.post(`${origin()}/__mock/reset`, { headers: { "Kelso-Client": "web-admin" } });
@@ -95,10 +128,8 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       const t = m.text();
       // Expected failures the page handles (a 4xx the UI shows) are logged by Chromium as resource errors.
       if (/Failed to load resource: the server responded with a status of 4\d\d/.test(t)) return;
-      // A request Chromium abandoned because the host's network changed under it (a container started or stopped on
-      // a shared machine adds and removes interfaces, and Chromium then fails the loads still connecting). Nothing
-      // the page does causes it; what the page shows for a failed load is still checked by the test.
-      if (t === "Failed to load resource: net::ERR_NETWORK_CHANGED") return;
+      // What the page shows for such a failed load is still checked by the test.
+      if (t.startsWith("Failed to load resource: ") && hostNetwork.test(t)) return;
       found.push(`console: ${t}`);
     });
     page.on("pageerror", (e) => found.push(`pageerror: ${e.message}`));
