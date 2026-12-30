@@ -88,7 +88,7 @@ type Action struct {
 	K string `cbor:"k"`
 
 	// http: Op, Slot, RH, DH. credential: Op ("put", "rotate", "delete", "disable", "check", "oauth.begin",
-	// "oauth.complete"), Slot, Change, SH. stream: Op ("start", "stop"), Kind.
+	// "oauth.complete", "destroy"), Slot, Change, SH, Gen. stream: Op ("start", "stop"), Kind.
 	Op   string `cbor:"op,omitempty"`
 	Slot string `cbor:"slot,omitempty"`
 	RH   []byte `cbor:"rh,omitempty"` // 32 bytes
@@ -109,7 +109,8 @@ type Action struct {
 
 	// credential.
 	Change string `cbor:"change,omitempty"`
-	SH     []byte `cbor:"sh,omitempty"` // SHA-256 of the OAuth state (oauth.complete)
+	Gen    uint64 `cbor:"gen,omitempty"` // destroy: every sign-in up to this number
+	SH     []byte `cbor:"sh,omitempty"`  // SHA-256 of the OAuth state (oauth.complete)
 
 	// stream.
 	Kind string `cbor:"kind,omitempty"`
@@ -268,6 +269,9 @@ const (
 	// connection now goes to a server it wasn't entered for; the result's refusal_detail names the servers. Only entering
 	// the credential again, or the connection going back, fixes it.
 	RefusalCredentialMoved = "credential_moved" //nolint:gosec // a refusal code, not a credential
+	// RefusalGenerationRetired refuses, in a broker pool's store, a sign-in whose number was destroyed or replaced
+	// before it ended (37 Staged credentials). It never succeeds later: the person starts another one.
+	RefusalGenerationRetired = "generation_retired"
 )
 
 // MaxRefusalDetail is the longest refusal_detail a gateway shows.

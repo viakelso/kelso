@@ -255,6 +255,11 @@ workspaces for customers who have no kelso account.
 
 The operator limits all of this with the app's ceiling, its cap on the pool host, and `admin apps stop`.
 
+One part of this exists at the broker: a pool's store takes the order to
+[destroy a credential](37-managed-workspaces.md#destroying-a-credential), which a compromised gateway could give for
+every credential there. The order needs a grant for that broker, workspace and connection. A broker that people run
+themselves refuses it, and no command opens a pool's store yet.
+
 ### Compromised broker
 
 *The attacker controls one broker host.*

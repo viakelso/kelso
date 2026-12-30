@@ -238,7 +238,7 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 		scopes = cur.Scopes
 	}
 	nc := store.Credential{Connection: con, Slot: slot, Kind: store.KindOAuth2, Secret: store.NewSecret(secret), ExpiresAt: is.expires,
-		Scopes: scopes, ClientID: cur.ClientID}
+		Scopes: scopes, ClientID: cur.ClientID, Generation: cur.Generation}
 	got, err := st.CommitRenewed(ctx, nc, cur.Version, cur.Fingerprint)
 	switch {
 	case err == nil:

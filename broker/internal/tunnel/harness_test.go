@@ -114,6 +114,12 @@ type brokerOpt func(*tunnel.Config)
 // newBroker joins and starts the tunnel client.
 func newBroker(t *testing.T, gw *tunneltest.Gateway, opts ...brokerOpt) *broker {
 	t.Helper()
+	return newBrokerStore(t, gw, false, opts...)
+}
+
+// newBrokerStore is newBroker with the store of a broker pool, if managed.
+func newBrokerStore(t *testing.T, gw *tunneltest.Gateway, managed bool, opts ...brokerOpt) *broker {
+	t.Helper()
 	ctx := context.Background()
 	id, joined := join(t, gw)
 	dir := t.TempDir()
@@ -126,7 +132,7 @@ func newBroker(t *testing.T, gw *tunneltest.Gateway, opts ...brokerOpt) *broker 
 		t.Fatal(err)
 	}
 	st, err := store.Open(ctx, store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: kr,
-		Workspace: joined.Workspace, BrokerGroup: joined.Group})
+		Workspace: joined.Workspace, BrokerGroup: joined.Group, Managed: managed})
 	if err != nil {
 		t.Fatal(err)
 	}

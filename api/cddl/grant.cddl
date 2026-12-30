@@ -89,10 +89,12 @@ mcp-action = {
 
 credential-action = {
   k: "credential",
-  op: "put" / "rotate" / "delete" / "disable" / "check" / "oauth.begin" / "oauth.complete",
-  ? slot: tstr,                  ; credential slot ("default", "app", …); required for put, rotate, oauth.*
+  op: "put" / "rotate" / "delete" / "disable" / "check" / "oauth.begin" / "oauth.complete" / "destroy",
+  ? slot: tstr,                  ; credential slot ("default", "app", …); required for put, rotate, oauth.*, destroy
   ? change: tstr,                ; change id of the ChangeProposal that carries the sealed blob (put/rotate)
-  ? sh: bstr .size 32            ; oauth.complete: SHA-256 of the exact state string
+  ? sh: bstr .size 32,           ; oauth.complete: SHA-256 of the exact state string
+  ? gen: uint .gt 0              ; destroy: every sign-in of the slot up to this number; sent only to brokers whose
+                                 ; Hello.destroy_protocol is 1
 }
 
 stream-action = { k: "stream", op: "start" / "stop", kind: tstr }

@@ -94,7 +94,11 @@ func buildGrantVectors(t *testing.T) grantFile {
 	g4 := sampleGrant()
 	g4.Act = Action{K: ActionMCP, Srv: "srv_files", Tool: "read_file", TDH: h32("tdh"), AH: h32("ah"), Egress: "read"}
 	grants["mcp"] = g4
-	for _, name := range []string{"http-approved", "http-read-minimal", "credential-oauth-complete", "mcp"} {
+	g5 := sampleGrant()
+	g5.Act = Action{K: ActionCredential, Op: "destroy", Slot: "default", Gen: 7}
+	g5.Cls = Class{Kind: "write", Eff: []Effect{EffectDestructive, EffectIrreversible}}
+	grants["credential-destroy"] = g5
+	for _, name := range []string{"http-approved", "http-read-minimal", "credential-oauth-complete", "mcp", "credential-destroy"} {
 		b, err := Sign(ctx, a, grants[name])
 		if err != nil {
 			t.Fatal(err)

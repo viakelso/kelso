@@ -152,6 +152,22 @@ func TestHelloAnnouncesFileProtocol(t *testing.T) {
 	}
 }
 
+// The gateway orders a destruction only from a broker that says it can carry one out. A broker people run themselves must
+// never say so.
+func TestHelloAnnouncesDestruction(t *testing.T) {
+	for _, managed := range []bool{false, true} {
+		gw := tunneltest.Start(t)
+		newBrokerStore(t, gw, managed)
+		want := uint32(0)
+		if managed {
+			want = 1
+		}
+		if got := gw.Session(t).Hello.GetDestroyProtocol(); got != want {
+			t.Errorf("managed %t: destroy_protocol %d, want %d", managed, got, want)
+		}
+	}
+}
+
 func TestStreamWithinCredit(t *testing.T) {
 	data := bytes.Repeat([]byte("0123456789abcdef"), 3<<16) // 3 MiB
 	b := newFakeBody(data, 64<<10, false)

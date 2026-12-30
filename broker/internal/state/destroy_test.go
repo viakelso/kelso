@@ -1,0 +1,72 @@
+package state_test
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+
+	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/conformance/fakes"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/keywrap"
+	"viakelso.com/kelso/pkg/keywrap/localfile"
+)
+
+// In a pool, whatever takes a credential away on the broker host destroys its key before it answers. Else a backup from
+// before opens it until some later change.
+func TestPoolDestroysWhatALocalChangeTakesAway(t *testing.T) {
+	ctx := context.Background()
+	for name, change := range map[string]func(*state.State, string) error{
+		"replaced": func(s *state.State, con string) error { _, err := setToken(ctx, s, con); return err },
+		"deleted": func(s *state.State, con string) error {
+			return s.LocalDeleteCredential(ctx, con, brokerlocal.SlotDefault)
+		},
+		"removed": func(s *state.State, con string) error { return s.LocalDeleteConnection(ctx, con) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			kp := filepath.Join(dir, "keyring")
+			if err := localfile.Create(kp); err != nil {
+				t.Fatal(err)
+			}
+			kr, err := localfile.New(kp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st, err := store.Open(ctx, store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: kr,
+				Workspace: workspace, BrokerGroup: group, Managed: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = st.Close() })
+			e := newEnv(t, func(c *state.Config) { c.Store = st })
+			e.prober.set(fakes.GitHubToken, "583231")
+			c := wide()
+			rec, err := e.st.LocalAddConnection(ctx, state.LocalConnection{Connector: "github", Major: 1, Ceiling: &c})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := setToken(ctx, e.st, rec.ID); err != nil {
+				t.Fatal(err)
+			}
+			before, err := kr.Current(ctx, workspace, keywrap.PurposeCredential)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := change(e.st, rec.ID); err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range kr.Versions(workspace, keywrap.PurposeCredential) {
+				if r == before {
+					t.Fatal("the key of the credential that went is still kept")
+				}
+			}
+		})
+	}
+}
+
+func setToken(ctx context.Context, s *state.State, con string) (state.Committed, error) {
+	return s.LocalSetCredential(ctx, state.Commit{Connection: con, Slot: brokerlocal.SlotDefault, Kind: store.KindToken,
+		Secret: []byte(fakes.GitHubToken)})
+}

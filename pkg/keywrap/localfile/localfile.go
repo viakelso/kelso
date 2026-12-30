@@ -112,7 +112,10 @@ type Keyring struct {
 	write        func(f *os.File, b []byte) (int, error)
 }
 
-var _ keywrap.KeyWrapper = (*Keyring)(nil)
+var (
+	_ keywrap.KeyWrapper       = (*Keyring)(nil)
+	_ keywrap.VersionDestroyer = (*Keyring)(nil)
+)
 
 // Create writes a new, empty keyring file at path with mode 0600, creating its directory with mode 0700 if
 // needed. It refuses to overwrite an existing file.
@@ -544,6 +547,31 @@ func (k *Keyring) removeLeftovers() error {
 		}
 	}
 	return syncDir(dir) // also when none is left: an earlier removal may not have been flushed
+}
+
+// DestroyOthers implements keywrap.VersionDestroyer. As with ScheduleDestroy, the bytes may stay in freed disk blocks and
+// in memory until reuse.
+func (k *Keyring) DestroyOthers(_ context.Context, keep keywrap.KeyRef) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	next := file{V: k.f.V, Keys: []fileKey{}, Disabled: slices.Clone(k.f.Disabled)}
+	kept := false
+	for _, fk := range k.f.Keys {
+		if fk.Workspace == keep.Workspace && fk.Purpose == keep.Purpose {
+			if refOf(fk) != keep {
+				continue
+			}
+			kept = true
+		}
+		next.Keys = append(next.Keys, fk)
+	}
+	if !kept {
+		return fmt.Errorf("%w: %s is not in the keyring", keywrap.ErrNotFound, describe(keep))
+	}
+	if len(next.Keys) == len(k.f.Keys) {
+		return nil
+	}
+	return k.commit(next)
 }
 
 // Version is one key version of the keyring and when it was made.

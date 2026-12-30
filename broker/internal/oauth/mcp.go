@@ -185,12 +185,17 @@ func (m *Manager) beginMCP(ctx context.Context, rec brokerlocal.ConnectionRecord
 		q[k] = v
 	}
 	au.RawQuery = q.Encode()
-	if err := m.addPending(st, pendingAuth{con: rec.ID, slot: slot, source: source, verifier: verifier, scopes: scopes,
+	gen, err := m.c.State.NewGeneration()
+	if err != nil {
+		clear(cl.Secret)
+		return Begun{}, refusal(grantCode(err), "")
+	}
+	if err := m.addPending(st, pendingAuth{con: rec.ID, generation: gen, slot: slot, source: source, verifier: verifier, scopes: scopes,
 		redirect: redirect, rec: rec, client: &cl, issuer: d.issuer, issRequired: d.issRequired}, room); err != nil {
 		clear(cl.Secret)
 		return Begun{}, err
 	}
-	return Begun{AuthorizeURL: au.String(), State: st, ClientID: cl.ID, Scopes: scopes}, nil
+	return Begun{AuthorizeURL: au.String(), State: st, ClientID: cl.ID, Scopes: scopes, Generation: gen}, nil
 }
 
 // completeMCP exchanges the code of an MCP server's sign-in and commits the tokens, with its client, to the slot.
@@ -243,7 +248,7 @@ func (m *Manager) completeMCP(ctx context.Context, p pendingAuth, code string) (
 	}
 	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: p.con, Slot: p.slot, Kind: store.KindOAuth2,
 		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Source: p.source, Destination: m.c.State.Destination(p.rec),
-		AccountChecked: len(who.pointers) > 0})
+		AccountChecked: len(who.pointers) > 0, Generation: p.generation})
 	if err != nil {
 		return state.Committed{}, refusal(grantCode(err), "")
 	}

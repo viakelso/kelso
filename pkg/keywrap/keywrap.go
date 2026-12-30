@@ -121,6 +121,14 @@ func Signing(p Purpose) bool {
 	return false
 }
 
+// VersionDestroyer is a KeyWrapper that can destroy single versions of a key at once. A broker pool's store needs it to
+// destroy one credential (37 Destroying a credential). A backend that only schedules a deletion doesn't implement it.
+type VersionDestroyer interface {
+	// DestroyOthers destroys every version of keep's key but keep, irreversibly. When it returns nil, none of them can be
+	// used again. With nothing to destroy it returns nil. It destroys nothing when it doesn't hold keep (ErrNotFound).
+	DestroyOthers(ctx context.Context, keep KeyRef) error
+}
+
 // KeyWrapper is the only code that touches key material. No method returns raw key bytes. Implementations:
 // localfile, pkcs11, transit (OpenBao/Vault), and cloud KMS adapters (AWS, GCP, Azure), all open. Its signing half
 // is Signer, which a separate signing backend can serve (ADR-0047).

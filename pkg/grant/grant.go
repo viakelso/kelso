@@ -202,8 +202,8 @@ const maxTime = 253402300799
 
 var (
 	effects     = []Effect{EffectOutward, EffectMoney, EffectCost, EffectDestructive, EffectSecurity, EffectIrreversible}
-	credOps     = []string{"put", "rotate", "delete", "disable", "check", "oauth.begin", "oauth.complete"}
-	slotCredOps = []string{"put", "rotate", "oauth.begin", "oauth.complete"}
+	credOps     = []string{"put", "rotate", "delete", "disable", "check", "oauth.begin", "oauth.complete", "destroy"}
+	slotCredOps = []string{"put", "rotate", "oauth.begin", "oauth.complete", "destroy"}
 )
 
 func invalid(reason string) error { return refuse(RefusalGrantInvalid, reason, nil) }
@@ -258,12 +258,14 @@ func validateAction(a Action) error {
 				out[i] = v != ""
 			case []byte:
 				out[i] = v != nil
+			case uint64:
+				out[i] = v != 0
 			}
 		}
 		return out
 	}
-	// Order: Op, Slot, RH, DH, Srv, Tool, TDH, AH, Egress, Change, SH, Kind, Verb.
-	has := present(a.Op, a.Slot, a.RH, a.DH, a.Srv, a.Tool, a.TDH, a.AH, a.Egress, a.Change, a.SH, a.Kind, a.Verb)
+	// Order: Op, Slot, RH, DH, Srv, Tool, TDH, AH, Egress, Change, SH, Kind, Verb, Gen.
+	has := present(a.Op, a.Slot, a.RH, a.DH, a.Srv, a.Tool, a.TDH, a.AH, a.Egress, a.Change, a.SH, a.Kind, a.Verb, a.Gen)
 	allowed := func(idx ...int) bool {
 		for i, h := range has {
 			if h && !slices.Contains(idx, i) {
@@ -286,6 +288,7 @@ func validateAction(a Action) error {
 		iSH
 		iKind
 		iVerb
+		iGen
 	)
 	switch a.K {
 	case ActionHTTP:
@@ -299,9 +302,10 @@ func validateAction(a Action) error {
 			return invalid("bad mcp action")
 		}
 	case ActionCredential:
-		if !allowed(iOp, iSlot, iChange, iSH) || !slices.Contains(credOps, a.Op) ||
+		if !allowed(iOp, iSlot, iChange, iSH, iGen) || !slices.Contains(credOps, a.Op) ||
 			(slices.Contains(slotCredOps, a.Op) && a.Slot == "") ||
 			((a.Op == "put" || a.Op == "rotate") != (a.Change != "")) ||
+			((a.Op == "destroy") != (a.Gen != 0)) ||
 			((a.Op == "oauth.complete") != (a.SH != nil)) || (a.SH != nil && len(a.SH) != 32) {
 			return invalid("bad credential action")
 		}

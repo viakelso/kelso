@@ -621,6 +621,9 @@ func (s *session) hello() error {
 		h.WatchProtocol = watch.Protocol
 	}
 	h.FileProtocol = verify.FileProtocol() // streamed file steps (stream.go)
+	if c.State.Store().Managed() {
+		h.DestroyProtocol = 1
+	}
 	if !s.send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: h}}) {
 		return errSessionEnded
 	}

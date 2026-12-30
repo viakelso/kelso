@@ -733,3 +733,64 @@ func holders(t *testing.T, path string, secret []byte) (names []string) {
 	}
 	return names
 }
+
+// DestroyOthers is what makes a destroyed credential unreadable in every copy of a broker pool's store: no older version
+// may stay, and nobody else's key may go.
+func TestDestroyOthers(t *testing.T) {
+	ctx := context.Background()
+	k, path := newRing(t)
+	rotate := func(ws keywrap.WorkspaceID, p keywrap.Purpose) keywrap.KeyRef {
+		t.Helper()
+		r, err := k.Rotate(ctx, ws, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	const mine, other = keywrap.WorkspaceID("ws_1"), keywrap.WorkspaceID("ws_2")
+	old, keep := rotate(mine, keywrap.PurposeCredential), rotate(mine, keywrap.PurposeCredential)
+	untouched := []keywrap.KeyRef{rotate(other, keywrap.PurposeCredential), rotate(mine, keywrap.PurposeMAC)}
+
+	missing := keep
+	missing.Version += 7
+	if err := k.DestroyOthers(ctx, missing); !errors.Is(err, keywrap.ErrNotFound) {
+		t.Fatalf("a key to keep that isn't there: %v", err)
+	}
+	refs := func(k *localfile.Keyring) map[keywrap.KeyRef]bool {
+		m := map[keywrap.KeyRef]bool{}
+		for _, r := range slices.Concat(k.Versions(mine, keywrap.PurposeCredential), k.Versions(mine, keywrap.PurposeMAC),
+			k.Versions(other, keywrap.PurposeCredential)) {
+			m[r] = true
+		}
+		return m
+	}
+	if !refs(k)[old] {
+		t.Fatal("a refused order destroyed a key")
+	}
+
+	localfile.SetBeforeRename(k, func() error { return errors.New("power cut") })
+	if err := k.DestroyOthers(ctx, keep); err == nil {
+		t.Fatal("a destruction that wasn't written was confirmed")
+	}
+	localfile.SetBeforeRename(k, nil)
+	for range 2 { // a repeated order is no error
+		if err := k.DestroyOthers(ctx, keep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopened, err := localfile.New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, ring := range map[string]*localfile.Keyring{"open": k, "reopened": reopened} {
+		got := refs(ring)
+		if got[old] {
+			t.Errorf("%s: the old version is still there", name)
+		}
+		for _, r := range append(untouched, keep) {
+			if !got[r] {
+				t.Errorf("%s: %v is gone", name, r)
+			}
+		}
+	}
+}

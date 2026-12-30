@@ -184,6 +184,9 @@ message Hello {
   // 2 = also upload steps: grants with xfer upload, request bodies streamed under BrokerFrame.upload_credit.
   // A gateway honours 1 only while every live gateway instance of the deployment supports files (25 Receipt v3).
   uint32 file_protocol = 11;
+  // 0 = the broker destroys no credential on the gateway's order, which is every broker that isn't a pool's. 1 = its
+  // stores number their sign-ins and take CredentialAction "destroy" (37 Destroying a credential).
+  uint32 destroy_protocol = 12;
 }
 
 message ManifestRef {
@@ -370,7 +373,7 @@ message StreamControl {
 // CredentialAction is the action of a credential grant (grant.cddl credential-action). For put and rotate the
 // sealed secret travels in the ChangeProposal named by change_id, never here. The connection is the grant's con.
 message CredentialAction {
-  // "put" | "rotate" | "delete" | "disable" | "check" | "oauth.begin" | "oauth.complete".
+  // "put" | "rotate" | "delete" | "disable" | "check" | "oauth.begin" | "oauth.complete" | "destroy".
   // delete is refused over the tunnel (local operator only); put/rotate into slot "app" is refused
   // (app_secret_local_only). The gateway disables a connection with a NARROW ChangeProposal setting
   // status "disabled" (recorded in the change log); a broker treats op "disable" the same way, but the gateway
@@ -388,6 +391,10 @@ message CredentialAction {
   // sign-in whose authorization server the broker discovered (a vendor MCP server's) refuses a code whose iss names
   // another issuer, and one without iss when that server says it always sends it.
   string oauth_iss = 8;
+  // destroy: every sign-in of the slot up to this number is retired for good, and the credential of one is destroyed;
+  // equals the grant's gen. OK means that no key that is kept opens it. Any failure leaves it retired: order again, with
+  // a new grant. Refused local_only unless Hello.destroy_protocol is 1.
+  uint64 generation = 9;
 }
 
 // CredentialResult carries metadata only. It deliberately has no field that could hold a secret: no token, no
@@ -407,6 +414,9 @@ message CredentialResult {
   // The probe found the account to be the service's administrator (a Mattermost system admin; manifest
   // account.admin): the gateway shows a warning on the connection, nothing more.
   bool account_admin = 10;
+  // With Hello.destroy_protocol 1, the sign-in's number: the one oauth.begin gave, the one now stored (oauth.complete,
+  // check), or the one destroyed up to. Otherwise 0.
+  uint64 generation = 11;
 }
 
 message ExecResult {

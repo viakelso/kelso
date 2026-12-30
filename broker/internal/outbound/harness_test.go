@@ -112,6 +112,12 @@ func newWorldManifests(t *testing.T, ms *state.Manifests, opts ...option) *world
 // newWorldClock is newWorldManifests with the OAuth manager's clock now (nil: the real one).
 func newWorldClock(t *testing.T, ms *state.Manifests, now func() time.Time, opts ...option) *world {
 	t.Helper()
+	return newWorldStore(t, ms, now, false, opts...)
+}
+
+// newWorldStore is newWorldClock with the store of a broker pool, if managed.
+func newWorldStore(t *testing.T, ms *state.Manifests, now func() time.Time, managed bool, opts ...option) *world {
+	t.Helper()
 	ctx := context.Background()
 	env := fakes.Start(t)
 	dir := t.TempDir()
@@ -124,7 +130,7 @@ func newWorldClock(t *testing.T, ms *state.Manifests, now func() time.Time, opts
 		t.Fatal(err)
 	}
 	st, err := store.Open(ctx, store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: kr, Workspace: workspace,
-		BrokerGroup: group})
+		BrokerGroup: group, Managed: managed})
 	if err != nil {
 		t.Fatal(err)
 	}

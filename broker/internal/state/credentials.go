@@ -24,6 +24,7 @@ const (
 	OpCheck         = "check"
 	OpOAuthBegin    = "oauth.begin"
 	OpOAuthComplete = "oauth.complete"
+	OpDestroy       = "destroy" // only in a broker pool's store
 )
 
 // MaxAccountIDLen bounds an account id from a probe.
@@ -53,6 +54,9 @@ type Commit struct {
 	// connection's (mcp.identity; oauth completeMCP). A credential for the MCP server's slot of a manifest that sets
 	// mcp.identity is refused without it: a pasted token can't be checked.
 	AccountChecked bool
+	// Generation is the sign-in's number in a broker pool's store (store.NewGeneration), given before anything was
+	// exchanged. A local credential without one gets its number before the probe.
+	Generation uint64
 }
 
 // SameDestination reports whether a and b send a credential to the same places. The file hosts need no look: they follow
@@ -70,11 +74,12 @@ func destinationChanged() *ChangeError {
 
 // Committed is what may be reported about a committed credential: metadata only.
 type Committed struct {
-	Account  Account
-	Version  uint32
-	Scopes   []string
-	Expires  time.Time
-	ClientID string
+	Account    Account
+	Version    uint32
+	Scopes     []string
+	Expires    time.Time
+	ClientID   string
+	Generation uint64 // Commit.Generation
 	// Record is the stored dCBOR record when the commit changed it (the first credential pins the account), so the
 	// outcome carries it and the gateway's copy stays current; nil otherwise.
 	Record []byte
@@ -129,6 +134,15 @@ func (s *State) commit(ctx context.Context, c Commit) (Committed, error) {
 	}
 	if !slices.Contains(rec.Slots, c.Slot) {
 		return Committed{}, refuse(brokerlocal.CodeInvalidObject, "slot")
+	}
+	if s.st.Managed() && c.Generation == 0 {
+		if c.Source != SourceLocal {
+			// Its sender doesn't know a number, so a late one couldn't be told from a new one after a destruction.
+			return Committed{}, refuse(brokerlocal.CodeInvalidObject, "a credential without a generation")
+		}
+		if c.Generation, err = s.st.NewGeneration(); err != nil {
+			return Committed{}, refuse(grant.RefusalStoreUnavailable, "")
+		}
 	}
 	if c.Expect == nil {
 		c.Expect = &version
@@ -205,17 +219,10 @@ func versionConflict() *ChangeError {
 // account concurrently and a change made during the probe is not overwritten.
 func (s *State) store(ctx context.Context, rec brokerlocal.ConnectionRecord, c Commit, acct Account) (Committed, error) {
 	expect := *c.Expect
-	sc, err := s.st.Seal(ctx, store.Credential{Connection: rec.ID, Slot: c.Slot, Kind: c.Kind, Secret: store.NewSecret(c.Secret),
-		ExpiresAt: c.ExpiresAt, Scopes: c.Scopes, ClientID: c.ClientID, Local: c.Source == SourceLocal,
-		Servers: rec.Servers(c.Slot, s.files(rec))}, expect+1)
-	if err != nil {
-		if errors.Is(err, store.ErrInvalid) {
-			return Committed{}, refuse(brokerlocal.CodeInvalidObject, "credential")
-		}
-		return Committed{}, refuse(grant.RefusalStoreUnavailable, "")
-	}
 	var record []byte
-	err = s.update(func(tx *store.Tx) error {
+	err := s.st.SealAndPut(ctx, store.Credential{Connection: rec.ID, Slot: c.Slot, Kind: c.Kind, Secret: store.NewSecret(c.Secret),
+		ExpiresAt: c.ExpiresAt, Scopes: c.Scopes, ClientID: c.ClientID, Local: c.Source == SourceLocal,
+		Servers: rec.Servers(c.Slot, s.files(rec)), Generation: c.Generation}, expect, func(tx *store.Tx, put func() error) error {
 		cur, ok, err := tx.Record(rec.ID)
 		if err != nil {
 			return err
@@ -264,9 +271,12 @@ func (s *State) store(ctx context.Context, rec brokerlocal.ConnectionRecord, c C
 				}
 			}
 		}
-		if err := tx.PutCredential(sc, expect); err != nil {
+		if err := put(); err != nil {
 			if errors.Is(err, store.ErrVersionConflict) {
 				return versionConflict()
+			}
+			if errors.Is(err, store.ErrRetired) {
+				return retiredSignIn()
 			}
 			return err
 		}
@@ -282,10 +292,15 @@ func (s *State) store(ctx context.Context, rec brokerlocal.ConnectionRecord, c C
 		if Code(err) != "" {
 			return Committed{}, err
 		}
+		if errors.Is(err, store.ErrInvalid) {
+			return Committed{}, refuse(brokerlocal.CodeInvalidObject, "credential")
+		}
 		return Committed{}, refuse(grant.RefusalStoreUnavailable, "")
 	}
+	s.maintain()
+	s.destroyRetired(ctx) // the credential this one replaced
 	return Committed{Account: acct, Version: expect + 1, Scopes: slices.Clone(c.Scopes), Expires: c.ExpiresAt,
-		ClientID: c.ClientID, Record: record}, nil
+		ClientID: c.ClientID, Record: record, Generation: c.Generation}, nil
 }
 
 // reportCredential queues the outcome of a credential change and logs a refusal. Callers don't hold s.mu.
@@ -318,6 +333,11 @@ func (s *State) reportCredential(c Commit, res Committed, err error) {
 func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.CredentialAction) (*brokerv1.CredentialResult, error) {
 	slot := slotOf(g.Act.Slot)
 	switch a.GetOp() {
+	case OpDestroy:
+		if err := s.destroy(ctx, g.Con, slot, a.GetGeneration()); err != nil {
+			return nil, credentialRefusal(err)
+		}
+		return &brokerv1.CredentialResult{Generation: a.GetGeneration()}, nil
 	case OpPut, OpRotate:
 		// put and rotate are the same operation (set the slot from the held change, whether or not it holds a
 		// credential); the gateway names whichever its flow calls it. A connection locked since the change was held
@@ -405,7 +425,7 @@ func slotOf(slot string) string {
 func (s *State) result(con string, c Committed) *brokerv1.CredentialResult {
 	r := &brokerv1.CredentialResult{AccountId: c.Account.ID, AccountLabel: c.Account.Label, AccountKind: c.Account.Kind,
 		AccountContext: c.Account.Context, AccountAdmin: c.Account.Admin, Scopes: c.Scopes,
-		ClientId: c.ClientID}
+		ClientId: c.ClientID, Generation: c.Generation}
 	if !c.Expires.IsZero() {
 		r.ExpiresAtUnix = c.Expires.Unix()
 	}
@@ -484,7 +504,8 @@ func (s *State) Check(ctx context.Context, con, slot string) (Committed, error) 
 		if _, err := s.prober.Probe(ctx, req); err != nil {
 			return Committed{}, probeRefusal(err)
 		}
-		return Committed{Version: cred.Version, Scopes: cred.Scopes, Expires: cred.ExpiresAt, ClientID: cred.ClientID}, nil
+		return Committed{Version: cred.Version, Scopes: cred.Scopes, Expires: cred.ExpiresAt, ClientID: cred.ClientID,
+			Generation: cred.Generation}, nil
 	}
 	acct, err := s.prober.Probe(ctx, req)
 	if err != nil {
@@ -508,5 +529,5 @@ func (s *State) Check(ctx context.Context, con, slot string) (Committed, error) 
 		return Committed{}, refuse(grant.RefusalRequestMismatch, "the connection's account changed meanwhile: check again")
 	}
 	return Committed{Account: acct, Version: cred.Version, Scopes: cred.Scopes, Expires: cred.ExpiresAt,
-		ClientID: cred.ClientID}, nil
+		ClientID: cred.ClientID, Generation: cred.Generation}, nil
 }

@@ -232,6 +232,12 @@ func newSigner(t testing.TB, kid string) (cose.Ed25519Signer, ed25519.PublicKey)
 
 func newHarness(t testing.TB) *harness {
 	t.Helper()
+	return newHarnessWith(t, nil)
+}
+
+// newHarnessWith lets a test change how the store is opened.
+func newHarnessWith(t testing.TB, edit func(*store.Options)) *harness {
+	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
 	kp := filepath.Join(dir, "keyring")
@@ -243,8 +249,12 @@ func newHarness(t testing.TB) *harness {
 		t.Fatal(err)
 	}
 	clock := testkit.NewClock(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
-	st, err := store.Open(ctx, store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: kr, Workspace: workspace,
-		BrokerGroup: group, Now: clock.Now})
+	so := store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: kr, Workspace: workspace,
+		BrokerGroup: group, Now: clock.Now}
+	if edit != nil {
+		edit(&so)
+	}
+	st, err := store.Open(ctx, so)
 	if err != nil {
 		t.Fatal(err)
 	}

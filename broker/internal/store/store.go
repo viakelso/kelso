@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -83,6 +84,9 @@ type Options struct {
 	Workspace string
 	// BrokerGroup is the broker's group id, bound into every credential's AAD.
 	BrokerGroup string
+	// Managed opens a broker pool's store (destroy.go): a new file, or one made with it. It needs a KeyWrapper that is a
+	// keywrap.VersionDestroyer.
+	Managed bool
 	// Now is the clock for timestamps (default time.Now).
 	Now func() time.Time
 }
@@ -95,6 +99,8 @@ type Store struct {
 	group     string
 	now       func() time.Time
 	closed    atomic.Bool
+	managed   bool
+	keyChange sync.Mutex // one ReplaceKey at a time
 }
 
 // Open opens or creates the state file. It refuses a file that isn't a private regular file, makes sure the
@@ -103,6 +109,9 @@ type Store struct {
 func Open(ctx context.Context, o Options) (*Store, error) {
 	if o.Path == "" || o.KeyWrapper == nil || o.Workspace == "" || o.BrokerGroup == "" {
 		return nil, fmt.Errorf("%w: path, key wrapper, workspace and broker group are required", ErrInvalid)
+	}
+	if _, ok := o.KeyWrapper.(keywrap.VersionDestroyer); o.Managed && !ok {
+		return nil, fmt.Errorf("store: a broker pool's key backend must destroy a key version at once: %w", keywrap.ErrUnsupported)
 	}
 	if err := checkDir(filepath.Dir(o.Path)); err != nil {
 		return nil, err
@@ -121,7 +130,7 @@ func Open(ctx context.Context, o Options) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open state file: %w", err)
 	}
-	s := &Store{db: db, kw: o.KeyWrapper, workspace: o.Workspace, group: o.BrokerGroup, now: o.Now}
+	s := &Store{db: db, kw: o.KeyWrapper, workspace: o.Workspace, group: o.BrokerGroup, now: o.Now, managed: o.Managed}
 	if err := s.init(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -138,12 +147,20 @@ func (s *Store) init(ctx context.Context) error {
 		}
 		meta := tx.Bucket(bucketMeta)
 		want := []byte{FormatVersion}
+		if s.managed {
+			want[0] = FormatManaged
+			if _, err := tx.CreateBucketIfNotExists(bucketGenerations); err != nil {
+				return err
+			}
+		}
 		switch got := meta.Get([]byte("format")); {
 		case got == nil:
 			if err := meta.Put([]byte("format"), want); err != nil {
 				return err
 			}
-		case len(got) != 1 || got[0] != FormatVersion:
+		case len(got) == 1 && got[0] != want[0] && (got[0] == FormatVersion || got[0] == FormatManaged):
+			return fmt.Errorf("%w: a broker pool's store and an ordinary one can't be opened as each other", ErrInvalid)
+		case len(got) != 1 || got[0] != want[0]:
 			return fmt.Errorf("%w: unknown format version", ErrCorrupt)
 		}
 		// A file written before the rename to workspace (docs/design/29) binds its workspace under the old key. Taking
@@ -166,6 +183,9 @@ func (s *Store) init(ctx context.Context) error {
 	})
 	if err != nil {
 		return fmt.Errorf("store: initialise: %w", err)
+	}
+	if s.managed {
+		return s.openManaged(ctx)
 	}
 	if _, err := s.kekRef(ctx); err != nil {
 		return err

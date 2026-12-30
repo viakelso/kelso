@@ -25,6 +25,9 @@ const (
 // OpOAuthComplete is the credential op a locally begun flow completes with.
 const OpOAuthComplete = "oauth.complete"
 
+// OpDestroy destroys a credential in a broker pool's store (37 Destroying a credential).
+const OpDestroy = "destroy"
+
 func denied(reason string) error {
 	return &grant.Error{Code: grant.RefusalCeilingDenied, Reason: reason}
 }
@@ -60,10 +63,14 @@ func tierAllows(tier, kind string) bool {
 //   - mail: the op id must be covered by an ops pattern, and a read connection runs reads only; the owner's held
 //     mail verbs (mailwire.OwnerOp) are not bound by either.
 //   - credential and stream actions have no op or tier; the status and root checks apply.
+//   - destroying a credential is bound by nothing here: it only takes access away, and the connection is disabled first.
 //
 // The grant's class is not trusted here for writes: step 8 checks it is not weaker than the manifest's class.
 func Check(rec brokerlocal.ConnectionRecord, g grant.Grant, localFlow bool) error {
 	c := rec.Ceiling
+	if g.Act.K == grant.ActionCredential && g.Act.Op == OpDestroy {
+		return nil
+	}
 	if rec.Status != brokerlocal.StatusActive {
 		return denied("connection disabled")
 	}

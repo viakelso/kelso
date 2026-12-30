@@ -548,6 +548,9 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 			return mismatch
 		}
 		slot := slotOf(c.GetSlot())
+		if c.GetGeneration() != g.Act.Gen {
+			return mismatch
+		}
 		if !slices.Contains(ck.rec.Slots, slot) {
 			return mismatch
 		}
@@ -568,6 +571,10 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 		}
 		switch c.GetOp() {
 		case state.OpPut, state.OpRotate:
+			if e.c.State.Store().Managed() {
+				// Its sender knows no generation, so one that arrives after a destruction would look like a new sign-in.
+				return refusedCode(7, grant.RefusalLocalOnly)
+			}
 			if c.GetChangeId() == "" || c.GetChangeId() != g.Act.Change || !e.c.State.PendingChange(c.GetChangeId(), g.Con, slot) {
 				return refusedCode(7, grant.RefusalChangeRequired)
 			}
@@ -577,6 +584,11 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 				return refusedCode(7, grant.RefusalStateMismatch)
 			}
 		case state.OpCheck, state.OpOAuthBegin:
+		case state.OpDestroy:
+			// Only a pool's store: nobody but its owner destroys a credential of a broker people run themselves.
+			if !e.c.State.Store().Managed() {
+				return refusedCode(7, grant.RefusalLocalOnly)
+			}
 		default: // delete, disable: local operator only (06 Who can change it)
 			return refusedCode(7, grant.RefusalLocalOnly)
 		}

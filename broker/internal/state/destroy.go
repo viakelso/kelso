@@ -1,0 +1,90 @@
+package state
+
+import (
+	"context"
+	"errors"
+
+	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+)
+
+func retiredSignIn() *ChangeError {
+	return refuse(grant.RefusalGenerationRetired, "the sign-in was destroyed or replaced meanwhile: start another one")
+}
+
+// NewGeneration gives a sign-in its number in a broker pool's store, and 0 in an ordinary one.
+func (s *State) NewGeneration() (uint64, error) {
+	if !s.st.Managed() {
+		return 0, nil
+	}
+	n, err := s.st.NewGeneration()
+	if err != nil {
+		return 0, refuse(grant.RefusalStoreUnavailable, "")
+	}
+	return n, nil
+}
+
+// SignInOpen refuses a sign-in whose generation is retired, so that its code isn't exchanged for a token nobody keeps.
+// The commit checks again: a destruction may come while the code is exchanged.
+func (s *State) SignInOpen(con, slot string, generation uint64) error {
+	var retired bool
+	if err := s.st.View(func(tx *store.Tx) error {
+		var err error
+		retired, err = tx.Retired(con, slot, generation)
+		return err
+	}); err != nil {
+		return refuse(grant.RefusalStoreUnavailable, "")
+	}
+	if retired {
+		return retiredSignIn()
+	}
+	return nil
+}
+
+// destroyRetired destroys the keys of what a change replaced or deleted in a broker pool's store. Every change that takes a
+// credential away calls it. A failure is made up for by the next change or the next start.
+func (s *State) destroyRetired(ctx context.Context) {
+	if s.st.Managed() {
+		_ = s.st.DestroyRetired(ctx)
+	}
+}
+
+// destroy carries out "destroy up to a generation" (37 Destroying a credential). A nil error confirms it. After any other
+// answer the sign-ins are retired as far as the store could write that, and the order has to come again. The account pin
+// and the connection stay.
+func (s *State) destroy(ctx context.Context, con, slot string, upTo uint64) error {
+	if !s.st.Managed() {
+		return refuse(grant.RefusalLocalOnly, "")
+	}
+	var order uint64
+	s.mu.Lock()
+	err := s.update(func(tx *store.Tx) error {
+		rec, ok, err := tx.Record(con)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return refuse(grant.RefusalConnectionUnknown, "")
+		}
+		if order, err = tx.RetireUpTo(con, slot, upTo); err != nil {
+			return err
+		}
+		d := recordDigest(rec)
+		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceTunnel, Kind: brokerlocal.KindCredential, ID: con,
+			PrevDigest: d, NewDigest: d, Outcome: brokerlocal.OutcomeApplied})
+	})
+	s.mu.Unlock()
+	switch {
+	case Code(err) != "":
+		return err
+	case errors.Is(err, store.ErrInvalid):
+		return refuse(grant.RefusalRequestMismatch, "generation")
+	case err != nil:
+		return refuse(grant.RefusalStoreUnavailable, "")
+	}
+	if err := s.st.ReplaceKey(ctx, order); err != nil {
+		return refuse(grant.RefusalStoreUnavailable, "")
+	}
+	return nil
+}
