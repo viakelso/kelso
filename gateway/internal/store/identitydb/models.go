@@ -5,6 +5,7 @@
 package identitydb
 
 import (
+	"encoding/json"
 	"time"
 )
 
@@ -62,6 +63,42 @@ type Instance struct {
 	Origin            string
 	OperatorWorkspace string
 	CreatedAt         time.Time
+}
+
+type ManagingApp struct {
+	ID                  string
+	Name                string
+	Status              string
+	Automation          string
+	MintTaintFloor      string
+	Steering            string
+	Scopes              []string
+	Connectors          []string
+	Operations          []string
+	RawHttp             bool
+	RawGraphql          bool
+	McpTools            bool
+	LoosestRead         string
+	LoosestWrite        string
+	LoosestOutward      string
+	LoosestHighRisk     string
+	UsersPerHour        int32
+	DestructionsPerHour int32
+	WithoutGrace        bool
+	Stops               int64
+	Narrowings          int64
+	CreatedAt           time.Time
+	ChangedAt           time.Time
+}
+
+type ManagingAppKey struct {
+	AppID      string
+	Kid        string
+	KeySet     string
+	Jwk        json.RawMessage
+	Thumbprint string
+	AddedAt    time.Time
+	RetiredAt  *time.Time
 }
 
 type Membership struct {

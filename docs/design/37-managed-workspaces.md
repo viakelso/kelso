@@ -3,7 +3,8 @@
 > **State:** proposed; not built ([ADR-0061](../adr/0061-managed-workspaces.md)). Everything below is a requirement for
 > building it, except where a sentence says what holds today. The broker can already number sign-ins, [destroy a
 > credential](#destroying-a-credential) and [keep an account's limit](#the-account-keeps-its-limit) in a pool's store,
-> but nothing opens such a store yet. It needs the runtime part of several workspaces per gateway, slice W2a of
+> but nothing opens such a store yet. The gateway keeps the [managing apps](#the-ceiling-and-the-stop) with their ceiling,
+> [keys](#keys) and stop, but nothing asks them yet. It needs the runtime part of several workspaces per gateway, slice W2a of
 > [29](29-workspaces-and-teams.md#what-is-built), which isn't built either.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
@@ -23,7 +24,7 @@ same API, policy, approvals and audit log as everyone else.
 
 | Term | Meaning |
 |---|---|
-| **Managing app** | A registered app ([ADR-0031](../adr/0031-registered-app-clients.md)) that the operator allows to run workspaces |
+| **Managing app** | An app that the operator allows to run workspaces. It has a record of its own, apart from the [registered apps](../adr/0031-registered-app-clients.md) of a workspace: no return addresses for people's sign-ins and no consent page. A product that also wants people with kelso accounts registers an ordinary app beside it |
 | **Managed workspace** | An ordinary workspace plus a record naming its managing app |
 | **Customer** | Whoever the product made the workspace for, a person or a team. kelso stores only the product's opaque id, the workspace's `external_id`, and doesn't know which of the two it is |
 | **User** | Someone the product acts for: in kelso a membership without an account ([27](27-platforms-and-tenancy.md#the-managed-user)) that carries only the product's opaque id, the user's `external_id` |
@@ -104,8 +105,19 @@ Watches need one more step. A broker polls a source on its own until the source 
 sources no longer allowed. A broker that is offline then can go on polling until they expire. What it polls is dropped
 at the gateway.
 
-`kelso-gateway admin apps stop <app>` ends all of an app's access from the next check on. A request already sent to a
-service can't be recalled; it finishes and its outcome is recorded.
+`kelso-gateway admin managing-apps stop --app <app>` ends all of an app's access from the next check on. **The boundary is
+the signing of a grant:** after the stop none is signed. One signed just before may still run until it ends, at most 60
+seconds, also when the broker holds it back for a rate limit. A request already sent to a service can't be recalled; it
+finishes and its outcome is recorded.
+
+**A stop has a number,** which only grows. It is raised in the transaction of the stop, and a start leaves it. What waits
+or goes on by itself (an approval and its call, a watch, a source, an event stream, a transfer) carries the number under
+which it was begun, or last resumed by the product, and the check refuses it when that is older than the last stop,
+whether or not kelso has cleaned up yet. So nothing approved before a stop runs after the next start. A **token** given
+out before the stop works again after the start: the stop is the operator's emergency brake, not the retirement of a key.
+
+Suspending and resuming a workspace has such a number too, and so has every change that takes something out of the ceiling.
+A late clean-up touches only what is older than the number it was written for.
 
 ## Keys
 
@@ -127,8 +139,13 @@ can use the limit up, and the product is then refused too. Both limits are count
 workspaces of the app.
 
 **Retiring a key.** The app can retire any of its own keys with its **manage** key, but never add one; adding stays with
-the operator. Retiring a key, by either side, ends every token issued with it and every token derived from those.
+the operator. Retiring a key, by either side, ends every token issued with it and every token derived from those. A
+retired key never comes back: its `kid` isn't used again in the app, nor the key itself in either set or in another app.
 Whoever steals a **manage** key can retire the product's keys. That is an outage, not an access.
+
+**One act key per token request.** Client authentication and the assertion must be signed with the same **act** key;
+otherwise the request is refused as `invalid_request` with a code of its own, and nothing is stored or counted. So each
+token depends on one key.
 
 The keys and the stop are kept once per managing app, outside any workspace. Each workspace gets an ordinary app record
 that points to them. A used `jti` is remembered **per managing app across all workspaces**, not per workspace as for
