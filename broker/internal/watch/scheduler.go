@@ -925,8 +925,8 @@ func (s *PollScheduler) committed(id string, seq uint64) {
 	s.poke()
 }
 
-// maxInterval is the longest interval that keeps a source within its cap: cap − the recent poll duration − the
-// margin, and never above max_s.
+// maxInterval is the longest interval from the start of one poll to the start of the next that keeps a source within
+// its cap: cap − the recent poll duration − the margin, and never above max_s.
 func maxInterval(src *source) time.Duration {
 	m := latency.MaxInterval(time.Duration(src.rec.CapS)*time.Second, recentDuration(src))
 	m = min(m, time.Duration(src.rec.Cadence.MaxS)*time.Second)
@@ -1006,7 +1006,9 @@ func (s *PollScheduler) schedule(src *source, o outcome, changed bool, now time.
 		src.durs = src.durs[1:]
 	}
 	minI := time.Duration(src.rec.Cadence.MinS) * time.Second
-	maxI := maxInterval(src)
+	// Both count from the start of this poll, as the cap does. A poll too slow for min_s and the cap both keeps min_s; a
+	// change then waits longer than the cap, and the source says so (late).
+	maxI := max(maxInterval(src), minI)
 	if changed {
 		src.interval = minI
 	} else {
@@ -1016,7 +1018,7 @@ func (s *PollScheduler) schedule(src *source, o outcome, changed bool, now time.
 	if src.streamUp && o.reconcil > 0 {
 		next = s.jitter(time.Duration(o.reconcil) * time.Second)
 	} else {
-		next = min(max(s.jitter(src.interval), minI), maxI)
+		next = max(min(max(s.jitter(src.interval), minI), maxI)-o.dur, time.Second) // from now, the end of the poll
 	}
 	s.debit(src, o, now)
 	hint, why := hintDelay(o.res.Header, o.spec.Hints, now)
@@ -1032,7 +1034,7 @@ func (s *PollScheduler) schedule(src *source, o outcome, changed bool, now time.
 	src.asked = hinted && why == pollInterval
 	// The service's own poll interval (X-Poll-Interval) is not a missed cap: it won't answer sooner, so following
 	// it is the best latency there is (doc 23).
-	if next > maxI && why != pollInterval && (!src.streamUp || o.reconcil <= 0) {
+	if hinted && next+o.dur > maxInterval(src) && why != pollInterval && (!src.streamUp || o.reconcil <= 0) {
 		s.setState(src, StateDegraded, why, next+src.durs[len(src.durs)-1]+latency.Margin)
 	} else {
 		s.pollsOK(src)
