@@ -983,8 +983,10 @@ func (a *Admin) CreateConnection(ctx context.Context, req gen.CreateConnectionRe
 			if newer, err := brokerlocal.DecodeRecord(row.Record); !applied && err == nil {
 				status = newer.Status // the host's operator may have disabled it already
 			}
-			if err := q.ConnectionSetStatus(ctx, status, a.now(), string(a.cfg.Workspace), rec.ID); err != nil {
-				return internal(err)
+			if row.Status == "pending" { // Applied locked the row; whoever disabled the connection meanwhile did so for good
+				if err := q.ConnectionSetStatus(ctx, status, a.now(), string(a.cfg.Workspace), rec.ID); err != nil {
+					return internal(err)
+				}
 			}
 			if row, err = a.connection(ctx, q, rec.ID, false); err != nil {
 				return err
