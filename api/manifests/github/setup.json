@@ -28,7 +28,7 @@
           "text": "Paste this gateway's callback URL exactly into the Redirect URI field (older forms call it Authorization callback URL), leave Enable Device Flow off, and choose Register application."
         },
         {
-          "text": "Choose whether tokens expire: tick Expire user access tokens (on the form, or later in the app's settings). Recommended: tokens then last 8 hours and come with a refresh token, which the broker uses to renew them before they lapse, so a leaked token is soon useless; if the connection goes unused for about six months the refresh token lapses too and you sign in again. Left off, a token works until it is revoked. If you change this later, sign in again so the broker holds a token of the new kind."
+          "text": "Turn on expiring tokens: tick Expire user access tokens (on the form, or later in the app's settings). An app registered from 5 January 2027 on has no such choice: its tokens always expire. They last 8 hours and come with a refresh token, which the broker uses to renew them before they lapse, so a leaked token is soon useless. If the connection goes unused for about six months, the refresh token lapses too and you sign in again. On an older app left without this, a token works until it is revoked; if you turn it on later, sign in again so the broker holds a token that expires."
         },
         {
           "text": "Copy the Client ID on the app's page, then choose Generate a new client secret and copy the secret (GitHub shows it once)."
@@ -85,7 +85,7 @@
             "label": "github.com/settings/applications",
             "url": "https://github.com/settings/applications"
           },
-          "text": "GitHub no longer renews the sign-in (bad_refresh_token). With the app's Expire user authorization tokens on, the refresh token lasts 6 months; the sign-in also ends when the access is revoked at github.com/settings/applications. Sign in again.",
+          "text": "GitHub no longer renews the sign-in (bad_refresh_token). The refresh token of a token that expires lapses after 6 months without use; the sign-in also ends when the access is revoked at github.com/settings/applications. Sign in again.",
           "when": "oauth_refresh_rejected"
         },
         {
