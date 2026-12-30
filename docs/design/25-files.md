@@ -576,7 +576,8 @@ kelso github release asset download owner=acme repo=api id=88 --out ./downloads/
 Remote `/mcp` clients have no local disk kelso can write to and can't add DPoP to a plain `GET`. For them:
 
 - text inline as above;
-- an image (PNG, JPEG, GIF, WebP) up to 1 MiB as MCP `image` content when `deliver: inline`; binary for taint;
+- an image (PNG, JPEG, GIF, WebP) up to 1 MiB as MCP `image` content when `deliver: inline`; binary for taint. When its
+  handle is used up already, a text says that the image could not be delivered, instead of a link that leads nowhere;
 - anything else as a `resource_link` with `uri: kelso-file:fh_…`, `name`, `mimeType` and `size`, which the server
   answers through `resources/read` as an embedded `blob` while the handle lives, up to 8 MiB, within the gateway's
   memory budget. A larger file answers `file_too_large_for_mcp` (413) without a URL: remote MCP clients can't use one.

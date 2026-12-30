@@ -499,6 +499,38 @@ func TestClientReadsAllThePersonMayDecide(t *testing.T) {
 	wantCode(t, err, problem.ClientApprovalDisabled)
 }
 
+// A wait tells an app what it may see and decide now. When an admin takes approvals:decide from the app, its token and so the
+// caller stay the same, but the preview and the right to decide are gone.
+func TestAWaitFollowsTheAppsGrant(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	c := newClientApp(w)
+	p := c.token(w.ownerID, "owner")
+	a := w.hold(c.ask("the app's own"))
+	wait := func() (core.Approval, core.ApprovalAccess) {
+		t.Helper()
+		got, access, err := w.svc.Wait(w.ctx, p, a.ID, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got, access
+	}
+	got, before := wait()
+	if !before.Decides || got.Preview.After != "the app's own" {
+		t.Fatalf("with the grant: %+v %+v", before, got.Preview)
+	}
+	if _, err := c.reg.Change(apps.WithHost(w.ctx), w.owner, c.app.App, core.AppPatch{Scopes: []string{core.ScopeOpsWrite}}, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	got, after := wait()
+	if after.Decides || got.Preview.After != "" {
+		t.Errorf("without it: %+v %+v", after, got.Preview)
+	}
+	if !core.SameAccess(before.Principal, after.Principal) || before.Same(after) {
+		t.Errorf("the caller is the same, what it may see isn't: %+v, then %+v", before, after)
+	}
+}
+
 // Under the floor (human_only) a client's approve must report a human step-up: ["none"] is refused, any method passes;
 // and a recorded ["none"] approve doesn't count once the policy at execution puts it under the floor.
 func TestClientFloorNeedsAStepUp(t *testing.T) {
@@ -699,7 +731,7 @@ func TestFinishWhenTheCallerIsGone(t *testing.T) {
 	}
 	log := &deadlineLog{AuditLog: w.audit}
 	svc, err := approvals.New(approvals.Config{Store: w.store, Keys: w.keys, Passkeys: w.authn, Policy: w.policy, Tokens: w.tokens,
-		Brokers: w.broker, Audit: log, Clock: w.clock, Sessions: w.sessions, Clients: c.reg, Lease: w.idn.NewLease()})
+		Brokers: w.broker, Audit: log, Clock: w.clock, Sessions: w.sessions, Clients: c.reg, Lease: w.idn.NewLease(), Recording: notRecording, Connection: anyConnection})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -725,7 +757,7 @@ func TestClientRefusalAuditedWhenTheCallerIsGone(t *testing.T) {
 	c := newClientApp(w)
 	log := &deadlineLog{AuditLog: w.audit}
 	svc, err := approvals.New(approvals.Config{Store: w.store, Keys: w.keys, Passkeys: w.authn, Policy: w.policy, Tokens: w.tokens,
-		Brokers: w.broker, Audit: log, Clock: w.clock, Sessions: w.sessions, Clients: c.reg, Lease: w.idn.NewLease()})
+		Brokers: w.broker, Audit: log, Clock: w.clock, Sessions: w.sessions, Clients: c.reg, Lease: w.idn.NewLease(), Recording: notRecording, Connection: anyConnection})
 	if err != nil {
 		t.Fatal(err)
 	}

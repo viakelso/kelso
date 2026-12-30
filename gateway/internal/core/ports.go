@@ -633,12 +633,16 @@ type ApprovalService interface {
 	// policy no longer asks); by names the cause in the audit entry. Trusted callers only.
 	Withdraw(ctx context.Context, wsp WorkspaceID, id ApprovalID, by, reason string) (Approval, error)
 	// Wait long-polls until the approval reaches a terminal state or timeout. It answers p as its access
-	// stands then (AccessWatcher), with the principal to judge the rest of the answer by, or refuses it.
-	Wait(ctx context.Context, p Principal, id ApprovalID, timeout time.Duration) (Approval, Principal, error)
+	// stands then (AccessWatcher), with the access to judge the rest of the answer by, or refuses it.
+	Wait(ctx context.Context, p Principal, id ApprovalID, timeout time.Duration) (Approval, ApprovalAccess, error)
 	// Claim moves approved → executing exactly once (compare-and-set) and returns the unsealed input for execution.
 	Claim(ctx context.Context, wsp WorkspaceID, id ApprovalID) (Claimed, error)
 	// Finish records the execution result: executed, failed or unknown. It deletes the sealed input.
 	Finish(ctx context.Context, wsp WorkspaceID, id ApprovalID, r ExecutionResult) error
+	// FinishIn is Finish in the caller's transaction q, which records the call's end, so an approval never says another
+	// end than its call's entry. after wakes the approval's waiters and is run once q's transaction is committed. It is
+	// nil when the approval wasn't executing any more: it has its end already, nothing changed, and that end counts.
+	FinishIn(ctx context.Context, q *store.Queries, wsp WorkspaceID, id ApprovalID, r ExecutionResult) (after func(context.Context), err error)
 	// LockHolder returns an approval of connection con that holds one of the lock keys (manifest locks: the call
 	// was held with them, HoldRequest.Locks) and is approved and not expired, or executing; "" when there is none.
 	LockHolder(ctx context.Context, wsp WorkspaceID, con ConnectionID, keys []string) (ApprovalID, error)

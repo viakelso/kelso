@@ -31,12 +31,20 @@ func (s *Service) load(ctx context.Context, wsp core.WorkspaceID, id core.Approv
 	if ids.Check(ids.PrefixApproval, string(id)) != nil || ids.Check(ids.PrefixWorkspace, string(wsp)) != nil {
 		return record{}, nil, kelso.New(problem.NotFound, "approval")
 	}
+	rec, decs, err := s.read(ctx, wsp, id)
+	if err != nil || !rec.due(s.now()) {
+		return rec, decs, err
+	}
 	if err := s.expireIfDue(ctx, wsp, id); err != nil {
 		return record{}, nil, err
 	}
-	var rec record
-	var decs []store.ApprovalDecision
-	err := s.tx(ctx, wsp, func(q *store.Queries) error {
+	return s.read(ctx, wsp, id)
+}
+
+// read is load without the expiry. It takes no lock: the transaction that ends a call holds the approval's row until it is
+// over, and readers waiting for it would use up the database connections.
+func (s *Service) read(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) (rec record, decs []store.ApprovalDecision, err error) {
+	err = s.tx(ctx, wsp, func(q *store.Queries) error {
 		rows, err := q.ApprovalGet(ctx, string(wsp), string(id))
 		if err != nil {
 			return internal("get", err)
@@ -63,7 +71,15 @@ func (s *Service) Get(ctx context.Context, wsp core.WorkspaceID, id core.Approva
 	if err != nil {
 		return core.Approval{}, err
 	}
-	return rec.view(decs, true), nil
+	return s.known(rec).view(decs, true), nil
+}
+
+// known is rec as its readers may be told: an end this gateway is still recording isn't one yet, so the call executes.
+func (s *Service) known(rec record) record {
+	if Terminal(rec.status()) && s.cfg.Recording(rec.workspace(), rec.id()) {
+		rec.row.Status = string(core.ApprovalExecuting)
+	}
+	return rec
 }
 
 // see decides what p may see of rec: invisible (not_found), the record without its preview (the requester's
@@ -119,13 +135,27 @@ func byPasskey(p core.Principal, rec record) bool {
 // View implements core.ApprovalService: an approval as p may see it, not_found when p is neither in the
 // requester's chain nor allowed to decide it, and the preview only for deciders (08 Delivery).
 func (s *Service) View(ctx context.Context, p core.Principal, id core.ApprovalID) (core.ApprovalView, error) {
+	sn, err := s.look(ctx, p, id)
+	return sn.view, err
+}
+
+// seen is an approval as a caller may see it, with what decided that.
+type seen struct {
+	view  core.ApprovalView
+	rec   record
+	grant clientGrant
+}
+
+func (s *Service) look(ctx context.Context, p core.Principal, id core.ApprovalID) (seen, error) {
 	rec, decs, err := s.load(ctx, p.Workspace, id)
 	if err != nil {
-		return core.ApprovalView{}, err
+		return seen{}, err
 	}
-	visible, decider := see(p, rec, s.clientGrant(ctx, p))
+	rec = s.known(rec)
+	grant := s.clientGrant(ctx, p)
+	visible, decider := see(p, rec, grant)
 	if !visible {
-		return core.ApprovalView{}, kelso.New(problem.NotFound, "approval")
+		return seen{}, kelso.New(problem.NotFound, "approval")
 	}
 	open := rec.status() == core.ApprovalPending || rec.status() == core.ApprovalApproved
 	v := rec.view(decs, decider)
@@ -135,7 +165,15 @@ func (s *Service) View(ctx context.Context, p core.Principal, id core.ApprovalID
 			s.viewerReason(ctx, d, &v)
 		}
 	}
-	return core.ApprovalView{Approval: v, CanDecide: decider && open, ByPasskey: open && byPasskey(p, rec)}, nil
+	return seen{rec: rec, grant: grant,
+		view: core.ApprovalView{Approval: v, CanDecide: decider && open, ByPasskey: open && byPasskey(p, rec)}}, nil
+}
+
+// access is what p, who was shown sn, may be told of the approval. A right that can't be read isn't there.
+func (s *Service) access(ctx context.Context, p core.Principal, sn seen) core.ApprovalAccess {
+	decides, err := s.mayDecide(ctx, p, sn.rec, sn.grant)
+	_, cerr := s.cfg.Connection(ctx, p, string(sn.rec.connection()))
+	return core.ApprovalAccess{Principal: p, Decides: decides && err == nil, Connection: cerr == nil}
 }
 
 // MayDecide implements core.ApprovalService: the checks a decision of p would meet that don't depend on the approval's
@@ -144,33 +182,42 @@ func (s *Service) MayDecide(ctx context.Context, p core.Principal, id core.Appro
 	if ids.Check(ids.PrefixApproval, string(id)) != nil {
 		return false, nil
 	}
-	d, err := ResolveDecider(p)
-	client := err != nil
-	if client {
-		if d, err = ResolveClientDecider(p); err != nil {
-			return false, nil //nolint:nilerr // not one who decides
-		}
+	if _, _, ok := decides(p); !ok {
+		return false, nil
 	}
 	rec, _, err := s.load(ctx, p.Workspace, id)
 	if err != nil {
 		return refusal(err)
 	}
-	if client {
-		g, err := s.clientGrantIn(ctx, nil, p)
-		if err != nil {
-			return refusal(err)
-		}
-		if !g.decide {
+	g, err := s.clientGrantIn(ctx, nil, p)
+	if err != nil {
+		return refusal(err)
+	}
+	return s.mayDecide(ctx, p, rec, g)
+}
+
+// decides resolves p as one who decides, itself or, client, as an app for its person.
+func decides(p core.Principal) (d Decider, client, ok bool) {
+	d, err := ResolveDecider(p)
+	if err == nil {
+		return d, false, true
+	}
+	d, err = ResolveClientDecider(p)
+	return d, true, err == nil
+}
+
+// mayDecide is MayDecide for the approval rec and the grant g of p's app.
+func (s *Service) mayDecide(ctx context.Context, p core.Principal, rec record, g clientGrant) (bool, error) {
+	d, client, ok := decides(p)
+	switch {
+	case !ok:
+		return false, nil
+	case client:
+		if !g.decide || clientMayDecide(d, rec.subject(), true, g.all) != nil || clientPolicy(rec.spec, rec.ctx.Floor, nil) != nil {
 			return false, nil
 		}
-		if err := clientMayDecide(d, rec.subject(), true, g.all); err != nil {
-			return false, nil //nolint:nilerr // refused
-		}
-		if err := clientPolicy(rec.spec, rec.ctx.Floor, nil); err != nil {
-			return false, nil //nolint:nilerr // refused
-		}
-	} else if err := CanDecide(d, rec.subject(), true); err != nil {
-		return false, nil //nolint:nilerr // refused
+	case CanDecide(d, rec.subject(), true) != nil:
+		return false, nil
 	}
 	if err := s.resolvedNow(ctx, nil, d, rec); err != nil {
 		return refusal(err)
@@ -368,18 +415,18 @@ func mayWait(p core.Principal) bool { return slices.ContainsFunc(waitScopes, p.H
 // Wait implements core.ApprovalService: it long-polls until the approval visible to p reaches a terminal status or
 // the timeout (at most MaxWait) passes, and returns its state then. Changes made by this instance wake it at once;
 // changes by other instances are seen within the poll interval. It ends with the caller's access, and every answer, also
-// one that needed no wait, is what the caller may see by then: it comes with the principal that says so.
-func (s *Service) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, timeout time.Duration) (core.Approval, core.Principal, error) {
-	v, err := s.viewWithin(ctx, p, id)
+// one that needed no wait, is what the caller may see by then: it comes with the access that says so.
+func (s *Service) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, timeout time.Duration) (core.Approval, core.ApprovalAccess, error) {
+	sn, err := s.lookWithin(ctx, p, id)
 	if err != nil {
-		return core.Approval{}, core.Principal{}, err
+		return core.Approval{}, core.ApprovalAccess{}, err
 	}
 	if s.cfg.Access == nil {
-		return core.Approval{}, core.Principal{}, kelso.Wrap(problem.Internal, errors.New("approvals: no access check"), "")
+		return core.Approval{}, core.ApprovalAccess{}, kelso.Wrap(problem.Internal, errors.New("approvals: no access check"), "")
 	}
 	w, err := s.cfg.Access.WatchAccess(p)
 	if err != nil {
-		return core.Approval{}, core.Principal{}, err
+		return core.Approval{}, core.ApprovalAccess{}, err
 	}
 	defer w.Close()
 	scoped := mayWait(p)
@@ -393,25 +440,25 @@ func (s *Service) Wait(ctx context.Context, p core.Principal, id core.ApprovalID
 		return nil
 	}
 	deadline := time.Now().Add(min(timeout, MaxWait))
-	for timeout > 0 && !Terminal(v.Approval.Status) {
+	for timeout > 0 && !Terminal(sn.view.Approval.Status) {
 		changed, cancel := s.subscribe(id)
-		v, err = s.viewWithin(ctx, p, id)
+		sn, err = s.lookWithin(ctx, p, id)
 		left := time.Until(deadline)
-		if err != nil || Terminal(v.Approval.Status) || left <= 0 {
+		if err != nil || Terminal(sn.view.Approval.Status) || left <= 0 {
 			cancel()
 			if err != nil {
-				return core.Approval{}, core.Principal{}, err
+				return core.Approval{}, core.ApprovalAccess{}, err
 			}
 			break
 		}
 		err = w.Wait(ctx, changed, min(left, s.cfg.Poll))
 		cancel()
 		if err != nil {
-			return core.Approval{}, core.Principal{}, err
+			return core.Approval{}, core.ApprovalAccess{}, err
 		}
 		if w.Stale() {
 			if err := check(ctx); err != nil {
-				return core.Approval{}, core.Principal{}, err
+				return core.Approval{}, core.ApprovalAccess{}, err
 			}
 		}
 	}
@@ -420,25 +467,26 @@ func (s *Service) Wait(ctx context.Context, p core.Principal, id core.ApprovalID
 	settle, stop := context.WithTimeout(ctx, s.cfg.ReadTimeout)
 	defer stop()
 	for {
-		read := p
+		read := s.access(settle, p, sn)
 		if err := check(settle); err != nil {
-			return core.Approval{}, core.Principal{}, unsettled(ctx, settle, err)
+			return core.Approval{}, core.ApprovalAccess{}, unsettled(ctx, settle, err)
 		}
-		if sameSight(read, p) {
-			return v.Approval, p, nil
+		if core.SameAccess(read.Principal, p) {
+			read.Principal = p
+			return sn.view.Approval, read, nil
 		}
-		if v, err = s.viewWithin(settle, p, id); err != nil {
-			return core.Approval{}, core.Principal{}, unsettled(ctx, settle, err)
+		if sn, err = s.lookWithin(settle, p, id); err != nil {
+			return core.Approval{}, core.ApprovalAccess{}, unsettled(ctx, settle, err)
 		}
 	}
 }
 
-// viewWithin is View for a waiting caller: a database that hangs must not hold the wait past its timeout or its access.
-func (s *Service) viewWithin(ctx context.Context, p core.Principal, id core.ApprovalID) (core.ApprovalView, error) {
+// lookWithin is look for a waiting caller: a database that hangs must not hold the wait past its timeout or its access.
+func (s *Service) lookWithin(ctx context.Context, p core.Principal, id core.ApprovalID) (seen, error) {
 	rctx, cancel := context.WithTimeout(ctx, s.cfg.ReadTimeout)
 	defer cancel()
-	v, err := s.View(rctx, p, id)
-	return v, unsettled(ctx, rctx, err)
+	sn, err := s.look(rctx, p, id)
+	return sn, unsettled(ctx, rctx, err)
 }
 
 // unsettled is err, or transient when it came because bounded, a deadline of the wait's own inside ctx, was over. That one
@@ -448,13 +496,4 @@ func unsettled(ctx, bounded context.Context, err error) error {
 		return kelso.New(problem.Transient, "")
 	}
 	return err
-}
-
-// sameSight reports whether a and b, the same caller at two times, see the same of an approval. What changes with every
-// check, such as the time left, isn't compared.
-func sameSight(a, b core.Principal) bool {
-	return a.Level == b.Level && a.App == b.App && a.Family == b.Family && a.Session == b.Session &&
-		slices.Equal(a.Chain.IDs, b.Chain.IDs) && slices.Equal(a.Roles, b.Roles) && slices.Equal(a.Scopes, b.Scopes) &&
-		slices.Equal(a.Constraints.Connections, b.Constraints.Connections) && slices.Equal(a.Constraints.Ops, b.Constraints.Ops) &&
-		slices.Equal(a.Constraints.IPAllow, b.Constraints.IPAllow)
 }

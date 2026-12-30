@@ -78,9 +78,9 @@ func (s *Server) CallOp(ctx context.Context, req gen.CallOpRequestObject) (gen.C
 		}
 	}
 	dry := req.Params.KelsoDryRun != nil && *req.Params.KelsoDryRun
-	call := func() (gen.CallOpResponseObject, error) {
+	call := func(end *pipeline.Ending) (gen.CallOpResponseObject, error) {
 		resp, err := s.cfg.Pipeline.Call(ctx, pipeline.CallRequest{Principal: p, Connection: string(req.Connection),
-			Op: req.Op, Input: input, DryRun: dry})
+			Op: req.Op, Input: input, DryRun: dry, Ending: end})
 		if err != nil {
 			return nil, err
 		}
@@ -88,7 +88,7 @@ func (s *Server) CallOp(ctx context.Context, req gen.CallOpRequestObject) (gen.C
 	}
 	var res gen.CallOpResponseObject
 	if req.Params.IdempotencyKey == nil || dry || s.cfg.Idempotency == nil {
-		res, err = call()
+		res, err = call(nil)
 	} else {
 		// The key's request hash is over the canonical input (aliases folded: slack.reaction.add's ts and
 		// timestamp are one request), as the pipeline describes and holds it.

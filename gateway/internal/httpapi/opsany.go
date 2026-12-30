@@ -65,9 +65,9 @@ func (s *Server) CallOpAny(ctx context.Context, req gen.CallOpAnyRequestObject) 
 	}
 	// The per-connection call on the chosen connection, by id.
 	r1 := gen.CallOpRequestObject{Connection: gen.ConnectionPath(acct.Connection.ID), Op: req.Op}
-	call := func() (gen.CallOpResponseObject, error) {
+	call := func(end *pipeline.Ending) (gen.CallOpResponseObject, error) {
 		resp, err := s.cfg.Pipeline.Call(ctx, pipeline.CallRequest{Principal: p, Connection: string(r1.Connection),
-			Op: req.Op, Input: input, DryRun: dry})
+			Op: req.Op, Input: input, DryRun: dry, Ending: end})
 		if err != nil {
 			return nil, err
 		}
@@ -75,7 +75,7 @@ func (s *Server) CallOpAny(ctx context.Context, req gen.CallOpAnyRequestObject) 
 	}
 	var res gen.CallOpResponseObject
 	if req.Params.IdempotencyKey == nil || dry || s.cfg.Idempotency == nil {
-		res, err = call()
+		res, err = call(nil)
 	} else {
 		canon := s.cfg.Pipeline.CanonicalCallInput(ctx, pipeline.CallRequest{Principal: p, Connection: string(r1.Connection),
 			Op: req.Op, Input: input})

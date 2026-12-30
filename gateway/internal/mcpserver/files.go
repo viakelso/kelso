@@ -6,8 +6,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/files"
 )
 
@@ -68,6 +70,10 @@ func (sess *session) fileContent(ctx context.Context, output json.RawMessage, do
 			// image declared) is the content, not a link that now answers file_handle_gone.
 			return []mcp.Content{&mcp.EmbeddedResource{Resource: &mcp.ResourceContents{URI: FileScheme + string(id),
 				MIMEType: b.Type, Blob: b.Data}}}
+		}
+		if kelso.CodeOf(err) == problem.FileHandleGone {
+			// Used up, by an answer that was prepared and never sent, or by another reader: a link would lead nowhere.
+			return []mcp.Content{&mcp.TextContent{Text: "The image could not be delivered: its file handle is used up or has expired. The download has to run again to get it."}}
 		}
 		// Not fetched: the link stays (the handle may still have attempts left).
 	}

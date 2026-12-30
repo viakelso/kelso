@@ -129,6 +129,10 @@ func newEnv(t *testing.T) *env {
 	}
 	e.appr, err = approvals.New(approvals.Config{Lease: idn.NewLease(), Store: st, Keys: km, Passkeys: e.authn, Policy: &fakes.PolicyEngine{},
 		Tokens: &fakes.TokenService{}, Brokers: &fakes.BrokerRouter{}, Audit: e.audit, Clock: clock, Sessions: e.sessions,
+		Recording: func(core.WorkspaceID, core.ApprovalID) bool { return false },
+		Connection: func(context.Context, core.Principal, string) (core.ConnectionRef, error) {
+			return core.ConnectionRef{}, nil
+		},
 		Approvers: approvals.NewResolver(st), InternalOps: twoperson.OpNames(), RuleOps: twoperson.OpNames(), Clients: e.apps})
 	if err != nil {
 		t.Fatal(err)

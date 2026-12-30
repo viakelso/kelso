@@ -324,12 +324,27 @@ func newFetchEnv(t *testing.T) *fetchEnv {
 	}
 	e.cat = catalog.New(reg, e.conns, nil)
 	e.f, err = files.NewFetcher(files.FetchConfig{Handles: e.h, Catalog: e.cat, Runtime: e.rt, Policy: e.policy,
-		Approvals: e.appr, Holds: e.holds, Taints: e.taints, Deliverer: e.deliver, Sniffer: fakes.FileSniffer{}, Audit: appendAudit,
+		Approvals: e.appr, Holds: e.holds, Taints: e.taints, Deliverer: e.deliver, Sniffer: fakes.FileSniffer{}, Audit: e.audit(t, appendAudit),
 		Clock: e.clock})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return e
+}
+
+// audit is the fetch's audit: end runs in a transaction of the env's store, and its entry goes to write.
+func (e *fetchEnv) audit(t *testing.T, write func(context.Context, core.AuditEntry) error) func(context.Context, core.WorkspaceID,
+	func(*store.Queries) (core.AuditEntry, error)) error {
+	t.Helper()
+	return func(ctx context.Context, wsp core.WorkspaceID, end func(*store.Queries) (core.AuditEntry, error)) error {
+		return e.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+			en, err := end(q)
+			if err != nil {
+				return err
+			}
+			return write(ctx, en)
+		})
+	}
 }
 
 const dlInput = `{"project":"P1","id":"F1","deliver":"handle"}`

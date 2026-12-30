@@ -74,6 +74,11 @@ func (w wakes) Finish(ctx context.Context, wsp core.WorkspaceID, id core.Approva
 	return err
 }
 
+func (w wakes) FinishIn(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, id core.ApprovalID, r core.ExecutionResult) (func(context.Context), error) {
+	after, err := w.ApprovalService.FinishIn(ctx, q, wsp, id, r)
+	return func(ctx context.Context) { after(ctx); w.read() }, err
+}
+
 // The result of an approved kelso.* op that ran and failed says "unknown" from the moment its waiter can read it: kelso
 // doesn't follow what the op did. An op with transactions of its own may have committed one before the database was too
 // busy for the next, so neither a wait nor a code that means "try again" comes with it.

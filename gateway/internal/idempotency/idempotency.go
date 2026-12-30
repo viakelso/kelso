@@ -279,12 +279,15 @@ func (k *Keys) FinishIn(ctx context.Context, q *store.Queries, wsp core.Workspac
 // Release frees key when its request ended before anything was sent or created, so a retry runs it. A finished key
 // stays.
 func (k *Keys) Release(ctx context.Context, wsp core.WorkspaceID, scope string, key string, req [32]byte) error {
-	return k.tx(ctx, wsp, func(q *store.Queries) error {
-		if _, err := q.IdempotencyRelease(ctx, string(wsp), scope, key, req[:]); err != nil {
-			return kelso.Wrap(problem.Internal, err, "")
-		}
-		return nil
-	})
+	return k.tx(ctx, wsp, func(q *store.Queries) error { return k.ReleaseIn(ctx, q, wsp, scope, key, req) })
+}
+
+// ReleaseIn is Release in the caller's transaction, which records that nothing was sent.
+func (k *Keys) ReleaseIn(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, scope string, key string, req [32]byte) error {
+	if _, err := q.IdempotencyRelease(ctx, string(wsp), scope, key, req[:]); err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	return nil
 }
 
 // Sweep starts the retention of the workspace's keys whose request was lost or whose approval ended since the last

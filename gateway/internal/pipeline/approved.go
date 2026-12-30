@@ -15,14 +15,15 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
 )
 
 // ExecuteApproved runs an approved call (08 State machine: approved → executing → executed | failed | unknown).
 // Claim moves the approval to executing exactly once and re-decides it (08 rule 3: the requester's lineage, the
 // policy as it is now, the approval counted); a second concurrent call gets approval_closed and runs nothing. The
 // stored input then runs through steps 7 to 12 with grants counted against the consumed statement (UseGrant, in
-// the op runtime), and the approval is finished with the outcome. The result is kept in Results for the
-// requester's wait.
+// the op runtime), and the approval ends with the outcome in the transaction of the call's entry. The result is kept
+// in Results for the requester's wait, unless the approval had its end already (it was taken for lost, and is unknown).
 func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) (CallResponse, error) {
 	ctx, end := core.HoldAnswers(audit.OneLimit(ctx), core.APICopies) // neither the limit nor the answers of the request that decided it
 	defer end()                                                       // the result kept then counts in Results
@@ -34,15 +35,34 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 	ctx = core.WithCall(ctx, a.Call) // the op runtime's declared reads carry the call id
 	r := &run{p: p, call: a.Call, pr: cl.Descriptor.Principal, input: cl.Input, approval: a.ID, desc: cl.Descriptor,
 		summary: a.Summary, decision: cl.Decision, decided: true}
-	// The result is stored before Finish wakes the requester's wait, so a woken wait always finds it.
+	// The approval's end can be read before the result is stored, so until then it reads as executing (Results.Recording).
+	// The result is stored only by who ended the approval: beside another end it would contradict it.
 	var resp CallResponse
+	defer p.cfg.Results.recorded(wsp, id)
+	ended, after := false, (func(context.Context))(nil)
+	r.joint = &Ending{
+		In: func(ctx context.Context, q *store.Queries, _ CallResponse, err error) (ferr error) {
+			p.cfg.Results.record(wsp, id)
+			after, ferr = p.cfg.Approvals.FinishIn(ctx, q, wsp, id, resultOf(err))
+			return ferr
+		},
+		Done: func() { ended = true },
+	}
 	finish := func(res core.ExecutionResult, err error) {
-		if p.cfg.Results != nil {
-			p.cfg.Results.put(wsp, id, resp, err, r.isRead())
+		if !ended { // the call's end couldn't be recorded, or an internal op has none
+			p.cfg.Results.record(wsp, id)
+			after = nil
+			if ferr := p.cfg.Approvals.Finish(ctx, wsp, id, res); ferr == nil {
+				after = func(context.Context) {}
+			} else if p.cfg.OnAuditError != nil {
+				p.cfg.OnAuditError(ferr)
+			}
 		}
-		if ferr := p.cfg.Approvals.Finish(ctx, wsp, id, res); ferr != nil && p.cfg.OnAuditError != nil {
-			p.cfg.OnAuditError(ferr)
+		if after == nil {
+			return
 		}
+		p.cfg.Results.put(wsp, id, resp, err, r.isRead())
+		after(ctx)
 	}
 	fail := func(code problem.Code, err error) (CallResponse, error) {
 		err = r.refuse(ctx, err)
@@ -118,14 +138,17 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 }
 
 // finishRun finishes an approval with the outcome of its run.
-func finishRun(finish func(core.ExecutionResult, error), err error) {
+func finishRun(finish func(core.ExecutionResult, error), err error) { finish(resultOf(err), err) }
+
+// resultOf is how an approval ends whose call ended with err.
+func resultOf(err error) core.ExecutionResult {
 	switch {
 	case err == nil:
-		finish(core.ExecutionResult{Status: core.ApprovalExecuted}, nil)
+		return core.ExecutionResult{Status: core.ApprovalExecuted}
 	case kelso.CodeOf(err) == problem.UnknownOutcome:
-		finish(core.ExecutionResult{Status: core.ApprovalUnknown, Code: string(problem.UnknownOutcome), Summary: FailureReason(err)}, err)
+		return core.ExecutionResult{Status: core.ApprovalUnknown, Code: string(problem.UnknownOutcome), Summary: FailureReason(err)}
 	default:
-		finish(core.ExecutionResult{Status: core.ApprovalFailed, Code: string(kelso.CodeOf(err)), Summary: FailureReason(err)}, err)
+		return core.ExecutionResult{Status: core.ApprovalFailed, Code: string(kelso.CodeOf(err)), Summary: FailureReason(err)}
 	}
 }
 
@@ -226,7 +249,7 @@ func (r *run) dhFor(def core.OpDef, input json.RawMessage) []byte {
 // that has more than its part, whose requester then learns the outcome only. That can be a workspace's only result just when
 // there are more workspaces with results than places.
 type Results struct {
-	// taints raises a reader's session when the result reaches another work session than the call's (For); the
+	// taints raises a reader's session when the result reaches another work session than the call's (Look); the
 	// pipeline sets it from Config.Taints.
 	taints  core.TaintTracker
 	mu      sync.Mutex
@@ -234,9 +257,11 @@ type Results struct {
 	max     int
 	clock   core.Clock
 	entries map[resultKey]*resultEntry
-	size    int64 // of all entries, in bytes, and of all being read
-	held    core.Parts
-	reading core.Parts
+	// recording holds the approvals whose end is being recorded, until their result is stored or known not to come.
+	recording map[resultKey]struct{}
+	size      int64 // of all entries, in bytes, and of all being read
+	held      core.Parts
+	reading   core.Parts
 }
 
 type resultKey struct {
@@ -247,9 +272,11 @@ type resultKey struct {
 type resultEntry struct {
 	resp CallResponse
 	err  error
-	read bool // the call was a read (For)
+	read bool // the call was a read (Look)
 	at   time.Time
 	size int64
+	// refused: not the result, but why it can't be read now.
+	refused bool
 }
 
 // ResultBytes is the memory for the results kept, in bytes, and again that for the copies made while they are read.
@@ -270,10 +297,41 @@ func NewResults(clock core.Clock, ttl time.Duration, maxEntries int) *Results {
 		maxEntries = 1000
 	}
 	return &Results{ttl: ttl, max: maxEntries, clock: clock, entries: map[resultKey]*resultEntry{},
-		size: ResultBytes}
+		recording: map[resultKey]struct{}{}, size: ResultBytes}
+}
+
+// record says that the end of approval id is about to be recorded, until put stores its result or recorded says that none
+// comes.
+func (s *Results) record(wsp core.WorkspaceID, id core.ApprovalID) {
+	if s != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.recording[resultKey{wsp, id}] = struct{}{}
+	}
+}
+
+func (s *Results) recorded(wsp core.WorkspaceID, id core.ApprovalID) {
+	if s != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.recording, resultKey{wsp, id})
+	}
+}
+
+// Recording reports whether this gateway is still recording the end of approval id. Who reads that end meanwhile doesn't
+// know yet whether a result comes with it. Ask after reading the approval: once this is false, the result is there or
+// won't come.
+func (s *Results) Recording(wsp core.WorkspaceID, id core.ApprovalID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.recording[resultKey{wsp, id}]
+	return ok
 }
 
 func (s *Results) put(wsp core.WorkspaceID, id core.ApprovalID, resp CallResponse, err error, read bool) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now, key := s.clock.Now(), resultKey{wsp, id}
@@ -296,6 +354,7 @@ func (s *Results) put(wsp core.WorkspaceID, id core.ApprovalID, resp CallRespons
 	for !s.held.Take(wsp, e.size, s.size) && s.dropOldest(wsp) { // one that holds nothing has room
 	}
 	s.entries[key] = e
+	delete(s.recording, key) // in one step, so that nobody hears of the end and not of its result
 }
 
 // dropOldest drops the oldest result of wsp, with s.mu held, and reports whether there was one.
@@ -343,7 +402,7 @@ func (s *Results) read(ctx context.Context, k resultKey, once bool) (resultEntry
 	}
 	n := core.AnswerCopies(ctx) * e.size
 	if !s.reading.Take(k.wsp, n, s.size) {
-		return resultEntry{err: errReading()}, true
+		return resultEntry{err: errReading(), refused: true}, true
 	}
 	core.UntilAnswered(ctx, func() { s.reading.Give(k.wsp, n) })
 	if once {
@@ -408,41 +467,48 @@ func sameStage(now, approved *core.StageFacts) bool {
 	return now.ID == approved.ID && now.SHA256 == approved.SHA256 && now.Size == approved.Size
 }
 
-// For returns the result of approved call a for p, when p may have it. The principal that made the call, and the call's
-// chain root itself or one of the root's own devices (the user it acts for: `kelso approvals wait` from their profile;
-// never an app acting for the user), read it without using it up, as often as they ask while it is kept; nobody else
-// does (another agent of the same user, an app, a decider's web session, another user). A reader in another work
-// session than the call's has that session's taint raised to the result's first, as any content read does; if that
-// fails, the result is not handed out: a read's reader gets internal, a write's unknown_outcome, since the write ran. An internal op's value (a released value) is still taken once, by the session
-// the release raised.
-func (s *Results) For(ctx context.Context, wsp core.WorkspaceID, p core.Principal, a core.Approval) (CallResponse, error, bool) {
+// Look returns the result of approved call a for p, when p may have it, and uses nothing up. The principal that made the
+// call, and the call's chain root itself or one of the root's own devices (the user it acts for: `kelso approvals wait` from
+// their profile; never an app acting for the user), read it as often as they ask while it is kept; nobody else does (another
+// agent of the same user, an app, a decider's web session, another user). A reader in another work session than the call's
+// has that session's taint raised to the result's first, as any content read does; if that fails, the result is not handed
+// out: a read's reader gets internal, a write's unknown_outcome, since the write ran. An internal op's value (a released
+// value) is only for the session the release raised, and once: before it is handed out it must be used up (Use).
+func (s *Results) Look(ctx context.Context, wsp core.WorkspaceID, p core.Principal, a core.Approval) (Result, bool) {
 	if s == nil {
-		return CallResponse{}, nil, false
+		return Result{}, false
 	}
-	if strings.HasPrefix(a.Op, core.InternalOpPrefix) {
-		if a.MadeBy(p) && a.Session == p.Session {
-			return s.take(ctx, wsp, a.ID)
-		}
-		return CallResponse{}, nil, false
-	}
-	if !a.MadeBy(p) && !rootOwn(p, a.Requester.Root()) {
-		return CallResponse{}, nil, false
+	internal := strings.HasPrefix(a.Op, core.InternalOpPrefix)
+	if internal && (!a.MadeBy(p) || a.Session != p.Session) || !a.MadeBy(p) && !rootOwn(p, a.Requester.Root()) {
+		return Result{}, false
 	}
 	e, ok := s.read(ctx, resultKey{wsp, a.ID}, false)
 	if !ok {
-		return CallResponse{}, nil, false
+		return Result{}, false
 	}
-	if s.taints != nil && p.Session != a.Session && e.resp.Screening != nil {
+	if !internal && s.taints != nil && p.Session != a.Session && e.resp.Screening != nil {
 		sc := *e.resp.Screening // Observe records on the screening it is given; the kept result stays as it was
 		if _, err := s.taints.Observe(ctx, p, p.Session, &sc); err != nil {
 			ke := &kelso.Error{Code: problem.Internal, Detail: "taint", Err: err, Reached: kelso.ReachedUnknown}
 			if !e.read {
 				ke.Code, ke.Detail = problem.UnknownOutcome, "the call ran, but this session can't take its result; check at the service before trying again"
 			}
-			return CallResponse{}, ke, true
+			return Result{Err: ke}, true
 		}
 	}
-	return e.resp, e.err, true
+	return Result{Response: e.resp, Err: e.err, Once: internal && !e.refused}, true
+}
+
+// Use uses up the result of approval id, and reports whether it was still there: of two who looked at it, one may hand it out.
+func (s *Results) Use(wsp core.WorkspaceID, id core.ApprovalID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := resultKey{wsp, id}
+	if s.entries[k] == nil {
+		return false
+	}
+	s.drop(k)
+	return true
 }
 
 // rootOwn reports whether p is root itself, with a token, or one of root's own devices: not a web session, not an

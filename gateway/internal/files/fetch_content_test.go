@@ -52,12 +52,12 @@ func (e *fetchEnv) real(t *testing.T, filesSection string) {
 	}
 	e.f, err = files.NewFetcher(files.FetchConfig{Handles: e.h, Catalog: e.cat, Runtime: e.rt, Policy: e.policy,
 		Approvals: e.appr, Holds: e.holds, Taints: e.taints, Deliverer: dl, Sniffer: files.Sniffer{},
-		Audit: func(_ context.Context, en core.AuditEntry) error {
+		Audit: e.audit(t, func(_ context.Context, en core.AuditEntry) error {
 			e.mu.Lock()
 			e.entries = append(e.entries, en)
 			e.mu.Unlock()
 			return nil
-		},
+		}),
 		Clock: e.clock,
 		Content: &files.Content{Rules: rulesFunc(func(con core.ConnectionRef) policy.FileRules {
 			return pol.FileRulesFor(con.Label, con.ID)

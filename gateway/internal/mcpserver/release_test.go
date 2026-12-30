@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/mcpserver"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -26,7 +29,9 @@ func TestContentReleaseOverMCP(t *testing.T) {
 	var w *world
 	var pipe *pipeline.Pipeline
 	results := pipeline.NewResults(nil, 0, 0)
+	access := &endingAccess{}
 	w = newWorld(t, func(c *mcpserver.Config) {
+		access.ApprovalService, c.Approvals = c.Approvals, access
 		c.Results = results
 		c.ContentRelease = func(ctx context.Context, p core.Principal, id core.WithheldID) (core.Approval, error) {
 			input, _ := json.Marshal(map[string]string{"withheld_id": string(id)})
@@ -80,6 +85,14 @@ func TestContentReleaseOverMCP(t *testing.T) {
 			t.Fatalf("%v %+v", err, res)
 		}
 		return res
+	}
+	// An access that ends while the value is made ready gets the refusal, and the value isn't used up by it.
+	access.endsAt = access.waits + 2 // the second look: the first is the wait's own
+	res, err = cs.CallTool(t.Context(), &mcp.CallToolParams{Name: mcpserver.ToolApprovalWait,
+		Arguments: map[string]any{"approval_id": string(id), "timeout_s": 0}})
+	if err != nil || !res.IsError || structured(t, res)["problem"].(map[string]any)["code"] != "unauthenticated" ||
+		strings.Contains(strings.Join(texts(res), " "), secret) {
+		t.Fatalf("after the access ended: %v %+v", err, res)
 	}
 	first := wait()
 	sc = structured(t, first)
@@ -157,4 +170,17 @@ func TestContentReleaseOnlyToTheRequestingSession(t *testing.T) {
 	if got := wait(cs); !strings.Contains(got, secret) {
 		t.Fatalf("the requesting session didn't get the value: %s", got)
 	}
+}
+
+// endingAccess is an approval service whose Wait number endsAt finds that the caller's access has ended.
+type endingAccess struct {
+	core.ApprovalService
+	waits, endsAt int
+}
+
+func (a *endingAccess) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, d time.Duration) (core.Approval, core.ApprovalAccess, error) {
+	if a.waits++; a.waits == a.endsAt {
+		return core.Approval{}, core.ApprovalAccess{}, kelso.New(problem.Unauthenticated, "")
+	}
+	return a.ApprovalService.Wait(ctx, p, id, d)
 }

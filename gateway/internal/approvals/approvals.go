@@ -159,6 +159,11 @@ type Config struct {
 	// Sessions reads the web session a family-less request came from, at execution (web sessions are identity-side
 	// rows). nil: such a request's session counts as ended, and its execution is refused.
 	Sessions core.WebSessions
+	// Recording reports whether this gateway is still recording the end of the approval's call (pipeline Results.Recording);
+	// it is asked after the approval was read.
+	Recording func(core.WorkspaceID, core.ApprovalID) bool
+	// Connection finds a connection as p may see it (the catalog's); a Wait says whether its caller sees the approval's.
+	Connection func(ctx context.Context, p core.Principal, con string) (core.ConnectionRef, error)
 	// Access follows the caller of a Wait that has to wait; nil: such a call is refused.
 	Access core.AccessWatcher
 	// Clients verifies a client app's signed decisions (35 Client approvals; the apps registry). nil: no app may
@@ -207,6 +212,10 @@ func New(cfg Config) (*Service, error) {
 		return nil, errors.New("approvals: Audit is required")
 	case cfg.Lease == nil:
 		return nil, errors.New("approvals: Lease is required")
+	case cfg.Recording == nil:
+		return nil, errors.New("approvals: Recording is required")
+	case cfg.Connection == nil:
+		return nil, errors.New("approvals: Connection is required")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}

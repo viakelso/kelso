@@ -15,6 +15,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/webauthn"
 	"viakelso.com/kelso/pkg/evidence"
 )
@@ -34,16 +35,22 @@ func (s *Server) genApprovalView(ctx context.Context, p core.Principal, v core.A
 // (core.DeciderBinds) only of an approval it may decide, whose statement it signs and compares. When that can't be
 // checked the hash is left out: a may be the answer to a decision that stands.
 func (s *Server) genApprovalFor(ctx context.Context, p core.Principal, a core.Approval, canDecide *bool) gen.Approval {
+	return genApproval(boundFor(p, a, func() bool {
+		ok, err := s.cfg.Approvals.MayDecide(ctx, p, a.ID)
+		return err == nil && ok
+	}), canDecide)
+}
+
+// boundFor is a with the part of its bind that p may see; decides, asked only when it matters, whether p may decide it.
+func boundFor(p core.Principal, a core.Approval, decides func() bool) core.Approval {
 	person := (p.Kind == ids.KindUser || p.Kind == ids.KindDevice) && p.App == ""
-	if hidden := core.DeciderBinds(a.Op, a.Bind); len(hidden) > 0 && !person {
-		if ok, err := s.cfg.Approvals.MayDecide(ctx, p, a.ID); err != nil || !ok {
-			a.Bind = maps.Clone(a.Bind)
-			for _, f := range hidden {
-				delete(a.Bind, f)
-			}
+	if hidden := core.DeciderBinds(a.Op, a.Bind); len(hidden) > 0 && !person && !decides() {
+		a.Bind = maps.Clone(a.Bind)
+		for _, f := range hidden {
+			delete(a.Bind, f)
 		}
 	}
-	return genApproval(a, canDecide)
+	return a
 }
 
 func genApproval(a core.Approval, canDecide *bool) gen.Approval {
@@ -508,43 +515,42 @@ func (s *Server) WaitApproval(ctx context.Context, req gen.WaitApprovalRequestOb
 		timeout = min(time.Duration(*t)*time.Second, MaxWait)
 	}
 	id := core.ApprovalID(req.Approval)
-	a, p, err := s.cfg.Approvals.Wait(ctx, p, id, timeout)
+	out, err := pipeline.AnswerWait(ctx, s.cfg.Approvals, s.cfg.Results, p, id, timeout, s.waited)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ApprovalWait{Approval: s.genApprovalFor(ctx, p, a, nil)}
-	// The op output belongs to the principal that made the call and the user it acts for (pipeline Results.For):
-	// a decider (or the web inbox of the chain's root) waiting on the same approval sees its status only. An internal
-	// op's result (a released value) goes only to the session the release raised, once.
-	if s.cfg.Results != nil {
-		switch a.Status {
-		case core.ApprovalExecuted, core.ApprovalFailed, core.ApprovalUnknown:
-			if resp, rerr, ok := s.cfg.Results.For(ctx, p.Workspace, p, a); ok {
-				if rerr != nil {
-					pr := problemOf(rerr)
-					out.Problem = &pr
-				} else if in := resp.Internal; in != nil {
-					ir := gen.InternalResult{Op: in.Op}
-					// Any JSON value passes as it is (the value is taken once); one that isn't JSON fails visibly.
-					switch {
-					case len(in.Result) == 0 || string(in.Result) == "null":
-					case json.Valid(in.Result):
-						ir.Result = json.RawMessage(in.Result)
-					default:
-						return nil, kelso.New(problem.Internal, "internal op result is not JSON")
-					}
-					out.Internal = &ir
-				} else {
-					cr, err := callResult(resp)
-					if err != nil {
-						return nil, err
-					}
-					out.Result = &cr
-				}
-			}
-		}
-	}
 	return gen.WaitApproval200JSONResponse(out), nil
+}
+
+// waited prepares the answer to a wait (pipeline.AnswerWait). The op output belongs to the principal that made the call and
+// the user it acts for (pipeline Results.Look): a decider (or the web inbox of the chain's root) waiting on the same approval
+// sees its status only. An internal op's result (a released value) goes only to the session the release raised, once.
+func (s *Server) waited(_ context.Context, w pipeline.Waited) (gen.ApprovalWait, error) {
+	out := gen.ApprovalWait{Approval: genApproval(boundFor(w.Principal, w.Approval, func() bool { return w.Decides }), nil)}
+	switch in := w.Response.Internal; {
+	case !w.HasResult:
+	case w.Err != nil:
+		pr := problemOf(w.Err)
+		out.Problem = &pr
+	case in != nil:
+		ir := gen.InternalResult{Op: in.Op}
+		// Any JSON value passes as it is; one that isn't JSON fails visibly.
+		switch {
+		case len(in.Result) == 0 || string(in.Result) == "null":
+		case json.Valid(in.Result):
+			ir.Result = json.RawMessage(in.Result)
+		default:
+			return gen.ApprovalWait{}, kelso.New(problem.Internal, "internal op result is not JSON")
+		}
+		out.Internal = &ir
+	default:
+		cr, err := callResult(w.Response)
+		if err != nil {
+			return gen.ApprovalWait{}, err
+		}
+		out.Result = &cr
+	}
+	return out, nil
 }
 
 // statementCache keeps the statements this gateway built until they are used or expire: the browser's assertion

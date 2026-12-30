@@ -114,6 +114,11 @@ func (f *FileHandles) MarkTainted(_ context.Context, wsp core.WorkspaceID, id co
 	return nil
 }
 
+// FinishIn implements core.FileHandles. The fake has no transaction: the end counts at once.
+func (f *FileHandles) FinishIn(ctx context.Context, _ *store.Queries, wsp core.WorkspaceID, id core.FileHandleID, attempt int, outcome core.FileOutcome) error {
+	return f.Finish(ctx, wsp, id, attempt, outcome)
+}
+
 // Finish implements core.FileHandles.
 func (f *FileHandles) Finish(_ context.Context, wsp core.WorkspaceID, id core.FileHandleID, attempt int, outcome core.FileOutcome) error {
 	f.mu.Lock()

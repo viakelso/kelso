@@ -475,16 +475,17 @@ func (s *ApprovalService) cancel(id core.ApprovalID) (*fakeApproval, error) {
 }
 
 // Wait implements core.ApprovalService by polling every 10 ms.
-func (s *ApprovalService) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, timeout time.Duration) (core.Approval, core.Principal, error) {
+func (s *ApprovalService) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, timeout time.Duration) (core.Approval, core.ApprovalAccess, error) {
 	deadline := time.Now().Add(timeout)
 	for {
 		a, err := s.Get(ctx, p.Workspace, id)
 		if err != nil || (a.Status != core.ApprovalPending && a.Status != core.ApprovalApproved && a.Status != core.ApprovalExecuting) || time.Now().After(deadline) {
-			return a, p, err
+			decides, _ := s.MayDecide(ctx, p, id)
+			return a, core.ApprovalAccess{Principal: p, Decides: decides, Connection: true}, err
 		}
 		select {
 		case <-ctx.Done():
-			return a, p, ctx.Err()
+			return a, core.ApprovalAccess{Principal: p}, ctx.Err()
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
@@ -519,6 +520,17 @@ func (s *ApprovalService) Finish(_ context.Context, _ core.WorkspaceID, id core.
 	fa.a.Status, fa.input = r.Status, nil
 	fa.a.Result = &r
 	return nil
+}
+
+// FinishIn implements core.ApprovalService. The fake has no transaction: the end counts at once.
+func (s *ApprovalService) FinishIn(ctx context.Context, _ *store.Queries, wsp core.WorkspaceID, id core.ApprovalID, r core.ExecutionResult) (func(context.Context), error) {
+	switch err := s.Finish(ctx, wsp, id, r); {
+	case kelso.CodeOf(err) == problem.ApprovalClosed:
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	return func(context.Context) {}, nil
 }
 
 // UseGrant implements core.ApprovalService: any executing approval may sign grants (the fake has no statements).

@@ -201,7 +201,7 @@ func New(cfg Config) (*Pipeline, error) {
 		cfg.Clock = core.SystemClock{}
 	}
 	if cfg.Results != nil && cfg.Taints != nil {
-		cfg.Results.taints = cfg.Taints // a result read in another work session taints it (Results.For)
+		cfg.Results.taints = cfg.Taints // a result read in another work session taints it (Results.Look)
 	}
 	return &Pipeline{cfg: cfg}, nil
 }
@@ -213,6 +213,18 @@ type CallRequest struct {
 	Op         string // "github.issue.get" or "github.issue.get@1"
 	Input      json.RawMessage
 	DryRun     bool
+	Ending     *Ending // what else ends with the call; nil: nothing
+}
+
+// Ending is something that ends together with a call: the approval it ran on, the Idempotency-Key it was sent with.
+type Ending struct {
+	// In records that end in q, the transaction of the entry that says how the call ended, so that both are there or
+	// neither: a gateway that stops in between can't leave one without the other. It gets what the caller is told, may
+	// run again when the transaction does, and uses no connection but q.
+	In func(ctx context.Context, q *store.Queries, resp CallResponse, err error) error
+	// Done runs once that transaction is committed. A call that is held, only tried (DryRun) or whose end couldn't be
+	// recorded doesn't run it: its caller then ends what belongs to it.
+	Done func()
 }
 
 // Call statuses.
@@ -263,8 +275,30 @@ type run struct {
 	// caller's: a tool listing screens the definitions alone and adds kelso's hashes and pin states after (mcp.go).
 	shape, wrap func(json.RawMessage) (json.RawMessage, error)
 	renewal     *Renewal // a renewal the keeper runs (keep.go)
+	joint       *Ending  // what ends with the call (CallRequest.Ending, ExecuteApproved)
 	released    string   // the reason a renewal released its item (keep.go recordKeeps)
 	ending      bool     // renewal is ended instead of renewed (keep.go End)
+}
+
+// end runs fn, which appends the entry of the call's end, and in the same transaction what ends with the call; resp and
+// err are what the caller is told. What ends with it comes first, so that an approval is locked before any row fn writes,
+// as everywhere else.
+func (r *run) end(ctx context.Context, resp CallResponse, err error, fn func(q *store.Queries) error) error {
+	return r.p.cfg.Tx(ctx, r.pr.Workspace, func(q *store.Queries) error {
+		if r.joint != nil {
+			if err := r.joint.In(ctx, q, resp, err); err != nil {
+				return err
+			}
+		}
+		return fn(q)
+	})
+}
+
+// ended tells what ends with the call that its end is recorded.
+func (r *run) ended() {
+	if r.joint != nil {
+		r.joint.Done()
+	}
 }
 
 func (r *run) enter(s Step) {
@@ -277,7 +311,8 @@ func (r *run) enter(s Step) {
 // Call runs a call through steps 1 to 12. A refused call returns a *kelso.Error carrying the call id; a held call
 // returns StatusApprovalRequired.
 func (p *Pipeline) Call(ctx context.Context, req CallRequest) (CallResponse, error) {
-	r := &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), pr: req.Principal, input: req.Input}
+	r := &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), pr: req.Principal, input: req.Input,
+		joint: req.Ending}
 	ctx = core.WithCall(ctx, r.call) // the op runtime's declared reads carry the call id
 	resp, err := r.call1to6(ctx, req)
 	if err != nil {
@@ -815,8 +850,9 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		}
 		return p.cfg.Audit.Append(ctx, q, entry)
 	}
+	resp := CallResponse{Call: r.call, Status: status, Output: scr.Output, Screening: &sc, Decision: r.decision, DH: r.dh}
 	err = audit.Ran(ctx, r.pr.Workspace, entry.Kind, func(ctx context.Context) error {
-		return p.cfg.Tx(ctx, r.pr.Workspace, func(q *store.Queries) error { return record(ctx, q) })
+		return r.end(ctx, resp, nil, func(q *store.Queries) error { return record(ctx, q) })
 	})
 	if err != nil {
 		// The call ran but can't be logged: fail closed for the caller (02 rule 3), with the call id.
@@ -824,10 +860,10 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		ke.Call, ke.Sent = string(r.call), true
 		return CallResponse{}, ke
 	}
+	r.ended()
 	r.enter(StepEmit)
 	r.emit(ctx, Event{Type: "call.completed"})
-	return CallResponse{Call: r.call, Status: status, Output: scr.Output, Screening: &sc, Decision: r.decision,
-		DH: r.dh}, nil
+	return resp, nil
 }
 
 func taintOf(d core.Descriptor) core.Taint {
@@ -998,12 +1034,14 @@ func (r *run) refuse(ctx context.Context, err error) error {
 	e := r.entry(core.AuditRefusal, "call.refused")
 	e.Fields["refusal"] = refusalField(ke, r.step)
 	if lerr := audit.Refused(ctx, r.pr.Workspace, e.Kind, func(ctx context.Context) error {
-		return r.p.cfg.Tx(ctx, r.pr.Workspace, func(q *store.Queries) error { return r.logRefusal(ctx, q, e, ke, false) })
+		return r.end(ctx, CallResponse{}, ke, func(q *store.Queries) error { return r.logRefusal(ctx, q, e, ke, false) })
 	}); lerr != nil {
 		if r.p.cfg.OnAuditError != nil {
 			r.p.cfg.OnAuditError(lerr)
 		}
+		return ke
 	}
+	r.ended()
 	return ke
 }
 
@@ -1114,7 +1152,7 @@ func (r *run) logFailed(ctx context.Context, ke *kelso.Error, res core.RunResult
 		record = audit.Refused // nothing was sent: it takes no turn from a call that ran
 	}
 	if lerr := record(ctx, r.pr.Workspace, e.Kind, func(ctx context.Context) error {
-		return r.p.cfg.Tx(ctx, r.pr.Workspace, func(q *store.Queries) error {
+		return r.end(ctx, CallResponse{}, ke, func(q *store.Queries) error {
 			if err := r.dropGone(ctx, q, ke); err != nil { // keep.go: the item an unkeep op ends is gone
 				return err
 			}
@@ -1124,7 +1162,9 @@ func (r *run) logFailed(ctx context.Context, ke *kelso.Error, res core.RunResult
 		if r.p.cfg.OnAuditError != nil {
 			r.p.cfg.OnAuditError(lerr)
 		}
+		return ke
 	}
+	r.ended()
 	return ke
 }
 

@@ -247,6 +247,23 @@ func TestExpiry(t *testing.T) {
 	}
 }
 
+// Who reads an approval past its time hears that it expired, before any sweep.
+func TestAnExpiredApprovalReadsAsExpired(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	got, viewed, waited := w.hold(w.comment("got")), w.hold(w.comment("viewed")), w.hold(w.comment("waited"))
+	w.clock.Advance(24*time.Hour + time.Minute)
+	if a, err := w.svc.Get(w.ctx, w.wsp, got.ID); err != nil || a.Status != core.ApprovalExpired {
+		t.Errorf("get: %s %v", a.Status, err)
+	}
+	if v, err := w.svc.View(w.ctx, w.owner, viewed.ID); err != nil || v.Approval.Status != core.ApprovalExpired || v.CanDecide {
+		t.Errorf("view: %+v %v", v, err)
+	}
+	if a, _, err := w.svc.Wait(w.ctx, w.agent, waited.ID, 0); err != nil || a.Status != core.ApprovalExpired {
+		t.Errorf("wait: %s %v", a.Status, err)
+	}
+}
+
 // A rule may shorten the expiry, never below 5 minutes nor beyond 24 h; Sweep expires due approvals.
 func TestRuleExpiryAndSweep(t *testing.T) {
 	t.Parallel()
@@ -915,9 +932,29 @@ func TestWaitAnswersTheAccessItJudgedBy(t *testing.T) {
 		Current: func(_ context.Context, p core.Principal) (core.Principal, error) { p.Roles = nil; return p, nil }}})
 	a := w.hold(w.comment("waited"))
 	for _, timeout := range []time.Duration{0, 30 * time.Millisecond} {
-		got, p, err := w.svc.Wait(w.ctx, w.agent, a.ID, timeout)
+		got, access, err := w.svc.Wait(w.ctx, w.agent, a.ID, timeout)
+		p := access.Principal
 		if err != nil || got.ID != a.ID || p.ID != w.agent.ID || len(p.Roles) != 0 {
 			t.Fatalf("%v: %+v %+v %v", timeout, got, p, err)
+		}
+	}
+}
+
+// A wait says whether its caller sees the approval's connection by then: that can end while the caller's token stays as it is.
+func TestWaitSaysWhetherTheConnectionIsSeen(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	a := w.hold(w.comment("waited"))
+	shared := true
+	w.svc = w.service(approvals.Config{Connection: func(_ context.Context, p core.Principal, con string) (core.ConnectionRef, error) {
+		if !shared || p.ID != w.agent.ID || con != string(a.Connection) {
+			return core.ConnectionRef{}, kelso.New(problem.NotFound, "connection")
+		}
+		return core.ConnectionRef{}, nil
+	}})
+	for _, shared = range []bool{true, false} {
+		if _, access, err := w.svc.Wait(w.ctx, w.agent, a.ID, 0); err != nil || access.Connection != shared || access.Decides {
+			t.Errorf("shared %v: %+v %v", shared, access, err)
 		}
 	}
 }

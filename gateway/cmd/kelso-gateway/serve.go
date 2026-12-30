@@ -646,6 +646,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	signer := grantSigner{km: km}
 	previews := &laterPreviews{} // the content release renders its previews; set below
 	g.lease = g.idn.NewLease()
+	results := pipeline.NewResults(clock, resultsTTL, 10000)
 	apr, err := approvals.New(approvals.Config{Lease: g.lease, Store: st, Keys: km, Passkeys: an, Policy: engine, Tokens: tok,
 		Events: wakingSink{EventSink: g.events, wake: wakeNotify}, Taint: g.taint.Current, Taints: g.taint, Previews: previews, InternalOps: append(append(append(append([]string{content.OpName, core.OpBrowserOpenName}, twoperson.OpNames()...), confirm.OpNames()...), upstream.OpNames()...), admin.OpNames()...),
 		RuleOps: append(append(append(twoperson.RuleOps(), confirm.RuleOps()...), upstream.OpNames()...), admin.OpNames()...), Approvers: approvals.NewResolver(st),
@@ -653,7 +654,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Brokers:       hub, Audit: alog, Clock: clock,
 		Directory: an.Directory(), Sessions: an, // account passkeys, web sessions on the identity side
 		Confirmer: conf, Verifier: conf,
-		Access:  g.events,
+		Access:    g.events,
+		Recording: results.Recording, Connection: cat.Connection,
 		Clients: appReg}) // 35 Client approvals
 	if err != nil {
 		return err
@@ -727,7 +729,6 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if err != nil {
 		return err
 	}
-	results := pipeline.NewResults(clock, resultsTTL, 10000)
 	// The taint decorators, with the trust and modes of the active policy.
 	tg := taint.Hooks{Tracker: g.taint, Settings: contentcfg.NewTaintSettings(pstore),
 		Identities: taint.CatalogIdentities{Connections: conns, Registry: reg},

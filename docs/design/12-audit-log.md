@@ -116,7 +116,9 @@ flowchart LR
   - A witness keeps its signing key in a local file or a hardware key and stores only the last cosigned size and
     root per log origin.
 - **Entries are written in the same database transaction** as the state change they describe (approval transitions,
-  policy versions). Entries for calls are written once the outcome is known. A crash in between leaves an entry with
+  policy versions). Entries for calls are written once the outcome is known, in one transaction with what ends with the
+  call: its approval, the outcome under its `Idempotency-Key`, and for a fetch the file handle's attempt. A step of a call
+  (a declared read, a file step) has an entry of its own, which ends nothing of the call. A crash in between leaves an entry with
   outcome `unknown` from the pre-execution record.
 
 ### Write path
