@@ -187,7 +187,9 @@ Comment what the code can't show, and say what breaks otherwise. If there is not
 - Migrations are new files with a number above every existing one. An existing file is never edited, comments
   included: the runner checks its checksum.
   Every new table calls `kelso_workspace_table(...)` and starts its keys with `workspace_id`.
-- Contracts ([36](docs/design/36-contracts.md)) change only by addition.
+- Contracts ([36](docs/design/36-contracts.md)) may change until the first release, everywhere at once and without
+  compatibility code; name each break and its reason in the pull request. After it they change only by addition. The
+  check for breaks covers only the connectors' ops so far ([36](docs/design/36-contracts.md#the-contracts-check)).
 - kelso ships English only. A locale is added by listing it in `manifest.Locales` and in `langs`
   (`web/apps/admin/src/lib/permissions.ts`), then giving each per-locale table its entry: the connectors'
   `messages/<locale>.json`, the gateway's word tables (`policy`, `admin`), the admin's `*-i18n.ts` and the mock

@@ -1,8 +1,8 @@
 // Package manifest holds connector manifest types and the route and fence matchers (09 Manifest,
 // 06 Identity probe, 06 Manifest versions).
 //
-// This file is a public contract (docs/design/36-contracts.md): additive changes only. The manifest schema as Go types.
-// Logic (route matching, fence templates, lint, compatibility) is in the package's other files.
+// This file is a public contract (docs/design/36-contracts.md, How a contract may change). The manifest
+// schema as Go types. Logic (route matching, fence templates, lint, compatibility) is in the package's other files.
 //
 // Manifests are authored as YAML in api/manifests/<id>/v<major>.yaml. `make generate` converts each to canonical
 // JSON next to it (v<major>.json); the broker and the gateway embed and decode only the JSON with encoding/json, so

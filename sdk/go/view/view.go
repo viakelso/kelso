@@ -13,7 +13,7 @@
 // Absent and empty lists differ: an absent list (nil) leaves that dimension unrestricted, an empty one allows
 // nothing. The JSON Schema is api/schemas/kelso-view.v1.json; the vectors are api/testvectors/kelso-view.json.
 //
-// Public contract (docs/design/36-contracts.md): additive changes only.
+// Public contract (docs/design/36-contracts.md, How a contract may change).
 package view
 
 import (

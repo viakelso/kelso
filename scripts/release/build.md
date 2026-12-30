@@ -68,13 +68,13 @@ provenance/kelso-release.intoto.json    an in-toto v1 statement with an SLSA v1 
 
 Line based, one space between fields, no empty field, printable ASCII only, so a POSIX shell reads it with `awk`.
 The header lines come first, once each; artefact lines follow, grouped by kind and sorted by path (images by name).
-It changes only by addition: a reader keeps lines of a kind it doesn't know and must not fail on them, except
+A reader keeps lines of a kind it doesn't know and must not fail on them, except
 `kelso verify` (and `kelso-verify release`), which vouches for every line and so refuses a release with a line it
 can't check (a new kind ships with a verifier that checks it). The file is in its canonical form (`check` reports one
 that isn't), and every field of every line is significant: two releases are the same only when their manifests are
 byte-equal, so `compare` reports a changed name, os, arch, format or subject, not only a changed digest. The installer
 (`deploy/install.sh`) reads the `version`, `file` and `image` lines. The manifest is a contract
-([36](../../docs/design/36-contracts.md)): a new kind of line is a new first word.
+([36](../../docs/design/36-contracts.md#how-a-contract-may-change)): a new kind of line is a new first word.
 
 ```
 kelso-release 1

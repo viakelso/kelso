@@ -1,5 +1,5 @@
 // Package openapi embeds the public API description (docs/design/13). This file set is a public contract
-// (docs/design/36-contracts.md): kelso.v1.yaml changes only additively within /v1.
+// (docs/design/36-contracts.md, How a contract may change).
 //
 // Generated from it by `make generate`:
 //   - gateway/internal/httpapi/gen (oapi-codegen strict server, models, embedded spec);

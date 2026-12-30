@@ -1,5 +1,5 @@
 ; Source record, version 1. Spec: docs/design/23-events-and-watches.md#source-records. Public contract
-; (docs/design/36-contracts.md): additive changes only. Go types: pkg/brokerlocal/source.go (SourceRecord).
+; (docs/design/36-contracts.md, How a contract may change). Go types: pkg/brokerlocal/source.go (SourceRecord).
 ; Deterministic CBOR (RFC 8949 §4.2.1). ChangeProposal.object carries it for kind SOURCE.
 ;
 ; A source is broker-local state like a connection record: what the broker polls for watches. One source per

@@ -1383,9 +1383,11 @@ are:
 
 ## Failure behaviour and versioning
 
-- **Protocol versions:** `Hello.protocol_versions` / `Welcome.selected`. The gateway supports the current and
-  previous major. Brokers are upgraded independently. Additive fields only within a major
-  ([17](17-engineering-standards.md#versioning)).
+- **Protocol versions:** `Hello.protocol_versions` / `Welcome.selected`. A gateway and a
+  broker without a common major refuse each other here, before any other frame. Brokers are upgraded independently, so
+  from the first release on the gateway supports the current and the previous major
+  ([17](17-engineering-standards.md#versioning)). [36](36-contracts.md#how-a-contract-may-change) says how the
+  protocol may change.
 - **Timeouts:** the grant's `lim.tmo` (default 30 s, max 120 s). On timeout of a write the result is
   `UNKNOWN_OUTCOME`, and the gateway never retries `at_most_once` writes. The same holds for a write whose response
   fails a step-12 check (`response_too_large`, `account_mismatch`, an undecodable body): the request reached the

@@ -6,7 +6,7 @@ info:
   description: |
     The one public API every client uses: the web admin, the CLI, the SDKs and third-party apps
     (docs/design/13-public-api-and-integrations.md, ADR-0019, ADR-0021). Public contract
-    (docs/design/36-contracts.md): within /v1 changes are additive only.
+    (docs/design/36-contracts.md, How a contract may change).
 
     Conventions: JSON with snake_case fields; RFC 3339 times; opaque prefixed ids; `ETag`/`If-Match` on admin
     resources; `Idempotency-Key` on every POST that creates; list pagination `{items, next, complete}`; errors are

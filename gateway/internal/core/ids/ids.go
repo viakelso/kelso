@@ -1,9 +1,9 @@
 // Package ids defines the gateway's opaque, prefixed identifiers (05 Principals, 11 Tables). It is a leaf package
 // (standard library only) so that core, store and every block can share the types without import cycles.
 //
-// Public contract (docs/design/36-contracts.md): additive changes only. An id is "<prefix>_<26 lower-case base32
-// chars>" (128 random bits), except broker ids, which derive from the identity key: brk_<base32(SHA-256(identity
-// pub))[:26]>.
+// Public contract (docs/design/36-contracts.md, How a contract may change). An id is
+// "<prefix>_<26 lower-case base32 chars>" (128 random bits), except broker ids, which derive from the identity key:
+// brk_<base32(SHA-256(identity pub))[:26]>.
 package ids
 
 import (

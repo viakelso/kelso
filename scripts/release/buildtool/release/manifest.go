@@ -3,8 +3,8 @@
 // statement and the release manifest, kelso-release.txt, which lists the digest of every artefact.
 //
 // Nothing here signs or publishes. The manifest is what gets signed (scripts/release/signing.md); the format below
-// changes only by addition (a new line kind), so the installer and the verifier keep reading older and newer
-// manifests alike.
+// is a contract (docs/design/36-contracts.md, How a contract may change). An addition is a new line kind, so the
+// installer and the verifier keep reading older and newer manifests alike.
 package release
 
 import (

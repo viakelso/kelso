@@ -13,8 +13,8 @@ import (
 // File download ports (docs/design/25-files.md). The contract names them files.Handles, files.Sniffer, files.Deliverer
 // and files.Budget; they live here as FileHandles, FileSniffer, FileDeliverer and FileBudget, with fakes in
 // core/fakes/files.go. Every hook that calls one is off while the port is nil: no download op is served (download ops
-// answer deliver metadata only, and the handle route answers not available). Like ports.go these are contracts: add
-// fields and methods only.
+// answer deliver metadata only, and the handle route answers not available). Like ports.go these are contracts
+// (docs/design/36-contracts.md, How a contract may change).
 
 // FileHandleID is a file handle id, "fh_…" (ids.PrefixFileHandle).
 type FileHandleID string

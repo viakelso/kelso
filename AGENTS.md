@@ -18,7 +18,8 @@ An open-source gateway between AI agents and the services they use. It holds oth
 ## Rules
 - Never edit generated files; change the source (list: CONTRIBUTING.md, "Generated code").
 - Never edit an existing migration, comments included: its checksum is verified. Add a new one.
-- Contracts (`docs/design/36-contracts.md`) change only by addition.
+- Contracts (`docs/design/36-contracts.md`): before the first release they may change where it helps, everywhere at once
+  and without compatibility code; name each break and its reason in the pull request. After it, only by addition.
 - Tests use no real service and no real-looking secret: use `conformance/fakes` and `conformance/testkit/canary`.
 - Errors and logs never contain secrets or message content.
 - A new dependency needs a reason: CONTRIBUTING.md, "Dependencies and copied code".

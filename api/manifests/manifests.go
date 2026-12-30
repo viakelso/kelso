@@ -4,7 +4,7 @@
 // canonical JSON next to each (v<major>.json), and only the JSON is embedded, so this package imports nothing but
 // the standard library and the broker may import it (17 Module boundaries). Decode with pkg/manifest types.
 //
-// The package and its API are a public contract (docs/design/36-contracts.md): additive changes only.
+// The package and its API are a public contract (docs/design/36-contracts.md, How a contract may change).
 package manifests
 
 import (

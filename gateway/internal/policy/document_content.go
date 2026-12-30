@@ -1,9 +1,9 @@
 package policy
 
-// The shapes of the content sections of the policy document (10 Data rules, Source trust and Modes), a contract:
-// additive changes only. Types only: masking.go parses and validates masking.rules and masking.locks and compiles them
-// for core.FilterConfig; the taint package gives trust and modes their meaning. Field names are the YAML and JSON names
-// of 10 Data rules, Source trust and Modes.
+// The shapes of the content sections of the policy document (10 Data rules, Source trust and Modes), a contract
+// (docs/design/36-contracts.md, How a contract may change). Types only: masking.go parses and validates masking.rules
+// and masking.locks and compiles them for core.FilterConfig; the taint package gives trust and modes their meaning.
+// Field names are the YAML and JSON names of 10 Data rules, Source trust and Modes.
 
 import "viakelso.com/kelso/gateway/internal/core"
 

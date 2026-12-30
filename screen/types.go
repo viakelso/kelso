@@ -2,7 +2,7 @@
 // the screening block (10 Content pipeline). It runs inside the gateway process and
 // behind the screening service protocol. It never imports gateway or broker code (separate module).
 //
-// types.go is a public contract: additive changes only (docs/design/36-contracts.md). The rest of screen/ may change.
+// types.go is a public contract (docs/design/36-contracts.md, How a contract may change). The rest of screen/ is not.
 package screen
 
 import (

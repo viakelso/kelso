@@ -1,7 +1,7 @@
 // Package grant encodes, signs and verifies grants and receipts (06 Grant format, 06 Receipts).
 //
-// This file is a public contract (docs/design/36-contracts.md): additive changes only. The CBOR shape of
-// api/cddl/grant.cddl and api/cddl/receipt.cddl. It holds types only; encoding, signing and verification are
+// This file is a public contract (docs/design/36-contracts.md, How a contract may change). The CBOR
+// shape of api/cddl/grant.cddl and api/cddl/receipt.cddl. It holds types only; encoding, signing and verification are
 // in the package's other files.
 //
 // pkg/grant must never import pkg/evidence: the broker imports pkg/grant and must not link a WebAuthn parser
