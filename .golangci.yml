@@ -21,9 +21,10 @@ linters:
       forbid:
         - pattern: ^panic$
           msg: no panic on request paths (17 Coding rules); return an error
-        - pattern: ^http\.(NewServeMux|ServeMux|DefaultServeMux|Handle|HandleFunc)$
+        - pattern: ^http\.(NewServeMux|ServeMux|DefaultServeMux|Handle|HandleFunc)(\..+)?$
+          pkg: ^net/http$
           msg: a gateway route is added through internal/routes, with its workspace class (29 How a request names its workspace)
-      analyze-types: false
+      analyze-types: true
     gosec:
       excludes:
         - G104 # unhandled errors: errcheck covers them
@@ -111,7 +112,7 @@ linters:
       - path: ^gateway/internal/routes/
         linters: [forbidigo]
         text: internal/routes
-      - path: ^(broker|conformance)/ # no route of the gateway's
+      - path-except: ^gateway/ # the rule is about the gateway's routes; no other module has any
         linters: [forbidigo]
         text: internal/routes
       - path: conformance/fakes/
