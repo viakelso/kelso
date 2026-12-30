@@ -1208,6 +1208,12 @@ func TestLateSourceCatchesUp(t *testing.T) {
 		if n := caught[path] - before[path]; n != 3 {
 			t.Errorf("%s: %d polls to catch up, want 3", path, n)
 		}
+		reqs := pathReqs(h, path)[before[path]-1 : caught[path]] // from the late poll on
+		for i := 1; i < len(reqs); i++ {
+			if gap := reqs[i].At.Sub(reqs[i-1].At); gap < 30*time.Second {
+				t.Errorf("%s: early poll %d came %v after the last, below min_s 30", path, i, gap)
+			}
+		}
 		if n := after[path] - caught[path]; n > 4 {
 			t.Errorf("%s: %d polls in the ten minutes after, want its own interval again", path, n)
 		}
