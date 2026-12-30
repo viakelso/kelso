@@ -223,7 +223,7 @@ ON CONFLICT (workspace_id, subscription_id, event_id) DO NOTHING;
 
 -- name: DeadLetterList :many
 SELECT * FROM event_dead_letters
-WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND event_id > @after
+WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND event_id > @after AND expires_at > @now
 ORDER BY event_id
 LIMIT @lim;
 

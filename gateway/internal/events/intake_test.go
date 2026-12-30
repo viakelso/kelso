@@ -38,7 +38,12 @@ type fed struct {
 }
 
 func newFed(t *testing.T, evs ...string) fed {
-	w := newWorld(t)
+	t.Helper()
+	return newWorld(t).fed(evs...)
+}
+
+func (w *world) fed(evs ...string) fed {
+	w.t.Helper()
 	p := w.user(w.owner, "")
 	sub := w.subscription(p, "full")
 	if len(evs) == 0 {
@@ -56,6 +61,26 @@ func (f fed) send(b *brokerv1.WatchBatch) *brokerv1.WatchAck {
 		f.t.Fatal(err)
 	}
 	return ack
+}
+
+// Events that arrive go to the workspace of the broker that sent them, and to no other: also when a broker and a
+// connection of another workspace have the same ids and it names that workspace's source.
+func TestEventsArriveInTheirWorkspace(t *testing.T) {
+	f := newFed(t)
+	o := f.second().fed("issue.updated")
+	b := batch(o.wt.Source, 1, 1, false, page(issue(1, "2026-12-06T09:01:00Z", "updated", nil)))
+	if ack := f.send(b); !ack.GetRejected() || ack.GetReason() != RejectForeignSource {
+		t.Fatalf("a batch for another workspace's source: %+v", ack)
+	}
+	if n, m := len(f.read(f.p, f.sub)), len(o.read(o.p, o.sub)); n != 0 || m != 0 {
+		t.Fatalf("%d and %d events of a refused batch", n, m)
+	}
+	if ack := o.send(b); ack.GetRejected() {
+		t.Fatalf("a batch of the second workspace: %+v", ack)
+	}
+	if n, m := len(f.read(f.p, f.sub)), len(o.read(o.p, o.sub)); n != 0 || m != 1 {
+		t.Fatalf("%d events in the other workspace, %d in its own, want 0 and 1", n, m)
+	}
 }
 
 func eventIDs(bs []Body) []string {

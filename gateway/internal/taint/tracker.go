@@ -509,22 +509,3 @@ func (t *Tracker) Sweep(ctx context.Context, wsp core.WorkspaceID) (int64, error
 	})
 	return n, err
 }
-
-// RunSweeper sweeps a workspace's read taints every interval until ctx ends; errors go to onErr.
-func (t *Tracker) RunSweeper(ctx context.Context, wsp core.WorkspaceID, interval time.Duration, onErr func(error)) {
-	if interval <= 0 {
-		interval = time.Hour
-	}
-	tick := time.NewTicker(interval)
-	defer tick.Stop()
-	for {
-		if _, err := t.Sweep(ctx, wsp); err != nil && onErr != nil && ctx.Err() == nil {
-			onErr(err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-	}
-}

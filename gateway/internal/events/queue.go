@@ -147,6 +147,9 @@ type QueueConfig struct {
 	// Approvals, optional: at delivery, whether an app reader still sees an approval whose event reached its
 	// approval inbox (visibility scope approvals:read_all; 35 Client approvals). Without it those events are dropped.
 	Approvals ApprovalVisibility
+	// Queued, optional: told the workspace of events once they are queued. The workspace may hold too many now, which only
+	// Sweep looks after. It must not block.
+	Queued func(core.WorkspaceID)
 	// Access answers a reader as its credentials stand now, or refuses it once they ended: an open stream and a waiting
 	// long-poll ask it again (reader.go). Without it no stream opens and no poll waits.
 	Access func(ctx context.Context, p core.Principal) (core.Principal, error)
@@ -197,6 +200,22 @@ func (s *Queue) appendAcked(ctx context.Context, q *store.Queries, wsp core.Work
 		Event: core.EventSubscriptionAcked, Time: now, Fields: map[string]any{
 			"subscription": string(id), "acks": n, "position": pos,
 		}})
+}
+
+// AcksDue returns how long until Sweep has acks of the workspace to write that coalescing held back, 0 when it has none.
+func (s *Queue) AcksDue(wsp core.WorkspaceID) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	due, now := time.Duration(0), s.now()
+	for _, a := range s.ackAudits {
+		if a.wsp != wsp {
+			continue
+		}
+		if in := max(a.last.Add(time.Minute).Sub(now), time.Millisecond); due == 0 || in < due {
+			due = in
+		}
+	}
+	return due
 }
 
 // flushAcks writes the pending ack counts of the workspace's subscriptions whose last entry is a minute old, and
@@ -967,7 +986,8 @@ func (s *Queue) DeadLetters(ctx context.Context, p core.Principal, id core.Subsc
 		if len(rows) != 1 || !subOwned(p, rows[0].Subscription) {
 			return subNotFound()
 		}
-		ds, err := q.DeadLetterList(ctx, string(p.Workspace), string(id), cursor, int32(limit+1)) //nolint:gosec // limit ≤ 200
+		ds, err := q.DeadLetterList(ctx, store.DeadLetterListParams{WorkspaceID: string(p.Workspace), SubscriptionID: string(id), After: cursor,
+			Now: s.now(), Lim: int32(limit + 1)}) //nolint:gosec // limit ≤ 200
 		if err != nil {
 			return err
 		}

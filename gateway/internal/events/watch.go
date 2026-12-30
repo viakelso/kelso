@@ -100,6 +100,8 @@ type WatchConfig struct {
 	Clock  core.Clock
 	Log    *slog.Logger
 	Limits WatchLimits
+	// MayUse says whether a watch paused by policy may resume; pausing never asks.
+	MayUse core.MayUse
 }
 
 // Watches implements core.WatchService.
@@ -122,8 +124,8 @@ var _ core.WatchService = (*Watches)(nil)
 // NewWatches returns the watch service.
 func NewWatches(cfg WatchConfig) (*Watches, error) {
 	if cfg.Tx == nil || cfg.Kinds == nil || cfg.Catalog == nil || cfg.Describer == nil || cfg.Policy == nil ||
-		cfg.Sources == nil || cfg.Audit == nil {
-		return nil, errors.New("events: Watches needs Tx, Kinds, Catalog, Describer, Policy, Sources and Audit")
+		cfg.Sources == nil || cfg.Audit == nil || cfg.MayUse == nil {
+		return nil, errors.New("events: Watches needs Tx, Kinds, Catalog, Describer, Policy, Sources, Audit and MayUse")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}

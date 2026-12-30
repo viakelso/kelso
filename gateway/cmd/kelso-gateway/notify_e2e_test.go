@@ -42,7 +42,7 @@ func TestPendingApprovalsNotifyOnce(t *testing.T) {
 	// a real window, and the first message counted fewer.
 	clock := testkit.NewClock(time.Now())
 	g, err := assemble(ctx, serveFlags{dir: dir, listen: "127.0.0.1:0", notifyTune: notifyTuning{client: tg.Client(),
-		telegramAPI: tg.URL, clock: clock, every: 50 * time.Millisecond}}, slog.New(slog.DiscardHandler))
+		telegramAPI: tg.URL, clock: clock}}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ VALUES ('%[1]s', '%[3]s', 'github', 'github', 1, '%[2]s', 'active', 'tunnel');
 		core.StepUpRequest{Method: "PUT", Route: "/v1/me/notifications", Body: body}); kelso.CodeOf(err) != problem.InvalidInput {
 		t.Fatalf("a used staged destination: %v", err)
 	}
-	go g.notify.Run(ctx, wsp)
+	go g.jobs.Run(ctx)
 
 	// An agent of the owner asks three times within the coalescing window. The comment bodies are canaries: no
 	// notification may carry them.
@@ -116,12 +116,16 @@ VALUES ('%[1]s', '%[3]s', 'github', 'github', 1, '%[2]s', 'active', 'tunnel');
 		t.Fatalf("%d messages before the coalescing window ended", n)
 	}
 	clock.Set(time.Now().Add(notify.DefaultCoalesce)) // the requests carry the real time
+	g.jobs.Wake(notifyJob, wsp)                       // the job waits by the real clock
 	deadline := time.Now().Add(10 * time.Second)
 	for len(tg.Requests()) == 0 && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	clock.Advance(1500 * time.Millisecond)
-	time.Sleep(1500 * time.Millisecond) // more passes of the dispatcher: nothing further may be sent
+	for range 15 { // more passes of the dispatcher: nothing further may be sent
+		g.jobs.Wake(notifyJob, wsp)
+		time.Sleep(100 * time.Millisecond)
+	}
 	reqs := tg.Requests()
 	if len(reqs) != 1 {
 		t.Fatalf("%d messages, want exactly one: %+v", len(reqs), reqs)

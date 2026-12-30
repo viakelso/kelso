@@ -183,7 +183,7 @@ func TestKeeperSweep(t *testing.T) {
 	}}
 	n := &notices{}
 	k, err := keeper.New(keeper.Config{Items: s, Renewer: r, Lineage: lineage{alive: map[core.FamilyID]bool{"fam_alive": true}},
-		Notifier: n, Clock: clk})
+		Notifier: n, Clock: clk, MayUse: core.AlwaysUsable})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,6 +262,33 @@ func TestKeeperSweep(t *testing.T) {
 	}
 }
 
+// In a workspace that may not be used no item is renewed, for a renewal calls the service. They stay, and are renewed
+// afterwards.
+func TestKeeperOfASuspendedWorkspace(t *testing.T) {
+	clk := clock.NewFake(time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
+	s := &items{rows: map[string]*store.KeptItem{}}
+	it := item("Q1", clk.Now(), nil)
+	s.rows[key(*it)] = it
+	r := &renewer{s: s, outcome: func(pipeline.Renewal) (bool, error) { return true, nil }}
+	may, broken := false, error(nil)
+	k, err := keeper.New(keeper.Config{Items: s, Renewer: r, Lineage: lineage{}, Notifier: &notices{}, Clock: clk,
+		MayUse: func(context.Context, core.WorkspaceID) (bool, error) { return may, broken }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := k.Sweep(t.Context(), wsp); n != 0 || err != nil || len(r.got) != 0 || s.rows[key(*it)] == nil {
+		t.Fatalf("suspended: %d %v, %d renewals", n, err, len(r.got))
+	}
+	may, broken = true, errors.New("no answer")
+	if n, err := k.Sweep(t.Context(), wsp); n != 0 || !errors.Is(err, broken) || len(r.got) != 0 {
+		t.Fatalf("unknown: %d %v, %d renewals", n, err, len(r.got))
+	}
+	broken = nil
+	if n, err := k.Sweep(t.Context(), wsp); n != 1 || err != nil {
+		t.Fatalf("afterwards: %d %v", n, err)
+	}
+}
+
 // A notification that can't be delivered doesn't stop the keeper, and an item another gateway claimed meanwhile
 // is left to it.
 func TestKeeperClaimAndNotifyFailure(t *testing.T) {
@@ -274,7 +301,7 @@ func TestKeeperClaimAndNotifyFailure(t *testing.T) {
 		return false, kelso.New(problem.BrokerUnavailable, "")
 	}}
 	n := &notices{err: errors.New("no destination")}
-	k, err := keeper.New(keeper.Config{Items: s, Renewer: r, Lineage: lineage{}, Notifier: n, Clock: clk})
+	k, err := keeper.New(keeper.Config{Items: s, Renewer: r, Lineage: lineage{}, Notifier: n, Clock: clk, MayUse: core.AlwaysUsable})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +340,7 @@ func TestKeeperReleasedAndOwners(t *testing.T) {
 		return true, kelso.New(problem.UpstreamError, "slack is down")
 	}}
 	n := &notices{}
-	k, err := keeper.New(keeper.Config{Items: s, Renewer: r, Lineage: lineage{}, Notifier: n, Clock: clk})
+	k, err := keeper.New(keeper.Config{Items: s, Renewer: r, Lineage: lineage{}, Notifier: n, Clock: clk, MayUse: core.AlwaysUsable})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +390,7 @@ func TestKeeperTentative(t *testing.T) {
 		return true, gone
 	}}
 	n := &notices{}
-	k, err := keeper.New(keeper.Config{Items: s, Renewer: r, Lineage: lineage{}, Notifier: n, Clock: clk})
+	k, err := keeper.New(keeper.Config{Items: s, Renewer: r, Lineage: lineage{}, Notifier: n, Clock: clk, MayUse: core.AlwaysUsable})
 	if err != nil {
 		t.Fatal(err)
 	}

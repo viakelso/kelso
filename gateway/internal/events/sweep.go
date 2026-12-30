@@ -10,7 +10,7 @@ import (
 // sweepBatch bounds the subscriptions one sweep pass expires, and the workspace cap's rounds.
 const sweepBatch = 1000
 
-// Sweep implements core.SubscriptionStore; the gateway runs it about every minute. It:
+// Sweep implements core.SubscriptionStore; the gateway runs it at most a minute after something is due or was queued. It:
 //
 //   - deletes the events whose TTL is up, per subscription under its row lock, with one subscription.gap event per
 //     subscription naming the sources and time ranges lost (the rows are deleted, not shredded: see the package

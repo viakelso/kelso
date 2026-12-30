@@ -42,7 +42,7 @@ func searchGroupSources(w *world) *Sources {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	s, err := NewSources(SourceConfig{Tx: w.st.WithWorkspace, Kinds: kinds, Tunnel: w.tunnel, Audit: w.audit, Clock: w.clock})
+	s, err := NewSources(SourceConfig{Tx: w.st.WithWorkspace, Kinds: kinds, Tunnel: w.tunnel, Audit: w.audit, Clock: w.clock, MayUse: core.AlwaysUsable})
 	if err != nil {
 		w.t.Fatal(err)
 	}

@@ -24,6 +24,8 @@ const (
 	// listEvery is how often the workspaces are read again, for one another process made. listRetry comes after a failure.
 	listEvery = time.Minute
 	listRetry = 5 * time.Second
+	// spreadOver is how long the first rounds of a starting gateway are spread over, at most: no workspace is Ready before.
+	spreadOver = time.Minute
 	// orphanAge is how old a directory row must be to be removed when its workspace doesn't exist.
 	orphanAge = 24 * time.Hour
 
@@ -38,14 +40,18 @@ const (
 // Job is one kind of background work.
 type Job struct {
 	Name string
-	// Run does what there is to do in one workspace. It returns how long until something is due there, 0 when nothing is.
+	// Run does what there is to do in one workspace. It returns how long until something is due there: 0 when nothing is,
+	// and less when something was due already and still is, such as a proposal to a broker that is away. That is tried
+	// again after pauses that grow like those of a failure, but isn't one.
 	// It never runs twice at once for one workspace in this process; gateways that share a database are kept apart by the
 	// job's own locks. Its error is logged with the workspace, so it must hold no content.
 	// It must return when ctx ends. One that doesn't gives up its place among Limit and shows in Failing, but its workspace
 	// gets no other round of the job until it returns, and Runner.Run doesn't end before that.
 	Run func(ctx context.Context, wsp ids.WorkspaceID) (next time.Duration, err error)
-	// Delay is how long a round waits after a Wake for more of them.
+	// Delay is how long a round waits after a Wake for more of them, and the shortest time between two rounds.
 	Delay time.Duration
+	// Active jobs also run after anything happened in the workspace (Happened).
+	Active bool
 	// Find returns the workspaces among all that have work nobody woke the job for. It is asked every FindEvery. Optional.
 	Find      func(ctx context.Context, all []ids.WorkspaceID) ([]ids.WorkspaceID, error)
 	FindEvery time.Duration
@@ -76,8 +82,9 @@ type Runner struct {
 	lanes []*lane
 	list  chan struct{} // read the directory now
 
-	mu    sync.Mutex
-	known map[ids.WorkspaceID]bool
+	mu     sync.Mutex
+	known  map[ids.WorkspaceID]bool
+	listed bool // the directory was read once
 }
 
 // New returns a Runner of jobs. It does nothing before Run.
@@ -109,7 +116,7 @@ func New(cfg Config, jobs ...Job) (*Runner, error) {
 
 // Run serves every workspace until ctx ends, and returns when the last round has.
 func (r *Runner) Run(ctx context.Context) {
-	r.add(r.cfg.Home)
+	r.add(r.cfg.Home, false)
 	var wg sync.WaitGroup
 	wg.Go(func() { r.follow(ctx) })
 	for _, l := range r.lanes {
@@ -125,6 +132,17 @@ func (r *Runner) Run(ctx context.Context) {
 func (r *Runner) Wake(job string, wsp ids.WorkspaceID) {
 	if l := r.lane(job); l != nil && !l.wake(wsp) {
 		r.Created()
+	}
+}
+
+// Happened makes every Active job run for wsp within its Delay. The audit log reports each entry here: what changes a
+// workspace is audited, so a job needs a Wake or a due time only for what isn't.
+func (r *Runner) Happened(wsp ids.WorkspaceID) {
+	for _, l := range r.lanes {
+		if l.job.Active && !l.wake(wsp) {
+			r.Created()
+			return
+		}
 	}
 }
 
@@ -223,9 +241,10 @@ func (r *Runner) refresh(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("%s: %w", wsp, err))
 		}
 		if ok {
-			r.add(wsp)
+			r.add(wsp, !r.listed)
 		}
 	}
+	r.listed = true
 	for _, wsp := range r.workspaces() {
 		if !keep[wsp] {
 			r.remove(wsp)
@@ -246,12 +265,17 @@ func (r *Runner) workspaces() []ids.WorkspaceID {
 	return slices.Collect(maps.Keys(r.known))
 }
 
-func (r *Runner) add(wsp ids.WorkspaceID) {
+// add starts the jobs for wsp: at once, or each within its Delay and spreadOver when a gateway starts and has them all to do.
+func (r *Runner) add(wsp ids.WorkspaceID, spread bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.known[wsp] = true
 	for _, l := range r.lanes {
-		l.add(wsp)
+		at := time.Now()
+		if spread {
+			at = at.Add(share(wsp, min(l.job.Delay, spreadOver)))
+		}
+		l.add(wsp, at)
 	}
 }
 
@@ -264,7 +288,8 @@ func (r *Runner) remove(wsp ids.WorkspaceID) {
 	}
 }
 
-// find wakes l for the workspaces its job finds work in.
+// find looks for work nobody announced. What an Active job finds is something another process did there, so it counts as
+// happened; any other job finds work of its own only, perhaps the same again and again.
 func (r *Runner) find(ctx context.Context, l *lane) {
 	for sleep(ctx, l.job.FindEvery, nil) {
 		var with []ids.WorkspaceID
@@ -280,6 +305,9 @@ func (r *Runner) find(ctx context.Context, l *lane) {
 		l.mu.Unlock()
 		for _, wsp := range with {
 			l.wake(wsp)
+			if l.job.Active {
+				r.Happened(wsp)
+			}
 		}
 	}
 }
@@ -331,6 +359,7 @@ type item struct {
 	pos     int       // in order, -1 while its round runs
 	woken   bool      // while its round ran
 	served  bool      // it had a round without an error
+	left    int       // rounds in a row that left something due
 	removed bool
 	state
 }
@@ -385,22 +414,29 @@ func (l *lane) round(ctx context.Context, it *item) {
 		next = pause // however often it is woken
 	default:
 		it.served = true
-		if next <= 0 || next > Idle {
-			next = idle(it.wsp)
+		if next < 0 {
+			next = min(max(l.job.Delay, minPause)<<min(it.left, 20), max(l.job.Delay, l.job.MaxPause))
+			it.left++
+		} else {
+			it.left = 0
+			if next == 0 || next > Idle {
+				next = Idle - share(it.wsp, Idle/4)
+			}
+			next = max(next, l.job.Delay)
 		}
 		if it.woken {
-			next = min(next, l.job.Delay)
+			next = l.job.Delay
 		}
 	}
 	it.at = time.Now().Add(next)
 	heap.Push(&l.order, it)
 }
 
-// idle is how long a quiet wsp is left alone: its own time in the last quarter of Idle.
-func idle(wsp ids.WorkspaceID) time.Duration {
+// share is wsp's own time within d, so that workspaces are spread over it.
+func share(wsp ids.WorkspaceID, d time.Duration) time.Duration {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(wsp))
-	return Idle - time.Duration(h.Sum32()%uint32(Idle/4/time.Second))*time.Second
+	return d / 1000 * time.Duration(h.Sum32()%1000)
 }
 
 // guard runs fn within the job's time and turns a panic into an error that doesn't repeat it. If fn goes on after its time,
@@ -435,11 +471,11 @@ func (l *lane) guard(ctx context.Context, wsp ids.WorkspaceID, s *state, overdue
 	return fn(ctx)
 }
 
-func (l *lane) add(wsp ids.WorkspaceID) {
+func (l *lane) add(wsp ids.WorkspaceID, at time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.items[wsp] == nil {
-		it := &item{wsp: wsp, at: time.Now()}
+		it := &item{wsp: wsp, at: at}
 		l.items[wsp] = it
 		heap.Push(&l.order, it)
 		signal(l.kick)

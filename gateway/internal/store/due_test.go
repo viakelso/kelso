@@ -1,0 +1,119 @@
+package store_test
+
+import (
+	"context"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// A time a column of these names holds has passed when it is written: nothing falls due by it.
+var pastTimes = strings.Fields(`created_at updated_at accepted_at active_at added_at adopted_at approved_at changed_at closed_at confirmed_at connected_at
+	consented_at consumed_at dead_at decided_at delivered_at denied_at disconnected_at done_at ended_at erased_at executed_at
+	finished_at first_seen_at granted_at handoff_at health_checked_at heartbeat_at held_at last_active_at last_auth_at
+	last_batch_at last_checked_at last_error_at last_gap_at last_ok_at last_polled_at last_seen last_seen_at last_sent_at
+	last_sign_in last_test_at last_used_at left_at notified_at opened_at passkey_at person_since pruned_at queued_at released_at removed_at renewed_at
+	retired_at revoked_at rewrapped_at seen_at sequenced_at shredded_at signed_in_at signin_required_at started_at turn_at
+	upstream_ok_at used_at verified_at at auth_time iat`)
+
+// notDue are the columns with a time to come that make no background job due, with the reason. Whoever adds one says here
+// where it is refused when its time is over: no sweep may be what ends it.
+var notDue = map[string]string{
+	"account_sessions.absolute_expires_at":      "identity side, of no workspace; authn refuses it",
+	"account_sessions.idle_expires_at":          "identity side, of no workspace; authn refuses it",
+	"agent_actor_jtis.expires_at":               "a used token's id; the token's own exp refuses it later; pruned with the next one",
+	"approval_statements.exp":                   "refused when a grant is used",
+	"authorization_codes.expires_at":            "refused when redeemed",
+	"broker_cas.not_after":                      "the TLS handshake refuses it; a new CA is made when a broker needs one",
+	"broker_join_tokens.expires_at":             "refused when a broker joins",
+	"brokers.cert_not_after":                    "the TLS handshake refuses it; the broker renews it itself",
+	"browser_profiles.lease_end":                "no browser host can enrol yet; whoever lets one makes browsers.Sweep a job",
+	"change_sets.expires_at":                    "refused when decided; marked at the next read of the list",
+	"confirm_challenges.upstream_exp":           "refused when confirmed; the row goes by its expires_at",
+	"connection_activity.credential_expires_at": "only shown; the service refuses it",
+	"credential_locators.expires_at":            "identity side; not found once over, removed by the gateway's own loop",
+	"device_authorizations.expires_at":          "refused when approved or polled; purged with the next one",
+	"enrol_codes.expires_at":                    "refused when used",
+	"gateway_leases.until":                      "identity side, of no workspace; other gateways search for what its holder left",
+	"invites.expires_at":                        "refused when accepted",
+	"kept_items.renew_at":                       "next_try follows it",
+	"notify_staged.expires_at":                  "not found once over; removed with the next one",
+	"oauth_client_jtis.expires_at":              "a used assertion's id; its own exp refuses it later; pruned with the next one",
+	"owner_offers.expires_at":                   "refused when accepted",
+	"passkey_enrolments.expires_at":             "refused when used",
+	"pats.expires_at":                           "refused when used",
+	"refresh_tokens.expires_at":                 "refused when used",
+	"session_grants.expires_at":                 "identity side; authn refuses it",
+	"setup_modes.expires_at":                    "counts as closed when read",
+	"upstream_consumed_tokens.expires_at":       "a used token's id; the token's own exp refuses it later; pruned with the next one",
+	"upstream_events.expires_at":                "a used event's id; pruned with the next one",
+	"upstream_requests.expires_at":              "refused when spent; removed with the next one",
+	"upstream_sessions.expires_at":              "only finds sessions to end; removed with the next one",
+	"webauthn_ceremonies.expires_at":            "identity side; refused when finished",
+	"work_sessions.expires_at":                  "refused when used",
+	"workspace_keys.not_before":                 "a signing key is rotated months after it; the hourly round is soon enough",
+}
+
+// Every time in the schema that is still to come is either one a background job is woken by, or listed above with what
+// happens instead. Without this a new kind of row that ends would wait for the hourly round, or for ever, unnoticed.
+func TestEveryEndIsKnown(t *testing.T) {
+	db, _ := open(t, 1)
+	rows, err := db.Admin.Query(context.Background(), `SELECT c.relname::text || '.' || a.attname::text
+		FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+		WHERE c.relnamespace IN (to_regnamespace($1), to_regnamespace($2)) AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+			AND a.attnum > 0 AND NOT a.attisdropped
+			AND a.atttypid IN ('timestamptz'::regtype, 'timestamp'::regtype, 'date'::regtype)`, db.Schema, db.IdentitySchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(columns) < 200 {
+		t.Fatalf("only %d columns found", len(columns))
+	}
+	names := func(file, re string) (out []string) {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range regexp.MustCompile(re).FindAllStringSubmatch(string(b), -1) {
+			out = append(out, m[1])
+		}
+		return out
+	}
+	due := names("queries/due.sql", `SELECT '(\w+\.\w+)' AS name`)
+	for _, c := range columns {
+		_, name, _ := strings.Cut(c, ".")
+		_, listed := notDue[c]
+		switch isDue := slices.Contains(due, c); {
+		case isDue && listed:
+			t.Errorf("%s makes a job due, and notDue says it doesn't", c)
+		case !isDue && !listed && !slices.Contains(pastTimes, name):
+			t.Errorf("%s: nothing says what happens when this time comes. If a background job has to do something then, add it to "+
+				"queries/due.sql and to the job in cmd/kelso-gateway/jobs.go; else say in notDue why not", c)
+		}
+	}
+	for c := range notDue {
+		if !slices.Contains(columns, c) {
+			t.Errorf("notDue lists %s, which doesn't exist", c)
+		}
+	}
+	// A name the query doesn't know returns nothing, so the job would never be due.
+	used := names("../../cmd/kelso-gateway/jobs.go", `"(\w+\.\w+)": `)
+	for _, c := range used {
+		if !slices.Contains(due, c) {
+			t.Errorf("a job is due by %s, which queries/due.sql doesn't know", c)
+		}
+	}
+	for _, c := range due {
+		if !slices.Contains(used, c) {
+			t.Errorf("queries/due.sql knows %s, by which no job is due", c)
+		}
+	}
+}

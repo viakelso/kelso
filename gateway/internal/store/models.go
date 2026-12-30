@@ -139,6 +139,7 @@ type Approval struct {
 	ExecutedAt    *time.Time
 	ResultSummary *string
 	ResultCode    *string
+	Executor      *string
 }
 
 type ApprovalDecision struct {
@@ -728,6 +729,11 @@ type GatewayInstance struct {
 	FileProtocol int32
 	StartedAt    time.Time
 	SeenAt       time.Time
+}
+
+type GatewayLease struct {
+	Instance string
+	Until    time.Time
 }
 
 type IdempotencyKey struct {

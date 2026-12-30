@@ -417,7 +417,7 @@ func (s *Server) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, ids 
 		}
 		s.cfg.Executor(func() {
 			// The executor runs outside any handler: a panic here must fail this call, not the process. The
-			// approval stays executing and the approvals sweep settles it as unknown.
+			// approval stays executing until this gateway ends, and then becomes unknown (approvals.Recover).
 			defer func() {
 				if v := recover(); v != nil {
 					s.cfg.Log.ErrorContext(bg, "approved call panicked", "approval", string(id), "type", fmt.Sprintf("%T", v))

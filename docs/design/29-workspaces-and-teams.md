@@ -528,8 +528,8 @@ What a request leaves behind follows the caller: a DPoP nonce is good for one wo
 the nonce of the token's; an answer or an event is screened under the settings of the workspace it belongs to, and under
 the strictest ones when none is known; a refusal of an authenticated caller is logged in the caller's workspace, under a
 limit of the caller's own (user and app) rather than of the address that many callers may share. Setup mode belongs to
-the gateway's own workspace and elevates nobody else. The audit log of every workspace is numbered and signed; the other
-[background work](16-operations.md#background-work) (watches, the sweeps) still runs for the gateway's own workspace only.
+the gateway's own workspace and elevates nobody else. The [background work](16-operations.md#background-work) runs for every
+workspace.
 
 ### Tokens are bound to one workspace
 
@@ -603,6 +603,7 @@ named after the install's own (`<schema>_identity`, `public_identity` by default
 | `session_grants` | session, workspace id, method, `idp_id`, at, expires |
 | `memberships` | account, workspace, `usr_…`, status: the **index** for the switcher and sign-in |
 | `workspace_directory` | workspace id and when it was listed; planned: slug, display name, sign-in summary (passkeys accepted, provider display names, discovery on/off), verified domains with discovery on |
+| `gateway_leases` | the running gateway processes: a random id each, and until when it counts as running ([16](16-operations.md#background-work)) |
 | `webauthn_ceremonies` | sign-in and registration challenges that run before a workspace is known |
 | `credential_locators` | the public `<id>` of an opaque credential (refresh token, PAT, join token, invite, enrol code, device code), its kind and workspace id; never a secret or its hash |
 | `managing_apps`, `managing_app_keys` | the apps that may run workspaces, with ceiling and stop, and their public keys, retired ones included ([37](37-managed-workspaces.md#the-ceiling-and-the-stop)) |

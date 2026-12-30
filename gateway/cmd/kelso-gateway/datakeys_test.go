@@ -154,7 +154,9 @@ func TestKeysRotateWorkspaceAndRewrap(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := &gateway{cfg: h.cfg, st: h.db, log: slog.New(slog.DiscardHandler), keys: h.km, audit: h.alog, rewrap: r, clock: clock}
-	g.runRewrapJobs(ctx)
+	if _, err := g.runRewrapJobs(ctx, wsp); err != nil {
+		t.Fatal(err)
+	}
 	if out := cli(t, "keys", "rewrap", "status"); !strings.Contains(out, "data → v2: retired, 1 moved, retired v1 at") {
 		t.Fatalf("status after the gateway's sweep:\n%s", out)
 	}

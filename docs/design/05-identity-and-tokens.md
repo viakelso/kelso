@@ -437,7 +437,7 @@ agent itself is removed, and `agent.deleted` is audited by the agent, so neither
 shows it and its name is free again; while another of its families is live (a second login), it stays. Revoking an
 agent's access token, which proves only possession of one, ends that family alone and keeps the agent; the agents it
 registered keep their registrations either way. A device that holds no live family of its own can never mint again,
-so it reads as signed out: the gateway's minute sweep marks every such active device signed out as this endpoint
+so it reads as signed out: the gateway's background work marks every such active device signed out as this endpoint
 does, its agents with it, and audits `device.signed_out` by `system`. That covers a sign-in that lapsed (idle expiry
 or ceiling) and devices whose sign-in was revoked in any other way. The sweep checks each device again on its locked
 families, then its locked row (the order a refresh takes them), so a refresh that renewed the sign-in as the sweep

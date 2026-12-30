@@ -645,17 +645,17 @@ func TestRecoveryRecordsWhatItEnded(t *testing.T) {
 		}
 	}
 
-	// The delivery markers stay while an outbox row could need them, then the gateway's own are pruned.
+	// The delivery markers stay while an outbox row could need them, then the job prunes them, those of one workspace.
 	markers := "SELECT count(*) FROM audit_outbox_delivered WHERE workspace_id = $1"
 	n := f.Count(markers, string(w.wsp))
 	if n == 0 {
 		t.Fatal("no delivery markers")
 	}
-	if err := w.svc.DeliverAudit(w.ctx); err != nil || f.Count(markers, string(w.wsp)) != n {
+	if err := w.svc.PruneMarkers(w.ctx, w.wsp); err != nil || f.Count(markers, string(w.wsp)) != n {
 		t.Fatalf("markers pruned early: %v", err)
 	}
 	w.clock.Advance(25 * time.Hour)
-	if err := w.svc.DeliverAudit(w.ctx); err != nil || f.Count(markers, string(w.wsp)) != 0 {
+	if err := w.svc.PruneMarkers(w.ctx, w.wsp); err != nil || f.Count(markers, string(w.wsp)) != 0 {
 		t.Fatalf("markers kept: %d %v", f.Count(markers, string(w.wsp)), err)
 	}
 }

@@ -127,7 +127,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.appr, err = approvals.New(approvals.Config{Store: st, Keys: km, Passkeys: e.authn, Policy: &fakes.PolicyEngine{},
+	e.appr, err = approvals.New(approvals.Config{Lease: idn.NewLease(), Store: st, Keys: km, Passkeys: e.authn, Policy: &fakes.PolicyEngine{},
 		Tokens: &fakes.TokenService{}, Brokers: &fakes.BrokerRouter{}, Audit: e.audit, Clock: clock, Sessions: e.sessions,
 		Approvers: approvals.NewResolver(st), InternalOps: twoperson.OpNames(), RuleOps: twoperson.OpNames(), Clients: e.apps})
 	if err != nil {

@@ -110,7 +110,7 @@ func TestConnectionStateForApps(t *testing.T) {
 			Slot: "default", Sealed: base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))}}); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := w.admin.SweepConnectionStates(w.ctx); n != 0 || err != nil {
+	if n, err := w.admin.SweepConnectionStates(w.ctx, w.wsp); n != 0 || err != nil {
 		t.Fatalf("a sweep without a change: %d %v", n, err)
 	}
 	if s := state("work"); s != gen.ConnectionStateOk {
@@ -129,7 +129,7 @@ func TestConnectionStateForApps(t *testing.T) {
 			ConnectionID: c.Id, Now: time.Now().UTC().Add(time.Second), Code: "upstream_error", Detail: "auth_invalid",
 			Op: "github.issue.get@1", Call: ids.New(ids.PrefixCall)})
 	})
-	if n, err := w.admin.SweepConnectionStates(w.ctx); n != 1 || err != nil {
+	if n, err := w.admin.SweepConnectionStates(w.ctx, w.wsp); n != 1 || err != nil {
 		t.Fatalf("sweep after a 401: %d %v", n, err)
 	}
 	if s := state("work"); s != gen.ConnectionStateNoAccess {
@@ -229,7 +229,7 @@ func TestStateSweepAfterAnActionIsScoped(t *testing.T) {
 	if got := announced(); !slices.Equal(got, []string{a.Id}) {
 		t.Fatalf("after disabling work: %v, want only %s", got, a.Id)
 	}
-	if n, err := w.admin.SweepConnectionStates(w.ctx); n != 1 || err != nil {
+	if n, err := w.admin.SweepConnectionStates(w.ctx, w.wsp); n != 1 || err != nil {
 		t.Fatalf("the full sweep finds chat's change: %d %v", n, err)
 	}
 	if got := announced(); !slices.Equal(got, []string{a.Id, b.Id}) {
@@ -252,7 +252,7 @@ func TestASweepLocksConnectionsByID(t *testing.T) {
 			first = id
 		}
 	}
-	if _, err := w.admin.SweepConnectionStates(w.ctx); err != nil {
+	if _, err := w.admin.SweepConnectionStates(w.ctx, w.wsp); err != nil {
 		t.Fatal(err)
 	}
 	w.q(func(q *store.Queries) error { // the next sweep changes the state of both
@@ -265,7 +265,7 @@ func TestASweepLocksConnectionsByID(t *testing.T) {
 			return err
 		}
 		go func() {
-			_, err := w.admin.SweepConnectionStates(ctx)
+			_, err := w.admin.SweepConnectionStates(ctx, w.wsp)
 			swept <- err
 		}()
 		if !locks.WaitBlocked(ctx) {

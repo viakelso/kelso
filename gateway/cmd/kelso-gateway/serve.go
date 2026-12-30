@@ -93,7 +93,6 @@ import (
 
 // Background intervals.
 const (
-	sweepEvery   = time.Minute
 	bindingEvery = time.Minute
 	resultsTTL   = 15 * time.Minute
 )
@@ -292,6 +291,7 @@ type gateway struct {
 	cfg      config
 	st       *store.Store
 	idn      *store.Identity   // the identity side
+	lease    *store.Lease      // shows other gateways on the database that this process runs
 	authn    *authn.Service    // its audit outbox is delivered in the background (RunOutbox)
 	upstream *upstream.Service // its rechecks forget a person another process deprovisioned (LISTEN upstream_ended)
 	log      *slog.Logger
@@ -300,6 +300,7 @@ type gateway struct {
 	hub      *tunnelhub.Hub
 	audit    *audit.Log
 	jobs     *jobs.Runner   // the background work of every workspace
+	mayUse   core.MayUse    // whether background work may use a workspace
 	keys     *keys.Manager  // ExpireRetired in the sweep
 	rewrap   *rewrap.Runner // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
 	clock    core.Clock
@@ -467,8 +468,11 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if err != nil {
 		return err
 	}
+	g.mayUse = core.AlwaysUsable
+	mayUse := func(ctx context.Context, wsp core.WorkspaceID) (bool, error) { return g.mayUse(ctx, wsp) }
+	wakeNotify := func(wsp core.WorkspaceID) { g.jobs.Wake(notifyJob, wsp) }
 	acfg := audit.Config{Host: u.Host, Pins: pins, OnError: func(err error) { log.Error("audit", "err", err.Error()) },
-		Appended: func(wsp core.WorkspaceID) { g.jobs.Wake(logJob, wsp) }}
+		Appended: func(wsp core.WorkspaceID) { g.jobs.Happened(wsp) }}
 	if err := e2eAuditOptions(&acfg, log); err != nil {
 		return err
 	}
@@ -478,7 +482,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	g.audit = alog
 	if g.jobs, err = jobs.New(jobs.Config{Home: cfg.Workspace, Directory: g.idn, Exists: st.WorkspaceExists, Log: log},
-		logRounds(alog)); err != nil {
+		g.backgroundJobs(alog)...); err != nil {
 		return err
 	}
 	if g.rewrap, err = newRewrapRunner(st, km, alog, pins, true, clock, log); err != nil {
@@ -493,7 +497,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	if g.events, err = events.NewQueue(events.QueueConfig{Store: st, Keys: km, Wrapper: kr, Audit: alog,
-		Taints: g.taint, Apps: appsRef, Clock: clock, Log: log}); err != nil {
+		Taints: g.taint, Apps: appsRef, Clock: clock, Log: log,
+		Queued: func(wsp core.WorkspaceID) { g.jobs.Wake(eventsJob, wsp) }}); err != nil {
 		return err
 	}
 	reg, targets, srcs, err := registry()
@@ -508,7 +513,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	// The tunnel hub replays a connecting broker's sources and hands its batches to the intake; the intake needs
 	// the pipeline, which needs the hub, so the hub gets it through intakeRef (set below, before anything is served).
 	if g.sources, err = events.NewSources(events.SourceConfig{Tx: st.WithWorkspace, Kinds: wkinds, Audit: alog, Clock: clock,
-		Log: log}); err != nil {
+		Log: log, MayUse: mayUse}); err != nil {
 		return err
 	}
 	intake := &intakeRef{}
@@ -529,7 +534,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log,
 		Intake: intake, Sources: g.sources, OAuthCallback: cfg.Origin + httpapi.OAuthCallbackPath,
 		MaxResponse: f.maxResponseMiB << 20, MaxRequest: f.limits.brokerRequestMiB << 20, MaxHeaders: f.limits.headerKiB << 10,
-		SendTimeout: f.tunnelSendTimeout})
+		SendTimeout: f.tunnelSendTimeout, Presence: func(wsp core.WorkspaceID) { g.jobs.Wake(statesJob, wsp) }})
 	if err != nil {
 		return err
 	}
@@ -617,13 +622,9 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	hub.SetApprovers(an.Approvers) // 26 Pinned approvers: RegisterResult and Welcome carry the owners' passkeys
 	signer := grantSigner{km: km}
 	previews := &laterPreviews{} // the content release renders its previews; set below
-	var wakeNotify func()        // set once the notification service exists, below
-	apr, err := approvals.New(approvals.Config{Store: st, Keys: km, Passkeys: an, Policy: engine, Tokens: tok,
-		Events: wakingSink{EventSink: g.events, wake: func() {
-			if wakeNotify != nil {
-				wakeNotify()
-			}
-		}}, Taint: g.taint.Current, Taints: g.taint, Previews: previews, InternalOps: append(append(append(append([]string{content.OpName, core.OpBrowserOpenName}, twoperson.OpNames()...), confirm.OpNames()...), upstream.OpNames()...), admin.OpNames()...),
+	g.lease = g.idn.NewLease()
+	apr, err := approvals.New(approvals.Config{Lease: g.lease, Store: st, Keys: km, Passkeys: an, Policy: engine, Tokens: tok,
+		Events: wakingSink{EventSink: g.events, wake: wakeNotify}, Taint: g.taint.Current, Taints: g.taint, Previews: previews, InternalOps: append(append(append(append([]string{content.OpName, core.OpBrowserOpenName}, twoperson.OpNames()...), confirm.OpNames()...), upstream.OpNames()...), admin.OpNames()...),
 		RuleOps: append(append(append(twoperson.RuleOps(), confirm.RuleOps()...), upstream.OpNames()...), admin.OpNames()...), Approvers: approvals.NewResolver(st),
 		MemberRuleOps: confirm.RuleOps(), // a member asks for their own first passkey
 		Brokers:       hub, Audit: alog, Clock: clock,
@@ -638,11 +639,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	conf.Wire(apr, an)
 	tp.Use(apr, pstore)
 	if g.notify, err = notify.New(notify.Config{Store: st, Keys: km, Pending: apr, Notifier: f.notifier(), Audit: alog,
-		Origin: cfg.Origin, Clock: cmp.Or(f.notifyTune.clock, clock), Log: log, Coalesce: f.notifyTune.coalesce, MinInterval: f.notifyTune.minInterval,
-		Every: f.notifyTune.every}); err != nil {
+		Origin: cfg.Origin, Clock: cmp.Or(f.notifyTune.clock, clock), Log: log,
+		Wake: wakeNotify}); err != nil {
 		return err
 	}
-	wakeNotify = g.notify.Wake
 	g.cursors, g.values, g.tags = cursorKeys{km, cursorKeyLabel}, cursorKeys{km, valueKeyLabel}, contentTagKeys{km}
 	if g.files, err = files.Wire(files.WireConfig{Tx: st.WithWorkspace, Workspace: cfg.Workspace, Instance: files.InstanceName(), Release: version, Keys: km, Wrapper: kr, Hub: hub, Namer: alog, Sniffer: files.Sniffer{}, Clock: clock, Rules: engine, Sessions: an,
 		// file.staged and file.stage_deleted (25 Audit); the name only as its length and keyed hash.
@@ -745,7 +745,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	screenReads = pl
 	if g.keeper, err = keeper.New(keeper.Config{Items: keeper.Store{Tx: st.WithWorkspace}, Renewer: pl,
-		Lineage: g.tokens, Notifier: g.notify, Clock: clock, Log: log}); err != nil {
+		Lineage: g.tokens, Notifier: g.notify, Clock: clock, Log: log, MayUse: mayUse}); err != nil {
 		return err
 	}
 	fetcher, err := wireFileFetch(g, st, cat, rt, tg, engine, pl, alog, clock) // GET /v1/files/{handle}
@@ -760,7 +760,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	intake.in = g.intake
 	if g.watches, err = events.NewWatches(events.WatchConfig{Tx: st.WithWorkspace, Kinds: wkinds, Catalog: cat,
 		Describer: rt, Policy: engine, Sources: g.sources, Audit: alog, Apps: appReg, Events: g.events, Clock: clock,
-		Log: log}); err != nil {
+		Log: log, MayUse: mayUse}); err != nil {
 		return err
 	}
 	watchesRef.WatchService = g.watches
@@ -959,11 +959,6 @@ func (g *gateway) server(h http.Handler, l requestLimits) *http.Server {
 
 // serve runs the listener and the background work until ctx ends.
 func (g *gateway) serve(ctx context.Context, f serveFlags) error {
-	if n, err := g.approve.Recover(ctx, g.cfg.Workspace); err != nil {
-		return fmt.Errorf("recover approvals: %w", err)
-	} else if n > 0 {
-		g.log.Warn("approvals left executing are now unknown", "count", n)
-	}
 	hs := g.apiServer(f.limits)
 	var ts *http.Server
 	if g.tunnelHandler != nil {
@@ -1010,16 +1005,18 @@ func (g *gateway) serve(ctx context.Context, f serveFlags) error {
 		tln = proxyproto.Wrap(tln, f.proxyProtocolFrom)
 	}
 	bg, cancel := context.WithCancel(ctx)
+	// Held until everything else has stopped: requests that still run may execute approvals.
+	held, giveUp := context.WithCancel(context.WithoutCancel(ctx))
+	var lease sync.WaitGroup
+	lease.Go(func() {
+		g.lease.Keep(held, func(err error) { g.log.Warn("the gateway's lease can't be renewed", "err", err.Error()) })
+	})
+	defer lease.Wait()
+	defer giveUp()
 	var wg sync.WaitGroup
-	wg.Add(3)
-	go func() {
-		defer wg.Done()
-		g.taint.RunSweeper(bg, g.cfg.Workspace, time.Hour, func(err error) { g.log.Warn("read taint sweep", "err", err.Error()) })
-	}()
-	go func() { defer wg.Done(); g.jobs.Run(bg) }()
-	wg.Add(1)
-	go func() { defer wg.Done(); g.notify.Run(bg, g.cfg.Workspace) }() // ADR-0054
-	go func() { defer wg.Done(); g.loop(bg, f) }()
+	wg.Add(2)
+	go func() { defer wg.Done(); g.jobs.Run(bg) }() // for every workspace
+	go func() { defer wg.Done(); g.loop(bg, f) }()  // for the process
 	wg.Add(1)
 	go func() { defer wg.Done(); _ = g.events.Run(bg) }() // wakes long-polls and streams (LISTEN kelso_events)
 	// ADR-0027 §8: a person deprovisioned through another process is rechecked here too (LISTEN upstream_ended).
@@ -1028,15 +1025,10 @@ func (g *gateway) serve(ctx context.Context, f serveFlags) error {
 	// The identity side's audit entries that weren't delivered when written: now, then every authn.DefaultOutboxRetry.
 	wg.Add(1)
 	go func() { defer wg.Done(); g.authn.RunOutbox(bg) }()
-	// Watches: re-evaluation and revocation, source sync and renewal, and pruning of the batch dedupe records.
-	wg.Add(3)
-	go func() { defer wg.Done(); g.watches.Run(bg, g.cfg.Workspace, events.EnforceInterval) }()
-	go func() { defer wg.Done(); g.sources.Run(bg, g.cfg.Workspace, 30*time.Second) }()
-	go func() { defer wg.Done(); g.intake.Run(bg, g.cfg.Workspace) }()
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		g.files.Run(bg, g.cfg.Workspace, func(err error) { g.log.Warn("files", "err", err.Error()) })
+		g.files.Run(bg, func(err error) { g.log.Warn("files", "err", err.Error()) })
 	}()
 	errc := make(chan error, 2)
 	go func() {
@@ -1079,71 +1071,20 @@ func isLoopback(host string) bool {
 	return err == nil && a.IsLoopback()
 }
 
-// loop runs the periodic work: the membership reconcile (at start too), the sweeps (approvals, events, idempotency
-// keys, withheld values, kept items, OAuth flows,
-// connection states), certificate reloads and the TLS binding.
+// loop runs the periodic work of the process, which belongs to no workspace: expired credential locators, certificate
+// reloads and the TLS binding.
 func (g *gateway) loop(ctx context.Context, f serveFlags) {
-	sweep := time.NewTicker(sweepEvery)
-	bind := time.NewTicker(bindingEvery)
-	defer sweep.Stop()
-	defer bind.Stop()
-	g.reconcileMembers(ctx)
+	t := time.NewTicker(bindingEvery)
+	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-sweep.C:
-			// Rotated-out signing keys whose overlap ended (keys rotate-signing) are disabled: they already stopped
-			// verifying, this records it.
-			if expired, err := g.keys.ExpireRetired(ctx, g.cfg.Workspace); err != nil {
-				g.log.Error("key expiry sweep", "err", err.Error())
-			} else {
-				for _, k := range expired {
-					g.log.Info("retired key disabled", "purpose", string(k.Purpose), "version", k.Version, "kid", k.ID)
-				}
-			}
-			g.rotateDueSigningKeys(ctx)
-			// Devices whose sign-in lapsed or was revoked are signed out, so their stored status matches Devices.
-			if n, err := g.tokens.SweepSignedOut(ctx, g.cfg.Workspace); err != nil {
-				g.log.Error("signed-out device sweep", "err", err.Error())
-			} else if n > 0 {
-				g.log.Info("devices signed out", "reason", "no live sign-in", "count", n)
-			}
+		case <-t.C:
 			// A day is spare for clocks that differ: nothing finds a credential by its expired locator.
 			if _, err := g.idn.SweepLocators(ctx, time.Now().Add(-24*time.Hour)); err != nil {
 				g.log.Error("credential locator sweep", "err", err.Error())
 			}
-			g.runRewrapJobs(ctx)
-			g.reconcileMembers(ctx)
-			if _, err := g.approve.Sweep(ctx, g.cfg.Workspace); err != nil {
-				g.log.Error("approval sweep", "err", err.Error())
-			}
-			if _, err := g.events.Sweep(ctx, g.cfg.Workspace); err != nil {
-				g.log.Error("event queue sweep", "err", err.Error())
-			}
-			if g.idem != nil {
-				if _, err := g.idem.Sweep(ctx, g.cfg.Workspace); err != nil {
-					g.log.Error("idempotency key sweep", "err", err.Error())
-				}
-			}
-			if _, err := g.content.Sweep(ctx, g.cfg.Workspace); err != nil {
-				g.log.Error("withheld value sweep", "err", err.Error())
-			}
-			if g.keeper != nil { // pseudo-drafts renewed before they would post
-				if _, err := g.keeper.Sweep(ctx, g.cfg.Workspace); err != nil {
-					g.log.Error("keeper sweep", "err", err.Error())
-				}
-			}
-			if g.admin != nil {
-				if _, err := g.admin.SweepOAuthFlows(ctx); err != nil {
-					g.log.Error("OAuth flow sweep", "err", err.Error())
-				}
-				// Calls, probes and brokers coming and going change connection states between admin actions.
-				if _, err := g.admin.SweepConnectionStates(ctx); err != nil {
-					g.log.Error("connection state sweep", "err", err.Error())
-				}
-			}
-		case <-bind.C:
 			if f.cert != "" {
 				if err := g.loadCert(f); err != nil {
 					g.log.Error("reload certificate", "err", err.Error())
@@ -1159,27 +1100,23 @@ func (g *gateway) loop(ctx context.Context, f serveFlags) {
 // reconcileMembers brings the identity side of the workspace's memberships in line with the workspace side
 // (team.Service.Reconcile): an index row a failed accept didn't write, or one a failed leave didn't end, with its
 // session grants.
-func (g *gateway) reconcileMembers(ctx context.Context) {
-	if g.team == nil {
-		return
+func (g *gateway) reconcileMembers(ctx context.Context, wsp core.WorkspaceID) error {
+	n, err := g.team.Reconcile(ctx, wsp)
+	if n > 0 {
+		g.log.Warn("membership index repaired", "workspace", string(wsp), "rows", n)
 	}
-	if n, err := g.team.Reconcile(ctx, g.cfg.Workspace); err != nil {
-		g.log.Error("membership reconcile", "err", err.Error())
-	} else if n > 0 {
-		g.log.Warn("membership index repaired", "rows", n)
-	}
+	return err
 }
 
 // rotateDueSigningKeys rotates the signing keys whose schedule (keys.RotateEvery: token keys 90 days, grant keys 30,
 // log keys a year) has come, with the default overlap (ADR-0047), and audits each rotation. A log key is staged and
 // activated by the next checkpoint; while it waits the purpose stays due and is left alone.
-func (g *gateway) rotateDueSigningKeys(ctx context.Context) {
-	wsp := g.cfg.Workspace
+func (g *gateway) rotateDueSigningKeys(ctx context.Context, wsp core.WorkspaceID) error {
 	due, err := g.keys.Due(ctx, wsp)
 	if err != nil {
-		g.log.Error("key rotation schedule", "err", err.Error())
-		return
+		return fmt.Errorf("key rotation schedule: %w", err)
 	}
+	var errs []error
 	for _, p := range due {
 		if !slices.Contains(keys.SigningPurposes, p) {
 			continue // data keys rotate on demand with their re-wrap job (keys rotate-workspace), not here
@@ -1192,10 +1129,10 @@ func (g *gateway) rotateDueSigningKeys(ctx context.Context) {
 			continue // another gateway instance rotated it first
 		}
 		if err != nil {
-			g.log.Error("scheduled key rotation", "purpose", string(p), "err", err.Error())
+			errs = append(errs, fmt.Errorf("rotate the %s key: %w", p, err))
 			continue
 		}
-		g.log.Info("scheduled key rotation", "purpose", string(p), "kid", r.New.ID, "version", r.New.Version, "active", r.Activated)
+		g.log.Info("scheduled key rotation", "workspace", string(wsp), "purpose", string(p), "kid", r.New.ID, "version", r.New.Version, "active", r.Activated)
 		f := map[string]any{"purpose": string(p), "kid": r.New.ID, "version": r.New.Version, "active": r.Activated,
 			"revoke_previous": false, "backend": r.New.Ref.Backend, "via": "schedule"}
 		if r.RetireAfter != nil {
@@ -1205,9 +1142,10 @@ func (g *gateway) rotateDueSigningKeys(ctx context.Context) {
 			return g.audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditSystem, Event: "key.rotated",
 				Time: g.clock.Now(), Fields: f})
 		}); err != nil {
-			g.log.Error("scheduled key rotation audit", "purpose", string(p), "err", err.Error())
+			errs = append(errs, fmt.Errorf("audit the rotation of the %s key: %w", p, err))
 		}
 	}
+	return errors.Join(errs...)
 }
 
 // refreshBinding signs the binding for the gateway's own TLS key and the keys `tls bind` recorded.

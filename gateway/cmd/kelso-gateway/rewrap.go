@@ -62,18 +62,15 @@ func newRewrapRunner(st *store.Store, km *keys.Manager, alog *audit.Log, pins *a
 		}})
 }
 
-// runRewrapJobs runs the workspace's re-wrap jobs for a bounded time in the sweep (ADR-0053). Several gateway
-// instances may run them at once: they take turns on each job.
-func (g *gateway) runRewrapJobs(ctx context.Context) {
-	if g.rewrap == nil {
-		return
-	}
-	jobs, err := g.rewrap.Run(ctx, g.cfg.Workspace, rewrapBudget)
+// runRewrapJobs runs the workspace's re-wrap jobs for a bounded time (ADR-0053), and reports whether one goes on. Several
+// gateway instances may run them at once: they take turns on each job.
+func (g *gateway) runRewrapJobs(ctx context.Context, wsp core.WorkspaceID) (live bool, err error) {
+	jobs, err := g.rewrap.Run(ctx, wsp, rewrapBudget)
 	if err != nil {
-		g.log.Error("key re-wrap job", "err", err.Error())
-		return
+		return false, err
 	}
 	for _, j := range jobs {
+		live = live || j.Live()
 		if j.Live() || j.State == rewrap.StateStuck {
 			left := int64(-1)
 			if j.Remaining != nil {
@@ -83,11 +80,12 @@ func (g *gateway) runRewrapJobs(ctx context.Context) {
 			if j.State == rewrap.StateStuck {
 				lvl = slog.LevelWarn
 			}
-			g.log.Log(ctx, lvl, "key re-wrap job", "purpose", string(j.Purpose), "to_version", j.ToVersion, "state", j.State,
-				"moved", j.Moved, "left_at_last_count", left, "pass", j.Pass, "error", j.LastError)
+			g.log.Log(ctx, lvl, "key re-wrap job", "workspace", string(wsp), "purpose", string(j.Purpose), "to_version", j.ToVersion,
+				"state", j.State, "moved", j.Moved, "left_at_last_count", left, "pass", j.Pass, "error", j.LastError)
 		}
 	}
+	return live, nil
 }
 
-// rewrapBudget bounds the re-wrap work of one sweep, so the sweep's other work isn't held up.
+// rewrapBudget bounds the re-wrap work of one round, so other workspaces get their turn.
 const rewrapBudget = 20 * time.Second

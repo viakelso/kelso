@@ -1,0 +1,502 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/conformance/testkit/canary"
+	"viakelso.com/kelso/conformance/testkit/team"
+	"viakelso.com/kelso/gateway/internal/admin"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/idempotency"
+	"viakelso.com/kelso/gateway/internal/jobs"
+	"viakelso.com/kelso/gateway/internal/notify"
+	"viakelso.com/kelso/gateway/internal/notify/notifytest"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/grant"
+)
+
+// workSeed is what every workspace of the test has: a connection in use, a removed one, and a subscription.
+const workSeed = `
+INSERT INTO broker_groups (workspace_id, id, name) VALUES ('@w', 'bgr_a', 'a');
+INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin, app_state)
+VALUES ('@w', 'con_live', 'live', 'github', 1, 'bgr_a', 'active', 'tunnel', 'ok'), ('@w', 'con_gone', 'gone', 'github', 1, 'bgr_a', 'removed', 'tunnel', 'removed');
+INSERT INTO subscriptions (workspace_id, id, root_principal_id, client, key_wdek, key_kref) VALUES ('@w', 'sub_a', '@u', 'c', '\x00', 'k');
+INSERT INTO sources (workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, sync)
+VALUES ('@w', 'src_gone', 'con_gone', 'k', '\x00', '\x00', '@u', 60, 60, 60, now(), 'active', 'none');
+`
+
+// work is something a job has to do in a workspace.
+type work struct {
+	job  string
+	seed string // @w is the workspace, @u its owner, @end when it is due
+	left string // counts what is still to be done
+	due  string // the table.column with the end; "": it is to be done at once
+	rule time.Duration
+	use  bool // done only in a workspace that may be used
+}
+
+var allWork = []work{
+	{job: "watches", seed: `INSERT INTO watches (workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, cap_s, owner_principal_id,
+			chain, root_principal_id, client) VALUES ('@w', 'wat_a', 'con_gone', 'k', '{}', '{e}', 'sub_a', 'src_gone', 60, '@u', '{@u}', '@u', 'c')`,
+		left: `SELECT count(*) FROM watches WHERE workspace_id = $1 AND status = 'active'`},
+	{job: "sources", seed: `INSERT INTO sources (workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, sync)
+			VALUES ('@w', 'src_a', 'con_live', 'k', '\x00', '\x01', '@u', 60, 60, 60, now(), 'active', 'remove')`,
+		left: `SELECT count(*) FROM sources WHERE workspace_id = $1 AND id = 'src_a' AND status <> 'removed'`},
+	{job: "sources", seed: `INSERT INTO sources (workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, sync,
+			updated_at) VALUES ('@w', 'src_b', 'con_live', 'k', '\x00', '\x02', '@u', 60, 60, 60, now(), 'failing', 'none', now() - interval '1 day')`,
+		left: `SELECT count(*) FROM sources WHERE workspace_id = $1 AND id = 'src_b' AND sync = 'none'`, use: true},
+	{job: "approvals", seed: `INSERT INTO approvals (workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, connection_id, op, tier, dh,
+			summary, policy_version, approvers, expires_at) VALUES ('@w', 'apr_a', 'call_a', '@u', '@u', '{@u}', '\x00', 'fam_a', 'con_live', 'x.y@1', 'op', '\x00', 's', '\x00', '{}', '@end')`,
+		left: `SELECT count(*) FROM approvals WHERE workspace_id = $1 AND status = 'pending'`, due: "approvals.expires_at"},
+	{job: leftJob, seed: `INSERT INTO approvals (workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, connection_id, op, tier, dh,
+			summary, policy_version, approvers, expires_at, status) VALUES ('@w', '` + ids.New(ids.PrefixApproval) + `', 'call_a', '@u', '@u', '{@u}', '\x00', 'fam_a', 'con_live', 'x.y@1', 'op', '\x00',
+			's', '\x00', '{}', '@end', 'executing')`,
+		left: `SELECT count(*) FROM approvals WHERE workspace_id = $1 AND status = 'executing'`},
+	{job: eventsJob, seed: `INSERT INTO event_dead_letters (workspace_id, subscription_id, event_id, type, deliveries, expires_at)
+			VALUES ('@w', 'sub_a', 'evt_a', 't', 1, '@end')`,
+		left: `SELECT count(*) FROM event_dead_letters WHERE workspace_id = $1`, due: "event_dead_letters.expires_at"},
+	{job: "idempotency keys", seed: `INSERT INTO idempotency_keys (workspace_id, principal_id, key, request_hash, response_status, expires_at)
+			VALUES ('@w', '@u', 'k', '\x00', 200, '@end')`,
+		left: `SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1`, due: "idempotency_keys.expires_at"},
+	{job: "withheld values", seed: `INSERT INTO withheld_items (workspace_id, id, path, reason, value_enc, value_wdek, value_kref, expires_at, connection_id, subscription_id,
+			event_id) VALUES ('@w', 'w_a', 'p', 'r', '\x00', '\x00', 'k', '@end', 'con_live', 'sub_a', 'evt_a')`,
+		left: `SELECT count(*) FROM withheld_items WHERE workspace_id = $1 AND shredded_at IS NULL`, due: "withheld_items.expires_at"},
+	{job: "files", seed: `INSERT INTO file_handles (workspace_id, id, call_id, chain_hash, input_sealed, fingerprint, policy_version, expires_at)
+			VALUES ('@w', 'fh_a', 'call_a', '\x00', '\x00', '{}', 1, '@end')`,
+		left: `SELECT count(*) FROM file_handles WHERE workspace_id = $1`, due: "file_handles.expires_at"},
+	{job: "signed-out devices", seed: `INSERT INTO devices (workspace_id, id, user_id) VALUES ('@w', 'dev_a', '@u');
+			INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level, expires_at) VALUES ('@w', 'fam_a', 'dev_a', '@u', 'standard', '@end')`,
+		left: `SELECT count(*) FROM devices WHERE workspace_id = $1 AND id = 'dev_a' AND status = 'active'`, due: "token_families.expires_at"},
+	{job: "kept items", seed: `INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, created_at)
+			VALUES ('@w', 'con_gone', 'o', 'gone', '{}', now(), now(), 'call_a', '{@u}', now())`,
+		left: `SELECT count(*) FROM kept_items WHERE workspace_id = $1 AND item = 'gone'`},
+	{job: "kept items", seed: `INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, created_at)
+			VALUES ('@w', 'con_live', 'github.issue.get', 'due', '{}', now(), now(), 'call_a', '{@u}', now())`,
+		left: `SELECT count(*) FROM kept_items WHERE workspace_id = $1 AND item = 'due' AND attempts = 0`, use: true}, // no broker: it fails
+	{job: "OAuth flows", seed: `INSERT INTO oauth_flows (workspace_id, flow_id, principal_id, connection_id, state_hash, expires_at, created_at)
+			VALUES ('@w', 'oaf_a', '@u', 'con_live', '\x00', '@end', now())`,
+		left: `SELECT count(*) FROM oauth_flows WHERE workspace_id = $1`, due: "oauth_flows.expires_at", rule: admin.OAuthStateTTL},
+	{job: statesJob, // the broker of the connection is not there
+		left: `SELECT count(*) FROM connections WHERE workspace_id = $1 AND id = 'con_live' AND app_state = 'ok'`},
+	{job: "keys", seed: `INSERT INTO workspace_keys (workspace_id, id, purpose, key_ref, version, status, public_key, retire_after)
+			SELECT workspace_id, 'key_a', purpose, replace(key_ref, '"version":' || version, '"version":99'), 99, 'retiring', public_key, '@end' FROM workspace_keys WHERE workspace_id = '@w' AND purpose = 'token-sign'`,
+		left: `SELECT count(*) FROM workspace_keys WHERE workspace_id = $1 AND id = 'key_a' AND status = 'retiring'`, due: "workspace_keys.retire_after"},
+	{job: "read taints", seed: `INSERT INTO read_taints (workspace_id, chain_hash, ref, taint, expires_at) VALUES ('@w', '\x00', 'evt_a', 'high', '@end')`,
+		left: `SELECT count(*) FROM read_taints WHERE workspace_id = $1`, due: "read_taints.expires_at"},
+	{job: "watch batches", seed: `INSERT INTO write_marks (workspace_id, connection_id, subject_key, call_id, root_principal_id, client, via_kind, executed_at, expires_at)
+			VALUES ('@w', 'con_live', '\x00', 'call_a', '@u', 'c', 'agent', now(), '@end')`,
+		left: `SELECT count(*) FROM write_marks WHERE workspace_id = $1`, due: "write_marks.expires_at"},
+	{job: "delivery markers", seed: `INSERT INTO audit_outbox_delivered (workspace_id, outbox_id, delivered_at) VALUES ('@w', -1, now() - interval '1 year')`,
+		left: `SELECT count(*) FROM audit_outbox_delivered WHERE workspace_id = $1 AND outbox_id = -1`},
+}
+
+// Every job does its work in a second workspace, there only, and says when the rest is due. A workspace that may not be used
+// is tidied up all the same; what needs the service or a broker isn't begun.
+func TestEveryJobServesEveryWorkspace(t *testing.T) {
+	for name, usable := range map[string]bool{"in use": true, "suspended": false} {
+		t.Run(name, func(t *testing.T) {
+			home, other, _ := newSides(t)
+			ctx, fix := t.Context(), team.New(t, home.db)
+			home.mayUse = func(context.Context, core.WorkspaceID) (bool, error) { return usable, nil }
+			end := time.Now().Add(30 * time.Minute).Truncate(time.Second) // as the database keeps it
+			exec := func(s *side, sql string) {
+				t.Helper()
+				r := strings.NewReplacer("@w", string(s.cfg.Workspace), "@u", string(s.ownerID), "@end", end.Format(time.RFC3339Nano))
+				for _, stmt := range strings.Split(r.Replace(sql), ";\n") {
+					if strings.TrimSpace(stmt) != "" {
+						fix.Exec(stmt)
+					}
+				}
+			}
+			for _, s := range []*side{home, other} {
+				exec(s, workSeed)
+				s.missing = fix.WorkspaceOnly(string(s.cfg.Workspace), fix.Account("m"+s.owner), "m"+s.owner, store.RoleMember)
+			}
+			todo := append(slices.Clone(allWork), work{job: "memberships", left: `SELECT 1 - count(*) FROM ` + fix.Ident("memberships") +
+				` WHERE workspace_id = $1 AND user_id = '@missing'`})
+			left := func(s *side, w work) bool {
+				return fix.Count(strings.ReplaceAll(w.left, "@missing", s.missing), string(s.cfg.Workspace)) != 0
+			}
+			run := func(s *side, j jobs.Job) time.Duration {
+				t.Helper()
+				next, err := j.Run(ctx, s.cfg.Workspace)
+				if err != nil {
+					t.Fatalf("%s: %v", j.Name, err)
+				}
+				return next
+			}
+			all := home.backgroundJobs(home.audit)
+			for _, j := range all {
+				if j.Name != logJob && j.Name != notifyJob && !slices.ContainsFunc(todo, func(w work) bool { return w.job == j.Name }) {
+					t.Errorf("nothing is tried of the job %q", j.Name) // the two have tests of their own
+				}
+			}
+			for _, w := range todo {
+				i := slices.IndexFunc(all, func(j jobs.Job) bool { return j.Name == w.job })
+				if i < 0 {
+					t.Fatalf("no job %q", w.job)
+				}
+				exec(home, w.seed) // only now: the round of an earlier case may be of the same job
+				exec(other, w.seed)
+				if !left(home, w) || !left(other, w) {
+					t.Fatalf("%s: nothing to do: %s", w.job, w.left)
+				}
+				if w.due != "" {
+					next := run(other, all[i])
+					if !left(other, w) {
+						t.Errorf("%s: done before its time: %s", w.job, w.left)
+					}
+					if most := time.Until(end) + w.rule + time.Second; next <= most-time.Minute || next > most {
+						t.Errorf("%s: next round in %s, want %s", w.job, next, most)
+					}
+					table, column, _ := strings.Cut(w.due, ".")
+					fix.Exec(fmt.Sprintf(`UPDATE %s SET %s = now() - interval '30 days' WHERE %[2]s = $1`, table, column), end)
+				}
+				run(other, all[i])
+				if want := w.use && !usable; left(other, w) != want {
+					t.Errorf("%s: left to do: %t, want %t: %s", w.job, !want, want, w.left)
+				}
+				if !left(home, w) {
+					t.Errorf("%s: a round for one workspace served the other: %s", w.job, w.left)
+				}
+			}
+		})
+	}
+}
+
+// asking sets up notifications for the side's owner, and returns what makes a request on g that waits for them.
+func (s *side) asking() (hold func(g *gateway, n int)) {
+	t, wsp, owner := s.t, s.cfg.Workspace, core.PrincipalID(s.ownerID)
+	t.Helper()
+	con := ids.New(ids.PrefixConnection)
+	fix := team.New(t, s.db)
+	fix.Exec(`INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, 'bgr_a', 'a')`, string(wsp))
+	fix.Exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin)
+		VALUES ($1, $2, 'github', 'github', 1, 'bgr_a', 'active', 'tunnel')`, string(wsp), con)
+	if _, _, err := s.notify.Put(t.Context(), wsp, s.ownerID, owner, notify.Update{Dest: &notify.Destination{Kind: notify.ChannelTelegram,
+		Telegram: &notify.Telegram{BotToken: canary.TelegramBot("asking"), ChatID: "5550001"}}}); err != nil {
+		t.Fatal(err)
+	}
+	agent := core.PrincipalID(ids.New(ids.PrefixAgent))
+	p := core.Principal{Workspace: wsp, ID: agent, Kind: ids.KindAgent, Level: core.LevelStandard,
+		Chain: core.Chain{IDs: []core.PrincipalID{owner, agent}}, Family: core.FamilyID(ids.New(ids.PrefixFamily))}
+	return func(g *gateway, n int) {
+		t.Helper()
+		input, err := json.Marshal(map[string]any{"owner": "acme", "repo": "api", "number": n, "body": "x"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dh, err := grant.DescriptorHash(string(wsp), con, "github.issue.comment.create@1", input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.approve.Hold(t.Context(), core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), DH: [32]byte(dh),
+			Descriptor: core.Descriptor{Workspace: wsp, Tier: core.TierOp, Action: core.ActionCall, Principal: p, Now: time.Now(),
+				Connection: core.ConnectionRef{ID: core.ConnectionID(con), Label: "github", Connector: "github", Scope: "shared"},
+				Op:         &core.OpRef{ID: "github.issue.comment.create", Version: 1, Kind: "write", Risk: 3}},
+			Decision: core.Decision{Outcome: core.OutcomeAsk, Rules: []string{"writes"}}, N: 1, Summary: "Comment", Input: input}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// survivor runs one of g's jobs as serve does, in every workspace, but looks for work more often than it documents (16
+// Background work). It returns once the first rounds are over: from then on only the search can find anything.
+func (s *side) survivor(name string, wsp core.WorkspaceID) *jobs.Runner {
+	t := s.t
+	t.Helper()
+	all := s.backgroundJobs(s.audit)
+	j := all[slices.IndexFunc(all, func(j jobs.Job) bool { return j.Name == name })]
+	if j.Find == nil || j.FindEvery > 15*time.Second {
+		t.Fatalf("%s: looks for work every %s", name, j.FindEvery)
+	}
+	j.FindEvery = 50 * time.Millisecond
+	r, err := jobs.New(jobs.Config{Home: s.cfg.Workspace, Directory: s.idn, Exists: s.st.WorkspaceExists}, j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+	t.Cleanup(func() { stop(); <-done })
+	until(t, "the first rounds", func() bool { return r.Ready(wsp) == nil })
+	return r
+}
+
+func until(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("waited too long for %s", what)
+		}
+	}
+}
+
+// Two gateways on one database: the one that goes on ends what the other left executing, but only once that one is gone,
+// and without a restart when it doesn't succeed at once.
+func TestExecutionsOfAnotherGateway(t *testing.T) {
+	survivor, gone, _ := newSides(t)
+	ctx, wsp, fix := t.Context(), gone.cfg.Workspace, team.New(t, survivor.db)
+	executing := func(id string) {
+		t.Helper()
+		holder, err := gone.lease.Hold(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fix.Exec(`INSERT INTO approvals (workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, op, tier, dh, summary,
+			policy_version, approvers, expires_at, status, executor) VALUES ($1, $2, 'call_a', $3, $3, ARRAY[$3], '\x00', 'fam_a', 'kelso.settings.team@1', 'op',
+			'\x00', 's', '\x00', '{}', now() + interval '1 hour', 'executing', $4)`, string(wsp), id, string(gone.ownerID), holder)
+	}
+	status := func(id string) string {
+		return fix.Scalar(`SELECT status FROM approvals WHERE workspace_id = $1 AND id = $2`, string(wsp), id).(string)
+	}
+	finish := func(id string) error {
+		return gone.approve.Finish(ctx, wsp, core.ApprovalID(id), core.ExecutionResult{Status: core.ApprovalExecuted})
+	}
+	live, dead, stuck := ids.New(ids.PrefixApproval), ids.New(ids.PrefixApproval), ids.New(ids.PrefixApproval)
+	executing(live)
+	r := survivor.survivor(leftJob, wsp) // it starts while the other one executes
+	time.Sleep(300 * time.Millisecond)   // several searches
+	if err := finish(live); err != nil || status(live) != string(core.ApprovalExecuted) {
+		t.Fatalf("the live one is %s: %v", status(live), err)
+	}
+
+	leases := fix.Ident("gateway_leases")
+	executing(dead)
+	fix.Exec(`UPDATE ` + leases + ` SET until = clock_timestamp()`)
+	until(t, "the end of the dead one", func() bool { return status(dead) == string(core.ApprovalUnknown) })
+	if err := finish(dead); kelso.CodeOf(err) != problem.ApprovalClosed || status(dead) != string(core.ApprovalUnknown) {
+		t.Fatalf("a late result: %v, now %s", err, status(dead))
+	}
+
+	fix.Exec(`REVOKE UPDATE ON approvals FROM kelso_app`)
+	executing(stuck)
+	fix.Exec(`UPDATE ` + leases + ` SET until = clock_timestamp()`)
+	until(t, "a failure", func() bool {
+		return slices.ContainsFunc(r.Failing(), func(f jobs.Failure) bool { return f.Workspace == wsp })
+	})
+	fix.Exec(`GRANT UPDATE ON approvals TO kelso_app`)
+	until(t, "the end of the one that failed", func() bool { return status(stuck) == string(core.ApprovalUnknown) })
+}
+
+// A gateway that ended right after it committed a request told nobody. The one that goes on finds the request and sends one
+// message.
+func TestNotificationOfAnotherGateway(t *testing.T) {
+	tg := notifytest.Telegram(t)
+	clock := testkit.NewClock(time.Now())
+	survivor, gone, _ := newSides(t, func(f *serveFlags) {
+		f.notifyTune = notifyTuning{client: tg.Client(), telegramAPI: tg.URL, clock: clock}
+	})
+	hold := gone.asking()
+	survivor.survivor(notifyJob, gone.cfg.Workspace)
+	hold(gone.gateway, 1)
+	clock.Advance(notify.DefaultCoalesce + time.Minute) // it is behind the approvals' clock
+	until(t, "the message", func() bool { return len(tg.Requests()) > 0 })
+	time.Sleep(300 * time.Millisecond) // several searches
+	if n := len(tg.Requests()); n != 1 {
+		t.Fatalf("%d messages", n)
+	}
+}
+
+// While a workspace may not be used its notifications wait, and afterwards one message tells of all that is still open: no
+// burst of old ones. The gateway serves the workspace beside its own.
+func TestNotificationsOfASuspendedWorkspace(t *testing.T) {
+	tg := notifytest.Telegram(t)
+	clock := testkit.NewClock(time.Now())
+	home, other, _ := newSides(t, func(f *serveFlags) {
+		f.notifyTune = notifyTuning{client: tg.Client(), telegramAPI: tg.URL, clock: clock}
+	})
+	ctx, wsp := t.Context(), other.cfg.Workspace
+	hold := other.asking()
+	round := func(may bool, broken error, want int) {
+		t.Helper()
+		clock.Advance(notify.DefaultCoalesce + time.Minute)
+		home.mayUse = func(context.Context, core.WorkspaceID) (bool, error) { return may, broken }
+		if _, err := home.notifyRound(ctx, wsp); (err != nil) != (broken != nil) {
+			t.Fatalf("a round: %v", err)
+		}
+		if n := len(tg.Requests()); n != want {
+			t.Fatalf("%d messages, want %d", n, want)
+		}
+	}
+	for n := range 3 {
+		hold(home.gateway, n)
+		round(false, nil, 0)
+	}
+	round(true, context.DeadlineExceeded, 0) // nobody can say: it may not
+	round(true, nil, 1)
+	if text := fmt.Sprint(tg.Requests()[0].JSON()["text"]); !strings.Contains(text, "3 requests wait for you") {
+		t.Fatalf("message %q", text)
+	}
+	round(true, nil, 1)
+}
+
+// One object of each kind in each of two workspaces that are alike in everything but the workspace, down to the caller's own
+// ids: only the workspace can be what keeps the caller of one from the object of the other. Each is asked for with the
+// token of the second workspace, which gets its own and not_found for the other.
+func TestObjectsOfAnotherWorkspaceAreNotFound(t *testing.T) {
+	home, other, _ := newSides(t)
+	ctx, pk, fix := t.Context(), newProofKey(t), team.New(t, home.db)
+	h, o, bob := string(home.cfg.Workspace), string(other.cfg.Workspace), string(other.ownerID)
+	tr, err := redeemCode(t, other.gateway, pk, cliCode(t, other.gateway, pk, other.owner, "/v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(method, path string, body any) answer {
+		t.Helper()
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		nonce, err := other.tokens.DPoPNonce(ctx, other.cfg.Workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequestWithContext(ctx, method, gwOrigin+path, strings.NewReader(string(b)))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Kelso-Client", "test")
+		r.Header.Set("Authorization", "DPoP "+tr.AccessToken)
+		r.Header.Set("DPoP", pk.proof(t, method, gwOrigin+path, nonce, tr.AccessToken))
+		return other.serve(r)
+	}
+	made := func(path string, body any) string {
+		t.Helper()
+		a := send(http.MethodPost, path, body)
+		var v struct{ ID string }
+		if err := json.Unmarshal(a.body, &v); err != nil || a.code != http.StatusCreated || v.ID == "" {
+			t.Fatalf("%s: %d %s", path, a.code, a.body)
+		}
+		return v.ID
+	}
+	sub, agent := made("/v1/subscriptions", map[string]any{"name": "s"}), made("/v1/agents", map[string]any{"name": "helper", "jkt": newProofKey(t).jkt()})
+	fix.Exec(`INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, 'bgr_a', 'a')`, o)
+	con, src := ids.New(ids.PrefixConnection), ids.New(ids.PrefixSource)
+	fix.Exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin)
+		VALUES ($1, $2, 'c', 'github', 1, 'bgr_a', 'active', 'tunnel')`, o, con)
+	fix.Exec(`INSERT INTO sources (workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp)
+		VALUES ($1, $2, $3, 'k', '\x00', '\x00', $4, 60, 60, 60, now() + interval '1 day')`, o, src, con, bob)
+	watch, approval, session, family := ids.New(ids.PrefixWatch), ids.New(ids.PrefixApproval), ids.New(ids.PrefixSession), ids.New(ids.PrefixFamily)
+	fix.Exec(`INSERT INTO watches (workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, cap_s, owner_principal_id, chain,
+		root_principal_id, client) SELECT workspace_id, $2, $3, 'k', '{}', '{e}', id, $4, 60, root_principal_id, ARRAY[root_principal_id], root_principal_id, client
+		FROM subscriptions WHERE workspace_id = $1 AND id = $5`, o, watch, con, src, sub)
+	fix.Exec(`INSERT INTO approvals (workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, connection_id, op, tier, dh, summary,
+		policy_version, approvers, expires_at) VALUES ($1, $2, $3, $4, $4, ARRAY[$4], '\x00', 'fam_a', $5, 'x.y@1', 'op', '\x00', 's', '\x00', '{}', now() + interval '1 hour')`,
+		o, approval, ids.New(ids.PrefixCall), bob, con)
+	own := fix.Scalar(`SELECT id FROM token_families WHERE workspace_id = $1 AND root_principal_id = $2 ORDER BY created_at DESC LIMIT 1`, o, bob).(string)
+	fix.Exec(`INSERT INTO work_sessions (workspace_id, id, root_principal_id, creator_principal_id, creator_family_id, expires_at)
+		VALUES ($1, $2, $3, $3, $4, now() + interval '1 hour')`, o, session, bob, own)
+
+	// twin copies a row to the first workspace, all of it but the workspace and the id.
+	twin := func(table, id, as string) string {
+		t.Helper()
+		fix.Exec(`INSERT INTO `+table+` SELECT (jsonb_populate_record(x, jsonb_build_object('workspace_id', $1::text, 'id', $2::text))).*
+			FROM `+table+` x WHERE x.workspace_id = $3 AND x.id = $4`, h, as, o, id)
+		return as
+	}
+	twin("users", bob, bob)
+	for _, id := range []string{"wsid", "id"} { // the caller's own session and family, which the others hang on
+		if id == "wsid" {
+			fix.Exec(`INSERT INTO work_sessions SELECT (jsonb_populate_record(x, jsonb_build_object('workspace_id', $1::text))).* FROM work_sessions x
+				WHERE x.workspace_id = $2 AND x.id IN (SELECT wsid FROM token_families WHERE workspace_id = $2 AND id = $3)`, h, o, own)
+			continue
+		}
+		twin("token_families", own, own)
+	}
+	fix.Exec(`INSERT INTO token_families SELECT (jsonb_populate_record(x, jsonb_build_object('id', $1::text, 'parent_family_id', $2::text, 'depth', 1))).*
+		FROM token_families x WHERE x.workspace_id = $3 AND x.id = $2`, family, own, o)
+	twin("broker_groups", "bgr_a", "bgr_a")
+	twin("connections", con, con)
+	twin("sources", src, src)
+	twin("subscriptions", sub, sub)
+
+	chain := core.Chain{IDs: []core.PrincipalID{core.PrincipalID(bob)}}
+	handle := func(s *side) (id core.FileHandleID) {
+		t.Helper()
+		if err := s.st.WithWorkspace(ctx, s.cfg.Workspace, func(q *store.Queries) error {
+			fh, err := s.files.Handles.Create(ctx, q, s.cfg.Workspace, core.FileHandleSpec{Call: core.CallID(ids.New(ids.PrefixCall)), Chain: chain,
+				InputSealed: []byte("x"), PolicyVersion: 1, ExpiresAt: time.Now().Add(time.Minute)})
+			id = fh.ID
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	stage := func(s *side) core.StageID {
+		t.Helper()
+		f, err := s.files.Stages.Create(ctx, s.cfg.Workspace, core.StageSpec{Chain: chain, Name: "a.txt", Declared: "text/plain"}, strings.NewReader("hello"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.ID
+	}
+	call := func(method, path string) func(id string) string {
+		return func(id string) string {
+			a := send(method, strings.ReplaceAll(path, "@", id), nil)
+			if a.code < 300 {
+				return ""
+			}
+			return a.problem()
+		}
+	}
+	code := func(err error) string {
+		if err == nil {
+			return ""
+		}
+		return string(kelso.CodeOf(err))
+	}
+	for _, c := range []struct {
+		what         string
+		ask          func(id string) string
+		mine, theirs string
+	}{
+		{"watch", call(http.MethodGet, "/v1/watches/@"), watch, twin("watches", watch, ids.New(ids.PrefixWatch))},
+		{"approval", call(http.MethodGet, "/v1/approvals/@"), approval, twin("approvals", approval, ids.New(ids.PrefixApproval))},
+		{"work session", call(http.MethodGet, "/v1/sessions/@"), session, twin("work_sessions", session, ids.New(ids.PrefixSession))},
+		{"token family", call(http.MethodPost, "/v1/tokens/@/revoke"), family, twin("token_families", family, ids.New(ids.PrefixFamily))},
+		{"agent", call(http.MethodDelete, "/v1/agents/@"), agent, twin("agents", agent, ids.New(ids.PrefixAgent))},
+		{"file", func(id string) string {
+			_, err := home.files.Handles.Claim(ctx, other.cfg.Workspace, core.FileHandleID(id), chain, "")
+			return code(err)
+		}, string(handle(other)), string(handle(home))},
+		{"stage", func(id string) string {
+			_, err := home.files.Stages.Facts(ctx, other.cfg.Workspace, core.StageID(id), chain, "", "")
+			return code(err)
+		}, string(stage(other)), string(stage(home))},
+	} {
+		if got := c.ask(c.theirs); got != string(problem.NotFound) {
+			t.Errorf("the other workspace's %s: %q", c.what, got)
+		}
+		if got := c.ask(c.mine); got != "" {
+			t.Errorf("the caller's own %s: %q", c.what, got)
+		}
+	}
+
+	// The same key by the same caller in both: neither sees the other's outcome, nor a conflict with its request.
+	for i, s := range []*side{home, other} {
+		req := [32]byte{byte(i)}
+		if out, err := home.idem.Begin(ctx, s.cfg.Workspace, bob, "the-same-key", req); out != nil || err != nil {
+			t.Fatalf("the first call of %s: %+v %v", s.owner, out, err)
+		}
+		if err := home.idem.Finish(ctx, s.cfg.Workspace, bob, "the-same-key", req, idempotency.Outcome{Status: 200 + i}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, s := range []*side{home, other} {
+		if out, err := home.idem.Begin(ctx, s.cfg.Workspace, bob, "the-same-key", [32]byte{byte(i)}); err != nil || out == nil || out.Status != 200+i {
+			t.Fatalf("%s's retry: %+v %v", s.owner, out, err)
+		}
+	}
+}

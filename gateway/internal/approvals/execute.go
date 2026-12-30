@@ -25,10 +25,10 @@ import (
 const (
 	CodeSealedInput = "sealed_input"     // the held request doesn't open (moved, tampered or its key is gone)
 	CodeDescriptor  = "descriptor"       // the held descriptor no longer matches the approval
-	CodeRestarted   = "gateway_restart"  // left executing by a restart: never re-run
+	CodeRestarted   = "gateway_restart"  // its gateway ended while executing: never re-run
 	MaxResultBytes  = 500                // result summaries are short, human-readable and value-free
 	sweepBatch      = 100                // approvals expired per sweep round
-	challengeGrace  = 1 * time.Hour      // how long spent or expired approval challenges are kept
+	ChallengeGrace  = 1 * time.Hour      // how long spent or expired approval challenges are kept
 	finishedSummary = "the held request" // prefix of summaries about the input; never its content
 )
 
@@ -113,7 +113,7 @@ func (s *Service) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) 
 			if err != nil {
 				return internal("due", err)
 			}
-			_, err = q.ConfirmDeleteExpired(ctx, string(wsp), s.now().Add(-challengeGrace), []string{string(core.ConfirmApproval)})
+			_, err = q.ConfirmDeleteExpired(ctx, string(wsp), s.now().Add(-ChallengeGrace), []string{string(core.ConfirmApproval)})
 			if err != nil {
 				return internal("challenges", err)
 			}
@@ -137,7 +137,9 @@ func (s *Service) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) 
 // Claim implements core.ApprovalService (08 rules 1–3). In one transaction under the row lock it checks the
 // approval is approved, not expired, and that its last statement is still within exp (otherwise a new passkey
 // touch is needed: approval_expired, and the approval stays approved), reads the sealed input, and moves
-// approved → executing while deleting the sealed input: exactly one caller wins, and nobody can run it again.
+// approved → executing while deleting the sealed input: exactly one caller wins, and nobody can run it again. The row
+// names this gateway's lease, which is renewed first and must live at that moment, by the database's clock. Without it
+// nothing is claimed: the approval stays approved and the answer is transient.
 //
 // After the commit the input is opened and the call is re-decided: the held descriptor must still match the
 // approval, the requester's family and every ancestor must be unrevoked and the request inside the family's current
@@ -154,12 +156,16 @@ func (s *Service) Claim(ctx context.Context, wsp core.WorkspaceID, id core.Appro
 	if err := s.expireIfDue(ctx, wsp, id); err != nil {
 		return core.Claimed{}, err
 	}
+	holder, err := s.cfg.Lease.Hold(ctx)
+	if err != nil {
+		return core.Claimed{}, noLease(err)
+	}
 	now := s.now()
 	var rec record
 	var ct []byte
 	var w keys.Wrapped
 	var live store.ApprovalStatement
-	err := s.tx(ctx, wsp, func(q *store.Queries) error {
+	err = s.tx(ctx, wsp, func(q *store.Queries) error {
 		rows, err := q.ApprovalGetForUpdate(ctx, string(wsp), string(id))
 		if err != nil {
 			return internal("lock approval", err)
@@ -186,9 +192,12 @@ func (s *Service) Claim(ctx context.Context, wsp core.WorkspaceID, id core.Appro
 		}
 		live = ls[0]
 		ct, w = bytes.Clone(rec.row.InputEnc), rec.wrapped()
-		n, err := q.ApprovalClaim(ctx, string(wsp), string(id), now)
+		n, err := q.ApprovalClaim(ctx, holder, string(wsp), string(id), now)
 		if err != nil {
 			return internal("claim", err)
+		}
+		if n != 1 && rec.row.ExpiresAt.After(now) { // approved and locked, so only the lease is missing
+			return noLease(nil)
 		}
 		if n != 1 {
 			return kelso.New(problem.ApprovalClosed, string(rec.status()))
@@ -217,6 +226,13 @@ func (s *Service) Claim(ctx context.Context, wsp core.WorkspaceID, id core.Appro
 	}
 	return core.Claimed{Approval: rec.view(nil, true), Descriptor: d, Input: held.Input, Statement: live.Statement,
 		Decision: dec, RH: bytes.Clone(rec.row.Rh)}, nil
+}
+
+// noLease refuses a claim because this gateway doesn't hold its lease. Nothing changed, so it may be tried again.
+func noLease(err error) *kelso.Error {
+	e := kelso.Wrap(problem.Transient, err, "the gateway lost touch with its database; nothing was run")
+	e.RetryAfter = core.BusyRetryAfter
+	return e
 }
 
 // redecide runs 08 rule 3 for a claimed approval and returns the descriptor and decision to execute under; a
@@ -606,36 +622,61 @@ func (s *Service) ReturnGrant(ctx context.Context, wsp core.WorkspaceID, id core
 	})
 }
 
-// Recover turns every approval left executing into unknown (08 rule 1: after a gateway restart, an approval left
-// executing is never re-run). Run it once at start-up, before serving; one gateway instance serves a workspace.
+// Recover turns the workspace's approvals whose gateway ended while executing them into unknown (08 rule 1: never
+// re-run), and returns how many. An execution belongs to a gateway that is gone when that holds no lease any more, or
+// when the row names none. If the gateway goes on after all, its Finish is refused.
 func (s *Service) Recover(ctx context.Context, wsp core.WorkspaceID) (int, error) {
-	total := 0
+	total, after := 0, ""
 	for {
-		var stuck []string
-		err := s.tx(ctx, wsp, func(q *store.Queries) error {
-			var err error
-			stuck, err = q.ApprovalExecuting(ctx, string(wsp), sweepBatch)
-			if err != nil {
-				return internal("executing", err)
-			}
-			return nil
-		})
-		if err != nil {
+		var open []store.ApprovalExecutingRow
+		if err := s.tx(ctx, wsp, func(q *store.Queries) (err error) {
+			open, err = q.ApprovalExecuting(ctx, string(wsp), after, sweepBatch)
+			return err
+		}); err != nil || len(open) == 0 {
 			return total, err
 		}
-		for _, id := range stuck {
-			err := s.Finish(ctx, wsp, core.ApprovalID(id), core.ExecutionResult{
-				Status: core.ApprovalUnknown, Code: CodeRestarted, Summary: "the gateway restarted during execution",
+		live, err := s.cfg.Lease.Live(ctx) // after the executions were read (store.Lease)
+		if err != nil {
+			return total, internal("leases", err)
+		}
+		for _, a := range open {
+			after = a.ID
+			if !leftOver(a.Executor, live) {
+				continue
+			}
+			err := s.Finish(ctx, wsp, core.ApprovalID(a.ID), core.ExecutionResult{
+				Status: core.ApprovalUnknown, Code: CodeRestarted, Summary: "the gateway ended during execution",
 			})
-			if err != nil && kelso.CodeOf(err) != problem.ApprovalClosed {
+			switch {
+			case err == nil:
+				total++
+			case kelso.CodeOf(err) != problem.ApprovalClosed: // closed: it ended meanwhile
 				return total, err
 			}
-			total++
-		}
-		if len(stuck) < sweepBatch {
-			return total, nil
 		}
 	}
+}
+
+// LeftOver returns those of wsps with an approval for Recover.
+func (s *Service) LeftOver(ctx context.Context, wsps []core.WorkspaceID) (out []core.WorkspaceID, err error) {
+	open, err := s.cfg.Store.OpenExecutions(ctx, wsps)
+	if err != nil || len(open) == 0 {
+		return nil, err
+	}
+	live, err := s.cfg.Lease.Live(ctx) // after the executions were read (store.Lease)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range open {
+		if leftOver(e.Executor, live) && !slices.Contains(out, e.Workspace) {
+			out = append(out, e.Workspace)
+		}
+	}
+	return out, nil
+}
+
+func leftOver(executor *string, live map[string]bool) bool {
+	return executor == nil || !live[*executor]
 }
 
 // MaxLocks bounds the lock keys one held call records.

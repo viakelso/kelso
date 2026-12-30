@@ -98,6 +98,7 @@ type Config struct {
 	Clock    core.Clock   // default: the system clock
 	Log      *slog.Logger // optional
 	Batch    int          // items a pass takes at most; 0: DefaultBatch
+	MayUse   core.MayUse  // whether items may be renewed; those of removed connections are dropped whatever it says
 }
 
 // Keeper renews kept items.
@@ -105,8 +106,8 @@ type Keeper struct{ cfg Config }
 
 // New checks cfg and returns a Keeper.
 func New(cfg Config) (*Keeper, error) {
-	if cfg.Items == nil || cfg.Renewer == nil || cfg.Lineage == nil {
-		return nil, errors.New("keeper: Items, Renewer and Lineage are required")
+	if cfg.Items == nil || cfg.Renewer == nil || cfg.Lineage == nil || cfg.MayUse == nil {
+		return nil, errors.New("keeper: Items, Renewer, Lineage and MayUse are required")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
@@ -126,6 +127,9 @@ func (k *Keeper) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 		return 0, err
 	} else if n > 0 {
 		k.cfg.Log.Info("keeper: items of removed connections dropped", "count", n)
+	}
+	if may, err := k.cfg.MayUse.Allows(ctx, wsp); !may {
+		return 0, err
 	}
 	due, err := k.cfg.Items.Due(ctx, wsp, k.cfg.Clock.Now(), int32(k.cfg.Batch)) //nolint:gosec // G115: a small batch
 	if err != nil {

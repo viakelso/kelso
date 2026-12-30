@@ -1,19 +1,218 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"sync"
 	"time"
 
+	"viakelso.com/kelso/gateway/internal/admin"
+	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/audit"
+	"viakelso.com/kelso/gateway/internal/content"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/events"
+	"viakelso.com/kelso/gateway/internal/idempotency"
 	"viakelso.com/kelso/gateway/internal/jobs"
+	"viakelso.com/kelso/gateway/internal/store"
 )
 
-// logJob names the job of the audit log.
-const logJob = "audit log"
+// The jobs something other than an audit entry wakes, by name.
+const (
+	logJob    = "audit log"
+	notifyJob = "notifications"
+	leftJob   = "interrupted approvals"
+	statesJob = "connection states"
+	eventsJob = "event queues"
+)
 
 // logRounds is the audit log's job (12 Write path). An entry this process commits gets its number within the sequence
 // interval, because it wakes the job; any other one within about logSearch.
 func logRounds(l *audit.Log) jobs.Job {
 	const logSearch = 5 * time.Second
-	return jobs.Job{Name: logJob, Run: l.Round, Delay: audit.DefaultSequenceInterval, Find: l.Waiting, FindEvery: logSearch,
+	return jobs.Job{Name: logJob, Run: l.Round, Active: true, Delay: audit.DefaultSequenceInterval, Find: l.Waiting, FindEvery: logSearch,
 		Limit: 8, MaxPause: 10 * time.Second} // short: the log's readiness check fails after 30 s
+}
+
+// searchEvery is how often a gateway looks for what another one left: a notification it didn't send, an execution it
+// didn't finish.
+const searchEvery = 15 * time.Second
+
+// dues names the columns whose earliest value makes a job due (store.NextDue), with what the job's rule adds to them.
+type dues map[string]time.Duration
+
+// backgroundJobs is all the work the gateway does for each workspace without being asked (16 Background work). Every job
+// runs soon after something happened in the workspace, when a time of its dues comes, and about once an hour. One that
+// uses the workspace asks g.mayUse first: notifications here, sources, watches and kept items in their services, which
+// also clean up. The list is made before the services are: a job looks up its own when it runs.
+func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
+	const (
+		sweep = time.Minute
+		slow  = 5 * time.Minute // for a job that waits for brokers or services, or has much to do
+	)
+	local := func(name string, delay time.Duration, due dues, run func(ctx context.Context, wsp core.WorkspaceID) error) jobs.Job {
+		return jobs.Job{Name: name, Active: true, Delay: delay, Limit: 1, Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+			if err := run(ctx, wsp); err != nil {
+				return 0, err
+			}
+			return g.nextDue(ctx, wsp, due)
+		}}
+	}
+	remote := func(j jobs.Job) jobs.Job { j.Limit, j.Timeout = 4, slow; return j }
+	var ensured sync.Map // the workspaces whose keys were completed since the start
+	return []jobs.Job{
+		logRounds(l),
+		{Name: "watches", Active: true, Delay: events.EnforceInterval, MaxPause: events.EnforceInterval, Limit: 2, Timeout: slow,
+			Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+				retry, err := g.watches.Round(ctx, wsp)
+				if err != nil {
+					return 0, err
+				}
+				due, err := g.nextDue(ctx, wsp, dues{"sources.failing_since": events.SourceFailingGrace, "token_families.not_after": 0})
+				return earlier(due, retry), err
+			}},
+		remote(local("sources", 30*time.Second, dues{"sources.exp": events.RenewEvery - events.SourceLifetime, "sources.updated_at": 0},
+			func(ctx context.Context, wsp core.WorkspaceID) error { return g.sources.Round(ctx, wsp) })),
+		{Name: notifyJob, Limit: 8, Timeout: slow, Run: g.notifyRound, FindEvery: searchEvery,
+			Find: func(ctx context.Context, all []core.WorkspaceID) ([]core.WorkspaceID, error) {
+				return g.notify.Waiting(ctx, all)
+			}},
+		{Name: leftJob, Run: g.recoverRound, FindEvery: searchEvery,
+			Find: func(ctx context.Context, all []core.WorkspaceID) ([]core.WorkspaceID, error) {
+				return g.approve.LeftOver(ctx, all)
+			}},
+		local("approvals", sweep, dues{"approvals.expires_at": 0, "confirm_challenges.expires_at": approvals.ChallengeGrace},
+			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.approve.Sweep(ctx, wsp); return err }),
+		{Name: eventsJob, Active: true, Delay: sweep, Limit: 1, Timeout: slow,
+			Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+				if _, err := g.events.Sweep(ctx, wsp); err != nil {
+					return 0, err
+				}
+				due, err := g.nextDue(ctx, wsp, dues{"event_queue.expires_at": 0, "event_dead_letters.expires_at": 0})
+				return earlier(due, g.events.AcksDue(wsp)), err
+			}},
+		local("idempotency keys", sweep, dues{"idempotency_keys.expires_at": 0, "idempotency_keys.created_at": idempotency.Stale},
+			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.idem.Sweep(ctx, wsp); return err }),
+		local("withheld values", sweep, dues{"withheld_items.expires_at": 0, "withheld_items.shredded_at": content.DefaultTombstone,
+			"content_session_events.expires_at": 0},
+			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.content.Sweep(ctx, wsp); return err }),
+		local("files", sweep, dues{"file_handles.expires_at": 0, "file_stages.expires_at": 0},
+			func(ctx context.Context, wsp core.WorkspaceID) error { return g.files.Sweep(ctx, wsp) }),
+		local("signed-out devices", sweep, dues{"token_families.expires_at": 0, "token_families.not_after": 0}, g.signOutDevices),
+		remote(local("kept items", sweep, dues{"kept_items.next_try": 0}, // drafts renewed before they would post
+			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.keeper.Sweep(ctx, wsp); return err })),
+		local("OAuth flows", sweep, dues{"oauth_flows.expires_at": admin.OAuthStateTTL},
+			func(ctx context.Context, wsp core.WorkspaceID) error {
+				_, err := g.admin.SweepOAuthFlows(ctx, wsp)
+				return err
+			}),
+		local(statesJob, sweep, dues{"connection_activity.rate_limited_until": 0},
+			func(ctx context.Context, wsp core.WorkspaceID) error {
+				_, err := g.admin.SweepConnectionStates(ctx, wsp)
+				return err
+			}),
+		remote(jobs.Job{Name: "keys", Active: true, Delay: sweep, Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+			if _, done := ensured.Load(wsp); !done { // made by an earlier release: it lacks the purposes added since
+				if err := g.keys.Ensure(ctx, wsp); err != nil {
+					return 0, err
+				}
+				ensured.Store(wsp, true)
+			}
+			err := errors.Join(g.disableRetiredKeys(ctx, wsp), g.rotateDueSigningKeys(ctx, wsp))
+			live, rerr := g.runRewrapJobs(ctx, wsp)
+			if err = errors.Join(err, rerr); err != nil {
+				return 0, err
+			}
+			if live {
+				return sweep, nil
+			}
+			return g.nextDue(ctx, wsp, dues{"workspace_keys.retire_after": 0, "key_rewrap_jobs.retire_after": 0})
+		}}),
+		local("memberships", sweep, nil, g.reconcileMembers),
+		local("read taints", time.Hour, dues{"read_taints.expires_at": 0},
+			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.taint.Sweep(ctx, wsp); return err }),
+		local("watch batches", time.Hour, dues{"watch_batches.accepted_at": events.BatchRetention, "write_marks.expires_at": 0},
+			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.intake.Prune(ctx, wsp); return err }),
+		local("delivery markers", time.Hour, nil, func(ctx context.Context, wsp core.WorkspaceID) error { return g.authn.PruneMarkers(ctx, wsp) }),
+	}
+}
+
+// nextDue returns how long until the first of due comes in wsp: 0 when none will, less when one has come already.
+func (g *gateway) nextDue(ctx context.Context, wsp core.WorkspaceID, due dues) (next time.Duration, err error) {
+	if len(due) == 0 {
+		return 0, nil
+	}
+	columns := make([]string, 0, len(due))
+	for c := range due {
+		columns = append(columns, c)
+	}
+	var rows []store.NextDueRow
+	now := g.clock.Now()
+	if err := g.st.WithWorkspace(ctx, wsp, func(q *store.Queries) (err error) {
+		rows, err = q.NextDue(ctx, columns, string(wsp), now)
+		return err
+	}); err != nil {
+		return 0, err
+	}
+	for _, r := range rows {
+		in := r.At.Add(due[r.Name]).Sub(now)
+		if in <= 0 {
+			return -1, nil
+		}
+		next = earlier(next, in)
+	}
+	return next, nil
+}
+
+// earlier returns the shorter of two times until something is due, where 0 is nothing.
+func earlier(a, b time.Duration) time.Duration {
+	if a == 0 || b != 0 && b < a {
+		return b
+	}
+	return a
+}
+
+// notifyRound sends the workspace's notifications that are due. While the workspace may not be used it sends none, and
+// afterwards one for all approvals that still wait: what was missed isn't kept.
+func (g *gateway) notifyRound(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+	if may, err := core.MayUse(g.mayUse).Allows(ctx, wsp); !may {
+		return 0, err
+	}
+	_, next, err := g.notify.Dispatch(ctx, wsp)
+	if err != nil {
+		return 0, err
+	}
+	due, err := g.nextDue(ctx, wsp, dues{"notify_settings.reminder_due": 0, "notify_settings.retry_at": 0, "notify_settings.lease_until": 0})
+	if !next.IsZero() {
+		due = earlier(due, max(next.Sub(g.clock.Now()), time.Millisecond))
+	}
+	return due, err
+}
+
+// recoverRound ends the approvals of the workspace that a gateway left executing when it ended.
+func (g *gateway) recoverRound(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+	n, err := g.approve.Recover(ctx, wsp)
+	if n > 0 {
+		g.log.Warn("approvals left executing are now unknown", "workspace", string(wsp), "count", n)
+	}
+	return 0, err
+}
+
+// signOutDevices signs out the devices whose sign-in lapsed or was revoked, so their stored status matches Devices.
+func (g *gateway) signOutDevices(ctx context.Context, wsp core.WorkspaceID) error {
+	n, err := g.tokens.SweepSignedOut(ctx, wsp)
+	if n > 0 {
+		g.log.Info("devices signed out", "workspace", string(wsp), "reason", "no live sign-in", "count", n)
+	}
+	return err
+}
+
+// disableRetiredKeys disables rotated-out signing keys whose overlap ended (keys rotate-signing): they already stopped
+// verifying, this records it.
+func (g *gateway) disableRetiredKeys(ctx context.Context, wsp core.WorkspaceID) error {
+	expired, err := g.keys.ExpireRetired(ctx, wsp)
+	for _, k := range expired {
+		g.log.Info("retired key disabled", "workspace", string(wsp), "purpose", string(k.Purpose), "version", k.Version, "kid", k.ID)
+	}
+	return err
 }

@@ -649,8 +649,8 @@ type ApprovalService interface {
 	// Sweep expires the workspace's open approvals past their expiry and deletes their sealed inputs; it returns how
 	// many it ended. The gateway runs it periodically (every minute).
 	Sweep(ctx context.Context, wsp WorkspaceID) (int, error)
-	// Recover turns the workspace's approvals left executing by a restart into unknown (never re-run); it returns how
-	// many. The gateway runs it at start, before serving, on a single instance.
+	// Recover turns the workspace's approvals whose gateway ended while executing them into unknown (never re-run); it
+	// returns how many. The gateway runs it periodically.
 	Recover(ctx context.Context, wsp WorkspaceID) (int, error)
 }
 

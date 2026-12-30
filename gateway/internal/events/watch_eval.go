@@ -29,32 +29,39 @@ const (
 // again for its owner (the principal it was created or last resumed with) under pv. An active watch that no
 // longer gets allow is paused (reason policy, watch.paused); one paused by policy that gets allow again resumes
 // (watch.resumed), on the source of its key. A watch whose connection or op is no longer visible to its owner, or
-// whose owner can't be rebuilt, counts as not allowed. It returns how many watches it paused.
+// whose owner can't be rebuilt, counts as not allowed. In a workspace that may not be used none resumes, and the paused
+// ones stay to be evaluated. It returns how many watches it paused.
 //
 // The stored version, not a scan, says what is left to do: a watch created or changed while an activation's scan
-// runs keeps the version it was evaluated under, so the next run (Run, every EnforceInterval) evaluates it.
+// runs keeps the version it was evaluated under, so the next Round evaluates it.
 func (s *Watches) Reevaluate(ctx context.Context, wsp core.WorkspaceID, pv [32]byte) (int, error) {
 	var hash []byte
 	if pv != ([32]byte{}) {
 		hash = pv[:]
 	}
-	return s.reevaluate(ctx, wsp, hash)
+	n, _, err := s.reevaluate(ctx, wsp, hash)
+	return n, err
 }
 
-func (s *Watches) reevaluate(ctx context.Context, wsp core.WorkspaceID, hash []byte) (int, error) {
-	paused := 0
+// reevaluate also returns how long until a watch whose evaluation failed may be tried again, 0 when none waits.
+func (s *Watches) reevaluate(ctx context.Context, wsp core.WorkspaceID, hash []byte) (paused int, wait time.Duration, err error) {
 	after := ""
-	var errs []error
+	may, merr := s.cfg.MayUse.Allows(ctx, wsp)
+	errs := []error{merr}
 	for {
 		var rows []store.Watch
 		if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
-			rows, err = q.WatchesForReevaluation(ctx, string(wsp), after, hash, reevalPage)
+			rows, err = q.WatchesForReevaluation(ctx, store.WatchesForReevaluationParams{WorkspaceID: string(wsp), After: after,
+				Resume: may, Hash: hash, Lim: reevalPage})
 			return err
 		}); err != nil {
-			return paused, err
+			return paused, 0, err
 		}
 		for _, r := range rows {
-			if !s.mayTry(r.ID) {
+			if left := s.mayTryIn(r.ID); left > 0 {
+				if wait == 0 || left < wait {
+					wait = left
+				}
 				continue
 			}
 			n, err := s.reevaluateOne(ctx, wsp, r, hash)
@@ -71,15 +78,19 @@ func (s *Watches) reevaluate(ctx context.Context, wsp core.WorkspaceID, hash []b
 	if paused > 0 {
 		s.syncSources(ctx, wsp)
 	}
-	return paused, errors.Join(errs...)
+	return paused, wait, errors.Join(errs...)
 }
 
-// mayTry reports whether a watch whose re-evaluation failed may be tried again (exponential backoff).
-func (s *Watches) mayTry(id string) bool {
+// mayTryIn returns how long until a watch whose re-evaluation failed may be tried again (exponential backoff), 0 or less
+// when it may now.
+func (s *Watches) mayTryIn(id string) time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f, ok := s.failures[id]
-	return !ok || !s.cfg.Clock.Now().Before(f.next)
+	if !ok {
+		return 0
+	}
+	return f.next.Sub(s.cfg.Clock.Now())
 }
 
 // failed records an internal failure of a watch's re-evaluation and returns how many there were in a row.
@@ -292,39 +303,16 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 	return n, errors.Join(errs...)
 }
 
-// Run keeps one workspace's watches in line until ctx ends (the gateway runs it for every workspace): at start and every
-// interval (EnforceInterval when zero) it evaluates every watch whose stored policy version isn't the active one, and
-// runs Enforce. Policy activations, token revocations, membership and connection changes don't call the watch service;
-// this loop is how they reach the watches, within one interval.
-func (s *Watches) Run(ctx context.Context, wsp core.WorkspaceID, interval time.Duration) {
-	if interval <= 0 {
-		interval = EnforceInterval
-	}
-	tick := time.NewTicker(interval)
-	defer tick.Stop()
-	for {
-		s.tick(ctx, wsp)
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-	}
-}
-
-// tick is one round of Run.
-func (s *Watches) tick(ctx context.Context, wsp core.WorkspaceID) {
+// Round keeps one workspace's watches in line: it evaluates every watch whose stored policy version isn't the active one,
+// and runs Enforce. It returns how long until a watch whose evaluation failed is tried again, 0 when none waits. Policy
+// activations, token revocations, membership and connection changes don't call the watch service: the gateway's background
+// work runs Round within EnforceInterval of each.
+func (s *Watches) Round(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
 	hash, err := s.activeHash(ctx, wsp)
 	if err != nil {
-		if ctx.Err() == nil {
-			s.cfg.Log.WarnContext(ctx, "watch policy check", "err", err.Error())
-		}
-		return
+		return 0, err
 	}
-	if _, err := s.reevaluate(ctx, wsp, hash); err != nil && ctx.Err() == nil {
-		s.cfg.Log.WarnContext(ctx, "watch re-evaluation", "err", err.Error())
-	}
-	if _, err := s.Enforce(ctx, wsp); err != nil && ctx.Err() == nil {
-		s.cfg.Log.WarnContext(ctx, "watch enforcement", "err", err.Error())
-	}
+	_, wait, err := s.reevaluate(ctx, wsp, hash)
+	_, eerr := s.Enforce(ctx, wsp)
+	return wait, errors.Join(err, eerr)
 }

@@ -22,8 +22,8 @@
 //     and when it still asks, the recorded approvals must meet its current approver spec and quorum before the
 //     approval is counted. A decided approval whose statement has expired needs one more touch of any eligible
 //     user (not the whole quorum again);
-//   - ends: deny, expiry, cancel and every execution result delete the sealed input; an approval left executing by a
-//     restart becomes unknown and is never re-run (Recover).
+//   - ends: deny, expiry, cancel and every execution result delete the sealed input; an approval whose
+//     gateway ended while executing it becomes unknown and is never re-run (Recover).
 //
 // Claim commits approved → executing, deleting the sealed input, before it opens the input and re-decides. A
 // re-decision refusal therefore shows approval.executing before failed (the result code names the refusal), and a
@@ -158,6 +158,17 @@ type Config struct {
 	// Clients verifies a client app's signed decisions (35 Client approvals; the apps registry). nil: no app may
 	// decide (client_approval_disabled).
 	Clients core.ClientDecisions
+	// Lease is this gateway process's (store.Lease). Required: an execution another gateway can't see the owner of is
+	// taken for left over (Recover).
+	Lease Lease
+}
+
+// Lease shows that this gateway process runs, and which others do. *store.Lease implements it.
+type Lease interface {
+	// Hold renews the lease and returns the id of its holder.
+	Hold(ctx context.Context) (string, error)
+	// Live returns the holders of leases that haven't run out, and this one.
+	Live(ctx context.Context) (map[string]bool, error)
 }
 
 // Service implements core.ApprovalService over the store. It is safe for concurrent use, and several gateway
@@ -188,6 +199,8 @@ func New(cfg Config) (*Service, error) {
 		return nil, errors.New("approvals: Brokers is required")
 	case cfg.Audit == nil:
 		return nil, errors.New("approvals: Audit is required")
+	case cfg.Lease == nil:
+		return nil, errors.New("approvals: Lease is required")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}

@@ -11,6 +11,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/policy"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 )
@@ -47,26 +48,26 @@ func TestWatchRunTick(t *testing.T) {
 	if *calls != 1 {
 		t.Fatalf("create evaluated %d times", *calls)
 	}
-	w.watches.tick(w.ctx, w.wsp)
+	w.round()
 	if *calls != 1 {
 		t.Fatalf("an unchanged policy was evaluated again: %d", *calls)
 	}
 	v2 := w.activate(2)
 	calls = w.denyUnder(v2)
-	w.watches.tick(w.ctx, w.wsp)
+	w.round()
 	if *calls != 1 {
 		t.Fatalf("activation: %d evaluations", *calls)
 	}
 	if st, r := w.status(p, wt.ID); st != core.WatchPaused || r != core.PausePolicy {
 		t.Fatalf("under v2: %s %s", st, r)
 	}
-	w.watches.tick(w.ctx, w.wsp)
+	w.round()
 	if *calls != 1 {
 		t.Fatalf("a paused watch was evaluated again under the same version: %d", *calls)
 	}
 	// A later activation that allows it resumes it.
 	w.activate(3)
-	w.watches.tick(w.ctx, w.wsp)
+	w.round()
 	if st, _ := w.status(p, wt.ID); st != core.WatchActive {
 		t.Fatalf("under v3: %s", st)
 	}
@@ -120,7 +121,7 @@ func TestWatchStaleVersionPickedUp(t *testing.T) {
 	}
 	v2 := w.activate(2)
 	w.denyUnder(v2)
-	w.watches.tick(w.ctx, w.wsp)
+	w.round()
 	for _, wt := range ws {
 		if st, _ := w.status(p, wt.ID); st != core.WatchPaused {
 			t.Fatalf("%s stayed %s", wt.ID, st)
@@ -150,14 +151,14 @@ func TestWatchBrokenOwnerPaused(t *testing.T) {
 	})
 	w.activate(2)
 	*calls = 0
-	w.watches.tick(w.ctx, w.wsp)
+	w.round()
 	if st, r := w.status(p, bad.ID); st != core.WatchPaused || r != core.PausePolicy {
 		t.Fatalf("broken owner: %s %s", st, r)
 	}
 	if st, _ := w.status(p, good.ID); st != core.WatchActive || *calls != 1 {
 		t.Fatalf("good watch %s after %d evaluations", st, *calls)
 	}
-	w.watches.tick(w.ctx, w.wsp)
+	w.round()
 	if *calls != 1 {
 		t.Fatalf("evaluated again: %d", *calls)
 	}
@@ -175,27 +176,27 @@ func TestWatchEvalFailuresFailClosed(t *testing.T) {
 	w.activate(2)
 	w.cat.setFail(true)
 	for i := 1; i < maxEvalFailures; i++ {
-		w.watches.tick(w.ctx, w.wsp)
+		w.round()
 		if st, _ := w.status(p, wt.ID); st != core.WatchActive {
 			t.Fatalf("paused after %d failures", i)
 		}
-		w.watches.tick(w.ctx, w.wsp) // within the backoff: not tried
+		w.round() // within the backoff: not tried
 		w.clock.Advance(time.Hour)
 	}
-	w.watches.tick(w.ctx, w.wsp)
+	w.round()
 	if st, r := w.status(p, wt.ID); st != core.WatchPaused || r != core.PausePolicy {
 		t.Fatalf("after %d failures: %s %s", maxEvalFailures, st, r)
 	}
 	w.cat.setFail(false)
 	w.clock.Advance(24 * time.Hour)
-	w.watches.tick(w.ctx, w.wsp)
+	w.round()
 	if st, _ := w.status(p, wt.ID); st != core.WatchActive {
 		t.Fatalf("not resumed once evaluation works: %s", st)
 	}
 }
 
 // Revoking the owner's token family, narrowing it to drop events:watch, removing the owner, or disabling the connection
-// pauses the watch at the next tick of Run (within EnforceInterval), and Run itself does it.
+// pauses the watch in the next round (within EnforceInterval).
 func TestWatchRevocationAtTick(t *testing.T) {
 	w := newWorld(t)
 	sub := func(p core.Principal) core.SubscriptionID { return w.subscription(p, "full") }
@@ -212,7 +213,7 @@ func TestWatchRevocationAtTick(t *testing.T) {
 	w.family(&keep, core.ScopeEventsWatch)
 	c := w.mustCreate(keep, sub(keep), project42, "issue.updated")
 
-	w.watches.tick(w.ctx, w.wsp)
+	w.round()
 	for _, x := range []struct {
 		p  core.Principal
 		id core.WatchID
@@ -230,24 +231,7 @@ func TestWatchRevocationAtTick(t *testing.T) {
 		_, err := q.NarrowTokenFamily(w.ctx, json.RawMessage(`{}`), []string{core.ScopeEventsRead}, string(w.wsp), string(nar.Family))
 		return err
 	})
-	// Run, as the gateway runs it, ticks at once.
-	ctx, cancel := context.WithCancel(w.ctx)
-	done := make(chan struct{})
-	go func() { w.watches.Run(ctx, w.wsp, time.Hour); close(done) }()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		st1, _ := w.status(rev, a.ID)
-		st2, _ := w.status(nar, b.ID)
-		if st1 == core.WatchPaused && st2 == core.WatchPaused {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("Run didn't pause: %s %s", st1, st2)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	cancel()
-	<-done
+	w.round()
 	if _, r := w.status(rev, a.ID); r != core.PauseRevoked {
 		t.Fatalf("revoked: %s", r)
 	}
@@ -267,7 +251,7 @@ func TestWatchOwnerGone(t *testing.T) {
 	w := newWorld(t)
 	gone := w.user(core.UserID("usr_"+"gonegonegonegonegonegonego"), "")
 	wt := w.mustCreate(gone, w.subscription(gone, "full"), project42, "issue.updated")
-	w.watches.tick(w.ctx, w.wsp)
+	w.round()
 	if st, r := w.status(gone, wt.ID); st != core.WatchPaused || r != core.PauseMembership {
 		t.Fatalf("%s %s", st, r)
 	}
@@ -297,13 +281,13 @@ func TestFailingSourceRetryAndGrace(t *testing.T) {
 		}
 		w.sync()
 		if i == 10 {
-			w.watches.tick(w.ctx, w.wsp)
+			w.round()
 			if st, _ := w.status(p, wt.ID); st != core.WatchActive {
 				t.Fatal("paused within the grace period")
 			}
 		}
 	}
-	w.watches.tick(w.ctx, w.wsp)
+	w.round()
 	if st, r := w.status(p, wt.ID); st != core.WatchPaused || r != core.PauseSourceFailing {
 		t.Fatalf("after the grace period: %s %s", st, r)
 	}
@@ -389,13 +373,13 @@ func TestWatchPolicyUnavailableBacksOff(t *testing.T) {
 		}
 		return core.Decision{Outcome: core.OutcomeAllow, PolicyVersion: dc.PolicyVersion}
 	}
-	w.watches.tick(w.ctx, w.wsp)
+	w.round()
 	if st, _ := w.status(p, wt.ID); st != core.WatchActive {
 		t.Fatalf("an unloadable policy paused the watch: %s", st)
 	}
 	w.clock.Advance(time.Hour)
 	down = false
-	w.watches.tick(w.ctx, w.wsp)
+	w.round()
 	if st, _ := w.status(p, wt.ID); st != core.WatchActive {
 		t.Fatalf("after the policy loads: %s", st)
 	}
@@ -422,16 +406,88 @@ func TestWatchFamilyEnds(t *testing.T) {
 	idle := w.user(w.newUser(), "")
 	w.familyUntil(&idle, w.clock.Now().Add(time.Hour), nil, core.ScopeEventsWatch)
 	b := w.mustCreate(idle, w.subscription(idle, "full"), project42, "issue.updated")
-	w.watches.tick(w.ctx, w.wsp)
+	w.round()
 	if st, _ := w.status(ended, a.ID); st != core.WatchActive {
 		t.Fatal("paused before its end")
 	}
 	w.clock.Advance(2 * time.Hour)
-	w.watches.tick(w.ctx, w.wsp)
+	w.round()
 	if st, r := w.status(ended, a.ID); st != core.WatchPaused || r != core.PauseRevoked {
 		t.Fatalf("past not_after: %s %s", st, r)
 	}
 	if st, _ := w.status(idle, b.ID); st != core.WatchActive {
 		t.Fatal("an idle expiry paused the watch")
+	}
+}
+
+// In a workspace that may not be used, or of which nobody can say it may, a watch is still paused, but none resumes, and a
+// broker hears of removals only: no proposal and no renewal. What waited happens once the workspace may be used again.
+func TestWatchesOfASuspendedWorkspace(t *testing.T) {
+	broken := errors.New("no answer")
+	for name, may := range map[string]core.MayUse{
+		"suspended": func(context.Context, core.WorkspaceID) (bool, error) { return false, nil },
+		"unknown":   func(context.Context, core.WorkspaceID) (bool, error) { return true, broken },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			p := w.user(w.owner, "")
+			sub := w.subscription(p, "full")
+			w.activate(1)
+			w.denyUnder()
+			resumes, goes := w.mustCreate(p, sub, project42, "issue.updated"), w.mustCreate(p, sub, map[string]any{"project": 7}, "issue.updated")
+			w.sync()
+			w.denyUnder(w.activate(2))
+			w.round()
+			w.sync() // the brokers dropped the sources of the paused watches
+			w.denyUnder()
+			w.activate(3)
+
+			w.mayUse = may
+			sent := func() (live, removed, renewed int) {
+				w.tunnel.mu.Lock()
+				defer w.tunnel.mu.Unlock()
+				for _, c := range w.tunnel.Proposals {
+					if rec, err := brokerlocal.DecodeSource(c.GetObject()); err != nil {
+						t.Fatal(err)
+					} else if rec.Exp > 0 {
+						live++
+					} else {
+						removed++
+					}
+				}
+				return live, removed, len(w.tunnel.Renewals)
+			}
+			live, removed, renewed := sent()
+			for range 2 {
+				if _, err := w.watches.Round(w.ctx, w.wsp); name == "unknown" != errors.Is(err, broken) {
+					t.Fatalf("watches: %v", err)
+				}
+				if err := w.sources.Round(w.ctx, w.wsp); name == "unknown" != errors.Is(err, broken) {
+					t.Fatalf("sources: %v", err)
+				}
+				w.clock.Advance(2 * RenewEvery)
+			}
+			if err := w.watches.Delete(w.ctx, p, goes.ID); err != nil {
+				t.Fatal(err)
+			}
+			_ = w.sources.BrokerUp(w.ctx, w.wsp, w.tunnel.Broker, 1)
+			w.sources.Wait()
+			if st, _ := w.status(p, resumes.ID); st != core.WatchPaused {
+				t.Fatalf("the watch is %s", st)
+			}
+			if l, r, n := sent(); l != live || r < removed || n != renewed {
+				t.Fatalf("%d proposals, %d removals, %d renewals; before %d, %d, %d", l, r, n, live, removed, renewed)
+			}
+
+			w.mayUse = nil
+			w.round()
+			w.sync()
+			if st, _ := w.status(p, resumes.ID); st != core.WatchActive {
+				t.Fatalf("afterwards the watch is %s", st)
+			}
+			if l, _, _ := sent(); l != live+1 {
+				t.Fatalf("%d proposals afterwards, want %d", l, live+1)
+			}
+		})
 	}
 }

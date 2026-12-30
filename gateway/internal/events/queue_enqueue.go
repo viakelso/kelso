@@ -173,6 +173,9 @@ func (s *Queue) enqueueLocked(ctx context.Context, q *store.Queries, wsp core.Wo
 			return err
 		}
 	}
+	if s.cfg.Queued != nil {
+		store.AfterCommit(store.Join(ctx, q), func(context.Context) { s.cfg.Queued(wsp) })
+	}
 	return s.capSubscription(ctx, q, wsp, r, dek, now)
 }
 

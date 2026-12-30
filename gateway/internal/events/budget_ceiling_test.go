@@ -7,6 +7,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/catalog"
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
@@ -25,7 +26,7 @@ func TestAdmissionAtTheCeilingRate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.sources, err = NewSources(SourceConfig{Tx: w.st.WithWorkspace, Kinds: kinds, Tunnel: w.tunnel, Audit: w.audit, Clock: w.clock})
+	w.sources, err = NewSources(SourceConfig{Tx: w.st.WithWorkspace, Kinds: kinds, Tunnel: w.tunnel, Audit: w.audit, Clock: w.clock, MayUse: core.AlwaysUsable})
 	if err != nil {
 		t.Fatal(err)
 	}

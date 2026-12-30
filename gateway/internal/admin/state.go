@@ -49,7 +49,7 @@ func (a *Admin) withStates(ctx context.Context, rows []store.Connection, items [
 	}
 	var hs healthSources
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
-		hs, err = a.healthSources(ctx, q, nil)
+		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, nil)
 		return err
 	}); err != nil {
 		return err
@@ -79,12 +79,12 @@ type stateChange struct {
 // SweepConnectionStates computes every connection's state and announces each change since the last sweep with
 // connection.state.changed (13 Events). The announced state is kept on the connection (app_state) and changed only
 // from the value this sweep read, so of several gateway instances only one announces a change. A connection's first
-// state is recorded without an announcement: a client app learns it from GET /v1/connections. The serve loop runs
-// it every minute, and the admin actions that change a state (a check, a new credential or sign-in, a disable or a
+// state is recorded without an announcement: a client app learns it from GET /v1/connections. The gateway's background
+// work runs it within a minute of what may change a state, and the admin actions that change a state (a check, a new credential or sign-in, a disable or a
 // removal) run it right after over the connections they touched (stateScope). It returns how many changes it
 // announced.
-func (a *Admin) SweepConnectionStates(ctx context.Context) (int, error) {
-	return a.sweepStates(ctx, allStates)
+func (a *Admin) SweepConnectionStates(ctx context.Context, wsp core.WorkspaceID) (int, error) {
+	return a.sweepStates(ctx, wsp, allStates)
 }
 
 // stateScope is which connections a sweep looks at: every one (the serve loop), the listed ones, or a broker's.
@@ -127,12 +127,11 @@ func (s stateScope) rows(ctx context.Context, q *store.Queries, wsp string) ([]s
 }
 
 // sweepStates is SweepConnectionStates over the connections of scope.
-func (a *Admin) sweepStates(ctx context.Context, scope stateScope) (int, error) {
+func (a *Admin) sweepStates(ctx context.Context, wsp core.WorkspaceID, scope stateScope) (int, error) {
 	var changes []stateChange
-	wsp := string(a.cfg.Workspace)
-	err := a.tx(ctx, func(q *store.Queries) error {
+	err := a.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		changes = changes[:0]
-		rows, err := scope.rows(ctx, q, wsp)
+		rows, err := scope.rows(ctx, q, string(wsp))
 		if err != nil {
 			return internal(err)
 		}
@@ -144,7 +143,7 @@ func (a *Admin) sweepStates(ctx context.Context, scope stateScope) (int, error) 
 		if len(rows) == 1 {
 			one = &rows[0]
 		}
-		hs, err := a.healthSources(ctx, q, one)
+		hs, err := a.healthSources(ctx, q, wsp, one)
 		if err != nil {
 			return err
 		}
@@ -163,19 +162,19 @@ func (a *Admin) sweepStates(ctx context.Context, scope stateScope) (int, error) 
 		if len(next) == 0 {
 			return nil
 		}
-		if _, err := q.ConnectionLockAll(ctx, wsp, changed); err != nil {
+		if _, err := q.ConnectionLockAll(ctx, string(wsp), changed); err != nil {
 			return internal(err)
 		}
 		for _, ch := range next {
 			c := ch.conn
-			n, err := q.ConnectionSetAppState(ctx, string(ch.state), wsp, c.ID, c.AppState)
+			n, err := q.ConnectionSetAppState(ctx, string(ch.state), string(wsp), c.ID, c.AppState)
 			if err != nil {
 				return internal(err)
 			}
 			if n == 0 || c.AppState == nil {
 				continue // another instance announced it, or the first state, recorded silently
 			}
-			apps, err := q.AppConsentsForConnection(ctx, wsp, c.ID)
+			apps, err := q.AppConsentsForConnection(ctx, string(wsp), c.ID)
 			if err != nil {
 				return internal(err)
 			}
@@ -189,7 +188,7 @@ func (a *Admin) sweepStates(ctx context.Context, scope stateScope) (int, error) 
 	}
 	for _, ch := range changes {
 		ctx, cancel := audit.Outlive(ctx)
-		_ = a.cfg.Events.System(ctx, a.cfg.Workspace, stateAudience(ch.conn, ch.apps),
+		_ = a.cfg.Events.System(ctx, wsp, stateAudience(ch.conn, ch.apps),
 			SystemConnectionState, ch.conn.ID, map[string]any{"connection": ch.conn.ID, "label": ch.conn.Label,
 				"state": string(ch.state), "previous": ch.previous})
 		cancel()
@@ -208,7 +207,7 @@ func (a *Admin) changed(ctx context.Context, scope stateScope) {
 func (a *Admin) refreshStates(ctx context.Context, scope stateScope) {
 	ctx, cancel := audit.Outlive(ctx)
 	defer cancel()
-	if _, err := a.sweepStates(ctx, scope); err != nil && a.cfg.Log != nil {
+	if _, err := a.sweepStates(ctx, a.cfg.Workspace, scope); err != nil && a.cfg.Log != nil {
 		a.cfg.Log.Warn("connection state sweep", "err", err.Error())
 	}
 }

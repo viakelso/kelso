@@ -45,8 +45,10 @@ type Querier interface {
 	// The operator's remedy for an entry that can't be delivered: it leaves the outbox undelivered, and the stored
 	// entry comes back for the drop's own audit record.
 	DropAuditOutbox(ctx context.Context, id int64) (DropAuditOutboxRow, error)
+	DropDeadGatewayLeases(ctx context.Context) error
 	// Only a row older than age_secs, by the database's time: a younger one may belong to a workspace that is being made.
 	DropDirectoryWorkspace(ctx context.Context, workspaceID string, ageSecs float64) (int64, error)
+	EndGatewayLease(ctx context.Context, instance string) error
 	EndMembership(ctx context.Context, now time.Time, accountID string, workspaceID string, userID string) (int64, error)
 	// Ends a session's grant for one workspace (the upstream provider no longer vouches for it); the session's other
 	// grants stay.
@@ -79,6 +81,8 @@ type Querier interface {
 	// the grant not ended and unexpired, with the account's status, how the grant was given and the provenance of the
 	// passkey that admitted the session (NULL without one).
 	GetSessionForWorkspace(ctx context.Context, workspaceID string, iDHash []byte, now time.Time) (GetSessionForWorkspaceRow, error)
+	// The gateway processes that run on this database (16 Background work, gateway_leases), by the database's clock.
+	HoldGatewayLease(ctx context.Context, instance string, secs float64) error
 	InsertAccount(ctx context.Context, iD string, displayName string) (Account, error)
 	InsertAccountPasskey(ctx context.Context, arg InsertAccountPasskeyParams) (AccountPasskey, error)
 	InsertAccountSession(ctx context.Context, arg InsertAccountSessionParams) (AccountSession, error)
@@ -109,6 +113,7 @@ type Querier interface {
 	// The account's active passkeys that reach the workspace: not one whose passkey.registered for it is still in the
 	// audit outbox (PasskeyRegistrationPending).
 	ListReachingPasskeys(ctx context.Context, accountID string, workspaceID string) ([]AccountPasskey, error)
+	LiveGatewayLeases(ctx context.Context) ([]string, error)
 	// Locks the account's row for the transaction: removals of its passkeys run one at a time, so two at once can't
 	// take the last one.
 	LockAccount(ctx context.Context, id string) (string, error)

@@ -55,17 +55,26 @@ func (q *Queries) DeadLetterInsert(ctx context.Context, arg DeadLetterInsertPara
 
 const deadLetterList = `-- name: DeadLetterList :many
 SELECT workspace_id, subscription_id, event_id, type, source_id, deliveries, dead_at, expires_at FROM event_dead_letters
-WHERE workspace_id = $1 AND subscription_id = $2 AND event_id > $3
+WHERE workspace_id = $1 AND subscription_id = $2 AND event_id > $3 AND expires_at > $4
 ORDER BY event_id
-LIMIT $4
+LIMIT $5
 `
 
-func (q *Queries) DeadLetterList(ctx context.Context, workspaceID string, subscriptionID string, after string, lim int32) ([]EventDeadLetter, error) {
+type DeadLetterListParams struct {
+	WorkspaceID    string
+	SubscriptionID string
+	After          string
+	Now            time.Time
+	Lim            int32
+}
+
+func (q *Queries) DeadLetterList(ctx context.Context, arg DeadLetterListParams) ([]EventDeadLetter, error) {
 	rows, err := q.db.Query(ctx, deadLetterList,
-		workspaceID,
-		subscriptionID,
-		after,
-		lim,
+		arg.WorkspaceID,
+		arg.SubscriptionID,
+		arg.After,
+		arg.Now,
+		arg.Lim,
 	)
 	if err != nil {
 		return nil, err

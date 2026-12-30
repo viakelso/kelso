@@ -513,7 +513,7 @@ answer is kept only in the memory of the instance that rotated the token:
 ### Rotating signing keys
 
 The gateway rotates the workspace's signing keys on their schedule (token keys every 90 days, grant keys every 30, log
-keys yearly) and disables rotated-out keys when their overlap ends, both in its minute sweep, and audits each
+keys yearly) and disables rotated-out keys when their overlap ends, both in its [background work](#background-work), and audits each
 rotation (`key.rotated`). `kelso-gateway keys rotate-signing --purpose token-sign|grant-sign|log-sign|all` rotates
 on demand while the gateway runs; `--overlap 2h` lengthens the time the previous key keeps verifying (never below the
 life of what it signs), and `--revoke-previous` cuts it to nothing after a compromise
@@ -522,14 +522,20 @@ identity key rotates only with `kelso-gateway identity rotate`.
 
 ### Background work
 
-One runner in the gateway does the work that no request waits for, for every workspace of the install. So far that is
-the audit log (numbers, checkpoints, lost entries); the other jobs still run for the gateway's own workspace only.
+One runner in the gateway does the work that no request waits for, for every workspace of the install: the audit log
+(numbers, checkpoints, lost entries), watches and their sources, notifications, kept items, connection states, the care
+of keys, the index of memberships, and the removal of whatever has ended.
 
 - **Which workspaces:** those in `workspace_directory` ([29](29-workspaces-and-teams.md#the-identity-schema)), read again
   every minute and when this gateway makes a workspace. A row whose workspace doesn't exist gets no work, and goes after
   a day.
-- **When:** a job runs for a workspace when something happened there or when something is due, and otherwise about once
-  an hour. An idle workspace therefore costs next to nothing.
+- **When:** a job runs for a workspace soon after something happened there (an audit entry, an event put into a queue, a
+  broker that connected or went), when something is due, and otherwise about once an hour. What is due is the earliest
+  end the job looks after, such as an approval's, a kept file's or a source's next renewal, and is asked with one query
+  after each round. An idle workspace therefore costs next to nothing. A gateway that starts spreads the first rounds
+  over at most a minute.
+- **Being late only delays tidying.** Everything that ends (a token, an approval, a file, a dead letter) is refused or
+  left out from its end on by whoever is asked for it, whether or not a job has removed it yet.
 - **Failures stay where they are.** A job that fails or panics in one workspace, or is stopped because it took too long,
   is tried again there after a pause that grows with each failure, and the others go on. A job that doesn't stop when it
   is told to can't be ended from outside: it gives up its place, so that other workspaces are served, but its own
@@ -537,7 +543,24 @@ the audit log (numbers, checkpoints, lost entries); the other jobs still run for
   `background work doesn't stop` and counts as failing. Each failure is logged as `background work failed` with the
   job, the workspace and the number of failures in a row, and its end as `background work runs again`.
 - **Several gateways on one database** each run the jobs. A job takes a lock of the database for what it changes, so
-  nothing is done twice; for the audit log that is the lock on the log's head row.
+  nothing is done twice; for the audit log that is the lock on the log's head row. Most jobs change a row only from the
+  state they read, a notification takes a lease of its user, a kept item is claimed before it is renewed, and a source is
+  settled only as it was read: two gateways may tell its broker the same thing, which changes nothing the second time.
+- **When one of them ends,** the others find what it left. Each looks into all workspaces at once for audit entries
+  without a number every 5 s, and every 15 s for notifications that are due (an approval nobody was told of, new
+  settings, a reminder) and for interrupted approvals. A lost notification is therefore sent within about 15 s, plus the
+  time notifications always wait for more requests. A search takes one step for each workspace; how long that is with very
+  many workspaces has not been measured. Other work it left is noticed through its audit entry, or waits for
+  its due time or the hourly round.
+- **An approval belongs to the gateway that executes it.** Each running process has a random id and a lease of 30 s in
+  `gateway_leases`, by the database's clock, which it renews every 10 s and gives up when it stops. Executing an approval
+  renews the lease first and writes the id into the approval, but only if the lease still lives at that very moment. A
+  gateway without one executes nothing until it has one again, and the approval stays approved. An execution whose gateway holds no lease any more, or that names none (from a release
+  before this), becomes `unknown`: within about 45 s after a crash, and until then it shows as `executing`. If that
+  gateway was only cut off from the database, it can sign no further grant for the approval and its result is refused.
+  Stop every gateway of a release without leases before one with them starts, or its running executions are ended.
+- **A workspace that may not be used** is still tidied up, but nothing is renewed, resumed or sent for it
+  ([37](37-managed-workspaces.md#background-work-while-suspended)).
 
 **Several gateways need synchronised clocks** (NTP or the like). What ends (a session, an approval, a token, a kept file)
 is compared with the clock of the gateway that is asked. If the clocks differ, a gateway whose clock is behind still

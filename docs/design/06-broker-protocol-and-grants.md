@@ -1121,7 +1121,7 @@ itself, the code and the token are never stored), and every instance reads it, a
 the scopes asked for, so a callback that reaches another instance still reports `scopes_missing`. A denial that
 reaches an instance that didn't hand out the state is recorded provisionally: nothing checked the state there, so
 the real answer (at the instance that began the flow, or through the broker) replaces it. Beginning a flow and the
-gateway's minute sweep delete rows 10 minutes after their state expired, and a workspace has at most
+gateway's background work delete rows 10 minutes after their state expired, and a workspace has at most
 `maxOAuthStates` flows in progress. While the gateway answers for the flow, only the flow decides, pending included.
 When it has no record (`not_found`: an older gateway that kept it in one instance's memory, or a flow already swept)
 or an older gateway gave no flow, the CLI falls back on the connection, best effort: connected once it shows another

@@ -79,7 +79,7 @@ func (a *Admin) ListConnectionHealth(ctx context.Context, req gen.ListConnection
 		if rows, err = q.ConnectionList(ctx, string(a.cfg.Workspace)); err != nil {
 			return internal(err)
 		}
-		hs, err = a.healthSources(ctx, q, nil)
+		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, nil)
 		return err
 	}); err != nil {
 		return nil, err
@@ -108,7 +108,7 @@ func (a *Admin) GetConnectionHealth(ctx context.Context, req gen.GetConnectionHe
 	}
 	var hs healthSources
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
-		hs, err = a.healthSources(ctx, q, &c)
+		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, &c)
 		return err
 	}); err != nil {
 		return nil, err
@@ -135,9 +135,9 @@ type healthSources struct {
 // maxHealthBrokers bounds the brokers read; a workspace has a handful.
 const maxHealthBrokers = 1000
 
-// healthSources reads the sources of every connection's report, or of one's (one != nil).
-func (a *Admin) healthSources(ctx context.Context, q *store.Queries, one *store.Connection) (healthSources, error) {
-	wsp := string(a.cfg.Workspace)
+// healthSources reads the sources of the report of every connection of in, or of one's (one != nil).
+func (a *Admin) healthSources(ctx context.Context, q *store.Queries, in core.WorkspaceID, one *store.Connection) (healthSources, error) {
+	wsp := string(in)
 	hs := healthSources{activity: map[string]store.ConnectionActivity{}, watches: map[string]store.ConnectionWatchSummaryRow{},
 		brokers: map[string]store.Broker{}, online: map[core.BrokerID]bool{}}
 	var con *string
@@ -171,10 +171,10 @@ func (a *Admin) healthSources(ctx context.Context, q *store.Queries, one *store.
 	for _, b := range bs {
 		hs.brokers[b.ID] = b
 	}
-	for _, id := range a.cfg.Hub.Connected(a.cfg.Workspace) {
+	for _, id := range a.cfg.Hub.Connected(in) {
 		hs.online[id] = true
 	}
-	if hs.sharedPerson, err = a.sharedPersonAllowed(ctx, q); err != nil {
+	if hs.sharedPerson, err = a.sharedPersonAllowed(ctx, q, in); err != nil {
 		return hs, err
 	}
 	return hs, nil
@@ -225,7 +225,7 @@ func (hs healthSources) input(a *Admin, c store.Connection, now time.Time) healt
 			in.refused = a.cfg.Hub.Refused(a.cfg.Workspace, core.BrokerID(*c.BrokerID))
 		}
 		if mcp := a.ownMCPSlot(c); mcp != "" {
-			mgmt, _ := a.cfg.Hub.Management(a.cfg.Workspace, core.BrokerID(*c.BrokerID))
+			mgmt, _ := a.cfg.Hub.Management(core.WorkspaceID(c.WorkspaceID), core.BrokerID(*c.BrokerID))
 			holds := func(slot string) bool {
 				return slices.ContainsFunc(mgmt.Credentials[c.ID], func(s tunnelhub.CredentialSlot) bool { return s.Slot == slot })
 			}

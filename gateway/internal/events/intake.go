@@ -915,22 +915,6 @@ func (in *Intake) Prune(ctx context.Context, wsp core.WorkspaceID) (int64, error
 	return n, err
 }
 
-// Run prunes the batch dedupe records every hour until ctx ends.
-func (in *Intake) Run(ctx context.Context, wsp core.WorkspaceID) {
-	tick := time.NewTicker(time.Hour)
-	defer tick.Stop()
-	for {
-		if _, err := in.Prune(ctx, wsp); err != nil && ctx.Err() == nil {
-			in.cfg.Log.WarnContext(ctx, "watch batch prune", "err", err.Error())
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-	}
-}
-
 // reissue copies withheld values under fresh ids and returns the renaming (old id to new).
 func reissue(vals []screen.WithheldValue) ([]screen.WithheldValue, map[string]string, error) {
 	out := make([]screen.WithheldValue, len(vals))

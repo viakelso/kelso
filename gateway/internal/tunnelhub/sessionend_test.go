@@ -337,3 +337,30 @@ func TestCancelledUploadsReleaseTheWindow(t *testing.T) {
 type zeros struct{}
 
 func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+// The jobs that wait for a workspace's broker hear when one connects and when it goes.
+func TestPresenceIsTold(t *testing.T) {
+	told := make(chan core.WorkspaceID, 8)
+	w := newWorld(t, func(c *tunnelhub.Config) { c.Presence = func(wsp core.WorkspaceID) { told <- wsp } })
+	b := newBroker(t)
+	w.join(b)
+	next := func(when string) {
+		t.Helper()
+		select {
+		case wsp := <-told:
+			if wsp != w.wsp {
+				t.Fatalf("%s: told %s", when, wsp)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: not told", when)
+		}
+	}
+	s := w.session(b)
+	next("connected")
+	if len(told) != 0 {
+		t.Fatal("told that it went while it is there")
+	}
+	_ = s.CloseRequest()
+	_ = s.CloseResponse()
+	next("gone")
+}

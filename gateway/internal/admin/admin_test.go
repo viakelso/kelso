@@ -1752,11 +1752,11 @@ func TestOAuthFlowOutcomeForItsBeginner(t *testing.T) {
 	if s, err := status(w.as(), "work", flow); err != nil || s.Status != "expired" {
 		t.Errorf("expired: %+v %v", s, err)
 	}
-	if n, err := w.admin.SweepOAuthFlows(w.ctx); err != nil || n != 0 {
+	if n, err := w.admin.SweepOAuthFlows(w.ctx, w.wsp); err != nil || n != 0 {
 		t.Errorf("swept %d before the outcome's time: %v", n, err)
 	}
 	w.clock.Advance(admin.OAuthStateTTL)
-	if n, err := w.admin.SweepOAuthFlows(w.ctx); err != nil || n != 4 {
+	if n, err := w.admin.SweepOAuthFlows(w.ctx, w.wsp); err != nil || n != 4 {
 		t.Errorf("sweep: %d %v", n, err)
 	}
 	if _, err := status(w.as(), "work", flow); kelso.CodeOf(err) != problem.NotFound {
