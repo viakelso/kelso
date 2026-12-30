@@ -266,6 +266,11 @@ func cmdKeysPruneRoot(ctx context.Context, args []string, now time.Time, stdout,
 	}
 	switch {
 	case len(retire) == 0:
+		if !*dry { // a change that was interrupted may have left retired versions beside the keyring
+			if err := h.kr.Retire(ctx, keywrap.WorkspaceDeployment, keywrap.PurposeRoot, nil); err != nil {
+				return err
+			}
+		}
 		fmt.Fprintln(stdout, "nothing to retire")
 		return nil
 	case *dry:

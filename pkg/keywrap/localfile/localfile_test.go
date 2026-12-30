@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -573,4 +575,161 @@ func TestEventPurposes(t *testing.T) {
 	if _, err := k.Wrap(ctx, c, dek, nil); err == nil {
 		t.Fatal("an event-cursor key wrapped a key")
 	}
+}
+
+const crashEnv = "KELSO_TEST_KEYRING_CRASH"
+
+// TestCrashHelper is the process that dies in TestRemovedKeysLeaveNoLeftover. On its own it does nothing.
+func TestCrashHelper(t *testing.T) {
+	where, path, _ := strings.Cut(os.Getenv(crashEnv), ":")
+	if where == "" {
+		t.Skip("run by TestRemovedKeysLeaveNoLeftover")
+	}
+	die := func() {
+		if p, err := os.FindProcess(os.Getpid()); err == nil {
+			_ = p.Kill()
+		}
+		select {}
+	}
+	k, err := localfile.New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if where == "half-written" {
+		localfile.SetWrite(k, func(f *os.File, b []byte) (int, error) {
+			_, _ = f.Write(b[:len(b)*9/10])
+			die()
+			return 0, nil
+		})
+	} else {
+		localfile.SetBeforeRename(k, func() error { die(); return nil })
+	}
+	_, _ = k.Rotate(ctx, "wsp_01", keywrap.PurposeRoot)
+}
+
+// A process that dies while it replaces the keyring leaves a file with every key beside it. Whoever removes a key after
+// that expects it to be gone, so the file goes too, or the removal fails and can be repeated.
+func TestRemovedKeysLeaveNoLeftover(t *testing.T) {
+	removals := map[string]func(k *localfile.Keyring, old keywrap.KeyRef) error{
+		"prune": func(k *localfile.Keyring, old keywrap.KeyRef) error {
+			_, err := k.Prune(ctx, "wsp_01", keywrap.PurposeRoot)
+			return err
+		},
+		"retire": func(k *localfile.Keyring, old keywrap.KeyRef) error {
+			return k.Retire(ctx, "wsp_01", keywrap.PurposeRoot, []uint32{old.Version})
+		},
+		"delete a workspace": func(k *localfile.Keyring, _ keywrap.KeyRef) error { return k.ScheduleDestroy(ctx, "wsp_01", 0) },
+	}
+	for name, remove := range removals {
+		for _, where := range []string{"before-rename", "half-written"} {
+			t.Run(name+" "+where, func(t *testing.T) {
+				k, path := newRing(t)
+				old, err := k.Rotate(ctx, "wsp_01", keywrap.PurposeRoot)
+				if err != nil {
+					t.Fatal(err)
+				}
+				secret := onlySecret(t, path)
+				crash(t, where, path)
+				if got := holders(t, path, secret); len(got) != 2 {
+					t.Fatalf("the old key is in %v, want the keyring and what the crash left", got)
+				}
+				// Files that only look alike, and what a link points at, aren't the keyring's to remove.
+				target := filepath.Join(t.TempDir(), "target")
+				for _, p := range []string{target, path + ".notes.tmp", path + ".00112233445566.tmp"} {
+					if err := os.WriteFile(p, []byte("keep"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Symlink(target, path+".aabbccddeeff.tmp"); err != nil {
+					t.Fatal(err)
+				}
+				if k, err = localfile.New(path); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := k.Rotate(ctx, "wsp_01", keywrap.PurposeRoot); err != nil {
+					t.Fatal(err)
+				}
+				// One that can't be removed: an error, and the key stays so that the removal can be repeated.
+				blocked := path + ".ffeeddccbbaa.tmp"
+				if err := os.MkdirAll(filepath.Join(blocked, "x"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := remove(k, old); err == nil {
+					t.Fatal("a leftover that can't be removed isn't reported")
+				}
+				if !slices.Contains(k.Versions("wsp_01", keywrap.PurposeRoot), old) {
+					t.Fatal("the key is gone though its removal failed")
+				}
+				if err := os.RemoveAll(blocked); err != nil {
+					t.Fatal(err)
+				}
+				if err := remove(k, old); err != nil {
+					t.Fatal(err)
+				}
+				if got := holders(t, path, secret); len(got) != 0 {
+					t.Fatalf("the removed key is still in %v", got)
+				}
+				if got := entries(t, filepath.Dir(path)); len(got) != 3 {
+					t.Fatalf("left: %v, want the keyring and the two files that aren't its own", got)
+				}
+				if _, err := os.Stat(target); err != nil {
+					t.Fatalf("a link was followed: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// A key retired before a release that removes leftovers may still be in one, with nothing left to retire.
+func TestRetireNothingRemovesLeftovers(t *testing.T) {
+	k, path := newRing(t)
+	if _, err := k.Rotate(ctx, "wsp_01", keywrap.PurposeRoot); err != nil {
+		t.Fatal(err)
+	}
+	crash(t, "before-rename", path)
+	if err := k.Retire(ctx, "wsp_01", keywrap.PurposeRoot, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := entries(t, filepath.Dir(path)); len(got) != 1 {
+		t.Fatalf("left: %v, want the keyring alone", got)
+	}
+}
+
+// crash lets another process die while it adds a key to the keyring.
+func crash(t *testing.T, where, path string) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCrashHelper$") //nolint:gosec // this test binary
+	cmd.Env = append(os.Environ(), crashEnv+"="+where+":"+path)
+	if err := cmd.Run(); err == nil {
+		t.Fatal("the helper didn't die")
+	}
+}
+
+// onlySecret returns the encoded secret of a keyring with one key.
+func onlySecret(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ring struct {
+		Keys []struct {
+			Secret string `json:"secret"`
+		} `json:"keys"`
+	}
+	if err := json.Unmarshal(b, &ring); err != nil || len(ring.Keys) != 1 || ring.Keys[0].Secret == "" {
+		t.Fatalf("keyring: %v", err)
+	}
+	return []byte(ring.Keys[0].Secret)
+}
+
+// holders names the files beside the keyring, itself included, that hold secret.
+func holders(t *testing.T, path string, secret []byte) (names []string) {
+	t.Helper()
+	for _, n := range entries(t, filepath.Dir(path)) {
+		if b, err := os.ReadFile(filepath.Join(filepath.Dir(path), n)); err == nil && bytes.Contains(b, secret) {
+			names = append(names, n)
+		}
+	}
+	return names
 }

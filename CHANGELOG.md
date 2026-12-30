@@ -61,3 +61,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - The installer never installs a downloaded release unverified: `--insecure-skip-verify` takes only a `file://` release.
 - Support for a proxy that passes the client's address with the PROXY protocol.
 - Reproducible builds, signed releases, and rotation of the signing, encryption and MAC keys.
+- A command that died while it changed the gateway's keyring could leave a file `keyring.json.<12 hex digits>.tmp` with
+  every key of that time in the state directory, also after a key was retired. `kelso-gateway keys prune-root` now
+  removes such files, also when it has nothing to retire, and fails if it can't. On an existing installation run it
+  once, with the gateway stopped. If there was such a file, copies of the state directory may hold it too: delete the
+  ones you no longer need.
