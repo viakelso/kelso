@@ -548,6 +548,9 @@ type Querier interface {
 	DisableExpiredWorkspaceKeys(ctx context.Context, workspaceID string, now time.Time) ([]WorkspaceKey, error)
 	DisableKeyMaterial(ctx context.Context, workspaceID string) (int64, error)
 	DisableWorkspaceKey(ctx context.Context, workspaceID string, iD string) (int64, error)
+	// behind so many records there may be more
+	// The earlier of the gateway's time and the database's: what can't be undone waits until both have come that far.
+	EarlierClock(ctx context.Context, now time.Time, workspaceID string) (time.Time, error)
 	EnsureAuditHead(ctx context.Context, workspaceID string, genesis []byte) error
 	// Drops the body and salt of one sequenced entry; the commitment, leaf and chain stay (12 Erasure).
 	EraseAuditEntry(ctx context.Context, arg EraseAuditEntryParams) (int64, error)
@@ -993,10 +996,11 @@ type Querier interface {
 	// Forgets the workspace's actor tokens that expired before @before, a time of the database's clock. Rows another
 	// exchange is deleting are skipped, so exchanges never wait for each other here.
 	PruneActorJTIs(ctx context.Context, workspaceID string, before time.Time) error
-	// Drops bodies and salts of sequenced entries older than the retention cut-off, up to max_seq (entries a signed
-	// checkpoint covers). An app.keys_seen entry goes only once a later app.keys_seen of the same app was written before
-	// keys_before: an app's current key set, and one replaced too recently for decisions signed with it to be older than
-	// the cut-off, stay (35 Audit).
+	// Drops bodies and salts of the oldest lim sequenced entries older than the retention cut-off, up to max_seq (entries a
+	// signed checkpoint covers). What a younger decision may rest on stays: every passkey.registered entry, since nothing in
+	// the log says when its passkey was last used, and an app.keys_seen entry until a later one of the same app was written
+	// before keys_before (35 Audit). Nothing goes when only a few records of earlier prunings would: each pruning writes
+	// one, so a quiet log would never come to rest.
 	PruneAuditEntries(ctx context.Context, arg PruneAuditEntriesParams) (int64, error)
 	// The markers no outbox row can need again: their entry left the outbox (outbox_id below the oldest pending one,
 	// @below), delivered before @before.

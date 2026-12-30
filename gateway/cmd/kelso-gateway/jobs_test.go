@@ -101,6 +101,11 @@ var allWork = []work{
 	{job: "watch batches", seed: `INSERT INTO write_marks (workspace_id, connection_id, subject_key, call_id, root_principal_id, client, via_kind, executed_at, expires_at)
 			VALUES ('@w', 'con_live', '\x00', 'call_a', '@u', 'c', 'agent', now(), '@end')`,
 		left: `SELECT count(*) FROM write_marks WHERE workspace_id = $1`, due: "write_marks.expires_at"},
+	{job: "audit retention", seed: `INSERT INTO audit_entries (workspace_id, id, kind, seq, prev_hash, sequenced_at, body, entry, salt, commit_hash, leaf_hash, created_at)
+			VALUES ('@w', 'aud_old', 'call', 1000000, '\x00', now(), '{}', '{}', '\x00', '\x00', '\x00', now() - interval '402 days'),
+				('@w', 'aud_young', 'call', 1000001, '\x00', now(), '{}', '{}', '\x00', '\x00', '\x00', now() - interval '399 days');
+			INSERT INTO audit_checkpoints (workspace_id, id, tree_size, root_hash, signed_note) VALUES ('@w', 'ckp_a', 1000001, '\x00', '')`,
+		left: `SELECT 2 - count(*) FROM audit_entries WHERE workspace_id = $1 AND (id = 'aud_old' AND salt IS NULL OR id = 'aud_young' AND salt IS NOT NULL)`},
 	{job: "delivery markers", seed: `INSERT INTO audit_outbox_delivered (workspace_id, outbox_id, delivered_at) VALUES ('@w', -1, now() - interval '1 year')`,
 		left: `SELECT count(*) FROM audit_outbox_delivered WHERE workspace_id = $1 AND outbox_id = -1`},
 }
@@ -176,6 +181,23 @@ func TestEveryJobServesEveryWorkspace(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The operator's "keep" prunes nothing, however old it is.
+func TestAuditRetentionKeep(t *testing.T) {
+	home, _, _ := newSides(t, func(f *serveFlags) { f.auditRetentionDays = 0 })
+	fix, wsp := team.New(t, home.db), string(home.cfg.Workspace)
+	w := allWork[slices.IndexFunc(allWork, func(w work) bool { return w.job == "audit retention" })]
+	for _, stmt := range strings.Split(strings.ReplaceAll(w.seed, "@w", wsp), ";\n") {
+		fix.Exec(stmt)
+	}
+	all := home.backgroundJobs(home.audit)
+	if _, err := all[slices.IndexFunc(all, func(j jobs.Job) bool { return j.Name == w.job })].Run(t.Context(), home.cfg.Workspace); err != nil {
+		t.Fatal(err)
+	}
+	if n := fix.Count(`SELECT count(*) FROM audit_entries WHERE workspace_id = $1 AND pruned_at IS NOT NULL`, wsp); n != 0 {
+		t.Errorf("%d entries pruned", n)
 	}
 }
 

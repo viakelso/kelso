@@ -116,6 +116,7 @@ type serveFlags struct {
 	checkTimeout           time.Duration // how long Check now waits for the broker's probe (admin.Config.CheckTimeout)
 	trustPermissionTTL     time.Duration // how long an author's looked-up push access is kept (taint.PermissionCache)
 	idempotencyRetention   time.Duration // how long an Idempotency-Key is kept (idempotency.Keys)
+	auditRetentionDays     int           // how long the audit log keeps the content of its entries, 0 for ever (audit.Log.PruneBefore)
 	applyTimeout           time.Duration // how long applying a confirmed change set may take (changeset.Config.ApplyTimeout)
 	diffTimeout            time.Duration // how long working out a proposed item's diff may take (changeset.Config.DiffTimeout)
 	notifyTune             notifyTuning  // tests only
@@ -230,6 +231,9 @@ func cmdServe(ctx context.Context, args []string, _, stderr io.Writer) error {
 	fs.DurationVar(&f.idempotencyRetention, "idempotency-retention", idemKeep,
 		"how long the gateway keeps an Idempotency-Key once its request's outcome is final, default 168h (7 days), at least 10m: "+
 			"until then a retry sends nothing again and the key can be looked up (KELSO_IDEMPOTENCY_RETENTION)")
+	auditKeep := fs.String("audit-retention", env("KELSO_AUDIT_RETENTION", strconv.Itoa(audit.DefaultRetentionDays)),
+		"how many days the audit log keeps the content of its entries, default 400, at least 35, or \"keep\" for ever; what "+
+			"is dropped never comes back (KELSO_AUDIT_RETENTION)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -238,6 +242,14 @@ func cmdServe(ctx context.Context, args []string, _, stderr io.Writer) error {
 	}
 	if err := idempotency.CheckRetention(f.idempotencyRetention); err != nil {
 		return fmt.Errorf("--idempotency-retention %w", err)
+	}
+	if *auditKeep != "keep" {
+		days, err := strconv.Atoi(*auditKeep)
+		if err != nil || days < audit.MinRetentionDays || days > maxRetentionDays {
+			return fmt.Errorf("--audit-retention (KELSO_AUDIT_RETENTION) %q: a number of days from %d to %d, or keep",
+				*auditKeep, audit.MinRetentionDays, maxRetentionDays)
+		}
+		f.auditRetentionDays = days
 	}
 	if f.trustPermissionTTL <= 0 {
 		return fmt.Errorf("--trust-permission-ttl %s: more than 0", f.trustPermissionTTL)
@@ -286,6 +298,9 @@ func cmdServe(ctx context.Context, args []string, _, stderr io.Writer) error {
 	return g.serve(ctx, f)
 }
 
+// maxRetentionDays is a number of days that no date leaves its range by.
+const maxRetentionDays = 36500
+
 // gateway is an assembled gateway.
 type gateway struct {
 	cfg      config
@@ -299,6 +314,7 @@ type gateway struct {
 	bound    system.BoundKeys
 	hub      *tunnelhub.Hub
 	audit    *audit.Log
+	keepDays int            // how long the log keeps the content of its entries, 0 for ever
 	jobs     *jobs.Runner   // the background work of every workspace
 	mayUse   core.MayUse    // whether background work may use a workspace
 	keys     *keys.Manager  // ExpireRetired in the sweep
@@ -468,6 +484,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if err != nil {
 		return err
 	}
+	g.keepDays = f.auditRetentionDays
 	g.mayUse = core.AlwaysUsable
 	mayUse := func(ctx context.Context, wsp core.WorkspaceID) (bool, error) { return g.mayUse(ctx, wsp) }
 	wakeNotify := func(wsp core.WorkspaceID) { g.jobs.Wake(notifyJob, wsp) }

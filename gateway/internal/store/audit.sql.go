@@ -22,6 +22,20 @@ func (q *Queries) CountUnsequencedAuditEntries(ctx context.Context, workspaceID 
 	return count, err
 }
 
+const earlierClock = `-- name: EarlierClock :one
+
+SELECT least($1::timestamptz, now())::timestamptz AS at FROM workspaces WHERE workspace_id = $2
+`
+
+// behind so many records there may be more
+// The earlier of the gateway's time and the database's: what can't be undone waits until both have come that far.
+func (q *Queries) EarlierClock(ctx context.Context, now time.Time, workspaceID string) (time.Time, error) {
+	row := q.db.QueryRow(ctx, earlierClock, now, workspaceID)
+	var at time.Time
+	err := row.Scan(&at)
+	return at, err
+}
+
 const ensureAuditHead = `-- name: EnsureAuditHead :exec
 INSERT INTO audit_heads (workspace_id, seq, prev_hash, tree_size)
 VALUES ($1, 0, $2, 0)
@@ -714,32 +728,44 @@ func (q *Queries) LockAuditHead(ctx context.Context, workspaceID string) (AuditH
 }
 
 const pruneAuditEntries = `-- name: PruneAuditEntries :execrows
-UPDATE audit_entries a
+WITH old AS (
+  SELECT a.id, a.entry ->> 'event' AS event FROM audit_entries a
+  WHERE a.workspace_id = $2 AND a.seq IS NOT NULL AND a.seq <= $4 AND a.created_at < $5
+    AND a.salt IS NOT NULL
+    AND (a.kind <> 'auth' OR a.entry ->> 'event' IS DISTINCT FROM 'passkey.registered')
+    AND (a.kind <> 'admin' OR a.entry ->> 'event' IS DISTINCT FROM 'app.keys_seen' OR EXISTS (
+      SELECT 1 FROM audit_entries n
+      WHERE n.workspace_id = a.workspace_id AND n.kind = 'admin' AND n.entry ->> 'event' = 'app.keys_seen'
+        AND n.entry ->> 'app' = a.entry ->> 'app' AND n.seq > a.seq AND n.created_at < $6))
+  ORDER BY a.created_at, a.id
+  LIMIT $3)
+UPDATE audit_entries e
 SET body = NULL, entry = NULL, salt = NULL, pruned_at = $1
-WHERE a.workspace_id = $2 AND a.seq IS NOT NULL AND a.seq <= $3 AND a.created_at < $4
-  AND a.salt IS NOT NULL
-  AND (a.kind <> 'admin' OR a.entry ->> 'event' IS DISTINCT FROM 'app.keys_seen' OR EXISTS (
-    SELECT 1 FROM audit_entries n
-    WHERE n.workspace_id = a.workspace_id AND n.kind = 'admin' AND n.entry ->> 'event' = 'app.keys_seen'
-      AND n.entry ->> 'app' = a.entry ->> 'app' AND n.seq > a.seq AND n.created_at < $5))
+FROM old
+WHERE e.workspace_id = $2 AND e.id = old.id AND e.salt IS NOT NULL
+  AND (EXISTS (SELECT 1 FROM old o WHERE o.event IS DISTINCT FROM 'audit.pruned')
+    OR (SELECT count(*) FROM old) = $3)
 `
 
 type PruneAuditEntriesParams struct {
 	PrunedAt    *time.Time
 	WorkspaceID string
+	Lim         interface{}
 	MaxSeq      *int64
 	Before      time.Time
 	KeysBefore  time.Time
 }
 
-// Drops bodies and salts of sequenced entries older than the retention cut-off, up to max_seq (entries a signed
-// checkpoint covers). An app.keys_seen entry goes only once a later app.keys_seen of the same app was written before
-// keys_before: an app's current key set, and one replaced too recently for decisions signed with it to be older than
-// the cut-off, stay (35 Audit).
+// Drops bodies and salts of the oldest lim sequenced entries older than the retention cut-off, up to max_seq (entries a
+// signed checkpoint covers). What a younger decision may rest on stays: every passkey.registered entry, since nothing in
+// the log says when its passkey was last used, and an app.keys_seen entry until a later one of the same app was written
+// before keys_before (35 Audit). Nothing goes when only a few records of earlier prunings would: each pruning writes
+// one, so a quiet log would never come to rest.
 func (q *Queries) PruneAuditEntries(ctx context.Context, arg PruneAuditEntriesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneAuditEntries,
 		arg.PrunedAt,
 		arg.WorkspaceID,
+		arg.Lim,
 		arg.MaxSeq,
 		arg.Before,
 		arg.KeysBefore,

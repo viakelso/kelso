@@ -62,6 +62,7 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 	}
 	remote := func(j jobs.Job) jobs.Job { j.Limit, j.Timeout = 4, slow; return j }
 	var ensured sync.Map // the workspaces whose keys were completed since the start
+	var pruned sync.Map  // by workspace, the cut-off its log was last pruned to: searching it again would find nothing
 	return []jobs.Job{
 		logRounds(l),
 		{Name: "watches", Active: true, Delay: events.EnforceInterval, MaxPause: events.EnforceInterval, Limit: 2, Timeout: slow,
@@ -132,6 +133,27 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 			}
 			return g.nextDue(ctx, wsp, dues{"workspace_keys.retire_after": 0, "key_rewrap_jobs.retire_after": 0})
 		}}),
+		{Name: "audit retention", Delay: sweep, Limit: 1, Timeout: slow, Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+			if g.keepDays == 0 {
+				return 0, nil
+			}
+			before, err := l.PruneBefore(ctx, wsp, g.keepDays)
+			if err != nil {
+				return 0, err
+			}
+			if done, ok := pruned.Load(wsp); ok && before.Equal(done.(time.Time)) {
+				return 0, nil
+			}
+			n, err := l.Prune(ctx, wsp, before)
+			if n > 0 {
+				g.log.Info("old audit entries pruned", "workspace", string(wsp), "count", n)
+			}
+			if err != nil {
+				return 0, err
+			}
+			pruned.Store(wsp, before)
+			return 0, nil
+		}},
 		local("memberships", sweep, nil, g.reconcileMembers),
 		local("read taints", time.Hour, dues{"read_taints.expires_at": 0},
 			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.taint.Sweep(ctx, wsp); return err }),

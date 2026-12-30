@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -203,13 +204,53 @@ func erasable(body []byte) bool {
 	return true
 }
 
+// Retention of an entry's body in days (12 Retention). An approval may wait for 30 days, the longest a policy allows, and
+// whoever decides it, and whoever checks the decision, needs the entries that led to it. The other five are for the call
+// that follows and for clocks that differ.
+const (
+	DefaultRetentionDays = 400
+	MinRetentionDays     = 35
+)
+
+// pruneBatch is how many entries one transaction prunes, so that a log pruned for the first time doesn't hold its rows
+// for long, and what is done stays done when the round's time is over.
+var pruneBatch int32 = 5000
+
+// PruneBefore is the cut-off of now: the start of the day (UTC) that is so many days ago. So a log is pruned once a day, with
+// one record for it, by however many gateways. A gateway whose clock is ahead of the database's prunes nothing early.
+func (l *Log) PruneBefore(ctx context.Context, wsp core.WorkspaceID, days int) (time.Time, error) {
+	var at time.Time
+	err := l.st.WithWorkspace(ctx, wsp, func(q *store.Queries) (err error) {
+		at, err = q.EarlierClock(ctx, l.now(), string(wsp))
+		return err
+	})
+	if err != nil {
+		return time.Time{}, fmt.Errorf("audit: prune: %w", err)
+	}
+	return at.UTC().Truncate(24*time.Hour).AddDate(0, 0, -days), nil
+}
+
 // Prune drops the bodies and salts of entries created before the retention cut-off that a signed checkpoint
-// covers (12 Retention): commitments, leaves and the chain stay, so every checkpoint still verifies. An app's
-// app.keys_seen entry is kept until another set of the app was logged AppKeysGrace before the cut-off, so a decision
-// within retention keeps the entry its key rests on (35 Audit); the app's newest entry always stays. It records a
-// system entry (audit.pruned, with up_to_seq) and returns the count. The caller enforces the workspace's retention
-// minimum: Prune trusts before.
+// covers (12 Retention): commitments, leaves and the chain stay, so every checkpoint still verifies. What a decision
+// within retention may rest on is kept: every passkey.registered entry, and an app's app.keys_seen entry until another
+// set of the app was logged AppKeysGrace before the cut-off (35 Audit); the app's newest entry always stays. Each batch
+// records a system entry (audit.pruned, with up_to_seq) in its transaction. It returns the count, also with an error.
+// The caller enforces the retention: Prune trusts before.
 func (l *Log) Prune(ctx context.Context, wsp core.WorkspaceID, before time.Time) (int64, error) {
+	var all int64
+	for {
+		n, err := l.pruneSome(ctx, wsp, before)
+		if err != nil {
+			return all, err
+		}
+		if n == 0 {
+			return all, nil
+		}
+		all += n
+	}
+}
+
+func (l *Log) pruneSome(ctx context.Context, wsp core.WorkspaceID, before time.Time) (int64, error) {
 	var n int64
 	now := l.now()
 	err := l.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
@@ -222,7 +263,7 @@ func (l *Log) Prune(ctx context.Context, wsp core.WorkspaceID, before time.Time)
 		}
 		size := last.TreeSize
 		n, err = q.PruneAuditEntries(ctx, store.PruneAuditEntriesParams{PrunedAt: &now, WorkspaceID: string(wsp),
-			MaxSeq: &size, Before: before, KeysBefore: before.Add(-l.cfg.AppKeysGrace)})
+			MaxSeq: &size, Before: before, KeysBefore: before.Add(-l.cfg.AppKeysGrace), Lim: pruneBatch})
 		if err != nil {
 			return fmt.Errorf("audit: prune: %w", err)
 		}
@@ -232,7 +273,10 @@ func (l *Log) Prune(ctx context.Context, wsp core.WorkspaceID, before time.Time)
 		return l.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditSystem, Event: EventPruned, Time: now,
 			Fields: map[string]any{"pruned": n, "before": before.UTC().Format(time.RFC3339Nano), tlog.MemberUpToSeq: size}})
 	})
-	return n, err
+	if err != nil {
+		return 0, err // rolled back
+	}
+	return n, nil
 }
 
 // InclusionProof implements core.AuditReader.
@@ -430,9 +474,36 @@ func ApprovalBundle(wsp core.WorkspaceID, ev core.ApprovalEvidence) tlog.Approva
 	return b
 }
 
+// ErrRemovalUncovered is returned by Export when entries were pruned or erased and no checkpoint covers the record of it yet.
+var ErrRemovalUncovered = errors.New("audit: entries were pruned or erased a moment ago, and no signed checkpoint covers the record of it yet; the running gateway signs one within a minute or two, so try again then")
+
+// exportWait is how long an export goes on for that checkpoint, two checkpoint intervals, and exportPoll how often it looks.
+var (
+	exportWait = 2 * DefaultCheckpointInterval
+	exportPoll = time.Second
+)
+
+// catchUp bounds how long a reader of the log goes on past the end it had at first, to find the records of what was removed
+// meanwhile. The time it took to read up to there doesn't count. What it reads then may show more removals, so a log that
+// keeps changing would otherwise never let it end.
+type catchUp struct{ until time.Time }
+
+func (c *catchUp) next() error {
+	if c.until.IsZero() {
+		c.until = time.Now().Add(exportWait)
+	} else if time.Now().After(c.until) {
+		return ErrRemovalUncovered
+	}
+	return nil
+}
+
 // Export writes the log from fromSeq (0 = the first entry) to the latest checkpoint in the export format of
 // pkg/tlog (12 Export), each checkpoint right after the entry it covers, so the export ends with the checkpoint
 // covering its last entry. It returns the last sequence number written (0 when nothing is covered yet).
+//
+// Entries may be pruned or erased just before it runs or while it does. The record of it is then after that checkpoint, and
+// without the record the export looks like a log somebody removed entries from. So it goes on to a checkpoint that covers
+// the record, for a limited time; if none comes it fails with ErrRemovalUncovered.
 func (l *Log) Export(ctx context.Context, wsp core.WorkspaceID, w io.Writer, fromSeq uint64) (uint64, error) {
 	from := max(fromSeq, 1)
 	ew := tlog.NewExportWriter(w)
@@ -466,7 +537,28 @@ func (l *Log) Export(ctx context.Context, wsp core.WorkspaceID, w io.Writer, fro
 	if err != nil || last < from {
 		return 0, err
 	}
-	for next := from; next <= last; {
+	var removals tlog.Removals
+	var late catchUp
+	for next := from; next <= last || removals.Unresolved(); {
+		if next > last {
+			if err := late.next(); err != nil {
+				return 0, err
+			}
+			c, err := l.Checkpoint(ctx, wsp)
+			if err != nil {
+				return 0, err
+			}
+			if c.TreeSize > last {
+				last = c.TreeSize
+				continue
+			}
+			select {
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			case <-time.After(exportPoll):
+			}
+			continue
+		}
 		end := min(last, next+pageSize-1)
 		err := l.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 			rows, err := q.ListAuditEntryRange(ctx, string(wsp), i64p(next), i64p(end), pageSize)
@@ -482,9 +574,11 @@ func (l *Log) Export(ctx context.Context, wsp core.WorkspaceID, w io.Writer, fro
 				bySize[c.TreeSize] = append(bySize[c.TreeSize], c)
 			}
 			for _, r := range rows {
-				if err := ew.Entry(tlogRecord(toRecord(r))); err != nil {
+				rec := tlogRecord(toRecord(r))
+				if err := ew.Entry(rec); err != nil {
 					return err
 				}
+				removals.Note(rec)
 				for _, c := range bySize[*r.Seq] {
 					cc, err := toCheckpoint(ctx, q, l.Origin(wsp), c)
 					if err != nil {

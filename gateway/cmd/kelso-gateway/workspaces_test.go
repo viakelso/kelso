@@ -65,7 +65,7 @@ func newSides(t *testing.T, mod ...func(*serveFlags)) (home, other *side, op *fa
 	t.Setenv("KELSO_STATE_DIR", dir)
 	cli(t, "init", "--origin", gwOrigin, "--owner-handle", "alice")
 	ctx, log := t.Context(), slog.New(slog.DiscardHandler)
-	f := serveFlags{dir: dir, listen: "127.0.0.1:0", unboundSessions: true}
+	f := serveFlags{dir: dir, listen: "127.0.0.1:0", unboundSessions: true, auditRetentionDays: 400}
 	for _, m := range mod {
 		m(&f)
 	}
