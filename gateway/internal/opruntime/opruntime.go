@@ -82,6 +82,16 @@ type CursorKeys interface {
 	CursorKeyVersion(ctx context.Context, wsp core.WorkspaceID, version uint32) ([]byte, error)
 }
 
+// ContentTagKeys returns the keys of kit.ContentTagger, derived from the workspace MAC key and never those of
+// CursorKeys; they must never be stored.
+type ContentTagKeys interface {
+	// ContentTagKey returns the key new tags are made with.
+	ContentTagKey(ctx context.Context, wsp core.WorkspaceID) ([]byte, error)
+	// ContentTagKeys returns the key of every MAC key version that still checks (ADR-0053), the current one first. The
+	// versions can have gaps: one can be disabled, or end its overlap, before an older one.
+	ContentTagKeys(ctx context.Context, wsp core.WorkspaceID) ([][]byte, error)
+}
+
 // BrokerKeys returns a broker's Ed25519 identity public key, to verify its receipts.
 type BrokerKeys interface {
 	IdentityPub(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID) (ed25519.PublicKey, error)
@@ -95,6 +105,7 @@ type Config struct {
 	Signer      GrantSigner
 	Approvals   core.ApprovalService // UseGrant for approved calls
 	Cursors     CursorKeys           // seals pagination cursors
+	ContentTags ContentTagKeys       // nil: ops that tag content fail
 	Brokers     BrokerKeys           // optional: receipts are then not verified
 	Clock       core.Clock           // default: the system clock
 	Issuer      string               // grant iss: the gateway's canonical origin

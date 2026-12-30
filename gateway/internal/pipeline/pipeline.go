@@ -731,6 +731,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		rr.Retract = func() error { return r.retract(ctx) }
 	}
 	res, err := p.cfg.Runtime.Run(ctx, rr)
+	res.File = auditedFile(res.File, "") // until the screening says what is delivered
 	if err != nil {
 		return CallResponse{}, r.refuseAfterSend(ctx, err, res)
 	}
@@ -763,6 +764,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 	if err != nil {
 		return CallResponse{}, r.failAfterAnswer(ctx, err, res)
 	}
+	res.File = auditedFile(res.File, shownDigest(scr.Output))
 	r.enter(StepWrap)
 	if r.wrap != nil {
 		if scr.Output, err = r.wrap(scr.Output); err != nil {

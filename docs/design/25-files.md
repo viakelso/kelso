@@ -476,6 +476,8 @@ bytes themselves ([below](#local-paths-cli-and-kelso-mcp)).
   reserves that much memory, so the broker refuses a file longer than its bound (`response_too_large`) rather than
   send it, and the inline call falls back to a handle for `size` (the bound was the service's listing, wrong); a
   refusal at the cap stays `file_too_large`. A handle download keeps the cap as its `maxb`.
+  `content.sha256` is the SHA-256 of the text as screened, before the delimiters are added: the file's own where
+  screening changed nothing.
 - **`handle`** returns a short-lived URL on the gateway. No bytes are fetched until the handle is used.
 
 ### Handles
@@ -758,9 +760,11 @@ No content, no clear file names, no file secrets. The `call` entry of a download
   The extension is kept when it is 1–8 ASCII alphanumerics.
 - `sha256` is the hash of the bytes delivered; `sha256_source` is the hash of the bytes the broker streamed, which
   equals the receipt's `respd`. They differ for text the screen changed and for `json_base64`, where `respd` covers
-  the JSON.
+  the JSON. Only a person who reads the audit log is always shown both
+  ([12](12-audit-log.md#verification)).
 - New kinds: `file.handle` (created, with the call id and expiry), `file.fetched` (completed, failed or cut, with
-  bytes, `sha256`, the taint raised and the outcome), `file.refused` (type, size, `file_changed`,
+  bytes, `sha256`, the taint raised and the outcome; an inline download's is written before its text is screened, so
+  it has no `sha256`, and the call's entry has it), `file.refused` (type, size, `file_changed`,
   `file_not_in_target`, `secret_in_file`, with the class and never the name).
 - **Privacy.** A content hash lets anyone who can read the audit log confirm whether a **known** document was
   downloaded, as `respd` already does for every response; [12](12-audit-log.md#what-is-logged) says so.

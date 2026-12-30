@@ -4,6 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"mime"
@@ -412,6 +415,18 @@ func (c *fakeCtx) Connection() kit.Connection { return c.conn }
 // in the kit).
 func (c *fakeCtx) SealCursor(p, _ []byte) ([]byte, error) { return slices.Clone(p), nil }
 func (c *fakeCtx) OpenCursor(s, _ []byte) ([]byte, error) { return slices.Clone(s), nil }
+
+// ContentTag and CheckContentTag make the fake a content tagger with a fixed key.
+func (c *fakeCtx) ContentTag(label string, content []byte) (string, error) {
+	m := hmac.New(sha256.New, []byte("test key"))
+	m.Write([]byte(label + "\x00"))
+	m.Write(content)
+	return hex.EncodeToString(m.Sum(nil)), nil
+}
+func (c *fakeCtx) CheckContentTag(label string, content []byte, tag string) (bool, error) {
+	want, err := c.ContentTag(label, content)
+	return want == tag, err
+}
 
 func (c *fakeCtx) Mail(req *kit.MailRequest) (*kit.MailResult, error) {
 	p, err := kit.PrepareMail(c.op, c.m.Limits, req)

@@ -137,7 +137,7 @@ var MessageSend = kit.Op[MessageSendIn, Sent]{
 // see every one; they must be the draft's, exactly.
 type DraftSendIn struct {
 	ID     string   `json:"id" kelso:"summary,target" doc:"The draft's id (folder/uidvalidity/uid), in the drafts folder." jsonschema:"minLength=5,maxLength=1100"`
-	SHA256 string   `json:"sha256" kelso:"summary" doc:"The draft's sha256 from mail.draft.raw.get or mail.draft.create: the send is refused unless the draft's bytes still hash to it." jsonschema:"pattern=^[0-9a-f]{64}$"`
+	SHA256 string   `json:"sha256" kelso:"summary" doc:"The draft's sha256 from mail.draft.raw.get, mail.draft.create or mail.draft.update: the send is refused unless the draft's bytes are still those it was given for." jsonschema:"pattern=^[0-9a-f]{64}$"`
 	To     []string `json:"to,omitempty" kelso:"summary,target" doc:"The draft's recipients, all of them and no others." jsonschema:"maxLength=400"`
 	Cc     []string `json:"cc,omitempty" kelso:"summary,target" doc:"The draft's copy recipients, exactly." jsonschema:"maxLength=400"`
 	Bcc    []string `json:"bcc,omitempty" kelso:"summary,target" doc:"The draft's blind copy recipients, exactly; their field is removed before sending." jsonschema:"maxLength=400"`
@@ -191,16 +191,18 @@ type checkedDraft struct {
 	messageID string
 }
 
-// checkDraft checks a draft's bytes against a send's input: the hash the input names, exactly the recipients it
+// checkDraft checks a draft's bytes against a send's input: the tag the input gives, exactly the recipients it
 // names, one From address. The submitted bytes are the draft's with the Bcc field removed and the Message-ID
 // replaced by draftSendID's, nothing else changed.
 //
 // The new Message-ID keeps the sent message apart from the draft: a server that keeps one message per Message-ID
 // (Gmail does, for the copy it files in Sent and for a copy delivered to the sender) would otherwise merge the sent
 // message into the draft, which then can't be expunged from the drafts folder (32 Drafts and draft send).
-func checkDraft(raw []byte, in DraftSendIn, want recipientLists) (checkedDraft, error) {
-	if sha256Hex(raw) != in.SHA256 {
-		return checkedDraft{}, conflict("the draft's bytes don't hash to sha256: it is not the draft that was approved; read it again")
+func checkDraft(ctx kit.Ctx, raw []byte, in DraftSendIn, want recipientLists) (checkedDraft, error) {
+	if ok, err := kit.CheckContentTag(ctx, draftTag, raw, in.SHA256); err != nil {
+		return checkedDraft{}, err
+	} else if !ok {
+		return checkedDraft{}, conflict("sha256 is not this draft's: it is not the draft that was approved; read it again")
 	}
 	if bareCR(raw) {
 		return checkedDraft{}, conflict("the draft has a line break kelso doesn't send (a CR without LF); change the draft with mail.draft.update")
@@ -225,15 +227,14 @@ func checkDraft(raw []byte, in DraftSendIn, want recipientLists) (checkedDraft, 
 		return checkedDraft{}, conflict("the draft's From field must name one address")
 	}
 	from := strings.ToLower(list[0].Address)
-	noBcc, _ := stripBcc(raw)
-	messageID := draftSendID(noBcc, from)
+	messageID := draftSendID(in.SHA256, from)
 	saved := withMessageID(raw, messageID)
 	data, _ := stripBcc(saved)
 	return checkedDraft{data: data, saved: saved, from: from, rcpt: have.all(), messageID: messageID}, nil
 }
 
 // DraftSend sends a draft as it reads now under its ref, to exactly the recipients the input names: it reads the
-// draft's bytes (a declared read of mail.draft.raw.get), checks their SHA-256 against the input's and the
+// draft's bytes (a declared read of mail.draft.raw.get), checks them against the input's sha256 and the
 // recipients against the draft's To, Cc and Bcc, removes the Bcc field, gives the message a new Message-ID and
 // submits the rest unchanged. An IMAP
 // message never changes under its ref, and a changed draft is a new UID, so what was approved is what is sent. Then
@@ -271,7 +272,7 @@ var DraftSend = kit.Op[DraftSendIn, Sent]{
 		notes := []string{"Sends the draft as it reads now to " + strconv.Itoa(len(want.all())) + " recipient(s); sent mail can't be recalled.",
 			"The Bcc field is removed before sending and the message gets a new Message-ID; nothing else in the draft is changed."}
 		if d.SHA256 != in.SHA256 {
-			notes = append(notes, "As the draft reads now, the send is refused: its sha256 is not the one given.")
+			notes = append(notes, "The sha256 given is not the one the draft has now: if the draft changed, the send is refused.")
 		}
 		if !d.RawExact {
 			notes = append(notes, "As the draft reads now, the send is refused: its bytes are not UTF-8, so they can't be shown.")
@@ -297,7 +298,7 @@ var DraftSend = kit.Op[DraftSendIn, Sent]{
 		if !d.RawExact {
 			return Sent{}, conflict("the draft's bytes are not UTF-8: kelso sends only drafts it can show; save it again")
 		}
-		cd, err := checkDraft([]byte(d.Raw), in, want)
+		cd, err := checkDraft(ctx, []byte(d.Raw), in, want)
 		if err != nil {
 			return Sent{}, err
 		}

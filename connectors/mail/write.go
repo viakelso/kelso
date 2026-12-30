@@ -275,7 +275,7 @@ type DraftCreateIn struct {
 type SavedDraft struct {
 	ID     string `json:"id,omitempty" doc:"The draft's id, when the server says it (UIDPLUS); else list the drafts."`
 	Folder string `json:"folder"`
-	SHA256 string `json:"sha256" doc:"SHA-256 of the saved bytes; mail.draft.send takes it."`
+	SHA256 string `json:"sha256" doc:"Names exactly the saved bytes to mail.draft.send. It is keyed, not their plain SHA-256."`
 }
 
 // draftNote says what a saved draft is.
@@ -316,7 +316,9 @@ func saveDraft(ctx kit.Ctx, folder string, m outgoing) (SavedDraft, error) {
 	if err != nil {
 		return SavedDraft{}, err
 	}
-	out := SavedDraft{Folder: folder, SHA256: sha256Hex(raw)}
+	// The draft is saved: a tag that can't be made leaves sha256 empty (mail.draft.raw.get gives it), not a failed call.
+	tag, _ := kit.ContentTag(ctx, draftTag, raw)
+	out := SavedDraft{Folder: folder, SHA256: tag}
 	if res.Appended != nil {
 		out.ID = kit.MailRef(folder, res.Appended.UIDValidity, res.Appended.UID)
 	}

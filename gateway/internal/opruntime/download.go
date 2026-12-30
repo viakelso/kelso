@@ -542,11 +542,14 @@ func (c *runCtx) inline(fr *fileRequest, meta kit.FileMeta, bind map[string]stri
 		res.Content = content
 		return &kit.Delivery{Result: res}, nil
 	}
-	sum := tr.SHA256()
-	facts.SHA256, facts.Screened = sum[:], true
+	// The step's entry is written before the filter runs, so it says what the broker streamed and no digest of what
+	// is delivered: the call's entry has that one.
+	facts.Screened = true
 	if err := c.auditTransfer(tr, facts, nil); err != nil {
 		return nil, err
 	}
+	sum := tr.SHA256()
+	facts.SHA256 = sum[:]
 	c.noteFile(func(f *audit.FileFacts) { *f = facts })
 	res.Content = kit.FileContent{Deliver: kit.DeliverInline, Class: kit.ClassText, Screened: true, Text: string(body),
 		SHA256: hexOf(sum[:])}

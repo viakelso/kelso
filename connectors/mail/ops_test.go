@@ -3,7 +3,9 @@ package mail_test
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -480,23 +482,21 @@ func TestDraftSendMessageID(t *testing.T) {
 			t.Errorf("%q:\n got %q\nwant %q", c.raw, got, c.want)
 		}
 	}
-	// The id is the draft's bytes' function: the same draft, the same id; another draft, another.
-	a, b := []byte("From: a@x.org\r\n\r\na\r\n"), []byte("From: a@x.org\r\n\r\nb\r\n")
+	// The id is a function of the draft's sha256: the same draft, the same id; another draft, another.
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	if id := mailc.DraftSendID(a, "me@example.com"); id != mailc.DraftSendID(a, "me@example.com") ||
 		id == mailc.DraftSendID(b, "me@example.com") || !strings.HasSuffix(id, "@example.com>") {
 		t.Errorf("draft send id %q", id)
 	}
 }
 
-// TestDraftSendMessageIDWithoutBcc: the new Message-ID is derived from the draft's bytes without its Bcc field. A
-// recipient holds every other byte of the sent message (all of them when the draft has no Message-ID), so an id
-// derived from the bytes with Bcc would let them confirm a guess of the Bcc recipients: two drafts that differ only
-// in Bcc are sent with the same id.
-func TestDraftSendMessageIDWithoutBcc(t *testing.T) {
+// TestDraftSendMessageIDTellsNoBcc: the new Message-ID is derived from the draft's keyed sha256. A recipient holds
+// every other byte of the sent message (all of them when the draft has no Message-ID), so an id derived from the bytes
+// themselves would let them confirm a guess of the Bcc recipients.
+func TestDraftSendMessageIDTellsNoBcc(t *testing.T) {
 	e := newEnv(t)
 	const head = "From: me@example.com\r\nTo: a@example.org\r\n"
 	const rest = "Subject: s\r\n\r\nbody\r\n"
-	var ids []string
 	for i, bcc := range []string{"x@example.org", "y@example.org"} {
 		raw := head + "Bcc: " + bcc + "\r\n" + rest
 		uid := uint32(20 + i)
@@ -506,10 +506,16 @@ func TestDraftSendMessageIDWithoutBcc(t *testing.T) {
 		e.must("mail.draft.raw.get", map[string]any{"id": ref}, &r)
 		var sent mailc.Sent
 		e.must("mail.draft.send", map[string]any{"id": ref, "sha256": r.SHA256, "to": []string{"a@example.org"}, "bcc": []string{bcc}}, &sent)
-		ids = append(ids, sent.MessageID)
-	}
-	if ids[0] != ids[1] || ids[0] != mailc.DraftSendID([]byte(head+rest), "me@example.com") {
-		t.Errorf("message ids %q, want both derived from the draft without Bcc", ids)
+		if sent.MessageID != mailc.DraftSendID(r.SHA256, "me@example.com") {
+			t.Errorf("message id %q, want the one of the draft's sha256", sent.MessageID)
+		}
+		for name, b := range map[string]string{"with": raw, "without": head + rest} {
+			sum := sha256.Sum256([]byte(b))
+			plain := hex.EncodeToString(sum[:])
+			if r.SHA256 == plain || sent.MessageID == mailc.DraftSendID(plain, "me@example.com") {
+				t.Errorf("sha256 %q or message id %q comes from the plain digest of the draft %s Bcc", r.SHA256, sent.MessageID, name)
+			}
+		}
 	}
 }
 

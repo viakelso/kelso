@@ -141,6 +141,10 @@ func TestInitBindRotateAndDiscovery(t *testing.T) {
 	if k3, err := g.cursors.CursorKeyVersion(ctx, g.cfg.Workspace, v1); err != nil || string(k3) != string(k1) {
 		t.Fatalf("the cursor key by its version: %v", err)
 	}
+	// Content tags have their own key: a caller holds both a cursor and a tag.
+	if tk, err := g.tags.ContentTagKey(ctx, g.cfg.Workspace); err != nil || len(tk) != 32 || string(tk) == string(k1) {
+		t.Fatalf("content tag key: %d bytes, %v", len(tk), err)
+	}
 	if err := g.refreshBinding(ctx); err != nil {
 		t.Fatal(err)
 	}
