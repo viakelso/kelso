@@ -75,9 +75,15 @@ func adminTx(t testing.TB, db *testkit.DB, fn func(ctx context.Context, tx pgx.T
 	}
 }
 
-// StallAudit makes every append to the audit log wait, as a stalled database does, until the returned function is
-// called (or the test ends). Other statements run on.
+// StallAudit is StallTable for the audit log.
 func StallAudit(t testing.TB, db *testkit.DB) (resume func()) {
+	t.Helper()
+	return StallTable(t, db, "audit_entries")
+}
+
+// StallTable makes every statement on the table wait, as a stalled database does, until the returned function is
+// called (or the test ends). Other statements run on.
+func StallTable(t testing.TB, db *testkit.DB, table string) (resume func()) {
 	t.Helper()
 	ctx := context.Background()
 	tx, err := db.Admin.Begin(ctx)
@@ -86,7 +92,7 @@ func StallAudit(t testing.TB, db *testkit.DB) (resume func()) {
 	}
 	resume = sync.OnceFunc(func() { _ = tx.Rollback(ctx) })
 	t.Cleanup(resume)
-	if _, err := tx.Exec(ctx, "LOCK TABLE "+db.QuotedSchema()+".audit_entries IN ACCESS EXCLUSIVE MODE"); err != nil {
+	if _, err := tx.Exec(ctx, "LOCK TABLE "+db.QuotedSchema()+"."+pgx.Identifier{table}.Sanitize()+" IN ACCESS EXCLUSIVE MODE"); err != nil {
 		t.Fatal(err)
 	}
 	return resume

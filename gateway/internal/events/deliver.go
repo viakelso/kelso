@@ -434,7 +434,7 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 		if rd, err = s.newReader(p); err != nil {
 			return core.EventPage{}, err
 		}
-		defer rd.done()
+		defer rd.Close()
 	}
 	w := s.hub.watch(p.Workspace, id)
 	defer w.done()
@@ -461,7 +461,7 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 			}
 			return page, nil
 		}
-		if err := rd.wait(ctx, ch, left); err != nil {
+		if err := rd.Wait(ctx, ch, left); err != nil {
 			return core.EventPage{}, err
 		}
 		if p, sess, err = rd.allowed(ctx); err != nil {

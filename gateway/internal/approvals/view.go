@@ -3,6 +3,7 @@ package approvals
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -359,34 +360,101 @@ func parseCursor(c string) (time.Time, string, error) {
 	return time.UnixMicro(n).UTC(), id, nil
 }
 
+// waitScopes are the scopes that let a principal wait on an approval; one is enough.
+var waitScopes = []string{core.ScopeApprovalsWait, core.ScopeOpsRead, core.ScopeOpsWrite}
+
+func mayWait(p core.Principal) bool { return slices.ContainsFunc(waitScopes, p.HasScope) }
+
 // Wait implements core.ApprovalService: it long-polls until the approval visible to p reaches a terminal status or
 // the timeout (at most MaxWait) passes, and returns its state then. Changes made by this instance wake it at once;
-// changes by other instances are seen within the poll interval.
-func (s *Service) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, timeout time.Duration) (core.Approval, error) {
-	timeout = min(max(timeout, 0), MaxWait)
-	deadline := time.NewTimer(timeout)
-	defer deadline.Stop()
-	for {
-		changed, cancel := s.subscribe(id)
-		v, err := s.View(ctx, p, id)
-		if err != nil || Terminal(v.Approval.Status) {
-			cancel()
-			return v.Approval, err
-		}
-		poll := time.NewTimer(s.cfg.Poll)
-		select {
-		case <-changed:
-		case <-poll.C:
-		case <-deadline.C:
-			poll.Stop()
-			cancel()
-			return v.Approval, nil
-		case <-ctx.Done():
-			poll.Stop()
-			cancel()
-			return v.Approval, ctx.Err()
-		}
-		poll.Stop()
-		cancel()
+// changes by other instances are seen within the poll interval. It ends with the caller's access, and every answer, also
+// one that needed no wait, is what the caller may see by then: it comes with the principal that says so.
+func (s *Service) Wait(ctx context.Context, p core.Principal, id core.ApprovalID, timeout time.Duration) (core.Approval, core.Principal, error) {
+	v, err := s.viewWithin(ctx, p, id)
+	if err != nil {
+		return core.Approval{}, core.Principal{}, err
 	}
+	if s.cfg.Access == nil {
+		return core.Approval{}, core.Principal{}, kelso.Wrap(problem.Internal, errors.New("approvals: no access check"), "")
+	}
+	w, err := s.cfg.Access.WatchAccess(p)
+	if err != nil {
+		return core.Approval{}, core.Principal{}, err
+	}
+	defer w.Close()
+	scoped := mayWait(p)
+	check := func(ctx context.Context) error {
+		if p, err = w.Check(ctx); err != nil {
+			return err
+		}
+		if scoped && !mayWait(p) {
+			return kelso.New(problem.InsufficientScope, core.ScopeApprovalsWait)
+		}
+		return nil
+	}
+	deadline := time.Now().Add(min(timeout, MaxWait))
+	for timeout > 0 && !Terminal(v.Approval.Status) {
+		changed, cancel := s.subscribe(id)
+		v, err = s.viewWithin(ctx, p, id)
+		left := time.Until(deadline)
+		if err != nil || Terminal(v.Approval.Status) || left <= 0 {
+			cancel()
+			if err != nil {
+				return core.Approval{}, core.Principal{}, err
+			}
+			break
+		}
+		err = w.Wait(ctx, changed, min(left, s.cfg.Poll))
+		cancel()
+		if err != nil {
+			return core.Approval{}, core.Principal{}, err
+		}
+		if w.Stale() {
+			if err := check(ctx); err != nil {
+				return core.Approval{}, core.Principal{}, err
+			}
+		}
+	}
+	// The check comes last: what a read took long to answer may be of an access that ended meanwhile. So a check that finds
+	// another access than the read had means one more read, and one more check.
+	settle, stop := context.WithTimeout(ctx, s.cfg.ReadTimeout)
+	defer stop()
+	for {
+		read := p
+		if err := check(settle); err != nil {
+			return core.Approval{}, core.Principal{}, unsettled(ctx, settle, err)
+		}
+		if sameSight(read, p) {
+			return v.Approval, p, nil
+		}
+		if v, err = s.viewWithin(settle, p, id); err != nil {
+			return core.Approval{}, core.Principal{}, unsettled(ctx, settle, err)
+		}
+	}
+}
+
+// viewWithin is View for a waiting caller: a database that hangs must not hold the wait past its timeout or its access.
+func (s *Service) viewWithin(ctx context.Context, p core.Principal, id core.ApprovalID) (core.ApprovalView, error) {
+	rctx, cancel := context.WithTimeout(ctx, s.cfg.ReadTimeout)
+	defer cancel()
+	v, err := s.View(rctx, p, id)
+	return v, unsettled(ctx, rctx, err)
+}
+
+// unsettled is err, or transient when it came because bounded, a deadline of the wait's own inside ctx, was over. That one
+// isn't wrapped: a caller takes an expired deadline for its own.
+func unsettled(ctx, bounded context.Context, err error) error {
+	if err != nil && bounded.Err() != nil && ctx.Err() == nil && kelso.CodeOf(err) != problem.Unauthenticated {
+		return kelso.New(problem.Transient, "")
+	}
+	return err
+}
+
+// sameSight reports whether a and b, the same caller at two times, see the same of an approval. What changes with every
+// check, such as the time left, isn't compared.
+func sameSight(a, b core.Principal) bool {
+	return a.Level == b.Level && a.App == b.App && a.Family == b.Family && a.Session == b.Session &&
+		slices.Equal(a.Chain.IDs, b.Chain.IDs) && slices.Equal(a.Roles, b.Roles) && slices.Equal(a.Scopes, b.Scopes) &&
+		slices.Equal(a.Constraints.Connections, b.Constraints.Connections) && slices.Equal(a.Constraints.Ops, b.Constraints.Ops) &&
+		slices.Equal(a.Constraints.IPAllow, b.Constraints.IPAllow)
 }

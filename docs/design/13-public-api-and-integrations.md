@@ -189,7 +189,7 @@ write whose first one is done. So does a wait for an approved call that failed, 
 | Code | HTTP | Meaning |
 |---|---|---|
 | `invalid_input` | 400 | schema violations (paths and messages, never values) |
-| `unauthenticated` | 401 | the token isn't accepted; for an app, [renew once](#when-an-apps-access-ends) |
+| `unauthenticated` | 401 | the token isn't accepted, which `error="invalid_token"` in `WWW-Authenticate` says, or the request lacks another proof of who asks, such as a web session; for an app, [renew once](#when-an-apps-access-ends) |
 | `invalid_dpop` | 401 | the DPoP proof isn't accepted. Renewing doesn't help: repeat the request with a new proof, and with the nonce from the `DPoP-Nonce` header when the detail is `use_dpop_nonce` |
 | `insufficient_scope`, `level_required` | 403 | with step-up hint |
 | `policy_denied`, `floor_denied`, `taint_denied` | 403 | the deciding rule's id, never more |
@@ -229,7 +229,10 @@ the caller's lineage, and the CLI's code) on the same exit codes, and `choices` 
   `kelso_session_info`; `kelso_http` and `kelso_graphql` with the raw scopes; `kelso_mcp_tools` and `kelso_mcp_call`
   (a connected service's own MCP tools, tier 2r) when the session sees a service whose connector names an MCP server.
 - `outputSchema` = op output schema. Results come as `structuredContent` (data + screening) plus a short text
-  rendering. On catalog change, `notifications/tools/list_changed`. The 2026-07-28 revision moved capabilities to
+  rendering. On catalog change, `notifications/tools/list_changed`, to a client that holds a `subscriptions/listen`
+  stream. That stream ends when its access token expires or its access ends, and after 10 minutes at most, with the
+  request's result as its regular end. A client that doesn't open a new one shows its old tool list until it asks again;
+  each call is checked on its own. The 2026-07-28 revision moved capabilities to
   per-request `_meta`, and kelso reads them from there. Clients of 2025-11-25 and 2025-06-18 are answered
   statelessly through the initialize handshake, each with the revision it asked for.
 - Server instructions explain markers and the screening note once.

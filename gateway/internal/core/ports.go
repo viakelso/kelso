@@ -630,8 +630,9 @@ type ApprovalService interface {
 	// Withdraw cancels a pending approval on the gateway's own account (the requester's chain was revoked, the
 	// policy no longer asks); by names the cause in the audit entry. Trusted callers only.
 	Withdraw(ctx context.Context, wsp WorkspaceID, id ApprovalID, by, reason string) (Approval, error)
-	// Wait long-polls until the approval reaches a terminal state or timeout.
-	Wait(ctx context.Context, p Principal, id ApprovalID, timeout time.Duration) (Approval, error)
+	// Wait long-polls until the approval reaches a terminal state or timeout. It answers p as its access
+	// stands then (AccessWatcher), with the principal to judge the rest of the answer by, or refuses it.
+	Wait(ctx context.Context, p Principal, id ApprovalID, timeout time.Duration) (Approval, Principal, error)
 	// Claim moves approved → executing exactly once (compare-and-set) and returns the unsealed input for execution.
 	Claim(ctx context.Context, wsp WorkspaceID, id ApprovalID) (Claimed, error)
 	// Finish records the execution result: executed, failed or unknown. It deletes the sealed input.

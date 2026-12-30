@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -93,8 +94,7 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	switch p.Code {
 	case gen.ErrorCode(problem.Unauthenticated):
-		// Only with a token (RFC 6750 §3.1): a client then gets a new one, whatever its own clock says of the old one.
-		if r.Header.Get("Authorization") != "" {
+		if s.tokenEnded(r) {
 			h.Set("WWW-Authenticate", `DPoP error="invalid_token", algs="ES256 EdDSA"`)
 		} else {
 			h.Set("WWW-Authenticate", `DPoP algs="ES256 EdDSA"`)
@@ -117,6 +117,24 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	w.WriteHeader(p.Status)
 	_ = json.NewEncoder(w).Encode(p)
+}
+
+// tokenAnswerTimeout bounds how long a 401 waits to learn whether an admitted token still stands.
+const tokenAnswerTimeout = 5 * time.Second
+
+// tokenEnded reports whether a 401 is about the request's access token (RFC 6750 §3.1): it wasn't admitted, or its access
+// ended since, as during a long-poll. A client then gets a new token, whatever its own clock says of the old one, and
+// sends the request again. Said of a good token, that would renew it for nothing, and the Go SDK would drop an admin token
+// that only signing in again brings back.
+func (s *Server) tokenEnded(r *http.Request) bool {
+	ri := info(r.Context())
+	if ri.tokenRefused || ri.byToken == nil || s.cfg.Access == nil {
+		return ri.tokenRefused
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), tokenAnswerTimeout)
+	defer cancel()
+	_, err := s.cfg.Access(ctx, *ri.byToken)
+	return kelso.CodeOf(err) == problem.Unauthenticated
 }
 
 // requestError is a request the generated code could not bind (a malformed parameter or body). The binder's text

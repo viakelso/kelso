@@ -151,7 +151,7 @@ type QueueConfig struct {
 	// Sweep looks after. It must not block.
 	Queued func(core.WorkspaceID)
 	// Access answers a reader as its credentials stand now, or refuses it once they ended: an open stream and a waiting
-	// long-poll ask it again (reader.go). Without it no stream opens and no poll waits.
+	// long-poll ask it again (reader.go), and so does whoever uses WatchAccess. Without it no stream opens and no poll waits.
 	Access func(ctx context.Context, p core.Principal) (core.Principal, error)
 	// AccessTimeout bounds one such check; without an answer by then the stream or poll ends. 0: DefaultAccessTimeout.
 	AccessTimeout time.Duration

@@ -2,6 +2,7 @@ package approvals_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,8 +18,10 @@ import (
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/webauthn/webauthntest"
 	"viakelso.com/kelso/pkg/evidence"
 )
@@ -131,7 +135,7 @@ func TestApproveClaimsOnce(t *testing.T) {
 	}
 	wantCode(t, w.svc.Finish(w.ctx, w.wsp, a.ID, core.ExecutionResult{Status: core.ApprovalExecuted}), problem.ApprovalClosed)
 	wantCode(t, w.svc.ReturnGrant(w.ctx, w.wsp, a.ID), problem.ApprovalClosed) // only while executing
-	got, err := w.svc.Wait(w.ctx, w.agent, a.ID, time.Second)
+	got, _, err := w.svc.Wait(w.ctx, w.agent, a.ID, time.Second)
 	if err != nil || got.Status != core.ApprovalExecuted || got.Result == nil || got.Result.Summary != "done" {
 		t.Fatalf("wait: %+v %v", got, err)
 	}
@@ -209,7 +213,7 @@ func TestDenyDeletesSealedInput(t *testing.T) {
 		t.Fatalf("denied: %+v", d)
 	}
 	w.sealedGone(a.ID)
-	got, err := w.svc.Wait(w.ctx, w.agent, a.ID, 0)
+	got, _, err := w.svc.Wait(w.ctx, w.agent, a.ID, 0)
 	if err != nil || got.Status != core.ApprovalDenied || got.Result != nil {
 		t.Fatalf("requester sees %+v %v", got, err)
 	}
@@ -634,7 +638,7 @@ func TestWaitWakesOnDecision(t *testing.T) {
 	a := w.hold(w.comment("waited"))
 	done := make(chan core.Approval, 1)
 	go func() {
-		got, err := w.svc.Wait(w.ctx, w.agent, a.ID, 10*time.Second)
+		got, _, err := w.svc.Wait(w.ctx, w.agent, a.ID, 10*time.Second)
 		if err != nil {
 			t.Error(err)
 		}
@@ -654,13 +658,268 @@ func TestWaitWakesOnDecision(t *testing.T) {
 	}
 	// Without news a wait returns the current state at its timeout.
 	b := w.hold(w.comment("quiet"))
-	got, err := w.svc.Wait(w.ctx, w.agent, b.ID, 30*time.Millisecond)
+	got, _, err := w.svc.Wait(w.ctx, w.agent, b.ID, 30*time.Millisecond)
 	if err != nil || got.Status != core.ApprovalPending {
 		t.Fatalf("quiet wait: %+v %v", got, err)
 	}
 	// Someone else can't wait on it.
-	_, err = w.svc.Wait(w.ctx, w.alice, b.ID, 0)
+	_, _, err = w.svc.Wait(w.ctx, w.alice, b.ID, 0)
 	wantCode(t, err, problem.NotFound)
+}
+
+// A wait ends with its caller's access, and a decision that comes after that isn't told: the answer after a wait is the one
+// a new request would get.
+func TestWaitFollowsItsAccess(t *testing.T) {
+	t.Parallel()
+	refused := func(core.Principal) (core.Principal, error) {
+		return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+	}
+	noScope := func(p core.Principal) (core.Principal, error) { p.Scopes = nil; return p, nil }
+	for name, c := range map[string]struct {
+		every  time.Duration
+		access func(core.Principal) (core.Principal, error)
+		decide bool
+		want   problem.Code
+	}{
+		"quiet":                    {every: 50 * time.Millisecond, access: refused, want: problem.Unauthenticated},
+		"decided after the end":    {every: time.Hour, access: refused, decide: true, want: problem.Unauthenticated},
+		"decided, the scopes lost": {every: time.Hour, access: noScope, decide: true, want: problem.InsufficientScope},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			var ended atomic.Bool
+			w.svc = w.service(approvals.Config{Access: &fakes.AccessWatcher{Every: c.every,
+				Current: func(_ context.Context, p core.Principal) (core.Principal, error) {
+					if ended.Load() {
+						return c.access(p)
+					}
+					return p, nil
+				}}})
+			a := w.hold(w.comment("waited"))
+			type answer struct {
+				a   core.Approval
+				err error
+			}
+			done := make(chan answer, 1)
+			go func() {
+				got, _, err := w.svc.Wait(w.ctx, w.agent, a.ID, 10*time.Second)
+				done <- answer{got, err}
+			}()
+			time.Sleep(100 * time.Millisecond)
+			ended.Store(true)
+			if c.decide {
+				if _, err := w.deny(w.owner, a.ID, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case got := <-done:
+				wantCode(t, got.err, c.want)
+				if got.a.ID != "" || got.a.Status != "" {
+					t.Fatalf("a refusal with the approval: %+v", got.a)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the wait outlived its access")
+			}
+		})
+	}
+}
+
+// A wait that has nothing to wait for asks for the access too: it may have ended since the request was admitted.
+func TestWaitWithoutWaitingAsksForTheAccess(t *testing.T) {
+	t.Parallel()
+	noScope := func(p core.Principal) (core.Principal, error) { p.Scopes = nil; return p, nil }
+	gone := func(core.Principal) (core.Principal, error) {
+		return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+	}
+	for name, c := range map[string]struct {
+		access  func(core.Principal) (core.Principal, error)
+		decided bool
+		timeout time.Duration
+		want    problem.Code
+	}{
+		"no timeout":                  {access: gone, want: problem.Unauthenticated},
+		"no timeout, the scopes lost": {access: noScope, want: problem.InsufficientScope},
+		"decided":                     {access: gone, decided: true, timeout: 10 * time.Second, want: problem.Unauthenticated},
+		"decided, the scopes lost":    {access: noScope, decided: true, timeout: 10 * time.Second, want: problem.InsufficientScope},
+		"decided, no timeout":         {access: gone, decided: true, want: problem.Unauthenticated},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.svc = w.service(approvals.Config{Access: &fakes.AccessWatcher{
+				Current: func(_ context.Context, p core.Principal) (core.Principal, error) { return c.access(p) }}})
+			a := w.hold(w.comment("waited"))
+			if c.decided {
+				if _, err := w.deny(w.owner, a.ID, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, _, err := w.svc.Wait(w.ctx, w.agent, a.ID, c.timeout)
+			wantCode(t, err, c.want)
+			if got.ID != "" || got.Status != "" {
+				t.Fatalf("a refusal with the approval: %+v", got)
+			}
+			// Somebody the approval isn't for still learns nothing of it.
+			_, _, err = w.svc.Wait(w.ctx, w.alice, a.ID, c.timeout)
+			wantCode(t, err, problem.NotFound)
+		})
+	}
+}
+
+// An approver who loses the role while waiting gets the answer a new request would get: the approval isn't theirs to see.
+func TestWaitAnswersWhatIsVisibleByThen(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	var lost atomic.Bool
+	w.svc = w.service(approvals.Config{Access: &fakes.AccessWatcher{Every: time.Hour,
+		Current: func(_ context.Context, p core.Principal) (core.Principal, error) {
+			if lost.Load() && p.ID == w.alice.ID {
+				p.Roles = nil
+			}
+			return p, nil
+		}}})
+	c := w.comment("waited")
+	c.spec = core.ApproverSpec{Roles: []string{"approver"}}
+	a := w.hold(c)
+	type answer struct {
+		a   core.Approval
+		err error
+	}
+	wait := func(p core.Principal) <-chan answer {
+		done := make(chan answer, 1)
+		go func() {
+			got, _, err := w.svc.Wait(w.ctx, p, a.ID, 10*time.Second)
+			done <- answer{got, err}
+		}()
+		return done
+	}
+	if v, err := w.svc.View(w.ctx, w.alice, a.ID); err != nil || !v.CanDecide {
+		t.Fatalf("before: %+v %v", v, err)
+	}
+	approver, requester := wait(w.alice), wait(w.agent)
+	time.Sleep(100 * time.Millisecond)
+	lost.Store(true)
+	if _, err := w.svc.Cancel(w.ctx, w.agent, a.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	got := <-approver
+	wantCode(t, got.err, problem.NotFound)
+	if got.a.ID != "" || got.a.Status != "" {
+		t.Fatalf("a refusal with the approval: %+v", got.a)
+	}
+	if got := <-requester; got.err != nil || got.a.Status != core.ApprovalCancelled {
+		t.Fatalf("the requester: %+v %v", got.a, got.err)
+	}
+}
+
+// The last thing before an answer is a check: an access that ends while the approval is read, however often it was read,
+// answers with the refusal. A caller whose access changes with every check gets no answer at all.
+func TestWaitChecksAfterItsLastRead(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		endsAt int32 // the read during which the access ends; 0: never
+		want   problem.Code
+	}{
+		"first read": {1, problem.Unauthenticated}, "second read": {2, problem.Unauthenticated},
+		"third read": {3, problem.Unauthenticated}, "never the same": {0, problem.Transient},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			a := w.hold(w.comment("waited"))
+			if _, err := w.deny(w.owner, a.ID, ""); err != nil {
+				t.Fatal(err)
+			}
+			var reads, checks atomic.Int32
+			w.svc = w.service(approvals.Config{ReadTimeout: 500 * time.Millisecond,
+				Previews: slowPreviews(func() {
+					reads.Add(1)
+					time.Sleep(20 * time.Millisecond) // longer than a check is good for
+				}),
+				Access: &fakes.AccessWatcher{Current: func(_ context.Context, p core.Principal) (core.Principal, error) {
+					if c.endsAt > 0 && reads.Load() >= c.endsAt {
+						return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+					}
+					p.Constraints.Ops = []string{fmt.Sprintf("github.issue.*@%d", checks.Add(1)), "*"}
+					return p, nil
+				}}})
+			got, _, err := w.svc.Wait(w.ctx, w.owner, a.ID, 0)
+			wantCode(t, err, c.want)
+			if got.ID != "" || got.Status != "" {
+				t.Fatalf("a refusal with the approval: %+v", got)
+			}
+		})
+	}
+}
+
+// What a check changes anyway, such as the time left, is no other access: one check is enough.
+func TestWaitSettlesWhileTimePasses(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	a := w.hold(w.comment("waited"))
+	var checks atomic.Int32
+	w.svc = w.service(approvals.Config{Access: &fakes.AccessWatcher{
+		Current: func(_ context.Context, p core.Principal) (core.Principal, error) {
+			n := time.Duration(checks.Add(1))
+			p.Constraints.TTL, p.WebSessionIdleExpiresAt = time.Hour-n, time.Now().Add(n)
+			return p, nil
+		}}})
+	if got, _, err := w.svc.Wait(w.ctx, w.owner, a.ID, 0); err != nil || got.ID != a.ID || checks.Load() != 1 {
+		t.Fatalf("%d checks: %+v %v", checks.Load(), got, err)
+	}
+}
+
+// slowPreviews calls itself with every read of an approval by one who may decide it.
+type slowPreviews func()
+
+func (f slowPreviews) ViewPreview(context.Context, core.Principal, core.Approval) (kit.Preview, bool) {
+	f()
+	return kit.Preview{}, false
+}
+
+// A database that hangs ends a wait soon, with an error a client retries: neither its timeout nor its access would.
+func TestWaitEndsWithoutAnAnswerFromTheDatabase(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.svc = w.service(approvals.Config{ReadTimeout: 300 * time.Millisecond})
+	a := w.hold(w.comment("waited"))
+	done := make(chan error, 1)
+	wait := func() {
+		_, _, err := w.svc.Wait(w.ctx, w.agent, a.ID, 30*time.Second)
+		done <- err
+	}
+	ends := func(when string) {
+		t.Helper()
+		select {
+		case err := <-done:
+			wantCode(t, err, problem.Transient)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: the wait hangs with the database", when)
+		}
+	}
+	go wait()
+	time.Sleep(100 * time.Millisecond)
+	defer storetest.StallTable(t, w.db, "approvals")()
+	ends("while it waits")
+	go wait()
+	ends("from the start")
+}
+
+// The answer comes with the principal it was judged by, so that what a caller adds to it follows the same access.
+func TestWaitAnswersTheAccessItJudgedBy(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.svc = w.service(approvals.Config{Access: &fakes.AccessWatcher{
+		Current: func(_ context.Context, p core.Principal) (core.Principal, error) { p.Roles = nil; return p, nil }}})
+	a := w.hold(w.comment("waited"))
+	for _, timeout := range []time.Duration{0, 30 * time.Millisecond} {
+		got, p, err := w.svc.Wait(w.ctx, w.agent, a.ID, timeout)
+		if err != nil || got.ID != a.ID || p.ID != w.agent.ID || len(p.Roles) != 0 {
+			t.Fatalf("%v: %+v %+v %v", timeout, got, p, err)
+		}
+	}
 }
 
 // Text from requests is display-escaped: control and bidi characters can't reorder or hide what the approver reads.

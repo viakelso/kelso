@@ -107,6 +107,49 @@ func TestLongPollFollowsItsAccess(t *testing.T) {
 	}
 }
 
+// A waiting long-poll goes on as its reader stands by then: an event for a scope lost while it waited isn't answered.
+func TestLongPollGoesOnWithWhatItsReaderMaySee(t *testing.T) {
+	const typ = "connection.state.changed"
+	var narrow atomic.Bool
+	w := newWorld(t, func(cfg *events.QueueConfig) {
+		cfg.Recheck = 10 * time.Minute
+		cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
+			if narrow.Load() {
+				p.Scopes = []string{core.ScopeEventsRead}
+			}
+			return p, nil
+		}
+	})
+	w.run()
+	for _, narrowed := range []bool{false, true} { // first that such an event ends the wait of who may see it
+		sub := w.create(w.admin, core.SubscriptionRequest{SystemTypes: []string{typ}})
+		type answer struct {
+			page core.EventPage
+			err  error
+		}
+		got := make(chan answer, 1)
+		go func() {
+			page, err := w.q.Read(w.ctx, w.admin, sub.ID, "", 10, 2*time.Second)
+			got <- answer{page, err}
+		}()
+		for w.q.LongPolls(w.admin) == 0 {
+			time.Sleep(5 * time.Millisecond)
+		}
+		time.Sleep(100 * time.Millisecond) // past its first read
+		narrow.Store(narrowed)
+		if err := w.q.System(w.ctx, w.wsp, core.Audience{Admins: true, Scope: core.ScopeAdminConnections}, typ, "con_a", nil); err != nil {
+			t.Fatal(err)
+		}
+		want := 1
+		if narrowed {
+			want = 0
+		}
+		if a := <-got; a.err != nil || len(a.page.Events) != want {
+			t.Fatalf("scope lost %v: %d events, %v, want %d", narrowed, len(a.page.Events), a.err, want)
+		}
+	}
+}
+
 func TestLongPollTimesOutEmptyAndEndsWithItsContext(t *testing.T) {
 	w := newWorld(t, func(c *events.QueueConfig) { c.Recheck = 50 * time.Millisecond })
 	sub := w.create(w.appX, core.SubscriptionRequest{})

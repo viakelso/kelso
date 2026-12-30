@@ -48,15 +48,14 @@ const (
 	DefaultToolLimit = 40
 	// MaxWait bounds kelso_approval_wait, as the REST long poll.
 	MaxWait = 60 * time.Second
-	// DefaultListenPoll is how often a subscriptions/listen stream checks that its token's lineage is still valid
-	// and re-reads the catalog (besides every CatalogChanged).
+	// DefaultListenPoll is how often a subscriptions/listen stream re-reads the catalog (besides every CatalogChanged).
 	DefaultListenPoll = 30 * time.Second
-	// MaxListenPoll bounds Config.ListenPoll: a revoked family, an ended work session or an expired lineage ends
-	// an open stream within it.
+	// MaxListenPoll bounds Config.ListenPoll.
 	MaxListenPoll = 30 * time.Second
-	// MaxListen ends a subscriptions/listen stream, so the access token behind it is verified again on
-	// reconnection. It equals the default access token lifetime (10 minutes; top and bearer tokens at most 15).
+	// MaxListen ends a subscriptions/listen stream whose access token didn't expire before.
 	MaxListen = 10 * time.Minute
+	// listenGrace is how long an ended stream may take to send its closing answer.
+	listenGrace = 5 * time.Second
 	// DefaultMaxWaits is how many kelso_approval_wait calls one principal may have open at once.
 	DefaultMaxWaits = 8
 	// DefaultMaxListens is how many subscriptions/listen streams one principal may hold open at once.
@@ -112,6 +111,8 @@ type Config struct {
 	Catalog      core.Catalog
 	Pipeline     Caller
 	Approvals    core.ApprovalService
+	// Access follows the caller of a subscriptions/listen stream, which ends with its access; nil refuses the stream.
+	Access core.AccessWatcher
 	// Accounts chooses a call's account by the rules of 24; *routing.Accounts.
 	Accounts AccountChooser
 	// Identities reads the account at the service of each connection, shown next to account references; optional.
@@ -159,6 +160,7 @@ type Server struct {
 	refusalAll  *limiter[struct{}]
 	requests    *limiter[core.PrincipalID]
 	waits       *gauge[core.PrincipalID]
+	maxListen   time.Duration // MaxListen, but in a test
 	listens     *gauge[core.PrincipalID]
 	listening   atomic.Int64 // listen streams acknowledged and watching (tests wait for it)
 	listenRead  func()       // tests: runs after a listen stream's session read the catalog, before its ack
@@ -227,7 +229,7 @@ func New(cfg Config) (*Server, error) {
 	s := &Server{cfg: cfg, origin: origin, metadata: origin + "/.well-known/oauth-protected-resource" + Path,
 		scopes: strings.Join(scopes, " "), refusals: newLimiter[refusalKey](cfg.RefusalLimit),
 		refusalAll: newLimiter[struct{}](refusalCeiling), requests: newLimiter[core.PrincipalID](cfg.RequestLimit),
-		waits: newGauge[core.PrincipalID](cfg.MaxWaits), listens: newGauge[core.PrincipalID](cfg.MaxListens),
+		maxListen: MaxListen, waits: newGauge[core.PrincipalID](cfg.MaxWaits), listens: newGauge[core.PrincipalID](cfg.MaxListens),
 		changed: make(chan struct{})}
 	s.sdk = mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		if sess, ok := r.Context().Value(sessionKey{}).(*session); ok {
@@ -337,7 +339,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	// A listen stream takes the change signal before its session reads the catalog, so a change while it is read
 	// (or before the stream is acknowledged) wakes the stream's first refresh instead of being lost.
-	listen := msg.method == "subscriptions/listen"
+	listen := msg.method == methodSubscriptionsListen
 	var changed <-chan struct{}
 	if listen {
 		changed = s.changes()
@@ -366,10 +368,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer release()
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, MaxListen)
-		defer cancel()
-		go sess.watch(ctx, cancel, changed, sess.acked())
+		var stop func()
+		if ctx, stop, err = sess.listen(ctx, changed); err != nil {
+			s.writeProblem(w, r, err)
+			return
+		}
+		defer stop()
 	}
 	sess.req = ctx
 	r = r.WithContext(ctx)

@@ -258,6 +258,15 @@ func dryRun(req *mcp.CallToolRequest) bool {
 // Built-in tools
 // ---------------------------------------------------------------------------------------------------------------
 
+// dyingToken is the end of an access token's life in which a wait isn't begun: its answer is held past the expiry, by as
+// much again, instead.
+const dyingToken = time.Second
+
+// as is the session for rendering one answer to p. It has no tool set: that was built for the caller as admitted.
+func (sess *session) as(p core.Principal) *session {
+	return &session{s: sess.s, p: p, srv: sess.srv, req: sess.req, view: sess.view}
+}
+
 // wait is kelso_approval_wait: the decision on an approval and, for its requester, the result of the approved call.
 func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.CallToolResult {
 	var a struct {
@@ -278,19 +287,42 @@ func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.Ca
 		timeout = min(time.Duration(*a.Timeout)*time.Second, MaxWait)
 	}
 	id := core.ApprovalID(a.ID)
-	if timeout > 0 {
+	waits := timeout > 0
+	var hold time.Duration
+	if exp := sess.p.TokenExpiresAt; waits && !exp.IsZero() {
+		// A tool result can't ask for a new token as a 401 does: answer "still waiting" just before the token expires,
+		// and the next call, with whatever token it brings, is judged at the boundary.
+		left := exp.Sub(sess.s.cfg.Clock.Now())
+		if timeout = min(timeout, left-dyingToken); timeout <= 0 {
+			timeout, hold = 0, max(left, 0)+dyingToken
+		}
+	}
+	if waits {
 		release, ok := sess.s.waits.acquire(sess.p.ID)
 		if !ok {
 			return sess.errorResult(ctx, kelso.New(problem.RateLimited, "too many approval waits at once"))
 		}
 		defer release()
 	}
-	ap, err := sess.s.cfg.Approvals.Wait(ctx, sess.p, id, timeout)
+	ap, p, err := sess.s.cfg.Approvals.Wait(ctx, sess.p, id, timeout)
 	if err != nil {
 		return sess.errorResult(ctx, err)
 	}
+	sess = sess.as(p) // the access may have changed during the wait: nothing below may use the one from before
 	switch ap.Status {
 	case core.ApprovalPending, core.ApprovalApproved, core.ApprovalExecuting:
+		if hold > 0 {
+			// Answered at once, a client that repeats the call would spin until the token is over. By the time it gets this
+			// answer its access has ended, so it holds nothing but what the client sent.
+			select {
+			case <-time.After(hold):
+			case <-ctx.Done():
+				return sess.errorResult(ctx, ctx.Err())
+			}
+			return structured(map[string]any{"status": "approval_pending", "approval_id": string(ap.ID)},
+				"The access token of this call has expired, so it can't say what became of approval "+string(ap.ID)+". Get a new "+
+					"token, then call "+ToolApprovalWait+" again with the same approval_id; do not call the op again.")
+		}
 		out := map[string]any{"status": "approval_pending", "approval_id": string(ap.ID),
 			"approval_status": string(ap.Status), "summary": ap.Summary,
 			"expires_at": ap.ExpiresAt.UTC().Format(time.RFC3339)}

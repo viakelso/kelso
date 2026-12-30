@@ -911,3 +911,21 @@ type ClientStatement struct {
 	Broker    BrokerID
 	ExpiresAt time.Time
 }
+
+// AccessWatcher follows the access of a principal for an answer that outlives its request: an open stream or a long-poll.
+type AccessWatcher interface {
+	// WatchAccess starts to follow p, the principal the request was admitted with. The caller closes it.
+	WatchAccess(p Principal) (AccessWatch, error)
+}
+
+// AccessWatch is one principal's access as it goes on. It is for one goroutine at a time.
+type AccessWatch interface {
+	// Check answers the principal as its access stands now, or the refusal a request would get once it ended or the token
+	// expired. It answers within a few seconds: transient when the check itself gets no answer.
+	Check(ctx context.Context) (Principal, error)
+	// Stale reports whether the last Check may no longer hold: an end was signalled, the token expired, or it is too old.
+	Stale() bool
+	// Wait blocks until ch fires (nil: never), Stale turns true, or most is over. It fails only when ctx ends.
+	Wait(ctx context.Context, ch <-chan struct{}, most time.Duration) error
+	Close()
+}

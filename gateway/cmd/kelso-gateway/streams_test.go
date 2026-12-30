@@ -16,6 +16,7 @@ import (
 
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/mcpserver"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	kelsosdk "viakelso.com/kelso/sdk/go"
@@ -176,6 +177,63 @@ func TestEventStreamEndsWithItsAccess(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A 401 calls a token invalid once the token ended, also in the middle of a long-poll, and not while it is good.
+func TestOnlyAnEndedTokenIsCalledInvalid(t *testing.T) {
+	home, _, _ := newSides(t)
+	bg, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = home.events.Run(bg) }()
+	t.Cleanup(func() { stop(); <-done })
+	pk := newProofKey(t)
+	tr, err := deviceLogin(t, home, pk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := func(method, path string) string {
+		nonce, err := home.tokens.DPoPNonce(t.Context(), home.cfg.Workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pk.proof(t, method, gwOrigin+path, nonce, tr.AccessToken)
+	}
+	send := func(method, path, query, body string) answer {
+		r := httptest.NewRequest(method, gwOrigin+path+query, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "DPoP "+tr.AccessToken)
+		r.Header.Set("DPoP", proof(method, path))
+		return home.serve(r)
+	}
+	p, err := home.tokens.VerifyAccess(t.Context(), core.AccessRequest{Token: tr.AccessToken, Scheme: "DPoP",
+		DPoP: proof(http.MethodGet, "/v1/me"), Method: http.MethodGet, URL: gwOrigin + "/v1/me", Resource: "/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(what string, a answer, want bool) {
+		t.Helper()
+		h := a.header.Get("WWW-Authenticate")
+		if a.code != http.StatusUnauthorized || strings.Contains(h, `error="invalid_token"`) != want {
+			t.Errorf("%s: %d %q %s, want invalid_token: %v", what, a.code, h, a.body, want)
+		}
+	}
+	check("a web session is needed", send(http.MethodPost, "/v1/me/passkeys/options", "", "{}"), false)
+	a := send(http.MethodPost, "/v1/subscriptions", "", `{"system_types":["watch.paused"]}`)
+	var sub struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(a.body, &sub); err != nil || a.code != http.StatusCreated {
+		t.Fatalf("subscription: %d %s", a.code, a.body)
+	}
+	revoked := make(chan error, 1)
+	time.AfterFunc(500*time.Millisecond, func() {
+		revoked <- home.tokens.RevokeFamily(context.WithoutCancel(t.Context()), p.Workspace, p.Family, "test")
+	})
+	check("revoked during a long-poll", send(http.MethodGet, "/v1/subscriptions/"+sub.ID+"/events", "?wait=20", ""), true)
+	if err := <-revoked; err != nil {
+		t.Fatal(err)
+	}
+	check("revoked", send(http.MethodGet, "/v1/me", "", ""), true)
 }
 
 // deviceLogin signs a device of the side's owner in and returns its tokens.
@@ -348,6 +406,79 @@ func TestConsumerOutlivesItsAccessTokens(t *testing.T) {
 		c.rt.mu.Unlock()
 		if n < 3 {
 			t.Fatalf("%s: %d access tokens in more than two lives", c.name, n)
+		}
+	}
+}
+
+// An MCP listen stream ends with the access token it was opened with, and at once when that is revoked.
+func TestListenStreamEndsWithItsAccess(t *testing.T) {
+	const life = 3 * time.Second
+	home, _, _ := newSides(t, func(f *serveFlags) { f.accessTTL = life })
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); _ = home.events.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	srv := httptest.NewServer(home.handler)
+	t.Cleanup(srv.Close)
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pk := newProofKey(t)
+	key, err := dpop.FromSigner(pk.priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := deviceLogin(t, home, pk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl, err := kelsosdk.New(kelsosdk.Config{BaseURL: gwOrigin, Key: key, Tokens: &memTokens{t: kelsosdk.Tokens{Refresh: tr.RefreshToken}},
+		HTTPClient: &http.Client{Transport: &toServer{url: target, rt: srv.Client().Transport, tokens: map[string]bool{}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, revoke := range []bool{false, true} { // the second ends the login
+		name := map[bool]string{false: "expired", true: "revoked"}[revoke]
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, gwOrigin+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":9,`+
+			`"method":"subscriptions/listen","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"`+mcpserver.Revision+`",`+
+			`"io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}},`+
+			`"notifications":{"toolsListChanged":true}}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Mcp-Protocol-Version", mcpserver.Revision)
+		req.Header.Set("Mcp-Method", "subscriptions/listen")
+		start := time.Now()
+		res, err := cl.HTTPClient(kelsosdk.ResourceMCP).Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		br := bufio.NewReader(res.Body)
+		for l := ""; res.StatusCode == http.StatusOK && !strings.Contains(l, "acknowledged"); {
+			if l, err = br.ReadString('\n'); err != nil {
+				t.Fatalf("%s: before the acknowledgement: %v", name, err)
+			}
+		}
+		if revoke {
+			if err := home.st.WithWorkspace(ctx, home.cfg.Workspace, func(q *store.Queries) error {
+				_, err := q.TeamSetUserStatus(ctx, "disabled", time.Now(), string(home.cfg.Workspace), string(home.ownerID))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rest, err := io.ReadAll(br)
+		_ = res.Body.Close()
+		took := time.Since(start)
+		if err != nil || res.StatusCode != http.StatusOK || !strings.Contains(string(rest), `"result"`) {
+			t.Fatalf("%s: %d after %v: %v %s", name, res.StatusCode, took, err, rest)
+		}
+		if !revoke && (took < life-2*time.Second || took > life+5*time.Second) || revoke && took > life-time.Second {
+			t.Fatalf("%s: the stream took %v, a token lives %v", name, took, life)
 		}
 	}
 }

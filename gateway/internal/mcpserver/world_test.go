@@ -222,6 +222,12 @@ func newWorldOn(t testing.TB, reg *catalog.Registry, first catalog.Connection, o
 	}
 	cfg := mcpserver.Config{Workspace: w.wsp, PublicOrigin: origin + "/", Tokens: w.tokens,
 		Nonces: &fakes.AuthorizationServer{Issuer: origin}, Catalog: cat, Pipeline: w.pipe, Approvals: w.approvals,
+		Access: &fakes.AccessWatcher{Current: func(ctx context.Context, p core.Principal) (core.Principal, error) {
+			if p.Family == "" || !p.TokenExpiresAt.IsZero() && !time.Now().Before(p.TokenExpiresAt) {
+				return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+			}
+			return w.tokens.CheckLineage(ctx, p.Workspace, p.Family, core.Descriptor{Principal: p})
+		}},
 		Results: w.results, Sessions: w.sessions, Version: "test",
 		// Accounts chosen as the REST API does; a budget and a tool cap that keep the whole GitHub catalog direct (its
 		// 37 ops and the fixed tools pass the default cap of 40), unless a test's view or option sets them.

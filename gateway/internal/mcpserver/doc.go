@@ -68,10 +68,9 @@
 // Tool lists change when connections, ceilings or policy constraints change. Clients of the pinned revision that
 // hold a subscriptions/listen stream get notifications/tools/list_changed (only they are told listChanged; legacy
 // clients have no stream that could carry it). Every Config.ListenPoll (at most MaxListenPoll, 30 s) and on
-// CatalogChanged the stream re-validates the token's lineage (core.TokenService.CheckLineage: revoked family or
-// ancestor, ended work session, expired family) and ends when it no longer holds; otherwise it re-reads the
-// principal's catalog; one change is one notification, sent once the stream's tools are all installed (listGate).
-// It ends after MaxListen in any case, so the access token is verified again on reconnection.
+// CatalogChanged the stream re-reads the principal's catalog; one change is one notification, sent once the stream's
+// tools are all installed (listGate). It ends when the token expires or the access behind it ends (Config.Access), and
+// after MaxListen in any case, with the request's result.
 // One principal holds at most Config.MaxListens streams.
 //
 // Conformance: the tests here run the official MCP Go SDK's client against the endpoint at both revisions. The

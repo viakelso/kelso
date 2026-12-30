@@ -2,7 +2,9 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -12,17 +14,69 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 )
 
-// watch keeps a subscriptions/listen stream current until ctx ends. Every ListenPoll, and on every CatalogChanged,
-// it checks that the token's lineage is still valid and re-reads the principal's catalog, installing what changed,
-// which the protocol layer announces to the stream as notifications/tools/list_changed. A lineage that no longer
-// holds (a revoked family or ancestor, an ended work session, an expired family) ends the stream through end, so
-// revocation reaches an open stream within ListenPoll (at most MaxListenPoll), acknowledged or not.
+// listen runs a subscriptions/listen stream beside the protocol layer, which serves it with the returned context. The
+// stream lasts until the caller's access ends (core.AccessWatcher), its token expires or no scope of this surface is
+// left, and at most MaxListen. Then the protocol layer's handler is told to end, so that it sends the request's result,
+// the regular end of the stream; the context itself ends listenGrace later, for a client that doesn't take it.
+func (sess *session) listen(ctx context.Context, changed <-chan struct{}) (context.Context, func(), error) {
+	if sess.s.cfg.Access == nil {
+		return nil, nil, kelso.Wrap(problem.Internal, errors.New("mcpserver: no access check"), "")
+	}
+	w, err := sess.s.cfg.Access.WatchAccess(sess.p)
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	open, end := context.WithTimeout(ctx, sess.s.maxListen)
+	context.AfterFunc(open, func() { time.AfterFunc(listenGrace, cancel) })
+	sess.srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method != methodSubscriptionsListen {
+				return next(ctx, method, req)
+			}
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			defer context.AfterFunc(open, cancel)()
+			return next(ctx, method, req)
+		}
+	})
+	var now atomic.Pointer[core.Principal] // the caller as the last check found it
+	go func() {
+		defer end()
+		defer w.Close()
+		for {
+			p, err := w.Check(ctx)
+			if err != nil {
+				if open.Err() == nil && kelso.CodeOf(err) != problem.Unauthenticated {
+					sess.s.cfg.Log.InfoContext(ctx, "mcp listen: ended", "err", err)
+				}
+				return
+			}
+			if !hasAny(p, mcpScopes) {
+				return
+			}
+			now.Store(&p)
+			for !w.Stale() {
+				if w.Wait(open, nil, sess.s.maxListen) != nil {
+					return
+				}
+			}
+		}
+	}()
+	go sess.watch(open, changed, sess.acked(), &now)
+	return ctx, func() { end(); cancel() }, nil
+}
+
+// watch keeps a listen stream current until ctx ends: every ListenPoll, and on every CatalogChanged, it re-reads the
+// principal's catalog and installs what changed, which the protocol layer announces to the stream as
+// notifications/tools/list_changed. now is the principal as the access check last found it: a lost role or scope changes the
+// tools like any other change.
 //
 // changed is the change signal taken before the session read its tools; acked closes once the protocol layer has
 // registered the stream's subscription (it sends notifications/subscriptions/acknowledged after that). No rebuild
 // runs before then: a notification sent earlier would reach no subscriber, and the rebuild that installed the
 // change would leave nothing for the next one to announce. A change seen before the ack is rebuilt right after it.
-func (sess *session) watch(ctx context.Context, end context.CancelFunc, changed <-chan struct{}, acked <-chan struct{}) {
+func (sess *session) watch(ctx context.Context, changed <-chan struct{}, acked <-chan struct{}, now *atomic.Pointer[core.Principal]) {
 	t := time.NewTicker(sess.s.cfg.ListenPoll)
 	defer t.Stop()
 	ready, pending := false, false
@@ -48,35 +102,15 @@ func (sess *session) watch(ctx context.Context, end context.CancelFunc, changed 
 			pending = true
 		}
 		changed = sess.s.changes()
-		if !sess.alive(ctx) {
-			end()
-			return
-		}
 		if !ready {
 			continue // the change waits for the ack (pending)
 		}
 		pending = false
+		if p := now.Load(); p != nil {
+			sess.p = *p // only this goroutine uses it once the stream is open
+		}
 		sess.refresh(ctx)
 	}
-}
-
-// alive re-validates the token's family and every ancestor (core.TokenService.CheckLineage). Only a refusal of the
-// action itself (the empty descriptor names no connection, which a connection-constrained family refuses) keeps
-// the stream; any other failure ends it, and the client reconnects with a token that verifies.
-func (sess *session) alive(ctx context.Context) bool {
-	p := sess.p
-	if p.Family == "" {
-		return false
-	}
-	_, err := sess.s.cfg.Tokens.CheckLineage(ctx, p.Workspace, p.Family,
-		core.Descriptor{Workspace: p.Workspace, Principal: p, Now: sess.s.cfg.Clock.Now()})
-	if err == nil || kelso.CodeOf(err) == problem.PolicyDenied {
-		return true
-	}
-	if ctx.Err() == nil && kelso.CodeOf(err) == problem.Internal {
-		sess.s.cfg.Log.WarnContext(ctx, "mcp listen: lineage check", "err", err)
-	}
-	return false
 }
 
 // refresh rebuilds the tool set and installs the difference, announced once it is all installed (listGate).
@@ -117,6 +151,8 @@ func (sess *session) acked() <-chan struct{} {
 	})
 	return ch
 }
+
+const methodSubscriptionsListen = "subscriptions/listen"
 
 // notificationSubscriptionsAck is the first message the protocol layer sends on a subscriptions/listen stream.
 const notificationSubscriptionsAck = "notifications/subscriptions/acknowledged"
