@@ -218,9 +218,9 @@ func verifyBundle(b tlog.ApprovalBundle, log Log) (ApprovalResult, error) {
 var ErrUpstreamNeedsExport = errors.New("audit: the approval was confirmed upstream; verify it from an audit export of the log (the gateway operator writes one with kelso-gateway admin audit-export --out FILE) with verify-approval --export FILE")
 
 // ErrEvidenceWithheld: the gateway shows the caller the decision without what verifies it. It doesn't say why: the
-// decision is about another member's personal connection, or was confirmed at the identity provider and the caller is
-// an agent or an app. Nothing was verified and nothing failed to verify, so it isn't an ErrApproval.
-var ErrEvidenceWithheld = errors.New("audit: the gateway withholds this approval's evidence from you: only the owner of a personal connection reads it, and an agent or app doesn't read one confirmed at the identity provider; nothing was verified")
+// decision is about another member's personal connection, was confirmed at the identity provider and the caller is an
+// agent or an app, or its statement is only for those who may decide the approval. Nothing was verified and nothing failed to verify, so it isn't an ErrApproval.
+var ErrEvidenceWithheld = errors.New("audit: the gateway withholds this approval's evidence from you: only the owner of a personal connection reads it, an agent or app doesn't read one confirmed at the identity provider, and some statements are only for who reads the whole log or may decide the approval; nothing was verified")
 
 // upstreamInBundle reports whether a decision of the bundle carries an upstream evidence.
 func upstreamInBundle(b tlog.ApprovalBundle) bool {

@@ -23,32 +23,27 @@ import (
 const MaxWait = 60 * time.Second
 
 // genApprovalView is an approval as its caller sees it: whether they may decide it, here or on the passkey page.
-func genApprovalView(p core.Principal, v core.ApprovalView) gen.Approval {
+func (s *Server) genApprovalView(ctx context.Context, p core.Principal, v core.ApprovalView) gen.Approval {
 	cd, pk := v.CanDecide, v.ByPasskey
-	a := v.Approval
-	if !cd {
-		a = withoutBlobHash(p, a)
-	}
-	out := genApproval(a, &cd)
+	out := s.genApprovalFor(ctx, p, v.Approval, &cd)
 	out.CanDecideWithPasskey = &pk
 	return out
 }
 
-// blobHashBind is the bind field of a repository file's download that holds the service's hash of the whole file
-// (github.file.download, gitlab.file.download).
-const blobHashBind = "sha"
-
-// withoutBlobHash is a as an agent or an app sees it: a file download's bind without the service's hash of the file,
-// which the download's own result doesn't give either (09 Sealed values). A person sees it, and so does an app that may
-// decide the approval here: the statement it signs names it, and it compares the two.
-func withoutBlobHash(p core.Principal, a core.Approval) core.Approval {
+// genApprovalFor is a as p sees it: a person sees its whole bind; an agent or an app sees the service's hash of a file
+// (core.DeciderBinds) only of an approval it may decide, whose statement it signs and compares. When that can't be
+// checked the hash is left out: a may be the answer to a decision that stands.
+func (s *Server) genApprovalFor(ctx context.Context, p core.Principal, a core.Approval, canDecide *bool) gen.Approval {
 	person := (p.Kind == ids.KindUser || p.Kind == ids.KindDevice) && p.App == ""
-	if _, ok := a.Bind[blobHashBind]; !ok || person || a.File == nil || a.File.Direction == core.FileUpload {
-		return a
+	if hidden := core.DeciderBinds(a.Op, a.Bind); len(hidden) > 0 && !person {
+		if ok, err := s.cfg.Approvals.MayDecide(ctx, p, a.ID); err != nil || !ok {
+			a.Bind = maps.Clone(a.Bind)
+			for _, f := range hidden {
+				delete(a.Bind, f)
+			}
+		}
 	}
-	a.Bind = maps.Clone(a.Bind)
-	delete(a.Bind, blobHashBind)
-	return a
+	return genApproval(a, canDecide)
 }
 
 func genApproval(a core.Approval, canDecide *bool) gen.Approval {
@@ -183,7 +178,7 @@ func (s *Server) ListApprovals(ctx context.Context, req gen.ListApprovalsRequest
 	out := gen.ApprovalPage{Items: make([]gen.Approval, 0, len(list))}
 	out.Next, out.Complete = nextOf(next)
 	for _, v := range list {
-		a := genApprovalView(p, v)
+		a := s.genApprovalView(ctx, p, v)
 		if v.SingleReason != "" {
 			r := gen.ApprovalSingleReason(v.SingleReason)
 			a.SingleReason = &r
@@ -203,7 +198,7 @@ func (s *Server) GetApproval(ctx context.Context, req gen.GetApprovalRequestObje
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetApproval200JSONResponse(genApprovalView(p, v)), nil
+	return gen.GetApproval200JSONResponse(s.genApprovalView(ctx, p, v)), nil
 }
 
 // CancelApproval withdraws the caller's own pending approval.
@@ -216,7 +211,7 @@ func (s *Server) CancelApproval(ctx context.Context, req gen.CancelApprovalReque
 	if err != nil {
 		return nil, err
 	}
-	return gen.CancelApproval200JSONResponse(genApproval(withoutBlobHash(p, a), nil)), nil
+	return gen.CancelApproval200JSONResponse(s.genApprovalFor(ctx, p, a, nil)), nil
 }
 
 // clientApprovals returns the approval service's client part (35 Client approvals).
@@ -270,7 +265,7 @@ func (s *Server) DecideApprovalByClient(ctx context.Context, req gen.DecideAppro
 	if a.Status == core.ApprovalApproved {
 		s.ExecuteApproved(ctx, p.Workspace, []core.ApprovalID{id})
 	}
-	return gen.DecideApprovalByClient200JSONResponse(genApproval(withoutBlobHash(p, a), nil)), nil
+	return gen.DecideApprovalByClient200JSONResponse(s.genApprovalFor(ctx, p, a, nil)), nil
 }
 
 // BuildApprovalStatement builds the statement an approver signs with a passkey (06 Approval statement) and the
@@ -465,7 +460,7 @@ func (s *Server) DecideApproval(ctx context.Context, req gen.DecideApprovalReque
 	if a.Status == core.ApprovalApproved {
 		s.ExecuteApproved(ctx, p.Workspace, []core.ApprovalID{id})
 	}
-	return gen.DecideApproval200JSONResponse(genApproval(withoutBlobHash(p, a), nil)), nil
+	return gen.DecideApproval200JSONResponse(s.genApprovalFor(ctx, p, a, nil)), nil
 }
 
 // DecideApprovalBatch decides several approvals with one passkey touch (untainted sessions only).
@@ -493,7 +488,7 @@ func (s *Server) DecideApprovalBatch(ctx context.Context, req gen.DecideApproval
 		if err != nil {
 			return nil, err
 		}
-		out.Items = append(out.Items, genApprovalView(p, v))
+		out.Items = append(out.Items, s.genApprovalView(ctx, p, v))
 	}
 	return gen.DecideApprovalBatch200JSONResponse(out), nil
 }
@@ -517,7 +512,7 @@ func (s *Server) WaitApproval(ctx context.Context, req gen.WaitApprovalRequestOb
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ApprovalWait{Approval: genApproval(withoutBlobHash(p, a), nil)}
+	out := gen.ApprovalWait{Approval: s.genApprovalFor(ctx, p, a, nil)}
 	// The op output belongs to the principal that made the call and the user it acts for (pipeline Results.For):
 	// a decider (or the web inbox of the chain's root) waiting on the same approval sees its status only. An internal
 	// op's result (a released value) goes only to the session the release raised, once.

@@ -2615,7 +2615,7 @@ export interface paths {
         };
         /**
          * Everything needed to re-verify an approval offline (kelso audit verify-approval).
-         * @description The evidence of a decision confirmed at the identity provider holds the approver's ID token, so only a person with audit:read gets it. An agent or an app, also one that acts as a person, gets that decision with an empty `evidence` and a redacted `entry`. A decision about a personal connection is its owner's: anyone else, admins and auditors too, gets it with an empty `statement`, `evidence` and `credential_id`, a redacted `entry` with only its metadata, and no `passkeys` or `app_keys`. It verifies from an audit export.
+         * @description The evidence of a decision confirmed at the identity provider holds the approver's ID token, so only a person with audit:read gets it. An agent or an app, also one that acts as a person, gets that decision with an empty `evidence` and a redacted `entry`. A decision about a personal connection is its owner's: anyone else, admins and auditors too, gets it with an empty `statement`, `evidence` and `credential_id`, a redacted `entry` with only its metadata, and no `passkeys` or `app_keys`. It verifies from an audit export. The statement of an approval that binds a repository file's blob sha is for a person with audit:read and for whoever may decide the approval: anyone else, its requester too, gets that decision with an empty `statement` and `evidence` and a redacted `entry`.
          */
         get: operations["getApprovalEvidence"];
         put?: never;
@@ -6413,7 +6413,7 @@ export interface components {
             prev?: components["schemas"]["Hash"];
             /** @enum {string} */
             state?: "present" | "pruned" | "erased";
-            /** @description True when `entry` is only what the caller may see of the logged body: the metadata of an entry on another member's personal connection, or an approval decision without the evidence that holds the approver's ID token (GET /v1/audit/approvals/{approval} carries it for a person who may read it). The salt is withheld then, so the body can't be checked against `commit`; `commit`, `leaf` and `prev` are the log's, and the entry's place in the log still verifies. Absent when the body is whole, pruned or erased. */
+            /** @description True when `entry` is only what the caller may see of the logged body: the metadata of an entry on another member's personal connection, an approval decision without the evidence that holds the approver's ID token (GET /v1/audit/approvals/{approval} carries it for a person who may read it), or one without its statement, which only those who may decide the approval see (getApprovalEvidence). The salt is withheld then, so the body can't be checked against `commit`; `commit`, `leaf` and `prev` are the log's, and the entry's place in the log still verifies. Absent when the body is whole, pruned or erased. */
             redacted?: boolean;
             inclusion?: components["schemas"]["Proof"];
         };

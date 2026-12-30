@@ -8,6 +8,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -34,7 +35,7 @@ func TestAuditViewFailsWithoutTheOwner(t *testing.T) {
 		map[string]any{"connection": "con_x"}))
 	e.settle(t)
 	for name, m := range map[string]core.Membership{"no membership": nil, "a failed lookup": failingMembership{}} {
-		view := audit.Scoped(e.log, m)
+		view := audit.Scoped(e.log, m, nil)
 		if pg, err := view.List(ctx, e.wsp, core.AuditQuery{}); err == nil || len(pg.Items) != 0 {
 			t.Errorf("%s: list: %+v %v", name, pg, err)
 		}
@@ -51,12 +52,16 @@ func TestAuditViewKeepsTheNoteOfTheUnknown(t *testing.T) {
 	e.append(t, core.AuditEntry{Workspace: e.wsp, Kind: core.AuditConfig, Event: "browser.file_moved", Time: e.clock.Now(),
 		Fields: map[string]any{"connection": "con_alice", "unknown": []string{"session"}, "size": 3}})
 	e.settle(t)
-	pg, err := audit.Scoped(e.log, &fakes.Membership{Owners: map[core.ConnectionID]core.UserID{"con_alice": "usr_alice"}}).List(ctx, e.wsp, core.AuditQuery{})
-	if err != nil || len(pg.Items) != 1 {
-		t.Fatalf("%+v, %v", pg, err)
-	}
-	if b := pg.Items[0].Entry; !bytes.Contains(b, []byte(`"unknown":["session"]`)) || bytes.Contains(b, []byte("size")) {
-		t.Errorf("shown: %s", b)
+	for _, decides := range []bool{false, true} {
+		view := audit.Scoped(e.log, &fakes.Membership{Owners: map[core.ConnectionID]core.UserID{"con_alice": "usr_alice"}},
+			func(context.Context, core.Principal, core.ApprovalID) (bool, error) { return decides, nil })
+		pg, err := view.List(ctx, e.wsp, core.AuditQuery{})
+		if err != nil || len(pg.Items) != 1 {
+			t.Fatalf("may decide %v: %+v, %v", decides, pg, err)
+		}
+		if b := pg.Items[0].Entry; !bytes.Contains(b, []byte(`"unknown":["session"]`)) || bytes.Contains(b, []byte("size")) {
+			t.Errorf("may decide %v: shown: %s", decides, b)
+		}
 	}
 }
 
@@ -65,7 +70,7 @@ func TestAuditViewKeepsTheNoteOfTheUnknown(t *testing.T) {
 func TestApprovalEvidenceOfAPersonalConnection(t *testing.T) {
 	ctx := context.Background()
 	e := setup(t)
-	st, ev, cred := []byte{0xa1, 0x61, 0x61, 0x01}, []byte{0xa0}, []byte{7, 7}
+	st, ev, cred := statement(t, "github.issue.comment.create@1", "apr_x", nil), []byte{0xa0}, []byte{7, 7}
 	e.append(t, audit.PasskeyRegistered(e.wsp, "usr_alice", cred, []byte{1}, -7, "kelso.test", "https://kelso.test", e.clock.Now()))
 	decided := func(con string) core.ApprovalID {
 		apr := ids.ApprovalID(ids.New(ids.PrefixApproval))
@@ -75,7 +80,7 @@ func TestApprovalEvidenceOfAPersonalConnection(t *testing.T) {
 	}
 	personal, shared := decided("con_alice"), decided("con_team")
 	e.settle(t)
-	view := audit.Scoped(e.log, &fakes.Membership{Owners: map[core.ConnectionID]core.UserID{"con_alice": "usr_alice"}})
+	view := audit.Scoped(e.log, &fakes.Membership{Owners: map[core.ConnectionID]core.UserID{"con_alice": "usr_alice"}}, nil)
 	as := func(chain ...core.PrincipalID) context.Context {
 		return core.WithPrincipal(ctx, core.Principal{Workspace: e.wsp, ID: chain[len(chain)-1], Chain: core.Chain{IDs: chain}})
 	}
@@ -160,14 +165,14 @@ func TestAuditViewDropsTheIDToken(t *testing.T) {
 	}
 	for _, c := range cases {
 		e.append(t, audit.ApprovalDecided(e.wsp, ids.ApprovalID(ids.New(ids.PrefixApproval)), "usr_alice", "approve",
-			[]byte{0xa0}, c.evidence, nil, e.clock.Now(), map[string]any{"op": "github.issue.comment.create@1"}))
+			statement(t, "github.issue.comment.create@1", "apr_x", nil), c.evidence, nil, e.clock.Now(), map[string]any{"op": "github.issue.comment.create@1"}))
 	}
 	e.settle(t)
 	logged, err := e.log.List(ctx, e.wsp, core.AuditQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	shown, err := audit.Scoped(e.log, nil).List(ctx, e.wsp, core.AuditQuery{})
+	shown, err := audit.Scoped(e.log, nil, nil).List(ctx, e.wsp, core.AuditQuery{})
 	if err != nil || len(shown.Items) != len(cases) || len(logged.Items) != len(cases) {
 		t.Fatalf("%d of %d entries, %v", len(shown.Items), len(logged.Items), err)
 	}
@@ -212,7 +217,12 @@ func TestAuditViewDropsTheIDToken(t *testing.T) {
 // oneEntry is an audit reader that holds one record.
 type oneEntry struct {
 	core.AuditReader
-	r core.AuditRecord
+	r  core.AuditRecord
+	ev core.ApprovalDecisionEvidence
+}
+
+func (o oneEntry) ApprovalEvidence(_ context.Context, _ core.WorkspaceID, apr core.ApprovalID) (core.ApprovalEvidence, error) {
+	return core.ApprovalEvidence{Approval: apr, Decisions: []core.ApprovalDecisionEvidence{o.ev}}, nil
 }
 
 func (o oneEntry) List(context.Context, core.WorkspaceID, core.AuditQuery) (core.AuditPage, error) {
@@ -249,7 +259,7 @@ func TestAuditViewOfAFileDigest(t *testing.T) {
 	} {
 		for _, event := range []string{"", audit.EventFileFetched} {
 			entry := []byte(`{"call":"call_1","event":"` + event + `","file":` + file.entry + `}`)
-			view := audit.Scoped(oneEntry{r: core.AuditRecord{Seq: 1, Entry: entry, Salt: []byte{1}}}, &fakes.Membership{})
+			view := audit.Scoped(oneEntry{r: core.AuditRecord{Seq: 1, Entry: entry, Salt: []byte{1}}}, &fakes.Membership{}, nil)
 			for _, r := range readers {
 				pg, err := view.List(core.WithPrincipal(context.Background(), r.p), "wsp_x", core.AuditQuery{})
 				if err != nil {
@@ -271,5 +281,135 @@ func TestAuditViewOfAFileDigest(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// statementOf is a decision's statement of approval apr with the given bind.
+func statementOf(op string, apr core.ApprovalID, bind map[string]string) evidence.Statement {
+	if bind == nil {
+		bind = map[string]string{}
+	}
+	return evidence.Statement{V: evidence.Version, Wsp: "wsp_x", Aid: string(apr), Nonce: make([]byte, 16), Iat: 1, Exp: 2, Brk: "brk_x",
+		Con: "con_x", Op: op, Eff: []string{}, Root: "usr_alice", Ch: make([]byte, 32), DH: make([]byte, 32), Bind: bind, N: 1,
+		Dec: evidence.DecisionApprove}
+}
+
+func statement(t *testing.T, op string, apr core.ApprovalID, bind map[string]string) []byte {
+	t.Helper()
+	b, err := statementOf(op, apr, bind).Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// The statement of a repository file's download binds the service's hash of the file. A person who reads the log and an
+// app that may decide the approval get the decision whole; its requester, and an app that only sees it, get it without
+// the statement and what is signed over it, marked redacted, from the list and from the approval's evidence, for a batch
+// and for an entry of any age.
+func TestStatementIsForDeciders(t *testing.T) {
+	const blob, mine, other = "2fd4e1c67a2d28fced849ee1bb76e7391b93eb12", core.ApprovalID("apr_mine"), core.ApprovalID("apr_other")
+	file := statementOf("github.file.download@1", mine, map[string]string{"owner": "acme", "name": "web", "sha": blob})
+	theirs := file
+	theirs.Aid = string(other)
+	merge := statementOf("github.pull.merge@1", mine, map[string]string{"owner": "acme", "name": "web", "sha": blob}) // a commit
+	encode := func(b []byte, err error) []byte {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	batch := func(items ...evidence.Statement) []byte {
+		for i := range items {
+			items[i].Nonce = bytes.Repeat([]byte{byte(i + 1)}, 16)
+		}
+		return encode(evidence.Batch{V: evidence.Version, Items: items}.Encode())
+	}
+	old := file
+	old.Op = "github.file.download@0" // a version the manifest no longer has
+	statements := []struct {
+		name          string
+		st            []byte
+		agent, decide bool // whether the requester, and an app that may decide apr_mine alone, see it
+	}{
+		{"a file", encode(file.Encode()), false, true},
+		{"a file, in an old entry", encode(old.Encode()), false, true},
+		{"a batch with a file", batch(merge, file), false, true},
+		{"a batch with a file of another approval", batch(merge, theirs), false, false},
+		{"a merge", encode(merge.Encode()), true, true},
+		{"a batch of merges", batch(merge, merge), true, true},
+		{"not readable", []byte{0xa0}, false, false},
+	}
+	person := func(kind core.PrincipalKind, id core.PrincipalID, app string, scopes ...string) core.Principal {
+		return core.Principal{Workspace: "wsp_x", ID: id, Kind: kind, App: app, Scopes: scopes, Chain: core.Chain{IDs: []core.PrincipalID{id}}}
+	}
+	const all = 2
+	readers := []struct {
+		name string
+		p    core.Principal
+		sees int // 0: as the requester, 1: as an app that may decide, all: everything
+	}{
+		{"an auditor", person(ids.KindUser, "usr_audit", "", core.ScopeAuditRead), all},
+		{"an admin's device", person(ids.KindDevice, "dev_admin", "", core.ScopeAdminAudit), all},
+		{"the requester", person(ids.KindAgent, "agt_req", "", core.ScopeAuditRead), 0},
+		{"an app that sees the approval", person(ids.KindUser, "usr_alice", "app_board", core.ScopeAuditRead, core.ScopeAdminAudit), 0},
+		{"an app that may decide it", person(ids.KindUser, "usr_alice", "app_decides", core.ScopeAuditRead), 1},
+		{"a person without the scope", person(ids.KindUser, "usr_bob", ""), 0},
+	}
+	mayDecide := func(_ context.Context, p core.Principal, id core.ApprovalID) (bool, error) {
+		return p.App == "app_decides" && id == mine, nil
+	}
+	for _, c := range statements {
+		signed := encode(evidence.DecisionEvidence{{WebAuthn: &evidence.Evidence{ST: c.st, Who: "usr_alice", Cred: []byte{1},
+			WA: evidence.Assertion{AD: []byte{2}, CDJ: []byte("{}"), Sig: []byte{3}}}}}.Encode())
+		fields := audit.ApprovalDecided("wsp_x", mine, "usr_alice", "approve", c.st, signed, []byte{1}, time.Unix(1, 0),
+			map[string]any{"op": "x", "client_decision": "a.b.c"}).Fields
+		entry := encode(json.Marshal(fields))
+		rec := core.AuditRecord{Seq: 1, Entry: entry, Salt: []byte{1}, Commit: []byte{2}}
+		view := audit.Scoped(oneEntry{r: rec, ev: core.ApprovalDecisionEvidence{Seq: 1, Statement: c.st, Evidence: signed,
+			CredentialID: []byte{1}, Entry: rec}}, &fakes.Membership{}, mayDecide)
+		for _, r := range readers {
+			ctx := core.WithPrincipal(context.Background(), r.p)
+			pg, err := view.List(ctx, "wsp_x", core.AuditQuery{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ev, err := view.ApprovalEvidence(ctx, "wsp_x", mine)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := ev.Decisions[0]
+			if r.sees == all || r.sees == 1 && c.decide || r.sees == 0 && c.agent {
+				if !reflect.DeepEqual(pg.Items[0], rec) || !reflect.DeepEqual(d.Entry, rec) || !bytes.Equal(d.Statement, c.st) || !bytes.Equal(d.Evidence, signed) {
+					t.Errorf("%s, %s: not whole: %s", r.name, c.name, pg.Items[0].Entry)
+				}
+				continue
+			}
+			if d.Statement != nil || d.Evidence != nil {
+				t.Errorf("%s, %s: the evidence holds the statement", r.name, c.name)
+			}
+			for _, got := range []core.AuditRecord{pg.Items[0], d.Entry} {
+				var e map[string]any
+				if err := json.Unmarshal(got.Entry, &e); err != nil {
+					t.Fatal(err)
+				}
+				if e["statement"] != nil || e["evidence"] != nil || e["client_decision"] != nil || e["decider"] != "usr_alice" {
+					t.Errorf("%s, %s: %s", r.name, c.name, got.Entry)
+				}
+				if !got.Redacted || got.Salt != nil || !bytes.Equal(got.Commit, rec.Commit) {
+					t.Errorf("%s, %s: not marked redacted: %+v", r.name, c.name, got)
+				}
+			}
+		}
+	}
+	// Who may decide can't be looked up: the read fails.
+	b := encode(json.Marshal(audit.ApprovalDecided("wsp_x", mine, "usr_alice", "approve", encode(file.Encode()), nil, nil, time.Unix(1, 0), nil).Fields))
+	view := audit.Scoped(oneEntry{r: core.AuditRecord{Seq: 1, Entry: b}}, &fakes.Membership{},
+		func(context.Context, core.Principal, core.ApprovalID) (bool, error) {
+			return false, errors.New("the database is away")
+		})
+	if pg, err := view.List(context.Background(), "wsp_x", core.AuditQuery{}); err == nil {
+		t.Errorf("listed %+v", pg)
 	}
 }

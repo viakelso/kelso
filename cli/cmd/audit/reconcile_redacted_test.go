@@ -3,6 +3,7 @@ package audit_test
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -160,5 +161,57 @@ func TestReconcileNotesOrder(t *testing.T) {
 	if res.Pending != 1 || res.Withheld != 1 || i < 0 || i+2 >= len(res.Notes) || !strings.HasPrefix(res.Notes[i+1], "1 of them are over") ||
 		!strings.Contains(res.Notes[i+2], "redacts for you") {
 		t.Fatalf("%+v", res)
+	}
+}
+
+// The gateway leaves the statement of some approvals out for who may not decide them, on shared connections too. The
+// log still verifies and reconciles for such a reader, and verify-approval says it was withheld, not that it is wrong.
+func TestWithheldStatement(t *testing.T) {
+	const apr = "apr_x"
+	w := newV2World(t)
+	key := audittest.NewPasskey(t)
+	key.Register(w.l, "usr_alice")
+	g := w.call(grant.ReceiptV2, "github.file.download@1", "con_team", "github.file.download@1", "con_team")
+	st := audittest.Statement(t, audittest.Workspace, apr)
+	w.l.Append(map[string]any{"kind": tlog.KindApproval, "event": tlog.EventApprovalDecided, "approval": apr, "decider": "usr_alice",
+		"decision": "approve", "statement": st, "evidence": key.Assert(t, st, "usr_alice"), "credential_id": key.CredID(),
+		"call": callOf(g), "connection": "con_team", "op": "github.file.download@1"})
+	w.l.Append(map[string]any{"event": "other"})
+	w.l.Checkpoint()
+	srv := audittest.NewServer(w.l)
+	srv.Edit = func(_ uint64, r map[string]any) {
+		raw, _ := json.Marshal(r["entry"])
+		var e map[string]any
+		if json.Unmarshal(raw, &e) != nil || e["statement"] == nil {
+			return
+		}
+		delete(e, "statement")
+		delete(e, "evidence")
+		r["entry"], r["redacted"] = e, true
+		delete(r, "salt")
+	}
+	lg := pinned(t, w.l)
+	res, err := verify(t, srv, lg, &config.AuditState{}, audit.VerifyOptions{})
+	if err != nil || !res.OK || res.Report.NRedacted != 1 {
+		t.Errorf("verify: %+v %v", res, err)
+	}
+	opts := audit.ReconcileOptions{Broker: w.b.id, PageSize: 7, Grace: -1,
+		Connections: func(context.Context) (map[string]audit.Connection, error) {
+			return map[string]audit.Connection{"con_team": {Label: "team", Readable: true}}, nil
+		}}
+	rec, err := audit.Reconcile(context.Background(), srv.Source(), lg, &config.AuditState{}, w.b.bytes(), opts)
+	if err != nil || rec.Status != audit.ReconcileOK || rec.Withheld != 0 || len(rec.Findings) != 0 {
+		t.Errorf("reconcile: %+v %v", rec, err)
+	}
+	doc, ok := audittest.Evidence(w.l, w.l.Latest(), apr)
+	if !ok {
+		t.Fatal("no evidence document")
+	}
+	d := doc["decisions"].([]any)[0].(map[string]any)
+	d["statement"], d["evidence"] = "", ""
+	srv.Edit(0, d["entry"].(map[string]any))
+	raw, _ := json.Marshal(doc)
+	if _, err := audit.VerifyApprovalFile(raw, lg, nil, apr); !errors.Is(err, audit.ErrEvidenceWithheld) || errors.Is(err, audit.ErrApproval) {
+		t.Errorf("verify-approval: %v", err)
 	}
 }

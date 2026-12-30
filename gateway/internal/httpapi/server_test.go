@@ -774,9 +774,10 @@ func (e evidenceAudit) ApprovalEvidence(_ context.Context, _ core.WorkspaceID, a
 // even when it acts as that person, gets the decision without it. Passkey evidence is everyone's who sees the approval.
 func TestApprovalEvidenceKeepsTheIDTokenFromAgentsAndApps(t *testing.T) {
 	const token = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJvd25lciJ9.c2lnbmF0dXJl"
+	st := approvalStatement(t, "apr_x", "github.issue.comment.create@1", nil)
 	upstream := evidence.DecisionEvidence{{Upstream: &evidence.UpstreamEvidence{V: evidence.UpstreamVersion, Kind: evidence.KindUpstream,
-		ST: []byte{0xa0}, Who: "usr_alice", CID: "cch_1", Iss: "https://idp.test", Sub: "owner", IDT: token}}}
-	passkey := evidence.DecisionEvidence{{WebAuthn: &evidence.Evidence{ST: []byte{0xa0}, Who: "usr_alice", Cred: []byte{1},
+		ST: st, Who: "usr_alice", CID: "cch_1", Iss: "https://idp.test", Sub: "owner", IDT: token}}}
+	passkey := evidence.DecisionEvidence{{WebAuthn: &evidence.Evidence{ST: st, Who: "usr_alice", Cred: []byte{1},
 		WA: evidence.Assertion{AD: []byte{2}, CDJ: []byte("{}"), Sig: []byte{3}}}}}
 	for _, method := range []struct {
 		name  string
@@ -787,12 +788,12 @@ func TestApprovalEvidenceKeepsTheIDTokenFromAgentsAndApps(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		entry, err := json.Marshal(audit.ApprovalDecided("wsp_x", "apr_x", "usr_alice", "approve", []byte{0xa0}, enc, nil, time.Now(), nil).Fields)
+		entry, err := json.Marshal(audit.ApprovalDecided("wsp_x", "apr_x", "usr_alice", "approve", st, enc, nil, time.Now(), nil).Fields)
 		if err != nil {
 			t.Fatal(err)
 		}
 		w := newWorld(t, func(cfg *httpapi.Config) {
-			cfg.Audit = evidenceAudit{&fakes.AuditLog{}, core.ApprovalDecisionEvidence{Seq: 1, Statement: []byte{0xa0}, Evidence: enc,
+			cfg.Audit = evidenceAudit{&fakes.AuditLog{}, core.ApprovalDecisionEvidence{Seq: 1, Statement: st, Evidence: enc,
 				Entry: core.AuditRecord{Seq: 1, Entry: entry, Salt: []byte{1}}}}
 		})
 		w.policy.Func = nil // writes ask
@@ -827,6 +828,69 @@ func TestApprovalEvidenceKeepsTheIDTokenFromAgentsAndApps(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The route shows the statement of a repository file's download to a person who reads the log and to who may decide the
+// approval, not to its requester, who sees the approval.
+func TestApprovalEvidenceForRequesterAndDecider(t *testing.T) {
+	const blob = "2fd4e1c67a2d28fced849ee1bb76e7391b93eb12"
+	var d core.ApprovalDecisionEvidence
+	w := newWorld(t, func(cfg *httpapi.Config) { cfg.Audit = evidenceOf{&fakes.AuditLog{}, &d} })
+	w.policy.Func = nil // writes ask
+	agent := w.principal(core.ScopeAuditRead, core.ScopeOpsRead, core.ScopeOpsWrite)
+	agent.Kind, agent.ID = ids.KindAgent, "agt_reader000000000000000"
+	agent.Chain = core.Chain{IDs: []core.PrincipalID{w.user, agent.ID}}
+	var held gen.ApprovalRequired
+	w.send(agent, http.MethodPost, commentPath, comment("LGTM")).json(&held)
+	st := approvalStatement(t, held.Approval.Id, "github.file.download@1", map[string]string{"owner": "acme", "name": "web", "sha": blob})
+	entry, err := json.Marshal(audit.ApprovalDecided("wsp_x", core.ApprovalID(held.Approval.Id), "usr_alice", "approve", st, nil, nil, time.Now(), nil).Fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d = core.ApprovalDecisionEvidence{Seq: 1, Statement: st, Entry: core.AuditRecord{Seq: 1, Entry: entry, Salt: []byte{1}}}
+	app := w.principal(core.ScopeAuditRead)
+	app.App = "app_board" // may decide it: the fake lets the root's own token
+	for _, c := range []struct {
+		name  string
+		p     core.Principal
+		whole bool
+	}{{"the requester", agent, false}, {"an app that may decide", app, true}, {"a person", w.principal(core.ScopeAuditRead), true}} {
+		r := w.send(c.p, http.MethodGet, "/v1/audit/approvals/"+held.Approval.Id, nil)
+		var got gen.ApprovalEvidence
+		r.json(&got)
+		if r.code != http.StatusOK || len(got.Decisions) != 1 {
+			t.Fatalf("%s: %d %s", c.name, r.code, r.body)
+		}
+		x := got.Decisions[0]
+		if (x.Statement != "") != c.whole || ((*x.Entry.Entry)["statement"] != nil) != c.whole || (x.Entry.Salt != nil) != c.whole ||
+			(x.Entry.Redacted == nil) != c.whole {
+			t.Errorf("%s: %s", c.name, r.body)
+		}
+	}
+}
+
+func approvalStatement(t *testing.T, apr, op string, bind map[string]string) []byte {
+	t.Helper()
+	if bind == nil {
+		bind = map[string]string{}
+	}
+	st, err := evidence.Statement{V: evidence.Version, Wsp: "wsp_x", Aid: apr, Nonce: make([]byte, 16), Iat: 1, Exp: 2, Brk: "brk_x",
+		Con: "con_x", Op: op, Eff: []string{}, Root: "usr_alice", Ch: make([]byte, 32), DH: make([]byte, 32), Bind: bind, N: 1,
+		Dec: evidence.DecisionApprove}.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// evidenceOf is an audit log whose every approval has the decision d points to.
+type evidenceOf struct {
+	*fakes.AuditLog
+	d *core.ApprovalDecisionEvidence
+}
+
+func (e evidenceOf) ApprovalEvidence(ctx context.Context, wsp core.WorkspaceID, apr core.ApprovalID) (core.ApprovalEvidence, error) {
+	return evidenceAudit{e.AuditLog, *e.d}.ApprovalEvidence(ctx, wsp, apr)
 }
 
 // The route applies the personal-connection rule to the person who asks: a decision about another member's personal

@@ -199,9 +199,13 @@ an app even when it acts as a person, gets that decision without it. Evidence ma
 A file's digests ([25](25-files.md#audit-and-receipts)) are shown whole to a person who reads the audit log. An agent or
 app, even one acting as a person, sees neither `sha256` nor `sha256_source` of an inline download, whatever the entry's
 age, and of another download `sha256_source` only where it equals `sha256`.
+The statement of an approval that binds a repository file's blob sha (`github.file.download`, `gitlab.file.download`) is
+shown to a person who reads the audit log and to whoever may decide that approval. For anyone else, its requester
+included, a decision's entry and its evidence leave out the `statement` and what is signed over it (`evidence`,
+`client_decision`), whole, whatever the entry's age; a batch's statement when one of its items is such an approval.
 The personal-connection rule holds for the approval's evidence too: for anyone but the connection's owner a decision
 about it has a metadata-only entry, no statement, evidence or credential, and no passkey or app-key entries.
-`verify-approval` then reports `audit_withheld` (exit 4), not `audit_invalid`, and points to an export. When the
+In each of these cases `verify-approval` reports `audit_withheld` (exit 4), not `audit_invalid`, and points to an export. When the
 gateway can't look up whose connection an entry is on, the request fails; it never marks such an entry redacted.
 
 Such an entry has `"redacted": true` and no salt, because the salt would let a reader test guesses of what is hidden.

@@ -725,7 +725,8 @@ taint.
 - **`bind`**, the file route's path parameters as Describe's metadata read found them (the file id, the blob sha, the
   attachment id, the upload path), from the op's manifest `bind`. The broker checks them on every file step grant, so
   an approval can't be spent on another file of the same item. An agent, or an app that can't decide the approval
-  itself, isn't shown the blob sha (`bind.sha`) of a repository file; the statement holds it.
+  itself, isn't shown the blob sha (`bind.sha`) of a repository file, nor the statement that holds it
+  ([12](12-audit-log.md#verification)).
 - **`n = 3`**, the handle's maximum number of file steps (one per attempt). An `inline` call uses one.
 - **Carried for the handle's life.** `(aid, nonce)` is consumed at the decision, as 06 says, and the execution that
   follows creates the handle: the approval is used up there, and the handle is its only holder. Each fetch's

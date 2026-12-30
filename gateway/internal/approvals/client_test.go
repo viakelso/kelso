@@ -822,3 +822,52 @@ func TestClientSettingOffNoDeciderView(t *testing.T) {
 		t.Fatalf("setting off, the app's list: %+v %v", list, err)
 	}
 }
+
+// The right to decide is asked of the approval itself: its requester doesn't have it, whether or not they see the
+// approval, an app has it only where its person may decide through it, and a decision doesn't end it.
+func TestMayDecide(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	c := newClientApp(w)
+	page := c.ask("page only")
+	page.spec = core.ApproverSpec{KelsoPageOnly: true}
+	mine, onPage, agents := w.hold(c.ask("through the app")), w.hold(page), w.hold(w.comment("an agent's"))
+	may := func(p core.Principal, id core.ApprovalID) bool {
+		t.Helper()
+		ok, err := w.svc.MayDecide(w.ctx, p, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	app, inbox := c.token(w.ownerID, "owner"), c.inbox(w.ownerID, "owner")
+	bearer := app
+	bearer.DPoP = false
+	for _, x := range []struct {
+		name string
+		p    core.Principal
+		id   core.ApprovalID
+		want bool
+	}{
+		{"the owner", w.owner, agents.ID, true},
+		{"the requesting agent", w.comment("").by, agents.ID, false},
+		{"the app, its own request", app, mine.ID, true},
+		{"the app, for kelso's page only", app, onPage.ID, false},
+		{"the owner, for kelso's page only", w.owner, onPage.ID, true},
+		{"the app, a request it doesn't read", app, agents.ID, false},
+		{"the app with the person's inbox", inbox, agents.ID, true},
+		{"the app's token that decides nothing", bearer, mine.ID, false},
+		{"an unknown approval", w.owner, core.ApprovalID(ids.New(ids.PrefixApproval)), false},
+		{"a malformed id", w.owner, "apr_'", false},
+	} {
+		if got := may(x.p, x.id); got != x.want {
+			t.Errorf("%s: %v", x.name, got)
+		}
+	}
+	if _, err := w.approve(w.owner, w.ownerKey, agents.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !may(w.owner, agents.ID) || !may(inbox, agents.ID) || may(w.comment("").by, agents.ID) {
+		t.Error("a decided approval has other deciders")
+	}
+}

@@ -613,6 +613,9 @@ type ApprovalService interface {
 	// View returns an approval as p may see it (08 Delivery): not_found unless p is in the requester's chain or may
 	// decide it; the preview only when p may decide it.
 	View(ctx context.Context, p Principal, id ApprovalID) (ApprovalView, error)
+	// MayDecide reports whether p has the right to decide approval id itself, whether or not it is still open; false for
+	// an approval that doesn't exist. Seeing an approval isn't enough, and an app needs the right for this approval.
+	MayDecide(ctx context.Context, p Principal, id ApprovalID) (bool, error)
 	// List returns approvals visible to p, newest first.
 	List(ctx context.Context, p Principal, f ApprovalFilter) ([]ApprovalView, string, error)
 	// Statement builds the approval statement (or batch) to sign now: it picks the broker (BrokerRouter.Pick),
