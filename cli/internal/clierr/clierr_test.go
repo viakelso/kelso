@@ -184,4 +184,9 @@ func TestRateLimitedOAuthError(t *testing.T) {
 	if e := From(&kelso.OAuthError{Code: "invalid_grant"}); e.Exit != ExitDenied || e.RetryAfter != nil {
 		t.Fatalf("invalid_grant: %+v", e)
 	}
+	// A cause with a code of its own is the error, not the standard code that covers it.
+	if e := From(&kelso.OAuthError{Status: 400, Code: "unauthorized_client", Cause: "user_disabled"}); e.Code != "user_disabled" ||
+		e.Exit != ExitDenied || !strings.Contains(e.Hint, "once they enable it") {
+		t.Fatalf("user_disabled: %+v", e)
+	}
 }

@@ -466,13 +466,17 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 			return oauthErr("invalid_grant", "expired")
 		}
 		l, err := s.loadLineage(ctx, q, wsp, rt.FamilyID)
-		if err != nil {
+		disabled := errors.Is(err, errUserDisabled) // answered below, once the client has proven who it is
+		if err != nil && !disabled {
 			return asOAuth(err)
+		}
+		leaf := l.leaf()
+		if disabled && leaf.DpopJkt == nil && !clientAuthenticated(ctx, deref(leaf.ClientID)) {
+			return asOAuth(errRevoked) // a bearer token proves nobody: no other fault may tell this from a revoked one
 		}
 		if err := l.withinRoles(ctx, q); err != nil {
 			return asOAuth(err)
 		}
-		leaf := l.leaf()
 		if !leaf.Refreshable {
 			return oauthErr("invalid_grant", "")
 		}
@@ -513,6 +517,9 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 			if !subsetScopes(scopes, g.Scopes) {
 				return oauthErr("invalid_grant", "scope above the app's grant")
 			}
+		}
+		if disabled { // the transaction rolls back: the refresh token stays unused, for when the user is enabled
+			return asOAuth(errUserDisabled)
 		}
 		expires := minTime(now.Add(s.refreshIdle(leaf.DpopJkt != nil)), l.notAfter)
 		if err := q.SlideTokenFamily(ctx, expires, string(wsp), leaf.ID); err != nil {

@@ -138,6 +138,7 @@ const (
 	WorkspaceMismatch          Code = "workspace_mismatch"           // 403: Kelso-Workspace names another workspace than the token's
 	WorkspaceUnknown           Code = "workspace_unknown"            // 404: no workspace of the caller has this id or slug (also when another has)
 	MembershipInconsistent     Code = "membership_inconsistent"      // 403: the membership index and the workspace disagree; logged
+	UserDisabled               Code = "user_disabled"                // 403: the token's user is disabled; the token works again once they are enabled
 	// Client approvals (35): a registered app's signed decision on a held call.
 	ClientApprovalDisabled Code = "client_approval_disabled" // 403: the app's signed_approval_decisions is off, or the app is disabled
 	ClientDecisionInvalid  Code = "client_decision_invalid"  // 401: the signed decision fails a check; detail names it (signature, claims, expired, step_up_stale, replayed)
@@ -258,6 +259,7 @@ var registry = map[Code]Info{
 	WorkspaceUnknown:           {http.StatusNotFound, "Unknown workspace", 3},
 	NotImplemented:             {http.StatusNotImplemented, "Not available yet", 1},
 	MembershipInconsistent:     {http.StatusForbidden, "Membership inconsistent", 4},
+	UserDisabled:               {http.StatusForbidden, "User disabled", 4},
 	ClientApprovalDisabled:     {http.StatusForbidden, "Client approvals not enabled for this app", 4},
 	ClientDecisionInvalid:      {http.StatusUnauthorized, "Signed decision refused", 4},
 	ClientApprovalRefused:      {http.StatusForbidden, "Approve this on kelso's approval page", 4},
@@ -276,6 +278,16 @@ func Codes() []Code {
 		out = append(out, c)
 	}
 	return out
+}
+
+// CanPass says whether a request refused with c may succeed later as it is, nil for a code that doesn't say.
+func CanPass(c Code) *bool {
+	switch c {
+	case UserDisabled:
+		can := true
+		return &can
+	}
+	return nil
 }
 
 // ExitApprovalPending is the CLI exit code for a call held for approval (202, not an error).

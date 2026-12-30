@@ -60,6 +60,15 @@ func (e *Error) ReachedService() Reached {
 	return ""
 }
 
+// CanPass says whether the same request may succeed later as it is, nil when e doesn't say. Only a refused token can: a
+// call or an approval that ended with the same code is over.
+func (e *Error) CanPass() *bool {
+	if e.Call != "" || e.Approval != "" {
+		return nil
+	}
+	return problem.CanPass(e.Code)
+}
+
 // Choice is one candidate of an ambiguity (24 Choosing the account for a call): a connection the caller can see, named
 // as "<service>@<label>" (or "<service>@<id>" without a label), with its id, label and the account at the service (the
 // broker's identity probe), when known.

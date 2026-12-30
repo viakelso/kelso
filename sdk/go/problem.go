@@ -29,6 +29,7 @@ type Problem struct {
 	// or "unknown". Read "", and any other value, as "unknown". Neither says that a retry is safe.
 	ReachedService string         `json:"reached_service,omitempty"`
 	RetryAfter     *int           `json:"retry_after,omitempty"`
+	CanPass        *bool          `json:"can_pass,omitempty"`  // whether the same request may succeed later as it is; nil: not said
 	FitCapS        *int           `json:"fit_cap_s,omitempty"` // limit_exceeded poll_budget(_shared): the tightest cap that fits
 	Setting        string         `json:"setting,omitempty"`   // limit_exceeded: the workspace setting that holds the limit
 	Limit          *int           `json:"limit,omitempty"`     // limit_exceeded with Setting: its value in force
@@ -151,7 +152,11 @@ type OAuthError struct {
 	Status      int    `json:"-"`
 	Code        string `json:"error"`
 	Description string `json:"error_description,omitempty"`
-	RetryAfter  *int   `json:"-"`
+	// Cause is kelso's stable code for the cause, when it has one (user_disabled), and CanPass whether the same
+	// request may succeed later as it is: keep the refresh token then.
+	Cause      string `json:"code,omitempty"`
+	CanPass    *bool  `json:"can_pass,omitempty"`
+	RetryAfter *int   `json:"-"`
 }
 
 func (e *OAuthError) Error() string {

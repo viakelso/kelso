@@ -146,8 +146,12 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 	var m minted
 	err = s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		l, err := s.loadLineage(ctx, q, wsp, subj.Kelso.Fam)
-		if err != nil {
+		disabled := errors.Is(err, errUserDisabled) // answered below, once the caller has proven who it is
+		if err != nil && !disabled {
 			return asOAuth(err)
+		}
+		if disabled && subj.Cnf == nil { // a bearer token proves nobody: no other fault may tell this from a revoked one
+			return asOAuth(errRevoked)
 		}
 		if err := l.withinRoles(ctx, q); err != nil {
 			return asOAuth(err)
@@ -180,6 +184,9 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		// Both credentials checked: now the proof's and the actor token's jti are spent.
 		if err := s.spendOAuth(pr); err != nil {
 			return err
+		}
+		if disabled {
+			return asOAuth(errUserDisabled)
 		}
 		if !s.replay.add(actor.replayKey, s.now(), actorTokenMaxTT+proofFutureMax) {
 			return oauthErr("invalid_request", "actor_token")
@@ -307,7 +314,8 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 	var m minted
 	err = s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		l, err := s.loadLineage(ctx, q, wsp, subj.Kelso.Fam)
-		if err != nil {
+		disabled := errors.Is(err, errUserDisabled) // answered below, once the caller has proven who it is
+		if err != nil && !disabled {
 			return asOAuth(err)
 		}
 		if err := l.withinRoles(ctx, q); err != nil {
@@ -330,6 +338,9 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		}
 		if err := s.spendOAuth(&p); err != nil {
 			return err
+		}
+		if disabled {
+			return asOAuth(errUserDisabled)
 		}
 		served := resourceScopes(aud, s.issuer)
 		scopes := reqScopes

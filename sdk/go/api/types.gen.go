@@ -1900,6 +1900,7 @@ const (
 	ErrorCodeUpstreamError              ErrorCode = "upstream_error"
 	ErrorCodeUpstreamHostsChanged       ErrorCode = "upstream_hosts_changed"
 	ErrorCodeUpstreamUnavailable        ErrorCode = "upstream_unavailable"
+	ErrorCodeUserDisabled               ErrorCode = "user_disabled"
 	ErrorCodeWatchKindUnknown           ErrorCode = "watch_kind_unknown"
 	ErrorCodeWatchNotAllowed            ErrorCode = "watch_not_allowed"
 	ErrorCodeWithheldByFilter           ErrorCode = "withheld_by_filter"
@@ -2078,6 +2079,8 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeUpstreamHostsChanged:
 		return true
 	case ErrorCodeUpstreamUnavailable:
+		return true
+	case ErrorCodeUserDisabled:
 		return true
 	case ErrorCodeWatchKindUnknown:
 		return true
@@ -6500,8 +6503,13 @@ type NotificationSettingsUpdateDetail string
 
 // OAuthError defines model for OAuthError.
 type OAuthError struct {
-	Error            string  `json:"error"`
-	ErrorDescription *string `json:"error_description,omitempty"`
+	// CanPass With code: whether the same request may succeed later as it is. Keep the refresh token while it is true.
+	CanPass *bool `json:"can_pass,omitempty"`
+
+	// Code The cause, when it has a stable code of its own beside the standard error (user_disabled). Only a client that has proven who it is gets it.
+	Code             *ErrorCode `json:"code,omitempty"`
+	Error            string     `json:"error"`
+	ErrorDescription *string    `json:"error_description,omitempty"`
 }
 
 // OAuthFlowStatus defines model for OAuthFlowStatus.
@@ -6995,6 +7003,9 @@ type PolicyVersionPage struct {
 type Problem struct {
 	Approval *string `json:"approval,omitempty"`
 	Call     *string `json:"call,omitempty"`
+
+	// CanPass user_disabled: whether the same request may succeed later as it is. Absent where the problem doesn't say, as for a call or an approval that ended with it, which is over.
+	CanPass *bool `json:"can_pass,omitempty"`
 
 	// Choices The candidates of an ambiguity or the allowed alternatives of a refusal. From the gateway, for account_ambiguous, account_unknown, outside_focus and actor_mismatch: the connections of the op's service the token can see that could run the op (visible connections only, so nothing a catalog read wouldn't show). From the CLI, also for its local references, and profile names in ref for profile_ambiguous and profile_not_allowed.
 	Choices *[]Choice `json:"choices,omitempty"`

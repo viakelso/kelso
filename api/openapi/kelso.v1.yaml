@@ -5400,6 +5400,7 @@ components:
         - workspace_mismatch
         - workspace_unknown
         - membership_inconsistent
+        - user_disabled
         - not_implemented
         - client_approval_disabled
         - client_decision_invalid
@@ -5426,6 +5427,11 @@ components:
             gateway), which means unknown. It is about this call only, and no value says that a retry is safe or
             would succeed. Read any other value as unknown.
         retry_after: { type: [integer, "null"], description: Seconds. }
+        can_pass:
+          type: boolean
+          description: >-
+            user_disabled: whether the same request may succeed later as it is. Absent where the problem doesn't say, as
+            for a call or an approval that ended with it, which is over.
         fit_cap_s:
           type: integer
           description: >-
@@ -5512,6 +5518,15 @@ components:
       properties:
         error: { type: string }
         error_description: { type: string }
+        code:
+          allOf: [{ $ref: "#/components/schemas/ErrorCode" }]
+          description: >-
+            The cause, when it has a stable code of its own beside the standard error (user_disabled). Only a client
+            that has proven who it is gets it.
+        can_pass:
+          type: boolean
+          description: >-
+            With code: whether the same request may succeed later as it is. Keep the refresh token while it is true.
 
     Discovery:
       type: object

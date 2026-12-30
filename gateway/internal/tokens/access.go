@@ -213,14 +213,20 @@ func (l *lineage) familyIDs() []string {
 
 var (
 	errRevoked = kelso.New(problem.Unauthenticated, "revoked")
-	errExpired = kelso.New(problem.Unauthenticated, "expired")
+	// errUserDisabled is a lineage that is whole but for its root user being disabled: enabling them brings it back.
+	// Only a caller that proved the token is theirs learns it: by the family's DPoP key, or as its authenticated client.
+	// Anyone else gets the answer of a revoked family, before any other check.
+	errUserDisabled = kelso.New(problem.UserDisabled, "")
+	errExpired      = kelso.New(problem.Unauthenticated, "expired")
 	// errNothingLeft is a lineage whose effective constraints allow nothing.
 	errNothingLeft = kelso.New(problem.Unauthenticated, "constraints allow nothing")
 )
 
 // loadLineage reads a family and its ancestors and checks every member: not revoked, not past its idle expiry or
 // its ceiling, its principal and the root user active, one root throughout, and a chain that ends at a root family.
-// A missing ancestor, a parent cycle or an over-long chain fails closed (revoked).
+// A missing ancestor, a parent cycle or an over-long chain fails closed (revoked). A lineage whose only fault is a
+// disabled root user is returned with errUserDisabled; every other fault comes first, so that error says the lineage
+// can come back.
 func (s *Service) loadLineage(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, fam string) (*lineage, error) {
 	rows, err := q.GetTokenFamilyChain(ctx, string(wsp), fam)
 	if err != nil {
@@ -235,6 +241,7 @@ func (s *Service) loadLineage(ctx context.Context, q *store.Queries, wsp ids.Wor
 		return nil, errRevoked
 	}
 	l := &lineage{wsp: wsp, fams: rows, root: core.UserID(root)}
+	disabled := false
 	for i, f := range rows {
 		if int(f.Hop) != i || deref(f.RootPrincipalID) != root {
 			return nil, errRevoked
@@ -243,7 +250,13 @@ func (s *Service) loadLineage(ctx context.Context, q *store.Queries, wsp ids.Wor
 		if last != (f.ParentFamilyID == nil) || (!last && *f.ParentFamilyID != rows[i+1].ID) {
 			return nil, errRevoked
 		}
-		if f.RevokedAt != nil || f.PrincipalStatus != "active" || f.RootStatus != "active" {
+		if f.RootStatus == core.UserDisabled {
+			disabled = true
+		} else if f.RootStatus != core.UserActive {
+			return nil, errRevoked
+		}
+		// The root user's own family has their status as its principal's.
+		if f.RevokedAt != nil || f.PrincipalStatus != "active" && (f.PrincipalID != root || !disabled) {
 			return nil, errRevoked
 		}
 		if !now.Before(f.ExpiresAt) || (f.NotAfter != nil && !now.Before(*f.NotAfter)) {
@@ -284,6 +297,9 @@ func (s *Service) loadLineage(ctx context.Context, q *store.Queries, wsp ids.Wor
 	// family can't do anything, and core.Constraints can't say so, so it is refused like a revoked one.
 	if l.eff.empty() {
 		return nil, errNothingLeft
+	}
+	if disabled {
+		return l, errUserDisabled
 	}
 	return l, nil
 }
@@ -407,8 +423,12 @@ func (s *Service) VerifyAccess(ctx context.Context, req core.AccessRequest) (cor
 	var p core.Principal
 	err = s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		l, err := s.loadLineage(ctx, q, wsp, c.Kelso.Fam)
-		if err != nil {
+		disabled := errors.Is(err, errUserDisabled) // answered last: it says that enabling the user is enough
+		if err != nil && !disabled {
 			return err
+		}
+		if disabled && c.Cnf == nil { // a bearer token proves nobody: no other fault may tell this from a revoked one
+			return errRevoked
 		}
 		leaf := l.leaf()
 		if !tokenMatchesFamily(c, l) {
@@ -439,6 +459,9 @@ func (s *Service) VerifyAccess(ctx context.Context, req core.AccessRequest) (cor
 		// ip_allow: an unknown address never passes a restricted family.
 		if len(p.Constraints.IPAllow) > 0 && (!req.ClientAddr.IsValid() || !IPAllowed(p.Constraints, req.ClientAddr)) {
 			return kelso.New(problem.PolicyDenied, "client address outside ip_allow")
+		}
+		if disabled {
+			return errUserDisabled
 		}
 		return nil
 	})

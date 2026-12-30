@@ -94,6 +94,23 @@ and a `workspace_id`.
   authenticate again, for shared machines ([ADR-0026](../adr/0026-one-generic-upstream-oidc.md)). The provider's
   egress is limited to the hosts of its validated discovery document, pinned when the admin configures it.
 
+**A disabled user.** Disabling a user in kelso stops every token rooted at them at once and ends none of their token
+families or app consents: when an admin enables them again, tokens and refresh tokens that have not expired meanwhile
+work as before. Only removing the user, or withdrawing the consent, or stopping the app ends them. So a client must be
+able to tell the two apart: `user_disabled`, with `can_pass: true`, means wait; `invalid_grant` means sign in again.
+
+- On a request: 403 `user_disabled`, after the token and its DPoP proof verified.
+- At the token endpoint: 400 `unauthorized_client` with the members `code` and `can_pass` beside it.
+- Only a client that proved who it is learns it: by the key the family is bound to, or as the app's authenticated
+  client. A bearer token proves nobody, so its holder gets the answer of a revoked one (401, `invalid_grant`),
+  before any other check: a second fault in the request must not tell the two apart.
+- Any other fault of the access is answered before it: a family that is revoked or expired, an ended work session, an
+  address outside `ip_allow`, an app's lowered ceiling. The refused refresh token stays unused.
+- A client that lost the answer of a refresh and repeats it within the grace window still gets that answer. Without it,
+  its next try once the user is enabled would count as reuse and end the family. The access token in it is refused
+  like any other of the user's.
+- `can_pass` is about a refused token. A call or an approval that ended with `user_disabled` is over and doesn't have it.
+
 ## Confirmations
 
 A **confirmation** is the fresh act of a person that a widening or a held call needs: a step-up (including the CLI's

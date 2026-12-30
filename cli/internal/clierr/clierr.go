@@ -100,6 +100,9 @@ func From(err error) *Error {
 	case errors.Is(err, kelso.ErrDeviceExpired):
 		return New("expired_token", ExitDenied, "the sign-in code expired", "run `kelso login` again")
 	case errors.As(err, &oe):
+		if info, ok := problem.Lookup(problem.Code(oe.Cause)); ok {
+			return FromProblem(&kelso.Problem{Code: oe.Cause, Title: info.Title, Status: oe.Status})
+		}
 		exit := ExitOther
 		if info, ok := problem.Lookup(problem.Code(oe.Code)); ok { // a gateway code (rate_limited) keeps its exit
 			exit = info.ExitCode
@@ -242,6 +245,8 @@ func hintFor(code string) string {
 		return "`kelso connections list` and `kelso ops list` show what this token can see"
 	case "step_up_required":
 		return "this change needs a passkey confirmation"
+	case "user_disabled":
+		return "an admin disabled this user; the sign-in works again once they enable it"
 	case "policy_denied", "floor_denied", "taint_denied":
 		return "`kelso policy explain` shows which rule decided"
 	case "unknown_outcome":
