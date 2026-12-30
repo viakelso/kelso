@@ -6,7 +6,7 @@
 //
 //  1. [Log.Append] inserts an entry inside the caller's transaction (the q of store.WithWorkspace) with its salted
 //     commitment and leaf hash but no sequence number, so the entry is durable exactly when the state change is.
-//  2. The sequencer ([Log.Sequence], driven by [Log.Run] every ≤ 50 ms) assigns seq in insertion order under the
+//  2. The sequencer ([Log.Sequence], driven by [Log.Round] within 50 ms of the commit) assigns seq in insertion order under the
 //     workspace's head-row lock, computes the chain value and stores the Merkle tree hashes, in one short transaction.
 //     Callers never wait on the head row; concurrent sequencers on several instances serialize on it.
 //  3. [Log.MaybeCheckpoint] signs a C2SP checkpoint every CheckpointEvery entries or CheckpointInterval, whichever
@@ -49,6 +49,7 @@ package audit
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/core"
@@ -72,14 +73,18 @@ type Config struct {
 	// CheckpointEvery and CheckpointInterval schedule checkpoints (defaults 1000 entries, 60 s).
 	CheckpointEvery    uint64
 	CheckpointInterval time.Duration
-	// SequenceInterval is the sequencer's tick (default and maximum 50 ms).
+	// SequenceInterval is how long a committed entry may wait for its number, so that the entries of a burst get theirs
+	// together (default and maximum 50 ms).
 	SequenceInterval time.Duration
+	// Appended is told the workspace of an entry once it is committed: Round has work there. It must not block. Optional:
+	// a process without background work leaves its entries to Waiting.
+	Appended func(core.WorkspaceID)
 	// BatchSize caps the entries one sequencer transaction assigns (default 1000).
 	BatchSize int
 	// Now is the clock (default time.Now).
 	Now func() time.Time
-	// OnError receives errors of the background loop (Run) and the anchor alarms (ErrRollback, ErrFork,
-	// ErrUnpinnedKey, ErrNotAdopted, ErrBadPin); they are never fatal. Default: dropped. Wire it to alerting.
+	// OnError receives the anchor alarms (ErrRollback, ErrFork, ErrUnpinnedKey, ErrNotAdopted, ErrBadPin); they are never
+	// fatal. Default: dropped. Wire it to alerting.
 	OnError func(error)
 	// AppKeysGrace is how long before the retention cut-off an app's key set must have been replaced for its
 	// app.keys_seen entry to be pruned (default core.AppKeySetLifetime); an app's newest entry is never pruned.
@@ -94,7 +99,7 @@ type Log struct {
 	st  *store.Store
 	km  *keys.Manager
 	cfg Config
-	// detached counts the entries lost (Ran, Refused), which Run records.
+	// detached counts the entries lost (Ran, Refused), which Round records.
 	detached *detacher
 }
 
@@ -149,43 +154,40 @@ func (l *Log) Origin(wsp core.WorkspaceID) string { return tlog.Origin(l.cfg.Hos
 
 func (l *Log) now() time.Time { return l.cfg.Now().UTC() }
 
-// Run sequences and checkpoints one workspace's log, and records in it what it lost, until ctx ends (the instance holding the workspace's sequencer
-// lease runs it; there is one instance). Errors go to Config.OnError and the loop goes on.
-func (l *Log) Run(ctx context.Context, wsp core.WorkspaceID) {
-	t := time.NewTicker(l.cfg.SequenceInterval)
-	defer t.Stop()
+// Round numbers the entries of wsp that wait, signs a checkpoint when one is due and records in the log what it lost. It
+// returns how long until a checkpoint or that record is due, 0 when neither is. The lock on the log's head keeps two
+// gateways apart, so either numbers each entry once. The gateway's background work runs it after each commit that left an
+// entry (Config.Appended) and where Waiting finds work.
+func (l *Log) Round(ctx context.Context, wsp core.WorkspaceID) (next time.Duration, err error) {
+	var errs []error
 	for {
-		for {
-			n, err := l.Sequence(ctx, wsp)
-			if err != nil {
-				l.runError(ctx, err)
-				break
-			}
-			if n < l.cfg.BatchSize {
-				break
-			}
+		n, err := l.Sequence(ctx, wsp)
+		if err != nil {
+			errs = append(errs, err)
+			break
 		}
-		if _, err := l.MaybeCheckpoint(ctx, wsp); err != nil {
-			l.runError(ctx, err)
-		}
-		if err := l.recordLosses(ctx, wsp); err != nil {
-			l.runError(ctx, err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
+		if n < l.cfg.BatchSize {
+			break
 		}
 	}
+	_, due, err := l.checkpoint(ctx, wsp, false)
+	errs = append(errs, err, l.recordLosses(ctx, wsp))
+	if lost := l.detached.losses.wait(wsp, time.Now()); lost > 0 && (due <= 0 || lost < due) {
+		due = lost
+	}
+	return due, errors.Join(errs...)
 }
 
-// runError reports an error of the background loop, except the ones its context ending caused: a gateway shutting
-// down is not an audit failure.
-func (l *Log) runError(ctx context.Context, err error) {
-	if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-		return
+// Waiting returns those of wsps that have work for Round which nobody announced: entries of another process, such as the
+// kelso-gateway command, entries or a due checkpoint of one that died before it could do them, and entries this one lost.
+func (l *Log) Waiting(ctx context.Context, wsps []core.WorkspaceID) ([]core.WorkspaceID, error) {
+	out, err := l.st.AuditWork(ctx, wsps, l.now().Add(-l.cfg.CheckpointInterval))
+	for _, wsp := range wsps {
+		if n, _ := l.detached.losses.pending(wsp); n > 0 && !slices.Contains(out, wsp) {
+			out = append(out, wsp)
+		}
 	}
-	l.cfg.OnError(err)
+	return out, err
 }
 
 // u64 converts a stored non-negative bigint; a negative value (a corrupt row) becomes 0.

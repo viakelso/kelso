@@ -121,13 +121,23 @@ flowchart LR
 
 1. **Inside the caller's transaction**, the entry row is inserted with its content, salt and leaf hash, but without a
    sequence number. That makes the entry durable exactly when the state change is.
-2. **A per-workspace sequencer** (one goroutine per workspace on the instance that holds the workspace's sequencer
-   lease) picks up unsequenced entries every ≤ 50 ms, in commit order. In one short transaction it assigns `seq`,
-   computes `prev_hash` and updates the head row. This is a group commit: callers never wait on the head-row lock,
-   and the chain order is the sequencer's order.
+2. **The sequencer** is part of the gateway's [background work](16-operations.md#background-work) and runs for a
+   workspace when that has new entries. In one short transaction it assigns `seq` in insertion order, computes
+   `prev_hash` and updates the head row. This is a group commit: callers never wait on the head-row lock, and the chain
+   order is the sequencer's order. The lock on the head row also keeps several gateways on one database apart: each
+   entry gets one number, whichever of them comes first.
+   - **An entry the gateway writes itself** is picked up ≤ 50 ms after its commit: the commit wakes the sequencer in
+     the same process.
+   - **Any other entry** is picked up after about 5 s: one that the `kelso-gateway` command or another gateway wrote,
+     or whose process ended between the commit and the wake-up. Every 5 s, one query asks which workspaces have
+     entries without a number, or numbered ones whose checkpoint is due, because the gateway that would have signed it is
+     gone.
+
+   A database notification (`NOTIFY`) for each entry would cover both, but Postgres holds one lock for the whole
+   server while a notifying transaction commits, so commits could no longer share a flush to disk.
 3. The tree is maintained incrementally from sequenced entries (stored as tiles per C2SP `tlog-tiles`, so proofs are
    cheap reads). Checkpoints cover sequenced entries only, and the API reports unsequenced entries as "pending".
-4. Self-hosted single-instance installs use the same path, with the same ≤ 50 ms delay.
+4. Self-hosted single-instance installs use the same path, with the same delays.
 
 ### Entries that could not be written
 

@@ -18,7 +18,7 @@ import (
 // kept in memory until this entry is written: a gateway that stops before that forgets them.
 const EventEntriesLost = "audit.entries_lost"
 
-// When Log.Run records losses: once none was added for lossQuiet, so one stall makes one entry, but at the latest
+// When Log.Round records losses: once none was added for lossQuiet, so one stall makes one entry, but at the latest
 // lossMax after the first. A failed attempt is repeated after lossRetry, and takes at most lossTimeout.
 const (
 	lossQuiet   = 2 * time.Second
@@ -97,6 +97,24 @@ func (s *losses) recorded(wsp core.WorkspaceID, done *loss) {
 		return
 	}
 	l.from, l.next = done.to, time.Time{}
+}
+
+// wait returns how long until due has something to record of wsp, 0 when nothing is lost.
+func (s *losses) wait(wsp core.WorkspaceID, now time.Time) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.byWsp[wsp]
+	if l == nil {
+		return 0
+	}
+	at := l.to.Add(lossQuiet)
+	if last := l.from.Add(lossMax); last.Before(at) {
+		at = last
+	}
+	if l.next.After(at) {
+		at = l.next
+	}
+	return max(at.Sub(now), time.Millisecond)
 }
 
 func (s *losses) pending(wsp core.WorkspaceID) (n, all int64) {

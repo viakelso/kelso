@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"time"
 
 	"golang.org/x/mod/sumdb/note"
 
@@ -22,20 +23,24 @@ import (
 // and either CheckpointEvery entries were added or CheckpointInterval passed (the first checkpoint is due as soon
 // as there is an entry). It reports whether it wrote one.
 func (l *Log) MaybeCheckpoint(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
-	return l.checkpoint(ctx, wsp, false)
+	wrote, _, err := l.checkpoint(ctx, wsp, false)
+	return wrote, err
 }
 
 // CheckpointNow signs a checkpoint of the sequenced log if it grew since the last one, due or not (shutdown,
 // export, tests).
 func (l *Log) CheckpointNow(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
-	return l.checkpoint(ctx, wsp, true)
+	wrote, _, err := l.checkpoint(ctx, wsp, true)
+	return wrote, err
 }
 
-func (l *Log) checkpoint(ctx context.Context, wsp core.WorkspaceID, force bool) (bool, error) {
+// checkpoint signs one if it is due, or with force if the log grew. When the log grew and none is due yet, wait is how long
+// until one is.
+func (l *Log) checkpoint(ctx context.Context, wsp core.WorkspaceID, force bool) (wrote bool, wait time.Duration, err error) {
 	defer l.cfg.Pins.Lock(wsp)()
 	_, anchor, pin, pinned, err := l.keyPins(ctx, wsp)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	var (
 		size  uint64
@@ -45,6 +50,7 @@ func (l *Log) checkpoint(ctx context.Context, wsp core.WorkspaceID, force bool) 
 	)
 	now := l.now()
 	err = l.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		wait = 0
 		head, err := q.GetAuditHead(ctx, string(wsp))
 		if store.IsNotFound(err) {
 			return nil
@@ -74,7 +80,11 @@ func (l *Log) checkpoint(ctx context.Context, wsp core.WorkspaceID, force bool) 
 			return ErrNotAdopted
 		default:
 			from := max(signed, u64(last.TreeSize))
-			due = size > from && (force || size-from >= l.cfg.CheckpointEvery || now.Sub(last.CreatedAt) >= l.cfg.CheckpointInterval)
+			left := l.cfg.CheckpointInterval - now.Sub(last.CreatedAt)
+			due = size > from && (force || size-from >= l.cfg.CheckpointEvery || left <= 0)
+			if size > from && !due {
+				wait = left
+			}
 		}
 		if !due {
 			return nil
@@ -93,46 +103,45 @@ func (l *Log) checkpoint(ctx context.Context, wsp core.WorkspaceID, force bool) 
 	})
 	if err != nil {
 		l.alarm(err)
-		return false, err
+		return false, 0, err
 	}
 	if !due {
-		return false, nil
+		return false, wait, nil
 	}
 	if anchor != nil {
 		if err := tlog.VerifyConsistency(anchor.Size, size, anchor.Root, root, proof); err != nil {
 			err := fmt.Errorf("%w (signed %d, stored %d)", ErrFork, anchor.Size, size)
 			l.alarm(err)
-			return false, err
+			return false, 0, err
 		}
 	}
 	signers, verifiers, vkeys, staged, err := l.signers(ctx, wsp)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	next, err := advancePin(pin, vkeys, size, anchor)
 	if err != nil {
 		l.alarm(err)
-		return false, err
+		return false, 0, err
 	}
 	c := tlog.Checkpoint{Origin: l.Origin(wsp), Size: size, Root: root}
 	signed, err := tlog.Sign(c, signers...)
 	if err != nil {
-		return false, fmt.Errorf("audit: sign checkpoint: %w", err)
+		return false, 0, fmt.Errorf("audit: sign checkpoint: %w", err)
 	}
 	// Check what the backend signed before publishing it, against the keys the new pin trusts.
 	ks, err := tlog.NewKeyPins(c.Origin, next.Keys)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	if o, err := tlog.Open(signed, c.Origin, verifiers); err != nil || len(o.Signers) != len(signers) || ks.Allows(o) != nil {
-		return false, fmt.Errorf("audit: the log key backend returned a signature that does not verify: %w", keys.ErrBackend)
+		return false, 0, fmt.Errorf("audit: the log key backend returned a signature that does not verify: %w", keys.ErrBackend)
 	}
 	// The pin moves first: a checkpoint is never published that the anchor doesn't cover.
 	next.Checkpoint = signed
 	if err := l.cfg.Pins.Save(ctx, wsp, next); err != nil {
-		return false, fmt.Errorf("audit: save pin: %w", err)
+		return false, 0, fmt.Errorf("audit: save pin: %w", err)
 	}
-	wrote := false
 	err = l.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		n, err := q.InsertAuditCheckpoint(ctx, store.InsertAuditCheckpointParams{
 			WorkspaceID: string(wsp), ID: ids.New(ids.PrefixCheckpoint), TreeSize: int64(size), // #nosec G115 -- bounded
@@ -142,16 +151,16 @@ func (l *Log) checkpoint(ctx context.Context, wsp core.WorkspaceID, force bool) 
 		return err
 	})
 	if err != nil {
-		return false, fmt.Errorf("audit: store checkpoint: %w", err)
+		return false, 0, fmt.Errorf("audit: store checkpoint: %w", err)
 	}
 	// A staged log key just signed with the active one (keys rotate-signing --purpose log-sign): the pin now trusts
 	// it, so it becomes the active key and the previous one's window closes at this checkpoint (ADR-0047).
 	if staged && wrote {
 		if _, err := l.km.ActivateStaged(ctx, wsp, keywrap.PurposeLogSign); err != nil {
-			return wrote, fmt.Errorf("audit: activate the new log key: %w", err)
+			return wrote, 0, fmt.Errorf("audit: activate the new log key: %w", err)
 		}
 	}
-	return wrote, nil
+	return wrote, 0, nil
 }
 
 // alarm reports an anchor violation to Config.OnError (it is also returned).

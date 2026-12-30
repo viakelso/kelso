@@ -35,6 +35,7 @@ gateway-2 ./gateway/internal/reqbody
 gateway-2 ./gateway/internal/routes
 gateway-2 ./gateway/internal/reach
 gateway-2 ./gateway/internal/downloads
+gateway-2 ./gateway/internal/jobs
 gateway-2 ./gateway/internal/view
 
 gateway-3 ./gateway/internal/admin

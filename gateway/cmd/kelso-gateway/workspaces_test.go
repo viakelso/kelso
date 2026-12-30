@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -579,5 +580,45 @@ func TestTokenOfAnotherWorkspaceAtHome(t *testing.T) {
 	}
 	if h, o := refused(home), refused(other); h != 0 || o != 1 {
 		t.Errorf("bob's refusal: %d entries at home, %d in bob's workspace, want 0 and 1", h, o)
+	}
+}
+
+// The gateway's background work covers another workspace, one made while it runs, and what another gateway wrote.
+func TestBackgroundWorkOfEveryWorkspace(t *testing.T) {
+	home, other, _ := newSides(t)
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); home.jobs.Run(ctx) }()
+	defer func() { stop(); <-done }()
+	numbered := func(by *side, wsp core.WorkspaceID) {
+		t.Helper()
+		if err := by.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+			return by.audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditSystem, Event: "test.entry", Time: time.Now()})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		left := int64(1)
+		for deadline := time.Now().Add(30 * time.Second); left > 0 || home.jobs.Ready(wsp) != nil; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: %d entries without a number, %v", wsp, left, home.jobs.Ready(wsp))
+			}
+			if err := home.st.WithWorkspace(ctx, wsp, func(q *store.Queries) (err error) {
+				left, err = q.CountUnsequencedAuditEntries(ctx, string(wsp))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	numbered(home, home.cfg.Workspace)
+	numbered(home, other.cfg.Workspace)
+	numbered(other, other.cfg.Workspace) // its own runner doesn't run
+	made := storetest.NewWorkspace(t, home.db, home.st, "carol", func(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID) error {
+		return errors.Join(home.keys.Backend(ctx, wsp), home.keys.Provision(ctx, q, wsp))
+	})
+	home.jobs.Created()
+	numbered(home, made.ID)
+	if f := home.jobs.Failing(); len(f) != 0 {
+		t.Errorf("failing: %+v", f)
 	}
 }

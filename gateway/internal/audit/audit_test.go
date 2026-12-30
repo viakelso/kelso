@@ -8,10 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"math"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,9 +30,11 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/tlog"
 )
@@ -1021,57 +1026,221 @@ func TestExport(t *testing.T) {
 	}
 }
 
-// Run drives the sequencer and the checkpoints in the background.
-func TestRun(t *testing.T) {
+// jobOf is the log's job as the gateway runs it, with a search for unannounced work every find.
+func jobOf(l *audit.Log, find time.Duration) jobs.Job {
+	return jobs.Job{Name: "log", Run: l.Round, Delay: audit.DefaultSequenceInterval, Find: l.Waiting, FindEvery: find}
+}
+
+// background runs the job of l for home and the workspaces of the directory until stop, or the end of the test.
+func (e *env) background(t *testing.T, job jobs.Job, logs io.Writer) (r *jobs.Runner, stop func()) {
+	t.Helper()
+	idn, err := store.OpenIdentity(context.Background(), e.db.IdentityDSN, e.db.IdentitySchema, store.Options{MaxConns: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(idn.Close)
+	r, err = jobs.New(jobs.Config{Home: e.wsp, Directory: idn, Exists: e.st.WorkspaceExists,
+		Log: slog.New(slog.NewTextHandler(logs, nil))}, job)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	var mu sync.Mutex
-	var errs []error
-	e := setup(t, func(c *audit.Config) {
-		c.OnError = func(err error) { mu.Lock(); errs = append(errs, err); mu.Unlock() }
-	})
 	done := make(chan struct{})
-	go func() { e.log.Run(ctx, e.wsp); close(done) }()
-	e.appendN(t, 3)
-	deadline := time.Now().Add(10 * time.Second)
+	go func() { defer close(done); r.Run(ctx) }()
+	stop = func() { cancel(); <-done }
+	t.Cleanup(stop)
+	return r, stop
+}
+
+// sequenced waits until wsp's log lists n entries and has a checkpoint.
+func (e *env) sequenced(t *testing.T, wsp core.WorkspaceID, n int) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
 	for {
-		p, err := e.log.List(context.Background(), e.wsp, core.AuditQuery{})
-		_, cerr := e.log.Checkpoint(context.Background(), e.wsp)
-		if err == nil && cerr == nil && len(p.Items) == 3 {
-			break
+		p, err := e.log.List(context.Background(), wsp, core.AuditQuery{})
+		_, cerr := e.log.Checkpoint(context.Background(), wsp)
+		if err == nil && cerr == nil && len(p.Items) == n {
+			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("not sequenced and checkpointed: %+v %v %v", p, err, cerr)
+			t.Fatalf("%s: not sequenced and checkpointed: %d entries, want %d: %v %v", wsp, len(p.Items), n, err, cerr)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	cancel()
-	<-done
-	mu.Lock()
-	defer mu.Unlock()
-	for _, err := range errs {
-		t.Errorf("Run reported %v", err)
+}
+
+func (e *env) appendTo(t *testing.T, l *audit.Log, wsp core.WorkspaceID) {
+	t.Helper()
+	if err := e.st.WithWorkspace(context.Background(), wsp, func(q *store.Queries) error {
+		return l.Append(context.Background(), q, core.AuditEntry{Workspace: wsp, Kind: core.AuditSystem, Event: "test.entry", Time: t0})
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
-// TestRunShutdown: work is due when the gateway stops; the cancelled context is reported neither as an error nor
-// as a tampered pin.
-func TestRunShutdown(t *testing.T) {
+// Every workspace's entries are numbered and get a checkpoint once they are committed, without a search for them.
+func TestLogOfEveryWorkspace(t *testing.T) {
+	var r atomic.Pointer[jobs.Runner]
+	e := setup(t, func(c *audit.Config) { c.Appended = func(w core.WorkspaceID) { r.Load().Wake("log", w) } })
+	other := storetest.NewWorkspace(t, e.db, e.st, "bob", e.km.Provision).ID
+	run, stop := e.background(t, jobOf(e.log, time.Hour), io.Discard)
+	r.Store(run)
+	for run.Ready(e.wsp) != nil || run.Ready(other) != nil {
+		time.Sleep(5 * time.Millisecond)
+	}
+	e.appendN(t, 3)
+	e.appendTo(t, e.log, other)
+	e.sequenced(t, e.wsp, 3)
+	e.sequenced(t, other, 1)
+	stop()
+	if f := run.Failing(); len(f) != 0 {
+		t.Errorf("failing: %+v", f)
+	}
+}
+
+// A process that dies between its commit and the wake-up, and one without background work, leave entries that are found.
+func TestEntryNobodyAnnouncedIsFound(t *testing.T) {
+	e := setup(t)
+	other := storetest.NewWorkspace(t, e.db, e.st, "bob", e.km.Provision).ID
+	run, _ := e.background(t, jobOf(e.log, 100*time.Millisecond), io.Discard)
+	for run.Ready(e.wsp) != nil || run.Ready(other) != nil {
+		time.Sleep(5 * time.Millisecond)
+	}
+	dead := e.newLog(t) // its Appended is never called
+	e.appendTo(t, dead, other)
+	e.appendTo(t, dead, e.wsp)
+	e.sequenced(t, other, 1)
+	e.sequenced(t, e.wsp, 1)
+}
+
+// A gateway that numbered an entry and ended before its checkpoint was due leaves nothing without a number. Another one,
+// whose own rounds are long done, still signs the checkpoint when it is due.
+func TestCheckpointOfADeadGatewayIsFound(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	run, _ := e.background(t, jobOf(e.log, 100*time.Millisecond), io.Discard)
+	e.appendN(t, 1)
+	e.sequenced(t, e.wsp, 1)
+	for run.Ready(e.wsp) != nil {
+		time.Sleep(5 * time.Millisecond)
+	}
+	dead := e.newLog(t)
+	e.appendTo(t, dead, e.wsp)
+	if _, err := dead.Round(ctx, e.wsp); err != nil {
+		t.Fatal(err)
+	}
+	signed := func() uint64 {
+		t.Helper()
+		var n int64
+		if err := e.st.WithWorkspace(ctx, e.wsp, func(q *store.Queries) error {
+			c, err := q.GetLatestAuditCheckpoint(ctx, string(e.wsp))
+			n = c.TreeSize
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return uint64(n) // #nosec G115 -- a small count
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := signed(); n != 1 {
+		t.Fatalf("a checkpoint of %d entries before it was due", n)
+	}
+	e.clock.Advance(audit.DefaultCheckpointInterval)
+	for deadline := time.Now().Add(30 * time.Second); signed() != 2; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("nobody signed the checkpoint")
+		}
+	}
+}
+
+// Appended hears of an entry once it is committed, and of none that was rolled back.
+func TestAppendedAfterTheCommit(t *testing.T) {
+	ctx := context.Background()
+	var heard []core.WorkspaceID
+	e := setup(t, func(c *audit.Config) { c.Appended = func(w core.WorkspaceID) { heard = append(heard, w) } })
+	entry := core.AuditEntry{Workspace: e.wsp, Kind: core.AuditSystem, Event: "test.entry", Time: t0}
+	boom := errors.New("boom")
+	if err := e.st.WithWorkspace(ctx, e.wsp, func(q *store.Queries) error {
+		return errors.Join(e.log.Append(ctx, q, entry), boom)
+	}); !errors.Is(err, boom) || len(heard) != 0 {
+		t.Errorf("rolled back: heard %v, %v", heard, err)
+	}
+	if err := e.st.WithWorkspace(ctx, e.wsp, func(q *store.Queries) error {
+		if err := e.log.Append(ctx, q, entry); err != nil || len(heard) != 0 {
+			t.Errorf("before the commit: heard %v, %v", heard, err)
+		}
+		return nil
+	}); err != nil || !slices.Equal(heard, []core.WorkspaceID{e.wsp}) {
+		t.Errorf("committed: heard %v, %v", heard, err)
+	}
+}
+
+// Two gateways that number one log at the same time number each entry once, without a gap.
+func TestTwoGatewaysNumberOneLog(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	e.appendN(t, 40)
+	var wg sync.WaitGroup
+	for range 4 {
+		l := e.newLog(t)
+		wg.Go(func() {
+			if _, err := l.Round(ctx, e.wsp); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if rep, _, err := e.log.VerifyLog(ctx, e.wsp, audit.VerifyOptions{}); err != nil || !rep.OK() || rep.To != 40 {
+		t.Errorf("%+v %v", rep, err)
+	}
+}
+
+// A round says when the next checkpoint falls due, and nothing once the log stands still.
+func TestRoundSaysWhenTheCheckpointIsDue(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	round := func(want time.Duration) {
+		t.Helper()
+		if next, err := e.log.Round(ctx, e.wsp); err != nil || next != want {
+			t.Errorf("due in %v, want %v: %v", next, want, err)
+		}
+	}
+	round(0)
+	e.appendN(t, 1)
+	round(0) // the first checkpoint is signed at once
+	e.appendN(t, 1)
+	e.clock.Advance(20 * time.Second)
+	round(40 * time.Second)
+	e.clock.Advance(40 * time.Second)
+	round(0)
+	if ok, err := e.log.CheckpointNow(ctx, e.wsp); err != nil || ok {
+		t.Errorf("the due checkpoint wasn't signed: %v %v", ok, err)
+	}
+}
+
+// Work is due when the gateway stops: the cancelled context is reported neither as a failure nor as a tampered pin.
+func TestShutdownIsNoFailure(t *testing.T) {
 	var errs []error
 	e := setup(t, func(c *audit.Config) { c.OnError = func(err error) { errs = append(errs, err) } })
 	e.appendN(t, 3)
-	if _, err := e.log.Sequence(context.Background(), e.wsp); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.log.CheckpointNow(context.Background(), e.wsp); err != nil {
+	if _, err := e.log.Round(context.Background(), e.wsp); err != nil {
 		t.Fatal(err)
 	}
 	e.appendN(t, 2)
 	e.clock.Advance(2 * time.Minute)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	e.log.Run(ctx, e.wsp)
-	for _, err := range errs {
-		t.Errorf("Run reported %v", err)
+	started, stopping := make(chan struct{}), make(chan struct{})
+	var logs strings.Builder
+	run, stop := e.background(t, jobs.Job{Name: "log", Run: func(ctx context.Context, w core.WorkspaceID) (time.Duration, error) {
+		close(started)
+		<-stopping
+		<-ctx.Done()
+		return e.log.Round(ctx, w)
+	}}, &logs)
+	<-started
+	close(stopping)
+	stop()
+	if len(errs) != 0 || len(run.Failing()) != 0 || logs.Len() != 0 {
+		t.Errorf("alarms %v, failing %+v, log %q", errs, run.Failing(), logs.String())
 	}
 }
 

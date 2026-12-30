@@ -527,8 +527,8 @@ What a request leaves behind follows the caller: a DPoP nonce is good for one wo
 the nonce of the token's; an answer or an event is screened under the settings of the workspace it belongs to, and under
 the strictest ones when none is known; a refusal of an authenticated caller is logged in the caller's workspace, under a
 limit of the caller's own (user and app) rather than of the address that many callers may share. Setup mode belongs to
-the gateway's own workspace and elevates nobody else. The background work (sequencing the audit log, watches, the sweeps)
-still runs for the gateway's own workspace only.
+the gateway's own workspace and elevates nobody else. The audit log of every workspace is numbered and signed; the other
+[background work](16-operations.md#background-work) (watches, the sweeps) still runs for the gateway's own workspace only.
 
 ### Tokens are bound to one workspace
 
@@ -601,7 +601,7 @@ named after the install's own (`<schema>_identity`, `public_identity` by default
 | `account_sessions` | cookie hash, DPoP thumbprint, idle and absolute expiry, revoked_at |
 | `session_grants` | session, workspace id, method, `idp_id`, at, expires |
 | `memberships` | account, workspace, `usr_…`, status: the **index** for the switcher and sign-in |
-| `workspace_directory` (planned) | workspace id, slug, display name, sign-in summary (passkeys accepted, provider display names, discovery on/off), verified domains with discovery on |
+| `workspace_directory` | workspace id and when it was listed; planned: slug, display name, sign-in summary (passkeys accepted, provider display names, discovery on/off), verified domains with discovery on |
 | `webauthn_ceremonies` | sign-in and registration challenges that run before a workspace is known |
 | `credential_locators` | the public `<id>` of an opaque credential (refresh token, PAT, join token, invite, enrol code, device code), its kind and workspace id; never a secret or its hash |
 | `pending_device_authorizations` (planned) | device flows started before a workspace was chosen, until the approval names one |
@@ -620,9 +620,12 @@ named after the install's own (`<schema>_identity`, `public_identity` by default
   `account_id = X`. The workspace side is authoritative for status and roles; the index is a directory. A disagreement
   denies and is reported (`membership_inconsistent` in the operator log), so a bug or a compromised write in one side
   alone admits nobody.
-- **Directory, not data.** `workspace_directory` holds only what a login page shows before anyone is signed in. It is
-  written by the workspace-side settings handlers in the same request (two transactions, the workspace one first; a
-  failed directory write is retried from the workspace settings, which are authoritative).
+- **Directory, not data.** `workspace_directory` holds which workspaces there are, for the background work, and
+  (planned) what a login page shows before anyone is signed in. The row is written before its workspace is made and
+  removed after everything else of the workspace, so no workspace goes without background work. A row alone proves
+  nothing: its workspace may never have been made. What a login page shows is written by the workspace-side settings
+  handlers in the same request (two transactions, the workspace one first; a failed directory write is retried from the
+  workspace settings, which are authoritative).
 - **Workspace tables keep their rules**: `workspace_id` first in every key, FORCE RLS, explicit filters, the isolation
   suite.
 - **Tests**: the isolation suite has a grant reflection test (no workspace role reaches the identity schema, no
