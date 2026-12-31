@@ -27,6 +27,7 @@
 //	receipts export --out FILE|- [--from N] [--since 24h|TIME]
 //	trust repin [--gateway-identity kelso-gw:…] [--bundle FILE --bundle-hash HASH]
 //	trust revoke-key <kid>
+//	pool setup|run|status|managing-app|ordinary|limits|store|repin
 //	resolve HOST
 //	version
 //
@@ -141,6 +142,7 @@ commands:
   manage           show | set MODE | reset   (how much the gateway may manage: remote, confirmed, local; set only here)
   lock             set CONNECTION | clear CONNECTION   (a maximum ceiling the gateway can't exceed; set only here)
   limit            reset ACCOUNT | reset --all   (replace an account's limits that can't be read; in a broker pool)
+  pool             hold the stores of many workspaces in one process (kelso-broker pool, without more, lists its commands)
   resolve HOST     print the addresses HOST resolves to, as the broker's own dial does (no state needed)
   version          print the release, the source commit and the protocols it speaks (no state needed)
 
@@ -439,10 +441,105 @@ func secretAskText(con, connector string, major int, slot string) string {
 	return b.String()
 }
 
+// joinFlags reads what join and pool setup take.
+func joinFlags(fs *flag.FlagSet, args []string, e *env) (joinArgs, error) {
+	var in joinArgs
+	fs.StringVar(&in.Gateway, "gateway", "", "gateway URL")
+	fs.StringVar(&in.Token, "token", "", "join token; other users of the host can see it in the process list, so "+
+		"prefer KELSO_JOIN_TOKEN_FILE, the name of a file that holds it (or KELSO_JOIN_TOKEN)")
+	fs.StringVar(&in.GatewayIdentity, "gateway-identity", "", "gateway identity, kelso-gw:…")
+	fs.StringVar(&in.TrustBundleHash, "trust-bundle-hash", "", "trust bundle hash from the join token")
+	fs.BoolVar(&in.BindingOnly, "binding-only", false, "the gateway certificate is self-signed or from a private CA: trust the identity-signed TLS binding alone")
+	fs.StringVar(&in.CAFile, "ca-file", "", "extra PEM roots for the gateway certificate")
+	var allow multi
+	fs.Var(&allow, "allow-private-host", "a service host that may resolve to a private address (repeatable)")
+	fs.BoolVar(&in.Rejoin, "rejoin", false, "enrol an already joined broker again (after its certificate expired)")
+	if _, err := parse(fs, args, false); err != nil {
+		return in, err
+	}
+	if in.Token == "" {
+		tok, err := e.secret("KELSO_JOIN_TOKEN")
+		if err != nil {
+			return in, err
+		}
+		in.Token = tok
+	}
+	in.AllowPrivate = allow
+	return in, nil
+}
+
+// runFlags reads what run and pool run take into e.opts.
+func (e *env) runFlags(fs *flag.FlagSet, args []string) error {
+	maxResp := fs.String("max-response-mib", e.env("KELSO_BROKER_MAX_RESPONSE_MIB"),
+		"this broker's ceiling on a call's response size, in MiB, 1 to 1024 (KELSO_BROKER_MAX_RESPONSE_MIB); "+
+			"the smaller of it and the gateway's applies. Default: none, the gateway's")
+	maxReq := fs.String("max-request-mib", e.env("KELSO_BROKER_MAX_REQUEST_MIB"),
+		"this broker's ceiling on the size of a call's request body, in MiB, 1 to 64 (KELSO_BROKER_MAX_REQUEST_MIB); "+
+			"the smaller of it and the gateway's applies, and a larger request is refused. Default: none, the gateway's")
+	mailNesting := fs.String("mail-max-nesting", e.env("KELSO_BROKER_MAIL_MAX_NESTING"),
+		"how deep the parts of a message may nest in a mail server's answer, at least 1 "+
+			"(KELSO_BROKER_MAIL_MAX_NESTING). Default: "+strconv.Itoa(mail.DefaultMaxNesting))
+	mailAnswer := fs.String("mail-max-answer-mib", e.env("KELSO_BROKER_MAIL_MAX_ANSWER_MIB"),
+		"the most a mail server's answer may take besides message bodies, in MiB, at least 1 "+
+			"(KELSO_BROKER_MAIL_MAX_ANSWER_MIB); never more than the response size. Default: "+
+			strconv.Itoa(mail.DefaultMaxAnswer>>20))
+	mailReply := fs.String("mail-max-reply-kib", e.env("KELSO_BROKER_MAIL_MAX_REPLY_KIB"),
+		"the most a submission server's reply may take, in KiB, at least 16, as the TLS handshake counts "+
+			"(KELSO_BROKER_MAIL_MAX_REPLY_KIB). Default: "+strconv.Itoa(mail.DefaultMaxReply>>10))
+	if _, err := parse(fs, args, false); err != nil {
+		return err
+	}
+	if *maxResp != "" {
+		n, err := strconv.ParseUint(*maxResp, 10, 64)
+		if err != nil || n<<20 < tunnelwire.MinMaxResponse || n > tunnelwire.MaxMaxResponse>>20 {
+			return usagef("--max-response-mib (KELSO_BROKER_MAX_RESPONSE_MIB) is a whole number of MiB from 1 to 1024")
+		}
+		e.opts.maxResponse = n << 20
+	}
+	if *maxReq != "" {
+		n, err := strconv.ParseUint(*maxReq, 10, 64)
+		if err != nil || n > tunnelwire.MaxMaxRequest>>20 || tunnelwire.CheckMaxRequest(n<<20) != nil {
+			return usagef("--max-request-mib (KELSO_BROKER_MAX_REQUEST_MIB) is a whole number of MiB from 1 to 64")
+		}
+		e.opts.maxRequest = n << 20
+	}
+	nesting, err := atLeast(*mailNesting, 1, 1, "--mail-max-nesting (KELSO_BROKER_MAIL_MAX_NESTING)")
+	if err != nil {
+		return err
+	}
+	e.opts.mailNesting = int(nesting)
+	e.opts.mailAnswer, err = atLeast(*mailAnswer, 1, 1<<20, "--mail-max-answer-mib (KELSO_BROKER_MAIL_MAX_ANSWER_MIB)")
+	if err != nil {
+		return err
+	}
+	e.opts.mailReply, err = atLeast(*mailReply, 16, 1<<10, "--mail-max-reply-kib (KELSO_BROKER_MAIL_MAX_REPLY_KIB)")
+	if err != nil {
+		return err
+	}
+	if e.opts.log == nil {
+		level, err := logLevel(e.env("KELSO_BROKER_LOG_LEVEL"))
+		if err != nil {
+			return err
+		}
+		e.opts.log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	}
+	return nil
+}
+
+// givenFlags returns the names of the flags that were on the command line.
+func givenFlags(fs *flag.FlagSet) map[string]bool {
+	out := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { out[f.Name] = true })
+	return out
+}
+
 // runCommand dispatches a command line.
 func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 	cmd, sub := args[0], ""
 	rest := args[1:]
+	if cmd == "pool" {
+		return poolCommand(ctx, dir, rest, e)
+	}
 	grouped := map[string]bool{"connection": true, "ceiling": true, "settings": true, "credential": true, "oauth": true,
 		"state": true, "trust": true, "receipts": true, "approvers": true, "host-list": true, "manage": true, "lock": true, "limit": true}
 	if grouped[cmd] {
@@ -456,84 +553,17 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 	call := func(c string, a any) error { return e.call(ctx, dir, c, a) }
 	switch name {
 	case "join":
-		var in joinArgs
-		fs.StringVar(&in.Gateway, "gateway", "", "gateway URL")
-		fs.StringVar(&in.Token, "token", "", "join token; other users of the host can see it in the process list, so "+
-			"prefer KELSO_JOIN_TOKEN_FILE, the name of a file that holds it (or KELSO_JOIN_TOKEN)")
-		fs.StringVar(&in.GatewayIdentity, "gateway-identity", "", "gateway identity, kelso-gw:…")
-		fs.StringVar(&in.TrustBundleHash, "trust-bundle-hash", "", "trust bundle hash from the join token")
-		fs.BoolVar(&in.BindingOnly, "binding-only", false, "the gateway certificate is self-signed or from a private CA: trust the identity-signed TLS binding alone")
-		fs.StringVar(&in.CAFile, "ca-file", "", "extra PEM roots for the gateway certificate")
-		var allow multi
-		fs.Var(&allow, "allow-private-host", "a service host that may resolve to a private address (repeatable)")
-		fs.BoolVar(&in.Rejoin, "rejoin", false, "enrol an already joined broker again (after its certificate expired)")
-		fs.BoolVar(&in.RegisterOnly, "register-only", false, "register, print the broker id and SAS as one line of JSON and end, without "+
+		registerOnly := fs.Bool("register-only", false, "register, print the broker id and SAS as one line of JSON and end, without "+
 			"waiting for the approval; the same join run again completes it once the broker is approved")
-		if _, err := parse(fs, rest, false); err != nil {
+		in, err := joinFlags(fs, rest, e)
+		if err != nil {
 			return err
 		}
-		if in.Token == "" {
-			tok, err := e.secret("KELSO_JOIN_TOKEN")
-			if err != nil {
-				return err
-			}
-			in.Token = tok
-		}
-		in.AllowPrivate = allow
+		in.RegisterOnly = *registerOnly
 		return join(ctx, dir, in, e.opts, e.stdout)
 	case "run":
-		maxResp := fs.String("max-response-mib", e.env("KELSO_BROKER_MAX_RESPONSE_MIB"),
-			"this broker's ceiling on a call's response size, in MiB, 1 to 1024 (KELSO_BROKER_MAX_RESPONSE_MIB); "+
-				"the smaller of it and the gateway's applies. Default: none, the gateway's")
-		maxReq := fs.String("max-request-mib", e.env("KELSO_BROKER_MAX_REQUEST_MIB"),
-			"this broker's ceiling on the size of a call's request body, in MiB, 1 to 64 (KELSO_BROKER_MAX_REQUEST_MIB); "+
-				"the smaller of it and the gateway's applies, and a larger request is refused. Default: none, the gateway's")
-		mailNesting := fs.String("mail-max-nesting", e.env("KELSO_BROKER_MAIL_MAX_NESTING"),
-			"how deep the parts of a message may nest in a mail server's answer, at least 1 "+
-				"(KELSO_BROKER_MAIL_MAX_NESTING). Default: "+strconv.Itoa(mail.DefaultMaxNesting))
-		mailAnswer := fs.String("mail-max-answer-mib", e.env("KELSO_BROKER_MAIL_MAX_ANSWER_MIB"),
-			"the most a mail server's answer may take besides message bodies, in MiB, at least 1 "+
-				"(KELSO_BROKER_MAIL_MAX_ANSWER_MIB); never more than the response size. Default: "+
-				strconv.Itoa(mail.DefaultMaxAnswer>>20))
-		mailReply := fs.String("mail-max-reply-kib", e.env("KELSO_BROKER_MAIL_MAX_REPLY_KIB"),
-			"the most a submission server's reply may take, in KiB, at least 16, as the TLS handshake counts "+
-				"(KELSO_BROKER_MAIL_MAX_REPLY_KIB). Default: "+strconv.Itoa(mail.DefaultMaxReply>>10))
-		if _, err := parse(fs, rest, false); err != nil {
+		if err := e.runFlags(fs, rest); err != nil {
 			return err
-		}
-		if *maxResp != "" {
-			n, err := strconv.ParseUint(*maxResp, 10, 64)
-			if err != nil || n<<20 < tunnelwire.MinMaxResponse || n > tunnelwire.MaxMaxResponse>>20 {
-				return usagef("--max-response-mib (KELSO_BROKER_MAX_RESPONSE_MIB) is a whole number of MiB from 1 to 1024")
-			}
-			e.opts.maxResponse = n << 20
-		}
-		if *maxReq != "" {
-			n, err := strconv.ParseUint(*maxReq, 10, 64)
-			if err != nil || n > tunnelwire.MaxMaxRequest>>20 || tunnelwire.CheckMaxRequest(n<<20) != nil {
-				return usagef("--max-request-mib (KELSO_BROKER_MAX_REQUEST_MIB) is a whole number of MiB from 1 to 64")
-			}
-			e.opts.maxRequest = n << 20
-		}
-		nesting, err := atLeast(*mailNesting, 1, 1, "--mail-max-nesting (KELSO_BROKER_MAIL_MAX_NESTING)")
-		if err != nil {
-			return err
-		}
-		e.opts.mailNesting = int(nesting)
-		e.opts.mailAnswer, err = atLeast(*mailAnswer, 1, 1<<20, "--mail-max-answer-mib (KELSO_BROKER_MAIL_MAX_ANSWER_MIB)")
-		if err != nil {
-			return err
-		}
-		e.opts.mailReply, err = atLeast(*mailReply, 16, 1<<10, "--mail-max-reply-kib (KELSO_BROKER_MAIL_MAX_REPLY_KIB)")
-		if err != nil {
-			return err
-		}
-		if e.opts.log == nil {
-			level, err := logLevel(e.env("KELSO_BROKER_LOG_LEVEL"))
-			if err != nil {
-				return err
-			}
-			e.opts.log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 		}
 		a, err := openApp(ctx, dir, e.opts)
 		if errors.Is(err, context.Canceled) {
@@ -909,6 +939,10 @@ func (e *env) call(ctx context.Context, dir, cmd string, args any) error {
 	if err != nil {
 		return err
 	}
+	return e.print(resp)
+}
+
+func (e *env) print(resp controlResponse) error {
 	if !resp.OK {
 		return refusedError(resp)
 	}

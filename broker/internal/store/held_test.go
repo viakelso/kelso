@@ -8,6 +8,8 @@ import (
 	"slices"
 	"testing"
 
+	bolt "go.etcd.io/bbolt"
+
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
@@ -421,5 +423,48 @@ func TestEnrolmentIsComplete(t *testing.T) {
 	if _, err := store.Open(context.Background(), store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: keyring(t, dir),
 		Workspace: workspace, BrokerGroup: group, Enrolment: &e}); !errors.Is(err, store.ErrInvalid) {
 		t.Errorf("an ordinary store with an enrolment: %v, want ErrInvalid", err)
+	}
+}
+
+// Whoever wants to drop an enrolment asks this first. Damage that makes a store look new doesn't let it go.
+func TestUnused(t *testing.T) {
+	is := func(what, dir string, want, wantErr bool) {
+		t.Helper()
+		if got, err := store.Unused(filepath.Join(dir, "state.db")); got != want || (err != nil) != wantErr {
+			t.Errorf("%s: %v %v, want %v and an error: %v", what, got, err, want, wantErr)
+		}
+	}
+	dir := t.TempDir()
+	is("no file", dir, true, false)
+	if err := os.WriteFile(filepath.Join(dir, "state.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	is("an empty file", dir, true, false)
+
+	dir = t.TempDir()
+	kw := &faultyKeys{Keyring: keyring(t, dir)}
+	e := enrolment()
+	s := mustHeld(t, dir, kw, e)
+	_ = s.Close()
+	is("never caught up", dir, true, false)
+	s, err := openHeld(t, dir, kw, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catchUp(t, s, 0)
+	_ = s.Close()
+	is("caught up", dir, false, false)
+
+	for name, damage := range map[string]change{
+		"called new":      func(tx *bolt.Tx) error { return tx.Bucket([]byte("meta")).Put([]byte("new"), []byte{1}) },
+		"without meta":    func(tx *bolt.Tx) error { return tx.DeleteBucket([]byte("meta")) },
+		"without a table": func(tx *bolt.Tx) error { return tx.DeleteBucket([]byte("consents")) },
+	} {
+		s, _, dir, _ := enrolled(t)
+		if err := s.Damage(false, damage); err != nil {
+			t.Fatal(err)
+		}
+		_ = s.Close()
+		is(name, dir, false, true)
 	}
 }
