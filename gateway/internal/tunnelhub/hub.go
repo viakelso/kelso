@@ -399,9 +399,32 @@ func (h *Hub) Keyset(ctx context.Context, wsp core.WorkspaceID) ([]byte, error) 
 	return h.trust.keyset(ctx, wsp)
 }
 
-// StoreKeyset is Keyset for a process without a hub: a command on the gateway's host that changed the grant key.
-func StoreKeyset(ctx context.Context, tx Tx, grant GrantKeys, now func() time.Time, wsp core.WorkspaceID) ([]byte, error) {
-	return (&trust{tx: tx, grant: grant, now: now}).keyset(ctx, wsp)
+// GrantKeyChange changes a workspace's grant key and stores the keyset that brings the change to the brokers, both or neither. It
+// needs no hub, so that a command on the gateway's host does it as the running gateway does.
+type GrantKeyChange struct {
+	Tx    Tx
+	Grant GrantKeys // reads and writes through the same store as Tx
+	Now   func() time.Time
+	// Revoke says that the keys before are taken back. No broker follows such a change, so none before it has to be stored.
+	Revoke bool
+}
+
+// Do runs change, whose context carries the transaction, while no other change and no other keyset of the workspace goes on. A
+// change that was never brought to the brokers is stored first: only the key before it can do that.
+func (c GrantKeyChange) Do(ctx context.Context, wsp core.WorkspaceID, change func(ctx context.Context) error) error {
+	t := &trust{tx: c.Tx, grant: c.Grant, now: c.Now}
+	return t.locked(ctx, wsp, func(ctx context.Context) error {
+		if !c.Revoke {
+			if _, err := t.nextKeyset(ctx, wsp); err != nil {
+				return err
+			}
+		}
+		if err := change(ctx); err != nil {
+			return err
+		}
+		_, err := t.nextKeyset(ctx, wsp)
+		return err
+	})
 }
 
 // Connected lists the workspace's brokers with a live session.

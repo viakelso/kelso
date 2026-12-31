@@ -391,3 +391,26 @@ func TestACertificateHasBegunForABrokerThatIsBehind(t *testing.T) {
 		}
 	}
 }
+
+// A broker checks the chain at its certificate's own beginning when it loads it, so a certificate mustn't begin before the CA. Here
+// the CA begins a minute ago, as those did that a gateway made before certificates began 5 minutes early.
+func TestACertificateDoesNotBeginBeforeItsCA(t *testing.T) {
+	w, clock, _ := newPauseWorld(t)
+	ca, err := w.hub.CA(w.ctx, w.wsp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(time.Minute - gatewayid.ClockSkew)
+	b := newBroker(t)
+	w.join(b)
+	leaf, err := x509.ParseCertificate(b.cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: leaf.NotBefore.Add(time.Second),
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		t.Errorf("a broker can't load its certificate from %s of a CA from %s: %v", leaf.NotBefore, ca.NotBefore, err)
+	}
+}

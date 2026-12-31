@@ -80,28 +80,32 @@ func cmdKeysRotateSigning(ctx context.Context, args []string, now func() time.Ti
 		if p == keywrap.PurposeLogSign {
 			o.Overlap = 0
 		}
-		r, err := h.km.RotateSigning(ctx, wsp, p, o)
+		var r keys.SigningRotation
+		rotate := func(ctx context.Context) (err error) {
+			if r, err = h.km.RotateSigning(ctx, wsp, p, o); err != nil {
+				return err
+			}
+			if err := auditRotation(ctx, h, p, r, *revoke, now()); err != nil {
+				return fmt.Errorf("nothing changed, because the audit entry failed: %w", err)
+			}
+			return nil
+		}
+		if p == keywrap.PurposeGrantSign {
+			err = tunnelhub.GrantKeyChange{Tx: h.db.WithWorkspace, Grant: h.km, Now: now, Revoke: *revoke}.Do(ctx, wsp, rotate)
+		} else {
+			err = h.db.WithWorkspace(ctx, wsp, func(q *store.Queries) error { return rotate(store.Join(ctx, q)) })
+		}
 		if errors.Is(err, keys.ErrOverlap) {
 			return fmt.Errorf("%s: --overlap %s is shorter than %s, the life of what the key signs plus skew; "+
 				"use --revoke-previous to cut it after a compromise", p, overlap, keys.MinOverlap[p])
 		}
 		if errors.Is(err, keys.ErrNotBegun) {
-			return notBegun(ctx, h, p)
+			return notBegun(ctx, h, p, now())
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", p, err)
 		}
-		if err := auditRotation(ctx, h, p, r, *revoke, now()); err != nil {
-			return fmt.Errorf("%s: rotated, but the audit entry failed: %w", p, err)
-		}
 		printRotation(stdout, p, r, *revoke)
-		if p == keywrap.PurposeGrantSign {
-			// Only the key before can introduce the new one to the brokers, and the gateway may be stopped until it has ended.
-			if _, err := tunnelhub.StoreKeyset(ctx, h.db.WithWorkspace, h.km, now, wsp); err != nil {
-				return fmt.Errorf("%s: rotated, but the keyset for the brokers wasn't stored; start the gateway, which stores it, "+
-					"before the previous key ends: %w", p, err)
-			}
-		}
 	}
 	if *revoke && slices.Contains(purposes, keywrap.PurposeGrantSign) {
 		fmt.Fprintln(stdout, "brokers: the new grant key signs the next keyset and no broker pins it yet, so every broker refuses")
@@ -113,15 +117,16 @@ func cmdKeysRotateSigning(ctx context.Context, args []string, now func() time.Ti
 	return nil
 }
 
-// notBegun says when the active key begins, and what the person can do now.
-func notBegun(ctx context.Context, h *host, p keywrap.Purpose) error {
+// notBegun says when the active key begins, and what the person can do. Which clock is or was wrong isn't known here.
+func notBegun(ctx context.Context, h *host, p keywrap.Purpose, now time.Time) error {
 	k, err := h.km.Current(ctx, h.cfg.Workspace, p)
 	if err != nil {
 		return fmt.Errorf("%s: %w", p, err)
 	}
-	return fmt.Errorf("%s: the active key was made while the clock was ahead and begins at %s; it can't be replaced with an overlap "+
-		"before that. Until then the gateway signs with the key before, while it has one. To replace it now, use --revoke-previous; "+
-		"every broker then joins again", p, k.NotBefore.UTC().Format(time.RFC3339))
+	return fmt.Errorf("%s: the active key begins at %s, which is after the present time of this machine (%s), so nothing changed. "+
+		"Check the machine's clock first. If it is right, wait until then: the gateway signs with the key before, while it has one. "+
+		"As the last way, --revoke-previous replaces the key now, and every broker must join again",
+		p, k.NotBefore.UTC().Format(time.RFC3339), now.UTC().Format(time.RFC3339))
 }
 
 func signingPurposes(s string) ([]keywrap.Purpose, error) {
