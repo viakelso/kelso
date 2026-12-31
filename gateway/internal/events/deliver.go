@@ -26,10 +26,10 @@ const connectionGrantedType = "connection.granted"
 
 // connectionEventAllowed reports whether reader p may receive an event about one connection
 // (connection.state.changed, connection.granted): it holds a scope that
-// lists connections (GET /v1/connections: catalog:read or ops:read) and sees the event's connection there
+// lists connections (GET /v1/connections: catalog:read, ops:read or audit:read) and sees the event's connection there
 // (tokens.Seen). A body that doesn't parse is refused.
 func connectionEventAllowed(ctx context.Context, q *store.Queries, p core.Principal, body []byte) (bool, error) {
-	if !p.HasScope(core.ScopeCatalogRead) && !p.HasScope(core.ScopeOpsRead) {
+	if !p.HasScope(core.ScopeCatalogRead) && !p.HasScope(core.ScopeOpsRead) && !p.HasScope(core.ScopeAuditRead) {
 		return false, nil
 	}
 	var ev struct {
@@ -40,8 +40,18 @@ func connectionEventAllowed(ctx context.Context, q *store.Queries, p core.Princi
 	if json.Unmarshal(body, &ev) != nil || ev.Data.Connection == "" {
 		return false, nil
 	}
-	seen, err := tokens.SeenBy(ctx, q, p, []string{ev.Data.Connection})
-	return seen.Has(ev.Data.Connection, ""), err
+	id, scope := ev.Data.Connection, ""
+	rows, err := q.ConnectionGet(ctx, string(p.Workspace), id)
+	if err != nil {
+		return false, err
+	}
+	for _, c := range rows {
+		if c.ID == id { // never one whose label is this id
+			scope = c.Scope
+		}
+	}
+	seen, err := tokens.SeenBy(ctx, q, p, []string{id})
+	return seen.Has(id, scope), err
 }
 
 // item is one delivered event with its position and cursor.
@@ -101,9 +111,8 @@ func maxTaintOf(a, b core.Taint) core.Taint {
 //     reader that sees the approval now (QueueConfig.Approvals: GET's rule, the app's setting included), and is
 //     dropped otherwise;
 //   - connection.state.changed and connection.granted not addressed to admins go only to a reader that finds the
-//     connection in its list (catalog:read or ops:read, a connection its person may use or an owner's or admin's
-//     reader, within its token's connection limits: a narrowed token shares its client's subscriptions), and are
-//     dropped otherwise;
+//     connection in its list (catalog:read, ops:read or audit:read, and tokens.Seen, its token's connection limits
+//     included: a narrowed token shares its client's subscriptions), and are dropped otherwise;
 //   - the rest is decrypted, and its ids' taints recorded for the owner (TaintTracker.Record).
 //
 // After the commit the reading principal's session (sess, from deliverySession) is raised to the highest taint

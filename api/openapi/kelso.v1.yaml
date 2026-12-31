@@ -1432,12 +1432,12 @@ paths:
       tags: [connections]
       operationId: listConnections
       x-kelso-workspace: home
-      x-kelso-scopes: [catalog:read, ops:read]
+      x-kelso-scopes: [catalog:read, ops:read, audit:read]
       summary: Visible connections.
       description: >-
         The connections the caller can see: those their person may use (a shared one that lists members is only
         theirs), for an auditor also every shared one, and for an owner or admin all of them, with no_access on those
-        they can't use themselves. GET
+        they can't use themselves. An app, and an agent without admin:propose, sees only those its person may use. GET
         /v1/connections/{connection} answers not_found for one the caller can't see. For a registered app's token, only the connections its user left ticked
         on the app's consent page (none without a consent). Each item carries its state (Connection.state), which tells a client app whether the
         connection works, lost access at the service, needs a new sign-in, has no account connected, is unavailable
@@ -1470,7 +1470,7 @@ paths:
       tags: [connections]
       operationId: getConnection
       x-kelso-workspace: home
-      x-kelso-scopes: [catalog:read, ops:read]
+      x-kelso-scopes: [catalog:read, ops:read, audit:read]
       summary: One visible connection, by id or label; a removed one too (read only, with its local_delete_command).
       x-kelso-stability: beta
       x-kelso-cli: kelso connections show
