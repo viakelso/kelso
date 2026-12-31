@@ -668,7 +668,9 @@ Streams need an app-level credential at some services. The manifest declares it 
   backoff. All sources of one connection's long-poll kinds go to the same single broker of a group, or two brokers
   would end each other's polls.
 - **The offset is the resume point.** It is stored only after every source's batch of an answer is committed. One older
-  than 24 hours, how long Telegram keeps updates, gives every source of the stream a gap.
+  than 24 hours, how long Telegram keeps updates, gives every source of the stream a gap. The gap owed to a source whose
+  event was dropped for want of a consent ([40](40-oauth-app-use.md)) is stored with it, until the gateway has the batch
+  that reports it.
 - **Sources don't block each other.** Each source of a socket has its own queue of 64 messages. A message that finds
   its source's queue full is dropped and the source's next batch reports a gap.
 - **Reasons** a source reports (`SourceStatus.reason`): `retry_after`, `backoff`, `poll_budget`, `poll_budget_shared`,

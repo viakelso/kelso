@@ -95,6 +95,12 @@ func (g *gateway) budgetShares() map[string]string {
 	return out
 }
 
+func (g *gateway) setHold(on bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.hold = on
+}
+
 func (g *gateway) pendingAcks() []*brokerv1.WatchAck {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -173,7 +179,7 @@ func newHarness(t testing.TB) *harness {
 	t.Helper()
 	env := fakes.Start(t)
 	env.Clock.Advance(10 * time.Minute) // past the fixtures, so scripted changes are the newest
-	h := &harness{t: t, env: env, gw: &gateway{}, done: make(chan struct{})}
+	h := &harness{t: t, env: env, gw: &gateway{}}
 	dir := t.TempDir()
 	kp := filepath.Join(dir, "keyring")
 	if err := localfile.Create(kp); err != nil {
@@ -221,6 +227,20 @@ func newHarness(t testing.TB) *harness {
 		t.Fatal(err)
 	}
 	h.keys = ratekey.New(h.state)
+	h.start()
+	h.srcs.OnChange(func(ch []brokerlocal.SourceRecord) {
+		h.sch.Sources(ch)
+		h.host.Changed(ch)
+	})
+	t.Cleanup(h.stop)
+	return h
+}
+
+// start runs a scheduler and a host over the stored state. After stop it is the broker's next start: only what is stored is left.
+func (h *harness) start() {
+	h.t.Helper()
+	t, env := h.t, h.env
+	var err error
 	if h.sch, err = watch.NewScheduler(watch.Config{State: h.state, Sources: h.srcs, Outbound: h.out,
 		Scanner: leakscan.Scanner{}, Receipts: h.rl, Clock: env.Clock, Keys: h.keys, Rand: func() float64 { return 0.5 }}); err != nil {
 		t.Fatal(err)
@@ -231,12 +251,8 @@ func newHarness(t testing.TB) *harness {
 		Clock: env.Clock, Rand: func() float64 { return 0.5 }}); err != nil {
 		t.Fatal(err)
 	}
-	h.srcs.OnChange(func(ch []brokerlocal.SourceRecord) {
-		h.sch.Sources(ch)
-		h.host.Changed(ch)
-	})
-	rctx, cancel := context.WithCancel(ctx)
-	h.cancel = cancel
+	rctx, cancel := context.WithCancel(context.Background())
+	h.cancel, h.done = cancel, make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(3)
 	go func() { defer wg.Done(); _ = h.sch.Run(rctx) }()
@@ -250,10 +266,9 @@ func newHarness(t testing.TB) *harness {
 			time.Sleep(time.Millisecond)
 		}
 	}()
-	go func() { wg.Wait(); close(h.done) }()
+	done := h.done
+	go func() { wg.Wait(); close(done) }()
 	h.sch.Connected(h.gw)
-	t.Cleanup(h.stop)
-	return h
 }
 
 func (h *harness) stop() {

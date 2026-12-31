@@ -165,9 +165,15 @@ type Host struct {
 	runs  map[streamKey]*runner
 	stuck map[string]string // hosted sources reported failing, and why (ReasonStreamUnavailable, use_not_permitted)
 	// dropped holds the sources that lost a batch because their consumer may not use the connection. It is here because the
-	// stream may end before they get another one, which reports the gap.
-	dropped map[string]bool
+	// stream may end before they get another one, which reports the gap; a long-poll stream also stores it (resumePoint.Owed).
+	dropped map[string]lost
 	wg      sync.WaitGroup
+}
+
+// lost is a gap that a source is owed. It is owed until the gateway confirmed the batch that reports it.
+type lost struct {
+	on       streamKey
+	reported watch.Ticket // nil: no batch has reported it yet
 }
 
 // streamKey is one stream of one connection.
@@ -193,7 +199,7 @@ func New(c Config) (*Host, error) {
 	if c.Guard == nil {
 		c.Guard = NewGuard(c.Outbound)
 	}
-	return &Host{c: c, reg: c.Guard.reg, wake: make(chan struct{}, 1), runs: map[streamKey]*runner{}, stuck: map[string]string{}, dropped: map[string]bool{},
+	return &Host{c: c, reg: c.Guard.reg, wake: make(chan struct{}, 1), runs: map[streamKey]*runner{}, stuck: map[string]string{}, dropped: map[string]lost{},
 		may: func(ctx context.Context, r *runner, s source) error { return r.permit(ctx, s) }}, nil
 }
 
@@ -361,18 +367,71 @@ func (h *Host) reasonsStuck() map[string]string {
 	return h.stuck // replaced, never changed
 }
 
-func (h *Host) setDropped(id string) {
+func (h *Host) setDropped(on streamKey, id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.dropped[id] = true
+	h.dropped[id] = lost{on: on}
 }
 
-func (h *Host) takeDropped(id string) bool {
+// hasDropped reports whether a source's next batch has to report what was dropped.
+func (h *Host) hasDropped(id string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	d := h.dropped[id]
-	delete(h.dropped, id)
-	return d
+	l, ok := h.dropped[id]
+	return ok && l.reported == nil
+}
+
+// owesNow reports whether a source is told of its gap without waiting for its next event, which may never come. One that is
+// still refused isn't.
+func (h *Host) owesNow(id string) bool { return h.hasDropped(id) && h.reasonsStuck()[id] == "" }
+
+// reportedDropped notes the batch that reports what was dropped.
+func (h *Host) reportedDropped(id string, t watch.Ticket) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if l, ok := h.dropped[id]; ok {
+		l.reported = t
+		h.dropped[id] = l
+	}
+}
+
+// owed returns the sources whose gap on a stream the gateway hasn't confirmed, and forgets the others'.
+func (h *Host) owed(on streamKey) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []string
+	for id, l := range h.dropped {
+		if l.on != on {
+			continue
+		}
+		if l.reported != nil {
+			select {
+			case <-l.reported.Committed():
+				delete(h.dropped, id)
+				continue
+			default:
+			}
+		}
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// restoreOwed takes up the stored gaps of an earlier run, those of removed sources left out.
+func (h *Host) restoreOwed(on streamKey, ids []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, id := range ids {
+		if _, ok := h.dropped[id]; !ok && h.stored(id) {
+			h.dropped[id] = lost{on: on}
+		}
+	}
+}
+
+// stored reports whether a source is among the stored ones. The caller holds h.mu.
+func (h *Host) stored(id string) bool {
+	return slices.ContainsFunc(h.all, func(rec brokerlocal.SourceRecord) bool { return rec.ID == id })
 }
 
 // hasCredential reports whether a connection's slot holds a credential.
@@ -410,9 +469,7 @@ func (h *Host) reconcile(ctx context.Context) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	maps.DeleteFunc(h.dropped, func(id string, _ bool) bool {
-		return !slices.ContainsFunc(h.all, func(rec brokerlocal.SourceRecord) bool { return rec.ID == id })
-	})
+	maps.DeleteFunc(h.dropped, func(id string, _ lost) bool { return !h.stored(id) })
 	for k, r := range h.runs {
 		if _, ok := want[k]; !ok || ctx.Err() != nil {
 			r.cancel()
