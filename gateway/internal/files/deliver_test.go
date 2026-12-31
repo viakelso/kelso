@@ -540,7 +540,7 @@ func TestContentGate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return func(con core.ConnectionRef) policy.FileRules { return pol.FileRulesFor(con.Label, con.ID) }
+		return func(con core.ConnectionRef) policy.FileRules { return pol.FileRulesFor(con) }
 	}
 	p := core.Principal{Workspace: "wsp_1"}
 	def := core.OpDef{Connection: core.ConnectionRef{ID: "con_docs", Label: "docs", Connector: "demo"}}
