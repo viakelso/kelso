@@ -178,6 +178,7 @@ var dmlUnderRLS = map[string]string{
 	"0001_init.sql": "the one DELETE is in a trigger function, which runs as kelso_app with the workspace set",
 	"0020_workspace_removal.sql": "every change is in a function that runs later, as the owner; those of the workspace's tables refuse " +
 		"unless kelso.workspace is the workspace they were given, and the identity schema has no row-level security",
+	"0040_removal_from_the_catalog.sql": "as 0020: the one DELETE is in a function that runs later",
 }
 
 // A migration runs as the owner, under forced row-level security, with no workspace set, so a statement that reads or
