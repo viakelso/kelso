@@ -244,12 +244,13 @@ browser, beside the one that has the profile by now.
 
 | Setting, for a profile or the whole workspace | What happens |
 |---|---|
-| **By itself** (default) | the profile is free again when the time limit that the start asked for and one hour more have passed, and every search was complete and empty |
+| **By itself** (default) | the profile is free again when the time limit that the start asked for and one hour more have passed, and a search after that was complete and empty. A search that shows this browser with another profile or without a usable id has failed |
 | **Wait until I free it** | the profile stays taken until a person frees it |
 
-With both, a person can free it at once in kelso: the profile's owner, or an admin for a shared one. The page says one
-sentence about it: "If the lost browser still starts, two run in this profile, and the one that saves last can replace
-newer sign-ins."
+With both, a person can free it at once in kelso: the profile's owner, or an admin for a shared one. An owner or admin of the
+workspace can also free a profile that was removed or whose owner has left the workspace; that gives them no access to its
+sign-ins. The page says one sentence about it: "If the lost browser still starts, two run in this profile, and the one
+that saves last can replace newer sign-ins."
 
 **This is the one exception to "one browser at a time in a profile"** that kelso makes by itself. It is the same when a
 person frees the profile early, or when a restore from a backup has lost the attempt. No provider promises how late a

@@ -46,10 +46,10 @@ func (f *pretend) Account(_ context.Context, _ core.WorkspaceID, _ core.Connecti
 }
 
 func (f *pretend) Start(ctx context.Context, r Run, s Start) (Browser, error) {
-	if f.hangs != nil {
+	if hangs := f.hangs; hangs != nil {
 		f.inside <- struct{}{}
 		select {
-		case <-f.hangs:
+		case <-hangs:
 		case <-ctx.Done():
 			return Browser{}, ctx.Err()
 		}
@@ -522,7 +522,10 @@ func TestAProfileWithABrowserIsNotGivenUp(t *testing.T) {
 		}
 	}
 	f.start = func(Run) (bool, error) { return false, errLost }
-	w.open(w.agent(w.owner.ID))
+	p := w.agent(w.owner.ID)
+	if err := w.s().Close(w.ctx, p, w.open(p)); err != nil { // so that it gets no other browser
+		t.Fatal(err)
+	}
 	release("0")
 	if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
 		t.Fatal(err)
@@ -536,4 +539,203 @@ func TestStartThatWasRefusedWithABrowser(t *testing.T) {
 	f.start, f.beside = func(Run) (bool, error) { return true, ErrRefused }, true
 	w.isOver(w.open(w.agent(w.owner.ID)), stateReady, "")
 	w.has(con, "running held")
+}
+
+// A machine that was suspended after storing a start must not send it when it wakes: the profile may be somebody else's by then.
+// Go's own timers don't notice the pause.
+func TestSuspendedMachineSendsNothing(t *testing.T) {
+	w, f, con := provided(t)
+	tx, asleep := w.cfg.Tx, false
+	w.cfg.Tx = func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
+		err := tx(ctx, wsp, fn)
+		if err == nil && !asleep && len(w.runs(con)) == 1 {
+			asleep = true
+			w.clock.Advance(callTime)
+		}
+		return err
+	}
+	w.restart()
+	id := w.open(w.agent(w.owner.ID))
+	if f.sent() != 0 {
+		t.Error("sent after the pause")
+	}
+	w.has(con, "refused")
+	w.round(notSentPause) // and then it gets one that is sent in time
+	w.isOver(id, stateReady, "")
+}
+
+// policies runs then after a profile's policy is made.
+type policies struct {
+	in interface {
+		EnsureConnection(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef, shortcut string, locks []core.DefaultLock, by core.PrincipalID) (core.PolicyVersion, error)
+	}
+	then func(con core.ConnectionID)
+}
+
+func (p policies) EnsureConnection(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef, shortcut string, locks []core.DefaultLock, by core.PrincipalID) (core.PolicyVersion, error) {
+	v, err := p.in.EnsureConnection(ctx, wsp, con, shortcut, locks, by)
+	p.then(con.ID)
+	return v, err
+}
+
+// A provider's profile isn't lost with a connection that was never finished, or that was removed.
+func TestProvidersProfileIsConnectedAgain(t *testing.T) {
+	w, f, con := provided(t)
+	again := func(label string) (string, error) { return w.at(label, "external-2") }
+	made := w.cfg.Policies
+	ctx, hangUp := context.WithCancel(w.ctx)
+	w.cfg.Policies = policies{made, func(core.ConnectionID) { hangUp() }}
+	w.restart()
+	if _, err := w.s().CreateProfile(ctx, w.owner, Profile{Label: "new", Provider: "acme", External: "external-2"}); err == nil {
+		t.Fatal("finished without its caller")
+	}
+	w.cfg.Policies = made
+	w.restart()
+	if _, err := again("new"); kelso.CodeOf(err) != problem.Conflict {
+		t.Errorf("while it may still be made: %v", err)
+	}
+	w.clock.Advance(makeTime + time.Second)
+	second, err := again("new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.exec("UPDATE connections SET status = 'removed' WHERE id = '%s'", second)
+	if _, err := again("newer"); err != nil {
+		t.Errorf("after it was removed: %v", err)
+	}
+
+	// One that a browser may still write stays taken.
+	f.start = func(Run) (bool, error) { return false, errLost }
+	w.open(w.agent(w.owner.ID))
+	w.exec("UPDATE connections SET status = 'removed' WHERE id = '%s'", con)
+	if _, err := w.at("other", "external"); kelso.CodeOf(err) != problem.Conflict {
+		t.Errorf("with a browser that may turn up: %v", err)
+	}
+}
+
+// What was removed while it was made stays removed.
+func TestRemovedWhileItIsMade(t *testing.T) {
+	w, _, _ := provided(t)
+	var con core.ConnectionID
+	w.cfg.Policies = policies{w.cfg.Policies, func(id core.ConnectionID) {
+		con = id
+		w.exec("UPDATE connections SET status = 'removed' WHERE id = '%s'", id)
+	}}
+	w.restart()
+	_, err := w.at("new", "external-2")
+	w.refused(err, problem.Conflict)
+	if got := w.one("SELECT status FROM connections WHERE id = '" + string(con) + "'"); got != "removed" {
+		t.Errorf("it is %s", got)
+	}
+}
+
+// A profile that was removed, or whose owner has left, would stay taken for good if only its owner could free it.
+func TestFreeForSomebodyWhoLeft(t *testing.T) {
+	for name, c := range map[string]struct {
+		change string
+		ok     bool
+	}{
+		"nothing happened":   {"SELECT 1", false},
+		"the owner has left": {"UPDATE users SET status = 'left' WHERE id = '%[1]s'", true},
+		"it was removed":     {"UPDATE connections SET status = 'removed' WHERE id = '%[2]s'", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, _, _ := provided(t)
+			bob := w.owner
+			bob.ID, bob.Roles = w.member("bob"), []string{store.RoleMember}
+			bob.Chain = core.Chain{IDs: []core.PrincipalID{bob.ID}}
+			w.connect("own", string(bob.ID))
+			con, err := w.s().CreateProfile(w.ctx, bob, Profile{Label: "his", Provider: "own", External: "external-2", Personal: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.exec(`INSERT INTO browser_runs (workspace_id, id, provider_id, connection_id, root, state, holds, sent_at)
+			  SELECT workspace_id, '%s', browser_provider_id, id, owner_user_id, 'unclear', true, now() FROM connections WHERE id = '%s'`,
+				ids.New(ids.PrefixBrowserRun), con)
+			w.has(string(con), "unclear held")
+			if c.ok {
+				w.exec(c.change, bob.ID, con)
+			}
+			eve := w.owner
+			eve.ID, eve.Roles = w.member("eve"), []string{store.RoleMember}
+			eve.Chain = core.Chain{IDs: []core.PrincipalID{eve.ID}}
+			for who, p := range map[string]core.Principal{"a member": eve, "an admin's agent": w.agent(w.owner.ID)} {
+				if err := w.s().Free(w.ctx, p, string(con)); err == nil {
+					t.Errorf("%s freed it", who)
+				}
+			}
+			err = w.s().Free(w.ctx, w.owner, string(con))
+			if !c.ok {
+				w.refused(err, problem.NotFound)
+				w.has(string(con), "unclear held")
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.has(string(con), "freed")
+			if _, err := w.s().Request(w.ctx, w.agent(w.owner.ID), request("his")); err == nil {
+				t.Error("freeing it gave access to it")
+			}
+		})
+	}
+}
+
+// A browser that answers after its profile was freed is kept in mind, to be ended. It takes the profile from nobody.
+func TestAnswerAfterTheProfileWasFreed(t *testing.T) {
+	w, f, con := provided(t)
+	f.hangs, f.inside = make(chan struct{}), make(chan struct{}, 1)
+	o, err := w.s().Request(w.ctx, w.agent(w.owner.ID), request("shop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-f.inside
+	slow := w.s()
+	w.restart()
+	w.round(claimTime)
+	w.has(con, "unclear held")
+	hangs := f.hangs
+	f.hangs = nil
+	if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	close(hangs)
+	slow.starts.Wait()
+	w.has(con, "ending")
+	if got := w.one("SELECT external_id FROM browser_runs"); got != "browser-"+f.asked[0].ID {
+		t.Errorf("stored as %q", got)
+	}
+	w.isOver(o.Session, stateWaiting, "") // not with that one
+	w.round(notSentPause)
+	w.has(con, "ending", "running held")
+	w.isOver(o.Session, stateReady, "")
+}
+
+// A search that shows a browser of this very start isn't empty, even if it can't be used as it is listed.
+func TestSearchThatCannotBeTrusted(t *testing.T) {
+	for name, change := range map[string]func(*Browser){
+		"no profile":      func(b *Browser) { b.Profile = "" },
+		"another profile": func(b *Browser) { b.Profile = "other" },
+		"no id":           func(b *Browser) { b.ID = "" },
+		"an odd id":       func(b *Browser) { b.ID = "a/../b" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, f, con := provided(t)
+			f.start = func(Run) (bool, error) { return false, errLost }
+			w.open(w.agent(w.owner.ID))
+			r := f.asked[0]
+			b := Browser{ID: "late", Namespace: r.Namespace, Run: r.ID, Profile: "external"}
+			change(&b)
+			f.runs = []Browser{b}
+			w.round(time.Hour + MaxUnused + lateStart + time.Second)
+			w.round(longestPause)
+			w.has(con, "unclear held")
+			if !strings.Contains(w.logs.String(), r.ID) {
+				t.Error("nothing in the log says why it stays held")
+			}
+			f.runs = nil
+			w.round(longestPause)
+			w.has(con, "freed")
+		})
+	}
 }

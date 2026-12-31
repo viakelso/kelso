@@ -20,6 +20,23 @@ VALUES (@workspace_id, @connection_id, '{}', true, 0, @provider::text, @provider
 UPDATE browser_profiles b SET released_at = @now::timestamptz WHERE b.workspace_id = @workspace_id AND b.connection_id = @connection_id
   AND NOT EXISTS (SELECT 1 FROM browser_runs r WHERE r.workspace_id = b.workspace_id AND r.connection_id = b.connection_id AND r.holds);
 
+-- name: BrowserProfilesLeft :many
+-- Connections to a provider's profile that were removed, or whose creation broke off, but that still keep it from being
+-- connected again.
+SELECT b.connection_id FROM browser_profiles b
+JOIN connections c ON c.workspace_id = b.workspace_id AND c.id = b.connection_id
+WHERE b.workspace_id = @workspace_id AND b.provider = @provider::text AND b.provider_account = @provider_account::text
+  AND b.provider_profile = @provider_profile::text AND b.released_at IS NULL
+  AND (c.status = 'removed' OR c.status = 'pending' AND c.created_at < @before::timestamptz)
+FOR NO KEY UPDATE OF b, c;
+
+-- name: BrowserProfileActivate :execrows
+UPDATE connections SET status = 'active', updated_at = @now WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending';
+
+-- name: BrowserProfileOwnerThere :one
+-- 1 while a profile's owner hasn't left the workspace, 0 afterwards.
+SELECT count(*) FROM users WHERE workspace_id = @workspace_id AND id = @id AND status <> 'left';
+
 -- name: BrowserProfileSet :exec
 -- The wanted state with its number, the session that has the profile and its lease, in one step.
 UPDATE browser_profiles SET number = @number, want = sqlc.narg(want), session_id = sqlc.narg(session_id), lease_end = sqlc.narg(lease_end)

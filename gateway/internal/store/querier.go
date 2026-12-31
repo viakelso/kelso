@@ -222,6 +222,7 @@ type Querier interface {
 	BrowserHostGet(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
 	BrowserHostLock(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
 	BrowserHostSetEvents(ctx context.Context, eventsStored int64, workspaceID string, iD string) error
+	BrowserProfileActivate(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
 	// The profile's connection, and the status of its browser host or provider.
 	BrowserProfileConnection(ctx context.Context, workspaceID string, ref string) ([]BrowserProfileConnectionRow, error)
 	BrowserProfileGet(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
@@ -230,12 +231,17 @@ type Querier interface {
 	// Browser sessions (gateway/internal/browsers; docs/design/38-browser-sessions.md). Whoever changes a profile's session or
 	// wanted state holds the lock of BrowserProfileLock, so everything about one profile happens one after the other.
 	BrowserProfileLock(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
+	// 1 while a profile's owner hasn't left the workspace, 0 afterwards.
+	BrowserProfileOwnerThere(ctx context.Context, workspaceID string, iD string) (int64, error)
 	// Lets the provider's profile be connected again, unless a browser may still be able to write it.
 	BrowserProfileRelease(ctx context.Context, now time.Time, workspaceID string, connectionID string) error
 	// The wanted state with its number, the session that has the profile and its lease, in one step.
 	BrowserProfileSet(ctx context.Context, arg BrowserProfileSetParams) error
 	// Profiles whose lease has run out, or with a session that has waited too long.
 	BrowserProfilesDue(ctx context.Context, workspaceID string, now time.Time, queuedBefore time.Time) ([]string, error)
+	// Connections to a provider's profile that were removed, or whose creation broke off, but that still keep it from being
+	// connected again.
+	BrowserProfilesLeft(ctx context.Context, arg BrowserProfilesLeftParams) ([]string, error)
 	BrowserProfilesOfHost(ctx context.Context, workspaceID string, hostID string) ([]string, error)
 	// Profiles whose turn it is for a session that no browser has been asked for, or for which nothing was started.
 	BrowserProfilesToStart(ctx context.Context, workspaceID string, since time.Time) ([]string, error)

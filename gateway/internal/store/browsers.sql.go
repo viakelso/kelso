@@ -120,6 +120,18 @@ func (q *Queries) BrowserHostSetEvents(ctx context.Context, eventsStored int64, 
 	return err
 }
 
+const browserProfileActivate = `-- name: BrowserProfileActivate :execrows
+UPDATE connections SET status = 'active', updated_at = $1 WHERE workspace_id = $2 AND id = $3 AND status = 'pending'
+`
+
+func (q *Queries) BrowserProfileActivate(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error) {
+	result, err := q.db.Exec(ctx, browserProfileActivate, now, workspaceID, iD)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const browserProfileConnection = `-- name: BrowserProfileConnection :many
 SELECT c.workspace_id, c.id, c.label, c.connector, c.connector_major, c.connector_version, c.scope, c.owner_user_id, c.broker_group_id, c.config, c.fence, c.env, c.status, c.health, c.origin, c.requested_ceiling, c.stored_ceiling, c.record_digest, c.account_id, c.account_label, c.app_client_id, c.preset_hint, c.adopted_by, c.adopted_at, c.created_at, c.updated_at, c.broker_id, c.record, c.former_labels, c.health_checked_at, c.health_code, c.app_state, c.account_kind, c.account_context, c.account_admin, c.credential_scopes, c.scopes_run, c.scopes_revision, c.record_run, c.record_revision, c.stops, c.stops_confirmed, c.stops_noted, c.account_acts_as, c.acts_as_run, c.acts_as_revision, c.browser_host_id, c.end_stop, c.account_id_steady, c.steady_account_id, c.absent_run, c.absent_revision, c.confirmed_stop, c.confirmed_run, c.confirmed_revision, c.browser_provider_id, coalesce(h.status, v.status, '')::text AS holder_status, coalesce(h.connection, 0)::bigint AS host_connection,
        v.owner_user_id AS provider_owner
@@ -337,6 +349,18 @@ func (q *Queries) BrowserProfileLock(ctx context.Context, workspaceID string, co
 	return items, nil
 }
 
+const browserProfileOwnerThere = `-- name: BrowserProfileOwnerThere :one
+SELECT count(*) FROM users WHERE workspace_id = $1 AND id = $2 AND status <> 'left'
+`
+
+// 1 while a profile's owner hasn't left the workspace, 0 afterwards.
+func (q *Queries) BrowserProfileOwnerThere(ctx context.Context, workspaceID string, iD string) (int64, error) {
+	row := q.db.QueryRow(ctx, browserProfileOwnerThere, workspaceID, iD)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const browserProfileRelease = `-- name: BrowserProfileRelease :exec
 UPDATE browser_profiles b SET released_at = $1::timestamptz WHERE b.workspace_id = $2 AND b.connection_id = $3
   AND NOT EXISTS (SELECT 1 FROM browser_runs r WHERE r.workspace_id = b.workspace_id AND r.connection_id = b.connection_id AND r.holds)
@@ -386,6 +410,51 @@ ORDER BY p.connection_id
 // Profiles whose lease has run out, or with a session that has waited too long.
 func (q *Queries) BrowserProfilesDue(ctx context.Context, workspaceID string, now time.Time, queuedBefore time.Time) ([]string, error) {
 	rows, err := q.db.Query(ctx, browserProfilesDue, workspaceID, now, queuedBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var connection_id string
+		if err := rows.Scan(&connection_id); err != nil {
+			return nil, err
+		}
+		items = append(items, connection_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const browserProfilesLeft = `-- name: BrowserProfilesLeft :many
+SELECT b.connection_id FROM browser_profiles b
+JOIN connections c ON c.workspace_id = b.workspace_id AND c.id = b.connection_id
+WHERE b.workspace_id = $1 AND b.provider = $2::text AND b.provider_account = $3::text
+  AND b.provider_profile = $4::text AND b.released_at IS NULL
+  AND (c.status = 'removed' OR c.status = 'pending' AND c.created_at < $5::timestamptz)
+FOR NO KEY UPDATE OF b, c
+`
+
+type BrowserProfilesLeftParams struct {
+	WorkspaceID     string
+	Provider        string
+	ProviderAccount string
+	ProviderProfile string
+	Before          time.Time
+}
+
+// Connections to a provider's profile that were removed, or whose creation broke off, but that still keep it from being
+// connected again.
+func (q *Queries) BrowserProfilesLeft(ctx context.Context, arg BrowserProfilesLeftParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, browserProfilesLeft,
+		arg.WorkspaceID,
+		arg.Provider,
+		arg.ProviderAccount,
+		arg.ProviderProfile,
+		arg.Before,
+	)
 	if err != nil {
 		return nil, err
 	}

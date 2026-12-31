@@ -22,6 +22,7 @@ const (
 	callTime = 30 * time.Second // for one request to a provider
 	// claimTime is how long a gateway has for a run that it has taken. It is longer than its requests.
 	claimTime = 2 * time.Minute
+	makeTime  = 5 * time.Minute  // after which a profile that isn't finished won't be
 	checkTime = 30 * time.Second // between two checks of a session's access
 	// notSentPause is between two starts of which the first was never sent.
 	notSentPause = time.Minute
@@ -96,8 +97,12 @@ func (s *Service) start(ctx context.Context, con string) error {
 		return err
 	}
 	b, err := Browser{}, ErrNotSent
-	if call.Err() == nil {
+	// Go's timers stand still while the machine is suspended, so the time of day has to agree.
+	if call.Err() == nil && s.now().Sub(run.SentAt) < callTime {
 		b, err = at.Start(call, s.runOf(run), ask)
+	}
+	if err != nil {
+		s.cfg.Log.WarnContext(ctx, "browser start", "run", run.ID, "err", err.Error())
 	}
 	done, cancel := context.WithTimeout(ctx, callTime)
 	defer cancel()
@@ -207,9 +212,10 @@ func (p *profile) endBrowser(reason string) error {
 }
 
 // found is called when the browser of a start is there, at once or late. It is used if its session still waits for it, and
-// ended otherwise.
+// ended otherwise. After its profile was freed somebody else may have that, so it is only ended, without holding anything.
 func (p *profile) found(r *store.BrowserRun, b Browser) error {
-	if r.ExternalID != nil || r.State != runSending && r.State != runUnclear {
+	freed := r.State == runFreed
+	if r.ExternalID != nil || r.State != runSending && r.State != runUnclear && !freed {
 		return nil
 	}
 	started := b.Started
@@ -217,7 +223,7 @@ func (p *profile) found(r *store.BrowserRun, b Browser) error {
 		started = p.now
 	}
 	r.ExternalID, r.StartedAt, r.Tries = &b.ID, &started, 0
-	if p.cur != nil && p.cur.ID == deref(r.SessionID) && p.cur.State == stateWaiting {
+	if !freed && p.cur != nil && p.cur.ID == deref(r.SessionID) && p.cur.State == stateWaiting {
 		r.State, r.NextTry = runRunning, new(p.now.Add(checkTime))
 		if err := p.s.setRun(p.ctx, p.q, r); err != nil {
 			return err
@@ -307,15 +313,20 @@ func (s *Service) look(ctx context.Context, r *store.BrowserRun) error {
 		defer cancel()
 		list, err = at.Find(call, s.runOf(r))
 	}
-	list = slices.DeleteFunc(list, func(b Browser) bool {
-		return !externalRe.MatchString(b.ID) || b.Namespace != namespaceOf(s.cfg.Workspace) || b.Run != r.ID || b.Profile != external
-	})
+	list = slices.DeleteFunc(list, func(b Browser) bool { return b.Namespace != namespaceOf(s.cfg.Workspace) || b.Run != r.ID })
+	mine := slices.IndexFunc(list, func(b Browser) bool { return externalRe.MatchString(b.ID) && b.Profile == external })
+	if err == nil && mine < 0 && len(list) > 0 {
+		err = errors.New("browsers: the provider lists the browser with another profile, or without a usable id")
+	}
+	if err != nil {
+		s.cfg.Log.WarnContext(ctx, "browser search", "run", r.ID, "err", err.Error())
+	}
 	return s.changeRun(ctx, r.ID, func(p *profile, r *store.BrowserRun) error {
 		if r.State != runSending && r.State != runUnclear {
 			return nil
 		}
-		if err == nil && len(list) > 0 {
-			return p.found(r, list[0])
+		if err == nil && mine >= 0 {
+			return p.found(r, list[mine])
 		}
 		if r.State == runSending {
 			r.State = runUnclear
@@ -363,17 +374,15 @@ func (p *profile) free(r *store.BrowserRun, by core.PrincipalID) error {
 }
 
 // Free gives a profile back at once after an unclear start. Its owner can, or for a shared one the workspace's owners and
-// admins. They have been told that a browser that still turns up can replace newer sign-ins.
+// admins, who also can if a personal one was removed or its owner has left. They have been told that a browser that still turns
+// up can replace newer sign-ins.
 func (s *Service) Free(ctx context.Context, by core.Principal, ref string) error {
 	if err := s.here(by); err != nil {
 		return err
 	}
-	row, err := s.profileFor(ctx, by, ref)
+	row, err := s.decidedBy(ctx, by, ref)
 	if err != nil {
 		return err
-	}
-	if !manages(by, row.Connection) {
-		return kelso.New(problem.PolicyDenied, "only the profile's owner frees it, or an owner or admin for a shared one")
 	}
 	return s.change(ctx, row.Connection.ID, func(p *profile) error {
 		r, err := p.holding()
@@ -387,13 +396,47 @@ func (s *Service) Free(ctx context.Context, by core.Principal, ref string) error
 	})
 }
 
+// decidedBy finds a profile that by may free. A removed one, by its id, or one whose owner has left would otherwise stay
+// taken for ever. Freeing it gives no access to its sign-ins.
+func (s *Service) decidedBy(ctx context.Context, by core.Principal, ref string) (row store.BrowserProfileConnectionRow, err error) {
+	var left bool
+	if err := s.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.BrowserProfileConnection(ctx, string(s.cfg.Workspace), ref)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 {
+			return notFound("browser profile")
+		}
+		row = rows[0]
+		if left = row.Connection.Status == "removed"; left || row.Connection.OwnerUserID == nil {
+			return nil
+		}
+		n, err := q.BrowserProfileOwnerThere(ctx, string(s.cfg.Workspace), *row.Connection.OwnerUserID)
+		left = n == 0
+		return err
+	}); err != nil {
+		return row, err
+	}
+	if left && (administers(by) || manages(by, row.Connection)) {
+		return row, nil
+	}
+	if row, err = s.profileFor(ctx, by, ref); err == nil && !manages(by, row.Connection) {
+		err = kelso.New(problem.PolicyDenied, "only the profile's owner frees it, or an owner or admin for a shared one")
+	}
+	return row, err
+}
+
+func person(p core.Principal) bool { return p.Root() == p.ID && p.ID.Kind() == ids.KindUser }
+
+func administers(p core.Principal) bool {
+	return person(p) && (slices.Contains(p.Roles, store.RoleOwner) || slices.Contains(p.Roles, store.RoleAdmin))
+}
+
 // manages reports whether p is a person who decides about a profile or its provider.
 func manages(p core.Principal, con store.Connection) bool {
-	if p.Root() != p.ID || p.ID.Kind() != ids.KindUser {
-		return false
-	}
 	if con.OwnerUserID != nil {
-		return *con.OwnerUserID == string(p.ID)
+		return person(p) && *con.OwnerUserID == string(p.ID)
 	}
-	return slices.Contains(p.Roles, store.RoleOwner) || slices.Contains(p.Roles, store.RoleAdmin)
+	return administers(p)
 }
