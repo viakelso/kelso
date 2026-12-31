@@ -609,6 +609,7 @@ the two lists that exist: what others see of an entry on a [personal connection]
 | Decision | its outcome; for an approval also who decided |
 | File step | direction, side, what bound its link, `unfinished` |
 | Poll | source, count, range and hash of the receipts |
+| Record of a deletion | every member: up to which number, how many, which numbers, who or what caused it |
 
 Everything else goes: summaries, hashes of arguments, paths, statements and evidence, openings, digests, **hosts**,
 labels, accounts, configuration. In a ceiling the `file_hosts` and paths are content like any other.
@@ -627,7 +628,8 @@ has one commitment instead:
 
 `c = SHA-256("kelso-receipt-content-v1" ‖ salt ‖ dCBOR({rh, respd, ? acct, ? hosts}))`
 
-- **The broker makes the salt** and sends it with the values beside the receipt (the *opening*). It keeps neither.
+- **The broker makes the salt,** 16 random bytes; the gateway refuses another length. The broker sends it with
+  the values beside the receipt (the *opening*). It keeps neither.
 - **The gateway checks the opening** against `c`, and `rh` against the grant as today, and stores it in the content of
   the call's entry. The hash of the signed receipt covers `c`, so it is the same after a deletion.
 - **A file step's receipt says `file: true`,** because reconciliation has to know that it is one.
@@ -649,7 +651,9 @@ lost, its opening is lost; the outcome stays.
 - **Deleted content is named as that,** neither as fine nor as a mismatch. `verify` counts these entries, `verify-approval`
   answers `content_deleted`, and `reconcile` lists the file steps it couldn't compare.
 - **What a gateway that lies can gain:** it can delete content to avoid the comparison of a file, and the log shows the
-  deletion. It can't hide the call, its operation, its connection or its outcome.
+  deletion. It can also name no receipt, as an honest one does when the answer was lost; `reconcile` lists a file step
+  whose receipt the entry doesn't name as not compared. It can't hide the call, its operation, its
+  connection or its outcome.
 
 ### Versions together
 
@@ -687,7 +691,8 @@ or were [recovered](#before-a-call).
 7. **Every other place:** events waiting for delivery; withheld and kept items; previews, summaries, inputs, comments and
    results of approvals; files that wait and their handles; arguments and cursors of watches; marks of kelso's own
    writes; a connection's last error, label, account and configuration; change sets that name it. A test plants a word
-   in each, also in a label and in a path of `file_hosts`, and looks for it afterwards.
+   in each, also in a label and in a path of `file_hosts`, and looks for it afterwards; only the labels that
+   [stay](#what-stays) may be found.
 8. **When a deletion is complete.** Not while old receipts, or the broker's change log with its digests of accounts and of
    what was watched, still hold hashes of content. Until then kelso says what is left and doesn't call it complete. A
    service that demands such a deletion is not switched on before this is solved.
