@@ -132,16 +132,16 @@ func (s *Service) OwnAccess(ctx context.Context, p core.Principal) (*core.Access
 	var out *core.AccessEnd
 	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
 		user := string(p.Root())
-		list, err := q.ListLivingAccesses(ctx, string(p.Workspace), &user)
+		a, err := q.GetLivingAccess(ctx, store.GetLivingAccessParams{WorkspaceID: string(p.Workspace), ID: string(p.Access),
+			RootPrincipalID: &user, PrincipalID: string(p.ID), AppID: p.App})
+		if store.IsNotFound(err) {
+			return nil
+		}
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		for _, a := range list {
-			if a.ID == string(p.Access) && a.PrincipalID == string(p.ID) && a.AppID == p.App {
-				end := accessEnd(a)
-				out = &end
-			}
-		}
+		end := accessEnd(store.ListLivingAccessesRow(a))
+		out = &end
 		return nil
 	})
 	return out, asKelso(err)

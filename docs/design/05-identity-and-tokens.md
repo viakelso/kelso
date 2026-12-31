@@ -816,12 +816,13 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
   vanish without a word. It names nothing whose holder has a newer access, no end chosen for less than a day, and nothing
   that a person ended.
 - **The agent says it too,** if the access is its own; a lent one is always near its end and says nothing. While an end
-  is near, an answer of `/mcp` carries its date and a sentence to pass on to the person, once a day (a gateway that starts
-  again may repeat it), and the CLI says it on stderr, also without a terminal. It is said only of a chosen or an absolute
-  end: an agent that works moves the idle end by working. `GET /v1/me` tells each holder when its own access ends
-  (`access`) and where the person can keep it (`access_page`), so an app can lead them there. It can't keep it. After
-  the end each refusal says why, and what the person has to do. The page lists all agents with their ends, and offers
-  lent ones an access of their own.
+  is near, an answer of `/mcp` carries its date and a sentence to pass on to the person, once a day, and the CLI says it
+  on stderr, also without a terminal. Each gateway process remembers for itself what it said: with several gateways, or
+  after a restart, the notice may come more than once a day. No answer waits for it longer than a moment. It is said
+  only of a chosen or an absolute end: an agent that works moves the idle end by working. `GET /v1/me` tells each holder
+  when its own access ends (`access`) and where the person can keep it (`access_page`), so an app can lead them there.
+  It can't keep it. After the end each refusal says why, and what the person has to do. The page lists all agents with
+  their ends, and offers lent ones an access of their own.
 - **An app's key that was stolen:** a key change marked as compromised ends all accesses of the app, as disabling it
   does. A planned change ends none.
 

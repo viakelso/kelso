@@ -89,3 +89,28 @@ func TestAnAgentHearsThatItsAccessEnds(t *testing.T) {
 		t.Errorf("an app: %q", got)
 	}
 }
+
+// A database that doesn't answer costs a finished answer no more than a moment. The client would else give up on it, and do a write
+// again that is already done.
+func TestAFinishedAnswerDoesNotWaitForTheNotice(t *testing.T) {
+	looks := 0
+	w := newWorld(t, func(c *mcpserver.Config) {
+		c.OwnAccess = func(ctx context.Context, _ core.Principal) (*core.AccessEnd, error) {
+			looks++
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+	})
+	p := w.principal()
+	p.Access, p.AccessEnds = core.FamilyID(ids.New(ids.PrefixFamily)), time.Now().Add(48*time.Hour)
+	c := w.client(p, mcpserver.Revision, nil)
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	res, err := c.CallTool(ctx, &mcp.CallToolParams{Name: mcpserver.ToolSessionInfo})
+	if err != nil || res.IsError || structured(t, res)["tools"] == nil {
+		t.Fatalf("the answer is gone: %v %+v", err, res)
+	}
+	if looks != 1 {
+		t.Errorf("%d looks", looks)
+	}
+}

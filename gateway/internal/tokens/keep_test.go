@@ -384,6 +384,10 @@ func TestAHolderLearnsWhenItsOwnAccessEnds(t *testing.T) {
 			t.Errorf("%s: %+v", what, end)
 		}
 	}
+	storetest.CrowdAccesses(t, e.db, string(agent.Access), 2000) // more than a list of the person's accesses holds
+	if end := own(agent); end == nil || !in(*end, 48*time.Hour) {
+		t.Errorf("an agent of a person with thousands of accesses: %+v", end)
+	}
 	for what, p := range map[string]core.Principal{"a lent agent": lent, "an app under a device's access": app, "a web session": e.web(e.owner)} {
 		if end := own(p); end != nil {
 			t.Errorf("%s: %+v", what, end)

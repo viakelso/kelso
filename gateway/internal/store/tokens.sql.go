@@ -419,6 +419,65 @@ func (q *Queries) GetDeviceAuthorizationByUserCode(ctx context.Context, workspac
 	return i, err
 }
 
+const getLivingAccess = `-- name: GetLivingAccess :one
+SELECT f.id, f.principal_id, coalesce(f.app_id, '')::text AS app_id, f.idle_lifted,
+       coalesce(extract(epoch FROM nullif(kelso_family_end(f, w, true), 'infinity')), 0)::bigint AS ends_at,
+       coalesce(extract(epoch FROM kelso_fixed_end(f, w)), 0)::bigint AS fixed_end,
+       coalesce(kelso_idle_s(f, w), 0)::bigint AS idle_s, coalesce(extract(epoch FROM f.told_end), 0)::bigint AS told_end,
+       extract(epoch FROM f.created_at)::bigint AS given_at, extract(epoch FROM clock_timestamp())::bigint AS now
+FROM token_families f
+JOIN workspaces w ON w.workspace_id = f.workspace_id
+WHERE f.workspace_id = $1 AND f.id = $2 AND f.root_principal_id = $3 AND f.principal_id = $4
+  AND coalesce(f.app_id, '') = $5::text AND f.parent_family_id IS NULL AND f.refreshable
+  AND f.revoked_at IS NULL AND kelso_family_end(f, w, true) > clock_timestamp()
+`
+
+type GetLivingAccessParams struct {
+	WorkspaceID     string
+	ID              string
+	RootPrincipalID *string
+	PrincipalID     string
+	AppID           string
+}
+
+type GetLivingAccessRow struct {
+	ID          string
+	PrincipalID string
+	AppID       string
+	IdleLifted  bool
+	EndsAt      int64
+	FixedEnd    int64
+	IdleS       int64
+	ToldEnd     int64
+	GivenAt     int64
+	Now         int64
+}
+
+// One of them by its id, if this holder has it itself: ListLivingAccesses is cut, and long for one row.
+func (q *Queries) GetLivingAccess(ctx context.Context, arg GetLivingAccessParams) (GetLivingAccessRow, error) {
+	row := q.db.QueryRow(ctx, getLivingAccess,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.RootPrincipalID,
+		arg.PrincipalID,
+		arg.AppID,
+	)
+	var i GetLivingAccessRow
+	err := row.Scan(
+		&i.ID,
+		&i.PrincipalID,
+		&i.AppID,
+		&i.IdleLifted,
+		&i.EndsAt,
+		&i.FixedEnd,
+		&i.IdleS,
+		&i.ToldEnd,
+		&i.GivenAt,
+		&i.Now,
+	)
+	return i, err
+}
+
 const getRefreshToken = `-- name: GetRefreshToken :one
 SELECT workspace_id, id, family_id, secret_hash, rotated_from, used_at, created_at FROM refresh_tokens WHERE workspace_id = $1 AND id = $2
 `

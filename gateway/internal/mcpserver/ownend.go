@@ -19,6 +19,8 @@ const (
 	// endLook spares the calls of an access with a near end the query, endTold is how long the sentence isn't repeated.
 	endLook = time.Hour
 	endTold = 24 * time.Hour
+	// endWait bounds the look: the answer is there, perhaps of a write, and a client that gives up on it would do the write again.
+	endWait = 200 * time.Millisecond
 )
 
 // endLooks says when to look next at the end of an access, by its holder: what is lent from an access looks for itself.
@@ -61,11 +63,16 @@ func (sess *session) withOwnEnd(ctx context.Context, res *mcp.CallToolResult) *m
 	if res == nil || s.cfg.OwnAccess == nil || p.AccessEnds.IsZero() || p.AccessEnds.Sub(now) > nearAccessEnd {
 		return res
 	}
+	if by, ok := ctx.Deadline(); ok && time.Until(by) < 5*endWait {
+		return res
+	}
 	h := endHolder{p.Access, p.ID}
 	if !s.ends.due(h, now) {
 		return res
 	}
-	end, err := s.cfg.OwnAccess(ctx, p)
+	look, stop := context.WithTimeout(ctx, endWait)
+	defer stop()
+	end, err := s.cfg.OwnAccess(look, p)
 	if err != nil {
 		s.cfg.Log.WarnContext(ctx, "mcp: the end of the caller's access can't be read", "err", err)
 		return res
