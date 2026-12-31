@@ -300,7 +300,10 @@ func validateAction(a Action) error {
 			return invalid("bad http action")
 		}
 	case ActionMCP:
-		if !allowed(iSrv, iTool, iTDH, iAH, iEgress) || a.Srv == "" || a.Tool == "" || len(a.TDH) != 32 ||
+		// An op's call has no pinned definition: the broker checks the tool against the op's manifest entry.
+		pinned := a.Op == "" && a.DH == nil && len(a.TDH) == 32
+		ofOp := a.Op != "" && a.TDH == nil && (a.DH == nil || len(a.DH) == 32)
+		if !allowed(iOp, iDH, iSrv, iTool, iTDH, iAH, iEgress) || !pinned && !ofOp || a.Srv == "" || a.Tool == "" ||
 			len(a.AH) != 32 || (a.Egress != "read" && a.Egress != "write") {
 			return invalid("bad mcp action")
 		}

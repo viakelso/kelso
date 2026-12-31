@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
@@ -26,7 +27,8 @@ import (
 //
 // Before a tool call runs, the broker lists the server's tools and refuses the call (definition_changed) unless the
 // tool's definition hashes to the grant's tdh: the gateway pinned what its owner reviewed, and a tool the server has
-// changed since never runs under that review.
+// changed since never runs under that review. A call that carries out an op (the grant's op) has no pin: the tool is a route
+// of the op in the signed manifest, and has to fit what the op needs of it (manifest.Op.ToolFits).
 
 // mcpClientName is the clientInfo the broker sends in initialize.
 const mcpClientName = "kelso-broker"
@@ -59,6 +61,9 @@ func (e *Executor) matchTool(c *brokerv1.McpCall, srv *manifest.MCP, ck *checked
 		// The server takes the connection's credential and has a sign-in of its own: that slot first, while filled.
 		ck.signIn = own
 	}
+	if g.Act.Op != "" {
+		return matchOpTool(c, srv, ck)
+	}
 	if c.GetTool() == manifest.ToolsList {
 		if g.Cls.Kind != manifest.KindRead || g.Act.Egress != manifest.KindRead ||
 			!bytes.Equal(c.GetToolDefinitionHash(), make([]byte, 32)) || !jsonEqual(c.GetArguments(), listArgs) {
@@ -74,6 +79,38 @@ func (e *Executor) matchTool(c *brokerv1.McpCall, srv *manifest.MCP, ck *checked
 		return bad
 	}
 	ck.write = g.Cls.Kind == manifest.KindWrite || class.Kind == manifest.KindWrite
+	return nil
+}
+
+// opTool is the op a tool call carries out and its route for the tool.
+type opTool struct {
+	op    manifest.Op
+	route manifest.Route
+}
+
+// matchOpTool is step 8 for an op's tool: the op names the tool of this server as a route, and the grant's class is no
+// weaker than the op's. The tool's own patterns don't count.
+func matchOpTool(c *brokerv1.McpCall, srv *manifest.MCP, ck *checked) *refusal {
+	bad := refusedCode(8, grant.RefusalRouteMismatch)
+	g := ck.g
+	op, ok := ck.m.Router.Op(g.Act.Op)
+	if !ok {
+		return bad
+	}
+	rt, ok := manifest.OpTool(op, manifest.ToolAddress(srv.ID, c.GetTool()))
+	if !ok {
+		return bad
+	}
+	eff := make([]string, len(g.Cls.Eff))
+	for i, x := range g.Cls.Eff {
+		eff[i] = string(x)
+	}
+	if manifest.NotWeaker(manifest.OpClass(op), g.Cls.Kind, eff, g.Cls.Crit) != nil || g.Act.Egress != g.Cls.Kind {
+		return bad
+	}
+	ck.write = g.Cls.Kind == manifest.KindWrite
+	ck.group, ck.cost = ck.m.Manifest.CallRateGroup(op, rt), manifest.CallRateCost(op, rt)
+	ck.tool = &opTool{op: op, route: rt}
 	return nil
 }
 
@@ -176,11 +213,14 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		code, sent := grant.RefusalUpstreamError, true
 		var oe *OutboundError
 		var me *mcpclient.Error
+		detail := ""
 		switch {
 		case errors.Is(err, errDefinitionChanged):
 			code, sent = grant.RefusalDefinitionChanged, false
+			detail = grant.RefusalDetail(code, manifest.MisfitReason(err))
 		case errors.As(err, &oe):
 			code, sent = oe.Code, oe.Sent
+			detail = oe.refusalDetail()
 		case errors.As(err, &me):
 			sent = me.Sent
 		}
@@ -190,7 +230,7 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 			frame.Status, frame.Refusal = brokerv1.ExecResult_UNKNOWN_OUTCOME, code
 		case code == grant.RefusalDefinitionChanged, code == grant.RefusalResponseTooLarge,
 			!sent && code != grant.RefusalUpstreamError:
-			frame.Status, frame.Refusal, frame.RefusalDetail = brokerv1.ExecResult_REFUSED, code, oe.refusalDetail()
+			frame.Status, frame.Refusal, frame.RefusalDetail = brokerv1.ExecResult_REFUSED, code, detail
 		default:
 			frame.Status, frame.Refusal = brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError
 		}
@@ -205,7 +245,7 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 }
 
 // runRemoteMCP opens a session and lists the tools ({"tools": […]}) or calls one ({"result": …} or {"error": …})
-// once its definition still hashes to the pinned one.
+// once its definition still hashes to the pinned one, or still fits the op it carries out.
 func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *brokerv1.McpCall, ck *checked) ([]byte, error) {
 	sess, _, err := mcpclient.Open(ctx, t, mcpClientName, "1", e.MaxResponse())
 	if err != nil {
@@ -228,7 +268,11 @@ func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *b
 		}
 		return json.Marshal(map[string]any{"tools": tools})
 	}
-	if !pinned(tools, c.GetTool(), c.GetToolDefinitionHash()) {
+	if t := ck.tool; t != nil {
+		if err := t.op.ToolFits(t.route, tools, c.GetArguments()); err != nil {
+			return nil, fmt.Errorf("%w: %w", errDefinitionChanged, err)
+		}
+	} else if !pinned(tools, c.GetTool(), c.GetToolDefinitionHash()) {
 		return nil, errDefinitionChanged
 	}
 	return sess.CallTool(ctx, c.GetTool(), c.GetArguments(), ck.write)

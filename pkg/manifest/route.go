@@ -284,6 +284,12 @@ func NewRouter(m Manifest) (*Router, error) {
 				}
 				continue
 			}
+			if rt.Tool != nil { // checked by the broker's mcp step 8, not matched as HTTP
+				if err := checkToolRoute(m, op, rt); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			if !slices.Contains(Methods, rt.Method) {
 				return nil, fmt.Errorf("%w: op %q: method %q", ErrInvalidRoutes, ref, rt.Method)
 			}

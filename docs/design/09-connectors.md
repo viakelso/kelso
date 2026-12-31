@@ -93,6 +93,9 @@ ops:
     routes: [ { method: DELETE, path: "/repos/{owner}/{repo}" } ]
 ```
 
+A route can also be a tool of one of the service's MCP servers
+([31](31-rules-and-reach.md#operations-through-a-tool)); op code calls it with `kit.CallTool`.
+
 The manifest is the single source for the broker's route checks
 ([06](06-broker-protocol-and-grants.md#verification-order-at-the-broker)) and the gateway's classification of raw
 requests. The manifest lint (`manifest.Lint`) checks consistency: ids prefixed with the connector id; reads have

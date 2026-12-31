@@ -39,6 +39,13 @@ func TestCheck(t *testing.T) {
 	mcp := func(kind, egress string) grant.Grant {
 		return grant.Grant{Act: grant.Action{K: grant.ActionMCP, Egress: egress}, Cls: grant.Class{Kind: kind}, Chain: grant.Chain{Root: usrA}}
 	}
+	opTool := func(op, kind string) grant.Grant {
+		g := mcp(kind, kind)
+		g.Act.Op = op
+		return g
+	}
+	noMCP := rw
+	noMCP.MCP = brokerlocal.TierDeny
 	cases := []struct {
 		name string
 		c    brokerlocal.Ceiling
@@ -66,6 +73,11 @@ func TestCheck(t *testing.T) {
 		{"mcp read", rw, mcp("read", "read"), true},
 		{"mcp write egress on read tier", rw, mcp("read", "write"), false},
 		{"mcp deny", func() brokerlocal.Ceiling { c := rw; c.MCP = brokerlocal.TierDeny; return c }(), mcp("read", "read"), false},
+		{"op's tool, mcp denied", noMCP, opTool("github.issue.get@1", "read"), true},
+		{"op's tool, op not covered", rw, opTool("github.repo.list@1", "read"), false},
+		{"op's tool, bad op ref", rw, opTool("mcp", "read"), false},
+		{"op's write tool", noMCP, opTool("github.issue.create@1", "write"), true},
+		{"op's write tool, read access", ro, opTool("github.issue.create@1", "write"), false},
 		{"credential", ro, grant.Grant{Act: grant.Action{K: grant.ActionCredential, Op: "check"}, Cls: grant.Class{Kind: "write"}}, true},
 		{"unknown class", rw, httpGrant("github.issue.get@1", "maybe"), false},
 		{"unknown action", rw, grant.Grant{Act: grant.Action{K: "nope"}, Cls: grant.Class{Kind: "read"}}, false},

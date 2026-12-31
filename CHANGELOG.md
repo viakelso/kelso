@@ -35,6 +35,9 @@ This will be the first public release. **There is no upgrade path from an instal
 - A connector can name several MCP servers of its service. A tool of one of them is written with the server's name,
   `mail/search`, in lists, calls, pins and patterns; no connector uses that yet. `GET /v1/connections/{connection}/mcp/tools`
   returns `servers` in place of `server`, with an `error` for each one whose tools are missing, and `complete`.
+- An operation of kelso's own can be carried out by a tool of a service's MCP server; no connector uses that yet. When the
+  service changes the tool in a way the operation would notice, the call ends as `definition_changed` and says what is
+  missing.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.

@@ -702,6 +702,8 @@ type Route struct {
 	// Verb (ADR-0060, additive) makes the route a mail verb of pkg/mailwire instead of an HTTP request: a route has
 	// either a verb or a method and a path. A manifest's routes are all verbs or none.
 	Verb string `json:"verb,omitempty"`
+	// Tool (tool_route.go) makes the route a tool of one of the connector's MCP servers instead of an HTTP request.
+	Tool *ToolRoute `json:"tool,omitempty"`
 }
 
 // ContentMap is the field map of an op's projected output for the content pipeline (10 Field maps). Paths use the
