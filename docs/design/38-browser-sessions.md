@@ -267,6 +267,20 @@ The default is so because an agent that works alone would otherwise stay locked 
 comes, and a start that is carried out hours later is much rarer than one that never arrived. If the provider has no hard
 time limit, nothing can be counted from, and the profile waits for a person.
 
+**After a restore from a backup** nobody knows which attempts were lost, when they were sent or what time limit they asked
+for. An empty search doesn't tell either. So every profile counts as one with an unclear start:
+
+- **By itself:** it is free when the longest time limit that the provider allows and one hour more have passed. The time counts
+  from the moment the restore is announced to the gateway. Every older gateway is stopped before that, so nothing was sent
+  later.
+- **Wait until I free it:** every such profile waits for a person, also one that the backup shows as free.
+- **Without a hard time limit** at the provider it waits for a person with both.
+- A person can free each one at once, as above.
+
+A gateway doesn't notice a restore by itself. The command that announces one is planned
+([37](37-managed-workspaces.md#after-a-restore)). Until it exists, only the search below protects after a restore, and the
+instructions for restoring have to say so.
+
 #### Finding forgotten browsers
 
 A gateway restored from a backup has forgotten sessions that still run, and an unclear start may be carried out late. So
@@ -280,8 +294,9 @@ starts any browser there, and every hour. Each one that isn't in its records, or
   can be opened.
 - **An answer that isn't complete counts as none,** for example when a page of the list is missing. Whether the provider
   cuts long lists without saying so, the trial with a real account has to show.
-- **A copy of a kelso,** for example for testing, has the same namespace. It must not use the same provider key, or it
-  ends the sessions of the real one.
+- **A copy of a kelso,** for example for testing, has the same namespace. It must not reach the same account or project at
+  the provider. Another key isn't enough: if it opens the same project, the copy ends the sessions of the real one. Give it
+  a project of its own, or set it up as a new workspace.
 
 ### While it runs
 
@@ -513,7 +528,8 @@ The gateway's part was written for an own browser host. This changes when the fi
   provider with unique names;
 - the same answer twice; a cancelled request that starts anyway;
 - a crash between the start and storing its id; two gateways at once; a gateway restored from a backup that lacks the
-  sessions, the attempts or even the provider connection;
+  sessions, the attempts or even the
+  provider connection, each with both choices and with a provider without a hard time limit;
 - the search finds only its own namespace, also when the provider returns more; an incomplete list frees nothing; its right
   can't start, end, fetch an address or delete;
 - an end without an answer, repeated, refused, and a status that never comes;
