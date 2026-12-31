@@ -100,7 +100,7 @@ func (p *Pipeline) AuthorizeWriteRead(ctx context.Context, pr core.Principal, co
 		// not keep the item alive.
 		return opruntime.BoundToWrite(desc.Targets, writeTargets), nil
 	}
-	d := p.cfg.Policy.Decide(ctx, desc, core.DecisionContext{})
+	d := p.cfg.Policy.Decide(ctx, desc, core.DecisionContext{Latest: true})
 	switch d.Outcome {
 	case core.OutcomeAllow, core.OutcomeAsk, core.OutcomeAskJudge:
 		return opruntime.BoundToWrite(desc.Targets, writeTargets), nil
@@ -147,7 +147,7 @@ func (p *Pipeline) decideRead(ctx context.Context, pr core.Principal, con core.C
 			return err
 		}
 	}
-	d := p.cfg.Policy.Decide(ctx, desc, core.DecisionContext{})
+	d := p.cfg.Policy.Decide(ctx, desc, core.DecisionContext{Latest: true})
 	switch d.Outcome {
 	case core.OutcomeAllow:
 		return nil

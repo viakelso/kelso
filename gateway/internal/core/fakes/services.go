@@ -127,7 +127,8 @@ type TokenService struct {
 	mu      sync.Mutex
 	Tokens  map[string]core.Principal
 	Revoked map[core.FamilyID]bool
-	Epoch   int64 // Principal.ManagedEpoch as CheckLineage answers it
+	Epoch   int64          // Principal.ManagedEpoch as CheckLineage answers it
+	Session core.SessionID // if set, CheckLineage refuses what was asked for in another one
 }
 
 // Issue registers a token for a principal.
@@ -161,6 +162,9 @@ func (t *TokenService) CheckLineage(_ context.Context, _ core.WorkspaceID, fam c
 	defer t.mu.Unlock()
 	if t.Revoked[fam] {
 		return core.Principal{}, kelso.New(problem.Unauthenticated, "family revoked")
+	}
+	if t.Session != "" && d.Session.ID != "" && d.Session.ID != t.Session {
+		return core.Principal{}, kelso.New(problem.Unauthenticated, "session ended")
 	}
 	d.Principal.ManagedEpoch = t.Epoch
 	return d.Principal, nil

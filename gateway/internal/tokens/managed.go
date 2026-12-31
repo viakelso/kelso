@@ -69,6 +69,27 @@ func oauthFault(err error) bool {
 	return errors.As(err, &oe) && oe.Code == "server_error"
 }
 
+// Lives is whether the access that p came with still lives, with its session, for work that outlives its request. What it may do
+// then is for its caller to judge.
+func (s *Service) Lives(ctx context.Context, p core.Principal) error {
+	st := s.standing(ctx, p.Workspace)
+	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		l, err := s.loadLineage(ctx, q, p.Workspace, string(p.Family), st)
+		if err != nil {
+			return err
+		}
+		ws, err := s.enterSession(ctx, q, l)
+		if err == nil && ws != nil && !s.sessionUsable(*ws, l.root) {
+			err = kelso.New(problem.Unauthenticated, "session ended")
+		}
+		return err
+	})
+	if err != nil {
+		return st.Fault(asKelso(err), true)
+	}
+	return nil
+}
+
 // MaySign is the live check right before a grant is signed for p (37 The live check). It asks again what the request was
 // checked for when it came: a run can last for minutes and sign many grants. Work that began before a stop isn't taken up
 // after the start: p carries the number of stops it began under, also where it has no token (kelso's own work, which without

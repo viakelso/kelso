@@ -652,7 +652,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	g.events.SetAccess(access)
 	g.events.SetUsed(tok.Used)
 	hub.SetApprovers(an.Approvers) // 26 Pinned approvers: RegisterResult and Welcome carry the owners' passkeys
-	signer := grantSigner{km: km, home: cfg.Workspace, may: tok.MaySign}
+	callers := callersNow{an: an, tok: tok}
+	signer := grantSigner{km: km, home: cfg.Workspace, may: tok.MaySign, lives: callers.lives}
 	previews := &laterPreviews{} // the content release renders its previews; set below
 	g.lease = g.idn.NewLease()
 	results := pipeline.NewResults(clock, resultsTTL, 10000)
@@ -768,6 +769,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Taints: g.taint, Delimiter: tg.Delimiter(),
 		Withheld: g.content, InternalOps: tp.With(conf.With(mergeOps(g.content.Ops(), g.browsers.Ops(), up.Ops(), core.InternalOps{core.OpSettingsLimits: limitsOp}))),
 		FieldMaps: cat, Audit: alog, Tx: st.WithWorkspace, Clock: clock, Results: results,
+		Stands:         callers.stands,
 		Outbound:       pipeline.SecretCheck{}, // kelso's own tokens never leave
 		FilterConfig:   contentcfg.New(contentcfg.Config{Policies: pstore, Connections: conns}),
 		Writes:         marks,
@@ -1439,39 +1441,93 @@ func (r *stepUpRef) VerifyStepUp(ctx context.Context, p core.Principal, h [32]by
 	return r.s.VerifyStepUp(ctx, p, h, a)
 }
 
-// grantSigner signs grants with the workspace's active grant key; the key id is the one the keyset publishes. No app runs
-// the home workspace, so nothing is checked there.
-type grantSigner struct {
-	km   *keys.Manager
-	home core.WorkspaceID
-	may  func(ctx context.Context, by core.Principal) error // tokens.Service.MaySign
+// callersNow says how the caller of work that outlives its request stands now: a web session, or the access of a token.
+type callersNow struct {
+	an interface {
+		Current(ctx context.Context, p core.Principal) (core.Principal, error)
+	}
+	tok *tokens.Service
 }
+
+// stands is pipeline.Config.Stands.
+func (c callersNow) stands(ctx context.Context, d core.Descriptor) (core.Principal, error) {
+	switch p := d.Principal; {
+	case p.WebSession != "":
+		return c.an.Current(ctx, p)
+	case p.Family != "":
+		d.Session.ID = "" // a renewal may start the next session while the call runs; one that is over stops it
+		return c.tok.CheckLineage(ctx, p.Workspace, p.Family, d)
+	default: // kelso's own work
+		return p, nil
+	}
+}
+
+func (c callersNow) lives(ctx context.Context, p core.Principal) (err error) {
+	switch {
+	case p.WebSession != "":
+		_, err = c.an.Current(ctx, p)
+	case p.Family != "":
+		err = c.tok.Lives(ctx, p)
+	}
+	return err
+}
+
+// grantSigner signs grants with the workspace's active grant key; the key id is the one the keyset publishes. Every order for a
+// broker gets its signer here, so this is the one place that asks before each of them whether it may still go out (05 The
+// live check): the call that runs judges itself (core.WithJudge); for a read without one, before a call is judged or for a
+// file link, the access must live. What kelso does by itself with a kept item has no access.
+type grantSigner struct {
+	km    *keys.Manager
+	home  core.WorkspaceID
+	may   func(ctx context.Context, by core.Principal) error // tokens.Service.MaySign; no app runs the home workspace
+	lives func(ctx context.Context, by core.Principal) error
+	wait  time.Duration // how long asking may take; 0: signWait
+}
+
+// signWait is how long the signer may ask. An approved call has no client that could end it.
+const signWait = 5 * time.Second
 
 func (s grantSigner) GrantSigner(ctx context.Context, wsp core.WorkspaceID, by core.Principal) (grant.Signer, error) {
 	if by.Workspace != wsp {
 		return nil, errors.New("a grant for another workspace than its principal's")
 	}
-	may := func(context.Context) error { return nil }
-	if wsp != s.home {
-		may = func(ctx context.Context) error { return s.may(ctx, by) }
+	may := func(ctx context.Context) error {
+		if wsp != s.home {
+			if err := s.may(ctx, by); err != nil {
+				return err
+			}
+		}
+		if j := core.JudgeFrom(ctx); j != nil {
+			return j.May(ctx)
+		}
+		if s.lives == nil || core.IsRenewal(ctx) || core.IsEnding(ctx) {
+			return nil
+		}
+		return s.lives(ctx, by)
 	}
 	k, err := s.km.Current(ctx, wsp, keywrap.PurposeGrantSign)
 	if err != nil {
 		return nil, err
 	}
-	return versionSigner{km: s.km, wsp: wsp, k: k, may: may}, nil
+	return versionSigner{km: s.km, wsp: wsp, k: k, may: may, wait: cmp.Or(s.wait, signWait)}, nil
 }
 
 type versionSigner struct {
-	km  *keys.Manager
-	wsp core.WorkspaceID
-	k   keys.Key
-	may func(context.Context) error
+	km   *keys.Manager
+	wsp  core.WorkspaceID
+	k    keys.Key
+	may  func(context.Context) error
+	wait time.Duration
 }
 
 func (s versionSigner) KeyID() string { return s.k.ID }
 func (s versionSigner) Sign(ctx context.Context, m []byte) ([]byte, error) {
-	if err := s.may(ctx); err != nil {
+	asking, done := context.WithTimeout(ctx, s.wait)
+	defer done()
+	if err := s.may(asking); err != nil {
+		if asking.Err() != nil { // whatever it says then: a policy that can't be read denies
+			return nil, kelso.Wrap(problem.Transient, err, "kelso couldn't check in time whether the call is still allowed, so the request wasn't sent")
+		}
 		return nil, err
 	}
 	sig, _, err := s.km.SignWith(ctx, s.wsp, keywrap.PurposeGrantSign, s.k.Version, m)

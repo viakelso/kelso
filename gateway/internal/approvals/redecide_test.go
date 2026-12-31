@@ -1,6 +1,7 @@
 package approvals_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -23,7 +24,8 @@ func asks(spec core.ApproverSpec, floor bool) func(core.Descriptor, core.Decisio
 
 // 08 rule 3: the approver rule in force at claim time must still be met by the recorded approvals. A narrowed
 // spec, a raised quorum, a floor that rules out self-approval, or an approver who lost the role or was disabled
-// fails the approval without running it; a rule that still holds, or no longer asks, runs it once.
+// fails the approval without running it; a rule that still holds, or no longer asks, runs it once. The same holds before each
+// request of an approved call that runs (core.Claimed.Again).
 func TestNarrowedRuleFailsAtClaim(t *testing.T) {
 	t.Parallel()
 	approvers := core.ApproverSpec{Roles: []string{"approver"}}
@@ -92,10 +94,29 @@ func TestNarrowedRuleFailsAtClaim(t *testing.T) {
 			if got, err := w.approve(p, key, a.ID); err != nil || got.Status != core.ApprovalApproved {
 				t.Fatalf("approve: %+v %v", got, err)
 			}
+			// Another one runs when the change comes: before its next request it is judged by the same rule, and only told.
+			c.body = "and this"
+			running := w.hold(c)
+			if _, err := w.approve(p, key, running.ID); err != nil {
+				t.Fatal(err)
+			}
+			w.policy.Func = asks(tc.held, false)
+			run, err := w.svc.Claim(w.ctx, w.wsp, running.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := run.Again(w.ctx, sameConnection); err != nil {
+				t.Fatalf("judged again with nothing changed: %v", err)
+			}
 			if tc.tamper != nil {
 				tc.tamper(w)
 			}
 			w.policy.Func = tc.now(w)
+			_, err = run.Again(w.ctx, sameConnection)
+			wantCode(t, err, tc.wantCode)
+			if r := w.row(running.ID); r.Status != string(core.ApprovalExecuting) {
+				t.Fatalf("judging a running call again ended its approval: %s", r.Status)
+			}
 			cl, err := w.svc.Claim(w.ctx, w.wsp, a.ID)
 			wantCode(t, err, tc.wantCode)
 			if tc.wantCode == "" {
@@ -211,4 +232,78 @@ func TestApprovedCallAsksForTheLatestPolicy(t *testing.T) {
 	if len(asked) != 2 || !asked[0].Latest || !asked[1].Latest || !asked[1].Approved {
 		t.Fatalf("decided with %+v", asked)
 	}
+}
+
+// A running approved call goes on when its agent's next session began with a renewal, and stops when the access is revoked. A
+// call that hasn't started yet belongs to the session that asked for it.
+func TestARunningCallOutlivesItsSession(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	hold := func(body string) core.Approval {
+		c := w.comment(body)
+		c.spec = core.ApproverSpec{Roles: []string{"approver"}}
+		w.policy.Func = asks(c.spec, false)
+		return w.hold(c)
+	}
+	running, waiting := hold("first"), hold("second")
+	for _, a := range []core.Approval{running, waiting} {
+		if _, err := w.approve(w.alice, w.aliceKey, a.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run, err := w.svc.Claim(w.ctx, w.wsp, running.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.tokens.Session = "ws_next"
+	if _, err := run.Again(w.ctx, sameConnection); err != nil {
+		t.Errorf("the session went on: %v", err)
+	}
+	_, err = w.svc.Claim(w.ctx, w.wsp, waiting.ID)
+	wantCode(t, err, problem.Unauthenticated)
+	if err := w.tokens.RevokeFamily(w.ctx, w.wsp, w.agent.Family, "test"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = run.Again(w.ctx, sameConnection)
+	wantCode(t, err, problem.Unauthenticated)
+}
+
+// sameConnection is a connection that nobody changed.
+func sameConnection(_ context.Context, d core.Descriptor) (core.ConnectionRef, error) {
+	return d.Connection, nil
+}
+
+// A running approved call is judged on its connection as it is now for its caller, and stops when they may not use it any more.
+func TestAnApprovedCallIsJudgedOnItsConnectionOfNow(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	c := w.comment("ship it")
+	c.spec = core.ApproverSpec{Roles: []string{"approver"}}
+	w.policy.Func = asks(c.spec, false)
+	a := w.hold(c)
+	if _, err := w.approve(w.alice, w.aliceKey, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	run, err := w.svc.Claim(w.ctx, w.wsp, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var on core.ConnectionRef
+	w.policy.Func = func(d core.Descriptor, dc core.DecisionContext) core.Decision {
+		on = d.Connection
+		return asks(c.spec, false)(d, dc)
+	}
+	if _, err := run.Again(w.ctx, func(_ context.Context, d core.Descriptor) (core.ConnectionRef, error) {
+		if d.Principal.ID == "" || d.Connection.ID != a.Connection {
+			t.Errorf("asked for %+v", d)
+		}
+		d.Connection.Scope = "personal"
+		return d.Connection, nil
+	}); err != nil || on.Scope != "personal" {
+		t.Errorf("%v, judged on a %s connection", err, on.Scope)
+	}
+	_, err = run.Again(w.ctx, func(context.Context, core.Descriptor) (core.ConnectionRef, error) {
+		return core.ConnectionRef{}, kelso.New(problem.NotFound, "connection")
+	})
+	wantCode(t, err, problem.NotFound)
 }
