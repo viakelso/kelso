@@ -36,6 +36,17 @@ SELECT kelso_history()::text AS history,
        coalesce(a.narrowings, 0)::bigint AS narrowings,
        coalesce(d.state <> 'open', false)::boolean AS removing,
        (d.final_at IS NOT NULL)::boolean AS final,
+       coalesce(a.steering, 'ask')::text AS steering,
+       coalesce(a.scopes, '{}')::text[] AS scopes,
+       coalesce(a.connectors, '{}')::text[] AS connectors,
+       coalesce(a.operations, '{}')::text[] AS operations,
+       coalesce(a.raw_http, false)::boolean AS raw_http,
+       coalesce(a.raw_graphql, false)::boolean AS raw_graphql,
+       coalesce(a.mcp_tools, false)::boolean AS mcp_tools,
+       coalesce(a.loosest_read, 'deny')::text AS loosest_read,
+       coalesce(a.loosest_write, 'deny')::text AS loosest_write,
+       coalesce(a.loosest_outward, 'deny')::text AS loosest_outward,
+       coalesce(a.loosest_high_risk, 'deny')::text AS loosest_high_risk,
        ARRAY(SELECT k.kid FROM managing_app_keys k
              WHERE k.app_id = w.app_id AND k.key_set = 'act' AND k.retired_at IS NULL ORDER BY k.kid)::text[] AS act_kids
 FROM (SELECT $1::text AS id) asked
@@ -57,12 +68,23 @@ type GetManagedStandingRow struct {
 	Narrowings          int64
 	Removing            bool
 	Final               bool
+	Steering            string
+	Scopes              []string
+	Connectors          []string
+	Operations          []string
+	RawHttp             bool
+	RawGraphql          bool
+	McpTools            bool
+	LoosestRead         string
+	LoosestWrite        string
+	LoosestOutward      string
+	LoosestHighRisk     string
 	ActKids             []string
 }
 
 // Managed workspaces (37 The ceiling and the stop): what the live check asks this side.
-// Everything the live check needs from this side, in one statement: app, stop and state are of one moment, and so is the
-// sum of the stops. Always one row; app_id is empty when no app runs the workspace. act_kids are the act keys that work.
+// Everything the live check needs from this side, in one statement: app, stop, state and ceiling are of one moment, and so
+// is the sum of the stops. Always one row; app_id is empty when no app runs the workspace. act_kids are the act keys that work.
 // removing and final are of the deletion's record, which an ordinary workspace has too.
 func (q *Queries) GetManagedStanding(ctx context.Context, workspaceID string) (GetManagedStandingRow, error) {
 	row := q.db.QueryRow(ctx, getManagedStanding, workspaceID)
@@ -80,6 +102,17 @@ func (q *Queries) GetManagedStanding(ctx context.Context, workspaceID string) (G
 		&i.Narrowings,
 		&i.Removing,
 		&i.Final,
+		&i.Steering,
+		&i.Scopes,
+		&i.Connectors,
+		&i.Operations,
+		&i.RawHttp,
+		&i.RawGraphql,
+		&i.McpTools,
+		&i.LoosestRead,
+		&i.LoosestWrite,
+		&i.LoosestOutward,
+		&i.LoosestHighRisk,
 		&i.ActKids,
 	)
 	return i, err

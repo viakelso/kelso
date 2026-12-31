@@ -76,8 +76,13 @@ func TestABrokerComesBackAfterItsCertificateExpired(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the renewal: %v", err)
 			}
+			old := *b
 			b.cert = der
 			w.session(b)
+			// The broker's record has the new date now. A copy with the old certificate gets no Welcome all the same.
+			if f, err := receive(t, w.hello(&old), "the refusal of the old certificate"); connect.CodeOf(err) != connect.CodeUnauthenticated {
+				t.Errorf("a session with the old certificate after the renewal: %v %v", f, err)
+			}
 
 			got := events(log, tunnelhub.EventBrokerRenewedLate)
 			if len(got) != 1 || got[0]["broker"] != string(b.id) || got[0]["expired_at"] != expired.UTC().Format(time.RFC3339) {
@@ -149,14 +154,102 @@ func TestAnExpiredCertificateIsNoWayPastTheOtherChecks(t *testing.T) {
 		der, err := w.renew(b.tlsCert(), b.csr(t))
 		refused(t, log, der, err)
 	})
-	t.Run("one that isn't valid yet", func(t *testing.T) {
-		w, clock, log := newPauseWorld(t)
-		b := newBroker(t)
-		w.join(b)
-		clock.Advance(-time.Hour)
+}
+
+// A host that started with a clock ahead has a certificate that begins at that date. Once the clock is right the
+// certificate gets the broker a new one, and nothing else.
+func TestABrokerComesBackAfterAClockThatWasAhead(t *testing.T) {
+	w, clock, log := newPauseWorld(t)
+	b := newBroker(t)
+	w.join(b)
+	const ahead = 40 * 24 * time.Hour
+	clock.Advance(ahead)
+	der, err := w.renew(b.tlsCert(), b.csr(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.cert = der
+	clock.Advance(-ahead)
+	noted := len(events(log, tunnelhub.EventBrokerRenewedLate))
+
+	if f, err := receive(t, w.hello(b), "the refusal of the certificate"); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("a session with a certificate that isn't valid yet: %v %v", f, err)
+	}
+	if der, err = w.renew(b.tlsCert(), b.csr(t)); err != nil {
+		t.Fatalf("the renewal: %v", err)
+	}
+	b.cert = der
+	w.session(b)
+	if n := len(events(log, tunnelhub.EventBrokerRenewedLate)); n != noted {
+		t.Errorf("%d entries say that an expired certificate was renewed", n-noted)
+	}
+}
+
+// A broker that can't take the new certificate asks again and again. The audit log says once that it came back.
+func TestABrokerThatKeepsAskingIsAuditedOnce(t *testing.T) {
+	w, clock, log := newPauseWorld(t)
+	b := newBroker(t)
+	w.join(b)
+	clock.Advance(62 * time.Hour)
+	for range 3 {
+		if _, err := w.renew(b.tlsCert(), b.csr(t)); err != nil {
+			t.Fatal(err)
+		}
+		clock.Advance(time.Minute)
+	}
+	if n := len(events(log, tunnelhub.EventBrokerRenewedLate)); n != 1 {
+		t.Errorf("%d entries for one return", n)
+	}
+	// The next pause is another one, also when the answers above were all lost.
+	clock.Advance(62 * time.Hour)
+	if _, err := w.renew(b.tlsCert(), b.csr(t)); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(events(log, tunnelhub.EventBrokerRenewedLate)); n != 2 {
+		t.Errorf("%d entries after the second pause", n)
+	}
+}
+
+// Somebody starts an old copy of a broker's folder beside the broker, which renews in time. That is what the entry is for: nothing
+// else shows the admin that two hosts have one identity.
+func TestAnOldCopyOfABrokerIsAudited(t *testing.T) {
+	w, clock, log := newPauseWorld(t)
+	b := newBroker(t)
+	w.join(b)
+	first, second := *b, *b // of the broker's folder, on two days
+	for day := range 4 {
+		clock.Advance(12 * time.Hour)
 		der, err := w.renew(b.tlsCert(), b.csr(t))
-		refused(t, log, der, err)
-	})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b.cert = der; day == 0 {
+			second.cert = der
+		}
+	}
+	w.session(b)
+	for i, old := range []*fakeBroker{&first, &second} {
+		if _, err := w.renew(old.tlsCert(), old.csr(t)); err != nil {
+			t.Fatal(err)
+		}
+		got := events(log, tunnelhub.EventBrokerRenewedLate)
+		if want := old.tlsCert().Leaf.NotAfter.UTC().Format(time.RFC3339); len(got) != i+1 || got[i]["expired_at"] != want {
+			t.Errorf("copy %d: audited %v, want one more, expired at %s", i+1, got, want)
+		}
+	}
+}
+
+// A revoked broker whose certificate is in date hears it at its next session, not only at its next renewal.
+func TestARevokedBrokerIsToldAtItsNextSession(t *testing.T) {
+	w := newWorld(t)
+	b := newBroker(t)
+	w.join(b)
+	w.q(func(q *store.Queries) error { return q.BrokerRevoke(w.ctx, string(w.wsp), string(b.id)) })
+	_, err := receive(t, w.hello(b), "the refusal")
+	var ce *connect.Error
+	if !errors.As(err, &ce) || ce.Code() != connect.CodePermissionDenied || ce.Message() != tunnelhub.RevokedMessage {
+		t.Errorf("the refusal doesn't say that it was revoked: %v", err)
+	}
 }
 
 // An active broker joins again with a new token and keeps its id: after the last answer of its join was lost, or on its

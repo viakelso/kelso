@@ -47,8 +47,8 @@ type IntakeSource struct {
 	ID     SourceID
 	Root   UserID
 	Broker BrokerID
-	// ManagedEpoch counts the stops of the workspace when the batch came (Principal.ManagedEpoch).
-	ManagedEpoch int64
+	// Begun has the numbers of the live check when the batch came.
+	Begun Begun
 }
 
 // WithIntakeSource returns ctx carrying the watch source WatchIntake is screening a batch of.

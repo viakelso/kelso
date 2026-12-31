@@ -648,13 +648,58 @@ func (w *world) holds(id string) {
 	}
 }
 
+// A broker whose operator lets new connections do everything gives one all that it asks for: everything, uploads too, unless
+// it is read-only. A ceiling that is named is asked for as it is, and nothing is asked for that the service doesn't have.
+func TestANewConnectionAsksForAllThatItsShortcutCanUse(t *testing.T) {
+	const deny, allow = brokerlocal.TierDeny, brokerlocal.TierAllow
+	open := brokerlocal.Ceiling{Access: brokerlocal.AccessReadWrite, Ops: []string{"*"}, Raw: allow, MCP: allow, Files: allow,
+		Rate: brokerlocal.Rate{RPS: 5, Burst: 20, Concurrency: 4}}
+	rate := struct {
+		Burst       int `json:"burst"`
+		Concurrency int `json:"concurrency"`
+		Rps         int `json:"rps"`
+	}{Burst: 1, Concurrency: 1, Rps: 1}
+	for _, tc := range []struct {
+		name, shortcut           string
+		named                    *gen.Ceiling
+		access, raw, mcp, upload string
+	}{
+		{"the workspace's settings", "", nil, brokerlocal.AccessReadWrite, allow, allow, allow},
+		{"full access", "full-access", nil, brokerlocal.AccessReadWrite, allow, allow, allow},
+		{"read-only", "read-only", nil, brokerlocal.AccessRead, deny, deny, ""},
+		{"a named ceiling", "full-access", &gen.Ceiling{Access: gen.CeilingAccessReadWrite, Ops: []string{"*"}, Raw: gen.CeilingRawDeny,
+			Mcp: gen.CeilingMcpRead, Rate: rate}, brokerlocal.AccessReadWrite, deny, brokerlocal.TierRead, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.broker.creationCap = &open
+			body := &gen.ConnectionCreate{BrokerGroup: "default", Connector: "github", Label: "work", Ceiling: tc.named}
+			if tc.shortcut != "" {
+				body.Shortcut = new(gen.Shortcut(tc.shortcut))
+			}
+			res, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: body})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := w.broker.records[res.(gen.CreateConnection201JSONResponse).Id].Ceiling
+			if got.Access != tc.access || got.Raw != tc.raw || got.MCP != tc.mcp || got.Files != tc.upload {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+}
+
 func TestCreateConnectionIsClippedAndRecorded(t *testing.T) {
 	w := newWorld(t)
 	c := w.create("work", gen.ShortcutTrustedWrites, nil)
 	if c.Status != gen.ConnectionStatusActive || c.Origin != gen.ConnectionOriginTunnel || c.StoredCeiling == nil ||
 		c.StoredCeiling.Access != gen.CeilingAccessRead || c.RequestedCeiling.Access != gen.CeilingAccessReadWrite ||
-		c.RequestedCeiling.Raw != gen.CeilingRawAllow || c.RequestedCeiling.Mcp != gen.CeilingMcpAllow {
+		c.RequestedCeiling.Raw != gen.CeilingRawAllow || c.RequestedCeiling.Mcp != gen.CeilingMcpAllow ||
+		*c.RequestedCeiling.Files != gen.CeilingFilesAllow || *c.StoredCeiling.Files != gen.CeilingFilesRead {
 		t.Fatalf("%+v", c)
+	}
+	if want := "kelso-broker ceiling apply --connection " + c.Id + " --allow-changes"; c.LocalCeilingCommand == nil || *c.LocalCeilingCommand != want {
+		t.Fatalf("the command that opens it: %v, want %s", c.LocalCeilingCommand, want)
 	}
 	rec := w.broker.records[c.Id]
 	if rec.Ceiling.Access != brokerlocal.AccessRead || rec.Ceiling.Raw != brokerlocal.TierDeny || rec.Ceiling.MCP != brokerlocal.TierDeny || len(rec.Fence["default"]) != 2 || rec.Scope != "shared" {
@@ -845,8 +890,16 @@ func TestNarrowOnlyNarrows(t *testing.T) {
 	_, err = w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: "work", Body: &wider})
 	var ke *kelso.Error
 	if kelso.CodeOf(err) != problem.InvalidInput || !asErr(err, &ke) || ke.Refusal != brokerlocal.CodeWideningRequiresLocal ||
-		!strings.Contains(ke.Detail, "kelso-broker ceiling apply --connection "+c.Id) {
+		!strings.HasSuffix(ke.Detail, "kelso-broker ceiling apply --connection "+c.Id+" --allow-changes") ||
+		!strings.Contains(ke.Detail, "file uploads") || !strings.Contains(ke.Detail, "--file FILE") {
 		t.Fatalf("widening: %v", err)
+	}
+	// The flag doesn't raise a rate: that takes the whole ceiling from a file.
+	faster := narrower
+	faster.Rate.Rps++
+	_, err = w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: "work", Body: &faster})
+	if !asErr(err, &ke) || !strings.HasSuffix(ke.Detail, "kelso-broker ceiling apply --connection "+c.Id+" --file FILE") {
+		t.Fatalf("a higher rate: %v", err)
 	}
 	// A stale If-Match is a conflict.
 	_, err = w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: "work", Body: &narrower,

@@ -34,7 +34,9 @@ type Standing struct {
 	Epoch int64
 	// Narrowings counts the changes that took something out of the app's ceiling.
 	Narrowings int64
-	ActKids    []string // the app's act keys that work
+	// Ceiling is the app's as it is now, set whenever App is.
+	Ceiling *AppCeiling
+	ActKids []string // the app's act keys that work
 	// History is the database's, by this side, and the one the gateway started with.
 	History string
 }
@@ -46,6 +48,9 @@ func CheckUnavailable(err error) *kelso.Error {
 
 // StoppedSince is the detail of a conflict: the app or the workspace was stopped after the work began, and may be used again.
 const StoppedSince = "stopped_since"
+
+// NarrowedSince is the detail of a conflict: something was taken out of the app's ceiling after the call was decided.
+const NarrowedSince = "ceiling_narrowed_since"
 
 // ManagedSide is what the workspace's side says, read with the token's families.
 type ManagedSide struct {

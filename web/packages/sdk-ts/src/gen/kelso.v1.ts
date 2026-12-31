@@ -2473,7 +2473,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Revoke a broker (step-up); its tunnel is closed and it must re-join. */
+        /** Revoke a broker (step-up); its tunnel is closed, and it stays revoked. */
         post: operations["revokeBroker"];
         delete?: never;
         options?: never;
@@ -4940,7 +4940,7 @@ export interface components {
             preset_hint?: string;
             local_enable_command?: string;
             local_delete_command?: string;
-            /** @description What the broker host runs to change (widen) the stored ceiling. Widening is local only. */
+            /** @description What the broker host runs to open the stored ceiling for changes, file uploads, requests kelso doesn't recognise and the service's own tools. Its actions, rates, people and file size stay. Widening is local only. Connect the account first: a connection without one that is opened beyond the broker's limit for new connections gets its first account on that host only. */
             local_ceiling_command?: string;
             /**
              * @description What the broker host runs to set a credential, with the literal placeholder {slot} for the slot name

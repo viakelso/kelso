@@ -639,6 +639,24 @@ func (m *Manager) Keys(ctx context.Context, wsp ids.WorkspaceID, p keywrap.Purpo
 	return out, err
 }
 
+// Signer returns the key of a signing purpose to sign with now: the active one. One made while a clock was ahead begins
+// later, and whoever checks its dates refuses what it signs until then; so long it is the newest retiring one, if its overlap
+// lasts.
+func (m *Manager) Signer(ctx context.Context, wsp ids.WorkspaceID, p keywrap.Purpose) (Key, error) {
+	active, err := m.Current(ctx, wsp, p)
+	if err != nil || !active.NotBefore.After(m.now()) {
+		return active, err
+	}
+	ks, err := m.Verifiers(ctx, wsp, p)
+	if err != nil {
+		return Key{}, err
+	}
+	if i := slices.IndexFunc(ks, func(k Key) bool { return k.Status == StatusRetiring }); i >= 0 && !ks[i].NotBefore.After(m.now()) {
+		return ks[i], nil
+	}
+	return active, nil
+}
+
 // Verifiers returns the keys to publish for a signing purpose now (JWKS, broker keysets, log verifiers): the staged
 // one, the active one and retiring ones whose overlap hasn't ended, newest first.
 func (m *Manager) Verifiers(ctx context.Context, wsp ids.WorkspaceID, p keywrap.Purpose) ([]Key, error) {

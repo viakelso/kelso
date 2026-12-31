@@ -48,7 +48,7 @@ func ResolveClientDecider(p core.Principal) (Decider, error) {
 		return Decider{}, kelso.New(problem.InsufficientScope, "a client app's own token for a person decides here")
 	}
 	if !p.HasScope(core.ScopeApprovalsDecide) {
-		return Decider{}, kelso.New(problem.InsufficientScope, core.ScopeApprovalsDecide)
+		return Decider{}, core.MissingScope(p, core.ScopeApprovalsDecide)
 	}
 	return Decider{User: core.UserID(root), Principal: p}, nil
 }
@@ -100,7 +100,7 @@ func (s *Service) decidingClient(ctx context.Context, cl core.ClientDecisions, p
 	}
 	g := grantOf(p, a)
 	if !g.decide {
-		return g, kelso.New(problem.InsufficientScope, core.ScopeApprovalsDecide)
+		return g, core.MissingScope(p, core.ScopeApprovalsDecide)
 	}
 	return g, nil
 }

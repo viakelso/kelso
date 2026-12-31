@@ -3,6 +3,7 @@ package managed_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -195,8 +196,8 @@ func TestMayUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	may("started", w.run, true, "")
-	if n, ok, err := s.InUse(t.Context(), w.run); n != 1 || !ok || err != nil {
-		t.Errorf("the number of stops with the answer: %d %v %v", n, ok, err)
+	if n, ok, err := s.InUse(t.Context(), w.run); n.Stops != 1 || n.Narrowings != 0 || !ok || err != nil {
+		t.Errorf("the number of stops with the answer: %+v %v %v", n, ok, err)
 	}
 	for _, identity := range []bool{true, false} {
 		undo := storetest.LoseManager(t, w.db, string(w.run), identity)
@@ -239,6 +240,61 @@ func TestStandingCountsBothStops(t *testing.T) {
 	}
 	if st := s.Standing(context.Background(), core.WorkspaceID(ids.New(ids.PrefixWorkspace))); st.App != "" || st.Refusal != nil {
 		t.Fatalf("a workspace that isn't there: %+v", st)
+	}
+}
+
+// The live check carries the app's ceiling as it is, each part in its place. A workspace no app runs has none, and one whose
+// two sides disagree gets an error, never the answer that it has none.
+func TestStandingCarriesTheCeiling(t *testing.T) {
+	w := newStandings(t)
+	s, err := w.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ask, allow = core.OutcomeAsk, core.OutcomeAllow
+	shut := managed.Ceiling{Automation: core.AutomationInteractive, MintTaintFloor: core.TaintNone, Steering: "ask", UsersPerHour: 1,
+		DestructionsPerHour: 1, Scopes: []string{core.ScopeOpsRead}, Connectors: []string{"github"}, Operations: []string{"github.issue.*"},
+		Loosest: managed.Loosest{Read: ask, Write: ask, Outward: ask, HighRisk: ask}}
+	base := core.AppCeiling{Scopes: shut.Scopes, Connectors: shut.Connectors, Operations: shut.Operations, Read: ask, Write: ask,
+		Outward: ask, HighRisk: ask}
+	for name, c := range map[string]struct {
+		set  func(*managed.Ceiling)
+		want func(*core.AppCeiling)
+	}{
+		"nothing open": {func(*managed.Ceiling) {}, func(*core.AppCeiling) {}},
+		"raw requests": {func(c *managed.Ceiling) { c.RawHTTP = true }, func(c *core.AppCeiling) { c.RawHTTP = true }},
+		"raw graphql":  {func(c *managed.Ceiling) { c.RawGraphQL = true }, func(c *core.AppCeiling) { c.RawGraphQL = true }},
+		"mcp tools":    {func(c *managed.Ceiling) { c.MCPTools = true }, func(c *core.AppCeiling) { c.MCPTools = true }},
+		"steering off": {func(c *managed.Ceiling) { c.Steering = "off" }, func(c *core.AppCeiling) { c.SteeringOff = true }},
+		"read":         {func(c *managed.Ceiling) { c.Loosest.Read = allow }, func(c *core.AppCeiling) { c.Read = allow }},
+		"write":        {func(c *managed.Ceiling) { c.Loosest.Write = allow }, func(c *core.AppCeiling) { c.Write = allow }},
+		"outward":      {func(c *managed.Ceiling) { c.Loosest.Outward = allow }, func(c *core.AppCeiling) { c.Outward = allow }},
+		"high risk":    {func(c *managed.Ceiling) { c.Loosest.HighRisk = allow }, func(c *core.AppCeiling) { c.HighRisk = allow }},
+	} {
+		a, err := w.reg.SetCeiling(t.Context(), w.app, func(to *managed.Ceiling) { *to = shut; c.set(to) })
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		want := base
+		c.want(&want)
+		if got, err := s.Ceiling(t.Context(), w.run); err != nil || got == nil || !reflect.DeepEqual(*got, want) {
+			t.Errorf("%s: %+v %v, want %+v", name, got, err, want)
+		}
+		if n, may, err := s.InUse(t.Context(), w.run); n.Narrowings != a.Narrowings || !may || err != nil {
+			t.Errorf("%s: own work begins under %+v %v %v, want %d", name, n, may, err, a.Narrowings)
+		}
+	}
+	for name, wsp := range map[string]core.WorkspaceID{"ordinary": w.ordi, "home": w.home} {
+		if got, err := s.Ceiling(t.Context(), wsp); got != nil || err != nil {
+			t.Errorf("%s: %+v %v", name, got, err)
+		}
+	}
+	for _, identity := range []bool{true, false} {
+		undo := storetest.LoseManager(t, w.db, string(w.run), identity)
+		if got, err := s.Ceiling(t.Context(), w.run); got != nil || kelso.CodeOf(err) != problem.CheckUnavailable {
+			t.Errorf("one side lost it, identity side %v: %+v %v", identity, got, err)
+		}
+		undo()
 	}
 }
 

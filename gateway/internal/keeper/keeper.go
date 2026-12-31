@@ -134,7 +134,7 @@ type Config struct {
 	Batch    int          // items a pass takes at most; 0: DefaultBatch
 	// InUse says whether people may be told. Brokers are told of stops whatever it says.
 	InUse core.InUse
-	// MayEnd says whether items may be ended at their services, and the number of stops that begins under. It holds longer than
+	// MayEnd says whether items may be ended at their services, and the stops and narrowings that begins under. It holds longer than
 	// InUse: a workspace that is being deleted loses its credentials after it.
 	MayEnd core.InUse
 	// MayKeep says whether items are renewed. It holds longer than InUse: a draft that is no longer moved on posts by itself.

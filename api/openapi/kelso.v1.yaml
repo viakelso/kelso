@@ -3556,7 +3556,7 @@ paths:
       operationId: revokeBroker
       x-kelso-workspace: home
       x-kelso-scopes: [admin:brokers]
-      summary: Revoke a broker (step-up); its tunnel is closed and it must re-join.
+      summary: Revoke a broker (step-up); its tunnel is closed, and it stays revoked.
       x-kelso-stability: beta
       x-kelso-step-up:
         summary: "Revoke broker {broker}"
@@ -6336,8 +6336,9 @@ components:
           type: string
           description: >-
             kelso (a rule no setting changes), service (its own permissions), broker (the connection's ceiling), operator
-            (the gateway's configuration), authorization (what the token was given), workspace (its policy), connection (what the
-            owner of a personal connection set for it) or protection (the floor and the protection against steering). Values may be added; show an unknown one as it is.
+            (the gateway's configuration), authorization (what the token was given), workspace (its policy), connection
+            (what the owner of a personal connection set for it) or protection (the floor and the protection against
+            steering). Values may be added; show an unknown one as it is.
         rule: { type: string, description: The deciding rule's id. }
         changed_by:
           type: string
@@ -7448,7 +7449,11 @@ components:
         local_delete_command: { type: string }
         local_ceiling_command:
           type: string
-          description: What the broker host runs to change (widen) the stored ceiling. Widening is local only.
+          description: >-
+            What the broker host runs to open the stored ceiling for changes, file uploads, requests kelso doesn't recognise
+            and the service's own tools. Its actions, rates, people and file size stay. Widening is local only. Connect the
+            account first: a connection without one that is opened beyond the broker's limit for new connections gets its
+            first account on that host only.
         local_credential_command:
           type: string
           description: |

@@ -130,7 +130,7 @@ func (r *reader) allowed(ctx context.Context) (p core.Principal, sess core.Sessi
 			return err
 		}
 		if !p.HasScope(core.ScopeEventsRead) {
-			return kelso.New(problem.InsufficientScope, core.ScopeEventsRead)
+			return core.MissingScope(p, core.ScopeEventsRead)
 		}
 		sess, err = r.s.deliverySession(ctx, p)
 		return err

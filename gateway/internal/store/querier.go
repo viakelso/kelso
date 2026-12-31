@@ -876,6 +876,8 @@ type Querier interface {
 	KeptWaiting(ctx context.Context, workspaceID string, connectionID string) (KeptWaitingRow, error)
 	KeysetInsert(ctx context.Context, arg KeysetInsertParams) error
 	KeysetLatest(ctx context.Context, workspaceID string) ([]BrokerKeyset, error)
+	// The keysets a broker that has seq missed, in the order it can accept them. One request brings a part of a very long chain.
+	KeysetsAfter(ctx context.Context, workspaceID string, seq int64) ([][]byte, error)
 	LatestKeyMaterial(ctx context.Context, workspaceID string, purpose string) (WorkspaceKeyMaterial, error)
 	ListAgentsByOwner(ctx context.Context, workspaceID string, ownerUserID string, after string, lim int32) ([]Agent, error)
 	ListAgentsByParent(ctx context.Context, workspaceID string, parentID string, after string, lim int32) ([]Agent, error)

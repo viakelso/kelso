@@ -396,14 +396,19 @@ func OwnerTouchCovers(ctx context.Context, lines []string) bool {
 	return ok && (t.all || !slices.ContainsFunc(lines, func(l string) bool { return !slices.Contains(t.shown, l) }))
 }
 
-// PolicyExpected is the active policy version (its ETag) that a change of several steps builds on. A step that writes the
-// policy is refused while another version is active, and moves it to the version it wrote, both in the step's transaction:
-// reading the active version after a step instead would take one that somebody else activated meanwhile for the step's own.
-type PolicyExpected struct{ ETag string }
+// PolicyExpected is the active policy version that a change of several steps builds on: its ETag ("" while none is active)
+// and, when the change records it, its number. A step that makes a version active over it moves it to that version, as the
+// policy store knows from the step's own transaction: reading the active version after a step instead would take one that
+// somebody else activated meanwhile for the step's own.
+type PolicyExpected struct {
+	ETag    string
+	Version int
+}
 
 type policyExpectedKey struct{}
 
-// WithPolicyExpected returns ctx, whose policy writes PolicyStore.RenameConnection makes over e only.
+// WithPolicyExpected returns ctx, whose policy writes move e. A rename is made over e only, and an activation that names no
+// version is refused when one became active that e doesn't know.
 func WithPolicyExpected(ctx context.Context, e *PolicyExpected) context.Context {
 	return context.WithValue(ctx, policyExpectedKey{}, e)
 }
@@ -412,6 +417,14 @@ func WithPolicyExpected(ctx context.Context, e *PolicyExpected) context.Context 
 func PolicyExpectedFrom(ctx context.Context) *PolicyExpected {
 	e, _ := ctx.Value(policyExpectedKey{}).(*PolicyExpected)
 	return e
+}
+
+// PolicyWritten moves the PolicyExpected of ctx to v, which a policy write made active over the version from (its ETag, ""
+// for none). Over another version than the expected one it stays, so the change's next step finds that it moved.
+func PolicyWritten(ctx context.Context, from string, v PolicyVersion) {
+	if e := PolicyExpectedFrom(ctx); e != nil && e.ETag == from {
+		e.ETag, e.Version = v.ETag, v.Version
+	}
 }
 
 type stepUpKey struct{}

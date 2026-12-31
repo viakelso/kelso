@@ -79,8 +79,8 @@ type Querier interface {
 	// the search path.
 	GetInstance(ctx context.Context) (Instance, error)
 	// Managed workspaces (37 The ceiling and the stop): what the live check asks this side.
-	// Everything the live check needs from this side, in one statement: app, stop and state are of one moment, and so is the
-	// sum of the stops. Always one row; app_id is empty when no app runs the workspace. act_kids are the act keys that work.
+	// Everything the live check needs from this side, in one statement: app, stop, state and ceiling are of one moment, and so
+	// is the sum of the stops. Always one row; app_id is empty when no app runs the workspace. act_kids are the act keys that work.
 	// removing and final are of the deletion's record, which an ordinary workspace has too.
 	GetManagedStanding(ctx context.Context, workspaceID string) (GetManagedStandingRow, error)
 	GetManagingApp(ctx context.Context, id string) (ManagingApp, error)

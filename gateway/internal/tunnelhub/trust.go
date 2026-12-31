@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"net/netip"
 	"strings"
@@ -465,6 +466,26 @@ func (t *trust) keyset(ctx context.Context, wsp core.WorkspaceID) ([]byte, error
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}
 	return doc, nil
+}
+
+// keysetsSince returns what a broker that has the keyset seq needs to reach the current one: every later keyset, oldest first,
+// each signed by a key that an earlier one brought. A broker that has the newest, or says none (seq 0), gets the current one.
+func (t *trust) keysetsSince(ctx context.Context, wsp core.WorkspaceID, seq uint64) ([][]byte, error) {
+	latest, err := t.keyset(ctx, wsp)
+	if err != nil || seq == 0 || seq > math.MaxInt64 {
+		return [][]byte{latest}, err
+	}
+	var docs [][]byte
+	if err := t.tx(ctx, wsp, func(q *store.Queries) (err error) {
+		docs, err = q.KeysetsAfter(ctx, string(wsp), int64(seq)) //nolint:gosec // checked above
+		return err
+	}); err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	if len(docs) == 0 {
+		return [][]byte{latest}, nil
+	}
+	return docs, nil
 }
 
 func sameKeys(a, b []grant.KeysetKey) bool {

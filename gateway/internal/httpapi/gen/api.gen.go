@@ -5984,7 +5984,7 @@ type Connection struct {
 	KeepsSettingsSince *Time  `json:"keeps_settings_since,omitempty"`
 	Label              string `json:"label"`
 
-	// LocalCeilingCommand What the broker host runs to change (widen) the stored ceiling. Widening is local only.
+	// LocalCeilingCommand What the broker host runs to open the stored ceiling for changes, file uploads, requests kelso doesn't recognise and the service's own tools. Its actions, rates, people and file size stay. Widening is local only. Connect the account first: a connection without one that is opened beyond the broker's limit for new connections gets its first account on that host only.
 	LocalCeilingCommand *string `json:"local_ceiling_command,omitempty"`
 
 	// LocalCredentialCommand What the broker host runs to set a credential, with the literal placeholder {slot} for the slot name
@@ -11367,7 +11367,7 @@ type ServerInterface interface {
 	// RenameBroker Name a broker for people (step-up); an empty name clears it. Brokers are still addressed by id.
 	// (POST /v1/admin/brokers/{broker}/rename)
 	RenameBroker(w http.ResponseWriter, r *http.Request, broker string, params RenameBrokerParams)
-	// RevokeBroker Revoke a broker (step-up); its tunnel is closed and it must re-join.
+	// RevokeBroker Revoke a broker (step-up); its tunnel is closed, and it stays revoked.
 	// (POST /v1/admin/brokers/{broker}/revoke)
 	RevokeBroker(w http.ResponseWriter, r *http.Request, broker string, params RevokeBrokerParams)
 	// NarrowBrokerSettings Propose narrower broker settings (creation cap, max in flight); widening is local only.
@@ -28621,7 +28621,7 @@ type StrictServerInterface interface {
 	// RenameBroker Name a broker for people (step-up); an empty name clears it. Brokers are still addressed by id.
 	// (POST /v1/admin/brokers/{broker}/rename)
 	RenameBroker(ctx context.Context, request RenameBrokerRequestObject) (RenameBrokerResponseObject, error)
-	// RevokeBroker Revoke a broker (step-up); its tunnel is closed and it must re-join.
+	// RevokeBroker Revoke a broker (step-up); its tunnel is closed, and it stays revoked.
 	// (POST /v1/admin/brokers/{broker}/revoke)
 	RevokeBroker(ctx context.Context, request RevokeBrokerRequestObject) (RevokeBrokerResponseObject, error)
 	// NarrowBrokerSettings Propose narrower broker settings (creation cap, max in flight); widening is local only.

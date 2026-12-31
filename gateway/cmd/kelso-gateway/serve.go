@@ -321,7 +321,7 @@ type gateway struct {
 	keepDays int              // how long the log keeps the content of its entries, 0 for ever
 	jobs     *jobs.Runner     // the background work of every workspace
 	removal  *removal.Remover // the deletions of workspaces
-	inUse    core.InUse       // whether background work may use a workspace, and the number of its stops
+	inUse    core.InUse       // whether background work may use a workspace, and under which numbers
 	keys     *keys.Manager    // ExpireRetired in the sweep
 	rewrap   *rewrap.Runner   // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
 	clock    core.Clock
@@ -496,7 +496,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	g.inUse = g.live.InUse
-	inUse := func(ctx context.Context, wsp core.WorkspaceID) (int64, bool, error) { return g.inUse(ctx, wsp) }
+	inUse := func(ctx context.Context, wsp core.WorkspaceID) (core.Begun, bool, error) { return g.inUse(ctx, wsp) }
 	wakeNotify := func(wsp core.WorkspaceID) { g.jobs.Wake(notifyJob, wsp) }
 	acfg := audit.Config{Host: u.Host, Pins: pins, OnError: func(err error) { log.Error("audit", "err", err.Error()) },
 		Appended: func(wsp core.WorkspaceID) { g.jobs.Happened(wsp) }}
@@ -852,7 +852,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	intake.in = g.intake
 	if g.watches, err = events.NewWatches(events.WatchConfig{Tx: st.WithWorkspace, Kinds: wkinds, Catalog: cat,
 		Describer: rt, Policy: engine, Sources: g.sources, Audit: alog, Apps: appReg, Events: g.events, Clock: clock,
-		Log: log, InUse: inUse}); err != nil {
+		Log: log, InUse: inUse, Ceiling: g.live.Ceiling}); err != nil {
 		return err
 	}
 	watchesRef.WatchService = g.watches
@@ -1226,6 +1226,9 @@ func (g *gateway) reconcileMembers(ctx context.Context, wsp core.WorkspaceID) er
 // rotateDueSigningKeys rotates the signing keys whose schedule (keys.RotateEvery: token keys 90 days, grant keys 30,
 // log keys a year) has come, with the default overlap (ADR-0047), and audits each rotation. A log key is staged and
 // activated by the next checkpoint; while it waits the purpose stays due and is left alone.
+//
+// It also stores the grant keyset of a change, whoever made it. Only the key before can introduce the new one to the brokers,
+// and only until its overlap ends, whether a broker is there to ask or not.
 func (g *gateway) rotateDueSigningKeys(ctx context.Context, wsp core.WorkspaceID) error {
 	due, err := g.keys.Due(ctx, wsp)
 	if err != nil {
@@ -1258,6 +1261,11 @@ func (g *gateway) rotateDueSigningKeys(ctx context.Context, wsp core.WorkspaceID
 				Time: g.clock.Now(), Fields: f})
 		}); err != nil {
 			errs = append(errs, fmt.Errorf("audit the rotation of the %s key: %w", p, err))
+		}
+	}
+	if g.hub != nil {
+		if _, err := g.hub.Keyset(ctx, wsp); err != nil {
+			errs = append(errs, fmt.Errorf("store the grant keyset: %w", err))
 		}
 	}
 	return errors.Join(errs...)
@@ -1523,7 +1531,7 @@ func (s grantSigner) GrantSigner(ctx context.Context, wsp core.WorkspaceID, by c
 		}
 		return s.lives(ctx, by)
 	}
-	k, err := s.km.Current(ctx, wsp, keywrap.PurposeGrantSign)
+	k, err := s.km.Signer(ctx, wsp, keywrap.PurposeGrantSign)
 	if err != nil {
 		return nil, err
 	}

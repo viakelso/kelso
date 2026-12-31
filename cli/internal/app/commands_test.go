@@ -680,6 +680,56 @@ func TestCredentialPutAsksForTheSASOnATerminal(t *testing.T) {
 	}
 }
 
+// A pinned broker joined again: the same keys, a new join token and so a new short code. The command asks for that code and
+// goes on, without a person revoking the broker to get rid of the pin.
+func TestCredentialPutToABrokerThatJoinedAgain(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	withConnection(h.g)
+	b := newBroker(t, h.g)
+	h.g.SealTarget = b.target
+	old := sasFor(t, b)
+	if r := h.putWith(old); r.code != 0 {
+		t.Fatalf("first put: %d %s", r.code, r.err)
+	}
+	b.target.JoinTokenId = "join_2"
+	h.g.SealTarget = b.target
+	if r := h.putWith(""); r.code != 4 || r.errJSON(t)["code"] != "broker_unpinned" || !strings.Contains(r.err, "joined again") || !strings.Contains(r.err, "--sas") {
+		t.Errorf("without a code: %d %s", r.code, r.err)
+	}
+	if r := h.putWith(old); r.code != 4 || r.errJSON(t)["code"] != "broker_mismatch" {
+		t.Errorf("with the code of the first join: %d %s", r.code, r.err)
+	}
+	if len(h.g.Puts) != 1 || h.cfg().Pins[b.target.Broker].JoinTokenID != "join_1" {
+		t.Fatalf("%d credentials sent, pin %+v", len(h.g.Puts), h.cfg().Pins)
+	}
+
+	// On a terminal it asks.
+	var out, errb strings.Builder
+	env := h.env()
+	if code := Run(t.Context(), Env{
+		Args: []string{"connections", "credential", conID}, Stdin: strings.NewReader(sasFor(t, b) + "\n"), Stdout: &out, Stderr: &errb, StdinTTY: true,
+		Getenv: func(k string) string { return env[k] }, HTTPClient: h.g.Client(),
+		Sleep:      func(context.Context, time.Duration) error { return nil },
+		ReadSecret: func(context.Context, string) ([]byte, error) { return []byte(canary.New("typed")), nil },
+	}); code != 0 || !strings.Contains(errb.String(), "joined again") {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	if p := h.cfg().Pins[b.target.Broker]; p.JoinTokenID != "join_2" {
+		t.Errorf("pin %+v", p)
+	}
+	if r := h.putWith(""); r.code != 0 {
+		t.Errorf("with the new pin: %d %s", r.code, r.err)
+	}
+
+	// Joined once more, with --sas.
+	b.target.JoinTokenId = "join_3"
+	h.g.SealTarget = b.target
+	if r := h.putWith(sasFor(t, b)); r.code != 0 || h.cfg().Pins[b.target.Broker].JoinTokenID != "join_3" {
+		t.Errorf("with --sas: %d %s %+v", r.code, r.err, h.cfg().Pins)
+	}
+}
+
 func TestPolicyTestAndExplain(t *testing.T) {
 	h := newHarness(t)
 	h.loginAdmin()

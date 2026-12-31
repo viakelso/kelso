@@ -293,13 +293,23 @@ This will be the first public release. **There is no upgrade path from an instal
   upload files, send requests kelso doesn't recognise and use the services' own tools, within your permission settings.
   No, no answer and an unattended install keep them read-only, as before. `kelso-broker join --allow-changes` is the same
   choice for a broker on another host. Connections that exist stay as they are.
-- A connection added in the admin, except a read-only one, now asks its broker for raw requests and the service's own
-  tools too. It gets them only where the broker's host has allowed that for new connections.
+- A connection added in the admin, except a read-only one, now asks its broker for raw requests, the service's own tools
+  and uploads too. It gets them only where the broker's host has allowed that for new connections, and its page says in
+  one line what is closed, with the command for it once an account is connected. Nothing is asked for that the service doesn't have.
+- `kelso-broker ceiling apply --connection … --allow-changes` opens one connection for changes, uploads, requests kelso
+  doesn't recognise and the service's own tools. Its other limits stay. The admin page shows this command now; the one
+  it showed before waited for JSON. Update the broker before you use it.
 - A broker comes back by itself after it was switched off for more than a day, alone or with the whole installation, with
   its connections and credentials. Before, its certificate had expired and nothing brought it back: neither a restart nor
   a new join token, and revoking it lost its credentials. If you have such a broker, don't revoke it: update the gateway and
   the broker and start both. `kelso-broker join --rejoin` with a new join token works for an active broker again too.
-- Because of that, a copy of a broker's folder, on a lost disk or in an old backup, can connect until you revoke the
+- A broker that was away alone for more than five weeks goes on by itself too, though the gateway's grant key changed
+  meanwhile. Update the gateway and the broker; changes made before the update aren't covered. So does one that was started
+  with a clock that was ahead, once the clock is right.
+- `kelso-broker join --rejoin` refuses while the broker runs, before it uses up the join token: stop the broker first.
+  Afterwards `kelso connections credential` asks for the new code that the join printed, or takes it from `--sas`; before,
+  it refused the broker for good.
+- As a broker now comes back by itself, a copy of a broker's folder, on a lost disk or in an old backup, can connect until you revoke the
   broker. Before, it was no use to anybody after a day. The audit log shows a renewal after expiry as
   `broker.renewed_after_expiry`. What else expires during a long pause is in
   [16 Operations](docs/design/16-operations.md#after-a-long-pause).

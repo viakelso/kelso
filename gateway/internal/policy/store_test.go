@@ -340,6 +340,50 @@ func TestStoreRenameConnectionOverTheExpectedVersion(t *testing.T) {
 	}
 }
 
+// Every write that makes a version active tells the change it is a step of, and only when it was made over the version that
+// change builds on: otherwise somebody else's version would pass for the change's own.
+func TestStoreWritesMoveTheExpectedVersion(t *testing.T) {
+	e := newStoreEnv(t, nil)
+	ctx := context.Background()
+	s := e.s
+	create := func(shortcut string) int {
+		t.Helper()
+		v, err := s.Create(ctx, e.ta, owner, "version: 1\nconnections:\n  work: { shortcut: "+shortcut+" }\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Version
+	}
+	first, second := create("approve-writes"), create("read-only")
+	expected := &core.PolicyExpected{}
+	ectx := core.WithPolicyExpected(ctx, expected)
+	v, err := s.Activate(ectx, e.ta, first, owner, "", true)
+	if err != nil || *expected != (core.PolicyExpected{ETag: v.ETag, Version: first}) {
+		t.Fatalf("first activation: %v, expected %+v", err, expected)
+	}
+	if v, err = s.Create(ectx, e.ta, owner, "version: 1\nconnections:\n  other: { shortcut: read-only }\n"); err != nil || expected.Version != first {
+		t.Fatalf("a version that is only stored: %v, expected %+v", err, expected)
+	}
+	con := func(label string) core.ConnectionRef { return core.ConnectionRef{Label: label} }
+	if v, err = s.EnsureConnection(ectx, e.ta, con("mail"), "", nil, owner); err != nil || *expected != (core.PolicyExpected{ETag: v.ETag, Version: v.Version}) || v.Version == first {
+		t.Fatalf("a new connection: %+v %v, expected %+v", v, err, expected)
+	}
+	own := *expected
+	if _, err := s.Activate(ctx, e.ta, second, owner, "", true); err != nil { // somebody else
+		t.Fatal(err)
+	}
+	if v, err = s.EnsureConnection(ectx, e.ta, con("chat"), "", nil, owner); err != nil || v.Version == own.Version || *expected != own {
+		t.Fatalf("a new connection over another version: %+v %v, expected %+v", v, err, expected)
+	}
+	none := core.WithPolicyExpected(ctx, &core.PolicyExpected{})
+	if _, err := s.Activate(none, e.ta, first, owner, "", true); code(err) != problem.Conflict {
+		t.Fatalf("an activation expecting no version, over one: %v", err)
+	}
+	if now, err := s.Active(ctx, e.ta); err != nil || now.Version != v.Version {
+		t.Fatalf("after the refusal: %+v %v", now, err)
+	}
+}
+
 func TestStoreRenameConnection(t *testing.T) {
 	e := newStoreEnv(t, nil)
 	ctx := context.Background()

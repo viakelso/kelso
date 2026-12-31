@@ -1796,8 +1796,11 @@ func (x *Health) GetAlerts() []string {
 }
 
 type KeysetRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	UnknownKid    string                 `protobuf:"bytes,1,opt,name=unknown_kid,json=unknownKid,proto3" json:"unknown_kid,omitempty"` // the kid that triggered the request, if any
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	UnknownKid string                 `protobuf:"bytes,1,opt,name=unknown_kid,json=unknownKid,proto3" json:"unknown_kid,omitempty"` // the kid that triggered the request, if any
+	// The seq of the keyset the broker has. The gateway answers with every later one, oldest first, or with the current one
+	// when there is none. 0, a broker before this field: with the current one alone.
+	PinnedSeq     uint64 `protobuf:"varint,2,opt,name=pinned_seq,json=pinnedSeq,proto3" json:"pinned_seq,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1837,6 +1840,13 @@ func (x *KeysetRequest) GetUnknownKid() string {
 		return x.UnknownKid
 	}
 	return ""
+}
+
+func (x *KeysetRequest) GetPinnedSeq() uint64 {
+	if x != nil {
+		return x.PinnedSeq
+	}
+	return 0
 }
 
 type Keyset struct {
@@ -5023,10 +5033,12 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\ftime_unix_ms\x18\x01 \x01(\x03R\n" +
 	"timeUnixMs\x12\x1a\n" +
 	"\binflight\x18\x02 \x01(\rR\binflight\x12\x16\n" +
-	"\x06alerts\x18\x03 \x03(\tR\x06alerts\"0\n" +
+	"\x06alerts\x18\x03 \x03(\tR\x06alerts\"O\n" +
 	"\rKeysetRequest\x12\x1f\n" +
 	"\vunknown_kid\x18\x01 \x01(\tR\n" +
-	"unknownKid\"$\n" +
+	"unknownKid\x12\x1d\n" +
+	"\n" +
+	"pinned_seq\x18\x02 \x01(\x04R\tpinnedSeq\"$\n" +
 	"\x06Keyset\x12\x1a\n" +
 	"\bdocument\x18\x01 \x01(\fR\bdocument\"(\n" +
 	"\x05Drain\x12\x1f\n" +

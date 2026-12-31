@@ -52,8 +52,8 @@ The model for users without an account exists already: a membership with no acco
    managing app, the creation cap and the OAuth apps. Which app a workspace belongs to is fixed when it is enrolled.
 7. **OAuth apps belong to the managing app or to the host,** per connector. The secret stays in the pool. A connection
    keeps the app it was made with, and only a reconnect changes it. The app's secret can be rotated in one place.
-8. **The product chooses the policy within the ceiling.** Its own calls may send without asking if the operator allows
-   it. A call with a derived token, an agent's for example, always asks before it sends or does something risky.
+8. **The product chooses the policy within the ceiling.** Its calls, an agent's too, may send without asking only if the
+   operator allows it; otherwise they ask. What was read counts against an agent's call, never against the user's own.
 9. **Approvals work through the product** with [client approvals](../design/35-client-approvals.md), unchanged. Each
    is a request of its own in the user's name, and the log records it as decided through the product.
 10. **A later take-over moves the whole workspace** to somebody with a kelso account: the same workspace, with the same

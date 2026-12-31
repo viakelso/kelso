@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/broker/internal/ceiling"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
@@ -104,6 +105,7 @@ func (s *State) queueLocal(k brokerv1.ChangeProposal_Kind, rec brokerlocal.Conne
 type LocalEdit struct {
 	Config             map[string]string    // re-derives the fence
 	Ceiling            *brokerlocal.Ceiling // `ceiling apply`
+	AllowChanges       bool                 // `ceiling apply --allow-changes`: opens the stored ceiling, keeping its other limits
 	Status             *string              // active | disabled
 	Account            *string              // move the account pin ("" removes it); `connection set --account`
 	AllowSharedAccount *bool
@@ -120,6 +122,7 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var next brokerlocal.ConnectionRecord
+	ceilingSet := e.Ceiling != nil || e.AllowChanges
 	revision, err := s.updateRecord(func(tx *store.Tx) error {
 		prev, ok, err := tx.Record(id)
 		if err != nil {
@@ -154,6 +157,11 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 		if e.Ceiling != nil {
 			next.Ceiling = *e.Ceiling
 		}
+		if e.AllowChanges {
+			if err := allowChanges(tx, &next.Ceiling); err != nil {
+				return err
+			}
+		}
 		if e.FileHosts != nil {
 			next.Ceiling.FileHosts = *e.FileHosts
 		}
@@ -176,7 +184,7 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 		if err := s.fileFieldsAllowed(prev.Ceiling, next.Ceiling); err != nil && (!brokerlocal.HasFileFields(prev.Ceiling) || !onlyNarrows(prev, next)) {
 			return err
 		}
-		if e.Ceiling != nil || e.FileHosts != nil {
+		if ceilingSet || e.FileHosts != nil {
 			// 27 Locks: the host too stays within a lock until it clears it, so the lock says what it promises.
 			m, err := managementIn(tx)
 			if err != nil {
@@ -199,8 +207,8 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 				return err
 			}
 		}
-		if e.Ceiling != nil || e.FileHosts != nil {
-			if err := s.hostChangedCeiling(tx, next, e.Ceiling == nil); err != nil {
+		if ceilingSet || e.FileHosts != nil {
+			if err := s.hostChangedCeiling(tx, next, e); err != nil {
 				return err
 			}
 		}
@@ -212,6 +220,25 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 	}
 	s.queueLocal(KindNarrow, next, revision, "", "")
 	return next, nil
+}
+
+// allowChanges opens c for changes, uploads included. Uploads need a second slot, so with a concurrency of 1 files stay as
+// they are. While files are off the gateway may have staged any max_file_bytes (25 Narrowing), so the size then comes from
+// the cap this host set for new connections.
+func allowChanges(tx *store.Tx, c *brokerlocal.Ceiling) error {
+	brokerlocal.AllowChanges(c)
+	if c.Rate.Concurrency < ceiling.MinFileConcurrency {
+		return nil
+	}
+	if !brokerlocal.FilesAllowRead(*c) {
+		st, _, err := tx.Settings()
+		if err != nil {
+			return err
+		}
+		c.MaxFileBytes = st.CreationCap.MaxFileBytes
+	}
+	c.Files = brokerlocal.TierAllow
+	return nil
 }
 
 // givenAccount is an account id the operator gave, in the form the identity probe gives it.

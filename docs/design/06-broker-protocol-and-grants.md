@@ -240,14 +240,21 @@ sequenceDiagram
   it starts or reconnects, it asks `RenewCertificate` for a new certificate with the old one, and nobody has to do
   anything. The gateway takes the old one there however long ago it expired, if the workspace's present broker CA signed
   it, the broker proves that it has the key, and its record is active. The TLS handshake lets such a certificate through,
-  because the procedure isn't known yet; every other procedure refuses it. The audit log has each such renewal as
-  `broker.renewed_after_expiry`, with when the certificate had expired. So the end of a certificate doesn't end a broker:
-  [revoking it](04-threat-model.md#tb2--tb3-gateway-to-broker) does. A revoked broker is told so, and what to do.
+  because the procedure isn't known yet; every other procedure refuses it. The audit log has each such return as
+  `broker.renewed_after_expiry`, with when the certificate had expired; a broker that can't store the answer and asks again
+  within the hour adds none. The certificate that was shown decides, not the broker's record: a copy of the broker's folder
+  that comes back beside the broker has an entry of its own. So the end of a certificate doesn't end a broker:
+  [revoking it](04-threat-model.md#tb2--tb3-gateway-to-broker) does. A revoked broker is told so, at its next renewal or
+  session, and what to do.
+- **A certificate that begins later renews itself as well.** The host was started with a clock that was ahead, and the clock
+  is right now. The gateway takes the certificate for the renewal alone, as an expired one, and the broker takes the new one
+  although it ends earlier.
 - **An active broker joins again with a new token** if it has the same identity key and sealing key, in the same workspace.
   That covers a join whose last answer was lost, and `kelso-broker join --rejoin`, which pins the gateway's identity
   and keys anew. The broker keeps its id, its approval, its group, whatever group the token is for, and everything it
-  stores. Its short authentication string changes with the token, so a CLI that pinned the old one asks for it again.
-  The audit log has it as `broker.rejoined`.
+  stores. Its short authentication string changes with the token, so a CLI that pinned the broker asks for the new one, or
+  takes it from `--sas`, and replaces its pin. The keys must be the pinned ones all the same. The broker must be stopped
+  for it: `join --rejoin` refuses beside a running one, before it uses the token. The audit log has it as `broker.rejoined`.
 
 ### Attestation
 
@@ -274,6 +281,18 @@ Attestation says which code runs. It does not make an operator honest. Its limit
   distrusted gateway keeps no session. A gateway compromise followed by key theft is handled by local
   re-pinning, not over the tunnel.
 - Unknown `kid` in a grant → the broker requests the keyset once, then refuses with `unknown_kid`.
+- **A broker that was away while the key changed follows it.** The request says which keyset the broker has (`pinned_seq`),
+  and the gateway answers with every later one, oldest first. The broker checks each by the rule above, so each step is
+  signed by a key it pinned at the step before, and the first by one it got when it joined, under the trust-bundle hash in
+  its join command. That is the only basis: a key that merely comes from the gateway's address changes nothing. The gateway
+  stores the keyset of a change as soon as it made the change, because the key before can sign only while it overlaps, and
+  keeps every one.
+- That way ends where a key was taken back (`rotate-signing --revoke-previous`, or `trust revoke-key` on the broker's host),
+  which is its purpose, and at a change whose keyset was never stored: one before this rule, while no broker was
+  connected. The broker then refuses every call with `unknown_kid`, and a person on its host gives it a new basis: a new
+  join command with `--rejoin` added, or `trust repin` with a bundle and its hash.
+- A grant key that a gateway made while its clock was ahead begins at that date. Until then the gateway signs with the key
+  before, which the brokers still have.
 - A gateway that can call `Sign` can roll the keyset to a key only it controls. So a rotation off the schedule
   (earlier than 25 days after the previous one) is accepted but raises an alert in broker health and its local log.
   Locally, the broker logs it at warn level, keeps it in the running broker's `kelso-broker status` (`keyset_alerts`), and writes a
@@ -723,8 +742,14 @@ both per connection and **unique per broker**:
   has none. Settings applied in between, even the same ones, are the operator's last word: then nothing more opens,
   whatever another join does meanwhile. `kelso-broker settings apply` sets any of them later. A join without the flag
   leaves the cap as it is. `pool setup` refuses the flag: each store of a pool has its own settings. A cap holds for
-  connections made after it: ceilings and locks that exist don't change. For a new connection that isn't read-only the
-  gateway proposes the first three, so the cap decides; it doesn't ask for uploads yet.
+  connections made after it: ceilings and locks that exist don't change. For a new connection whose shortcut isn't
+  `read-only` the gateway proposes all four, each only where the connector has it, so the cap decides. The gateway keeps
+  the proposal beside the ceiling the broker stored, and the connection's page names what is closed, with the command
+  for it once an account is connected (before that the wider connection would take its first account on the host only,
+  [Local connections and the gateway](#local-connections-and-the-gateway)). Where the settings allow no changes it says that
+  nothing needs opening. The command is `kelso-broker ceiling apply --connection <id> --allow-changes`. It opens a connection as the join's flag does the
+  cap; the ceiling's other fields stay. Uploads need a concurrency of 2. If files were off, the size comes from the cap
+  ([25](25-files.md#broker-local-state-downloads-are-reads)). A lock holds against it as against any widening.
 
 Together, a compromised gateway can't widen what an already connected account may do. It can still connect a **new**
 account up to the cap, which needs the user to complete a consent flow for an account no connection holds yet.
@@ -1350,7 +1375,7 @@ For each `ExecRequest`, stop at the first failure and answer `REFUSED` with the 
 | 1 | COSE structure; `alg` is Ed25519 (`-19`, or `-8` from older gateways); `kid` in the pinned keyset; signature valid | `grant_invalid`, `unknown_kid` |
 | 2 | `aud` = this broker; `ten` = this broker's workspace | `wrong_audience` |
 | 3 | `iat ≤ now + 30 s`, `exp ≥ now - 30 s`, `exp - iat ≤ 60`, `iat ≥ boot_time` | `grant_expired` |
-| 4 | `gid` not seen. Each `gid` is kept until `exp + 30 s`. Grants issued before the broker booted fail step 3, so an in-memory cache is enough across restarts. "Before" is in the gateway's time: the broker moves its boot time forward by how far the gateway's clock runs ahead (`Welcome.server_time`, at most 30 s), so an honest gateway's grant accepted just before a restart doesn't pass again after it. A grant whose `iat` runs ahead of the gateway's own reported clock can still replay across a restart; only the gateway can sign one, and it can sign fresh grants anyway | `grant_replayed` |
+| 4 | `gid` not seen. Each `gid` is kept until `exp + 30 s`. Grants issued before the broker booted fail step 3, so an in-memory cache is enough across restarts. The broker reckons its boot time back from now by how long it has run, so a clock that is put right meanwhile moves it too. "Before" is in the gateway's time: the broker moves its boot time forward by how far the gateway's clock runs ahead (`Welcome.server_time`, at most 30 s), so an honest gateway's grant accepted just before a restart doesn't pass again after it. A grant whose `iat` runs ahead of the gateway's own reported clock can still replay across a restart; only the gateway can sign one, and it can sign fresh grants anyway | `grant_replayed` |
 | 5 | connection known in broker-local state; store available | `connection_unknown`, `store_unavailable` |
 | 6 | ceiling: access, ops glob, tier (raw/mcp), root principal, rate and concurrency ([background reads](39-long-reads.md#budget) take part of them; a ceiling that never lets one run is `ceiling_denied`, and `refusal_detail` names the setting) | `ceiling_denied`, `rate_limited` |
 | 7 | action matches: recomputed `rh` (http) or `ah`/`tdh` (mcp) equals the grant; credential actions are allowed over the tunnel ([Who can change it](#who-can-change-it)) and name a matching change | `request_mismatch`, `change_required`, `state_mismatch` |

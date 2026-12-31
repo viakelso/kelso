@@ -90,6 +90,11 @@ func (s *Standings) Standing(ctx context.Context, wsp core.WorkspaceID) core.Sta
 	out := core.Standing{App: core.AppID(r.AppID), Epoch: r.Epoch, Narrowings: r.Narrowings, ActKids: r.ActKids, History: r.History}
 	out.ComesBack = r.History == s.history && (r.State == "active" || r.State == "deleting" && !s.forGood(r))
 	out.Deleting = r.History == s.history && r.State == "deleting"
+	if r.AppID != "" {
+		out.Ceiling = &core.AppCeiling{Scopes: r.Scopes, Connectors: r.Connectors, Operations: r.Operations, RawHTTP: r.RawHttp,
+			RawGraphQL: r.RawGraphql, MCPTools: r.McpTools, SteeringOff: r.Steering == "off", Read: core.Outcome(r.LoosestRead),
+			Write: core.Outcome(r.LoosestWrite), Outward: core.Outcome(r.LoosestOutward), HighRisk: core.Outcome(r.LoosestHighRisk)}
+	}
 	switch {
 	case r.AppID == "" && r.Removing:
 		return core.Standing{Refusal: &kelso.Error{Code: problem.WorkspaceDeleting, Final: r.Final}, ComesBack: !r.Final, Deleting: true}
@@ -135,18 +140,32 @@ func (s *Standings) MayUse(ctx context.Context, wsp core.WorkspaceID) (bool, err
 }
 
 // InUse implements core.InUse.
-func (s *Standings) InUse(ctx context.Context, wsp core.WorkspaceID) (epoch int64, may bool, err error) {
-	epoch, refusal, err := s.own(ctx, wsp, func(st core.Standing, w core.ManagedSide) *kelso.Error {
+func (s *Standings) InUse(ctx context.Context, wsp core.WorkspaceID) (now core.Begun, may bool, err error) {
+	now, refusal, err := s.own(ctx, wsp, func(st core.Standing, w core.ManagedSide) *kelso.Error {
 		_, refusal := st.Check(w)
 		return refusal
 	})
-	return epoch, err == nil && refusal == nil, err
+	return now, err == nil && refusal == nil, err
 }
 
 // MayEnd implements core.InUse for ending what kelso keeps at a service, which goes on while the workspace is being deleted.
-func (s *Standings) MayEnd(ctx context.Context, wsp core.WorkspaceID) (epoch int64, may bool, err error) {
-	epoch, refusal, err := s.own(ctx, wsp, core.Standing.CheckEnding)
-	return epoch, err == nil && refusal == nil, err
+func (s *Standings) MayEnd(ctx context.Context, wsp core.WorkspaceID) (now core.Begun, may bool, err error) {
+	now, refusal, err := s.own(ctx, wsp, core.Standing.CheckEnding)
+	return now, err == nil && refusal == nil, err
+}
+
+// Ceiling implements core.CeilingOf. A workspace whose two sides disagree has no ceiling to go by, which is an error.
+func (s *Standings) Ceiling(ctx context.Context, wsp core.WorkspaceID) (*core.AppCeiling, error) {
+	var c *core.AppCeiling
+	_, _, err := s.own(ctx, wsp, func(st core.Standing, w core.ManagedSide) *kelso.Error {
+		c = st.Ceiling
+		_, refusal := st.Check(w)
+		return refusal
+	})
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 // MayKeep implements core.MayUse for renewing what kelso keeps at a service, which goes on while the workspace rests.
@@ -156,9 +175,9 @@ func (s *Standings) MayKeep(ctx context.Context, wsp core.WorkspaceID) (bool, er
 }
 
 // own is the live check for kelso's own work. What can't be read is an error.
-func (s *Standings) own(ctx context.Context, wsp core.WorkspaceID, check func(core.Standing, core.ManagedSide) *kelso.Error) (epoch int64, refusal *kelso.Error, err error) {
+func (s *Standings) own(ctx context.Context, wsp core.WorkspaceID, check func(core.Standing, core.ManagedSide) *kelso.Error) (now core.Begun, refusal *kelso.Error, err error) {
 	if wsp == s.home {
-		return 0, nil, nil
+		return core.Begun{}, nil, nil
 	}
 	st := s.Standing(ctx, wsp)
 	side := core.ManagedSide{NoToken: true}
@@ -167,10 +186,10 @@ func (s *Standings) own(ctx context.Context, wsp core.WorkspaceID, check func(co
 		side.App, side.History = core.AppID(r.Manager), r.History
 		return err
 	}); err != nil {
-		return 0, nil, err
+		return core.Begun{}, nil, err
 	}
 	if refusal = check(st, side); refusal != nil && refusal.Code == problem.CheckUnavailable {
-		return 0, nil, refusal
+		return core.Begun{}, nil, refusal
 	}
-	return st.Epoch, refusal, nil
+	return core.Begun{Stops: st.Epoch, Narrowings: st.Narrowings}, refusal, nil
 }

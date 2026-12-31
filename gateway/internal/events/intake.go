@@ -208,7 +208,7 @@ func trim(s string, n int) string {
 type held struct {
 	src   store.Source
 	conn  store.WatchConnectionRow
-	stops int64 // of the workspace when the batch came (admission)
+	began core.Begun // when the batch came (admission)
 }
 
 // holder loads a source and checks that brk holds it: the broker that accepted it, or, before any broker did, the
@@ -305,7 +305,7 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 			foreign = err == nil
 			return err
 		}
-		h.stops = began.stops
+		h.began = began.Begun
 		if known, err = q.WatchBatchGet(ctx, string(wsp), h.src.ID, epoch, seq); err != nil {
 			return err
 		}
@@ -374,7 +374,8 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 		return nil, err
 	}
 	// Screening takes time, and a stop holds from the next check on. What was screened before one isn't delivered after it, also
-	// when the same watch was resumed meanwhile: that began new work. Its subscription is told of a gap.
+	// when the same watch was resumed meanwhile: that began new work. The same goes for a narrower ceiling, under which its
+	// look-ups were refused. The subscription is told of a gap.
 	admits, err := in.admits(ctx, wsp)
 	if err != nil {
 		return nil, err
@@ -529,21 +530,21 @@ func gapSubscriptions(cur []*subscriber, locked []store.WatchSubscriptionsLockRo
 	return out
 }
 
-// admission is the live check's answer for a batch: whether the workspace may be used, and the number of its stops.
+// admission is the live check's answer for a batch: whether the workspace may be used, and the numbers it is screened under.
 type admission struct {
-	stops int64
-	may   bool
+	core.Begun
+	may bool
 }
 
 func (in *Intake) admits(ctx context.Context, wsp core.WorkspaceID) (admission, error) {
-	stops, may, err := in.cfg.InUse.Now(ctx, wsp)
-	return admission{stops, may}, err
+	now, may, err := in.cfg.InUse.Now(ctx, wsp)
+	return admission{now, may}, err
 }
 
 // fed picks the watches that may get events: those made or resumed since the last stop, and none while the workspace may not
 // be used.
 func (a admission) fed(ws []store.Watch) []store.Watch {
-	return slices.DeleteFunc(ws, func(w store.Watch) bool { return !a.may || w.ManagedEpoch != a.stops })
+	return slices.DeleteFunc(ws, func(w store.Watch) bool { return !a.may || w.ManagedEpoch != a.Stops })
 }
 
 // subscribers returns the subscriptions among rows that a source's active watches ws feed, with their owners.
@@ -612,7 +613,7 @@ func (in *Intake) screen(ctx context.Context, wsp core.WorkspaceID, h held, k *K
 	con := core.ConnectionID(h.src.ConnectionID)
 	// The content filter's author permission lookups (10 Source trust) run for the source, not for a subscriber:
 	// the answer is the same for every subscriber, so sharing a screening between them (profile) stays sound.
-	src := core.IntakeSource{ID: core.SourceID(h.src.ID), Root: core.UserID(h.src.RootPrincipalID), ManagedEpoch: h.stops}
+	src := core.IntakeSource{ID: core.SourceID(h.src.ID), Root: core.UserID(h.src.RootPrincipalID), Begun: h.began}
 	if h.src.BrokerID != nil {
 		src.Broker = core.BrokerID(*h.src.BrokerID)
 	}

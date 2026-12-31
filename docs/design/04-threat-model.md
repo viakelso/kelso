@@ -61,7 +61,7 @@ document: a design change that touches a boundary updates this file in the same 
 
 | Threat | Example | Mitigation |
 |---|---|---|
-| S | a rogue process poses as the gateway to a broker | broker pins the gateway's grant keys and tunnel identity at join ([06](06-broker-protocol-and-grants.md#registration)) |
+| S | a rogue process poses as the gateway to a broker | broker pins the gateway's grant keys and tunnel identity at join ([06](06-broker-protocol-and-grants.md#registration)) and takes a later grant key only when a key it already has signed it, however long it was away |
 | S | a rogue broker joins a workspace and receives requests | single-use, short-lived join tokens; broker identity key; admin sees and approves new brokers by typing the short authentication string the broker host printed, which the gateway checks (the installer hands over the string of the one broker it started, on the gateway's host); optional attestation. Against a compromised gateway, which can enrol brokers itself: credentials enter through broker-local paths ([06](06-broker-protocol-and-grants.md#broker-enrolment)) |
 | S | a broker of one workspace enters another, with its certificate or join token | a certificate is verified against one registered CA alone, and the workspace is that CA's, never one a name, a header or a message gives; a join token is checked inside the workspace its locator names; sessions are kept by workspace and broker ([29](29-workspaces-and-teams.md)) |
 | T | grant or request altered in transit or by a relay | COSE-signed grant binds the request hash; broker recomputes it |

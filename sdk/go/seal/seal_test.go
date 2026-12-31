@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -274,6 +275,42 @@ func mustB64(s string) []byte {
 
 // A pending broker is verified like a seal target, without a connection: its keys, the gateway identity it joined
 // and the string its host printed.
+// A pinned broker that joined again has the same keys and another join token, or another identity of the gateway that it
+// joined. The short code its host printed this time gets it a new pin; nothing else does.
+func TestVerifyABrokerThatJoinedAgain(t *testing.T) {
+	b, other := newBroker(t), newBroker(t)
+	first := b.target()
+	pin := Pin{Broker: first.Broker, IdentityPub: first.IdentityPub, SealingPub: first.SealingPub, JoinTokenID: first.JoinTokenId, JoinGID: first.JoinGid}
+	code := func(tg api.SealTarget, gid []byte) string {
+		s, _ := sas.Derive(mustB64(tg.IdentityPub), mustB64(tg.SealingPub), gid, tg.JoinTokenId)
+		return s
+	}
+	again := first
+	again.JoinTokenId = "join_y"
+	var rec sealed
+	f := funcs(&rec)
+	if _, err := f.Verify(again, pinnedA, "con_c", "", &pin); !errors.Is(err, ErrJoinedAgain) {
+		t.Errorf("without a code: %v", err)
+	}
+	if _, err := f.Verify(again, pinnedA, "con_c", code(first, gidA), &pin); err == nil || errors.Is(err, ErrJoinedAgain) {
+		t.Errorf("with the code of the first join: %v", err)
+	}
+	if v, err := f.Verify(again, pinnedA, "con_c", code(again, gidA), &pin); err != nil || v.Pin().JoinTokenID != "join_y" {
+		t.Errorf("with the new code: %+v %v", v, err)
+	}
+	moved := again
+	moved.JoinGid = b64.EncodeToString(gidB)
+	if v, err := f.Verify(moved, rotatedToB(t), "con_c", code(moved, gidB), &pin); err != nil || v.Pin().JoinGID != moved.JoinGid {
+		t.Errorf("under the gateway's new identity: %+v %v", v, err)
+	}
+	// Other keys are never a broker that joined again, whatever code comes with them.
+	resigned := (broker{id: b.id, sealing: other.sealing}).target()
+	resigned.JoinTokenId = "join_y"
+	if _, err := f.Verify(resigned, pinnedA, "con_c", code(resigned, gidA), &pin); err == nil || errors.Is(err, ErrJoinedAgain) {
+		t.Errorf("another sealing key: %v", err)
+	}
+}
+
 func TestVerifyBroker(t *testing.T) {
 	b, other := newBroker(t), newBroker(t)
 	tg := b.target()

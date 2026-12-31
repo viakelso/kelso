@@ -300,6 +300,9 @@ message Health {
 
 message KeysetRequest {
   string unknown_kid = 1; // the kid that triggered the request, if any
+  // The seq of the keyset the broker has. The gateway answers with every later one, oldest first, or with the current one
+  // when there is none. 0, a broker before this field: with the current one alone.
+  uint64 pinned_seq = 2;
 }
 
 message Keyset {

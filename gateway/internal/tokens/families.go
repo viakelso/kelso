@@ -661,6 +661,9 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 			rotate = s.grace.begin(wsp, id, now, s.cfg.RefreshGrace)
 		}
 		scopes := asked
+		if err := withinCeiling(st, scopes); err != nil {
+			return err
+		}
 		if scopes == nil {
 			scopes = l.scopes
 		} else if !subsetScopes(scopes, l.scopes) {

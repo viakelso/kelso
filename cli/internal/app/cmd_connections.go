@@ -477,9 +477,14 @@ func runCredentialPut(ctx context.Context, inv *invocation) error {
 		}
 	}
 	verified, err := seal.Default.Verify(target, gwID, connID, wantSAS, pin)
-	if err != nil && wantSAS == "" && pin == nil {
-		// Interactive first use: the operator types the string the broker printed.
-		verified, err = inv.confirmSAS(ctx, target, gwID, connID)
+	again := errors.Is(err, seal.ErrJoinedAgain)
+	if again && !inv.env.StdinTTY {
+		return clierr.New("broker_unpinned", clierr.ExitDenied, "this broker joined again since it was pinned",
+			"pass --sas with the string `kelso-broker join` printed on the broker host the last time")
+	}
+	if err != nil && wantSAS == "" && (pin == nil || again) {
+		// Interactive first use, or the first since it joined again: the operator types the string the broker printed.
+		verified, err = inv.confirmSAS(ctx, target, gwID, connID, pin)
 	}
 	if err != nil {
 		return clierr.New("broker_mismatch", clierr.ExitDenied, err.Error(), "do not put credentials through this gateway until the broker is checked")
@@ -524,21 +529,9 @@ func runCredentialPut(ctx context.Context, inv *invocation) error {
 	if s.cfg.Pins == nil {
 		s.cfg.Pins = map[string]seal.Pin{}
 	}
-	// A new pin is saved; a pin made before ADR-0025 gains the join_gid and join token id the target just verified
-	// with, so later uses check them too.
-	old, ok := s.cfg.Pins[verified.Broker]
-	np := verified.Pin()
-	save := !ok
-	if ok && (old.JoinGID == "" || old.JoinTokenID == "") {
-		if old.JoinGID == "" {
-			old.JoinGID = np.JoinGID
-		}
-		if old.JoinTokenID == "" {
-			old.JoinTokenID = np.JoinTokenID
-		}
-		np, save = old, true
-	}
-	if save {
+	// A new pin is saved, also for a broker that joined again. A pin made before ADR-0025 gains the join_gid and join token
+	// id the target just verified with, so later uses check them too.
+	if np := verified.Pin(); s.cfg.Pins[verified.Broker] != np {
 		s.cfg.Pins[verified.Broker] = np
 		if err := s.store.Save(s.cfg); err != nil {
 			inv.note("warning: could not save the broker pin: %v", err)
@@ -556,9 +549,14 @@ func runCredentialPut(ctx context.Context, inv *invocation) error {
 
 // confirmSAS asks the operator, on a terminal, for the string `kelso-broker join` printed and compares it with the
 // one recomputed here. The CLI doesn't show its own string first, so the operator can't just echo it back.
-func (inv *invocation) confirmSAS(ctx context.Context, target api.SealTarget, gw seal.Gateway, connID string) (*seal.Target, error) {
-	inv.note("Broker %s (for connection %s) is not pinned yet.", target.Broker, connID)
-	inv.note("Type the short authentication string `kelso-broker join` printed on the broker host:")
+// pin is the broker's pin when it joined again since; its keys must be the pinned ones all the same.
+func (inv *invocation) confirmSAS(ctx context.Context, target api.SealTarget, gw seal.Gateway, connID string, pin *seal.Pin) (*seal.Target, error) {
+	if pin == nil {
+		inv.note("Broker %s (for connection %s) is not pinned yet.", target.Broker, connID)
+	} else {
+		inv.note("Broker %s (for connection %s) joined again since it was pinned.", target.Broker, connID)
+	}
+	inv.note("Type the short authentication string `kelso-broker join` printed on the broker host the last time:")
 	line, err := readLineContext(ctx, inv.env.Stdin)
 	if err != nil {
 		return nil, err
@@ -567,7 +565,7 @@ func (inv *invocation) confirmSAS(ctx context.Context, target api.SealTarget, gw
 	if line == "" {
 		return nil, errors.New("no short authentication string entered")
 	}
-	return seal.Default.Verify(target, gw, connID, line, nil)
+	return seal.Default.Verify(target, gw, connID, line, pin)
 }
 
 // readLineContext reads one line of at most 256 bytes; it returns when ctx is cancelled (Ctrl-C) even while the read

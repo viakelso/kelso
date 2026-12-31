@@ -23,18 +23,29 @@ var errNoCheck = errors.New("core: nothing says whether the workspace may be use
 // AlwaysUsable is MayUse as long as a workspace can be neither suspended nor stopped.
 func AlwaysUsable(context.Context, WorkspaceID) (bool, error) { return true, nil }
 
-// InUse is MayUse for work that goes on by itself: it also says how often the workspace was stopped (Standing.Epoch), read
-// in the same moment. What began under another number isn't taken up, also once the workspace may be used again.
-type InUse func(ctx context.Context, wsp WorkspaceID) (epoch int64, may bool, err error)
+// Begun is what kelso's own work keeps of the live check it began with: how often the workspace was stopped so far
+// (Standing.Epoch) and how often its app's ceiling was narrowed (Standing.Narrowings). Work that began under other numbers
+// gets no further grant.
+type Begun struct{ Stops, Narrowings int64 }
+
+// InUse is MayUse for work that goes on by itself: it also gives the numbers the work begins under, read in the same moment.
+// What began under another number of stops isn't taken up, also once the workspace may be used again.
+type InUse func(ctx context.Context, wsp WorkspaceID) (now Begun, may bool, err error)
+
+// CeilingOf reads the ceiling of the app that manages a workspace as it is now, nil when none does.
+type CeilingOf func(ctx context.Context, wsp WorkspaceID) (*AppCeiling, error)
+
+// NoCeiling is CeilingOf as long as no app manages a workspace.
+func NoCeiling(context.Context, WorkspaceID) (*AppCeiling, error) { return nil, nil }
 
 // Now is InUse that counts an error, and a check nobody set, as no.
-func (u InUse) Now(ctx context.Context, wsp WorkspaceID) (epoch int64, may bool, err error) {
+func (u InUse) Now(ctx context.Context, wsp WorkspaceID) (now Begun, may bool, err error) {
 	if u == nil {
-		return 0, false, errNoCheck
+		return Begun{}, false, errNoCheck
 	}
-	epoch, may, err = u(ctx, wsp)
-	return epoch, may && err == nil, err
+	now, may, err = u(ctx, wsp)
+	return now, may && err == nil, err
 }
 
 // AlwaysInUse is InUse as long as a workspace can be neither suspended nor stopped.
-func AlwaysInUse(context.Context, WorkspaceID) (int64, bool, error) { return 0, true, nil }
+func AlwaysInUse(context.Context, WorkspaceID) (Begun, bool, error) { return Begun{}, true, nil }

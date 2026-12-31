@@ -20,7 +20,7 @@ func TestFileFetchHolds(t *testing.T) {
 		return core.Decision{Outcome: core.OutcomeAsk, Rules: rules, Approvers: spec}
 	}
 	// Pending: not yet a handle's approval.
-	wantCode(t, w.svc.FileFetchHolds(w.ctx, w.wsp, a.ID, ask(approvers, "writes")), problem.PolicyDenied)
+	wantCode(t, w.svc.FileFetchHolds(w.ctx, w.agent, a.ID, ask(approvers, "writes")), problem.PolicyDenied)
 	if _, err := w.approve(w.alice, w.aliceKey, a.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -41,8 +41,16 @@ func TestFileFetchHolds(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			wantCode(t, w.svc.FileFetchHolds(w.ctx, w.wsp, a.ID, tc.dec), tc.want)
+			wantCode(t, w.svc.FileFetchHolds(w.ctx, w.agent, a.ID, tc.dec), tc.want)
 		})
 	}
-	wantCode(t, w.svc.FileFetchHolds(w.ctx, w.wsp, "apr_00000000000000000000000000", ask(approvers, "writes")), problem.NotFound)
+	wantCode(t, w.svc.FileFetchHolds(w.ctx, w.agent, "apr_00000000000000000000000000", ask(approvers, "writes")), problem.NotFound)
+	for name, p := range map[string]core.Principal{
+		"stopped since": {Workspace: w.wsp, ManagedEpoch: 1},
+		"lowered since": {Workspace: w.wsp, ManagedNarrowings: 1},
+	} {
+		if err := w.svc.FileFetchHolds(w.ctx, p, a.ID, ask(approvers, "writes")); code(err) != problem.PolicyDenied {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }
