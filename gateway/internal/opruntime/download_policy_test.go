@@ -17,7 +17,7 @@ import (
 type docRules struct{ p *policy.Policy }
 
 func (d docRules) FileRules(_ context.Context, _ core.WorkspaceID, con core.ConnectionRef) (policy.FileRules, error) {
-	return d.p.FileRulesFor(con.Label, con.ID), nil
+	return d.p.FileRulesFor(con), nil
 }
 
 func filesPolicy(t *testing.T, src string) opruntime.FilePolicy {

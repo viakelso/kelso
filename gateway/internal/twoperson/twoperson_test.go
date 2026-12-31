@@ -1081,8 +1081,8 @@ func TestOwnerPinsOwnPersonalConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Pins("my-slack")["draft_message"]) != 32 {
-		t.Fatalf("the pin: %v", p.Pins("my-slack"))
+	if len(p.Pins(core.ConnectionRef{Label: "my-slack"})["draft_message"]) != 32 {
+		t.Fatalf("the pin: %v", p.Pins(core.ConnectionRef{Label: "my-slack"}))
 	}
 	if !slices.ContainsFunc(e.audit.Entries(), func(x core.AuditEntry) bool {
 		w, _ := x.Fields["owner_widened"].([]string)

@@ -60,7 +60,7 @@ func (e *fetchEnv) real(t *testing.T, filesSection string) {
 		}),
 		Clock: e.clock,
 		Content: &files.Content{Rules: rulesFunc(func(con core.ConnectionRef) policy.FileRules {
-			return pol.FileRulesFor(con.Label, con.ID)
+			return pol.FileRulesFor(con)
 		})}})
 	if err != nil {
 		t.Fatal(err)

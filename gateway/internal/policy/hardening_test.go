@@ -213,11 +213,11 @@ permissions:
         - { id: billing.refund, match: { http: { methods: [POST], path: "/v1/invoices/*/refund" } }, as: { kind: write, risk: 4, effects: [money, irreversible] } }
         - { id: billing.drop, match: { graphql: { type: mutation, roots: ["delete*"] } }, as: high_risk }
 `)
-	ps := ok.Patterns("billing")
+	ps := ok.Patterns(core.ConnectionRef{Label: "billing"})
 	if len(ps) != 3 || ps[0].ID != "billing.search" || ps[1].As.Risk != 4 || ps[2].As.Kind != "write" || ps[2].As.Risk != 4 {
 		t.Fatalf("patterns: %+v", ps)
 	}
-	if ok.Patterns("other") != nil {
+	if ok.Patterns(core.ConnectionRef{Label: "other"}) != nil {
 		t.Fatal("patterns of another service")
 	}
 	for name, src := range map[string]string{
@@ -463,10 +463,10 @@ func TestToolPinsInPolicy(t *testing.T) {
 		return d
 	}
 	p := mustPolicy(t, "version: 1\nconnections: { gh: {} }\npermissions:\n  shortcut: trusted-writes\n  services:\n    gh:\n      tools: { get_issue: \""+h1+"\" }\n      patterns: [{ id: gh.rotate, match: { mcp: { tool: [rotate_*] } }, as: high_risk }]\n")
-	if pins := p.Pins("gh"); len(pins) != 1 || len(pins["get_issue"]) != 32 {
+	if pins := p.Pins(core.ConnectionRef{Label: "gh"}); len(pins) != 1 || len(pins["get_issue"]) != 32 {
 		t.Fatalf("pins: %v", pins)
 	}
-	if p.Pins("other") != nil {
+	if p.Pins(core.ConnectionRef{Label: "other"}) != nil {
 		t.Fatal("pins of another service")
 	}
 	for name, src := range map[string]string{
