@@ -1,11 +1,11 @@
 // Package removal deletes workspaces for good (docs/design/11-data-model-and-keys.md, Deletion and crypto-shredding).
 //
-// It takes a deletion that has begun from the end of its grace period to the last row. The record of the deletion on the
-// identity side says which steps are done; the database checks each step for itself and refuses one that comes too early. So
-// a round starts wherever the last one ended, in this process or another, and every step can be repeated. Two gateways that
-// work on the same workspace only do the same thing twice.
+// Begin and Restore are the only ways into a deletion and back. Round takes one that has begun from there to the last row. The
+// record of the deletion on the identity side says which steps are done; the database checks each step for itself and refuses
+// one that comes too early. So a round starts wherever the last one ended, in this process or another, and every step can be
+// repeated. Two gateways that work on the same workspace only do the same thing twice.
 //
-// Nothing begins a deletion yet.
+// Nothing calls Begin yet.
 package removal
 
 import (
@@ -56,7 +56,12 @@ type Config struct {
 	// gets past its grace period. It must not answer while the workspace has a connection that can be used: closing refuses
 	// no call, so until then a token that is still valid can record one, and the seal would wait for it. It ends with ctx.
 	Outside func(ctx context.Context, wsp core.WorkspaceID) (by string, err error)
-	Log     *slog.Logger
+	// Withdraw cancels the approvals that wait in the workspace.
+	Withdraw func(ctx context.Context, wsp core.WorkspaceID) error
+	// Drafts ends what kelso keeps at services with the workspace's stopped connections, and returns how much is still to be
+	// ended. last: it is asked no more, so what can't be ended is given up and named.
+	Drafts func(ctx context.Context, wsp core.WorkspaceID, last bool) (open int, err error)
+	Log    *slog.Logger
 }
 
 // Remover deletes workspaces.
@@ -70,8 +75,9 @@ type Remover struct {
 
 // New checks cfg and returns a Remover.
 func New(cfg Config) (*Remover, error) {
-	if cfg.Home == "" || cfg.Store == nil || cfg.Identity == nil || cfg.Audit == nil || cfg.Pins == nil || cfg.Keys == nil {
-		return nil, errors.New("removal: Home, Store, Identity, Audit, Pins and Keys are required")
+	if cfg.Home == "" || cfg.Store == nil || cfg.Identity == nil || cfg.Audit == nil || cfg.Pins == nil || cfg.Keys == nil ||
+		cfg.Withdraw == nil || cfg.Drafts == nil {
+		return nil, errors.New("removal: all of the configuration but Outside and Log is required")
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
@@ -117,6 +123,8 @@ func (r *Remover) Round(ctx context.Context) (next time.Duration, err error) {
 			r.waiting[wsp] = true
 		}
 		switch {
+		case err == nil && d.State == "open":
+			r.cfg.Log.InfoContext(ctx, "workspace restored", "workspace", d.WorkspaceID)
 		case err == nil:
 			r.cfg.Log.InfoContext(ctx, "workspace deleted", "workspace", d.WorkspaceID)
 		case unconfirmed:
@@ -166,9 +174,17 @@ func at(step string, err error) error {
 	return fmt.Errorf("%s: %w", step, err)
 }
 
-// remove does what is left of one deletion. nil is that it has ended.
+// remove does what is left of one deletion, or of a restore. nil is that it has ended.
 func (r *Remover) remove(ctx context.Context, until time.Time, d store.Removal) error {
 	wsp, gen := core.WorkspaceID(d.WorkspaceID), d.Generation
+	if d.State == "open" {
+		return at("the restore", r.reopen(ctx, wsp, d))
+	}
+	if d.FinalAt == nil {
+		if err := r.prepare(ctx, wsp, d); err != nil {
+			return err
+		}
+	}
 	if in := d.RowsAfter.Sub(d.Now); in > 0 {
 		return waits{in}
 	}
@@ -202,6 +218,26 @@ func (r *Remover) remove(ctx context.Context, until time.Time, d store.Removal) 
 		return waits{in}
 	}
 	return at("the audit log's rows", r.log(ctx, until, wsp, d))
+}
+
+// prepare does what comes before the grace period ends.
+func (r *Remover) prepare(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
+	if err := r.closeAndStop(ctx, wsp, d); err != nil {
+		return at("closing the workspace", err)
+	}
+	if !d.Settled {
+		if err := r.settle(ctx, wsp, d); err != nil {
+			return at("its running calls", err)
+		}
+	}
+	if !d.Drafts {
+		if err := r.drafts(ctx, wsp, d); err != nil {
+			return at("its drafts", err)
+		}
+	}
+	// Ending the authorizations at the services comes here, and then destroying the credentials (planned): both need the
+	// drafts ended, and the second no provider browser that still runs.
+	return nil
 }
 
 // outside makes the deletion final and has everything removed that isn't in the database.
@@ -358,14 +394,10 @@ func (r *Remover) noneLeft(ctx context.Context, wsp core.WorkspaceID, but []stri
 
 // note records the step together with its entry for the home workspace's log.
 func (r *Remover) note(ctx context.Context, wsp core.WorkspaceID, d store.Removal, n store.RemovalNote, event string, fields map[string]any) error {
-	if fields == nil {
-		fields = map[string]any{}
-	}
-	fields["workspace"] = string(wsp)
-	raw, err := json.Marshal(core.AuditEntry{Workspace: r.cfg.Home, Time: time.Now().UTC(), Kind: core.AuditAdmin, Event: event, Fields: fields})
+	e, err := r.homeEntry(wsp, event, fields)
 	if err != nil {
 		return err
 	}
-	n.Home, n.Entry = r.cfg.Home, raw
+	n.HomeEntry = e
 	return r.cfg.Identity.NoteRemoval(ctx, wsp, d.Generation, n)
 }

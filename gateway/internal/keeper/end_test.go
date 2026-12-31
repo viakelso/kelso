@@ -653,6 +653,39 @@ func TestEndOfADeletedWorkspace(t *testing.T) {
 	}
 }
 
+// The last run before a workspace's credentials go gives up what it can't end, and names it. What a run's limits or another
+// gateway keep from being tried is no such item: it is still to be ended.
+func TestTheLastRun(t *testing.T) {
+	for name, set := range map[string]func(w *endWorld){
+		"broker_unavailable": func(w *endWorld) { w.away = true },
+		"not_reached":        func(w *endWorld) { w.here = keeper.Elsewhere },
+		"transient":          func(w *endWorld) { w.fail["Q1"] = kelso.New(problem.Transient, "") },
+	} {
+		w := newEndWorld(t, "Q1")
+		w.may, w.deleting = false, true
+		set(w)
+		w.end(t, limits) // marks it
+		if open, err := w.k.EndAll(t.Context(), wsp, false); err != nil || open != 1 || len(w.audited) != 0 {
+			t.Errorf("%s: %d open, %v, entries %v", name, open, err, w.audited)
+		}
+		w.clk.Advance(time.Hour)
+		if open, err := w.k.EndAll(t.Context(), wsp, true); err != nil || open != 0 || len(w.audited) != 1 || w.audited[0]["left"] != 1 {
+			t.Errorf("%s, the last run: %d open, %v, entries %v", name, open, err, w.audited)
+		}
+	}
+
+	w := newEndWorld(t, "Q0", "Q1", "Q2")
+	if res := w.end(t, keeper.Limits{Time: 10 * time.Second, Items: 2, Last: true}); res.Ended != 2 || left(res) != "Q2 not_reached+" {
+		t.Errorf("beyond its limit: ended %d, left %s", res.Ended, left(res))
+	}
+	w = newEndWorld(t, "Q1")
+	w.s.rows["con_a/slack.draft.renew/Q1"].NextTry = w.clk.Now().Add(time.Minute)
+	w.s.rows["con_a/slack.draft.renew/Q1"].RenewAt = w.clk.Now().Add(-time.Minute)
+	if res := w.end(t, keeper.Limits{Time: 10 * time.Second, Items: 2, Last: true}); left(res) != "Q1 in_progress+" {
+		t.Errorf("in another gateway's hands: left %s", left(res))
+	}
+}
+
 // Slow connections use up a pass. The next one goes on after them, so the others have their turn too: those with items to
 // end, and those whose brokers are owed a stop.
 func TestSweepIsFair(t *testing.T) {

@@ -143,4 +143,8 @@ type WorkspaceRemoval struct {
 	LogCheckpoint          *string
 	LogKeys                json.RawMessage
 	LogKeptAt              *time.Time
+	StoppedIn              *int64
+	SettledIn              *int64
+	DraftsIn               *int64
+	ReopenedIn             *int64
 }

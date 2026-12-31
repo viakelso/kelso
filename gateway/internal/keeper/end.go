@@ -27,6 +27,8 @@ import (
 type Limits struct {
 	Time  time.Duration
 	Items int // asked of the service at most
+	// Last gives up what this run couldn't end, also because its broker isn't here: nobody tries it later.
+	Last bool
 }
 
 // RequestLimits are for a request that a person waits for (FollowUpTime).
@@ -167,6 +169,7 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 		if it.LeftCode != nil {
 			continue
 		}
+		unreached := false // the run's limits kept it from being tried, so the next run does that
 		giveUp := func(code string) { left.Code, left.Retrying = code, false }
 		if !reached[it.ConnectionID] && halted[it.ConnectionID].code == "" {
 			reach := Here
@@ -202,7 +205,7 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 				left.Code = leftCode(*it.LastError)
 			}
 		case tried >= lim.Items || run.Err() != nil:
-			left.Code = codeNotTried
+			left.Code, unreached = codeNotTried, true
 		default:
 			ok, err := k.cfg.Items.Claim(ctx, wsp, it, until)
 			if err != nil || !ok {
@@ -238,7 +241,7 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 				if every {
 					halted[it.ConnectionID] = halt{code: code, final: !again || overdue}
 				}
-				if !again || overdue {
+				if !again || overdue || lim.Last {
 					giveUp(code)
 					break
 				}
@@ -252,6 +255,9 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 					k.cfg.Log.Error("keeper: recording a failed ending", "item", it.Item, "err", err.Error())
 				}
 			}
+		}
+		if lim.Last && left.Code != codeInHand && !unreached {
+			left.Retrying = false
 		}
 		if !left.Retrying {
 			it.Attempts = 0 // from here on they count the telling
@@ -277,6 +283,25 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 			"op", l.Op, "item", l.Item, "channel", l.Channel, "acts_at", l.ActsAt, "code", l.Code, "retrying", l.Retrying)
 	}
 	return out, nil
+}
+
+// EndAll ends what is kept with the workspace's stopped connections, and returns how much is still to be ended. last: nobody
+// tries it later, so what can't be ended now is given up and named (Limits.Last).
+func (k *Keeper) EndAll(ctx context.Context, wsp core.WorkspaceID, last bool) (open int, err error) {
+	cons, err := k.cfg.Items.Ending(ctx, wsp)
+	if err != nil {
+		return 0, err
+	}
+	res, err := k.End(ctx, wsp, cons, Limits{Time: sweepEndTime, Items: sweepEndItems, Last: last})
+	if err != nil {
+		return 0, err
+	}
+	for _, l := range res.Left {
+		if l.Retrying {
+			open++
+		}
+	}
+	return open, nil
 }
 
 func rowKey(it store.KeptItem) string { return it.ConnectionID + "\x00" + it.Op + "\x00" + it.Item }

@@ -509,6 +509,13 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	g.audit = alog
 	if g.removal, err = removal.New(removal.Config{Home: cfg.Workspace, Store: st, Identity: g.idn, Audit: alog, Pins: pins, Keys: km,
+		// g.approve and g.keeper are set below, before the first round.
+		Withdraw: func(ctx context.Context, wsp core.WorkspaceID) error {
+			return g.approve.WithdrawAll(ctx, wsp, "system", "the workspace is being deleted")
+		},
+		Drafts: func(ctx context.Context, wsp core.WorkspaceID, last bool) (int, error) {
+			return g.keeper.EndAll(ctx, wsp, last)
+		},
 		Log: log}); err != nil {
 		return err
 	}

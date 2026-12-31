@@ -659,6 +659,11 @@ type Querier interface {
 	// Events queued on one subscription and their plaintext bytes (the per-subscription caps).
 	EventStats(ctx context.Context, workspaceID string, subscriptionID string) (EventStatsRow, error)
 	EventWorkspaceBytes(ctx context.Context, workspaceID string) (int64, error)
+	FenceClosedAt(ctx context.Context, workspaceID string, generation int64) (bool, error)
+	// What the beginning of a workspace's deletion ends on the workspace side (11 Deletion and crypto-shredding). Each can be
+	// repeated.
+	// Holds the workspace's mark as it is until the transaction ends. It comes before FenceClosedAt.
+	FenceHold(ctx context.Context, workspaceID string) error
 	// What a handle's approval says now (25 Approvals): its status, descriptor hash and bind, and its newest consumed
 	// statement's broker, expiry and grant count.
 	FileApproval(ctx context.Context, workspaceID string, iD string) ([]FileApprovalRow, error)
@@ -1126,6 +1131,11 @@ type Querier interface {
 	// nothing, and that of an agent lent by a sign-in counts for nobody (counts_for). A row that somebody holds is left to the
 	// next round: waiting for each could take longer than the round has.
 	RecordUseByWatches(ctx context.Context, workspaceID string) error
+	RemovalRevokeFamilies(ctx context.Context, now time.Time, workspaceID string) (int64, error)
+	RemovalRevokePATs(ctx context.Context, now time.Time, workspaceID string) (int64, error)
+	// Stops every connection for good, as MemberDisableConnection does: its broker is told once what kelso keeps with it is ended.
+	// One that was stopped before keeps its stop, which nothing holds back (as ConnectionsEnding).
+	RemovalStopConnections(ctx context.Context, now time.Time, workspaceID string) ([]string, error)
 	// A new code replaces every unused code of the same user.
 	RetireEnrolCodes(ctx context.Context, now time.Time, workspaceID string, userID string) (int64, error)
 	// Active → retiring: still usable to unwrap and verify, never to wrap or sign. retire_after NULL means "until

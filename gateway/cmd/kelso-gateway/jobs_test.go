@@ -616,6 +616,62 @@ func TestObjectsOfAnotherWorkspaceAreNotFound(t *testing.T) {
 	}
 }
 
+// The beginning of a deletion with the gateway's own parts: what waits in the workspace ends, and of the other one nothing does.
+func TestADeletionBeginsInTheGateway(t *testing.T) {
+	home, other, _ := newSides(t)
+	ctx, fix := t.Context(), team.New(t, home.db)
+	seed := workSeed + `;
+INSERT INTO approvals (workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, connection_id, op, tier, dh,
+	summary, policy_version, approvers, expires_at) VALUES ('@w', '@a', 'call_a', '@u', '@u', '{@u}', '\x00', 'fam_a', 'con_live', 'x.y@1', 'op', '\x00', 's', '\x00', '{}', now() + interval '1 h');
+INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level, expires_at) VALUES ('@w', 'fam_a', '@u', '@u', 'standard', now() + interval '1 h');
+INSERT INTO watches (workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, cap_s, owner_principal_id,
+	chain, root_principal_id, client, principal) VALUES ('@w', 'wat_a', 'con_live', 'k', '{}', '{e}', 'sub_a', 'src_gone', 60, '@u', '{@u}', '@u', 'c', '{"family": "fam_a"}');
+INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, created_at)
+	VALUES ('@w', 'con_live', 'o', 'Q1', '{}', now() + interval '90 days', now() + interval '90 days', 'call_a', '{@u}', now())`
+	for _, s := range []*side{home, other} {
+		for _, stmt := range strings.Split(strings.NewReplacer("@w", string(s.cfg.Workspace), "@u", string(s.ownerID), "@a", ids.New(ids.PrefixApproval)).Replace(seed), ";\n") {
+			if strings.TrimSpace(stmt) != "" {
+				fix.Exec(stmt)
+			}
+		}
+	}
+	waits := func(wsp core.WorkspaceID) (n int) {
+		for _, q := range []string{`approvals WHERE status = 'pending' AND`, `token_families WHERE revoked_at IS NULL AND`, `watches WHERE status = 'active' AND`,
+			`connections WHERE status = 'active' AND`, `kept_items WHERE left_code IS NULL AND`} {
+			n += fix.Count(`SELECT count(*) FROM `+q+` workspace_id = $1`, string(wsp))
+		}
+		return n
+	}
+	if waits(home.cfg.Workspace) != 5 || waits(other.cfg.Workspace) != 5 {
+		t.Fatalf("seeded: %d, %d", waits(home.cfg.Workspace), waits(other.cfg.Workspace))
+	}
+	if err := home.removal.Begin(ctx, removal.Order{Workspace: other.cfg.Workspace, By: string(other.ownerID)}); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := home.removal.Round(ctx); err != nil || next < removal.Grace-time.Minute {
+		t.Errorf("the round after it goes on in %v, %v", next, err)
+	}
+	for _, j := range home.backgroundJobs(home.audit) {
+		if j.Name == "watches" {
+			if _, err := j.Run(ctx, other.cfg.Workspace); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if n := waits(other.cfg.Workspace); n != 0 {
+		t.Errorf("%d things still wait or work in the workspace that is being deleted", n)
+	}
+	if n := waits(home.cfg.Workspace); n != 5 {
+		t.Errorf("%d of 5 things are left in the other one", n)
+	}
+	if err := home.removal.Restore(ctx, other.cfg.Workspace, string(other.ownerID)); err != nil {
+		t.Fatal(err)
+	}
+	if may, err := home.live.MayUse(ctx, other.cfg.Workspace); !may || err != nil {
+		t.Errorf("restored, it may be used: %v %v", may, err)
+	}
+}
+
 // A gateway learns only within a minute that a workspace is sealed for its deletion. Until then its jobs go on there, and the
 // database refuses what they write; were that a failure, each deletion would make the gateway unready.
 func TestJobsInASealedWorkspace(t *testing.T) {
@@ -639,7 +695,7 @@ func TestJobsInASealedWorkspace(t *testing.T) {
 	}
 	for _, step := range []func() error{
 		func() error { return home.st.CloseWorkspace(ctx, wsp, 1, 0, 0) },
-		func() error { return home.idn.BeginRemoval(ctx, wsp, 1, 0, 0, "test") },
+		func() error { return home.idn.BeginRemoval(ctx, wsp, 1, 0, 0, "test", store.HomeEntry{}) },
 		func() error {
 			if next, err := home.removal.Round(ctx); err == nil {
 				t.Errorf("a deletion went past its grace period with nobody to remove what is outside: %v", next)

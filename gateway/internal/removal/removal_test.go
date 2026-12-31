@@ -35,6 +35,7 @@ import (
 const week = 7 * 24 * time.Hour
 
 type world struct {
+	mu   sync.Mutex
 	t    *testing.T
 	db   *testkit.DB
 	fix  *team.T
@@ -46,6 +47,10 @@ type world struct {
 	home core.WorkspaceID
 	// outside is what Config.Outside answers.
 	outside func(core.WorkspaceID) (string, error)
+	// kept is how many drafts can't be ended, withdrawn whose approvals were cancelled, and last how often what was left had to
+	// be given up.
+	kept, last int
+	withdrawn  []core.WorkspaceID
 }
 
 func newWorld(t *testing.T, opts ...keys.Option) *world {
@@ -73,7 +78,21 @@ func newWorld(t *testing.T, opts ...keys.Option) *world {
 	w.must(err)
 	w.home = storetest.NewWorkspace(t, db, w.st, "home", w.provision).ID
 	w.cfg = removal.Config{Home: w.home, Store: w.st, Identity: w.idn, Audit: alog, Pins: pins, Keys: w.km,
-		Outside: func(_ context.Context, wsp core.WorkspaceID) (string, error) { return w.outside(wsp) }}
+		Outside: func(_ context.Context, wsp core.WorkspaceID) (string, error) { return w.outside(wsp) },
+		Withdraw: func(_ context.Context, wsp core.WorkspaceID) error {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.withdrawn = append(w.withdrawn, wsp)
+			return nil
+		},
+		Drafts: func(_ context.Context, _ core.WorkspaceID, last bool) (int, error) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			if last && w.kept > 0 {
+				w.kept, w.last = 0, w.last+1
+			}
+			return w.kept, nil
+		}}
 	w.fix.Exec(`INSERT INTO ` + w.fix.Ident("managing_apps") + ` SELECT (jsonb_populate_record(NULL::` + w.fix.Ident("managing_apps") + `, '{"id": "app_one",
 		"name": "One", "status": "active", "automation": "interactive", "mint_taint_floor": "none", "steering": "ask", "scopes": [], "connectors": [],
 		"operations": [], "raw_http": false, "raw_graphql": false, "mcp_tools": false, "loosest_read": "allow", "loosest_write": "ask", "loosest_outward": "ask",
@@ -129,11 +148,11 @@ func (w *world) append(wsp core.WorkspaceID, i int) {
 	}))
 }
 
-// begin begins the deletion of the workspace as part of the product will.
+// begin begins the deletion of the workspace with any grace period, and with nothing done yet that Remover.Begin does.
 func (w *world) begin(wsp core.WorkspaceID, grace time.Duration) {
 	w.t.Helper()
 	storetest.SetManaged(w.t, w.db, string(wsp), `state = 'deleting', deleted_by = 'by_app'`)
-	w.must(w.idn.BeginRemoval(w.t.Context(), wsp, 1, grace, 0, "app_one"))
+	w.must(w.idn.BeginRemoval(w.t.Context(), wsp, 1, grace, 0, "app_one", store.HomeEntry{}))
 	w.must(w.st.CloseWorkspace(w.t.Context(), wsp, 1, grace, 0))
 }
 
@@ -231,7 +250,7 @@ func TestDeletion(t *testing.T) {
 			w.due(a, "rows")
 			w.outside = func(core.WorkspaceID) (string, error) { return "", nil }
 			w.round(-1, -1)
-			if err := w.idn.UndoRemoval(ctx, a, 2); err == nil {
+			if err := w.idn.UndoRemoval(ctx, a, 2, false, store.HomeEntry{}); err == nil {
 				t.Fatal("restored although what is outside is being removed")
 			}
 			if w.rows(a)["users"] == "" {
@@ -297,7 +316,7 @@ func (w *world) verifiable(wsp core.WorkspaceID) {
 	l, err := audit.New(w.st, w.km, audit.Config{Host: "kelso.test", Pins: mem})
 	w.must(err)
 	rep, _, err := l.VerifyLog(ctx, wsp, audit.VerifyOptions{})
-	if err != nil || !rep.OK() || rep.Entries != 3 || rep.Covered != 3 {
+	if err != nil || !rep.OK() || rep.Entries != 5 || rep.Covered != 5 { // three, and the deletion's own two
 		w.t.Errorf("the log that stays: %+v, %v", rep, err)
 	}
 	pin.Keys = []tlog.KeyPin{}
@@ -319,16 +338,29 @@ func (w *world) named(wsp core.WorkspaceID) {
 	}
 }
 
+// calls records two calls that have begun and don't end.
+func (w *world) calls(wsp core.WorkspaceID) {
+	w.t.Helper()
+	for i, call := range []string{"call_new", "call_old"} {
+		w.fix.Exec(`INSERT INTO call_starts (workspace_id, id, executor, kind, call_id, connection_id, connector, broker_id, chain, op, tier,
+			outcome, rules, grants, started_at) VALUES ($1, 'aud_' || $2, 'gw_hangs', 'call', $2, 'con_a', 'demo', 'brk_a', '{usr_a}',
+			'demo.item.create@1', 'write', 'allow', '{}', '{x}', now() - $3 * interval '1 h')`, string(wsp), call, i+1)
+	}
+}
+
+// began makes the deletion one that began that long ago.
+func (w *world) began(wsp core.WorkspaceID, ago time.Duration) {
+	w.t.Helper()
+	w.fix.Exec(`UPDATE `+w.fix.Ident("workspace_removals")+` SET closed_at = now() - $2::interval WHERE workspace_id = $1`, string(wsp), ago)
+}
+
 // A call that doesn't end holds the seal back. Who runs the gateway is told which one, for only they can end it.
 func TestTheCallThatHoldsTheSealBackIsNamed(t *testing.T) {
 	w := newWorld(t)
 	a := w.workspace("alice")
-	for i, call := range []string{"call_new", "call_old"} {
-		w.fix.Exec(`INSERT INTO call_starts (workspace_id, id, executor, kind, call_id, connection_id, connector, broker_id, chain, op, tier,
-			outcome, rules, grants, started_at) VALUES ($1, 'aud_' || $2, 'gw_hangs', 'call', $2, 'con_a', 'demo', 'brk_a', '{usr_a}',
-			'demo.item.create@1', 'write', 'allow', '{}', '{x}', now() - $3 * interval '1 h')`, string(a), call, i+1)
-	}
+	w.calls(a)
 	w.begin(a, 0)
+	w.began(a, 10*time.Minute) // until then it is waited for before the connections are stopped
 	_, err := w.remover().Round(t.Context())
 	for _, want := range []string{string(a), "haven't ended: 2", "call_old", "demo.item.create@1", "con_a", "gw_hangs"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
@@ -360,7 +392,7 @@ func TestDeletionGoesOnAfterACrash(t *testing.T) {
 		what string
 		how  func(string) (string, string)
 	}{
-		{"final_at", noted}, {"kelso_outside_done", called}, {"outside_at", noted}, {"sealed_at", noted}, {"kelso_seal", called},
+		{"kelso_close", called}, {"stopped_in", noted}, {"settled_in", noted}, {"drafts_in", noted}, {"final_at", noted}, {"kelso_outside_done", called}, {"outside_at", noted}, {"sealed_at", noted}, {"kelso_seal", called},
 		{"log_kept_at", noted}, {"kelso_end_keys", called}, {"keys_destroyed_at", noted}, {"kelso_remove_rows", called},
 		{"kelso_clear_workspace", called}, {"rows_removed_at", noted}, {"log_removed_at", noted},
 	} {
@@ -409,7 +441,7 @@ func TestDeletionWithoutThePin(t *testing.T) {
 	if _, err := w.remover().Round(t.Context()); !errors.Is(err, audit.ErrNotAdopted) || !strings.Contains(err.Error(), string(a)) {
 		t.Fatalf("the round said %v", err)
 	}
-	w.must(w.idn.UndoRemoval(t.Context(), a, 2))
+	w.must(w.idn.UndoRemoval(t.Context(), a, 2, false, store.HomeEntry{}))
 	w.must(w.st.ReopenWorkspace(t.Context(), a, 2))
 	w.append(a, 9)
 }
