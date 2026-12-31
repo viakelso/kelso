@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -34,13 +35,20 @@ import (
 // prefixEnrolment is that of an enrolment id, which a store's broker row has in place of a join token's.
 const prefixEnrolment = "enr_"
 
-// poolBrokerGroup is the group a store's broker is in. It is made if the workspace has none of that name.
-const poolBrokerGroup = "default"
+// poolBrokerGroups are the names of the group that a store's broker is in: the first one that is free, or whose group requires no
+// assurance. A store has none, and policy takes what the group requires for what its brokers have.
+func poolBrokerGroups(yield func(string) bool) {
+	if !yield("default") || !yield("broker-pool") {
+		return
+	}
+	for i := 2; yield(fmt.Sprintf("broker-pool-%d", i)); i++ {
+	}
+}
 
 var (
 	errNoPermit    = connect.NewError(connect.CodePermissionDenied, errors.New("no permit of the pool's present connection"))
 	errStoreGone   = connect.NewError(connect.CodePermissionDenied, errors.New("the pool doesn't hold this store any more"))
-	errStoreTaken  = errors.New("tunnelhub: another broker or store has the key")
+	errStoreTaken  = errors.New("tunnelhub: another broker or store has the key, or the store is revoked")
 	errPermitStale = errors.New("tunnelhub: a newer connection gave a permit")
 )
 
@@ -100,9 +108,22 @@ func (h *Hub) WantStore(ctx context.Context, wsp core.WorkspaceID, pool core.Bro
 	var app string
 	if err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		side, err := q.GetManagedSide(ctx, string(wsp))
-		app = side.Manager
+		if app = side.Manager; err != nil {
+			return err
+		}
+		have, err := q.StoreStandingGet(ctx, string(wsp))
+		if err != nil || len(have) == 0 {
+			return err
+		}
+		if rows, err := q.BrokerGet(ctx, string(wsp), have[0].BrokerID); err != nil {
+			return err
+		} else if len(rows) != 1 || rows[0].Status != "active" {
+			return kelso.New(problem.Conflict, "the workspace's store was revoked")
+		}
+		return nil
+	}); kelso.CodeOf(err) == problem.Conflict {
 		return err
-	}); err != nil {
+	} else if err != nil {
 		return kelso.Wrap(problem.Internal, err, "")
 	}
 	if err := h.cfg.Pools.Want(ctx, wsp, pool, app, h.cfg.Clock.Now()); err != nil {
@@ -301,7 +322,7 @@ func (l *poolLink) offered(ctx context.Context, o *brokerv1.StoreOffer) error {
 	if err != nil {
 		return err
 	}
-	der, err := h.issue(ctx, wsp, ca, brk, o.GetIdentityPub(), o.GetCsr())
+	der, err := h.issue(ctx, wsp, ca, brk, o.GetIdentityPub(), o.GetCsr(), nil)
 	if err != nil {
 		return err
 	}
@@ -345,12 +366,12 @@ func (l *poolLink) storeBroker(ctx context.Context, o *brokerv1.StoreOffer) (gro
 			return err
 		}
 		if len(bs) == 1 {
-			if group = bs[0].GroupID; bs[0].JoinTokenID != ref.GetEnrolmentId() {
+			if group = bs[0].GroupID; bs[0].JoinTokenID != ref.GetEnrolmentId() || bs[0].Status != "active" { // revoked is for good
 				return errStoreTaken
 			}
 			return nil
 		}
-		if group, err = defaultGroup(ctx, q, wsp, now); err != nil {
+		if group, err = storeGroup(ctx, q, wsp, now); err != nil {
 			return err
 		}
 		if _, err := q.BrokerInsert(ctx, store.BrokerInsertParams{WorkspaceID: wsp, ID: ref.GetBrokerId(), GroupID: group,
@@ -364,17 +385,22 @@ func (l *poolLink) storeBroker(ctx context.Context, o *brokerv1.StoreOffer) (gro
 	return group, err
 }
 
-func defaultGroup(ctx context.Context, q *store.Queries, wsp string, now time.Time) (string, error) {
-	gs, err := q.BrokerGroupGet(ctx, wsp, poolBrokerGroup)
-	if err != nil {
-		return "", err
+func storeGroup(ctx context.Context, q *store.Queries, wsp string, now time.Time) (id string, err error) {
+	for name := range poolBrokerGroups {
+		gs, err := q.BrokerGroupGet(ctx, wsp, name)
+		if err != nil {
+			return "", err
+		}
+		if len(gs) == 0 {
+			g, err := q.BrokerGroupInsert(ctx, store.BrokerGroupInsertParams{WorkspaceID: wsp, ID: ids.New(ids.PrefixBrokerGroup), Name: name,
+				Labels: json.RawMessage(`{}`), RequiredAssurance: "none", Now: now})
+			return g.ID, err
+		}
+		if gs[0].RequiredAssurance == "none" {
+			return gs[0].ID, nil
+		}
 	}
-	if len(gs) > 0 {
-		return gs[0].ID, nil
-	}
-	g, err := q.BrokerGroupInsert(ctx, store.BrokerGroupInsertParams{WorkspaceID: wsp, ID: ids.New(ids.PrefixBrokerGroup), Name: poolBrokerGroup,
-		Labels: json.RawMessage(`{}`), RequiredAssurance: "none", Now: now})
-	return g.ID, err
+	return "", nil // the names don't end
 }
 
 // stands takes over what a held store knows, and answers with everything that it has to catch up with.

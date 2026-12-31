@@ -1142,7 +1142,14 @@ a pool can be paired, and then holds nothing.
 **Pairing.** A pool will hold the accounts of many workspaces, so no workspace's admin lets one in. The gateway's operator does,
 on its host: `kelso-gateway admin broker-pools token` prints a token of its own kind, and `approve` takes the pool's id and the
 code that its host shows. The broker CA of the operator's workspace signs the pool's certificate. `revoke` ends a pool for good, and
-the tunnels of all its stores with it.
+the tunnels of all its stores with it. It also takes back a token that no pool has used, by the id that `list` shows.
+
+**A pool can always come back.** Losing it would strand the credentials of every workspace in it. So what holds for a broker that
+was off ([06](06-broker-protocol-and-grants.md#registration)) holds for a pool: its certificate, also one that has expired, gets it a
+new one and nothing else, with no limit on how long it was off. If the answer to its first join was lost, a new token of the same
+operator's workspace lets it in again with the same two keys, without a new approval (`kelso-broker pool setup --rejoin`). A pool that
+still waits for its approval keeps the token that this is for. A revoked pool stays out, and is told so. Both ways back are in the
+audit log.
 
 **One key, one role, within a workspace.** What a certificate is good for follows from the workspace whose CA signed it and from
 what the key is there: a pool, a store or a broker, never two of them. Across workspaces kelso doesn't compare: somebody can have
@@ -1160,7 +1167,9 @@ pool's setup refuses a folder with a broker's key, also one whose join isn't fin
 **Enrolling.** The gateway asks for a workspace's store. The pool answers with an offer: a random enrolment id, the store's
 public keys, and a signature by its identity key over all of that and the connection's nonce. The gateway keeps the first
 offer. The same one again gets the same binding, so a lost answer costs nothing. Other keys, another app, another
-enrolment or a replayed signature are refused. At each connection the pool offers again, unasked, every store that has no
+enrolment or a replayed signature are refused. The store becomes a broker of its workspace, in the group `default`, or in one of its own
+(`broker-pool`) where `default` requires an [assurance](06-broker-protocol-and-grants.md#attestation): nobody attested a store. A
+broker's join token never takes the place of its enrolment. At each connection the pool offers again, unasked, every store that has no
 binding yet, and names every store that is removed.
 
 **Before a store is used,** at every connection of the pool:
@@ -1184,6 +1193,10 @@ binding yet, and names every store that is removed.
   gateway stops all of them. No tunnel connects again on its own: the pool allows it only while its connection is up.
 - A store that is removed stays removed. The pool's word for it wins over any older order, and the gateway takes it over
   also when it has forgotten that it ordered it. If a backup brings the store back, the order to remove it comes again.
+- **A workspace can't get a second store yet.** Its admin may revoke the store like any broker, the operator may revoke the pool, and
+  a store's file can be lost. Each is final, and the gateway then refuses to ask for a store again. What has to come before any
+  workspace is given a store: a new one after the old one is gone, in which the accounts are connected again, while the old one
+  stays out.
 - An ordinary workspace's store hears the highest number but no order, and refuses one. The gateway doesn't order it removed
   either.
 
@@ -1238,7 +1251,9 @@ the other way round:
   store that an older register doesn't know, or takes for a new one (`pool store adopt`). None of these is offered to the gateway.
 - **A store that such a register takes for a new one can itself be lost,** with only its keys left, or its file can be half
   written. Then it isn't taken in. The host puts the right file back, or gives up what it held (`pool store reset`): the same
-  enrolment gets an empty store, and the old keys are destroyed when that store makes its own. No file goes without this command.
+  enrolment gets an empty store, and the old keys are destroyed when that store makes its own. If the identity in the store's folder
+  is missing too, nothing can go on as that enrolment: it is dropped, and the keys are destroyed at once. No file goes without this
+  command.
 - **A damaged file is one store's trouble.** The pool looks at a store's file before it opens it, because a missing page would
   end the process and with it every store.
 - **An enrolment that the gateway doesn't want is dropped only if its store was never used.** The register alone can't tell, because

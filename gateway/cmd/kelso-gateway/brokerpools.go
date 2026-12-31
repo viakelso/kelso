@@ -29,7 +29,8 @@ only pairs them.
   token       print a single-use join token and the command for the pool's host (--ttl, at most 1h; --tunnel-origin)
   list        list the pools
   approve     let in a pool that waits, with the SAS its host shows (--pool ID --sas SAS)
-  revoke      end a pool for good, with the tunnels of all its stores (--pool ID --yes)`
+  revoke      end a pool for good, with the tunnels of all its stores (--pool ID --yes), or take back a token that
+              no pool has used (--pool join_… --yes, as list shows it)`
 
 // cmdBrokerPools opens the host and runs a broker-pools subcommand.
 func cmdBrokerPools(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -44,6 +45,7 @@ func cmdBrokerPools(ctx context.Context, args []string, stdout, stderr io.Writer
 	fs.SetOutput(stderr)
 	dir := fs.String("state-dir", env("KELSO_STATE_DIR", defaultStateDir), "state directory")
 	var pool *string
+	var orToken bool // --pool may be the id of a join token
 	parse := func() error {
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
@@ -51,7 +53,7 @@ func cmdBrokerPools(ctx context.Context, args []string, stdout, stderr io.Writer
 		if fs.NArg() > 0 {
 			return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 		}
-		if pool != nil && ids.Check(ids.PrefixBroker, *pool) != nil {
+		if pool != nil && ids.Check(ids.PrefixBroker, *pool) != nil && (!orToken || ids.Check(ids.PrefixJoinToken, *pool) != nil) {
 			return errors.New("--pool must be a pool's id (brk_…), as kelso-broker pool setup printed it on its host")
 		}
 		return nil
@@ -112,7 +114,7 @@ func cmdBrokerPools(ctx context.Context, args []string, stdout, stderr io.Writer
 			return err
 		}
 	case "revoke":
-		pool = fs.String("pool", "", "the pool's id (brk_…)")
+		pool, orToken = fs.String("pool", "", "the pool's id (brk_…), or that of a token that no pool has used (join_…)"), true
 		yes := fs.Bool("yes", false, "confirm: a revoked pool can't be let in again")
 		if err := parse(); err != nil {
 			return err
@@ -121,6 +123,13 @@ func cmdBrokerPools(ctx context.Context, args []string, stdout, stderr io.Writer
 			return errors.New("a revoked pool can't be let in again, and the tunnels of all its stores end; add --yes to go on")
 		}
 		do = func(_ *host, idn *store.Identity) error {
+			if ids.Check(ids.PrefixJoinToken, *pool) == nil {
+				if err := brokerpools.New(idn).Withdraw(ctx, *pool, time.Now()); err != nil {
+					return err
+				}
+				_, err := fmt.Fprintf(stdout, "Took back join token %s. No pool can join with it.\n", *pool)
+				return err
+			}
 			if err := brokerpools.New(idn).Revoke(ctx, core.BrokerID(*pool), time.Now()); err != nil {
 				return err
 			}
@@ -155,9 +164,12 @@ func printPools(w io.Writer, pools []brokerpools.Pool) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "POOL\tSTATUS\tVERSION\tFROM\tCREATED\tCONNECTED")
 	for _, p := range pools {
-		id, connected := "(token not used yet)", "-"
-		if p.ID != nil {
+		id, connected := p.JoinTokenID, "-"
+		switch {
+		case p.ID != nil:
 			id = *p.ID
+		case p.UsedAt != nil: // a pool that has a row of its own joined again with it
+			continue
 		}
 		if p.ConnectedAt != nil {
 			connected = p.ConnectedAt.UTC().Format(time.RFC3339)

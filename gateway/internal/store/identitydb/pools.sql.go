@@ -503,3 +503,12 @@ func (q *Queries) PoolTokenUsed(ctx context.Context, now time.Time, joinTokenID 
 	_, err := q.db.Exec(ctx, poolTokenUsed, now, joinTokenID)
 	return err
 }
+
+const poolWithdraw = `-- name: PoolWithdraw :exec
+UPDATE broker_pools SET status = 'revoked' WHERE join_token_id = $1 AND status = 'invited'
+`
+
+func (q *Queries) PoolWithdraw(ctx context.Context, joinTokenID string) error {
+	_, err := q.db.Exec(ctx, poolWithdraw, joinTokenID)
+	return err
+}

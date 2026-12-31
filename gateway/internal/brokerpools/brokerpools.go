@@ -18,6 +18,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/identitydb"
+	"viakelso.com/kelso/pkg/sas"
 )
 
 // The states of a pool.
@@ -43,6 +44,12 @@ const (
 	EventApproved = "broker_pool.approved"
 	EventRevoked  = "broker_pool.revoked"
 	EventStore    = "broker_pool.store_enrolled"
+	// EventWithdrawn: a join token that no pool had used was taken back.
+	EventWithdrawn = "broker_pool.join_token_withdrawn"
+	// EventRenewedLate: a pool renewed its certificate after it had expired. An old copy of a pool's folder would come back so too.
+	EventRenewedLate = "broker_pool.renewed_after_expiry"
+	// EventRejoined: an active pool joined again with a new token.
+	EventRejoined = "broker_pool.rejoined"
 )
 
 // Pool and Store are the rows.
@@ -147,7 +154,7 @@ func (r *Records) Approve(ctx context.Context, id core.BrokerID, code string, no
 		switch {
 		case p.Status == Revoked:
 			return kelso.New(problem.InvalidInput, "the pool is revoked")
-		case p.Sas == nil || subtle.ConstantTimeCompare([]byte(*p.Sas), []byte(code)) != 1:
+		case p.Sas == nil || !sas.Equal(*p.Sas, code):
 			return kelso.New(problem.InvalidInput, "the code isn't the one that the pool's host shows; don't approve it")
 		case p.Status == Active:
 			return nil
@@ -167,6 +174,27 @@ func (r *Records) Revoke(ctx context.Context, id core.BrokerID, now time.Time) e
 		}
 		return audited(ctx, q, core.WorkspaceID(p.WorkspaceID), core.AuditAdmin, EventRevoked, now, map[string]any{"pool": string(id), "via": "host"})
 	})
+}
+
+// Withdraw takes back a join token that no pool has used.
+func (r *Records) Withdraw(ctx context.Context, tokenID string, now time.Time) error {
+	return internalUnless(r.db.WithIdentity(ctx, func(q *identitydb.Queries) error {
+		rows, err := q.PoolOfToken(ctx, tokenID)
+		switch {
+		case err != nil:
+			return err
+		case len(rows) != 1:
+			return kelso.New(problem.NotFound, "a broker pool's join token")
+		case rows[0].ID != nil || rows[0].UsedAt != nil:
+			return kelso.New(problem.InvalidInput, "a pool joined with this token; revoke the pool by its own id")
+		case rows[0].Status == Revoked:
+			return nil
+		}
+		if err := q.PoolWithdraw(ctx, tokenID); err != nil {
+			return err
+		}
+		return audited(ctx, q, core.WorkspaceID(rows[0].WorkspaceID), core.AuditAdmin, EventWithdrawn, now, map[string]any{"join_token": tokenID, "via": "host"})
+	}))
 }
 
 func (r *Records) change(ctx context.Context, id core.BrokerID, fn func(q *identitydb.Queries, p Pool) error) error {
@@ -190,9 +218,12 @@ type Registration struct {
 	ID                          core.BrokerID
 	IdentityPub, SealingPub     []byte
 	SAS, Version, From          string
+	Proved                      bool // the caller has the identity key
 }
 
-// Register binds the token to the first key that uses it, and returns the pool's state. The same key asks until it is approved.
+// Register binds the token to the first key that uses it, and returns the pool's state. The same key asks until it is approved. A
+// pool that is active already is let in with a new token of its home too, if it has the same keys: the operator approved those.
+// Without that nobody could reach what its stores hold any more, once the answer to its first join was lost.
 func (r *Records) Register(ctx context.Context, m Registration, now time.Time) (status string, err error) {
 	err = r.db.WithIdentityFor(ctx, m.Home, func(q *identitydb.Queries) error {
 		rows, err := q.PoolOfToken(ctx, m.TokenID)
@@ -222,10 +253,22 @@ func (r *Records) Register(ctx context.Context, m Registration, now time.Time) (
 			status = p.Status
 			return nil
 		}
-		if others, err := q.PoolGet(ctx, string(m.ID)); err != nil {
+		others, err := q.PoolLock(ctx, string(m.ID)) // it joined with another token
+		if err != nil {
 			return err
-		} else if len(others) > 0 {
-			return ErrRefused // the key has joined with another token
+		}
+		if len(others) > 0 {
+			o := others[0]
+			switch {
+			case !m.Proved || o.WorkspaceID != string(m.Home) || subtle.ConstantTimeCompare(o.SealingPub, m.SealingPub) != 1:
+				return ErrRefused
+			case o.Status == Revoked:
+				return ErrRevoked
+			case o.Status != Active: // it waits with the token that its approval is for
+				return ErrRefused
+			}
+			status = Active
+			return nil
 		}
 		status = Pending
 		return q.PoolRegister(ctx, identitydb.PoolRegisterParams{ID: string(m.ID), IdentityPub: m.IdentityPub, SealingPub: m.SealingPub,
@@ -234,14 +277,43 @@ func (r *Records) Register(ctx context.Context, m Registration, now time.Time) (
 	return status, err
 }
 
-// TokenUsed ends a join token, whose pool has its certificate.
-func (r *Records) TokenUsed(ctx context.Context, home core.WorkspaceID, tokenID string, now time.Time) error {
-	return r.db.WithIdentityFor(ctx, home, func(q *identitydb.Queries) error { return q.PoolTokenUsed(ctx, now, tokenID) })
+// TokenUsed ends the join token with which the pool got a certificate. ErrRefused: it was used meanwhile.
+func (r *Records) TokenUsed(ctx context.Context, home core.WorkspaceID, tokenID string, id core.BrokerID, now time.Time) error {
+	return r.db.WithIdentityFor(ctx, home, func(q *identitydb.Queries) error {
+		rows, err := q.PoolOfToken(ctx, tokenID)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 || rows[0].UsedAt != nil || rows[0].Status == Revoked {
+			return ErrRefused
+		}
+		if err := q.PoolTokenUsed(ctx, now, tokenID); err != nil {
+			return err
+		}
+		if rows[0].ID != nil {
+			return nil
+		}
+		return audited(ctx, q, home, core.AuditAdmin, EventRejoined, now, map[string]any{"pool": string(id), "join_token": tokenID})
+	})
 }
 
-// CertificateIssued notes until when the pool's newest certificate is good.
-func (r *Records) CertificateIssued(ctx context.Context, home core.WorkspaceID, id core.BrokerID, notAfter time.Time) error {
-	return r.db.WithIdentityFor(ctx, home, func(q *identitydb.Queries) error { return q.PoolCertificateIssued(ctx, notAfter, string(id)) })
+// CertificateIssued notes until when the pool's newest certificate is good. expired is when the one ended that it was renewed with,
+// nil unless it had ended. That is logged once: a pool that can't take the answer asks again and again.
+func (r *Records) CertificateIssued(ctx context.Context, home core.WorkspaceID, id core.BrokerID, notAfter time.Time, expired *time.Time, now time.Time) error {
+	return r.db.WithIdentityFor(ctx, home, func(q *identitydb.Queries) error {
+		rows, err := q.PoolLock(ctx, string(id))
+		if err != nil {
+			return err
+		}
+		if err := q.PoolCertificateIssued(ctx, notAfter, string(id)); err != nil {
+			return err
+		}
+		if expired == nil || len(rows) != 1 || rows[0].CertNotAfter != nil && rows[0].CertNotAfter.After(now) {
+			return nil
+		}
+		return audited(ctx, q, home, core.AuditAdmin, EventRenewedLate, now, map[string]any{"pool": string(id),
+			"expired_at": expired.UTC().Format(time.RFC3339)})
+	})
 }
 
 // Connected begins a connection of an active pool, and returns its epoch.

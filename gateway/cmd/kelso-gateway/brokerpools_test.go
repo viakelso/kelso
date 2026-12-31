@@ -45,6 +45,16 @@ func TestBrokerPoolCommands(t *testing.T) {
 		}
 	}
 
+	// A token that nobody used can be taken back by the id that the list shows.
+	spare, _ := tunnelhub.ParseJoinToken(regexp.MustCompile(`kelso_join_\S+`).FindString(cli(t, "admin", "broker-pools", "token")))
+	if out := cli(t, "admin", "broker-pools", "list"); !strings.Contains(out, spare.ID) || strings.Contains(out, spare.Secret) {
+		t.Fatalf("list: want the unused token by its id, without its secret\n%s", out)
+	}
+	if out := cli(t, "admin", "broker-pools", "revoke", "--pool", spare.ID, "--yes"); !strings.Contains(out, spare.ID) {
+		t.Fatalf("revoke:\n%s", out)
+	}
+	refused("--pool", "approve", "--pool", spare.ID, "--sas", "x")
+
 	// The pool joins. Its frames are tested in internal/tunnelhub.
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -82,9 +92,9 @@ func TestBrokerPoolCommands(t *testing.T) {
 		t.Fatalf("list:\n%s", out)
 	}
 	refused("revoked", "approve", "--pool", id, "--sas", code)
-	for _, event := range []string{brokerpools.EventToken, brokerpools.EventApproved, brokerpools.EventRevoked} {
-		if n := fix.Count(`SELECT count(*) FROM audit_entries WHERE entry->>'event' = $1 AND convert_from(content, 'UTF8')::jsonb->>'via' = 'host'`, event); n != 1 {
-			t.Errorf("%d entries of %s, want 1", n, event)
+	for event, want := range map[string]int{brokerpools.EventToken: 2, brokerpools.EventWithdrawn: 1, brokerpools.EventApproved: 1, brokerpools.EventRevoked: 1} {
+		if n := fix.Count(`SELECT count(*) FROM audit_entries WHERE entry->>'event' = $1 AND convert_from(content, 'UTF8')::jsonb->>'via' = 'host'`, event); n != want {
+			t.Errorf("%d entries of %s, want %d", n, event, want)
 		}
 	}
 }

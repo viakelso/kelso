@@ -504,7 +504,7 @@ expires meanwhile, and what brings it back:
 
 | What | Lives for | Afterwards |
 |---|---|---|
-| A broker's certificate | 24 hours | [renews itself](06-broker-protocol-and-grants.md#registration) when the broker is back |
+| The certificate of a broker, of a [broker pool](37-managed-workspaces.md#pool-and-gateway) and of its stores | 24 hours | [renews itself](06-broker-protocol-and-grants.md#registration) when the broker is back |
 | The grant key, with which the gateway signs what a broker may do | 30 days, then 7 more beside its successor | if gateway and broker were off together: changes at the start, and the broker follows by itself. A broker that was away **alone** for more than 37 days can miss a change; it then connects but refuses every call (`unknown_kid`). Run a new join command from the admin on its host with `--rejoin` added: it keeps its connections and credentials. Don't revoke it |
 | The gateway's identity binding | 7 days | signed again before the gateway serves |
 | The gateway's own TLS certificate | your certificate's life; 397 days for one the installer made | nothing renews it while kelso is off. Renew yours, or run the installer again ([deploy/README.md](../../deploy/README.md)). A broker that joined with `--binding-only` connects also with an expired one, browsers don't |

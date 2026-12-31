@@ -600,6 +600,55 @@ func TestAnOlderRegisterDoesNotDropAStoreInUse(t *testing.T) {
 	}
 }
 
+// A store's folder tells which workspace and which pool it is of. The host's commands take in no other one's, whatever is in it.
+func TestAFolderOfAnotherWorkspaceOrPoolIsNotTakenIn(t *testing.T) {
+	r := newRig(t)
+	c := r.start()
+	c.inUse(workspaceA)
+	c.signIn(workspaceA)
+	c.stop()
+	for name, damage := range map[string]func(r *rig){
+		"another workspace's": func(r *rig) {
+			if err := os.CopyFS(r.folder(workspaceB), os.DirFS(r.folder(workspaceA))); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"another pool's": func(r *rig) {
+			if err := os.CopyFS(r.folder(workspaceB), os.DirFS(r.folder(workspaceA))); err != nil {
+				t.Fatal(err)
+			}
+			var n enrolmentNote
+			path := filepath.Join(r.folder(workspaceB), enrolmentFile)
+			if err := readJSON(path, &n); err != nil {
+				t.Fatal(err)
+			}
+			n.Workspace, n.Pool = workspaceB, "brk_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+			if err := writeJSON(path, n); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := r.copied()
+			r.t = t
+			damage(r)
+			files := r.list(filepath.Join(storesDir, workspaceB))
+			c := r.start()
+			for what, do := range map[string]func(context.Context, string) error{"adopt": c.p.Adopt, "reset": c.p.Reset} {
+				if err := do(context.Background(), workspaceB); !errors.Is(err, errFiles) || !strings.Contains(err.Error(), "another workspace's or another pool's") {
+					t.Errorf("%s: %v, want it refused as another's", what, err)
+				}
+			}
+			if got := r.list(filepath.Join(storesDir, workspaceB)); !slices.Equal(got, files) {
+				t.Errorf("files %v, want %v", got, files)
+			}
+			if s := c.settled(workspaceB); s.Workspace != "" && s.State == "bound" {
+				t.Errorf("%+v, want no such store", s)
+			}
+		})
+	}
+}
+
 // beginsAnew resets the store of an offer, and uses it.
 func (c *peer) beginsAnew(was *brokerv1.StoreOffer) {
 	c.t.Helper()
@@ -1240,6 +1289,64 @@ func TestHostRemovesADamagedCredential(t *testing.T) {
 	if c.opens(workspaceA) {
 		t.Error("the credential is still there")
 	}
+}
+
+// A pool that was off for longer than its certificate lives renews it before it connects. Nobody has to join it again.
+func TestPoolComesBackAfterItsCertificateExpired(t *testing.T) {
+	r := newRig(t)
+	r.f.CertLife = time.Second
+	g := r.f.PoolGateway(t)
+	res, err := (&tunnel.Join{Gateway: &tunnel.Gateway{URL: g.URL, GID: g.Identity, RootCAs: g.RootCAs}, ID: r.id, Token: g.Token,
+		TrustBundleHash: g.TrustBundleHash, Version: "0.0.0-test", Pool: true}).Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.join, r.f.CertLife = res, time.Hour
+	c := r.start()
+	certs := c.p.c.Certificates
+	time.Sleep(time.Until(certs.NotAfter()) + 10*time.Millisecond)
+	if !certs.Expired() {
+		t.Fatal("the certificate is still good")
+	}
+	c.p.c.Gateway.Certificate = certs.Current
+	ctx, end := context.WithCancel(context.Background())
+	defer end()
+	ended := make(chan bool, 1)
+	go func() {
+		welcomed, _ := c.p.connect(ctx) // the test ends it
+		ended <- welcomed
+	}()
+	for limit := time.Now().Add(20 * time.Second); certs.Expired() || !connected(c.p); time.Sleep(10 * time.Millisecond) {
+		select {
+		case <-ended:
+			t.Fatal("the pool didn't connect")
+		default:
+		}
+		if time.Now().After(limit) {
+			t.Fatalf("not connected; the certificate has expired: %t", certs.Expired())
+		}
+	}
+	end()
+	if !<-ended {
+		t.Error("the gateway didn't welcome the pool")
+	}
+}
+
+// A revoked pool has nothing to gain from a broker's way out, which would cost what it holds.
+func TestARevokedPoolSaysSo(t *testing.T) {
+	r := newRig(t)
+	c := r.start()
+	c.p.c.Gateway.Certificate = c.p.c.Certificates.Current
+	r.f.Revoke(r.id.BrokerID())
+	if err := c.p.c.Certificates.Renew(context.Background(), c.p.c.Gateway); !errors.Is(err, tunnel.ErrPoolRevoked) {
+		t.Errorf("the renewal: %v", err)
+	}
+}
+
+func connected(p *Pool) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.link != nil && p.link.stream != nil
 }
 
 // The service that renews a broker's certificate doesn't take a pool's.

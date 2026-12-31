@@ -170,6 +170,7 @@ type Querier interface {
 	// What the pool is still to be asked for.
 	PoolStoresOpen(ctx context.Context, poolID string) ([]PoolStore, error)
 	PoolTokenUsed(ctx context.Context, now time.Time, joinTokenID string) error
+	PoolWithdraw(ctx context.Context, joinTokenID string) error
 	// Stores the sign counter of a verified assertion. The counter must increase (or stay 0 for authenticators that
 	// don't count), so two concurrent uses of one assertion can't both pass. The backup state follows the authenticator.
 	RecordAccountPasskeyUse(ctx context.Context, signCount int64, backupState bool, now time.Time, iD string) (string, error)

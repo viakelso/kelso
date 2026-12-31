@@ -179,7 +179,7 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 		if err != nil {
 			_, _ = fmt.Fprintf(stdout, "The gateway refused the earlier join (%v); joining with the new token.\n\n", err)
 			if tunnel.Revoked(err) {
-				if id, err = replaceIdentity(dir, joined, stdout); err != nil {
+				if id, err = replaceIdentity(dir, joined, in.Pool, stdout); err != nil {
 					return err
 				}
 			}
@@ -191,10 +191,15 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 		}
 		res, err = attempt(id, fresh)
 		if err != nil && tunnel.Revoked(err) {
-			if id, err = replaceIdentity(dir, joined, stdout); err != nil {
+			if id, err = replaceIdentity(dir, joined, in.Pool, stdout); err != nil {
 				return err
 			}
 			res, err = attempt(id, fresh)
+		}
+		if err != nil && tunnel.Denied(err) && in.Pool {
+			return fmt.Errorf("%w\nCheck that the join token is new and unused, and from the gateway this pool %s was paired with "+
+				"(kelso-gateway admin broker-pools list). Don't revoke a pool that has stores: it stays revoked, and their accounts "+
+				"would have to be connected again", err, id.BrokerID())
 		}
 		if err != nil && tunnel.Denied(err) {
 			if joined { // an active broker joins again with any token, and revoking it would cost its accounts
@@ -324,7 +329,10 @@ func savePendingJoin(dir string, p pendingJoin) error {
 // replaceIdentity sets aside an identity the gateway revoked before it ever joined, so the join can start again with
 // a new one; the admin then approves a new broker with a new SAS. A broker that has joined keeps its identity: an
 // admin revoked it on purpose.
-func replaceIdentity(dir string, joined bool, stdout io.Writer) (*tunnel.Identity, error) {
+func replaceIdentity(dir string, joined, pool bool, stdout io.Writer) (*tunnel.Identity, error) {
+	if joined && pool {
+		return nil, tunnel.ErrPoolRevoked
+	}
 	if joined {
 		return nil, tunnel.ErrRevoked
 	}

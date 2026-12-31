@@ -315,9 +315,6 @@ func TestAKeyIsAPoolsOrABrokers(t *testing.T) {
 	if _, err := p.client(nil).Register(p.ctx, connect.NewRequest(pool.registerRequest(t, p.token(t, false)))); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Errorf("a pool's key joins as a broker: %v", err)
 	}
-	if _, err := p.registerPool(pool, p.token(t, true)); connect.CodeOf(err) != connect.CodePermissionDenied {
-		t.Errorf("a pool's key joins with a second token: %v", err)
-	}
 	broker := newBroker(t)
 	p.join(broker)
 	if _, err := p.registerPool(broker, p.token(t, true)); connect.CodeOf(err) != connect.CodePermissionDenied {
@@ -465,9 +462,9 @@ func TestApprovingAPool(t *testing.T) {
 	if err := p.pools().Approve(p.ctx, "brk_aaaaaaaaaaaaaaaaaaaaaaaaaa", res.GetSas(), time.Now()); kelso.CodeOf(err) != problem.NotFound {
 		t.Errorf("an unknown pool: %v", err)
 	}
-	for range 2 {
-		if err := p.pools().Approve(p.ctx, b.id, res.GetSas(), time.Now()); err != nil {
-			t.Fatal(err)
+	for _, code := range []string{strings.ToLower(res.GetSas()), " " + strings.ReplaceAll(res.GetSas(), "-", " ")} { // as somebody types it
+		if err := p.pools().Approve(p.ctx, b.id, code, time.Now()); err != nil {
+			t.Fatalf("approving with %q: %v", code, err)
 		}
 	}
 	if res, err = p.registerPool(b, token); err != nil || len(res.GetCertificate()) == 0 {

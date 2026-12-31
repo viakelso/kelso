@@ -87,7 +87,7 @@ func (h *Hub) registerPool(ctx context.Context, m *brokerv1.RegisterRequest, r p
 	}
 	now := h.cfg.Clock.Now()
 	status, err := h.cfg.Pools.Register(ctx, brokerpools.Registration{Home: r.home, TokenID: r.tok.ID, SecretHash: SecretHash(r.tok.Secret),
-		TrustBundleHash: r.bundleHash, ID: r.id, IdentityPub: m.GetIdentityPub(), SealingPub: m.GetSealingPub(), SAS: r.sas,
+		TrustBundleHash: r.bundleHash, ID: r.id, IdentityPub: m.GetIdentityPub(), SealingPub: m.GetSealingPub(), SAS: r.sas, Proved: ownsIdentity(m.GetCsr(), m.GetIdentityPub()),
 		Version: trim(m.GetVersion(), 64), From: addrText(r.from)}, now)
 	switch {
 	case errors.Is(err, brokerpools.ErrRevoked) && ownsIdentity(m.GetCsr(), m.GetIdentityPub()):
@@ -111,7 +111,10 @@ func (h *Hub) registerPool(ctx context.Context, m *brokerv1.RegisterRequest, r p
 	if err != nil {
 		return nil, err
 	}
-	if err := h.cfg.Pools.TokenUsed(ctx, r.home, r.tok.ID, now); err != nil {
+	switch err := h.cfg.Pools.TokenUsed(ctx, r.home, r.tok.ID, r.id, now); {
+	case errors.Is(err, brokerpools.ErrRefused):
+		return nil, denied
+	case err != nil:
 		return nil, failed
 	}
 	if err := h.cfg.Locators.DropLocator(ctx, store.LocatorJoinToken, r.tok.ID, r.home); err != nil {
@@ -137,19 +140,23 @@ func (h *Hub) issuePool(ctx context.Context, p peer, identityPub ed25519.PublicK
 	if err != nil {
 		return nil, errStore
 	}
-	der, notAfter, err := c.issue(csr, p.brk, identityPub, h.cfg.Clock.Now())
+	der, notAfter, err := c.issue(csr, p.brk, identityPub, h.cfg.Clock.Now(), h.trust.certLife)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("csr"))
 	}
-	if err := h.cfg.Pools.CertificateIssued(ctx, p.wsp, p.brk, notAfter); err != nil {
+	var expired *time.Time
+	if p.late {
+		expired = &p.cert.NotAfter
+	}
+	if err := h.cfg.Pools.CertificateIssued(ctx, p.wsp, p.brk, notAfter, expired, h.cfg.Clock.Now()); err != nil {
 		return nil, errStore
 	}
 	return der, nil
 }
 
 // poolPeer returns the pool of the request's client certificate.
-func (h *Hub) poolPeer(ctx context.Context) (peer, *brokerpools.Pool, error) {
-	p, err := h.peerBroker(ctx)
+func (h *Hub) poolPeer(ctx context.Context, d inDate) (peer, *brokerpools.Pool, error) {
+	p, err := h.peerBroker(ctx, d)
 	if err != nil {
 		return p, nil, err
 	}
@@ -160,21 +167,29 @@ func (h *Hub) poolPeer(ctx context.Context) (peer, *brokerpools.Pool, error) {
 	switch {
 	case err != nil:
 		return p, nil, errStore
-	case row == nil || row.Status != brokerpools.Active || row.WorkspaceID != string(p.wsp):
+	case row == nil || row.WorkspaceID != string(p.wsp):
+		return p, nil, errPoolGone
+	case row.Status == brokerpools.Revoked:
+		return p, nil, errPoolRevoked
+	case row.Status != brokerpools.Active:
 		return p, nil, errPoolGone
 	}
 	return p, row, nil
 }
 
-var errPoolGone = connect.NewError(connect.CodePermissionDenied, errors.New("not an active broker pool"))
+var (
+	errPoolGone    = connect.NewError(connect.CodePermissionDenied, errors.New("not an active broker pool"))
+	errPoolRevoked = connect.NewError(connect.CodePermissionDenied, errors.New(RevokedMessage))
+)
 
 type poolService struct{ h *Hub }
 
 type poolStream = connect.BidiStream[brokerv1.PoolFrame, brokerv1.PoolGatewayFrame]
 
-// RenewCertificate issues a fresh certificate to a pool.
+// RenewCertificate issues a fresh certificate to a pool. As for a broker, and here alone, the old one may have expired: otherwise
+// a pool that was off for longer than a day would take the credentials of all its workspaces with it.
 func (s *poolService) RenewCertificate(ctx context.Context, req *connect.Request[brokerv1.RenewCertificateRequest]) (*connect.Response[brokerv1.RenewCertificateResult], error) {
-	p, row, err := s.h.poolPeer(ctx)
+	p, row, err := s.h.poolPeer(ctx, expiredToo)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +203,7 @@ func (s *poolService) RenewCertificate(ctx context.Context, req *connect.Request
 // Connect runs one connection of a pool.
 func (s *poolService) Connect(ctx context.Context, stream *poolStream) error {
 	h := s.h
-	p, _, err := h.poolPeer(ctx)
+	p, _, err := h.poolPeer(ctx, onlyInDate)
 	if err != nil {
 		return err
 	}

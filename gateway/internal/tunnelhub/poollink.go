@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"sync"
 	"time"
 
@@ -29,7 +28,8 @@ const poolStepTime = 10 * time.Second
 const poolStepSize = 1 << 10
 
 // poolLink is one connection of a pool. Its frames are handled in turn, so that the answers about a store come in the order of
-// what the pool said about it. What fails for one store is tried again later and holds up no other.
+// what the pool said about it. What fails for one store is tried again later. Meanwhile the others go on, but a step that waits, for a
+// lock say, holds them up for as long as it may take (poolStepTime).
 type poolLink struct {
 	h       *Hub
 	p       peer
@@ -324,16 +324,16 @@ func (l *poolLink) forget(wsp string) {
 	}
 }
 
+// retry does the step that has been due for longest, and no second one: before that handle sees whether it is time to look.
 func (l *poolLink) retry() {
-	var due []string
-	for wsp, s := range l.again {
-		if !time.Now().Before(s.at) {
-			due = append(due, wsp)
+	var wsp string
+	at := time.Now()
+	for w, s := range l.again {
+		if s.at.Before(at) {
+			wsp, at = w, s.at
 		}
 	}
-	slices.Sort(due)
-	for _, wsp := range due {
-		s := l.again[wsp]
+	if s, ok := l.again[wsp]; ok {
 		_ = l.try(wsp, s.size, s.do)
 	}
 }

@@ -417,6 +417,17 @@ func TestPoolSetup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	id, err := tunnel.LoadIdentity(filepath.Join(h.dir, identityFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Revoke(id.BrokerID())
+	if err := setup("--rejoin"); err == nil || !strings.Contains(err.Error(), tunnel.ErrPoolRevoked.Error()) {
+		t.Errorf("a revoked pool: %v", err)
+	}
+	if !bytes.Equal(keyring, read(keyringFile)) {
+		t.Error("the refused setup changed the keys")
+	}
 }
 
 func TestBrokersFolderNeverBecomesAPools(t *testing.T) {

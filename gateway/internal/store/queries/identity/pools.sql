@@ -13,6 +13,9 @@ UPDATE broker_pools SET status = 'pending', id = @id::text, identity_pub = @iden
                         sas = @sas::text, version = @version, registered_from = @registered_from
 WHERE join_token_id = @join_token_id AND status = 'invited';
 
+-- name: PoolWithdraw :exec
+UPDATE broker_pools SET status = 'revoked' WHERE join_token_id = @join_token_id AND status = 'invited';
+
 -- name: PoolTokenUsed :exec
 UPDATE broker_pools SET used_at = @now::timestamptz WHERE join_token_id = @join_token_id;
 
