@@ -610,25 +610,64 @@ func TestARecordHasLimitedTime(t *testing.T) {
 	w.recovers(g, 0)
 }
 
-// stubborn is the body of a trigger that takes two seconds, however often it is cancelled.
-const stubborn = `DECLARE over timestamptz := clock_timestamp() + interval ''2 s''; BEGIN
-	WHILE clock_timestamp() < over LOOP
-		BEGIN PERFORM pg_sleep(0.1); EXCEPTION WHEN query_canceled THEN NULL; END;
-	END LOOP; RETURN NEW; END`
+// stall holds what starts the trigger, `CREATE TRIGGER stall …` or a like constraint trigger, in the database until it is
+// let go, however often it is cancelled. So a test waits for what happens, and no time has to be long enough for it.
+func (w *world) stall(trigger string) (reached, letGo func()) {
+	w.t.Helper()
+	w.fix.Exec(`CREATE TABLE gate (opened boolean)`)
+	// Its lock is what others can see of a transaction that isn't committed.
+	w.fix.Exec(`CREATE FUNCTION stall() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS 'BEGIN
+		PERFORM pg_advisory_xact_lock_shared(''gate''::regclass::oid::bigint);
+		WHILE NOT EXISTS (SELECT 1 FROM gate) LOOP
+			BEGIN PERFORM pg_sleep(0.02); EXCEPTION WHEN query_canceled THEN NULL; END;
+		END LOOP; RETURN NEW; END'`)
+	w.fix.Exec(trigger)
+	letGo = sync.OnceFunc(func() { w.fix.Exec(`INSERT INTO gate VALUES (true)`) })
+	w.t.Cleanup(letGo)
+	return func() {
+		w.t.Helper()
+		w.until("nothing waits at the gate", func() bool {
+			return w.fix.Count(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = 'gate'::regclass::oid`) > 0
+		})
+	}, letGo
+}
+
+// until waits for what must happen. Its limit only ends a test that has failed.
+func (w *world) until(otherwise string, done func() bool) {
+	w.t.Helper()
+	for end := time.Now().Add(2 * time.Minute); !done(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			w.t.Fatal(otherwise)
+		}
+	}
+}
+
+// givenUp starts r, whose caller goes away once the start is held in the database.
+func (w *world) givenUp(r *callstart.Record, reached func()) {
+	w.t.Helper()
+	ctx, leave := context.WithCancel(w.ctx)
+	defer leave()
+	answer := make(chan error, 1)
+	go func() { answer <- r.Grant(ctx, "brk_a", []byte("one")) }()
+	reached()
+	leave()
+	if err := <-answer; err == nil {
+		w.t.Fatal("the start was answered")
+	}
+}
+
+// never is a Config.Wait that doesn't run out in a test.
+const never = time.Hour
 
 // The commit of a first record may come through after the gateway stopped waiting for it and ended the call. The request
 // wasn't sent, so the record goes, and the call isn't entered a second time, whichever gateway finds it.
 func TestALateCommitLeavesNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	g, b := w.gatewayWith(300*time.Millisecond, 0), w.gateway()
-	w.fix.Exec(`CREATE FUNCTION late() RETURNS trigger LANGUAGE plpgsql AS
-		'` + stubborn + `'`)
-	w.fix.Exec(`CREATE CONSTRAINT TRIGGER late AFTER INSERT ON call_starts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION late()`)
+	g, b := w.gatewayWith(never, never), w.gateway()
+	reached, letGo := w.stall(`CREATE CONSTRAINT TRIGGER stall AFTER INSERT ON call_starts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION stall()`)
 	r := g.Open(w.call("call_a"))
-	if err := r.Grant(w.ctx, "brk_a", []byte("one")); err == nil {
-		t.Fatal("the commit was answered")
-	}
+	w.givenUp(r, reached)
 	if err := w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
 		if own, err := r.EndIn(w.ctx, q); err != nil || !own {
 			t.Errorf("the end isn't its own: %v", err)
@@ -643,12 +682,9 @@ func TestALateCommitLeavesNothing(t *testing.T) {
 	if n, err := g.Recover(w.ctx, w.wsp); err == nil || n != 0 || w.rows() != 0 {
 		t.Fatalf("while the commit is under way: %d (%v), %d records", n, err, w.rows())
 	}
-	for end := time.Now().Add(20 * time.Second); w.rows() == 0; time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal("the commit never came through")
-		}
-	}
-	w.fix.Exec(`DROP TRIGGER late ON call_starts`)
+	letGo()
+	w.until("the commit never came through", func() bool { return w.rows() > 0 })
+	w.fix.Exec(`DROP TRIGGER stall ON call_starts`)
 	w.fix.Exec(`CREATE TABLE kept AS SELECT * FROM call_starts`)
 	if n, err := g.Recover(w.ctx, w.wsp); err != nil || n != 0 || w.rows() != 0 {
 		t.Fatalf("its own gateway: %d (%v), %d records", n, err, w.rows())
@@ -769,30 +805,22 @@ func TestRecoveryGoesOnWhereItEnded(t *testing.T) {
 func TestAStartThatStillWaitsIsNotForgotten(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	g := w.gateway()
-	w.fix.Exec(`CREATE FUNCTION stall() RETURNS trigger LANGUAGE plpgsql AS
-		'` + stubborn + `'`)
-	w.fix.Exec(`CREATE TRIGGER stall BEFORE INSERT ON call_starts FOR EACH ROW EXECUTE FUNCTION stall()`)
-	gone, cancel := context.WithTimeout(w.ctx, 700*time.Millisecond)
-	defer cancel()
+	g := w.gatewayWith(never, never)
+	reached, letGo := w.stall(`CREATE TRIGGER stall BEFORE INSERT ON call_starts FOR EACH ROW EXECUTE FUNCTION stall()`)
 	r := g.Open(w.call("call_a"))
-	if err := r.Grant(gone, "brk_a", []byte("one")); err == nil {
-		t.Fatal("the start was answered")
-	}
+	w.givenUp(r, reached)
 	if !w.end(r, nil) {
 		t.Fatal("the end isn't its own")
 	}
 	r.Ended()
 	r.Close()
+	// The recovery passes; the start is in the old function already.
 	w.fix.Exec(`CREATE OR REPLACE FUNCTION stall() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'`)
 	if n, err := g.Recover(w.ctx, w.wsp); err != nil || n != 0 {
 		t.Fatalf("while it waits: %d %v", n, err)
 	}
-	for end := time.Now().Add(20 * time.Second); w.rows() == 0; time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal("it was never committed")
-		}
-	}
+	letGo()
+	w.until("it was never committed", func() bool { return w.rows() > 0 })
 	if n, err := g.Recover(w.ctx, w.wsp); err != nil || n != 0 || w.rows() != 0 {
 		t.Errorf("%d (%v), %d records", n, err, w.rows())
 	}
