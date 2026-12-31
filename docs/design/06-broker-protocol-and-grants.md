@@ -967,7 +967,8 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
     reported last. An older one is dropped: the report of the newer change asks again. Every answer that changes the
     record is audited ([12](12-audit-log.md)). A connection the gateway didn't have becomes pending, as one a report adds,
     with its id as the label: the answer has no label, and an admin picks one at adoption. One whose owner is no user of
-    the workspace is refused, and that session doesn't ask for the same record again.
+    the workspace is refused, and so is any while the workspace is being deleted. That session doesn't ask for the same
+    record again; the broker's next one does.
   - **What an answer lacks.** It is the record alone. The scopes come with the next report. The account's label, kind and
     context, and the mark that its token administers the service, come back when the broker probes the account again: with
     a new credential or sign-in, or with **Check now** once the connection is adopted. Until then the kind counts as
