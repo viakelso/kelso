@@ -347,8 +347,8 @@ func (s *Service) accept(ctx context.Context, wsp core.WorkspaceID, open func(ct
 			// Active, or disabled: another invite never steps around a disable.
 			return kelso.New(problem.Conflict, "this account is a member of the workspace already")
 		}
-		// An admin invite made while the two-person rule held nothing joins as admin only while it still does: the rule
-		// is checked again here.
+		// An invite above member made while the two-person rule held nothing joins only while it still does: the rule is
+		// checked again here.
 		if err := s.joinGated(ctx, q, core.Principal{Workspace: wsp}, []string{inv.role}); err != nil {
 			return err
 		}

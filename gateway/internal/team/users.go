@@ -454,13 +454,13 @@ func (s *Service) Update(ctx context.Context, p core.Principal, id core.UserID, 
 				return err
 			}
 		}
-		// Disabling another owner or admin is held under the two-person rule, and so is re-enabling one (one more
-		// person to ask, like giving admin); nothing of the request is made then.
-		if status != nil && *status != target.status && target.manager() && id != c.id {
-			change := MemberDisable
-			if *status == core.UserActive {
-				change = MemberEnable
-			}
+		// Disabling another owner or admin is held under the two-person rule, and so is re-enabling anybody with more than
+		// the member role, which is like giving it; nothing of the request is made then.
+		change, covered := MemberDisable, target.manager()
+		if status != nil && *status == core.UserActive {
+			change, covered = MemberEnable, slices.ContainsFunc(target.roles, aboveMember)
+		}
+		if status != nil && *status != target.status && covered && id != c.id {
 			if held, err = s.gated(ctx, q, p, MemberChange{Change: change, User: id}); err != nil || held != nil {
 				return err
 			}

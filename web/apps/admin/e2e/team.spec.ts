@@ -34,6 +34,7 @@ test("an owner sees the members with their roles, and the team pages are axe cle
 });
 
 test("an invite link is shown once, carries the token in its fragment, and can be revoked", async ({ signedIn: page, mockLog }) => {
+  await team(page, { twoPerson: "off" });
   await go(page, "/team/invites");
   await page.getByLabel("Role").selectOption("approver");
   await page.getByRole("button", { name: "Create invite link" }).click();
@@ -54,6 +55,18 @@ test("an invite link is shown once, carries the token in its fragment, and can b
   await expect(page.getByTestId("invites")).not.toContainText(token);
   await open.getByRole("button", { name: /Revoke/ }).click();
   await expect(page.getByTestId("invite").filter({ hasText: "approver" }).first()).toContainText("Revoked");
+});
+
+test("while the two-person rule holds, everybody joins as a member and a role of one's own waits for a second person", async ({ signedIn: page }) => {
+  await go(page, "/team/invites");
+  const role = page.getByLabel("Role");
+  await expect(role.locator("option:not([disabled])")).toHaveText(["member"]);
+  await expect(role).toHaveValue("member");
+  await go(page, "/team");
+  await page.getByTestId("team-member").filter({ hasText: "Owner" }).first().getByRole("button", { name: /Manage/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Give approver" }).click();
+  await confirmStepUp(page, /Give .* the role approver/);
+  await expect(page.getByTestId("held")).toContainText("Held for a second owner or admin");
 });
 
 test("inviting somebody says which connections they can't use because they are personal", async ({ signedIn: page }) => {
