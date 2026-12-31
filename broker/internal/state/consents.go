@@ -151,6 +151,23 @@ func (s *State) pasteConsent(c *Commit) error {
 	return err
 }
 
+// notePaste ends the withdrawals that entering a token ends: those of whoever's consent it is, and in a managed workspace every
+// product's, because it has one consumer. It reports whether one goes on because the token is nobody's consent.
+func (s *State) notePaste(tx *store.Tx, c Commit) (goesOn bool, err error) {
+	if c.pasted == 0 {
+		gone, err := tx.Consents(c.Connection, c.Slot, nil)
+		return len(gone) > 0, err
+	}
+	for _, e := range tx.Withdrew(c.Connection, c.Slot) {
+		if e == c.pastedAs || s.st.TakesOrders() && e.Kind == store.ConsumerProduct {
+			if err := tx.NoteConsent(c.Connection, c.Slot, e, c.pasted); err != nil {
+				return false, err
+			}
+		}
+	}
+	return false, nil
+}
+
 // MayUse says whether whoever a grant or source names may use a slot's credential for an operation with these scopes
 // (manifest.Op.Scopes), none for a raw request or an MCP tool. An error means that it can't be told, and refuses too.
 func (s *State) MayUse(c store.Credential, signed string, scopes []string) (appuse.Reason, error) {
@@ -167,14 +184,26 @@ func (s *State) MayUse(c store.Credential, signed string, scopes []string) (appu
 		return "", refuse(grant.RefusalStoreUnavailable, "")
 	}
 	cred := appuse.Credential{Scopes: c.Scopes, Pasted: c.Kind == store.KindToken}
+	who, only := s.asks(list, signed), s.st.TakesOrders() && len(c.Consents) == 0
 	for _, e := range states {
+		if only && e.Withdrawn && e.Consumer.Kind == store.ConsumerProduct && who != (appuse.Consumer{}) {
+			// A managed workspace has one consumer, and this credential doesn't say which product that was. Otherwise naming
+			// another product in the host's list would end a withdrawal.
+			cred.Entries = append(cred.Entries, appuse.Entry{Consumer: who, Withdrawn: true, Earlier: true})
+			continue
+		}
 		// A pasted token is the workspace's, so its withdrawal is one of that token.
 		own := !e.Earlier || cred.Pasted && e.Consumer == store.Workspace
 		cred.Entries = append(cred.Entries, appuse.Entry{Consumer: appuse.Consumer{Kind: e.Consumer.Kind, ID: e.Consumer.ID},
 			Scopes: brokerlocal.ScopesOf(e.Scopes, e.NoScopes), Withdrawn: e.Withdrawn, Earlier: !own})
 	}
 	// No service's uses are bound to its app yet (40 Turning a service on), so the app is left out: nothing asks for it.
-	return appuse.Decide(cred, s.asks(list, signed), appuse.Use{Free: true, Scopes: scopes}, appuse.Host{Read: lerr == nil}, mode), nil
+	r := appuse.Decide(cred, who, appuse.Use{Free: true, Scopes: scopes}, appuse.Host{Read: lerr == nil}, mode)
+	if lerr != nil && r != appuse.Permitted {
+		// With the list it may be permitted, so nobody is told to sign in for it.
+		return "", refuse(grant.RefusalStoreUnavailable, "the host's list")
+	}
+	return r, nil
 }
 
 // asks is who uses a connection, as SignInConsumer is who signs in to it. In a managed workspace whose product the list doesn't

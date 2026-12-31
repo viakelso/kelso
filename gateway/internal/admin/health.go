@@ -276,6 +276,7 @@ var benignErrors = []gen.ErrorCode{
 	gen.ErrorCode(problem.CursorInvalid), gen.ErrorCode(problem.TargetUnresolved), gen.ErrorCode(problem.WithheldByFilter),
 	gen.ErrorCode(problem.FileTooLarge), gen.ErrorCode(problem.FileTypeRefused), gen.ErrorCode(problem.FileExternal),
 	gen.ErrorCode(problem.FileNotInTarget), gen.ErrorCode(problem.FileChanged),
+	gen.ErrorCode(problem.UseNotPermitted), // others may still use it
 }
 
 // report computes one connection's health report.

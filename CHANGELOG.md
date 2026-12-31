@@ -27,6 +27,9 @@ This will be the first public release. **There is no upgrade path from an instal
   instance takes an access token.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
   before they are sent; and a service's own MCP tools through kelso, where it has them.
+- A service's MCP server may speak the version 2026-07-28, which has no sessions; kelso finds out by itself. If such a server
+  asks a question instead of finishing a call, the call ends as `tool_error` with `input_required` and the question's text,
+  and kelso sends no answer.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.
@@ -56,17 +59,26 @@ This will be the first public release. **There is no upgrade path from an instal
   their connection has then. A broker from before that can't read credentials stored by this version: after going back to
   one, delete and enter them again, or return to this version, which reads them again. What the older broker stored
   meanwhile is bound at the next start of this one.
-- The broker records which OAuth app made a credential, and for whom the person agreed to it. Nothing is refused
-  because of it yet. After going back to a broker from before that, the credentials that signed in or renewed since
-  can't be read: delete them there and sign in again, or return to this version. Pasted tokens aren't affected.
+- The broker records which OAuth app made a credential, and for whom the person agreed to it. If the
+  caller may not use the credential, nothing is sent: the new error `use_not_permitted` (403) says why in `reason` and
+  in its text who can change it, and a watch's source says it too. If you run kelso for yourself, this refuses
+  nothing. After going back to a broker from before that, the credentials that signed in or renewed since can't be
+  read: delete them there and sign in again, or return to this version. Pasted tokens aren't affected.
 - `kelso-broker host-list apply` says which apps belong to which product, on a host that serves several. It only decides
   what the broker records about a sign-in. An install without a list needs none.
 - `"hosted": true` in the list of `kelso-broker host-list apply` says that the broker serves other people's workspaces.
-  Nothing depends on it yet. If you run kelso for yourself, you set nothing.
+  A credential that somebody made for one product is then refused to everybody else. If you run kelso for yourself, you
+  set nothing.
+- `kelso-broker consent list` shows for whom people agreed to the use of each credential, and `consent withdraw` ends
+  that for one product or for the workspace. The service isn't told and the credential stays. After a restore from an
+  older copy, withdraw again: the command prints how.
 - `kelso-broker ceiling apply`, `settings apply` and `connection add` refuse an input with anything after the JSON
   document.
 - A sign-in that begins in the admin page or the CLI is recorded as the workspace's, if gateway and broker are both of
   this version. With an older one on either side it works as before, without that record.
+- Gmail requests count by what Google charges for them: reading a whole message is thirty times as much as asking for news.
+  Together they stay within Google's limit of 6,000 units a minute for each person. An idle connection can read 50 whole
+  messages at once and then 50 a minute; before, Google could refuse requests that kelso had let through.
 - Files: downloads and staged uploads, with size limits and a check of what is sent against what was approved.
 - A file link works only for the access that made it: for the `/v1` and `/mcp` tokens of that sign-in or agent login, but
   no longer for another app or a later sign-in of the same person on the same device.
@@ -104,8 +116,20 @@ This will be the first public release. **There is no upgrade path from an instal
   client. Before, the login could be lost.
 - A 401 for a refused access token says `error="invalid_token"` in `WWW-Authenticate`, so that a client whose clock is
   behind gets a new token too. A 401 for another reason doesn't say it.
+- You can state that no AI agent or model is behind an app (`without_agent`; the app's page, `kelso admin apps change
+  --without-agent on`) or behind a CLI sign-in of your own, for example of a nightly script (Devices, `kelso devices
+  without-agent`). It takes a confirmation, and kelso can't check it. Everything else counts as an agent's, except what you
+  do in kelso's own pages. `GET /v1/me` says which in `use`. So far nothing is decided by it: it is there for services
+  that let agents in by another way than other programs.
 - Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read
   events from durable queues, by long-poll or server-sent events.
+- Watches on connections that share a service's rate limit share one budget in kelso: those of one GitHub user, and those
+  of one Slack app in one workspace, also without Socket Mode when they signed in with the app. **Watches on two such
+  connections can then be polled later than before,** also because of calls on the other one, and new ones refused with
+  `poll_budget_shared`. The connection
+  page shows a watch that falls behind as degraded. Remove watches you don't need, or give them a longer
+  `max_latency_s`. A Slack app used in several workspaces now has a budget in each. kelso no longer refuses a call because
+  another connection of the same Slack app was busy.
 - Slack and Mattermost watches report edits, deletions and reactions, added and removed. Slack's come only over Socket
   Mode and need the `reactions:read` scope for reactions; the setup guides say what is lost when a stream is down.
 - Slack drafts no longer post by themselves after their connection is removed or the member who made them leaves: kelso
@@ -141,8 +165,17 @@ This will be the first public release. **There is no upgrade path from an instal
 - Three settings say how far an allowed category reaches, for the workspace and for one connection: `marked: follow` lets
   the actions a connector marks (such as GitHub's search) follow their category, `unknown: allow` does the same for
   requests kelso doesn't recognise, and `tool_definitions: any` lets a service's own tools run without pinning each
-  definition. The defaults stay strict, and no shortcut sets them. `kelso permissions set` has a flag for each. Update the CLI
-  together with the gateway: an older one sets them back to the default with any change of the settings.
+  definition. The defaults stay strict. `kelso permissions set` has a flag for each, and the permissions page shows them
+  under Advanced. Update the CLI together with the gateway: an older one sets them back to the default with any change of
+  the settings.
+- **Full access is full.** The shortcut now writes those three settings out as well, for the workspace, a service and a
+  personal connection. Nothing changes for settings that allow everything today: the page says in one line what is still
+  held back and opens it with one button. Every other shortcut sets the three back to their defaults.
+  Settings with the categories of another shortcut and a further reach show as *Custom*, with a line on what goes beyond.
+  Page and CLI name the connections that keep their own values when the workspace's change.
+  **If you keep a policy as text with `shortcut: full-access`,** it gets the wider meaning the next time you save it: the
+  confirmation lists what loosens. `--shortcut approve-writes` and the others set `unknown` back to `deny` unless you give
+  `--unknown` too.
 - A new connection follows the workspace's permissions unless you pick a shortcut for it; the page used to preselect
   *Balanced*, whatever the workspace said. While you are the workspace's only member it is personal, and stays yours when
   others join; name the scope `shared` to share it. Page, CLI and API have the same default. The forms say what the
@@ -188,6 +221,8 @@ This will be the first public release. **There is no upgrade path from an instal
   provider; approving in bulk; notifications through Telegram, ntfy or a signed webhook.
 - Content filters that remove secrets, one-time codes and sign-in links, and hold back sign-in mail; data rules for
   what else to mask; release of a withheld value as an approval.
+- A read that waits for an approval works once it is approved. Before, one that needs several requests, such as a mail
+  search, failed at the second, and some reads, such as `google.message.get`, were refused instead of waiting.
 - Taint: after reading untrusted content, an agent's outward writes can be held for approval.
 - One touch approves at most 20 requests. The page offered 100 before, but couldn't confirm more than 20; an API
   client of your own could approve up to 66 with one touch, and now has to ask in parts. Each decision's entry in the
@@ -212,6 +247,11 @@ This will be the first public release. **There is no upgrade path from an instal
   Or export the log first, with `kelso-gateway admin audit-export`.
   The update also adds an index to the log. Until it is built, which took under a second for a million entries on a fast
   disk, nothing can be written to the log, and calls wait. With a large log or a slow disk, update at a quiet time.
+- **A login without `ops:write` only reads, through the raw doors too.** A raw HTTP or GraphQL request that kelso doesn't
+  recognise as a read now needs `ops:write` beside `http:raw` or `graphql:raw`, whatever the policy and the connection
+  allow; the answer is `insufficient_scope` and starts with `ops:write`. A login that has only the raw scope keeps
+  reading; to change things it has to be made again with `ops:write`. A request of such a login that is still waiting
+  for approval ends as failed and says why.
 
 ### People and apps
 
@@ -221,6 +261,9 @@ This will be the first public release. **There is no upgrade path from an instal
   somebody turned it on. It used to start with the second owner or admin; now the Team page asks. A workspace where it
   held before keeps it: after the update, a workspace that already has two owners or admins shows the rule as turned on,
   though nobody chose it, and the audit log has no entry about that.
+- While the two-person rule holds, it covers every role but `member`. An admin who gives themselves `approver` or `auditor`, or
+  gives it to anybody else, waits for a second owner or admin, and so does letting a disabled one back in. New users join as
+  `member` only. With the rule off nothing changes.
 - Loosening the permission settings is no longer refused because of somebody's personal connection. The connections of
   others keep the settings they had, by name in the answer (`keeps_settings`), and tightening holds for them as before.
   Their owner can let them follow the workspace again on the connection's page or with `kelso connections policy follow`.
@@ -233,6 +276,11 @@ This will be the first public release. **There is no upgrade path from an instal
   in one step.
 - Registered apps that act for a person after consent. A person can let an app use the connections they add later, add
   a connection from a link in the app, and let the app sign approvals for them.
+- **Changed:** of its user's agents, an app sees and removes only those it made itself (`GET` and `DELETE /v1/agents`). An
+  agent from before this version counts as made by no app: its person removes it on the Devices page. That page and
+  `GET /v1/me/devices` (`app_name`) say which app made an agent, and the audit log names the app where it made or removed
+  one, or closed its own access or session. `GET /v1/me/passkeys` answers only the person, on the web or from a device, and
+  refuses an app or an agent with `insufficient_scope`.
 - An app starts no work session of its own, and its token stays in the session of its sign-in. An agent it starts gets a
   child session (`kelso_session=child`, or none given) with at least the app's taint.
 - A client that has proven who it is gets `user_disabled` for a disabled user's token, not the answer of a revoked one:
@@ -245,6 +293,13 @@ This will be the first public release. **There is no upgrade path from an instal
 - A broker that has stored such a watch of an app doesn't start any more with an older release. Going back needs the newer
   release again ([16](docs/design/16-operations.md)).
 - Entries of calls in the audit log say for whom the call was: `consumer`.
+- A watch follows what its sign-in may do now: narrowed rights, an owner who sets their connection to "never", and a changed
+  way of confirming pause it within about 15 seconds, not only a changed policy. When its sign-in ends, another one of the
+  same person and client that reads the subscription takes the watch over instead of leaving it paused.
+  Closing the work session of an agent stops its watches too. Events that wait while the policy pauses a watch are kept, and
+  come when it goes on.
+- Entries of calls, refusals and approvals in the audit log name the access they were made with (`access`), and the entry of a
+  new agent says whose it is (`owner`) and who made it (`by`).
 - A watch lives as long as its subscription: deleting a subscription, revoking or disabling an app and removing a user
   delete the watches too, so none stays behind and counts against the limits.
 - A sign-in, a connected app and an agent's own login end after 30 days without use, and no longer after 30 days without a
@@ -258,9 +313,18 @@ This will be the first public release. **There is no upgrade path from an instal
 - Whoever runs kelso can change when an access ends by itself: `KELSO_ACCESS_IDLE_DEFAULT` (30 days without use; `never` for no
   end), `KELSO_ACCESS_IDLE_MAX` and `KELSO_ACCESS_AGE_MAX`. A longer time holds when the gateway starts. A shorter one waits for
   `kelso-gateway admin access-limits apply`, which says how many accesses it would end, and asks.
+- A person can keep a sign-in, a connected app or an agent that would end for lack of use: `kelso devices keep`, once or with
+  `--until-ended`, for example for an agent that works rarely, or the same on the Devices and Apps pages. The lists of devices and
+  connected apps say in `access` when each ends. Whoever keeps an agent or an app until they
+  end it keeps all its logins, also one made later, unless an end is chosen for that. Each `kelso login` makes a new device,
+  which has to be kept again. An agent login from the web admin's API needs no chosen end any more: `ttl` is optional, `expires_at` is absent
+  without one, and `until_ended` says whether it is kept.
+- A person is told before one of their accesses ends, at most 7 days ahead: on the home page, and by the CLI on a terminal, at
+  most once a day for each: the nearest three, and how many more. `GET /v1/me` has the list (`ending_soon`) for the person, never for an agent or an app. An end
+  chosen for less than a day gives no notice.
 - When an app's work session ends, after a day without use or after 7 days, the next
   renewal starts another one with the same taint. The same holds for an agent with a login from the web admin (`kelso agent
-  import`), which now works until the end chosen for it, up to 30 days. A login that had stopped earlier than that, because its
+  import`), which now works on until it ends as the others do or at the end chosen for it. A login that had stopped earlier than that, because its
   session had run out, works again at its next renewal: remove the agent if you don't want that. A session that was closed
   stays closed, and such a login shows as stopped in the list of devices (`stopped`), until you remove it. Other agents keep the limits, and for them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing tokens that no request
   accepts.
@@ -286,6 +350,12 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Operating it
 
+- A sign-in that fails because the broker can't reach the service says so (`endpoint_unreachable`): which server, how the
+  connection failed, and that it is the network of the broker's host. The broker logs the same line. Before, it was
+  `upstream_error` and a text about the OAuth app's settings.
+- A connection that was opened for changes on the broker's host before it had an account can't take its first one in the
+  browser. The refusal (`widening_requires_local`) now names the command that connects it on that host, and the guides say
+  the order: connect the account first.
 - Stop all gateways, and let their running calls end, before the migrations of this release run. An older gateway doesn't
   know how the new one records calls, and the migrations remove columns that it reads, so this one upgrade can't be a
   rolling one, and an older gateway can't go back onto the database: make a backup first. The installer stops the gateway

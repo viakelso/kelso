@@ -294,7 +294,8 @@ func TestDecisionVerifiesOfflineFromTheLog(t *testing.T) {
 	}
 	golden := audit.ApprovalDecided(w.wsp, a.ID, core.PrincipalID(w.ownerID), "approve", ev.ST, log.Evidence,
 		ev.Cred, decided.Time, map[string]any{"call": decided.Fields["call"], "chain": decided.Fields["chain"],
-			"connection": decided.Fields["connection"], "op": decided.Fields["op"], "method": "passkey"})
+			"connection": decided.Fields["connection"], "op": decided.Fields["op"], "method": "passkey",
+			"access": agentAccess})
 	if g, _ := json.Marshal(golden.Fields); !bytes.Equal(g, raw) || golden.Event != decided.Event || golden.Kind != decided.Kind {
 		t.Fatalf("approval.decided differs from audit.ApprovalDecided:\n got %s\nwant %s", raw, g)
 	}

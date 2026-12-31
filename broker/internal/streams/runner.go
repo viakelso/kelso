@@ -15,6 +15,7 @@ import (
 
 	"viakelso.com/kelso/broker/internal/ceiling"
 	"viakelso.com/kelso/broker/internal/outbound"
+	"viakelso.com/kelso/broker/internal/ratekey"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
@@ -139,6 +140,13 @@ func (r *runner) noteCredential(slot string) {
 	}
 }
 
+// token is the credential the session connected with, as a rate limit's key goes by it.
+func (r *runner) token() ratekey.Token {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return ratekey.Token{Slot: r.cred.slot, Fingerprint: r.cred.fp}
+}
+
 // checkCredential signals credCh once when the slot the session connected with now holds another credential (set
 // again, rotated to another app's token) or none: the session, its own socket or its place on another connection's,
 // ends, and the next one validates the credential again (the hello names its app).
@@ -224,7 +232,13 @@ func (r *runner) setSources(recs []brokerlocal.SourceRecord) {
 			r.gap[s.rec.ID] = true
 		}
 	}
-	var tell []string
+	var tell, left []string
+	for id := range r.upSent {
+		if !slices.ContainsFunc(srcs, func(s source) bool { return s.rec.ID == id }) {
+			delete(r.upSent, id)
+			left = append(left, id)
+		}
+	}
 	if r.isUp {
 		for _, s := range srcs {
 			if !r.upSent[s.rec.ID] && s.relaxes() && !r.unnamed[s.rec.ID] {
@@ -235,6 +249,10 @@ func (r *runner) setSources(recs []brokerlocal.SourceRecord) {
 	}
 	r.mu.Unlock()
 	r.startReplays(lost, jobs)
+	for _, id := range left {
+		// It may go on without the stream, which it was polled slowly for: a watch whose consumer withdrew learns by its poll.
+		r.h.c.Scheduler.StreamState(id, false)
+	}
 	for _, id := range tell {
 		r.h.c.Scheduler.StreamState(id, true)
 	}
@@ -370,6 +388,7 @@ func (r *runner) up(gap *delivery) {
 
 // down tells every source told "up" that the stream is down; final also clears the statuses the runner set.
 func (r *runner) down(final bool) {
+	stuck := r.h.reasonsStuck() // not under r.mu, as in setStatus
 	r.mu.Lock()
 	r.isUp = false
 	r.joinGap = nil
@@ -379,7 +398,9 @@ func (r *runner) down(final bool) {
 	var clearIDs []string
 	if final {
 		for id := range r.status {
-			clearIDs = append(clearIDs, id)
+			if stuck[id] == "" { // the host has said why the source gets nothing, and says it once
+				clearIDs = append(clearIDs, id)
+			}
 		}
 		r.status = map[string]bool{}
 	}
@@ -401,9 +422,10 @@ func (r *runner) setStatus(st, reason string, expected time.Duration) {
 		exp        time.Duration
 	}
 	var ids []report
+	stuck := r.h.reasonsStuck() // not under r.mu, which the host takes while it holds its own
 	r.mu.Lock()
 	for _, s := range r.srcs {
-		if st == "" && !r.status[s.rec.ID] {
+		if st == "" && !r.status[s.rec.ID] || stuck[s.rec.ID] != "" { // how the stream is doesn't matter to a source it brings nothing
 			continue
 		}
 		why, exp := reason, expected
@@ -659,19 +681,82 @@ func (r *runner) receipt(ctx context.Context, s source, acct string, status int,
 
 func ms(t time.Time) uint64 { return uint64(max(t.UnixMilli(), 0)) }
 
+// consumers returns whom the stream's requests serve.
+func (r *runner) consumers() []string {
+	var out []string
+	for _, s := range r.sources() {
+		out = append(out, s.rec.For())
+	}
+	return out
+}
+
+// permit is Host.permit for a source on this stream.
+func (r *runner) permit(ctx context.Context, s source) error {
+	conn, m, err := r.connection()
+	if err != nil {
+		return err
+	}
+	_, spec, ok := watch.SpecOf(r.h.c.State.Manifests(), conn, s.rec.Kind)
+	if !ok {
+		return errConnection
+	}
+	st, ok := watch.StreamOf(m.Manifest, spec)
+	if !ok {
+		return errConnection
+	}
+	return r.h.permit(ctx, s.rec, m, s.op, slotOf(st))
+}
+
+// notPermitted reports whether a request was refused because nobody on this stream may use the connection. The host then looks at
+// once whom that is for, and tells the sources why: without this they would hear of it at its next rescan.
+func (r *runner) notPermitted(err error) bool {
+	oe, ok := errors.AsType[*verify.OutboundError](err)
+	if !ok || oe.Code != grant.RefusalUseNotPermitted {
+		return false
+	}
+	r.h.poke()
+	return true
+}
+
+// nothing is the ticket of a batch that was dropped: nobody has to wait for it.
+type nothing struct{}
+
+var closed = func() chan struct{} { c := make(chan struct{}); close(c); return c }()
+
+func (nothing) Epoch() uint64              { return 0 }
+func (nothing) Seq() uint64                { return 0 }
+func (nothing) Committed() <-chan struct{} { return closed }
+
 // emit hands one source's pages to the emitter as a streamed batch with its receipt, waiting, as long as ctx
-// lets it, for room in the source's unacked window. On failure the source's next batch reports a gap.
+// lets it, for room in the source's unacked window. On failure the source's next batch reports a gap. A batch for a consumer
+// that may not use the connection is dropped, which is no failure: the stream goes on for the others.
 func (r *runner) emit(ctx context.Context, s source, acct string, status int, pages [][]byte, t0 time.Time) (watch.Ticket, error) {
+	if err := r.h.may(ctx, r, s); err != nil {
+		if state.Code(err) != grant.RefusalUseNotPermitted {
+			r.markGap(s.rec.ID)
+			return nil, err
+		}
+		r.h.setDropped(r.key, s.rec.ID)
+		if r.h.reasonsStuck()[s.rec.ID] == "" {
+			r.h.poke() // it is told why, or leaves the stream
+		}
+		return nothing{}, nil
+	}
 	signed, _, err := r.receipt(ctx, s, acct, status, pages, "ok", "", t0)
 	if err != nil {
 		r.markGap(s.rec.ID)
 		return nil, err
 	}
 	gap := r.takeGap(s.rec.ID)
+	dropped := r.h.hasDropped(s.rec.ID)
+	gap = dropped || gap
 	t, err := r.h.c.Emitter.Emit(ctx, s.rec.ID, watch.Batch{Pages: pages, Gap: gap, Receipt: signed, Streamed: true})
 	if err != nil {
 		r.markGap(s.rec.ID)
 		return nil, err
+	}
+	if dropped {
+		r.h.reportedDropped(s.rec.ID, t)
 	}
 	return t, nil
 }

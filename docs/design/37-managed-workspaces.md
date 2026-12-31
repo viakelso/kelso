@@ -133,8 +133,9 @@ sent to a service can't be recalled; it finishes and its outcome is recorded.
 or goes on by itself (an approval and its call, a watch, a source, an event stream, a transfer) carries the number under
 which it was begun, or last resumed by the product, and the check refuses it when that is older than the last stop,
 whether or not kelso has cleaned up yet. kelso's own work has no token but carries the number too: looking up an author's
-rights for a batch of events, deleting a kept item. Only the renewal of a scheduled draft
-([below](#background-work-while-suspended)) doesn't ask for it.
+rights for a batch of events, deleting a kept item. Two things don't ask for it
+([below](#background-work-while-suspended)): the renewal of a scheduled draft, and deleting a draft in a workspace that is
+being deleted. No stop from before may keep such a draft alive.
 
 So nothing approved before a stop runs after the next start, a run in hand signs nothing more, and a watch from before the
 stop gets no events and no longer holds its source until it is resumed. The next round pauses it with the reason `stopped`
@@ -174,7 +175,8 @@ error counts as no.
   app before: with the credentials the only way to do it goes, and each draft would post by itself. It is the one call to a
   service in that state, beside renewing drafts while the deletion can be undone. Nobody in the workspace is told of a draft
   that can't be deleted; the audit log and the gateway's log name it. A call that ran when the deletion began still
-  records the draft it made, so that this one is deleted too.
+  records the draft it made, so that this one is deleted too. All of this holds for a workspace that no app runs as well: from
+  the moment its deletion is recorded, every other call there is refused with `workspace_deleting`, without a `detail`.
 - **Credentials aren't renewed.** Renewing calls the service, so it is use. After a long suspension a service may have
   ended a sign-in, and the person has to connect again.
 
@@ -1514,7 +1516,8 @@ allow is refused with that state's code:
   credentials at once, and starts a grace period of 7 days. Within it the workspace can be restored, without
   credentials. Then its rows, keys and stores are removed. If the operator allows it, the product can skip the grace
   period (`grace=none`), for one that already gave its customer time to reconsider. A repeated delete carries the
-  destruction out again and never starts a new grace period; with `grace=none` it ends a running one.
+  destruction out again and never starts a new grace period; with `grace=none` it ends a running one, unless
+  the operator ordered the deletion too.
 - **The proof.** A record remains, together with limits set on the pool host, and the app can read it: `deleted`, when
   the credentials were destroyed, when the rows were removed, and until when the operator's backups may still hold data.
   Deletions are also logged for the operator outside the workspace, because its own log goes with it. The product's
@@ -1532,10 +1535,12 @@ allow is refused with that state's code:
   the workspace it makes is in the list of all the app's workspaces, with an id the product doesn't know. A customer who
   comes back best gets a new `external_id`: then no late request for the old one can be taken for theirs. An empty search
   ends no person's access either: that takes `workspace_deleted`.
-- **The log's retention** is the operator's setting per managing app. The product can't shorten it, because a thief with
+- **The log's retention** will be the operator's setting per managing app (planned). Until then the log of every deleted
+  workspace stays 7 days from the beginning of the deletion ([11](11-data-model-and-keys.md#deletion-and-crypto-shredding)).
+  The product can't shorten it, because a thief with
   its key could then remove the traces.
 - **What the operator suspended or deleted, only the operator brings back.** The app resumes and restores only what it
-  suspended or deleted itself.
+  suspended or deleted itself, and can't end the grace period of a deletion that the operator ordered too.
 - **Removing a user** runs the [leave procedure](14-team-mode.md#members-leaving) and destroys the credentials of
   their personal connections. Removing them again repeats the destruction. The same `external_id` later makes a new
   user, with a new `usr_…` id and without the old one's connections, approvals or tokens.

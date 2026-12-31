@@ -34,9 +34,9 @@ func (s *Server) ListSignedInDevices(ctx context.Context, _ gen.ListSignedInDevi
 		}
 		// Names and addresses came from the client: display-escaped, as the API declares.
 		g := gen.SignedInDevice{Id: string(d.ID), Kind: gen.SignedInDeviceKind(d.Kind), Name: displayLine(d.Name),
-			Parent: nonEmpty(string(d.Parent)), ClientId: nonEmpty(d.ClientID), ClientName: nonEmpty(displayLine(d.ClientName)),
+			Parent: nonEmpty(string(d.Parent)), AppName: nonEmpty(displayLine(d.AppName)), ClientId: nonEmpty(d.ClientID), ClientName: nonEmpty(displayLine(d.ClientName)),
 			CreatedAt: d.CreatedAt, LastUsedAt: d.LastUsedAt, LastAddress: nonEmpty(displayLine(d.LastAddress)),
-			Level: gen.Level(d.Level), Scopes: scopes, ExpiresAt: d.ExpiresAt}
+			Level: gen.Level(d.Level), Scopes: scopes, ExpiresAt: d.ExpiresAt, WithoutAgentAt: d.WithoutAgentAt}
 		if d.Connections != nil {
 			c := d.Connections
 			g.Connections = &c
@@ -47,6 +47,10 @@ func (s *Server) ListSignedInDevices(ctx context.Context, _ gen.ListSignedInDevi
 		}
 		if d.Stopped {
 			g.Stopped = &d.Stopped
+		}
+		if d.Access != nil {
+			a := accessEnd(*d.Access)
+			g.Access = &a
 		}
 		out.Items = append(out.Items, g)
 	}
@@ -68,6 +72,87 @@ func (s *Server) RevokeSignedInDevice(ctx context.Context, req gen.RevokeSignedI
 	return gen.RevokeSignedInDevice204Response{}, nil
 }
 
+// accessEnd is the API view of when an access ends.
+func accessEnd(e core.AccessEnd) gen.AccessEnd {
+	return gen.AccessEnd{EndsAt: e.At, UnlessUsed: e.UnlessUsed, Soon: e.Soon, UntilEnded: e.Kept}
+}
+
+func (s *Server) keepAccess(ctx context.Context, holder string, how core.Keep, header *string) (gen.AccessEnd, error) {
+	if s.cfg.Devices == nil {
+		return gen.AccessEnd{}, unavailable("signed-in devices")
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return gen.AccessEnd{}, err
+	}
+	if how == core.KeepUntilEnded {
+		if err := s.verifyStepUp(ctx, p, header); err != nil {
+			return gen.AccessEnd{}, err
+		}
+	}
+	e, err := s.cfg.Devices.KeepAccess(ctx, p, holder, how)
+	return accessEnd(e), err
+}
+
+// KeepAccess counts as a use of a holder's access now (the session suffices: it goes on as it was).
+func (s *Server) KeepAccess(ctx context.Context, req gen.KeepAccessRequestObject) (gen.KeepAccessResponseObject, error) {
+	e, err := s.keepAccess(ctx, req.Holder, core.KeepNow, nil)
+	if err != nil {
+		return nil, err
+	}
+	return gen.KeepAccess200JSONResponse(e), nil
+}
+
+// KeepAccessUntilEnded lifts the default limit without use (step-up: it widens).
+func (s *Server) KeepAccessUntilEnded(ctx context.Context, req gen.KeepAccessUntilEndedRequestObject) (gen.KeepAccessUntilEndedResponseObject, error) {
+	e, err := s.keepAccess(ctx, req.Holder, core.KeepUntilEnded, req.Params.KelsoStepUp)
+	if err != nil {
+		return nil, err
+	}
+	return gen.KeepAccessUntilEnded200JSONResponse(e), nil
+}
+
+// KeepAccessWhileUsed lets the default limit hold again.
+func (s *Server) KeepAccessWhileUsed(ctx context.Context, req gen.KeepAccessWhileUsedRequestObject) (gen.KeepAccessWhileUsedResponseObject, error) {
+	e, err := s.keepAccess(ctx, req.Holder, core.KeepByDefault, nil)
+	if err != nil {
+		return nil, err
+	}
+	return gen.KeepAccessWhileUsed200JSONResponse(e), nil
+}
+
+func (s *Server) stateWithoutAgent(ctx context.Context, device string, stated bool, header *string) error {
+	if s.cfg.Devices == nil {
+		return unavailable("signed-in devices")
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return err
+	}
+	if stated {
+		if err := s.verifyStepUp(ctx, p, header); err != nil {
+			return err
+		}
+	}
+	return s.cfg.Devices.StateWithoutAgent(ctx, p, core.PrincipalID(device), stated)
+}
+
+// StateDeviceWithoutAgent states that no AI agent is behind a device (step-up: a service may allow more then).
+func (s *Server) StateDeviceWithoutAgent(ctx context.Context, req gen.StateDeviceWithoutAgentRequestObject) (gen.StateDeviceWithoutAgentResponseObject, error) {
+	if err := s.stateWithoutAgent(ctx, req.Principal, true, req.Params.KelsoStepUp); err != nil {
+		return nil, err
+	}
+	return gen.StateDeviceWithoutAgent204Response{}, nil
+}
+
+// WithdrawDeviceWithoutAgent takes the statement back (narrowing: the session suffices).
+func (s *Server) WithdrawDeviceWithoutAgent(ctx context.Context, req gen.WithdrawDeviceWithoutAgentRequestObject) (gen.WithdrawDeviceWithoutAgentResponseObject, error) {
+	if err := s.stateWithoutAgent(ctx, req.Principal, false, nil); err != nil {
+		return nil, err
+	}
+	return gen.WithdrawDeviceWithoutAgent204Response{}, nil
+}
+
 // CreateAgentLogin issues a login for an agent the caller registered from the web session (step-up).
 func (s *Server) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginRequestObject) (gen.CreateAgentLoginResponseObject, error) {
 	if s.cfg.Devices == nil {
@@ -81,14 +166,16 @@ func (s *Server) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginR
 	if err != nil {
 		return nil, err
 	}
-	ttl, err := time.ParseDuration(b.Ttl)
-	if err != nil {
-		return nil, kelso.New(problem.InvalidInput, "ttl")
+	var ttl time.Duration
+	if b.Ttl != nil {
+		if ttl, err = time.ParseDuration(*b.Ttl); err != nil || ttl == 0 {
+			return nil, kelso.New(problem.InvalidInput, "ttl")
+		}
 	}
 	if err := s.verifyStepUp(ctx, p, req.Params.KelsoStepUp); err != nil {
 		return nil, err
 	}
-	lr := core.AgentLoginRequest{TTL: ttl}
+	lr := core.AgentLoginRequest{TTL: ttl, UntilEnded: b.UntilEnded != nil && *b.UntilEnded}
 	if b.Connections != nil {
 		lr.Connections = *b.Connections
 	}
@@ -105,7 +192,7 @@ func (s *Server) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginR
 		return nil, err
 	}
 	info(ctx).header.Set("Cache-Control", "no-store")
-	out := gen.AgentLogin{Agent: genAgent(l.Agent), Scopes: l.Scopes, ExpiresAt: l.ExpiresAt,
+	out := gen.AgentLogin{Agent: genAgent(l.Agent), Scopes: l.Scopes, ExpiresAt: l.ExpiresAt, UntilEnded: l.UntilEnded,
 		RefreshTokens: l.RefreshTokens, Session: nonEmpty(string(l.Session))}
 	if l.Connections != nil {
 		c := l.Connections

@@ -57,6 +57,9 @@ server, Slack puts those scopes into every new token and the broker refuses it: 
 Agents then name the role: `slack@me` and `slack@bot` resolve to the person's and the bot's connection, and an op
 only a person can run (`slack.search.messages`) picks the person by itself.
 
+Connect each account before you allow changes on the broker's host (`kelso-broker ceiling apply … --allow-changes`): after
+that the first sign-in in the browser is refused ([why, and the way out](google.md#signing-in-and-signing-in-again)).
+
 ## Mentions and direct messages
 
 | Watch kind | Role | What it reports |
@@ -279,7 +282,7 @@ first uses the token to delete the drafts. The drafts are then yours to delete i
 | `account_mismatch` | the MCP sign-in was another Slack user or workspace than the connection's | sign in as the connection's account |
 | `account_probe_failed` (MCP sign-in) | the connection has no account yet, is a bot's, or a token was pasted into the `mcp` slot | connect your own account first, then sign in |
 | `definition_changed` | Slack changed a tool since you pinned it | review and pin it again |
-| `limit_exceeded` with `poll_budget` or `poll_budget_shared` | the app's poll budget is full | remove watches, or accept a looser latency with `--max-latency` |
+| `limit_exceeded` with `poll_budget` or `poll_budget_shared` | the poll budget of the connection, or of all connections of its app, is full | remove watches, or accept a looser latency with `--max-latency` |
 | `missing_scope` | the app wasn't granted the scope the error names | add it to the app and sign in again |
 
 If token rotation is on in the Slack app, tokens expire and the broker renews them; with it off they don't expire. If the

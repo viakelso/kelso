@@ -37,7 +37,7 @@ test("registering an app needs automation, asks for the floor with agents:mint, 
   await expect(page.getByTestId("app-automation-value")).toContainText("Interactive");
   await expect(page.getByTestId("app-floor-value")).toHaveText("base");
   const got = await mockLog();
-  expect(got.stepUps.at(-1)?.summary).toContain("Automation: interactive; Agent taint floor: base");
+  expect(got.stepUps.at(-1)?.summary).toContain("Automation: interactive; Who is behind it: may be an AI agent; Agent taint floor: base");
   log = got.log;
   const reg = JSON.parse(log.find((x) => x.method === "POST" && x.path === "/v1/admin/apps")!.requestBody) as Record<string, unknown>;
   expect(reg).toMatchObject({ name: "Triage bot", automation: "interactive", mint_taint_floor: "base", jwks_url: "https://triage.example/jwks.json" });
@@ -166,6 +166,10 @@ test("a revoked app disappears from the user's apps and its watches are gone", a
   await expect(boardCard).toContainText("work-github");
   await expect(boardCard).toContainText("team-slack");
   await expect(boardCard).toContainText("Give agents tokens");
+  // Its access ends in days unless it is used: keeping it once needs no confirmation and moves the end.
+  await boardCard.getByRole("button", { name: "Keep it: Example app" }).click();
+  await expect(boardCard.getByTestId("access-end")).toContainText(/in\s30\s*d/);
+  await expect(boardCard.getByRole("button", { name: "Keep it: Example app" })).toHaveCount(0);
   await boardCard.getByRole("button", { name: "Revoke Example app" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("its watches and subscriptions on your behalf are deleted");
@@ -245,6 +249,21 @@ const appQuery = (scope = "ops:read events:watch agents:mint") =>
     scope,
     resource: "https://gw.test/v1",
   }).toString();
+
+test("the consent page says that an app its person keeps stays kept, and nothing of the kind for another", async ({ signedIn: page }) => {
+  await go(page, appQuery());
+  await expect(page.getByTestId("consent-request")).toContainText("Example app");
+  await expect(page.getByTestId("consent-connections")).toBeVisible();
+  await expect(page.getByText("You keep this app until you end it.")).toHaveCount(0);
+  await go(page, "/apps");
+  const card = page.locator(`[data-testid=connected-app][data-id=${board}]`);
+  await card.getByRole("button", { name: "Keep until I end it: Example app" }).click();
+  await confirmStepUp(page, "Keep an access until you end it");
+  await expect(card.getByTestId("access-end")).toContainText("When you end it");
+  await go(page, appQuery());
+  await expect(page.getByText("You keep this app until you end it.")).toBeVisible();
+  await axe(page, "consent of a kept app");
+});
 
 test("the consent page can't grant a connection the user unticked", async ({ page, violations, authenticator, mockLog }) => {
   void violations;

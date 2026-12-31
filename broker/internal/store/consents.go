@@ -233,11 +233,8 @@ func (t *Tx) Consents(con, slot string, of []Consent) ([]ConsentState, error) {
 		}
 		out = append(out, ConsentState{Consent: e, Withdrawn: e.Generation <= r.Withdrawn})
 	}
-	p := con + "\x00" + slot + "\x00"
-	cur := t.tx.Bucket(bucketConsents).Cursor()
-	for k, _ := cur.Seek([]byte(p)); k != nil && strings.HasPrefix(string(k), p); k, _ = cur.Next() {
-		kind, id, _ := strings.Cut(string(k[len(p):]), "\x00")
-		r, _, err := t.consentRow(con, slot, Consumer{Kind: kind, ID: id})
+	for _, c := range t.Withdrew(con, slot) {
+		r, _, err := t.consentRow(con, slot, c)
 		if err != nil {
 			return nil, err
 		}
@@ -246,6 +243,33 @@ func (t *Tx) Consents(con, slot string, of []Consent) ([]ConsentState, error) {
 		}
 	}
 	return out, nil
+}
+
+// ConsentsGiven is the newest number a consent of this store was given, 0 before the first.
+func (t *Tx) ConsentsGiven() uint64 { return t.number(t.s.consentCount()) }
+
+// ConsentSlots returns the slots of a connection in which a consumer ever withdrew, sorted, whether they have a credential or not.
+func (t *Tx) ConsentSlots(con string) []string {
+	var out []string
+	p := con + "\x00"
+	cur := t.tx.Bucket(bucketConsents).Cursor()
+	for k, _ := cur.Seek([]byte(p)); k != nil && strings.HasPrefix(string(k), p); k, _ = cur.Next() {
+		slot, _, _ := strings.Cut(string(k[len(p):]), "\x00")
+		out = append(out, slot)
+	}
+	return slices.Compact(out)
+}
+
+// Withdrew returns the consumers that ever withdrew their consent in a slot, also those that agreed again since.
+func (t *Tx) Withdrew(con, slot string) []Consumer {
+	var out []Consumer
+	p := con + "\x00" + slot + "\x00"
+	cur := t.tx.Bucket(bucketConsents).Cursor()
+	for k, _ := cur.Seek([]byte(p)); k != nil && strings.HasPrefix(string(k), p); k, _ = cur.Next() {
+		kind, id, _ := strings.Cut(string(k[len(p):]), "\x00")
+		out = append(out, Consumer{Kind: kind, ID: id})
+	}
+	return out
 }
 
 // deleteConsents forgets the withdrawals of a connection that is deleted: its id is never used again.

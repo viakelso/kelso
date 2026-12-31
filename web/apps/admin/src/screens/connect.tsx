@@ -6,11 +6,12 @@ import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, C
 import { b64url, gatewayid, type Schemas } from "@kelso/sdk-ts";
 import { useState } from "react";
 
+import { accessEndText, endText } from "../lib/access-end-i18n";
 import { agentKey, loginFile, slug } from "../lib/agent-login";
 import { Link } from "../lib/router";
 import { scopeInfo } from "../lib/scopes";
 import { useSession } from "../lib/session";
-import { Command, ErrorAlert, Loading, Page, newKey, when } from "../lib/ui";
+import { Command, ErrorAlert, Loading, Page, newKey } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 
 /** identityOf is the gateway identity fingerprint from discovery's identity public key, or undefined. */
@@ -169,10 +170,16 @@ const ttls = [
   { value: "24h", label: "1 day" },
   { value: "168h", label: "7 days" },
 ];
+/** ends are the ways a login ends (05 The clock). The first is what happens when nobody chooses. */
+const ends = [
+  { value: "unused", title: "When it isn't used", detail: "After 30 days without use, unless whoever runs this gateway set another time. An agent that works goes on." },
+  { value: "kept", title: "Only when I end it", detail: "For an agent that works rarely, such as once a quarter." },
+  { value: "chosen", title: "At a time I choose", detail: "For one job: it stops then, used or not." },
+] as const;
 const defaultScopes = ["ops:read", "ops:write", "catalog:read", "approvals:wait"];
 const optionalScopes = ["http:raw", "graphql:raw", "events:read", "events:watch", "content:release"];
 
-type Issued = { name: string; file: string; fileName: string; expires: string; scopes: string[]; connections?: string[] | undefined; resources: string };
+type Issued = { name: string; file: string; fileName: string; access?: Schemas["AccessEnd"] | undefined; scopes: string[]; connections?: string[] | undefined; resources: string };
 
 function AgentLogin({ identity }: { identity: string | undefined }) {
   const { api } = useSession();
@@ -181,6 +188,7 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
   const [name, setName] = useState("");
   const [all, setAll] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
+  const [end, setEnd] = useState<"unused" | "kept" | "chosen">("unused");
   const [ttl, setTTL] = useState("8h");
   const [scopes, setScopes] = useState<string[]>(defaultScopes);
   const [resources, setResources] = useState<"both" | "api" | "mcp">("both");
@@ -195,20 +203,26 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
       const ordered = [...defaultScopes, ...optionalScopes].filter((s) => scopes.includes(s));
       const l = await api.createAgentLogin(
         agent.id,
-        { ttl, ...(all ? {} : { connections: picked }), scopes: ordered, ...(res ? { resources: res } : {}) },
+        { ...(end === "chosen" ? { ttl } : end === "kept" ? { until_ended: true } : {}), ...(all ? {} : { connections: picked }), scopes: ordered, ...(res ? { resources: res } : {}) },
         stepUp({
           title: "Give an agent a login",
           lines: [
             { label: "Agent", value: n },
             { label: "Connections", value: all ? "all you can use" : picked.join(", ") },
             { label: "Scopes", value: ordered.join(" ") },
-            { label: "Lasts", value: ttls.find((t) => t.value === ttl)?.label ?? ttl },
+            { label: "Ends", value: end === "chosen" ? `after ${ttls.find((t) => t.value === ttl)?.label ?? ttl} at the latest` : end === "kept" ? "only when you end it, or at a maximum of this gateway" : "when it isn't used, if this gateway sets a time for that" },
           ],
         }),
       );
       const file = JSON.stringify(loginFile(window.location.origin, identity, key, l), null, 2) + "\n";
-      setIssued({ name: n, file, fileName: `kelso-agent-${slug(n)}.json`, expires: l.expires_at, scopes: l.scopes, connections: l.connections, resources });
+      setIssued({ name: n, file, fileName: `kelso-agent-${slug(n)}.json`, scopes: l.scopes, connections: l.connections, resources });
       setName("");
+      // The end comes from the gateway: only that knows the limits of whoever runs it. The file, which is shown once, doesn't
+      // wait for it.
+      void api.listSignedInDevices().then(
+        (d) => setIssued((now) => now && (now.file === file ? { ...now, access: d.items.find((x) => x.id === agent.id)?.access } : now)),
+        () => undefined,
+      );
     } catch (e) {
       // The agent is registered but has no login: remove it, so a retry doesn't leave orphans behind.
       await api.deleteAgent(agent.id).catch(() => undefined);
@@ -228,7 +242,7 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
         <CardHeader>
           <CardTitle>3. Give an agent a login (optional)</CardTitle>
           <CardDescription>
-            An agent gets its own key and a narrower, expiring login, so it never holds yours. From a signed-in CLI, <code>kelso agent token</code> does the same.
+            An agent gets its own key and a narrower login that ends by itself unless you say otherwise, so it never holds yours. From a signed-in CLI, <code>kelso agent token</code> does the same.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
@@ -278,18 +292,40 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
                 </span>
               </label>
             ))}
+            {!scopes.includes("ops:write") && scopes.some((s) => s === "http:raw" || s === "graphql:raw") ? (
+              <p className="mt-1 text-sm" role="status">
+                Reading only: without “{scopeInfo["ops:write"]?.title}”, raw calls that change something are refused, whatever the policy allows.
+              </p>
+            ) : null}
             <p className="mt-1 text-xs text-muted-foreground">Policy still decides each call, and asks you for approval where it says so. An agent can never decide approvals or change settings.</p>
           </fieldset>
+          <fieldset className="flex flex-col gap-2" data-testid="agent-end">
+            <legend className="mb-1 text-sm font-medium">When the login ends</legend>
+            <div className="grid gap-2 sm:grid-cols-3">
+              {ends.map((x) => (
+                <label key={x.value} className="flex items-start gap-2 rounded-md border p-3 text-sm">
+                  <input type="radio" name="agent-end" className="mt-0.5" checked={end === x.value} onChange={() => setEnd(x.value)} />
+                  <span className="flex flex-col gap-0.5">
+                    <span className="font-medium">{x.title}</span>
+                    <span className="text-muted-foreground">{x.detail}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground">You can end it on Devices at any time, and change this choice there. Whoever runs this gateway may set a maximum that ends any login.</p>
+          </fieldset>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Login ends after" htmlFor="agent-ttl" hint="It stops working then, used or not.">
-              <Select id="agent-ttl" value={ttl} onChange={(e) => setTTL(e.target.value)}>
-                {ttls.map((t) => (
-                  <option key={t.value} value={t.value}>
-                    {t.label}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            {end === "chosen" ? (
+              <Field label="Login ends after" htmlFor="agent-ttl" hint="It stops working then, used or not.">
+                <Select id="agent-ttl" value={ttl} onChange={(e) => setTTL(e.target.value)}>
+                  {ttls.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            ) : null}
             <Field label="For" htmlFor="agent-res">
               <Select id="agent-res" value={resources} onChange={(e) => setResources(e.target.value as "both" | "api" | "mcp")}>
                 <option value="both">kelso mcp and kelso call</option>
@@ -319,7 +355,7 @@ function IssuedLogin({ issued, onDone }: { issued: Issued; onDone: () => void })
       <CardHeader>
         <CardTitle>Login for {issued.name}</CardTitle>
         <CardDescription>
-          Ends {when(issued.expires)}. Connections: {issued.connections?.join(", ") ?? "all you can use"}. Scopes: {issued.scopes.join(" ")}.
+          {issued.access ? `Ends: ${endText(issued.access)}.` : accessEndText.en.onDevices} Connections: {issued.connections?.join(", ") ?? "all you can use"}. Scopes: {issued.scopes.join(" ")}.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">

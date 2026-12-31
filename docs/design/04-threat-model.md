@@ -241,15 +241,17 @@ the product and refuses.
 
 Part of this is there already: the gateway signs for whom a sign-in begins, and the broker records it. In an ordinary
 workspace a compromised gateway can have a consent recorded for the wrong consumer: for the workspace, or for a
-product of the host's list. Nothing is permitted by such an entry yet, but it refuses a sign-in for another consumer
-on this connection until the credential is deleted or replaced by a pasted token. A compromised gateway can also end
-an entry: it begins a sign-in without saying for whom, as an older gateway does, and has a person finish it. **What it
-had recorded stays** after the gateway is clean again. So before entries permit anything, an operator must be able to
-see and withdraw them ([40](40-oauth-app-use.md#order-of-work)). In a managed workspace the broker ignores what the
-gateway signs. Every other grant can name somebody too: only what the gateway said, and a compromised one can name
-anybody. The broker decides nothing by it yet. The list itself can only be changed on the host. So can whether the
-broker [serves other people's workspaces](40-oauth-app-use.md#standalone-or-hosted): a gateway only learns it, and
-can't loosen the broker's rules.
+product of the host's list. Such an entry permits nothing that is refused without it, but it refuses a sign-in for
+another consumer on this connection, and on a hosted install also their calls, until the credential is deleted or
+replaced by a pasted token. A compromised gateway can also end an entry: it begins a sign-in without saying for whom,
+as an older gateway does, and has a person finish it. **What it had recorded stays** after the gateway is clean again.
+So the operator can see and withdraw it on the broker's host, where the gateway can't hide it
+([40](40-oauth-app-use.md#what-an-entry-cant-do)). In a managed workspace the broker ignores what the gateway signs.
+Every other grant can name somebody too: only what the gateway said, and a compromised one can name anybody. The
+broker refuses by it: whoever withdrew, and on a hosted install whoever the credential wasn't made for. **That holds
+against apps and products, not against a compromised gateway,** which can name one that is permitted. The list itself
+can only be changed on the host. So can whether the broker [serves other people's
+workspaces](40-oauth-app-use.md#standalone-or-hosted): a gateway only learns it, and can't loosen the broker's rules.
 
 **A pasted credential passes the gateway sealed, and the broker takes each sealed entry for one change only**
 ([06](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change)). So a compromised gateway can't use an entry
@@ -329,13 +331,17 @@ and no command opens a pool's store yet.
   the broker's proxy (fence, method gate per tool class, leak scan). Tools are pinned by definition hash, start
   unclassified and denied, and are re-reviewed on change. Tool descriptions are screened as untrusted text
   ([09](09-connectors.md#tier-2-sandboxed-mcp-servers)).
+- **A question instead of a result.** A service's own server can answer a call with a question for the person. Its text could
+  steer the agent, or have it answer for the person. It is delimited as untrusted, the address and state needed to
+  answer stay at the broker, and kelso sends no answer
+  ([31](31-rules-and-reach.md#mcp-servers-with-and-without-sessions)).
 - **Tools without a review.** With `pinned`, a tool nobody pinned asks at least, also at a server no pattern describes. An owner may let a service's own tools run on any definition (`tool_definitions: any`,
   [30](30-agent-permissions.md#how-far-allow-reaches)). Then a server that changes what a tool does, or what its
   description tells the agent, is not stopped. What holds: the class comes from the pattern for the tool's name, never
   from the server; the broker's ceiling, its check of the class and its fence; the screening of descriptions and answers;
   and the log, which has the hash of the definition that ran. That is a record, not a check.
 - **Changes nobody described.** Under `unknown: allow` a raw request or tool call that kelso can't classify runs without a
-  person where every write category is allowed. Where a single action or a rule on actions is stricter it asks, since it may be
+  person where every write category is allowed, and its login may change things (`ops:write`). Where a single action or a rule on actions is stricter it asks, since it may be
   that action; a rule that allows `op.known: false` lifts that. An unknown read may be one that is refused by name. The broker's ceiling, the fence, the protection against steering where it
   is on, and the log hold.
 - **Declared reads** (R2, [09](09-connectors.md#declared-reads)): connector code reads before the decision or for a
@@ -459,10 +465,12 @@ Watches make the broker poll on standing authority, and events carry service con
 | Threat | Control | What remains |
 |---|---|---|
 | injected text in an event steers the app's agents | events pass the same pipeline as read results; delivery raises the reader's session, and an agent's child session takes the app's taint and that of the events the app hands it, and an app can start no other session, so later writes meet the taint gate | with the protection against steering off (the default, [30](30-agent-permissions.md#protection-against-steering)) the gate raises nothing; an app that hands an agent content without naming it under-taints the agent; a per-app floor narrows it; an app wrongly registered as `interactive` runs a model whose own-token writes aren't gated by taint (the admin's audited attestation) |
+| a program says that no AI agent is behind it, though one is | only an admin (for an app) or the person (for a device of their own) can state it, with a step-up, never the program; never for an agent's login, an agent in the chain or `/mcp`; shown with who and when, and logged. kelso can't check it: a false statement stays unnoticed ([05](05-identity-and-tokens.md#the-use-of-a-caller)) |
 | an app, or an agent with an access of its own, waits for its work session to end, to write untainted after what it read | the session goes on with the old one's taint and confidentiality mark; a taint raised later by a call of the old one reaches the new one; a lent agent gets no next session at all; a token of an ended session can't be exchanged ([ADR-0063](../adr/0063-an-app-outlives-its-work-session.md)) | a person who connects the app again, or gives the agent a new login, gives it a clean session |
+| a connected app is taken for its user, whose principal it acts with | of the user's agents it sees and removes only those it registered itself, and the audit log names it; the user's passkeys, devices, other apps, what ends soon and the start of a link are for the person only; it holds no admin scope and doesn't count as the person's own session | a check that looks only at the principal takes an app for the person, so each new one has to look at the app as well |
 | a forgotten app keeps its access | the grant ends when nobody has [used](05-identity-and-tokens.md#whose-use-it-is) it for 30 days or the time that whoever runs kelso set, for which a renewal doesn't count, on revocation, when an admin stops the app, or when its session is closed; `session.created` with `continues` shows every new session | an app that goes on working has no absolute end unless whoever runs kelso sets one (`KELSO_ACCESS_AGE_MAX`); a workspace's or a person's own is proposed ([ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)). A longer limit, or `never`, keeps a forgotten one for longer |
 | whoever has a stolen refresh token, or an access token that still lives, with its key and, for an app, the app's credentials keeps the access alive: one exchange gives them a token that renews itself, and what they do with it counts as use | each request and renewal reads the whole lineage, so revoking the app's grant or signing out the device ends it at once, and so do disabling the app and closing its session; a call that already runs is judged again before each further order to a broker, so it sends nothing more ([05](05-identity-and-tokens.md#the-live-check)); a disabled user pauses it; two holders of one refresh token meet reuse detection, but not a thief who exchanged once for a token of their own; an exchange never adds rights and is limited in depth; a ceiling (`not_after`) holds | with no ceiling, waiting doesn't end it: a person or an admin has to revoke the login or the app's grant; revoking one exchanged token leaves the others. The device stays in the list of signed-in devices, and the app among the connected ones |
-| an agent with an access of its own works on when nobody looks after it any more (proposed, [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)) | a person confirms each such access, so a stolen sign-in can't make one; it ends without use after 30 days, with the person's removal, or when somebody ends it; it keeps its taint for as long as it lives, and a clean session takes a confirmation where the protection against steering is on; the page shows its last use | a watch on a timer is use, so an agent that still runs doesn't end by itself; whoever stole its key can use it until the person resets it or ends the access |
+| an agent with an access of its own works on when nobody looks after it any more (proposed, [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)) | a person confirms each such access, so a stolen sign-in can't make one; it ends without use after 30 days, unless the person confirmed that they keep it until they end it (a later login of the same agent or app is then kept without another question, and still takes the person's confirmation or consent to be made), with the person's removal, or when somebody ends it; it keeps its taint for as long as it lives, and a clean session takes a confirmation where the protection against steering is on; the page shows its last use, and before the end the person is told on the page and by the CLI, so each of their devices learns the names of what ends soon, and an app or an agent doesn't | a watch on a timer is use, so an agent that still runs doesn't end by itself; whoever stole its key can use it until the person resets it or ends the access |
 | a person was removed at the sign-in provider, and their agents and apps work on (proposed, [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)) | what the provider says stops them all: a refused token, asked for at most once an hour, or a deprovisioning event; so does disabling or removing the person in kelso; whoever runs kelso can demand a fresh sign-in every 7 days for agents and apps too | where kelso has no refresh token from the provider (`--offline-access` is off by default) and gets no events, it hears nothing: by default the agents and apps go on until the person is disabled in kelso as well |
 | whoever has an agent's key goes on after a reset (proposed) | every token family of the agent is cut off at the confirmation, before the new key exists; helpers, waiting approvals, held calls and file links end, and watches and deliveries are paused; what began under the old key carries an older number and is refused, also once the new key is bound; only the person can reset, with a code for one use in 10 minutes | orders already signed start for up to 90 seconds more; what was read before stays read; a person talked into giving away the code gives away the agent |
 | an operation of many requests goes on after its access was taken away (today; the check before each signed order is proposed) | rights are read when a request comes in; grants live 60 seconds | until it is built, the call's further requests are signed from the first decision |

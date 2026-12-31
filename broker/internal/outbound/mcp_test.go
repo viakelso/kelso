@@ -159,3 +159,37 @@ func TestRemoteMCPEmptySlot(t *testing.T) {
 		t.Fatal("a request reached the MCP server")
 	}
 }
+
+// At a server without sessions the credential goes out as ever, and a write whose connection breaks before the answer
+// is an unknown outcome that isn't sent again.
+func TestRemoteMCPStatelessLostAnswer(t *testing.T) {
+	ms, err := state.EmbeddedManifests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWorldManifests(t, ms)
+	srv := w.env.GitHubMCP
+	srv.SetStateless()
+	con := w.mcpConnection("github", nil)
+	if _, err := w.token(con, fakes.GitHubToken); err != nil {
+		t.Fatal(err)
+	}
+	tool, _ := srv.Tool(fakes.MCPToolWrite)
+	tool.Answer = func(map[string]any) (string, map[string]any, bool) { panic(http.ErrAbortHandler) }
+	srv.SetTool(tool)
+	def, _ := json.Marshal(tool)
+	tdh, err := manifest.ToolDefinitionHash(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := w.mcpExec(con, "github", fakes.MCPToolWrite, "write", tdh, `{"owner":"kelso-test","repo":"widgets","title":"x"}`)
+	expect(t, r, brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalUpstreamError)
+	if n := srv.CallCount(fakes.MCPToolWrite); n != 1 {
+		t.Fatalf("the write reached the server %d times", n)
+	}
+	for _, rq := range w.env.Requests(fakes.HostGitHubMCP) {
+		if rq.Method != http.MethodPost || rq.Header.Get("Authorization") != "Bearer "+fakes.GitHubToken || rq.Header.Get("Mcp-Session-Id") != "" {
+			t.Fatalf("request %s: %v", rq.Method, rq.Header)
+		}
+	}
+}

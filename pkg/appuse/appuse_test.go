@@ -181,7 +181,7 @@ func TestPastedTokenKeepsToNoScopes(t *testing.T) {
 		}
 	}
 	c.Entries = append(c.Entries, Entry{Consumer: planner, Scopes: []string{}})
-	if got := Decide(c, planner, Use{Free: true}, host(), Hosted); got != NotAuthorizedForConsumer {
+	if got := Decide(c, planner, Use{Free: true}, host(), Hosted); got != ScopesNotAgreed {
 		t.Errorf("a product's entry: %q", got)
 	}
 }
@@ -207,13 +207,33 @@ func TestAStatementIsNoConsent(t *testing.T) {
 			}
 		}
 	}
-	if got := Decide(c, planner, raw, byClient, Hosted); got != NotAuthorizedForConsumer {
+	if got := Decide(c, planner, raw, byClient, Hosted); got != ScopesNotAgreed {
 		t.Errorf("the product, more than it was given: %q", got)
 	}
 	c.Entries = []Entry{{Consumer: Consumer{Kind: Workspace}, Scopes: held}}
 	for _, who := range []Consumer{notes, kelso, programs} {
 		if got := Decide(c, who, raw, byClient, Hosted); got != Permitted {
 			t.Errorf("%+v, the workspace's: %q", who, got)
+		}
+	}
+}
+
+// The workspace's own sign-in covers all that its credential can do, as its pasted token does: a scope that the service added,
+// or named only at a renewal, refuses nobody whom the workspace lets use it.
+func TestTheWorkspacesEntryCoversItsCredential(t *testing.T) {
+	workspace := Consumer{Kind: Workspace}
+	for name, asked := range map[string][]string{"a scope added": {"mcp:read"}, "not known at the sign-in": nil} {
+		c := Credential{Scopes: []string{"mcp:read", "offline_access"}, Entries: []Entry{{Consumer: workspace, Scopes: asked}}}
+		for _, who := range []Consumer{kelso, programs, notes, nobody} {
+			for _, use := range []Use{{Free: true}, {Free: true, Scopes: []string{"offline_access"}}} {
+				if got := Decide(c, who, use, host(), Hosted); got != Permitted {
+					t.Errorf("%s, %+v, %+v: %q", name, who, use, got)
+				}
+			}
+		}
+		c.Entries[0].Withdrawn = true
+		if got := Decide(c, kelso, Use{Free: true}, host(), Hosted); got != NotAuthorizedForConsumer {
+			t.Errorf("%s, withdrawn: %q", name, got)
 		}
 	}
 }
@@ -230,15 +250,16 @@ func TestEntryKeepsItsScopes(t *testing.T) {
 	}{
 		{"an op within", both, read, op("mail.read"), Permitted},
 		{"an op by its other alternative", both, read, op("calendar", "mail.read"), Permitted},
-		{"an op outside", both, read, op("calendar"), NotAuthorizedForConsumer},
-		{"an op that needs both", both, read, op("mail.read calendar"), NotAuthorizedForConsumer},
-		{"a raw request, or an op that declares none", both, read, op(), NotAuthorizedForConsumer},
+		{"an op outside", both, read, op("calendar"), ScopesNotAgreed},
+		{"an op that needs both", both, read, op("mail.read calendar"), ScopesNotAgreed},
+		{"an op that needs what nobody granted", both, read, op("files"), NotAuthorizedForConsumer},
+		{"a raw request, or an op that declares none", both, read, op(), ScopesNotAgreed},
 		{"a raw request, all held", both, []string{"calendar,mail.read"}, op(), Permitted},
 		{"an op outside, all held", read, read, op("calendar"), Permitted},
 		{"none known", nil, nil, op(), Permitted},
 		{"the credential's not known", nil, read, op(), NotAuthorizedForConsumer},
 		{"the entry's not known", both, nil, op("mail.read"), NotAuthorizedForConsumer},
-		{"none granted", both, []string{}, op("mail.read"), NotAuthorizedForConsumer},
+		{"none granted", both, []string{}, op("mail.read"), ScopesNotAgreed},
 	} {
 		// The workspace has an entry with all of it, or nobody else could use it.
 		c := Credential{App: sharedApp, Scopes: tc.credential, Entries: []Entry{{Consumer: planner, Scopes: tc.entry},

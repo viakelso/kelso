@@ -578,6 +578,29 @@ func TestCheckLineageScopes(t *testing.T) {
 	}
 }
 
+// A raw request held for a login without ops:write runs only when it is a read, and the refusal names the right.
+func TestCheckLineageRawWrites(t *testing.T) {
+	e := setup(t)
+	_, _, dp := e.device("ops:read http:raw graphql:raw")
+	_, _, wp := e.device("ops:read ops:write http:raw graphql:raw")
+	for _, tier := range []core.Tier{core.TierHTTP, core.TierGraphQL} {
+		d := core.Descriptor{Tier: tier, Connection: core.ConnectionRef{ID: "con_x", Label: "work"}, Op: &core.OpRef{Kind: "read"}}
+		if _, err := e.svc.CheckLineage(e.ctx, e.wsp, dp.Family, d); err != nil {
+			t.Errorf("%s, a read: %v", tier, err)
+		}
+		for _, op := range []*core.OpRef{{Kind: "write"}, {}, nil} {
+			d.Op = op
+			_, err := e.svc.CheckLineage(e.ctx, e.wsp, dp.Family, d)
+			if code(err) != problem.InsufficientScope || !strings.Contains(err.Error(), "ops:write") {
+				t.Errorf("%s, %+v without ops:write: %v", tier, op, err)
+			}
+			if _, err := e.svc.CheckLineage(e.ctx, e.wsp, wp.Family, d); err != nil {
+				t.Errorf("%s, %+v with ops:write: %v", tier, op, err)
+			}
+		}
+	}
+}
+
 // Families without a DPoP key idle out after a day, not thirty.
 func TestBearerFamiliesIdleSooner(t *testing.T) {
 	e := setup(t, func(c *tokens.Config) {

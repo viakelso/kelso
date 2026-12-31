@@ -4,6 +4,8 @@ package routing
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 
 	"viakelso.com/kelso/api/problem"
@@ -135,10 +137,25 @@ func ConnectionOf(r store.Connection, g *store.BrokerGroup) catalog.Connection {
 			c.AccountID = *r.AccountActsAs
 		}
 	}
+	c.Ref.AccountKey = accountKey(r, c.Config)
 	if r.AccountKind != nil {
 		c.AccountKind, c.Ref.AccountKind = *r.AccountKind, *r.AccountKind
 	}
 	return c
+}
+
+// accountKey is core.ConnectionRef.AccountKey. It takes the id the account is pinned by: the one the service's answers use
+// (AccountActsAs) can change, or become known later, for the same account.
+func accountKey(r store.Connection, config map[string]string) string {
+	if deref(r.AccountID) == "" {
+		return ""
+	}
+	b, err := json.Marshal([]any{r.Connector, r.AccountID, config}) // a map's keys are sorted
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 // ConfigOf flattens the stored config object to strings: strings as they are, anything else as its JSON.

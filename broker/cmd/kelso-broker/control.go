@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -25,6 +26,7 @@ const (
 	// maxControlResponse bounds a response the running broker sends: a log export, base64 in JSON.
 	maxControlResponse = brokerlog.MaxExportBytes/3*4 + 1<<20
 	controlTimeout     = time.Minute
+	lastAnswer         = 3 * time.Second // how long a client has to read its answer once the broker stops
 )
 
 type controlRequest struct {
@@ -65,12 +67,16 @@ func listenControl(ctx context.Context, dir string) (net.Listener, error) {
 	return ln, nil
 }
 
-// serveControl answers control requests until ctx ends.
+// serveControl answers control requests until ctx ends. It returns when the last command is done: whoever stopped the broker may
+// copy or move its folder next. A command gets the same ctx. A connection that hasn't sent one is given up,
+// and one that doesn't read its answer soon after.
 func serveControl(ctx context.Context, ln net.Listener, answer func(controlRequest) controlResponse) {
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
 	}()
+	var commands sync.WaitGroup
+	defer commands.Wait()
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -80,18 +86,21 @@ func serveControl(ctx context.Context, ln net.Listener, answer func(controlReque
 			_ = c.Close()
 			continue
 		}
-		go func() {
+		commands.Go(func() {
 			defer func() { _ = c.Close() }()
 			_ = c.SetDeadline(time.Now().Add(controlTimeout))
+			defer context.AfterFunc(ctx, func() { _ = c.SetReadDeadline(time.Now()) })()
 			var req controlRequest
 			dec := json.NewDecoder(io.LimitReader(c, maxControlRequest))
 			if err := dec.Decode(&req); err != nil {
 				_ = json.NewEncoder(c).Encode(controlResponse{Error: "malformed request"})
 				return
 			}
-			_ = json.NewEncoder(c).Encode(answer(req))
+			res := answer(req)
+			defer context.AfterFunc(ctx, func() { _ = c.SetWriteDeadline(time.Now().Add(lastAnswer)) })()
+			_ = json.NewEncoder(c).Encode(res)
 			clear(req.Args)
-		}()
+		})
 	}
 }
 

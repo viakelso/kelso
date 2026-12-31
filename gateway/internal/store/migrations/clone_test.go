@@ -76,20 +76,21 @@ func TestCallRecordsAndRemovalInEitherOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const calls = "0018_call_starts.sql"
+	// 0055 adds a column to the records of calls, so it comes after them in both orders.
+	last := map[string]string{"0018_call_starts.sql": "9998_call_starts.sql", "0055_call_start_access.sql": "9999_call_start_access.sql"}
 	later := fstest.MapFS{}
 	for _, name := range names {
 		b, err := fs.ReadFile(migrations.FS, name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if name == calls {
-			name = "9999_call_starts.sql"
+		if n := last[name]; n != "" {
+			name = n
 		}
 		later[name] = &fstest.MapFile{Data: b}
 	}
-	if later["9999_call_starts.sql"] == nil || later["0020_workspace_removal.sql"] == nil {
-		t.Fatal("one of the two migrations is missing")
+	if later["9998_call_starts.sql"] == nil || later["9999_call_start_access.sql"] == nil || later["0020_workspace_removal.sql"] == nil {
+		t.Fatal("one of the migrations is missing")
 	}
 	sameCatalog(t, "in order", testkit.NewMigratedDB(t, migrations.FS), "calls last", testkit.NewMigratedDB(t, later))
 }
@@ -99,9 +100,9 @@ var replacedRemoval = []string{"0020_workspace_removal.sql"}
 
 const removalFromCatalog = "0040_removal_from_the_catalog.sql"
 
-// buildOnLate are the migrations after 0040 that change what one before it made, here the columns of 0027 and the function of
-// 0035. No install can have them first, so they come after the late ones.
-var buildOnLate = []string{"0044_access_limits.sql"}
+// buildOnLate are the migrations after 0040 that change what one before it made, or use that: the columns of 0027 and the function
+// of 0035. No install can have them first, so they come after the late ones.
+var buildOnLate = []string{"0044_access_limits.sql", "0051_watch_handover.sql"}
 
 // Migrations of open work land out of order: an install that is up to date gets a lower number after a higher one, a new
 // install gets them in order. A migration that replaces kelso_remove_rows would leave different functions behind on the two.
@@ -120,9 +121,12 @@ func TestRemovalIsTheSameInEitherOrder(t *testing.T) {
 		if !known && replacesRemoval.Match(b) {
 			t.Errorf("%s changes kelso_remove_rows, which finds new tables and references by itself: leave it out (11 Deletion)", name)
 		}
-		if !known && name > "0020" && name < removalFromCatalog {
+		if !known && name > "0020" {
+			if name < removalFromCatalog {
+				late++
+			}
+			// Also those after it, which can build on one that comes late.
 			name = "9" + name[1:]
-			late++
 		}
 		if slices.Contains(buildOnLate, name) {
 			name = "9" + name[1:]

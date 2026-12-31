@@ -102,6 +102,9 @@ GetUser admin:users
 GetWatch events:watch events:read admin:connections
 GetWorkspaceSettings admin:connections admin:personal_connections
 GrantUserRole admin:users
+KeepAccess -
+KeepAccessUntilEnded -
+KeepAccessWhileUsed -
 LeaveWorkspace -
 ListAgents -
 ListApprovals -
@@ -171,6 +174,7 @@ SetRecoveryKey admin:users
 SignOut -
 StageNotificationDestination -
 StartRemoteSignIn -
+StateDeviceWithoutAgent -
 StepUpOptions -
 StreamSubscription events:read
 TestNotification -
@@ -185,3 +189,4 @@ UpdateUser admin:users
 UpdateWatch events:watch
 UpdateWorkspaceSettings admin:connections
 WaitApproval approvals:wait ops:read ops:write
+WithdrawDeviceWithoutAgent -

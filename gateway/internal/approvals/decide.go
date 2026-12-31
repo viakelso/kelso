@@ -406,9 +406,9 @@ func (s *Service) insertDecisionVia(ctx context.Context, q *store.Queries, rec r
 // without padding (audit.CredentialKey, as in passkey.registered). The decider is the human user, which the
 // evidence's who names. The call, chain, connection and op are added. A deny carries no statement or evidence.
 func decidedEntry(rec record, decider core.UserID, verdict string, st, ev, cred []byte, at time.Time) core.AuditEntry {
-	extra := map[string]any{
+	extra := rec.logged(map[string]any{
 		"call": rec.row.CallID, "chain": rec.row.Chain, "connection": string(rec.connection()), "op": rec.row.Op,
-	}
+	})
 	if rec.ctx.Floor && st != nil {
 		extra["floor"] = true // as the statement says (ADR-0027 §7); offline verification checks they agree
 	}
@@ -453,6 +453,18 @@ func (s *Service) Withdraw(ctx context.Context, wsp core.WorkspaceID, id core.Ap
 	return s.Get(ctx, wsp, id)
 }
 
+// WithdrawAll cancels those of the approvals ids that still wait, on the gateway's own account. One that fails doesn't keep the
+// others.
+func (s *Service) WithdrawAll(ctx context.Context, wsp core.WorkspaceID, ids []string, by, reason string) error {
+	var errs []error
+	for _, id := range ids {
+		if err := s.cancel(ctx, wsp, core.ApprovalID(id), by, "", reason); err != nil && kelso.CodeOf(err) != problem.ApprovalClosed {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // cancel ends a pending approval as cancelled. The reason is stored as given (truncated); it is escaped when shown.
 // app is the app that cancelled through its own token or an agent it minted (by is then its user or agent), so the
 // audit entry and the event name it.
@@ -479,8 +491,8 @@ func (s *Service) cancel(ctx context.Context, wsp core.WorkspaceID, id core.Appr
 			return err
 		}
 		aud = rec.audience()
-		f := map[string]any{"approval": string(id), "by": by, "reason": reason, "op": rec.row.Op,
-			"connection": string(rec.connection()), "call": rec.row.CallID}
+		f := rec.logged(map[string]any{"approval": string(id), "by": by, "reason": reason, "op": rec.row.Op,
+			"connection": string(rec.connection()), "call": rec.row.CallID})
 		if app != "" {
 			f["app"] = string(app)
 		}

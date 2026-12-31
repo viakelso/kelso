@@ -1,6 +1,7 @@
 package events
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,7 +41,7 @@ func (s *Watches) Reevaluate(ctx context.Context, wsp core.WorkspaceID, pv [32]b
 	if pv != ([32]byte{}) {
 		hash = pv[:]
 	}
-	n, _, err := s.reevaluate(ctx, wsp, hash)
+	n, _, err := s.reevaluate(ctx, wsp, hash, hash)
 	return n, err
 }
 
@@ -54,12 +55,12 @@ type terms struct {
 }
 
 // termsOf reads the ceiling. began is from before that: a ceiling lowered in between then refuses the grants of the evaluation.
-func (s *Watches) termsOf(ctx context.Context, wsp core.WorkspaceID, hash []byte, began core.Begun) (terms, error) {
+func (s *Watches) termsOf(ctx context.Context, wsp core.WorkspaceID, hash, version []byte, began core.Begun) (terms, error) {
 	c, err := s.cfg.Ceiling(ctx, wsp)
 	if err != nil { // a watch isn't judged without it, neither to pause nor to resume
 		return terms{}, err
 	}
-	under, err := decidedUnder(hash, c)
+	under, err := decidedUnder(version, c)
 	return terms{hash, c, began.Narrowings, under}, err
 }
 
@@ -68,19 +69,19 @@ func (s *Watches) present(ctx context.Context, wsp core.WorkspaceID) (terms, err
 	if err != nil {
 		return terms{}, err
 	}
-	hash, err := s.activeHash(ctx, wsp)
+	hash, version, err := s.activeHash(ctx, wsp)
 	if err != nil {
 		return terms{}, err
 	}
-	return s.termsOf(ctx, wsp, hash, began)
+	return s.termsOf(ctx, wsp, hash, version, began)
 }
 
 // reevaluate also returns how long until a watch whose evaluation failed may be tried again, 0 when none waits.
-func (s *Watches) reevaluate(ctx context.Context, wsp core.WorkspaceID, hash []byte) (paused int, wait time.Duration, err error) {
+func (s *Watches) reevaluate(ctx context.Context, wsp core.WorkspaceID, hash, version []byte) (paused int, wait time.Duration, err error) {
 	after := ""
 	began, may, merr := s.cfg.InUse.Now(ctx, wsp)
 	errs := []error{merr}
-	now, err := s.termsOf(ctx, wsp, hash, began)
+	now, err := s.termsOf(ctx, wsp, hash, version, began)
 	if err != nil {
 		return 0, 0, errors.Join(merr, err)
 	}
@@ -241,10 +242,10 @@ func (s *Watches) apply(ctx context.Context, wsp core.WorkspaceID, r store.Watch
 }
 
 // allowedFor evaluates a stored watch for p under hash. Errors that mean the owner can no longer see the connection
-// or the op, or describe the arguments, are a refusal; only internal failures are errors. A ceiling that takes events:watch
-// away allows none: the stored owner still has the scope, so that the watch resumes when it is given back.
+// or the op, or describe the arguments, are a refusal; only internal failures are errors. Without events:watch, for the
+// owner or under the ceiling, none is allowed; the watch resumes when it is given back.
 func (s *Watches) allowedFor(ctx context.Context, p core.Principal, r store.Watch, hash []byte) (bool, plan, error) {
-	if p.Ceiling != nil && !p.Ceiling.AllowsScope(core.ScopeEventsWatch) {
+	if mayOwn(p) != nil || p.Ceiling != nil && !p.Ceiling.AllowsScope(core.ScopeEventsWatch) {
 		return false, plan{}, nil
 	}
 	con, err := s.cfg.Catalog.Connection(ctx, p, r.ConnectionID)
@@ -337,26 +338,38 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 	n := 0
 	errs := []error{merr}
 	for _, set := range sets {
-		for _, id := range set.ids {
-			var row store.Watch
-			done := false
-			err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
-				rows, err := q.WatchGetForUpdate(ctx, string(wsp), id)
-				if err != nil || len(rows) == 0 || rows[0].Status != string(core.WatchActive) ||
-					set.reason == core.PauseStopped && rows[0].ManagedEpoch >= now.Stops { // resumed meanwhile
-					return err
-				}
-				row, done = rows[0], true
-				return s.pause(ctx, q, wsp, row, set.reason, "")
-			})
-			if err != nil {
-				errs = append(errs, err)
-				continue
+		paused, err := s.pauseAll(ctx, wsp, set.ids, set.reason, func(row store.Watch) bool {
+			return set.reason != core.PauseStopped || row.ManagedEpoch < now.Stops // else resumed meanwhile
+		})
+		n += paused
+		errs = append(errs, err)
+	}
+	return n, errors.Join(errs...)
+}
+
+// pauseAll pauses the watches ids that are active and still what they were found for, and returns how many.
+func (s *Watches) pauseAll(ctx context.Context, wsp core.WorkspaceID, ids []string, reason core.WatchPauseReason,
+	still func(store.Watch) bool) (int, error) {
+	n := 0
+	var errs []error
+	for _, id := range ids {
+		var row store.Watch
+		done := false
+		err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+			rows, err := q.WatchGetForUpdate(ctx, string(wsp), id)
+			if err != nil || len(rows) == 0 || rows[0].Status != string(core.WatchActive) || !still(rows[0]) {
+				return err
 			}
-			if done {
-				n++
-				s.notify(ctx, wsp, row, "watch.paused", set.reason)
-			}
+			row, done = rows[0], true
+			return s.pause(ctx, q, wsp, row, reason, "")
+		})
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if done {
+			n++
+			s.notify(ctx, wsp, row, "watch.paused", reason)
 		}
 	}
 	if n > 0 {
@@ -365,18 +378,132 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 	return n, errors.Join(errs...)
 }
 
+// pauseOf pauses the watches of an owner whose access isn't there any more.
+func (s *Watches) pauseOf(ctx context.Context, wsp core.WorkspaceID, owner json.RawMessage) error {
+	var ids []string
+	if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
+		ids, err = q.WatchesOfOwner(ctx, string(wsp), owner)
+		return err
+	}); err != nil {
+		return err
+	}
+	_, err := s.pauseAll(ctx, wsp, ids, core.PauseRevoked, func(row store.Watch) bool { return bytes.Equal(row.Principal, owner) })
+	return err
+}
+
 // Round keeps one workspace's watches in line: it runs Enforce, and evaluates every watch that was decided
-// under another policy version or ceiling than the present one. Enforce comes first, because for a watch from before a stop
-// the evaluation would blame the policy, and again after it, because a policy may have taken up a watch that something else
-// keeps paused. It returns how long until a watch whose evaluation failed is tried again, 0 when none waits. Policy activations, token revocations, membership and
-// connection changes don't call the watch service: the gateway's background work runs Round within EnforceInterval of each.
+// under another policy version or ceiling than the present one. Enforce comes first, because for a watch from before a stop the evaluation would blame the policy, and
+// again after it, because a policy may have taken up a watch that something else keeps paused. Before all, watches of an ended
+// access go to another one of the same owner, and those whose access may do something else now are marked for evaluation. It
+// returns how long until a watch whose evaluation failed is tried again, 0 when none waits. Policy activations, token
+// revocations, membership and connection changes don't call the watch service: the gateway's background work runs Round
+// within EnforceInterval of each.
 func (s *Watches) Round(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+	var rerr error
+	if _, may, _ := s.cfg.InUse.Now(ctx, wsp); may { // else nobody may do anything, for now (Enforce says why it can't tell)
+		rerr = errors.Join(s.handOver(ctx, wsp), s.followAccesses(ctx, wsp))
+	}
 	_, eerr := s.Enforce(ctx, wsp)
-	hash, err := s.activeHash(ctx, wsp)
+	eerr = errors.Join(rerr, eerr)
+	hash, version, err := s.activeHash(ctx, wsp)
 	if err != nil {
 		return 0, errors.Join(eerr, err)
 	}
-	_, wait, err := s.reevaluate(ctx, wsp, hash)
+	_, wait, err := s.reevaluate(ctx, wsp, hash, version)
 	_, again := s.Enforce(ctx, wsp)
 	return wait, errors.Join(eerr, err, again)
+}
+
+// handOver gives the watches of an ended access to the one that read their subscription last, if that one still lives: two
+// machines with the CLI, two servers of an app (05 The live check). It changes only whose watch it is; the evaluation of the
+// same round decides it for the new owner. Without such an access Enforce pauses them, until one reads the subscription.
+func (s *Watches) handOver(ctx context.Context, wsp core.WorkspaceID) error {
+	var rows []store.WatchesToHandOverRow
+	if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
+		rows, err = q.WatchesToHandOver(ctx, string(wsp))
+		return err
+	}); err != nil {
+		return err
+	}
+	owners := map[string]*core.Principal{}
+	var errs []error
+	for _, r := range rows {
+		p, asked := owners[r.Family]
+		if !asked {
+			now, err := s.cfg.Standing(ctx, wsp, core.FamilyID(r.Family))
+			if err == nil && mayOwn(now) == nil {
+				p = &now
+			}
+			errs = append(errs, unanswered(err))
+			owners[r.Family] = p
+		}
+		if p == nil {
+			continue
+		}
+		var was core.Principal
+		if err := json.Unmarshal(r.Principal, &was); err != nil || ownerOf(was) != ownerOf(*p) {
+			continue // Enforce pauses it
+		}
+		if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+			now := s.cfg.Clock.Now()
+			n, err := q.WatchHandOver(ctx, store.WatchHandOverParams{Principal: snapshot(*p), ManagedEpoch: p.ManagedEpoch, Now: now,
+				WorkspaceID: string(wsp), ID: r.ID, Was: r.Principal})
+			if err != nil || n == 0 {
+				return err
+			}
+			return s.audit(ctx, q, wsp, EventWatchUpdated, now, map[string]any{"watch": r.ID, "reason": "access_ended",
+				"chain": chainStrings(p.Chain), "client": ownerOf(*p).Client})
+		}); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// unanswered is the error of a Standing that doesn't say how the access stands. A workspace that was stopped meanwhile leaves
+// nothing to do now, and is no fault of the round: readiness counts those.
+func unanswered(err error) error {
+	switch kelso.CodeOf(err) {
+	case problem.AppStopped, problem.WorkspaceSuspended, problem.WorkspaceDeleting:
+		return nil
+	}
+	return internalOnly(err)
+}
+
+// followAccesses gives each watch the rights that its access has now, instead of those with which it was made, and pauses those
+// of an access that isn't there any more, whatever ended it. One that has just ended by the clock is left for the round
+// after it is recorded, which can hand its watches over; and Enforce finds a person who isn't active.
+func (s *Watches) followAccesses(ctx context.Context, wsp core.WorkspaceID) error {
+	var owners []json.RawMessage
+	if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
+		owners, err = q.WatchOwners(ctx, string(wsp))
+		return err
+	}); err != nil {
+		return err
+	}
+	var errs []error
+	for _, o := range owners {
+		var was core.Principal
+		if err := json.Unmarshal(o, &was); err != nil {
+			continue // its evaluation pauses it
+		}
+		now, err := s.cfg.Standing(ctx, wsp, was.Family)
+		if kelso.CodeOf(err) == problem.Unauthenticated {
+			errs = append(errs, s.pauseOf(ctx, wsp, o))
+			continue
+		}
+		if err != nil {
+			errs = append(errs, unanswered(err))
+			continue
+		}
+		next := was
+		next.Level, next.Roles, next.Scopes, next.Constraints = now.Level, now.Roles, now.Scopes, now.Constraints
+		if bytes.Equal(snapshot(next), snapshot(was)) {
+			continue
+		}
+		errs = append(errs, s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+			return q.WatchOwnerChanged(ctx, snapshot(next), s.cfg.Clock.Now(), string(wsp), o)
+		}))
+	}
+	return errors.Join(errs...)
 }

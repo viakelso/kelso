@@ -62,13 +62,35 @@ entry is one consent and holds:
 |---|---|
 | consumer | this **workspace** and its people, or one named **product** |
 | app, account | those the broker verified when the sign-in ended |
-| scopes | what was asked for **this consumer** and granted, never the whole of the sign-in |
+| scopes | what was asked for **this consumer** and granted, and what [the service added](#scopes-that-the-service-adds) if nobody else's sign-in can have brought it |
 | time, generation | when the person agreed; the generation is new with each consent. In a pool's store it is the sign-in's; any other store counts its consents itself |
 | state | *active* or *withdrawn* |
 
 The workspace's entry allows kelso itself and people's programs. With the workspace's own app it also allows the apps
 the workspace has granted, because the workspace answers for its app. A product's entry allows that product and nobody
 else.
+
+### Scopes that the service adds
+
+A service may grant more than kelso asked for, or name a scope only when the credential is renewed. Nobody is refused
+for that after an ordinary sign-in, unless the scope can be somebody else's:
+
+- **The workspace's entry covers everything its credential can do,** as for a pasted token. There is nobody to protect
+  from it.
+- **A product's entry gets an added scope only if no other sign-in can have brought it.** Slack, for example,
+  remembers what a person granted an app, by whatever connection. The scope is the product's if the client was
+  registered for this sign-in alone, as at MCP servers that register clients. With an app that sign-ins share it is
+  the product's if the connector's manifest doesn't name it, because then nobody agreed to it through kelso. If the
+  connector's MCP server uses that app too, as Slack's does, it isn't the product's: a sign-in there may ask for any
+  scope that the server lists. At an MCP server used with such an app, kelso doesn't know what others asked for, so no
+  added scope counts. If kelso asked for none by name, each one that the service names is an added one.
+- **What stays out refuses with a reason of its own,** `scopes_not_agreed`, and only what needs it: an operation that
+  declares such a scope, a raw request, an MCP tool. Signing in again doesn't change it, and the text says so.
+- *Later:* once the host's list names OAuth apps, one that belongs to one product alone needs no such care: whoever
+  agreed to it agreed to that product.
+
+Not covered: an MCP server that gives every registration the same client, and two connectors that share one app at a
+service which remembers grants, where one names a scope and the other doesn't.
 
 ### Another consumer (later)
 
@@ -114,7 +136,8 @@ calendar alone. B can't read mail with it, and can't send raw requests or use MC
 - **A withdrawn entry stays, as *withdrawn*.** Without it, an empty list would look like a credential from before this
   field, which is free for unbound uses. The decision sees the state and refuses this consumer on this connection,
   unbound uses included. The state is kept with the connection, not with the credential: it outlives a replaced
-  credential. Only a new consent of the same consumer ends it.
+  credential and a deleted one: what needs no credential, such as a file behind a link, stays refused. Only a new
+  consent of the same consumer ends it.
 - **A newly pasted token is a new consent of the workspace,** if somebody pastes it who may manage the connection. So
   a connector that takes only pasted tokens recovers. It ends the withdrawal of the workspace's entry, not that of a
   product that is a guest there. **In a managed workspace it is the consent of the product that manages it,** the only
@@ -123,10 +146,26 @@ calendar alone. B can't read mail with it, and can't send raw requests or use MC
   is a new consent too. No consent is a token that an app's request entered, one that was being checked when the
   withdrawal came, or an [old entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change) that the
   gateway sends again. *Built.*
+- **Whoever runs the host can end a withdrawal by entering a token there.** Somebody who may enter a token may manage
+  the connection, so the broker takes it for a consent. In a managed workspace no token comes through the gateway:
+  there it is always the operator of the host, not the person who withdrew. The change log on the host shows it. A
+  token that is nobody's consent, because the list names no product, is stored, and the command says that a withdrawal
+  goes on.
+- **In a managed workspace a withdrawal doesn't depend on the product's name.** There is one consumer. So where a
+  credential doesn't say whose it is, as a pasted token doesn't, any product's withdrawal refuses its use, also when
+  the host's list names another product since. A new token ends all of them. The workspace has no consent there that
+  could be withdrawn, and the command refuses it.
 - **A restore needs the withdrawal again.** The state lies in the broker's store, and an old copy of that file doesn't
   have it. So a withdrawal names the generation up to which it holds, and can be repeated: the restored store then
   refuses that consent and gives none of those generations again. Who remembers it outside the store and repeats it
-  comes with [step 5](#order-of-work). **Until then, restoring an old copy brings an old consent back.**
+  comes with [step 5](#order-of-work). **Until then, restoring an old copy brings an old consent back,** unless the
+  operator repeats the withdrawal: the command that made it prints the one to run again.
+- **The operator lists and withdraws entries on the broker's host.** *Built:* `kelso-broker consent list` shows each
+  credential's entries with their state, and `consent withdraw --connection <id> (--product <id> | --workspace)`
+  withdraws one consumer's, up to the newest number given so far or the one in `--up-to`. That includes sign-ins and
+  tokens under way. It works for a credential that doesn't open too, stands in the change log, and isn't open to the
+  gateway. What the last active entry's withdrawal ends, and erasing what came with it, are step 5: until then the
+  credential stays, and the check refuses its use. In a broker pool both commands work on one workspace's store.
 - **A managed workspace has one entry,** for its product.
 - A slot with a credential of its own has a list of its own.
 
@@ -202,7 +241,8 @@ whether the broker is [hosted](#standalone-or-hosted). An app stands in it once.
 
 **A product's id stays for good; its name may change.** Consents name the id: under another one the product is another
 consumer, and its own people can't sign in again on their connections. `host-list apply` warns of that, and says how
-many sign-ins it concerns. The list belongs to one broker, so a host with several applies it on each.
+many sign-ins it concerns. A withdrawal names the id too, so it stops holding for an app that leaves the product: the
+command counts those as well. The list belongs to one broker, so a host with several applies it on each.
 
 An app that the list doesn't name is recorded without a consent. It is another consumer than anybody who has one, so its
 sign-in on their credential is refused like a listed app's. Only a gateway that doesn't say who begins, because it is
@@ -320,21 +360,28 @@ the same statement and the same question as for a history, not a second one.
 ## Where it is decided
 
 **One pure function** decides. It takes the credential's app and `authorized_for`, whether the use is bound, the
-consumer, the use, the host's entries and the mode, and answers *allowed* or a reason. It reads and stores
-nothing. *Built* as `pkg/appuse`; nothing asks it yet. Broker and gateway use the same code, at two kinds of place:
+consumer, the use, the host's entries and the mode, and answers *allowed* or a reason. It reads and stores nothing.
+*Built* as `pkg/appuse`; so far the broker asks it, the gateway not yet. Broker and gateway use the same code, at two
+kinds of place:
 
 | Before a request leaves | Before content is handed out |
 |---|---|
 | broker, a call: after the slot and the route are known, with that slot's credential; again after a renewal that changed it | answers of calls, also waited, repeated and recovered ones |
-| broker, a watch: a new source, each poll and its extra requests, each streamed event | previews of approvals and releases, released values |
+| broker, a watch: every request of a poll, the first of a new source included, and each streamed event | previews of approvals and releases, released values |
 | broker: uploads, downloads, mail, listing MCP tools | images, file handles, staged files |
 | broker, a sign-in: when it begins, so that nobody agrees to something that is refused afterwards | event queues: list, wait, stream, dead letters; MCP resources |
 | gateway: before an approval is made, before signing, when a held call runs | withheld and kept items; views and exports of the log with content |
 
 - **The places are a table in the code.** Every operation and every internal reader has a row, and a test fails for one
-  without. So a new way out is thought about when it is made.
-- **Exceptions with rows of their own:** renewing, revoking and destroying a credential, and ending
-  [kept drafts](09-connectors.md). They give nothing to a caller.
+  without. So a new way out is thought about when it is made. *Built* for the broker: each function that opens a stored
+  credential, builds a request, dials or hands events on either asks or has a reason why it doesn't.
+- **A source is never refused as such.** It says that it fails with `use_not_permitted`, and goes on by itself once
+  somebody agrees again. An event for a consumer that may not have it is dropped, and the source's next batch reports a
+  gap. The others on the same stream go on. A batch is decided when it is made: one that waits for the gateway's
+  confirmation is sent again without another question.
+- **Exceptions with rows of their own:** renewing, revoking and destroying a credential, and ending [kept
+  drafts](09-connectors.md). They give nothing to a caller. For a kept draft this isn't built: its grant looks like
+  any other call to the broker, which refuses it after a withdrawal. The gateway then gives the draft up and says so.
 - **Older versions.** The new fields come with a protocol number in both directions. A gateway sends no bound use to a
   broker that doesn't know it, and a broker refuses a bound use without the fields. It has no fallback.
 
@@ -345,10 +392,16 @@ sent and before anybody is asked. New reasons:
 
 | `reason` | Meaning | Who can change it |
 |---|---|---|
-| `not_authorized_for_consumer` | the person didn't agree to this consumer, or not to this use | the person, by signing in for it |
+| `not_authorized_for_consumer` | the person didn't agree to this consumer, or not to this use | the person, by signing in for it, or by connecting the account separately if the credential is another consumer's |
+| `scopes_not_agreed` | the service [gave the credential more](#scopes-that-the-service-adds) than was agreed to for this consumer, and the use needs that or doesn't say what it needs | nobody by signing in again; another app of its own does |
 | `shared_app_outside_product` | the host hasn't permitted this use of the shared app | whoever runs kelso |
 | `app_of_another_product` | the app belongs to another product | whoever runs kelso, if that product asks for it; otherwise use another app |
 | `app_not_verified` | the app that made the credential isn't known | an owner, by the statement; or whoever may reconnect, by signing in |
+
+**If the host's list can't be read** and the use would be refused, the answer is `store_unavailable`, not a reason: only
+the operator can help, and the text says so. **In a managed workspace the list decides who the product is.** If it
+names none or another one, a credential that somebody signed in to for the first is refused, although nobody withdrew.
+So naming another product starts anew: the old credential is deleted, and a person signs in again.
 
 **What is missing makes the answer stricter:** a mode that isn't set is hosted, so the caller turns "not set" into
 standalone. A list that wasn't read, an app without its service, and one that can't be compared with a listed app of the
@@ -642,19 +695,21 @@ For the first version:
    sign-in that fixes them, and the host's list with its products. *Built.* A broker pool keeps the list for all its
    stores; until it does, a managed workspace's sign-in records the app but no consent. The list's other entries come
    with the step that reads them.
-2. The decision and the mode (*both built*, nothing asks them yet), and the consumer in every grant and source
+2. The decision and the mode (*both built*), and the consumer in every grant and source
    (*built*).
-3. The check at the broker. *Built* so far is what it asks with: the consents of a credential, the workspace's for a
-   pasted token, and who may sign in on one without any. It isn't turned on for any service before a withdrawal is
-   remembered outside the broker's store (step 5): otherwise a restore would permit again what was withdrawn. Nor
-   before an operator can see the entries on the broker's host and withdraw them: a gateway that was compromised may
-   have had wrong ones recorded. Nor before a [sealed
+3. The check at the broker. *Built:* the consents of a credential, the workspace's for a pasted token, who may sign in
+   on one without any, the check at every way out with its refusal, and the operator's commands to list and withdraw
+   entries, in a pool for each store. It treats no service's uses as bound to an app yet. That isn't turned on for any
+   service before a withdrawal is remembered outside the broker's store (step 5): otherwise a restore would permit
+   again what was withdrawn. Nor before a [sealed
    entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change) carries a number of the broker, so that
-   one the gateway held back is no consent after a withdrawal. Kept items from before name nobody and need a plan by
-   then, because an unknown consumer is refused. The simplest: the renewal of an item that was already accepted goes
-   on. Two more things are needed before that: a token that an app's request entered must not count as the workspace's
+   one the gateway held back is no consent after a withdrawal. Kept items from before the consumer was recorded name
+   nobody and are not carried over: an unknown consumer may be refused, and then such an item is no longer renewed.
+   Two more things are needed before that: a token that an app's request entered must not count as the workspace's
    consent, which today only its record leaves out and not the decision; and old rows of sealed entries need an end
-   that lets none of them be used again, because a gateway can add rows without limit.
+   that lets none of them be used again, because a gateway can add rows without limit. Before products get MCP
+   connections: on a hosted install an admin's page asks as kelso itself, so it can't list the tools of a connection
+   that a product signed in to.
 4. The check before content is handed out, `abilities` and the reasons. The owner's statement.
 5. Erasing, by the design for it; then the four acts and ending an authorization.
 6. Slack's signed events. Google's revoking.

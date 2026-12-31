@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -96,6 +97,7 @@ func Lint(m Manifest) []Finding {
 	l.surfaces()          // surfaces.go
 	l.watches()           // lint_watch.go
 	l.rateGroupsOfCalls() // rategroups.go
+	l.lintRateShare()
 	l.subjects()
 	l.files()    // lint_files.go
 	l.lintMail() // ADR-0060 (mail.go)
@@ -663,6 +665,8 @@ func (l *linter) ops() {
 		for j, rt := range op.Routes {
 			rp := fmt.Sprintf("%s.routes[%d]", p, j)
 			l.lintCallRateGroup(rp+".rate_group", rt.RateGroup)
+			l.lintRateCost(rp+".rate_cost", cmp.Or(rt.RateCost, op.RateCost), l.m.CallRateGroup(op, rt))
+			l.lintRateCost(rp+".raw_rate_cost", rt.RawRateCost, l.m.CallRateGroup(op, rt))
 			if rt.Verb != "" {
 				continue // a mail verb (lintMail)
 			}
@@ -730,6 +734,13 @@ func (l *linter) ops() {
 			l.add(p+".covers_when", "op_covers_when_read", "only a write has covers_when; a read names what it shows in covers")
 		}
 		l.lintBackground(p, op)
+		if op.LongRead && (op.Kind != KindRead || !op.Background || op.Transfer != nil || len(op.Effects) > 0) {
+			l.add(p+".long_read", "op_long_read", "a long read is a background read without effects and without a file")
+		}
+		if op.LongRead && l.m.Account == nil {
+			// The approval of a whole read holds for one account (39), so without one every page would ask.
+			l.add(p+".long_read", "op_long_read_account", "a long read needs a connector that names its connections' accounts (account)")
+		}
 		if op.ReplacedBy != "" && (!ids[op.ReplacedBy] || op.ReplacedBy == op.ID) {
 			l.add(p+".replaced_by", "op_replaced_by_unknown", "replaced_by %q names no other op", op.ReplacedBy)
 		}

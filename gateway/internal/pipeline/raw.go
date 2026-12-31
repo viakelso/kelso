@@ -111,6 +111,9 @@ func (r *run) raw1to6(ctx context.Context, req RawCallRequest) (*CallResponse, e
 	if err := r.describeRaw(ctx, req.Tier, req.Input); err != nil {
 		return nil, err
 	}
+	if err := r.rawScope(); err != nil {
+		return nil, err
+	}
 	r.enter(StepOutbound)
 	if p.cfg.Outbound != nil {
 		if err := p.cfg.Outbound.CheckOutbound(ctx, r.desc, r.input); err != nil {
@@ -181,6 +184,16 @@ func (r *run) describeRaw(ctx context.Context, tier core.Tier, in reach.Input) e
 		return hashRefusal("body", err)
 	}
 	r.dh = [32]byte(dh)
+	return nil
+}
+
+// rawScope refuses a raw request that isn't recognised as a read to a login without ops:write, whatever policy and
+// ceiling allow: loosening them never turns a login that reads into one that writes. The grant's kind decides, so a
+// GraphQL document the broker counts as a write is one here too.
+func (r *run) rawScope() error {
+	if r.raw.GrantKind != manifest.KindRead && !r.pr.HasScope(core.ScopeOpsWrite) {
+		return core.RawNeedsWrite(r.pr)
+	}
 	return nil
 }
 
@@ -256,6 +269,9 @@ func (r *run) approvedRaw(ctx context.Context, cl core.Claimed) (core.RunRequest
 		return core.RunRequest{}, kelso.New(problem.InvalidInput, "input")
 	}
 	if err := r.describeRaw(ctx, cl.Descriptor.Tier, in); err != nil {
+		return core.RunRequest{}, err
+	}
+	if err := r.rawScope(); err != nil {
 		return core.RunRequest{}, err
 	}
 	if !sameClass(*r.desc.Op, *cl.Descriptor.Op) {

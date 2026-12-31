@@ -93,6 +93,8 @@ func (o *Outbound) Upload(ctx context.Context, c verify.UploadCall) (*verify.Res
 		if err != nil {
 			return nil, err
 		}
+	} else if err := o.permitSlot(ctx, c.Call); err != nil {
+		return nil, err
 	}
 	client := &http.Client{Transport: o.transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse // an upload follows no redirect: the 3xx is the answer

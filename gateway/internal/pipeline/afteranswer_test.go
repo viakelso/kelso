@@ -196,7 +196,7 @@ func TestRefusedRawWriteIsNotUnknown(t *testing.T) {
 			c.RawConnections, c.RawClassifier, c.Patterns = w.cat, w.rt, w.patterns
 			c.Taints = goneSession{&fakes.Taints{}}
 		})
-		_, err := p.CallRaw(context.Background(), pipeline.RawCallRequest{Principal: w.principal(core.ScopeOpsRead, core.ScopeHTTPRaw),
+		_, err := p.CallRaw(context.Background(), pipeline.RawCallRequest{Principal: w.principal(core.ScopeOpsWrite, core.ScopeHTTPRaw),
 			Connection: "work-github", Tier: core.TierHTTP, Input: reach.Input{Method: "POST", Path: "/repos/acme/api/issues",
 				Body: []byte(`{"title":"t"}`), ContentType: "application/json"}})
 		if kelso.CodeOf(err) != want || len(w.router.Requests) != 1 {

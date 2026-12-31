@@ -7,16 +7,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 
+	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/netguard"
 )
@@ -36,6 +42,58 @@ var (
 	// ErrFence: the token URL is not inside the connection's "oauth" fence; nothing was sent.
 	ErrFence = errors.New("oauth: token url outside the connection's oauth fence")
 )
+
+// unreachableError is ErrTransport for a request that never left: no connection to the host came about.
+type unreachableError struct{ u *state.Unreachable }
+
+func (e *unreachableError) Error() string   { return e.u.Error() }
+func (e *unreachableError) Unwrap() []error { return []error{ErrTransport, e.u} }
+
+// unreachable is the refusal of a sign-in step whose err is an unreachableError, else nil. Its reason may be shown and
+// logged: do's target and its fixed words are all it holds.
+func unreachable(err error) error {
+	if e, ok := errors.AsType[*unreachableError](err); ok {
+		return refusal(grant.RefusalEndpointUnreachable, e.Error()+state.UnreachableHint)
+	}
+	return nil
+}
+
+// do sends req. When no connection to its host came about, the error is an unreachableError that names target; the error
+// of the dial itself stays out, since it names addresses of the broker's network.
+func (m *Manager) do(req *http.Request, target string) (*http.Response, error) {
+	var connected atomic.Bool // the transport dials in a goroutine of its own
+	ctx := req.Context()
+	resp, err := m.c.HTTP.Do(req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		// The transport tries again by itself when a kept connection turns out closed; only the last try counts.
+		GetConn:           func(string) { connected.Store(false) },
+		TLSHandshakeStart: func() { connected.Store(true) },
+		GotConn:           func(httptrace.GotConnInfo) { connected.Store(true) },
+	})))
+	if err == nil || connected.Load() || errors.Is(err, netguard.ErrBlocked) || errors.Is(ctx.Err(), context.Canceled) {
+		return resp, err
+	}
+	return nil, &unreachableError{&state.Unreachable{Target: target, Cause: dialCause(err)}}
+}
+
+// dialCause says in fixed words why no connection came about.
+func dialCause(err error) string {
+	if de, ok := errors.AsType[*net.DNSError](err); ok {
+		if de.IsNotFound {
+			return "the host name doesn't resolve"
+		}
+		return "the host name could not be looked up"
+	}
+	var ne net.Error
+	switch {
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection refused"
+	case errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH):
+		return "no route to the host"
+	case errors.As(err, &ne) && ne.Timeout():
+		return "connect timeout"
+	}
+	return "connect failed"
+}
 
 // refusedError is ErrRefused with a code of our own (errorCode) and, for an answer without one, its HTTP status (400 or 401; 0 otherwise).
 type refusedError struct {
@@ -190,8 +248,11 @@ func (m *Manager) postToken(ctx context.Context, t netguard.Target, o *manifest.
 		// RFC 6749 2.3.1: both parts form-urlencoded before Basic encoding.
 		req.SetBasicAuth(url.QueryEscape(a.id), url.QueryEscape(string(secret)))
 	}
-	resp, err := m.c.HTTP.Do(req)
+	resp, err := m.do(req, "https://"+t.Authority())
 	if err != nil {
+		if _, ok := errors.AsType[*unreachableError](err); ok {
+			return issued{}, err
+		}
 		return issued{}, ErrTransport
 	}
 	defer func() { _ = resp.Body.Close() }()

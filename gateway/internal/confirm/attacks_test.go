@@ -387,6 +387,12 @@ func TestPasskeyModeThroughTheConfirmer(t *testing.T) {
 	_, err = w.up.BeginFor(w.ctx, beginConfirm(w, stB.ChallengeID))
 	code(t, err, problem.ConfirmationMethodMismatch)
 
+	// An app of the owner's acts as them, and links no identity.
+	app := w.owner
+	app.App, app.WebSession, app.Family = "app_x", "", core.FamilyID(ids.New(ids.PrefixFamily))
+	_, err = w.conf.LinkBound(w.ctx, app, string(w.idp))
+	code(t, err, problem.InsufficientScope)
+
 	// Linking a second identity: the link challenge is confirmed with a passkey, then the round trip spends it.
 	bound, err := w.conf.LinkBound(w.ctx, w.owner, string(w.idp))
 	if err != nil {

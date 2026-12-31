@@ -68,6 +68,10 @@ func TestLostText(t *testing.T) {
 			t.Errorf("no %q in %s", want, got)
 		}
 	}
+	got = lostText([]state.LostApps{{Product: "planner", Apps: []string{"app_1"}, Withdrawn: 2}}, 0, nil)
+	if !strings.Contains(got, "withdrawn for 2") || !strings.Contains(got, "consent list") || strings.Contains(got, "sign-in(s)") {
+		t.Errorf("a withdrawal that stops holding: %s", got)
+	}
 	if got := lostText(nil, 0, nil); got != "" {
 		t.Errorf("a warning about nothing: %s", got)
 	}

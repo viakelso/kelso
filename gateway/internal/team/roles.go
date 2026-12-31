@@ -65,8 +65,7 @@ func (s *Service) GrantRole(ctx context.Context, p core.Principal, id core.UserI
 		if t.owner() && !c.owner() {
 			return kelso.New(problem.LevelRequired, "only an owner changes an owner")
 		}
-		// Giving another member admin is held under the two-person rule.
-		if managerRole(role) && id != c.id {
+		if heldGrant(role, id == c.id) {
 			if held, err = s.gated(ctx, q, p, MemberChange{Change: MemberGrant, User: id, Role: role}); err != nil || held != nil {
 				return err
 			}

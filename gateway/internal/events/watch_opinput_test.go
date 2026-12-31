@@ -210,7 +210,8 @@ func TestSlackWatchCreatedThroughGateway(t *testing.T) {
 	t.Cleanup(sources.Wait)
 	pol := &lastDescriptor{}
 	watches, err := NewWatches(WatchConfig{Tx: w.st.WithWorkspace, Kinds: kinds, Catalog: catalog.New(reg, cs, nil),
-		Describer: rt, Policy: pol, Sources: sources, Audit: w.audit, Clock: w.clock, InUse: core.AlwaysInUse, Ceiling: core.NoCeiling})
+		Describer: rt, Policy: pol, Sources: sources, Audit: w.audit, Clock: w.clock, InUse: core.AlwaysInUse,
+		Standing: w.standsNow, PolicyVersion: w.deciding, Ceiling: core.NoCeiling})
 	if err != nil {
 		t.Fatal(err)
 	}

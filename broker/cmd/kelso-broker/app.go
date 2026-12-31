@@ -19,6 +19,7 @@ import (
 	"viakelso.com/kelso/broker/internal/oauth"
 	"viakelso.com/kelso/broker/internal/outbound"
 	"viakelso.com/kelso/broker/internal/pool"
+	"viakelso.com/kelso/broker/internal/ratekey"
 	"viakelso.com/kelso/broker/internal/receipts"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
@@ -102,6 +103,8 @@ type app struct {
 
 	// Rate group budgets, shared by calls and polls.
 	groups *ceiling.Groups
+
+	late sync.WaitGroup // what the tunnel left to be written; run waits for it
 
 	mu     sync.Mutex // guards cfg and client
 	cfg    *config
@@ -241,6 +244,8 @@ func (a *app) wire(ctx context.Context) error {
 		return err
 	}
 	out.SetRefresher(om)
+	out.SetPermits(s)
+	mt.SetPermit(s.Permit)
 	s.SetRenewer(om.Prepare) // a check probes the renewed OAuth credential, as a call uses it
 	tb, err := s.TrustBundle()
 	if err != nil {
@@ -282,7 +287,7 @@ func (a *app) wire(ctx context.Context) error {
 	a.groups = ceiling.NewGroups()
 	a.guard = streams.NewGuard(out)
 	ex, err := verify.New(verify.Config{BrokerID: cfg.BrokerID, Workspace: cfg.Workspace, Boot: a.boot, Keys: keys, State: s,
-		Limiter: a.lim, Groups: a.groups, Outbound: a.guard, Mail: mt,
+		Limiter: a.lim, Groups: a.groups, ShareKey: a.shareKey, Outbound: a.guard, Mail: mt,
 		Scanner: leakscan.Scanner{}, Credentials: om, Receipts: rl, Log: a.log})
 	if err != nil {
 		return err
@@ -384,6 +389,16 @@ func (a *app) close() {
 	_ = a.st.Close()
 }
 
+// shareKey lets a connection's calls draw on the budget it shares (watch.PollScheduler.ShareKey).
+func (a *app) shareKey(ctx context.Context, con string) {
+	a.mu.Lock()
+	sch := a.sch
+	a.mu.Unlock()
+	if sch != nil {
+		sch.ShareKey(ctx, con)
+	}
+}
+
 // notify tells the running tunnel that local state changed.
 func (a *app) notify() {
 	a.mu.Lock()
@@ -406,7 +421,7 @@ func (a *app) run(ctx context.Context) error {
 	}
 	sch, err := watch.NewScheduler(watch.Config{State: a.state, Sources: a.srcs, Outbound: a.out, Mail: a.mail,
 		Clock:   a.opts.watchClock, // kelso_e2e watch clock (nil: real)
-		Scanner: leakscan.Scanner{}, Receipts: a.rl, Log: a.log, Limiter: a.lim, Groups: a.groups})
+		Scanner: leakscan.Scanner{}, Receipts: a.rl, Log: a.log, Limiter: a.lim, Groups: a.groups, Keys: ratekey.New(a.state)})
 	if err != nil {
 		return err
 	}
@@ -461,10 +476,15 @@ func (a *app) run(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	controlDone := make(chan struct{})
 	if err != nil { // the path may be too long for a socket: no reason to keep the workspace from its store
 		a.log.Warn("no control socket: this store takes no local command", "err", err)
+		close(controlDone)
 	} else {
-		go serveControl(ctx, ln, func(req controlRequest) controlResponse { return dispatch(ctx, a, req, true) })
+		go func() {
+			defer close(controlDone)
+			serveControl(ctx, ln, func(req controlRequest) controlResponse { return dispatch(ctx, a, req, true) })
+		}()
 	}
 	schDone := make(chan struct{})
 	go func() {
@@ -472,12 +492,15 @@ func (a *app) run(ctx context.Context) error {
 		_ = sch.Run(ctx)
 	}()
 	idleDone, streamsDone := make(chan struct{}), make(chan struct{})
-	// The store closes after run returns: the scheduler first counts the receipts of the polls the end cut short, and
-	// the mail idler, which reads connections and credentials from it, ends its IDLE sessions (within mail.IdleStop).
+	// Nothing writes to the store or the folder after run returns. The scheduler first counts the receipts of the polls the end
+	// cut short, and the mail idler, which reads connections and credentials from the store, ends its IDLE sessions (within
+	// mail.IdleStop).
 	defer func() {
 		cancel()
 		<-schDone
 		<-streamsDone
+		<-controlDone
+		a.late.Wait()
 		tm := time.NewTimer(mail.IdleStop)
 		defer tm.Stop()
 		select {

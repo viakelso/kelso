@@ -528,7 +528,7 @@ class = {
 }
 
 chain = {
-  root: tstr,                    ; principal on whose authority it acts ("usr_…")
+  root: tstr,                    ; principal on whose authority it acts ("usr_…", "agt_…" or "app_…")
   leaf: tstr,                    ; immediate caller ("agt_…")
   h: bstr .size 32               ; SHA-256 over the canonical list of all chain ids
 }
@@ -607,7 +607,8 @@ evidence = { st: bstr, ? i: uint, who: tstr, cred: bstr, wa: { ad: bstr, cdj: bs
   `smtp.submit`, the `imap.list` that finds the sent folder, `imap.append` of the sent copy), whatever the
   connection's folder settings, since its run sends each verb at most once and fewer where a setting names the
   folder ([32](32-mail.md#drafts-and-draft-send-what-is-approved-is-what-is-sent)); declared reads are not counted.
-  Any other op gets 1. If that broker is gone before execution, the statement can't be used at another broker, and
+  A read gets the most requests one run may send (50), unless it is `wire: single`: it isn't planned, so how many it
+  needs isn't known. Any other op gets 1. If that broker is gone before execution, the statement can't be used at another broker, and
   executing needs a new statement and one more touch.
 - **Challenge.** `SHA-256("kelso-approval-v2" || st)`, where `st` is the dCBOR statement (or batch). For a batch, each
   item's evidence carries its index `i`.
@@ -671,6 +672,7 @@ operator can widen it**. Widening it remotely, with evidence from approvers, com
 | Change fence-shaping config | narrowing only (a new host never narrows, confirmed or not: [26 Editing config](26-owner-confirmed-connections.md#editing-config)) | yes; another server for a pinned account only with `--account` ([below](#account-pin-and-the-account-index)) |
 | Approver pins (owners' passkeys, [26](26-owner-confirmed-connections.md#3-pinned-approvers)) | no (offered in `Welcome` and on the broker's `ApproversRequest`, never applied by itself) | pinned at `join`; `approvers pin --expect <digest>`, `approvers clear` |
 | The host's list: which apps belong to one product ([40](40-oauth-app-use.md#the-hosts-list)) | no, and the gateway isn't told | `host-list apply` |
+| Withdraw a consumer's consent to a credential ([40](40-oauth-app-use.md#what-an-entry-cant-do)) | no | `consent withdraw` |
 | Ceiling | narrowing | `ceiling apply` |
 | Creation cap | narrowing | `settings apply` |
 | Install a third-party manifest | no | planned |
@@ -748,8 +750,9 @@ both per connection and **unique per broker**:
   the proposal beside the ceiling the broker stored, and the connection's page names what is closed, with the command
   for it once an account is connected (before that the wider connection would take its first account on the host only,
   [Local connections and the gateway](#local-connections-and-the-gateway)). Where the settings allow no changes it says that
-  nothing needs opening. The command is `kelso-broker ceiling apply --connection <id> --allow-changes`. It opens a connection as the join's flag does the
-  cap; the ceiling's other fields stay. Uploads need a concurrency of 2. If files were off, the size comes from the cap
+  nothing needs opening. The command is `kelso-broker ceiling apply --connection <id> --allow-changes`. It opens a
+  connection as the join's flag does the cap; the ceiling's other fields stay. Uploads need a concurrency of 2. If files
+  were off, the size comes from the cap; an account's shared limit keeps its own size where that is smaller
   ([25](25-files.md#broker-local-state-downloads-are-reads)). A lock holds against it as against any widening.
 
 Together, a compromised gateway can't widen what an already connected account may do. It can still connect a **new**
@@ -915,7 +918,8 @@ server. kelso neither refuses nor loosens anything because of it, and a missing 
   `check_timeout_ms`, and the admin page waits that long plus a margin); the credential grant carries that wait as
   its `lim.tmo`, since the broker otherwise ends a request at 30 s, and the control socket's minute, so the answer
   is the refusal, not the caller's timeout ([32 Settings](32-mail.md#settings)). A sign-in (OAuth) reports it as
-  `account_probe_failed`, its fixed result set. A connector without an `account` block can't be created over the
+  `account_probe_failed` when the account check after it fails so, and as `endpoint_unreachable` when the broker can't
+  reach the server the sign-in itself needs (Errors the setup wizard explains, below). A connector without an `account` block can't be created over the
   tunnel.
 - **During calls** (step 12 of the verification order), the broker compares an account id in the response only where
   the manifest declares one for that route. Otherwise the pin was checked when the credential was stored.
@@ -945,7 +949,7 @@ ceiling = {
   access: "read" / "read_write",
   ops: [* op-pattern],                       ; "github.issue.get" or "github.issue.*" or "*"
   raw: tier-level, mcp: tier-level,
-  ? root_principals: [+ tstr],
+  ? root_principals: [+ tstr],               ; "usr_…", "agt_…" or "app_…"
   rate: { rps: uint, burst: uint, concurrency: uint },
 }
 op-pattern = tstr                            ; an op id, or a prefix ending in ".*", or "*"
@@ -1121,7 +1125,9 @@ account on the broker host (`kelso-broker credential set`, or `kelso-broker oaut
 empty, the broker refuses a `put`, `rotate` or `oauth.begin` sent over the tunnel (`widening_requires_local`).
 Otherwise a gateway could pin any account no other connection holds, such as a second account of the same user after
 a silent re-consent, and give it more than the cap allows ([04](04-threat-model.md#compromised-gateway)). Once the
-pin is set, the account pin keeps it.
+pin is set, the account pin keeps it. The gateway adds the way out to the refusal, with its command: connect the
+account on the host. It can't say so before the attempt, because it doesn't know the broker's cap; for the same reason it
+names no way to narrow the connection until the broker accepts the sign-in.
 
 ### OAuth apps and callback routing
 
@@ -1239,7 +1245,7 @@ on another device, never an embedded one (section 8.12).
    admin, and records the outcome under the flow's id (`flow` in the begin answer, `oaf_` and 128 random bits, not
    the state).
 4. The CLI polls `getConnectionOAuthFlow` every 2 seconds until it is done or the state expires (10 minutes). Only
-   the principal that began the flow reads it; it carries the result page's codes, so the CLI explains them with the
+   the principal that began the flow reads it; it carries the result page's codes (and `detail`, for `endpoint_unreachable`), so the CLI explains them with the
    web admin's texts, exits 4 for a denial or refusal and 1 for an error, and warns on `scopes_missing`.
 
 The outcome lives in the gateway's database (`oauth_flows`, one short-lived row per flow, scoped to the workspace
@@ -1273,11 +1279,12 @@ opens the step where the cause is fixed: the app's settings (step 1), its creden
 | `no_return` | the service showed its own error page and never came back: most services do this for a redirect URI they don't know. The wizard shows the hint while it waits | 1 |
 | `redirect_uri_mismatch`, `invalid_scope`, `unauthorized_client`, `app_blocked`, `access_denied`, `provider_error` | the service ended the sign-in at the callback with an OAuth `error`: the gateway maps the services' codes to this fixed set (`result=denied&reason=…`), anything else is `provider_error`, nothing is echoed | 1, 1, 2, 1, 3, 3 |
 | `oauth_client_rejected`, `oauth_redirect_mismatch`, `oauth_code_rejected` | the broker's refusal of the code exchange (`result=refused`): the token endpoint refused the client (a 401, or `invalid_client`, GitHub's `incorrect_client_credentials`, ...), the redirect URI, or the code (`invalid_grant`, `bad_verification_code`, ...). Other failures stay `upstream_error` | 2, 1, 3 |
+| `endpoint_unreachable` | the broker's too: no connection to the token endpoint came about (the name doesn't resolve, the connection is refused, no route, no answer in time), so it is the network of the broker's host and the code was not sent. The result page's address has the code alone; the flow's record has `detail`, the server and how it failed in the broker's fixed words, for who began the sign-in, and the broker logs the same line once. No address the name resolved to is in either. For an MCP server's own sign-in it can come already when the sign-in begins; a host that only the server's answer named is not repeated, unless the connection's fence has it | none: the broker's host |
 | `request_mismatch`, `account_probe_failed` | the broker's checks after the exchange | 3 |
 | `scopes_missing` | the gateway's: the service granted fewer scopes than `oauth.begin` asked for (identity scopes aside; for an MCP server's own sign-in, only the scopes the caller named, not the server's whole list). The sign-in still counts (`result=connected&reason=scopes_missing`), so nothing that works today breaks; the page warns | 1 |
 | `oauth_refresh_rejected` | after the sign-in: the service refused to renew it (Refresh, below). Not a sign-in outcome: the connection's health shows the entry as the `help` of its `sign_in_expired` issue | 3 |
 
-An older gateway doesn't know the three new refusal codes and shows a generic error for them, so upgrade brokers
+An older gateway doesn't know the refusal codes of the exchange or `endpoint_unreachable` here and shows a generic error for them, so upgrade brokers
 first, as usual.
 
 ### Manifest versions
@@ -1359,7 +1366,9 @@ settings:
 - **Within the ceiling, the broker runs what the gateway signs.** In v1 the broker checks no human approval, so a
   compromised gateway can execute any request the ceiling and fence allow. That includes every read
   ([04](04-threat-model.md#compromised-gateway)). Narrow `ops`, `access` and `raw` to what the agents need.
-- **`root_principals`** is checked against the chain the gateway signs. A record with `scope: personal` admits only
+- **`root_principals`** is checked against the chain the gateway signs. It lists users, agents or apps. Today the gateway
+  sends only chains that start at a user, so an entry of another kind admits nobody. A broker accepts all three because it
+  keeps its rule until it is updated. A record with `scope: personal` admits only
   chains rooted at its `owner` whatever the list says (except the `oauth.complete` of a flow begun on the broker
   host, recognised by its pending state), and its creation writes `root_principals: [owner]`. So the
   personal binding holds against members who are not admins, not against whoever controls the gateway
@@ -1468,11 +1477,11 @@ rate tokens instead of refusing it, and a grant it refused without running doesn
 - **Which refusals sent nothing.** `reached_service: no` ([13](13-public-api-and-integrations.md)) needs more codes than a
   returned grant, and the same proof. For any action the broker gives these only before it connects: `rate_limited`,
   `endpoint_unreachable`, `grant_invalid`, `unknown_kid`, `wrong_audience`, `grant_expired`, `connection_unknown`,
-  `store_unavailable`, `ceiling_denied`, `local_only`, `request_mismatch`, `xfer_mismatch`, `change_required`,
+  `ceiling_denied`, `local_only`, `request_mismatch`, `xfer_mismatch`, `change_required`,
   `state_mismatch`, `evidence_unsupported` and `sender_not_allowed`. For a request over HTTP or a mail verb also
-  `fence_violation`, `ssrf_blocked`, `credential_missing`, `credential_moved`, `oauth_refresh_rejected`,
-  `oauth_client_rejected` and `conflict`; in a session with an MCP server these can follow its first request. Every other
-  refusal may have come after a request, and leaves it unknown. A code belongs here only while no path of the broker gives
+  `fence_violation`, `ssrf_blocked`, `credential_missing`, `credential_moved`, `use_not_permitted`, `store_unavailable`,
+  `oauth_refresh_rejected`, `oauth_client_rejected` and `conflict`; in a session with an MCP server these can follow its
+  first request. Every other refusal may have come after a request, and leaves it unknown. A code belongs here only while no path of the broker gives
   it after sending: an error of an HTTP call that has sent a request is never signed as one of these refusals. A tool call that
   writes at a remote MCP server is an unknown outcome after any answer but the tool's own, a 401 included. One
   exception: the owner's decision on held mail, which reads the mailbox and then may not be stored (`store_unavailable`); it
@@ -1480,15 +1489,20 @@ rate tokens instead of refusing it, and a grant it refused without running doesn
   leaves it unknown too. The broker signs none for steps 1 to 4 (`grant_invalid`, `unknown_kid`, `wrong_audience`,
   `grant_expired`), and for steps 5 and 6 only within its budget. None of this changes how many grants an approval has left.
 
-### Planned: the app and the consumer
+### The app and the consumer
 
-[40](40-oauth-app-use.md) (proposed) adds a check after step 8, once the slot and the route are known: whether the app
-that made this slot's credential may be used by the consumer the grant names, and whether the person consented to that
-consumer. Later the limit that a ceiling sets belongs to the account, so that [several connections to one
+After step 8, once the slot and the route are known, the broker asks whether the consumer the grant names may use this
+slot's credential ([40](40-oauth-app-use.md#where-it-is-decided)). It asks with the credential that is about to be sent,
+so again after a renewal, and also for a file host's link and an upload that carry no credential. A poll and a stream ask
+for the consumers of their sources. If the answer is no, nothing is sent: `use_not_permitted`, and `refusal_detail` is
+the reason. Two things refuse today: a withdrawn consent, and on a hosted install a credential that somebody made for
+another consumer. If the host's list can't be read and the use would be refused, the answer is `store_unavailable`.
+An account check, a renewal and a revocation don't ask.
+
+**Planned:** whether the app that made the credential may be used for this at all, for the services that tie a use to it.
+Later the limit that a ceiling sets belongs to the account, so that [several connections to one
 account](40-oauth-app-use.md#several-authorizations-for-one-account-later) are possible and none gets round it. Until
-then the broker refuses a second one as today. It needs new fields in grants, source records and credentials, and the
-mode (standalone or hosted) in the handshake, all behind a protocol number. A standalone broker keeps the order above
-unchanged.
+then the broker refuses a second one as today. The first service that is bound comes with a protocol number of its own.
 
 ## Outbound
 

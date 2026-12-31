@@ -25,10 +25,11 @@ var stays = members{
 	"connection": isID, "connector": isWord, "consumer": isWord,
 	// Who.
 	"chain":   members{"root": isID, "leaf": isID, "hash": isHex},
+	"access":  isID,
 	"session": isID, "client_id": isClient, "app": isID,
 	"pool": isID,
 	// Call, refusal, declared read. refusal.broker decides whether reconciliation expects a refused receipt.
-	"call": isID, "op": isOp, "tier": isWord, "broker": isID, "approval": isID,
+	"call": isID, "op": isOp, "tier": isWord, "broker": isID, "approval": isID, "read_approval": isID,
 	"grant": isHex, "grants": listOf(isHex), "receipt": isHex, "receipts": listOf(isHex),
 	"status": isWord, "outcome": isWord, "code": isWord,
 	"result":  members{"status": isWord, "http": isNumber, "answered": isBool, "last": isWord},

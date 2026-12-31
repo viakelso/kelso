@@ -144,6 +144,7 @@ func newCSWorld(t *testing.T, more ...func(*csWorld, *httpapi.Config)) *csWorld 
 	c.world = newWorld(t, func(cfg *httpapi.Config) {
 		cfg.Workspace, cfg.ChangeSets, cfg.Permissions, cfg.Clock = res.WorkspaceID, svc, c.perms, clock
 		c.vias = &viaStore{PolicyStore: cfg.PolicyStore.(*fakes.PolicyStore)}
+		c.vias.Tx = st.WithWorkspace // the setup mode reads from its log what it activated
 		cfg.PolicyStore = c.vias
 		cfg.ChangeSetAgentName = func(context.Context, core.WorkspaceID, core.PrincipalID) string { return "setup-agent" }
 		for _, f := range more {
@@ -398,7 +399,9 @@ func TestChangeSetDecide(t *testing.T) {
 	forged := c.agentP(c.agent, core.ScopeAdminPolicy, core.ScopeAdminPropose)
 	app := core.Principal{Workspace: c.wsp, ID: core.PrincipalID(ids.New(ids.PrefixApp)), Kind: ids.KindApp, Scopes: ownerScopes,
 		Chain: core.Chain{IDs: []core.PrincipalID{c.owner, core.PrincipalID(ids.New(ids.PrefixApp))}}}
-	for _, p := range []core.Principal{agent, forged, app} {
+	connected := core.Principal{Workspace: c.wsp, ID: c.owner, Kind: ids.KindUser, App: "app_x", Scopes: ownerScopes,
+		Family: core.FamilyID(ids.New(ids.PrefixFamily)), Chain: core.Chain{IDs: []core.PrincipalID{c.owner}}}
+	for _, p := range []core.Principal{agent, forged, app, connected} {
 		wantProblem(t, c.confirm(p, v.Id, v.Digest, true), http.StatusForbidden, problem.InsufficientScope)
 		for _, rq := range []struct{ path, body string }{{"/deny", ""}, {"/narrow", `{"keep":[0]}`}, {"/undo", `{}`}} {
 			var body any
@@ -1225,7 +1228,7 @@ func TestChangeSetProposeDiffTimeout(t *testing.T) {
 	c.activate("rules: []")
 	r := c.propose(c.agentP(c.agent), item("POST", "/v1/admin/policies", map[string]any{"source": "rules: []\nmore: true"}))
 	wantProblem(t, r, http.StatusServiceUnavailable, problem.Transient)
-	if !strings.Contains(string(r.body), "item 0 (POST /v1/admin/policies): working out its diff took longer than 1ns") ||
+	if !strings.Contains(string(r.body), "item 1 (POST /v1/admin/policies): working out its diff took longer than 1ns") ||
 		r.h.Get("Retry-After") == "" {
 		t.Fatalf("refusal: %v %s", r.h, r.body)
 	}

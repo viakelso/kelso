@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -45,6 +46,149 @@ func TestDevicesListAndRevoke(t *testing.T) {
 	}
 	if r := h.run("devices", "revoke", dev); r.code == 0 {
 		t.Fatal("revoked twice")
+	}
+}
+
+// An agent that works rarely is kept from the CLI: once, until its person ends it (with a confirmation), and back. Without the
+// top level nothing changes, and a holder without an access of its own is an error, not a success that kept nothing.
+func TestDevicesKeep(t *testing.T) {
+	h := newHarness(t)
+	agt, lent := "agt_cccccccccccccccccccccccccc", "agt_dddddddddddddddddddddddddd"
+	soon := time.Now().Add(48 * time.Hour)
+	h.g.SignedIn = []gen.SignedInDevice{
+		{Id: agt, Kind: gen.SignedInDeviceKindAgent, Name: "nightly", Level: gen.Standard, Scopes: []string{"ops:read"}, CreatedAt: time.Now(),
+			Access: &gen.AccessEnd{EndsAt: &soon, UnlessUsed: true, Soon: true}},
+		{Id: lent, Kind: gen.SignedInDeviceKindAgent, Name: "lent", Level: gen.Standard, Scopes: []string{"ops:read"}, CreatedAt: time.Now()},
+	}
+	h.login()
+	if r := h.run("devices", "keep", agt); r.code != 4 || !h.g.SignedIn[0].Access.Soon {
+		t.Fatalf("without the top level: %d %s", r.code, r.err)
+	}
+	h.loginAdmin()
+	if r := h.run("devices", "keep", agt); r.code != 0 || !strings.Contains(r.err, "unless it is used before") || h.g.SignedIn[0].Access.Soon {
+		t.Fatalf("once: %d %s", r.code, r.err)
+	}
+	if r := h.run("devices", "keep", agt, "--until-ended"); r.code != 0 || !strings.Contains(r.err, "until you end it") || !h.g.SignedIn[0].Access.UntilEnded {
+		t.Fatalf("until ended: %d %s", r.code, r.err)
+	}
+	if r := h.run("devices", "keep", agt, "--while-used"); r.code != 0 || h.g.SignedIn[0].Access.UntilEnded {
+		t.Fatalf("while used: %d %s", r.code, r.err)
+	}
+	if r := h.run("devices", "keep", agt, "--while-used", "--until-ended"); r.code != 2 {
+		t.Fatalf("both: %d %s", r.code, r.err)
+	}
+	if r := h.run("devices", "keep", lent); r.code == 0 {
+		t.Fatal("kept an agent that is only lent")
+	}
+}
+
+// A person at a terminal hears once a day which access ends soon, and how to keep it or what to do after a fixed end. A script
+// hears nothing, and the command's own output stays as it was. A look that found nothing isn't a notice: an access that gets near
+// its end on the same day is still named in time.
+func TestTheCLINoticesAnAccessThatEndsSoon(t *testing.T) {
+	h := newHarness(t)
+	agt, once := "agt_cccccccccccccccccccccccccc", "agt_dddddddddddddddddddddddddd"
+	app, laptop := "app_eeeeeeeeeeeeeeeeeeeeeeeeee", "dev_ffffffffffffffffffffffffff"
+	at := time.Now().Add(6 * 24 * time.Hour)
+	h.g.SignedIn = []gen.SignedInDevice{
+		{Id: agt, Kind: gen.SignedInDeviceKindAgent, Name: "quarterly", Access: &gen.AccessEnd{EndsAt: &at, UnlessUsed: true, Soon: true}},
+		{Id: once, Kind: gen.SignedInDeviceKindAgent, Name: "one-job", Access: &gen.AccessEnd{EndsAt: &at, Soon: true}},
+	}
+	held := h.g.SignedIn
+	h.g.SignedIn = nil
+	h.login()
+	cmd := []string{"whoami"}
+	saw := func(looked, shown time.Duration) { // as if the CLI had looked, and named quarterly, that long ago
+		t.Helper()
+		at := func(ago time.Duration) string { return time.Now().Add(-ago).UTC().Format(time.RFC3339) }
+		if err := os.WriteFile(filepath.Join(h.dir, config.NoticeFile),
+			fmt.Appendf(nil, `{"looked":%q,"shown":{%q:%q}}`, at(looked), agt, at(shown)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := h.run(cmd...); r.code != 0 || strings.Contains(r.err, "Notice") {
+		t.Fatalf("without a terminal: %d %s", r.code, r.err)
+	}
+	h.tty = true
+	if r := h.run(cmd...); r.code != 0 || strings.Contains(r.err, "Notice") {
+		t.Fatalf("nothing ends soon: %d %s", r.code, r.err)
+	}
+	if b, err := os.ReadFile(filepath.Join(h.dir, config.NoticeFile)); err != nil || strings.Contains(string(b), "failed") {
+		t.Fatalf("a look that found nothing counts as failed: %s %v", b, err)
+	}
+	h.g.SignedIn = held
+	saw(6*time.Minute, 48*time.Hour)
+	r := h.run(cmd...)
+	if r.code != 0 || !strings.Contains(r.err, "the access of quarterly ends at") || !strings.Contains(r.err, "kelso devices keep "+agt) ||
+		!strings.Contains(r.err, "the access of one-job ends at") || strings.Contains(r.err, "kelso devices keep "+once) ||
+		!strings.Contains(r.err, h.g.URL()+"/connect") || !strings.Contains(r.err, "admin access-limits show") || strings.Contains(r.out, "Notice") {
+		t.Fatalf("at a terminal: %d %s\n%s", r.code, r.err, r.out)
+	}
+	if r := h.run(cmd...); r.code != 0 || strings.Contains(r.err, "Notice") {
+		t.Fatalf("again on the same day: %d %s", r.code, r.err)
+	}
+	h.g.SignedIn = append(held, gen.SignedInDevice{Id: app, Kind: gen.SignedInDeviceKindAgent, Name: "board", Access: &gen.AccessEnd{EndsAt: &at, Soon: true}},
+		gen.SignedInDevice{Id: laptop, Kind: gen.SignedInDeviceKindDevice, Name: "laptop", Access: &gen.AccessEnd{EndsAt: &at, Soon: true}})
+	saw(6*time.Minute, time.Hour)
+	if r := h.run(cmd...); r.code != 0 || strings.Contains(r.err, "quarterly") || !strings.Contains(r.err, "connect the app again") ||
+		!strings.Contains(r.err, "kelso login, on that device") {
+		t.Fatalf("others an hour later: %d %s", r.code, r.err)
+	}
+	saw(6*time.Minute, 25*time.Hour)
+	if r := h.run(cmd...); r.code != 0 || !strings.Contains(r.err, "quarterly") {
+		t.Fatalf("a day later: %d %s", r.code, r.err)
+	}
+}
+
+// Agents set up on one day end on one day. The person hears the nearest three and how many more, once a day like the others, so
+// the result of their command stays in sight.
+func TestManyAccessesThatEndSoonAreOneShortNotice(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	h.tty = true
+	for i := range 20 {
+		at := time.Now().Add(time.Duration(24+i) * time.Hour)
+		h.g.SignedIn = append(h.g.SignedIn, gen.SignedInDevice{Id: "agt_" + strings.Repeat(string(rune('a'+i)), 26), Kind: gen.SignedInDeviceKindAgent,
+			Name: fmt.Sprintf("agent-%02d", i), Access: &gen.AccessEnd{EndsAt: &at, UnlessUsed: true, Soon: true}})
+	}
+	r := h.run("whoami")
+	if r.code != 0 || !strings.Contains(r.err, "agent-02") || strings.Contains(r.err, "agent-03") ||
+		!strings.Contains(r.err, "accesses that end soon: 17.") || !strings.Contains(r.err, h.g.URL()+"/devices") {
+		t.Fatalf("%d %s", r.code, r.err)
+	}
+	b, err := os.ReadFile(filepath.Join(h.dir, config.NoticeFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range h.g.SignedIn { // what is recorded as told says nothing for a day
+		if !strings.Contains(string(b), d.Id) {
+			t.Errorf("%s isn't recorded as told, so the next command names others", d.Name)
+		}
+	}
+}
+
+// The statement that no AI agent is behind a CLI is made with a confirmation and taken back without one; an agent can't have it.
+func TestDevicesWithoutAgent(t *testing.T) {
+	h := newHarness(t)
+	dev, agt := "dev_cccccccccccccccccccccccccc", "agt_cccccccccccccccccccccccccc"
+	h.g.SignedIn = []gen.SignedInDevice{
+		{Id: dev, Kind: gen.SignedInDeviceKindDevice, Name: "nightly", Level: gen.Standard, Scopes: []string{"ops:read"}, CreatedAt: time.Now()},
+		{Id: agt, Kind: gen.SignedInDeviceKindAgent, Name: "helper", Level: gen.Standard, Scopes: []string{"ops:read"}, CreatedAt: time.Now()},
+	}
+	h.login()
+	if r := h.run("devices", "without-agent", dev); r.code != 4 || h.g.SignedIn[0].WithoutAgentAt != nil {
+		t.Fatalf("without the top level: %d %s", r.code, r.err)
+	}
+	h.loginAdmin()
+	steps := len(h.g.StepUpRequests)
+	if r := h.run("devices", "without-agent", dev); r.code != 0 || h.g.SignedIn[0].WithoutAgentAt == nil || len(h.g.StepUpRequests) != steps+1 {
+		t.Fatalf("stated: %d %s", r.code, r.err)
+	}
+	if r := h.run("devices", "without-agent", dev, "--off"); r.code != 0 || h.g.SignedIn[0].WithoutAgentAt != nil || len(h.g.StepUpRequests) != steps+1 {
+		t.Fatalf("taken back: %d %s", r.code, r.err)
+	}
+	if r := h.run("devices", "without-agent", agt); r.code == 0 {
+		t.Fatal("stated of an agent")
 	}
 }
 
@@ -103,6 +247,23 @@ func TestAgentImport(t *testing.T) {
 	}
 	if r := h.run("agent", "import", bare, "--out", filepath.Join(t.TempDir(), "b"), "--gateway-identity", h.g.Fingerprint()); r.code != 0 {
 		t.Fatalf("identity from the flag: %d %s", r.code, r.err)
+	}
+	// A login without a chosen end has no date, not one in the year 1.
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f map[string]any
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	delete(f, "expires_at")
+	if b, err = json.Marshal(f); err != nil {
+		t.Fatal(err)
+	}
+	r = h.run("agent", "import", writeFile(t, "endless.json", string(b)), "--out", filepath.Join(t.TempDir(), "e"), "--json")
+	if r.code != 0 || strings.Contains(r.out, "expires_at") || !strings.Contains(r.out, "config_dir") {
+		t.Fatalf("without a chosen end: %d %s\n%s", r.code, r.err, r.out)
 	}
 	other := "kelso-gw:" + strings.Repeat("a", 52)
 	if r := h.run("agent", "import", file, "--out", filepath.Join(t.TempDir(), "c"), "--gateway-identity", other); r.code != 4 || !strings.Contains(r.err, "differs") {

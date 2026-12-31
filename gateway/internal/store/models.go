@@ -68,6 +68,7 @@ type Agent struct {
 	CreatedAt       time.Time
 	LastSeenAt      *time.Time
 	LastSeenAddress string
+	AppID           *string
 }
 
 type AgentActorJti struct {
@@ -403,25 +404,28 @@ type BrowserProfile struct {
 }
 
 type BrowserRun struct {
-	WorkspaceID  string
-	ID           string
-	ProviderID   string
-	ConnectionID *string
-	SessionID    *string
-	Number       *int64
-	Root         string
-	ExternalID   *string
-	State        string
-	Holds        bool
-	LimitS       *int32
-	SentAt       time.Time
-	StartedAt    *time.Time
-	SearchedAt   *time.Time
-	EndedAt      *time.Time
-	EndReason    *string
-	FreedBy      *string
-	Tries        int32
-	NextTry      *time.Time
+	WorkspaceID    string
+	ID             string
+	ProviderID     string
+	ConnectionID   *string
+	SessionID      *string
+	Number         *int64
+	Root           string
+	ExternalID     *string
+	State          string
+	Holds          bool
+	LimitS         *int32
+	SentAt         time.Time
+	StartedAt      *time.Time
+	SearchedAt     *time.Time
+	EndedAt        *time.Time
+	EndReason      *string
+	FreedBy        *string
+	Tries          int32
+	NextTry        *time.Time
+	GoneBy         *string
+	OverAt         *time.Time
+	UncertainSince *time.Time
 }
 
 type BrowserSession struct {
@@ -465,6 +469,7 @@ type CallStart struct {
 	Rules        []string
 	Grants       [][]byte
 	StartedAt    time.Time
+	Access       *string
 }
 
 type ChangeSet struct {
@@ -490,6 +495,7 @@ type ChangeSet struct {
 	DecidedAt    *time.Time
 	SupersededBy *string
 	SetupModeID  *string
+	PolicyLog    json.RawMessage
 }
 
 type ChangeSetItem struct {
@@ -605,6 +611,7 @@ type Connection struct {
 	ConfirmedRun      int64
 	ConfirmedRevision int64
 	BrowserProviderID *string
+	BrowsersUnknown   int32
 }
 
 type ConnectionActivity struct {
@@ -707,6 +714,7 @@ type Device struct {
 	CreatedAt       time.Time
 	LastSeenAt      *time.Time
 	LastSeenAddress string
+	WithoutAgentAt  *time.Time
 }
 
 type DeviceAuthorization struct {
@@ -764,6 +772,7 @@ type EventQueue struct {
 	CreatedAt       time.Time
 	ExpiresAt       time.Time
 	VisibilityScope *string
+	Held            bool
 }
 
 type FileHandle struct {
@@ -938,6 +947,7 @@ type ManagedWorkspace struct {
 	Stops               int64
 	CreatedAt           time.Time
 	ChangedAt           time.Time
+	StateBefore         *string
 }
 
 type ManagingApp struct {
@@ -1041,6 +1051,8 @@ type OauthClient struct {
 	SignedApprovalDecisions bool
 	ApprovalMaxAge          *int32
 	KeysLogged              *string
+	WithoutAgentAt          *time.Time
+	WithoutAgentBy          *string
 }
 
 type OauthClientJti struct {
@@ -1063,6 +1075,7 @@ type OauthFlow struct {
 	Reason       *string
 	DoneAt       *time.Time
 	Provisional  bool
+	Detail       *string
 }
 
 type OidcLink struct {
@@ -1278,6 +1291,7 @@ type Subscription struct {
 	StreamEpoch      int64
 	CreatedAt        time.Time
 	App              string
+	ReadBy           *string
 }
 
 type TaintReaderSession struct {
@@ -1569,6 +1583,11 @@ type WorkspaceRemoval struct {
 	LogCheckpoint          *string
 	LogKeys                json.RawMessage
 	LogKeptAt              *time.Time
+	OperatorsIn            *int64
+	StoppedIn              *int64
+	SettledIn              *int64
+	DraftsIn               *int64
+	ReopenedIn             *int64
 }
 
 type WriteMark struct {

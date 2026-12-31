@@ -321,8 +321,8 @@ paths:
         than the broker asked for); `denied` (the provider answered with an error; `reason` classifies it into
         access_denied, redirect_uri_mismatch, invalid_scope, unauthorized_client, app_blocked or provider_error, never
         the provider's own string); `refused` (the broker refused the account after it took the state; `reason` is the
-        refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch or
-        oauth_code_rejected; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
+        refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch,
+        oauth_code_rejected or endpoint_unreachable; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
         rate_limited). The connection is named only when the gateway or the broker vouched for the state. The page
         maps the codes to text (22 Screens: Connections); nothing from the request is echoed.
       x-kelso-stability: beta
@@ -687,7 +687,7 @@ paths:
       operationId: listPasskeys
       x-kelso-workspace: home
       x-kelso-scopes: []
-      summary: The caller's passkeys.
+      summary: The caller's passkeys. Only for the person themselves, never for an app or an agent.
       x-kelso-stability: beta
       responses:
         "200":
@@ -801,6 +801,110 @@ paths:
         - { name: principal, in: path, required: true, schema: { type: string } }
       responses:
         "204": { description: Revoked. }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/me/devices/{principal}/without_agent:
+    put:
+      tags: [auth]
+      operationId: stateDeviceWithoutAgent
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: State that no AI agent or model is behind a signed-in device.
+      description: |
+        For a device that only runs a plain script, for example. Some services let agents in by another way than other
+        programs, and kelso takes every program for an agent's until somebody states otherwise. Only the user themselves
+        may: a web session, or the top level of one of their devices (kelso login --admin). An agent's login can't have it
+        (invalid_input), nor has a token for /mcp. An app has a statement of its own, which an admin makes. A device that
+        signs in again is a new one.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso devices without-agent
+      x-kelso-step-up:
+        summary: "State that no AI agent or model is behind {principal}"
+      parameters:
+        - { name: principal, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/StepUpHeader"
+      responses:
+        "204": { description: Stated. }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [auth]
+      operationId: withdrawDeviceWithoutAgent
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: Take back that no AI agent is behind a signed-in device.
+      description: Takes back stateDeviceWithoutAgent. It holds at once.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso devices without-agent (with --off)
+      parameters:
+        - { name: principal, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Taken back. }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/me/accesses/{holder}/keep:
+    post:
+      tags: [auth]
+      operationId: keepAccess
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: Keep an access that would soon end for lack of use; it counts as used now.
+      description: |
+        An access is what the user gave: to a device by signing in, to an app by connecting it, to an agent by authorizing it.
+        It ends when it isn't used for a while (30 days, unless whoever runs kelso set another limit). A use or this call
+        starts that time again. Only the user themselves may: a web session, or the top level of one of their devices
+        (kelso login --admin), and never the agent or the app. All accesses of the holder are kept. Unknown, ended and
+        lent ones are not_found.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso devices keep
+      parameters:
+        - $ref: "#/components/parameters/HolderPath"
+      responses:
+        "200":
+          description: When it ends now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessEnd" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/me/accesses/{holder}/until_ended:
+    put:
+      tags: [auth]
+      operationId: keepAccessUntilEnded
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: Keep an access until the user ends it, used or not.
+      description: |
+        As keepAccess, and from now on lack of use doesn't end it. For an agent that works rarely. A chosen end stays, and so
+        does a maximum of whoever runs kelso. A later login of the same agent or app is kept as well, unless an end is chosen
+        for it; a device that signs in again is a new one.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso devices keep (with --until-ended)
+      x-kelso-step-up:
+        summary: "Keep the access of {holder} until you end it"
+      parameters:
+        - $ref: "#/components/parameters/HolderPath"
+        - $ref: "#/components/parameters/StepUpHeader"
+      responses:
+        "200":
+          description: When it ends now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessEnd" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [auth]
+      operationId: keepAccessWhileUsed
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: Let an access end again when it isn't used.
+      description: Takes back keepAccessUntilEnded. The time without use starts now.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso devices keep (with --while-used)
+      parameters:
+        - $ref: "#/components/parameters/HolderPath"
+      responses:
+        "200":
+          description: When it ends now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessEnd" }
         default: { $ref: "#/components/responses/Problem" }
   /v1/me/notifications:
     get:
@@ -1102,7 +1206,7 @@ paths:
       operationId: listAgents
       x-kelso-workspace: any
       x-kelso-scopes: []
-      summary: Agents registered under the caller's chain.
+      summary: Agents registered under the caller's chain; for an app, those it registered itself.
       x-kelso-stability: beta
       x-kelso-cli: kelso agent list
       parameters:
@@ -1154,14 +1258,14 @@ paths:
         itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
         gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
         user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
-        may give an agent) and the connection constraint asked for, ending ttl after now at the latest. The answer
+        may give an agent) and the connection constraint asked for, and the end asked for. The answer
         carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
         import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
       x-kelso-stability: beta
       x-kelso-cli: kelso agent import
       x-kelso-step-up:
         summary: "Issue a login for agent {agent}"
-        fields: [connections, ttl, scopes, resources]
+        fields: [connections, ttl, until_ended, scopes, resources]
       parameters:
         - { name: agent, in: path, required: true, schema: { type: string } }
         - $ref: "#/components/parameters/StepUpHeader"
@@ -1171,14 +1275,14 @@ paths:
           application/json:
             schema:
               type: object
-              required: [ttl]
               properties:
                 connections:
                   type: array
                   maxItems: 100
                   description: Connection labels the agent may use. Absent - every connection the user can use.
                   items: { type: string, maxLength: 63 }
-                ttl: { type: string, description: "Go duration, 1m to 720h: the login ends then, used or not. Its work sessions follow each other until then, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list." }
+                ttl: { type: string, description: "Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list." }
+                until_ended: { type: boolean, description: "Keep the login until the user ends it, and the other logins of this agent. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit." }
                 scopes:
                   type: array
                   maxItems: 16
@@ -1201,7 +1305,7 @@ paths:
       operationId: deleteAgent
       x-kelso-workspace: any
       x-kelso-scopes: []
-      summary: Revoke an agent and every family it holds.
+      summary: Revoke an agent and every family it holds. An app may revoke only those it registered itself.
       x-kelso-stability: beta
       x-kelso-cli: kelso agent remove
       parameters:
@@ -1422,8 +1526,8 @@ paths:
         classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
         a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
         CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-        prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-        broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+        prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+        ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
         The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
         connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
         Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
@@ -1467,7 +1571,8 @@ paths:
         broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
         and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
         write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-        among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+        among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+        document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
         is a RawHTTPResponse.
       x-kelso-stability: beta
       x-kelso-cli: kelso graphql
@@ -2418,11 +2523,14 @@ paths:
         policy goes back to the version active before the set (change_set_stale when someone changed it since).
         Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
         stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-        recorded as made is undone too. Items whose undo is manual are listed and left as they are.
+        recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+        policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+        refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+        refused in any case when such a change wasn't recorded.
       x-kelso-stability: beta
       x-kelso-step-up:
         summary: "Undo change set {id}"
-        fields: [items]
+        fields: [items, undo_others]
       x-kelso-cli: kelso admin change-sets undo
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
@@ -3299,7 +3407,7 @@ paths:
         the state expired, so every instance reads it, whichever received the service's answer, and a restart keeps
         it; then it is not_found. A gateway older than that kept it in the memory of the instance that began the
         flow, and its client falls back to the connection's account and health_checked_at. No step-up: it changes
-        nothing and says nothing the result page doesn't.
+        nothing, and beyond the result page's codes it says only which server the broker could not reach (detail).
       x-kelso-stability: beta
       x-kelso-cli: kelso connections oauth
       parameters:
@@ -3887,8 +3995,8 @@ paths:
         The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
         source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
         (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-        poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-        connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+        poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+        same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
         max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
         workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 
@@ -4292,7 +4400,7 @@ paths:
       x-kelso-cli: kelso admin apps add
       x-kelso-step-up:
         summary: "Register an app"
-        fields: [name, automation, mint_taint_floor, scopes, grants, redirect_uris, signed_approval_decisions, approval_max_age]
+        fields: [name, automation, mint_taint_floor, scopes, grants, redirect_uris, signed_approval_decisions, approval_max_age, without_agent]
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/StepUpHeader"
@@ -4337,13 +4445,13 @@ paths:
       description: |
         Granting agents:mint requires mint_taint_floor in the same request. app.changed records automation,
         mint_taint_floor, signed_approval_decisions, approval_max_age, the actor and, for a widening, the step-up
-        evidence. Turning signed_approval_decisions on and raising approval_max_age are widenings; approvals:decide
+        evidence. Turning signed_approval_decisions or without_agent on and raising approval_max_age are widenings; approvals:decide
         and approvals:read_all stay in the scopes only while signed_approval_decisions is on.
       x-kelso-stability: beta
       x-kelso-cli: kelso admin apps change
       x-kelso-step-up:
         summary: "Change app {app}"
-        fields: [automation, mint_taint_floor, scopes, grants, redirect_uris, status, signed_approval_decisions, approval_max_age]
+        fields: [automation, mint_taint_floor, scopes, grants, redirect_uris, status, signed_approval_decisions, approval_max_age, without_agent]
       parameters:
         - $ref: "#/components/parameters/AppPath"
         - $ref: "#/components/parameters/IfMatch"
@@ -5174,7 +5282,7 @@ paths:
       operationId: grantUserRole
       x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
-      summary: Give a user a role (step-up; a widening, held when two_person is on).
+      summary: Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
       x-kelso-stability: beta
       x-kelso-cli: kelso team role add
       x-kelso-step-up:
@@ -5236,7 +5344,7 @@ paths:
       operationId: createInvite
       x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
-      summary: Invite someone with a role (step-up); the token is shown once.
+      summary: Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
       x-kelso-stability: beta
       x-kelso-cli: kelso team invite
       x-kelso-step-up:
@@ -5441,7 +5549,7 @@ paths:
       x-kelso-cli: kelso connections policy set
       x-kelso-step-up:
         summary: "Change your permissions for {connection}"
-        fields: [shortcut, rules]
+        fields: [shortcut, marked, unknown, tool_definitions, rules]
       parameters:
         - $ref: "#/components/parameters/ConnectionPath"
         - $ref: "#/components/parameters/StepUpHeader"
@@ -6136,6 +6244,12 @@ components:
       in: path
       required: true
       schema: { type: string, pattern: "^fh_[a-z2-7]{26}$" }
+    HolderPath:
+      name: holder
+      in: path
+      required: true
+      description: Who holds the access - a device (dev_), an agent (agt_) or an app (app_).
+      schema: { type: string, pattern: "^(dev|agt|app)_[a-z2-7]{26}$" }
     AppPath:
       name: app
       in: path
@@ -6229,6 +6343,7 @@ components:
         - policy_denied
         - floor_denied
         - taint_denied
+        - use_not_permitted
         - source_forbidden
         - not_found
         - definition_changed
@@ -6363,6 +6478,13 @@ components:
         call: { type: string }
         approval: { type: string }
         refusal: { type: string, description: The broker refusal code, for broker_refused. }
+        reason:
+          type: string
+          description: >-
+            use_not_permitted: why the connection's credential may not be used (40 Where it is decided):
+            not_authorized_for_consumer, scopes_not_agreed, shared_app_outside_product, app_of_another_product,
+            app_not_verified, own_app_not_stated or app_not_authorized. The detail says who can change it. Absent when the gateway doesn't
+            know the reason. Values may be added.
         decided_by: { $ref: "#/components/schemas/DecidedBy" }
         reached_service:
           type: string
@@ -6845,9 +6967,15 @@ components:
         kind: { type: string, enum: [user, device] }
         via: { type: string, enum: [web, cli] }
 
+    Use:
+      type: string
+      enum: [agent, without_agent]
+      description: >-
+        What a call is for, as far as kelso knows. without_agent is a person in kelso's own pages, or an app or a device
+        of which somebody stated that no AI agent or model is behind it; everything else counts as an agent's.
     Me:
       type: object
-      required: [workspace, principal, kind, level, scopes, roles]
+      required: [workspace, principal, kind, level, scopes, roles, use]
       properties:
         workspace: { type: string }
         principal: { type: string }
@@ -6858,6 +6986,7 @@ components:
         scopes: { type: array, items: { type: string } }
         roles: { type: array, items: { type: string } }
         chain: { type: array, items: { type: string } }
+        use: { $ref: "#/components/schemas/Use" }
         session: { type: string }
         account: { $ref: "#/components/schemas/Account" }
         session_expires_at:
@@ -6870,6 +6999,13 @@ components:
           description: >-
             When the access that the token belongs to ends if nothing more happens. Use moves it; a renewal and this
             request don't. Absent when it never ends, and for a web session.
+        ending_soon:
+          type: array
+          description: >-
+            The caller's accesses whose end is near: their devices, agents and apps, the nearest end first. Only for the
+            person themselves (a web session or one of their devices), never for an agent or an app. Absent when there
+            is none.
+          items: { $ref: "#/components/schemas/EndingAccess" }
         session_idle_timeout:
           type: integer
           minimum: 1
@@ -6987,17 +7123,42 @@ components:
         created_at: { $ref: "#/components/schemas/Time" }
     AgentLogin:
       type: object
-      required: [agent, scopes, expires_at, refresh_tokens]
+      required: [agent, scopes, refresh_tokens, until_ended]
       properties:
         agent: { $ref: "#/components/schemas/Agent" }
         scopes: { type: array, items: { type: string } }
         connections: { type: array, items: { type: string }, description: Absent - every connection the user can use. }
         session: { type: string, description: The work session the families share. }
-        expires_at: { $ref: "#/components/schemas/Time" }
+        expires_at:
+          description: The chosen end; absent when none was.
+          allOf: [{ $ref: "#/components/schemas/Time" }]
+        until_ended:
+          type: boolean
+          description: >-
+            The user keeps it until they end it: they asked for it, or they keep another login of this agent already and
+            chose no end for this one.
         refresh_tokens:
           type: object
           description: The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
           additionalProperties: { type: string }
+    EndingAccess:
+      type: object
+      required: [holder, name, access]
+      properties:
+        holder: { type: string, description: "Who holds it - a device (dev_), an agent (agt_) or an app (app_)." }
+        name: { type: string, description: Its name. Display-escaped. }
+        access: { $ref: "#/components/schemas/AccessEnd" }
+    AccessEnd:
+      type: object
+      description: When an access ends if nothing more happens.
+      required: [unless_used, soon, until_ended]
+      properties:
+        ends_at:
+          description: Absent when it doesn't end by itself.
+          allOf: [{ $ref: "#/components/schemas/Time" }]
+        unless_used: { type: boolean, description: Each use moves ends_at. If false it is a chosen end or a maximum. }
+        soon: { type: boolean, description: "ends_at is near: a week away, or less for an access that lasts less than four. Never for a chosen end of less than a day." }
+        until_ended: { type: boolean, description: The user keeps it until they end it. }
     SignedInDevice:
       type: object
       required: [id, kind, name, created_at, level, scopes]
@@ -7006,6 +7167,7 @@ components:
         kind: { type: string, enum: [device, agent] }
         name: { type: string, description: The name given at approval (device) or registration (agent). Display-escaped. }
         parent: { type: string, description: "Agents: the device or user that registered it." }
+        app_name: { type: string, description: "Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped." }
         client_id: { type: string }
         client_name: { type: string, description: The registered client's display name. Display-escaped. }
         created_at: { $ref: "#/components/schemas/Time" }
@@ -7019,7 +7181,13 @@ components:
           description: The connections its families are limited to; absent when one of them is not limited.
         expires_at: { $ref: "#/components/schemas/Time" }
         families: { type: integer, description: Its live token families. }
+        without_agent_at:
+          description: When the user stated that no AI agent or model is behind this device; absent while they haven't.
+          allOf: [{ $ref: "#/components/schemas/Time" }]
         stopped: { type: boolean, description: "True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list." }
+        access:
+          description: The access it holds itself; absent when it was only lent one, which ends with the lender's.
+          allOf: [{ $ref: "#/components/schemas/AccessEnd" }]
     CLIDownloadList:
       type: object
       required: [items]
@@ -7991,8 +8159,8 @@ components:
         budget_shared_connections:
           type: integer
           description: >-
-            How many connections, this one included, share its poll budget (the connections of one service app, as
-            its broker learned from the app's stream); absent when it has a budget of its own.
+            How many connections, this one included, share its poll budget (the connections of one account or
+            app that the service counts one limit for); absent when it has a budget of its own.
     ConnectionCallError:
       type: object
       description: The last call that failed after the policy decision, as its audit entry records it.
@@ -8124,6 +8292,8 @@ components:
           description: |
             tool_error - a vendor MCP tool call (design 31) that ran and that the server answered as failed (its
             result says isError, or a JSON-RPC error): data is that answer, screened like any; the call is no success.
+            With data.input_required the tool didn't finish: the server asked the questions named there, whose text is
+            the service's, and kelso sent no answer.
         data: { description: Projected, masked op output. }
         screening: { $ref: "#/components/schemas/Screening" }
         decision: { $ref: "#/components/schemas/CallDecision" }
@@ -8636,8 +8806,9 @@ components:
       enum: [read-only, approve-writes, trusted-writes, reviewer-assisted, full-access]
       description: >-
         A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the
-        one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain
-        MCP server).
+        one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm),
+        full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown
+        and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
     Steering:
       type: string
       enum: [off, ask]
@@ -8778,7 +8949,7 @@ components:
         effects: { type: array, items: { type: string, enum: [outward, money, cost, destructive, security, irreversible] } }
     WorkspacePermissions:
       type: object
-      required: [shortcut, read, write, outward, high_risk]
+      required: [shortcut, read, write, outward, high_risk, marked, unknown, tool_definitions]
       description: >-
         The workspace's own permissions, resolved, without its connections and rules (design 30). A rule of the policy
         may still ask for more or refuse.
@@ -8788,7 +8959,19 @@ components:
         write: { $ref: "#/components/schemas/Permission" }
         outward: { $ref: "#/components/schemas/Permission" }
         high_risk: { $ref: "#/components/schemas/Permission" }
+        marked: { $ref: "#/components/schemas/MarkedActions" }
+        unknown: { $ref: "#/components/schemas/UnknownRequests" }
+        tool_definitions: { $ref: "#/components/schemas/ToolDefinitions" }
         confirm_by: { $ref: "#/components/schemas/ConfirmBy" }
+    PermissionReach:
+      type: object
+      readOnly: true
+      required: [marked, unknown, tool_definitions]
+      description: How far an allowed category reaches (design 30 How far allow reaches).
+      properties:
+        marked: { $ref: "#/components/schemas/MarkedActions" }
+        unknown: { $ref: "#/components/schemas/UnknownRequests" }
+        tool_definitions: { $ref: "#/components/schemas/ToolDefinitions" }
     PermissionSettings:
       type: object
       additionalProperties: false
@@ -8999,7 +9182,7 @@ components:
       type: object
       required: [index, method, path, route, kind, diff, status, undo]
       properties:
-        index: { type: integer }
+        index: { type: integer, description: "From 0. The page, the command line and the messages count from 1." }
         method: { type: string }
         path: { type: string }
         route: { type: string, description: The route template the path matched. }
@@ -9080,6 +9263,30 @@ components:
         decided_at: { $ref: "#/components/schemas/Time" }
         superseded_by: { type: string }
         setup_mode: { type: string }
+        policy_changes_by_others:
+          type: array
+          description: >-
+            Policy versions made active outside the setup mode while it was open, by others or by the person directly,
+            that its undo would undo too, in their order; absent without any.
+          items: { $ref: "#/components/schemas/ChangeSetPolicyChange" }
+    ChangeSetPolicyChange:
+      type: object
+      required: [version, by, at]
+      properties:
+        version: { type: integer }
+        previous_version: { type: integer, description: The version active before it; absent when there was none. }
+        by: { type: string }
+        name: { type: string, description: "The name of the person, when by is one of the workspace." }
+        at: { $ref: "#/components/schemas/Time" }
+        lines:
+          type: array
+          description: What it changed in the policy, line by line; only for an admin, and only in the answer for one set.
+          items:
+            type: object
+            required: [op, text]
+            properties:
+              op: { type: string, enum: [" ", "+", "-"] }
+              text: { type: string }
     ChangeSetActor:
       type: object
       required: [principal]
@@ -9125,6 +9332,10 @@ components:
       additionalProperties: false
       properties:
         items: { type: array, items: { type: integer, minimum: 0 } }
+        undo_others:
+          type: boolean
+          description: >-
+            Undo the policy changes in policy_changes_by_others too. Without it an undo that would is refused.
     SetupModeOpen:
       type: object
       required: [agent, minutes]
@@ -9559,6 +9770,12 @@ components:
           type: string
           pattern: "^[a-z][a-z0-9_]{0,63}$"
           description: As the callback's reason, when done; for result error, the problem code.
+        detail:
+          type: string
+          maxLength: 300
+          description: >-
+            For reason endpoint_unreachable, the host the broker could not reach and how the connection failed. Only here:
+            the callback's address carries codes alone.
         expires_at: { type: string, format: date-time }
         done_at: { type: string, format: date-time }
     ConnectorSetupTrouble:
@@ -9832,7 +10049,7 @@ components:
           type: integer
           description: >-
             How many connections, this one included, share the poll budget the watch's source draws on (the
-            connections of one service app: Slack limits each app and workspace); absent when the connection has
+            connections of one account or app that the service counts one limit for); absent when the connection has
             a budget of its own. Their sources are admitted and polled against one budget.
         owner: { type: string, description: The owner principal. }
         created_at: { $ref: "#/components/schemas/Time" }
@@ -9971,6 +10188,13 @@ components:
         A grant an app may use. The device_code grant is refused for apps for now: the device flow doesn't yet go
         through the app's ceiling, the consent and its revocation.
       enum: [authorization_code, refresh_token, "urn:ietf:params:oauth:grant-type:token-exchange", "urn:ietf:params:oauth:grant-type:device_code"]
+    WithoutAgent:
+      type: boolean
+      default: false
+      description: >-
+        The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than
+        other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive;
+        turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
     AppRegistration:
       type: object
       required: [name, redirect_uris, automation, scopes, grants]
@@ -9995,6 +10219,7 @@ components:
           description: The lowest taint of an agent this app mints; required when scopes include agents:mint.
         signed_approval_decisions: { $ref: "#/components/schemas/SignedApprovalDecisions" }
         approval_max_age: { $ref: "#/components/schemas/ApprovalMaxAge" }
+        without_agent: { $ref: "#/components/schemas/WithoutAgent" }
     SignedApprovalDecisions:
       type: boolean
       default: false
@@ -10026,6 +10251,7 @@ components:
         status: { type: string, enum: [active, disabled] }
         signed_approval_decisions: { $ref: "#/components/schemas/SignedApprovalDecisions" }
         approval_max_age: { $ref: "#/components/schemas/ApprovalMaxAge" }
+        without_agent: { $ref: "#/components/schemas/WithoutAgent" }
     App:
       type: object
       required: [id, client_id, name, redirect_uris, grants, scopes, automation, status, created_at]
@@ -10045,6 +10271,11 @@ components:
         status: { type: string, enum: [active, disabled] }
         created_at: { $ref: "#/components/schemas/Time" }
         changed_by: { type: string, description: Who set automation and mint_taint_floor last. }
+        without_agent: { type: boolean, description: An admin stated that no AI agent or model is behind the app. }
+        without_agent_at:
+          description: When it was stated.
+          allOf: [{ $ref: "#/components/schemas/Time" }]
+        without_agent_by: { type: string, description: Who stated it. }
     ClientApprovalStatement:
       type: object
       required: [approval, statement, statement_hash, broker, expires_at]
@@ -10074,6 +10305,9 @@ components:
           description: Connection ids the app may use - the ones the user left ticked or added, and those that joined by a rule.
         rules: { $ref: "#/components/schemas/ConsentRules" }
         consented_at: { $ref: "#/components/schemas/Time" }
+        access:
+          description: The app's access; absent when none lives, so that the app has to be connected again.
+          allOf: [{ $ref: "#/components/schemas/AccessEnd" }]
     ConsentRules:
       type: array
       description: >-
@@ -10634,12 +10868,25 @@ components:
     PersonalPolicy:
       type: object
       properties:
-        shortcut: { $ref: "#/components/schemas/Shortcut" }
+        shortcut:
+          $ref: "#/components/schemas/Shortcut"
+          description: >-
+            Here it sets the four permissions alone. Marked, unknown and tool_definitions say how far they reach; they go
+            with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is
+            follow, allow and any.
+        marked: { $ref: "#/components/schemas/MarkedActions" }
+        unknown: { $ref: "#/components/schemas/UnknownRequests" }
+        tool_definitions: { $ref: "#/components/schemas/ToolDefinitions" }
         rules:
           type: array
           items: { $ref: "#/components/schemas/JSONObject" }
           description: The owner's entries, in the permission settings' shape, for this connection only.
         etag: { type: string, readOnly: true }
+        reach:
+          $ref: "#/components/schemas/PermissionReach"
+          description: >-
+            What holds for the connection now: the entry's values, the workspace's where it names none, capped by an
+            admin's own setting for the connection and by what it keeps.
         kept: { $ref: "#/components/schemas/KeptSettings" }
     KeptSettings:
       type: object

@@ -20,7 +20,7 @@ func okIssue(req core.ExecRequest) (core.ExecResult, error) {
 func TestRawHTTPRoute(t *testing.T) {
 	w := newWorld(t)
 	w.router.Func = okIssue
-	p := w.principal(core.ScopeHTTPRaw)
+	p := w.principal(core.ScopeOpsWrite, core.ScopeHTTPRaw)
 	r := w.send(p, http.MethodPost, "/v1/connections/work-github/http",
 		map[string]any{"method": "GET", "path": "/repos/acme/api/issues/1", "query": map[string]any{"a": []string{"1"}}})
 	if r.code != http.StatusOK {
@@ -70,6 +70,13 @@ func TestRawHTTPRoute(t *testing.T) {
 	if r.code != http.StatusBadRequest || r.problem()["code"] != "invalid_input" {
 		t.Fatalf("%d %s", r.code, r.body)
 	}
+	// A login without ops:write only reads: the refusal names the right, and who can give it.
+	r = w.send(w.principal(core.ScopeOpsRead, core.ScopeHTTPRaw), http.MethodPost, "/v1/connections/work-github/http",
+		map[string]any{"method": "POST", "path": "/repos/acme/api/issues", "body": map[string]any{"title": "x"}})
+	if d, _ := r.problem()["detail"].(string); r.code != http.StatusForbidden || r.problem()["code"] != "insufficient_scope" ||
+		!strings.HasPrefix(d, "ops:write: ") || !strings.Contains(d, "whoever gave the login") {
+		t.Fatalf("a write without ops:write: %d %s", r.code, r.body)
+	}
 	// The tier's scope.
 	r = w.send(w.principal(core.ScopeOpsRead, core.ScopeOpsWrite), http.MethodPost, "/v1/connections/work-github/http",
 		map[string]any{"method": "GET", "path": "/user"})
@@ -98,7 +105,7 @@ func TestRawGraphQLRoute(t *testing.T) {
 func TestRawBodiesKeepNumbersExact(t *testing.T) {
 	w := newWorld(t)
 	w.router.Func = okIssue
-	p := w.principal(core.ScopeHTTPRaw, core.ScopeGraphQLRaw)
+	p := w.principal(core.ScopeOpsWrite, core.ScopeHTTPRaw, core.ScopeGraphQLRaw)
 	r := w.send(p, http.MethodPost, "/v1/connections/work-github/http",
 		map[string]any{"method": "POST", "path": "/repos/acme/api/issues", "body": map[string]any{"id": json.Number("9007199254740993")}})
 	if r.code != http.StatusAccepted {

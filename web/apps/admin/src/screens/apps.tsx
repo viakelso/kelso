@@ -12,6 +12,7 @@ import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, C
 import { ApiError, type Schemas } from "@kelso/sdk-ts";
 import { type ReactNode, useId, useMemo, useState } from "react";
 
+import { accessEndText, soonFirst } from "../lib/access-end-i18n";
 import { serviceName } from "../lib/actions";
 import { type AppsText, appsText } from "../lib/apps-i18n";
 import { pageLang } from "../lib/connstate";
@@ -23,6 +24,7 @@ import { subscriptionsText } from "../lib/subscriptions-i18n";
 import { BackLink, Empty, ErrorAlert, Loading, newKey, Page, PageLang, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { watchesText } from "../lib/watches-i18n";
+import { AccessEnd } from "./access-end";
 import { SubscriptionList } from "./subscriptions";
 import { WatchList } from "./watches";
 
@@ -58,6 +60,8 @@ export interface AppForm {
   /** approval_max_age in seconds as typed; empty is the default. */
   maxAge: string;
   status: "active" | "disabled";
+  /** without_agent: the admin states that no AI agent or model is behind the app. Only with automation interactive. */
+  withoutAgent: boolean;
 }
 
 /** defaultApprovalMaxAge is the gateway's approval_max_age when none is set (core.DefaultApprovalMaxAge). */
@@ -77,7 +81,7 @@ export const plainName = (escaped: string) => /^[\x20-\x7e]{1,64}$/.test(escaped
  * grants agents:mint: granting it later asks for the floor, never a pre-filled none.
  */
 export function formOf(app?: App): AppForm {
-  if (!app) return { name: "", redirects: "", keys: "url", jwksURL: "", jwks: "", grants: ["authorization_code", "refresh_token"], scopes: [], automation: "", floor: "", signed: false, readAll: false, maxAge: "", status: "active" };
+  if (!app) return { name: "", redirects: "", keys: "url", jwksURL: "", jwks: "", grants: ["authorization_code", "refresh_token"], scopes: [], automation: "", floor: "", signed: false, readAll: false, maxAge: "", status: "active", withoutAgent: false };
   return {
     name: plainName(app.name) ? app.name : "",
     redirects: app.redirect_uris.join("\n"),
@@ -94,6 +98,7 @@ export function formOf(app?: App): AppForm {
     automation: app.automation ?? "automated",
     floor: app.scopes.includes("agents:mint") ? (app.mint_taint_floor ?? "none") : "",
     status: app.status,
+    withoutAgent: app.without_agent ?? false,
   };
 }
 
@@ -187,6 +192,7 @@ export function checkForm(f: AppForm, old?: App, lang: Lang = "en"): { errors: F
     scopes: scopes.sort(),
     automation: f.automation as Automation,
     signed_approval_decisions: f.signed,
+    without_agent: f.withoutAgent && f.automation === "interactive",
     // On a change, empty puts the default back (0); at registration it is left out.
     ...(maxAge !== undefined ? { approval_max_age: maxAge } : old ? { approval_max_age: 0 } : {}),
     ...(f.keys === "url" ? { jwks_url: f.jwksURL.trim() } : {}),
@@ -211,6 +217,7 @@ export function patchOf(old: App, reg: Schemas["AppRegistration"], f: Pick<AppFo
   if (reg.automation !== (old.automation ?? "automated")) out.automation = reg.automation;
   if (reg.mint_taint_floor !== undefined && (needsFloor(reg.scopes, old) || reg.mint_taint_floor !== (old.mint_taint_floor ?? "none"))) out.mint_taint_floor = reg.mint_taint_floor;
   if ((reg.signed_approval_decisions ?? false) !== (old.signed_approval_decisions ?? false)) out.signed_approval_decisions = reg.signed_approval_decisions;
+  if ((reg.without_agent ?? false) !== (old.without_agent ?? false)) out.without_agent = reg.without_agent;
   if (reg.approval_max_age !== undefined && ageOf(reg.approval_max_age) !== ageOf(old.approval_max_age)) out.approval_max_age = reg.approval_max_age;
   if (f.keys === "url" && reg.jwks_url !== old.jwks_url) out.jwks_url = reg.jwks_url!;
   if (f.keys === "jwks" && reg.jwks) out.jwks = reg.jwks;
@@ -239,6 +246,7 @@ export function widening(old: App, patch: Schemas["AppPatch"], lang: Lang = "en"
   if (old.status === "disabled" && patch.status === "active") out.push(t.enabled);
   if (patch.signed_approval_decisions && !old.signed_approval_decisions) out.push(t.signed);
   if (patch.approval_max_age !== undefined && ageOf(patch.approval_max_age) > ageOf(old.approval_max_age)) out.push(t.maxAge);
+  if (patch.without_agent && !old.without_agent) out.push(t.withoutAgent);
   return out;
 }
 
@@ -248,6 +256,7 @@ export function summaryLines(reg: Schemas["AppRegistration"], lang: Lang = "en")
   return [
     { label: t.app, value: reg.name },
     { label: t.automation, value: reg.automation },
+    { label: t.use, value: reg.without_agent ? t.withoutAgent : t.mayBeAgent },
     { label: t.floor, value: reg.scopes.includes("agents:mint") ? (reg.mint_taint_floor ?? "none") : t.noAgents },
     { label: t.clientApprovals, value: reg.signed_approval_decisions ? t.on : t.off },
     ...(reg.signed_approval_decisions ? [{ label: t.maxAge, value: `${ageOf(reg.approval_max_age)} s` }] : []),
@@ -351,6 +360,14 @@ function AppFormFields({ f, set, errors, old, lang }: { f: AppForm; set: (f: App
           <Choice key={a} name="app-automation" value={a} checked={f.automation === a} onChange={() => set({ ...f, automation: a })} title={at.automation[a].title} detail={at.automation[a].detail} />
         ))}
         {old && (old.automation ?? "automated") === "automated" && f.automation === "interactive" ? <Alert>{t.loosenInteractive}</Alert> : null}
+        <Check
+          checked={f.withoutAgent && f.automation === "interactive"}
+          disabled={f.automation !== "interactive"}
+          onChange={(on) => set({ ...f, withoutAgent: on })}
+          title={t.withoutAgent}
+          detail={f.automation === "interactive" ? t.withoutAgentDetail : t.withoutAgentNeeds}
+        />
+        {old && !old.without_agent && f.withoutAgent && f.automation === "interactive" ? <Alert>{t.loosenWithoutAgent}</Alert> : null}
         {fieldError(errors.automation, "app-automation-error")}
       </fieldset>
 
@@ -512,6 +529,17 @@ export function AppDetail({ id }: { id: string }) {
                 </span>
               ) : null}
             </dd>
+            <dt className="text-muted-foreground">{fl.use}</dt>
+            <dd data-testid="app-use-value">
+              {app.without_agent ? fl.useWithout : fl.useAgent}
+              {app.without_agent_at && app.without_agent_by ? (
+                <span className="text-muted-foreground">
+                  {` (${fl.statedBy(when(app.without_agent_at))} `}
+                  <PlainText text={app.without_agent_by} max={120} />
+                  {")"}
+                </span>
+              ) : null}
+            </dd>
             {app.scopes.includes("agents:mint") ? (
               <>
                 <dt className="text-muted-foreground">{fl.floor}</dt>
@@ -653,7 +681,7 @@ function ConnectedApps({ lang }: { lang: Lang }) {
   // What the user may let an app use, as the consent page offers it: shared connections and their own.
   const usable = (cons.data?.items ?? []).filter((c) => c.status === "active" && (c.scope !== "personal" || c.owner === me?.principal));
   const services = [...new Set([...(catalog.data?.items ?? []).map((x) => x.connector), ...usable.map((c) => c.connector)])].sort();
-  const items = mine.data?.items ?? [];
+  const items = soonFirst(mine.data?.items ?? []);
   return (
     <section aria-labelledby="apps-connected" className="flex flex-col gap-2">
       <h2 id="apps-connected" className="text-lg font-semibold">
@@ -680,6 +708,10 @@ function ConnectedApps({ lang }: { lang: Lang }) {
                 </div>
               </CardHeader>
               <CardContent className="flex flex-col gap-2 text-sm">
+                <div>
+                  <p className="font-medium">{accessEndText[lang].ends}</p>
+                  {a.access ? <AccessEnd holder={a.app} name={a.name} access={a.access} lang={lang} onDone={mine.reload} /> : <p className="text-muted-foreground">{t.ended}</p>}
+                </div>
                 <div>
                   <p className="font-medium">{t.mayUse}</p>
                   <ul className="mt-1 flex flex-wrap gap-1" aria-label={t.connections}>

@@ -1,6 +1,7 @@
 package tokens
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,6 +35,7 @@ type familySpec struct {
 	authTime    *time.Time
 	refreshable bool
 	grant       string
+	kept        bool // its person keeps it until they end it; a root family also takes that over (keptAlready)
 }
 
 // minted is what a grant hands back after its transaction commits: the access token to sign and the refresh token.
@@ -41,6 +43,7 @@ type minted struct {
 	issue   issue
 	refresh string
 	ends    time.Time // the access's end, zero for never
+	kept    bool      // its person keeps it until they end it
 }
 
 // createFamily inserts a family (and its first refresh token when refreshable) and returns what to sign.
@@ -74,12 +77,19 @@ func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refresh
 	if scopes == nil {
 		scopes = []string{}
 	}
+	kept := f.kept
+	if !kept && f.parent == nil && f.refreshable && f.notAfter == nil {
+		holder := cmp.Or(string(f.app), string(f.principal))
+		if kept, err = keptAlready(ctx, q, f.wsp, string(f.root), holder); err != nil {
+			return minted{}, err
+		}
+	}
 	made, err := q.InsertTokenFamily(ctx, store.InsertTokenFamilyParams{
 		WorkspaceID: string(f.wsp), ID: f.id, PrincipalID: string(f.principal), ParentFamilyID: parentID,
 		RootPrincipalID: strPtr(string(f.root)), Level: string(f.level), Scopes: scopes, Constraints: cons,
 		Wsid: strPtr(f.wsid), DpopJkt: strPtr(f.jkt), ClientID: strPtr(f.clientID), Depth: depth,
 		NotAfter: f.notAfter, AuthTime: f.authTime, Refreshable: f.refreshable, Resource: strPtr(f.aud),
-		AppID: strPtr(string(f.app)),
+		AppID: strPtr(string(f.app)), IdleLifted: kept,
 	})
 	if err != nil {
 		return minted{}, kelso.Wrap(problem.Internal, err, "")
@@ -113,6 +123,9 @@ func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refresh
 	if f.notAfter != nil {
 		fields["not_after"] = f.notAfter.UTC().Format(time.RFC3339)
 	}
+	if kept {
+		fields["until_ended"] = true
+	}
 	if err := s.appendAudit(ctx, q, f.wsp, "token.family_created", fields); err != nil {
 		return minted{}, err
 	}
@@ -124,6 +137,7 @@ func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refresh
 		},
 		refresh: refresh,
 		ends:    ends,
+		kept:    kept,
 	}, nil
 }
 

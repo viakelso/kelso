@@ -40,6 +40,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -83,7 +84,10 @@ type Config struct {
 	// (manifest.CallRateGroup); a raw request that matches none takes one of the raw tier's group
 	// (manifest.RawRateGroup) and raw GraphQL one of the GraphQL tier's (manifest.GraphQLRateGroup). It is charged
 	// once steps 7–9 passed, or refused at step 6 with rate_limited and the wait (ExecResult.retry_after_ms).
-	Groups      *ceiling.Groups
+	Groups *ceiling.Groups
+	// ShareKey, when set, is told of each connection before its request takes from a rate group, so that it draws on the
+	// budget it shares with others (watch.PollScheduler.ShareKey).
+	ShareKey    func(ctx context.Context, con string)
 	Outbound    Outbound
 	Scanner     Scanner
 	Credentials Credentials // usually the State, wrapped by the OAuth package
@@ -184,6 +188,7 @@ type checked struct {
 	m     *state.Manifest
 	route *manifest.RouteMatch
 	group string // the rate group the request draws from (manifest.CallRateGroup); "" for none
+	cost  int    // how much it takes from the group (manifest.CallRateCost); 0 counts as 1
 	// background: the grant's op is background work (manifest.Op.Background), so it takes only what the connection's limit
 	// and its rate group can spare. Step 8 holds the request to that op's routes.
 	background bool
@@ -405,12 +410,15 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 	// is a rate refusal of step 6 (refusal receipts within the budget).
 	var gh ceiling.Hold
 	if e.c.Groups != nil && ck.group != "" {
+		if e.c.ShareKey != nil {
+			e.c.ShareKey(ctx, rec.ID)
+		}
 		if rm := ck.m.Manifest.ForConnection(rec.Ceiling.Rate); ck.background {
-			if err = e.c.Groups.Background(rec.ID, rm, ck.group, e.c.Now()); err != nil {
+			if err = e.c.Groups.Background(rec.ID, rm, ck.group, ck.cost, e.c.Now()); err != nil {
 				refund()
 			}
 		} else {
-			gh, err = e.c.Groups.CallWithin(rec.ID, rm, ck.group, g.Call, e.c.Now(), hold)
+			gh, err = e.c.Groups.CallWithin(rec.ID, rm, ck.group, ck.cost, g.Call, e.c.Now(), hold)
 		}
 		if err != nil {
 			lh.Cancel()
@@ -740,12 +748,11 @@ func (e *Executor) matchRoute(req *brokerv1.ExecRequest, body []byte, ck *checke
 		// The rate group: the first matched op route's, else the raw tier's (manifest.RawRateGroup), so a raw
 		// request to a path no op declares still charges the budget the service counts it against.
 		if len(class.Matches) > 0 {
-			mt := class.Matches[0]
-			ck.group = ck.m.Manifest.CallRateGroup(mt.Op, mt.Route)
+			ck.group, ck.cost = ck.m.Manifest.RawMatchRate(class.Matches)
 		}
 		if ck.group == "" {
 			rel, _ := bound.RawPath(t) // Classify found it
-			ck.group = ck.m.Manifest.RawRateGroup(rel)
+			ck.group, ck.cost = ck.m.Manifest.RawRateGroup(rel), ck.m.Manifest.RawRateCost(rel)
 		}
 	case ceiling.OpRawGraphQL:
 		if r := noFileStep(g); r != nil { // files.go
@@ -816,7 +823,7 @@ func (e *Executor) matchRoute(req *brokerv1.ExecRequest, body []byte, ck *checke
 		}
 		class = manifest.OpClass(match.Op)
 		ck.route = &match
-		ck.group = ck.m.Manifest.CallRateGroup(match.Op, match.Route)
+		ck.group, ck.cost = ck.m.Manifest.CallRateGroup(match.Op, match.Route), manifest.CallRateCost(match.Op, match.Route)
 	}
 	eff := make([]string, len(g.Cls.Eff))
 	for i, x := range g.Cls.Eff {
@@ -849,6 +856,10 @@ func (e *Executor) execute(ctx context.Context, req *brokerv1.ExecRequest, body 
 			frame.Status, frame.Refusal = brokerv1.ExecResult_REFUSED, grant.RefusalCode(err)
 			if ge, ok := errors.AsType[*grant.Error](err); ok && ge.Code != grant.RefusalCeilingDenied {
 				frame.RefusalDetail = grant.RefusalDetail(ge.Code, ge.Reason) // state.Unreachable, state.Moved
+				if ge.Code == grant.RefusalEndpointUnreachable && strings.HasPrefix(a.Credential.GetOp(), "oauth.") {
+					e.c.Log.Warn("sign-in refused: the broker could not reach the service", "connection", ck.g.Con, "op", a.Credential.GetOp(),
+						"detail", frame.RefusalDetail)
+				}
 			}
 		} else {
 			frame.Status, frame.Credential = brokerv1.ExecResult_OK, res
@@ -934,7 +945,8 @@ func (e *Executor) executeHTTP(ctx context.Context, hr *brokerv1.HttpRequest, bo
 		switch {
 		case !sent && (code == grant.RefusalFenceViolation || code == grant.RefusalSSRFBlocked || code == grant.RefusalConflict ||
 			code == grant.RefusalOAuthRefreshRejected || code == grant.RefusalOAuthClientRejected ||
-			code == grant.RefusalCredentialMissing || code == grant.RefusalCredentialMoved):
+			code == grant.RefusalCredentialMissing || code == grant.RefusalCredentialMoved || code == grant.RefusalUseNotPermitted ||
+			code == grant.RefusalStoreUnavailable):
 			// Only while nothing was sent: the gateway tells the caller so for these codes (06 Which refusals sent nothing).
 			// Where the service refused to renew the OAuth credential, or the slot holds none for this server, only a new
 			// sign-in or credential fixes it, so the gateway's health says so.

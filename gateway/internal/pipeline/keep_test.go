@@ -37,6 +37,8 @@ type keeps struct {
 	onTentative func()
 	// closed is a workspace that is being deleted: the database then takes only an item of a call, or under a key, it has.
 	closed bool
+	// claimed is the item (op/item) a renewal is at work on.
+	claimed string
 }
 
 func (k *keeps) Keep(_ context.Context, _ *store.Queries, it store.KeptPutParams) error {
@@ -84,6 +86,16 @@ func (k *keeps) Unkeep(_ context.Context, _ *store.Queries, _ core.WorkspaceID, 
 	}
 	delete(k.items, op+"/"+item)
 	return nil
+}
+
+func (k *keeps) Taken(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, con core.ConnectionID, op, item string, match json.RawMessage) error {
+	k.mu.Lock()
+	claimed := k.claimed == op+"/"+item
+	k.mu.Unlock()
+	if claimed {
+		return nil
+	}
+	return k.Unkeep(ctx, q, wsp, con, op, item, match)
 }
 
 func (k *keeps) Tentative(_ context.Context, _ core.WorkspaceID, it store.KeptPutParams) error {
@@ -277,7 +289,7 @@ func TestKeptDrafts(t *testing.T) {
 	}
 	es := w.audit.Entries()
 	e := es[len(es)-1]
-	if e.Event != "call.completed" || e.Fields["renewal"] == nil || e.Fields["consumer"] != "kelso" ||
+	if e.Event != "call.completed" || e.Fields["renewal"] == nil || e.Fields["consumer"] != "kelso" || e.Fields["access"] != nil ||
 		e.Fields["chain"].(map[string]any)["leaf"] != "svc_kelsokeeperaaaaaaaaaaaaaa" {
 		t.Fatalf("audit %+v", e)
 	}
@@ -410,6 +422,44 @@ func TestKeptDrafts(t *testing.T) {
 	}
 	if got := kept.ids(); len(got) != 0 {
 		t.Fatalf("after delete: kept %v", got)
+	}
+	// Neither a delete nor a send of one that a renewal is at work on takes the record: the renewal may have made a copy. The
+	// calls are another person's, whose declared reads have a limit of their own.
+	call = func(op string, in map[string]any) (pipeline.CallResponse, error) {
+		b, _ := json.Marshal(in)
+		by := w.principal()
+		by.Chain.IDs = append([]core.PrincipalID{"usr_another"}, by.Chain.IDs[1:]...)
+		return p.Call(ctx, pipeline.CallRequest{Principal: by, Connection: "work-github", Op: op, Input: b})
+	}
+	for _, op := range []string{"slack.draft.delete", "slack.draft.send"} {
+		for _, gone := range []bool{false, true} {
+			resp, err := call("slack.draft.create", map[string]any{"channel": general, "text": "Draft under renewal"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var d slack.Draft
+			_ = json.Unmarshal(resp.Output, &d)
+			key := "slack.draft.renew/" + d.ID
+			it := kept.items[key]
+			if gone { // the renewal has deleted it already
+				if _, err := call("slack.draft.delete", map[string]any{"channel": general, "id": d.ID}); err != nil {
+					t.Fatal(err)
+				}
+				_ = kept.Keep(ctx, nil, it)
+			}
+			kept.claimed = key
+			if _, err := call(op, map[string]any{"channel": general, "id": d.ID}); (kelso.CodeOf(err) == problem.NotFound) != gone {
+				t.Fatalf("%s, gone %v: %v", op, gone, err)
+			}
+			if got := kept.ids(); !slices.Equal(got, []string{key}) {
+				t.Fatalf("after %s during a renewal, gone %v: kept %v", op, gone, got)
+			}
+			// The renewal itself finds nothing left and drops it.
+			if _, _, err := renew("slack.draft.renew", d.ID, it.Input); !pipeline.Gone(err) || len(kept.ids()) != 0 {
+				t.Fatalf("the renewal after %s, gone %v: %v, kept %v", op, gone, err, kept.ids())
+			}
+			kept.claimed = ""
+		}
 	}
 	// A send of a draft gone already (deleted in Slack) drops it too.
 	_ = kept.Keep(ctx, nil, store.KeptPutParams{Op: "slack.draft.renew", Item: d.ID, Input: it.Input})

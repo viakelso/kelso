@@ -132,16 +132,22 @@ func (s *Server) runInSetupMode(ctx context.Context, m *changeset.Mode, agent co
 		}
 		return resp, err
 	}
-	after, err := s.activeVersion(ctx)
-	if err != nil {
-		after = "" // the change stands and is logged as made, without the policy version after it: a policy undo is then refused as stale
-	}
 	raw, _ := json.Marshal(resp)
 	var wrapped struct {
 		Body json.RawMessage `json:"Body"`
 	}
 	if json.Unmarshal(raw, &wrapped) == nil && len(wrapped.Body) > 0 {
 		raw = wrapped.Body
+	}
+	if ap := heldApprovalID(raw); ap != "" {
+		logCtx, cancel := audit.Outlive(ctx)
+		defer cancel()
+		if err := s.cfg.ChangeSets.SetItem(logCtx, s.cfg.Workspace, m.ChangeSet, idx, changeset.ItemResult{Status: changeset.ItemFailed,
+			Problem: string(problem.Conflict), Detail: "held for approval " + ap + ": a second owner or admin decides it, and it is made " +
+				"once approved, outside setup mode; Undo all doesn't cover it"}); err != nil {
+			return nil, kelso.Wrap(problem.Internal, err, "setup mode: the change is held for approval "+ap+", but the set couldn't record it")
+		}
+		return resp, nil
 	}
 	ref := refOf(e.Kind, raw)
 	var follow *changeset.FollowUp
@@ -153,12 +159,9 @@ func (s *Server) runInSetupMode(ctx context.Context, m *changeset.Mode, agent co
 		follow = &changeset.FollowUp{Kind: "connect", Summary: "Finish connecting " + c.Label +
 			": sign in or enter its credential in your browser", Connection: ref}
 	}
-	if after == before {
-		after = ""
-	}
 	logCtx, cancel = audit.Outlive(ctx)
 	defer cancel()
-	if err := s.cfg.ChangeSets.FinishModeItem(logCtx, s.cfg.Workspace, *m, idx, ref, after, follow); err != nil {
+	if err := s.cfg.ChangeSets.FinishModeItem(logCtx, s.cfg.Workspace, *m, idx, ref, follow); err != nil {
 		s.cfg.Log.Error("setup mode: a change was made but its log not completed", "setup_mode", m.ID, "route", e.Route, "err", err.Error())
 		return nil, kelso.Wrap(problem.Internal, err, "setup mode: the change was made, but its log in the set wasn't completed: Undo all doesn't cover it, and when the mode ends it is listed with a notice to check it and undo it by hand")
 	}

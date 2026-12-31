@@ -103,12 +103,19 @@ type Refresher interface {
 	Refresh(ctx context.Context, con, slot string, seen uint32) (store.Credential, error)
 }
 
+// Permits decides whether a credential may be used for a request (state.State).
+type Permits interface {
+	Permit(c store.Credential, whom, scopes []string) error
+	PermitSlot(ctx context.Context, con, slot string, whom, scopes []string) error
+}
+
 // Outbound implements verify.Outbound and state.Prober. It is safe for concurrent use.
 type Outbound struct {
 	c         Config
 	st        *store.Store
 	transport *http.Transport
 	refresher atomic.Pointer[Refresher]
+	permits   atomic.Pointer[Permits]
 	streams   streamTransports // stream.go: held requests and WebSocket upgrades
 	secrets   secretCache      // secrets.go: every secret value of a connection, for the leak scan
 }
@@ -126,6 +133,26 @@ func New(c Config, st *store.Store) (*Outbound, error) {
 // SetRefresher installs the OAuth refresher (the oauth.Manager is built after the state, which needs this Outbound
 // as its prober). Without one, OAuth credentials are used as stored.
 func (o *Outbound) SetRefresher(r Refresher) { o.refresher.Store(&r) }
+
+// SetPermits installs who decides about the use of credentials (the state, as for SetRefresher). Without one every request is
+// refused; an identity probe needs none.
+func (o *Outbound) SetPermits(p Permits) { o.permits.Store(&p) }
+
+// permitSlot refuses a request that carries no credential, as a file host's own link does, if its slot's credential may not be
+// used for it: another request that carried it made the link.
+func (o *Outbound) permitSlot(ctx context.Context, c verify.Call) error {
+	whom, scopes := c.Asks()
+	p := o.permits.Load()
+	if p == nil {
+		return verify.NotPermitted(errNoPermits)
+	}
+	if err := (*p).PermitSlot(ctx, c.Record.ID, c.Slot, whom, scopes); err != nil {
+		return verify.NotPermitted(err)
+	}
+	return nil
+}
+
+var errNoPermits = errors.New("outbound: nobody decides about the use of credentials")
 
 // CloseIdle closes idle service connections.
 func (o *Outbound) CloseIdle() {
@@ -178,16 +205,31 @@ func (o *Outbound) credential(ctx context.Context, c verify.Call) (store.Credent
 	return cred, nil
 }
 
-// usable refuses cred, and clears it, if it isn't for the servers c was checked against.
+// usable refuses cred, and clears it, if it isn't for the servers c was checked against or may not be used for c.
 func (o *Outbound) usable(c verify.Call, cred store.Credential) error {
 	err := o.sameServers(c.Record, c.Slot)
 	if err == nil {
 		err = state.CheckServers(c.Manifest.Manifest, c.Record, cred.Meta())
 	}
+	if err == nil {
+		err = o.permit(c, cred)
+	}
 	if err != nil {
 		cred.Secret.Clear()
 	}
 	return err
+}
+
+func (o *Outbound) permit(c verify.Call, cred store.Credential) error {
+	p := o.permits.Load()
+	if p == nil {
+		return verify.NotPermitted(errNoPermits)
+	}
+	whom, scopes := c.Asks()
+	if err := (*p).Permit(cred, whom, scopes); err != nil {
+		return verify.NotPermitted(err)
+	}
+	return nil
 }
 
 // sameServers refuses the call if the slot's fence lost a server it had when the call was checked. The operator

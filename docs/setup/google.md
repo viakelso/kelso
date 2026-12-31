@@ -188,6 +188,16 @@ Sign in from the connection's page (Test the sign-in), or from a terminal with `
 box: tick every one. A sign-in with some unticked still connects, with the warning `scopes_missing`, and the ops
 that need the missing scopes fail.
 
+**Connect the account first, then allow changes on the broker's host.** The connection's page shows the command for that
+once an account is connected. If `kelso-broker ceiling apply --connection <id> --allow-changes` ran first, the first
+sign-in in the browser or with `kelso connections oauth` is refused with `widening_requires_local`, unless the broker allows
+new connections that much. Then sign in from the broker's host: `kelso-broker oauth start --connection <id>` prints the
+address to open. Or make a new connection and connect its account before you allow more. Making the opened connection read
+only on its page doesn't help: that narrows its access and leaves the rest of what was opened.
+
+The broker insists on this because the account of a connection is chosen at the first sign-in, which runs through the
+gateway. Whoever broke into the gateway could otherwise put another account into a connection you opened.
+
 **Incremental scopes.** kelso asks for the full set it needs on every sign-in (`prompt=consent`, so Google shows
 every box and issues a new refresh token), and doesn't use Google's `include_granted_scopes`. So:
 

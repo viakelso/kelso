@@ -163,7 +163,7 @@ func newEnvWith(t *testing.T, with func(*opruntime.Config)) *env {
 }
 
 // principal holds ops:read, which a GitHub write's repo_id lookup (a declared read) needs.
-var principal = core.Principal{Workspace: "wsp_t", ID: "usr_a", Kind: "user", Chain: core.Chain{IDs: []core.PrincipalID{"usr_a"}},
+var principal = core.Principal{Workspace: "wsp_t", ID: "usr_a", Kind: "user", Access: "fam_root", Chain: core.Chain{IDs: []core.PrincipalID{"usr_a"}},
 	Scopes: []string{core.ScopeOpsRead}}
 
 func (e *env) run(t *testing.T, opID string, input string) (core.RunResult, error) {

@@ -16,6 +16,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 export const proposedSet = "chs_proposedproposedproposedpr";
 export const triageAgent = "agt_triagetriagetriagetriage";
 export const endedSet = "chs_endedendedendedendedendede";
+export const othersSet = "chs_othersothersothersothersot";
 export const activationSet = "chs_activateactivateactivatea";
 /** The gateway's notice on a setup-mode change whose log was never finished (changeset.UnfinishedLog). */
 export const unfinishedLog = "this change may have been made, but its log wasn't completed, so Undo all doesn't cover it: check it and undo it by hand";
@@ -183,7 +184,24 @@ export class ChangeSetWorld {
         },
       ],
     });
-    void user;
+    // An ended setup mode during which somebody else changed the policy.
+    this.sets.set(othersSet, {
+      id: othersSet,
+      kind: "setup_mode",
+      status: "ended",
+      title: "Setup mode for triage",
+      summary: "Changes triage made in setup mode",
+      loosens: false,
+      digest: "sha256:" + othersSet,
+      proposed_by: { principal: triageAgent, name: "triage" },
+      created_at: iso(now - 7200e3),
+      follow_ups: [],
+      items: [{ index: 0, method: "PUT", path: "/v1/admin/permissions", route: "PUT /v1/admin/permissions", kind: "permissions", status: "applied", undo: "policy", diff: { summary: "Permission settings: Write: Ask → Allowed" } }],
+      policy_changes_by_others: [
+        { version: 6, previous_version: 5, by: "usr_annannannannannannannannan", name: "Ann", at: iso(now - 7000e3), lines: [{ op: " ", text: "permissions:" }, { op: "-", text: "  outward: allow" }, { op: "+", text: "  outward: ask" }] },
+        { version: 7, previous_version: 6, by: user, name: "Owner", at: iso(now - 6900e3) },
+      ],
+    });
   }
 }
 
@@ -254,6 +272,7 @@ export function changeSetRoutes(cs: ChangeSetWorld, route: Route, agents: () => 
   route("POST", "/v1/admin/change-sets/{id}/undo", { stepUp: true }, (c) => {
     const v = get(c.params.id);
     if (v.status !== "applied" && v.status !== "failed" && v.status !== "ended") throw new MockError(409, "conflict", "nothing to undo");
+    if (v.policy_changes_by_others?.length && !(c.body as S["ChangeSetUndo"] | undefined)?.undo_others) throw new MockError(409, "change_set_stale", "nothing was undone: the policy was also changed outside setup mode, and the undo goes back to the policy from before it");
     for (const it of v.items) if (it.status === "applied" && it.undo !== "manual") it.status = "undone";
     // As the gateway: undone only when nothing is still applied, pending or unfinished (left to undo by hand).
     if (v.items.every((it) => it.status !== "applied" && it.status !== "pending" && it.problem_detail !== unfinishedLog)) v.status = "undone";

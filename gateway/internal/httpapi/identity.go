@@ -82,7 +82,7 @@ func meOf(p core.Principal) gen.Me {
 		scopes = []string{}
 	}
 	me := gen.Me{Principal: string(p.ID), Workspace: string(p.Workspace), Kind: gen.MeKind(p.Kind), Level: gen.Level(p.Level),
-		Roles: roles, Scopes: scopes, Chain: &chain}
+		Roles: roles, Scopes: scopes, Chain: &chain, Use: gen.Use(p.Use())}
 	me.Session = nonEmpty(string(p.Session))
 	me.AuthorizationExpiresAt = timeOrNil(p.AccessEnds)
 	if !p.WebSessionExpiresAt.IsZero() {
@@ -264,6 +264,20 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 		// A top-level session (kelso login --admin) ends at its family's ceiling, the length chosen at the consent.
 		t := s.now().Add(p.Constraints.TTL).UTC().Truncate(time.Second)
 		me.SessionExpiresAt = &t
+	}
+	if s.cfg.Devices != nil {
+		// A notice that can't be read is left out, as the settings above are.
+		soon, err := s.cfg.Devices.EndingSoon(ctx, p)
+		if err != nil {
+			s.cfg.Log.Warn("me: the accesses that end soon can't be read", "err", err)
+		}
+		if len(soon) > 0 {
+			list := make([]gen.EndingAccess, len(soon))
+			for i, a := range soon {
+				list[i] = gen.EndingAccess{Holder: a.Holder, Name: displayLine(a.Name), Access: accessEnd(a.End)}
+			}
+			me.EndingSoon = &list
+		}
 	}
 	return gen.GetMe200JSONResponse(me), nil
 }

@@ -31,7 +31,7 @@ var rawFlags = []argv.Flag{
 func init() {
 	register(&command{
 		name:    "http",
-		summary: "Send one REST request to a connected service (needs the http:raw scope)",
+		summary: "Send one REST request to a connected service (needs the http:raw scope, and ops:write for a change)",
 		examples: []string{
 			"kelso http github GET /repos/acme/api/issues state=open",
 			"kelso http github@work POST /repos/acme/api/issues --body '{\"title\":\"Flaky test\"}'",
@@ -99,7 +99,7 @@ func init() {
 	})
 	register(&command{
 		name:    "graphql",
-		summary: "Send one GraphQL operation to a connected service (needs the graphql:raw scope)",
+		summary: "Send one GraphQL operation to a connected service (needs the graphql:raw scope, and ops:write for a change)",
 		examples: []string{
 			"kelso graphql github 'query Viewer { viewer { login } }'",
 			"kelso graphql github@work @query.graphql --var owner=acme --operation Repo",

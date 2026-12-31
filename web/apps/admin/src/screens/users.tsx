@@ -77,8 +77,9 @@ export interface RoleActions {
 /**
  * roleActions is what viewer may ask to change about t, as the gateway allows it: nothing for a member's
  * session or a left member; an admin never changes an owner; owner is offered by an owner to an admin; one's own row
- * offers the roles below owner (a self-grant, audited on its own) and taking an offered owner, while disabling or
- * removing oneself is leaving. The gateway decides; this only keeps buttons away that would be refused.
+ * offers the roles below owner (a self-grant, audited on its own and held while the two-person rule holds) and taking an
+ * offered owner, while disabling or removing oneself is leaving. The gateway decides; this only keeps buttons away that
+ * would be refused.
  */
 export function roleActions(viewer: Viewer, t: User): RoleActions {
   const none: RoleActions = { grant: [], revoke: [], disable: false, enable: false, remove: false, takeOwner: false };
@@ -213,7 +214,7 @@ export function Users() {
   const words = useConfirmWords();
   const manager = isManager(me);
   return (
-    <Page title="Team" description={manager ? `Who belongs to this workspace, with which roles. Each change ${words.asks}; while the two-person rule holds, a change that gives or takes an owner's or admin's standing waits for a second owner or admin.` : "Your membership of this workspace."}>
+    <Page title="Team" description={manager ? `Who belongs to this workspace, with which roles. Each change ${words.asks}; while the two-person rule holds, a change that takes an owner's or admin's standing, or gives any role above member, waits for a second owner or admin.` : "Your membership of this workspace."}>
       <TeamTabs current="members" />
       {manager ? <TwoPerson /> : null}
       {manager ? <Members /> : null}
@@ -247,7 +248,7 @@ function TwoPerson() {
               Two-person rule {s.data ? <Badge variant={on ? "secondary" : "outline"}>{undecided ? "Not decided" : on ? "On" : "Off"}</Badge> : null}
             </CardTitle>
             <CardDescription>
-              While it is on, a change that gives more power waits for a second owner or admin: making someone an admin or an owner, a looser policy or permission setting, raising an approval limit, or turning the rule off. It holds only if somebody turns it on.
+              While it is on, a change that gives more power waits for a second owner or admin: giving anyone, yourself too, a role above member, a looser policy or permission setting, raising an approval limit, or turning the rule off. It holds only if somebody turns it on.
             </CardDescription>
           </div>
           {s.data && !undecided ? (

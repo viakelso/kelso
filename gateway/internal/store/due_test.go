@@ -17,8 +17,8 @@ var pastTimes = strings.Fields(`created_at updated_at accepted_at active_at adde
 	finished_at first_seen_at granted_at handoff_at health_checked_at heartbeat_at held_at last_active_at last_auth_at
 	last_batch_at last_checked_at last_error_at last_gap_at last_ok_at last_polled_at last_seen last_seen_at last_sent_at
 	last_sign_in last_test_at last_used_at left_at notified_at opened_at passkey_at person_since pruned_at queued_at released_at removed_at renewed_at
-	retired_at revoked_at rewrapped_at searched_at seen_at sent_at sequenced_at shredded_at signed_in_at signin_required_at started_at turn_at
-	upstream_ok_at used_at verified_at at auth_time iat
+	retired_at revoked_at rewrapped_at searched_at seen_at sent_at sequenced_at shredded_at signed_in_at signin_required_at started_at turn_at uncertain_since
+	upstream_ok_at used_at verified_at without_agent_at at auth_time iat
 	credentials_destroyed_at final_at outside_at log_kept_at sealed_at keys_destroyed_at rows_removed_at log_removed_at`)
 
 // notDue are the columns with a time to come that make no background job due, with the reason. Whoever adds one says here

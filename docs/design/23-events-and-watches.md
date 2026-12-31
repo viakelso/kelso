@@ -94,10 +94,20 @@ A watch is created through the API (`POST /v1/watches`) by an app acting for a u
   of a renewal doesn't count), narrowing it so it no longer carries `events:watch`,
   disabling the connection or removing the owner's membership pauses it, within one enforcement interval (15 s by
   default): these changes don't call the watch service; the gateway's per-workspace enforcement run finds them.
-  (Proposed in [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md): each round asks the
-  [live check](05-identity-and-tokens.md#the-live-check) about the access that the watch came from, instead of the owner
-  stored with it. Then every narrowing counts, not only these. When that access ends, another living one of the same owner
-  that uses the subscription takes the watch over.)
+  So does closing the work session of an agent with a login of its own, which stops the agent for good; a session that only
+  ran out pauses nothing. Each round also asks the [live check](05-identity-and-tokens.md#the-live-check) what the access of the watch may do now.
+  If that or [the policy's version](05-identity-and-tokens.md#the-policys-version) changed, the watch is evaluated again,
+  and one that may no longer run pauses with the reason `policy`. When its access ends, the living one of the same owner
+  that read the subscription last takes the watch over, under its own rights; one without `events:watch` doesn't count.
+  Without such a one the watch is paused (`revoked`) until one reads. One that the policy had paused before is handed over
+  too, and stays paused if the policy refuses the new owner as well. A handover sends no event: it is only in the audit log
+  (`watch.updated` with the reason `access_ended`).
+  What a pause does to the events that already wait:
+  - `policy` holds them back: they stay in the queue until their normal end of life, whatever the reader itself may do, and
+    come after the watch goes on, behind what is queued by then. A reader isn't stuck behind them, and an ack doesn't take them.
+  - Every other pause (`revoked`, also after a close; `user`, `connection`, a stop) holds nothing back: the reader's own
+    rights decide. A reader with only `events:read` gets what a watch that may run found.
+  - They go when no watch of the subscription is left on their source, or without the app's consent for the connection.
   Where the subscription goes too (an app revoked or disabled, a user removed), its watches are deleted with it.
   Until then the source may poll and enqueue, but the queued events can only be read with a live token of the same
   owner. In team mode a watch on a personal connection can only belong to the connection's owner
@@ -192,7 +202,8 @@ source-record = {
   args: bstr,                        ; dCBOR of the canonical arguments
   cadence: { min_s: 30, max_s: 60 }  ; within the manifest's limits for the kind; max_s ≤ cap_s
   cap_s: 60,                         ; latency cap: no poll interval is longer, idle or not
-  root: "usr_…",                     ; the one chain root, checked against the ceiling like a grant's
+  root: "usr_…",                     ; the one chain root, checked against the ceiling like a grant's;
+                                     ; a broker also accepts "agt_…" and "app_…", which nobody sends today
   exp: uint,                         ; a source lapses unless renewed (default 24 h, renewed hourly)
   ? csm: "app_…"                     ; the app whose watches it feeds; absent for the workspace's own people
 }
@@ -520,7 +531,7 @@ the event in the subscriber's queue while the source is healthy.
   requests that match no op route and raw GraphQL draw from the raw tier's group, and a manifest with a single group
   binds everything to it), and the broker keeps one bucket per (connection, rate group) at the group's rate, holding
   the group's burst (`burst`, the burst the service allows; by default 10 s of the rate): every request of a call
-  takes one request (refused with `rate_limited` and the wait when the bucket is empty, as the ceiling's rate
+  takes one request, or its `rate_cost` where the service weighs them (refused with `rate_limited` and the wait when the bucket is empty, as the ceiling's rate
   refuses), and a poll takes the requests it expects only while what is left keeps the calls' reserve, (1 − poll
   share) of the bucket, so calls and polls together stay within the group's rate. Requests a poll used beyond its
   expectation are charged to the group only down to the calls' reserve (and in full to the poll share), so they
@@ -531,13 +542,22 @@ the event in the subscriber's queue while the source is healthy.
   for its token rather than refused ([06 Held requests](06-broker-protocol-and-grants.md#held-requests)): it takes
   the token when it arrives, ahead of its time, so the calls and polls after it wait behind it, and it keeps an
   urgent poll's claim. Admission is unchanged: a held request is a call, drawn from the calls' reserve.
-- **Connections of one service app share its budget.** Some services limit an app, not a token (Slack: per app and
-  workspace). Once a connection's stream names its app (Slack's socket hello, [Near real time](#near-real-time)),
-  the broker polls it, and its calls, from one bucket per (connector, app, rate group) with every other connection
-  of that app (`ShareBudget`, `ceiling.Groups.Share`). What the connection's own buckets had spent is carried into
-  the shared ones when it joins, so start-up isn't reserved twice: a new shared bucket starts full (one poll of
-  every source on it) less that shortfall, an existing one is charged it. A connection that leaves the app (another
-  token) starts a fresh budget of its own. The broker tells the gateway (`BudgetShare`,
+- **Connections that share a service's limit share one budget.** The manifest says who does (`rate_share`): Slack counts
+  an app's requests in each workspace, GitHub a user's, whatever token they carry
+  ([Rate limits for the REST API](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)).
+  The broker knows the account from its check of the credential. It knows the app from the service's answer to the
+  sign-in, or for a pasted token from the connection's stream (Slack's socket hello,
+  [Near real time](#near-real-time)); it asks the service nothing for it. From then on the polls of these connections
+  also draw on one bucket per rate group together (`ShareBudget`, `ceiling.Groups.Share`). **Calls are counted there, but
+  never refused for it:** a call goes by the budget of its own connection alone, so nobody's calls wait because another
+  connection is busy. The polls give way instead, up to their caps: what a poll at its cap waits for, the calls of others
+  don't use up. So calls and polls together can come to more than the service allows, and then the service itself refuses.
+  A connection whose app isn't known shares no polls. When the service answers with a rate limit, only the connection that
+  got the answer waits for it. What the connection's own buckets had spent is carried into the shared ones when it joins, so
+  start-up isn't reserved twice: a new shared bucket starts full (one poll of every source on it) less that shortfall, an
+  existing one is charged it. A connection that leaves the app goes by its own budget alone. The app that a stream named is
+  that of the stream's token: it holds when only the token for the calls is replaced, and with a new stream token the
+  connection has left the app until the new stream names one. The broker tells the gateway (`BudgetShare`,
   [Batches over the tunnel](#batches-over-the-tunnel)) with an opaque key, so the gateway admits and reports against
   the same budget.
 - **Admission, so caps hold.** A rate group declares its rate and the assumption behind it (the service's documented
@@ -570,7 +590,7 @@ the event in the subscriber's queue while the source is healthy.
   ceiling's rate, its concurrency or the broker's in-flight cap; a refused poll backs off with reason `poll_budget`.
 - **A starved source says so, and only then.** When the poll budget can't serve a source before it would miss its cap
   (more sources than the share holds, a burst of calls), it reports `source.degraded` with reason `poll_budget` (or
-  `poll_budget_shared` when its connection shares the app's budget) and the latency it will meet. The measure is the
+  `poll_budget_shared` when its connection shares a budget) and the latency it will meet. The measure is the
   cap itself: the wait since the last poll plus the poll's own time. A poll that waits past `max_s` or into the 5 s
   margin still delivers within the cap, and the source stays `ok`; so does one whose working stream delivers while its
   reconcile poll waits. The source is `ok` again after three polls in a row on time: sources of a full budget take
@@ -648,13 +668,16 @@ Streams need an app-level credential at some services. The manifest declares it 
   backoff. All sources of one connection's long-poll kinds go to the same single broker of a group, or two brokers
   would end each other's polls.
 - **The offset is the resume point.** It is stored only after every source's batch of an answer is committed. One older
-  than 24 hours, how long Telegram keeps updates, gives every source of the stream a gap.
+  than 24 hours, how long Telegram keeps updates, gives every source of the stream a gap. The gap owed to a source whose
+  event was dropped for want of a consent ([40](40-oauth-app-use.md)) is stored with it, until the gateway has the batch
+  that reports it.
 - **Sources don't block each other.** Each source of a socket has its own queue of 64 messages. A message that finds
   its source's queue full is dropped and the source's next batch reports a gap.
 - **Reasons** a source reports (`SourceStatus.reason`): `retry_after`, `backoff`, `poll_budget`, `poll_budget_shared`,
   `poll_late`, `unauthorized`, `forbidden`, `ceiling_denied`, `stream_url_outside_fence`, `stream_account_in_use`,
   `bot_token_in_use`, `stream_unavailable` (a kind read only by a stream whose stream can't run, for example because
-  its credential slot is empty), `stream_shared` and `stream_down` (below).
+  its credential slot is empty), `stream_shared` and `stream_down` (below), and `use_not_permitted` (the watch's
+  consumer may not use the connection, [40](40-oauth-app-use.md#where-it-is-decided)).
 - **Kinds only a stream carries** (cursor `stream`; lint `watch_cursor_stream`). Slack has no listing of what changed:
   `conversations.history` shows an edited message at its old `ts` and leaves a deleted one out. So
   `slack.message.changed`, `slack.message.reacted` and their account-wide forms are never polled, take no poll budget,
@@ -748,7 +771,7 @@ doesn't send it.
    (re)connect, as every source on a socket without a resume point does. Admission is unchanged: a streamed
    source is budgeted at its cap, against the app's one budget (every connection of the app on the broker draws
    on it). Since the poll is mostly the backstop with the subscription on, a DM watch is a natural place to accept
-   a looser latency (`max_latency_s`) when the app's budget is used up.
+   a looser latency (`max_latency_s`) when the shared budget is used up.
 5. **Handover.** When the holder's session ends (its connection disabled, its last source gone, the socket dropped),
    the attached runners are told, connect again after one to two seconds (jittered), and the first whose hello comes
    back holds the next socket; every source on it reports a gap. A connection that stays attached sends no
@@ -813,7 +836,7 @@ message SourceStatus {         // BrokerFrame 14: a source's health changed
 }
 message BudgetShare {          // BrokerFrame 17: which poll budget a connection's polls draw on
   string connection_id = 1;
-  string share = 2;            // hex SHA-256 over the connector id and the app id; "" for a budget of its own
+  string share = 2;            // hex SHA-256 over what is shared (app and place, or account); "" for a budget of its own
 }
 ```
 
@@ -824,10 +847,10 @@ state it kept from before, such as one an older broker reported); the gateway re
 source that leaves `failing` is proposed again: `failing` may be a proposal the broker refused while it still polls the
 source as it had it, and a report that its polls are fine doesn't answer that refusal.
 
-The broker sends `BudgetShare` when a connection starts or stops sharing its app's budget, and at the start of each
+The broker sends `BudgetShare` when a connection starts or stops sharing a budget, and at the start of each
 session for every connection that shares one or has sources (`""` for a budget of its own, so the gateway drops a
 share it kept from before). The key names no service id (the hash), and is equal on every broker for
-the connections of one app. The gateway keeps one row per connection (`connection_budget_shares`), set only by the
+the connections that share a limit. The gateway keeps one row per connection (`connection_budget_shares`), set only by the
 broker that holds the connection, and admits and reports against it (above). `SourceStatus` and `BudgetShare`, like
 `PollSummary`, take the session's summary queue, drained before batches: the broker re-sends neither before a change
 or the next session, so they mustn't wait behind slow batches nor be dropped with them.
@@ -1263,10 +1286,11 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
   acks (`kelso events list`, `kelso events tail` without `--ack`), so peeking often enough at an event its consumer
   doesn't ack moves it to the dead letters sooner. It counts at the moment the event goes out: for a request after the
   last check of its access, for a stream one event at a time. What was only read from the queue uses up none, however the
-  request or stream ends, and an event whose delivery can't be counted doesn't go out. That holds for a token that expires
-  before the count is done, too. A delivery is an attempt that was committed: what went out to a client that is gone by then
-  has used up one, and so can a gateway that dies between counting and sending. An event never goes out more often than the limit, also with several readers. A peek
-  reads by long-poll, never by stream (below), and stops after a few events (`--count`).
+  request or stream ends, and an event whose delivery can't be counted doesn't go out. For a stream and a request with
+  `wait` that holds for a token that expires before the count is done, too; a request without `wait` is checked when it comes.
+  A delivery is an attempt that was committed: what went out to a client that is gone by then has used up one, and so can a
+  gateway that dies between counting and sending. An event never goes out more often than the limit, also with several
+  readers. A peek reads by long-poll, never by stream (below), and stops after a few events (`--count`).
 
 ### Server-sent events
 
@@ -1315,8 +1339,10 @@ It is not built yet: apps pull, which also works on a private network.
 ### Who sees what
 
 - A subscriber receives an event only if its principal may run the source's read op on that connection with that
-  target, at delivery time (policy decision cached per policy version). An event for a target its policy denies is
-  dropped from its queue and counted in the audit, not delivered.
+  target, at delivery time (policy decision cached per policy version). An event for a target its policy denies
+  now is held back, not delivered: it stays queued until its normal end of life, for when the policy allows it or another
+  access of the same owner reads. One whose watch is deleted, or that the consent no longer covers, is dropped and counted in
+  the audit.
 - Thin events are a special case: an admin can create a subscription with `content: none`, which
   delivers ids, types and subjects only, and lets the receiver fetch details with its own token. In a thin event
   `subject` holds the type, the service's id and the item's version only, without a URL or title, since those can

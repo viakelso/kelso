@@ -189,6 +189,7 @@ type Gateway struct {
 	OAuthBegins  []gen.BeginConnectionOAuthJSONRequestBody
 	AuthorizeURL string
 	OAuthPoll    func(n int) (status, result, reason string)
+	OAuthDetail  string // the outcome's detail, when not empty
 	OAuthRefusal string // the broker refuses to begin, with this code
 	OAuthRuns    string // the kind the broker runs when the request names none
 	OAuthMore    bool   // the sign-in asks for more than the present one was granted
@@ -819,8 +820,24 @@ func (g *Gateway) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetM
 	}
 	return gen.GetMe200JSONResponse{
 		Workspace: Workspace, Principal: "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa", Kind: gen.MeKindDevice,
-		Level: gen.Standard, Scopes: []string{"ops:read", "ops:write"}, Roles: []string{"owner"},
+		Level: gen.Standard, Scopes: []string{"ops:read", "ops:write"}, Roles: []string{"owner"}, EndingSoon: g.endingSoon(),
 	}, nil
+}
+
+// endingSoon are the accesses in SignedIn whose end is near.
+func (g *Gateway) endingSoon() *[]gen.EndingAccess {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []gen.EndingAccess
+	for _, d := range g.SignedIn {
+		if d.Access != nil && d.Access.Soon {
+			out = append(out, gen.EndingAccess{Holder: d.Id, Name: d.Name, Access: *d.Access})
+		}
+	}
+	if out == nil {
+		return nil
+	}
+	return &out
 }
 
 // StartRemoteSignIn answers a device's remote sign-in with a ticket naming the challenge (checked by
@@ -1369,6 +1386,9 @@ func (g *Gateway) GetConnectionOAuthFlow(_ context.Context, req gen.GetConnectio
 	}
 	if reason != "" {
 		out.Reason = &reason
+	}
+	if g.OAuthDetail != "" {
+		out.Detail = &g.OAuthDetail
 	}
 	return out, nil
 }

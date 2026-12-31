@@ -203,8 +203,11 @@ func TestALoginWhoseSessionWasClosedIsListedAsStopped(t *testing.T) {
 	if err := e.svc.CloseSession(e.ctx, e.web(e.owner), r.Session); err != nil {
 		t.Fatal(err)
 	}
-	if d := listed(); d == nil || !d.Stopped || d.ExpiresAt == nil {
+	if d := listed(); d == nil || !d.Stopped || d.ExpiresAt == nil || d.Access != nil {
 		t.Fatalf("closed: %+v", d)
+	}
+	if _, err := e.svc.KeepAccess(e.ctx, e.web(e.owner), string(login.Agent.ID), core.KeepUntilEnded); code(err) != problem.NotFound {
+		t.Fatalf("kept an access that stopped for good: %v", err)
 	}
 	if err := e.svc.RevokeSignedIn(e.ctx, e.web(e.owner), core.PrincipalID(login.Agent.ID)); err != nil {
 		t.Fatal(err)

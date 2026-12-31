@@ -28,10 +28,12 @@ const metaOffset = "streams/offset/"
 
 // resumePoint is a long-poll stream's stored resume point: the next offset to ask for (decimal; "" before the
 // first answer) and when the service last answered (unix seconds), so a stream down longer than the service keeps
-// updates reports a gap.
+// updates reports a gap. Owed are the sources that an update up to the offset was dropped for (Host.dropped): the service
+// doesn't send it again, so their gap is stored with the offset or a restart would lose both without a word.
 type resumePoint struct {
-	Offset string `json:"offset,omitempty"`
-	At     int64  `json:"at,omitempty"`
+	Offset string   `json:"offset,omitempty"`
+	At     int64    `json:"at,omitempty"`
+	Owed   []string `json:"owed,omitempty"`
 }
 
 func (r *runner) offsetKey() string { return metaOffset + r.key.con + "\x00" + r.key.stream }
@@ -135,6 +137,7 @@ func (r *runner) hold(ctx context.Context, st stream, account, bot, connector st
 	if err != nil {
 		return 0, false
 	}
+	r.h.restoreOwed(r.key, rp.Owed)
 	now := r.h.c.Clock.Now()
 	if rp.At != 0 && now.Sub(time.Unix(rp.At, 0)) > UpdateRetention {
 		// Longer down than the service keeps updates: every source has a gap (a long-poll source commits no
@@ -156,9 +159,12 @@ func (r *runner) hold(ctx context.Context, st stream, account, bot, connector st
 	timeout := time.Duration(min(max(st.spec.TimeoutS, 1), 60)) * time.Second
 	t0 := now
 	r.h.reg.beginHold(connector, bot)
-	resp, err := r.h.c.Outbound.Hold(ctx, verify.Call{Record: conn, Manifest: m, Slot: st.slot, Method: st.spec.Connect.Method,
+	resp, err := r.h.c.Outbound.Hold(ctx, verify.Call{Record: conn, Manifest: m, Slot: st.slot, For: r.consumers(), Method: st.spec.Connect.Method,
 		URL: u.String(), Header: http.Header{}, MaxResponseBytes: watchwire.MaxPageBytes}, timeout)
 	interfered := r.h.reg.endHold(connector, bot)
+	if r.notPermitted(err) {
+		return 0, false
+	}
 	if err != nil {
 		r.lateStatus(rp)
 		return 0, false
@@ -222,7 +228,7 @@ func (r *runner) hold(ctx context.Context, st stream, account, bot, connector st
 	if next == "" {
 		next = rp.Offset
 	}
-	if err := r.saveOffset(resumePoint{Offset: next, At: r.h.c.Clock.Now().Unix()}); err != nil {
+	if err := r.saveOffset(resumePoint{Offset: next, At: r.h.c.Clock.Now().Unix(), Owed: r.h.owed(r.key)}); err != nil {
 		return 0, false
 	}
 	r.confirmUnmatched(conn)
@@ -373,7 +379,7 @@ func (r *runner) deliverUpdates(ctx context.Context, st stream, conn brokerlocal
 	var owed map[int][]string
 	if len(cands) > 0 {
 		var waiting bool
-		if waiting, owed = r.awaitsSource(conn, srcs, cands, candDocs); waiting {
+		if waiting, owed = r.awaitsSource(ctx, conn, srcs, cands, candDocs); waiting {
 			return "", false, true
 		}
 	}
@@ -398,7 +404,7 @@ func (r *runner) deliverUpdates(ctx context.Context, st stream, conn brokerlocal
 				pages = [][]byte{page}
 			}
 		}
-		if len(pages) == 0 && !r.hasGap(s.rec.ID) {
+		if len(pages) == 0 && !r.hasGap(s.rec.ID) && !r.h.owesNow(s.rec.ID) {
 			// The answer had nothing for this source: its receipt is counted in its poll summary.
 			if _, seq, err := r.receipt(ctx, s, acct, status, nil, "ok", "", t0); err == nil {
 				r.h.c.Summaries.Count(s.rec.ID, seq)
@@ -459,10 +465,10 @@ func (r *runner) deliverUpdates(ctx context.Context, st stream, conn brokerlocal
 // for the source (replay.go), and owed names, per update, the stored sources it matched: should it be dropped from
 // the kept updates before they are taken up, each of them reports a gap in its first batch, so the
 // loss is not silent.
-func (r *runner) awaitsSource(conn brokerlocal.ConnectionRecord, srcs []source, updates []map[string]string, docs []any) (waiting bool, owed map[int][]string) {
+func (r *runner) awaitsSource(ctx context.Context, conn brokerlocal.ConnectionRecord, srcs []source, updates []map[string]string, docs []any) (waiting bool, owed map[int][]string) {
 	now := r.h.c.Clock.Now()
 	past := !r.pendingSince.IsZero() && now.Sub(r.pendingSince) > PendingWindow
-	want, _ := r.h.desired()
+	want, _ := r.h.desired(ctx)
 	var fresh []source
 	for _, rec := range want[r.key] {
 		if slices.ContainsFunc(srcs, func(s source) bool { return s.rec.ID == rec.ID }) {

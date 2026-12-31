@@ -7,13 +7,16 @@ import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitl
 import type { Schemas } from "@kelso/sdk-ts";
 import { useState } from "react";
 
+import { soonFirst } from "../lib/access-end-i18n";
 import { agentOrigin } from "../lib/devices";
 import { Link, p, useRouter } from "../lib/router";
 import { scopeInfo, scopeTitle } from "../lib/scopes";
 import { useSession } from "../lib/session";
 import { Empty, ErrorAlert, Loading, Page, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
+import { AccessEnd } from "./access-end";
 import { normaliseCode } from "./device";
+import { WithoutAgent } from "./without-agent";
 
 type Item = Schemas["SignedInDevice"];
 
@@ -82,7 +85,7 @@ export function Devices() {
     setConfirm(null);
     list.reload();
   });
-  const items = list.data?.items ?? [];
+  const items = soonFirst(list.data?.items ?? []);
   const devices = items.filter((d) => d.kind === "device");
   const agents = items.filter((d) => d.kind === "agent");
   const agentsOf = (id: string) => agents.filter((a) => a.parent === id);
@@ -134,7 +137,7 @@ export function Devices() {
           <ul className="flex flex-col gap-2">
             {devices.map((d) => (
               <li key={d.id}>
-                <Entry d={d} onRevoke={() => setConfirm(d)} agents={agentsOf(d.id).length} />
+                <Entry d={d} onRevoke={() => setConfirm(d)} onKept={list.reload} agents={agentsOf(d.id).length} />
               </li>
             ))}
           </ul>
@@ -148,7 +151,7 @@ export function Devices() {
           <ul className="flex flex-col gap-2">
             {agents.map((d) => (
               <li key={d.id}>
-                <Entry d={d} onRevoke={() => setConfirm(d)} origin={agentOrigin(d.parent, devices)} />
+                <Entry d={d} onRevoke={() => setConfirm(d)} onKept={list.reload} origin={agentOrigin(d, devices)} />
               </li>
             ))}
           </ul>
@@ -182,7 +185,7 @@ export function Devices() {
   );
 }
 
-function Entry({ d, onRevoke, agents, origin }: { d: Item; onRevoke: () => void; agents?: number; origin?: string }) {
+function Entry({ d, onRevoke, onKept, agents, origin }: { d: Item; onRevoke: () => void; onKept: () => void; agents?: number; origin?: string }) {
   return (
     <Card data-testid="signed-in" data-id={d.id}>
       <CardHeader className="gap-1">
@@ -196,7 +199,7 @@ function Entry({ d, onRevoke, agents, origin }: { d: Item; onRevoke: () => void;
             <CardDescription className="flex flex-wrap gap-x-2">
               <Code className="text-xs">{d.id}</Code>
               {d.client_name ? <PlainText escaped={d.client_name} max={64} /> : null}
-              {d.kind === "agent" && origin ? <span>{origin}</span> : null}
+              {d.kind === "agent" && origin ? <PlainText escaped={origin} max={96} /> : null}
             </CardDescription>
           </div>
           <Button size="sm" variant="outline" onClick={onRevoke} aria-label={`${d.kind === "agent" ? "Remove" : "Sign out"} ${d.name}`}>
@@ -221,7 +224,25 @@ function Entry({ d, onRevoke, agents, origin }: { d: Item; onRevoke: () => void;
           <dt className="text-muted-foreground">Connections</dt>
           <dd>{d.connections?.length ? d.connections.join(", ") : "all you can use"}</dd>
           <dt className="text-muted-foreground">Ends</dt>
-          <dd>{d.stopped ? "It has stopped: its work session was closed. Remove it to take it off this list." : d.expires_at ? `${when(d.expires_at)} (${relative(d.expires_at)})` : "—"}</dd>
+          <dd>
+            {d.stopped ? (
+              "It has stopped: its work session was closed. Remove it to take it off this list."
+            ) : d.access ? (
+              <AccessEnd holder={d.id} name={d.name || d.id} access={d.access} onDone={onKept} />
+            ) : d.expires_at ? (
+              `${when(d.expires_at)} (${relative(d.expires_at)})`
+            ) : (
+              "with the sign-in that lent it its access"
+            )}
+          </dd>
+          {d.kind === "device" ? (
+            <>
+              <dt className="text-muted-foreground">Who is behind it</dt>
+              <dd>
+                <WithoutAgent device={d.id} name={d.name || d.id} statedAt={d.without_agent_at} onDone={onKept} />
+              </dd>
+            </>
+          ) : null}
           {agents ? (
             <>
               <dt className="text-muted-foreground">Agents</dt>

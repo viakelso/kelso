@@ -94,7 +94,9 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 	if h.RH != nil && len(h.RH) != 32 {
 		return core.Approval{}, invalid("rh")
 	}
-	if d.Op != nil && d.Op.Wire == "single" && h.RH == nil {
+	// A read op isn't planned: its statement names the call by dh alone.
+	readOp := d.Tier == core.TierOp && d.Op != nil && d.Op.Kind == manifest.KindRead
+	if d.Op != nil && d.Op.Wire == manifest.WireSingle && !readOp && h.RH == nil {
 		return core.Approval{}, invalid("rh is required for wire:single ops")
 	}
 	n := h.N
@@ -157,9 +159,14 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 	rc := recordContext{
 		Taint: d.Session.Taint, ConfMax: d.Session.ConfMax, Floor: h.Decision.Floor,
 		ConnectionLabel: d.Connection.Label, ConnectionOwner: d.Connection.Owner, App: core.AppID(d.Principal.App),
+		Access:  d.Principal.Access,
 		NoBatch: h.Decision.NoBatch, Locks: h.Locks, Categories: slices.Clone(h.Decision.Categories),
 		DecidedAs: slices.Clone(h.Decision.DecidedAs),
 		Service:   d.Connection.Connector, Rule: rule, TwoPerson: s.ruleOp(op),
+		LongRead: h.LongRead,
+	}
+	if h.LongRead {
+		rc.ReadAccount = d.Connection.AccountKey
 	}
 	if d.Tier == core.TierMCP && d.MCP != nil {
 		rc.Service = d.MCP.Server
@@ -292,12 +299,12 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 		}
 		return s.cfg.Audit.Append(ctx, q, core.AuditEntry{
 			Workspace: wsp, Kind: core.AuditApproval, Event: EventRequested, Time: now,
-			Fields: map[string]any{
+			Fields: out.logged(map[string]any{
 				"approval": string(id), "call": string(h.Call), "chain": principalStrings(chain.IDs),
 				"connection": string(d.Connection.ID), "op": op, "summary": h.Summary, "rules": nonNil(h.Decision.Rules),
 				"policy_version": hex.EncodeToString(h.Decision.PolicyVersion[:]), "dh": hex.EncodeToString(h.DH[:]),
 				"expires_at": out.row.ExpiresAt, "quorum": quorum,
-			},
+			}),
 		})
 	})
 	clear(ct)

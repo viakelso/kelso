@@ -1115,7 +1115,9 @@ func TestRefusalsBeforeThePipelineAreAudited(t *testing.T) {
 	})
 	w.do(http.MethodGet, "/v1/me", nil, "X-Fake-Unauthenticated", "1")
 	w.do(http.MethodPost, "/v1/auth/sign-out", map[string]any{})
-	w.send(w.principal(core.ScopeOpsRead), http.MethodGet, "/v1/audit/entries", nil)
+	p := w.principal(core.ScopeOpsRead)
+	p.Access = "fam_root"
+	w.send(p, http.MethodGet, "/v1/audit/entries", nil)
 	want := []struct {
 		kind core.AuditKind
 		code string
@@ -1130,8 +1132,8 @@ func TestRefusalsBeforeThePipelineAreAudited(t *testing.T) {
 			t.Fatalf("entry %d: %+v", i, e)
 		}
 	}
-	if got[2].Fields["principal"] == nil {
-		t.Fatal("the scope refusal doesn't name the principal")
+	if got[2].Fields["principal"] == nil || got[2].Fields["access"] != "fam_root" {
+		t.Fatalf("the scope refusal doesn't name the principal and its access: %v", got[2].Fields)
 	}
 }
 

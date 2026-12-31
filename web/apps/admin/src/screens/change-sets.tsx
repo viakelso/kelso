@@ -14,7 +14,7 @@ import { pageLang } from "../lib/connstate";
 import type { Lang } from "../lib/permissions";
 import { Link, p, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
-import { BackLink, Empty, ErrorAlert, Loading, Page, PageLang, PermissionTabs, relative } from "../lib/ui";
+import { BackLink, Empty, ErrorAlert, Loading, Page, PageLang, PermissionTabs, relative, when } from "../lib/ui";
 
 /** The first two Permissions tabs, in English as the policy page shows them. */
 const permissionTabLabels = ["What agents may do", "Policy rules"] as const;
@@ -130,7 +130,7 @@ function SetList({ heading, sets, t, lang }: { heading: string; sets: ChangeSet[
 
 /** ChangeSetDetail is the review page of one set. */
 export function ChangeSetDetail({ id }: { id: string }) {
-  const { api } = useSession();
+  const { api, me } = useSession();
   const { navigate } = useRouter();
   const stepUp = useStepUp();
   const lang = useMemo(() => pageLang(), []);
@@ -163,9 +163,10 @@ export function ChangeSetDetail({ id }: { id: string }) {
     setDenying(false);
     got.reload();
   });
+  const others = v?.policy_changes_by_others ?? [];
   const undo = useAction(async () => {
     if (!v) return;
-    const out = await api.undoChangeSet(v.id, stepUp(stepUpChange(t, v, "undo")));
+    const out = await api.undoChangeSet(v.id, stepUp(stepUpChange(t, v, "undo", me?.principal)), { undoOthers: others.length > 0 });
     setUndoing(false);
     // The gateway shows the set undone only when nothing is left: a change still applied, or one whose log was never
     // finished, stays for the person.
@@ -352,18 +353,51 @@ export function ChangeSetDetail({ id }: { id: string }) {
           </div>
         </Dialog>
         <Dialog open={undoing} onClose={() => setUndoing(false)} title={t.undoTitle} description={t.undoBody}>
+          {others.length ? (
+            <Alert variant="warning" data-testid="changes-by-others">
+              <p className="font-medium">{t.othersTitle}</p>
+              <p>{t.othersBody}</p>
+              <ul className="mt-2 flex flex-col gap-2">
+                {others.map((c, i) => (
+                  <li key={i} className="flex flex-col gap-1">
+                    <span>
+                      <PlainText text={c.by === me?.principal ? t.you : c.name || c.by} max={64} />: {t.othersChange(c.version, when(c.at))}
+                    </span>
+                    {c.lines?.length ? <DiffLines lines={c.lines.filter((l) => l.op !== " ")} label={t.othersDiff(c.version)} /> : null}
+                  </li>
+                ))}
+              </ul>
+            </Alert>
+          ) : null}
           <ErrorAlert error={undo.error} />
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="outline" onClick={() => setUndoing(false)}>
-              {t.cancel}
+              {others.length ? t.leaveIt : t.cancel}
             </Button>
             <Button disabled={undo.busy} onClick={() => void undo.run()}>
-              {t.undoWithPasskey}
+              {others.length ? t.undoOthers : t.undoWithPasskey}
             </Button>
           </div>
         </Dialog>
       </Page>
     </Lang>
+  );
+}
+
+function DiffLines({ lines, label }: { lines: NonNullable<Item["diff"]["lines"]>; label: string }) {
+  return (
+    <pre tabIndex={0} aria-label={label} className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-2 text-xs leading-5 focus-visible:outline-2 focus-visible:outline-ring" data-testid="item-diff">
+      {lines.map((l, i) => (
+        <div
+          key={i}
+          className={l.op === "+" ? "bg-emerald-500/15 text-emerald-900 dark:text-emerald-200" : l.op === "-" ? "bg-red-500/15 text-red-900 line-through decoration-red-500/50 dark:text-red-200" : "text-muted-foreground"}
+        >
+          <span aria-hidden="true">{l.op === "+" ? "+ " : l.op === "-" ? "- " : "  "}</span>
+          <span className="sr-only">{l.op === "+" ? "added: " : l.op === "-" ? "removed: " : ""}</span>
+          <PlainText text={l.text} max={2000} />
+        </div>
+      ))}
+    </pre>
   );
 }
 
@@ -394,18 +428,7 @@ function ItemCard({ it, t, tickable, ticked, onTick }: { it: Item; t: ChangeSets
           </code>
         </p>
         {it.diff.lines?.length ? (
-          <pre tabIndex={0} aria-label={t.diffLabel(n)} className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-2 text-xs leading-5 focus-visible:outline-2 focus-visible:outline-ring" data-testid="item-diff">
-            {it.diff.lines.map((l, i) => (
-              <div
-                key={i}
-                className={l.op === "+" ? "bg-emerald-500/15 text-emerald-900 dark:text-emerald-200" : l.op === "-" ? "bg-red-500/15 text-red-900 line-through decoration-red-500/50 dark:text-red-200" : "text-muted-foreground"}
-              >
-                <span aria-hidden="true">{l.op === "+" ? "+ " : l.op === "-" ? "- " : "  "}</span>
-                <span className="sr-only">{l.op === "+" ? "added: " : l.op === "-" ? "removed: " : ""}</span>
-                <PlainText text={l.text} max={2000} />
-              </div>
-            ))}
-          </pre>
+          <DiffLines lines={it.diff.lines} label={t.diffLabel(n)} />
         ) : null}
         {it.diff.fields?.length ? (
           <dl className="grid grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-4 gap-y-1 text-xs">

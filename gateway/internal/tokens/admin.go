@@ -1,6 +1,7 @@
 package tokens
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -16,8 +17,9 @@ import (
 
 // TokenAdmin: what a caller may see and change is its own lineage. A user's web session sees everything rooted at
 // the user. A token sees its own family and the families below it, the agents its principal registered, and the
-// sessions created in its lineage (by an ancestor, by itself or by a descendant). Everything else is not_found,
-// so ids of other lineages can't be probed.
+// sessions created in its lineage (by an ancestor, by itself or by a descendant). An app's token acts as its user, but of the
+// user's agents it sees only those that the app registered. Everything else is not_found, so ids of other lineages can't
+// be probed.
 
 var errNotFound = func(what string) error { return kelso.New(problem.NotFound, what) }
 
@@ -80,6 +82,22 @@ func (s *Service) resolveCaller(ctx context.Context, q *store.Queries, p core.Pr
 		c.family = append(c.family, f.TokenFamily.ID)
 	}
 	return c, nil
+}
+
+// app is the app that acts as its user here, "" for the user and for an agent, also for one that an app made.
+func (c *caller) app() string {
+	if c.p.ID != core.PrincipalID(c.root) {
+		return ""
+	}
+	return c.p.App
+}
+
+// by names the caller in the audit log: an app by its own id, since its principal is the user.
+func (c *caller) by() string { return cmp.Or(c.app(), string(c.p.ID)) }
+
+// hasAgent reports whether the agent is the caller's to see and remove.
+func (c *caller) hasAgent(a store.Agent) bool {
+	return a.OwnerUserID == string(c.root) && (c.web || a.ParentID == string(c.p.ID) && (c.app() == "" || deref(a.AppID) == c.app()))
 }
 
 func (c *caller) seesSession(ws store.WorkSession) bool {
@@ -172,7 +190,7 @@ func (s *Service) RevokeFamilyAs(ctx context.Context, p core.Principal, fam core
 		if deref(f.RootPrincipalID) != string(c.root) || (!c.web && !slices.Contains(c.family, f.ID)) {
 			return errNotFound("family")
 		}
-		revoked, err = s.revokeTree(ctx, q, p.Workspace, f.ID, "revoked by "+string(p.ID))
+		revoked, err = s.revokeTree(ctx, q, p.Workspace, f.ID, "revoked by "+c.by())
 		return err
 	})
 	if err == nil && len(revoked) > 0 {
@@ -190,9 +208,14 @@ func (s *Service) ListAgents(ctx context.Context, p core.Principal, pg core.Toke
 	var out []core.AgentRecord
 	err = s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
 		var rows []store.Agent
-		if c.web {
+		app := c.app()
+		switch {
+		case c.web:
 			rows, err = q.ListAgentsByOwner(ctx, string(p.Workspace), string(c.root), after, lim+1)
-		} else {
+		case app != "":
+			rows, err = q.ListAgentsByApp(ctx, store.ListAgentsByAppParams{WorkspaceID: string(p.Workspace), ParentID: string(p.ID),
+				AppID: &app, After: after, Lim: lim + 1})
+		default:
 			rows, err = q.ListAgentsByParent(ctx, string(p.Workspace), string(p.ID), after, lim+1)
 		}
 		if err != nil {
@@ -252,8 +275,8 @@ func (s *Service) CreateAgent(ctx context.Context, p core.Principal, name, jkt s
 	var out core.AgentRecord
 	err := s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
 		a, err := q.InsertAgent(ctx, store.InsertAgentParams{
-			WorkspaceID: string(p.Workspace), ID: ids.New(ids.PrefixAgent), ParentID: string(p.ID), OwnerUserID: string(c.root),
-			Name: name, Jkt: jkt,
+			WorkspaceID: string(p.Workspace), ID: ids.New(ids.PrefixAgent), ParentID: string(p.ID), AppID: strPtr(c.app()),
+			OwnerUserID: string(c.root), Name: name, Jkt: jkt,
 		})
 		if err != nil {
 			if store.IsUniqueViolation(err) {
@@ -262,7 +285,8 @@ func (s *Service) CreateAgent(ctx context.Context, p core.Principal, name, jkt s
 			return kelso.Wrap(problem.Internal, err, "")
 		}
 		out = agentView(a)
-		return s.appendAudit(ctx, q, p.Workspace, "agent.created", map[string]any{"agent": a.ID, "parent": a.ParentID, "jkt": jkt})
+		return s.appendAudit(ctx, q, p.Workspace, "agent.created", map[string]any{"agent": a.ID, "parent": a.ParentID,
+			"owner": a.OwnerUserID, "by": c.by(), "jkt": jkt})
 	})
 	return out, err
 }
@@ -280,7 +304,7 @@ func (s *Service) DeleteAgent(ctx context.Context, p core.Principal, agent core.
 			}
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		if a.OwnerUserID != string(c.root) || (!c.web && a.ParentID != string(p.ID)) || a.Status != "active" {
+		if !c.hasAgent(a) || a.Status != "active" {
 			return errNotFound("agent")
 		}
 		if _, err := q.RevokeAgent(ctx, string(p.Workspace), a.ID); err != nil {
@@ -295,7 +319,7 @@ func (s *Service) DeleteAgent(ctx context.Context, p core.Principal, agent core.
 		if err := s.afterRevoke(ctx, q, p.Workspace, revoked, reason); err != nil {
 			return err
 		}
-		return s.appendAudit(ctx, q, p.Workspace, "agent.deleted", map[string]any{"agent": a.ID, "by": string(p.ID)})
+		return s.appendAudit(ctx, q, p.Workspace, "agent.deleted", map[string]any{"agent": a.ID, "by": c.by(), "user": a.OwnerUserID})
 	})
 }
 
@@ -409,7 +433,7 @@ func (s *Service) CloseSession(ctx context.Context, p core.Principal, id core.Se
 				return kelso.Wrap(problem.Internal, err, "")
 			default:
 				ended = true
-				if err := s.appendAudit(ctx, q, p.Workspace, "session.closed", map[string]any{"session": closed.ID, "by": string(p.ID)}); err != nil {
+				if err := s.appendAudit(ctx, q, p.Workspace, "session.closed", map[string]any{"session": closed.ID, "by": c.by()}); err != nil {
 					return err
 				}
 			}

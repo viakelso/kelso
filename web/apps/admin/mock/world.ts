@@ -384,7 +384,7 @@ export class World {
     );
     this.devices = new Map([["WDJB-MJHT", { user_code: "WDJB-MJHT", client_id: "kelso-cli", client_address: "203.0.113.7", requested_level: "standard", scopes: ["ops:read", "ops:write", "catalog:read", "approvals:wait"], status: "pending", expires_at: iso(now + 600e3) }]]);
     this.signedIn = [
-      { id: "dev_laptoplaptoplaptoplaptop", kind: "device", name: "laptop", client_id: "kelso-cli", client_name: "kelso CLI", created_at: iso(now - 86400e3 * 3), last_used_at: iso(now - 600e3), last_address: "203.0.113.7", level: "standard", scopes: ["ops:read", "ops:write", "catalog:read", "approvals:wait"], expires_at: iso(now + 86400e3 * 27), families: 2 },
+      { id: "dev_laptoplaptoplaptoplaptop", kind: "device", name: "laptop", client_id: "kelso-cli", client_name: "kelso CLI", created_at: iso(now - 86400e3 * 3), last_used_at: iso(now - 600e3), last_address: "203.0.113.7", level: "standard", scopes: ["ops:read", "ops:write", "catalog:read", "approvals:wait"], expires_at: iso(now + 86400e3 * 27), families: 2, access: { ends_at: iso(now + 86400e3 * 30), unless_used: true, soon: false, until_ended: false } },
       { id: "agt_triagetriagetriagetriage", kind: "agent", name: "triage", parent: "dev_laptoplaptoplaptoplaptop", created_at: iso(now - 86400e3), last_used_at: iso(now - 3600e3), last_address: "203.0.113.7", level: "standard", scopes: ["ops:read", "catalog:read"], connections: ["github"], expires_at: iso(now + 4 * 3600e3), families: 1 },
     ];
     this.agents = new Map();
@@ -460,11 +460,17 @@ export class World {
     return ch;
   }
 
+  /** endingSoon are the owner's devices, agents and apps whose access ends soon. */
+  endingSoon(): Pick<S["Me"], "ending_soon"> {
+    const held = [...this.signedIn.map((d) => ({ holder: d.id, name: d.name, access: d.access })), ...[...this.appsWorld.consents.values()].map((a) => ({ holder: a.app, name: a.name, access: a.access }))];
+    const soon = held.flatMap(({ access, ...h }) => (access?.soon ? [{ ...h, access }] : [])).sort((a, b) => Date.parse(a.access.ends_at!) - Date.parse(b.access.ends_at!));
+    return soon.length ? { ending_soon: soon } : {};
+  }
   me(sessionID: string): S["Me"] {
     const s = this.sessions.get(sessionID)!;
     // The session's member (mock/team.ts); the owner unless a test made the session another member's.
     const u = this.team.users.get(s.user);
-    return { workspace, principal: s.user, kind: "user", ...(s.user === this.user ? { handle: "owner" } : {}), display_name: u?.display_name ?? "Owner", level: "top", scopes: this.team.scopes(s.user), roles: u?.roles ?? ["owner"], session: "wss_" + sessionID.slice(0, 26), session_expires_at: iso(s.created + 12 * 3600e3), session_idle_timeout: 7200, session_idle_expires_at: iso(Date.now() + 7200e3), confirmation_method: this.identity.method(), ...(this.identity.settings.method_changed_at ? { confirmation_method_changed_at: this.identity.settings.method_changed_at } : {}) };
+    return { workspace, principal: s.user, kind: "user", ...(s.user === this.user ? { handle: "owner" } : {}), display_name: u?.display_name ?? "Owner", level: "top", scopes: this.team.scopes(s.user), roles: u?.roles ?? ["owner"], use: "without_agent", session: "wss_" + sessionID.slice(0, 26), session_expires_at: iso(s.created + 12 * 3600e3), session_idle_timeout: 7200, session_idle_expires_at: iso(Date.now() + 7200e3), confirmation_method: this.identity.method(), ...(s.user === this.user ? this.endingSoon() : {}), ...(this.identity.settings.method_changed_at ? { confirmation_method_changed_at: this.identity.settings.method_changed_at } : {}) };
   }
 
   async buildStatement(ids: string[]): Promise<S["ApprovalStatement"]> {
@@ -706,7 +712,10 @@ export function handlers(w: World) {
     const jkt = await verifyDPoP(c.req.headers.get("DPoP"), "POST", c.req.url, w.jtis, null);
     const sid = b64url.encode(rnd(24));
     w.sessions.set(sid, { user: w.user, jkt, created: Date.now() });
-    return json(me(sid), 200, { "Set-Cookie": `${sessionCookie}=${sid}; Path=/; Secure; HttpOnly; SameSite=Strict` });
+    // As the gateway's, the answer to a sign-in doesn't name the accesses that end soon.
+    const signedIn = me(sid);
+    delete signedIn.ending_soon;
+    return json(signedIn, 200, { "Set-Cookie": `${sessionCookie}=${sid}; Path=/; Secure; HttpOnly; SameSite=Strict` });
   };
   route("POST", "/v1/auth/enrol", { auth: false }, async (c) => {
     const b = B<S["WebAuthnAttestation"]>(c);
@@ -1512,6 +1521,33 @@ export function handlers(w: World) {
     w.signedIn = w.signedIn.filter((d) => d.id !== p && d.parent !== p);
     return new HttpResponse(null, { status: 204 });
   });
+  // Keep an access: 30 days from now, or until its person ends it. A chosen end stays.
+  const keep = (untilEnded: (now: boolean) => boolean) => (c: Ctx) => {
+    const x = w.signedIn.find((d) => d.id === c.params.holder) ?? w.appsWorld.consents.get(c.params.holder!);
+    if (!x?.access) throw new MockError(404, "not_found");
+    const kept = untilEnded(x.access.until_ended);
+    const chosen = !x.access.unless_used && x.access.ends_at !== undefined;
+    x.access = chosen ? { ...x.access, until_ended: kept } : kept ? { unless_used: false, soon: false, until_ended: true } : { ends_at: iso(Date.now() + 30 * 86400e3), unless_used: true, soon: false, until_ended: false };
+    return x.access;
+  };
+  // The statement that no AI agent is behind a device; an agent's login can't have it.
+  const device = (c: Ctx) => {
+    const d = w.signedIn.find((x) => x.id === c.params.principal);
+    if (!d) throw new MockError(404, "not_found");
+    if (d.kind === "agent") throw new MockError(400, "invalid_input");
+    return d;
+  };
+  route("PUT", "/v1/me/devices/{principal}/without_agent", { stepUp: true, status: 204 }, (c) => {
+    device(c).without_agent_at ??= iso(Date.now());
+    return new HttpResponse(null, { status: 204 });
+  });
+  route("DELETE", "/v1/me/devices/{principal}/without_agent", { status: 204 }, (c) => {
+    delete device(c).without_agent_at;
+    return new HttpResponse(null, { status: 204 });
+  });
+  route("POST", "/v1/me/accesses/{holder}/keep", {}, keep((now) => now));
+  route("PUT", "/v1/me/accesses/{holder}/until_ended", { stepUp: true }, keep(() => true));
+  route("DELETE", "/v1/me/accesses/{holder}/until_ended", {}, keep(() => false));
   route("POST", "/v1/agents", { status: 201 }, (c) => {
     const b = B<{ name: string; jkt: string }>(c);
     if (!b.name || b.name.length > 64 || !/^[A-Za-z0-9_-]{43}$/.test(b.jkt)) throw new MockError(400, "invalid_input", "name or jkt");
@@ -1522,18 +1558,20 @@ export function handlers(w: World) {
   route("POST", "/v1/agents/{agent}/login", { stepUp: true, status: 201 }, (c) => {
     const a = w.agents.get(c.params.agent!);
     if (!a) throw new MockError(404, "not_found");
-    const b = B<{ ttl: string; connections?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }>(c);
-    const m = /^(\d+)(m|h)$/.exec(b.ttl);
+    const b = B<{ ttl?: string; until_ended?: boolean; connections?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }>(c);
+    const m = /^(\d+)(m|h)$/.exec(b.ttl ?? "");
     const ms = m ? Number(m[1]) * (m[2] === "h" ? 3600e3 : 60e3) : 0;
-    if (ms < 60e3 || ms > 720 * 3600e3) throw new MockError(400, "invalid_input", "ttl: 1m to 720h");
+    if (b.ttl !== undefined && (ms < 60e3 || ms > 720 * 3600e3)) throw new MockError(400, "invalid_input", "ttl: 1m to 720h");
     const scopes = b.scopes ?? ["approvals:wait", "catalog:read", "ops:read", "ops:write"];
     if (scopes.some((x) => (x.startsWith("admin:") && x !== "admin:propose") || x === "approvals:decide")) throw new MockError(403, "insufficient_scope", "scopes beyond what you may give an agent");
     const res = b.resources ?? ["api", "mcp"];
     const refresh_tokens: Record<string, string> = {};
     for (const r of res) refresh_tokens[r === "api" ? "/v1" : "/mcp"] = "kelso_rt_" + b64url.encode(rnd(24));
-    const expires_at = iso(Date.now() + ms);
-    w.signedIn.push({ id: a.id, kind: "agent", name: a.name, parent: w.user, created_at: a.created_at, last_used_at: a.created_at, level: "standard", scopes, ...(b.connections ? { connections: b.connections } : {}), expires_at, families: res.length });
-    return { agent: a, scopes, ...(b.connections ? { connections: b.connections } : {}), session: id("wss_"), expires_at, refresh_tokens };
+    const end = ms ? { expires_at: iso(Date.now() + ms) } : {};
+    const kept = b.until_ended ?? false;
+    const access: S["AccessEnd"] = ms ? { ends_at: iso(Date.now() + ms), unless_used: false, soon: false, until_ended: kept } : kept ? { unless_used: false, soon: false, until_ended: true } : { ends_at: iso(Date.now() + 30 * 86400e3), unless_used: true, soon: false, until_ended: false };
+    w.signedIn.push({ id: a.id, kind: "agent", name: a.name, parent: w.user, created_at: a.created_at, last_used_at: a.created_at, level: "standard", scopes, ...(b.connections ? { connections: b.connections } : {}), ...end, access, families: res.length });
+    return { agent: a, scopes, ...(b.connections ? { connections: b.connections } : {}), session: id("wss_"), ...end, until_ended: kept, refresh_tokens };
   });
   route("DELETE", "/v1/agents/{agent}", { status: 204 }, (c) => {
     if (!w.agents.delete(c.params.agent!)) throw new MockError(404, "not_found");

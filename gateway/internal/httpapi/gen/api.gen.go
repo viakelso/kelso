@@ -824,19 +824,19 @@ func (e ChangeSetKind) Valid() bool {
 
 // Defines values for ChangeSetDiffLinesOp.
 const (
-	Empty ChangeSetDiffLinesOp = " "
-	Minus ChangeSetDiffLinesOp = "-"
-	Plus  ChangeSetDiffLinesOp = "+"
+	ChangeSetDiffLinesOpEmpty ChangeSetDiffLinesOp = " "
+	ChangeSetDiffLinesOpMinus ChangeSetDiffLinesOp = "-"
+	ChangeSetDiffLinesOpPlus  ChangeSetDiffLinesOp = "+"
 )
 
 // Valid indicates whether the value is a known member of the ChangeSetDiffLinesOp enum.
 func (e ChangeSetDiffLinesOp) Valid() bool {
 	switch e {
-	case Empty:
+	case ChangeSetDiffLinesOpEmpty:
 		return true
-	case Minus:
+	case ChangeSetDiffLinesOpMinus:
 		return true
-	case Plus:
+	case ChangeSetDiffLinesOpPlus:
 		return true
 	default:
 		return false
@@ -972,6 +972,27 @@ func (e ChangeSetItemInputMethod) Valid() bool {
 	case ChangeSetItemInputMethodPOST:
 		return true
 	case ChangeSetItemInputMethodPUT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ChangeSetPolicyChangeLinesOp.
+const (
+	ChangeSetPolicyChangeLinesOpEmpty ChangeSetPolicyChangeLinesOp = " "
+	ChangeSetPolicyChangeLinesOpMinus ChangeSetPolicyChangeLinesOp = "-"
+	ChangeSetPolicyChangeLinesOpPlus  ChangeSetPolicyChangeLinesOp = "+"
+)
+
+// Valid indicates whether the value is a known member of the ChangeSetPolicyChangeLinesOp enum.
+func (e ChangeSetPolicyChangeLinesOp) Valid() bool {
+	switch e {
+	case ChangeSetPolicyChangeLinesOpEmpty:
+		return true
+	case ChangeSetPolicyChangeLinesOpMinus:
+		return true
+	case ChangeSetPolicyChangeLinesOpPlus:
 		return true
 	default:
 		return false
@@ -2170,6 +2191,7 @@ const (
 	ErrorCodeUpstreamError              ErrorCode = "upstream_error"
 	ErrorCodeUpstreamHostsChanged       ErrorCode = "upstream_hosts_changed"
 	ErrorCodeUpstreamUnavailable        ErrorCode = "upstream_unavailable"
+	ErrorCodeUseNotPermitted            ErrorCode = "use_not_permitted"
 	ErrorCodeUserDisabled               ErrorCode = "user_disabled"
 	ErrorCodeUserUnknown                ErrorCode = "user_unknown"
 	ErrorCodeWatchKindUnknown           ErrorCode = "watch_kind_unknown"
@@ -2370,6 +2392,8 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeUpstreamHostsChanged:
 		return true
 	case ErrorCodeUpstreamUnavailable:
+		return true
+	case ErrorCodeUseNotPermitted:
 		return true
 	case ErrorCodeUserDisabled:
 		return true
@@ -4191,6 +4215,24 @@ func (e UpstreamBeginRequestPurpose) Valid() bool {
 	}
 }
 
+// Defines values for Use.
+const (
+	UseAgent        Use = "agent"
+	UseWithoutAgent Use = "without_agent"
+)
+
+// Valid indicates whether the value is a known member of the Use enum.
+func (e Use) Valid() bool {
+	switch e {
+	case UseAgent:
+		return true
+	case UseWithoutAgent:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WatchPausedReason.
 const (
 	WatchPausedReasonConnection    WatchPausedReason = "connection"
@@ -4485,6 +4527,21 @@ func (e StreamSubscriptionParamsAck) Valid() bool {
 	}
 }
 
+// AccessEnd When an access ends if nothing more happens.
+type AccessEnd struct {
+	// EndsAt Absent when it doesn't end by itself.
+	EndsAt *Time `json:"ends_at,omitempty"`
+
+	// Soon ends_at is near: a week away, or less for an access that lasts less than four. Never for a chosen end of less than a day.
+	Soon bool `json:"soon"`
+
+	// UnlessUsed Each use moves ends_at. If false it is a chosen end or a maximum.
+	UnlessUsed bool `json:"unless_used"`
+
+	// UntilEnded The user keeps it until they end it.
+	UntilEnded bool `json:"until_ended"`
+}
+
 // Account The person's account (29 Account). It carries no verified address yet.
 type Account struct {
 	DisplayName string `json:"display_name"`
@@ -4523,7 +4580,9 @@ type AgentLogin struct {
 
 	// Connections Absent - every connection the user can use.
 	Connections *[]string `json:"connections,omitempty"`
-	ExpiresAt   Time      `json:"expires_at"`
+
+	// ExpiresAt The chosen end; absent when none was.
+	ExpiresAt *Time `json:"expires_at,omitempty"`
 
 	// RefreshTokens The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
 	RefreshTokens map[string]string `json:"refresh_tokens"`
@@ -4531,6 +4590,9 @@ type AgentLogin struct {
 
 	// Session The work session the families share.
 	Session *string `json:"session,omitempty"`
+
+	// UntilEnded The user keeps it until they end it: they asked for it, or they keep another login of this agent already and chose no end for this one.
+	UntilEnded bool `json:"until_ended"`
 }
 
 // AgentPage defines model for AgentPage.
@@ -4566,6 +4628,15 @@ type App struct {
 	Scopes                  []string  `json:"scopes"`
 	SignedApprovalDecisions *bool     `json:"signed_approval_decisions,omitempty"`
 	Status                  AppStatus `json:"status"`
+
+	// WithoutAgent An admin stated that no AI agent or model is behind the app.
+	WithoutAgent *bool `json:"without_agent,omitempty"`
+
+	// WithoutAgentAt When it was stated.
+	WithoutAgentAt *Time `json:"without_agent_at,omitempty"`
+
+	// WithoutAgentBy Who stated it.
+	WithoutAgentBy *string `json:"without_agent_by,omitempty"`
 }
 
 // AppStatus defines model for App.Status.
@@ -4605,6 +4676,9 @@ type AppPatch struct {
 	// SignedApprovalDecisions The app may approve and reject held calls of the person it acts for with a decision signed by its registered key (35 Client approvals; POST /v1/approvals/{approval}/client-decision). Off by default; turning it on is a widening (step-up). The app's scopes may hold approvals:decide and approvals:read_all (every approval the person may decide, not only the app's own requests) only while it is on.
 	SignedApprovalDecisions *SignedApprovalDecisions `json:"signed_approval_decisions,omitempty"`
 	Status                  *AppPatchStatus          `json:"status,omitempty"`
+
+	// WithoutAgent The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive; turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
+	WithoutAgent *WithoutAgent `json:"without_agent,omitempty"`
 }
 
 // AppPatchStatus defines model for AppPatch.Status.
@@ -4632,6 +4706,9 @@ type AppRegistration struct {
 
 	// SignedApprovalDecisions The app may approve and reject held calls of the person it acts for with a decision signed by its registered key (35 Client approvals; POST /v1/approvals/{approval}/client-decision). Off by default; turning it on is a widening (step-up). The app's scopes may hold approvals:decide and approvals:read_all (every approval the person may decide, not only the app's own requests) only while it is on.
 	SignedApprovalDecisions *SignedApprovalDecisions `json:"signed_approval_decisions,omitempty"`
+
+	// WithoutAgent The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive; turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
+	WithoutAgent *WithoutAgent `json:"without_agent,omitempty"`
 }
 
 // AppReturn A return_to URL the add-account link may offer.
@@ -5292,11 +5369,15 @@ type CallResult struct {
 
 	// Status tool_error - a vendor MCP tool call (design 31) that ran and that the server answered as failed (its
 	// result says isError, or a JSON-RPC error): data is that answer, screened like any; the call is no success.
+	// With data.input_required the tool didn't finish: the server asked the questions named there, whose text is
+	// the service's, and kelso sent no answer.
 	Status CallResultStatus `json:"status"`
 }
 
 // CallResultStatus tool_error - a vendor MCP tool call (design 31) that ran and that the server answered as failed (its
 // result says isError, or a JSON-RPC error): data is that answer, screened like any; the call is no success.
+// With data.input_required the tool didn't finish: the server asked the questions named there, whose text is
+// the service's, and kelso sent no answer.
 type CallResultStatus string
 
 // Catalog defines model for Catalog.
@@ -5387,9 +5468,12 @@ type ChangeSet struct {
 	Loosens   bool                `json:"loosens"`
 
 	// Notes The proposer's words.
-	Notes      *string        `json:"notes,omitempty"`
-	ProposedBy ChangeSetActor `json:"proposed_by"`
-	SetupMode  *string        `json:"setup_mode,omitempty"`
+	Notes *string `json:"notes,omitempty"`
+
+	// PolicyChangesByOthers Policy versions made active outside the setup mode while it was open, by others or by the person directly, that its undo would undo too, in their order; absent without any.
+	PolicyChangesByOthers *[]ChangeSetPolicyChange `json:"policy_changes_by_others,omitempty"`
+	ProposedBy            ChangeSetActor           `json:"proposed_by"`
+	SetupMode             *string                  `json:"setup_mode,omitempty"`
 
 	// Status A proposal is proposed, then confirmed while its items are applied, then applied (or failed at an item);
 	// or denied, expired, or superseded by a narrowed set. A set still confirmed ten minutes after its confirmation
@@ -5475,8 +5559,10 @@ type ChangeSetItem struct {
 	Body *map[string]any `json:"body,omitempty"`
 
 	// Diff The gateway's own rendering of what the item changes, never the proposer's text.
-	Diff  ChangeSetDiff `json:"diff"`
-	Index int           `json:"index"`
+	Diff ChangeSetDiff `json:"diff"`
+
+	// Index From 0. The page, the command line and the messages count from 1.
+	Index int `json:"index"`
 
 	// Kind What the item changes, for the diff.
 	Kind   ChangeSetItemKind `json:"kind"`
@@ -5534,6 +5620,28 @@ type ChangeSetNarrow struct {
 	Keep []int `json:"keep"`
 }
 
+// ChangeSetPolicyChange defines model for ChangeSetPolicyChange.
+type ChangeSetPolicyChange struct {
+	At Time   `json:"at"`
+	By string `json:"by"`
+
+	// Lines What it changed in the policy, line by line; only for an admin, and only in the answer for one set.
+	Lines *[]struct {
+		Op   ChangeSetPolicyChangeLinesOp `json:"op"`
+		Text string                       `json:"text"`
+	} `json:"lines,omitempty"`
+
+	// Name The name of the person, when by is one of the workspace.
+	Name *string `json:"name,omitempty"`
+
+	// PreviousVersion The version active before it; absent when there was none.
+	PreviousVersion *int `json:"previous_version,omitempty"`
+	Version         int  `json:"version"`
+}
+
+// ChangeSetPolicyChangeLinesOp defines model for ChangeSetPolicyChange.Lines.Op.
+type ChangeSetPolicyChangeLinesOp string
+
 // ChangeSetProposal defines model for ChangeSetProposal.
 type ChangeSetProposal struct {
 	// Base The active policy version's ETag the items build on.
@@ -5557,6 +5665,9 @@ type ChangeSetStatus string
 // ChangeSetUndo defines model for ChangeSetUndo.
 type ChangeSetUndo struct {
 	Items *[]int `json:"items,omitempty"`
+
+	// UndoOthers Undo the policy changes in policy_changes_by_others too. Without it an undo that would is refused.
+	UndoOthers *bool `json:"undo_others,omitempty"`
 }
 
 // Checkpoint defines model for Checkpoint.
@@ -5937,7 +6048,9 @@ type ConnectedAccount struct {
 
 // ConnectedApp defines model for ConnectedApp.
 type ConnectedApp struct {
-	App string `json:"app"`
+	// Access The app's access; absent when none lives, so that the app has to be connected again.
+	Access *AccessEnd `json:"access,omitempty"`
+	App    string     `json:"app"`
 
 	// Connections Connection ids the app may use - the ones the user left ticked or added, and those that joined by a rule.
 	Connections []string `json:"connections"`
@@ -6318,7 +6431,7 @@ type ConnectionHealthReportList struct {
 type ConnectionHealthWatches struct {
 	Active int `json:"active"`
 
-	// BudgetSharedConnections How many connections, this one included, share its poll budget (the connections of one service app, as its broker learned from the app's stream); absent when it has a budget of its own.
+	// BudgetSharedConnections How many connections, this one included, share its poll budget (the connections of one account or app that the service counts one limit for); absent when it has a budget of its own.
 	BudgetSharedConnections *int  `json:"budget_shared_connections,omitempty"`
 	FailingSince            *Time `json:"failing_since,omitempty"`
 
@@ -6780,6 +6893,18 @@ type DraftLeft struct {
 
 	// Retrying Whether the gateway goes on trying to delete it: while its broker is away until two days before the draft posts, and for some minutes once the broker is there. If that fails, or when false, a person deletes it at the service.
 	Retrying bool `json:"retrying"`
+}
+
+// EndingAccess defines model for EndingAccess.
+type EndingAccess struct {
+	// Access When an access ends if nothing more happens.
+	Access AccessEnd `json:"access"`
+
+	// Holder Who holds it - a device (dev_), an agent (agt_) or an app (app_).
+	Holder string `json:"holder"`
+
+	// Name Its name. Display-escaped.
+	Name string `json:"name"`
 }
 
 // ErrorCode Stable error code; the registry is api/problem.
@@ -7513,7 +7638,7 @@ type ManagedPolicy struct {
 	// Read allow (Allowed), ask (Ask me) or deny (Forbidden).
 	Read *Permission `json:"read,omitempty"`
 
-	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 
 	// Write allow (Allowed), ask (Ask me) or deny (Forbidden).
@@ -7711,9 +7836,12 @@ type Me struct {
 	// after a switch (ADR-0027 §4).
 	ConfirmationMethodChangedAt *Time   `json:"confirmation_method_changed_at,omitempty"`
 	DisplayName                 *string `json:"display_name,omitempty"`
-	Handle                      *string `json:"handle,omitempty"`
-	Kind                        MeKind  `json:"kind"`
-	Level                       Level   `json:"level"`
+
+	// EndingSoon The caller's accesses whose end is near: their devices, agents and apps, the nearest end first. Only for the person themselves (a web session or one of their devices), never for an agent or an app. Absent when there is none.
+	EndingSoon *[]EndingAccess `json:"ending_soon,omitempty"`
+	Handle     *string         `json:"handle,omitempty"`
+	Kind       MeKind          `json:"kind"`
+	Level      Level           `json:"level"`
 
 	// PasskeyNeeded The caller confirms with a passkey and has none yet (ADR-0027 §1): the web admin asks them to add one
 	// right after they sign in, with an enrol code (a sign-in alone never adds a passkey). Absent when false.
@@ -7732,8 +7860,11 @@ type Me struct {
 
 	// SessionIdleTimeout A web session's idle timeout in seconds: it ends that long after the last call that was not a background
 	// poll (22 Authentication to the API). Absent for tokens.
-	SessionIdleTimeout *int   `json:"session_idle_timeout,omitempty"`
-	Workspace          string `json:"workspace"`
+	SessionIdleTimeout *int `json:"session_idle_timeout,omitempty"`
+
+	// Use What a call is for, as far as kelso knows. without_agent is a person in kelso's own pages, or an app or a device of which somebody stated that no AI agent or model is behind it; everything else counts as an agent's.
+	Use       Use    `json:"use"`
+	Workspace string `json:"workspace"`
 }
 
 // MeKind defines model for Me.Kind.
@@ -7854,10 +7985,13 @@ type OAuthError struct {
 
 // OAuthFlowStatus defines model for OAuthFlowStatus.
 type OAuthFlowStatus struct {
-	Connection string     `json:"connection"`
-	DoneAt     *time.Time `json:"done_at,omitempty"`
-	ExpiresAt  time.Time  `json:"expires_at"`
-	Flow       string     `json:"flow"`
+	Connection string `json:"connection"`
+
+	// Detail For reason endpoint_unreachable, the host the broker could not reach and how the connection failed. Only here: the callback's address carries codes alone.
+	Detail    *string    `json:"detail,omitempty"`
+	DoneAt    *time.Time `json:"done_at,omitempty"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	Flow      string     `json:"flow"`
 
 	// Reason As the callback's reason, when done; for result error, the problem code.
 	Reason *string `json:"reason,omitempty"`
@@ -7993,6 +8127,18 @@ type PermissionOverride struct {
 	Permission Permission `json:"permission"`
 }
 
+// PermissionReach How far an allowed category reaches (design 30 How far allow reaches).
+type PermissionReach struct {
+	// Marked Actions a connector marks because they reach further than their category suggests (design 30 Categories): own_choice (the default) runs one only under its own per-action setting or a rule that allows it; follow lets them follow their categories like the others. Setting follow is a loosening.
+	Marked MarkedActions `json:"marked"`
+
+	// ToolDefinitions The definitions a service's own MCP tools run on (design 31 Custom MCP servers): pinned (the default) knows a tool only on the definition the owner pinned; any lets the patterns classify a tool on whatever definition its server lists right before the call. The log then says which definition ran; nobody reviewed it. Setting any is a loosening.
+	ToolDefinitions ToolDefinitions `json:"tool_definitions"`
+
+	// Unknown Requests kelso doesn't recognise (design 31 Unknown requests): deny (the default) refuses them; reads lets unknown reads follow the read category and refuses unknown writes; reads_ask also lets unknown writes ask; allow lets both follow the categories, an unknown write the strictest of write, outward and high_risk. Below allow an unknown write never runs without a person.
+	Unknown UnknownRequests `json:"unknown"`
+}
+
 // PermissionRule defines model for PermissionRule.
 type PermissionRule struct {
 	// Connections The labels it is scoped to; absent for every connection.
@@ -8083,7 +8229,7 @@ type PermissionSettings struct {
 	// Services Per connection label.
 	Services *map[string]ServicePermissionSettings `json:"services,omitempty"`
 
-	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 
 	// Steering The protection against steering agents through other people's text (design 30 Protection against steering): off (the default; the taint gate raises nothing) or ask (after untrusted text, writes that reach a public sink ask). Turning it off is a loosening.
@@ -8176,11 +8322,23 @@ type PersonalPolicy struct {
 	// Kept What a loosening of the workspace by somebody else left here, until the owner follows the workspace again (followWorkspacePolicy). Absent when there was none.
 	Kept *KeptSettings `json:"kept,omitempty"`
 
+	// Marked Actions a connector marks because they reach further than their category suggests (design 30 Categories): own_choice (the default) runs one only under its own per-action setting or a rule that allows it; follow lets them follow their categories like the others. Setting follow is a loosening.
+	Marked *MarkedActions `json:"marked,omitempty"`
+
+	// Reach What holds for the connection now: the entry's values, the workspace's where it names none, capped by an admin's own setting for the connection and by what it keeps.
+	Reach *PermissionReach `json:"reach,omitempty"`
+
 	// Rules The owner's entries, in the permission settings' shape, for this connection only.
 	Rules *[]JSONObject `json:"rules,omitempty"`
 
-	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+	// Shortcut Here it sets the four permissions alone. Marked, unknown and tool_definitions say how far they reach; they go with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is follow, allow and any.
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
+
+	// ToolDefinitions The definitions a service's own MCP tools run on (design 31 Custom MCP servers): pinned (the default) knows a tool only on the definition the owner pinned; any lets the patterns classify a tool on whatever definition its server lists right before the call. The log then says which definition ran; nobody reviewed it. Setting any is a loosening.
+	ToolDefinitions *ToolDefinitions `json:"tool_definitions,omitempty"`
+
+	// Unknown Requests kelso doesn't recognise (design 31 Unknown requests): deny (the default) refuses them; reads lets unknown reads follow the read category and refuses unknown writes; reads_ask also lets unknown writes ask; allow lets both follow the categories, an unknown write the strictest of write, outward and high_risk. Below allow an unknown write never runs without a person.
+	Unknown *UnknownRequests `json:"unknown,omitempty"`
 }
 
 // PersonalRefusal On GET: the version can't be activated by the caller. For other members' personal connections it loosens what only their owners may: more trusted authors, reads that no longer taint, request patterns or pinned tools.
@@ -8435,6 +8593,9 @@ type Problem struct {
 
 	// ReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
 	ReachedService *ProblemReachedService `json:"reached_service,omitempty"`
+
+	// Reason use_not_permitted: why the connection's credential may not be used (40 Where it is decided): not_authorized_for_consumer, scopes_not_agreed, shared_app_outside_product, app_of_another_product, app_not_verified, own_app_not_stated or app_not_authorized. The detail says who can change it. Absent when the gateway doesn't know the reason. Values may be added.
+	Reason *string `json:"reason,omitempty"`
 
 	// Refusal The broker refusal code
 	Refusal *string `json:"refusal,omitempty"`
@@ -8735,7 +8896,7 @@ type ServicePermissionSettings struct {
 	// SendAsYou The connection's "Send as you"; left out, what its own four permissions' shortcut sets when it has all four, else the workspace's.
 	SendAsYou *Permission `json:"send_as_you,omitempty"`
 
-	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 
 	// Steering The protection against steering agents through other people's text (design 30 Protection against steering): off (the default; the taint gate raises nothing) or ask (after untrusted text, writes that reach a public sink ask). Turning it off is a loosening.
@@ -8794,7 +8955,7 @@ type SetupModeState struct {
 	Mode      *SetupMode `json:"mode,omitempty"`
 }
 
-// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
 type Shortcut string
 
 // SignedApprovalDecisions The app may approve and reject held calls of the person it acts for with a decision signed by its registered key (35 Client approvals; POST /v1/approvals/{approval}/client-decision). Off by default; turning it on is a widening (step-up). The app's scopes may hold approvals:decide and approvals:read_all (every approval the person may decide, not only the app's own requests) only while it is on.
@@ -8802,6 +8963,11 @@ type SignedApprovalDecisions = bool
 
 // SignedInDevice defines model for SignedInDevice.
 type SignedInDevice struct {
+	// Access The access it holds itself; absent when it was only lent one, which ends with the lender's.
+	Access *AccessEnd `json:"access,omitempty"`
+
+	// AppName Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped.
+	AppName  *string `json:"app_name,omitempty"`
 	ClientId *string `json:"client_id,omitempty"`
 
 	// ClientName The registered client's display name. Display-escaped.
@@ -8835,6 +9001,9 @@ type SignedInDevice struct {
 
 	// Stopped True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list.
 	Stopped *bool `json:"stopped,omitempty"`
+
+	// WithoutAgentAt When the user stated that no AI agent or model is behind this device; absent while they haven't.
+	WithoutAgentAt *Time `json:"without_agent_at,omitempty"`
 }
 
 // SignedInDeviceKind defines model for SignedInDevice.Kind.
@@ -9252,13 +9421,16 @@ type UpstreamBeginResponse struct {
 	Url string `json:"url"`
 }
 
+// Use What a call is for, as far as kelso knows. without_agent is a person in kelso's own pages, or an app or a device of which somebody stated that no AI agent or model is behind it; everything else counts as an agent's.
+type Use string
+
 // Watch defines model for Watch.
 type Watch struct {
 	// App The registered app (app_…) whose chain owns the watch; absent for kelso's own clients.
 	App  *string     `json:"app,omitempty"`
 	Args *JSONObject `json:"args,omitempty"`
 
-	// BudgetSharedConnections How many connections, this one included, share the poll budget the watch's source draws on (the connections of one service app: Slack limits each app and workspace); absent when the connection has a budget of its own. Their sources are admitted and polled against one budget.
+	// BudgetSharedConnections How many connections, this one included, share the poll budget the watch's source draws on (the connections of one account or app that the service counts one limit for); absent when the connection has a budget of its own. Their sources are admitted and polled against one budget.
 	BudgetSharedConnections *int `json:"budget_shared_connections,omitempty"`
 
 	// Cadence The poll cadence of the watch's source, while it is active.
@@ -9444,6 +9616,9 @@ type WellKnown struct {
 	TlsBinding *Bytes `json:"tls_binding,omitempty"`
 }
 
+// WithoutAgent The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive; turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
+type WithoutAgent = bool
+
 // WorkSession defines model for WorkSession.
 type WorkSession struct {
 	ClosedAt  *Time     `json:"closed_at,omitempty"`
@@ -9499,6 +9674,9 @@ type WorkspacePermissions struct {
 	// HighRisk allow (Allowed), ask (Ask me) or deny (Forbidden).
 	HighRisk Permission `json:"high_risk"`
 
+	// Marked Actions a connector marks because they reach further than their category suggests (design 30 Categories): own_choice (the default) runs one only under its own per-action setting or a rule that allows it; follow lets them follow their categories like the others. Setting follow is a loosening.
+	Marked MarkedActions `json:"marked"`
+
 	// Outward allow (Allowed), ask (Ask me) or deny (Forbidden).
 	Outward Permission `json:"outward"`
 
@@ -9507,6 +9685,12 @@ type WorkspacePermissions struct {
 
 	// Shortcut The shortcut they match, or "custom".
 	Shortcut string `json:"shortcut"`
+
+	// ToolDefinitions The definitions a service's own MCP tools run on (design 31 Custom MCP servers): pinned (the default) knows a tool only on the definition the owner pinned; any lets the patterns classify a tool on whatever definition its server lists right before the call. The log then says which definition ran; nobody reviewed it. Setting any is a loosening.
+	ToolDefinitions ToolDefinitions `json:"tool_definitions"`
+
+	// Unknown Requests kelso doesn't recognise (design 31 Unknown requests): deny (the default) refuses them; reads lets unknown reads follow the read category and refuses unknown writes; reads_ask also lets unknown writes ask; allow lets both follow the categories, an unknown write the strictest of write, outward and high_risk. Below allow an unknown write never runs without a person.
+	Unknown UnknownRequests `json:"unknown"`
 
 	// Write allow (Allowed), ask (Ask me) or deny (Forbidden).
 	Write Permission `json:"write"`
@@ -9551,6 +9735,9 @@ type DPoPHeader = string
 
 // FileHandlePath defines model for FileHandlePath.
 type FileHandlePath = string
+
+// HolderPath defines model for HolderPath.
+type HolderPath = string
 
 // IdempotencyKey defines model for IdempotencyKey.
 type IdempotencyKey = string
@@ -10089,8 +10276,11 @@ type CreateAgentLoginJSONBody struct {
 	Resources *[]CreateAgentLoginJSONBodyResources `json:"resources,omitempty"`
 	Scopes    *[]string                            `json:"scopes,omitempty"`
 
-	// Ttl Go duration, 1m to 720h: the login ends then, used or not. Its work sessions follow each other until then, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list.
-	Ttl string `json:"ttl"`
+	// Ttl Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list.
+	Ttl *string `json:"ttl,omitempty"`
+
+	// UntilEnded Keep the login until the user ends it, and the other logins of this agent. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit.
+	UntilEnded *bool `json:"until_ended,omitempty"`
 }
 
 // CreateAgentLoginParams defines parameters for CreateAgentLogin.
@@ -10362,6 +10552,12 @@ type GetIdempotencyKeyParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
 }
 
+// KeepAccessUntilEndedParams defines parameters for KeepAccessUntilEnded.
+type KeepAccessUntilEndedParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // AddMyAppConnectionParams defines parameters for AddMyAppConnection.
 type AddMyAppConnectionParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
@@ -10375,6 +10571,12 @@ type CheckAppReturnParams struct {
 
 // AddMyAppRuleParams defines parameters for AddMyAppRule.
 type AddMyAppRuleParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// StateDeviceWithoutAgentParams defines parameters for StateDeviceWithoutAgent.
+type StateDeviceWithoutAgentParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
@@ -11565,7 +11767,7 @@ type ServerInterface interface {
 	// ListInvites Open and recent invitations.
 	// (GET /v1/admin/invites)
 	ListInvites(w http.ResponseWriter, r *http.Request)
-	// CreateInvite Invite someone with a role (step-up); the token is shown once.
+	// CreateInvite Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 	// (POST /v1/admin/invites)
 	CreateInvite(w http.ResponseWriter, r *http.Request, params CreateInviteParams)
 	// RevokeInvite Revoke an open invitation (invite.revoked).
@@ -11652,7 +11854,7 @@ type ServerInterface interface {
 	// RevokeUserRole Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds).
 	// (DELETE /v1/admin/users/{user}/roles/{role})
 	RevokeUserRole(w http.ResponseWriter, r *http.Request, user UserPath, role string, params RevokeUserRoleParams)
-	// GrantUserRole Give a user a role (step-up; a widening, held when two_person is on).
+	// GrantUserRole Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
 	// (PUT /v1/admin/users/{user}/roles/{role})
 	GrantUserRole(w http.ResponseWriter, r *http.Request, user UserPath, role string, params GrantUserRoleParams)
 	// GetWorkspaceSettings The workspace's settings: its connection settings (14 Shared and personal connections) and its limits (watches, subscriptions and approvals), each with its default and the principals near it.
@@ -11661,13 +11863,13 @@ type ServerInterface interface {
 	// UpdateWorkspaceSettings Change the workspace's connection settings (an admin or owner, with a step-up). shared_person_accounts lets shared connections hold a person's token (a Slack or Mattermost user token): off, such a connection's calls and watch deliveries are refused with person_token_shared and adopting one as shared is refused. The change applies at each connection's next call. limits change the workspace's limits (0 puts one back to its default); they apply from the next create they count. Raising an approval limit (pending_approvals_per_principal, joiners_per_approval) is a widening: while the two-person rule holds, the change is held for a second owner or admin (202 with the approval of kelso.settings.limits@1), carrying the request's other limits with it, and runs only against the limits it was asked for; it can't be combined with shared_person_accounts.
 	// (POST /v1/admin/workspace-settings)
 	UpdateWorkspaceSettings(w http.ResponseWriter, r *http.Request, params UpdateWorkspaceSettingsParams)
-	// ListAgents Agents registered under the caller's chain.
+	// ListAgents Agents registered under the caller's chain; for an app, those it registered itself.
 	// (GET /v1/agents)
 	ListAgents(w http.ResponseWriter, r *http.Request, params ListAgentsParams)
 	// CreateAgent Register an agent principal and its DPoP key under the calling device (05 Act chains).
 	// (POST /v1/agents)
 	CreateAgent(w http.ResponseWriter, r *http.Request, params CreateAgentParams)
-	// DeleteAgent Revoke an agent and every family it holds.
+	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	// (DELETE /v1/agents/{agent})
 	DeleteAgent(w http.ResponseWriter, r *http.Request, agent string)
 	// CreateAgentLogin Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
@@ -11850,6 +12052,15 @@ type ServerInterface interface {
 	// GetMe The calling principal, its workspace, roles, level and scopes.
 	// (GET /v1/me)
 	GetMe(w http.ResponseWriter, r *http.Request)
+	// KeepAccess Keep an access that would soon end for lack of use; it counts as used now.
+	// (POST /v1/me/accesses/{holder}/keep)
+	KeepAccess(w http.ResponseWriter, r *http.Request, holder HolderPath)
+	// KeepAccessWhileUsed Let an access end again when it isn't used.
+	// (DELETE /v1/me/accesses/{holder}/until_ended)
+	KeepAccessWhileUsed(w http.ResponseWriter, r *http.Request, holder HolderPath)
+	// KeepAccessUntilEnded Keep an access until the user ends it, used or not.
+	// (PUT /v1/me/accesses/{holder}/until_ended)
+	KeepAccessUntilEnded(w http.ResponseWriter, r *http.Request, holder HolderPath, params KeepAccessUntilEndedParams)
 	// ListMyApps Apps the caller has connected (consented to).
 	// (GET /v1/me/apps)
 	ListMyApps(w http.ResponseWriter, r *http.Request)
@@ -11877,6 +12088,12 @@ type ServerInterface interface {
 	// RevokeSignedInDevice Sign out a device or remove an agent; every token family it holds and their subtrees are revoked.
 	// (POST /v1/me/devices/{principal}/revoke)
 	RevokeSignedInDevice(w http.ResponseWriter, r *http.Request, principal string)
+	// WithdrawDeviceWithoutAgent Take back that no AI agent is behind a signed-in device.
+	// (DELETE /v1/me/devices/{principal}/without_agent)
+	WithdrawDeviceWithoutAgent(w http.ResponseWriter, r *http.Request, principal string)
+	// StateDeviceWithoutAgent State that no AI agent or model is behind a signed-in device.
+	// (PUT /v1/me/devices/{principal}/without_agent)
+	StateDeviceWithoutAgent(w http.ResponseWriter, r *http.Request, principal string, params StateDeviceWithoutAgentParams)
 	// ListIdentities The caller's links to the workspace's upstream provider.
 	// (GET /v1/me/identities)
 	ListIdentities(w http.ResponseWriter, r *http.Request)
@@ -11901,7 +12118,7 @@ type ServerInterface interface {
 	// TestNotification Send a test notification to the caller's destination now.
 	// (POST /v1/me/notifications/test)
 	TestNotification(w http.ResponseWriter, r *http.Request)
-	// ListPasskeys The caller's passkeys.
+	// ListPasskeys The caller's passkeys. Only for the person themselves, never for an app or an agent.
 	// (GET /v1/me/passkeys)
 	ListPasskeys(w http.ResponseWriter, r *http.Request)
 	// AddPasskey Register another passkey for the caller (step-up).
@@ -18015,6 +18232,108 @@ func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request)
 	handler.ServeHTTP(w, r)
 }
 
+// KeepAccess operation middleware
+func (siw *ServerInterfaceWrapper) KeepAccess(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "holder" -------------
+	var holder HolderPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "holder", r.PathValue("holder"), &holder, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "holder", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.KeepAccess(w, r, holder)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// KeepAccessWhileUsed operation middleware
+func (siw *ServerInterfaceWrapper) KeepAccessWhileUsed(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "holder" -------------
+	var holder HolderPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "holder", r.PathValue("holder"), &holder, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "holder", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.KeepAccessWhileUsed(w, r, holder)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// KeepAccessUntilEnded operation middleware
+func (siw *ServerInterfaceWrapper) KeepAccessUntilEnded(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "holder" -------------
+	var holder HolderPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "holder", r.PathValue("holder"), &holder, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "holder", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params KeepAccessUntilEndedParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.KeepAccessUntilEnded(w, r, holder, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListMyApps operation middleware
 func (siw *ServerInterfaceWrapper) ListMyApps(w http.ResponseWriter, r *http.Request) {
 
@@ -18316,6 +18635,82 @@ func (siw *ServerInterfaceWrapper) RevokeSignedInDevice(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RevokeSignedInDevice(w, r, principal)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WithdrawDeviceWithoutAgent operation middleware
+func (siw *ServerInterfaceWrapper) WithdrawDeviceWithoutAgent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "principal" -------------
+	var principal string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "principal", r.PathValue("principal"), &principal, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "principal", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WithdrawDeviceWithoutAgent(w, r, principal)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StateDeviceWithoutAgent operation middleware
+func (siw *ServerInterfaceWrapper) StateDeviceWithoutAgent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "principal" -------------
+	var principal string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "principal", r.PathValue("principal"), &principal, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "principal", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StateDeviceWithoutAgentParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StateDeviceWithoutAgent(w, r, principal, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -19718,6 +20113,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/passkeys/{passkey}", wrapper.RemovePasskey)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/me/devices", wrapper.ListSignedInDevices)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/devices/{principal}/revoke", wrapper.RevokeSignedInDevice)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/devices/{principal}/without_agent", wrapper.WithdrawDeviceWithoutAgent)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/devices/{principal}/without_agent", wrapper.StateDeviceWithoutAgent)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/accesses/{holder}/keep", wrapper.KeepAccess)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/accesses/{holder}/until_ended", wrapper.KeepAccessWhileUsed)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/accesses/{holder}/until_ended", wrapper.KeepAccessUntilEnded)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/notifications", wrapper.DeleteNotificationSettings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/me/notifications", wrapper.GetNotificationSettings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/notifications", wrapper.PutNotificationSettings)
@@ -26815,6 +27215,124 @@ func (response GetMedefaultApplicationProblemPlusJSONResponse) VisitGetMeRespons
 	return err
 }
 
+type KeepAccessRequestObject struct {
+	Holder HolderPath `json:"holder"`
+}
+
+type KeepAccessResponseObject interface {
+	VisitKeepAccessResponse(w http.ResponseWriter) error
+}
+
+type KeepAccess200JSONResponse AccessEnd
+
+func (response KeepAccess200JSONResponse) VisitKeepAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type KeepAccessdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response KeepAccessdefaultApplicationProblemPlusJSONResponse) VisitKeepAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type KeepAccessWhileUsedRequestObject struct {
+	Holder HolderPath `json:"holder"`
+}
+
+type KeepAccessWhileUsedResponseObject interface {
+	VisitKeepAccessWhileUsedResponse(w http.ResponseWriter) error
+}
+
+type KeepAccessWhileUsed200JSONResponse AccessEnd
+
+func (response KeepAccessWhileUsed200JSONResponse) VisitKeepAccessWhileUsedResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type KeepAccessWhileUseddefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response KeepAccessWhileUseddefaultApplicationProblemPlusJSONResponse) VisitKeepAccessWhileUsedResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type KeepAccessUntilEndedRequestObject struct {
+	Holder HolderPath `json:"holder"`
+	Params KeepAccessUntilEndedParams
+}
+
+type KeepAccessUntilEndedResponseObject interface {
+	VisitKeepAccessUntilEndedResponse(w http.ResponseWriter) error
+}
+
+type KeepAccessUntilEnded200JSONResponse AccessEnd
+
+func (response KeepAccessUntilEnded200JSONResponse) VisitKeepAccessUntilEndedResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type KeepAccessUntilEndeddefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response KeepAccessUntilEndeddefaultApplicationProblemPlusJSONResponse) VisitKeepAccessUntilEndedResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListMyAppsRequestObject struct {
 }
 
@@ -27148,6 +27666,73 @@ type RevokeSignedInDevicedefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response RevokeSignedInDevicedefaultApplicationProblemPlusJSONResponse) VisitRevokeSignedInDeviceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WithdrawDeviceWithoutAgentRequestObject struct {
+	Principal string `json:"principal"`
+}
+
+type WithdrawDeviceWithoutAgentResponseObject interface {
+	VisitWithdrawDeviceWithoutAgentResponse(w http.ResponseWriter) error
+}
+
+type WithdrawDeviceWithoutAgent204Response struct {
+}
+
+func (response WithdrawDeviceWithoutAgent204Response) VisitWithdrawDeviceWithoutAgentResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type WithdrawDeviceWithoutAgentdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response WithdrawDeviceWithoutAgentdefaultApplicationProblemPlusJSONResponse) VisitWithdrawDeviceWithoutAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StateDeviceWithoutAgentRequestObject struct {
+	Principal string `json:"principal"`
+	Params    StateDeviceWithoutAgentParams
+}
+
+type StateDeviceWithoutAgentResponseObject interface {
+	VisitStateDeviceWithoutAgentResponse(w http.ResponseWriter) error
+}
+
+type StateDeviceWithoutAgent204Response struct {
+}
+
+func (response StateDeviceWithoutAgent204Response) VisitStateDeviceWithoutAgentResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type StateDeviceWithoutAgentdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response StateDeviceWithoutAgentdefaultApplicationProblemPlusJSONResponse) VisitStateDeviceWithoutAgentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -28819,7 +29404,7 @@ type StrictServerInterface interface {
 	// ListInvites Open and recent invitations.
 	// (GET /v1/admin/invites)
 	ListInvites(ctx context.Context, request ListInvitesRequestObject) (ListInvitesResponseObject, error)
-	// CreateInvite Invite someone with a role (step-up); the token is shown once.
+	// CreateInvite Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 	// (POST /v1/admin/invites)
 	CreateInvite(ctx context.Context, request CreateInviteRequestObject) (CreateInviteResponseObject, error)
 	// RevokeInvite Revoke an open invitation (invite.revoked).
@@ -28906,7 +29491,7 @@ type StrictServerInterface interface {
 	// RevokeUserRole Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds).
 	// (DELETE /v1/admin/users/{user}/roles/{role})
 	RevokeUserRole(ctx context.Context, request RevokeUserRoleRequestObject) (RevokeUserRoleResponseObject, error)
-	// GrantUserRole Give a user a role (step-up; a widening, held when two_person is on).
+	// GrantUserRole Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
 	// (PUT /v1/admin/users/{user}/roles/{role})
 	GrantUserRole(ctx context.Context, request GrantUserRoleRequestObject) (GrantUserRoleResponseObject, error)
 	// GetWorkspaceSettings The workspace's settings: its connection settings (14 Shared and personal connections) and its limits (watches, subscriptions and approvals), each with its default and the principals near it.
@@ -28915,13 +29500,13 @@ type StrictServerInterface interface {
 	// UpdateWorkspaceSettings Change the workspace's connection settings (an admin or owner, with a step-up). shared_person_accounts lets shared connections hold a person's token (a Slack or Mattermost user token): off, such a connection's calls and watch deliveries are refused with person_token_shared and adopting one as shared is refused. The change applies at each connection's next call. limits change the workspace's limits (0 puts one back to its default); they apply from the next create they count. Raising an approval limit (pending_approvals_per_principal, joiners_per_approval) is a widening: while the two-person rule holds, the change is held for a second owner or admin (202 with the approval of kelso.settings.limits@1), carrying the request's other limits with it, and runs only against the limits it was asked for; it can't be combined with shared_person_accounts.
 	// (POST /v1/admin/workspace-settings)
 	UpdateWorkspaceSettings(ctx context.Context, request UpdateWorkspaceSettingsRequestObject) (UpdateWorkspaceSettingsResponseObject, error)
-	// ListAgents Agents registered under the caller's chain.
+	// ListAgents Agents registered under the caller's chain; for an app, those it registered itself.
 	// (GET /v1/agents)
 	ListAgents(ctx context.Context, request ListAgentsRequestObject) (ListAgentsResponseObject, error)
 	// CreateAgent Register an agent principal and its DPoP key under the calling device (05 Act chains).
 	// (POST /v1/agents)
 	CreateAgent(ctx context.Context, request CreateAgentRequestObject) (CreateAgentResponseObject, error)
-	// DeleteAgent Revoke an agent and every family it holds.
+	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	// (DELETE /v1/agents/{agent})
 	DeleteAgent(ctx context.Context, request DeleteAgentRequestObject) (DeleteAgentResponseObject, error)
 	// CreateAgentLogin Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
@@ -29104,6 +29689,15 @@ type StrictServerInterface interface {
 	// GetMe The calling principal, its workspace, roles, level and scopes.
 	// (GET /v1/me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
+	// KeepAccess Keep an access that would soon end for lack of use; it counts as used now.
+	// (POST /v1/me/accesses/{holder}/keep)
+	KeepAccess(ctx context.Context, request KeepAccessRequestObject) (KeepAccessResponseObject, error)
+	// KeepAccessWhileUsed Let an access end again when it isn't used.
+	// (DELETE /v1/me/accesses/{holder}/until_ended)
+	KeepAccessWhileUsed(ctx context.Context, request KeepAccessWhileUsedRequestObject) (KeepAccessWhileUsedResponseObject, error)
+	// KeepAccessUntilEnded Keep an access until the user ends it, used or not.
+	// (PUT /v1/me/accesses/{holder}/until_ended)
+	KeepAccessUntilEnded(ctx context.Context, request KeepAccessUntilEndedRequestObject) (KeepAccessUntilEndedResponseObject, error)
 	// ListMyApps Apps the caller has connected (consented to).
 	// (GET /v1/me/apps)
 	ListMyApps(ctx context.Context, request ListMyAppsRequestObject) (ListMyAppsResponseObject, error)
@@ -29131,6 +29725,12 @@ type StrictServerInterface interface {
 	// RevokeSignedInDevice Sign out a device or remove an agent; every token family it holds and their subtrees are revoked.
 	// (POST /v1/me/devices/{principal}/revoke)
 	RevokeSignedInDevice(ctx context.Context, request RevokeSignedInDeviceRequestObject) (RevokeSignedInDeviceResponseObject, error)
+	// WithdrawDeviceWithoutAgent Take back that no AI agent is behind a signed-in device.
+	// (DELETE /v1/me/devices/{principal}/without_agent)
+	WithdrawDeviceWithoutAgent(ctx context.Context, request WithdrawDeviceWithoutAgentRequestObject) (WithdrawDeviceWithoutAgentResponseObject, error)
+	// StateDeviceWithoutAgent State that no AI agent or model is behind a signed-in device.
+	// (PUT /v1/me/devices/{principal}/without_agent)
+	StateDeviceWithoutAgent(ctx context.Context, request StateDeviceWithoutAgentRequestObject) (StateDeviceWithoutAgentResponseObject, error)
 	// ListIdentities The caller's links to the workspace's upstream provider.
 	// (GET /v1/me/identities)
 	ListIdentities(ctx context.Context, request ListIdentitiesRequestObject) (ListIdentitiesResponseObject, error)
@@ -29155,7 +29755,7 @@ type StrictServerInterface interface {
 	// TestNotification Send a test notification to the caller's destination now.
 	// (POST /v1/me/notifications/test)
 	TestNotification(ctx context.Context, request TestNotificationRequestObject) (TestNotificationResponseObject, error)
-	// ListPasskeys The caller's passkeys.
+	// ListPasskeys The caller's passkeys. Only for the person themselves, never for an app or an agent.
 	// (GET /v1/me/passkeys)
 	ListPasskeys(ctx context.Context, request ListPasskeysRequestObject) (ListPasskeysResponseObject, error)
 	// AddPasskey Register another passkey for the caller (step-up).
@@ -34041,6 +34641,85 @@ func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// KeepAccess operation middleware
+func (sh *strictHandler) KeepAccess(w http.ResponseWriter, r *http.Request, holder HolderPath) {
+	var request KeepAccessRequestObject
+
+	request.Holder = holder
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.KeepAccess(ctx, request.(KeepAccessRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "KeepAccess")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(KeepAccessResponseObject); ok {
+		if err := validResponse.VisitKeepAccessResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// KeepAccessWhileUsed operation middleware
+func (sh *strictHandler) KeepAccessWhileUsed(w http.ResponseWriter, r *http.Request, holder HolderPath) {
+	var request KeepAccessWhileUsedRequestObject
+
+	request.Holder = holder
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.KeepAccessWhileUsed(ctx, request.(KeepAccessWhileUsedRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "KeepAccessWhileUsed")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(KeepAccessWhileUsedResponseObject); ok {
+		if err := validResponse.VisitKeepAccessWhileUsedResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// KeepAccessUntilEnded operation middleware
+func (sh *strictHandler) KeepAccessUntilEnded(w http.ResponseWriter, r *http.Request, holder HolderPath, params KeepAccessUntilEndedParams) {
+	var request KeepAccessUntilEndedRequestObject
+
+	request.Holder = holder
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.KeepAccessUntilEnded(ctx, request.(KeepAccessUntilEndedRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "KeepAccessUntilEnded")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(KeepAccessUntilEndedResponseObject); ok {
+		if err := validResponse.VisitKeepAccessUntilEndedResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListMyApps operation middleware
 func (sh *strictHandler) ListMyApps(w http.ResponseWriter, r *http.Request) {
 	var request ListMyAppsRequestObject
@@ -34271,6 +34950,59 @@ func (sh *strictHandler) RevokeSignedInDevice(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RevokeSignedInDeviceResponseObject); ok {
 		if err := validResponse.VisitRevokeSignedInDeviceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// WithdrawDeviceWithoutAgent operation middleware
+func (sh *strictHandler) WithdrawDeviceWithoutAgent(w http.ResponseWriter, r *http.Request, principal string) {
+	var request WithdrawDeviceWithoutAgentRequestObject
+
+	request.Principal = principal
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.WithdrawDeviceWithoutAgent(ctx, request.(WithdrawDeviceWithoutAgentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "WithdrawDeviceWithoutAgent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(WithdrawDeviceWithoutAgentResponseObject); ok {
+		if err := validResponse.VisitWithdrawDeviceWithoutAgentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StateDeviceWithoutAgent operation middleware
+func (sh *strictHandler) StateDeviceWithoutAgent(w http.ResponseWriter, r *http.Request, principal string, params StateDeviceWithoutAgentParams) {
+	var request StateDeviceWithoutAgentRequestObject
+
+	request.Principal = principal
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.StateDeviceWithoutAgent(ctx, request.(StateDeviceWithoutAgentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StateDeviceWithoutAgent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StateDeviceWithoutAgentResponseObject); ok {
+		if err := validResponse.VisitStateDeviceWithoutAgentResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

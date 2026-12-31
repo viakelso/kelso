@@ -696,3 +696,37 @@ func TestRevokedWhileItRenews(t *testing.T) {
 		t.Fatal("a session was started for a revoked family")
 	}
 }
+
+// Who keeps an app until they end it keeps it when they connect it again too, and nobody else's of the same app.
+func TestAnAppConnectedAgainIsKept(t *testing.T) {
+	e := setup(t)
+	c := e.register(nil)
+	c.connect(e.owner, "ops:read", nil)
+	other := e.addUser("other")
+	if _, err := e.svc.KeepAccess(e.ctx, e.web(e.owner), string(c.app.App), core.KeepUntilEnded); err != nil {
+		t.Fatal(err)
+	}
+	for user, want := range map[ids.UserID]bool{e.owner: true, other: false} {
+		p := e.mustVerify(c.connect(user, "ops:read", nil).AccessToken)
+		if got := e.family(p.Family).IdleLifted; got != want {
+			t.Errorf("connected again: kept %v, want %v", got, want)
+		}
+	}
+}
+
+// An app acts as its person, and yet it doesn't learn which other apps, agents and devices they have, not even itself.
+func TestAnAppHearsNothingOfOtherAccesses(t *testing.T) {
+	e := setup(t)
+	asks, other := e.register(nil), e.register(nil)
+	tok := asks.connect(e.owner, "ops:read", nil)
+	other.connect(e.owner, "ops:read", nil)
+	e.pass(25 * 24 * time.Hour)
+	told, err := e.svc.EndingSoon(e.ctx, e.web(e.owner))
+	if err != nil || len(told) != 2 {
+		t.Fatalf("the person hears of %d accesses, %v", len(told), err)
+	}
+	p := e.mustVerify(asks.mustRefresh(tok.RefreshToken).AccessToken)
+	if got, err := e.svc.EndingSoon(e.ctx, p); err != nil || len(got) != 0 {
+		t.Errorf("the app hears %+v, %v", got, err)
+	}
+}

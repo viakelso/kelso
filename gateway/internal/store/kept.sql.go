@@ -277,13 +277,15 @@ func (q *Queries) KeptFailed(ctx context.Context, arg KeptFailedParams) error {
 
 const keptHoldsStop = `-- name: KeptHoldsStop :one
 SELECT EXISTS (SELECT 1 FROM connections c
-               JOIN kept_items k ON k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL
                WHERE c.workspace_id = $1 AND c.id = $2
-                 AND c.end_stop = c.stops AND c.stops_confirmed = c.stops - 1)
+                 AND c.end_stop = c.stops AND c.stops_confirmed = c.stops - 1
+                 AND (EXISTS (SELECT 1 FROM kept_items k
+                              WHERE k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL)
+                      OR kelso_browsers_left(c.workspace_id, c.id, now())))
 `
 
-// Whether the broker isn't to be told yet that the gateway stopped a connection: items are still to be ended with its
-// credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.
+// Whether the broker isn't to be told yet that the gateway stopped a connection: items or browsers are still to be ended with
+// its credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.
 func (q *Queries) KeptHoldsStop(ctx context.Context, workspaceID string, connectionID string) (bool, error) {
 	row := q.db.QueryRow(ctx, keptHoldsStop, workspaceID, connectionID)
 	var exists bool
@@ -522,6 +524,37 @@ func (q *Queries) KeptRenewed(ctx context.Context, arg KeptRenewedParams) error 
 		arg.Item,
 	)
 	return err
+}
+
+const keptTaken = `-- name: KeptTaken :execrows
+DELETE FROM kept_items
+WHERE workspace_id = $1 AND connection_id = $2 AND op = $3 AND item = $4
+  AND input @> $5::jsonb AND (next_try = renew_at OR left_code IS NOT NULL)
+`
+
+type KeptTakenParams struct {
+	WorkspaceID  string
+	ConnectionID string
+	Op           string
+	Item         string
+	Match        json.RawMessage
+}
+
+// KeptDelete for an item that a caller's call took away at the service, or found gone there. One that a renewal has claimed
+// (KeptClaim moved its next_try) stays: the renewal may have made a copy, and this record is the only trace of it. The
+// renewal, or the keeper's next look, finds the copy or nothing. A given-up item is renewed no more.
+func (q *Queries) KeptTaken(ctx context.Context, arg KeptTakenParams) (int64, error) {
+	result, err := q.db.Exec(ctx, keptTaken,
+		arg.WorkspaceID,
+		arg.ConnectionID,
+		arg.Op,
+		arg.Item,
+		arg.Match,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const keptTold = `-- name: KeptTold :exec

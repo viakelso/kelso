@@ -27,11 +27,12 @@ type MCPServer struct {
 	service string // the service whose tokens it accepts
 	path    string
 
-	mu       sync.Mutex
-	tools    []MCPTool
-	sessions map[string]bool
-	next     int
-	calls    []MCPCall
+	mu        sync.Mutex
+	tools     []MCPTool
+	sessions  map[string]bool
+	next      int
+	calls     []MCPCall
+	stateless bool // it speaks 2026-07-28 only (mcp_stateless.go)
 	// PageSize is the number of tools a tools/list page holds (0: all on one page).
 	PageSize int
 }
@@ -45,6 +46,10 @@ type MCPTool struct {
 	Annotations map[string]any `json:"annotations,omitempty"`
 	// Answer is the call's result for the given arguments: text content and, when set, structured content.
 	Answer func(args map[string]any) (text string, structured map[string]any, isError bool) `json:"-"`
+	// Ask, at a server without sessions, is the question a call is answered with instead of being run.
+	// The server first checks that the client takes questions, unless AskAnyway.
+	Ask       string `json:"-"`
+	AskAnyway bool   `json:"-"`
 }
 
 // MCPCall is a tool call the fake received.
@@ -166,6 +171,10 @@ func (s *MCPServer) handler() http.Handler {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		if s.isStateless() {
+			s.serveStateless(w, r)
+			return
+		}
 		if r.Method == http.MethodDelete { // the client ends its session
 			id := r.Header.Get("Mcp-Session-Id")
 			s.mu.Lock()
@@ -217,27 +226,7 @@ func (s *MCPServer) handler() http.Handler {
 				"capabilities": map[string]any{"tools": map[string]any{"listChanged": true}},
 				"serverInfo":   map[string]any{"name": "fake-github-mcp", "version": "1.0.0"}}, false)
 		case "tools/list":
-			var p struct {
-				Cursor string `json:"cursor"`
-			}
-			_ = json.Unmarshal(req.Params, &p)
-			s.mu.Lock()
-			tools := slices.Clone(s.tools)
-			size := s.PageSize
-			s.mu.Unlock()
-			start, _ := strconv.Atoi(p.Cursor)
-			if size <= 0 {
-				size = len(tools)
-			}
-			end := min(start+size, len(tools))
-			if start > len(tools) {
-				start = len(tools)
-			}
-			res := map[string]any{"tools": tools[start:end]}
-			if end < len(tools) {
-				res["nextCursor"] = strconv.Itoa(end)
-			}
-			writeRPC(w, req.ID, res, false)
+			writeRPC(w, req.ID, s.page(req.Params), false)
 		case "tools/call":
 			var p struct {
 				Name      string         `json:"name"`
@@ -252,19 +241,49 @@ func (s *MCPServer) handler() http.Handler {
 				writeRPCError(w, req.ID, -32602, "unknown tool: "+p.Name)
 				return
 			}
-			s.mu.Lock()
-			s.calls = append(s.calls, MCPCall{Tool: p.Name, Arguments: p.Arguments})
-			s.mu.Unlock()
-			text, structured, isErr := t.Answer(p.Arguments)
-			res := map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}, "isError": isErr}
-			if structured != nil {
-				res["structuredContent"] = structured
-			}
-			writeRPC(w, req.ID, res, true)
+			writeRPC(w, req.ID, s.run(t, p.Arguments), true)
 		default:
 			writeRPCError(w, req.ID, -32601, "method not found")
 		}
 	})
+}
+
+// page is the page of tools that a tools/list asks for.
+func (s *MCPServer) page(params json.RawMessage) map[string]any {
+	var p struct {
+		Cursor string `json:"cursor"`
+	}
+	_ = json.Unmarshal(params, &p)
+	s.mu.Lock()
+	tools := slices.Clone(s.tools)
+	size := s.PageSize
+	s.mu.Unlock()
+	start, _ := strconv.Atoi(p.Cursor)
+	if size <= 0 {
+		size = len(tools)
+	}
+	end := min(start+size, len(tools))
+	if start > len(tools) {
+		start = len(tools)
+	}
+	res := map[string]any{"tools": tools[start:end]}
+	if end < len(tools) {
+		res["nextCursor"] = strconv.Itoa(end)
+	}
+	return res
+}
+
+// run records a call and runs the tool.
+func (s *MCPServer) run(t MCPTool, args map[string]any) map[string]any {
+	s.mu.Lock()
+	s.calls = append(s.calls, MCPCall{Tool: t.Name, Arguments: args})
+	s.mu.Unlock()
+	text, structured, isErr := t.Answer(args)
+	res := map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}, "isError": isErr}
+	if structured != nil {
+		res["structuredContent"] = structured
+	}
+	return res
 }
 
 // writeRPC answers a request: as JSON, or as an event stream that sends a progress notification before the answer.

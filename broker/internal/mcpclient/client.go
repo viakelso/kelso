@@ -7,6 +7,10 @@
 // One Session is one MCP session: initialize, the initialized notification, then requests. A session lives for one
 // broker action (a tool listing or a tool call); the broker keeps no MCP state between actions, and ends a session
 // the server gave an id with an HTTP DELETE (Close), so the server can let its state go at once.
+//
+// A server without sessions (StatelessVersion, stateless.go) refuses initialize. Only then does Open ask it for its
+// versions, so a server that opens sessions gets the same requests as ever. A Session then stands for one broker action
+// all the same, with nothing to end at the server.
 package mcpclient
 
 import (
@@ -16,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"mime"
 	"net/http"
 	"slices"
@@ -79,9 +84,15 @@ type Session struct {
 	id      string // Mcp-Session-Id, when the server gave one
 	version string
 	next    int
+
+	stateless bool
+	client    map[string]any
+	mirror    map[string][]mirrored // by tool, from the last listing
 	// Budget bounds the bytes of every answer of the session together (the broker's response limit); 0 means none.
 	Budget int64
 	used   int64
+	// Dropped names the tools ListTools left out for an x-mcp-header the client can't follow, in the server's words.
+	Dropped []string
 }
 
 // Info is what the server said in its initialize answer.
@@ -90,11 +101,11 @@ type Info struct {
 	ServerName      string
 }
 
-// Open starts a session: initialize and the initialized notification.
+// Open starts a session: initialize and the initialized notification, or server/discover at a server without sessions.
 func Open(ctx context.Context, t Transport, client, version string, budget int64) (*Session, Info, error) {
-	s := &Session{t: t, Budget: budget}
-	params := map[string]any{"protocolVersion": ProtocolVersion, "capabilities": map[string]any{},
-		"clientInfo": map[string]any{"name": client, "version": version}}
+	s := &Session{t: t, Budget: budget, client: map[string]any{"name": client, "version": version},
+		mirror: map[string][]mirrored{}}
+	params := map[string]any{"protocolVersion": ProtocolVersion, "capabilities": map[string]any{}, "clientInfo": s.client}
 	var res struct {
 		ProtocolVersion string `json:"protocolVersion"`
 		ServerInfo      struct {
@@ -102,6 +113,14 @@ func Open(ctx context.Context, t Transport, client, version string, budget int64
 		} `json:"serverInfo"`
 	}
 	raw, hdr, err := s.request(ctx, "initialize", params, false)
+	if initializeRejected(raw, err) {
+		if info, known, derr := s.discover(ctx); known {
+			if derr != nil {
+				return nil, Info{}, derr
+			}
+			return s, info, nil
+		}
+	}
 	if err != nil {
 		return nil, Info{}, err
 	}
@@ -155,11 +174,11 @@ func (s *Session) Close(ctx context.Context) error {
 func (s *Session) ListTools(ctx context.Context) ([]json.RawMessage, error) {
 	var tools []json.RawMessage
 	seen := map[string]bool{}
-	cursor := ""
+	var cursor *string
 	for {
 		params := map[string]any{}
-		if cursor != "" {
-			params["cursor"] = cursor
+		if cursor != nil {
+			params["cursor"] = *cursor
 		}
 		raw, _, err := s.request(ctx, "tools/list", params, false)
 		if err != nil {
@@ -170,25 +189,31 @@ func (s *Session) ListTools(ctx context.Context) ([]json.RawMessage, error) {
 		}
 		var page struct {
 			Tools      []json.RawMessage `json:"tools"`
-			NextCursor string            `json:"nextCursor"`
+			NextCursor *string           `json:"nextCursor"`
 		}
 		if err := json.Unmarshal(raw.Result, &page); err != nil {
 			return nil, &Error{Sent: true, Reason: "tools/list answer"}
 		}
 		tools = append(tools, page.Tools...)
-		if page.NextCursor == "" {
+		// Without sessions an empty cursor is one like any other.
+		if page.NextCursor == nil || *page.NextCursor == "" && !s.stateless {
+			if s.stateless {
+				tools = s.keepTools(tools)
+			}
 			return tools, nil
 		}
-		if seen[page.NextCursor] {
+		if seen[*page.NextCursor] {
 			return nil, &Error{Sent: true, Reason: "tools/list repeats a page"}
 		}
-		seen[page.NextCursor] = true
+		seen[*page.NextCursor] = true
 		cursor = page.NextCursor
 	}
 }
 
 // CallTool calls a tool and returns the JSON-RPC answer without its envelope: {"result": …} or {"error": …}. A tool
-// that failed (isError) is a result; a refusal of the call (an unknown tool, invalid arguments) is an error.
+// that failed (isError) is a result; a refusal of the call (an unknown tool, invalid arguments) is an error. A question a
+// stateless server asks instead of finishing is {"input_required": {"questions": …}}; nothing answers it, and the call isn't
+// sent again.
 func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessage, write bool) (json.RawMessage, error) {
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
@@ -198,9 +223,14 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 		return nil, err
 	}
 	out := map[string]json.RawMessage{}
-	if raw.Error != nil {
+	switch {
+	case raw.Error != nil:
 		out["error"] = raw.Error
-	} else {
+	case raw.asked:
+		if out[AnswerInputRequired], err = questions(raw.Result); err != nil {
+			return nil, err
+		}
+	default:
 		out["result"] = raw.Result
 	}
 	b, err := json.Marshal(out)
@@ -217,6 +247,8 @@ type message struct {
 	Method  string          `json:"method,omitempty"`
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   json.RawMessage `json:"error,omitempty"`
+
+	asked bool // a stateless server's result is a question (input_required)
 }
 
 func (s *Session) header() http.Header {
@@ -232,19 +264,35 @@ func (s *Session) header() http.Header {
 	return h
 }
 
-func (s *Session) request(ctx context.Context, method string, params any, write bool) (*message, http.Header, error) {
+func (s *Session) request(ctx context.Context, method string, params map[string]any, write bool) (*message, http.Header, error) {
 	s.next++
 	id := s.next
+	h := s.header()
+	if s.stateless {
+		h.Set(headerMethod, method)
+		if args, ok := params["arguments"].(json.RawMessage); ok {
+			name, _ := params["name"].(string)
+			more, err := s.callHeaders(name, args)
+			if err != nil {
+				return nil, nil, err
+			}
+			maps.Copy(h, more)
+		}
+		params["_meta"] = s.meta()
+	}
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 	if err != nil {
 		return nil, nil, &Error{Reason: "request"}
 	}
-	resp, err := s.t(ctx, Request{Body: body, Header: s.header(), Write: write})
+	resp, err := s.t(ctx, Request{Body: body, Header: h, Write: write})
 	if err != nil {
 		return nil, nil, err
 	}
-	if resp.Status != http.StatusOK {
-		return nil, nil, &Error{Sent: true, Status: resp.Status, Reason: method + " answered"}
+	refused := &Error{Sent: true, Status: resp.Status, Reason: method + " answered"}
+	// A stateless server sends its JSON-RPC errors about a request with these two.
+	withError := s.stateless && (resp.Status == http.StatusBadRequest || resp.Status == http.StatusNotFound)
+	if resp.Status != http.StatusOK && !withError {
+		return nil, nil, refused
 	}
 	if s.Budget > 0 {
 		s.used += int64(len(resp.Body))
@@ -253,8 +301,20 @@ func (s *Session) request(ctx context.Context, method string, params any, write 
 		}
 	}
 	m, err := answer(resp, id)
+	if withError && (err != nil || m.Error == nil) {
+		return nil, nil, refused
+	}
 	if err != nil {
 		return nil, nil, err
+	}
+	if s.stateless && m.Error == nil {
+		rt, err := resultType(m.Result)
+		if err != nil {
+			return nil, nil, err
+		}
+		if m.asked = rt == resultInputRequired; m.asked && method != "tools/call" {
+			return nil, nil, &Error{Sent: true, Reason: method + " answered with a question"}
+		}
 	}
 	return m, resp.Header, nil
 }

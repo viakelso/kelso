@@ -38,6 +38,7 @@ var BenignActivity = map[problem.Code]bool{
 	problem.InvalidInput: true, problem.NotFound: true, problem.Conflict: true, problem.CursorInvalid: true,
 	problem.TargetUnresolved: true, problem.WithheldByFilter: true, problem.FileTooLarge: true,
 	problem.FileTypeRefused: true, problem.FileExternal: true, problem.FileNotInTarget: true, problem.FileChanged: true,
+	problem.UseNotPermitted: true, // others may still use it
 }
 
 // ActivityRecorder notes call outcomes on their connection (store.Queries' ConnectionActivityOK and

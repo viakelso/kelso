@@ -37,6 +37,7 @@ const (
 // socket-mode session whose hello named an app another connection's socket already streams with ends attached:
 // gone is that socket's, and the runner's sources are served by it until it closes.
 type retry struct {
+	told bool // the host tells the sources why (runner.notPermitted)
 	wait time.Duration
 	up   bool
 	att  *attachment
@@ -77,7 +78,7 @@ func (r *runner) runSocket(ctx context.Context) {
 		if wait == 0 {
 			wait = r.backoff(n)
 			n++
-			if !rt.up {
+			if !rt.up && !rt.told {
 				r.setStatus(watch.StateDegraded, ReasonBackoff, 0)
 			}
 		}
@@ -112,11 +113,14 @@ func (r *runner) session(ctx context.Context, st stream) retry {
 		// The ticket is a secret of the connection while the session lives: every answer of the connection (a poll
 		// of the same app, an op call) is scanned for it, as this session's messages are.
 		defer r.h.c.Outbound.Conceal(conn.ID, ticketValues(dial)...)()
-		up, err = r.h.c.Outbound.Upgrade(ctx, verify.Call{Record: conn, Manifest: m, Slot: st.slot,
+		up, err = r.h.c.Outbound.Upgrade(ctx, verify.Call{Record: conn, Manifest: m, Slot: st.slot, For: r.consumers(),
 			Method: http.MethodGet, URL: dial}, false)
 	default:
-		up, err = r.h.c.Outbound.Upgrade(ctx, verify.Call{Record: conn, Manifest: m, Slot: st.slot,
+		up, err = r.h.c.Outbound.Upgrade(ctx, verify.Call{Record: conn, Manifest: m, Slot: st.slot, For: r.consumers(),
 			Method: http.MethodGet, URL: ct.String()}, true)
+	}
+	if r.notPermitted(err) {
+		return retry{told: true}
 	}
 	if err != nil {
 		return r.refusedConnect(ctx, outbound.UpgradeStatus(err), nil)
@@ -175,7 +179,7 @@ func (r *runner) session(ctx context.Context, st stream) retry {
 		if op != opText {
 			continue
 		}
-		rt, done := s.handle(m, msg)
+		rt, done := s.handle(ctx, m, msg)
 		if done {
 			return rt
 		}
@@ -216,11 +220,11 @@ func connectQuery(q map[string]string) string {
 func (r *runner) socketURL(ctx context.Context, st stream, conn brokerlocal.ConnectionRecord, m *state.Manifest, ct netguard.Target) (string, [][]byte, retry, bool) {
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	resp, err := r.h.c.Outbound.Do(cctx, verify.Call{Record: conn, Manifest: m, Slot: st.slot, Method: st.spec.Connect.Method,
+	resp, err := r.h.c.Outbound.Do(cctx, verify.Call{Record: conn, Manifest: m, Slot: st.slot, For: r.consumers(), Method: st.spec.Connect.Method,
 		URL: ct.String(), Header: http.Header{"Content-Type": {"application/x-www-form-urlencoded"}},
 		MaxResponseBytes: 64 << 10})
 	if err != nil {
-		return "", nil, retry{}, false
+		return "", nil, retry{told: r.notPermitted(err)}, false
 	}
 	// The connect call's credential (the app-level token) is kept for the session's leak scan; the caller clears it.
 	secrets := resp.Injected
@@ -359,7 +363,7 @@ func (s *socket) markUp() {
 }
 
 // handle processes one text message; done ends the session.
-func (s *socket) handle(m *state.Manifest, msg []byte) (retry, bool) {
+func (s *socket) handle(ctx context.Context, m *state.Manifest, msg []byte) (retry, bool) {
 	doc, err := pollspec.DecodeMessage(msg)
 	if err != nil {
 		s.r.dropped(1)
@@ -376,7 +380,7 @@ func (s *socket) handle(m *state.Manifest, msg []byte) (retry, bool) {
 			if !ok {
 				return retry{wait: RetryRefused}, true
 			}
-			s.r.h.c.Scheduler.ShareBudget(s.r.key.con, m.Manifest.ID+"\x00"+app)
+			s.r.h.c.Scheduler.StreamApp(ctx, s.r.key.con, s.r.token(), app)
 			own, gone := s.r.h.reg.joinApp(m.Manifest.ID, app, s.r)
 			if !own {
 				// Another connection's socket streams with this app: this one closes (Slack would deliver each

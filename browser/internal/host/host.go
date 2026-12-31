@@ -23,6 +23,7 @@ import (
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/browser/internal/backend"
+	"viakelso.com/kelso/browser/internal/cdp"
 	"viakelso.com/kelso/browser/internal/deadline"
 	"viakelso.com/kelso/browser/internal/journal"
 	"viakelso.com/kelso/browser/internal/memory"
@@ -39,7 +40,7 @@ const (
 	silence = 3 * renewEvery
 )
 
-// Config is what a Host needs. All of it is required.
+// Config is what a Host needs. All of it is required, except Limits.
 type Config struct {
 	Version string
 	// Backend has ended every browser of an earlier process: nothing continues after a restart.
@@ -52,6 +53,8 @@ type Config struct {
 	Now   func() time.Duration
 	Clock clock.Clock
 	Log   *slog.Logger
+	// Limits are what this worker's HTTP/2 receiver keeps for streams, which Hello names (38 Streams). Nil: the defaults.
+	Limits *v1.Limits
 }
 
 // Host is safe for concurrent use.
@@ -71,8 +74,11 @@ type Host struct {
 	profiles map[string]*profile
 	conn     *conn // the newest connection; nil: none
 	question uint64
-	held     []*v1.Want    // what wants a session while the gateway hasn't confirmed the memory yet, in its order
-	reported time.Duration // when the gateway was last asked for that
+	held     []*v1.Want                         // what wants a session while the gateway hasn't confirmed the memory yet, in its order
+	reported time.Duration                      // when the gateway was last asked for that
+	stopping bool                               // Stop was called: nothing starts any more
+	limits   *v1.Limits                         // the gateway's, from its Settings; nil: none yet
+	journal  func(*journal.Session) cdp.Journal // for tests; nil: the session's journal itself
 }
 
 // profile is what is wanted for a profile, and what there is.
@@ -99,6 +105,8 @@ type run struct {
 	lines              *journal.Session
 	moved              time.Duration     // the end that the browser knows
 	token              [sha256.Size]byte // the hash of the agent's token; zero: none
+	streams            map[uint64]*stream
+	cdp                int // CDP streams among them
 }
 
 // question is a question about a lease that waits for its answer.
@@ -152,6 +160,34 @@ func (h *Host) Close(ctx context.Context) error {
 		return err
 	case <-ctx.Done():
 		return fmt.Errorf("host: it doesn't end: %w", ctx.Err())
+	}
+}
+
+// Stop ends every browser as if its session had ended, each after it has had its moment to write its profile, and returns
+// once all are certainly gone or ctx ends. The gateway hears that they are gone, as it would after a crash. Without it a
+// process that is told to stop leaves its browsers to their leases, and they end without writing what they have in memory.
+// What the gateway wants afterwards starts nothing, so Close should follow.
+func (h *Host) Stop(ctx context.Context) error {
+	h.mu.Lock()
+	h.stopping = true
+	for _, p := range h.profiles {
+		if p.run != nil && !p.run.over || p.next != nil {
+			h.lose(p, v1.Failure_FAILURE_GONE)
+		}
+	}
+	h.mu.Unlock()
+	for {
+		h.mu.Lock()
+		n := h.running()
+		h.mu.Unlock()
+		if n == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("host: %d browsers may still be there: %w", n, ctx.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 }
 
@@ -239,6 +275,7 @@ func (h *Host) want(w *v1.Want) error {
 		case r == nil:
 		case r.session == session && !r.over && hosts:
 			goesOn, r.token = true, [sha256.Size]byte{}
+			r.closeStreams(w.GetNumber(), v1.Closed_REASON_NUMBER) // nothing is carried over a hand-over
 		default:
 			r.stop()
 		}
@@ -348,6 +385,7 @@ func (h *Host) confirmed(n uint64) error {
 // stop ends a browser: nothing of it is of use from now on, and settle ends it. The caller holds h.mu.
 func (r *run) stop() {
 	r.over, r.token, r.questions = true, [sha256.Size]byte{}, nil
+	r.closeStreams(0, v1.Closed_REASON_ENDED)
 }
 
 // lose is for a profile that can't stay, or get, as it is wanted. The caller holds h.mu.
@@ -394,6 +432,10 @@ func (h *Host) step(p *profile) bool {
 			p.run = nil
 		}
 	case r == nil && p.next != nil:
+		if h.stopping {
+			h.lose(p, v1.Failure_FAILURE_GONE)
+			return true
+		}
 		if h.running() >= h.cfg.Slots {
 			h.lose(p, v1.Failure_FAILURE_NO_SLOT)
 			return true

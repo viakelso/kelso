@@ -471,6 +471,71 @@ func TestDeliveryTimePolicy(t *testing.T) {
 	}
 }
 
+// What the policy holds back is kept and stops nobody: the reader gets what comes after it, and it once the policy lets it go,
+// though the cursor is long past it. An ack takes only what somebody was given.
+func TestWhatThePolicyHoldsBackIsKept(t *testing.T) {
+	w := newWorld(t, nil)
+	sub := w.create(w.appX, core.SubscriptionRequest{})
+	free, paused := newSource(), newSource()
+	verdict := func(hold, deny bool) {
+		w.policy.mu.Lock()
+		defer w.policy.mu.Unlock()
+		w.policy.hold, w.policy.deny = map[core.SourceID]bool{paused: hold}, map[core.SourceID]bool{paused: deny}
+	}
+	seen := w.event(paused, "0", "v1", "z", core.TaintNone)
+	w.enqueue(sub.ID, seen)
+	if got := pageIDs(t, w.read(w.appX, sub.ID, "", 10)); !slices.Equal(got, fmtIDs(seen)) { // and not acked yet
+		t.Fatalf("before: %v", got)
+	}
+	verdict(true, false)
+	a, b, c := w.event(paused, "1", "v1", "a", core.TaintNone), w.event(paused, "2", "v1", "b", core.TaintNone),
+		w.event(free, "3", "v1", "c", core.TaintNone)
+	w.enqueue(sub.ID, a, b, c)
+	page := w.read(w.appX, sub.ID, "", 1)
+	if got := pageIDs(t, page); !slices.Equal(got, fmtIDs(c)) || page.More {
+		t.Fatalf("while it is held back: %v, more %v", got, page.More)
+	}
+	ack := func() {
+		t.Helper()
+		if err := w.q.Ack(w.ctx, w.appX, sub.ID, page.Cursor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ack()
+	page = w.read(w.appX, sub.ID, page.Cursor, 10)
+	if n := len(page.Events); n != 0 || w.queued(nil, c.ID, seen.ID) != 0 || w.queued(nil, a.ID, b.ID) != 2 {
+		t.Fatalf("after the ack: %d events, %d of the others, %d held back", n, w.queued(nil, c.ID, seen.ID), w.queued(nil, a.ID, b.ID))
+	}
+	if n := len(w.auditEvents(core.EventSubscriptionDeadLetter)); n != 0 {
+		t.Errorf("%d entries of a loss", n)
+	}
+
+	verdict(false, false)
+	d := w.event(free, "4", "v1", "d", core.TaintNone)
+	w.enqueue(sub.ID, d)
+	page = w.read(w.appX, sub.ID, page.Cursor, 10)
+	if got := pageIDs(t, page); !slices.Equal(got, fmtIDs(d, a, b)) {
+		t.Fatalf("when it may go: %v", got)
+	}
+	ack()
+	if n := len(w.read(w.appX, sub.ID, page.Cursor, 10).Events); n != 0 || w.queued([]core.SubscriptionID{sub.ID}) != 0 {
+		t.Fatalf("%d of them a second time, %d still queued", n, w.queued([]core.SubscriptionID{sub.ID}))
+	}
+
+	// Its watch ends for good.
+	verdict(true, false)
+	e := w.event(paused, "5", "v1", "e", core.TaintNone)
+	w.enqueue(sub.ID, e)
+	page = w.read(w.appX, sub.ID, page.Cursor, 10)
+	verdict(false, true)
+	if n := len(w.read(w.appX, sub.ID, page.Cursor, 10).Events); n != 0 || w.queued(nil, e.ID) != 0 {
+		t.Errorf("without its watch: %d events, %d queued", n, w.queued(nil, e.ID))
+	}
+	if n := len(w.auditEvents(core.EventSubscriptionDeadLetter)); n != 1 {
+		t.Errorf("%d entries of what was dropped", n)
+	}
+}
+
 // taint: nothing is tainted at intake; delivery raises the reader
 // session; an interactive app's user-action session stays clean after 1 000 untrusted events; an automated app's
 // own session is its reader session. Delivered event ids are recorded for kelso_taint_from.

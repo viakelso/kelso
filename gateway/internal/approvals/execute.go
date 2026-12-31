@@ -25,6 +25,7 @@ import (
 const (
 	CodeSealedInput = "sealed_input"     // the held request doesn't open (moved, tampered or its key is gone)
 	CodeDescriptor  = "descriptor"       // the held descriptor no longer matches the approval
+	CodeAccount     = "account_changed"  // another account or server is behind the connection of a long read since it was held (39)
 	CodeRestarted   = "gateway_restart"  // its gateway ended while executing: never re-run
 	CodeStopped     = core.StoppedSince  // the app or the workspace was stopped after the request was held (37)
 	CodeNarrowed    = core.NarrowedSince // the app's ceiling was lowered after the request was held (37)
@@ -92,8 +93,8 @@ func (s *Service) expireIfDue(ctx context.Context, wsp core.WorkspaceID, id core
 		expired, aud = true, rec.audience()
 		return s.cfg.Audit.Append(ctx, q, core.AuditEntry{
 			Workspace: wsp, Kind: core.AuditApproval, Event: EventExpired, Time: now,
-			Fields: map[string]any{"approval": string(id), "was": string(rec.status()), "op": rec.row.Op,
-				"connection": string(rec.connection()), "call": rec.row.CallID, "expires_at": rec.row.ExpiresAt},
+			Fields: rec.logged(map[string]any{"approval": string(id), "was": string(rec.status()), "op": rec.row.Op,
+				"connection": string(rec.connection()), "call": rec.row.CallID, "expires_at": rec.row.ExpiresAt}),
 		})
 	})
 	if expired {
@@ -206,8 +207,8 @@ func (s *Service) Claim(ctx context.Context, wsp core.WorkspaceID, id core.Appro
 		}
 		return s.cfg.Audit.Append(ctx, q, core.AuditEntry{
 			Workspace: wsp, Kind: core.AuditApproval, Event: EventExecuting, Time: now,
-			Fields: map[string]any{"approval": string(id), "op": rec.row.Op, "connection": string(rec.connection()),
-				"call": rec.row.CallID, "broker": live.BrokerID},
+			Fields: rec.logged(map[string]any{"approval": string(id), "op": rec.row.Op, "connection": string(rec.connection()),
+				"call": rec.row.CallID, "broker": live.BrokerID}),
 		})
 	})
 	if err != nil {
@@ -287,7 +288,11 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 		p, err := s.cfg.Tokens.CheckLineage(ctx, wsp, core.FamilyID(rec.row.FamilyID), asked)
 		if err != nil {
 			code := string(kelso.CodeOf(err))
-			return d, core.Decision{}, refuseRun(code, "re-decision: the requester is no longer valid ("+code+")", err)
+			why := "the requester is no longer valid (" + code + ")"
+			if ke := (*kelso.Error)(nil); code == string(problem.InsufficientScope) && errors.As(err, &ke) {
+				why = "the requester's login lacks a right: " + ke.Detail // names the right only, never the request
+			}
+			return d, core.Decision{}, refuseRun(code, "re-decision: "+why, err)
 		}
 		if code, what := rec.outdated(p); code != "" {
 			return d, core.Decision{}, refuseRun(code, "re-decision: "+what+" after the request was held",
@@ -312,6 +317,10 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 		if err != nil {
 			code := string(kelso.CodeOf(err))
 			return d, core.Decision{}, refuseRun(code, "re-decision: the connection can't be used any more ("+code+")", err)
+		}
+		if rec.ctx.LongRead && conn.AccountKey != rec.ctx.ReadAccount {
+			return d, core.Decision{}, refuseRun(CodeAccount, "re-decision: the connection's account changed after the request was held",
+				kelso.New(problem.Conflict, CodeAccount))
 		}
 		d.Connection = conn
 	}
@@ -615,9 +624,9 @@ func (s *Service) finishIn(ctx context.Context, q *store.Queries, wsp core.Works
 	}
 	if err := s.cfg.Audit.Append(ctx, q, core.AuditEntry{
 		Workspace: wsp, Kind: core.AuditApproval, Event: EventFinished, Time: now,
-		Fields: map[string]any{"approval": string(id), "result": string(r.Status), "code": code,
+		Fields: rec.logged(map[string]any{"approval": string(id), "result": string(r.Status), "code": code,
 			"summary": truncate(summary, MaxResultBytes), "op": rec.row.Op, "connection": string(rec.connection()),
-			"call": rec.row.CallID},
+			"call": rec.row.CallID}),
 	}); err != nil {
 		return nil, nil, err
 	}

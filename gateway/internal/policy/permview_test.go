@@ -89,18 +89,28 @@ func TestStorePermissions(t *testing.T) {
 		len(cats[1].Actions[0].Ops) != 2 || cats[1].Actions[0].Permission != core.OutcomeAllow {
 		t.Fatalf("write actions: %+v", cats[1])
 	}
-	var search, del *core.PermissionAction
-	for i := range cats[0].Actions {
-		if cats[0].Actions[i].Explicit {
-			search = &cats[0].Actions[i]
+	marked := func(cats []core.PermissionCategory) (a *core.PermissionAction) {
+		for i := range cats[0].Actions {
+			if cats[0].Actions[i].Explicit {
+				a = &cats[0].Actions[i]
+			}
 		}
+		return a
 	}
+	var del *core.PermissionAction
 	if len(cats[3].Actions) == 1 {
 		del = &cats[3].Actions[0]
 	}
-	// An explicit op isn't reached by a category's allow; a policy rule still asks before deleting a repository.
-	if search == nil || search.DecidedBy != "rules" || search.Permission != "" || search.Coverage != core.CoverageNeedsRule {
-		t.Fatalf("explicit action: %+v", search)
+	// Full access reaches an explicit op, the four alone don't; a policy rule still asks before deleting a repository.
+	if a := marked(cats); a == nil || a.DecidedBy != "category" || a.Permission != core.OutcomeAllow || a.Coverage != core.CoverageCovered {
+		t.Fatalf("explicit action under full access: %+v", a)
+	}
+	four, err := s.PreviewPermissions(ctx, e.ta, json.RawMessage(`{"read": "allow", "write": "allow", "outward": "allow", "high_risk": "allow"}`), cons, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := marked(four.Services[0].Categories); a == nil || a.DecidedBy != "rules" || a.Permission != "" || a.Coverage != core.CoverageNeedsRule {
+		t.Fatalf("explicit action under the four: %+v", a)
 	}
 	if del == nil || del.Permission != core.OutcomeAllow || len(del.Rules) != 1 || del.Rules[0].ID != "no-delete" {
 		t.Fatalf("risky action: %+v", del)

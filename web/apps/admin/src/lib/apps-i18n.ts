@@ -23,6 +23,7 @@ const en = {
     connectedAt: (rel: string) => `connected ${rel}`,
     revoke: "Revoke",
     revokeLabel: (name: string) => `Revoke ${name}`,
+    ended: "It has no access now. Connect it again from the app.",
     mayUse: "May use",
     connections: "Connections",
     noConnections: "no connections",
@@ -91,6 +92,10 @@ const en = {
     clientApprovalsOn: (age: number, all: boolean) =>
       `on: it decides ${all ? "every approval the person may decide" : "its own requests for the person"} after its own check, within ${age} s`,
     clientApprovalsOff: "off: people decide on kelso's page",
+    use: "Who is behind it",
+    useAgent: "may be an AI agent",
+    useWithout: "no AI agent or model",
+    statedBy: (at: string) => `stated ${at} by`,
     scopes: "Scopes",
     redirects: "Redirect URIs",
     keys: "Keys",
@@ -121,6 +126,9 @@ const en = {
     on: "on",
     off: "off",
     maxAge: "Approval age",
+    use: "Who is behind it",
+    withoutAgent: "no AI agent or model",
+    mayBeAgent: "may be an AI agent",
     scopes: "Scopes",
     grants: "Grants",
     redirects: "Redirect URIs",
@@ -137,6 +145,7 @@ const en = {
     enabled: "re-enabled",
     signed: "signed_approval_decisions turned on",
     maxAge: "approval_max_age raised",
+    withoutAgent: "without_agent turned on",
   },
   // The form.
   form: {
@@ -162,6 +171,11 @@ const en = {
     automation: "How the app works (required)",
     automationHint: "Your attestation, recorded with your name. The app can't set it.",
     loosenInteractive: "Changing an automated app to interactive loosens it: it needs your passkey.",
+    withoutAgent: "No AI agent or model is behind this app (without_agent)",
+    withoutAgentDetail:
+      "Some services let AI agents in by another way than other programs, and kelso takes an app for an agent's unless you state this. It is false if the app passes what it reads to a model. kelso can't check that. Agents the app starts stay agents.",
+    withoutAgentNeeds: "Only for an interactive app: an automated one may have a model reading under its token.",
+    loosenWithoutAgent: "Stating this loosens the app: it needs your passkey.",
     floor: "Taint of the agents it starts",
     floorHint:
       "Give agents tokens lets the app start agents. Each agent starts at least this tainted, whatever the app says it handed over, so a forgetful or compromised app can't hand an agent a clean start.",

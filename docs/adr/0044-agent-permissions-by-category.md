@@ -38,7 +38,7 @@ is equally the agent's.
    rights**. An agent may prepare them as a change set the owner confirms with one touch over a diff, and the owner
    may open a short setup mode for one named agent with a touch; some changes (minting or widening any token or
    login, approval decisions, passkeys, members, the claim) are never in either, trust changes are never in setup
-   mode, and setup mode isn't offered under the two-person rule.
+   mode, and the two-person rule holds in setup mode too: what needs a second person waits for them.
 6. **On a CLI with a software-held key** every change of kelso itself needs a passkey touch through the browser
    hand-off of ADR-0040; an admin window there may only be opened by such a touch and covers none of them. The
    residual risk of an open admin window, that any process of the same OS user can make the changes it covers, is

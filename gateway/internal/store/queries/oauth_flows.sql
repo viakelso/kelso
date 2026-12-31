@@ -23,7 +23,7 @@ SELECT EXISTS (SELECT 1 FROM oauth_flows WHERE workspace_id = @workspace_id AND 
 -- Records how the flow ended, once: a replayed callback doesn't change it. A @provisional outcome (a denial on an
 -- instance that didn't hand out the state, which nothing checked) is the exception: a checked outcome that arrives
 -- later replaces it, and another provisional one doesn't.
-UPDATE oauth_flows SET result = @result::text, reason = sqlc.narg(reason)::text, done_at = @now::timestamptz,
+UPDATE oauth_flows SET result = @result::text, reason = sqlc.narg(reason)::text, detail = sqlc.narg(detail)::text, done_at = @now::timestamptz,
                        provisional = @provisional::boolean
 WHERE workspace_id = @workspace_id AND state_hash = @state_hash AND connection_id = @connection_id
   AND (result IS NULL OR (provisional AND NOT @provisional::boolean));

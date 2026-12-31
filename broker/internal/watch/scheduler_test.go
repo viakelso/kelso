@@ -2,6 +2,7 @@ package watch_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/broker/internal/ratekey"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/watch"
@@ -92,12 +94,21 @@ func TestPollDeliversCommitsAndReceipts(t *testing.T) {
 
 func TestSourceRefusals(t *testing.T) {
 	h := newHarness(t)
+	const agent, app = "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa", "app_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	owned, err := h.state.LocalAddConnection(h.ctx, state.LocalConnection{Connector: "sample", Major: 1,
+		Scope: brokerlocal.ScopePersonal, Owner: usrB, AllowSharedAccount: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name string
 		edit func(r *brokerlocal.SourceRecord)
 		code string
 	}{
 		{"ceiling denies the root", func(r *brokerlocal.SourceRecord) { r.Con, r.Root = h.conB, usrA }, grant.RefusalCeilingDenied},
+		{"an agent that isn't listed", func(r *brokerlocal.SourceRecord) { r.Con, r.Root = h.conB, agent }, grant.RefusalCeilingDenied},
+		{"an agent on a personal connection", func(r *brokerlocal.SourceRecord) { r.Con, r.Root = owned.ID, agent }, grant.RefusalCeilingDenied},
+		{"an app on a personal connection", func(r *brokerlocal.SourceRecord) { r.Con, r.Root = owned.ID, app }, grant.RefusalCeilingDenied},
 		{"unknown kind", func(r *brokerlocal.SourceRecord) { r.Kind = "sample.issue.vanished" }, watch.CodeWatchKindUnknown},
 		{"cadence under min_s", func(r *brokerlocal.SourceRecord) { r.Cadence.MinS = 15 }, brokerlocal.CodeInvalidObject},
 		{"cap under the class", func(r *brokerlocal.SourceRecord) { r.CapS, r.Cadence.MaxS = 45, 39 }, brokerlocal.CodeInvalidObject},
@@ -116,6 +127,11 @@ func TestSourceRefusals(t *testing.T) {
 	}
 	if rs := h.svc.requests(); len(rs) != 0 {
 		t.Fatalf("refused sources polled: %v", rs)
+	}
+	for _, root := range []string{agent, app} { // where the connection isn't limited to anybody
+		if o := h.source(h.issueSource(h.conA, root, "p1", 60)); o.GetStatus() != brokerlocal.OutcomeApplied {
+			t.Errorf("a source of %s: %s %s", root, o.GetStatus(), o.GetCode())
+		}
 	}
 	// A cap looser than the kind's event caps is an owner's accepted latency (a watch's max_latency_s): applied.
 	loose := h.issueSource(h.conA, usrA, "p1", 900)
@@ -810,54 +826,72 @@ func TestBackgroundReadsLeaveTheOnlySlotToPolls(t *testing.T) {
 	}
 }
 
+// besideWatches runs watches of 30 to 300 s for a time on a connection with one request at a time, beside a call of a second
+// in every callEach seconds (0: none) and a long read whose requests take a time each, one after another (0: no read). It
+// returns the requests of the read, its longest wait for one, and the polls.
+func besideWatches(t *testing.T, watches, callEach int, took, d time.Duration) (reads int, longest time.Duration, polls int) {
+	t.Helper()
+	h := newHarness(t, withLimiter, func(h *harness) { h.slots = 1 })
+	for i := range watches {
+		rec := h.messageSource(h.conA, fmt.Sprintf("c%d", i))
+		rec.Cadence, rec.CapS = brokerlocal.Cadence{MinS: 30, MaxS: 300}, 300
+		expectApplied(t, h.source(rec))
+	}
+	rate := brokerlocal.Rate{RPS: 10, Burst: 20, Concurrency: 1} // conA's ceiling
+	var release func()
+	var ends time.Time
+	calling, last := "", h.clk.Now()
+	for s := range int(d / time.Second) {
+		h.advance(time.Second, time.Second)
+		now := h.clk.Now()
+		if release != nil && !now.Before(ends) {
+			release()
+			release = nil
+		}
+		if callEach > 0 && s%callEach == 0 {
+			calling = fmt.Sprint("call", s)
+		}
+		if calling != "" {
+			if rel, _, err := h.lim.AcquireWithin(h.conA, rate, calling, 0); err == nil {
+				release, ends, calling = rel, now.Add(time.Second), ""
+			}
+		}
+		if took == 0 {
+			continue
+		}
+		if rel, _, err := h.lim.AcquireBackground(h.conA, rate); err == nil {
+			release, ends, last = rel, now.Add(took), now.Add(took)
+			reads++
+		}
+		longest = max(longest, now.Sub(last))
+	}
+	return reads, longest, len(h.svc.requests())
+}
+
 // On a connection with one request at a time, the refused polls of many watches don't add up: a long read beside them and
-// some calls runs in the time that nobody uses, and the polls come as often as they do without it.
-func TestBackgroundReadsRunBesideManyWatches(t *testing.T) {
-	const minutes = 20
-	run := func(t *testing.T, reader bool) (reads, polls int, longest time.Duration) {
-		h := newHarness(t, withLimiter, func(h *harness) { h.slots = 1 })
-		for i := range 20 {
-			rec := h.messageSource(h.conA, fmt.Sprintf("c%d", i))
-			rec.Cadence, rec.CapS = brokerlocal.Cadence{MinS: 30, MaxS: 300}, 300
-			expectApplied(t, h.source(rec))
-		}
-		rate := brokerlocal.Rate{RPS: 10, Burst: 20, Concurrency: 1} // conA's ceiling
-		var release func()
-		calling, last := "", h.clk.Now()
-		for s := range minutes * 60 {
-			h.advance(time.Second, time.Second)
-			if release != nil { // every request takes a second
-				release()
-				release = nil
+// some calls runs in the time that nobody uses. And they find the slot free when they are due again, also when the read's
+// requests take long, so they come about as often as without it.
+func TestBackgroundReadsRunBesideWatches(t *testing.T) {
+	const d = 20 * time.Minute
+	_, _, alone := besideWatches(t, 20, 5, 0, d)
+	for _, c := range []struct {
+		took    time.Duration
+		reads   int           // at least
+		longest time.Duration // at most
+	}{
+		{time.Second, 300, time.Minute},
+		{10 * time.Second, 50, time.Minute},
+		{30 * time.Second, 20, 2 * time.Minute},
+	} {
+		t.Run(c.took.String(), func(t *testing.T) {
+			reads, longest, polls := besideWatches(t, 20, 5, c.took, d)
+			if reads < c.reads || longest > c.longest {
+				t.Errorf("%d reads, want %d; the longest wait %v", reads, c.reads, longest)
 			}
-			if s%5 == 0 {
-				calling = fmt.Sprint("call", s)
+			if polls < alone*9/10 {
+				t.Errorf("%d polls beside the read, %d without it", polls, alone)
 			}
-			if calling != "" {
-				if rel, _, err := h.lim.AcquireWithin(h.conA, rate, calling, 0); err == nil {
-					release, calling = rel, ""
-				}
-			}
-			if !reader {
-				continue
-			}
-			if rel, _, err := h.lim.AcquireBackground(h.conA, rate); err == nil {
-				release = rel
-				reads++
-				last = h.clk.Now()
-			}
-			longest = max(longest, h.clk.Now().Sub(last))
-		}
-		return reads, len(h.svc.requests()), longest
-	}
-	reads, polls, longest := run(t, true)
-	_, alone, _ := run(t, false)
-	t.Logf("%d reads, the longest wait %v; %d polls, %d without the reader", reads, longest, polls, alone)
-	if reads < minutes*60/4 || longest > 2*time.Minute {
-		t.Errorf("%d reads in %d s with calls in a fifth of them, the longest wait %v", reads, minutes*60, longest)
-	}
-	if polls < alone*3/4 {
-		t.Errorf("%d polls beside the reader, %d without it", polls, alone)
+		})
 	}
 }
 
@@ -1569,6 +1603,43 @@ func TestBudgetShareReports(t *testing.T) {
 	h.settle()
 	if got := h.gw.budgetShares()[n:]; len(got) != 1 || got[0].GetShare() != "" {
 		t.Fatalf("new session: %v", got)
+	}
+}
+
+// rateKeys are fixed keys by connection.
+type rateKeys map[string]ratekey.Key
+
+func (k rateKeys) Of(_ context.Context, con string) ratekey.Key { return k[con] }
+func (rateKeys) StreamApp(string, ratekey.Token, string)        {}
+
+// Connections with one key share a budget from their first poll, without a stream, and the gateway hears of it. One that
+// has only a place, as its app isn't known, keeps its own.
+func TestKeysShareTheBudget(t *testing.T) {
+	keys := rateKeys{}
+	h := newHarness(t, func(h *harness) { h.keys = keys })
+	keys[h.conA], keys[h.conB] = ratekey.Key{Limit: "sample\x00user"}, ratekey.Key{Limit: "sample\x00user"}
+	expectApplied(t, h.source(h.messageSource(h.conA, "a")))
+	expectApplied(t, h.source(sourceOfB(h.messageSource(h.conB, "b"))))
+	h.settle()
+	last := func() map[string]string {
+		out := map[string]string{}
+		for _, b := range h.gw.budgetShares() {
+			out[b.GetConnectionId()] = b.GetShare()
+		}
+		return out
+	}
+	if got := last(); len(got[h.conA]) != 64 || got[h.conA] != got[h.conB] {
+		t.Fatalf("shares %v", got)
+	}
+
+	keys = rateKeys{}
+	h = newHarness(t, func(h *harness) { h.keys = keys })
+	keys[h.conA], keys[h.conB] = ratekey.Key{Place: "sample\x00here"}, ratekey.Key{Place: "sample\x00here"}
+	expectApplied(t, h.source(h.messageSource(h.conA, "a")))
+	expectApplied(t, h.source(sourceOfB(h.messageSource(h.conB, "b"))))
+	h.settle()
+	if got := last(); got[h.conA] != "" || got[h.conB] != "" {
+		t.Fatalf("connections of unknown apps report shares %v", got)
 	}
 }
 

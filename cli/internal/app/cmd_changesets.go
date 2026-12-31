@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"viakelso.com/kelso/api/openapi"
 	"viakelso.com/kelso/cli/internal/argv"
@@ -43,8 +44,9 @@ var changeSetColumns = []output.Column{
 	{Header: "BY", Path: "by"}, {Header: "SUMMARY", Path: "summary"}, {Header: "CREATED", Path: "created_at"},
 }
 
+// People count a set's items from 1, here as on the page. The API's index, also in --json, starts at 0.
 var changeSetItemColumns = []output.Column{
-	{Header: "#", Path: "index"}, {Header: "STATUS", Path: "status"}, {Header: "REQUEST", Path: "request"},
+	{Header: "#", Path: "number"}, {Header: "STATUS", Path: "status"}, {Header: "REQUEST", Path: "request"},
 	{Header: "CHANGE", Path: "change"}, {Header: "UNDO", Path: "undo"},
 }
 
@@ -104,9 +106,10 @@ func init() {
 		name: "admin change-sets undo",
 		summary: "Undo an applied change set, or an ended setup mode's changes (passkey touch): the policy rolls back, " +
 			"renamed connections get their names back, new connections are disabled, join tokens revoked; the rest is listed to undo by hand",
-		examples: []string{"kelso admin change-sets undo chs_…", "kelso admin change-sets undo chs_… --item 0 --item 2"},
+		examples: []string{"kelso admin change-sets undo chs_…", "kelso admin change-sets undo chs_… --item 1 --item 3"},
 		spec: argv.Spec{Args: setArg, Flags: []argv.Flag{
-			{Name: "item", Kind: argv.List, Help: "undo only these items (their numbers); default all"},
+			{Name: "item", Kind: argv.List, Help: "undo only these items, by their numbers in `change-sets show`, from 1; default all"},
+			{Name: "with-others", Kind: argv.Bool, Help: "undo the policy changes made outside the setup mode while it was open too"},
 			{Name: "no-browser", Kind: argv.Bool, Help: "don't open a browser for the passkey step"},
 		}},
 		run: runChangeSetUndo,
@@ -165,7 +168,7 @@ type errRecorded struct {
 }
 
 func (e *errRecorded) Error() string {
-	return fmt.Sprintf("recorded as item %d of the proposal: %s %s", e.n, e.method, e.path)
+	return fmt.Sprintf("recorded as item %d of the proposal: %s %s", e.n+1, e.method, e.path)
 }
 
 // policyItem names a request that replaces the policy, or its permission settings, as a whole: "permissions" (the
@@ -200,14 +203,14 @@ func afterPolicyItem(d draft, method, path string) error {
 		pk := policyItem(string(prev.Method), prev.Path)
 		if pk == "connection" {
 			return clierr.New("change_set_not_allowed", clierr.ExitDenied,
-				fmt.Sprintf("not recorded: item %d changes a connection, which writes the policy itself, and %s %s is built from the policy before that change", i, method, path),
+				fmt.Sprintf("not recorded: item %d changes a connection, which writes the policy itself, and %s %s is built from the policy before that change", i+1, method, path),
 				"record the policy or permissions change before the connection's: `kelso admin propose --discard`, then record again in that order")
 		}
 		if pk == "" || (kind == "permissions" && pk == "policy") {
 			continue
 		}
 		return clierr.New("change_set_not_allowed", clierr.ExitDenied,
-			fmt.Sprintf("not recorded: %s %s would replace what item %d sets, from the policy as it is now, and undo that change", method, path, i),
+			fmt.Sprintf("not recorded: %s %s would replace what item %d sets, from the policy as it is now, and undo that change", method, path, i+1),
 			"give both changes in one command (one permissions set, or one policy version with the settings in it): "+
 				"`kelso admin propose --discard`, then record again")
 	}
@@ -317,7 +320,7 @@ func (inv *invocation) recordedResult(err error) (bool, error) {
 	if inv.mode == output.JSON {
 		return true, inv.print(map[string]any{"recorded": true, "index": rec.n, "method": rec.method, "path": rec.path}, nil)
 	}
-	inv.note("Recorded as item %d of the proposal: %s %s (nothing was changed).", rec.n, rec.method, rec.path)
+	inv.note("Recorded as item %d of the proposal: %s %s (nothing was changed).", rec.n+1, rec.method, rec.path)
 	inv.note("Record more with --propose, then send them for confirmation: `kelso admin propose --title \"…\"`")
 	return true, nil
 }
@@ -358,9 +361,9 @@ func runAdminPropose(ctx context.Context, inv *invocation) error {
 				raw, _ := json.Marshal(it.Body)
 				b = string(raw)
 			}
-			rows[i] = map[string]any{"index": i, "request": string(it.Method) + " " + it.Path, "body": b}
+			rows[i] = map[string]any{"index": i, "number": i + 1, "request": string(it.Method) + " " + it.Path, "body": b}
 		}
-		return inv.print(rows, []output.Column{{Header: "#", Path: "index"}, {Header: "REQUEST", Path: "request"}, {Header: "BODY", Path: "body"}})
+		return inv.print(rows, []output.Column{{Header: "#", Path: "number"}, {Header: "REQUEST", Path: "request"}, {Header: "BODY", Path: "body"}})
 	}
 	title := strings.TrimSpace(inv.str("title"))
 	if title == "" {
@@ -427,7 +430,7 @@ func (inv *invocation) printChangeSet(v *api.ChangeSet) error {
 		if it.Diff.Loosens != nil && *it.Diff.Loosens {
 			mark = "  [loosens]"
 		}
-		lines = append(lines, fmt.Sprintf("\n%d. %s%s  (%s)", it.Index, it.Diff.Summary, mark, it.Status))
+		lines = append(lines, fmt.Sprintf("\n%d. %s%s  (%s)", it.Index+1, it.Diff.Summary, mark, it.Status))
 		lines = append(lines, "   "+it.Method+" "+it.Path)
 		if it.Diff.Reasons != nil {
 			for _, r := range *it.Diff.Reasons {
@@ -555,7 +558,7 @@ func runChangeSetConfirm(ctx context.Context, inv *invocation) error {
 	}
 	if out.JoinTokens != nil {
 		for _, j := range *out.JoinTokens {
-			if _, err := fmt.Fprintf(inv.env.Stdout, "Join token (item %d, shown once): %s\n", j.Index, j.Token); err != nil {
+			if _, err := fmt.Fprintf(inv.env.Stdout, "Join token (item %d, shown once): %s\n", j.Index+1, j.Token); err != nil {
 				return err
 			}
 		}
@@ -592,7 +595,7 @@ func setFailure(v *api.ChangeSet) error {
 		}
 	}
 	e.Message = fmt.Sprintf("change set %s failed at item %d (%s %s): %s; the items after it were not applied",
-		v.Id, it.Index, it.Method, it.Path, output.Clean(why))
+		v.Id, it.Index+1, it.Method, it.Path, output.Clean(why))
 	return e
 }
 
@@ -616,6 +619,13 @@ func runChangeSetDeny(ctx context.Context, inv *invocation) error {
 	return nil
 }
 
+// undoesPolicy reports whether undoing the items (nil: all) rolls the policy back.
+func undoesPolicy(items []api.ChangeSetItem, only *[]int) bool {
+	return slices.ContainsFunc(items, func(it api.ChangeSetItem) bool {
+		return (it.Undo == "policy" || it.Undo == "rename_back") && (only == nil || slices.Contains(*only, it.Index))
+	})
+}
+
 func runChangeSetUndo(ctx context.Context, inv *invocation) error {
 	id, err := inv.setArg()
 	if err != nil {
@@ -626,16 +636,44 @@ func runChangeSetUndo(ctx context.Context, inv *invocation) error {
 		idx := make([]int, 0, len(items))
 		for _, s := range items {
 			n, err := strconv.Atoi(s)
-			if err != nil || n < 0 {
-				return clierr.Usage("--item: an item's number, as `kelso admin change-sets show` lists it")
+			if err != nil || n < 1 {
+				return clierr.Usage("--item: an item's number as `kelso admin change-sets show` lists it; the first is 1")
 			}
-			idx = append(idx, n)
+			idx = append(idx, n-1)
 		}
 		body.Items = &idx
+	}
+	if inv.flag("with_others") {
+		body.UndoOthers = new(true)
 	}
 	s, err := inv.open()
 	if err != nil {
 		return err
+	}
+	// Whose changes go is said before the passkey, with the flag too. Without it the gateway refuses, but only after the touch.
+	got, err := s.admin().GetChangeSetWithResponse(ctx, id)
+	if err := check(got, err, http.StatusOK); err != nil {
+		return err
+	}
+	if by := got.JSON200.PolicyChangesByOthers; by != nil && undoesPolicy(got.JSON200.Items, body.Items) {
+		me, err := s.admin().GetMeWithResponse(ctx)
+		if err := check(me, err, http.StatusOK); err != nil {
+			return err
+		}
+		inv.note("The policy was also changed outside setup mode, and the undo undoes that too:")
+		for _, c := range *by {
+			who := c.By
+			if c.By == me.JSON200.Principal || me.JSON200.Chain != nil && slices.Contains(*me.JSON200.Chain, c.By) {
+				who = "you"
+			} else if c.Name != nil {
+				who = fmt.Sprintf("%s (%s)", output.Clean(*c.Name), c.By)
+			}
+			inv.note("%s activated policy version %d at %s", who, c.Version, c.At.Local().Format(time.DateTime))
+		}
+		if body.UndoOthers == nil {
+			return clierr.New("change_set_stale", clierr.ExitOther, "the policy was also changed outside setup mode, and the undo would undo that too: nothing was undone",
+				"add --with-others to undo it too")
+		}
 	}
 	hdr, err := inv.stepUp(ctx, s, http.MethodPost, "/v1/admin/change-sets/{id}/undo", map[string]string{"id": id}, body,
 		"Undo change set "+id)
@@ -651,12 +689,12 @@ func runChangeSetUndo(ctx context.Context, inv *invocation) error {
 	}
 	rows := make([]map[string]any, 0, len(r.JSON200.Items))
 	for _, it := range r.JSON200.Items {
-		rows = append(rows, map[string]any{"index": it.Index, "status": string(it.Status), "request": it.Method + " " + it.Path,
+		rows = append(rows, map[string]any{"number": it.Index + 1, "status": string(it.Status), "request": it.Method + " " + it.Path,
 			"change": it.Diff.Summary, "undo": string(it.Undo)})
 	}
 	for _, it := range r.JSON200.Items {
 		if it.Status == "applied" && it.Undo == "manual" {
-			inv.note("Item %d is undone by hand: %s", it.Index, it.Diff.Summary)
+			inv.note("Item %d is undone by hand: %s", it.Index+1, it.Diff.Summary)
 		}
 	}
 	return inv.print(rows, changeSetItemColumns)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"sync"
 
 	"github.com/coder/websocket"
 )
@@ -16,22 +15,52 @@ const MaxCommand = 16 << 20
 // ErrAgent marks the end of the agent's connection, as opposed to the browser's.
 var ErrAgent = errors.New("cdp: the agent's connection ended")
 
+// Agent is the agent's side of a relay: a WebSocket, or a stream that carries its messages.
+type Agent interface {
+	// Read returns the next whole message, and fails for one larger than MaxCommand.
+	Read(ctx context.Context) (websocket.MessageType, []byte, error)
+	// Write sends a whole message.
+	Write(ctx context.Context, typ websocket.MessageType, p []byte) error
+	// Writer sends a message as it is written: nothing else is sent until it is closed.
+	Writer(ctx context.Context, typ websocket.MessageType) (io.WriteCloser, error)
+}
+
+// WebSocket is an agent that connected with a WebSocket of its own.
+func WebSocket(c *websocket.Conn) Agent {
+	c.SetReadLimit(MaxCommand)
+	return c
+}
+
+// Journal writes the agent's commands down before they are sent (package journal).
+type Journal interface {
+	// Command writes a command down and returns its number. After an error the command must not be sent.
+	Command(Record) (int, error)
+	// Unsent writes down that a command that was written down wasn't sent after all. Only that is certain: a command
+	// without it may or may not have been sent, as after a crash between the two.
+	Unsent(command int) error
+}
+
 // Relay copies messages between the agent's connection and the browser's until one of them ends or ctx does, and
 // returns why (ctx's cause). One agent connection has one browser connection, so message ids and CDP sessions pass
 // through unchanged, however many targets the agent attaches to.
 //
-// record is called for every command, blocked ones too, before it is sent or answered; when it fails, the command isn't
-// sent and the relay ends: nothing runs that the journal doesn't have. It must return soon, because the end waits for a
-// call in progress. Once Relay has returned, nothing is recorded or
-// sent to the browser any more, so whoever gets control next has no command of the last holder arriving late.
+// Every command, blocked ones too, is written to j before it is sent or answered; when that fails, the command isn't
+// sent and the relay ends: nothing runs that the journal doesn't have. A command passes to the browser only through
+// fence, in the same step as the fence's last check. Whoever closes the fence, as the host does when control moves, knows
+// on its return that no command of this relay arrives any more; one that was written down by then is written down again
+// as unsent. The journal is written outside the fence, so a slow disk doesn't hold up the one who closes it. Relay closes
+// the fence when it returns.
 //
 // The browser's connection is closed when Relay returns. The agent's is still open, for the caller to close with a
 // reason.
-func Relay(ctx context.Context, agent, browser *websocket.Conn, f *Filter, record func(Record) error) error {
-	agent.SetReadLimit(MaxCommand)
+func Relay(ctx context.Context, agent Agent, browser *websocket.Conn, f *Filter, j Journal, fence *Fence) error {
 	browser.SetReadLimit(-1) // streamed, never held (a screenshot can be large)
+	defer fence.Close()
+	if !fence.Cut(func() { _ = browser.CloseNow() }) {
+		return errFenced
+	}
 
-	r := &relay{agent: agent, browser: browser, filter: f, record: record}
+	r := &relay{agent: agent, browser: browser, filter: f, journal: j, fence: fence}
 	// Not ctx: a WebSocket whose read is cancelled is torn down without a close frame, and the agent would never
 	// learn the reason.
 	open := context.WithoutCancel(ctx)
@@ -43,23 +72,22 @@ func Relay(ctx context.Context, agent, browser *websocket.Conn, f *Filter, recor
 	case err = <-errs:
 	case <-ctx.Done():
 	}
-	_ = browser.CloseNow() // first: it ends a send that holds the lock
-	r.mu.Lock()
-	r.ended = true
-	r.mu.Unlock()
+	fence.Close() // it closes the browser's connection first, which ends a send that waits
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
 	}
 	return err
 }
 
-type relay struct {
-	agent, browser *websocket.Conn
-	filter         *Filter
-	record         func(Record) error
+// errFenced ends a relay whose fence was closed.
+var errFenced = errors.New("cdp: the fence is closed")
 
-	mu    sync.Mutex // held while a command is recorded and sent
-	ended bool
+type relay struct {
+	agent   Agent
+	browser *websocket.Conn
+	filter  *Filter
+	journal Journal
+	fence   *Fence
 }
 
 func (r *relay) commands(ctx context.Context) error {
@@ -86,20 +114,21 @@ func (r *relay) commands(ctx context.Context) error {
 	}
 }
 
-// pass records a command and sends it, unless the relay has ended.
+// pass writes a command down and sends it, unless the fence is closed by then.
 func (r *relay) pass(ctx context.Context, c command) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.ended {
-		return errors.New("cdp: the relay has ended")
-	}
-	if err := r.record(c.Record); err != nil {
+	n, err := r.journal.Command(c.Record)
+	if err != nil {
 		return err
 	}
 	if c.Blocked {
 		return nil
 	}
-	return r.browser.Write(ctx, websocket.MessageText, c.forward)
+	sent, err := r.fence.Pass(func() error { return r.browser.Write(ctx, websocket.MessageText, c.forward) })
+	if !sent {
+		_ = r.journal.Unsent(n) // after an error the session's journal ends, which says enough
+		return errFenced
+	}
+	return err
 }
 
 // events streams what the browser sends to the agent.

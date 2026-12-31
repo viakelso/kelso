@@ -65,7 +65,7 @@ func opCategoriesOf(cons []core.PermissionConnection) OpIndex {
 		for _, d := range c.Ops {
 			m[d.Op.ID] = OpCategories{Own: d.Op.Categories()}
 		}
-		out[c.Connection.Label] = m
+		out[entryKey(c.Connection)] = m
 	}
 	return out
 }
@@ -316,7 +316,7 @@ func permissionsView(v core.PolicyVersion, doc *Document, cons []core.Permission
 		return core.PermissionsView{}, kelso.Wrap(problem.Internal, err, "")
 	}
 	out := core.PermissionsView{Version: v.Version, ETag: v.ETag, Settings: raw,
-		Shortcut: shortcutOrCustom(perms.CategoryPermissions, perms.ConfirmBy, perms.sendAsYou("")), Steering: perms.steering(""),
+		Shortcut: shortcutOrCustom(perms.CategoryPermissions, perms.ConfirmBy, perms.reach(""), perms.sendAsYou("")), Steering: perms.steering(""),
 		SendAsYou: perms.sendAsYou(""), PermissionReach: perms.reach(""), Services: []core.PermissionService{}, Rules: documentRules(doc)}
 	byLabel := consByLabel(cons)
 	cats := opCategoriesOf(cons)
@@ -333,7 +333,7 @@ func permissionsView(v core.PolicyVersion, doc *Document, cons []core.Permission
 			*eff.ptr(c) = perms.effective(label, c)
 			ps.Permissions[c] = eff.Get(c)
 		}
-		ps.Shortcut = shortcutOrCustom(eff, perms.confirmBy(label), perms.sendAsYou(label))
+		ps.Shortcut = shortcutOrCustom(eff, perms.confirmBy(label), perms.reach(label), perms.sendAsYou(label))
 		ids := make([]string, 0, len(svc.Ops))
 		for id := range svc.Ops {
 			ids = append(ids, id)
@@ -373,9 +373,9 @@ func strictestOf(p *Permissions, label string, cats []string) core.Outcome {
 	return out
 }
 
-// shortcutOrCustom names the shortcut the four permissions, confirm_by and "Send as you" match, or custom.
-func shortcutOrCustom(cp CategoryPermissions, cb *ConfirmBy, sendAsYou core.Outcome) string {
-	if s := MatchShortcut(cp, cb); s != "" && sendAsYou == sendAsYouOf(cp) {
+// shortcutOrCustom names the shortcut the four permissions, confirm_by, their reach and "Send as you" match, or custom.
+func shortcutOrCustom(cp CategoryPermissions, cb *ConfirmBy, reach core.PermissionReach, sendAsYou core.Outcome) string {
+	if s := MatchShortcut(cp, cb, reach); s != "" && sendAsYou == sendAsYouOf(cp) {
 		return s
 	}
 	return ShortcutCustom
@@ -397,7 +397,7 @@ func confirmByMap(cb *ConfirmBy) map[string][]string {
 func consByLabel(cons []core.PermissionConnection) map[string]core.PermissionConnection {
 	out := map[string]core.PermissionConnection{}
 	for _, c := range cons {
-		out[c.Connection.Label] = c
+		out[entryKey(c.Connection)] = c
 	}
 	return out
 }
@@ -449,7 +449,7 @@ func permissionsPreview(prev, doc *Document, p *Policy, cons []core.PermissionCo
 	}
 	out := core.PermissionsPreview{
 		Summary:  permissionsSummary(locale, perms.CategoryPermissions, own),
-		Shortcut: shortcutOrCustom(perms.CategoryPermissions, perms.ConfirmBy, perms.sendAsYou("")), Steering: perms.steering(""),
+		Shortcut: shortcutOrCustom(perms.CategoryPermissions, perms.ConfirmBy, perms.reach(""), perms.sendAsYou("")), Steering: perms.steering(""),
 		SendAsYou: categoryEntry(locale, CategorySendAsYou, perms.sendAsYou("")), Widening: len(reasons) > 0,
 		WideningReasons: reasons, Settings: raw, Services: []core.PermissionServicePreview{},
 	}
@@ -464,7 +464,7 @@ func permissionsPreview(prev, doc *Document, p *Policy, cons []core.PermissionCo
 			*eff.ptr(c) = perms.effective(label, c)
 		}
 		sp := core.PermissionServicePreview{Connection: label, Own: isOwn,
-			Shortcut: shortcutOrCustom(eff, perms.confirmBy(label), perms.sendAsYou(label)), Steering: perms.steering(label),
+			Shortcut: shortcutOrCustom(eff, perms.confirmBy(label), perms.reach(label), perms.sendAsYou(label)), Steering: perms.steering(label),
 			SendAsYou: perms.sendAsYou(label)}
 		con, known := byLabel[label]
 		if known {
@@ -476,9 +476,7 @@ func permissionsPreview(prev, doc *Document, p *Policy, cons []core.PermissionCo
 			sp.Categories = append(sp.Categories, categoryEntry(locale, c, eff.Get(c)))
 		}
 		if known {
-			ref := con.Connection
-			ref.Label = label
-			for _, a := range connectionActions(p, ref, con.Ops, locale) {
+			for _, a := range connectionActions(p, con.Connection, con.Ops, locale) {
 				i := idx[a.Categories[len(a.Categories)-1]] // listed under its strictest category, which decides
 				sp.Categories[i].Actions = append(sp.Categories[i].Actions, a)
 			}

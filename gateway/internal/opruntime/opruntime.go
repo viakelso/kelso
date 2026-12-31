@@ -50,6 +50,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/aead"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/tlog"
@@ -815,11 +816,12 @@ func sentNothing(r *brokerv1.ExecResult, mcp bool) bool {
 	}
 	switch r.GetRefusal() {
 	case grant.RefusalGrantInvalid, grant.RefusalUnknownKid, grant.RefusalWrongAudience, grant.RefusalGrantExpired,
-		grant.RefusalConnectionUnknown, grant.RefusalStoreUnavailable, grant.RefusalCeilingDenied, grant.RefusalLocalOnly,
+		grant.RefusalConnectionUnknown, grant.RefusalCeilingDenied, grant.RefusalLocalOnly,
 		grant.RefusalRequestMismatch, grant.RefusalXferMismatch, grant.RefusalChangeRequired, grant.RefusalStateMismatch,
 		grant.RefusalEvidenceUnsupported, "sender_not_allowed":
 		return true
 	case grant.RefusalFenceViolation, grant.RefusalSSRFBlocked, grant.RefusalCredentialMissing, grant.RefusalCredentialMoved,
+		grant.RefusalUseNotPermitted, grant.RefusalStoreUnavailable,
 		grant.RefusalOAuthRefreshRejected, grant.RefusalOAuthClientRejected, grant.RefusalConflict:
 		return !mcp
 	}
@@ -1089,7 +1091,8 @@ const DefaultRateRetry = time.Second
 func refusal(code string) error {
 	switch code {
 	case grant.RefusalStoreUnavailable:
-		return &kelso.Error{Code: problem.BrokerStoreUnavailable, Refusal: code}
+		return &kelso.Error{Code: problem.BrokerStoreUnavailable, Refusal: code,
+			Detail: "the broker can't read its store or its list of products; whoever runs kelso has to look at the broker's host"}
 	case grant.RefusalDefinitionChanged:
 		return &kelso.Error{Code: problem.DefinitionChanged, Refusal: code,
 			Detail: "the tool's definition changed since it was pinned; an admin must review it"}
@@ -1099,6 +1102,8 @@ func refusal(code string) error {
 	case grant.RefusalCredentialMoved:
 		return &kelso.Error{Code: problem.BrokerRefused, Refusal: code, Detail: "the connection now goes to a server its " +
 			"credential wasn't entered for: an admin enters it again (kelso connections credential)"}
+	case grant.RefusalUseNotPermitted:
+		return notPermitted("")
 	case grant.RefusalRateLimited:
 		// An older broker sends no wait with some of its rate refusals: rate_limited always carries one.
 		return &kelso.Error{Code: problem.RateLimited, Refusal: code, RetryAfter: DefaultRateRetry}
@@ -1125,7 +1130,36 @@ func refusalOf(r *brokerv1.ExecResult) error {
 			return &kelso.Error{Code: problem.BrokerRefused, Refusal: r.GetRefusal(), Detail: nothingWasSent + d}
 		}
 	}
+	if r.GetRefusal() == grant.RefusalUseNotPermitted {
+		return notPermitted(appuse.Reason(r.GetRefusalDetail()))
+	}
 	return refusal(r.GetRefusal())
+}
+
+// whoChanges says for each reason who can change it (40 Where it is decided). No sentence names another product or its app.
+var whoChanges = map[appuse.Reason]string{
+	appuse.NotAuthorizedForConsumer: "nobody agreed to this use of the connection's account, or they withdrew it; " +
+		"whoever may reconnect the account can agree again by signing in, or by entering its token again, or connect the account " +
+		"separately for this use; if neither helps, whoever runs kelso has to look at it",
+	appuse.ScopesNotAgreed: "the service gave this connection more rights than were agreed to for this use, as it does after an earlier " +
+		"sign-in, and this needs them or doesn't say what it needs; signing in again doesn't change that, but operations " +
+		"within what was agreed to work",
+	appuse.SharedAppOutsideProduct: "the app behind this connection is shared, and this use of it isn't permitted; whoever runs kelso can permit it",
+	appuse.AppOfAnotherProduct: "the app behind this connection belongs to another product; whoever runs kelso may permit it, " +
+		"or the account is connected through another app",
+	appuse.AppNotVerified:   "the app that this connection was signed in with isn't known; whoever may reconnect the account signs in again",
+	appuse.OwnAppNotStated:  "an owner has to state that the app behind this connection is their own",
+	appuse.AppNotAuthorized: "this isn't enabled for the app behind this connection; whoever runs kelso can enable it",
+}
+
+// notPermitted is the broker's refusal to use a connection's credential. A reason that this gateway doesn't know isn't passed
+// on: it is the broker's text.
+func notPermitted(why appuse.Reason) error {
+	d, ok := whoChanges[why]
+	if !ok {
+		d, why = "the broker doesn't permit this use of the connection's account", ""
+	}
+	return &kelso.Error{Code: problem.UseNotPermitted, Refusal: grant.RefusalUseNotPermitted, Reason: string(why), Detail: d}
 }
 
 func (c *runCtx) sign(slot string, rh []byte) ([]byte, []byte, error) {
@@ -1260,11 +1294,12 @@ func (c *runCtx) SealCursor(plaintext, aad []byte) ([]byte, error) {
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "cursor key")
 	}
-	sealed, err := aead.SealWithKey(key, plaintext, cursorAAD(v, aad))
+	head := readHead(c.call.Read)
+	sealed, err := aead.SealWithKey(key, plaintext, cursorAAD(v, head, aad))
 	if err != nil {
 		return nil, err
 	}
-	return append(binary.BigEndian.AppendUint32(nil, v), sealed...), nil
+	return append(binary.BigEndian.AppendUint32(head, v), sealed...), nil
 }
 
 // OpenCursor implements kit.CursorSealer: it opens a cursor under the version it names, while that version still
@@ -1273,6 +1308,7 @@ func (c *runCtx) OpenCursor(sealed, aad []byte) ([]byte, error) {
 	if c.rt.cfg.Cursors == nil {
 		return nil, kelso.New(problem.CursorInvalid, "no cursor key")
 	}
+	head, sealed := cutReadHead(sealed)
 	if len(sealed) < 4 {
 		return nil, kelso.New(problem.CursorInvalid, "")
 	}
@@ -1281,12 +1317,17 @@ func (c *runCtx) OpenCursor(sealed, aad []byte) ([]byte, error) {
 	if err != nil {
 		return nil, kelso.Wrap(problem.CursorInvalid, err, "cursor key")
 	}
-	return aead.OpenWithKey(key, sealed[4:], cursorAAD(v, aad))
+	return aead.OpenWithKey(key, sealed[4:], cursorAAD(v, head, aad))
 }
 
-// cursorAAD binds the cursor key's version to the connector's associated data.
-func cursorAAD(v uint32, aad []byte) []byte {
-	return append(binary.BigEndian.AppendUint32([]byte("kelso-cursor-v2\x00"), v), aad...)
+// cursorAAD binds the cursor key's version, and the approval a long read's cursor names, to the connector's associated
+// data.
+func cursorAAD(v uint32, head, aad []byte) []byte {
+	b := []byte("kelso-cursor-v2\x00")
+	if len(head) > 0 {
+		b = append([]byte("kelso-cursor-read-v1\x00"), head...)
+	}
+	return append(binary.BigEndian.AppendUint32(b, v), aad...)
 }
 
 func protoHeaders(h http.Header) []*brokerv1.Header {

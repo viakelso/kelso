@@ -10,6 +10,7 @@ const messages: Record<string, string> = {
   conflict: "Someone changed this in the meantime. Reload and try again.",
   broker_unavailable: "The broker is not connected right now.",
   broker_refused: "The broker refused the change.",
+  use_not_permitted: "This use of the connection isn't permitted.",
   broker_upgrade_needed: "The broker needs an upgrade for this connector version.",
   approval_expired: "The approval has expired.",
   approval_closed: "The approval is already decided.",
@@ -44,7 +45,7 @@ const refusals: Record<string, string> = {
   change_required: "the broker holds no matching change; try again",
   local_only: "this is done only on the broker host",
   app_secret_local_only: "the OAuth app secret is set only on the broker host",
-  widening_requires_local: "widening is done only on the broker host",
+  widening_requires_local: "only the broker host may allow this much",
   store_unavailable: "the broker's store is unavailable; check the broker host",
   connection_unknown: "the broker doesn't know this connection",
   ceiling_denied: "the connection's ceiling doesn't allow it",
@@ -65,10 +66,10 @@ export function describe(e: unknown): string {
   if (e instanceof ApiError) {
     // A conflict with a detail says what is in the way (a label in use, a pending connection), not a race, unless the
     // detail is about If-Match: then loading the page again is the cure. A transient failure with a detail says what to
-    // wait for (a new passkey the audit log hasn't recorded yet).
-    const said = ((e.code === "conflict" && !e.problem?.detail?.startsWith("If-Match ")) || e.code === "transient") && e.problem?.detail ? `${e.problem.detail.charAt(0).toUpperCase()}${e.problem.detail.slice(1).replace(/\.?$/, ".")}` : undefined;
+    // wait for (a new passkey the audit log hasn't recorded yet), and a stale change set's what changed and what to do now.
+    const said = ((e.code === "conflict" && !e.problem?.detail?.startsWith("If-Match ")) || e.code === "transient" || e.code === "change_set_stale") && e.problem?.detail ? `${e.problem.detail.charAt(0).toUpperCase()}${e.problem.detail.slice(1).replace(/\.?$/, ".")}` : undefined;
     const base = said ?? messages[e.code] ?? e.problem?.title ?? `The gateway answered ${e.status}.`;
-    const refusal = e.problem?.refusal;
+    const refusal = e.problem?.refusal === e.code ? undefined : e.problem?.refusal;
     // A server the broker couldn't reach, or one the credential wasn't entered for: the broker's detail already says which and how, so it is the explanation,
     // and the code is named once. A credential action's detail starts "The broker could not reach"; a mail op's says
     // nothing was sent.
@@ -82,6 +83,7 @@ export function describe(e: unknown): string {
     // An invalid input's detail names the field; a broker refusal's may say what to do (account_pinned_elsewhere: which
     // connection holds the account and how to free it).
     const detail = e.problem?.detail && !e.problem?.errors?.length && (e.code === "invalid_input" || e.code === "broker_refused") && e.problem.detail !== refusal ? ` ${e.problem.detail}` : "";
+    if (e.code === "use_not_permitted" && d) return `${base} ${d.charAt(0).toUpperCase()}${d.slice(1)}.`; // who can change it
     const fields = e.problem?.errors?.length ? ` ${e.problem.errors.map((x) => `${x.path}: ${x.message}`).join("; ")}` : "";
     return `${explained ?? base}${extra}${detail}${fields}`;
   }

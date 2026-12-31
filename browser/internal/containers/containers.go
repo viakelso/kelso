@@ -55,6 +55,12 @@ type Config struct {
 	Image string
 	// Dir is where the sockets are. Short: a socket's path has at most 107 bytes.
 	Dir string
+	// SocketVolume is the Docker volume that is mounted at Dir, when this process runs in a container itself. Docker looks
+	// for the source of a bind mount on its own machine, where Dir isn't, so the sessions then get their part of the volume
+	// by its sub-path. Empty: Dir is a folder of the machine that runs Docker.
+	SocketVolume string
+	// WriteTime is how long a browser that is stopped gets to write its profile. Zero: 5 seconds.
+	WriteTime time.Duration
 	// Memory is the limit of one browser, in bytes. Its transfer folder has 512 MB of its own.
 	Memory int64
 	// View is where viewers connect for the picture. Whoever accepts them there passes them on to the Picture door.
@@ -86,12 +92,16 @@ var _ backend.Backend = (*Backend)(nil)
 var (
 	nameRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 	profileRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	volumeRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`) // what Docker takes, without a comma for --mount
 )
 
 // Open removes what an earlier run left behind, except profiles, and finds out whether Chromium's sandbox works here.
 func Open(ctx context.Context, cfg Config) (*Backend, error) {
 	if !nameRE.MatchString(cfg.Name) || cfg.Image == "" || !filepath.IsAbs(cfg.Dir) || cfg.Memory <= 0 || !cfg.View.IsValid() || cfg.View.Port() == 0 {
 		return nil, errors.New("containers: needs a name, an image, an absolute directory, a memory limit and an address for viewers")
+	}
+	if cfg.SocketVolume != "" && !volumeRE.MatchString(cfg.SocketVolume) {
+		return nil, errors.New("containers: not the name of a volume")
 	}
 	version, err := docker(ctx, "version", "-f", "{{.Server.Version}}")
 	if err != nil {
@@ -166,6 +176,15 @@ else echo neither; tail -c 4000 "$said"; fi`
 
 // Sandbox implements backend.Backend.
 func (b *Backend) Sandbox() bool { return b.sandbox }
+
+// writeTime is Config.WriteTime or its default. Chromium keeps new cookies in memory for up to half a minute, so a sign-in
+// just before the end would be lost without it.
+func (b *Backend) writeTime() time.Duration {
+	if b.cfg.WriteTime > 0 {
+		return b.cfg.WriteTime
+	}
+	return 5 * time.Second
+}
 
 func (b *Backend) seccomp() string { return filepath.Join(b.sockets(), "seccomp.json") }
 func (b *Backend) sockets() string { return filepath.Join(b.cfg.Dir, b.cfg.Name) }

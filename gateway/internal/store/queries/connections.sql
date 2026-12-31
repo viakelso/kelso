@@ -86,8 +86,9 @@ WHERE c.workspace_id = @workspace_id AND c.status IN ('disabled', 'removed') AND
   AND NOT kelso_deleted_at_broker(c.absent_run, c.absent_revision, c.record_run, c.record_revision)
   AND c.updated_at <= @before AND b.id = ANY(@brokers::text[]) AND c.id > @after::text
   AND NOT (c.end_stop IS NOT NULL AND c.end_stop = c.stops AND c.stops_confirmed = c.stops - 1
-           AND EXISTS (SELECT 1 FROM kept_items k
-                       WHERE k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL))
+           AND (EXISTS (SELECT 1 FROM kept_items k
+                        WHERE k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL)
+                OR kelso_browsers_left(c.workspace_id, c.id, now())))
 ORDER BY c.id LIMIT @lim;
 
 -- name: ConnectionStopConfirmed :execrows

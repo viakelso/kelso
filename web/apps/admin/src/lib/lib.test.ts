@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
@@ -87,6 +89,16 @@ describe("errors", () => {
     expect(describeError(bare)).toBe("Someone changed this in the meantime. Reload and try again.");
     const race = new ApiError(409, { type: "about:blank", title: "Conflict", status: 409, code: "conflict", detail: "If-Match does not match the active policy version" } as Schemas["Problem"]);
     expect(describeError(race)).toBe("Someone changed this in the meantime. Reload and try again.");
+    // The page knows a race by the gateway's own words: reworded there, they would be shown as they are.
+    const gateway = readFileSync(new URL("../../../../../gateway/internal/policy/store.go", import.meta.url), "utf8");
+    expect(gateway).toContain(`kelso.New(problem.Conflict, "${race.problem!.detail}")`);
+  });
+
+  it("says why a change set can't be undone and what to do now", () => {
+    const detail = "nothing was undone: the record of the policy changes has a gap, so it can't be said what else the undo would take back. " +
+      "Before setup mode policy version 3 was active: activate it on the Policy page or with kelso policy activate 3";
+    const e = new ApiError(409, { type: "about:blank", title: "Change set stale", status: 409, code: "change_set_stale", detail } as Schemas["Problem"]);
+    expect(describeError(e)).toBe(`N${detail.slice(1)}.`);
   });
 
   it("says what a transient failure with a detail waits for", () => {
@@ -97,6 +109,16 @@ describe("errors", () => {
   it("adds what to do to a pinned-account refusal: the gateway names the connection that holds it", () => {
     const e = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "account_pinned_elsewhere", detail: "Held by work-github (con_x); remove that connection first." } as Schemas["Problem"]);
     expect(describeError(e)).toBe("The broker refused the change: that account is already connected on another connection of this broker (account_pinned_elsewhere). Held by work-github (con_x); remove that connection first.");
+  });
+
+  it("shows the gateway's way out when a connection was opened before it had an account", () => {
+    const e = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "widening_requires_local", detail: "This connection has no account yet. Connect the account on the broker's host: kelso-broker oauth start --connection con_x." } as Schemas["Problem"]);
+    expect(describeError(e)).toBe("The broker refused the change: only the broker host may allow this much (widening_requires_local). This connection has no account yet. Connect the account on the broker's host: kelso-broker oauth start --connection con_x.");
+  });
+
+  it("says who can change a use that isn't permitted, and the code not at all", () => {
+    const e = new ApiError(403, { type: "about:blank", title: "Use not permitted", status: 403, code: "use_not_permitted", refusal: "use_not_permitted", reason: "app_not_verified", detail: "whoever may reconnect the account signs in again" } as Schemas["Problem"]);
+    expect(describeError(e)).toBe("This use of the connection isn't permitted. Whoever may reconnect the account signs in again.");
   });
 
   it("names the server a credential's check couldn't reach: the network, not the password", () => {
@@ -140,6 +162,14 @@ describe("oauth outcome", () => {
     expect(describeOutcome({ result: "error", reason: "internal" }).retry).toBe(false);
     expect(describeOutcome({ result: "error", reason: "made_up" }).detail).toBe("The gateway could not finish the sign-in. (made_up)");
   });
+  it("says that the broker couldn't reach the service, and which server only from the gateway's record", () => {
+    const o = flowOutcome({ status: "done", result: "refused", reason: "endpoint_unreachable", detail: "https://auth.fakes.test: connection refused" })!;
+    expect(describeOutcome(o).title).toBe("The broker couldn't reach the service");
+    expect(describeOutcome(o).detail).toContain("could not reach https://auth.fakes.test: connection refused. This is the network of the broker's host");
+    const fromAddress = outcomeOf(new URLSearchParams("result=refused&reason=endpoint_unreachable&detail=evil"))!;
+    expect(describeOutcome(fromAddress).detail).toContain("could not reach the service; its log names the server. ");
+    expect(describeOutcome(fromAddress).detail).not.toContain("evil");
+  });
   it("takes the gateway's record of a sign-in only when it is done, with codes only", () => {
     expect(flowOutcome({ status: "done", result: "denied", reason: "redirect_uri_mismatch" })).toEqual({ result: "denied", reason: "redirect_uri_mismatch" });
     expect(flowOutcome({ status: "done", result: "connected" })).toEqual({ result: "connected" });
@@ -171,8 +201,8 @@ describe("permission shortcuts", () => {
     for (const p of presets) {
       expect(presetOutcomes[p].read).toBe("allow");
       expect(["ask_person", "deny", "allow"]).toContain(presetOutcomes[p].high_risk);
-      // No shortcut allows an explicit op.
-      expect(presetOutcomes[p].explicit).toBe("needs_rule");
+      // Full access alone allows an explicit op.
+      expect(presetOutcomes[p].explicit).toBe(p === "full-access" ? "allow" : "needs_rule");
     }
     expect(presetOutcomes["trusted-writes"].write).toBe("allow");
     expect(presetOutcomes["trusted-writes"].outward).toBe("ask");

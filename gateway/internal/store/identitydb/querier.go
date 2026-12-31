@@ -57,6 +57,8 @@ type Querier interface {
 	EndSessionGrants(ctx context.Context, now time.Time, reason string, accountID string, workspaceID string) (int64, error)
 	// The sign-ins with a passkey that RemoveWorkspacePasskeys removes: what they rested on is gone.
 	EndSessionsOfWorkspacePasskeys(ctx context.Context, workspaceID string) (int64, error)
+	// Ends every sign-in to the workspace.
+	EndWorkspaceGrants(ctx context.Context, now time.Time, workspaceID string) (int64, error)
 	// An audit entry for workspace_id's log, written in the transaction of the change it records;
 	// passkey_id names the passkey a passkey.registered entry introduces.
 	EnqueueAuditEntry(ctx context.Context, workspaceID string, entry json.RawMessage, passkeyID *string, now time.Time) (int64, error)
@@ -79,6 +81,7 @@ type Querier interface {
 	// Managed workspaces (37 The ceiling and the stop): what the live check asks this side.
 	// Everything the live check needs from this side, in one statement: app, stop, state and ceiling are of one moment, and so
 	// is the sum of the stops. Always one row; app_id is empty when no app runs the workspace. act_kids are the act keys that work.
+	// removing and final are of the deletion's record, which an ordinary workspace has too.
 	GetManagedStanding(ctx context.Context, workspaceID string) (GetManagedStandingRow, error)
 	GetManagingApp(ctx context.Context, id string) (ManagingApp, error)
 	// Every change of an app or its keys holds this row, so two at once can't add a third key or both see the old ceiling.
@@ -129,12 +132,16 @@ type Querier interface {
 	// audit outbox (PasskeyRegistrationPending).
 	ListReachingPasskeys(ctx context.Context, accountID string, workspaceID string) ([]AccountPasskey, error)
 	// The records of workspaces that are deleted (11 Deletion and crypto-shredding). Only the schema's functions change them.
-	// The deletions that aren't finished, oldest first, and the time by which their times count.
+	// The deletions, and the restores, that aren't finished, oldest first, and the time by which their times count.
 	ListWorkspaceRemovals(ctx context.Context) ([]ListWorkspaceRemovalsRow, error)
 	LiveGatewayLeases(ctx context.Context) ([]string, error)
 	// Locks the account's row for the transaction: removals of its passkeys run one at a time, so two at once can't
 	// take the last one.
 	LockAccount(ctx context.Context, id string) (string, error)
+	// A managed workspace is in deletion as its record says. An app's own deletion becomes the operator's when they order it too,
+	// never the other way round: only the operator then restores it. What the row says of an earlier deletion counts for nothing.
+	ManagedDeleting(ctx context.Context, workspaceID string, generation int64) (int64, error)
+	ManagedRestored(ctx context.Context, workspaceID string, generation int64) (int64, error)
 	// An app's workspaces that still have rows, by id, after a cursor.
 	ManagedWorkspacesOf(ctx context.Context, appID string, after string, lim int32) ([]string, error)
 	// Team core, identity side (29 Membership, Leaving): the membership index rows the team
@@ -176,8 +183,17 @@ type Querier interface {
 	RecordAccountPasskeyUse(ctx context.Context, signCount int64, backupState bool, now time.Time, iD string) (string, error)
 	// A delivery that failed; it is tried again later.
 	RecordAuditOutboxFailure(ctx context.Context, lastError *string, iD int64) error
+	// Whether the workspace is closed at the generation. After RemovalHold it stays so until the transaction ends.
+	RemovalClosedAt(ctx context.Context, workspaceID string, generation int64) (bool, error)
+	// Holds the record as it is until the transaction ends. It comes first: the state of a managed workspace follows the record, and
+	// its table has no trigger that would do this.
+	RemovalHold(ctx context.Context, workspaceID string) error
 	// Whether the workspace is sealed at the generation, which it then stays.
 	RemovalSealed(ctx context.Context, workspaceID string, generation int64) (bool, error)
+	// What beginning a deletion or restoring the workspace starts from. Always one row; generation is 0 without a record, and app_id
+	// empty when no app runs the workspace. by_operator: the operator ordered this deletion, first or later. The record says so and
+	// not the managed workspace's row, which can still be as an earlier deletion left it. reopening: a restore isn't finished.
+	RemovalStanding(ctx context.Context, workspaceID string) (RemovalStandingRow, error)
 	RemoveAccountPasskey(ctx context.Context, now time.Time, iD string, accountID string) (int64, error)
 	// Recovery: every passkey of the account stops working.
 	RemoveAccountPasskeys(ctx context.Context, now time.Time, accountID string) (int64, error)
@@ -188,6 +204,8 @@ type Querier interface {
 	RemoveSessionGrants(ctx context.Context, workspaceID string) (int64, error)
 	// The passkeys the workspace's own provider vouched for: they admit to no other workspace.
 	RemoveWorkspacePasskeys(ctx context.Context, workspaceID string) (int64, error)
+	// Whether the deletion that a restore at this generation has just lifted was the operator's.
+	RestoredFromOperator(ctx context.Context, generation *int64, workspaceID string) (bool, error)
 	RetireManagingAppKey(ctx context.Context, now time.Time, appID string, kid string) (int64, error)
 	// Ends one session and its grants; returns how many sessions ended (0 or 1).
 	RevokeAccountSession(ctx context.Context, now time.Time, iD string, reason string) (int64, error)

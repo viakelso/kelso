@@ -164,63 +164,175 @@ func TestGroupsUrgentPollKeepsAFloor(t *testing.T) {
 	}
 }
 
+// Connections that share a limit share it for polls, which count everybody's calls. Each one's calls have a budget of
+// their own.
 func TestGroupsShare(t *testing.T) {
 	g := ceiling.NewGroups()
-	m := groupManifest()
+	m := groupManifest() // burst 10, 5 of them kept for calls
 	g.Share("con_a", "app")
 	g.Share("con_b", "app")
-	for range 5 {
-		_ = g.Call("con_a", m, "core", t0)
-		_ = g.Call("con_b", m, "core", t0)
+	for i := range 10 {
+		if err := g.Call("con_a", m, "core", t0); err != nil {
+			t.Fatalf("call %d of con_a: %v", i, err)
+		}
+	}
+	if ok, wait := g.Poll("con_b", m, "core", 1, false, t0); ok || wait != 6*time.Second {
+		t.Fatalf("a poll of con_b beside con_a's calls: %v %v", ok, wait)
+	}
+	for i := range 10 {
+		if err := g.Call("con_b", m, "core", t0); err != nil {
+			t.Fatalf("call %d of con_b was refused for con_a's: %v", i, err)
+		}
 	}
 	if err := g.Call("con_b", m, "core", t0); err == nil {
-		t.Fatal("connections sharing an app's budget each got the whole burst")
+		t.Fatal("con_b's own budget didn't end")
+	}
+	// Alone again, a poll has only its own connection's budget to go by.
+	now := t0.Add(6 * time.Second)
+	if ok, _ := g.Poll("con_a", m, "core", 1, false, now); !ok {
+		t.Fatal("a poll of con_a found no room 6 s later")
+	}
+	if ok, _ := g.Poll("con_b", m, "core", 1, false, now); ok {
+		t.Fatal("con_a's poll didn't count for con_b")
 	}
 	g.Share("con_b", "")
-	if err := g.Call("con_b", m, "core", t0); err != nil {
-		t.Fatalf("own budget again: %v", err)
+	if ok, _ := g.Poll("con_b", m, "core", 1, false, now); !ok {
+		t.Fatal("con_b still waits for con_a after it left")
 	}
 }
 
-// TestGroupsShareCarriesTheConnectionsBudget: what a connection took from its own budget before it started sharing
-// (its stream's hello came later) counts against the shared one, whether that one is new or already in use: joining
-// never hands out a fresh burst.
+// What a connection took before it started sharing counts against the shared budget, whether that one is new or already in
+// use: joining never hands out a fresh burst.
 func TestGroupsShareCarriesTheConnectionsBudget(t *testing.T) {
 	g := ceiling.NewGroups()
 	m := groupManifest()
-	for range 8 { // a takes 8 of its burst of 10 alone
-		if err := g.Call("con_a", m, "core", t0); err != nil {
-			t.Fatal(err)
+	calls := func(con string, n int) {
+		t.Helper()
+		for range n {
+			if err := g.Call(con, m, "core", t0); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
-	g.Share("con_a", "app") // the shared budget starts as a's: 2 left
-	for range 2 {
-		if err := g.Call("con_a", m, "core", t0); err != nil {
-			t.Fatal(err)
-		}
+	calls("con_a", 3)
+	g.Share("con_a", "app") // new: 7 left, 2 of them for polls
+	g.Share("con_c", "app")
+	if ok, wait := g.Poll("con_c", m, "core", 3, false, t0); ok || wait != time.Second {
+		t.Fatalf("a poll of 3 with 2 left: %v %v", ok, wait)
 	}
-	if err := g.Call("con_a", m, "core", t0); err == nil {
-		t.Fatal("sharing handed out a fresh burst")
+	calls("con_b", 4)
+	g.Share("con_b", "app") // in use: 3 left
+	g.Share("con_b", "app") // changes nothing
+	if ok, wait := g.Poll("con_c", m, "core", 1, false, t0); ok || wait != 3*time.Second {
+		t.Fatalf("a poll of 1 with 3 left: %v %v", ok, wait)
 	}
+}
 
-	// b took 4 of its own, then joins the app: the shared budget (empty) is charged b's 4 and refills from there.
-	for range 4 {
-		if err := g.Call("con_b", m, "core", t0); err != nil {
-			t.Fatal(err)
+// Two connections of one GitHub user for an hour: an agent on one makes two calls a second and its watches ask for more
+// than there is, a person on the other makes a call every 30 seconds. None of the person's calls is refused.
+func TestABusyConnectionDoesNotRefuseAnothersCalls(t *testing.T) {
+	var m manifest.Manifest
+	mf, err := manifests.Get("github", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(mf.JSON, &m); err != nil {
+		t.Fatal(err)
+	}
+	const group = "core"
+	if _, ok := m.RateGroups[group]; !ok {
+		t.Fatalf("no group %q", group)
+	}
+	g := ceiling.NewGroups()
+	g.Share("agent", "user")
+	g.Share("person", "user")
+	agent, polls := 0, 0
+	for s := range 3600 {
+		now := t0.Add(time.Duration(s) * time.Second)
+		for range 2 {
+			if g.Call("agent", &m, group, now) != nil {
+				agent++
+			}
+		}
+		if ok, _ := g.Poll("agent", &m, group, 3, true, now); ok {
+			polls++
+		}
+		if s%30 == 0 {
+			if err := g.Call("person", &m, group, now); err != nil {
+				t.Fatalf("the person's call after %d s: %v", s, err)
+			}
 		}
 	}
-	g.Share("con_b", "app")
-	now := t0.Add(5 * time.Second) // 5 refilled in all, less b's 4: 1 left
-	if err := g.Call("con_b", m, "core", now); err != nil {
-		t.Fatalf("the refilled request: %v", err)
+	if agent == 0 || polls == 0 {
+		t.Fatalf("%d of the agent's calls refused, %d polls: the limit was never reached", agent, polls)
 	}
-	if err := g.Call("con_a", m, "core", now); err == nil {
-		t.Fatal("b's own requests weren't charged to the app's budget")
+}
+
+// A call is refused exactly when it would be with no other connection beside it, whatever those do.
+func TestGroupsPropertyCallsDependOnTheirConnectionAlone(t *testing.T) {
+	for seed := range uint64(200) {
+		r := &splitmix{seed}
+		rg := manifest.RateGroup{RPS: 0.2 + r.Float64()*5, Burst: 1 + r.Float64()*30, PollShare: 0.1 + r.Float64()*0.9}
+		m := &manifest.Manifest{RateGroups: map[string]manifest.RateGroup{"g": rg}}
+		g, alone := ceiling.NewGroups(), ceiling.NewGroups()
+		g.Share("a", "app")
+		g.Share("b", "app")
+		now := t0
+		for range 400 {
+			now = now.Add(time.Duration(r.IntN(1500)) * time.Millisecond)
+			switch k := r.IntN(10); {
+			case k < 4:
+				hold := time.Duration(r.IntN(3)) * time.Second
+				got, err := g.CallWithin("a", m, "g", 1, "call", now, hold)
+				want, wantErr := alone.CallWithin("a", m, "g", 1, "call", now, hold)
+				if (err == nil) != (wantErr == nil) || got.Wait != want.Wait || ceiling.RetryAfter(err) != ceiling.RetryAfter(wantErr) {
+					t.Fatalf("seed %d: %v %v beside b, %v %v alone", seed, got.Wait, err, want.Wait, wantErr)
+				}
+				if got.Held() && r.IntN(2) == 0 {
+					got.Cancel()
+					want.Cancel()
+				}
+			case k < 7:
+				_ = g.Call("b", m, "g", now)
+			case k < 9:
+				_, _ = g.Poll("b", m, "g", float64(1+r.IntN(8)), k == 7, now)
+			default:
+				_ = g.Background("b", m, "g", 1, now)
+			}
+		}
 	}
-	// Sharing again with the same app changes nothing.
-	g.Share("con_b", "app")
-	if err := g.Call("con_a", m, "core", now); err == nil {
-		t.Fatal("sharing again carried again")
+}
+
+// Calls of other connections make a poll late, but not for good: at its cap, it gets what it waits for at the service's
+// rate. While it waits for others, it doesn't hold up the calls of its own connection.
+func TestGroupsSharedUrgentPollGetsItsTurn(t *testing.T) {
+	g, m := ceiling.NewGroups(), groupManifest() // one a second, burst 10
+	for _, con := range []string{"con_a", "con_b", "con_c"} {
+		g.Share(con, "app")
+	}
+	for range 10 {
+		_ = g.Call("con_b", m, "core", t0)
+	}
+	served := -1
+	for s := 0; s < 10 && served < 0; s++ {
+		now := t0.Add(time.Duration(s) * time.Second)
+		if ok, _ := g.Poll("con_a", m, "core", 3, true, now); ok {
+			served = s
+			break
+		}
+		for _, con := range []string{"con_b", "con_c"} {
+			_ = g.Call(con, m, "core", now)
+		}
+		if s < 2 {
+			for i := range 4 {
+				if err := g.Call("con_a", m, "core", now); err != nil {
+					t.Fatalf("second %d, call %d of con_a was refused for a poll that waits for others: %v", s, i, err)
+				}
+			}
+		}
+	}
+	if served != 3 {
+		t.Fatalf("an urgent poll of 3 was served after %d s, want 3", served)
 	}
 }
 

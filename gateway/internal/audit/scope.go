@@ -74,8 +74,8 @@ func (s shownEntry) each(drop func(map[string]any) bool) bool {
 // metadataKeys are the members of an entry shown on another member's personal connection.
 var metadataKeys = map[string]bool{
 	"v": true, "kind": true, "event": true, "time": true, "workspace": true, "seq": true,
-	"chain": true, "call": true, "session": true, "client_id": true, "connection": true, "connector": true,
-	"tier": true, "op": true, "approval": true, "status": true, "state": true, "outcome": true, "code": true,
+	"chain": true, "access": true, "call": true, "session": true, "client_id": true, "connection": true, "connector": true,
+	"tier": true, "op": true, "approval": true, "read_approval": true, "status": true, "state": true, "outcome": true, "code": true,
 	"unknown": true, // which of the ids and kinds a browser host named isn't known here
 }
 

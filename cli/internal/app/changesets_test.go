@@ -50,7 +50,7 @@ func TestProposeRecordsChanges(t *testing.T) {
 	h.tty = true
 	r = h.run("brokers", "join-token", "lab", "--propose")
 	h.tty = false
-	if r.code != 0 || !strings.Contains(r.err, "Recorded as item 2 of the proposal: POST /v1/admin/broker-groups/") {
+	if r.code != 0 || !strings.Contains(r.err, "Recorded as item 3 of the proposal: POST /v1/admin/broker-groups/") {
 		t.Fatalf("record (text): %d %s %s", r.code, r.out, r.err)
 	}
 	if fi, err := os.Stat(draft); err != nil || fi.Mode().Perm() != 0o600 {
@@ -121,7 +121,7 @@ func TestChangeSetDecisions(t *testing.T) {
 	r = h.run("admin", "change-sets", "show", id)
 	h.tty = false
 	if r.code != 0 || !strings.Contains(r.out, "Gateway's summary: 2 change(s)") || !strings.Contains(r.out, `words: "Two changes"`) ||
-		!strings.Contains(r.out, "1. POST /v1/admin/broker-groups/default/join-tokens") {
+		!strings.Contains(r.out, "2. POST /v1/admin/broker-groups/default/join-tokens") {
 		t.Fatalf("show: %d %s %s", r.code, r.out, r.err)
 	}
 	if r := h.run("admin", "change-sets", "show", "chs_bad"); r.code != 2 {
@@ -143,12 +143,30 @@ func TestChangeSetDecisions(t *testing.T) {
 	}
 
 	// Undo some items, with a touch.
-	r = h.run("admin", "change-sets", "undo", id, "--item", "1")
+	r = h.run("admin", "change-sets", "undo", id, "--item", "2") // the second one, as show and the page number it
 	if r.code != 0 || len(h.g.Sets.Undos) != 1 || (*h.g.Sets.Undos[0].Items)[0] != 1 {
 		t.Fatalf("undo: %d %s %s", r.code, r.out, r.err)
 	}
 	if r := h.run("admin", "change-sets", "undo", id, "--item", "x"); r.code != 2 {
 		t.Fatalf("bad item: %d %s", r.code, r.err)
+	}
+	if r := h.run("admin", "change-sets", "undo", id, "--item", "0"); r.code != 2 || !strings.Contains(r.err, "the first is 1") || len(h.g.Sets.Undos) != 1 {
+		t.Fatalf("item 0: %d %s", r.code, r.err)
+	}
+	// Changes of others that the undo would undo too are named before anybody touches a passkey.
+	set, who := h.g.Sets.Sets[id], "Ann"
+	set.Status, set.Items[0].Status, set.Items[0].Undo = "ended", "applied", "policy"
+	set.PolicyChangesByOthers = &[]gen.ChangeSetPolicyChange{{Version: 7, By: "usr_ann", Name: &who, At: time.Now()},
+		{Version: 8, By: "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: &who, At: time.Now()}} // the second by the caller
+	asked := len(h.g.StepUpRequests)
+	r = h.run("admin", "change-sets", "undo", id)
+	if r.code != 1 || !strings.Contains(r.err, "Ann (usr_ann) activated policy version 7 at ") ||
+		!strings.Contains(r.err, "you activated policy version 8 at ") || !strings.Contains(r.err, "--with-others") ||
+		len(h.g.StepUpRequests) != asked || len(h.g.Sets.Undos) != 1 {
+		t.Fatalf("undo over a change by others: %d %s %s", r.code, r.out, r.err)
+	}
+	if r = h.run("admin", "change-sets", "undo", id, "--with-others"); r.code != 0 || !strings.Contains(r.err, "Ann (usr_ann) activated") || len(h.g.Sets.Undos) != 2 || h.g.Sets.Undos[1].UndoOthers == nil {
+		t.Fatalf("undo with the changes of others: %d %s %s", r.code, r.out, r.err)
 	}
 
 	// Deny another set.
@@ -181,7 +199,7 @@ func TestChangeSetConfirmFailureExits(t *testing.T) {
 	e := r.errJSON(t)
 	msg, _ := e["message"].(string)
 	if r.code != 1 || e["code"] != "change_set_failed" || e["exit"] != float64(1) || e["detail"] != "conflict" ||
-		!strings.Contains(msg, "failed at item 1 (POST /v1/admin/broker-groups/default/join-tokens)") ||
+		!strings.Contains(msg, "failed at item 2 (POST /v1/admin/broker-groups/default/join-tokens)") ||
 		!strings.Contains(msg, "the policy changed beside the set") {
 		t.Fatalf("confirm --json: %d %s %s", r.code, r.out, r.err)
 	}
@@ -194,7 +212,7 @@ func TestChangeSetConfirmFailureExits(t *testing.T) {
 	r = h.run("admin", "change-sets", "confirm", id)
 	h.tty = false
 	if r.code != 1 || !strings.Contains(r.out, id+"  failed") || !strings.Contains(r.out, "failed: conflict the policy changed beside the set") ||
-		!strings.Contains(r.err, "failed at item 1 (POST /v1/admin/broker-groups/default/join-tokens): the policy changed beside the set") ||
+		!strings.Contains(r.err, "failed at item 2 (POST /v1/admin/broker-groups/default/join-tokens): the policy changed beside the set") ||
 		!strings.Contains(r.err, "(conflict)") || !strings.Contains(r.err, "kelso admin change-sets show "+id) {
 		t.Fatalf("confirm (text): %d %s %s", r.code, r.out, r.err)
 	}
@@ -203,7 +221,7 @@ func TestChangeSetConfirmFailureExits(t *testing.T) {
 	h.g.Sets.Failure = &fakegw.ItemFailure{Index: 0, Detail: "not applied: the set reached its apply timeout before this change"}
 	id = propose()
 	r = h.run("admin", "change-sets", "confirm", id)
-	if msg, _ := r.errJSON(t)["message"].(string); r.code != 1 || !strings.Contains(msg, "failed at item 0 (PUT /v1/admin/permissions)") ||
+	if msg, _ := r.errJSON(t)["message"].(string); r.code != 1 || !strings.Contains(msg, "failed at item 1 (PUT /v1/admin/permissions)") ||
 		!strings.Contains(msg, "apply timeout") {
 		t.Fatalf("confirm, timed out: %d %s %s", r.code, r.out, r.err)
 	}

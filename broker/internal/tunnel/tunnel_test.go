@@ -654,22 +654,10 @@ func TestHelloNamesTheRun(t *testing.T) {
 	}
 }
 
-// offUntilExpired is a broker that starts only when its certificate has expired, after then.
-func offUntilExpired(gw *tunneltest.Gateway, then func(c *tunnel.Config)) brokerOpt {
-	gw.CertLife = time.Second
-	return func(c *tunnel.Config) {
-		if c.Certificates == nil { // newBrokerStore looks at what the options set
-			return
-		}
-		time.Sleep(time.Until(c.Certificates.NotAfter()) + 10*time.Millisecond)
-		then(c)
-	}
-}
-
 // A broker that was off for longer than its certificate lives renews it by itself before its next session.
 func TestABrokerRenewsAnExpiredCertificate(t *testing.T) {
 	gw := tunneltest.Start(t)
-	b := newBroker(t, gw, offUntilExpired(gw, func(*tunnel.Config) { gw.CertLife = 24 * time.Hour }))
+	b := newExpiredBroker(t, gw)
 	gw.Session(t)
 	if b.certs.Expired() {
 		t.Fatal("connected with the expired certificate")
@@ -683,10 +671,10 @@ func TestABrokerRenewsAnExpiredCertificate(t *testing.T) {
 func TestARevokedBrokerWithAnExpiredCertificateSaysSo(t *testing.T) {
 	gw := tunneltest.Start(t)
 	log := &lines{}
-	newBroker(t, gw, offUntilExpired(gw, func(c *tunnel.Config) {
+	newExpiredBroker(t, gw, func(c *tunnel.Config) {
 		gw.Revoke(c.BrokerID)
 		c.Log = slog.New(slog.NewTextHandler(log, nil))
-	}))
+	})
 	waitFor(t, func() bool { return strings.Count(log.String(), "an admin revoked this broker") > 1 })
 	if !strings.Contains(log.String(), "new join token") {
 		t.Fatalf("it doesn't say what to do:\n%s", log)

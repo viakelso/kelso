@@ -281,9 +281,15 @@ runs no connector code, so a watch kind is data only:
 - per rate group: its rate, the assumption behind it (the documented limit for the app type a self-hoster
   registers), the poll share, and `sources_at_cap`, which the conformance kit checks against the caps
   ([23](23-events-and-watches.md#latency-classes-and-caps));
+- `rate_share` says which connections share the service's limits, for polls and background work: `{ by: account }`, or
+  `{ by: app, within: <a pointer of account.id> }` for a service that counts an app's requests in each place;
 - `background: true` on a read whose calls take at most half of their rate group and of the connection's own rate, and
   never the part reserved for calls. Beside them, polls may run later, up to their cap
   ([39](39-long-reads.md#budget)). Lint refuses it on a write and on a route without a rate group;
+- `long_read: true` on a background read that gives everything written in a place since a time, page by page: one
+  approval holds [for all its pages](39-long-reads.md#one-approval-for-a-whole-read). Lint refuses it on a write, on an
+  op with effects or a file, on one that isn't `background` and in a connector without `account`; the op needs pages and a
+  preview;
 - per op (and optionally per route, for a service whose limits are per method) its `rate_group`: the group its
   calls draw from, the budget polls of that group share ([23](23-events-and-watches.md#cadence-budgets-and-backoff)).
   A manifest with one rate group binds every op to it by default; lint refuses a name `rate_groups` doesn't declare.
@@ -293,7 +299,12 @@ runs no connector code, so a watch kind is data only:
   its poll share of. A service that publishes no rate (an IMAP server) marks its group `ceiling_rate`: the group
   then runs at each connection's ceiling rate and burst ([06](06-broker-protocol-and-grants.md#ceiling)), in the
   broker's budgets and the gateway's watch admission, and its declared rate is only the assumption lint checks
-  ([32](32-mail.md#events-new-mail)).
+  ([32](32-mail.md#events-new-mail));
+- per op or route, for a service that weighs its requests (Gmail's quota units), its `rate_cost`: how much one request
+  takes from the group, by default 1. The group's `rps` and `burst` count in the same measure. A raw request takes the most
+  it can cost: that of the dearest op on its route, the route's `raw_rate_cost` where one can ask for more than the op does,
+  or `raw.rate_cost` where no op route matches. Lint refuses a cost the group's burst never holds, and one above 1 on a
+  watch's op, because polls are admitted by their number of requests.
 
 The connector's Go code (gateway side) adds `Normalize`, which turns a batch's pages into events, and `Canonicalize`
 for the arguments. `Canonicalize` can't call the service (the gateway holds no credential): it sorts and normalises,
@@ -679,7 +690,8 @@ the event description read were lower, and rise to its 200000:
 What 1.10.0 dropped without a setting: the 10 labels of one `google.message.labels.update` and of a list filter
 (Google refuses a label update it won't take, as `invalid_input`; the request size bounds the rest), and the
 250-event page (Google's own largest page applies). The request rate stays per rate group: Gmail, Calendar and Drive
-publish per-user quotas (the manifest's `rate_groups` say which), and the connection's ceiling rate applies on top
+publish per-user quotas (the manifest's `rate_groups` say which; Gmail's weighs each method, so its requests have a
+`rate_cost`), and the connection's ceiling rate applies on top
 as for every connector.
 
 What stays in code, and why:
@@ -1259,7 +1271,8 @@ flowchart LR
   and a GraphQL endpoint when it declares `graphql:`. A raw request on a connection whose connector has no raw tier
   answers `400 invalid_input` ("the connector has no raw tier"), and a GraphQL request without `graphql:` "the
   connector has no GraphQL endpoint".
-- `POST /v1/connections/{conn}/http` with scope `http:raw`: the request is the JSON body
+- `POST /v1/connections/{conn}/http` with scope `http:raw`, and `ops:write` for a request
+  that isn't recognised as a read: the request is the JSON body
   `{method, path, query, headers, body, body_base64, content_type}`, not the route's own method and path: one route
   carries every method, and the request is stored for an approval as it was sent. A JSON `body` is sent as
   `application/json`; a string with its `content_type`; `body_base64` (standard base64) carries a body that isn't
@@ -1304,7 +1317,8 @@ flowchart LR
   segment is also made safe on its own. A held raw request shows the approver the request line and body as sent, and
   runs as that one request; it is classified again before it runs, and a class or a request (its hash, the
   statement's `rh`) that changed since is a conflict.
-- **GraphQL** (`POST /v1/connections/{conn}/graphql`, scope `graphql:raw`, body
+- **GraphQL** (`POST /v1/connections/{conn}/graphql`, scope `graphql:raw`, and `ops:write` for a document
+  the broker doesn't count as a read, body
   `{query, operation_name, variables}`): parsed without a schema. Refused: parse errors, several operations without
   `operation_name`, two operations of one name, subscriptions (a batch can't be expressed). Root fields are resolved
   through fragments, aliases don't hide them, and `@skip`/`@include` fields count as present. A query the manifest

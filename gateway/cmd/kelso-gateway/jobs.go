@@ -29,6 +29,7 @@ const (
 	eventsJob   = "event queues"
 	keptJob     = "kept items"
 	deletionJob = "workspace deletion"
+	watchJob    = "watches"
 )
 
 // logRounds is the audit log's job (12 Write path). An entry this process commits gets its number within the sequence
@@ -68,7 +69,7 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 	var pruned sync.Map  // by workspace, the cut-off its log was last pruned to: searching it again would find nothing
 	all := []jobs.Job{
 		logRounds(l),
-		{Name: "watches", Active: true, Delay: events.EnforceInterval, MaxPause: events.EnforceInterval, Limit: 2, Timeout: slow,
+		{Name: watchJob, Active: true, Delay: events.EnforceInterval, MaxPause: events.EnforceInterval, Limit: 2, Timeout: slow,
 			Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
 				retry, err := g.watches.Round(ctx, wsp)
 				if err != nil {
@@ -118,7 +119,7 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 		local("signed-out devices", sweep, dues{"token_families.end": 0}, g.signOutDevices),
 		// Drafts are renewed before they would post, or deleted when their connection ends; and a broker is told of a stop
 		// until it confirms.
-		remote(local(keptJob, sweep, dues{"kept_items.next_try": 0, "connections.updated_at": keeper.OwedAfter},
+		remote(local(keptJob, sweep, dues{"kept_items.next_try": 0, "connections.updated_at": keeper.OwedAfter, "browser_runs.over_at": 0},
 			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.keeper.Sweep(ctx, wsp); return err })),
 		local("OAuth flows", sweep, dues{"oauth_flows.expires_at": admin.OAuthStateTTL},
 			func(ctx context.Context, wsp core.WorkspaceID) error {
@@ -180,6 +181,7 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 	}
 	// The deletions of workspaces, all in the home workspace's round: one that is nearly gone has no rounds of its own.
 	return append(all, jobs.Job{Name: deletionJob, Active: true, Delay: sweep, Limit: 1, Timeout: slow,
+		Find: g.removal.Waiting, FindEvery: searchEvery,
 		Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
 			if wsp != g.cfg.Workspace {
 				return 0, nil

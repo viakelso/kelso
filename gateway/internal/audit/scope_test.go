@@ -76,7 +76,7 @@ func TestApprovalEvidenceOfAPersonalConnection(t *testing.T) {
 	decided := func(con string) core.ApprovalID {
 		apr := ids.ApprovalID(ids.New(ids.PrefixApproval))
 		e.append(t, audit.ApprovalDecided(e.wsp, apr, "usr_alice", "approve", st, ev, cred, e.clock.Now(),
-			map[string]any{"connection": con, "op": "github.issue.comment.create@1", "call": "cal_1"}))
+			map[string]any{"connection": con, "op": "github.issue.comment.create@1", "call": "cal_1", "access": "fam_1"}))
 		return apr
 	}
 	personal, shared := decided("con_alice"), decided("con_team")
@@ -129,7 +129,7 @@ func TestApprovalEvidenceOfAPersonalConnection(t *testing.T) {
 				t.Errorf("%s: the entry carries %s: %s", c.name, k, d.Entry.Entry)
 			}
 		}
-		if m["op"] != "github.issue.comment.create@1" || m["connection"] != "con_alice" {
+		if m["op"] != "github.issue.comment.create@1" || m["connection"] != "con_alice" || m["access"] != "fam_1" {
 			t.Errorf("%s: no metadata: %s", c.name, d.Entry.Entry)
 		}
 	}

@@ -1,6 +1,7 @@
 package tokens
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -88,6 +89,10 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
+		ends, err := accessEnds(ctx, q, p.Workspace, user)
+		if err != nil {
+			return err
+		}
 		byPrincipal := map[string][]store.ListLiveTokenFamiliesByRootRow{}
 		for _, f := range fams {
 			id := f.TokenFamily.PrincipalID
@@ -103,7 +108,7 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 				continue
 			}
 			v := core.SignedInDevice{ID: core.PrincipalID(d.ID), Kind: "device", Name: d.Name, CreatedAt: d.CreatedAt,
-				LastUsedAt: d.LastSeenAt, LastAddress: d.LastSeenAddress}
+				LastUsedAt: d.LastSeenAt, LastAddress: d.LastSeenAddress, WithoutAgentAt: d.WithoutAgentAt}
 			if da, err := q.GetDeviceAuthorizationByDevice(ctx, string(p.Workspace), &d.ID); err == nil {
 				v.ClientID, v.ClientName = da.ClientID, s.clients[da.ClientID].Name
 				if v.LastAddress == "" {
@@ -112,12 +117,16 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 			} else if !store.IsNotFound(err) {
 				return kelso.Wrap(problem.Internal, err, "")
 			}
-			summarise(&v, live, stopped)
+			summarise(&v, live, ends, stopped)
 			out = append(out, v)
 		}
 		agents, err := q.ListUserAgents(ctx, string(p.Workspace), user)
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
+		}
+		apps, err := appNames(ctx, q, p.Workspace, agents)
+		if err != nil {
+			return err
 		}
 		for _, a := range agents {
 			live := byPrincipal[a.ID]
@@ -125,8 +134,8 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 				continue
 			}
 			v := core.SignedInDevice{ID: core.PrincipalID(a.ID), Kind: "agent", Name: a.Name, Parent: core.PrincipalID(a.ParentID),
-				CreatedAt: a.CreatedAt, LastUsedAt: a.LastSeenAt, LastAddress: a.LastSeenAddress}
-			summarise(&v, live, stopped)
+				AppName: apps[deref(a.AppID)], CreatedAt: a.CreatedAt, LastUsedAt: a.LastSeenAt, LastAddress: a.LastSeenAddress}
+			summarise(&v, live, ends, stopped)
 			out = append(out, v)
 		}
 		return nil
@@ -134,10 +143,32 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 	return out, asKelso(err)
 }
 
+// appNames are the names of the apps that registered agents, by id.
+func appNames(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, agents []store.Agent) (map[string]string, error) {
+	var apps []string
+	for _, a := range agents {
+		if a.AppID != nil && !slices.Contains(apps, *a.AppID) {
+			apps = append(apps, *a.AppID)
+		}
+	}
+	if len(apps) == 0 {
+		return nil, nil
+	}
+	rows, err := q.NotifyNames(ctx, string(wsp), apps)
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	names := map[string]string{}
+	for _, r := range rows {
+		names[r.ID] = cmp.Or(r.Name, r.ID)
+	}
+	return names, nil
+}
+
 // summarise fills what a principal's live families allow, together: the union of their scopes, the highest level,
 // the union of their connection lists (nil when one family is unrestricted) and the latest expiry (nil
-// when one family has none).
-func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootRow, stopped []string) {
+// when one family has none), which is never after the end of the principal's own access.
+func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootRow, ends map[string]core.AccessEnd, stopped []string) {
 	scopes := map[string]bool{}
 	conns := map[string]bool{}
 	unrestricted, never := false, false
@@ -172,6 +203,12 @@ func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootR
 		v.Connections = slices.Sorted(maps.Keys(conns))
 	}
 	v.Families = len(fams)
+	if end, ok := ends[string(v.ID)]; ok {
+		v.Access = &end
+		if end.At != nil && (v.ExpiresAt == nil || v.ExpiresAt.After(*end.At)) {
+			v.ExpiresAt = end.At
+		}
+	}
 }
 
 // RevokeSignedIn implements core.DeviceAdmin.
@@ -461,7 +498,7 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 	if ids.Check(ids.PrefixAgent, string(agent)) != nil {
 		return core.AgentLogin{}, errNotFound("agent")
 	}
-	if req.TTL < minAgentLoginTTL || req.TTL > maxAgentLoginTTL {
+	if req.TTL != 0 && (req.TTL < minAgentLoginTTL || req.TTL > maxAgentLoginTTL) {
 		return core.AgentLogin{}, kelso.New(problem.InvalidInput, "ttl: 1m to 720h")
 	}
 	resources := map[string]bool{}
@@ -525,8 +562,17 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 		if err != nil {
 			return err
 		}
-		notAfter := at.Add(req.TTL)
+		var notAfter *time.Time
+		if req.TTL != 0 {
+			end := at.Add(req.TTL)
+			notAfter = &end
+		}
 		root := core.UserID(p.ID)
+		if req.UntilEnded { // the agent's other logins too, or one of them would end while the list says that none does
+			if _, err := s.keepAll(ctx, q, p, string(root), a.ID, core.KeepUntilEnded); err != nil {
+				return err
+			}
+		}
 		var parent *lineage
 		out = core.AgentLogin{Agent: agentView(a), Scopes: scopes, Connections: req.Connections, ExpiresAt: notAfter,
 			RefreshTokens: map[string]string{}}
@@ -554,7 +600,7 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 			m, err := s.createFamily(ctx, q, fresh, familySpec{
 				wsp: p.Workspace, id: famID, principal: core.PrincipalID(a.ID), parent: parent, root: root,
 				level: core.LevelStandard, scopes: famScopes, cons: cons, wsid: wsid, jkt: a.Jkt, aud: aud,
-				notAfter: &notAfter, refreshable: true, grant: "web-agent-login",
+				notAfter: notAfter, refreshable: true, grant: "web-agent-login", kept: req.UntilEnded && parent == nil,
 			})
 			if err != nil {
 				return err
@@ -563,13 +609,20 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 			out.Session = core.SessionID(wsid)
 			// The /mcp family is a child of the /v1 one (05 Resource exchange): revoking the login revokes both.
 			if parent == nil {
+				out.UntilEnded = m.kept
 				if parent, err = s.loadLineage(ctx, q, p.Workspace, famID, st); err != nil {
 					return err
 				}
 			}
 		}
-		return s.appendAudit(ctx, q, p.Workspace, "agent.login_issued", map[string]any{"agent": a.ID, "by": string(p.ID),
-			"scopes": scopes, "connections": req.Connections, "not_after": notAfter.UTC().Format(time.RFC3339)})
+		fields := map[string]any{"agent": a.ID, "by": string(p.ID), "scopes": scopes, "connections": req.Connections}
+		if out.UntilEnded {
+			fields["until_ended"] = true
+		}
+		if notAfter != nil {
+			fields["not_after"] = notAfter.UTC().Format(time.RFC3339)
+		}
+		return s.appendAudit(ctx, q, p.Workspace, "agent.login_issued", fields)
 	})
 	if err != nil {
 		return core.AgentLogin{}, asKelso(err)

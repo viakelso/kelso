@@ -507,6 +507,24 @@ func TestRedecisionAtExecution(t *testing.T) {
 	}
 }
 
+// An approved request whose login lacks the right for it ends with the right's name, for whoever approved it.
+func TestClaimSaysWhichRightIsMissing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	a := w.hold(w.comment("raw"))
+	if _, err := w.approve(w.owner, w.ownerKey, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.tokens.Refuse = core.RawNeedsWrite(core.Principal{})
+	_, err := w.svc.Claim(w.ctx, w.wsp, a.ID)
+	wantCode(t, err, problem.InsufficientScope)
+	if r := w.row(a.ID); r.Status != string(core.ApprovalFailed) || r.ResultCode == nil || *r.ResultCode != "insufficient_scope" ||
+		!strings.Contains(*r.ResultSum, "ops:write") || !strings.Contains(*r.ResultSum, "whoever gave the login") {
+		t.Fatalf("row %+v", r)
+	}
+	w.sealedGone(a.ID)
+}
+
 // The same request twice is one approval; a principal holds at most the workspace's pending_approvals_per_principal
 // (default 20); a burst of identical and different calls at once stops exactly at the cap.
 func TestJoinAndCap(t *testing.T) {
@@ -1069,6 +1087,32 @@ func TestCancel(t *testing.T) {
 	}
 }
 
+// When a workspace is being deleted, whatever waits there is cancelled, also once the database lets nothing new begin.
+func TestWithdrawAll(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	a, b := w.hold(w.comment("one")), w.hold(w.comment("two"))
+	if _, err := w.svc.Cancel(w.ctx, w.agent, a.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	c := w.hold(w.comment("three"))
+	w.exec(`UPDATE "` + w.db.IdentitySchema + `".instance SET operator_workspace = 'wsp_other'`) // the install's own can't be deleted
+	if err := w.store.CloseWorkspace(w.ctx, w.wsp, 1, time.Hour, 0); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the second time nothing waits
+		if err := w.svc.WithdrawAll(w.ctx, w.wsp, []string{string(a.ID), string(b.ID), string(c.ID)}, "system", "the workspace is being deleted"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []core.ApprovalID{b.ID, c.ID} {
+		if got, err := w.svc.Get(w.ctx, w.wsp, id); err != nil || got.Status != core.ApprovalCancelled {
+			t.Errorf("%s: %+v %v", id, got.Status, err)
+		}
+		w.sealedGone(id)
+	}
+}
+
 // The requester's side never sees the preview (08 Delivery: previews only for those who may decide): not from Hold,
 // not when its call joins another leaf's approval, not from View, not from Cancel. A decider sees it.
 func TestRequesterSeesNoPreview(t *testing.T) {
@@ -1389,4 +1433,34 @@ func TestAnApprovedCallOutsideTheCeiling(t *testing.T) {
 	if !errors.As(err, &ke) || ke.Code != problem.CeilingDenied || ke.Detail != "github" || ke.Layer != kelso.LayerOperator {
 		t.Fatalf("%+v", err)
 	}
+}
+
+// A read op is held without a request hash, also a wire:single one, and its statement counts the grants it was held for.
+// A raw request and a write still need the hash.
+func TestHoldReadWithoutRequestHash(t *testing.T) {
+	w := newWorld(t)
+	h := w.holdRequest(w.comment("x"))
+	h.RH = nil
+	_, err := w.svc.Hold(w.ctx, h)
+	wantCode(t, err, problem.InvalidInput)
+	h.Descriptor.Op.Kind, h.Descriptor.Tier = "read", core.TierHTTP
+	_, err = w.svc.Hold(w.ctx, h)
+	wantCode(t, err, problem.InvalidInput)
+	h.Descriptor.Tier, h.N = core.TierOp, 2
+	a, err := w.svc.Hold(w.ctx, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.approve(w.owner, w.ownerKey, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.Claim(w.ctx, w.wsp, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := w.svc.UseGrant(w.ctx, w.wsp, a.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantCode(t, w.svc.UseGrant(w.ctx, w.wsp, a.ID), problem.ApprovalClosed)
 }
