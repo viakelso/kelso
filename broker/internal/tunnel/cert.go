@@ -18,8 +18,12 @@ import (
 // renewed from 12 h before expiry).
 const RenewBefore = 12 * time.Hour
 
-// ErrCertificateExpired: the broker certificate expired before it could be renewed; the broker must re-join.
-var ErrCertificateExpired = errors.New("tunnel: the broker certificate expired; run kelso-broker join again")
+// ErrCertificateExpired: the broker certificate has expired and the gateway hasn't renewed it. The broker goes on asking.
+var ErrCertificateExpired = errors.New("tunnel: the broker certificate has expired and is not renewed yet")
+
+// ErrRevoked is what a broker's operator reads when the gateway says RevokedMessage.
+var ErrRevoked = errors.New("an admin revoked this broker, and it stays revoked. To use this host again, set the broker's " +
+	"folder aside, join a new broker with a new join token and connect its accounts again")
 
 // Certificates holds the broker's current client certificate and renews it over mTLS with RenewCertificate. The
 // private key never leaves the broker: the request carries a CSR only.
@@ -111,9 +115,10 @@ func (c *Certificates) Expired() bool { return !c.now().Before(c.NotAfter()) }
 // Due reports whether the certificate should be renewed now.
 func (c *Certificates) Due() bool { return !c.now().Before(c.NotAfter().Add(-RenewBefore)) }
 
-// Renew renews the certificate if it is due and not expired. A failure leaves the current certificate in place.
+// Renew renews the certificate if it is due, also one that has expired: the broker may have been off for longer than it
+// lives. A failure leaves the current certificate in place.
 func (c *Certificates) Renew(ctx context.Context, gw *Gateway) error {
-	if !c.Due() || c.Expired() {
+	if !c.Due() {
 		return nil
 	}
 	conn, err := gw.Dial(ctx)
@@ -131,6 +136,9 @@ func (c *Certificates) Renew(ctx context.Context, gw *Gateway) error {
 		resp, err = brokerv1connect.NewPoolClient(conn.Client(), conn.Origin(), connect.WithGRPC()).RenewCertificate(ctx, req)
 	} else {
 		resp, err = brokerv1connect.NewTunnelClient(conn.Client(), conn.Origin(), connect.WithGRPC()).RenewCertificate(ctx, req)
+	}
+	if Revoked(err) {
+		return ErrRevoked
 	}
 	if err != nil {
 		return fmt.Errorf("tunnel: renew certificate: %w", err)
