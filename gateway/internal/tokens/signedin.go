@@ -1,6 +1,7 @@
 package tokens
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -123,19 +124,45 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
+		apps, err := appNames(ctx, q, p.Workspace, agents)
+		if err != nil {
+			return err
+		}
 		for _, a := range agents {
 			live := byPrincipal[a.ID]
 			if len(live) == 0 {
 				continue
 			}
 			v := core.SignedInDevice{ID: core.PrincipalID(a.ID), Kind: "agent", Name: a.Name, Parent: core.PrincipalID(a.ParentID),
-				CreatedAt: a.CreatedAt, LastUsedAt: a.LastSeenAt, LastAddress: a.LastSeenAddress}
+				AppName: apps[deref(a.AppID)], CreatedAt: a.CreatedAt, LastUsedAt: a.LastSeenAt, LastAddress: a.LastSeenAddress}
 			summarise(&v, live, ends, stopped)
 			out = append(out, v)
 		}
 		return nil
 	})
 	return out, asKelso(err)
+}
+
+// appNames are the names of the apps that registered agents, by id.
+func appNames(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, agents []store.Agent) (map[string]string, error) {
+	var apps []string
+	for _, a := range agents {
+		if a.AppID != nil && !slices.Contains(apps, *a.AppID) {
+			apps = append(apps, *a.AppID)
+		}
+	}
+	if len(apps) == 0 {
+		return nil, nil
+	}
+	rows, err := q.NotifyNames(ctx, string(wsp), apps)
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	names := map[string]string{}
+	for _, r := range rows {
+		names[r.ID] = cmp.Or(r.Name, r.ID)
+	}
+	return names, nil
 }
 
 // summarise fills what a principal's live families allow, together: the union of their scopes, the highest level,

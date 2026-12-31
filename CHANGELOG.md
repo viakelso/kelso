@@ -265,6 +265,11 @@ This will be the first public release. **There is no upgrade path from an instal
   in one step.
 - Registered apps that act for a person after consent. A person can let an app use the connections they add later, add
   a connection from a link in the app, and let the app sign approvals for them.
+- **Changed:** of its user's agents, an app sees and removes only those it made itself (`GET` and `DELETE /v1/agents`). An
+  agent from before this version counts as made by no app: its person removes it on the Devices page. That page and
+  `GET /v1/me/devices` (`app_name`) say which app made an agent, and the audit log names the app where it made or removed
+  one, or closed its own access or session. `GET /v1/me/passkeys` answers only the person, on the web or from a device, and
+  refuses an app or an agent with `insufficient_scope`.
 - An app starts no work session of its own, and its token stays in the session of its sign-in. An agent it starts gets a
   child session (`kelso_session=child`, or none given) with at least the app's taint.
 - A client that has proven who it is gets `user_disabled` for a disabled user's token, not the answer of a revoked one:

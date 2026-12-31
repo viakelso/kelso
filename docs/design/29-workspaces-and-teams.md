@@ -658,7 +658,7 @@ Built:
 | Route | Purpose |
 |---|---|
 | `GET /v1/me` | names the account and the request's workspace |
-| `GET, POST, DELETE /v1/me/passkeys…` | the account's passkeys; one added without an `account` passkey, a recovery code or an enrol code gets `idp:` provenance ([Passkey provenance](#passkey-provenance)) |
+| `GET, POST, DELETE /v1/me/passkeys…` | the account's passkeys, only for the person themselves, never for an app or an agent; one added without an `account` passkey, a recovery code or an enrol code gets `idp:` provenance ([Passkey provenance](#passkey-provenance)) |
 | `POST /v1/me/memberships/{workspace}/leave` | leave one workspace |
 | `GET, POST /v1/admin/identity-providers`, `…/{idp}` | the workspace's provider |
 | `GET, POST /v1/admin/users`, `…/{user}`, invites, roles | members ([14](14-team-mode.md)) |

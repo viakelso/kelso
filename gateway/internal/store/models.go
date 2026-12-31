@@ -68,6 +68,7 @@ type Agent struct {
 	CreatedAt       time.Time
 	LastSeenAt      *time.Time
 	LastSeenAddress string
+	AppID           *string
 }
 
 type AgentActorJti struct {

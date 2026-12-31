@@ -453,7 +453,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The caller's passkeys. */
+        /** The caller's passkeys. Only for the person themselves, never for an app or an agent. */
         get: operations["listPasskeys"];
         put?: never;
         /** Register another passkey for the caller (step-up). */
@@ -813,7 +813,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Agents registered under the caller's chain. */
+        /** Agents registered under the caller's chain; for an app, those it registered itself. */
         get: operations["listAgents"];
         put?: never;
         /** Register an agent principal and its DPoP key under the calling device (05 Act chains). */
@@ -860,7 +860,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Revoke an agent and every family it holds. */
+        /** Revoke an agent and every family it holds. An app may revoke only those it registered itself. */
         delete: operations["deleteAgent"];
         options?: never;
         head?: never;
@@ -4682,6 +4682,8 @@ export interface components {
             name: string;
             /** @description Agents: the device or user that registered it. */
             parent?: string;
+            /** @description Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped. */
+            app_name?: string;
             client_id?: string;
             /** @description The registered client's display name. Display-escaped. */
             client_name?: string;

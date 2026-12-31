@@ -8886,8 +8886,11 @@ type SignedApprovalDecisions = bool
 // SignedInDevice defines model for SignedInDevice.
 type SignedInDevice struct {
 	// Access The access it holds itself; absent when it was only lent one, which ends with the lender's.
-	Access   *AccessEnd `json:"access,omitempty"`
-	ClientId *string    `json:"client_id,omitempty"`
+	Access *AccessEnd `json:"access,omitempty"`
+
+	// AppName Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped.
+	AppName  *string `json:"app_name,omitempty"`
+	ClientId *string `json:"client_id,omitempty"`
 
 	// ClientName The registered client's display name. Display-escaped.
 	ClientName *string `json:"client_name,omitempty"`
