@@ -178,7 +178,8 @@ type checked struct {
 	m     *state.Manifest
 	route *manifest.RouteMatch
 	group string // the rate group the request draws from (manifest.CallRateGroup); "" for none
-	// background: the op is background work (manifest.Op.Background), so it takes only what its group can spare.
+	// background: the grant's op is background work (manifest.Op.Background), so it takes only what its group can spare.
+	// Step 8 holds the request to that op's routes.
 	background bool
 	write      bool
 	slot       string
@@ -361,6 +362,10 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 	bucket, rate := rec.ID, rec.Ceiling.Rate
 	if destroying {
 		bucket, rate = ceiling.DestroyBucket(string(e.c.State.Store().KeySpace())), ceiling.DestroyRate
+	}
+	ck.background = !destroying && ck.m != nil && ck.m.Manifest.IsBackground(g.Act.Op)
+	if ck.background {
+		hold = 0 // never held: that takes a token ahead of its time
 	}
 	release, lh, err := e.c.Limiter.AcquireWithin(bucket, rate, hold)
 	if err != nil {
@@ -800,7 +805,7 @@ func (e *Executor) matchRoute(req *brokerv1.ExecRequest, body []byte, ck *checke
 		}
 		class = manifest.OpClass(match.Op)
 		ck.route = &match
-		ck.group, ck.background = ck.m.Manifest.CallRateGroup(match.Op, match.Route), match.Op.Background
+		ck.group = ck.m.Manifest.CallRateGroup(match.Op, match.Route)
 	}
 	eff := make([]string, len(g.Cls.Eff))
 	for i, x := range g.Cls.Eff {

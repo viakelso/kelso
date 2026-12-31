@@ -367,9 +367,10 @@ the next page is refused, and its `cursor` stays good.
 ## Budget
 
 A long read takes **at most half** of what the service allows in each
-[rate group](16-operations.md#rate-limits-and-budgets), and only what other calls and due polls don't need. The broker
+[rate group](16-operations.md#rate-limits-and-budgets), and never the part reserved for other calls. The broker
 enforces it, because it sees every request: the manifest marks the operation as background work, and the mark is part of
-what the broker checks. The broker keeps polls safe from calls already; this does the same for calls.
+what the broker checks. The broker keeps polls safe from calls already; this does the same for calls. **Beside long
+reads, polls may run later, up to their cap:** only a poll that has already found no room is kept room for.
 
 The mark is `background: true` in the [manifest](09-connectors.md#manifest). The broker looks it up itself, for the
 operation whose route the request matches. It lets such a request through only while the group's bucket keeps half of
@@ -377,6 +378,13 @@ its burst, the part reserved for calls, and what a poll that found no room waits
 bucket of their own at half the rate. A request that finds no room is refused with the wait, also in an approved read:
 it is never [held](06-broker-protocol-and-grants.md#held-requests), since that takes a token ahead of time. A
 raw request on the same route is an ordinary call.
+
+**With a small burst they still get their turn.** What a background request has to leave is never more than the bucket
+can hold beside it: of a burst of 2, one request, and of a burst of 1, nothing. With a burst of 1 it comes after the
+calls that were refused and wait for their turn, and after waiting polls. All background requests together still take at
+most half of the rate. A call that comes just after one waits until the bucket has its next request.
+
+**Mark new operations only.** A broker that doesn't know the mark treats the operation as an ordinary call.
 
 **The half belongs to everything that shares the service's real limit,** not to one connection. All long reads there
 share one half, however many connections and callers there are. It has the same key as the ordinary budget:

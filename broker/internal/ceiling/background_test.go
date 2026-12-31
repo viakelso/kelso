@@ -122,3 +122,72 @@ func TestBackgroundWithoutAGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// In a group with a burst of 1, a poll that found no room is served before background work too, and background work still
+// gets its turn after it.
+func TestBackgroundYieldsToPollsWithABurstOfOne(t *testing.T) {
+	g, m := ceiling.NewGroups(), &manifest.Manifest{RateGroups: map[string]manifest.RateGroup{"core": {RPS: 1, Burst: 1}}}
+	if n, _ := background(t, g, "con_a", m, t0); n != 1 {
+		t.Fatalf("%d background calls from a full bucket", n)
+	}
+	ok, wait := g.Poll("con_a", m, "core", 1, false, t0)
+	if ok || wait != time.Second {
+		t.Fatalf("a poll of an empty bucket: %v %v", ok, wait)
+	}
+	now := t0.Add(2 * time.Second) // full, and background work's own half allows one
+	if n, _ := background(t, g, "con_a", m, now); n != 0 {
+		t.Fatal("background work went before a poll that waits")
+	}
+	if ok, _ := g.Poll("con_a", m, "core", 1, false, now); !ok {
+		t.Fatal("the poll had to wait longer than it was told")
+	}
+	if n, _ := background(t, g, "con_a", m, now.Add(time.Second)); n != 1 {
+		t.Fatalf("%d background calls after the poll", n)
+	}
+}
+
+// A small poll that is served leaves what a larger one waits for: the larger one gets its room when it was told to.
+func TestBackgroundLeavesTheLargerPollItsRoom(t *testing.T) {
+	g, m := ceiling.NewGroups(), groupManifest() // one a second, a burst of 10
+	if n, _ := background(t, g, "con_a", m, t0); n != 5 {
+		t.Fatalf("%d background calls from a full bucket", n)
+	}
+	if ok, wait := g.Poll("con_a", m, "core", 4, false, t0); ok || wait != 4*time.Second {
+		t.Fatalf("the large poll: %v %v", ok, wait)
+	}
+	if ok, _ := g.Poll("con_a", m, "core", 1, false, t0.Add(time.Second)); !ok {
+		t.Fatal("the small poll found no room")
+	}
+	for s := 2; s < 5; s++ {
+		if n, _ := background(t, g, "con_a", m, t0.Add(time.Duration(s)*time.Second)); n != 0 {
+			t.Fatalf("second %d: background work took what the large poll waits for", s)
+		}
+	}
+	if ok, wait := g.Poll("con_a", m, "core", 4, false, t0.Add(5*time.Second)); !ok {
+		t.Fatalf("the large poll has to wait %v more", wait)
+	}
+	if n, _ := background(t, g, "con_a", m, t0.Add(6*time.Second)); n != 1 {
+		t.Fatalf("%d background calls once the large poll was served", n)
+	}
+}
+
+// With a burst of 1, a call that comes first doesn't end the turn of another one that waits.
+func TestBackgroundComesAfterEveryWaitingCall(t *testing.T) {
+	g, m := ceiling.NewGroups(), &manifest.Manifest{RateGroups: map[string]manifest.RateGroup{"core": {RPS: 1, Burst: 1}}}
+	call := func(now time.Time) error { return g.Call("con_a", m, "core", now) }
+	if call(t0) != nil || call(t0) == nil || call(t0) == nil {
+		t.Fatal("want one call served and two that wait")
+	}
+	for s := 1; s < 3; s++ {
+		now := t0.Add(time.Duration(s) * time.Second)
+		if n, _ := background(t, g, "con_a", m, now); n != 0 {
+			t.Fatal("background work went before a call that waits")
+		}
+		if err := call(now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, _ := background(t, g, "con_a", m, t0.Add(3*time.Second)); n != 1 {
+		t.Fatalf("%d background calls once no call waits", n)
+	}
+}

@@ -1623,7 +1623,7 @@
           },
           "background": {
             "type": "boolean",
-            "description": "on a read: its calls are background work. At the broker they take at most half of their rate group, and only what other calls and polls leave."
+            "description": "on a read: its calls are background work. At the broker they take at most half of their rate group, and never the part reserved for calls. Beside them, polls may run later, up to their cap."
           },
           "bind": {
             "type": "array",

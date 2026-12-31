@@ -33,7 +33,8 @@ import (
 //     poll at its cap; polls at their caps keep the share admission gave them (23 Admission).
 //   - A background call (Background: a long read, 39 Budget) is admitted only while the bucket keeps half of its burst, the
 //     calls' reserve and what a refused poll waits for. All background calls of the bucket together also have a budget of
-//     their own, at half the rate. It never takes a request ahead of its time.
+//     their own, at half the rate. It never takes a request ahead of its time. A burst too small for the reserve and one
+//     request more has a smaller reserve; a reserve below one request goes with the order of callsWaiting.
 //
 // Connections can share one budget (Share): the connections of one Slack app share the app's limits.
 
@@ -102,7 +103,41 @@ type groupBucket struct {
 	wantUntil  time.Time
 	back       float64 // what background calls may still take, refilled at BackgroundShare of the rate
 	behind     float64 // requests held calls took while the claim held: due after it, so the claim's poll ignores them
+	calls      callsWaiting
 }
+
+// callsWaiting counts the refused calls that wait for their token. Where background calls can't leave a whole request to
+// calls, they come after those. The count lapses claimGrace after the longest wait a call was told, since one that gave up,
+// or was refused twice, is never served.
+type callsWaiting struct {
+	n     int
+	until time.Time
+}
+
+func (c *callsWaiting) refused(wait time.Duration, now time.Time) {
+	if !now.Before(c.until) {
+		c.n = 0
+	}
+	c.n++
+	if until := now.Add(wait + claimGrace); until.After(c.until) {
+		c.until = until
+	}
+}
+
+func (c *callsWaiting) served() { c.n = max(c.n-1, 0) }
+
+// keep is what background calls must leave of a bucket of burst: reserve, but never so much that a full bucket has no
+// request left for them, and a whole request while a call waits.
+func (c *callsWaiting) keep(reserve, burst float64, now time.Time) float64 {
+	reserve = math.Min(reserve, burst-1)
+	if reserve < 1 && c.n > 0 && now.Before(c.until) {
+		return 1
+	}
+	return reserve
+}
+
+// backBurst is the most background calls may take at once from a bucket of burst.
+func backBurst(burst float64) float64 { return math.Max(manifest.BackgroundShare*burst, 1) }
 
 // floor is what calls must leave in the bucket now: an urgent poll's claim, while it holds.
 func (b *groupBucket) floor(now time.Time) float64 {
@@ -118,7 +153,11 @@ func (b *groupBucket) spare(now time.Time) float64 {
 	if !now.Before(b.wantUntil) {
 		b.want = 0
 	}
-	return math.Max(math.Max((1-manifest.BackgroundShare)*b.burst, (1-b.share)*b.burst+b.want), b.floor(now))
+	reserve := b.calls.keep(math.Max(1-manifest.BackgroundShare, 1-b.share)*b.burst, b.burst, now)
+	if b.want > 0 {
+		reserve = math.Max(reserve, (1-b.share)*b.burst+b.want)
+	}
+	return math.Max(reserve, b.floor(now))
 }
 
 // waiting notes a refused poll of n requests that is due again after wait.
@@ -133,7 +172,7 @@ func (b *groupBucket) waiting(n float64, wait time.Duration, now time.Time) {
 }
 
 // backBurst is the most background calls may take at once.
-func (b *groupBucket) backBurst() float64 { return math.Max(manifest.BackgroundShare*b.burst, 1) }
+func (b *groupBucket) backBurst() float64 { return backBurst(b.burst) }
 
 // waitFor is how long until the bucket holds n, at its rate.
 func (b *groupBucket) waitFor(n float64) time.Duration {
@@ -191,7 +230,7 @@ func carryGroup(buckets map[groupKey]*groupBucket, k groupKey, b *groupBucket) {
 	t := buckets[k]
 	if t == nil {
 		c := *b
-		c.claim, c.claimUntil, c.want, c.wantUntil = 0, time.Time{}, 0, time.Time{}
+		c.claim, c.claimUntil, c.want, c.wantUntil, c.calls = 0, time.Time{}, 0, time.Time{}, callsWaiting{}
 		buckets[k] = &c
 		return
 	}
@@ -290,6 +329,7 @@ func (g *Groups) CallWithin(con string, m *manifest.Manifest, group string, now 
 	if b.tokens < need {
 		wait := b.waitFor(need)
 		if wait > hold {
+			b.calls.refused(wait, now)
 			return h, &WaitError{Wait: wait, err: limited(ReasonRateGroup)}
 		}
 		// Behind an urgent poll's claim, the request is due after the claim: the poll's admission doesn't count it.
@@ -307,6 +347,7 @@ func (g *Groups) CallWithin(con string, m *manifest.Manifest, group string, now 
 		}}
 	}
 	b.tokens--
+	b.calls.served()
 	return h, nil
 }
 
@@ -349,7 +390,9 @@ func (g *Groups) Poll(con string, m *manifest.Manifest, group string, n float64,
 	switch {
 	case b.tokens-n >= math.Max(reserve, b.floor(now)), urgent && b.tokens+b.behind >= n:
 		b.tokens -= n
-		b.want = 0
+		if n >= b.want { // a smaller poll leaves a larger one waiting
+			b.want = 0
+		}
 		if urgent {
 			b.claim, b.behind = 0, 0 // served: calls may use the bucket again
 		}
