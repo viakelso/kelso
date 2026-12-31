@@ -329,6 +329,7 @@ func (s *Service) ClientRefused(ctx context.Context, p core.Principal, id core.A
 		reason = string(ke.Code)
 	}
 	f := map[string]any{"decider": string(p.ID), "app": p.App, "problem": string(ke.Code), "reason": reason}
+	audit.AddAccess(f, p.Access)
 	if ids.Check(ids.PrefixApproval, string(id)) == nil {
 		f["approval"] = string(id) // a malformed id from the path isn't logged
 	}

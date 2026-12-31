@@ -20,6 +20,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/screen"
 )
 
@@ -226,9 +227,11 @@ func (e *PolicyEngine) Explain(ctx context.Context, d core.Descriptor, dc core.D
 // ApprovalService is an in-memory state machine with the transitions of 08, minus evidence verification: any
 // non-empty Evidence approves.
 type ApprovalService struct {
-	mu        sync.Mutex
-	Clock     core.Clock
-	approvals map[core.ApprovalID]*fakeApproval
+	mu    sync.Mutex
+	Clock core.Clock
+	// CountGrants lets an approval sign only as many grants as its hold asked for, as the gateway does.
+	CountGrants bool
+	approvals   map[core.ApprovalID]*fakeApproval
 }
 
 type fakeApproval struct {
@@ -238,6 +241,7 @@ type fakeApproval struct {
 	dh    [32]byte
 	rh    []byte
 	locks []string
+	n     int // grants left
 }
 
 func (s *ApprovalService) now() time.Time {
@@ -261,6 +265,10 @@ func (s *ApprovalService) Hold(_ context.Context, h core.HoldRequest) (core.Appr
 			a.Preview = kit.Preview{}
 			return a, nil
 		}
+	}
+	if o := h.Descriptor.Op; o != nil && o.Wire == manifest.WireSingle && (o.Kind != manifest.KindRead || h.Descriptor.Tier != core.TierOp) &&
+		h.RH == nil {
+		return core.Approval{}, kelso.New(problem.InvalidInput, "rh is required for wire:single ops")
 	}
 	exp := h.Decision.ExpiresIn
 	if exp == 0 {
@@ -286,7 +294,7 @@ func (s *ApprovalService) Hold(_ context.Context, h core.HoldRequest) (core.Appr
 		a.Effects, a.Critical = h.Descriptor.Op.Effects, h.Descriptor.Op.Critical()
 	}
 	s.approvals[a.ID] = &fakeApproval{a: a, d: h.Descriptor, input: h.Input, dh: h.DH, rh: slices.Clone(h.RH),
-		locks: slices.Clone(h.Locks)}
+		locks: slices.Clone(h.Locks), n: max(1, h.N)}
 	a.Preview = kit.Preview{}
 	return a, nil
 }
@@ -545,7 +553,7 @@ func (s *ApprovalService) FinishIn(ctx context.Context, _ *store.Queries, wsp co
 	return func(context.Context) {}, nil
 }
 
-// UseGrant implements core.ApprovalService: any executing approval may sign grants (the fake has no statements).
+// UseGrant implements core.ApprovalService: any executing approval may sign grants, within CountGrants.
 func (s *ApprovalService) UseGrant(_ context.Context, _ core.WorkspaceID, id core.ApprovalID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -556,14 +564,21 @@ func (s *ApprovalService) UseGrant(_ context.Context, _ core.WorkspaceID, id cor
 	if fa.a.Status != core.ApprovalExecuting {
 		return kelso.New(problem.ApprovalExpired, string(fa.a.Status))
 	}
+	if s.CountGrants && fa.n == 0 {
+		return kelso.New(problem.ApprovalClosed, "grants used up")
+	}
+	fa.n--
 	return nil
 }
 
-// ReturnGrant implements core.ApprovalService: the fake counts no grants.
+// ReturnGrant implements core.ApprovalService.
 func (s *ApprovalService) ReturnGrant(_ context.Context, _ core.WorkspaceID, id core.ApprovalID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.get(id)
+	fa, err := s.get(id)
+	if err == nil {
+		fa.n++
+	}
 	return err
 }
 

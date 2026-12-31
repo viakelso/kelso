@@ -126,11 +126,12 @@ func newWorld(t *testing.T) *world {
 		WebSession: ids.New(ids.PrefixWebSession)}
 	w.dev = core.Principal{Workspace: w.wsp, ID: dev, Kind: "device", Level: core.LevelStandard, Roles: []string{"owner"},
 		Scopes: []string{core.ScopeApprovalsDecide, core.ScopeOpsWrite}, Chain: core.Chain{IDs: []core.PrincipalID{own, dev}},
-		Family: core.FamilyID(ids.New(ids.PrefixFamily))}
+		Family: core.FamilyID(ids.New(ids.PrefixFamily)), Access: "fam_dev"}
 	w.agent = core.Principal{Workspace: w.wsp, ID: agt, Kind: "agent", Level: core.LevelStandard, Roles: []string{"owner"},
 		Scopes: []string{core.ScopeOpsWrite}, Chain: core.Chain{IDs: []core.PrincipalID{own, dev, agt}},
-		Family: core.FamilyID(ids.New(ids.PrefixFamily)), Session: core.SessionID(ids.New(ids.PrefixSession))}
+		Family: core.FamilyID(ids.New(ids.PrefixFamily)), Access: agentAccess, Session: core.SessionID(ids.New(ids.PrefixSession))}
 	w.svc = w.service(approvals.Config{})
+	t.Cleanup(w.namesAccess)
 	return w
 }
 
@@ -400,6 +401,23 @@ func (w *world) sealedGone(id core.ApprovalID) {
 }
 
 // events returns the audit events appended for approval id, in order.
+// agentAccess is the access behind the world's agent.
+const agentAccess = "fam_agent"
+
+// namesAccess checks every approval entry the test wrote: what the agent asked for names the agent's access from the request
+// to the end, whoever decided or ended it.
+func (w *world) namesAccess() {
+	mine := map[any]bool{}
+	for _, e := range w.audit.Entries() {
+		if chain, _ := e.Fields["chain"].([]string); e.Event == approvals.EventRequested && len(chain) > 0 && chain[len(chain)-1] == string(w.agent.ID) {
+			mine[e.Fields["approval"]] = true
+		}
+		if got := e.Fields["access"]; e.Event != approvals.AuditClientRefused && mine[e.Fields["approval"]] && got != agentAccess {
+			w.t.Errorf("%s names the access %v, want %s", e.Event, got, agentAccess)
+		}
+	}
+}
+
 func (w *world) events(id core.ApprovalID) []string {
 	var out []string
 	for _, e := range w.audit.Entries() {

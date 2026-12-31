@@ -159,6 +159,9 @@ func (r *runner) hold(ctx context.Context, st stream, account, bot, connector st
 	resp, err := r.h.c.Outbound.Hold(ctx, verify.Call{Record: conn, Manifest: m, Slot: st.slot, For: r.consumers(), Method: st.spec.Connect.Method,
 		URL: u.String(), Header: http.Header{}, MaxResponseBytes: watchwire.MaxPageBytes}, timeout)
 	interfered := r.h.reg.endHold(connector, bot)
+	if r.notPermitted(err) {
+		return 0, false
+	}
 	if err != nil {
 		r.lateStatus(rp)
 		return 0, false

@@ -680,6 +680,10 @@ func (r *run) hold(ctx context.Context) (_ core.Approval, err error) {
 		}
 		ctx = opruntime.WithStages(ctx, r.desc.File.Staged())
 	}
+	if r.def.Op.Kind == manifest.KindRead && h.N == 1 && r.def.Op.Wire != manifest.WireSingle {
+		// A read isn't planned, so what it needs isn't known: it may send what any run may.
+		h.N = kit.MaxRequests
+	}
 	if p.cfg.Planner != nil && r.def.Op.Kind != manifest.KindRead { // an unknown kind is planned as a write
 		// The write's declared reads in Plan and Preview are authorized as part of it (opruntime write_reads.go).
 		ctx := opruntime.WithWriteTargets(ctx, r.desc.Targets)
@@ -1071,6 +1075,7 @@ func (r *run) opTier() (op, tier string) {
 // entry builds the common part of an audit entry for this call (12 Entry shape).
 func (r *run) entry(kind core.AuditKind, event string) core.AuditEntry {
 	f := map[string]any{"call": string(r.call), "chain": audit.ChainField(r.pr.Chain)}
+	audit.AddAccess(f, r.pr.Access)
 	if r.pr.Session != "" {
 		f["session"] = string(r.pr.Session)
 	}

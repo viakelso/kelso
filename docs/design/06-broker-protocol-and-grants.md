@@ -528,7 +528,7 @@ class = {
 }
 
 chain = {
-  root: tstr,                    ; principal on whose authority it acts ("usr_…")
+  root: tstr,                    ; principal on whose authority it acts ("usr_…", "agt_…" or "app_…")
   leaf: tstr,                    ; immediate caller ("agt_…")
   h: bstr .size 32               ; SHA-256 over the canonical list of all chain ids
 }
@@ -607,7 +607,8 @@ evidence = { st: bstr, ? i: uint, who: tstr, cred: bstr, wa: { ad: bstr, cdj: bs
   `smtp.submit`, the `imap.list` that finds the sent folder, `imap.append` of the sent copy), whatever the
   connection's folder settings, since its run sends each verb at most once and fewer where a setting names the
   folder ([32](32-mail.md#drafts-and-draft-send-what-is-approved-is-what-is-sent)); declared reads are not counted.
-  Any other op gets 1. If that broker is gone before execution, the statement can't be used at another broker, and
+  A read gets the most requests one run may send (50), unless it is `wire: single`: it isn't planned, so how many it
+  needs isn't known. Any other op gets 1. If that broker is gone before execution, the statement can't be used at another broker, and
   executing needs a new statement and one more touch.
 - **Challenge.** `SHA-256("kelso-approval-v2" || st)`, where `st` is the dCBOR statement (or batch). For a batch, each
   item's evidence carries its index `i`.
@@ -945,7 +946,7 @@ ceiling = {
   access: "read" / "read_write",
   ops: [* op-pattern],                       ; "github.issue.get" or "github.issue.*" or "*"
   raw: tier-level, mcp: tier-level,
-  ? root_principals: [+ tstr],
+  ? root_principals: [+ tstr],               ; "usr_…", "agt_…" or "app_…"
   rate: { rps: uint, burst: uint, concurrency: uint },
 }
 op-pattern = tstr                            ; an op id, or a prefix ending in ".*", or "*"
@@ -1359,7 +1360,9 @@ settings:
 - **Within the ceiling, the broker runs what the gateway signs.** In v1 the broker checks no human approval, so a
   compromised gateway can execute any request the ceiling and fence allow. That includes every read
   ([04](04-threat-model.md#compromised-gateway)). Narrow `ops`, `access` and `raw` to what the agents need.
-- **`root_principals`** is checked against the chain the gateway signs. A record with `scope: personal` admits only
+- **`root_principals`** is checked against the chain the gateway signs. It lists users, agents or apps. Today the gateway
+  sends only chains that start at a user, so an entry of another kind admits nobody. A broker accepts all three because it
+  keeps its rule until it is updated. A record with `scope: personal` admits only
   chains rooted at its `owner` whatever the list says (except the `oauth.complete` of a flow begun on the broker
   host, recognised by its pending state), and its creation writes `root_principals: [owner]`. So the
   personal binding holds against members who are not admins, not against whoever controls the gateway

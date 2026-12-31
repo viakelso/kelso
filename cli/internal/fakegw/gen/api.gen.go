@@ -6396,7 +6396,7 @@ type ConnectionHealthReportList struct {
 type ConnectionHealthWatches struct {
 	Active int `json:"active"`
 
-	// BudgetSharedConnections How many connections, this one included, share its poll budget (the connections of one service app, as its broker learned from the app's stream); absent when it has a budget of its own.
+	// BudgetSharedConnections How many connections, this one included, share its poll budget (the connections of one account or app that the service counts one limit for); absent when it has a budget of its own.
 	BudgetSharedConnections *int  `json:"budget_shared_connections,omitempty"`
 	FailingSince            *Time `json:"failing_since,omitempty"`
 
@@ -9341,7 +9341,7 @@ type Watch struct {
 	App  *string     `json:"app,omitempty"`
 	Args *JSONObject `json:"args,omitempty"`
 
-	// BudgetSharedConnections How many connections, this one included, share the poll budget the watch's source draws on (the connections of one service app: Slack limits each app and workspace); absent when the connection has a budget of its own. Their sources are admitted and polled against one budget.
+	// BudgetSharedConnections How many connections, this one included, share the poll budget the watch's source draws on (the connections of one account or app that the service counts one limit for); absent when the connection has a budget of its own. Their sources are admitted and polled against one budget.
 	BudgetSharedConnections *int `json:"budget_shared_connections,omitempty"`
 
 	// Cadence The poll cadence of the watch's source, while it is active.
@@ -10178,7 +10178,7 @@ type CreateAgentLoginJSONBody struct {
 	// Ttl Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list.
 	Ttl *string `json:"ttl,omitempty"`
 
-	// UntilEnded Keep the login until the user ends it. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit.
+	// UntilEnded Keep the login until the user ends it, and the other logins of this agent. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit.
 	UntilEnded *bool `json:"until_ended,omitempty"`
 }
 

@@ -91,6 +91,10 @@ func TestTelegramLongPoll(t *testing.T) {
 		}
 	}
 
+	// The stream asks for the next update only once this one's batch is acked: with acks stopped before that, the
+	// held-back update would never be read.
+	h.waitFor("the update confirmed", 5*time.Second, func() bool { return len(tg.Pending()) == 0 })
+
 	// Unacked, the offset stays: the stream waits for the ack before it confirms anything.
 	h.gw.mu.Lock()
 	h.gw.hold = true

@@ -835,7 +835,8 @@ paths:
       summary: Keep an access until the user ends it, used or not.
       description: |
         As keepAccess, and from now on lack of use doesn't end it. For an agent that works rarely. A chosen end stays, and so
-        does a maximum of whoever runs kelso.
+        does a maximum of whoever runs kelso. A later login of the same agent or app is kept as well, unless an end is chosen
+        for it; a device that signs in again is a new one.
       x-kelso-stability: beta
       x-kelso-cli: kelso devices keep (with --until-ended)
       x-kelso-step-up:
@@ -1244,7 +1245,7 @@ paths:
                   description: Connection labels the agent may use. Absent - every connection the user can use.
                   items: { type: string, maxLength: 63 }
                 ttl: { type: string, description: "Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list." }
-                until_ended: { type: boolean, description: "Keep the login until the user ends it. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit." }
+                until_ended: { type: boolean, description: "Keep the login until the user ends it, and the other logins of this agent. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit." }
                 scopes:
                   type: array
                   maxItems: 16
@@ -8095,8 +8096,8 @@ components:
         budget_shared_connections:
           type: integer
           description: >-
-            How many connections, this one included, share its poll budget (the connections of one service app, as
-            its broker learned from the app's stream); absent when it has a budget of its own.
+            How many connections, this one included, share its poll budget (the connections of one account or
+            app that the service counts one limit for); absent when it has a budget of its own.
     ConnectionCallError:
       type: object
       description: The last call that failed after the policy decision, as its audit entry records it.
@@ -9966,7 +9967,7 @@ components:
           type: integer
           description: >-
             How many connections, this one included, share the poll budget the watch's source draws on (the
-            connections of one service app: Slack limits each app and workspace); absent when the connection has
+            connections of one account or app that the service counts one limit for); absent when the connection has
             a budget of its own. Their sources are admitted and polled against one budget.
         owner: { type: string, description: The owner principal. }
         created_at: { $ref: "#/components/schemas/Time" }

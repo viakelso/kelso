@@ -275,7 +275,7 @@ func (w *world) principal(scopes ...string) core.Principal {
 		scopes = []string{core.ScopeOpsRead, core.ScopeOpsWrite}
 	}
 	return core.Principal{Workspace: w.wsp, ID: w.user, Kind: ids.KindUser, Level: core.LevelStandard, Scopes: scopes,
-		Chain: core.Chain{IDs: []core.PrincipalID{w.user}}}
+		Access: "fam_root", Chain: core.Chain{IDs: []core.PrincipalID{w.user}}}
 }
 
 func (w *world) call(op string, input any) (pipeline.CallResponse, error) {

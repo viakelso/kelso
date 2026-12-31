@@ -33,6 +33,7 @@ type connState struct {
 	calls    callsWaiting         // for a token
 	slots    callsWaiting         // for a slot
 	polls    map[string]time.Time // refused polls by source: when each is due again
+	took     time.Duration        // how long the last background request ran
 }
 
 // NewLimiter returns a limiter with a broker-wide in-flight cap (broker settings max_inflight). now defaults to
@@ -130,8 +131,8 @@ func (l *Limiter) AcquireWithin(con string, r brokerlocal.Rate, call string, hol
 	return l.slot(cs), h, nil
 }
 
-// AcquirePoll is Acquire for a request of a poll of source src. When a refused one is about to ask again (PollDue), background requests
-// leave the only slot, or the only token, of the connection to it.
+// AcquirePoll is Acquire for a request of a poll of source src. When a refused one is about to ask again (PollDue),
+// background requests leave the only slot, or the only token, of the connection to it.
 func (l *Limiter) AcquirePoll(con, src string, r brokerlocal.Rate) (func(), error) {
 	release, _, err := l.AcquireWithin(con, r, src, 0)
 	if err != nil {
@@ -142,8 +143,8 @@ func (l *Limiter) AcquirePoll(con, src string, r brokerlocal.Rate) (func(), erro
 	return release, nil
 }
 
-// PollDue says when the refused poll of source src asks again. It waits from claimGrace before that time until it is
-// served, or until claimGrace after it. The zero time ends it: the source is gone.
+// PollDue says when the refused poll of source src asks again. It waits from shortly before that time
+// (pollWait) until it is served, or until claimGrace after it. The zero time ends it: the source is gone.
 func (l *Limiter) PollDue(con, src string, due time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -157,16 +158,19 @@ func (l *Limiter) PollDue(con, src string, due time.Time) {
 			cs.polls = map[string]time.Time{}
 		}
 		cs.polls[src] = due
+		cs.calls.served(src) // a poll waits for its time, not as a call
+		cs.slots.served(src)
 	}
 }
 
-// pollWait reports whether a refused poll is due within claimGrace, and how long until the last such poll is. Before that
-// background requests may run: the waits of many sources together would keep them out for good.
+// pollWait reports whether a refused poll is due before a background request that starts now is likely to end, and how long
+// until the last such poll is. That is the time the last one took, at least claimGrace. Before that background requests may
+// run: the waits of many sources together would keep them out for good.
 func (cs *connState) pollWait() (time.Duration, bool) {
 	maps.DeleteFunc(cs.polls, func(_ string, due time.Time) bool { return !cs.last.Before(due.Add(claimGrace)) })
-	wait, waits := time.Duration(0), false
+	wait, waits, ahead := time.Duration(0), false, max(claimGrace, cs.took)
 	for _, due := range cs.polls {
-		if in := due.Sub(cs.last); in <= claimGrace {
+		if in := due.Sub(cs.last); in <= ahead {
 			wait, waits = max(wait, in), true
 		}
 	}
@@ -251,9 +255,19 @@ func (l *Limiter) AcquireBackground(con string, r brokerlocal.Rate) (release, re
 	}
 	cs.tokens--
 	cs.back--
-	return l.slot(cs), func() {
+	start, ran, free := cs.last, true, l.slot(cs)
+	release = sync.OnceFunc(func() {
+		free()
 		l.mu.Lock()
 		defer l.mu.Unlock()
+		if ran {
+			cs.took = l.now().Sub(start)
+		}
+	})
+	return release, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		ran = false
 		cs.tokens, cs.back = min(cs.tokens+1, burst), min(cs.back+1, backBurst(burst))
 	}, nil
 }
