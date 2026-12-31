@@ -20,6 +20,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/taint"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/screen"
 	"viakelso.com/kelso/screen/filter"
 	"viakelso.com/kelso/screen/markers"
 )
@@ -616,6 +617,21 @@ func manyServers(n int) func(*manifest.Manifest) {
 	}
 }
 
+// slowTaints takes its time over a screened answer, and like a database gives up when the context ends.
+type slowTaints struct {
+	core.TaintTracker
+	takes time.Duration
+}
+
+func (s slowTaints) Observe(ctx context.Context, _ core.Principal, _ core.SessionID, _ *screen.Screening) (core.Taint, error) {
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-time.After(s.takes):
+		return core.TaintNone, nil
+	}
+}
+
 // The servers of a connector share one time and one size, and a server left out by either is named: a slow first server
 // doesn't keep the others from being asked, no more than four are asked at once, and the list says that it isn't complete.
 func TestMCPListingIsBounded(t *testing.T) {
@@ -657,6 +673,21 @@ func TestMCPListingIsBounded(t *testing.T) {
 		}
 		if most.Load() > 4 {
 			t.Errorf("%d servers were asked at once", most.Load())
+		}
+	})
+	// The time is the servers' to answer in. A list that arrived isn't lost because kelso's own work on it takes longer, as
+	// the screening of a large one does on a busy machine.
+	t.Run("slow screening", func(t *testing.T) {
+		w := newWorldWith(t, nil, manyServers(2))
+		w.mcpServer(`{}`)
+		w.policy.Func = allowAll
+		w.p = w.with(func(c *pipeline.Config) {
+			c.RawConnections, c.RawClassifier, c.Patterns, c.MCPServers, c.Pins = w.cat, w.rt, w.patterns, w.rt, w.pins
+			c.ListTimeout, c.Taints = 500*time.Millisecond, slowTaints{TaintTracker: c.Taints, takes: 700 * time.Millisecond}
+		})
+		l, err := list(w)
+		if err != nil || !l.Complete || len(l.Tools) != 2*len(vendorTools) {
+			t.Fatalf("%v: complete %t, %d tools, %+v", err, l.Complete, len(l.Tools), l.Servers)
 		}
 	})
 	t.Run("size", func(t *testing.T) {

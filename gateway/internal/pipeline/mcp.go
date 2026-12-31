@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
@@ -435,7 +436,7 @@ func mcpPreview(d core.Descriptor, args, def json.RawMessage) string {
 // it now. The listing serves the call, which has passed its own scope check: it needs no scope of its own (an agent
 // with ops:write alone can call a tool it may not list).
 func (r *run) currentTool(ctx context.Context, conn core.ConnectionRef, srv *manifest.MCP, address string) (MCPTool, error) {
-	list, err := r.p.listTools(ctx, MCPListRequest{Principal: r.pr, Connection: string(conn.ID)}, srv.ID, true)
+	list, err := r.p.listTools(ctx, MCPListRequest{Principal: r.pr, Connection: string(conn.ID)}, srv.ID, true, time.Time{})
 	if err != nil {
 		return MCPTool{}, err
 	}
@@ -500,7 +501,7 @@ const (
 )
 
 // ListMCPTools lists a connection's vendor tools: for each server one read of its tool definitions under its own call,
-// decided and logged as one. Together they get the time and the size that the listing of one server has: once the lists that
+// decided and logged as one. Together they get the time to answer and the size that the listing of one server has: once the lists that
 // arrived use the size up, no further server is asked, so at most the listAtOnce running then come on top. A server that
 // can't be listed, or not within them, is named with its error and doesn't hide the others; if none can, the first one's
 // error is the answer. Each definition is screened like a tool's answer (a description is text the server
@@ -515,8 +516,8 @@ func (p *Pipeline) ListMCPTools(ctx context.Context, req MCPListRequest) (MCPToo
 	if l := m.Limits; l != nil && l.MaxResponseBytes > 0 {
 		most = min(most, l.MaxResponseBytes)
 	}
-	lctx, cancel := context.WithTimeout(ctx, p.cfg.ListTimeout)
-	defer cancel()
+	by := time.Now().Add(p.cfg.ListTimeout)
+	over := func() bool { return ctx.Err() != nil || !time.Now().Before(by) }
 	lists, errs, reasons := make([]MCPToolList, len(m.MCP)), make([]error, len(m.MCP)), make([]string, len(m.MCP))
 	var mu sync.Mutex
 	// fetched counts every list that arrived, also one that is then left out: otherwise each server after a nearly full
@@ -526,10 +527,10 @@ func (p *Pipeline) ListMCPTools(ctx context.Context, req MCPListRequest) (MCPToo
 		mu.Lock()
 		full := fetched >= most
 		mu.Unlock()
-		if lctx.Err() == nil && !full {
-			lists[i], errs[i] = p.listTools(lctx, req, m.MCP[i].ID, false)
+		if !full && !over() {
+			lists[i], errs[i] = p.listTools(ctx, req, m.MCP[i].ID, false, by)
 		}
-		if lctx.Err() != nil && (errs[i] != nil || lists[i].Tools == nil) {
+		if over() && lists[i].size == 0 && !full { // nothing arrived in time
 			lists[i], reasons[i] = MCPToolList{}, ListingTimeout
 			if errs[i] == nil {
 				errs[i] = kelso.New(problem.Transient, "the service's MCP servers took too long to list their tools")
@@ -589,9 +590,10 @@ func (p *Pipeline) listing(req MCPListRequest, forCall bool) *run {
 }
 
 // listTools lists the tools of one server. forCall marks the listing a tool call makes for itself (currentTool), which the
-// call's own scope check covers.
-func (p *Pipeline) listTools(ctx context.Context, req MCPListRequest, server string, forCall bool) (MCPToolList, error) {
+// call's own scope check covers. by, unless zero, is when the server must have answered.
+func (p *Pipeline) listTools(ctx context.Context, req MCPListRequest, server string, forCall bool, by time.Time) (MCPToolList, error) {
 	r := p.listing(req, forCall)
+	r.answerBy = by
 	return r.listMCP(core.WithCall(ctx, r.call), req, server)
 }
 
