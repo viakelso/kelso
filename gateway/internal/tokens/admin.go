@@ -262,7 +262,8 @@ func (s *Service) CreateAgent(ctx context.Context, p core.Principal, name, jkt s
 			return kelso.Wrap(problem.Internal, err, "")
 		}
 		out = agentView(a)
-		return s.appendAudit(ctx, q, p.Workspace, "agent.created", map[string]any{"agent": a.ID, "parent": a.ParentID, "jkt": jkt})
+		return s.appendAudit(ctx, q, p.Workspace, "agent.created", map[string]any{"agent": a.ID, "parent": a.ParentID,
+			"owner": a.OwnerUserID, "by": string(p.ID), "jkt": jkt})
 	})
 	return out, err
 }
