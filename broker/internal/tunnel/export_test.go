@@ -1,6 +1,17 @@
 package tunnel
 
-import "time"
+import (
+	"time"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/broker/internal/state"
+)
+
+// Reports returns a session's report, and next, which takes what it queued. Nothing else takes it, so a report waits for next.
+func Reports(st *state.State, done <-chan struct{}) (report func(), next func() *brokerv1.StateReport) {
+	s := &session{cl: &Client{c: Config{State: st}}, out: make(chan unit), done: done}
+	return s.report, func() *brokerv1.StateReport { return (<-s.out).frames[0].GetState() }
+}
 
 // Queued returns how many results the current session has queued for sending, sent or not.
 func Queued(cl *Client) int { return results(cl, func(q *scheduler) int { return q.queued }) }

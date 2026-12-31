@@ -51,6 +51,8 @@ This will be the first public release. **There is no upgrade path from an instal
   or renewed since, or return to this version. Pasted tokens aren't affected.
 - `kelso-broker host-list apply` says which apps belong to which product, on a host that serves several. It only decides
   what the broker records about a sign-in. An install without a list needs none.
+- `"hosted": true` in the list of `kelso-broker host-list apply` says that the broker serves other people's workspaces.
+  Nothing depends on it yet. If you run kelso for yourself, you set nothing.
 - `kelso-broker ceiling apply`, `settings apply` and `connection add` refuse an input with anything after the JSON
   document.
 - A sign-in that begins in the admin page or the CLI is recorded as the workspace's, if gateway and broker are both of

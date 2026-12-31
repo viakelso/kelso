@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 )
@@ -29,6 +30,19 @@ func (s *State) HostList() (brokerlocal.HostList, error) {
 		return brokerlocal.HostList{}, refuse(grant.RefusalStoreUnavailable, "stored host list")
 	}
 	return l, nil
+}
+
+// InstallMode says whether this broker serves other people's workspaces, as its operator set it in the host's list. A pool's
+// store always does. A list that can't be read counts as hosted, with the error.
+func (s *State) InstallMode() (appuse.Mode, error) {
+	if s.st.Managed() {
+		return appuse.Hosted, nil
+	}
+	l, err := s.HostList()
+	if err != nil || l.Hosted {
+		return appuse.Hosted, err
+	}
+	return appuse.Standalone, nil
 }
 
 // LostApps is a product that lost apps by a change of the list. Its consents still name it, so the apps can't sign in again on

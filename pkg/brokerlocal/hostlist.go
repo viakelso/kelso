@@ -12,9 +12,11 @@ import (
 // new_digest are SHA-256 of the encoded lists.
 const HostListID = "host-list"
 
-// HostList says which apps belong to one product (40 The host's list). Only the operator of the broker's host sets it.
+// HostList says whether the broker serves other people's workspaces, and which apps belong to one product (40 The host's list).
+// Only the operator of the broker's host sets it.
 type HostList struct {
 	V        uint      `cbor:"v"`
+	Hosted   bool      `cbor:"hosted,omitempty"`
 	Products []Product `cbor:"products"`
 }
 
@@ -83,7 +85,7 @@ func MarshalHostList(l HostList) ([]byte, error) {
 	if err := ValidateHostList(l); err != nil {
 		return nil, err
 	}
-	out := HostList{V: l.V, Products: make([]Product, 0, len(l.Products))}
+	out := HostList{V: l.V, Hosted: l.Hosted, Products: make([]Product, 0, len(l.Products))}
 	for _, p := range l.Products {
 		p.Apps = slices.Sorted(slices.Values(p.Apps))
 		out.Products = append(out.Products, p)

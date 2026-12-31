@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/state"
 )
 
@@ -13,11 +14,13 @@ import (
 func TestHostList(t *testing.T) {
 	h := newHost(t)
 	h.join()
-	const list = `{"products":[{"id":"planner","managing_app":"app_1","apps":["app_2"]}]}`
-	h.ok(list, "host-list", "apply")
+	const list = `{"hosted":true,"products":[{"id":"planner","managing_app":"app_1","apps":["app_2"]}]}`
+	if out := h.ok(list, "host-list", "apply"); !strings.Contains(out, "This broker is hosted.") {
+		t.Errorf("applied: %s", out)
+	}
 	shown := h.ok("", "host-list", "show")
 	var got hostListJSON
-	if err := json.Unmarshal([]byte(shown), &got); err != nil || len(got.Products) != 1 || got.Products[0].ID != "planner" ||
+	if err := json.Unmarshal([]byte(shown), &got); err != nil || !got.Hosted || len(got.Products) != 1 || got.Products[0].ID != "planner" ||
 		got.Products[0].ManagingApp != "app_1" || len(got.Products[0].Apps) != 1 {
 		t.Fatalf("%v: %s", err, shown)
 	}
@@ -33,10 +36,28 @@ func TestHostList(t *testing.T) {
 	if again := h.ok("", "host-list", "show"); again != shown {
 		t.Errorf("a refused list changed it: %s", again)
 	}
-	h.ok(`{"products":[]}`, "host-list", "apply")
+	if out := h.ok(`{"products":[]}`, "host-list", "apply"); !strings.Contains(out, "This broker is standalone.") {
+		t.Errorf("a list that leaves the mode out doesn't say what it did: %s", out)
+	}
 	if out := h.ok("", "host-list", "show"); strings.Contains(out, "planner") {
 		t.Errorf("not emptied: %s", out)
 	}
+}
+
+// The gateway has no setting of its own, so a running broker tells it at once.
+func TestHostedReachesTheGateway(t *testing.T) {
+	h := newHost(t)
+	h.join()
+	_, s := h.run()
+	next := func(mode string) {
+		t.Helper()
+		s.Next(t, func(f *brokerv1.BrokerFrame) bool {
+			return f.GetState() != nil && f.GetState().GetInstallMode() == mode
+		})
+	}
+	next("standalone")
+	h.ok(`{"hosted":true,"products":[]}`, "host-list", "apply")
+	next("hosted")
 }
 
 // The operator reads which product the change concerns, how many sign-ins, and what to do instead.

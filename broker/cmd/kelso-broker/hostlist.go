@@ -12,6 +12,7 @@ import (
 
 // hostListJSON is the host's list as the operator writes it (api/cddl/broker-local.cddl names).
 type hostListJSON struct {
+	Hosted   bool          `json:"hosted"`
 	Products []productJSON `json:"products"`
 }
 
@@ -30,7 +31,7 @@ func hostListShow(_ context.Context, a *app, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := hostListJSON{Products: []productJSON{}}
+	out := hostListJSON{Hosted: l.Hosted, Products: []productJSON{}}
 	for _, p := range l.Products {
 		out.Products = append(out.Products, productJSON{ID: p.ID, Name: p.Name, ManagingApp: p.ManagingApp, Apps: p.Apps})
 	}
@@ -45,7 +46,7 @@ func hostListApply(ctx context.Context, a *app, raw json.RawMessage) (any, error
 	if in.Products == nil {
 		return nil, usagef(`host-list apply: the input has no "products"; to empty the list, give {"products": []}`)
 	}
-	var l brokerlocal.HostList
+	l := brokerlocal.HostList{Hosted: in.Hosted}
 	for _, p := range in.Products {
 		l.Products = append(l.Products, brokerlocal.Product{ID: p.ID, Name: p.Name, ManagingApp: p.ManagingApp, Apps: p.Apps})
 	}
@@ -54,10 +55,16 @@ func hostListApply(ctx context.Context, a *app, raw json.RawMessage) (any, error
 	if err != nil {
 		return nil, err
 	}
+	a.notify()
 	if !changed {
 		return "host list unchanged", nil
 	}
-	return "host list applied: it counts for sign-ins that begin from now on" + lostText(lost, unread, lostErr), nil
+	mode, err := a.state.InstallMode()
+	if err != nil {
+		return nil, err
+	}
+	return fmt.Sprintf("host list applied: it counts for sign-ins that begin from now on. This broker is %s.", mode) +
+		lostText(lost, unread, lostErr), nil
 }
 
 // lostText warns of the sign-ins that a change of the list locks out.

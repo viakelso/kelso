@@ -8,6 +8,7 @@ import (
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/store/storetest"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
@@ -44,6 +45,32 @@ func TestHostListIsLogged(t *testing.T) {
 	}
 }
 
+// Nobody who sets nothing is hosted, and the gateway learns it when the operator changes it. A list that can't be read counts as
+// hosted: the broker may have been.
+func TestInstallMode(t *testing.T) {
+	e := newEnv(t)
+	is := func(want appuse.Mode, readable bool) {
+		t.Helper()
+		if m, err := e.st.InstallMode(); m != want || (err == nil) != readable {
+			t.Errorf("mode %q, %v, want %q", m, err, want)
+		}
+		if rep, err := e.st.Report(); err != nil || rep.GetInstallMode() != string(want) {
+			t.Errorf("reported %q, %v, want %q", rep.GetInstallMode(), err, want)
+		}
+	}
+	is(appuse.Standalone, true)
+	for _, hosted := range []bool{true, false} {
+		if changed, err := e.st.SetHostList(brokerlocal.HostList{Hosted: hosted}); err != nil || !changed {
+			t.Fatalf("changed %v, %v", changed, err)
+		}
+		is(map[bool]appuse.Mode{true: appuse.Hosted, false: appuse.Standalone}[hosted], true)
+	}
+	if err := e.store.Update(func(tx *store.Tx) error { return tx.PutMeta("host_list", []byte{0xa1, 0x61, 0x76, 0x02}) }); err != nil {
+		t.Fatal(err)
+	}
+	is(appuse.Hosted, false)
+}
+
 // In a managed workspace the enrolment names the product, whatever the gateway signs or an operator does. Without a line for
 // its managing app nobody does.
 func TestManagedConsumerIsTheEnrolments(t *testing.T) {
@@ -76,6 +103,9 @@ func TestManagedConsumerIsTheEnrolments(t *testing.T) {
 				t.Errorf("%q: %+v, %v, want %+v", by, got, err, want)
 			}
 		}
+	}
+	if m, err := e.st.InstallMode(); err != nil || m != appuse.Hosted {
+		t.Errorf("a pool's store is %q, %v", m, err)
 	}
 	other := brokerlocal.Product{ID: "other", Apps: []string{"app_other"}}
 	if _, err := e.st.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{other}}); err != nil {

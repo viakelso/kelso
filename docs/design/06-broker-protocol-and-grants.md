@@ -332,6 +332,7 @@ message StateReport {
   repeated ObjectDigest objects = 2;    // per connection record, and the broker settings
   repeated ChangeOutcome changes = 3;
   int64 record_revision = 8;            // writes to connection records so far; orders the reports (below), 0 = no order
+  string install_mode = 9;              // "hosted" or "standalone", set on the broker host (40); empty = before the field
 }
 
 message GatewayFrame {
