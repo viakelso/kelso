@@ -483,9 +483,10 @@ export class Api {
   denyChangeSet = (id: string) => this.data<Schemas["ChangeSet"]>("denyChangeSet", { params: { id } });
   /** narrowChangeSet keeps some items of a proposed set as a new set to confirm (the old one is superseded). */
   narrowChangeSet = (id: string, keep: number[]) => this.data<Schemas["ChangeSet"]>("narrowChangeSet", { params: { id }, body: { keep } });
-  /** undoChangeSet undoes an applied set, or an ended setup mode's changes (all items, or only items). */
-  undoChangeSet = (id: string, stepUp: StepUpSigner, items?: number[]) =>
-    this.data<Schemas["ChangeSet"]>("undoChangeSet", { params: { id }, body: items ? { items } : {}, stepUp });
+  /** undoChangeSet undoes an applied set, or an ended setup mode's changes (all items, or only items); undoOthers undoes the
+   * policy changes that others made during the mode too, without which such an undo is refused. */
+  undoChangeSet = (id: string, stepUp: StepUpSigner, { items, undoOthers }: { items?: number[]; undoOthers?: boolean } = {}) =>
+    this.data<Schemas["ChangeSet"]>("undoChangeSet", { params: { id }, body: { ...(items ? { items } : {}), ...(undoOthers ? { undo_others: true } : {}) }, stepUp });
   getSetupMode = () => this.data<Schemas["SetupModeState"]>("getSetupMode");
   /** openSetupMode opens setup mode for one of the person's agents (web session only, with a step-up). */
   openSetupMode = (agent: string, minutes: 15 | 30 | 60, stepUp: StepUpSigner) =>

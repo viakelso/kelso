@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -95,6 +96,10 @@ type Item struct {
 	Prior string `json:"-"`
 }
 
+// MovesPolicy reports an item whose undo moves the policy: a policy item (rolled back), or a rename (the rename moved the
+// policy to the new label).
+func (it Item) MovesPolicy() bool { return it.Undo == UndoPolicy || it.Undo == UndoRenameBack }
+
 // FollowUp is a step the person takes themself after the set: a sign-in or credential, a command on a broker host.
 type FollowUp struct {
 	Kind       string `json:"kind"`
@@ -129,11 +134,56 @@ type View struct {
 	DecidedAt    *time.Time `json:"decided_at,omitempty"`
 	SupersededBy string     `json:"superseded_by,omitempty"`
 	SetupMode    string     `json:"setup_mode,omitempty"`
+	// PolicyByOthers are the policy versions that others made active during a setup mode and that Undo all would undo too.
+	PolicyByOthers []PolicyChange `json:"policy_changes_by_others,omitempty"`
 
 	// Root is the proposer's chain root; PolicyBefore and PolicyAfter the active versions around the set.
 	Root         string `json:"-"`
 	PolicyBefore string `json:"-"`
 	PolicyAfter  string `json:"-"`
+}
+
+// PolicyChange is a policy version made active while a setup mode was open.
+type PolicyChange struct {
+	Version  int       `json:"version"`
+	Previous int       `json:"previous_version,omitempty"` // 0: the first version
+	By       string    `json:"by"`
+	Name     string    `json:"name,omitempty"`
+	At       time.Time `json:"at"`
+	Lines    []Line    `json:"lines,omitempty"` // what it changed, filled for one set
+}
+
+// logged is an entry of change_sets.policy_log.
+type logged struct {
+	Version  int       `json:"version"`
+	Previous int       `json:"previous"`
+	By       string    `json:"by"`
+	Name     string    `json:"name"`
+	At       time.Time `json:"at"`
+	Own      bool      `json:"own"`
+}
+
+// modePolicy reads a setup mode's log: the changes by others since before, the version Undo all goes back to, and the
+// version that was active at the mode's end ("" without a log). What others did up to before stays, so it isn't listed.
+func modePolicy(log []logged, before string) (others []PolicyChange, last string) {
+	from := 0
+	for i, e := range log {
+		if e.Own {
+			break
+		}
+		if strconv.Itoa(e.Version) == before {
+			from = i + 1
+		}
+	}
+	for _, e := range log[from:] {
+		if !e.Own {
+			others = append(others, PolicyChange{Version: e.Version, Previous: e.Previous, By: e.By, Name: e.Name, At: e.At.UTC()})
+		}
+	}
+	if len(log) > 0 {
+		last = strconv.Itoa(log[len(log)-1].Version)
+	}
+	return others, last
 }
 
 // Proposal is what a proposer sends, with each item matched to its route and given its diff by the API.
@@ -370,6 +420,17 @@ func view(r store.ChangeSet, items []store.ChangeSetItem) (View, error) {
 			return View{}, kelso.Wrap(problem.Internal, err, "follow_ups")
 		}
 	}
+	if len(r.PolicyLog) > 0 {
+		var log []logged
+		if err := json.Unmarshal(r.PolicyLog, &log); err != nil {
+			return View{}, kelso.Wrap(problem.Internal, err, "policy_log")
+		}
+		others, last := modePolicy(log, v.PolicyBefore)
+		if last != "" {
+			v.PolicyAfter = last
+		}
+		v.PolicyByOthers = others
+	}
 	for _, it := range items {
 		var d Diff
 		if err := json.Unmarshal(it.Diff, &d); err != nil {
@@ -382,6 +443,9 @@ func view(r store.ChangeSet, items []store.ChangeSetItem) (View, error) {
 		v.Items = append(v.Items, Item{Index: int(it.Idx), Method: it.Method, Path: it.Path, Route: it.Route,
 			Kind: it.Kind, Body: body, Diff: d, Status: it.Status, Problem: it.Problem, ProblemDetail: it.ProblemDetail,
 			Ref: it.Ref, Undo: it.Undo, Prior: it.Prior, At: utc(it.At)})
+	}
+	if undo, err := Reversed(v, nil); err != nil || !slices.ContainsFunc(undo, Item.MovesPolicy) {
+		v.PolicyByOthers = nil // no undo of this set moves the policy
 	}
 	return v, nil
 }

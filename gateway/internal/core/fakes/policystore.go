@@ -159,7 +159,7 @@ func (s *PolicyStore) Activate(ctx context.Context, wsp core.WorkspaceID, versio
 		from = s.versions[wsp][a-1].ETag
 	}
 	if e := core.PolicyExpectedFrom(ctx); ifMatch == "" && from != "" && e != nil && e.ETag == "" {
-		return core.PolicyVersion{}, kelso.New(problem.Conflict, "a policy version became active meanwhile")
+		return core.PolicyVersion{}, kelso.New(problem.Conflict, "a policy version became active meanwhile: reload and try again")
 	}
 	s.active[wsp] = version
 	v := s.view(wsp, s.versions[wsp][version-1])
