@@ -94,12 +94,21 @@ func TestPollDeliversCommitsAndReceipts(t *testing.T) {
 
 func TestSourceRefusals(t *testing.T) {
 	h := newHarness(t)
+	const agent, app = "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa", "app_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	owned, err := h.state.LocalAddConnection(h.ctx, state.LocalConnection{Connector: "sample", Major: 1,
+		Scope: brokerlocal.ScopePersonal, Owner: usrB, AllowSharedAccount: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name string
 		edit func(r *brokerlocal.SourceRecord)
 		code string
 	}{
 		{"ceiling denies the root", func(r *brokerlocal.SourceRecord) { r.Con, r.Root = h.conB, usrA }, grant.RefusalCeilingDenied},
+		{"an agent that isn't listed", func(r *brokerlocal.SourceRecord) { r.Con, r.Root = h.conB, agent }, grant.RefusalCeilingDenied},
+		{"an agent on a personal connection", func(r *brokerlocal.SourceRecord) { r.Con, r.Root = owned.ID, agent }, grant.RefusalCeilingDenied},
+		{"an app on a personal connection", func(r *brokerlocal.SourceRecord) { r.Con, r.Root = owned.ID, app }, grant.RefusalCeilingDenied},
 		{"unknown kind", func(r *brokerlocal.SourceRecord) { r.Kind = "sample.issue.vanished" }, watch.CodeWatchKindUnknown},
 		{"cadence under min_s", func(r *brokerlocal.SourceRecord) { r.Cadence.MinS = 15 }, brokerlocal.CodeInvalidObject},
 		{"cap under the class", func(r *brokerlocal.SourceRecord) { r.CapS, r.Cadence.MaxS = 45, 39 }, brokerlocal.CodeInvalidObject},
@@ -118,6 +127,11 @@ func TestSourceRefusals(t *testing.T) {
 	}
 	if rs := h.svc.requests(); len(rs) != 0 {
 		t.Fatalf("refused sources polled: %v", rs)
+	}
+	for _, root := range []string{agent, app} { // where the connection isn't limited to anybody
+		if o := h.source(h.issueSource(h.conA, root, "p1", 60)); o.GetStatus() != brokerlocal.OutcomeApplied {
+			t.Errorf("a source of %s: %s %s", root, o.GetStatus(), o.GetCode())
+		}
 	}
 	// A cap looser than the kind's event caps is an owner's accepted latency (a watch's max_latency_s): applied.
 	loose := h.issueSource(h.conA, usrA, "p1", 900)

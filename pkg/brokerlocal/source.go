@@ -40,7 +40,7 @@ type SourceRecord struct {
 	Args    []byte  `cbor:"args"` // dCBOR of the canonical arguments (a map)
 	Cadence Cadence `cbor:"cadence"`
 	CapS    uint32  `cbor:"cap_s"` // latency cap in seconds: no poll interval is longer
-	Root    string  `cbor:"root"`  // the one chain root, "usr_…"
+	Root    string  `cbor:"root"`  // the one chain root, "usr_…", "agt_…" or "app_…"
 	Exp     uint64  `cbor:"exp"`   // unix seconds; 0 in a SOURCE proposal removes the source
 	// Consumer is the id of the app whose watches it feeds, "" for those of the workspace's people and their programs (40 The
 	// consumer). Sent only to brokers whose Hello.consumer_protocol is grant.ConsumerProtocol.
@@ -109,8 +109,8 @@ func ValidateSource(s SourceRecord) error {
 		return invalid("cadence", "min_s must be at least %d and at most max_s", MinSourceCadenceS)
 	case s.Cadence.MaxS > s.CapS:
 		return invalid("cadence.max_s", "must not exceed cap_s")
-	case !validID(s.Root, "usr_"):
-		return invalid("root", "must be a user id")
+	case !validRoot(s.Root):
+		return invalid("root", "must be the id of a user, an agent or an app")
 	case s.Consumer != "" && !validID(s.Consumer, "app_"):
 		return invalid("csm", "must be an app id")
 	}
