@@ -47,6 +47,7 @@ var rowsAfter = map[string]string{
 	"connections":            "the broker has destroyed the credential first",
 	"credential_orders":      "the store that they are for is removed first",
 	"sign_in_places":         "as credential_orders",
+	"sign_ins_under_way":     "as credential_orders",
 	"credentials_sealed":     "a broker may still have to fetch or refuse it",
 	"kept_items":             "the item is ended at the service first, with the credential that is destroyed after it",
 	"sources":                "the broker has let go of the source first",

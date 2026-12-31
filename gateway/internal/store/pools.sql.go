@@ -112,8 +112,9 @@ func (q *Queries) CredentialOrders(ctx context.Context, workspaceID string) ([]C
 const credentialOrdersConfirm = `-- name: CredentialOrdersConfirm :exec
 UPDATE credential_orders o SET confirmed_epoch = $1::bigint, confirmed_at = $2::timestamptz
 WHERE o.workspace_id = $3 AND o.confirmed_epoch IS DISTINCT FROM $1::bigint
-  AND NOT EXISTS (SELECT 1 FROM sign_in_places p WHERE p.workspace_id = o.workspace_id AND p.connection_id = o.connection_id
-    AND p.slot = o.slot AND p.after < o.ordered AND p.under_way > 0 AND p.begun_at > $4::timestamptz)
+  AND NOT EXISTS (SELECT 1 FROM sign_in_places p JOIN sign_ins_under_way u USING (workspace_id, connection_id, slot)
+    WHERE p.workspace_id = o.workspace_id AND p.connection_id = o.connection_id AND p.slot = o.slot AND p.after < o.ordered
+      AND u.ordered = o.ordered AND u.begun_at > $4::timestamptz)
 `
 
 // The store carried out every order of the workspace. The first confirmation of an epoch stays. Where a sign-in is under way
@@ -175,7 +176,9 @@ UPDATE credential_orders o SET up_to = $1, changed_at = $2::timestamptz, confirm
 WHERE o.workspace_id = $3 AND o.ordered > 0 AND o.up_to < $1
   AND ($4::text = '' OR o.connection_id = $4 AND o.slot = $5::text)
   AND NOT EXISTS (SELECT 1 FROM sign_in_places p WHERE p.workspace_id = o.workspace_id AND p.connection_id = o.connection_id
-    AND p.slot = o.slot AND (p.after >= o.ordered OR p.under_way > 0 AND p.begun_at > $6::timestamptz))
+    AND p.slot = o.slot AND p.after >= o.ordered)
+  AND NOT EXISTS (SELECT 1 FROM sign_ins_under_way u WHERE u.workspace_id = o.workspace_id AND u.connection_id = o.connection_id
+    AND u.slot = o.slot AND u.ordered = o.ordered AND u.begun_at > $6::timestamptz)
 `
 
 type CredentialOrdersRaiseParams struct {
@@ -206,37 +209,12 @@ func (q *Queries) CredentialOrdersRaise(ctx context.Context, arg CredentialOrder
 }
 
 const signInPlaceAdd = `-- name: SignInPlaceAdd :exec
-INSERT INTO sign_in_places (workspace_id, connection_id, slot, after, under_way, begun_at)
-VALUES ($1, $2, $3, $4, $5, $6::timestamptz)
+INSERT INTO sign_in_places (workspace_id, connection_id, slot) VALUES ($1, $2, $3)
+ON CONFLICT (workspace_id, connection_id, slot) DO NOTHING
 `
 
-type SignInPlaceAddParams struct {
-	WorkspaceID  string
-	ConnectionID string
-	Slot         string
-	After        int64
-	UnderWay     int64
-	Now          time.Time
-}
-
-func (q *Queries) SignInPlaceAdd(ctx context.Context, arg SignInPlaceAddParams) error {
-	_, err := q.db.Exec(ctx, signInPlaceAdd,
-		arg.WorkspaceID,
-		arg.ConnectionID,
-		arg.Slot,
-		arg.After,
-		arg.UnderWay,
-		arg.Now,
-	)
-	return err
-}
-
-const signInPlaceDrop = `-- name: SignInPlaceDrop :exec
-DELETE FROM sign_in_places WHERE workspace_id = $1 AND connection_id = $2 AND slot = $3
-`
-
-func (q *Queries) SignInPlaceDrop(ctx context.Context, workspaceID string, connectionID string, slot string) error {
-	_, err := q.db.Exec(ctx, signInPlaceDrop, workspaceID, connectionID, slot)
+func (q *Queries) SignInPlaceAdd(ctx context.Context, workspaceID string, connectionID string, slot string) error {
+	_, err := q.db.Exec(ctx, signInPlaceAdd, workspaceID, connectionID, slot)
 	return err
 }
 
@@ -255,15 +233,13 @@ func (q *Queries) SignInPlaceNumbered(ctx context.Context, after int64, workspac
 }
 
 const signInPlaces = `-- name: SignInPlaces :many
-SELECT connection_id, slot, after, under_way, begun_at FROM sign_in_places WHERE workspace_id = $1
+SELECT connection_id, slot, after FROM sign_in_places WHERE workspace_id = $1
 `
 
 type SignInPlacesRow struct {
 	ConnectionID string
 	Slot         string
 	After        int64
-	UnderWay     int64
-	BegunAt      *time.Time
 }
 
 func (q *Queries) SignInPlaces(ctx context.Context, workspaceID string) ([]SignInPlacesRow, error) {
@@ -275,13 +251,7 @@ func (q *Queries) SignInPlaces(ctx context.Context, workspaceID string) ([]SignI
 	items := []SignInPlacesRow{}
 	for rows.Next() {
 		var i SignInPlacesRow
-		if err := rows.Scan(
-			&i.ConnectionID,
-			&i.Slot,
-			&i.After,
-			&i.UnderWay,
-			&i.BegunAt,
-		); err != nil {
+		if err := rows.Scan(&i.ConnectionID, &i.Slot, &i.After); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -296,30 +266,64 @@ const signInPlacesForget = `-- name: SignInPlacesForget :exec
 DELETE FROM sign_in_places WHERE workspace_id = $1
 `
 
+// The sign-ins under way go with their places.
 func (q *Queries) SignInPlacesForget(ctx context.Context, workspaceID string) error {
 	_, err := q.db.Exec(ctx, signInPlacesForget, workspaceID)
 	return err
 }
 
 const signInSettled = `-- name: SignInSettled :exec
-UPDATE sign_in_places SET under_way = under_way - 1
-WHERE workspace_id = $1 AND connection_id = $2 AND slot = $3 AND under_way > 0
+DELETE FROM sign_ins_under_way WHERE workspace_id = $1 AND id = $2
 `
 
-// One that began after the slot's newest order isn't under way any more.
-func (q *Queries) SignInSettled(ctx context.Context, workspaceID string, connectionID string, slot string) error {
-	_, err := q.db.Exec(ctx, signInSettled, workspaceID, connectionID, slot)
+func (q *Queries) SignInSettled(ctx context.Context, workspaceID string, iD string) error {
+	_, err := q.db.Exec(ctx, signInSettled, workspaceID, iD)
+	return err
+}
+
+const signInUnderWay = `-- name: SignInUnderWay :exec
+INSERT INTO sign_ins_under_way (workspace_id, id, connection_id, slot, ordered, begun_at)
+VALUES ($1, $2, $3, $4, $5, $6::timestamptz)
+`
+
+type SignInUnderWayParams struct {
+	WorkspaceID  string
+	ID           string
+	ConnectionID string
+	Slot         string
+	Ordered      int64
+	Now          time.Time
+}
+
+func (q *Queries) SignInUnderWay(ctx context.Context, arg SignInUnderWayParams) error {
+	_, err := q.db.Exec(ctx, signInUnderWay,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.ConnectionID,
+		arg.Slot,
+		arg.Ordered,
+		arg.Now,
+	)
 	return err
 }
 
 const signInsCovered = `-- name: SignInsCovered :exec
-UPDATE sign_in_places SET under_way = 0 WHERE workspace_id = $1 AND under_way > 0
+DELETE FROM sign_ins_under_way WHERE workspace_id = $1
   AND (connection_id, slot) IN (SELECT unnest($2::text[]), unnest($3::text[]))
 `
 
 // A new order covers the sign-ins that are under way in these slots.
 func (q *Queries) SignInsCovered(ctx context.Context, workspaceID string, connectionIds []string, slots []string) error {
 	_, err := q.db.Exec(ctx, signInsCovered, workspaceID, connectionIds, slots)
+	return err
+}
+
+const signInsGivenUp = `-- name: SignInsGivenUp :exec
+DELETE FROM sign_ins_under_way WHERE workspace_id = $1 AND begun_at <= $2::timestamptz
+`
+
+func (q *Queries) SignInsGivenUp(ctx context.Context, workspaceID string, openSince time.Time) error {
+	_, err := q.db.Exec(ctx, signInsGivenUp, workspaceID, openSince)
 	return err
 }
 

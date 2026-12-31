@@ -2,6 +2,7 @@ package tunnelhub
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"slices"
 	"time"
@@ -128,7 +129,7 @@ func (h *Hub) inStore(ctx context.Context, wsp core.WorkspaceID, brk core.Broker
 	}))
 }
 
-// signInTime is the longest that a sign-in is under way: the longest wait for a broker's answer, and two minutes for storing its
+// signInTime is the longest that a sign-in counts as under way: the longest wait for a broker's answer, and two minutes for storing its
 // number and for the difference between the clocks of two gateways.
 const signInTime = grant.MaxTimeoutMillis*time.Millisecond + 2*time.Minute
 
@@ -144,29 +145,26 @@ func (h *Hub) SignInBegins(ctx context.Context, wsp core.WorkspaceID, brk core.B
 		return began, nil // no sign-in is there, and no order can name it
 	}
 	err = h.inStore(ctx, wsp, brk, func(q *store.Queries, have poolwire.List) error {
-		var err error
-		began.At = h.cfg.Clock.Now()
-		if _, began.Ordered, err = orderOf(ctx, q, wsp, connection, slot); err != nil {
+		_, ordered, err := orderOf(ctx, q, wsp, connection, slot)
+		if err != nil {
 			return err
 		}
 		places, err := q.SignInPlaces(ctx, string(wsp))
 		if err != nil {
 			return err
 		}
-		place := store.SignInPlacesRow{ConnectionID: connection, Slot: slot}
-		if i := placeOf(places, connection, slot); i >= 0 {
-			place = places[i]
-		} else {
-			places = append(places, place)
+		if placeOf(places, connection, slot) < 0 {
+			places = append(places, store.SignInPlacesRow{ConnectionID: connection, Slot: slot})
 		}
-		if place.BegunAt == nil || !place.BegunAt.After(h.openSince()) {
-			place.UnderWay = 0
-		}
-		if err := q.SignInPlaceDrop(ctx, string(wsp), connection, slot); err != nil {
+		if err := q.SignInPlaceAdd(ctx, string(wsp), connection, slot); err != nil {
 			return err
 		}
-		if err := q.SignInPlaceAdd(ctx, store.SignInPlaceAddParams{WorkspaceID: string(wsp), ConnectionID: connection, Slot: slot, After: place.After,
-			UnderWay: place.UnderWay + 1, Now: began.At}); err != nil {
+		if err := q.SignInsGivenUp(ctx, string(wsp), h.openSince()); err != nil {
+			return err
+		}
+		began = core.SignInStart{ID: rand.Text(), Ordered: ordered}
+		if err := q.SignInUnderWay(ctx, store.SignInUnderWayParams{WorkspaceID: string(wsp), ID: began.ID, ConnectionID: connection, Slot: slot,
+			Ordered: ordered, Now: h.cfg.Clock.Now()}); err != nil {
 			return err
 		}
 		return room(have, places)
@@ -181,20 +179,8 @@ func (h *Hub) SignInRefused(ctx context.Context, wsp core.WorkspaceID, brk core.
 		return nil
 	}
 	return h.inStore(ctx, wsp, brk, func(q *store.Queries, _ poolwire.List) error {
-		_, ordered, err := orderOf(ctx, q, wsp, connection, slot)
-		if err != nil {
-			return err
-		}
-		return h.settled(ctx, q, wsp, connection, slot, began, ordered)
+		return q.SignInSettled(ctx, string(wsp), began.ID)
 	})
-}
-
-// settled takes a sign-in from those under way, if it is still counted there: an order since then, or its time, took it away.
-func (h *Hub) settled(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, connection, slot string, began core.SignInStart, ordered int64) error {
-	if ordered > began.Ordered || !began.At.After(h.openSince()) {
-		return nil
-	}
-	return q.SignInSettled(ctx, string(wsp), connection, slot)
 }
 
 func placeOf(places []store.SignInPlacesRow, connection, slot string) int {
@@ -236,7 +222,7 @@ func (h *Hub) SignInNumbered(ctx context.Context, wsp core.WorkspaceID, brk core
 		}
 		l, since := poolwire.List{Highest: number}, began != nil && ordered > began.Ordered
 		if began != nil {
-			if err := h.settled(ctx, q, wsp, connection, slot, *began, ordered); err != nil {
+			if err := q.SignInSettled(ctx, string(wsp), began.ID); err != nil {
 				return err
 			}
 		}

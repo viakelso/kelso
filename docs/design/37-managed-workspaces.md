@@ -1003,11 +1003,12 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   store also answers an order with the number of a newer sign-in that it still holds. Such an answer confirms nothing, and the order
   is raised to that number. So a credential that the host sets in such a slot goes too, at the latest at the pool's next connection:
   whoever wants the account back signs in through the gateway.
-- **A sign-in that the gateway lets in after an order isn't the order's,** also while its number isn't known yet. The gateway keeps how
-  many are under way in a slot since its newest order, and since when. Meanwhile the order holds with its number and isn't raised. If the
-  store says that it holds a newer number, or is about to be used again, the order stays open and is sent again. A sign-in is settled
-  when its number is stored or the broker refused it. One whose answer never comes, because it was lost or the gateway stopped, is
-  given up after four minutes: twice the longest wait for a broker. From then on the order is raised over what the slot holds, as above.
+- **A sign-in that the gateway lets in after an order isn't the order's,** also while its number isn't known yet. The gateway
+  keeps each one that is under way, with its slot, the slot's newest order and the time it began. Meanwhile the order holds with
+  its number and isn't raised. If the store says that it holds a newer number, or is about to be used again, the order stays
+  open and is sent again. A sign-in is settled when its number is stored or the broker refused it. One whose answer never comes,
+  because it was lost or the gateway stopped, is given up four minutes after it began: twice the longest wait for a broker.
+  Others that begin later don't change that. From then on the order is raised over what the slot holds, as above.
 - **A confirmation counts for one connection of the pool.** The store or its keys may come back from a backup between two of
   them. The gateway sends each order that the store hasn't confirmed at the pool's present connection, about every minute, to a
   store that has caught up; any other store hears all orders before it is used. A confirmation that arrives after the pool

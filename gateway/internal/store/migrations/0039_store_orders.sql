@@ -14,23 +14,37 @@ ALTER TABLE credential_orders
 -- The slots in which a sign-in began. Each keeps the place for its order, so that whatever a store holds can be ordered
 -- destroyed. after is credential_orders.ordered when the gateway last numbered a sign-in there. While it is lower, everything
 -- that the store holds in the slot is from before the newest order, or came without the gateway.
--- under_way counts the sign-ins that began after the newest order and that nobody has settled, and begun_at is when the last of them
--- began. No order is raised over them before the longest time is over that one may take.
 CREATE TABLE sign_in_places (
   workspace_id  text        NOT NULL,
   connection_id text        NOT NULL,
   slot          text        NOT NULL,
   after         bigint      NOT NULL DEFAULT 0 CHECK (after >= 0),
-  under_way     bigint      NOT NULL DEFAULT 0 CHECK (under_way >= 0),
-  begun_at      timestamptz,
   PRIMARY KEY (workspace_id, connection_id, slot),
-  FOREIGN KEY (workspace_id) REFERENCES store_standings (workspace_id),
-  CHECK (under_way = 0 OR begun_at IS NOT NULL)
+  FOREIGN KEY (workspace_id) REFERENCES store_standings (workspace_id)
 );
 SELECT kelso_workspace_table('sign_in_places');
--- In a closed workspace no sign-in begins. Whoever begins one inserts the row anew: an update isn't refused.
+
+-- The sign-ins that nobody has settled. ordered is credential_orders.ordered when the sign-in began. While that is still the slot's
+-- newest order, the order isn't raised over what the store holds there, until the longest time is over that a sign-in may take. Each
+-- has a row and a time of its own: so one that was lost runs out while others begin, and a late answer settles only its own.
+CREATE TABLE sign_ins_under_way (
+  workspace_id  text        NOT NULL,
+  id            text        NOT NULL,
+  connection_id text        NOT NULL,
+  slot          text        NOT NULL,
+  ordered       bigint      NOT NULL CHECK (ordered >= 0),
+  begun_at      timestamptz NOT NULL,
+  PRIMARY KEY (workspace_id, id),
+  FOREIGN KEY (workspace_id, connection_id, slot) REFERENCES sign_in_places (workspace_id, connection_id, slot) ON DELETE CASCADE
+);
+CREATE INDEX sign_ins_under_way_slot ON sign_ins_under_way (workspace_id, connection_id, slot);
+SELECT kelso_workspace_table('sign_ins_under_way');
+
+-- In a closed workspace no sign-in begins: that inserts, and an update isn't refused.
 DROP TRIGGER kelso_fence ON sign_in_places;
 CREATE TRIGGER kelso_fence BEFORE INSERT OR UPDATE ON sign_in_places FOR EACH STATEMENT EXECUTE FUNCTION kelso_fence('begins');
+DROP TRIGGER kelso_fence ON sign_ins_under_way;
+CREATE TRIGGER kelso_fence BEFORE INSERT OR UPDATE ON sign_ins_under_way FOR EACH STATEMENT EXECUTE FUNCTION kelso_fence('begins');
 
 -- +goose StatementBegin
 DO $$

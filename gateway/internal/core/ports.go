@@ -1182,8 +1182,8 @@ type Disabled struct {
 
 // SignInStart is a sign-in, or a credential that somebody sets, before its broker has answered.
 type SignInStart struct {
-	Ordered int64 // how many times its slot was ordered destroyed by then
-	At      time.Time
+	ID      string // names it among those under way
+	Ordered int64  // how many times its slot was ordered destroyed by then
 }
 
 // ExecRequest is one tunnel execution.

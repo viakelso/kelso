@@ -1280,8 +1280,15 @@ type SignInPlace struct {
 	ConnectionID string
 	Slot         string
 	After        int64
-	UnderWay     int64
-	BegunAt      *time.Time
+}
+
+type SignInsUnderWay struct {
+	WorkspaceID  string
+	ID           string
+	ConnectionID string
+	Slot         string
+	Ordered      int64
+	BegunAt      time.Time
 }
 
 type Source struct {

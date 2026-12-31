@@ -43,15 +43,18 @@ UPDATE credential_orders o SET up_to = @up_to, changed_at = @now::timestamptz, c
 WHERE o.workspace_id = @workspace_id AND o.ordered > 0 AND o.up_to < @up_to
   AND (@connection_id::text = '' OR o.connection_id = @connection_id AND o.slot = @slot::text)
   AND NOT EXISTS (SELECT 1 FROM sign_in_places p WHERE p.workspace_id = o.workspace_id AND p.connection_id = o.connection_id
-    AND p.slot = o.slot AND (p.after >= o.ordered OR p.under_way > 0 AND p.begun_at > @open_since::timestamptz));
+    AND p.slot = o.slot AND p.after >= o.ordered)
+  AND NOT EXISTS (SELECT 1 FROM sign_ins_under_way u WHERE u.workspace_id = o.workspace_id AND u.connection_id = o.connection_id
+    AND u.slot = o.slot AND u.ordered = o.ordered AND u.begun_at > @open_since::timestamptz);
 
 -- name: CredentialOrdersConfirm :exec
 -- The store carried out every order of the workspace. The first confirmation of an epoch stays. Where a sign-in is under way
 -- (CredentialOrdersRaise), the order stays open: it is sent again until it is known whether what the slot holds is that sign-in's.
 UPDATE credential_orders o SET confirmed_epoch = @epoch::bigint, confirmed_at = @now::timestamptz
 WHERE o.workspace_id = @workspace_id AND o.confirmed_epoch IS DISTINCT FROM @epoch::bigint
-  AND NOT EXISTS (SELECT 1 FROM sign_in_places p WHERE p.workspace_id = o.workspace_id AND p.connection_id = o.connection_id
-    AND p.slot = o.slot AND p.after < o.ordered AND p.under_way > 0 AND p.begun_at > @open_since::timestamptz);
+  AND NOT EXISTS (SELECT 1 FROM sign_in_places p JOIN sign_ins_under_way u USING (workspace_id, connection_id, slot)
+    WHERE p.workspace_id = o.workspace_id AND p.connection_id = o.connection_id AND p.slot = o.slot AND p.after < o.ordered
+      AND u.ordered = o.ordered AND u.begun_at > @open_since::timestamptz);
 
 -- name: CredentialOrderConfirm :execrows
 -- The store carried out one order that was sent to it. No row when a higher one came meanwhile.
@@ -59,26 +62,28 @@ UPDATE credential_orders SET confirmed_epoch = @epoch::bigint, confirmed_at = @n
 WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND slot = @slot AND up_to = @up_to;
 
 -- name: SignInPlaces :many
-SELECT connection_id, slot, after, under_way, begun_at FROM sign_in_places WHERE workspace_id = @workspace_id;
-
--- name: SignInPlaceDrop :exec
-DELETE FROM sign_in_places WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND slot = @slot;
+SELECT connection_id, slot, after FROM sign_in_places WHERE workspace_id = @workspace_id;
 
 -- name: SignInPlaceAdd :exec
-INSERT INTO sign_in_places (workspace_id, connection_id, slot, after, under_way, begun_at)
-VALUES (@workspace_id, @connection_id, @slot, @after, @under_way, @now::timestamptz);
+INSERT INTO sign_in_places (workspace_id, connection_id, slot) VALUES (@workspace_id, @connection_id, @slot)
+ON CONFLICT (workspace_id, connection_id, slot) DO NOTHING;
 
 -- name: SignInPlaceNumbered :exec
 UPDATE sign_in_places SET after = @after WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND slot = @slot;
 
+-- name: SignInUnderWay :exec
+INSERT INTO sign_ins_under_way (workspace_id, id, connection_id, slot, ordered, begun_at)
+VALUES (@workspace_id, @id, @connection_id, @slot, @ordered, @now::timestamptz);
+
 -- name: SignInSettled :exec
--- One that began after the slot's newest order isn't under way any more.
-UPDATE sign_in_places SET under_way = under_way - 1
-WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND slot = @slot AND under_way > 0;
+DELETE FROM sign_ins_under_way WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: SignInsGivenUp :exec
+DELETE FROM sign_ins_under_way WHERE workspace_id = @workspace_id AND begun_at <= @open_since::timestamptz;
 
 -- name: SignInsCovered :exec
 -- A new order covers the sign-ins that are under way in these slots.
-UPDATE sign_in_places SET under_way = 0 WHERE workspace_id = @workspace_id AND under_way > 0
+DELETE FROM sign_ins_under_way WHERE workspace_id = @workspace_id
   AND (connection_id, slot) IN (SELECT unnest(@connection_ids::text[]), unnest(@slots::text[]));
 
 -- name: StoreReplace :exec
@@ -90,4 +95,5 @@ UPDATE store_standings SET broker_id = @broker_id, ordinary = @ordinary, highest
 DELETE FROM credential_orders WHERE workspace_id = @workspace_id;
 
 -- name: SignInPlacesForget :exec
+-- The sign-ins under way go with their places.
 DELETE FROM sign_in_places WHERE workspace_id = @workspace_id;

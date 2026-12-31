@@ -11,6 +11,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/brokerpools"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
@@ -172,6 +173,36 @@ func (p *poolWorld) signsIn(wsp core.WorkspaceID, brk core.BrokerID, number uint
 	}
 }
 
+// later moves every sign-in under way into the past.
+func (p *poolWorld) later(d time.Duration) {
+	p.t.Helper()
+	if err := storetest.TryAdmin(p.t, p.db, fmt.Sprintf(`UPDATE sign_ins_under_way SET begun_at = begun_at - interval '%d seconds'`, int(d.Seconds()))); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// underWay is how many sign-ins the database has under way.
+func (p *poolWorld) underWay(want int) {
+	p.t.Helper()
+	if n := storetest.Count(p.t, p.db, "sign_ins_under_way"); n != want {
+		p.t.Errorf("%d sign-ins are kept as under way, want %d", n, want)
+	}
+}
+
+// another is a second gateway, whose clock is ahead.
+func (p *poolWorld) another(ahead time.Duration) *poolWorld {
+	other := *p.world
+	other.srv = nil
+	other.start(func(c *tunnelhub.Config) {
+		c.Pools = brokerpools.New(p.idn)
+		quick(c)
+		if ahead > 0 {
+			c.Clock = fakes.NewClock(time.Now().Add(ahead))
+		}
+	})
+	return &poolWorld{world: &other, pool: p.pool}
+}
+
 // Whatever the store may come to hold can be ordered destroyed, also a sign-in whose number wasn't known when the order came.
 func TestAnOrderCoversASignInUnderWay(t *testing.T) {
 	p := newPoolWorld(t, quick)
@@ -179,7 +210,7 @@ func TestAnOrderCoversASignInUnderWay(t *testing.T) {
 	numbered := func(began *core.SignInStart, n uint64) error {
 		return p.hub.SignInNumbered(p.ctx, wsp, brk, conA, "default", began, n)
 	}
-	if err := numbered(&core.SignInStart{At: time.Now()}, 1); err == nil {
+	if err := numbered(&core.SignInStart{}, 1); err == nil {
 		t.Error("a sign-in that never began has a number")
 	}
 	if err := numbered(p.begins(wsp, brk), 0); err == nil {
@@ -448,6 +479,7 @@ func TestAnOrderLeavesTheSignInAfterIt(t *testing.T) {
 				"another order comes": func(t *testing.T, w world) {
 					old := w.begins(w.wsp, w.brk)
 					w.order(w.wsp, conA)
+					w.underWay(0)
 					covers(t, w)
 					began := w.begins(w.wsp, w.brk)
 					refused(w, old) // isn't counted any more, and mustn't take the new one's place
@@ -458,27 +490,43 @@ func TestAnOrderLeavesTheSignInAfterIt(t *testing.T) {
 				},
 				"its gateway stops, and another one goes on": func(t *testing.T, w world) {
 					w.begins(w.wsp, w.brk)
-					other := *w.world
-					other.srv = nil
-					other.start(func(c *tunnelhub.Config) { c.Pools = brokerpools.New(w.idn); quick(c) })
 					there := w
-					there.poolWorld = &poolWorld{world: &other, pool: w.poolWorld.pool}
+					there.poolWorld = w.another(0)
 					sees(there)
 					stays(t, w)
-					if err := storetest.TryAdmin(t, w.db, `UPDATE sign_in_places SET begun_at = begun_at - interval '5 minutes'`); err != nil {
-						t.Fatal(err)
-					}
+					w.later(5 * time.Minute)
 					covers(t, there)
+				},
+				"its gateway stops, and others are refused meanwhile": func(t *testing.T, w world) {
+					w.begins(w.wsp, w.brk)
+					w.later(3 * time.Minute)
+					refused(w, w.begins(w.wsp, w.brk))
+					sees(w)
+					stays(t, w)
+					w.later(3 * time.Minute)
+					refused(w, w.begins(w.wsp, w.brk))
+					covers(t, w) // the first one's time is over
+				},
+				"another one's refusal arrives late, at a gateway whose clock is behind": func(t *testing.T, w world) {
+					late := w.begins(w.wsp, w.brk)
+					w.later(3*time.Minute + 30*time.Second)
+					began := w.another(time.Minute).begins(w.wsp, w.brk) // there the first one's time is over
+					refused(w, late)
+					sees(w)
+					stays(t, w)
+					if err := numbered(w, began, 8); err != nil {
+						t.Errorf("a sign-in after the order: %v", err)
+					}
 				},
 				"it is given up, and the next one is not": func(t *testing.T, w world) {
 					w.begins(w.wsp, w.brk)
-					if err := storetest.TryAdmin(t, w.db, `UPDATE sign_in_places SET begun_at = begun_at - interval '5 minutes'`); err != nil {
-						t.Fatal(err)
-					}
+					w.later(5 * time.Minute)
 					began := w.begins(w.wsp, w.brk)
 					sees(w)
 					stays(t, w)
-					refused(w, began) // the only one under way
+					w.underWay(1)
+					refused(w, began)
+					w.underWay(0)
 					covers(t, w)
 				},
 			} {
@@ -564,6 +612,7 @@ func TestAWorkspaceLeavesARevokedPool(t *testing.T) {
 	p := newPoolWorld(t, quick)
 	old, _, wsp, brk := p.inUse(true)
 	p.order(wsp, conA)
+	p.begins(wsp, brk)
 	other := p.joinPool()
 	if err := p.hub.WantStore(p.ctx, wsp, other.id); kelso.CodeOf(err) != problem.Conflict {
 		t.Fatalf("a second store while the first one is there: %v", err)
@@ -586,6 +635,7 @@ func TestAWorkspaceLeavesARevokedPool(t *testing.T) {
 	if all, err := p.hub.Orders(p.ctx, wsp); err != nil || len(all.Orders) != 0 || all.Broker != s.id {
 		t.Errorf("%+v %v: the new store seems to have confirmed what was ordered of the old one", all, err)
 	}
+	p.underWay(0)
 	var was store.Broker
 	p.qIn(wsp, func(q *store.Queries) error {
 		rows, err := q.BrokerGet(p.ctx, string(wsp), string(brk))

@@ -1349,15 +1349,16 @@ type Querier interface {
 	// The workspace's open mode (at most one).
 	SetupModeOpen(ctx context.Context, workspaceID string) (SetupMode, error)
 	SetupModeOpenForUpdate(ctx context.Context, workspaceID string) (SetupMode, error)
-	SignInPlaceAdd(ctx context.Context, arg SignInPlaceAddParams) error
-	SignInPlaceDrop(ctx context.Context, workspaceID string, connectionID string, slot string) error
+	SignInPlaceAdd(ctx context.Context, workspaceID string, connectionID string, slot string) error
 	SignInPlaceNumbered(ctx context.Context, after int64, workspaceID string, connectionID string, slot string) error
 	SignInPlaces(ctx context.Context, workspaceID string) ([]SignInPlacesRow, error)
+	// The sign-ins under way go with their places.
 	SignInPlacesForget(ctx context.Context, workspaceID string) error
-	// One that began after the slot's newest order isn't under way any more.
-	SignInSettled(ctx context.Context, workspaceID string, connectionID string, slot string) error
+	SignInSettled(ctx context.Context, workspaceID string, iD string) error
+	SignInUnderWay(ctx context.Context, arg SignInUnderWayParams) error
 	// A new order covers the sign-ins that are under way in these slots.
 	SignInsCovered(ctx context.Context, workspaceID string, connectionIds []string, slots []string) error
+	SignInsGivenUp(ctx context.Context, workspaceID string, openSince time.Time) error
 	// The broker can't take the source before its update. One that no broker polls yet says so and doesn't count as failing, so
 	// its watches aren't paused.
 	SourceAwaits(ctx context.Context, now time.Time, workspaceID string, iD string, was time.Time) error
