@@ -760,6 +760,12 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
 - **One clock, the database's,** for recording a use, for the end, also a chosen one, and for a change of limits. It is read
   once the locks are held. So a gateway whose clock is fast can't end an access, neither for the others nor for itself. The
   life of a single token and of a proof is judged by the gateway's own.
+- **Time in which kelso was off is no time without use:** nobody could use an access then. The gateway stores about once an
+  hour that it runs. If more than a day is missing at its next start, or at its next round after the machine slept, the pause is
+  added to the `lag` of every access that lived when it began, before anything is judged or marked as ended. The next use
+  sets the `lag` anew. The last use that is shown stays the true one. A chosen or an absolute end isn't moved, an access that
+  was over before the pause stays over, and a client that sends bearer tokens still has to renew once a day. A database
+  restored from a backup counts as a pause since the backup.
 - **A use is written only while the access lives,** on its locked row, so a use and an end at the same time have one
   order. A change of limits has an order too, against every access it judges: a use is either recorded before it, under
   the old limits, and seen by it, or after it, under the new ones.

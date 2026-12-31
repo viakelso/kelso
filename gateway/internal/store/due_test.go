@@ -12,7 +12,7 @@ import (
 )
 
 // A time a column of these names holds has passed when it is written: nothing falls due by it.
-var pastTimes = strings.Fields(`created_at updated_at accepted_at active_at added_at adopted_at approved_at changed_at closed_at confirmed_at connected_at
+var pastTimes = strings.Fields(`created_at updated_at accepted_at active_at added_at adopted_at alive_at approved_at changed_at closed_at confirmed_at connected_at
 	consented_at consumed_at dead_at decided_at delivered_at denied_at disconnected_at done_at ended_at ending_since erased_at executed_at
 	finished_at first_seen_at granted_at handoff_at health_checked_at heartbeat_at held_at last_active_at last_auth_at
 	last_batch_at last_checked_at last_error_at last_gap_at last_ok_at last_polled_at last_seen last_seen_at last_sent_at

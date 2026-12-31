@@ -512,7 +512,7 @@ expires meanwhile, and what brings it back:
 | The gateway's identity binding | 7 days | signed again before the gateway serves |
 | The gateway's own TLS certificate | your certificate's life; 397 days for one the installer made | nothing renews it while kelso is off. Renew yours, or run the installer again ([deploy/README.md](../../deploy/README.md)). A broker that joined with `--binding-only` connects also with an expired one, browsers don't |
 | The workspace's broker CA | 10 years | every broker joins again, stopped; no command replaces the CA yet |
-| Accesses to kelso: sign-ins in the browser and the CLI, connected apps, agents' own logins | hours to [30 days without use](../adr/0066-every-access-has-a-life-of-its-own.md), if nothing else was chosen | sign in or connect again; passkeys don't expire |
+| Accesses to kelso: sign-ins in the browser and the CLI, connected apps, agents' own logins | hours to [30 days without use](../adr/0066-every-access-has-a-life-of-its-own.md), if nothing else was chosen | the time in which kelso was off [doesn't count as time without use](05-identity-and-tokens.md#the-clock), if it was more than a day. After an end that was chosen, or the greatest age: sign in or connect again; passkeys don't expire |
 | Open approvals, proposed change sets, invitations and join tokens | minutes to 7 days | make them again |
 | Watches | a day without their broker | the gateway sets them up again when the broker is back |
 | A sign-in at a service | as the service says; some end one that isn't used for months | the connection asks for a new sign-in |

@@ -1511,6 +1511,7 @@ type Workspace struct {
 	AccessIdleMaxS               *int32
 	AccessAgeMaxS                *int32
 	AccessLimitsAsked            json.RawMessage
+	AliveAt                      time.Time
 }
 
 type WorkspaceDirectory struct {

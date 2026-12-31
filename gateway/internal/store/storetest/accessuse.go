@@ -35,6 +35,19 @@ func PassTime(t testing.TB, db *testkit.DB, d time.Duration) {
 		not_after = not_after - make_interval(secs => $1), created_at = created_at - make_interval(secs => $1)`, d.Seconds())
 }
 
+// SwitchedOff makes it as if kelso had been off for d until now.
+func SwitchedOff(t testing.TB, db *testkit.DB, d time.Duration) {
+	t.Helper()
+	PassTime(t, db, d)
+	Alive(t, db, d)
+}
+
+// Alive sets when a gateway last ran.
+func Alive(t testing.TB, db *testkit.DB, ago time.Duration) {
+	t.Helper()
+	exec(t, db, `UPDATE workspaces SET alive_at = clock_timestamp() - make_interval(secs => $1)`, ago.Seconds())
+}
+
 // NoIdleLimit makes a time without use end no access.
 func NoIdleLimit(t testing.TB, db *testkit.DB) {
 	t.Helper()

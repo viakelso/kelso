@@ -496,6 +496,22 @@ SELECT w.access_idle_default_s, w.access_idle_max_s, w.access_age_max_s, w.acces
 FROM workspaces w WHERE w.workspace_id = @workspace_id
 FOR NO KEY UPDATE OF w;
 
+-- name: AllowForPause :execrows
+-- Adds the time in which no gateway ran, if it was longer than a day, to the lag of the last use of each access: nobody could use it
+-- then. One that was over when the pause began stays over, since its end moves by the pause and no further. The next use sets the lag
+-- anew. The sum ends at five years: with a last use from a database whose clock was wrong, the end would else overflow.
+UPDATE token_families f
+SET use_lag_s = least(157680000, f.use_lag_s + extract(epoch FROM clock_timestamp() - greatest(w.alive_at, f.last_used_at)))::integer
+FROM workspaces w
+WHERE w.workspace_id = @workspace_id AND f.workspace_id = w.workspace_id AND f.counts_for = f.id AND f.revoked_at IS NULL
+  AND w.alive_at < clock_timestamp() - interval '1 day' AND f.last_used_at < clock_timestamp();
+
+-- name: LockAlive :exec
+SELECT 1 FROM workspaces WHERE workspace_id = @workspace_id FOR NO KEY UPDATE;
+
+-- name: RecordAlive :exec
+UPDATE workspaces SET alive_at = clock_timestamp() WHERE workspace_id = @workspace_id;
+
 -- name: SetAccessLimits :exec
 UPDATE workspaces SET access_idle_default_s = sqlc.narg(idle_default_s), access_idle_max_s = sqlc.narg(idle_max_s),
   access_age_max_s = sqlc.narg(age_max_s), access_limits_asked = @asked
