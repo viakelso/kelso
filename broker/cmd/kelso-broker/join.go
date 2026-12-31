@@ -118,11 +118,6 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 	cfg := &config{V: 1, Gateway: origin, GatewayIdentity: gatewayid.Fingerprint(gid),
 		JoinGatewayIdentity: gatewayid.Fingerprint(gid), BindingOnly: in.BindingOnly,
 		CAFile: in.CAFile, OutboundAllowPrivate: in.AllowPrivate, FilesCapPending: !joined && !in.Pool, Pool: in.Pool} // files.go
-	if prev, err := loadConfig(dir); err == nil {
-		// What a join before this one left for the first Welcome is still to be done.
-		cfg.FilesCapPending = cfg.FilesCapPending || prev.FilesCapPending
-		cfg.AllowChangesCap = prev.AllowChangesCap
-	}
 	roots, err := gatewayRoots(cfg, opts.gatewayRoots)
 	if err != nil {
 		return err
@@ -208,21 +203,24 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 	}
 	cfg.BrokerID, cfg.Workspace, cfg.Group = res.BrokerID, res.Workspace, res.Group
 	cfg.GatewayIdentity = gatewayid.Fingerprint(res.GID)
+	save := func() error {
+		if err := writeFileAtomic(filepath.Join(dir, certFile), res.Certificate, 0o600); err != nil {
+			return err
+		}
+		return cfg.save(dir)
+	}
 	if in.Pool {
 		cfg.Workspace, cfg.Group = "", "" // each store has its own
 		if err := initPool(ctx, dir, id, opts, res.TrustBundle); err != nil {
 			return err
 		}
-	} else if err := initBroker(ctx, dir, cfg, id, opts.log, res, in.AllowChanges); err != nil {
+		if err := save(); err != nil {
+			return err
+		}
+	} else if err := initBroker(ctx, dir, cfg, id, opts.log, res, in.AllowChanges, save); err != nil {
 		return err
 	} else {
 		printJoinedApprovers(stdout, res)
-	}
-	if err := writeFileAtomic(filepath.Join(dir, certFile), res.Certificate, 0o600); err != nil {
-		return err
-	}
-	if err := cfg.save(dir); err != nil {
-		return err
 	}
 	_ = os.Remove(filepath.Join(dir, pendingJoinFile))
 	if in.Pool {
@@ -233,11 +231,12 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 	return nil
 }
 
-func initBroker(ctx context.Context, dir string, cfg *config, id *tunnel.Identity, log *slog.Logger, res *tunnel.Joined, changes bool) error {
+func initBroker(ctx context.Context, dir string, cfg *config, id *tunnel.Identity, log *slog.Logger, res *tunnel.Joined, changes bool,
+	save func() error) error {
 	if cfg.Group == "" {
 		return errors.New("the gateway sent no broker group in the group configuration")
 	}
-	return initStore(ctx, dir, cfg, id, log, res.TrustBundle, res.Approvers, changes)
+	return initStore(ctx, dir, cfg, id, log, res.TrustBundle, res.Approvers, changes, save)
 }
 
 // pendingJoinFile holds the join token of a join that has not finished: the gateway binds a token to the first
@@ -336,9 +335,10 @@ func loadOrCreateIdentity(path string) (*tunnel.Identity, error) {
 	return id, id.Save(path)
 }
 
-// initStore creates the keyring and the store, pins the trust bundle and, with changes, raises the creation cap.
+// initStore creates the keyring and the store, pins the trust bundle and, with changes, raises the creation cap. save
+// writes cfg while the store is still locked.
 func initStore(ctx context.Context, dir string, cfg *config, id *tunnel.Identity, log *slog.Logger, trustBundle []byte,
-	approvers *brokerlocal.ApproverSet, changes bool) error {
+	approvers *brokerlocal.ApproverSet, changes bool, save func() error) error {
 	kp := filepath.Join(dir, keyringFile)
 	if _, err := os.Stat(kp); errors.Is(err, os.ErrNotExist) {
 		if err := localfile.Create(kp); err != nil {
@@ -357,6 +357,11 @@ func initStore(ctx context.Context, dir string, cfg *config, id *tunnel.Identity
 		return fmt.Errorf("store: %w", err)
 	}
 	defer func() { _ = st.Close() }()
+	// What a join before this one left for the first Welcome is still to be done, unless the operator took it back while
+	// this one waited for its approval: it counts as it is under the lock.
+	if prev, err := loadConfig(dir); err == nil {
+		cfg.FilesCapPending, cfg.AllowChangesCap = prev.FilesCapPending, prev.AllowChangesCap
+	}
 	out, err := outbound.New(outbound.Config{Dialer: &netguard.Dialer{}}, st)
 	if err != nil {
 		return err
@@ -390,7 +395,7 @@ func initStore(ctx context.Context, dir string, cfg *config, id *tunnel.Identity
 		return err
 	}
 	if !changes {
-		return nil
+		return save()
 	}
 	// A cap with file fields can't be edited before the gateway's Welcome (state.LocalEditSettings): it waits whole.
 	if _, err := s.LocalEditSettings(ctx, func(st *brokerlocal.BrokerSettings) bool {
@@ -402,8 +407,10 @@ func initStore(ctx context.Context, dir string, cfg *config, id *tunnel.Identity
 	if err != nil {
 		return err
 	}
-	cfg.AllowChangesCap, err = settingsDigest(left)
-	return err
+	if cfg.AllowChangesCap, err = settingsDigest(left); err != nil {
+		return err
+	}
+	return save()
 }
 
 func settingsDigest(st brokerlocal.BrokerSettings) (string, error) {

@@ -707,10 +707,11 @@ both per connection and **unique per broker**:
   the cap: `kelso-broker join --allow-changes`, which the installer passes only after a yes typed at its terminal, sets
   `access: read_write`, `raw: allow`, `mcp: allow` and `files: allow` and keeps the cap's other fields.
   `files` follows once the broker has met its gateway, which has to know the field, with the limit of 25 MiB if the cap
-  has none. Settings applied in between, even the same ones, are the operator's last word: then nothing more opens.
-  `kelso-broker settings apply` sets any of them later. A join without the flag leaves the cap as it
-  is. A cap holds for connections made after it: ceilings and locks that exist don't change. For a new connection that
-  isn't read-only the gateway proposes the first three, so the cap decides; it doesn't ask for uploads yet.
+  has none. Settings applied in between, even the same ones, are the operator's last word: then nothing more opens,
+  whatever another join does meanwhile. `kelso-broker settings apply` sets any of them later. A join without the flag
+  leaves the cap as it is. `pool setup` refuses the flag: each store of a pool has its own settings. A cap holds for
+  connections made after it: ceilings and locks that exist don't change. For a new connection that isn't read-only the
+  gateway proposes the first three, so the cap decides; it doesn't ask for uploads yet.
 
 Together, a compromised gateway can't widen what an already connected account may do. It can still connect a **new**
 account up to the cap, which needs the user to complete a consent flow for an account no connection holds yet.

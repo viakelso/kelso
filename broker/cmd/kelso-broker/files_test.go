@@ -2,16 +2,22 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/gatewayid"
 	"viakelso.com/kelso/pkg/grant"
 
 	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/broker/internal/tunnel/tunneltest"
 	"viakelso.com/kelso/conformance/fakes"
 )
 
@@ -376,6 +382,61 @@ func TestJoinAllowChangesOpensUploads(t *testing.T) {
 				t.Fatalf("the cap: %+v", c)
 			}
 		})
+	}
+}
+
+// Settings applied while another join waits for its approval, or by a command that waited for that join's end, take back
+// what join --allow-changes left for the first Welcome: neither writes back what it had read before.
+func TestSettingsWhileAnotherJoinRuns(t *testing.T) {
+	h := newHost(t)
+	h.join("--allow-changes")
+	mark := func() string {
+		t.Helper()
+		cfg, err := loadConfig(h.dir)
+		if err != nil || !cfg.FilesCapPending {
+			t.Fatalf("config %+v %v", cfg, err)
+		}
+		return cfg.AllowChangesCap
+	}
+	left, shown := mark(), h.ok("", "settings", "show")
+	if left == "" {
+		t.Fatal("the join left nothing for the first Welcome")
+	}
+
+	registered, _, _ := h.gw.Counts()
+	h.gw.SetPending(1 << 20)
+	_, joined := h.background(context.Background(), nil, "join", "--gateway", h.gw.URL, "--token", tunneltest.JoinToken,
+		"--gateway-identity", gatewayid.Fingerprint(h.gw.GID),
+		"--trust-bundle-hash", base64.RawURLEncoding.EncodeToString(h.gw.TrustBundleHash), "--rejoin")
+	waitFor(t, "the second join to register", func() bool { n, _, _ := h.gw.Counts(); return n > registered })
+	h.ok(shown, "settings", "apply")
+	h.gw.SetPending(0)
+	if r := recv(t, "the second join to end", joined); r.code != 0 {
+		t.Fatalf("the second join: %+v", r)
+	}
+	if mark() != "" {
+		t.Error("the join that ended brought back what the settings took back")
+	}
+
+	holder, err := openApp(context.Background(), h.dir, h.opts) // a join that ends: it has the store and writes the config
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(file, []byte(shown), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waiting, applied := h.background(context.Background(), nil, "settings", "apply", "--file", file)
+	recv(t, "the settings to wait for the store", waiting)
+	holder.cfg.AllowChangesCap = left
+	if err := errors.Join(holder.cfg.save(h.dir), holder.st.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if r := recv(t, "the settings to be applied", applied); r.code != 0 || !strings.Contains(r.out, "--allow-changes") {
+		t.Fatalf("the settings: %+v", r)
+	}
+	if mark() != "" {
+		t.Error("the settings didn't see what the join had left")
 	}
 }
 
