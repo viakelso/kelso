@@ -23,7 +23,8 @@ const (
 	HeaderReprDigest  = "Repr-Digest"
 	HeaderTransformed = "Kelso-Transformed"
 	// HeaderUntrusted says why a file's content is untrusted beyond the session's taint (25 Content): the
-	// injection screen hit its text, or it is binary content kelso didn't screen. A client that writes the file
+	// injection screen hit its text, or it is binary content kelso didn't screen, or it holds a sign-in code, link or key that the
+	// connection lets through. A client that writes the file
 	// says so to its user (the CLI on stderr, kelso mcp in the path result), since the bytes on disk carry no
 	// delimiters.
 	HeaderUntrusted = "Kelso-Untrusted"
@@ -33,6 +34,8 @@ const (
 const (
 	UntrustedInjection  = "injection"
 	UntrustedUnscreened = "unscreened"
+	// UntrustedSensitive: kelso recognised a sign-in code, link or key in it, and the connection lets them through.
+	UntrustedSensitive = "sensitive"
 )
 
 // MaxNameBytes bounds a sanitised file name (25 Local paths: at most 255 bytes).

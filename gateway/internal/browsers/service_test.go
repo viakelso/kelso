@@ -170,7 +170,7 @@ func TestOpeningRefused(t *testing.T) {
 		"somebody else's":    {func(p *core.Principal, r *OpenRequest) { *p, r.Profile = w.agent(other), string(mine) }, problem.NotFound},
 		"another's session":  {func(p *core.Principal, _ *OpenRequest) { p.Session = core.SessionID(ids.New(ids.PrefixSession)) }, problem.Unauthenticated},
 		"a revoked family":   {func(p *core.Principal, _ *OpenRequest) { *p = w.agent(w.owner.ID); w.revoke(*p) }, problem.Unauthenticated},
-		"a narrowed profile": {func(p *core.Principal, _ *OpenRequest) { *p = w.agent(w.owner.ID); w.narrow(p.Family, "other") }, problem.PolicyDenied},
+		"a narrowed profile": {func(p *core.Principal, _ *OpenRequest) { *p = w.agent(w.owner.ID); w.narrow(p.Family) }, problem.PolicyDenied},
 	} {
 		p, r := agent, request("shop")
 		c.with(&p, &r)
@@ -267,10 +267,11 @@ func (w *world) revoke(p core.Principal) {
 	}
 }
 
-// narrow leaves a family one connection.
-func (w *world) narrow(f core.FamilyID, label string) {
+// narrow leaves a family one connection, which is no profile.
+func (w *world) narrow(f core.FamilyID) {
 	w.Helper()
-	if err := w.tokens.NarrowFamily(w.ctx, w.wsp, f, tokens.ConstraintRequest{Connections: []string{label}}, nil); err != nil {
+	other := storetest.AddConnection(w.T, w.db, string(w.wsp), "other", "")
+	if err := w.tokens.NarrowFamily(w.ctx, w.wsp, f, tokens.ConstraintRequest{Connections: []string{other}}, nil); err != nil {
 		w.Fatal(err)
 	}
 }
@@ -393,7 +394,7 @@ func TestRenewalChecksAccess(t *testing.T) {
 				w.Fatal(err)
 			}
 		}, "access_ended"},
-		"parent narrowed": {func(w *world, p core.Principal, _ string) { w.narrow(w.parent(p), "other") }, "access_ended"},
+		"parent narrowed": {func(w *world, p core.Principal, _ string) { w.narrow(w.parent(p)) }, "access_ended"},
 		"family expired": {func(w *world, p core.Principal, _ string) {
 			storetest.EndFamilyAt(w, w.db, string(p.Family), -time.Second)
 		}, "access_ended"},

@@ -301,7 +301,7 @@ test("an owner's full access from before says what is held back, and one button 
   await expect(held).toHaveCount(0);
   const { log } = await mockLog();
   const puts = log.filter((x) => x.method === "PUT" && x.path === `/v1/connections/${bobMail}/policy`);
-  expect(puts.map((x) => [x.status, JSON.parse(x.requestBody)])).toEqual([[200, { shortcut: "full-access", marked: "follow", unknown: "allow", tool_definitions: "any", rules: [] }]]);
+  expect(puts.map((x) => [x.status, JSON.parse(x.requestBody)])).toEqual([[200, { shortcut: "full-access", marked: "follow", unknown: "allow", tool_definitions: "any", sensitive: "mark", rules: [] }]]);
 });
 
 test("what an admin's setting holds back stays named after the owner opened the rest", async ({ signedIn: page }) => {

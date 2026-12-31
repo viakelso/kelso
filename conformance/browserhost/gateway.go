@@ -2,6 +2,8 @@ package browserhost
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"maps"
@@ -24,9 +26,11 @@ type FakeGateway struct {
 	clock  *clock.Fake
 	url    string
 	client *http.Client
+	ca     *x509.Certificate
 
 	mu   sync.Mutex
-	conn *hostConn // the newest; nil: none
+	conn *hostConn          // the newest; nil: none
+	said []*v1.ProfileState // in the last Hello
 
 	// In the database.
 	profiles map[string]*gatewayProfile
@@ -38,13 +42,17 @@ type FakeGateway struct {
 	pending  map[uint64]*pending
 	question uint64
 
-	opened int    // for ids that are never used twice, also after a restore
-	wrong  string // the rule it breaks, in TestWrongFakes
+	opened  int    // for ids that are never used twice, also after a restore
+	stream  uint64 // the last stream id
+	waiting map[uint64]*waiting
+	wrong   string // the rule it breaks, in TestWrongFakes
 }
 
 type hostConn struct {
 	send func(*v1.GatewayFrame) error
 	end  context.CancelFunc
+	ctx  context.Context
+	link []byte // new for each Connect; the Opens on it carry it
 }
 
 type gatewayProfile struct {
@@ -69,13 +77,24 @@ type pending struct {
 
 // NewFakeGateway starts a gateway that knows the profiles "p" and "q".
 func NewFakeGateway(t *testing.T, c *clock.Fake) *FakeGateway {
-	g := &FakeGateway{clock: c, sessions: map[string]*session{}, viewers: map[string]bool{}, pending: map[uint64]*pending{},
+	g := &FakeGateway{clock: c, sessions: map[string]*session{}, viewers: map[string]bool{}, pending: map[uint64]*pending{}, waiting: map[uint64]*waiting{},
 		profiles: map[string]*gatewayProfile{}}
 	for _, id := range []string{"p", "q"} {
 		g.profiles[id] = &gatewayProfile{want: &v1.Want{ProfileId: id, Number: 1, State: &v1.Want_Stopped{Stopped: &v1.Stopped{}}}}
 	}
-	g.url, g.client = serve(t, g)
+	g.url, g.client, g.ca = serve(t, g)
 	return g
+}
+
+// CA is the certificate that a host has to trust, for a host that isn't a test of this process: its HTTP client then can't
+// be Address's.
+func (g *FakeGateway) CA() *x509.Certificate { return g.ca }
+
+// Said is what the host said of its profiles in the last Hello, for tests of a real worker.
+func (g *FakeGateway) Said() []*v1.ProfileState {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.said)
 }
 
 // Profiles implements Gateway.
@@ -85,10 +104,6 @@ func (g *FakeGateway) Profiles() (p, q string) { return "p", "q" }
 func (g *FakeGateway) Address() (string, *http.Client) { return g.url, g.client }
 
 // Connect is one connection of the host.
-// Carry refuses every stream: the fake sends no Open yet.
-func (*FakeGateway) Carry(context.Context, *connect.BidiStream[v1.CarryUp, v1.CarryDown]) error {
-	return connect.NewError(connect.CodeUnimplemented, errors.New("no streams yet"))
-}
 
 func (g *FakeGateway) Connect(ctx context.Context, s *connect.BidiStream[v1.HostFrame, v1.GatewayFrame]) error {
 	f, err := s.Receive()
@@ -100,7 +115,8 @@ func (g *FakeGateway) Connect(ctx context.Context, s *connect.BidiStream[v1.Host
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	c := &hostConn{send: s.Send, end: cancel}
+	c := &hostConn{send: s.Send, end: cancel, ctx: ctx, link: make([]byte, 16)}
+	_, _ = rand.Read(c.link)
 	g.mu.Lock()
 	g.disconnect()
 	g.conn = c
@@ -141,6 +157,10 @@ func (g *FakeGateway) disconnect() {
 		close(p.answer)
 	}
 	clear(g.pending)
+	for _, w := range g.waiting {
+		close(w.refused)
+	}
+	clear(g.waiting)
 }
 
 func (g *FakeGateway) say(f *v1.GatewayFrame) {
@@ -150,6 +170,7 @@ func (g *FakeGateway) say(f *v1.GatewayFrame) {
 }
 
 func (g *FakeGateway) hello(h *v1.Hello) {
+	g.said = h.GetProfiles()
 	on := map[string]*v1.ProfileState{}
 	for _, p := range h.GetProfiles() {
 		on[p.GetProfileId()] = p
@@ -207,6 +228,11 @@ func (g *FakeGateway) handle(f *v1.HostFrame) {
 				p.answer <- l
 			}
 			close(p.answer)
+		}
+	case *v1.HostFrame_Refused:
+		if w := g.waiting[f.Refused.GetStreamId()]; w != nil {
+			delete(g.waiting, f.Refused.GetStreamId())
+			w.refused <- f.Refused.GetReason()
 		}
 	case *v1.HostFrame_Events:
 		g.say(&v1.GatewayFrame{Frame: &v1.GatewayFrame_EventsStored{EventsStored: &v1.EventsStored{Sequence: g.store(f.Events.GetEvents())}}})

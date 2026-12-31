@@ -1,15 +1,20 @@
 package tokens
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/oauthscope"
 )
 
@@ -53,6 +58,57 @@ var (
 	errWiderTTL          = errors.New("tokens: ttl beyond the parent's expiry")
 )
 
+// connectionsError is what is wrong with a list of connections somebody asked for.
+type connectionsError string
+
+func (e connectionsError) Error() string { return "connections: " + string(e) }
+
+// Unwrap makes it ErrConstraintsFormat for callers that only tell a good request from a bad one.
+func (connectionsError) Unwrap() error { return ErrConstraintsFormat }
+
+// checkConnections checks the size of a list of connections. An empty one is refused, not read as "no limit".
+func checkConnections(in []string) error {
+	switch n := len(in); {
+	case n == 0:
+		return connectionsError("name at least one, or leave the list out for every connection")
+	case n > maxConstraintItems:
+		return connectionsError(fmt.Sprintf("%d named, a login can have at most %d", n, maxConstraintItems))
+	}
+	return nil
+}
+
+// connectionIDs turns the connections of a request, named by id or label, into ids: what is stored and compared is always
+// the id, which a rename keeps and which never names another connection. Each has to be one that user can use now and
+// that the parent's list (nil: no limit) holds. The two refusals are the same, so that a limited token doesn't learn which
+// other names exist.
+func connectionIDs(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, user core.UserID, parent, in []string) ([]string, error) {
+	if in == nil {
+		return nil, nil
+	}
+	if err := checkConnections(in); err != nil {
+		return nil, err
+	}
+	rows, err := q.ListUsableConnections(ctx, string(wsp), in, string(user))
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	out := make([]string, 0, len(in))
+	for i, ref := range in {
+		var found []string
+		for _, r := range rows {
+			if (r.ID == ref || r.Label == ref) && (parent == nil || slices.Contains(parent, r.ID)) {
+				found = append(found, r.ID)
+			}
+		}
+		if len(found) != 1 {
+			return nil, connectionsError(fmt.Sprintf("entry %d names no connection you can use", i+1))
+		}
+		out = append(out, found[0])
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
 // constraintSet is a family's stored constraints (token_families.constraints). Unlike core.Constraints it keeps
 // nil (unrestricted) apart from present lists, and holds an absolute ceiling instead of a TTL.
 type constraintSet struct {
@@ -62,7 +118,8 @@ type constraintSet struct {
 }
 
 // ConstraintRequest is a parsed kelso_constraints form value. A nil list inherits the parent's list unchanged; a
-// present list must be inside it. TTL zero inherits the parent's expiry.
+// present list must be inside it. Connections are as given, ids or labels, until connectionIDs. TTL zero inherits the
+// parent's expiry.
 type ConstraintRequest struct {
 	Connections []string
 	Ops         []string
@@ -93,9 +150,13 @@ func ParseConstraintRequest(s string) (ConstraintRequest, error) {
 	}
 	var err error
 	if raw.Connections != nil {
-		if out.Connections, err = checkList(*raw.Connections, validLabel); err != nil {
+		if err := checkConnections(*raw.Connections); err != nil {
 			return ConstraintRequest{}, err
 		}
+		if _, err = checkList(*raw.Connections, validLabel); err != nil {
+			return ConstraintRequest{}, err
+		}
+		out.Connections = *raw.Connections // in the order given, which an error names an entry by
 	}
 	if raw.Ops != nil {
 		if out.Ops, err = checkList(*raw.Ops, validGlob); err != nil {
@@ -323,14 +384,10 @@ func OpAllowed(c core.Constraints, opID string, version int) bool {
 	return false
 }
 
-// ConnectionAllowed reports whether effective constraints allow a connection, named by id or label.
-func ConnectionAllowed(c core.Constraints, id core.ConnectionID, label string) bool {
-	if len(c.Connections) == 0 {
-		return true
-	}
-	return slices.ContainsFunc(c.Connections, func(x string) bool {
-		return x != emptyMark && (x == string(id) || (label != "" && x == label))
-	})
+// ConnectionAllowed reports whether effective constraints allow a connection. They hold ids only: by its label, a
+// connection made later could fall under an older token.
+func ConnectionAllowed(c core.Constraints, id core.ConnectionID) bool {
+	return len(c.Connections) == 0 || (id != "" && slices.Contains(c.Connections, string(id)))
 }
 
 // IPAllowed reports whether effective constraints allow a client address.
@@ -371,7 +428,7 @@ var DefaultScopes = []string{
 // (kelso login --admin asks for them). Deciding approvals needs the reviewer level or a user session.
 func sessionOnly(s string) bool { return oauthscope.SessionOnly(s) }
 
-// agentForbidden lists the scopes an agent never holds.
+// agentForbidden lists the scopes no agent holds today.
 func agentForbidden(s string) bool { return sessionOnly(s) }
 
 // withoutSessionOnly drops the session-only scopes.

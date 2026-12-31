@@ -3740,6 +3740,24 @@ func (e ScreeningFieldUnscreened) Valid() bool {
 	}
 }
 
+// Defines values for SensitiveText.
+const (
+	Hold SensitiveText = "hold"
+	Mark SensitiveText = "mark"
+)
+
+// Valid indicates whether the value is a known member of the SensitiveText enum.
+func (e SensitiveText) Valid() bool {
+	switch e {
+	case Hold:
+		return true
+	case Mark:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SetupModeEndReason.
 const (
 	SetupModeEndReasonAgentEnded          SetupModeEndReason = "agent_ended"
@@ -4543,7 +4561,7 @@ type AccessEnd struct {
 	// EndsAt Absent when it doesn't end by itself.
 	EndsAt *Time `json:"ends_at,omitempty"`
 
-	// Soon ends_at is near: a week away, or less for an access that lasts less than four.
+	// Soon ends_at is near: a week away, or less for an access that lasts less than four. Never for a chosen end of less than a day.
 	Soon bool `json:"soon"`
 
 	// UnlessUsed Each use moves ends_at. If false it is a chosen end or a maximum.
@@ -4589,7 +4607,7 @@ type Agent struct {
 type AgentLogin struct {
 	Agent Agent `json:"agent"`
 
-	// Connections Absent - every connection the user can use.
+	// Connections Connection ids. Absent - every connection the user can use.
 	Connections *[]string `json:"connections,omitempty"`
 
 	// ExpiresAt The chosen end; absent when none was.
@@ -5481,7 +5499,7 @@ type ChangeSet struct {
 	// Notes The proposer's words.
 	Notes *string `json:"notes,omitempty"`
 
-	// PolicyChangesByOthers Policy versions that others made active while the setup mode was open and that its undo would undo too, in their order; absent without any.
+	// PolicyChangesByOthers Policy versions made active outside the setup mode while it was open, by others or by the person directly, that its undo would undo too, in their order; absent without any.
 	PolicyChangesByOthers *[]ChangeSetPolicyChange `json:"policy_changes_by_others,omitempty"`
 	ProposedBy            ChangeSetActor           `json:"proposed_by"`
 	SetupMode             *string                  `json:"setup_mode,omitempty"`
@@ -5570,8 +5588,10 @@ type ChangeSetItem struct {
 	Body *map[string]any `json:"body,omitempty"`
 
 	// Diff The gateway's own rendering of what the item changes, never the proposer's text.
-	Diff  ChangeSetDiff `json:"diff"`
-	Index int           `json:"index"`
+	Diff ChangeSetDiff `json:"diff"`
+
+	// Index From 0. The page, the command line and the messages count from 1.
+	Index int `json:"index"`
 
 	// Kind What the item changes, for the diff.
 	Kind   ChangeSetItemKind `json:"kind"`
@@ -6904,6 +6924,18 @@ type DraftLeft struct {
 	Retrying bool `json:"retrying"`
 }
 
+// EndingAccess defines model for EndingAccess.
+type EndingAccess struct {
+	// Access When an access ends if nothing more happens.
+	Access AccessEnd `json:"access"`
+
+	// Holder Who holds it - a device (dev_), an agent (agt_) or an app (app_).
+	Holder string `json:"holder"`
+
+	// Name Its name. Display-escaped.
+	Name string `json:"name"`
+}
+
 // ErrorCode Stable error code; the registry is api/problem.
 type ErrorCode string
 
@@ -7653,7 +7685,7 @@ type ManagedPolicy struct {
 	// Read allow (Allowed), ask (Ask me) or deny (Forbidden).
 	Read *Permission `json:"read,omitempty"`
 
-	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
+	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown, tool_definitions and sensitive where they are left out: follow, allow, any and mark for full-access, the defaults for the others.
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 
 	// Write allow (Allowed), ask (Ask me) or deny (Forbidden).
@@ -7851,9 +7883,12 @@ type Me struct {
 	// after a switch (ADR-0027 §4).
 	ConfirmationMethodChangedAt *Time   `json:"confirmation_method_changed_at,omitempty"`
 	DisplayName                 *string `json:"display_name,omitempty"`
-	Handle                      *string `json:"handle,omitempty"`
-	Kind                        MeKind  `json:"kind"`
-	Level                       Level   `json:"level"`
+
+	// EndingSoon The caller's accesses whose end is near: their devices, agents and apps, the nearest end first. Only for the person themselves (a web session or one of their devices), never for an agent or an app. Absent when there is none.
+	EndingSoon *[]EndingAccess `json:"ending_soon,omitempty"`
+	Handle     *string         `json:"handle,omitempty"`
+	Kind       MeKind          `json:"kind"`
+	Level      Level           `json:"level"`
 
 	// PasskeyNeeded The caller confirms with a passkey and has none yet (ADR-0027 §1): the web admin asks them to add one
 	// right after they sign in, with an enrol code (a sign-in alone never adds a passkey). Absent when false.
@@ -8144,6 +8179,9 @@ type PermissionReach struct {
 	// Marked Actions a connector marks because they reach further than their category suggests (design 30 Categories): own_choice (the default) runs one only under its own per-action setting or a rule that allows it; follow lets them follow their categories like the others. Setting follow is a loosening.
 	Marked MarkedActions `json:"marked"`
 
+	// Sensitive Sign-in codes, sign-in links, sign-in mail and secrets that kelso recognises in what a service returns (design 10 Sensitive text): hold (the default) takes them out; mark lets them reach the agent and names each in the screening, and logs and approval previews still leave them out. kelso marks what it recognises; it can miss some. Its own tokens and stored credentials are taken out under either. Setting mark is a loosening.
+	Sensitive SensitiveText `json:"sensitive"`
+
 	// ToolDefinitions The definitions a service's own MCP tools run on (design 31 Custom MCP servers): pinned (the default) knows a tool only on the definition the owner pinned; any lets the patterns classify a tool on whatever definition its server lists right before the call. The log then says which definition ran; nobody reviewed it. Setting any is a loosening.
 	ToolDefinitions ToolDefinitions `json:"tool_definitions"`
 
@@ -8185,6 +8223,12 @@ type PermissionService struct {
 
 	// SendAsYou The connection's "Send as you", resolved.
 	SendAsYou Permission `json:"send_as_you"`
+
+	// Sensitive The connection's setting for sensitive text, its own value or the workspace's.
+	Sensitive SensitiveText `json:"sensitive"`
+
+	// SensitiveHeldByRule Sensitive is mark, and a lock or a data rule of the policy still holds some of that text back here.
+	SensitiveHeldByRule bool `json:"sensitive_held_by_rule"`
 
 	// Shortcut The shortcut its resolved permissions match
 	Shortcut string `json:"shortcut"`
@@ -8238,10 +8282,13 @@ type PermissionSettings struct {
 	// SendAsYou "Send as you" (30 Send as you): messages and edits an agent sends as a person, on a connection whose service tells people from bots (Slack, Mattermost) and whose account isn't a bot; the strictest of it and outward decides. Left out, what the four permissions' shortcut sets: allow for full-access, deny for read-only, else ask. Loosening it needs a step-up.
 	SendAsYou *Permission `json:"send_as_you,omitempty"`
 
+	// Sensitive Sensitive text, for every connection without its own setting (hold when left out).
+	Sensitive *SensitiveText `json:"sensitive,omitempty"`
+
 	// Services Per connection label.
 	Services *map[string]ServicePermissionSettings `json:"services,omitempty"`
 
-	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
+	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown, tool_definitions and sensitive where they are left out: follow, allow, any and mark for full-access, the defaults for the others.
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 
 	// Steering The protection against steering agents through other people's text (design 30 Protection against steering): off (the default; the taint gate raises nothing) or ask (after untrusted text, writes that reach a public sink ask). Turning it off is a loosening.
@@ -8301,7 +8348,10 @@ type PermissionsView struct {
 	Rules []PermissionRule `json:"rules"`
 
 	// SendAsYou The workspace's "Send as you", resolved.
-	SendAsYou Permission          `json:"send_as_you"`
+	SendAsYou Permission `json:"send_as_you"`
+
+	// Sensitive Sign-in codes, sign-in links, sign-in mail and secrets that kelso recognises in what a service returns (design 10 Sensitive text): hold (the default) takes them out; mark lets them reach the agent and names each in the screening, and logs and approval previews still leave them out. kelso marks what it recognises; it can miss some. Its own tokens and stored credentials are taken out under either. Setting mark is a loosening.
+	Sensitive SensitiveText       `json:"sensitive"`
 	Services  []PermissionService `json:"services"`
 
 	// Settings The policy's permissions section (design 30 Policy shape). The workspace sets all four categories, or a shortcut sets those it leaves out; the stored form has no shortcut keys.
@@ -8343,7 +8393,13 @@ type PersonalPolicy struct {
 	// Rules The owner's entries, in the permission settings' shape, for this connection only.
 	Rules *[]JSONObject `json:"rules,omitempty"`
 
-	// Shortcut Here it sets the four permissions alone. Marked, unknown and tool_definitions say how far they reach; they go with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is follow, allow and any.
+	// Sensitive Sign-in codes, sign-in links, sign-in mail and secrets that kelso recognises in what a service returns (design 10 Sensitive text): hold (the default) takes them out; mark lets them reach the agent and names each in the screening, and logs and approval previews still leave them out. kelso marks what it recognises; it can miss some. Its own tokens and stored credentials are taken out under either. Setting mark is a loosening.
+	Sensitive *SensitiveText `json:"sensitive,omitempty"`
+
+	// SensitiveHeldByRule Sensitive text is let through, and a lock or a data rule of the workspace's policy still holds some of it back.
+	SensitiveHeldByRule *bool `json:"sensitive_held_by_rule,omitempty"`
+
+	// Shortcut Here it sets the four permissions alone. Marked, unknown, tool_definitions and sensitive say how far they reach; they go with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is follow, allow, any and mark.
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 
 	// ToolDefinitions The definitions a service's own MCP tools run on (design 31 Custom MCP servers): pinned (the default) knows a tool only on the definition the owner pinned; any lets the patterns classify a tool on whatever definition its server lists right before the call. The log then says which definition ran; nobody reviewed it. Setting any is a loosening.
@@ -8882,6 +8938,9 @@ type SealTarget struct {
 	Workspace string `json:"workspace"`
 }
 
+// SensitiveText Sign-in codes, sign-in links, sign-in mail and secrets that kelso recognises in what a service returns (design 10 Sensitive text): hold (the default) takes them out; mark lets them reach the agent and names each in the screening, and logs and approval previews still leave them out. kelso marks what it recognises; it can miss some. Its own tokens and stored credentials are taken out under either. Setting mark is a loosening.
+type SensitiveText string
+
 // ServicePermissionSettings A connection's own entry; a category it leaves out follows the workspace's.
 type ServicePermissionSettings struct {
 	// ConfirmBy Who may decide an ask of write and outward; person is always listed. Risky actions are a person's.
@@ -8908,7 +8967,10 @@ type ServicePermissionSettings struct {
 	// SendAsYou The connection's "Send as you"; left out, what its own four permissions' shortcut sets when it has all four, else the workspace's.
 	SendAsYou *Permission `json:"send_as_you,omitempty"`
 
-	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
+	// Sensitive The connection's own setting for sensitive text; left out, the workspace's.
+	Sensitive *SensitiveText `json:"sensitive,omitempty"`
+
+	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown, tool_definitions and sensitive where they are left out: follow, allow, any and mark for full-access, the defaults for the others.
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 
 	// Steering The protection against steering agents through other people's text (design 30 Protection against steering): off (the default; the taint gate raises nothing) or ask (after untrusted text, writes that reach a public sink ask). Turning it off is a loosening.
@@ -8967,7 +9029,7 @@ type SetupModeState struct {
 	Mode      *SetupMode `json:"mode,omitempty"`
 }
 
-// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
+// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown, tool_definitions and sensitive where they are left out: follow, allow, any and mark for full-access, the defaults for the others.
 type Shortcut string
 
 // SignedApprovalDecisions The app may approve and reject held calls of the person it acts for with a decision signed by its registered key (35 Client approvals; POST /v1/approvals/{approval}/client-decision). Off by default; turning it on is a widening (step-up). The app's scopes may hold approvals:decide and approvals:read_all (every approval the person may decide, not only the app's own requests) only while it is on.
@@ -8985,7 +9047,10 @@ type SignedInDevice struct {
 	// ClientName The registered client's display name. Display-escaped.
 	ClientName *string `json:"client_name,omitempty"`
 
-	// Connections The connections its families are limited to; absent when one of them is not limited.
+	// ConnectionLabels The present labels of these connections, by id. One the user can no longer use is missing.
+	ConnectionLabels *map[string]string `json:"connection_labels,omitempty"`
+
+	// Connections The ids of the connections its families are limited to; absent when one of them is not limited, empty when it reaches none.
 	Connections *[]string `json:"connections,omitempty"`
 	CreatedAt   Time      `json:"created_at"`
 	ExpiresAt   *Time     `json:"expires_at,omitempty"`
@@ -9354,7 +9419,7 @@ type TokenForm struct {
 	DeviceCode          *string `json:"device_code,omitempty"`
 	GrantType           string  `json:"grant_type"`
 
-	// KelsoConstraints JSON constraints (connections
+	// KelsoConstraints JSON constraints (connections, ops, ttl). Connections are named by id or label; the token keeps the ids, and one the caller can't use is refused.
 	KelsoConstraints *string `json:"kelso_constraints,omitempty"`
 
 	// KelsoSession "new" or a ws_ id to join within the lineage (neither for an app, whose own token stays in its session), or (scope agents:mint) "child": a child of the actor's family session, tainted by kelso_taint_from and the app's mint_taint_floor.
@@ -9694,6 +9759,9 @@ type WorkspacePermissions struct {
 
 	// Read allow (Allowed), ask (Ask me) or deny (Forbidden).
 	Read Permission `json:"read"`
+
+	// Sensitive Sign-in codes, sign-in links, sign-in mail and secrets that kelso recognises in what a service returns (design 10 Sensitive text): hold (the default) takes them out; mark lets them reach the agent and names each in the screening, and logs and approval previews still leave them out. kelso marks what it recognises; it can miss some. Its own tokens and stored credentials are taken out under either. Setting mark is a loosening.
+	Sensitive SensitiveText `json:"sensitive"`
 
 	// Shortcut The shortcut they match, or "custom".
 	Shortcut string `json:"shortcut"`
@@ -10281,7 +10349,7 @@ type CreateAgentParams struct {
 
 // CreateAgentLoginJSONBody defines body for CreateAgentLogin for application/json ContentType.
 type CreateAgentLoginJSONBody struct {
-	// Connections Connection labels the agent may use. Absent - every connection the user can use.
+	// Connections The connections the agent may use, at least one and at most 64, by id or label. Each has to be one the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every connection the user can use.
 	Connections *[]string `json:"connections,omitempty"`
 
 	// Resources Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both.

@@ -112,7 +112,7 @@ func (c Chain) Contains(id PrincipalID) bool {
 // Constraints are the narrowing constraints of a token family (05 Act chains); the effective constraints are the
 // intersection along the chain.
 type Constraints struct {
-	Connections []string      `json:"connections,omitempty"` // labels or ids; empty = all visible
+	Connections []string      `json:"connections,omitempty"` // ids; empty = all visible
 	Ops         []string      `json:"ops,omitempty"`         // op globs; empty = all
 	TTL         time.Duration `json:"ttl,omitempty"`
 	IPAllow     []string      `json:"ip_allow,omitempty"`

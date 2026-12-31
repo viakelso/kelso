@@ -20,6 +20,7 @@ import (
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/api/gen/kelso/browserhost/v1/browserhostv1connect"
 	"viakelso.com/kelso/browser/internal/backend"
+	"viakelso.com/kelso/browser/internal/cdp"
 	"viakelso.com/kelso/browser/internal/journal"
 	"viakelso.com/kelso/browser/internal/memory"
 	"viakelso.com/kelso/conformance/browserhost"
@@ -38,10 +39,12 @@ type machine struct {
 	browsers map[string]*browser // by profile
 	started  int
 	deleted  []string
-	fail     error         // of the next start
-	starting chan struct{} // if set, a start says here that it has begun, and waits until it is closed
-	stopping chan struct{} // if set, a stop waits for it
-	hung     bool          // a stop fails, and the browser stays until gone
+	fail     error                              // of the next start
+	starting chan struct{}                      // if set, a start says here that it has begun, and waits until it is closed
+	stopping chan struct{}                      // if set, a stop waits for it
+	hung     bool                               // a stop fails, and the browser stays until gone
+	cdp      *fakeCDP                           // what every browser answers at its CDP door; nil: nothing
+	journal  func(*journal.Session) cdp.Journal // set before boot; nil: the session's own
 }
 
 type browser struct {
@@ -105,9 +108,14 @@ func (b *browser) Move(until time.Duration) error {
 	b.until = max(b.until, until)
 	return nil
 }
-func (b *browser) Dial(context.Context, backend.Door) (net.Conn, error) { return nil, backend.ErrEnded }
-func (b *browser) Keeper() (name, password string)                      { return "", "" }
-func (b *browser) Done() <-chan struct{}                                { return b.done }
+func (b *browser) Dial(_ context.Context, door backend.Door) (net.Conn, error) {
+	if door != backend.CDP || b.m.cdp == nil {
+		return nil, backend.ErrEnded
+	}
+	return b.m.cdp.dial(), nil
+}
+func (b *browser) Keeper() (name, password string) { return "", "" }
+func (b *browser) Done() <-chan struct{}           { return b.done }
 
 func (b *browser) Stop(context.Context) error {
 	b.m.mu.Lock()
@@ -144,8 +152,10 @@ func (m *machine) boot() *Host {
 		m.Error(err)
 		return nil
 	}
-	return New(Config{Version: "0.0.0", Backend: m, Memory: mem, Journal: j, Slots: m.slots, Now: m.now, Clock: m.clock,
+	h := New(Config{Version: "0.0.0", Backend: m, Memory: mem, Journal: j, Slots: m.slots, Now: m.now, Clock: m.clock,
 		Log: slog.New(slog.DiscardHandler)})
+	h.journal = m.journal
+	return h
 }
 
 // crash ends the process, and what the next one ends when it opens the backend.
@@ -449,7 +459,8 @@ func TestOldBrowserThatTakesLong(t *testing.T) {
 	w.tell(want("p", 2, "b"))
 	w.quiet()
 	w.c = w.h.attach(func() {})
-	if s := w.next("the hello", func(f *v1.HostFrame) bool { return f.GetHello() != nil }).GetHello().GetProfiles(); len(s) != 1 || s[0].GetSessionId() != "a" || s[0].GetNumber() != 2 {
+	if s := w.next("the hello", func(f *v1.HostFrame) bool { return f.GetHello() != nil }).GetHello().GetProfiles(); len(s) != 1 || s[0].GetSessionId() != "a" || s[0].GetNumber() != 2 ||
+		s[0].GetPresence() != v1.Presence_PRESENCE_UNSURE {
 		t.Errorf("the hello names %v", s)
 	}
 	close(free)
@@ -481,7 +492,7 @@ func TestEndDuringAStart(t *testing.T) {
 	w.tell(want("p", 2, ""))
 	w.quiet()
 	w.c = w.h.attach(func() {})
-	if s := w.next("the hello", func(f *v1.HostFrame) bool { return f.GetHello() != nil }).GetHello().GetProfiles(); len(s) != 1 || s[0].GetSessionId() != "a" {
+	if s := w.next("the hello", func(f *v1.HostFrame) bool { return f.GetHello() != nil }).GetHello().GetProfiles(); len(s) != 1 || s[0].GetSessionId() != "a" || s[0].GetPresence() != v1.Presence_PRESENCE_UNSURE {
 		t.Errorf("the hello names %v", s)
 	}
 	close(free)
@@ -490,6 +501,67 @@ func TestEndDuringAStart(t *testing.T) {
 	defer w.mu.Unlock()
 	if len(w.browsers) != 0 {
 		t.Error("the browser runs on")
+	}
+}
+
+// A host that is told to stop ends its browsers through the backend, which lets them write, instead of leaving them to their
+// leases, and returns only when they are gone. The gateway hears that the sessions are over, and nothing starts afterwards.
+func TestStop(t *testing.T) {
+	w := newWire(t, nil)
+	w.runs("p", 1, "a")
+	free := make(chan struct{})
+	w.mu.Lock()
+	w.stopping = free
+	w.mu.Unlock()
+	stopped := make(chan error, 1)
+	go func() { stopped <- w.h.Stop(context.Background()) }()
+	select {
+	case err := <-stopped:
+		t.Fatalf("returned while the browser is there: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(free)
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+	w.mu.Lock()
+	left := len(w.browsers)
+	w.mu.Unlock()
+	if left != 0 {
+		t.Error("a browser is left")
+	}
+	w.reached("p", 1, v1.Failure_FAILURE_GONE)
+	w.tell(want("q", 1, "b"))
+	w.reached("q", 1, v1.Failure_FAILURE_GONE)
+	if n := w.starts(); n != 1 {
+		t.Errorf("%d started", n)
+	}
+}
+
+// A new connection hears whether a profile's browser may be there. The gateway frees a profile on NONE, so NONE comes only
+// once the browser is gone, and a session that has ended but whose browser hasn't is not NONE (TestOldBrowserThatTakesLong).
+func TestHelloPresence(t *testing.T) {
+	w := newWire(t, nil)
+	hello := func() map[string]v1.Presence {
+		t.Helper()
+		w.c = w.h.attach(func() {})
+		got := map[string]v1.Presence{}
+		for _, s := range w.next("the hello", func(f *v1.HostFrame) bool { return f.GetHello() != nil }).GetHello().GetProfiles() {
+			got[s.GetProfileId()] = s.GetPresence()
+		}
+		w.tell(stored(0))
+		return got
+	}
+	w.runs("p", 1, "a")
+	w.tell(want("q", 1, ""))
+	w.reached("q", 1, 0)
+	if got := hello(); got["p"] != v1.Presence_PRESENCE_RUNNING || got["q"] != v1.Presence_PRESENCE_NONE {
+		t.Errorf("while p runs: %v", got)
+	}
+	w.tell(want("p", 2, ""))
+	w.reached("p", 2, 0)
+	if got := hello(); got["p"] != v1.Presence_PRESENCE_NONE {
+		t.Errorf("after p's end: %v", got)
 	}
 }
 

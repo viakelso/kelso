@@ -6,11 +6,12 @@ import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, C
 import { b64url, gatewayid, type Schemas } from "@kelso/sdk-ts";
 import { useState } from "react";
 
+import { accessEndText, endText } from "../lib/access-end-i18n";
 import { agentKey, loginFile, slug } from "../lib/agent-login";
 import { Link } from "../lib/router";
 import { scopeInfo } from "../lib/scopes";
 import { useSession } from "../lib/session";
-import { Command, ErrorAlert, Loading, Page, newKey, when } from "../lib/ui";
+import { Command, ErrorAlert, Loading, Page, newKey } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 
 /** identityOf is the gateway identity fingerprint from discovery's identity public key, or undefined. */
@@ -178,7 +179,7 @@ const ends = [
 const defaultScopes = ["ops:read", "ops:write", "catalog:read", "approvals:wait"];
 const optionalScopes = ["http:raw", "graphql:raw", "events:read", "events:watch", "content:release"];
 
-type Issued = { name: string; file: string; fileName: string; expires?: string | undefined; kept: boolean; scopes: string[]; connections?: string[] | undefined; resources: string };
+type Issued = { name: string; file: string; fileName: string; access?: Schemas["AccessEnd"] | undefined; scopes: string[]; connections: string; resources: string };
 
 function AgentLogin({ identity }: { identity: string | undefined }) {
   const { api } = useSession();
@@ -186,13 +187,14 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
   const conns = useLoad(() => api.listConnections(), [api]);
   const [name, setName] = useState("");
   const [all, setAll] = useState(false);
-  const [picked, setPicked] = useState<string[]>([]);
+  const [picked, setPicked] = useState<string[]>([]); // connection ids: a login keeps them, whatever the connections are called later
   const [end, setEnd] = useState<"unused" | "kept" | "chosen">("unused");
   const [ttl, setTTL] = useState("8h");
   const [scopes, setScopes] = useState<string[]>(defaultScopes);
   const [resources, setResources] = useState<"both" | "api" | "mcp">("both");
   const [issued, setIssued] = useState<Issued | null>(null);
-  const labels = (conns.data?.items ?? []).filter((c) => c.status === "active" || c.status === "pending").map((c) => c.label);
+  const usable = (conns.data?.items ?? []).filter((c) => c.status === "active" || c.status === "pending");
+  const reach = all ? "all you can use" : usable.filter((c) => picked.includes(c.id)).map((c) => c.label).join(", ");
   const create = useAction(async () => {
     const n = name.trim();
     const key = await agentKey();
@@ -207,15 +209,21 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
           title: "Give an agent a login",
           lines: [
             { label: "Agent", value: n },
-            { label: "Connections", value: all ? "all you can use" : picked.join(", ") },
+            { label: "Connections", value: reach },
             { label: "Scopes", value: ordered.join(" ") },
-            { label: "Ends", value: end === "chosen" ? `after ${ttls.find((t) => t.value === ttl)?.label ?? ttl}, used or not` : end === "kept" ? "only when you end it" : "when it isn't used for a while" },
+            { label: "Ends", value: end === "chosen" ? `after ${ttls.find((t) => t.value === ttl)?.label ?? ttl} at the latest` : end === "kept" ? "only when you end it, or at a maximum of this gateway" : "when it isn't used, if this gateway sets a time for that" },
           ],
         }),
       );
       const file = JSON.stringify(loginFile(window.location.origin, identity, key, l), null, 2) + "\n";
-      setIssued({ name: n, file, fileName: `kelso-agent-${slug(n)}.json`, expires: l.expires_at, kept: l.until_ended, scopes: l.scopes, connections: l.connections, resources });
+      setIssued({ name: n, file, fileName: `kelso-agent-${slug(n)}.json`, scopes: l.scopes, connections: reach, resources });
       setName("");
+      // The end comes from the gateway: only that knows the limits of whoever runs it. The file, which is shown once, doesn't
+      // wait for it.
+      void api.listSignedInDevices().then(
+        (d) => setIssued((now) => now && (now.file === file ? { ...now, access: d.items.find((x) => x.id === agent.id)?.access } : now)),
+        () => undefined,
+      );
     } catch (e) {
       // The agent is registered but has no login: remove it, so a retry doesn't leave orphans behind.
       await api.deleteAgent(agent.id).catch(() => undefined);
@@ -250,13 +258,13 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
             {!all ? (
               conns.loading && !conns.data ? (
                 <Loading what="connections" />
-              ) : labels.length ? (
+              ) : usable.length ? (
                 <ul className="ms-6 flex flex-wrap gap-x-4 gap-y-1">
-                  {labels.map((l) => (
-                    <li key={l}>
+                  {usable.map((c) => (
+                    <li key={c.id}>
                       <label className="flex items-center gap-2 text-sm">
-                        <input type="checkbox" checked={picked.includes(l)} onChange={(e) => setPicked(e.target.checked ? [...picked, l] : picked.filter((x) => x !== l))} />
-                        <span className="font-mono">{l}</span>
+                        <input type="checkbox" checked={picked.includes(c.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, c.id] : picked.filter((x) => x !== c.id))} />
+                        <span className="font-mono">{c.label}</span>
                       </label>
                     </li>
                   ))}
@@ -290,7 +298,7 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
                 Reading only: without “{scopeInfo["ops:write"]?.title}”, raw calls that change something are refused, whatever the policy allows.
               </p>
             ) : null}
-            <p className="mt-1 text-xs text-muted-foreground">Policy still decides each call, and asks you for approval where it says so. An agent can never decide approvals or change settings.</p>
+            <p className="mt-1 text-xs text-muted-foreground">Policy still decides each call, and asks you for approval where it says so. By itself, this login can't decide approvals or change settings.</p>
           </fieldset>
           <fieldset className="flex flex-col gap-2" data-testid="agent-end">
             <legend className="mb-1 text-sm font-medium">When the login ends</legend>
@@ -348,7 +356,7 @@ function IssuedLogin({ issued, onDone }: { issued: Issued; onDone: () => void })
       <CardHeader>
         <CardTitle>Login for {issued.name}</CardTitle>
         <CardDescription>
-          {issued.expires ? `Ends ${when(issued.expires)}, used or not. ` : issued.kept ? "Ends only when you end it. " : "Ends when it isn't used for a while. "}Connections: {issued.connections?.join(", ") ?? "all you can use"}. Scopes: {issued.scopes.join(" ")}.
+          {issued.access ? `Ends: ${endText(issued.access)}.` : accessEndText.en.onDevices} Connections: {issued.connections}. Scopes: {issued.scopes.join(" ")}.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">

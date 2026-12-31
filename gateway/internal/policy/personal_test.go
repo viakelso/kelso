@@ -227,7 +227,7 @@ func TestPersonalWideningOwnerShortcut(t *testing.T) {
 	if got := PersonalWidening(prev, full, nil, cons); len(got) == 0 {
 		t.Fatal("how far the permissions reach, not set by the owner, isn't listed")
 	}
-	own := []PersonalConnection{mine(mustEntry(t, `{"shortcut": "read-only", "marked": "own_choice", "unknown": "deny", "tool_definitions": "pinned"}`))}
+	own := []PersonalConnection{mine(mustEntry(t, `{"shortcut": "read-only", "marked": "own_choice", "unknown": "deny", "tool_definitions": "pinned", "sensitive": "hold"}`))}
 	if got := PersonalWidening(prev, full, nil, own); len(got) != 0 {
 		t.Fatalf("the owner's values decide: %v", got)
 	}

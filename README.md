@@ -17,8 +17,8 @@ authorized and signed.
 - **Approvals with evidence.** An approval is signed with the approver's passkey, or confirmed by a fresh sign-in at
   the workspace's identity provider, and bound to the exact request. The gateway verifies it and logs it, so decisions
   can be re-checked.
-- **A content pipeline built for agents.** Secrets, one-time codes and sign-in links are removed with explicit markers
-  (`[kelso:removed otp]`), and data rules say what else to mask. Text from untrusted authors taints the session, and
+- **A content pipeline built for agents.** Secrets, one-time codes and sign-in links that kelso recognises are removed with
+  explicit markers (`[kelso:removed otp]`), or let through and marked where you say so, and data rules say what else to mask. Text from untrusted authors taints the session, and
   later writes can then need approval.
 - **An audit log you can verify.** Entries are hash-chained, with signed Merkle checkpoints.
 - **One architecture for every deployment.** The gateway and the broker are separate programs with a network boundary

@@ -1,24 +1,27 @@
 // The end of an access and what its person can do about it (05 The clock), on the Devices and Apps pages. Keeping it once
 // asks for nothing more; keeping it until its person ends it takes a confirmation, since then nothing else ends it.
 
-import { Button, useStepUp } from "@kelso/ui";
+import { Button, PlainText, useStepUp } from "@kelso/ui";
 import type { Schemas } from "@kelso/sdk-ts";
+import { useEffect, useRef } from "react";
 
 import { accessChoices, accessEndText, endText } from "../lib/access-end-i18n";
 import type { Lang } from "../lib/permissions";
+import { Link } from "../lib/router";
 import { useSession } from "../lib/session";
 import { ErrorAlert } from "../lib/ui";
-import { useAction } from "../lib/use-async";
+import { useAction, usePoll } from "../lib/use-async";
 
 /** AccessEnd shows when the access of holder ends, with the choices that would change it. */
-export function AccessEnd({ holder, name, access, lang = "en", onDone }: { holder: string; name: string; access: Schemas["AccessEnd"]; lang?: Lang; onDone: () => void }) {
-  const { api } = useSession();
+export function AccessEnd({ holder, name, access, lang = "en", onDone }: { holder: string; name: string; access: Schemas["AccessEnd"]; lang?: Lang; onDone?: () => void }) {
+  const { api, look } = useSession();
   const stepUp = useStepUp();
   const t = accessEndText[lang];
   const can = accessChoices(access);
   const act = useAction(async (f: () => Promise<unknown>) => {
     await f();
-    onDone();
+    onDone?.();
+    await look(); // what the home page names
   });
   const untilEnded = () =>
     api.keepAccessUntilEnded(
@@ -56,5 +59,72 @@ export function AccessEnd({ holder, name, access, lang = "en", onDone }: { holde
       ) : null}
       <ErrorAlert error={act.error} />
     </div>
+  );
+}
+
+/** shownSoon is how many the home page names; the pages they link to have all of them, those that end soon on top. */
+const shownSoon = 3;
+
+/** EndingSoon tells the person which of their accesses end soon, and lets them keep those that use would keep. Nothing while
+ * there is none. */
+export function EndingSoon({ lang = "en" }: { lang?: Lang }) {
+  const { me, look } = useSession();
+  const first = useRef(look);
+  useEffect(() => void first.current(), []); // the answer to a sign-in doesn't name them
+  usePoll(() => void look(), 30_000); // a short access gets near its end while the page is open
+  const soon = me?.ending_soon ?? [];
+  const t = accessEndText[lang];
+  if (!soon.length) return null;
+  // Agents set up on one day end on one day: a long list would hide the rest of the home page.
+  const more = soon.slice(shownSoon);
+  const apps = more.filter((a) => a.holder.startsWith("app_")).length;
+  const devices = more.length - apps;
+  return (
+    <section aria-labelledby="ending-soon" data-testid="ending-soon" className="flex flex-col gap-3 rounded-xl border border-warning-foreground/30 bg-warning/40 p-4 shadow-sm">
+      <div>
+        <h2 id="ending-soon" className="font-medium">
+          {t.soonTitle}
+        </h2>
+        <p className="text-sm text-muted-foreground">{t.soonBody}</p>
+      </div>
+      <ul className="flex flex-col gap-3">
+        {soon.slice(0, shownSoon).map((a) => (
+          <li key={a.holder} className="flex flex-col gap-1 text-sm">
+            <span className="font-medium">
+              <PlainText escaped={a.name || a.holder} max={64} />
+            </span>
+            <AccessEnd holder={a.holder} name={a.name || a.holder} access={a.access} lang={lang} />
+            {a.access.unless_used ? null : (
+              <span className="text-muted-foreground">
+                {a.holder.startsWith("agt_") ? (
+                  <Link to="/connect" className="underline underline-offset-2">
+                    {t.againAgent}
+                  </Link>
+                ) : a.holder.startsWith("app_") ? (
+                  t.againApp
+                ) : (
+                  t.againDevice
+                )}{" "}
+                {t.longest}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {more.length ? (
+        <p className="flex flex-wrap gap-x-4 text-sm">
+          {devices ? (
+            <Link to="/devices" className="underline underline-offset-2">
+              {t.moreDevices(devices)}
+            </Link>
+          ) : null}
+          {apps ? (
+            <Link to="/apps" className="underline underline-offset-2">
+              {t.moreApps(apps)}
+            </Link>
+          ) : null}
+        </p>
+      ) : null}
+    </section>
   );
 }

@@ -49,6 +49,7 @@ type PersonalEntry struct {
 	Marked          string `yaml:"marked" json:"marked,omitempty"`
 	Unknown         string `yaml:"unknown" json:"unknown,omitempty"`
 	ToolDefinitions string `yaml:"tool_definitions" json:"tool_definitions,omitempty"`
+	Sensitive       string `yaml:"sensitive" json:"sensitive,omitempty"`
 	Rules           []Rule `yaml:"rules" json:"rules,omitempty"`
 
 	svc ServicePermissions // the shortcut, expanded (when set)
@@ -62,6 +63,8 @@ type PersonalConnection struct {
 	Env       string
 	Owner     core.UserID
 	Entry     *PersonalEntry // nil: the owner wrote none
+	// own are the locks its connector suggests. They hold only while its sensitive text is held back (withoutOwnLocks).
+	own []Lock
 }
 
 // ParsePersonalEntry reads an owner's entry ({shortcut, rules}, JSON or YAML) strictly and checks it as a
@@ -84,7 +87,7 @@ func ParsePersonalEntry(src []byte) (*PersonalEntry, error) {
 		return nil, perr("rules", "more than %d rules", MaxRules)
 	}
 	if e.Shortcut == "" {
-		for _, f := range [][2]string{{"marked", e.Marked}, {"unknown", e.Unknown}, {"tool_definitions", e.ToolDefinitions}} {
+		for _, f := range [][2]string{{"marked", e.Marked}, {"unknown", e.Unknown}, {"tool_definitions", e.ToolDefinitions}, {"sensitive", e.Sensitive}} {
 			if f[1] != "" {
 				return nil, perr(f[0], "goes with a shortcut: without one the workspace's setting holds")
 			}
@@ -95,7 +98,7 @@ func ParsePersonalEntry(src []byte) (*PersonalEntry, error) {
 			return nil, err
 		}
 	}
-	if err := checkReach("", e.Marked, e.ToolDefinitions); err != nil {
+	if err := checkReach("", e.Marked, e.ToolDefinitions, e.Sensitive); err != nil {
 		return nil, err
 	}
 	doc := &Document{Version: 1, Connections: map[string]ConnectionPolicy{
@@ -114,6 +117,7 @@ func ParsePersonalEntry(src []byte) (*PersonalEntry, error) {
 	if e.Shortcut != "" {
 		e.svc = doc.Permissions.Services[entryLabel]
 		e.svc.Marked, e.svc.Unknown, e.svc.ToolDefinitions = e.Marked, e.Unknown, e.ToolDefinitions // not the word's
+		e.svc.Sensitive = e.Sensitive
 	}
 	return &e, nil
 }
@@ -156,15 +160,19 @@ func (e *PersonalEntry) Canonical() ([]byte, error) {
 		Marked          string `json:"marked,omitempty"`
 		Unknown         string `json:"unknown,omitempty"`
 		ToolDefinitions string `json:"tool_definitions,omitempty"`
+		Sensitive       string `json:"sensitive,omitempty"`
 		Rules           []Rule `json:"rules"`
-	}{e.Shortcut, e.Marked, e.Unknown, e.ToolDefinitions, rules})
+	}{e.Shortcut, e.Marked, e.Unknown, e.ToolDefinitions, e.Sensitive, rules})
 }
 
 // mergePersonal is doc with each personal connection's owner entry applied (see the file comment). doc is not
 // changed; a connection doc has no entry for keeps none (it stays denied).
 func mergePersonal(doc *Document, cons []PersonalConnection) *Document {
-	if doc == nil || !slices.ContainsFunc(cons, func(c PersonalConnection) bool { return c.Entry != nil }) {
+	if doc == nil {
 		return doc
+	}
+	if !slices.ContainsFunc(cons, func(c PersonalConnection) bool { return c.Entry != nil }) {
+		return setAsideLocks(doc, cons)
 	}
 	out := *doc
 	out.Connections = make(map[string]ConnectionPolicy, len(doc.Connections))
@@ -204,7 +212,7 @@ func mergePersonal(doc *Document, cons []PersonalConnection) *Document {
 			perms.Services[c.key()] = s
 		}
 	}
-	return &out
+	return setAsideLocks(&out, cons)
 }
 
 // limits reports whether the entry refuses or asks for a category, or for sending as the person.
@@ -236,6 +244,9 @@ func capByAdmin(owner, admin ServicePermissions) ServicePermissions {
 	}
 	if admin.ToolDefinitions != ToolDefinitionsPinned {
 		out.ToolDefinitions = firstSet(owner.ToolDefinitions, admin.ToolDefinitions)
+	}
+	if admin.Sensitive != SensitiveHold {
+		out.Sensitive = firstSet(owner.Sensitive, admin.Sensitive)
 	}
 	if owner.Unknown != "" && (admin.Unknown == "" || unknownLooseness(owner.Unknown) < unknownLooseness(admin.Unknown)) {
 		out.Unknown = owner.Unknown
@@ -577,7 +588,7 @@ func projectOnto(d *Document, c PersonalConnection) *Document {
 			}
 			// So it is for how far they reach, each setting by itself.
 			p.Marked, p.Unknown = firstSet(s.Marked, p.Marked), firstSet(s.Unknown, p.Unknown)
-			p.ToolDefinitions = firstSet(s.ToolDefinitions, p.ToolDefinitions)
+			p.ToolDefinitions, p.Sensitive = firstSet(s.ToolDefinitions, p.ToolDefinitions), firstSet(s.Sensitive, p.Sensitive)
 		}
 		out.Permissions = &p
 	}

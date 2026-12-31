@@ -20,7 +20,7 @@ import (
 func wireFileFetch(g *gateway, st *store.Store, cat *catalog.Catalog, rt *opruntime.Runtime, tg taint.Hooks,
 	engine *policy.Engine, pl *pipeline.Pipeline, alog *audit.Log, clock core.Clock) (*files.Fetcher, error) {
 	d, err := files.NewDeliverer(files.DelivererConfig{Screen: pl, Taints: g.taint, Budget: g.files.Budget,
-		Tx: st.WithWorkspace, Withheld: g.content}) // the withheld store keeps the withheld file values
+		Tx: st.WithWorkspace, Withheld: g.content, Rules: engine, Issuer: g.cfg.Origin}) // the withheld store keeps the withheld file values
 	if err != nil {
 		return nil, err
 	}

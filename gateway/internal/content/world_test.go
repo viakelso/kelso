@@ -46,23 +46,25 @@ const (
 // policy engine (whose floor asks for every release), the real taint tracker, and a pipeline that runs approved
 // internal ops. The audit log and the log are captured, so tests can look for canaries in them.
 type world struct {
-	t       *testing.T
-	ctx     context.Context
-	db      *testkit.DB
-	st      *store.Store
-	clock   *testkit.Clock
-	keys    *keys.Manager
-	audit   *fakes.AuditLog
-	logs    *syncBuffer
-	tracker *taint.Tracker
-	apr     *approvals.Service
-	svc     *content.Service
-	cfg     content.Config // the service's configuration, for variants (service)
-	p       *pipeline.Pipeline
-	results *pipeline.Results
-	rules   []screen.DataRule // the connection's data rules (FilterConfig)
-	wsp     core.WorkspaceID
-	con     catalog.Connection
+	t         *testing.T
+	ctx       context.Context
+	db        *testkit.DB
+	st        *store.Store
+	clock     *testkit.Clock
+	keys      *keys.Manager
+	audit     *fakes.AuditLog
+	logs      *syncBuffer
+	tracker   *taint.Tracker
+	apr       *approvals.Service
+	svc       *content.Service
+	cfg       content.Config // the service's configuration, for variants (service)
+	p         *pipeline.Pipeline
+	results   *pipeline.Results
+	rules     []screen.DataRule // the connection's data rules (FilterConfig)
+	issuer    string            // the gateway's own, as the filter knows it
+	sensitive string            // the connection's setting for sensitive text
+	wsp       core.WorkspaceID
+	con       catalog.Connection
 
 	ownerKey *webauthntest.Key
 	owner    core.Principal // the owner in the web UI: the approver
@@ -189,7 +191,7 @@ func newWorld(t *testing.T) *world {
 				return screen.Connection{}, core.ErrNoFilterRules
 			}
 			return screen.Connection{ID: string(w.con.Ref.ID), Label: "github", Connector: "github", Mode: "enforce",
-				Rules: w.rules}, nil
+				Rules: w.rules, Sensitive: w.sensitive, Issuer: w.issuer}, nil
 		})}
 	w.svc = w.service(nil)
 	w.previews.src = w.svc

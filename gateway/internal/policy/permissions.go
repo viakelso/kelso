@@ -139,9 +139,11 @@ type Permissions struct {
 	Unknown string `yaml:"unknown" json:"unknown,omitempty"`
 	// Marked and ToolDefinitions: whether marked actions need their own choice, and which definition a service's tool may
 	// run on (reach.go). The defaults are stored empty, as Unknown's is.
-	Marked          string                        `yaml:"marked" json:"marked,omitempty"`
-	ToolDefinitions string                        `yaml:"tool_definitions" json:"tool_definitions,omitempty"`
-	Services        map[string]ServicePermissions `yaml:"services" json:"services,omitempty"`
+	Marked          string `yaml:"marked" json:"marked,omitempty"`
+	ToolDefinitions string `yaml:"tool_definitions" json:"tool_definitions,omitempty"`
+	// Sensitive: whether recognised sign-in codes, links, mail and secrets are taken out (hold, stored empty) or marked.
+	Sensitive string                        `yaml:"sensitive" json:"sensitive,omitempty"`
+	Services  map[string]ServicePermissions `yaml:"services" json:"services,omitempty"`
 }
 
 // MarshalJSON leaves steering out when it is off, the default: the canonical JSON, and so the version hash, of a
@@ -171,9 +173,10 @@ type ServicePermissions struct {
 	Ops       map[string]OpPermission `yaml:"ops" json:"ops,omitempty"`
 	// Unknown, when set, is this connection's unknown-requests setting in place of the workspace's (unknown.go).
 	Unknown string `yaml:"unknown" json:"unknown,omitempty"`
-	// Marked and ToolDefinitions, when set, are this connection's in place of the workspace's (reach.go).
+	// Marked, ToolDefinitions and Sensitive, when set, are this connection's in place of the workspace's (reach.go).
 	Marked          string `yaml:"marked" json:"marked,omitempty"`
 	ToolDefinitions string `yaml:"tool_definitions" json:"tool_definitions,omitempty"`
+	Sensitive       string `yaml:"sensitive" json:"sensitive,omitempty"`
 	// Patterns are the owner's patterns for this connection, tried in order after the manifest's (unknown.go).
 	Patterns []Pattern `yaml:"patterns" json:"patterns,omitempty"`
 	// Tools are the vendor MCP tools the owner pinned, by name: the definition hash (manifest.ToolDefinitionHash)
@@ -189,7 +192,7 @@ type ServicePermissions struct {
 
 func (s ServicePermissions) isEmpty() bool {
 	return s.CategoryPermissions == (CategoryPermissions{}) && s.ConfirmBy == nil && s.Steering == "" && s.SendAsYou == "" &&
-		len(s.Ops) == 0 && s.Unknown == "" && s.Marked == "" && s.ToolDefinitions == "" && len(s.Patterns) == 0 && len(s.Tools) == 0
+		len(s.Ops) == 0 && s.Unknown == "" && s.Marked == "" && s.ToolDefinitions == "" && s.Sensitive == "" && len(s.Patterns) == 0 && len(s.Tools) == 0
 }
 
 // CategorySendAsYou names "Send as you" where a category's name goes: a rule id, a reason, a loosening.
@@ -294,7 +297,7 @@ func ShortcutPermissions(name string) (*Permissions, bool) {
 		p.ConfirmBy = reviewerConfirm()
 	}
 	if name == ShortcutFullAccess {
-		fillReach(shortcutReach(name), &p.Marked, &p.Unknown, &p.ToolDefinitions)
+		fillReach(shortcutReach(name), &p.Marked, &p.Unknown, &p.ToolDefinitions, &p.Sensitive)
 	}
 	return p, true
 }
@@ -307,7 +310,7 @@ func reviewerConfirm() *ConfirmBy {
 // (custom). Settings that allow all four are Full access however far they reach: those from before the settings for the
 // reach are, and the page names what they hold back. Any other name would promise a reach that isn't there.
 func MatchShortcut(cp CategoryPermissions, cb *ConfirmBy, reach core.PermissionReach) string {
-	fillReach(shortcutReach(""), &reach.Marked, &reach.Unknown, &reach.ToolDefinitions)
+	fillReach(shortcutReach(""), &reach.Marked, &reach.Unknown, &reach.ToolDefinitions, &reach.Sensitive)
 	for _, name := range Shortcuts {
 		want, reviewers, _ := shortcutPermissions(name)
 		if want == cp && reviewers == cb.reviewer(manifest.CategoryWrite) && reviewers == cb.reviewer(manifest.CategoryOutward) &&
@@ -427,7 +430,7 @@ func (d *Document) normalisePermissions() error {
 		return err
 	}
 	if p.Shortcut != "" {
-		fillReach(shortcutReach(p.Shortcut), &p.Marked, &p.Unknown, &p.ToolDefinitions)
+		fillReach(shortcutReach(p.Shortcut), &p.Marked, &p.Unknown, &p.ToolDefinitions, &p.Sensitive)
 	}
 	p.Shortcut = ""
 	for _, c := range manifest.Categories {
@@ -471,7 +474,7 @@ func (d *Document) normalisePermissions() error {
 			p.Unknown = "" // the default: equal settings hash equally
 		}
 	}
-	if err := checkReach("permissions", p.Marked, p.ToolDefinitions); err != nil {
+	if err := checkReach("permissions", p.Marked, p.ToolDefinitions, p.Sensitive); err != nil {
 		return err
 	}
 	if p.Marked == MarkedOwnChoice {
@@ -479,6 +482,9 @@ func (d *Document) normalisePermissions() error {
 	}
 	if p.ToolDefinitions == ToolDefinitionsPinned {
 		p.ToolDefinitions = ""
+	}
+	if p.Sensitive == SensitiveHold {
+		p.Sensitive = ""
 	}
 	if len(p.Services) > MaxConnections {
 		return perr("permissions.services", "more than %d services", MaxConnections)
@@ -495,7 +501,7 @@ func (d *Document) normalisePermissions() error {
 			return err
 		}
 		if s.Shortcut != "" {
-			fillReach(shortcutReach(s.Shortcut), &s.Marked, &s.Unknown, &s.ToolDefinitions)
+			fillReach(shortcutReach(s.Shortcut), &s.Marked, &s.Unknown, &s.ToolDefinitions, &s.Sensitive)
 		}
 		s.Shortcut = ""
 		for _, c := range manifest.Categories {
@@ -526,7 +532,7 @@ func (d *Document) normalisePermissions() error {
 				return err
 			}
 		}
-		if err := checkReach(path, s.Marked, s.ToolDefinitions); err != nil {
+		if err := checkReach(path, s.Marked, s.ToolDefinitions, s.Sensitive); err != nil {
 			return err
 		}
 		if err := checkPatterns(path+".patterns", s.Patterns); err != nil {

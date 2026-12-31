@@ -33,8 +33,9 @@ import (
 //     screened text (UTF-8, with the pipeline's markers; Kelso-Transformed: true) when screening changed it, and
 //     as its original bytes when it didn't (the untrusted delimiters only in Blob, a model's view); a
 //     text-like file classed binary that screening would change, a text-like file over FileScreenMax, and a binary
-//     file up to FileScreenMax whose printable runs hold a secret, OTP or auth link are withheld as a whole (a
-//     withheld marker, Kelso-Transformed: true); other binary content is sent as is.
+//     file up to FileScreenMax whose printable runs hold a secret, OTP or auth link (unless the connection lets
+//     them through: then marked) or a token of kelso's own are withheld as a whole (a withheld marker,
+//     Kelso-Transformed: true); other binary content is sent as is.
 //  3. Commits the taint (TaintTracker.RaiseTo, never lowering) and records the file's itm_ reference and any
 //     withheld values in one transaction, before the response headers. A failed commit sends nothing.
 //  4. Sends the bytes in FileChunk pieces, then the Repr-Digest trailer of what was sent. A binary file over
@@ -50,6 +51,10 @@ type DelivererConfig struct {
 	Withheld core.WithheldStore
 	Tx       TxFunc
 	Rand     io.Reader // withheld ids; nil is crypto/rand
+	// Rules say whether a connection lets sensitive text through; without them a binary file with some is withheld.
+	Rules FileRulesSource
+	// Issuer is the gateway's own, which tells its access tokens from other JWTs in a binary file.
+	Issuer string
 }
 
 // Deliverer is the gateway's core.FileDeliverer.
@@ -77,7 +82,7 @@ type plan struct {
 	typ         string
 	transformed bool
 	withheld    bool
-	untrusted   string // the Kelso-Untrusted value: UntrustedInjection, UntrustedUnscreened or ""
+	untrusted   string // the Kelso-Untrusted value: UntrustedInjection, UntrustedSensitive, UntrustedUnscreened or ""
 	taint       core.Taint
 	values      []screen.WithheldValue
 	// the source's running digest and size, for the trailer check of a streamed rest
@@ -237,6 +242,14 @@ func (dl *Deliverer) prepare(ctx context.Context, d core.FileDelivery, limit int
 	if complete && !trailerOK(d, pl.src, pl.n) {
 		return nil, nil, errTransfer()
 	}
+	let := false
+	if dl.cfg.Rules != nil && !d.TextLike {
+		r, err := dl.cfg.Rules.FileRules(ctx, d.Workspace, d.Def.Connection)
+		if err != nil {
+			return nil, nil, kelso.Wrap(problem.Internal, err, "files policy")
+		}
+		let = r.LetsSensitiveThrough
+	}
 	switch {
 	case d.TextLike && !complete:
 		if err := dl.withhold(pl, d, ReasonFileUnfiltered); err != nil {
@@ -251,12 +264,18 @@ func (dl *Deliverer) prepare(ctx context.Context, d core.FileDelivery, limit int
 	case !complete:
 		pl.body, pl.rest = buf, true // over the scan limit: streamed unscanned (25 Binary files)
 		pl.untrusted = UntrustedUnscreened
-	case int64(len(buf)) <= core.FileScreenMax && residualHit(ctx, buf):
-		if err := dl.withhold(pl, d, ReasonFileFiltered); err != nil {
-			return nil, nil, err
-		}
 	default:
 		pl.body, pl.untrusted = buf, UntrustedUnscreened
+		if int64(len(buf)) > core.FileScreenMax {
+			break
+		}
+		if r := residueOf(ctx, buf, dl.cfg.Issuer); r.withholds(let) {
+			if err := dl.withhold(pl, d, ReasonFileFiltered); err != nil {
+				return nil, nil, err
+			}
+		} else if r.sensitive {
+			pl.untrusted = UntrustedSensitive
+		}
 	}
 	if pl.withheld || pl.transformed {
 		clear(buf)
@@ -283,6 +302,9 @@ func (dl *Deliverer) screen(ctx context.Context, pl *plan, d core.FileDelivery, 
 		return err
 	}
 	pl.taint = maxTaint(pl.taint, fs.out.Taint)
+	if letThrough(fs.out) {
+		pl.untrusted = UntrustedSensitive
+	}
 	if injectionHit(fs.out, "content") {
 		pl.untrusted = UntrustedInjection // the saved file says so, not only the session's taint
 	}

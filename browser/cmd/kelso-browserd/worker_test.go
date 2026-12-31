@@ -1,0 +1,250 @@
+//go:build kelso_container
+
+// kelso-browserd in a container of its own, as a person runs it (38 Where the worker runs), with a real browser, against
+// the fake gateway in this process: `make browser-worker`. It needs Docker 28 or later and about 2 GB of memory, and isn't
+// part of `make check`.
+//
+// KELSO_TEST_BROWSER_NAME names the worker; everything the test starts carries it, and only that is removed.
+// KELSO_TEST_BROWSER_IMAGE and KELSO_TEST_WORKER_IMAGE name the images that it builds.
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"math/big"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
+	"viakelso.com/kelso/conformance/browserhost"
+	"viakelso.com/kelso/pkg/clock"
+)
+
+const (
+	hostLabel = "com.viakelso.browser.host" // package containers
+	stateDir  = "/var/lib/kelso-browserd"   // browser/image/Dockerfile
+	socket    = "/var/run/docker.sock"
+)
+
+type worker struct {
+	*testing.T
+	name           string
+	browser, image string // the images of a session and of the worker
+	gateway        *browserhost.FakeGateway
+}
+
+func TestWorkerInAContainer(t *testing.T) {
+	w := &worker{T: t, name: env("KELSO_TEST_BROWSER_NAME", "test-"+strings.ToLower(rand.Text()[:8])),
+		browser: env("KELSO_TEST_BROWSER_IMAGE", "kelso-browser-test"), image: env("KELSO_TEST_WORKER_IMAGE", "kelso-browserd-test"),
+		gateway: browserhost.NewFakeGateway(t, clock.NewFake(time.Now()))}
+	if out, err := exec.Command("../../../scripts/browser-image.sh", w.browser, w.image).CombinedOutput(); err != nil {
+		t.Fatalf("the images: %v\n%s", err, out)
+	}
+	t.Cleanup(w.clean)
+	w.prepare()
+	w.start()
+	p, _ := w.gateway.Profiles()
+
+	session := w.gateway.Open(p)
+	w.until(session, browserhost.Agent, 3*time.Minute)
+	if n := w.browsers(); n != 1 {
+		t.Fatalf("%d browsers run", n)
+	}
+	w.hello(p, v1.Presence_PRESENCE_RUNNING)
+
+	// The agent's CDP reaches the browser through a stream of the worker's own connection.
+	cdp, err := w.gateway.OpenCDP(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cdp.Send([]byte(`{"id":1,"method":"Browser.getVersion"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if reply, err := cdp.Receive(); err != nil || !bytes.Contains(reply, []byte(`"product":"`)) {
+		t.Errorf("the browser's answer: %s, %v", reply, err)
+	}
+
+	w.gateway.End(session)
+	w.until(session, browserhost.Ended, time.Minute)
+	if n := w.browsers(); n != 0 {
+		t.Errorf("%d browsers are left after the end", n)
+	}
+	w.hello(p, v1.Presence_PRESENCE_NONE)
+
+	// docker stop: the browser ends before the worker, and the gateway hears it.
+	session = w.gateway.Open(p)
+	w.until(session, browserhost.Agent, 3*time.Minute)
+	began := time.Now()
+	w.docker("stop", w.name+"-worker")
+	if code := w.docker("inspect", "-f", "{{.State.ExitCode}}", w.name+"-worker"); code != "0" {
+		t.Errorf("the worker ended with %s: %s", code, w.logs())
+	}
+	if s := w.gateway.State(session); s != browserhost.Ended {
+		t.Errorf("after a stop the gateway has the session %s", s)
+	}
+	if n := w.browsers(); n != 0 {
+		t.Errorf("%d browsers are left after a stop", n)
+	}
+	t.Logf("the stop took %v", time.Since(began))
+
+	// What it remembers is on its volume: it comes back with the gateway's numbers, and starts again.
+	w.docker("start", w.name+"-worker")
+	w.hello(p, v1.Presence_PRESENCE_NONE)
+	session = w.gateway.Open(p)
+	w.until(session, browserhost.Agent, 3*time.Minute)
+	w.gateway.End(session)
+	w.until(session, browserhost.Ended, time.Minute)
+}
+
+// prepare makes the worker's volumes and puts the enrolment into the state: the gateway's CA and a certificate of its own,
+// which the fake doesn't check.
+func (w *worker) prepare() {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		w.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: w.name}, NotBefore: time.Now().Add(-time.Hour),
+		NotAfter: time.Now().Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		w.Fatal(err)
+	}
+	k, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		w.Fatal(err)
+	}
+	var files bytes.Buffer
+	tw := tar.NewWriter(&files)
+	for name, b := range map[string]*pem.Block{
+		"ca.pem":   {Type: "CERTIFICATE", Bytes: w.gateway.CA().Raw},
+		"cert.pem": {Type: "CERTIFICATE", Bytes: der},
+		"key.pem":  {Type: "PRIVATE KEY", Bytes: k},
+	} {
+		data := pem.EncodeToMemory(b)
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(data))}); err != nil {
+			w.Fatal(err)
+		}
+		if _, err := tw.Write(data); err != nil {
+			w.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		w.Fatal(err)
+	}
+	for _, v := range []string{"-state", "-sockets"} {
+		w.docker("volume", "create", "--label", hostLabel+"="+w.name, w.name+v)
+	}
+	state := "type=volume,src=" + w.name + "-state,dst=" + stateDir
+	cmd := exec.Command("docker", "run", "--rm", "-i", "--mount", state, "--entrypoint", "tar", w.image, "-x", "-C", stateDir) //nolint:gosec // the test's own arguments
+	cmd.Stdin = &files
+	if out, err := cmd.CombinedOutput(); err != nil {
+		w.Fatalf("the enrolment's files: %v: %s", err, out)
+	}
+	w.docker("run", "--rm", "--mount", state, w.image, "-new")
+}
+
+// start runs the worker as setup does: with Docker's socket, on the machine's network, so that it reaches a gateway on
+// loopback and sees the machine's addresses.
+func (w *worker) start() {
+	var st syscall.Stat_t
+	if err := syscall.Stat(socket, &st); err != nil {
+		w.Fatal(err)
+	}
+	url, _ := w.gateway.Address()
+	w.docker("run", "-d", "--name", w.name+"-worker", "--label", hostLabel+"="+w.name, "--network", "host",
+		"--group-add", strconv.FormatUint(uint64(st.Gid), 10), "--mount", "type=bind,src="+socket+",dst="+socket,
+		"--mount", "type=volume,src="+w.name+"-state,dst="+stateDir,
+		"--mount", "type=volume,src="+w.name+"-sockets,dst=/run/kelso-browser",
+		"--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--memory", "256m", "--pids-limit", "256", "--stop-timeout", "60",
+		w.image, "-gateway", url, "-name", w.name, "-image", w.browser,
+		"-socket-volume", w.name+"-sockets", "-memory", "1610612736", "-slots", "1")
+}
+
+// until waits for the gateway's state of a session.
+func (w *worker) until(session string, want browserhost.State, d time.Duration) {
+	w.Helper()
+	for end := time.Now().Add(d); w.gateway.State(session) != want; time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(end) {
+			w.Fatalf("the session is %s, not %s; the last hello: %v; containers:\n%s\nthe worker said:\n%s", w.gateway.State(session), want,
+				w.gateway.Said(), w.docker("ps", "-a", "--filter", "label="+hostLabel+"="+w.name, "--format", "{{.Names}} {{.Status}}"), w.logs())
+		}
+	}
+}
+
+// hello makes the worker connect again and checks what it says of a profile.
+func (w *worker) hello(profile string, want v1.Presence) {
+	w.Helper()
+	w.gateway.Restart()
+	var got v1.Presence
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		for _, s := range w.gateway.Said() {
+			if s.GetProfileId() == profile {
+				got = s.GetPresence()
+			}
+		}
+		if got == want {
+			return
+		}
+	}
+	w.Errorf("the hello says %v, not %v", got, want)
+}
+
+// browsers counts the worker's browser containers.
+func (w *worker) browsers() int {
+	return len(strings.Fields(w.docker("ps", "-q", "--filter", "label="+hostLabel+"="+w.name, "--filter", "name=-browser$")))
+}
+
+func (w *worker) logs() string {
+	out, _ := exec.Command("docker", "logs", "--tail", "40", w.name+"-worker").CombinedOutput()
+	return string(out)
+}
+
+// clean removes what carries the worker's name, and nothing else.
+func (w *worker) clean() {
+	_ = exec.Command("docker", "rm", "-f", w.name+"-worker").Run()
+	for _, kind := range []string{"container", "network", "volume"} {
+		out, _ := exec.Command("docker", kind, "ls", "-q", "--filter", "label="+hostLabel+"="+w.name).Output()
+		if ids := strings.Fields(string(out)); len(ids) > 0 {
+			args := append([]string{kind, "rm"}, ids...)
+			if kind == "container" {
+				args = append([]string{"rm", "-f"}, ids...)
+			}
+			if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
+				w.Logf("cleaning up: %v: %s", err, out)
+			}
+		}
+	}
+}
+
+func (w *worker) docker(args ...string) string {
+	w.Helper()
+	out, err := exec.Command("docker", args...).Output()
+	if err != nil {
+		var said []byte
+		if e := (*exec.ExitError)(nil); errors.As(err, &e) {
+			said = e.Stderr
+		}
+		w.Fatalf("docker %s: %v: %s", args[0], err, said)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func env(name, otherwise string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return otherwise
+}

@@ -60,7 +60,14 @@ func genPersonalPolicy(v policy.PersonalPolicyView) (gen.PersonalPolicy, error) 
 		out.ToolDefinitions = &d
 	}
 	if r := v.Reach; r != (core.PermissionReach{}) {
-		out.Reach = &gen.PermissionReach{Marked: gen.MarkedActions(r.Marked), Unknown: gen.UnknownRequests(r.Unknown), ToolDefinitions: gen.ToolDefinitions(r.ToolDefinitions)}
+		out.Reach = &gen.PermissionReach{Marked: gen.MarkedActions(r.Marked), Unknown: gen.UnknownRequests(r.Unknown), ToolDefinitions: gen.ToolDefinitions(r.ToolDefinitions),
+			Sensitive: gen.SensitiveText(r.Sensitive)}
+	}
+	if t := gen.SensitiveText(v.Entry.Sensitive); t != "" {
+		out.Sensitive = &t
+	}
+	if v.SensitiveHeldByRule {
+		out.SensitiveHeldByRule = &v.SensitiveHeldByRule
 	}
 	if v.Kept != nil {
 		out.Kept = &gen.KeptSettings{Since: v.Kept.Since, Kept: nonNil(v.Kept.Kept), Loosened: nonNil(v.Kept.Loosened)}
@@ -108,8 +115,9 @@ func (s *Server) PutPersonalPolicy(ctx context.Context, req gen.PutPersonalPolic
 		Marked          *gen.MarkedActions   `json:"marked,omitempty"`
 		Unknown         *gen.UnknownRequests `json:"unknown,omitempty"`
 		ToolDefinitions *gen.ToolDefinitions `json:"tool_definitions,omitempty"`
+		Sensitive       *gen.SensitiveText   `json:"sensitive,omitempty"`
 		Rules           *[]gen.JSONObject    `json:"rules,omitempty"`
-	}{req.Body.Shortcut, req.Body.Marked, req.Body.Unknown, req.Body.ToolDefinitions, req.Body.Rules}
+	}{req.Body.Shortcut, req.Body.Marked, req.Body.Unknown, req.Body.ToolDefinitions, req.Body.Sensitive, req.Body.Rules}
 	src, err := json.Marshal(body)
 	if err != nil {
 		return nil, kelso.Wrap(problem.InvalidInput, err, "body")

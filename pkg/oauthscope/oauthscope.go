@@ -5,7 +5,7 @@ package oauthscope
 import "strings"
 
 // SessionOnly reports whether scope s is one no standard token family holds: the admin areas, for user sessions
-// only, and deciding approvals. Agents never hold them; devices and standard authorization-code families have them
+// only, and deciding approvals. Today no agent holds them; devices and standard authorization-code families have them
 // dropped; only a top family, minted from a web session with a fresh passkey assertion, carries them. admin:propose
 // is not one of them: proposing a change set grants nothing (30 Agent-driven setup), so a device or an agent may hold
 // it.

@@ -347,7 +347,7 @@ func runPolicyApply(ctx context.Context, inv *invocation) error {
 
 // testDraft tests a draft before policy apply stores it and returns its fixtures' results: the replay of recent
 // decisions with the lint and the fixtures, or, for an agent in setup mode, the check with the lint and the fixtures
-// alone. The replay answers from the workspace's decision log, which no agent reads (30 Setup mode), so in the mode
+// alone. The replay answers from the workspace's decision log, which no agent reads today (30 Setup mode), so in the mode
 // it is skipped and a note says so.
 func testDraft(ctx context.Context, inv *invocation, s *session, file, src string, fixtures *string) (*[]api.PolicyFixtureResult, error) {
 	if !inv.inSetupMode(ctx, s) {
@@ -372,7 +372,7 @@ func testDraft(ctx context.Context, inv *invocation, s *session, file, src strin
 		return nil, clierr.New("invalid_input", clierr.ExitUsage, at+": "+output.Clean(e.Message)+"; nothing was stored",
 			"`kelso policy check "+output.Clean(file)+"` shows the problem")
 	}
-	inv.note("Skipped the replay of recent decisions: it reads the workspace's decision log, which an agent never reads, " +
+	inv.note("Skipped the replay of recent decisions: it reads the workspace's decision log, which no agent reads today, " +
 		"setup mode included. The draft was checked and its fixtures run; the person can run `kelso policy test` to see which decisions would change.")
 	inv.noteLint(file, &c.Lint, c.LintOmitted)
 	return c.Fixtures, nil

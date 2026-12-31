@@ -12,6 +12,7 @@ import (
 	"unicode/utf16"
 
 	"viakelso.com/kelso/api/problem"
+	testsecret "viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
@@ -89,6 +90,7 @@ type delivEnv struct {
 	d        *files.Deliverer
 	p        core.Principal
 	def      core.OpDef
+	let      bool // the connection lets sensitive text through
 }
 
 func newDelivEnv(t *testing.T, delimit bool, hooks ...func(*pipeline.Config)) *delivEnv {
@@ -112,8 +114,9 @@ func newDelivEnv(t *testing.T, delimit bool, hooks ...func(*pipeline.Config)) *d
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.d, err = files.NewDeliverer(files.DelivererConfig{Screen: pl, Taints: e.taints, Budget: e.budget,
+	e.d, err = files.NewDeliverer(files.DelivererConfig{Issuer: gatewayIssuer, Screen: pl, Taints: e.taints, Budget: e.budget,
 		Withheld: e.withheld,
+		Rules:    rulesFunc(func(core.ConnectionRef) policy.FileRules { return policy.FileRules{LetsSensitiveThrough: e.let} }),
 		Tx:       func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }})
 	if err != nil {
 		t.Fatal(err)
@@ -384,6 +387,60 @@ func TestDeliverBinary(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Where the connection lets sensitive text through, a file with a code or a key is delivered as it is and marked, binary or
+// text; a token of kelso's own still withholds a binary file and leaves a text.
+func TestDeliverSensitiveMarked(t *testing.T) {
+	png := append([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"), make([]byte, 64)...)
+	const code = "Your verification code is 482913\n"
+	own := "kelso_pat_pat_" + strings.Repeat("a7", 13) + "_" + strings.Repeat("Zz9", 14) + "A"
+	access, theirs := testsecret.JWT("own", "at+jwt", gatewayIssuer), testsecret.JWT("theirs", "at+jwt", "https://idp.example")
+	letThrough := func(c *pipeline.Config) {
+		c.Filters = connFilter(screen.Connection{ID: "con_docs", Label: "docs", Mode: "enforce", Sensitive: screen.SensitiveMark, Issuer: gatewayIssuer})
+	}
+	for name, c := range map[string]struct {
+		typ      string
+		body     []byte
+		want     string
+		withheld bool
+	}{
+		"binary with a code":                     {"image/png", append(bytes.Clone(png), code...), files.UntrustedSensitive, false},
+		"binary without":                         {"image/png", png, files.UntrustedUnscreened, false},
+		"binary with kelso's own":                {"image/png", append(append(bytes.Clone(png), code...), own...), "", true},
+		"binary with an access token of kelso's": {"image/png", append(append(bytes.Clone(png), code...), access...), "", true},
+		"binary with another issuer's":           {"image/png", append(append(bytes.Clone(png), code...), theirs...), files.UntrustedSensitive, false},
+		"text with another issuer's":             {"text/plain", []byte("token " + theirs + "\n"), files.UntrustedSensitive, false},
+		"text with a code":                       {"text/plain", []byte(code), files.UntrustedSensitive, false},
+		"text without":                           {"text/plain", []byte("the notes\n"), "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newDelivEnv(t, false, letThrough)
+			e.let = true
+			w, sent, err := e.send(t, c.typ, c.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sent.Withheld != c.withheld || w.Header().Get(files.HeaderUntrusted) != c.want || !c.withheld && !bytes.Equal(w.Body.Bytes(), c.body) {
+				t.Fatalf("%+v, %q, %q", sent, w.Header().Get(files.HeaderUntrusted), w.Body.Bytes())
+			}
+		})
+	}
+	for _, tok := range []string{own, access} {
+		e := newDelivEnv(t, false, letThrough)
+		e.let = true
+		if w, _, err := e.send(t, "text/plain", []byte("token "+tok+" end\n")); err != nil || strings.Contains(w.Body.String(), tok) || !strings.Contains(w.Body.String(), "end") {
+			t.Fatalf("a token of kelso's own in a text: %v %q", err, w.Body)
+		}
+	}
+}
+
+const gatewayIssuer = "https://gw.example"
+
+type connFilter screen.Connection
+
+func (c connFilter) FilterConnection(context.Context, core.Principal, core.OpDef) (screen.Connection, error) {
+	return screen.Connection(c), nil
 }
 
 // A binary file over the scan limit streams after its buffered head, with the trailer of what was sent.

@@ -26,6 +26,7 @@ const allScope = "ops:read ops:write catalog:read approvals:wait admin:policy"
 
 func TestTokenExchangeMintsAgentFamily(t *testing.T) {
 	e := setup(t)
+	org := e.connection("github-org")
 	dev, _, dp := e.device(allScope)
 	a, ak := e.agent(dp, "review-bot")
 	r := e.mustExchange(dev.AccessToken, a, ak, exch{
@@ -43,7 +44,7 @@ func TestTokenExchangeMintsAgentFamily(t *testing.T) {
 	if strings.Join(p.Scopes, " ") != "approvals:wait catalog:read ops:read ops:write" {
 		t.Fatalf("scopes %v", p.Scopes)
 	}
-	if !slices.Equal(p.Constraints.Connections, []string{"github-org"}) || len(p.Constraints.Ops) != 2 ||
+	if !slices.Equal(p.Constraints.Connections, []string{org}) || len(p.Constraints.Ops) != 2 ||
 		p.Constraints.TTL <= 59*time.Minute || p.Constraints.TTL > time.Hour {
 		t.Fatalf("constraints %+v", p.Constraints)
 	}
@@ -82,6 +83,8 @@ func TestTokenExchangeRefusesWider(t *testing.T) {
 	if !errors.As(err, &oe) || oe.Code != "invalid_scope" || oe.Description != "your login has no events:read events:watch" {
 		t.Errorf("wider scope: %v", err)
 	}
+	work := e.connection("work")
+	e.connection("private")
 	child := e.mustExchange(dev.AccessToken, a, ak, exch{scope: "ops:read catalog:read", constraints: `{"connections":["work"],"ttl":"2h"}`})
 	cp := e.mustVerify(child.AccessToken, ak)
 	g, gk := e.agent(cp, "grandchild")
@@ -97,7 +100,7 @@ func TestTokenExchangeRefusesWider(t *testing.T) {
 	}
 	ok := e.mustExchange(child.AccessToken, g, gk, exch{scope: "ops:read"})
 	gp := e.mustVerify(ok.AccessToken, gk)
-	if !slices.Equal(gp.Constraints.Connections, []string{"work"}) || len(gp.Chain.IDs) != 4 || strings.Join(gp.Scopes, " ") != "ops:read" {
+	if !slices.Equal(gp.Constraints.Connections, []string{work}) || len(gp.Chain.IDs) != 4 || strings.Join(gp.Scopes, " ") != "ops:read" {
 		t.Fatalf("grandchild %+v", gp)
 	}
 }
@@ -232,6 +235,7 @@ func TestExchangeNeedsTheSubjectKey(t *testing.T) {
 	dev, dk, dp := e.device("ops:read")
 	a, ak := e.agent(dp, "a")
 	// The agent's own, narrower family.
+	work := e.connection("work")
 	own := e.mustExchange(dev.AccessToken, a, ak, exch{constraints: `{"connections":["work"]}`})
 	b, bk := e.agent(dp, "b")
 	for name, x := range map[string]exch{
@@ -279,7 +283,7 @@ func TestExchangeNeedsTheSubjectKey(t *testing.T) {
 		t.Fatalf("device key for the agent's token: %v", err)
 	}
 	gp := e.mustVerify(e.mustExchange(own.AccessToken, g, gk, exch{}).AccessToken, gk)
-	if !slices.Equal(gp.Constraints.Connections, []string{"work"}) {
+	if !slices.Equal(gp.Constraints.Connections, []string{work}) {
 		t.Fatalf("grandchild escaped its parent's constraints: %v", gp.Constraints.Connections)
 	}
 }
@@ -289,6 +293,8 @@ func TestLaterNarrowing(t *testing.T) {
 	e := setup(t)
 	dev, _, dp := e.device("ops:read catalog:read")
 	a, ak := e.agent(dp, "c")
+	only := e.connection("agents-only")
+	e.connection("work")
 	child := e.mustExchange(dev.AccessToken, a, ak, exch{constraints: `{"connections":["agents-only","work"]}`})
 	// A family can only narrow.
 	if err := e.svc.NarrowFamily(e.ctx, e.wsp, dp.Family, tokens.ConstraintRequest{}, []string{"ops:read", "ops:write"}); code(err) != problem.InsufficientScope {
@@ -301,7 +307,7 @@ func TestLaterNarrowing(t *testing.T) {
 		t.Fatalf("widening connections: %v", err)
 	}
 	p := e.mustVerify(child.AccessToken, ak)
-	if !slices.Equal(p.Constraints.Connections, []string{"agents-only"}) || strings.Join(p.Scopes, " ") != "ops:read" {
+	if !slices.Equal(p.Constraints.Connections, []string{only}) || strings.Join(p.Scopes, " ") != "ops:read" {
 		t.Fatalf("after narrowing: %+v %v", p.Constraints, p.Scopes)
 	}
 	// Narrowing a family to nothing along its chain is refused (revoke instead).

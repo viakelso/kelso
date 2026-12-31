@@ -115,14 +115,15 @@ func TestPermissionsShowAndSet(t *testing.T) {
 
 	// How far the permissions reach: each looser value is a loosening, for the workspace and for one connection.
 	steps = len(h.g.StepUpRequests)
-	r = h.run("permissions", "set", "--marked", "follow", "--unknown", "allow", "--tool-definitions", "any")
+	r = h.run("permissions", "set", "--marked", "follow", "--unknown", "allow", "--tool-definitions", "any", "--sensitive", "mark")
 	if last := h.g.Perms.Puts[len(h.g.Perms.Puts)-1]; r.code != 0 || r.json(t)["marked"] != "follow" || r.json(t)["unknown"] != "allow" ||
-		r.json(t)["tool_definitions"] != "any" || len(h.g.StepUpRequests) != steps+1 || last.Marked == nil {
+		r.json(t)["tool_definitions"] != "any" || r.json(t)["sensitive"] != "mark" || len(h.g.StepUpRequests) != steps+1 || last.Marked == nil {
 		t.Fatalf("reach: %d %s %s", r.code, r.out, r.err)
 	}
-	r = h.run("permissions", "set", "--connection", "github-org", "--marked", "own_choice", "--unknown", "deny", "--tool-definitions", "pinned")
+	r = h.run("permissions", "set", "--connection", "github-org", "--marked", "own_choice", "--unknown", "deny", "--tool-definitions", "pinned", "--sensitive", "hold")
 	if svc := (*h.g.Perms.Puts[len(h.g.Perms.Puts)-1].Services)["github-org"]; r.code != 0 || svc.Marked == nil || *svc.Marked != "own_choice" ||
-		svc.Unknown == nil || *svc.Unknown != "deny" || svc.ToolDefinitions == nil || *svc.ToolDefinitions != "pinned" {
+		svc.Unknown == nil || *svc.Unknown != "deny" || svc.ToolDefinitions == nil || *svc.ToolDefinitions != "pinned" ||
+		svc.Sensitive == nil || *svc.Sensitive != "hold" {
 		t.Fatalf("service reach: %d %s %s", r.code, r.out, r.err)
 	}
 
@@ -139,6 +140,7 @@ func TestPermissionsShowAndSet(t *testing.T) {
 		{"permissions", "set", "--steering", "sometimes"},
 		{"permissions", "set", "--connection", "github-org", "--inherit", "--steering", "ask"},
 		{"permissions", "set", "--unknown", "sometimes"},
+		{"permissions", "set", "--sensitive", "sometimes"},
 		{"permissions", "set", "--connection", "github-org", "--inherit", "--marked", "follow"},
 	} {
 		if r := h.run(args...); r.code != 2 {

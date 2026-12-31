@@ -32,7 +32,7 @@ How much kelso can enforce depends on [how the agent connects](#two-ways-to-conn
 | | Direct | Relayed |
 |---|---|---|
 | Who opens a profile, with or without asking | yes | yes |
-| One browser at a time in a profile | yes, with [one exception](#when-an-unclear-start-frees-the-profile): a start without a clear answer that is carried out after the profile was freed, by itself or by a person. Also not if somebody uses the provider past kelso, or says wrongly that a session has [ended](#ending) | the same |
+| One browser at a time in a profile | yes, with [one exception](#when-an-unclear-start-frees-the-profile): a person can [free](#when-an-unclear-start-frees-the-profile) a profile although nobody knows whether its last browser still runs. Also not if a provider breaks its own guarantee, if somebody uses the provider past kelso, or says wrongly that a session has [ended](#ending) | the same |
 | When access, time or a person ends it | nothing more is handed out, at once. **The agent keeps the browser until the provider has ended it** | kelso's connection is cut at once, the browser ends at the provider |
 | Certainty that it has ended | when the provider confirms it | the same for the browser |
 | Time without use | only signs of life, not what the browser does. Too long without one asks the provider for the end | yes |
@@ -244,41 +244,53 @@ browser, beside the one that has the profile by now.
 
 | Setting, for a profile or the whole workspace | What happens |
 |---|---|
-| **By itself** (default) | the profile is free again when the time limit that the start asked for and one hour more have passed, and a search after that was complete and empty. A search that shows this browser with another profile or without a usable id has failed |
-| **Wait until I free it** | the profile stays taken until a person frees it |
+| **By itself** (default) | the profile is free again when no browser of that start can run any more, **by what the provider itself guarantees**, whether it answers or not. Without that guarantee it stays taken |
+| **Wait until I free it** | the profile stays taken until its browser is found and has ended, or a person frees it |
 
-With both, a person can free it at once in kelso: the profile's owner, or an admin for a shared one. An owner or admin of the
-workspace can also free a profile that was removed or whose owner has left the workspace; that gives them no access to its
-sign-ins. When a personal profile was removed, only its former owner can connect the same profile of the provider again;
-anybody else makes a new one there. That holds in kelso alone: whoever holds the provider's key can open every profile there
-anyway. The page says one sentence about freeing: "If the lost browser still starts, two run in this profile, and the one
-that saves last can replace newer sign-ins."
+**No time of kelso's own ever frees a profile.** Two browsers that write to one can damage it. kelso frees it by itself only when
 
-**This is the one exception to "one browser at a time in a profile"** that kelso makes by itself. It is the same when a
-person frees the profile early, or when a restore from a backup has lost the attempt. No provider promises how late a
-request can still be carried out, so the hour is an assumption. If the lost start is carried out after the profile is
-free:
+- **the end is confirmed:** the provider says so, or kelso ended the browser and got the confirmation; or
+- **the provider's own limit has passed:** the provider ends every browser after a maximum time, its adapter declares that as
+  reliable, and the start asked for it. It counts from the latest moment at which the lost start can still have begun, so the
+  adapter also has to declare how long after it was sent a start may still begin. 5 minutes for differing clocks come on top.
+  If an adapter can't declare both, no time settles a start without an answer.
+
+**In every other case the profile is uncertain.** That is also so when an end or the saving is never confirmed. After about three
+minutes without a clear answer whoever may manage the profile sees it, with the reason, since when, and until when if the
+provider's limit settles it, and the audit log has an entry. An agent that asks for the profile is refused with the same reason and
+hears who can release it, and one that waits already sees it with its session. If nobody comes, the profile stays blocked.
+
+**A person can release it** at once, also earlier: the profile's owner, or an admin for a shared one. An owner or admin of the
+workspace can also release a profile that was removed or whose owner has left the workspace; that gives them no access to its
+sign-ins. They read first: "The old browser may still be running. If it is, two browsers write to the profile, and the profile may
+lose its state or mix it up." The audit log has the release with their name. kelso goes on asking for the end of a browser that it
+knows. One that certainly runs isn't released but ended. When a personal profile was removed, only its former owner can connect the
+same profile of the provider again; anybody else makes a new one there. That holds in kelso alone: whoever holds the provider's
+key can open every profile there anyway.
+
+**The release by a person is the one exception to "one browser at a time in a profile".** If the old browser runs after that, or
+a provider breaks its own guarantee:
 
 - two browsers can run in one profile until the late one is found and has ended. The search runs every hour, and longer
   passes if kelso or the provider is down;
 - **each saves the whole profile when it ends.** The one that saves last wins. So sign-ins and settings that are newer can
   be replaced by older ones, and ending the late browser doesn't bring them back;
-- the late browser is ended, whoever has the profile goes on, and the audit log and the profile's owner are told that this
-  happened and that sign-ins may be older than expected.
+- the late browser is ended, whoever has the profile goes on, and the audit log says that this happened and that sign-ins may be
+  older than expected. The next session waits until the late browser has ended too, unless a person released the profile from it.
 
-The default is so because an agent that works alone would otherwise stay locked out for a lost answer until somebody
-comes, and a start that is carried out hours later is much rarer than one that never arrived. If the provider has no hard
-time limit, nothing can be counted from, and the profile waits for a person.
+Nothing new starts without a complete search. So while a provider can't list its browsers, a session waits its turn as for any
+provider that is down.
 
 **After a restore from a backup** nobody knows which attempts were lost, when they were sent or what time limit they asked
 for. An empty search doesn't tell either. So every profile counts as one with an unclear start:
 
-- **By itself:** it is free when the longest time limit that the provider allows and one hour more have passed. The time counts
+- **By itself:** it is free when the longest time that the provider guarantees has passed, as above. The time counts
   from the moment the restore is announced to the gateway. Every older gateway is stopped before that, so nothing was sent
   later.
+- **A browser that the backup knows** is ended first and saved, and only then does the time begin for its profile.
 - **Wait until I free it:** every such profile waits for a person, also one that the backup shows as free.
-- **Without a hard time limit** at the provider it waits for a person with both.
-- A person can free each one at once, as above.
+- **Without such a guarantee** every profile there is uncertain with both, and waits for a person.
+- A person can release each one at once, as above.
 
 A gateway doesn't notice a restore by itself. The command that announces one is planned
 ([37](37-managed-workspaces.md#after-a-restore)). Until it exists, only the search below protects after a restore, and the
@@ -288,13 +300,21 @@ instructions for restoring have to say so.
 
 A gateway restored from a backup has forgotten sessions that still run, and an unclear start may be carried out late. So
 the gateway asks each connected provider for **every running session of its own namespace**: when it starts, before it
-starts any browser there, and every hour. Each one that isn't in its records, or that nobody waits for, is ended.
+starts any browser there, and every hour. Each one of its own that isn't in its records, or that nobody waits for, is ended.
 
 - **The namespace** is a hash of a fixed label and the workspace's id. It is computed and not stored. The workspace's id is
   random, is made before everything else in the workspace, and never changes. So every backup has it, also one from
   before the provider was connected, and a restore that lost all ids of sessions and attempts still finds them.
 - **After such an older backup** the provider has to be connected again first. The search then runs before any profile of it
   can be opened.
+- **Its own is only what kelso can tell that it started:** by the mark of the attempt, or by the provider's id if this very
+  connection got it at a start. Anything else may belong to somebody else, or to another connection to the same account. It isn't
+  ended and keeps nobody waiting. The audit log has it once for each connection, and again when there are more; the page of the
+  connection shows how many. The same goes for one of its own whose id can't be used, because nothing can end that from here.
+- **A browser of a start that is listed with another profile,** or with none, is ended and never used.
+- **Some providers don't keep the mark.** An adapter says whether its provider does. Without it nothing is searched for, and the
+  page of the connection says that a lost browser can only be ended at the provider.
+- **A connection that is disabled or removed** is still searched while a browser runs there or a start may be carried out.
 - **An answer that isn't complete counts as none,** for example when a page of the list is missing. Whether the provider
   cuts long lists without saying so, the trial with a real account has to show.
 - **A copy of a kelso,** for example for testing, has the same namespace. It must not reach the same account or project at
@@ -325,13 +345,18 @@ and the next session waits.
 
 - **A lease that has run out ends nothing by itself.** It only starts the ending. The browser at the provider may still run
   and its address may still work, so the profile isn't free.
-- **No answer, or a refusal:** the gateway tries again, first after seconds, later every 5 minutes, and tells the profile's
-  owner.
+- **No answer, or a refusal:** the gateway tries again, first after seconds, later every 5 minutes. After about three
+  minutes the profile counts as uncertain.
 - **What else counts as an end:** the provider's absolute time limit that was set at the start, plus 5 minutes, for a
-  session whose start is known. That trusts the provider to keep its own limit, as its confirmation does. A lost answer or
-  a time limit of kelso never counts.
+  session whose start is known. That trusts the provider to keep its own limit, as its confirmation does. It counts only
+  while the provider gives no clear answer: if it says that the browser runs, the browser runs. A lost answer or a time
+  limit of kelso never counts. Until then the profile is [uncertain](#when-an-unclear-start-frees-the-profile).
 - **A person can say that it has ended,** after looking at the provider's own page: the profile's owner, or an admin for a
-  shared one, with a step-up. The audit log has it as that person's word.
+  shared one, with a step-up. The audit log has it as that person's word. If the browser runs on after that, it is ended
+  again, and the log says so, since somebody else may have the profile by then. Their word, like a release, names the browser that
+  they were shown. If it comes late or twice, it never counts for the browser of the next session. Whoever may
+  manage the profile also sees every released browser that isn't settled, and every released start that may still come. A start whose
+  provider guarantees nothing is shown until its browser turns up.
 - **Ended isn't saved.** A provider writes the profile back after the browser is gone. A session that starts too early
   gets old sign-ins, or loses new ones. So the next one waits until `status` says that the profile can be used again.
   Where the provider reports that, the adapter asks. Where it only documents a time, as Browserbase does with "a few
@@ -345,6 +370,13 @@ gateways may both ask for the same end, which does no harm.
 If kelso itself is down, only the provider's own limit ends a session. So the adapter always sets the hardest limit there
 is, and the page of the provider's connection says when there is none.
 
+**When the workspace is deleted** ([11](11-data-model-and-keys.md#deletion-and-crypto-shredding)), closing it ends every
+browser and starts none, also not for a session that was queued before. The workspace is sealed only when no browser runs
+or may still run, because nothing could end one afterwards. An unclear start counts until the profile is freed by itself,
+also when a person freed it earlier, and without the provider's guarantee until somebody says that its browser is gone. Nobody of the workspace may be left to say more, so an operator can say of a certain
+browser, once, that it is gone; the audit log has it as their word. If the provider lists that browser later, it is ended after
+all. The provider's connection and its key are removed after the browsers, not before.
+
 ### The grants that end and find sessions
 
 A session must be able to end when its agent is gone, its token revoked, or its approval used up. **This needs no new kind
@@ -356,8 +388,9 @@ seconds, for exactly one request. What is new is on whose authority.
   looks something up [for a watch](10-content-pipeline.md).
 - **The usual checks for a call don't apply:** a paused profile, a removed member or a used-up approval doesn't stop it.
 - **The chain** has one entry: the owner of a personal provider connection, or the person on whose authority the session
-  was opened for a shared one. If that isn't known any more, it is whoever connected the provider. The broker checks it
-  against `root_principals`, as always.
+  was opened for a shared one. If that isn't known any more, it is the first of these that there is: who adopted the
+  provider connection, the person of the last browser there, an owner of the workspace. The broker checks it against
+  `root_principals`, as always.
 - **The audit entry** says `actor: system`, `authorized_by: browser_session`, the session and the reason.
 
 **It can only end.** Four things see to that:
@@ -385,8 +418,8 @@ lost. It is an ordinary grant too, for one read, and narrower than ending:
 | What follows | the session is stored first: with its attempt if that is known, otherwise with the provider connection alone. Only then may it be used for its attempt or marked `ending`, and only the authority above ends it |
 | What it can never do | start, end, hand out an address, or make or delete a profile |
 
-The chain and the audit entry are as for ending, with `authorized_by: browser_search`. If no person is known for it, the
-chain names whoever connected the provider.
+The chain and the audit entry are as for ending, with `authorized_by: browser_search`. Its person is
+found as for a session whose person isn't known.
 
 **What this doesn't protect against** is a compromised gateway: it signs every grant and could sign one that starts a
 session. There only the broker's ceiling helps. An operator can leave starting out of it and keep ending.
@@ -399,6 +432,14 @@ ending, reading the status and the search. If it is narrowed later, the session 
 anything. So it goes in this order: nothing new starts, all its sessions end, and once that is confirmed the connection is
 disabled. Its key and its broker stay until then, also when it is being removed. A person who doesn't want to wait can
 disable it at once. The page then names the sessions that may still run.
+
+**Built so far:** removing a connection, or its owner leaving, never waits in kelso. The broker is told only when no browser runs
+there or may still come, and every profile is saved. Until then the gateway uses the connection only to find and end browsers.
+That goes on after a person released the profile, until the provider confirms it or a person says that the browser has ended. Only
+a start whose browser nobody ever saw doesn't keep the key for good: after a release it counts as long as the provider's guarantee
+says that it may still run, and not at all without one.
+Disabling a connection tells the broker at once, so what still runs there can only be ended after it is enabled again, or at the
+provider.
 
 ## Signing in, watching and taking over
 
@@ -443,7 +484,7 @@ Everything that protects only the owner from themselves can be changed.
 | Longest session | 4 hours | another time, or none | a forgotten session runs on, costs money and keeps others waiting |
 | Without a sign of life ([later](#while-it-runs)) | 10 minutes | another time, or none | the same |
 | Sites | every public one | a list, where the provider enforces it | with "every", a page can send what it sees anywhere |
-| After an unclear start | the profile is free again [by itself](#when-an-unclear-start-frees-the-profile) | wait until a person frees it. Also for the whole workspace | by itself: in a rare case a late browser replaces newer sign-ins. Waiting: an agent that works alone can stay locked out |
+| After an unclear start | the profile is free again [by itself](#when-an-unclear-start-frees-the-profile) | wait until a person frees it. Also for the whole workspace | by itself: nothing, if the provider keeps what it guarantees. With both, an agent that works alone can stay locked out |
 | After an expired sign-in | a clean profile | the same profile | [above](#when-a-sign-in-has-expired) |
 | Who may sign in | a person | also agents | the agent knows what it types |
 | The provider's recording | off, where it can be switched off | on | the provider keeps what was on the screen |
@@ -496,7 +537,7 @@ stays the same.
 | A page tells the agent what to do | approval where it is on, accounts with few rights, a person watching, taint for later connector calls | the agent can do anything the signed-in accounts can. kelso doesn't screen pages |
 | A stolen address of a session | given only to the opener, never stored or logged, one session, a time limit | until the provider has ended it the thief is the agent |
 | Access ends and the agent goes on | the provider is asked at once and again, its hard time limit | the agent acts until the provider has ended the browser |
-| A start is carried out late | attempts are stored first and sent once, the search for forgotten browsers, the choice to wait for a person | if the profile was freed before: two browsers in it until the late one has ended, and newer sign-ins can be replaced |
+| A start is carried out late | attempts are stored first and sent once, the search for forgotten browsers, the choice to wait for a person | if a person released the profile before: two browsers in it until the late one has ended, and newer sign-ins can be replaced |
 | A stolen live view address | one session, as short-lived as the provider allows | the thief sees the picture, and at some providers can type |
 | The agent copies cookies | accounts with few rights, a list of sites where there is one | they work elsewhere until the service ends them |
 | A page or agent waits for a person to type | sign-in in a session of its own, a clean profile as the default | whoever types a secret into a used browser may lose it |
@@ -525,7 +566,10 @@ The gateway's part was written for an own browser host. This changes when the fi
 **Tests** use a pretend provider, and every adapter passes the same list. No test reaches a real one. The cases:
 
 - a start that is carried out after the search found nothing, both before and after the profile was freed: the late
-  browser is ended, and the log and the owner are told. With "wait until I free it" the profile is never freed by itself;
+  browser is ended, and the log says so. With "wait until I free it", or without the provider's guarantee, the profile is never
+  freed by itself;
+- an end or a saving that nobody ever confirms: the profile stays taken, everybody concerned is told why, and a person can
+  release it;
 - **A's first request is delayed. A person frees the profile, B starts, and only then A's request arrives.** The same
   after A was carried out, used and ended: nothing was ever sent twice, so nothing of A is still on its way, also at a
   provider with unique names;

@@ -317,12 +317,12 @@ func TestSetupModeOpenAndChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.svc.FinishModeItem(e.ctx, e.wsp, m, idx, "4", "4", nil); err != nil {
+	if err := e.svc.FinishModeItem(e.ctx, e.wsp, m, idx, "4", nil); err != nil {
 		t.Fatal(err)
 	}
 	s, err := e.svc.Get(e.ctx, e.wsp, m.ChangeSet)
 	if err != nil || s.Kind != changeset.KindSetupMode || s.Status != changeset.StatusOpen || len(s.Items) != 1 ||
-		s.Items[0].Status != changeset.ItemApplied || !s.Loosens || s.PolicyBefore != "3" || s.PolicyAfter != "4" {
+		s.Items[0].Status != changeset.ItemApplied || !s.Loosens || s.PolicyBefore != "3" || s.PolicyAfter != "" || s.MovedPolicy() {
 		t.Fatalf("mode set %+v %v", s, err)
 	}
 	// The mode's log is never confirmed like a proposal.
@@ -424,7 +424,7 @@ func TestSetupModeUnfinishedLogIsReported(t *testing.T) {
 	if _, err := e.svc.EndMode(e.ctx, e.wsp, core.PrincipalID(e.owner)); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.svc.FinishModeItem(e.ctx, e.wsp, m, running, "con_x", "", nil); err != nil {
+	if err := e.svc.FinishModeItem(e.ctx, e.wsp, m, running, "con_x", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.svc.DropModeItem(e.ctx, e.wsp, m, failing); err != nil {
@@ -494,7 +494,7 @@ func TestUndoneVerdict(t *testing.T) {
 	}
 	// Undo all looked at the set (nothing applied to undo) and is about to record its verdict; the running change
 	// finishes in between.
-	if err := e.svc.FinishModeItem(e.ctx, e.wsp, m, running, "con_x", "", nil); err != nil {
+	if err := e.svc.FinishModeItem(e.ctx, e.wsp, m, running, "con_x", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.svc.FinishUndo(e.ctx, e.wsp, m.ChangeSet, core.PrincipalID(e.owner), nil); err != nil {

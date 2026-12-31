@@ -125,10 +125,13 @@ func TestForRulesLocksAndMailbox(t *testing.T) {
 	src := &source{}
 	src.set(t, rules)
 	cs := &conns{}
-	fc := contentcfg.New(contentcfg.Config{Policies: src, Connections: cs})
+	fc := contentcfg.New(contentcfg.Config{Policies: src, Connections: cs, Issuer: "https://gw.example"})
 	c, err := fc.For(t.Context(), wsp, mail)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if c.Issuer != "https://gw.example" {
+		t.Errorf("issuer %q: the filter can't tell the gateway's access tokens from other JWTs", c.Issuer)
 	}
 	if len(c.Rules) != 2 || c.Rules[0].Name != "bank-mail" || !c.Rules[0].AdminOnly {
 		t.Fatalf("rules %+v", c.Rules)
@@ -156,6 +159,29 @@ func TestForRulesLocksAndMailbox(t *testing.T) {
 	src.set(t, strings.Replace(rules, "connection: work-mail, path", "path", 1))
 	if c, err := fc.For(t.Context(), wsp, other); err != nil || len(c.Rules) != 1 || c.Partition != nil {
 		t.Fatalf("workspace-wide rule: %+v %v", c, err)
+	}
+}
+
+// A personal connection's setting for sensitive text follows its owner's entry, which leaves the version as it is: the
+// change holds for the next call.
+func TestForFollowsTheOwnersEntry(t *testing.T) {
+	src := &source{}
+	src.set(t, "version: 1\nconnections: { work-mail: { shortcut: full-access } }\nmasking: { locks: [{ connection: work-mail, scope: { mailbox: \"*\" }, never_pass: [otp] }] }\n")
+	fc := contentcfg.New(contentcfg.Config{Policies: src, Connections: &conns{}})
+	base := src.p
+	for _, c := range []struct{ entry, want string }{{"mark", screen.SensitiveMark}, {"hold", ""}, {"mark", screen.SensitiveMark}} {
+		e, err := policy.ParsePersonalEntry([]byte(`{"shortcut": "full-access", "sensitive": "` + c.entry + `"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		eff, errs := base.WithPersonal([]policy.PersonalConnection{{ID: mailID, Label: "work-mail", Connector: "google", Entry: e}})
+		if len(errs) > 0 || eff.Hash() != base.Hash() {
+			t.Fatalf("%v", errs)
+		}
+		src.p = eff
+		if got, err := fc.For(t.Context(), wsp, mail); err != nil || got.Sensitive != c.want || len(got.Locks) != 1 {
+			t.Errorf("%s: %+v %v", c.entry, got, err)
+		}
 	}
 }
 

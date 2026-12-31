@@ -820,8 +820,24 @@ func (g *Gateway) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetM
 	}
 	return gen.GetMe200JSONResponse{
 		Workspace: Workspace, Principal: "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa", Kind: gen.MeKindDevice,
-		Level: gen.Standard, Scopes: []string{"ops:read", "ops:write"}, Roles: []string{"owner"},
+		Level: gen.Standard, Scopes: []string{"ops:read", "ops:write"}, Roles: []string{"owner"}, EndingSoon: g.endingSoon(),
 	}, nil
+}
+
+// endingSoon are the accesses in SignedIn whose end is near.
+func (g *Gateway) endingSoon() *[]gen.EndingAccess {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []gen.EndingAccess
+	for _, d := range g.SignedIn {
+		if d.Access != nil && d.Access.Soon {
+			out = append(out, gen.EndingAccess{Holder: d.Id, Name: d.Name, Access: *d.Access})
+		}
+	}
+	if out == nil {
+		return nil
+	}
+	return &out
 }
 
 // StartRemoteSignIn answers a device's remote sign-in with a ticket naming the challenge (checked by

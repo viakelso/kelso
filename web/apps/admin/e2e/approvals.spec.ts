@@ -303,6 +303,8 @@ test("phone: what the passkey signs comes first, and Approve waits until it was 
 });
 
 test("inbox polls are background calls, so an open inbox doesn't keep the session alive", async ({ signedIn: page, mockLog }) => {
+  const others = async () => (await mockLog()).log.filter((e) => e.background && !e.path.startsWith("/v1/approvals?")).map((e) => e.path);
+  await expect.poll(others).toEqual(["/v1/me"]); // the home page, where a sign-in leads, looks once at what ends soon
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Approvals" }).click();
   await expect(page.getByRole("list", { name: "Approvals" }).getByTestId(/^approval-apr_/)).toHaveCount(4);
   await expect
@@ -310,7 +312,7 @@ test("inbox polls are background calls, so an open inbox doesn't keep the sessio
     .toBeGreaterThan(0);
   const lists = (await mockLog()).log.filter((e) => e.path.startsWith("/v1/approvals?"));
   expect(lists[0]!.background).toBe(false); // the load the person asked for
-  expect((await mockLog()).log.filter((e) => e.background && !e.path.startsWith("/v1/approvals?"))).toEqual([]);
+  expect(await others()).toEqual(["/v1/me"]); // the inbox asks for nothing else
 });
 
 test("a workspace-level hold is approvable: its statement names the workspace as its target", async ({ signedIn: page }) => {

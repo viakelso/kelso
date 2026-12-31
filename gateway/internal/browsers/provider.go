@@ -19,11 +19,23 @@ type Provider interface {
 	// Start asks for a browser, once. After ErrNotSent and ErrRefused there is none and there won't be one. After any other
 	// error nobody knows.
 	Start(ctx context.Context, r Run, s Start) (Browser, error)
-	// Find lists the running browsers with the namespace, or only the one with r's id if it has one. A list that may be
+	// Find lists the running browsers with the namespace, or only the one with r.ID if there is one. A list that may be
 	// incomplete is an error.
 	Find(ctx context.Context, r Run) ([]Browser, error)
-	// Longest is the latest that the provider ends a browser by itself, 0 if it never does.
+	// Status says what has become of the browser r.External.
+	Status(ctx context.Context, r Run) (Status, error)
+	// End asks for the end of the browser r.External, and of nothing else. That it was asked for doesn't mean that it has ended.
+	End(ctx context.Context, r Run) error
+	// Address is where the agent's tool connects to. It is a secret: whoever has it is the agent.
+	Address(ctx context.Context, r Run) (string, error)
+	// KeepsMark says whether Find names the attempt that each browser was started for. Without that a lost browser can't be told
+	// from somebody else's, so none is searched for, and it can only be ended at the provider.
+	KeepsMark() bool
+	// Longest is the latest that the provider reliably ends a browser by itself, 0 if it doesn't.
 	Longest() time.Duration
+	// StartsWithin is the latest that the provider still begins a start after it was sent, 0 if nobody can rely on one. Only
+	// with this and Longest a start without an answer is ever certainly over.
+	StartsWithin() time.Duration
 }
 
 var (
@@ -42,7 +54,20 @@ type Run struct {
 	Root      core.PrincipalID
 	Session   string
 	External  string // the provider's id of the browser
+	// Ended is when it was seen to have ended. A provider that doesn't report when a profile is saved counts from here.
+	Ended time.Time
 }
+
+// Status is what a provider says about a browser. The zero value is no clear answer.
+type Status int
+
+// A profile can be used again only once it is saved, which some providers do after the browser is gone.
+const (
+	StatusUnknown Status = iota
+	StatusRuns
+	StatusEnded
+	StatusSaved
+)
 
 // Start is what a browser is started with.
 type Start struct {
@@ -52,7 +77,7 @@ type Start struct {
 
 // Browser is a running browser as the provider lists it.
 type Browser struct {
-	ID, Namespace, Run, Profile string
+	ID, Namespace, Run, Profile string // Run is the mark of the attempt
 	Started                     time.Time
 }
 

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://viakelso.com/schemas/profile-dir-v1.json",
   "title": "kelso profile directory, version 1 (profile.json)",
-  "description": "A CLI profile's state directory (docs/design/24-agent-interface.md, What a profile is; Third-party apps): profiles/<name>/ under the user config directory, or any directory KELSO_CONFIG_DIR names, self-contained so that KELSO_CONFIG_DIR=<dir> kelso runs that one profile. Files, each 0600 in a 0700 directory, a symlink refused: config.json, tokens.json and audit.json in the login profile's formats (cli/internal/config); the DPoP key in the OS keychain or dpop-key.pem; and profile.json, which this schema states. A directory without profile.json reads as a login profile. Unknown members are refused. Public contract (docs/design/36-contracts.md, How a contract may change).",
+  "description": "A CLI profile's state directory (docs/design/24-agent-interface.md, What a profile is; Third-party apps): profiles/<name>/ under the user config directory, or any directory KELSO_CONFIG_DIR names, self-contained so that KELSO_CONFIG_DIR=<dir> kelso runs that one profile. Files, each 0600 in a 0700 directory, a symlink refused: config.json, tokens.json and audit.json in the login profile's formats (cli/internal/config); notice.json, when the CLI last looked for accesses that end soon and what it told of; the DPoP key in the OS keychain or dpop-key.pem; and profile.json, which this schema states. A directory without profile.json reads as a login profile. Unknown members are refused. Public contract (docs/design/36-contracts.md, How a contract may change).",
   "type": "object",
   "required": ["version", "kind"],
   "additionalProperties": false,

@@ -110,8 +110,8 @@ func (s *Service) spendActor(ctx context.Context, q *store.Queries, wsp ids.Work
 //     tokens are bound to the agent's key;
 //   - the request's DPoP proof is by the subject token's key (with ath over the subject token), so a stolen
 //     DPoP-bound token can't be exchanged; for an unbound subject it is by the agent's key;
-//   - scopes, connections, ops, IP prefixes and the expiry may only narrow (refused otherwise), agents never get
-//     admin or deciding scopes, and the chain stays within MaxChainLen;
+//   - scopes, connections, ops, IP prefixes and the expiry may only narrow (refused otherwise), agents get no
+//     admin or deciding scopes today, and the chain stays within MaxChainLen;
 //   - the subject's work session is open, whatever session is asked for (checkExchangeSession);
 //   - the work session follows the rules of 05 Work sessions (resolveSession).
 func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req core.TokenRequest) (core.TokenResult, error) {
@@ -141,7 +141,7 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 	}
 	cons, err := ParseConstraintRequest(req.KelsoConstraints)
 	if err != nil {
-		return core.TokenResult{}, oauthErr("invalid_request", "kelso_constraints")
+		return core.TokenResult{}, constraintsErr(err)
 	}
 	subj, err := s.parseAccess(ctx, req.SubjectToken)
 	if err != nil && !errors.Is(err, errAccess) {
@@ -242,7 +242,7 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		if len(l.chain)+1 > MaxChainLen {
 			return oauthErr("invalid_request", "delegation too deep")
 		}
-		// Scopes: narrower only; agents never hold admin or deciding scopes.
+		// Scopes: narrower only; today no agent holds admin or deciding scopes.
 		scopes := reqScopes
 		if scopes == nil {
 			for _, sc := range l.scopes {
@@ -264,6 +264,9 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		}
 		if len(scopes) == 0 {
 			return oauthErr("invalid_scope", "")
+		}
+		if cons.Connections, err = connectionIDs(ctx, q, wsp, l.root, l.eff.Connections, cons.Connections); err != nil {
+			return constraintsErr(err)
 		}
 		child, err := narrow(l.eff, cons)
 		if err != nil {
@@ -341,7 +344,7 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 	}
 	cons, err := ParseConstraintRequest(req.KelsoConstraints)
 	if err != nil {
-		return core.TokenResult{}, oauthErr("invalid_request", "kelso_constraints")
+		return core.TokenResult{}, constraintsErr(err)
 	}
 	subj, err := s.parseAccess(ctx, req.SubjectToken)
 	if err != nil && !errors.Is(err, errAccess) {
@@ -419,6 +422,9 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		if len(scopes) == 0 {
 			return oauthErr("invalid_scope", "the subject holds no scope this resource serves")
 		}
+		if cons.Connections, err = connectionIDs(ctx, q, wsp, l.root, l.eff.Connections, cons.Connections); err != nil {
+			return constraintsErr(err)
+		}
 		child, err := narrow(l.eff, cons)
 		if err != nil {
 			return oauthErr("invalid_request", "kelso_constraints: "+fieldOf(err))
@@ -458,6 +464,18 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		return core.TokenResult{}, faultOAuth(st, err, subj.Cnf != nil)
 	}
 	return s.finish(ctx, m, TokenTypeAccess)
+}
+
+// constraintsErr is the answer to a kelso_constraints that can't be read, or whose connections can't be used.
+func constraintsErr(err error) error {
+	var ce connectionsError
+	switch {
+	case errors.As(err, &ce):
+		return oauthErr("invalid_request", "kelso_constraints: "+ce.Error())
+	case errors.Is(err, ErrConstraintsFormat):
+		return oauthErr("invalid_request", "kelso_constraints")
+	}
+	return asOAuth(err)
 }
 
 func fieldOf(err error) string {

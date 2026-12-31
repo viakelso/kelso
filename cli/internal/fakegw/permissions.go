@@ -63,8 +63,9 @@ func written(s gen.PermissionSettings) gen.PermissionSettings {
 			}
 		}
 		if *s.Shortcut == "full-access" {
-			r := reach{"follow", "allow", "any"}
+			r := reach{"follow", "allow", "any", "mark"}
 			s.Marked, s.Unknown, s.ToolDefinitions = cmp.Or(s.Marked, &r.marked), cmp.Or(s.Unknown, &r.unknown), cmp.Or(s.ToolDefinitions, &r.tools)
+			s.Sensitive = cmp.Or(s.Sensitive, &r.sensitive)
 		}
 		s.Shortcut = nil
 	}
@@ -106,6 +107,9 @@ func loosens(prev, next gen.PermissionSettings) []string {
 	}
 	if is.tools == "any" && was.tools != "any" {
 		out = append(out, "permissions.tool_definitions lets tools run on any definition, reviewed or not")
+	}
+	if is.sensitive == "mark" && was.sensitive != "mark" {
+		out = append(out, "permissions.sensitive lets sign-in codes, links and keys that kelso recognises reach agents, marked, in files too")
 	}
 	if next.Services != nil {
 		for label, s := range *next.Services {
@@ -152,13 +156,14 @@ func steeringOf(v *gen.Steering) gen.Steering {
 
 // reach is how far the permissions reach, the defaults where nothing is set.
 type reach struct {
-	marked  gen.MarkedActions
-	unknown gen.UnknownRequests
-	tools   gen.ToolDefinitions
+	marked    gen.MarkedActions
+	unknown   gen.UnknownRequests
+	tools     gen.ToolDefinitions
+	sensitive gen.SensitiveText
 }
 
 func reachOf(s gen.PermissionSettings) reach {
-	r := reach{"own_choice", "deny", "pinned"}
+	r := reach{"own_choice", "deny", "pinned", "hold"}
 	if s.Marked != nil {
 		r.marked = *s.Marked
 	}
@@ -168,6 +173,9 @@ func reachOf(s gen.PermissionSettings) reach {
 	if s.ToolDefinitions != nil {
 		r.tools = *s.ToolDefinitions
 	}
+	if s.Sensitive != nil {
+		r.sensitive = *s.Sensitive
+	}
 	return r
 }
 
@@ -176,11 +184,11 @@ func (g *Gateway) permView(p *PermState) gen.PermissionsView {
 		SendAsYou: *sendAsYouOf(p.Settings.SendAsYou), Services: []gen.PermissionService{}, Rules: []gen.PermissionRule{}}
 	s := p.Settings
 	r := reachOf(s)
-	v.Marked, v.Unknown, v.ToolDefinitions = r.marked, r.unknown, r.tools
+	v.Marked, v.Unknown, v.ToolDefinitions, v.Sensitive = r.marked, r.unknown, r.tools, r.sensitive
 	for name, four := range shortcutFour {
 		if s.Read != nil && s.Write != nil && s.Outward != nil && s.HighRisk != nil && string(*s.Read) == four[0] &&
 			string(*s.Write) == four[1] && string(*s.Outward) == four[2] && string(*s.HighRisk) == four[3] && name != "reviewer-assisted" &&
-			(name == "full-access" || r == reach{"own_choice", "deny", "pinned"}) {
+			(name == "full-access" || r == reach{"own_choice", "deny", "pinned", "hold"}) {
 			v.Shortcut = string(name)
 		}
 	}
@@ -193,7 +201,7 @@ func (g *Gateway) permView(p *PermState) gen.PermissionsView {
 		}
 		v.Services = append(v.Services, gen.PermissionService{Connection: c.Label, ConnectionId: &c.Id, Connector: &c.Connector, Permissions: four,
 			ConfirmBy: map[string][]string{}, Overrides: []gen.PermissionOverride{}, SendAsYou: v.SendAsYou, Shortcut: v.Shortcut, Steering: v.Steering,
-			Marked: r.marked, Unknown: r.unknown, ToolDefinitions: r.tools})
+			Marked: r.marked, Unknown: r.unknown, ToolDefinitions: r.tools, Sensitive: r.sensitive})
 	}
 	return v
 }

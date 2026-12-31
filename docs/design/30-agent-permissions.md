@@ -119,11 +119,11 @@ it off ([below](#protection-against-steering)), and rules written in the policy 
 
 ### How far allow reaches
 
-Three settings beside the four categories say how far their `allow` goes, for the workspace and for one connection. The
+Four settings beside the four categories say how far their `allow` goes, for the workspace and for one connection. The
 default of each is the strict one. The connection's ceiling, a token's limits and the protection against steering hold as
 before.
 
-**What is guaranteed.** None of the three allows what a category asks for or refuses, nor an action kelso recognises that its
+**What is guaranteed.** None of the four allows what a category asks for or refuses, nor an action kelso recognises that its
 own setting or a rule asks for or refuses. **What kelso can't tell apart:** an action sent as a raw request or in GraphQL
 that no route and no pattern describes. So with `unknown: allow` every change kelso doesn't recognise asks on a connection
 where a single action or a rule on actions is stricter, unless a rule allows `op.known: false`
@@ -137,11 +137,12 @@ action, and unknown changes ask. An unknown read follows *Read*, also where a si
 |---|---|---|
 | `marked` | `own_choice`: an [explicit op](09-connectors.md#operation-definition) needs its own setting or a rule. `follow`: it follows its categories like the others | `own_choice` |
 | `unknown` | what happens to [requests kelso doesn't recognise](31-rules-and-reach.md#unknown-requests): `deny`, `reads`, `reads_ask`, or `allow`, where they follow the categories | `deny` |
+| `sensitive` | sign-in codes, sign-in links, sign-in mail and keys that kelso recognises in what a service returns. `hold`: taken out. `mark`: they reach the agent, marked ([10](10-content-pipeline.md#sensitive-text)); whoever tricks this agent can use such a code | `hold` |
 | `tool_definitions` | `pinned`: a service's own tool is known only on the definition the owner pinned. `any`: its pattern makes it known on [whatever definition the server has now](31-rules-and-reach.md#custom-mcp-servers) | `pinned` |
 
-A [shortcut](#shortcuts) writes all three out: `full-access` the loosest values, every other the defaults. For the workspace
+A [shortcut](#shortcuts) writes all four out: `full-access` the loosest values, every other the defaults. For the workspace
 a default is stored as absent, so it is the same version as one that doesn't name it; a connection keeps its own. Setup mode
-can't set `unknown: allow` or `tool_definitions: any`, so it can't apply `full-access` either.
+can't set `unknown: allow`, `tool_definitions: any` or `sensitive: mark`, so it can't apply `full-access` either.
 
 ### Advanced settings
 
@@ -260,9 +261,9 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
   the forms start at *As the workspace*, as in the CLI and the API. The settings page and the connection forms name
   the same shortcut values and mean the same four permissions; tests pin both
   (`policy.TestDefaultShortcutIsBalanced`, the admin's `lib/presets.test.ts`).
-- `full-access` also writes out [how far `allow` reaches](#how-far-allow-reaches): `marked: follow`, `unknown: allow` and
-  `tool_definitions: any`. What it does stands in the settings, never in the name alone: settings that allow all four
-  without these three, such as those made before them, show as *Full access* and stay as they are. The page then says what
+- `full-access` also writes out [how far `allow` reaches](#how-far-allow-reaches): `marked: follow`, `unknown: allow`,
+  `tool_definitions: any` and `sensitive: mark`. What it does stands in the settings, never in the name alone: settings that allow all four
+  without these four, such as those made before them, show as *Full access* and stay as they are. The page then says what
   is still held back, with one button that adds it, which is a loosening like any other. It leaves the protection against
   steering as it is. The one exception is opening a
   [browser profile](38-browser-sessions.md#settings): it doesn't ask where all four and "Send as you" are allowed.
@@ -270,7 +271,7 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
   isn't there. The page names the shortcut and what goes beyond it ("Reaches further than Balanced: requests kelso doesn't
   recognise.").
 - The owner's entry of a [personal connection](14-team-mode.md) keeps the shortcut's word, for the four permissions alone.
-  The three settings stand beside it in the entry; one that names only `full-access` lets through what it did before. An
+  The four settings stand beside it in the entry; one that names only `full-access` lets through what it did before. An
   admin's own setting for that connection caps them as it caps the four.
 - A shortcut may be applied to the workspace or to one service. Applying a looser one is a loosening (a touch whose
   dialog lists what changes, category by category).
@@ -285,12 +286,12 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
 
 These are **kelso changes**. They are not approvals of an agent's call: no op of any connection performs them, no
 category, override or shortcut names them, and no setting, policy version, plugin, `ApprovalRouter` or client app
-can hand them to an agent. Each needs the person's own touch, is never in a group with service actions, and an
-agent's token can't make one (its scopes hold no `admin:*`). An agent may **prepare** them for that touch, and the
-owner may let one named agent make them for a short time ([Agent-driven setup](#agent-driven-setup)); both start
-with the owner's touch. A web admin window covers none of them except new connections, credential replacement and
-agent logins, which the window of [27](27-platforms-and-tenancy.md#admin-step-up-lifetime) (planned) would cover; on
-a CLI with a software key no admin window covers any of them.
+includes them. Today no agent holds these rights. Each needs the person's own touch, is never in a group with service
+actions, and an agent's token can't make one (its scopes hold no `admin:*`). An agent may **prepare** them for that
+touch, and the owner may let one named agent make them for a short time ([Agent-driven setup](#agent-driven-setup));
+both start with the owner's touch. A web admin window covers none of them except new connections, credential
+replacement and agent logins, which the window of [27](27-platforms-and-tenancy.md#admin-step-up-lifetime) (planned)
+would cover; on a CLI with a software key no admin window covers any of them.
 
 1. **Credentials and access**: connecting, replacing or rotating a credential; agent logins, PATs and app consents
    and their grant rules; members and roles; passkeys and approvers; the confirmation method.
@@ -304,7 +305,16 @@ a CLI with a software key no admin window covers any of them.
    approver deciding a colleague's agent) is one touch per request (`not_own`), never in a group.
 
 The list is code, not data, and a router may only add to it. The rule behind it: **an agent must never be able to
-widen its own rights**. Everything else, every op an agent runs in a service, is the person's to delegate.
+widen its own rights**. It has three parts:
+
+1. An agent never raises its own rights without somebody else's yes.
+2. An agent never passes on more than it was explicitly given to administer.
+3. An agent that another agent made, or whose key that one set, counts as that agent itself. So do all agents of one
+   maker, and the maker. Otherwise an agent could make a second one, keep its key and let it do what it may not do itself.
+
+For people the first part holds only where the [two-person rule](14-team-mode.md#approvals-in-a-team) is on, and as far
+as that rule reaches; otherwise every admin changes their own rights, also where there are several. And people approve
+what their own agents ask. Everything else, every op an agent runs in a service, is the person's to delegate.
 
 ### kelso changes from the CLI
 
@@ -422,9 +432,13 @@ admin API, without proposing:
 - Every change made in setup mode is an audit entry naming the mode, the touch that opened it and the agent. When the
   mode ends, its changes are shown as one change set with **Undo all** (a policy rollback, the created connections
   disabled, join tokens revoked), and each change can be undone on its own. The rollback goes to the version from before
-  the mode's first change, so it would also undo what others changed in the policy meanwhile. The gateway logs every
-  activation while a mode is open; with one of somebody else among them, Undo all stops first and says who changed what
-  and when, and goes on only when the person asks for that too (`undo_others`), or they leave it. Each change's diff in that set is
+  the mode's first change, so it would also undo what was changed in the policy outside the mode meanwhile, by others or
+  by the person directly. The gateway logs every activation while a mode is open, and those of the mode that finish after
+  its end; with one from outside the mode among them, Undo all stops first and says who changed what and when, and goes on
+  only when the person asks for that too (`undo_others`), or they leave it. An entry that doesn't follow on the one before
+  it shows a change nobody logged: Undo all is then refused, as it can't name it, and says which version to activate by hand
+  and how to undo the rest one by one. A mode that was open while the gateway was updated to one that keeps this log may
+  be refused so, or its gap may go unnoticed. A mode that activated no policy version moves none when it is undone. Each change's diff in that set is
   worked out within the diff timeout, as at propose; past it the change is still made and logged with its one-line
   summary in place of the diff (the log's record, never signed or rechecked).
 - Opened only by a passkey touch in the browser, so an agent on the same machine can't open it through the CLI.
@@ -438,7 +452,7 @@ admin API, without proposing:
   `…/draft-rule`), the permission settings and their preview, the workspace settings and the broker groups. **The
   replay of recent decisions against a draft (`POST /v1/policy/test`) is not among them**: it answers from every
   principal's audited decisions in the workspace, so with a deny-all or crafted draft it would read the workspace
-  log, or answer one bit about it per call, and no agent reads the workspace log ([12](12-audit-log.md#api)), setup
+  log, or answer one bit about it per call, and today no agent reads the workspace log ([12](12-audit-log.md#api)), setup
   mode included. `kelso policy apply` in the mode checks the draft and runs its fixtures (the check needs no
   recorded decision), skips the replay with a note saying so and why, then stores and activates the version as
   `policy push` and `policy activate` do; the person runs `kelso policy test` to see which decisions would change.
@@ -453,17 +467,18 @@ Neither a change set nor setup mode covers:
   any other (the owner grants those on the Devices screen, never in a set the agent wrote): a token minted for
   "another agent" would reach the agent that asked for it, and could outlive the mode;
 - passkeys, approvers and the confirmation method; owner transfer, members and roles; app registration;
-- in setup mode only, trust changes, `unknown: allow`, `tool_definitions: any` and turning the protection against steering
+- in setup mode only, trust changes, `unknown: allow`, `tool_definitions: any`, `sensitive: mark` and turning the protection against steering
   off: they stay in change sets, where the owner sees each one;
-- **any approval decision**, the agent's own requests and other members' alike: setup mode is admin changes only, and
-  the approval inbox refuses a setup-mode token as it refuses any agent's;
+- **any approval decision**, the agent's own requests and other members' alike: setup mode doesn't include this right, and
+  the approval inbox refuses a setup-mode token;
 - confirming or denying a change set, and opening, extending or ending setup mode for another agent.
 
 These need the owner's own touch on their own page. Everything else on the
 [kelso-change list](#what-never-relaxes-changes-to-kelso) (items 1 to 5), policies and permission settings included,
 may be proposed and confirmed with one touch, or applied in setup mode: the owner's touch over the diff, or over the
-mode, is the person deciding. **Setup mode can't be opened in a workspace with the two-person rule**: each change
-there needs a second admin, which a mode opened by one person can't give; change sets are the way there.
+mode, is the person deciding. **The two-person rule holds in setup mode too**: a change that needs a second owner or admin
+is held for them, and the rest goes on. The mode's log shows it as not applied, with the approval. Once approved it is made
+outside the mode, so Undo all doesn't cover it.
 
 ## Approving in bulk
 
@@ -533,6 +548,7 @@ permissions:
   marked: own_choice     # own_choice | follow: actions a connector marks (explicit ops)
   unknown: deny          # deny | reads | reads_ask | allow: requests kelso doesn't recognise
   tool_definitions: pinned  # pinned | any: the definitions a service's own tools run on
+  sensitive: hold        # hold | mark: sign-in codes, links and keys that kelso recognises
   high_risk_touch: each  # each | group: whether risky requests may be approved in a group
   confirm_by:            # who may decide under ask; default person
     write: [person, reviewer]
@@ -561,8 +577,8 @@ permissions:
   code. The floor's one relaxation, `top` tokens calling a floor op as `allow` per connection and op, carries over as
   a per-action override that applies only to `top` callers, so it keeps working under `high_risk: ask`.
 - `approvers.batch` goes away from rules: groups replace it ([Approving in bulk](#approving-in-bulk)).
-- Moving any value toward `allow`, `steering` to `off`, `marked` to `follow` or `tool_definitions` to `any` is a widening: the new version needs a fresh touch and is a
-  kelso change.
+- Moving any value toward `allow`, `steering` to `off`, `marked` to `follow`, `tool_definitions` to `any` or
+  `sensitive` to `mark` is a widening: the new version needs a fresh touch and is a kelso change.
 
 ### No migration
 

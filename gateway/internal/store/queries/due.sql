@@ -61,8 +61,13 @@ SELECT t.name::text AS name, t.at::timestamptz AS at FROM (
       AND x.status IN ('disabled', 'removed') AND x.stops_confirmed < x.stops
       AND NOT kelso_deleted_at_broker(x.absent_run, x.absent_revision, x.record_run, x.record_revision)
       AND NOT (x.end_stop IS NOT NULL AND x.end_stop = x.stops AND x.stops_confirmed = x.stops - 1
-               AND EXISTS (SELECT 1 FROM kept_items k
-                           WHERE k.workspace_id = x.workspace_id AND k.connection_id = x.id AND k.left_code IS NULL))
+               AND (EXISTS (SELECT 1 FROM kept_items k
+                            WHERE k.workspace_id = x.workspace_id AND k.connection_id = x.id AND k.left_code IS NULL)
+                    OR kelso_browsers_left(x.workspace_id, x.id, now())))
+  UNION ALL
+  SELECT 'browser_runs.over_at' AS name, min(x.over_at) AS at FROM browser_runs x -- then kelso_browsers_left lets go of its connection
+    WHERE 'browser_runs.over_at' = ANY (@columns::text[]) AND x.workspace_id = @workspace_id
+      AND x.state = 'freed' AND x.freed_by IS NOT NULL AND x.over_at > now()
   UNION ALL
   SELECT 'connection_activity.rate_limited_until' AS name, min(x.rate_limited_until) AS at FROM connection_activity x
     WHERE 'connection_activity.rate_limited_until' = ANY (@columns::text[]) AND x.workspace_id = @workspace_id

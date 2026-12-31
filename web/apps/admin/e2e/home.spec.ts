@@ -198,3 +198,76 @@ test("home: the setup steps follow the gateway, can be hidden in this browser an
   await page.getByTestId("home-setup-show").click();
   await expect(setup).toBeVisible();
 });
+
+test("home: an access that ends soon is named, and keeping it takes it off", async ({ signedIn: page }) => {
+  await go(page, "/");
+  const soon = page.getByTestId("ending-soon");
+  await expect(soon).toContainText("Example app");
+  await expect(soon).toContainText("unless it is used before");
+  await axe(page, "home with an access that ends soon");
+  await soon.getByRole("button", { name: "Keep it: Example app" }).click();
+  await expect(soon).toHaveCount(0);
+});
+
+test("home: an end that comes near while the page is open is named, with what to do after a fixed one", async ({ signedIn: page }) => {
+  await page.clock.install();
+  await go(page, "/devices"); // home is open already, with its timer on the clock from before
+  await expect(page.getByTestId("signed-in").first()).toBeVisible();
+  await go(page, "/");
+  const soon = page.getByTestId("ending-soon");
+  const nextLook = async () => {
+    await page.clock.runFor(31_000);
+    await page.clock.setSystemTime(new Date()); // the gateway refuses a proof from the future
+  };
+  await expect(soon).toContainText("Example app");
+  await expect(soon).not.toContainText("one-job");
+  const r = await page.request.post(`${origin()}/__mock/signed-in`, {
+    data: {
+      items: [
+        {
+          id: "agt_onejobonejobonejobonejobon",
+          kind: "agent",
+          name: "one-job",
+          created_at: new Date().toISOString(),
+          level: "standard",
+          scopes: ["ops:read"],
+          families: 1,
+          access: { ends_at: new Date(Date.now() + 600e3).toISOString(), unless_used: false, soon: true, until_ended: false },
+        },
+      ],
+    },
+    headers: { "Kelso-Client": "web-admin" },
+  });
+  expect(r.ok()).toBe(true);
+  await nextLook();
+  await expect(soon).toContainText("one-job");
+  await expect(soon).toContainText("kelso-gateway admin access-limits show");
+  await axe(page, "home with an access that ends used or not");
+  // More than three: the nearest three, and a way to all.
+  const many = await page.request.post(`${origin()}/__mock/signed-in`, {
+    data: {
+      items: ["a", "b", "c"].map((x, i) => ({
+        id: `agt_${x.repeat(26)}`,
+        kind: "agent",
+        name: `helper-${x}`,
+        created_at: new Date().toISOString(),
+        level: "standard",
+        scopes: ["ops:read"],
+        families: 1,
+        access: { ends_at: new Date(Date.now() + (i + 1) * 3600e3).toISOString(), unless_used: true, soon: true, until_ended: false },
+      })),
+    },
+    headers: { "Kelso-Client": "web-admin" },
+  });
+  expect(many.ok()).toBe(true);
+  await nextLook();
+  await expect(soon.getByRole("listitem")).toHaveCount(3);
+  await expect(soon).toContainText("helper-b");
+  await expect(soon).not.toContainText("helper-c");
+  await expect(soon.getByRole("link", { name: "1 more app" })).toBeVisible();
+  await soon.getByRole("link", { name: "1 more device or agent" }).click();
+  await expect(page.getByTestId("signed-in").nth(1)).toContainText("one-job");
+  await go(page, "/");
+  await soon.getByRole("link", { name: "Make a new login for the agent." }).click();
+  await expect(page).toHaveURL(/\/connect$/);
+});

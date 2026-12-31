@@ -2,6 +2,7 @@ package browserhost
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -175,19 +176,19 @@ func (*link) Carry(context.Context, *connect.BidiStream[v1.CarryUp, v1.CarryDown
 func newLink(t *testing.T, g Gateway) *link {
 	url, client := g.Address()
 	l := &link{gw: browserhostv1connect.NewLinkClient(client, url)}
-	l.url, l.client = serve(t, l)
+	l.url, l.client, _ = serve(t, l)
 	return l
 }
 
 // serve makes h reachable the way a gateway is: HTTP/2 over TLS.
-func serve(t *testing.T, h browserhostv1connect.LinkHandler) (string, *http.Client) {
+func serve(t *testing.T, h browserhostv1connect.LinkHandler) (string, *http.Client, *x509.Certificate) {
 	mux := http.NewServeMux()
 	mux.Handle(browserhostv1connect.NewLinkHandler(h))
 	s := httptest.NewUnstartedServer(mux)
 	s.EnableHTTP2 = true
 	s.StartTLS()
 	t.Cleanup(func() { s.CloseClientConnections(); s.Close() })
-	return s.URL, s.Client()
+	return s.URL, s.Client(), s.Certificate()
 }
 
 // dial opens a connection that ends with ctx. Without the close, a cancelled one goes on waiting for the other side.

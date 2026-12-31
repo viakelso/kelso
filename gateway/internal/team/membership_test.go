@@ -16,6 +16,8 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/routing"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/team"
 	"viakelso.com/kelso/pkg/manifest"
 )
@@ -161,5 +163,67 @@ func TestSharedConnectionMembersNarrowVisibility(t *testing.T) {
 	}
 	if ok, _ := m.Visible(ctx, e.as(carol), core.ConnectionID(ids.New(ids.PrefixConnection))); ok {
 		t.Fatal("an unknown connection is visible")
+	}
+}
+
+// ListUsableConnections, which logins and consents choose from, repeats the rule of Visible in SQL: for every kind of
+// user and connection both say the same.
+func TestUsableConnectionsAreTheVisibleOnes(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	m := team.NewMembership(e.st)
+	bob, _ := e.member("bob", "member")
+	carol, _ := e.member("carol", "approver")
+	dave, _ := e.member("dave", "member")
+	left, _ := e.member("left", "member")
+	group, brk := e.broker()
+	con := func(scope string, owner core.UserID, users []core.UserID, roles ...string) core.ConnectionID {
+		id := e.connection(group, brk, scope, owner)
+		for _, u := range users {
+			storetest.AddConnectionMember(t, e.db, string(e.wsp), string(id), string(u), "")
+		}
+		for _, r := range roles {
+			storetest.AddConnectionMember(t, e.db, string(e.wsp), string(id), "", r)
+		}
+		return id
+	}
+	cons := map[string]core.ConnectionID{
+		"everybody's":     con("shared", "", nil),
+		"bob's":           con("personal", bob, nil),
+		"left's":          con("personal", left, nil),
+		"of bob and left": con("shared", "", []core.UserID{bob, left}),
+		"of approvers":    con("shared", "", nil, "approver"),
+		"of members":      con("shared", "", nil, "member"),
+		"of dave, admins": con("shared", "", []core.UserID{dave}, "admin"),
+	}
+	// Approver for one connection only is no workspace-wide approver.
+	e.exec(`INSERT INTO role_bindings (workspace_id, id, user_id, role_id, scope)
+		SELECT $1, $2, $3, id, 'connection:' || $4 FROM roles WHERE workspace_id = $1 AND name = 'approver'`,
+		string(e.wsp), ids.New(ids.PrefixRoleBinding), string(dave), string(cons["of approvers"]))
+	e.exec(`UPDATE users SET status = 'left' WHERE workspace_id = $1 AND id = $2`, string(e.wsp), string(left))
+	for _, u := range []core.UserID{e.owner, bob, carol, dave, left, core.UserID(ids.New(ids.PrefixUser))} {
+		var rows []store.ListUsableConnectionsRow
+		if err := e.st.WithWorkspace(ctx, e.wsp, func(q *store.Queries) (err error) {
+			rows, err = q.ListUsableConnections(ctx, string(e.wsp), nil, string(u))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for name, id := range cons {
+			want, err := m.Visible(ctx, e.as(u), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := slices.ContainsFunc(rows, func(r store.ListUsableConnectionsRow) bool { return r.ID == string(id) }); got != want {
+				t.Errorf("%s: usable %v, visible %v for %s", name, got, want, u)
+			}
+		}
+	}
+	for name, who := range map[string][]core.UserID{"of bob and left": {bob}, "of approvers": {carol}, "bob's": {bob}, "left's": nil} {
+		for _, u := range []core.UserID{bob, carol, dave, left} {
+			if ok, _ := m.Visible(ctx, e.as(u), cons[name]); ok != slices.Contains(who, u) {
+				t.Errorf("%s: visible %v for %s", name, ok, u)
+			}
+		}
 	}
 }

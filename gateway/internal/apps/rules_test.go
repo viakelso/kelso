@@ -11,7 +11,9 @@ import (
 	"viakelso.com/kelso/gateway/internal/apps"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 )
@@ -454,5 +456,46 @@ func TestReturnToApp(t *testing.T) {
 		if _, err := e.reg.ReturnToApp(e.ctx, e.web(e.owner), c.app.App, bad); code(err) != problem.InvalidInput {
 			t.Errorf("%q: %v", bad, err)
 		}
+	}
+}
+
+// A consent offers and accepts only what the user can use: a shared connection with other members is neither on the page
+// nor taken by its id, and to a change of the consent it doesn't exist.
+func TestConsentLeavesOutConnectionsOfOthers(t *testing.T) {
+	e := setup(t)
+	reg := registration(tokenstest.NewES256(), core.ScopeOpsRead)
+	c := e.register(&reg)
+	bob, carol := e.addUser("bob"), e.addUser("carol")
+	storetest.AddConnectionMember(t, e.db, string(e.wsp), string(e.conB), string(carol), "")
+	offered := func(user ids.UserID) (out []core.ConnectionID) {
+		e.q(func(q *store.Queries) error {
+			list, err := tokens.ConsentConnections(e.ctx, q, e.wsp, core.UserID(user))
+			for _, o := range list {
+				out = append(out, o.ID)
+			}
+			return err
+		})
+		return out
+	}
+	if got := offered(bob); !slices.Equal(got, []core.ConnectionID{e.conA}) {
+		t.Fatalf("offered to bob: %v", got)
+	}
+	if got := offered(carol); len(got) != 2 {
+		t.Fatalf("offered to carol: %v", got)
+	}
+	err := c.consent(bob, core.ConsentChoice{Scopes: []string{core.ScopeOpsRead}, Connections: []core.ConnectionID{e.conA, e.conB}})
+	if kelso.CodeOf(err) != problem.InvalidInput {
+		t.Fatalf("a consent to it: %v", err)
+	}
+	c.connect(bob, "ops:read", []core.ConnectionID{e.conA})
+	_, hidden := e.reg.ChangeConsent(e.ctx, e.web(bob), c.app.App, core.ConsentChange{Connection: e.conB})
+	_, missing := e.reg.ChangeConsent(e.ctx, e.web(bob), c.app.App, core.ConsentChange{Connection: core.ConnectionID(ids.New(ids.PrefixConnection))})
+	if kelso.CodeOf(hidden) != problem.NotFound || missing == nil || hidden.Error() != missing.Error() {
+		t.Fatalf("adding it: %v, one that isn't there: %v", hidden, missing)
+	}
+	// Disabled, it isn't offered to its members either.
+	storetest.DisableConnection(t, e.db, string(e.conB))
+	if got := offered(carol); !slices.Equal(got, []core.ConnectionID{e.conA}) {
+		t.Fatalf("offered to carol while it is disabled: %v", got)
 	}
 }

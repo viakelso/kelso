@@ -45,7 +45,7 @@ const refusals: Record<string, string> = {
   change_required: "the broker holds no matching change; try again",
   local_only: "this is done only on the broker host",
   app_secret_local_only: "the OAuth app secret is set only on the broker host",
-  widening_requires_local: "widening is done only on the broker host",
+  widening_requires_local: "only the broker host may allow this much",
   store_unavailable: "the broker's store is unavailable; check the broker host",
   connection_unknown: "the broker doesn't know this connection",
   ceiling_denied: "the connection's ceiling doesn't allow it",
@@ -66,8 +66,8 @@ export function describe(e: unknown): string {
   if (e instanceof ApiError) {
     // A conflict with a detail says what is in the way (a label in use, a pending connection), not a race, unless the
     // detail is about If-Match: then loading the page again is the cure. A transient failure with a detail says what to
-    // wait for (a new passkey the audit log hasn't recorded yet).
-    const said = ((e.code === "conflict" && !e.problem?.detail?.startsWith("If-Match ")) || e.code === "transient") && e.problem?.detail ? `${e.problem.detail.charAt(0).toUpperCase()}${e.problem.detail.slice(1).replace(/\.?$/, ".")}` : undefined;
+    // wait for (a new passkey the audit log hasn't recorded yet), and a stale change set's what changed and what to do now.
+    const said = ((e.code === "conflict" && !e.problem?.detail?.startsWith("If-Match ")) || e.code === "transient" || e.code === "change_set_stale") && e.problem?.detail ? `${e.problem.detail.charAt(0).toUpperCase()}${e.problem.detail.slice(1).replace(/\.?$/, ".")}` : undefined;
     const base = said ?? messages[e.code] ?? e.problem?.title ?? `The gateway answered ${e.status}.`;
     const refusal = e.problem?.refusal === e.code ? undefined : e.problem?.refusal;
     // A server the broker couldn't reach, or one the credential wasn't entered for: the broker's detail already says which and how, so it is the explanation,

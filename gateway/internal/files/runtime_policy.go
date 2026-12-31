@@ -15,6 +15,8 @@ import (
 // step: content is never delivered under defaults because the policy failed to load.
 type RuntimePolicy struct {
 	Rules FileRulesSource
+	// Issuer is the gateway's own (DelivererConfig.Issuer).
+	Issuer string
 }
 
 var _ opruntime.FilePolicy = RuntimePolicy{}
@@ -68,8 +70,9 @@ func (p RuntimePolicy) CheckBinary(ctx context.Context, wsp core.WorkspaceID, co
 	if r.Binary != policy.BinaryAllow {
 		return "", false, kelso.New(problem.FileTypeRefused, "files.binary")
 	}
-	// 25 Binary files: up to FileScreenMax the printable runs are scanned, and a hit withholds the whole body.
-	if int64(len(body)) <= core.FileScreenMax && residualHit(ctx, body) {
+	// 25 Binary files: up to FileScreenMax the printable runs are scanned, and a hit withholds the whole body, unless
+	// the connection lets sensitive text through: the answer then lists it as unscreened, as any binary.
+	if int64(len(body)) <= core.FileScreenMax && residueOf(ctx, body, p.Issuer).withholds(r.LetsSensitiveThrough) {
 		return "", false, kelso.New(problem.WithheldByFilter, "printable runs")
 	}
 	return "", false, nil

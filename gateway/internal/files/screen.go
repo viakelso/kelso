@@ -3,6 +3,7 @@ package files
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -38,7 +39,7 @@ const (
 )
 
 // residualKinds are the detectors run over a binary file's printable runs.
-var residualKinds = []string{screen.KindSecret, screen.KindOTP, screen.KindAuthLink}
+var residualKinds = []string{screen.KindSecret, screen.KindOTP, screen.KindAuthLink, screen.KindKelsoToken}
 
 // screenDoc is what a text-like file is screened as.
 type screenDoc struct {
@@ -138,17 +139,37 @@ func changes(a screen.Action) bool {
 	return true
 }
 
-// residualHit reports whether a binary file's printable runs hold a secret, an OTP or an auth link. A cancelled
-// scan counts as a hit: the file is then unscreened, and withheld.
-func residualHit(ctx context.Context, b []byte) bool {
+// residue is what a binary file's printable runs hold.
+type residue struct {
+	sensitive bool // a secret, an OTP or an auth link
+	never     bool // one of kelso's own tokens, or the scan was cancelled and nobody knows: withheld whatever the policy says
+}
+
+// withholds reports whether the file is withheld, let being whether the connection lets sensitive text through.
+func (r residue) withholds(let bool) bool { return r.never || r.sensitive && !let }
+
+// residueOf scans b's printable runs; issuer is the gateway's own (detectors.KelsoTokens).
+func residueOf(ctx context.Context, b []byte, issuer string) residue {
+	var out residue
 	for _, run := range PrintableRuns(b) {
 		if !utf8.ValidString(run) {
 			run = strings.ToValidUTF8(run, "�")
 		}
-		spans, err := detectors.DetectContext(ctx, run, residualKinds)
-		if err != nil || len(spans) > 0 {
-			return true
+		spans, err := detectors.DetectContext(ctx, run, residualKinds, issuer)
+		if err != nil || slices.ContainsFunc(spans, func(s detectors.Span) bool { return s.Kind == screen.KindKelsoToken }) {
+			return residue{never: true}
 		}
+		out.sensitive = out.sensitive || len(spans) > 0
 	}
-	return false
+	return out
+}
+
+// letThrough reports whether the screen marked sensitive text in the content that it let through.
+func letThrough(out pipeline.Screened) bool {
+	sensitive := []string{screen.KindSecret, screen.KindOTP, screen.KindAuthLink, screen.ItemAuthMail}
+	return slices.ContainsFunc(out.Screening.Fields, func(f screen.FieldScreening) bool {
+		return strings.HasPrefix(f.Path, "content") && slices.ContainsFunc(f.Actions, func(a screen.ActionReport) bool {
+			return a.Action == screen.ActionFlag && slices.Contains(sensitive, a.Kind)
+		})
+	})
 }

@@ -3,6 +3,7 @@
 //   - config.json: the gateway URL, the gateway identity pinned at login (its kelso-gw: fingerprint; ADR-0025), and
 //     broker pins made after comparing a short authentication string;
 //   - tokens.json: the refresh token and the access tokens (never printed);
+//   - notice.json: when the CLI last looked for a notice to its person
 //   - audit.json: the last audit log checkpoint the CLI verified, which every later checkpoint must extend
 //     (AuditState);
 //   - the DPoP key, in the OS keychain where available, else dpop-key.pem (see KeychainKeystore for what the keychain

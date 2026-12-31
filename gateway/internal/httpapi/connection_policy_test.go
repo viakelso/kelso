@@ -49,14 +49,14 @@ func TestPersonalPolicyRoutes(t *testing.T) {
 	if r.code != http.StatusOK || !strings.Contains(string(r.body), `"etag":"\"0\""`) {
 		t.Fatalf("GET: %d %s", r.code, r.body)
 	}
-	body := map[string]any{"shortcut": "full-access", "marked": "follow", "unknown": "allow", "tool_definitions": "any", "rules": []any{map[string]any{"id": "no-delete",
+	body := map[string]any{"shortcut": "full-access", "marked": "follow", "unknown": "allow", "tool_definitions": "any", "sensitive": "mark", "rules": []any{map[string]any{"id": "no-delete",
 		"match": map[string]any{"op": map[string]any{"id": []string{"github.repo.delete"}}}, "outcome": "deny"}}}
 	if r := tw.send(owner, http.MethodPut, path, body); r.problem()["code"] != "step_up_required" {
 		t.Fatalf("PUT widening without step-up: %d %s", r.code, r.body)
 	}
 	// The entry applies only as its step-up showed it (the loosening lines the verifier hands on); a step-up that
 	// showed something else applies nothing.
-	shown, err := ps.PersonalStepUpDetails(ctx, owner, core.ConnectionID(con), []byte(`{"shortcut":"full-access","marked":"follow","unknown":"allow","tool_definitions":"any","rules":[{"id":"no-delete","match":{"op":{"id":["github.repo.delete"]}},"outcome":"deny"}]}`), "")
+	shown, err := ps.PersonalStepUpDetails(ctx, owner, core.ConnectionID(con), []byte(`{"shortcut":"full-access","marked":"follow","unknown":"allow","tool_definitions":"any","sensitive":"mark","rules":[{"id":"no-delete","match":{"op":{"id":["github.repo.delete"]}},"outcome":"deny"}]}`), "")
 	if err != nil || len(shown) == 0 {
 		t.Fatalf("details %q %v", shown, err)
 	}
@@ -67,7 +67,7 @@ func TestPersonalPolicyRoutes(t *testing.T) {
 	tw.authn.Shown = func([32]byte) []string { return shown }
 	r = tw.send(owner, http.MethodPut, path, body, "Kelso-Step-Up", stepUpHeader(), "If-Match", `"0"`)
 	if r.code != http.StatusOK || !strings.Contains(string(r.body), `"shortcut":"full-access"`) ||
-		!strings.Contains(string(r.body), `"marked":"follow"`) || !strings.Contains(string(r.body), `"unknown":"allow"`) || !strings.Contains(string(r.body), `"tool_definitions":"any"`) || !strings.Contains(string(r.body), `"no-delete"`) {
+		!strings.Contains(string(r.body), `"marked":"follow"`) || !strings.Contains(string(r.body), `"unknown":"allow"`) || !strings.Contains(string(r.body), `"tool_definitions":"any"`) || !strings.Contains(string(r.body), `"sensitive":"mark"`) || !strings.Contains(string(r.body), `"no-delete"`) {
 		t.Fatalf("PUT: %d %s", r.code, r.body)
 	}
 	for _, m := range []string{http.MethodGet, http.MethodPut} {

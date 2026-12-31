@@ -32,13 +32,15 @@ is equally the agent's.
    short explanation. The floor's fixed minimum becomes the `high_risk` default.
 4. **The presets become named shortcuts** that set the four (`read-only`, `approve-writes`, `trusted-writes` as the new
    default, `reviewer-assisted`, and a new `full-access`).
-5. **What never relaxes is kelso itself**: credentials and access, keys, policies and these settings, new
-   connections, trust changes and decisions on other members' requests. They need the person's own touch, never an
-   agent's call, and are never in a group with service actions: **an agent must never be able to widen its own
-   rights**. An agent may prepare them as a change set the owner confirms with one touch over a diff, and the owner
-   may open a short setup mode for one named agent with a touch; some changes (minting or widening any token or
-   login, approval decisions, passkeys, members, the claim) are never in either, trust changes are never in setup
-   mode, and setup mode isn't offered under the two-person rule.
+5. **What never relaxes is kelso itself**: credentials and access, keys, policies and these settings, new connections,
+   trust changes and decisions on other members' requests. They need the person's own touch, today no agent's call
+   makes them alone, and they are never in a group with service actions: **an agent must never be able to widen its
+   own rights** ([the rule in its three
+   parts](../design/30-agent-permissions.md#what-never-relaxes-changes-to-kelso)). An agent may prepare them as a
+   change set the owner confirms with one touch over a diff, and the owner may open a short setup mode for one named
+   agent with a touch; some changes (minting or widening any token or login, approval decisions, passkeys, members,
+   the claim) are never in either, trust changes are never in setup mode, and the two-person rule holds in setup mode
+   too: what needs a second person waits for them.
 6. **On a CLI with a software-held key** every change of kelso itself needs a passkey touch through the browser
    hand-off of ADR-0040; an admin window there may only be opened by such a touch and covers none of them. The
    residual risk of an open admin window, that any process of the same OS user can make the changes it covers, is

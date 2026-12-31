@@ -155,10 +155,8 @@ func TestResponseMemoryRefusesBeforeSending(t *testing.T) {
 	sb := o.session(b)
 	sa := w.client(a.tlsCert()).Connect(w.ctx) // takes uploads
 	t.Cleanup(func() { _ = sa.CloseRequest(); _ = sa.CloseResponse() })
-	if err := sa.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{BrokerId: string(a.id),
-		Version: "1.0.0", ProtocolVersions: []uint32{1}, Run: "start", MaxInflight: 8, FileProtocol: grant.UploadProtocol}}}); err != nil {
-		t.Fatal(err)
-	}
+	sayHello(t, sa, &brokerv1.Hello{BrokerId: string(a.id),
+		Version: "1.0.0", ProtocolVersions: []uint32{1}, Run: "start", MaxInflight: 8, FileProtocol: grant.UploadProtocol})
 	if f, err := receive(t, sa, "the Welcome"); err != nil || f.GetWelcome() == nil {
 		t.Fatalf("%v %v", f, err)
 	}
