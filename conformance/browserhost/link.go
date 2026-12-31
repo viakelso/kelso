@@ -191,9 +191,26 @@ func serve(t *testing.T, h browserhostv1connect.LinkHandler) (string, *http.Clie
 	mux.Handle(browserhostv1connect.NewLinkHandler(h))
 	s := httptest.NewUnstartedServer(mux)
 	s.EnableHTTP2 = true
+	s.Config.HTTP2 = windows()
 	s.StartTLS()
+	if t, ok := s.Client().Transport.(*http.Transport); ok {
+		t.HTTP2 = windows()
+	}
 	t.Cleanup(func() { s.CloseClientConnections(); s.Close() })
 	return s.URL, s.Client(), s.Certificate()
+}
+
+// The worker's default limits (38 Streams).
+const defaultStreams, defaultWindow = 32, 1 << 20
+
+// windows are the HTTP/2 windows of a receiver that keeps to the default limits: a stream may have its window unread, and
+// the connection all streams' and the reserve. Go's defaults make the connection's window no larger than one stream's,
+// so pictures that nobody reads would hold up the whole link, renewals and hand-backs included.
+func windows() *http.HTTP2Config {
+	return &http.HTTP2Config{
+		MaxReceiveBufferPerStream:     defaultWindow,
+		MaxReceiveBufferPerConnection: defaultStreams*defaultWindow + defaultWindow,
+	}
 }
 
 // dial opens a connection that ends with ctx. Without the close, a cancelled one goes on waiting for the other side.

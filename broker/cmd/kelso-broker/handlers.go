@@ -411,7 +411,7 @@ type credentialSetArgs struct {
 	Secret     []byte   `json:"secret"`
 	ClientID   string   `json:"client_id,omitempty"`
 	Scopes     []string `json:"scopes,omitempty"`
-	// AppFrom shares the OAuth app of another connection of the same connector (slot app only); the secret is
+	// AppFrom shares the OAuth app of another connection of the same connector (slot app or mcp_app); the secret is
 	// copied inside the broker and never passes through the command line.
 	AppFrom string `json:"app_from,omitempty"`
 	// Destination is the connection's (credential.target) as the prompt showed it; a secret comes with it, and is refused
@@ -469,7 +469,7 @@ func credentialSet(ctx context.Context, a *app, raw json.RawMessage) (any, error
 	kind := store.KindToken
 	switch in.Kind {
 	case "", "token":
-		if in.Slot == brokerlocal.SlotApp {
+		if brokerlocal.IsAppSlot(in.Slot) {
 			kind = store.KindApp
 		}
 	case "app":
@@ -477,8 +477,8 @@ func credentialSet(ctx context.Context, a *app, raw json.RawMessage) (any, error
 	default:
 		return nil, fmt.Errorf("unknown credential kind %q (token or app)", in.Kind)
 	}
-	if kind == store.KindApp && (in.Slot != brokerlocal.SlotApp || in.ClientID == "") {
-		return nil, errors.New("an OAuth app goes in slot app with --client-id")
+	if kind == store.KindApp && (!brokerlocal.IsAppSlot(in.Slot) || in.ClientID == "") {
+		return nil, errors.New("an OAuth app goes in slot app or mcp_app with --client-id")
 	}
 	if len(in.Secret) == 0 {
 		return nil, errors.New("empty secret")
@@ -498,8 +498,8 @@ func credentialSet(ctx context.Context, a *app, raw json.RawMessage) (any, error
 // shareApp stores the OAuth app of connection in.AppFrom in the app slot of in.Connection (06 OAuth apps: several
 // connections of one connector on one broker can share an app).
 func shareApp(ctx context.Context, a *app, in credentialSetArgs) (any, error) {
-	if in.Slot != brokerlocal.SlotApp || len(in.Secret) != 0 || in.ClientID != "" {
-		return nil, errors.New("--app-from takes slot app and no secret or client id of its own")
+	if !brokerlocal.IsAppSlot(in.Slot) || len(in.Secret) != 0 || in.ClientID != "" {
+		return nil, errors.New("--app-from takes slot app or mcp_app and no secret or client id of its own")
 	}
 	if in.AppFrom == in.Connection {
 		return nil, errors.New("--app-from names the same connection")
@@ -518,7 +518,7 @@ func shareApp(ctx context.Context, a *app, in credentialSetArgs) (any, error) {
 	if src.Connector != dst.Connector {
 		return nil, fmt.Errorf("%s is a %s connection; an app is shared only within one connector", in.AppFrom, src.Connector)
 	}
-	app, err := a.st.Credential(ctx, in.AppFrom, brokerlocal.SlotApp)
+	app, err := a.st.Credential(ctx, in.AppFrom, in.Slot)
 	if err != nil {
 		return nil, fmt.Errorf("%s has no OAuth app: %w", in.AppFrom, err)
 	}
@@ -529,13 +529,13 @@ func shareApp(ctx context.Context, a *app, in credentialSetArgs) (any, error) {
 	if err := state.CheckServers(manifest.Manifest{}, dst, app.Meta()); err != nil {
 		return nil, fmt.Errorf("%s would get the app of %s: %w", in.Connection, in.AppFrom, err)
 	}
-	c, err := a.state.LocalSetCredential(ctx, state.Commit{Connection: in.Connection, Slot: brokerlocal.SlotApp,
+	c, err := a.state.LocalSetCredential(ctx, state.Commit{Connection: in.Connection, Slot: in.Slot,
 		Kind: store.KindApp, Secret: app.SecretUnsent(), ClientID: app.ClientID, Destination: a.state.Destination(dst)})
 	if err != nil {
 		return nil, err
 	}
 	a.notify()
-	return committed(in.Connection, brokerlocal.SlotApp, c), nil
+	return committed(in.Connection, in.Slot, c), nil
 }
 
 const (

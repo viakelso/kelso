@@ -1460,6 +1460,10 @@ func refusalField(e *kelso.Error, step Step) map[string]any {
 	if e.Refusal != "" {
 		m["broker"] = e.Refusal
 	}
+	// Only what the caller is told too: a rule kept from them has no layer here either, since they may read this entry.
+	if d := e.DecidedBy(); d != nil {
+		m["layer"] = string(d.Layer)
+	}
 	return m
 }
 

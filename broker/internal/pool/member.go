@@ -32,6 +32,7 @@ type member struct {
 	ready   chan struct{} // closed while there is a permit
 	note    string        // what keeps it from being used, for the host
 	accept  bool          // the host decided to go on without the keys that are missing
+	repin   bool          // the host has the store trust the grant keys that the next binding brings
 
 	// The lane's alone.
 	files  *files
@@ -133,25 +134,31 @@ func (p *Pool) answerRefusal(l *link, t *member, code brokerv1.StoreRefusal_Code
 	l.refuse(ref, code)
 }
 
-func (p *Pool) enrol(l *link, t *member, app string) {
+func (p *Pool) enrol(l *link, t *member, app, after string) {
 	e := p.read(t)
 	fail := func(err error) {
 		p.trouble(t, err)
 		l.refuse(&brokerv1.StoreRef{Workspace: t.workspace}, refusal(err))
 	}
 	switch {
-	case e.State >= Removing:
+	case e.State == Removing, e.State == Removed && e.ID != after:
 		p.answerRemoved(l, t)
 		return
-	case e.State != 0 && e.App != app:
+	case e.State != 0 && (e.App != app || e.State != Removed && e.ID == after): // the gateway names a store as gone that is here
 		l.refuse(&brokerv1.StoreRef{Workspace: t.workspace}, brokerv1.StoreRefusal_CODE_CONFLICT)
 		return
+	case e.State == Removed:
+		if err := p.finishRemoval(t); err != nil { // a backup may have brought something of it back
+			l.refuse(&brokerv1.StoreRef{Workspace: t.workspace}, brokerv1.StoreRefusal_CODE_UNAVAILABLE)
+			return
+		}
+		fallthrough
 	case e.State == 0:
 		if _, err := os.Lstat(p.folder(t.workspace)); err == nil {
 			fail(fmt.Errorf("%w: there is a folder for the workspace, but no enrolment (pool store adopt)", ErrConflict))
 			return
 		}
-		e, err := p.c.Register.Reserve(t.workspace, app)
+		e, err := p.c.Register.Reserve(t.workspace, app, after)
 		if err != nil {
 			fail(err)
 			return
@@ -159,7 +166,7 @@ func (p *Pool) enrol(l *link, t *member, app string) {
 		p.set(t, func() { t.entry = e })
 	}
 	if err := p.offer(l, t); errors.Is(err, errDropped) {
-		p.enrol(l, t, app) // anew, and a new enrolment is never found dropped
+		p.enrol(l, t, app, after) // anew, and a new enrolment is never found dropped
 	} else if err != nil {
 		fail(err)
 	}
@@ -189,7 +196,8 @@ func (p *Pool) bind(l *link, t *member, m *brokerv1.StoreBinding) {
 		p.answerRemoved(l, t)
 		return
 	}
-	isNew := p.read(t).State == Reserved
+	again := p.read(t).State == Reserved
+	p.set(t, func() { again = again || t.repin })
 	if err := p.takeBinding(t, m); errors.Is(err, errBinding) {
 		p.c.Log.Warn("pool: a binding that isn't this store's is ignored", "workspace", t.workspace, "err", err)
 		return
@@ -198,7 +206,7 @@ func (p *Pool) bind(l *link, t *member, m *brokerv1.StoreBinding) {
 		p.answerRefusal(l, t, refusal(err))
 		return
 	}
-	if isNew {
+	if again {
 		p.present(l, t)
 	}
 }
@@ -238,6 +246,9 @@ func (p *Pool) open(ctx context.Context, t *member, create bool) error {
 
 // present says what there is for a workspace: that its store is removed, an offer that has no binding yet, or where it stands.
 func (p *Pool) present(l *link, t *member) {
+	if err := p.dropFormerKeys(t); err != nil {
+		p.trouble(t, err)
+	}
 	switch e := p.read(t); e.State {
 	case Removing, Removed:
 		p.answerRemoved(l, t)
@@ -257,7 +268,9 @@ func (p *Pool) standing(l *link, t *member) error {
 	if err := p.open(l.ctx, t, false); err != nil {
 		return err
 	}
-	if t.files.certs.Expired() { // the pool's own connection is up already, and a repeated offer brings a new one
+	var repin bool
+	p.set(t, func() { repin = t.repin })
+	if repin || t.files.certs.Expired() { // the pool's own connection is up already, and a repeated offer brings a new one
 		if err := p.offer(l, t); err != nil {
 			return err
 		}
@@ -382,9 +395,16 @@ func (p *Pool) word(l *link, t *member, n uint64, list poolwire.List, digest []b
 func (p *Pool) wire(t *member) error {
 	f := t.files
 	r, err := p.c.Open(p.lifetime(), &Opened{Workspace: t.workspace, Dir: p.folder(t.workspace), Group: f.group, TrustBundle: f.bundle, Identity: f.id,
-		Certificates: f.certs, Store: t.st, Permit: func(ctx context.Context) ([]byte, error) { return p.waitPermit(ctx, t) }})
+		Certificates: f.certs, Store: t.st, Repin: f.repin, Permit: func(ctx context.Context) ([]byte, error) { return p.waitPermit(ctx, t) }})
 	if err != nil {
 		return err
+	}
+	if f.repin {
+		if err := writeJSON(filepath.Join(p.folder(t.workspace), bindingFile), bindingNote{V: 1, Group: f.group, TrustBundle: f.bundle}); err != nil {
+			r.Close()
+			return err
+		}
+		f.repin = false
 	}
 	t.runner = r
 	return nil
@@ -510,6 +530,15 @@ func (p *Pool) destroyKeys(e Entry) error {
 	return nil
 }
 
+// dropFormerKeys destroys what a backup of the key backend brought back of the stores that the workspace had before.
+func (p *Pool) dropFormerKeys(t *member) error {
+	former, err := p.c.Register.Former(t.workspace)
+	for _, e := range former {
+		err = errors.Join(err, p.destroyKeys(e))
+	}
+	return err
+}
+
 func (p *Pool) hasKeys(space keywrap.WorkspaceID) bool {
 	return len(p.keys.Versions(space, keywrap.PurposeCredential)) > 0 || len(p.keys.Versions(space, keywrap.PurposeMAC)) > 0
 }
@@ -534,4 +563,5 @@ type files struct {
 	group  string // "" without a binding
 	bundle []byte
 	certs  *tunnel.Certificates
+	repin  bool // the store takes the bundle over when it opens
 }

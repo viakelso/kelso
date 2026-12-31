@@ -1,0 +1,29 @@
+{
+  "args": {
+    "name": "site",
+    "owner": "kelso-test"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "give either since or resume"
+  },
+  "input": {
+    "name": "site",
+    "owner": "kelso-test"
+  },
+  "op": "github.repo.activity.list@1",
+  "requests": [],
+  "summary": "Read everything written in kelso-test/site since –",
+  "targets": {
+    "name": [
+      "site"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/site"
+    ]
+  }
+}

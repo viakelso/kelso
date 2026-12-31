@@ -2,6 +2,7 @@ package storetest
 
 import (
 	"context"
+	"github.com/jackc/pgx/v5"
 	"io/fs"
 	"strings"
 	"testing"
@@ -277,4 +278,68 @@ func CrowdAccesses(t testing.TB, db *testkit.DB, access string, n int) {
 	t.Helper()
 	exec(t, db, `INSERT INTO token_families SELECT (jsonb_populate_record(f, jsonb_build_object('id', 'fam_' || lpad(g::text, 26, '0')))).*
 		FROM token_families f, generate_series(1, $2::int) g WHERE f.id = $1`, access, n)
+}
+
+// LivingFamilies counts the families of an access that nobody revoked, itself among them.
+func LivingFamilies(t testing.TB, db *testkit.DB, access string) (n int) {
+	t.Helper()
+	if err := db.Admin.QueryRow(t.Context(), `WITH RECURSIVE tree AS (
+			SELECT id FROM token_families WHERE id = $1
+			UNION ALL SELECT f.id FROM token_families f JOIN tree ON f.parent_family_id = tree.id)
+		SELECT count(*) FROM token_families WHERE id IN (SELECT id FROM tree) AND revoked_at IS NULL`, access).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// HoldAccess locks an access. free fails the test unless something waits for it that holds none of what hangs on it.
+func HoldAccess(t testing.TB, db *testkit.DB, access string) (free func()) {
+	t.Helper()
+	tx := begin(t, db)
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM token_families WHERE id = $1 FOR UPDATE`, access); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		waitForLock(t, db)
+		if _, err := tx.Exec(t.Context(), `SELECT 1 FROM token_families WHERE parent_family_id = $1 FOR UPDATE NOWAIT`, access); err != nil {
+			t.Errorf("it holds what hangs on the access before the access itself: %v", err)
+		}
+		if err := tx.Rollback(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// DeadlockWith locks what hangs on an access. meet waits until something else has locked the access and waits for that, and asks for
+// the access too: Postgres ends the other one.
+func DeadlockWith(t testing.TB, db *testkit.DB, access string) (meet func()) {
+	t.Helper()
+	tx := begin(t, db)
+	for _, sql := range []string{`SET LOCAL deadlock_timeout = '1min'`,
+		`SELECT 1 FROM token_families WHERE parent_family_id = '` + access + `' FOR UPDATE`} {
+		if _, err := tx.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func() {
+		t.Helper()
+		waitForLock(t, db)
+		if _, err := tx.Exec(t.Context(), `SELECT 1 FROM token_families WHERE id = $1 FOR UPDATE`, access); err != nil {
+			t.Errorf("the other one was to be ended: %v", err)
+		}
+		if err := tx.Rollback(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func begin(t testing.TB, db *testkit.DB) pgx.Tx {
+	t.Helper()
+	tx, err := db.Admin.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	return tx
 }

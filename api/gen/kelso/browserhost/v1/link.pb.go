@@ -2415,7 +2415,9 @@ func (x *Limits) GetControl() uint32 {
 // 15 seconds, is Refused with REASON_VIEWER. A viewer that is registered and alive gets a new stream with a later Open:
 // after a higher Want of the same session was reached, as when control moves, its lease goes on and the worker asks about it
 // for the new number. Its older stream closes. A stream or an answer for an older number stays invalid. A viewer id that
-// was registered for another profile or session, or has ended, is refused: an ended viewer stays ended.
+// was registered for another profile or session, or has ended, is refused: an ended viewer stays ended. The gateway never
+// uses a viewer id again, so that this holds also after the worker has forgotten it: once its session's browser is gone,
+// and in a restart.
 type Open struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// New for every Open on this Connect, and rising. The worker ignores one it has seen.

@@ -83,8 +83,7 @@ type mcpAuth struct {
 
 // ownMCPSlot reports whether slot is the manifest's MCP server's own slot (not the connection's own sign-in).
 func ownMCPSlot(m manifest.Manifest, slot string) bool {
-	s := m.MCPSignInSlot()
-	return s != "" && s == slot && s != brokerlocal.SlotDefault && s != brokerlocal.SlotApp && s != brokerlocal.SlotOAuth
+	return slot != "" && m.MCPTokenSlot() == slot
 }
 
 // mcpFences are the fences the endpoints of an MCP server's sign-in must lie in.
@@ -104,7 +103,7 @@ func (m *Manager) record(con, slot string) (brokerlocal.ConnectionRecord, *state
 		return rec, nil, refusal(grant.RefusalStoreUnavailable, "")
 	case !ok:
 		return rec, nil, refusal(grant.RefusalConnectionUnknown, "")
-	case slot == brokerlocal.SlotApp || slot == brokerlocal.SlotOAuth || !slices.Contains(rec.Slots, slot):
+	case brokerlocal.IsAppSlot(slot) || slot == brokerlocal.SlotOAuth || !slices.Contains(rec.Slots, slot):
 		return rec, nil, refusal(grant.RefusalRequestMismatch, "slot")
 	case rec.Status != brokerlocal.StatusActive:
 		return rec, nil, refusal(grant.RefusalCeilingDenied, "connection disabled")
@@ -134,7 +133,7 @@ func (m *Manager) beginMCP(ctx context.Context, rec brokerlocal.ConnectionRecord
 	appClient, appID := srv.Client == manifest.MCPClientApp, ""
 	if appClient {
 		var ok bool
-		if appID, ok, err = m.appClientID(rec); err != nil {
+		if appID, ok, err = m.appClientID(rec, slot); err != nil {
 			return Begun{}, err
 		} else if !ok {
 			return Begun{}, refusal(grant.RefusalChangeRequired, "the MCP server's sign-in uses the connection's OAuth app, and the app slot holds none")
@@ -279,7 +278,7 @@ func (m *Manager) clientRequest(ctx context.Context, rec brokerlocal.ConnectionR
 	}
 	a := app{id: cl.ID, cred: store.Credential{Kind: store.KindOAuth2, Secret: store.NewSecret(cl.Secret)}} // the server's own client
 	if cl.App {
-		if a, err = m.app(ctx, rec); err != nil {
+		if a, err = m.app(ctx, rec, slot); err != nil {
 			return issued{}, err
 		}
 		defer a.cred.Secret.Clear()

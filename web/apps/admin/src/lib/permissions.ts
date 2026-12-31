@@ -469,6 +469,14 @@ export const text = {
     keeps: (labels: string[]) =>
       `Not for ${labels.length === 1 ? "this personal connection of another member, which keeps the settings it has until its owner follows" : "these personal connections of other members, which keep the settings they have until their owner follows"} the workspace again: ${labels.join(", ")}`,
     keepsLabel: "Stays as it is",
+    reached: {
+      label: "Can use it at once",
+      names: (names: string) => `${names}, within what each of them was given.`,
+      none: "None of your agents or apps that this page knows of.",
+      unread: "Your signed-in agents and apps couldn't be read. It holds for all of them.",
+      unknown: "This page can't tell which of your agents and apps can use the change.",
+      others: "Other members' agents and apps can use it too, within what they were given. They aren't named here.",
+    },
     tightens: "This only tightens what agents may do: it saves at once.",
     advanced: "Advanced",
     advancedHint: "Per service, how far Allowed reaches, who confirms, risky actions in a group",

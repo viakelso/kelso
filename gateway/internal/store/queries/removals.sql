@@ -16,8 +16,12 @@ SELECT EXISTS (SELECT 1 FROM workspace_fences WHERE workspace_id = @workspace_id
 SELECT log_after, clock_timestamp()::timestamptz AS now FROM workspace_fences WHERE workspace_id = @workspace_id;
 
 -- name: RemovalRevokeFamilies :execrows
-UPDATE token_families SET revoked_at = @now::timestamptz, revoked_reason = 'workspace_deleted'
-WHERE workspace_id = @workspace_id AND revoked_at IS NULL;
+UPDATE token_families tf SET revoked_at = @now::timestamptz, revoked_reason = 'workspace_deleted'
+WHERE tf.workspace_id = @workspace_id AND tf.id IN (
+  SELECT f.id FROM token_families f
+  WHERE f.workspace_id = @workspace_id AND f.revoked_at IS NULL
+  ORDER BY f.depth, f.id
+  FOR NO KEY UPDATE);
 
 -- name: RemovalRevokePATs :execrows
 UPDATE pats SET revoked_at = @now::timestamptz WHERE workspace_id = @workspace_id AND revoked_at IS NULL;

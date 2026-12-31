@@ -3013,8 +3013,11 @@ type CredentialResult struct {
 	// Whether account_id is the account's own (CredentialSlotState.account_id_steady).
 	AccountIdSteady *bool  `protobuf:"varint,17,opt,name=account_id_steady,json=accountIdSteady,proto3,oneof" json:"account_id_steady,omitempty"`
 	Variant         string `protobuf:"bytes,18,opt,name=variant,proto3" json:"variant,omitempty"` // oauth.begin: the manifest's OAuth variant that runs; empty for an MCP server's own sign-in
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// destroy: the number of the newer sign-in that the slot still holds, 0 when it holds none. The order didn't reach it: a
+	// gateway that didn't number it since the order orders again, up to this number.
+	Newer         uint64 `protobuf:"varint,19,opt,name=newer,proto3" json:"newer,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CredentialResult) Reset() {
@@ -3173,6 +3176,13 @@ func (x *CredentialResult) GetVariant() string {
 	return ""
 }
 
+func (x *CredentialResult) GetNewer() uint64 {
+	if x != nil {
+		return x.Newer
+	}
+	return 0
+}
+
 type ExecResult struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	ExecId     string                 `protobuf:"bytes,1,opt,name=exec_id,json=execId,proto3" json:"exec_id,omitempty"`
@@ -3189,6 +3199,8 @@ type ExecResult struct {
 	Stream bool `protobuf:"varint,8,opt,name=stream,proto3" json:"stream,omitempty"`
 	// With status REFUSED and refusal "rate_limited", how long until the request
 	// would fit the budget that refused it, in milliseconds; 0 when unknown. The gateway answers it as retry_after.
+	// With status FAILED and refusal "upstream_error" of an MCP action: the server answered 429, and how long it asks to
+	// wait (a minute when it doesn't say); 0 for any other failure.
 	RetryAfterMs uint32        `protobuf:"varint,9,opt,name=retry_after_ms,json=retryAfterMs,proto3" json:"retry_after_ms,omitempty"`
 	Mail         *MailResponse `protobuf:"bytes,10,opt,name=mail,proto3" json:"mail,omitempty"` // a mail action's answer (ADR-0060)
 	// With status REFUSED and refusal "endpoint_unreachable" (a credential action's identity probe, or a mail verb
@@ -5312,7 +5324,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\toauth_iss\x18\b \x01(\tR\boauthIss\x12\x1e\n" +
 	"\n" +
 	"generation\x18\t \x01(\x04R\n" +
-	"generation\"\x91\x05\n" +
+	"generation\"\xa7\x05\n" +
 	"\x10CredentialResult\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12#\n" +
@@ -5336,7 +5348,8 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"accountWas\x12-\n" +
 	"\x13account_acts_as_was\x18\x10 \x01(\tR\x10accountActsAsWas\x12/\n" +
 	"\x11account_id_steady\x18\x11 \x01(\bH\x00R\x0faccountIdSteady\x88\x01\x01\x12\x18\n" +
-	"\avariant\x18\x12 \x01(\tR\avariantB\x14\n" +
+	"\avariant\x18\x12 \x01(\tR\avariant\x12\x14\n" +
+	"\x05newer\x18\x13 \x01(\x04R\x05newerB\x14\n" +
 	"\x12_account_id_steady\"\xdb\x04\n" +
 	"\n" +
 	"ExecResult\x12\x17\n" +

@@ -593,11 +593,23 @@ func poolRemoveCredential(ctx context.Context, h *poolHost, raw json.RawMessage)
 	return "removed the damaged credential of " + in.Connection + ", slot " + in.Slot, nil
 }
 
+type poolRepinArgs struct {
+	GatewayIdentity string `json:"gateway_identity,omitempty"`
+	GrantKeys       bool   `json:"grant_keys,omitempty"`
+}
+
 // poolRepin is `trust repin` for a pool: it and all its stores have the same gateway.
 func poolRepin(_ context.Context, h *poolHost, raw json.RawMessage) (any, error) {
-	var in trustRepinArgs
+	var in poolRepinArgs
 	if err := decode(raw, &in); err != nil {
 		return nil, err
+	}
+	if in.GrantKeys {
+		if h.pool == nil {
+			return nil, errors.New("--grant-keys needs the running pool (kelso-broker pool run)")
+		}
+		return fmt.Sprintf("%d stores take the gateway's present grant keys at the pool's next connection, which begins now. "+
+			"If the pool ends before that, run this again", h.pool.RepinKeys()), nil
 	}
 	gid, err := parseGID(in.GatewayIdentity)
 	if err != nil {
@@ -636,6 +648,8 @@ One process that holds the stores of many workspaces. Its folder is its own: a b
                                              lost or damaged: what it held is given up for good
   store remove-credential WORKSPACE --connection ID [--slot S]     remove a damaged credential
   repin --gateway-identity kelso-gw:…        trust another gateway identity, for the pool and all its stores
+  repin --grant-keys                         have every store trust the grant keys that the gateway has now, when
+                                             they refuse every call because a key was revoked while the pool was off
 
 A store's folder, stores/WORKSPACE, takes the commands of a broker while the pool runs: kelso-broker --state-dir … connection list
 `
@@ -747,10 +761,14 @@ func poolCommand(ctx context.Context, dir string, args []string, e *env) error {
 		in.Workspace = workspace
 		return call("pool.remove-credential", in)
 	case "repin":
-		var in trustRepinArgs
+		var in poolRepinArgs
 		fs.StringVar(&in.GatewayIdentity, "gateway-identity", "", "the gateway identity to pin, kelso-gw:…")
+		fs.BoolVar(&in.GrantKeys, "grant-keys", false, "have every store trust the grant keys that the gateway has now")
 		if _, err := parse(fs, rest, false); err != nil {
 			return err
+		}
+		if (in.GatewayIdentity != "") == in.GrantKeys {
+			return usagef("pool repin: choose --gateway-identity or --grant-keys")
 		}
 		return call("pool.repin", in)
 	}

@@ -33,6 +33,7 @@ func TestKelsoTokens(t *testing.T) {
 func TestKelsoAccessTokens(t *testing.T) {
 	const gw = "https://gw.example"
 	own, theirs := canary.JWT("own", "at+jwt", gw), canary.JWT("theirs", "at+jwt", "https://idp.example")
+	app := canary.JWT("own", "kelso-app+jwt", gw)             // a managing app's
 	other := canary.JWT("own", "JWT", gw)                     // no access token, but this gateway's
 	kid := canary.JWT("at+jwt", "JWT", "https://idp.example") // the words, and no access token
 	idToken := canary.JWT("theirs", "JWT", "https://idp.example")
@@ -42,7 +43,7 @@ func TestKelsoAccessTokens(t *testing.T) {
 	}{
 		{own, gw, true}, {own, gw + "/", true}, {other, gw, true}, {theirs, gw, false}, {idToken, gw, false},
 		{own, "https://gw.example.evil.example", false},
-		{own, "", true}, {theirs, "", true}, {idToken, "", false}, {kid, "", false},
+		{app, gw, true}, {app, "", true}, {own, "", true}, {theirs, "", true}, {idToken, "", false}, {kid, "", false},
 	} {
 		for _, around := range [][2]string{{"", ""}, {"Bearer ", ", then"}, {`<a href="https://x.example/?t=`, `">`}, {"x", ""}, {"xy_", ""},
 			{"xyz", ""}, {"eyJaaaaaaaa.", ""}, {"eyJaaaaaaaa.eyJaaaaaaaa.", ""}, {theirs[:len(theirs)-70] + ".", ".more"}} {

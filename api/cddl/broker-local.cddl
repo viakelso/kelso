@@ -37,7 +37,7 @@ broker-settings = { v: 1, creation_cap: ceiling, max_inflight: uint }
 ; whose group is not a broker group id.
 group-config = { v: 1, group: tstr }         ; group: "bgr_…"
 
-; The plaintext of a CREDENTIAL proposal for slot "app" (06 OAuth apps): the OAuth app's client id and secret,
+; The plaintext of a CREDENTIAL proposal for slot "app" or "mcp_app" (06 OAuth apps): the OAuth app's client id and secret,
 ; sealed together so the gateway can't pair the secret with another client id. A token slot's plaintext is the bare
 ; secret. Go: pkg/brokerlocal AppCredential.
 app-credential = {

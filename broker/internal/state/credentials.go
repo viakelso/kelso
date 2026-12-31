@@ -176,10 +176,10 @@ func (s *State) commit(ctx context.Context, c Commit) (Committed, error) {
 	} else if *c.Expect != version {
 		return Committed{}, versionConflict()
 	}
-	if c.Slot == brokerlocal.SlotApp || c.Kind == store.KindApp {
+	if brokerlocal.IsAppSlot(c.Slot) || c.Kind == store.KindApp {
 		// The OAuth app's client id and secret: set on the broker host, or sealed to this broker over the tunnel
 		// (06 OAuth apps). It has no identity probe; the account is probed when a user signs in with the app.
-		if c.Slot != brokerlocal.SlotApp || c.Kind != store.KindApp || c.ClientID == "" {
+		if !brokerlocal.IsAppSlot(c.Slot) || c.Kind != store.KindApp || c.ClientID == "" {
 			return Committed{}, refuse(brokerlocal.CodeInvalidObject, "app credential")
 		}
 		// An app the local operator set on the host stays theirs: over the tunnel a gateway could otherwise swap in
@@ -234,7 +234,7 @@ func (s *State) commit(ctx context.Context, c Commit) (Committed, error) {
 // token). The service's API doesn't take that credential, and it wasn't entered for the API's servers, so no identity
 // probe runs with it and it binds no pin (manifest.PinChecked).
 func ownMCPSlot(m manifest.Manifest, slot string) bool {
-	return m.MCPSignInSlot() == slot && slot != brokerlocal.SlotDefault
+	return slot != "" && m.MCPTokenSlot() == slot
 }
 
 func versionConflict() *ChangeError {
@@ -272,7 +272,7 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 	// Whose credential it is. In a pool, one in a slot that names no account counts as the connection's account's, whose
 	// limits, lock and other connections it would pass by otherwise.
 	id := acct.ID
-	if id == "" && s.st.Managed() && c.Slot != brokerlocal.SlotApp {
+	if id == "" && s.st.Managed() && !brokerlocal.IsAppSlot(c.Slot) {
 		id = rec.Account
 	}
 	pool := s.st.Managed() && id != ""
@@ -307,7 +307,7 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 		Servers: rec.Servers(c.Slot, s.files(rec)), Generation: c.Generation, App: c.App, Consents: consents}, expect, func(tx *store.Tx, put func() error) error {
 		record, was, actsAsWas = nil, "", "" // it may run again
 		cur, ok, err := tx.Record(rec.ID)
-		if err == nil && ok && s.st.Managed() && acct.ID == "" && c.Slot != brokerlocal.SlotApp && c.Source != SourceLocal && cur.Account == "" {
+		if err == nil && ok && s.st.Managed() && acct.ID == "" && !brokerlocal.IsAppSlot(c.Slot) && c.Source != SourceLocal && cur.Account == "" {
 			// Nothing says whose credential it is, so no limit of its account would hold.
 			return refuse(brokerlocal.CodeAccountProbeFailed, "this slot names no account: sign in to the connection's account first")
 		}
@@ -549,10 +549,11 @@ func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.C
 	slot := slotOf(g.Act.Slot)
 	switch a.GetOp() {
 	case OpDestroy:
-		if err := s.destroy(ctx, g.Con, slot, a.GetGeneration()); err != nil {
+		newer, err := s.destroy(ctx, g.Con, slot, a.GetGeneration())
+		if err != nil {
 			return nil, credentialRefusal(err)
 		}
-		return &brokerv1.CredentialResult{Generation: a.GetGeneration()}, nil
+		return &brokerv1.CredentialResult{Generation: a.GetGeneration(), Newer: newer}, nil
 	case OpPut, OpRotate:
 		// put and rotate are the same operation (set the slot from the held change, whether or not it holds a
 		// credential); the gateway names whichever its flow calls it. A connection locked since the change was held
@@ -580,7 +581,7 @@ func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.C
 			s.reportCredential(c, Committed{}, refuse(brokerlocal.CodeSealMismatch, ""))
 			return nil, &grant.Error{Code: grant.RefusalSealMismatch}
 		}
-		if slot == brokerlocal.SlotApp {
+		if brokerlocal.IsAppSlot(slot) {
 			a, err := brokerlocal.DecodeAppCredential(secret)
 			clear(secret)
 			if err != nil {
@@ -652,7 +653,7 @@ func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.C
 // storedBefore is the answer to a change that is repeated after its credential was stored: that credential, as a check sees it.
 // A check that fails now doesn't undo it, so then the answer is what the store knows.
 func (s *State) storedBefore(ctx context.Context, con, slot string) (Committed, error) {
-	if slot != brokerlocal.SlotApp {
+	if !brokerlocal.IsAppSlot(slot) {
 		if res, err := s.Check(ctx, con, slot); err == nil {
 			return res, nil
 		}
@@ -765,7 +766,7 @@ func (s *State) Check(ctx context.Context, con, slot string) (Committed, error) 
 	if !ok {
 		return Committed{}, refuse(grant.RefusalConnectionUnknown, "")
 	}
-	if slot == brokerlocal.SlotApp {
+	if brokerlocal.IsAppSlot(slot) {
 		return Committed{}, refuse(brokerlocal.CodeAppSecretLocalOnly, "")
 	}
 	if !slices.Contains(rec.Slots, slot) {

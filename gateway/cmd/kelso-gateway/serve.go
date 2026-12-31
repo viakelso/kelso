@@ -651,10 +651,14 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	confirmer.c = conf
+	managing, err := managed.New(managed.Config{Identity: g.idn, Home: cfg.Workspace, Connectors: connectorIDs(srcs), Clock: clock, Log: log})
+	if err != nil {
+		return err
+	}
 	tok, err := tokens.New(tokens.Config{Issuer: cfg.Origin, Clients: clients, TopMaxTTL: f.adminSessionMax,
 		DeviceRequests: f.limits.deviceRequests, AccessTTL: f.accessTTL},
 		tokens.Deps{Store: st, Keys: km, Clock: clock, Audit: alog, StepUp: stepUp,
-			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Managed: g.live, Locators: g.idn, Log: log})
+			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Managed: g.live, ManagingApps: managing, Locators: g.idn, Log: log})
 	if err != nil {
 		return err
 	}
@@ -930,6 +934,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access, Used: tok.Used,
+		Managing: tok, ManagingApps: managing,
 		Upstream: up, UpstreamSignIn: an,
 		Confirmations: conf, UpstreamConfirm: conf.Complete,
 		ConfirmSettings:  conf,
@@ -1539,6 +1544,9 @@ func (s grantSigner) GrantSigner(ctx context.Context, wsp core.WorkspaceID, by c
 		return nil, errors.New("a grant for another workspace than its principal's")
 	}
 	may := func(ctx context.Context) error {
+		if core.IsDestroying(ctx) {
+			return nil
+		}
 		if wsp != s.home {
 			if err := s.may(ctx, by); err != nil {
 				return err

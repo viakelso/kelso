@@ -306,6 +306,10 @@ grants; it only keeps an order from another workspace or broker out. A broker th
 order, and so does the store of an ordinary workspace in a pool. Such a broker's keys are out of reach of a pool's store,
 and no command opens a pool's store yet.
 
+Built so far of the app's own access: a token for the management routes, of a type that no other route takes. A stolen one
+is of no use without the key of its DPoP proofs, ends after 5 minutes, and ends at once when the app is stopped or the
+**manage** key it came from is retired. All it opens yet is the list of the app's keys and retiring them.
+
 ### Compromised broker
 
 *The attacker controls one broker host.*
@@ -317,6 +321,9 @@ and no command opens a pool's store yet.
   and its stores' tunnels, but not an ordinary broker that was paired in another workspace with the same key: that one is
   revoked there. A copy of the pool's folder is as good as the pool, as a broker's is: its expired certificate still renews itself.
   The gateway lets in only the one that connected last and logs each such renewal, and revoking the pool ends both.
+  With `pool repin --grant-keys` the pool's host has every store trust the grant keys that the gateway has at that moment. Whoever
+  has the gateway's identity key then too can give all of them keys of their own, so that key is replaced first. The gateway can't
+  start this itself.
 - **Limits by design:** keep groups small (one per network or person); scope service tokens narrowly at the
   service; prefer short-lived OAuth over long-lived PATs; broker store KEK in OS keychain, TPM or KMS rather than
   a file where possible ([11](11-data-model-and-keys.md#key-hierarchy)).

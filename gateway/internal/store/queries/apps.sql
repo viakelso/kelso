@@ -121,8 +121,12 @@ SET constraints = jsonb_set(f.constraints, '{connections}', to_jsonb(c.connectio
     constraints_version = f.constraints_version + 1
 FROM app_consents c
 WHERE c.workspace_id = @workspace_id AND c.user_id = @user_id AND c.app_id = @app_id
-  AND f.workspace_id = c.workspace_id AND f.app_id = c.app_id AND f.root_principal_id = c.user_id
-  AND f.revoked_at IS NULL AND f.constraints -> 'connections' IS DISTINCT FROM to_jsonb(c.connections);
+  AND f.workspace_id = c.workspace_id AND f.id IN (
+    SELECT a.id FROM token_families a
+    WHERE a.workspace_id = @workspace_id AND a.app_id = @app_id AND a.root_principal_id = @user_id AND a.revoked_at IS NULL
+    ORDER BY a.depth, a.id
+    FOR NO KEY UPDATE)
+  AND f.constraints -> 'connections' IS DISTINCT FROM to_jsonb(c.connections);
 
 -- name: AppGetConsent :one
 SELECT * FROM app_consents WHERE workspace_id = @workspace_id AND user_id = @user_id AND app_id = @app_id;
@@ -168,9 +172,14 @@ WITH RECURSIVE tree AS (
   FROM token_families f
   JOIN tree t ON f.parent_family_id = t.id
   WHERE f.workspace_id = @workspace_id AND t.hop < 16
+), locked AS (
+  SELECT tf.id FROM token_families tf
+  WHERE tf.workspace_id = @workspace_id AND tf.id IN (SELECT tree.id FROM tree) AND tf.revoked_at IS NULL
+  ORDER BY tf.depth, tf.id
+  FOR NO KEY UPDATE
 )
 UPDATE token_families tf SET revoked_at = @revoked_at, revoked_reason = @reason
-WHERE tf.workspace_id = @workspace_id AND tf.id IN (SELECT tree.id FROM tree) AND tf.revoked_at IS NULL
+WHERE tf.workspace_id = @workspace_id AND tf.id IN (SELECT locked.id FROM locked)
 RETURNING tf.id;
 
 -- name: AppIssuedTo :one

@@ -557,7 +557,8 @@ the event in the subscriber's queue while the source is healthy.
   start-up isn't reserved twice: a new shared bucket starts full (one poll of every source on it) less that shortfall, an
   existing one is charged it. A connection that leaves the app goes by its own budget alone. The app that a stream named is
   that of the stream's token: it holds when only the token for the calls is replaced, and with a new stream token the
-  connection has left the app until the new stream names one. The broker tells the gateway (`BudgetShare`,
+  connection has left the app until the new stream names one. If the two tokens are of different apps, the calls are counted
+  in the budget of the stream's app, so the polls and background work of that app's other connections may run later. The broker tells the gateway (`BudgetShare`,
   [Batches over the tunnel](#batches-over-the-tunnel)) with an opaque key, so the gateway admits and reports against
   the same budget.
 - **Admission, so caps hold.** A rate group declares its rate and the assumption behind it (the service's documented
@@ -984,6 +985,7 @@ kelso that changes how ids are made (the changelog names it).
 | `atlassian.jira.issue` | result | `atlassian.jira.issue.get` | `/updated` | `time` | milliseconds; the offset is the account's time zone, so compare instants |
 | `github.issue` | event | `github.issue.changed` | `/updated_at` | `time` | whole seconds; comments and labels move it too |
 | `github.issue` | result | `github.issue.get`, `github.issue.parent.get` | `/updated_at` | `time` | whole seconds; comments and labels move it too |
+| `github.issue` | result | `github.repo.activity.list` | `/version` | `time` | whole seconds; also for pull requests, comments and review comments, each under its own `type`. A review has none |
 | `github.notification` | event | `github.notification.received` | `/updated_at` | `time` | whole seconds; the thread's last update |
 | `github.pull` | event | `github.pull.changed` | `/updated_at` | `time` | whole seconds; comments and labels move it too |
 | `github.pull` | result | `github.pull.get` | `/updated_at` | `time` | whole seconds; comments and labels move it too |
@@ -1147,7 +1149,9 @@ first untrusted comment, and push users to turn the protection off. So ([ADR-003
   so it can't be named; what it holds then counts for every other item of the same result, whose references carry its
   taint. That only ever raises.
   Each read op declares its item identity in the manifest
-  (the item type, fully qualified as `<connector>.<noun>`, a pointer to the items and one to the id); a watch kind
+  (the item type, fully qualified as `<connector>.<noun>`, a pointer to the items and one to the id, and for a read of
+  items of several types `type_at`, a pointer to an item's own; one whose type isn't one of the connector's has no
+  reference); a watch kind
   that reuses the op locates its items with the same id pointer and carries the same type in `subject.type`, so an
   item read through an op and the same item in an event have one reference. For a downloaded file the reference is its
   **handle** (`fh_…`, [25](25-files.md#taint)). The gateway creates a child of the app's

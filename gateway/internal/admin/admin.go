@@ -53,6 +53,15 @@ type Hub interface {
 	Management(wsp core.WorkspaceID, brk core.BrokerID) (tunnelhub.Management, bool)
 	// ConsumerProtocol returns a connected broker's Hello.consumer_protocol, 0 for one that isn't connected.
 	ConsumerProtocol(wsp core.WorkspaceID, brk core.BrokerID) uint32
+	// SignInBegins comes before a broker is sent a credential for a slot, or begins a sign-in there, and SignInNumbered before
+	// anybody hears of its answer (37 Destroying a credential).
+	SignInBegins(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con, slot string) (core.SignInStart, error)
+	SignInNumbered(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con, slot string, began *core.SignInStart, number uint64) error
+	// SignInRefused says of one that began that the broker has nothing of it.
+	SignInRefused(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con, slot string, began core.SignInStart) error
+	// Orders are the orders to destroy credentials in the workspace's store, and OrderConfirmed notes that it carried one out.
+	Orders(ctx context.Context, wsp core.WorkspaceID) (tunnelhub.StoreOrders, error)
+	OrderConfirmed(ctx context.Context, wsp core.WorkspaceID, of tunnelhub.StoreOrders, o tunnelhub.Order, newer uint64) (bool, error)
 }
 
 // AppRules are the grant rules of users' consents to apps (27 Connection grant rules for apps).
@@ -223,6 +232,11 @@ func (a *Admin) caller(ctx context.Context) (core.Principal, error) {
 
 // audit appends an admin entry in the caller's transaction.
 func (a *Admin) audit(ctx context.Context, q *store.Queries, event string, by core.PrincipalID, fields map[string]any) error {
+	return a.auditIn(ctx, q, a.cfg.Workspace, event, by, fields)
+}
+
+// auditIn is audit in any workspace.
+func (a *Admin) auditIn(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, event string, by core.PrincipalID, fields map[string]any) error {
 	if a.cfg.Audit == nil {
 		return nil
 	}
@@ -231,7 +245,7 @@ func (a *Admin) audit(ctx context.Context, q *store.Queries, event string, by co
 		f = map[string]any{}
 	}
 	f["actor"] = string(by)
-	if err := a.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: a.cfg.Workspace, Kind: core.AuditAdmin, Event: event,
+	if err := a.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditAdmin, Event: event,
 		Time: a.now(), Fields: f}); err != nil {
 		return kelso.Wrap(problem.Internal, err, "")
 	}

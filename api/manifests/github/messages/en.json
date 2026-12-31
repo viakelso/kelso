@@ -131,6 +131,10 @@
     "label": "Upload release assets",
     "description": "Add files to a release that everyone who can read the repository can download."
   },
+  "github.repo.activity.list": {
+    "label": "Read a repository's activity",
+    "description": "Read everything written or changed in a repository since a time: issues, pull requests, comments and reviews."
+  },
   "github.repo.collaborator.permission": {
     "label": "Read collaborator permissions",
     "description": "Read whether a person may push to a repository, so the gateway can trust what collaborators write."

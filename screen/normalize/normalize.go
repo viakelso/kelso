@@ -324,6 +324,7 @@ func stripStage(src *mapped, f *Flags) *mapped {
 // iterator advances; the pieces are collected and all map to the input segment they came from.
 func nfkcStage(src *mapped) *mapped {
 	out := &mapped{b: make([]byte, 0, len(src.b)), lo: make([]int32, 0, len(src.b)), hi: make([]int32, 0, len(src.b))}
+	var n nfkc
 	for i := 0; i < len(src.b); {
 		// NFKC leaves ASCII as it is, but for the last character before another one, which that one may combine with.
 		j := i
@@ -339,17 +340,23 @@ func nfkcStage(src *mapped) *mapped {
 			i++
 		}
 		if j < i {
-			nfkc(out, src, j, i)
+			n.piece(out, src, j, i)
 		}
 	}
 	return out
 }
 
-// nfkc appends src bytes [from, to) in NFKC.
-func nfkc(out, src *mapped, from, to int) {
-	var it norm.Iter
+// nfkc is what the pieces of one text share: text that isn't English has one for nearly every word, and a new iterator
+// for each would cost more than normalising the word.
+type nfkc struct {
+	it      norm.Iter
+	pending []byte
+}
+
+// piece appends src bytes [from, to) in NFKC.
+func (n *nfkc) piece(out, src *mapped, from, to int) {
+	it, pending := &n.it, n.pending[:0]
 	it.Init(norm.NFKC, src.b[from:to])
-	var pending []byte
 	start := from
 	for !it.Done() {
 		pending = append(pending, it.Next()...)
@@ -367,6 +374,7 @@ func nfkc(out, src *mapped, from, to int) {
 		}
 		pending, start = pending[:0], b
 	}
+	n.pending = pending
 }
 
 // foldDigits folds decimal digits of other scripts (Arabic-Indic "٤٨٢٩١٣", Devanagari "४८२९१३", …) to ASCII, so a

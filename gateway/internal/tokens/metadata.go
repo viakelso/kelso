@@ -144,7 +144,7 @@ func (s *Service) Revoke(ctx context.Context, home core.WorkspaceID, token, _ st
 	// revoked by its refresh token (the agent's kelso logout), removes the agent (signOutAgent): neither lists as
 	// active any more. An access token proves only possession of one; its revocation ends the family alone.
 	const reason = "revoked by holder"
-	err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+	err := s.stop(ctx, wsp, func(q *store.Queries) error {
 		if _, err := s.revokeTree(ctx, q, wsp, fam, reason); err != nil {
 			return err
 		}

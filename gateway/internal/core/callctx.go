@@ -124,3 +124,15 @@ func WithEnding(ctx context.Context) context.Context {
 
 // IsEnding reports whether ctx ends a kept item (WithEnding).
 func IsEnding(ctx context.Context) bool { v, _ := ctx.Value(endingKey{}).(bool); return v }
+
+// destroyingKey marks an order to destroy a credential (admin.SendOrders).
+type destroyingKey struct{}
+
+// WithDestroying returns ctx marked as an order to destroy a credential in a broker pool's store. Only admin.SendOrders sets it. Such
+// an order gives nobody access, so it is signed for a stopped workspace and one that is being deleted too.
+func WithDestroying(ctx context.Context) context.Context {
+	return context.WithValue(ctx, destroyingKey{}, true)
+}
+
+// IsDestroying reports whether ctx is an order to destroy a credential (WithDestroying).
+func IsDestroying(ctx context.Context) bool { v, _ := ctx.Value(destroyingKey{}).(bool); return v }

@@ -176,6 +176,7 @@ type TokenResult struct {
 	Session         SessionID
 	AccessEnds      time.Time // when the access ends if nothing more happens; zero for never
 	DPoPNonce       string
+	History         string // only to a managing app: the database's history the answer was read from (37)
 }
 
 // AuthorizeRequest is the authorization request (GET /oauth2/authorize).

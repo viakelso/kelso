@@ -24,7 +24,7 @@ func (p *pollRun) doMail(ctx context.Context, r pollspec.Request, slot string) (
 	if p.mail == nil || r.Op != "" || r.First || r.URL != "" || r.Method != "" || r.Path != "" || len(r.Body) > 0 {
 		return pollspec.Response{}, unsent(grant.RefusalRouteMismatch)
 	}
-	if slot == brokerlocal.SlotApp || !slices.Contains(p.rec.Slots, slot) || !p.m.Manifest.IsMail() {
+	if brokerlocal.IsAppSlot(slot) || !slices.Contains(p.rec.Slots, slot) || !p.m.Manifest.IsMail() {
 		return pollspec.Response{}, unsent(grant.RefusalRouteMismatch)
 	}
 	op, ok := p.m.Router.Op(p.spec.Op)

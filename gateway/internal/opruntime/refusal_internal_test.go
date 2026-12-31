@@ -110,6 +110,22 @@ func TestUseNotPermitted(t *testing.T) {
 	}
 }
 
+// A service's limit on its MCP server is told as one, with the wait, and the runtime doesn't send the request again by itself.
+func TestMCPServerLimit(t *testing.T) {
+	r := &brokerv1.ExecResult{Status: brokerv1.ExecResult_FAILED, Refusal: grant.RefusalUpstreamError, RetryAfterMs: 1000}
+	var ke *kelso.Error
+	err := requestFailed(r)
+	if !errors.As(err, &ke) || ke.Code != problem.RateLimited || ke.RetryAfter != time.Second {
+		t.Errorf("%#v", err)
+	}
+	if _, again := (&runCtx{}).pace(err, 0, false, new(time.Duration), "x"); again {
+		t.Error("sent again")
+	}
+	if r.RetryAfterMs = 0; kelso.CodeOf(requestFailed(r)) != problem.Transient {
+		t.Error("another failure is no limit")
+	}
+}
+
 // Which refusals say that nothing was sent, in a plain request and in a call of an MCP server. A code that isn't listed
 // says nothing, and neither does a listed one with another status than refused.
 func TestSentNothing(t *testing.T) {

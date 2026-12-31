@@ -42,6 +42,8 @@ type Target struct {
 	Order func(t testing.TB, workspace, connection, slot string, upTo uint64) error
 	// Remove orders a managed workspace's store removed. It is an error for an ordinary one.
 	Remove func(t testing.TB, workspace string) error
+	// Again asks for another store for the workspace. It is an error while something may be left of the one it has.
+	Again func(t testing.TB, workspace string) error
 	// Restart stops the gateway, as a crash would, and starts it again on what it had stored.
 	Restart func(t testing.TB) Target
 }
@@ -76,6 +78,7 @@ func RunGateway(t *testing.T, start func(*testing.T) Target) {
 		"a long list travels in parts":                     longLists,
 		"an order during the catch-up is heard first":      orderMeanwhile,
 		"an ordinary store can't be removed":               ordinaryRemoval,
+		"a new store is enrolled once the old one is gone": nextStore,
 		"what was stored outlives a restart":               gatewayRestarts,
 		"a frame that is too large isn't read":             largeFrames,
 		"what is kept for a store has a limit":             fullStore,
@@ -643,13 +646,15 @@ func word(t *testing.T, tg Target) {
 		}
 		return digest
 	}
-	c.sendCaughtUp(s, expect(9, retired(conA, 5), retired(conB, 7)))
+	// The store may hold a sign-in under a number that the gateway didn't know, so the order covers all there are. The other
+	// slot was only reported.
+	c.sendCaughtUp(s, expect(9, retired(conA, 9), retired(conB, 7)))
 	c.permit(s)
 	// The store comes back from a backup, and what was confirmed counts no more: the keys may have come back too.
 	c.end()
 	c = tg.connect(t, k, cert)
 	c.sendStanding(s, poolwire.List{Highest: 1})
-	expect(9, retired(conA, 5), retired(conB, 7))
+	expect(9, retired(conA, 9), retired(conB, 7))
 }
 
 func ordinaryStore(t *testing.T, tg Target) {
@@ -784,6 +789,71 @@ func forgottenRemoval(t *testing.T, tg Target) {
 	tg.admits(t, "a removed store", false, s.keys, s.cert, permit)
 }
 
+func nextStore(t *testing.T, tg Target) {
+	c, k, cert := tg.pool(t)
+	s := tg.enrol(c, true)
+	workspace := s.ref.GetWorkspace()
+	const highest = 7
+	if err := tg.Order(t, workspace, conA, slot, highest); err != nil {
+		t.Fatal(err)
+	}
+	old := c.catchUp(s, poolwire.List{})
+	_ = tg.Again(t, workspace) // that it has one already may be no error, but changes nothing
+	tg.admits(t, "the store there is", true, s.keys, s.cert, old)
+	if err := tg.Remove(t, workspace); err != nil {
+		t.Fatal(err)
+	}
+	next(c, (*brokerv1.PoolGatewayFrame).GetRemove)
+	if err := tg.Again(t, workspace); err == nil {
+		t.Fatal("another store is asked for while the old one may still be there")
+	}
+	gone := func() {
+		c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Removed{Removed: &brokerv1.StoreRemoved{Store: s.ref}}})
+		c.sendOffer(c.offer(s, nil))
+		c.refused(brokerv1.StoreRefusal_CODE_REMOVED)
+	}
+	gone()
+	if err := tg.Again(t, workspace); err != nil {
+		t.Fatal(err)
+	}
+	asked := func() {
+		t.Helper()
+		if e := next(c, (*brokerv1.PoolGatewayFrame).GetEnrol); e.GetWorkspace() != workspace || e.GetApp() != s.app || e.GetAfter() != s.ref.GetEnrolmentId() {
+			t.Fatalf("asked for %v, want the store after %s", e, s.ref.GetEnrolmentId())
+		}
+	}
+	asked()
+	gone()                                             // also now, when none is bound
+	c.sendStanding(s, poolwire.List{Highest: highest}) // the pool is from a backup, in which the old one is still there
+	if r := next(c, (*brokerv1.PoolGatewayFrame).GetRemove); !same(r.GetStore(), s.ref) {
+		t.Fatalf("remove %v, want %v", r.GetStore(), s.ref)
+	}
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Removed{Removed: &brokerv1.StoreRemoved{Store: s.ref}}})
+	asked() // again: such a pool refused the first time
+	again := s
+	again.ref = &brokerv1.StoreRef{EnrolmentId: newID("enr_"), Workspace: workspace, BrokerId: s.ref.GetBrokerId()}
+	c.sendOffer(c.offer(again, nil))
+	c.refused(brokerv1.StoreRefusal_CODE_CONFLICT) // the old store's keys
+	n := newStore(t, workspace, s.app)
+	c.sendOffer(c.offer(n, nil))
+	n.cert = c.bound(n)
+	c.sendStanding(n, poolwire.List{})
+	word, digest := c.hear(n)
+	if word.Highest != 0 || len(word.Retired) != 0 {
+		t.Fatalf("the new store hears %+v, want neither the numbers nor an order of the old one", word)
+	}
+	c.sendCaughtUp(n, digest)
+	permit := c.permit(n)
+	tg.admits(t, "the new store", true, n.keys, n.cert, permit)
+	tg.admits(t, "the old store", false, s.keys, s.cert, permit)
+	c.end()
+	c = tg.connect(t, k, cert)
+	c.sendOffer(c.offer(s, nil))
+	c.refused(brokerv1.StoreRefusal_CODE_REMOVED)
+	c.sendOffer(c.offer(n, nil))
+	c.bound(n)
+}
+
 func longLists(t *testing.T, tg Target) {
 	c, _, _ := tg.pool(t)
 	s := tg.enrol(c, true)
@@ -838,7 +908,7 @@ func orderMeanwhile(t *testing.T, tg Target) {
 	c.refused(brokerv1.StoreRefusal_CODE_INVALID)
 	c.sendStanding(s, poolwire.List{Highest: 5})
 	l, _ := c.hear(s)
-	if want := (poolwire.List{Highest: 5, Retired: []poolwire.Retirement{retired(conA, 5), retired(conB, 4)}}); !bytes.Equal(l.Digest(), want.Digest()) {
+	if want := (poolwire.List{Highest: 5, Retired: []poolwire.Retirement{retired(conA, 5), retired(conB, 5)}}); !bytes.Equal(l.Digest(), want.Digest()) {
 		t.Fatalf("word %+v, want %+v", l, want)
 	}
 }
@@ -986,12 +1056,12 @@ func fullStore(t *testing.T, tg Target) {
 	if err := tg.Order(t, s.ref.GetWorkspace(), conB, slot, 5); err == nil {
 		t.Error("an order is taken that can't be kept")
 	}
-	tg.order(t, s.ref.GetWorkspace(), conA, slot, 6) // this one needs no more room
+	tg.order(t, s.ref.GetWorkspace(), conA, slot, 10) // this one needs no more room
 	c.sendStanding(s, poolwire.List{Highest: 9, Retired: []poolwire.Retirement{retired(conB, 3)}})
 	c.refused(brokerv1.StoreRefusal_CODE_TOO_MUCH)
 	c.sendStanding(s, poolwire.List{Highest: 9})
 	l, digest := c.hear(s)
-	if len(l.Retired) != len(full.Retired)+1 || !slices.Contains(l.Retired, retired(conA, 6)) {
+	if len(l.Retired) != len(full.Retired)+1 || !slices.Contains(l.Retired, retired(conA, 10)) {
 		t.Fatalf("%d orders, want %d with the last one", len(l.Retired), len(full.Retired)+1)
 	}
 	c.sendCaughtUp(s, digest)

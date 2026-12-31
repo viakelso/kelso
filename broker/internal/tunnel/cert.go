@@ -29,13 +29,18 @@ var ErrRevoked = errors.New("an admin revoked this broker, and it stays revoked.
 var ErrPoolRevoked = errors.New("the gateway's operator revoked this broker pool, and it stays revoked, with all its stores. " +
 	"A new pool needs a folder of its own and a new token (kelso-gateway admin broker-pools token)")
 
+// ErrStoreRevoked is ErrRevoked for a pool's store. Its host can't join it again; the gateway asks for another one.
+var ErrStoreRevoked = errors.New("an admin revoked this workspace's store, and it stays revoked. The workspace can get another store " +
+	"from its gateway, in which its accounts are connected again")
+
 // Certificates holds the broker's current client certificate and renews it over mTLS with RenewCertificate. The
 // private key never leaves the broker: the request carries a CSR only.
 type Certificates struct {
-	id   *Identity
-	save func(der []byte) error
-	now  func() time.Time
-	pool bool
+	id      *Identity
+	save    func(der []byte) error
+	now     func() time.Time
+	pool    bool
+	revoked error // what the operator reads when the gateway says RevokedMessage
 
 	mu       sync.Mutex
 	cur      *tls.Certificate
@@ -57,12 +62,18 @@ func NewCertificates(id *Identity, der, brokerCA []byte, save func([]byte) error
 	if err := checkIssuer(der, brokerCA, c.Leaf.NotBefore.Add(time.Second)); err != nil {
 		return nil, err
 	}
-	return &Certificates{id: id, brokerCA: brokerCA, save: save, now: now, cur: c}, nil
+	return &Certificates{id: id, brokerCA: brokerCA, save: save, now: now, revoked: ErrRevoked, cur: c}, nil
 }
 
 // ForPool makes c a broker pool's: it is renewed at the service Pool, the only one that takes it.
 func (c *Certificates) ForPool() *Certificates {
-	c.pool = true
+	c.pool, c.revoked = true, ErrPoolRevoked
+	return c
+}
+
+// ForStore makes c that of a pool's store, which is renewed as a broker's is.
+func (c *Certificates) ForStore() *Certificates {
+	c.revoked = ErrStoreRevoked
 	return c
 }
 
@@ -146,11 +157,8 @@ func (c *Certificates) Renew(ctx context.Context, gw *Gateway) error {
 	} else {
 		resp, err = brokerv1connect.NewTunnelClient(conn.Client(), conn.Origin(), connect.WithGRPC()).RenewCertificate(ctx, req)
 	}
-	if Revoked(err) && c.pool {
-		return ErrPoolRevoked
-	}
 	if Revoked(err) {
-		return ErrRevoked
+		return c.revoked
 	}
 	if err != nil {
 		return fmt.Errorf("tunnel: renew certificate: %w", err)

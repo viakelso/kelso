@@ -699,6 +699,9 @@ type Route struct {
 	// one can ask for more than the op does (Gmail's threads.get with whole messages); 0 means the same as the op.
 	RateCost    int `json:"rate_cost,omitempty"`
 	RawRateCost int `json:"raw_rate_cost,omitempty"`
+	// RawReads names, on each route of a long read, the reads whose content a request there returns. A raw request on it
+	// counts as all of those (Router.rawRefs), not as the long read, which returns more.
+	RawReads []string `json:"raw_reads,omitempty"`
 	// Verb (ADR-0060, additive) makes the route a mail verb of pkg/mailwire instead of an HTTP request: a route has
 	// either a verb or a method and a path. A manifest's routes are all verbs or none.
 	Verb string `json:"verb,omitempty"`

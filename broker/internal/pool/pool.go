@@ -54,6 +54,7 @@ type Config struct {
 type Opened struct {
 	Workspace, Dir, Group string
 	TrustBundle           []byte
+	Repin                 bool // the host had the bundle replaced: the store takes it instead of the grant keys that it trusts
 	Identity              *tunnel.Identity
 	Certificates          *tunnel.Certificates
 	Store                 *store.Store // the pool closes it
@@ -326,7 +327,7 @@ func (p *Pool) finish(*link) {
 func (p *Pool) receive(l *link, fr *brokerv1.PoolGatewayFrame) {
 	switch m := fr.GetFrame().(type) {
 	case *brokerv1.PoolGatewayFrame_Enrol:
-		workspace, app := m.Enrol.GetWorkspace(), m.Enrol.GetApp()
+		workspace, app, after := m.Enrol.GetWorkspace(), m.Enrol.GetApp(), m.Enrol.GetAfter()
 		if !poolwire.ValidWanted(workspace, app) {
 			return
 		}
@@ -336,7 +337,7 @@ func (p *Pool) receive(l *link, fr *brokerv1.PoolGatewayFrame) {
 			t = &member{workspace: workspace, ready: make(chan struct{})}
 			p.members[workspace] = t
 		}
-		ok := p.tryLocked(t, job{link: l, do: func() { p.enrol(l, t, app) }})
+		ok := p.tryLocked(t, job{link: l, do: func() { p.enrol(l, t, app, after) }})
 		p.mu.Unlock()
 		if !ok {
 			l.refuse(&brokerv1.StoreRef{Workspace: workspace}, brokerv1.StoreRefusal_CODE_UNAVAILABLE)

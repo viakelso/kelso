@@ -46,7 +46,7 @@ type FileServers = map[string][]FenceEntry
 // token endpoint's for an OAuth app; every slot's when it has none of its own) and, apart, those of its file hosts that
 // the fence doesn't name.
 func DestinationServers(destination []string, slot string) (servers, files []string) {
-	if slot == SlotApp {
+	if IsAppSlot(slot) {
 		slot = SlotOAuth
 	}
 	var all, hosts []string
@@ -88,11 +88,19 @@ func (e FenceEntry) Server() string {
 	return e.Scheme + "://" + t.Authority()
 }
 
+// AppSlot is the slot with the OAuth client of a sign-in into slot.
+func (r ConnectionRecord) AppSlot(slot string) string {
+	if slot == SlotMCP && slices.Contains(r.Slots, SlotMCPApp) {
+		return SlotMCPApp
+	}
+	return SlotApp
+}
+
 // Servers returns the origins a credential in slot goes to, sorted. The app's secret goes to the token endpoint, which
 // the fence keeps under SlotOAuth; a slot's file hosts get its credential too. A slot without a fence of its own is taken
 // to reach every fence.
 func (r ConnectionRecord) Servers(slot string, files FileServers) []string {
-	if slot == SlotApp {
+	if IsAppSlot(slot) {
 		slot = SlotOAuth
 	}
 	var out []string

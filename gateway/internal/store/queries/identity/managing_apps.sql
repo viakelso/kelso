@@ -47,6 +47,12 @@ SELECT * FROM managing_app_keys WHERE app_id = @app_id ORDER BY added_at, kid;
 -- name: RetireManagingAppKey :execrows
 UPDATE managing_app_keys SET retired_at = @now::timestamptz WHERE app_id = @app_id AND kid = @kid AND retired_at IS NULL;
 
+-- name: GetManagingAppStanding :one
+-- What the live check for the management routes needs, of one moment. No row: the app has no such working manage key.
+SELECT a.status, kelso_history()::text AS history FROM managing_apps a
+JOIN managing_app_keys k ON k.app_id = a.id AND k.kid = @kid AND k.key_set = 'manage' AND k.retired_at IS NULL
+WHERE a.id = @id;
+
 -- name: SpendManagingAppJTI :execrows
 -- 0: it was used before.
 INSERT INTO managing_app_jtis (app_id, kind, jti_hash, expires_at) VALUES (@app_id, @kind, @jti_hash, @expires_at)

@@ -489,6 +489,9 @@ message CredentialResult {
   // Whether account_id is the account's own (CredentialSlotState.account_id_steady).
   optional bool account_id_steady = 17;
   string variant = 18; // oauth.begin: the manifest's OAuth variant that runs; empty for an MCP server's own sign-in
+  // destroy: the number of the newer sign-in that the slot still holds, 0 when it holds none. The order didn't reach it: a
+  // gateway that didn't number it since the order orders again, up to this number.
+  uint64 newer = 19;
 }
 
 message ExecResult {
@@ -512,6 +515,8 @@ message ExecResult {
   bool stream = 8;
   // With status REFUSED and refusal "rate_limited", how long until the request
   // would fit the budget that refused it, in milliseconds; 0 when unknown. The gateway answers it as retry_after.
+  // With status FAILED and refusal "upstream_error" of an MCP action: the server answered 429, and how long it asks to
+  // wait (a minute when it doesn't say); 0 for any other failure.
   uint32 retry_after_ms = 9;
   MailResponse mail = 10; // a mail action's answer (ADR-0060)
   // With status REFUSED and refusal "endpoint_unreachable" (a credential action's identity probe, or a mail verb

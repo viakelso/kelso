@@ -31,6 +31,16 @@ This will be the first public release. **There is no upgrade path from an instal
   else on stderr. It waits when it is told to. An interrupted read goes on with the short command it prints,
   `kelso continue <read>`; items may then come twice, but none is left out. An input field named `all`, as of
   `github.notification.list`, now has the flag `--in-all`.
+- `github.repo.activity.list` reads everything written or changed in a GitHub repository since a time, page by page: issues,
+  pull requests with their reviews, comments and review comments. The last page gives a `resume` to read on from later, and
+  every page says in `not_covered` what such a read can't show or may have missed, for now also that reviews may be
+  missing. A rule against one of the reads whose content it returns holds for it too, and where reading asks, one
+  approval covers the whole read. It takes at most half of GitHub's limit. Update the brokers before the gateway: an older
+  broker runs it without that bound.
+- Raw requests for a GitHub repository's list of all issue comments or all review comments now also count as reads of
+  what they return. Before, they counted only as reads of a single issue or pull request. So a rule against reading issue
+  comments or pull requests refuses the first list too, and one against reading reviews the second. A token or a ceiling
+  limited to certain operations needs those reads for them as well.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
   before they are sent; and a service's own MCP tools through kelso, where it has them.
 - A service's MCP server may speak the version 2026-07-28, which has no sessions; kelso finds out by itself. If such a server
@@ -42,6 +52,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - An operation of kelso's own can be carried out by a tool of a service's MCP server; no connector uses that yet. When the
   service changes the tool in a way the operation would notice, the call ends as `definition_changed` and says what is
   missing.
+- A service's MCP servers can have an OAuth app and a sign-in of their own beside the connection's, for the same account; no
+  connector uses that yet. In the SDKs, `SealApp` and `sealAppCredential` take the slot.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.
@@ -188,6 +200,8 @@ This will be the first public release. **There is no upgrade path from an instal
   **If you keep a policy as text with `shortcut: full-access`,** it gets the wider meaning the next time you save it: the
   confirmation lists what loosens. `--shortcut approve-writes` and the others set `unknown` back to `deny` unless you give
   `--unknown` too.
+- Before you loosen a permission in the web admin, the confirmation names your signed-in agents and connected apps that it
+  reaches at once.
 - **You decide about codes and keys.** A fourth setting, `sensitive`, says what becomes of sign-in codes, sign-in links and
   keys that kelso recognises in what a service returns: held back as before (`hold`), or let through to the agent and marked
   (`mark`), in files too. *Full access* sets it; the log and the previews never show the text. Existing connections stay as
@@ -394,13 +408,15 @@ This will be the first public release. **There is no upgrade path from an instal
   looked at the key doesn't say it, nor does a call refused for its DPoP proof.
 - A refusal says in `decided_by` which place decided (the workspace's policy, the broker's ceiling, the token's own limits, the
   gateway's configuration, a protection, a fixed rule or the service) and who can change it. The texts for agents and in the
-  CLI say the same.
+  CLI say the same. The web admin says it of a refused call in the audit log and of an approved call that was refused, with
+  a link to the page where the limit is if the reader may open it; the audit entry has the place as `refusal.layer`.
 - A CLI for people and agents, with profiles, a folder map and `kelso init`, and an MCP server that can serve several
   profiles. `kelso init` and `kelso folder add` say what agents in the folder get. When a child profile is removed, its
   folder uses no wider profile in its place until you confirm it with `kelso folder confirm`.
 - A public REST API and a Go SDK.
 - The contract of managed workspaces, for a product that runs a workspace for each of its customers, is in the OpenAPI
-  document. No gateway serves it yet: these operations answer 501 `not_implemented`. A fake gateway and a suite
+  document. A gateway serves only its first part, an app's own token and its keys; the other operations answer 501
+  `not_implemented`. A fake gateway and a suite
   (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
   the apps that may run such workspaces, with their keys and what they are allowed. The gateway already checks an app's
   stop and keys at every request of a workspace it runs, but nothing can make such a workspace yet.

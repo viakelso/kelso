@@ -942,7 +942,7 @@ func (rd *reader) send(ctx context.Context, ro manifest.Op, p *kit.Prepared, tar
 				err = readRouteRefused(manifest.OpRef(ro), rd.m, res.Manifests)
 			}
 		case brokerv1.ExecResult_FAILED:
-			out.status, err = "failed", &kelso.Error{Code: problem.Transient, Detail: "broker: request failed", Refusal: r.GetRefusal()}
+			out.status, err = "failed", requestFailed(r)
 		default:
 			out.status, err = "unknown", &kelso.Error{Code: problem.UnknownOutcome, Detail: "broker", Refusal: r.GetRefusal()}
 		}

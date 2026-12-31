@@ -2,6 +2,7 @@ package normalize
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"golang.org/x/text/unicode/norm"
@@ -12,7 +13,7 @@ import (
 // wholeNFKC is nfkcStage with one iterator over the whole text, ASCII included.
 func wholeNFKC(src *mapped) *mapped {
 	out := &mapped{}
-	nfkc(out, src, 0, len(src.b))
+	new(nfkc).piece(out, src, 0, len(src.b))
 	return out
 }
 
@@ -29,6 +30,16 @@ func TestNFKCInPieces(t *testing.T) {
 		}
 		if string(got.b) != norm.NFKC.String(s) {
 			t.Fatalf("%q: %q isn't its NFKC", s, got.b)
+		}
+	}
+}
+
+// The words of a text that isn't English share one iterator: the work and the garbage don't grow with a new one for each.
+func TestNFKCOfManyPiecesAllocatesOnce(t *testing.T) {
+	for _, word := range []string{"привет ", "e\u0301 ", "größer "} {
+		m := identity(strings.Repeat(word, 5000))
+		if n := testing.AllocsPerRun(5, func() { nfkcStage(m) }); n > 100 {
+			t.Errorf("%q 5000 times: %.0f allocations", word, n)
 		}
 	}
 }

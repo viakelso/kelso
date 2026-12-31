@@ -542,7 +542,7 @@ func (s *State) holdCredential(p *brokerv1.ChangeProposal) error {
 	if err != nil {
 		return refused(brokerlocal.CodeSealMismatch)
 	}
-	if p.GetSlot() == brokerlocal.SlotApp {
+	if brokerlocal.IsAppSlot(p.GetSlot()) {
 		a, err := brokerlocal.DecodeAppCredential(pt)
 		clear(pt)
 		if err != nil {

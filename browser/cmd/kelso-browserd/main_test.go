@@ -19,6 +19,7 @@ import (
 
 	"viakelso.com/kelso/browser/internal/backend"
 	"viakelso.com/kelso/browser/internal/containers"
+	"viakelso.com/kelso/browser/internal/host"
 	"viakelso.com/kelso/browser/internal/memory"
 )
 
@@ -32,7 +33,7 @@ func TestASecondWorkerTouchesNothing(t *testing.T) {
 	}
 	opened := false
 	o := options{gateway: "https://gateway.test", state: state, sockets: sockets, name: "test",
-		limits: limits{streams, window, window}, writeTime: time.Second, stopTime: time.Second,
+		limits: limits{streams, window, window}, writeTime: time.Second, stopTime: time.Second, viewers: host.DefaultViewers, rate: host.DefaultRate,
 		open: func(context.Context, containers.Config) (backend.Backend, error) {
 			opened = true
 			return nil, errors.New("no backend in this test")
