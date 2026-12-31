@@ -26,6 +26,7 @@ type familySpec struct {
 	level       core.Level
 	scopes      []string
 	cons        constraintSet
+	follows     []string // the access bundles it follows; nil: it follows none, empty: all of them are gone
 	wsid        string
 	jkt         string // "" for a bearer family
 	clientID    string
@@ -69,6 +70,15 @@ func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refresh
 	if f.notAfter == nil && !f.refreshable {
 		return minted{}, kelso.New(problem.Internal, "non-refreshable family without ceiling")
 	}
+	reach := core.ReachFixed
+	switch {
+	case f.follows != nil:
+		if reach = core.ReachBundles; f.cons.Connections == nil {
+			f.cons.Connections = []string{} // a missing list would mean all of them to whoever reads only the list
+		}
+	case f.cons.Connections == nil:
+		reach = core.ReachAll
+	}
 	cons, err := json.Marshal(f.cons)
 	if err != nil {
 		return minted{}, kelso.Wrap(problem.Internal, err, "")
@@ -103,10 +113,15 @@ func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refresh
 		RootPrincipalID: strPtr(string(f.root)), Level: string(f.level), Scopes: scopes, Constraints: cons,
 		Wsid: strPtr(f.wsid), DpopJkt: strPtr(f.jkt), ClientID: strPtr(f.clientID), Depth: depth,
 		NotAfter: f.notAfter, AuthTime: f.authTime, Refreshable: f.refreshable, Resource: strPtr(f.aud),
-		AppID: strPtr(string(f.app)), IdleLifted: kept,
+		AppID: strPtr(string(f.app)), IdleLifted: kept, Follows: f.follows != nil,
 	})
 	if err != nil {
 		return minted{}, kelso.Wrap(problem.Internal, err, "")
+	}
+	if len(f.follows) > 0 {
+		if err := q.FollowBundles(ctx, string(f.wsp), f.id, f.follows); err != nil {
+			return minted{}, kelso.Wrap(problem.Internal, err, "")
+		}
 	}
 	if f.notAfter != nil && !f.notAfter.After(made.Now) {
 		return minted{}, kelso.New(problem.InvalidInput, "ttl")
@@ -123,12 +138,15 @@ func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refresh
 	}
 	fields := map[string]any{
 		"family": f.id, "principal": string(f.principal), "root": string(f.root), "level": string(f.level),
-		"scopes": scopes, "grant": f.grant, "dpop": f.jkt != "", "chain": chain,
+		"scopes": scopes, "grant": f.grant, "dpop": f.jkt != "", "chain": chain, "reach": reach,
+	}
+	if f.follows != nil {
+		fields["follows"] = f.follows
 	}
 	if parentID != nil {
 		fields["parent"] = *parentID
 	}
-	if len(f.cons.Connections) > 0 { // absent: every connection the person can use
+	if len(f.cons.Connections) > 0 { // absent: what reach says
 		fields["connections"] = f.cons.Connections
 	}
 	if len(f.cons.May) > 0 { // absent: no limit of what it may do there

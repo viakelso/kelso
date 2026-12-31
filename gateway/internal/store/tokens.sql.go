@@ -722,6 +722,15 @@ SELECT f.id, f.principal_id, f.parent_family_id, f.root_principal_id, f.level, f
        coalesce(extract(epoch FROM nullif(kelso_family_end(f, w, true), 'infinity')), 0)::bigint AS access_end,
        coalesce(f.counts_for, '')::text AS counts_for, f.awaits_key,
        coalesce(clock_timestamp() > acc.last_used_at + make_interval(secs => least(acc.use_lag_s, kelso_use_lag(acc, w))), false)::boolean AS use_due,
+       f.reach,
+       (CASE WHEN f.reach = 'bundles' THEN ARRAY(
+          SELECT fb.bundle_id FROM token_family_bundles fb
+          WHERE fb.workspace_id = f.workspace_id AND fb.family_id = f.id ORDER BY 1) ELSE '{}' END)::text[] AS follows,
+       (CASE WHEN f.reach = 'bundles' THEN ARRAY(
+          SELECT DISTINCT e.connection_id FROM token_family_bundles fb
+          JOIN access_bundles b ON b.workspace_id = fb.workspace_id AND b.id = fb.bundle_id AND b.owner_user_id = f.root_principal_id
+          JOIN access_bundle_entries e ON e.workspace_id = b.workspace_id AND e.bundle_id = b.id
+          WHERE fb.workspace_id = f.workspace_id AND fb.family_id = f.id ORDER BY 1) ELSE '{}' END)::text[] AS followed,
        kelso_history()::text AS history, coalesce(m.app_id, '')::text AS manager,
        coalesce(u.status, d.status, a.status, '')::text AS principal_status,
        coalesce(ru.status, CASE ra.status WHEN 'active' THEN 'active' END, '')::text AS root_status,
@@ -774,6 +783,9 @@ type GetTokenFamilyChainRow struct {
 	CountsFor          string
 	AwaitsKey          bool
 	UseDue             bool
+	Reach              string
+	Follows            []string
+	Followed           []string
 	History            string
 	Manager            string
 	PrincipalStatus    string
@@ -785,7 +797,8 @@ type GetTokenFamilyChainRow struct {
 // A family and its ancestors, leaf first (hop 0), each with the status of its principal and of the chain root. The
 // walk stops after 16 hops, so a corrupted parent cycle can't loop; callers fail closed when the chain doesn't end
 // at a root family. history and manager are this side's part of the live check (37), the same in every row. use_due
-// tells whether a use would be recorded now (RecordAccessUse), so that most requests need no further statement for it.
+// tells whether a use would be recorded now (RecordAccessUse), so that most requests need no further statement for it. followed
+// are the connections in the bundles the family follows, of the same moment.
 func (q *Queries) GetTokenFamilyChain(ctx context.Context, workspaceID string, iD string) ([]GetTokenFamilyChainRow, error) {
 	rows, err := q.db.Query(ctx, getTokenFamilyChain, workspaceID, iD)
 	if err != nil {
@@ -826,6 +839,9 @@ func (q *Queries) GetTokenFamilyChain(ctx context.Context, workspaceID string, i
 			&i.CountsFor,
 			&i.AwaitsKey,
 			&i.UseDue,
+			&i.Reach,
+			&i.Follows,
+			&i.Followed,
 			&i.History,
 			&i.Manager,
 			&i.PrincipalStatus,
@@ -1208,7 +1224,7 @@ VALUES (
   $1, $2, $3, $4, $5, $6, $7, $8,
   $9, $10, $11, $12, $13, $14,
   $15, $16, $17, $18,
-  CASE WHEN jsonb_typeof($8::jsonb->'connections') = 'array' THEN 'fixed' ELSE 'all' END)
+  CASE WHEN $19::boolean THEN 'bundles' WHEN jsonb_typeof($8::jsonb->'connections') = 'array' THEN 'fixed' ELSE 'all' END)
 RETURNING coalesce(extract(epoch FROM nullif(kelso_family_end(token_families,
   (SELECT w FROM workspaces w WHERE w.workspace_id = $1), true), 'infinity')), 0)::bigint AS access_end,
           clock_timestamp()::timestamptz AS now
@@ -1233,6 +1249,7 @@ type InsertTokenFamilyParams struct {
 	Resource        *string
 	AppID           *string
 	IdleLifted      bool
+	Follows         bool
 }
 
 type InsertTokenFamilyRow struct {
@@ -1247,7 +1264,8 @@ type InsertTokenFamilyRow struct {
 // ---------------------------------------------------------------------------------------------------------------
 // Token families
 // ---------------------------------------------------------------------------------------------------------------
-// reach follows from the list, so that no caller can write a word that contradicts it.
+// reach follows from the list, so that no caller can write a word that contradicts it; follows makes it 'bundles', which the
+// database takes only with a list, an empty one too.
 func (q *Queries) InsertTokenFamily(ctx context.Context, arg InsertTokenFamilyParams) (InsertTokenFamilyRow, error) {
 	row := q.db.QueryRow(ctx, insertTokenFamily,
 		arg.WorkspaceID,
@@ -1268,6 +1286,7 @@ func (q *Queries) InsertTokenFamily(ctx context.Context, arg InsertTokenFamilyPa
 		arg.Resource,
 		arg.AppID,
 		arg.IdleLifted,
+		arg.Follows,
 	)
 	var i InsertTokenFamilyRow
 	err := row.Scan(&i.AccessEnd, &i.Now)
@@ -2547,7 +2566,7 @@ func (q *Queries) MoveFamilySession(ctx context.Context, wsid string, workspaceI
 const narrowTokenFamily = `-- name: NarrowTokenFamily :execrows
 UPDATE token_families
 SET constraints = $1, scopes = $2, constraints_version = constraints_version + 1,
-    reach = CASE WHEN jsonb_typeof($1::jsonb->'connections') = 'array' THEN 'fixed' ELSE reach END
+    reach = CASE WHEN reach <> 'bundles' AND jsonb_typeof($1::jsonb->'connections') = 'array' THEN 'fixed' ELSE reach END
 WHERE workspace_id = $3 AND id = $4 AND revoked_at IS NULL
 `
 

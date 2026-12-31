@@ -4413,11 +4413,15 @@ func (c *ClientWithResponses) LookupInviteWithResponse(ctx context.Context, body
 // Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
 // agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
 //
+// Logins that follow the bundle (`followers`) reach what is in it from their next request on. So adding a connection,
+// also one that was taken out before, needs a passkey step-up while somebody follows it, and names them all
+// (step_up_required without one). Taking out needs none.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
-func (c *ClientWithResponses) UpdateAccessBundleWithBodyWithResponse(ctx context.Context, bundle BundlePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error) {
-	rsp, err := c.UpdateAccessBundleWithBody(ctx, bundle, contentType, body, reqEditors...)
+func (c *ClientWithResponses) UpdateAccessBundleWithBodyWithResponse(ctx context.Context, bundle BundlePath, params *UpdateAccessBundleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error) {
+	rsp, err := c.UpdateAccessBundleWithBody(ctx, bundle, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -4429,11 +4433,15 @@ func (c *ClientWithResponses) UpdateAccessBundleWithBodyWithResponse(ctx context
 // Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
 // agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
 //
+// Logins that follow the bundle (`followers`) reach what is in it from their next request on. So adding a connection,
+// also one that was taken out before, needs a passkey step-up while somebody follows it, and names them all
+// (step_up_required without one). Taking out needs none.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
-func (c *ClientWithResponses) UpdateAccessBundleWithResponse(ctx context.Context, bundle BundlePath, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error) {
-	rsp, err := c.UpdateAccessBundle(ctx, bundle, body, reqEditors...)
+func (c *ClientWithResponses) UpdateAccessBundleWithResponse(ctx context.Context, bundle BundlePath, params *UpdateAccessBundleParams, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error) {
+	rsp, err := c.UpdateAccessBundle(ctx, bundle, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}

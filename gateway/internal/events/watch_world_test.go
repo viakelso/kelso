@@ -28,6 +28,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
+	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
@@ -256,14 +257,14 @@ func (c *testCatalog) Connection(ctx context.Context, p core.Principal, con stri
 	if fail {
 		return core.ConnectionRef{}, errors.New("catalog down")
 	}
-	if c.hidden(p) {
+	if c.hidden(p) || !tokens.ConnectionAllowed(p.Constraints, core.ConnectionID(con)) { // as the real one
 		return core.ConnectionRef{}, kelso.New(problem.NotFound, "connection")
 	}
 	return c.Catalog.Connection(ctx, p, con)
 }
 
 func (c *testCatalog) Resolve(ctx context.Context, p core.Principal, con, opID string, version int) (core.OpDef, kit.AnyOp, error) {
-	if c.hidden(p) {
+	if c.hidden(p) || !tokens.ConnectionAllowed(p.Constraints, core.ConnectionID(con)) {
 		return core.OpDef{}, nil, kelso.New(problem.NotFound, "connection")
 	}
 	return c.Catalog.Resolve(ctx, p, con, opID, version)

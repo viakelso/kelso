@@ -258,7 +258,12 @@ func (t *TokenAdmin) ListFamilies(_ context.Context, p core.Principal, _ core.To
 			continue
 		}
 		seen[q.Family] = true
-		out = append(out, core.TokenFamily{ID: q.Family, Principal: q.ID, Level: q.Level, Scopes: q.Scopes, Session: q.Session, DPoP: q.DPoP})
+		reach := core.ReachAll
+		if len(q.Constraints.Connections) > 0 {
+			reach = core.ReachFixed
+		}
+		out = append(out, core.TokenFamily{ID: q.Family, Principal: q.ID, Level: q.Level, Scopes: q.Scopes, Constraints: q.Constraints, Reach: reach,
+			Session: q.Session, DPoP: q.DPoP})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, "", nil

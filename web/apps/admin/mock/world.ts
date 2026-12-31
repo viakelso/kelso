@@ -1611,7 +1611,7 @@ export function handlers(w: World) {
     const b = B<S["AccessBundleCreate"]>(c);
     if (w.bundles.some((x) => x.name === b.name)) throw new MockError(409, "conflict", "you have a bundle with this name");
     const at = iso(Date.now());
-    const made: S["AccessBundle"] = { id: id("bdl_"), name: b.name, ...(b.description ? { description: b.description } : {}), version: 1, entries: bundleEntries(b.entries, []), agents: [], created_at: at, updated_at: at };
+    const made: S["AccessBundle"] = { id: id("bdl_"), name: b.name, ...(b.description ? { description: b.description } : {}), version: 1, entries: bundleEntries(b.entries, []), agents: [], followers: [], created_at: at, updated_at: at };
     w.bundles.push(made);
     return made;
   });
@@ -1660,7 +1660,7 @@ export function handlers(w: World) {
     const kept = b.until_ended ?? false;
     const access: S["AccessEnd"] = ms ? { ends_at: iso(Date.now() + ms), unless_used: false, soon: false, until_ended: kept, chosen: true } : kept ? { unless_used: false, soon: false, until_ended: true } : { ends_at: iso(Date.now() + 30 * 86400e3), unless_used: true, soon: false, until_ended: false };
     w.signedIn.push({ id: a.id, kind: "agent", name: a.name, parent: w.user, created_at: a.created_at, last_used_at: a.created_at, level: "standard", scopes, reach: picked ? "fixed" : "all", ...made(a.id), ...reach, ...(picked ? { connection_labels: Object.fromEntries(picked.map((x) => [x.id, x.label])) } : {}), ...end, access, families: res.length });
-    return { agent: a, scopes, ...reach, session: id("wss_"), ...end, until_ended: kept, refresh_tokens };
+    return { agent: a, scopes, reach: picked ? "fixed" : "all", ...reach, session: id("wss_"), ...end, until_ended: kept, refresh_tokens };
   });
   route("POST", "/v1/agents/{agent}/reset", { stepUp: true, status: 201 }, (c) => {
     const d = w.signedIn.find((x) => x.id === c.params.agent && x.kind === "agent");

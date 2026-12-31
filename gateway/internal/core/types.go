@@ -113,7 +113,7 @@ func (c Chain) Contains(id PrincipalID) bool {
 // Constraints are the narrowing constraints of a token family (05 Act chains); the effective constraints are the
 // intersection along the chain.
 type Constraints struct {
-	Connections []string `json:"connections,omitempty"` // ids; empty = all visible
+	Connections []string `json:"connections,omitempty"` // ids; empty = all visible, NoConnection alone = none
 	// May is what may be done on a connection of the list, by its id: action categories (30). One it doesn't name has no
 	// such limit; one it names with an empty list allows nothing.
 	May     map[string][]string `json:"may,omitempty"`
@@ -150,6 +150,10 @@ func LimitCategories(d *Descriptor, cats []string) []string {
 	}
 	return cats
 }
+
+// NoConnection is the only entry of Constraints.Connections when a login reaches none for now, as one that follows an access bundle
+// may: an empty list means all. No connection has it as its id.
+const NoConnection = "!none"
 
 // Principal is an authenticated caller after step 1 of the pipeline.
 type Principal struct {

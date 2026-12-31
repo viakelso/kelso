@@ -268,7 +268,7 @@ func (g *Gateway) CreateAccessBundle(_ context.Context, req gen.CreateAccessBund
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.n++
-	b := gen.AccessBundle{Id: fmt.Sprintf("bdl_%026d", g.n), Name: req.Body.Name, Description: req.Body.Description, Version: 1,
+	b := gen.AccessBundle{Id: fmt.Sprintf("bdl_%026d", g.n), Name: req.Body.Name, Description: req.Body.Description, Version: 1, Followers: []gen.BundleFollower{},
 		Entries: g.bundleEntries(req.Body.Entries), Agents: []gen.NamedRef{}, CreatedAt: g.now(), UpdatedAt: g.now()}
 	g.Policy.Bundles = append(g.Policy.Bundles, b)
 	return gen.CreateAccessBundle201JSONResponse(b), nil

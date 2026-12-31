@@ -26,13 +26,13 @@ import (
 // ancestor may have been narrowed since.
 //
 // A list that is nil means "unrestricted"; a list that is present restricts. Inside this package an intersection
-// that leaves nothing is a list holding only emptyMark. It never leaves the package: core.Constraints treats an empty
-// list as unrestricted and has no way to say "nothing", so a lineage whose effective set is empty is refused at
-// issuance and at verification (it can do nothing anyway), and no core.Principal ever carries the mark. The helpers
-// below still treat the mark as matching nothing, so they fail closed if it ever got through.
+// that leaves nothing is a list holding only emptyMark, since core.Constraints treats an empty list as unrestricted. A
+// lineage whose effective set is empty is refused at issuance and at verification (it can do nothing anyway). Only one that
+// follows access bundles goes on without a connection, because its bundles may hold one again: its core.Principal carries the
+// mark. The helpers below treat the mark as matching nothing.
 
 // emptyMark is the single member of a list that allows nothing.
-const emptyMark = "!none"
+const emptyMark = core.NoConnection
 
 // empty reports whether some list of c allows nothing.
 func (c constraintSet) empty() bool {
@@ -42,6 +42,14 @@ func (c constraintSet) empty() bool {
 		}
 	}
 	return false
+}
+
+// nothing is empty for a login that can never do anything again. One that follows access bundles may have no connection for now.
+func (c constraintSet) nothing(follows bool) bool {
+	if follows && slices.Equal(c.Connections, []string{emptyMark}) {
+		c.Connections = nil
+	}
+	return c.empty()
 }
 
 // Limits on a kelso_constraints document.
@@ -166,6 +174,8 @@ type constraintSet struct {
 	May         map[string][]string
 	Ops         []string
 	IPAllow     []string
+	// Except are connections that were taken from this one login while it follows bundles that hold them.
+	Except []string
 }
 
 // storedConstraints is how a constraintSet is stored. What a login may do on a connection stands in the connection's entry:
@@ -174,6 +184,7 @@ type storedConstraints struct {
 	Connections []storedConnection `json:"connections"`
 	Ops         []string           `json:"ops"`
 	IPAllow     []string           `json:"ip_allow"`
+	Except      []string           `json:"except,omitempty"`
 }
 
 // storedConnection is one entry of the list: "con_a", or {"id":"con_a","may":["read"]} for one with a limit.
@@ -210,7 +221,7 @@ func (c *storedConnection) UnmarshalJSON(b []byte) error {
 }
 
 func (c constraintSet) MarshalJSON() ([]byte, error) {
-	out := storedConstraints{Ops: c.Ops, IPAllow: c.IPAllow}
+	out := storedConstraints{Ops: c.Ops, IPAllow: c.IPAllow, Except: c.Except}
 	if c.Connections != nil {
 		out.Connections = make([]storedConnection, 0, len(c.Connections))
 	}
@@ -226,7 +237,7 @@ func (c *constraintSet) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &in); err != nil {
 		return err
 	}
-	*c = constraintSet{Ops: in.Ops, IPAllow: in.IPAllow}
+	*c = constraintSet{Ops: in.Ops, IPAllow: in.IPAllow, Except: in.Except}
 	if in.Connections != nil {
 		c.Connections = make([]string, 0, len(in.Connections))
 	}
@@ -245,19 +256,48 @@ func (c *constraintSet) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// errReach is a stored login whose word doesn't fit its list, or that this gateway doesn't know.
+var errReach = errors.New("tokens: what the login reaches is unknown")
+
+// reached is what a login reaches by its own row, before its parents' limits: stored is its constraints, reach its word and
+// followed the connections in the bundles it follows. Everything that reads a login's list reads it here. What its own list allows on
+// a connection holds also when a bundle has that connection: a bundle says which, never what may be done there.
+func reached(stored []byte, reach string, followed []string) (constraintSet, error) {
+	var c constraintSet
+	if err := json.Unmarshal(stored, &c); err != nil {
+		return constraintSet{}, err
+	}
+	switch {
+	case reach == core.ReachAll && c.Connections == nil, reach == core.ReachFixed && c.Connections != nil:
+	case reach == core.ReachBundles && c.Connections != nil:
+		c.Connections = append(slices.Clone(c.Connections), followed...)
+		c.Connections = slices.DeleteFunc(c.Connections, func(id string) bool { return slices.Contains(c.Except, id) })
+		slices.Sort(c.Connections)
+		if c.Connections = slices.Compact(c.Connections); len(c.Connections) == 0 {
+			c.Connections = []string{emptyMark}
+		}
+	default:
+		return constraintSet{}, errReach
+	}
+	c.Except = nil
+	return c, nil
+}
+
 // ConstraintRequest is a parsed kelso_constraints form value. A nil list inherits the parent's list unchanged; a
 // present list must be inside it. Connections and the keys of May are as given, ids or labels, until connectionIDs. TTL
 // zero inherits the parent's expiry.
 type ConstraintRequest struct {
 	Connections []string
 	May         map[string][]string // as in core.Constraints; a connection it leaves out keeps what the parent may do there
+	Follow      []core.FollowBundle // the login follows these bundles, and Connections come beside them
 	Ops         []string
 	IPAllow     []string
 	TTL         time.Duration
 }
 
-// ParseConstraintRequest parses kelso_constraints: {"connections":[…],"may":{"con_…":["read"]},"ops":[…],"ttl":"1h",
-// "ip_allow":[…]}. Unknown members, duplicate members, malformed globs and prefixes, empty lists and oversized documents are refused.
+// ParseConstraintRequest parses kelso_constraints: {"connections":[…],"may":{"con_…":["read"]},
+// "follow":[{"bundle":"bdl_…","version":1}],"ops":[…],"ttl":"1h","ip_allow":[…]}. Unknown members, duplicate members, malformed
+// globs and prefixes, empty lists and oversized documents are refused.
 func ParseConstraintRequest(s string) (ConstraintRequest, error) {
 	var out ConstraintRequest
 	if s == "" {
@@ -267,11 +307,12 @@ func ParseConstraintRequest(s string) (ConstraintRequest, error) {
 		return out, ErrConstraintsFormat
 	}
 	var raw struct {
-		Connections *[]string           `json:"connections"`
-		May         map[string][]string `json:"may"`
-		Ops         *[]string           `json:"ops"`
-		TTL         *string             `json:"ttl"`
-		IPAllow     *[]string           `json:"ip_allow"`
+		Connections *[]string            `json:"connections"`
+		May         map[string][]string  `json:"may"`
+		Ops         *[]string            `json:"ops"`
+		TTL         *string              `json:"ttl"`
+		IPAllow     *[]string            `json:"ip_allow"`
+		Follow      *[]core.FollowBundle `json:"follow"`
 	}
 	dec := json.NewDecoder(strings.NewReader(s))
 	dec.DisallowUnknownFields()
@@ -289,6 +330,12 @@ func ParseConstraintRequest(s string) (ConstraintRequest, error) {
 		out.Connections = *raw.Connections // in the order given, which an error names an entry by
 	}
 	out.May = raw.May // checked with the connections it names (connectionIDs)
+	if raw.Follow != nil {
+		if err := checkFollow(*raw.Follow); err != nil {
+			return ConstraintRequest{}, err
+		}
+		out.Follow = *raw.Follow
+	}
 	if raw.Ops != nil {
 		if out.Ops, err = checkList(*raw.Ops, validGlob); err != nil {
 			return ConstraintRequest{}, err

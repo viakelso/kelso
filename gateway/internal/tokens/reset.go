@@ -2,7 +2,6 @@ package tokens
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -184,6 +183,9 @@ func (s *Service) replaceAccess(ctx context.Context, q *store.Queries, wsp ids.W
 		if _, err := q.FollowFamily(ctx, id, parent, string(wsp), f.ID); err != nil {
 			return nil, kelso.Wrap(problem.Internal, err, "")
 		}
+		if err := q.CarryBundles(ctx, id, string(wsp), f.ID); err != nil {
+			return nil, kelso.Wrap(problem.Internal, err, "")
+		}
 		if err := q.FollowUse(ctx, string(wsp), id, f.ID); err != nil {
 			return nil, kelso.Wrap(problem.Internal, err, "")
 		}
@@ -308,12 +310,16 @@ func (s *Service) bindFamilies(ctx context.Context, q *store.Queries, wsp ids.Wo
 		}
 		access := string(l.access())
 		if f.ID == access {
-			var cs constraintSet
-			if err := json.Unmarshal(l.leaf().Constraints, &cs); err != nil {
+			bundles, err := q.ListFollowedBundles(ctx, string(wsp), []string{f.ID})
+			if err != nil {
 				return nil, kelso.Wrap(problem.Internal, err, "")
 			}
+			var follows []core.Named
+			for _, b := range bundles {
+				follows = append(follows, core.Named{ID: b.BundleID, Name: b.Name})
+			}
 			at[access] = len(out)
-			out = append(out, core.AgentLogin{Agent: agentView(a), Scopes: l.leaf().Scopes, Connections: cs.Connections, May: cs.May,
+			out = append(out, core.AgentLogin{Agent: agentView(a), Scopes: l.leaf().Scopes, Connections: l.reaches(), May: l.eff.May, Reach: l.leaf().Reach, Follows: follows,
 				Session: core.SessionID(deref(f.Wsid)), ExpiresAt: f.NotAfter, UntilEnded: f.IdleLifted, RefreshTokens: map[string]string{}})
 		}
 		if i, ok := at[access]; ok {

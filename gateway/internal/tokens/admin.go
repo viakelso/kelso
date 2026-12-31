@@ -3,7 +3,6 @@ package tokens
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"slices"
 	"time"
 
@@ -168,20 +167,37 @@ func pageOf(pg core.TokenPage) (string, int32, error) {
 	return pg.Cursor, int32(lim), nil
 }
 
-// familyView is f, which ends at end (kelso_family_end; seconds since 1970, 0: never).
-func familyView(f store.TokenFamily, end int64) core.TokenFamily {
-	var cs constraintSet
-	err := json.Unmarshal(f.Constraints, &cs)
+// familyView is f, which ends at end (kelso_family_end; seconds since 1970, 0: never) and follows bundles.
+func familyView(f store.TokenFamily, end int64, bundles []store.ListFollowedBundlesRow) core.TokenFamily {
+	var conns []string
+	var follows []core.Named
+	for _, b := range bundles {
+		conns, follows = append(conns, b.Connections...), append(follows, core.Named{ID: b.BundleID, Name: b.Name})
+	}
+	cs, err := reached(f.Constraints, f.Reach, conns)
 	if err != nil { // every use of it is refused: an empty set would show it as a login without a limit
-		cs = constraintSet{Connections: []string{emptyMark}}
+		cs = constraintSet{Connections: []string{emptyMark}, Ops: []string{emptyMark}}
 	}
 	v := core.TokenFamily{
 		ID: core.FamilyID(f.ID), Principal: core.PrincipalID(f.PrincipalID), Parent: core.FamilyID(deref(f.ParentFamilyID)),
 		Level: core.Level(f.Level), Scopes: f.Scopes, Constraints: cs.toCore(f.CreatedAt, nil), LimitsUnreadable: err != nil,
+		Reach: f.Reach, Follows: follows,
 		Session: core.SessionID(deref(f.Wsid)), ClientID: deref(f.ClientID), DPoP: f.DpopJkt != nil,
 		CreatedAt: f.CreatedAt, ExpiresAt: endOf(end, nil), RevokedAt: f.RevokedAt,
 	}
 	return v
+}
+
+func familyViews(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, fams []store.TokenFamily, ends []int64) ([]core.TokenFamily, error) {
+	bundles, err := followed(ctx, q, wsp, fams)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]core.TokenFamily, len(fams))
+	for i, f := range fams {
+		out[i] = familyView(f, ends[i], bundles[f.ID])
+	}
+	return out, nil
 }
 
 // ListFamilies implements core.TokenAdmin.
@@ -195,16 +211,26 @@ func (s *Service) ListFamilies(ctx context.Context, p core.Principal, pg core.To
 		if c.web {
 			root := string(c.root)
 			rows, err := q.ListTokenFamiliesByRoot(ctx, string(p.Workspace), &root, after, lim+1)
-			for _, r := range rows {
-				out = append(out, familyView(r.TokenFamily, r.EndsAt))
+			if err != nil {
+				return kelso.Wrap(problem.Internal, err, "")
 			}
-			return internalOrNil(err)
+			fams, ends := make([]store.TokenFamily, len(rows)), make([]int64, len(rows))
+			for i, r := range rows {
+				fams[i], ends[i] = r.TokenFamily, r.EndsAt
+			}
+			out, err = familyViews(ctx, q, p.Workspace, fams, ends)
+			return err
 		}
 		rows, err := q.ListTokenFamilyTree(ctx, string(p.Workspace), after, lim+1, string(p.Family))
-		for _, r := range rows {
-			out = append(out, familyView(r.TokenFamily, r.EndsAt))
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
 		}
-		return internalOrNil(err)
+		fams, ends := make([]store.TokenFamily, len(rows)), make([]int64, len(rows))
+		for i, r := range rows {
+			fams[i], ends[i] = r.TokenFamily, r.EndsAt
+		}
+		out, err = familyViews(ctx, q, p.Workspace, fams, ends)
+		return err
 	})
 	if err != nil {
 		return nil, "", err
@@ -502,12 +528,4 @@ func (s *Service) CloseSession(ctx context.Context, p core.Principal, id core.Se
 		accessuse.Count(ctx)
 	}
 	return err
-}
-
-// internalOrNil is a database error as a problem, nil for none.
-func internalOrNil(err error) error {
-	if err == nil {
-		return nil
-	}
-	return kelso.Wrap(problem.Internal, err, "")
 }

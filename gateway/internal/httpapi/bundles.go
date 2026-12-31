@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -29,7 +30,10 @@ func namedRefs(in []core.Named) []gen.NamedRef {
 
 func genBundle(b core.Bundle) gen.AccessBundle {
 	out := gen.AccessBundle{Id: b.ID, Name: displayLine(b.Name), Description: nonEmpty(displayLine(b.Description)), Version: int32(b.Version), // #nosec G115 -- an int32 in the database
-		Entries: make([]gen.AccessBundleEntry, 0, len(b.Entries)), Agents: namedRefs(b.Agents), CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt}
+		Entries: make([]gen.AccessBundleEntry, 0, len(b.Entries)), Agents: namedRefs(b.Agents), Followers: make([]gen.BundleFollower, 0, len(b.Followers)), CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt}
+	for _, f := range b.Followers {
+		out.Followers = append(out.Followers, gen.BundleFollower{Id: f.ID, Name: displayLine(f.Name), OnlyThis: f.OnlyThis})
+	}
 	for _, e := range b.Entries {
 		out.Entries = append(out.Entries, gen.AccessBundleEntry{Connection: string(e.Connection), Label: nonEmpty(e.Label), State: gen.AccessBundleEntryState(e.State)})
 	}
@@ -94,7 +98,25 @@ func (s *Server) CreateAccessBundle(ctx context.Context, req gen.CreateAccessBun
 	return gen.CreateAccessBundle201JSONResponse(genBundle(b)), nil
 }
 
-// UpdateAccessBundle replaces one of the caller's bundles.
+func bundleUpdate(in gen.AccessBundleUpdate) (core.BundleWrite, error) {
+	if in.Version < 1 {
+		return core.BundleWrite{}, kelso.New(problem.InvalidInput, "version: the one that was read")
+	}
+	w := bundleWrite(in.Name, in.Description, in.Entries)
+	w.Version = int(in.Version)
+	return w, nil
+}
+
+// BundleUpdateOf decodes the body of a bundle's change, for its step-up.
+func BundleUpdateOf(body json.RawMessage) (core.BundleWrite, error) {
+	var in gen.AccessBundleUpdate
+	if json.Unmarshal(body, &in) != nil {
+		return core.BundleWrite{}, kelso.New(problem.InvalidInput, "body")
+	}
+	return bundleUpdate(in)
+}
+
+// UpdateAccessBundle replaces one of the caller's bundles. Adding to one that logins follow takes a step-up.
 func (s *Server) UpdateAccessBundle(ctx context.Context, req gen.UpdateAccessBundleRequestObject) (gen.UpdateAccessBundleResponseObject, error) {
 	bs, p, err := s.bundles(ctx)
 	if err != nil {
@@ -104,11 +126,13 @@ func (s *Server) UpdateAccessBundle(ctx context.Context, req gen.UpdateAccessBun
 	if err != nil {
 		return nil, err
 	}
-	if in.Version < 1 {
-		return nil, kelso.New(problem.InvalidInput, "version: the one that was read")
+	w, err := bundleUpdate(*in)
+	if err != nil {
+		return nil, err
 	}
-	w := bundleWrite(in.Name, in.Description, in.Entries)
-	w.Version = int(in.Version)
+	if ctx, _, err = s.stepUpGiven(ctx, p, req.Params.KelsoStepUp); err != nil {
+		return nil, err
+	}
 	b, err := bs.UpdateBundle(ctx, p, req.Bundle, w)
 	if err != nil {
 		return nil, err
@@ -116,7 +140,7 @@ func (s *Server) UpdateAccessBundle(ctx context.Context, req gen.UpdateAccessBun
 	return gen.UpdateAccessBundle200JSONResponse(genBundle(b)), nil
 }
 
-// DeleteAccessBundle deletes one of the caller's bundles; the agents made from it keep what they have.
+// DeleteAccessBundle deletes one of the caller's bundles; the agents made from it keep what they have, a login that follows it loses it.
 func (s *Server) DeleteAccessBundle(ctx context.Context, req gen.DeleteAccessBundleRequestObject) (gen.DeleteAccessBundleResponseObject, error) {
 	bs, p, err := s.bundles(ctx)
 	if err != nil {

@@ -2,6 +2,7 @@ package tokens
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
@@ -21,6 +22,7 @@ const (
 	maxBundles           = 100 // of one person
 	maxBundleName        = 64  // characters
 	maxBundleDescription = 200
+	maxFollowed          = 16 // of one login
 )
 
 // ownLogin is the user p acts for when it is that person's own login: a web session, a device's login (kelso login), or its
@@ -43,13 +45,13 @@ func (s *Service) asOwner(ctx context.Context, p core.Principal, change bool, fn
 		return err
 	}
 	return s.asCaller(ctx, p, func(q *store.Queries, _ *caller) error {
-		var active []string
-		var err error
 		if change {
-			active, err = q.LockBundleOwner(ctx, string(p.Workspace), user)
-		} else {
-			active, err = q.MemberActiveUsers(ctx, string(p.Workspace), []string{user})
+			if err := lockOwner(ctx, q, p.Workspace, user); err != nil {
+				return err
+			}
+			return fn(q, user)
 		}
+		active, err := q.MemberActiveUsers(ctx, string(p.Workspace), []string{user})
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
@@ -58,6 +60,19 @@ func (s *Service) asOwner(ctx context.Context, p core.Principal, change bool, fn
 		}
 		return fn(q, user)
 	})
+}
+
+// lockOwner holds an active member's row. Every change of their bundles does, and every new login that follows one, so that a
+// change knows all the logins it reaches, and such a login the bundle as its person was shown it.
+func lockOwner(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, user string) error {
+	active, err := q.LockBundleOwner(ctx, string(wsp), user)
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	if len(active) == 0 {
+		return errRevoked
+	}
+	return nil
 }
 
 // ListBundles implements core.Bundles.
@@ -123,6 +138,16 @@ func (s *Service) UpdateBundle(ctx context.Context, p core.Principal, id string,
 		if err != nil {
 			return err
 		}
+		lines, err := widening(ctx, q, p, user, was, conns)
+		if err != nil {
+			return err
+		}
+		if len(lines) > 0 && !core.SteppedUp(ctx) {
+			return kelso.New(problem.StepUpRequired, "logins follow this bundle, and what you add reaches them at once")
+		}
+		if err := core.ShownMatches(ctx, lines); err != nil {
+			return err
+		}
 		if _, err := q.UpdateAccessBundle(ctx, store.UpdateAccessBundleParams{WorkspaceID: string(p.Workspace), Owner: user, ID: id,
 			Name: w.Name, Description: w.Description, Version: int32(w.Version)}); err != nil { // #nosec G115 -- the API's int32
 			if store.IsNotFound(err) {
@@ -133,23 +158,95 @@ func (s *Service) UpdateBundle(ctx context.Context, p core.Principal, id string,
 		if err := q.SetAccessBundleEntries(ctx, string(p.Workspace), id, conns); err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		out, err = bundleOf(ctx, q, p, user, id)
-		return err
+		if out, err = bundleOf(ctx, q, p, user, id); err != nil {
+			return err
+		}
+		return s.followedChanged(ctx, q, p, "bundle.changed", was, out)
 	})
 	return out, err
+}
+
+// BundleStepUpDetails implements core.Bundles.
+func (s *Service) BundleStepUpDetails(ctx context.Context, p core.Principal, id string, w core.BundleWrite) (lines []string, err error) {
+	if err := checkBundle(&w); err != nil {
+		return nil, err
+	}
+	err = s.asOwner(ctx, p, false, func(q *store.Queries, user string) error {
+		was, err := bundleOf(ctx, q, p, user, id)
+		if err != nil {
+			return err
+		}
+		conns, err := bundleConnections(ctx, q, p, user, was.Entries, w.Connections)
+		if err != nil {
+			return err
+		}
+		lines, err = widening(ctx, q, p, user, was, conns)
+		return err
+	})
+	return lines, err
+}
+
+// widening is what a person confirms before b holds conns: what is added, and everyone it reaches at once. Nil when nothing is
+// added, or it reaches nobody. A connection that was taken out before is added like any other. What a follower lent with a list of
+// its own can reach it again too, so the last line says so.
+func widening(ctx context.Context, q *store.Queries, p core.Principal, user string, b core.Bundle, conns []string) ([]string, error) {
+	added := slices.DeleteFunc(slices.Clone(conns), func(id string) bool {
+		return slices.ContainsFunc(b.Entries, func(e core.BundleEntry) bool { return string(e.Connection) == id })
+	})
+	reached := slices.DeleteFunc(slices.Clone(b.Followers), func(f core.Follower) bool { // who has lost all of it gets nothing
+		return !slices.ContainsFunc(added, func(id string) bool { return !slices.Contains(f.Lost, id) })
+	})
+	if len(added) == 0 || len(reached) == 0 {
+		return nil, nil
+	}
+	rows, err := q.ListUsableConnections(ctx, string(p.Workspace), false, added, user)
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	lines := []string{"Access bundle: " + strconv.QuoteToGraphic(b.Name) + " (" + b.ID + ")"}
+	for _, c := range rows {
+		lines = append(lines, "Added: "+c.Label+" ("+c.Connector+", "+c.ID+")")
+	}
+	for _, f := range reached {
+		lines = append(lines, "Reaches it at once, with the rights it has: "+strconv.QuoteToGraphic(f.Name)+" ("+f.ID+")")
+	}
+	return append(lines, "And what these have lent to others"), nil
+}
+
+// followedChanged writes a change of a bundle to the audit log if logins follow it: it changes what they reach. now is empty when
+// the bundle was deleted.
+func (s *Service) followedChanged(ctx context.Context, q *store.Queries, p core.Principal, event string, was, now core.Bundle) error {
+	if len(was.Followers) == 0 {
+		return nil
+	}
+	only := func(a, b core.Bundle) []string {
+		out := []string{}
+		for _, e := range a.Entries {
+			if !slices.ContainsFunc(b.Entries, func(x core.BundleEntry) bool { return x.Connection == e.Connection }) {
+				out = append(out, string(e.Connection))
+			}
+		}
+		return out
+	}
+	followers := make([]string, len(was.Followers))
+	for i, f := range was.Followers {
+		followers[i] = f.ID
+	}
+	return s.appendAudit(ctx, q, p.Workspace, event, map[string]any{"bundle": was.ID, "by": string(p.ID), "added": only(now, was),
+		"removed": only(was, now), "followers": followers})
 }
 
 // DeleteBundle implements core.Bundles.
 func (s *Service) DeleteBundle(ctx context.Context, p core.Principal, id string) error {
 	return s.asOwner(ctx, p, true, func(q *store.Queries, user string) error {
-		n, err := q.DeleteAccessBundle(ctx, string(p.Workspace), user, id)
+		was, err := bundleOf(ctx, q, p, user, id)
 		if err != nil {
+			return err
+		}
+		if _, err := q.DeleteAccessBundle(ctx, string(p.Workspace), user, id); err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		if n == 0 {
-			return errNotFound("bundle")
-		}
-		return nil
+		return s.followedChanged(ctx, q, p, "bundle.deleted", was, core.Bundle{})
 	})
 }
 
@@ -248,10 +345,10 @@ func bundlesOf(ctx context.Context, q *store.Queries, p core.Principal, user str
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}
-	label := map[string]string{}
+	label, canUse := map[string]string{}, map[string]bool{}
 	for _, c := range usable {
 		if ConnectionAllowed(p.Constraints, core.ConnectionID(c.ID)) {
-			label[c.ID] = c.Label
+			label[c.ID], canUse[c.ID] = c.Label, c.Status != "disabled"
 		}
 	}
 	for _, e := range entries {
@@ -259,7 +356,7 @@ func bundlesOf(ctx context.Context, q *store.Queries, p core.Principal, user str
 		switch {
 		case e.Status == "removed":
 			v.State = core.EntryRemoved
-		case v.Label == "" || e.Status == "disabled":
+		case !canUse[e.ConnectionID]:
 			v.State = core.EntryUnavailable
 		}
 		at[e.BundleID].Entries = append(at[e.BundleID].Entries, v)
@@ -270,6 +367,139 @@ func bundlesOf(ctx context.Context, q *store.Queries, p core.Principal, user str
 	}
 	for _, n := range notes {
 		at[n.BundleID].Agents = append(at[n.BundleID].Agents, core.Named{ID: n.AgentID, Name: n.AgentName})
+	}
+	return out, followersOf(ctx, q, wsp, user, at, canUse)
+}
+
+// followersOf adds to each of the user's bundles who follows it, once for all their logins.
+func followersOf(ctx context.Context, q *store.Queries, wsp, user string, at map[string]*core.Bundle, canUse map[string]bool) error {
+	rows, err := q.ListFollowers(ctx, wsp, user)
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	// What each login can use now, and from how many places it has it: its own list, and each bundle that it follows.
+	type login struct {
+		parent string
+		own    constraintSet
+		except []string // what was taken from it, or from one above it that follows too
+		from   map[string]int
+	}
+	logins := map[string]*login{}
+	for _, r := range rows {
+		if logins[r.FamilyID] != nil {
+			continue
+		}
+		l := &login{parent: deref(r.ParentFamilyID), from: map[string]int{}}
+		if err := json.Unmarshal(r.Constraints, &l.own); err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		logins[r.FamilyID] = l
+	}
+	for _, l := range logins {
+		for up, hops := l, 0; up != nil && hops < MaxChainLen; up, hops = logins[up.parent], hops+1 {
+			l.except = append(l.except, up.own.Except...)
+		}
+		for _, id := range l.own.Connections {
+			if canUse[id] && !slices.Contains(l.except, id) {
+				l.from[id] = 1
+			}
+		}
+	}
+	gives := func(l *login, bundle string) (out []string) {
+		for _, e := range at[bundle].Entries {
+			if id := string(e.Connection); e.State == core.EntryUsable && !slices.Contains(l.except, id) {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	for _, r := range rows {
+		for _, id := range gives(logins[r.FamilyID], r.BundleID) {
+			logins[r.FamilyID].from[id]++
+		}
+	}
+	for _, r := range rows {
+		l, loses := logins[r.FamilyID], 0
+		for _, id := range gives(l, r.BundleID) {
+			if l.from[id] == 1 {
+				loses++
+			}
+		}
+		only := loses == len(l.from)
+		b := at[r.BundleID]
+		if n := len(b.Followers); n > 0 && b.Followers[n-1].ID == r.PrincipalID { // ordered by whose login it is
+			f := &b.Followers[n-1]
+			f.OnlyThis = f.OnlyThis && only
+			f.Lost = slices.DeleteFunc(f.Lost, func(id string) bool { return !slices.Contains(l.except, id) })
+			continue
+		}
+		b.Followers = append(b.Followers, core.Follower{Named: core.Named{ID: r.PrincipalID, Name: r.Name}, OnlyThis: only, Lost: slices.Clone(l.except)})
+	}
+	return nil
+}
+
+// checkFollow checks what needs no database.
+func checkFollow(in []core.FollowBundle) error {
+	if len(in) == 0 || len(in) > maxFollowed {
+		return ErrConstraintsFormat
+	}
+	for i, f := range in {
+		if ids.Check(ids.PrefixBundle, f.Bundle) != nil || f.Version < 1 ||
+			slices.ContainsFunc(in[:i], func(x core.FollowBundle) bool { return x.Bundle == f.Bundle }) {
+			return ErrConstraintsFormat
+		}
+	}
+	return nil
+}
+
+// follow gives the bundles that a new login of user follows, as their person was shown them, and holds them until the end of the
+// transaction. req.Connections, already ids, are what it gets beside them.
+func follow(ctx context.Context, q *store.Queries, p core.Principal, user string, req ConstraintRequest) ([]string, []core.Bundle, error) {
+	if err := lockOwner(ctx, q, p.Workspace, user); err != nil {
+		return nil, nil, err
+	}
+	all, err := bundlesOf(ctx, q, p, user)
+	if err != nil {
+		return nil, nil, err
+	}
+	var follows []string
+	var out []core.Bundle
+	usable := len(req.Connections) > 0
+	for _, f := range req.Follow {
+		i := slices.IndexFunc(all, func(b core.Bundle) bool { return b.ID == f.Bundle })
+		if i < 0 {
+			return nil, nil, errNotFound("bundle")
+		}
+		if all[i].Version != f.Version {
+			return nil, nil, kelso.New(problem.Conflict, "the bundle was changed meanwhile: look at it again")
+		}
+		usable = usable || slices.ContainsFunc(all[i].Entries, func(e core.BundleEntry) bool { return e.State == core.EntryUsable })
+		follows, out = append(follows, f.Bundle), append(out, all[i])
+	}
+	if !usable {
+		return nil, nil, kelso.New(problem.InvalidInput, "nothing in the bundle can be used now")
+	}
+	return follows, out, nil
+}
+
+// followed are the bundles that each of the families follows.
+func followed(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, fams []store.TokenFamily) (map[string][]store.ListFollowedBundlesRow, error) {
+	var some []string
+	for _, f := range fams {
+		if f.Reach == core.ReachBundles {
+			some = append(some, f.ID)
+		}
+	}
+	if len(some) == 0 {
+		return nil, nil
+	}
+	rows, err := q.ListFollowedBundles(ctx, string(wsp), some)
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	out := map[string][]store.ListFollowedBundlesRow{}
+	for _, r := range rows {
+		out[r.FamilyID] = append(out[r.FamilyID], r)
 	}
 	return out, nil
 }

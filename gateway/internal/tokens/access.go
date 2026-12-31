@@ -193,6 +193,7 @@ type lineage struct {
 	chain    []core.PrincipalID             // root first
 	root     core.PrincipalID
 	eff      constraintSet
+	follows  bool // it, or one above it, follows access bundles
 	scopes   []string
 	notAfter *time.Time // the earliest ceiling in the chain
 	now      time.Time  // when the chain was read, by the database's clock
@@ -233,6 +234,11 @@ func endedBy(root store.GetTokenFamilyChainRow) *kelso.Error {
 }
 
 func (l *lineage) leaf() store.GetTokenFamilyChainRow { return l.fams[0] }
+
+// reaches are the connections it reaches now, nil for every one its person can use; an empty list for none.
+func (l *lineage) reaches() []string {
+	return slices.DeleteFunc(slices.Clone(l.eff.Connections), func(id string) bool { return id == emptyMark })
+}
 
 // access returns the root family.
 func (l *lineage) access() core.FamilyID { return core.FamilyID(l.fams[len(l.fams)-1].ID) }
@@ -357,10 +363,11 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 		if over == nil && ended {
 			return nil, errExpired
 		}
-		var cs constraintSet
-		if err := json.Unmarshal(f.Constraints, &cs); err != nil {
+		cs, err := reached(f.Constraints, f.Reach, f.Followed)
+		if err != nil {
 			return nil, errRevoked
 		}
+		l.follows = l.follows || f.Reach == core.ReachBundles
 		if i == 0 {
 			l.eff, l.scopes = cs, f.Scopes
 		} else {
@@ -392,8 +399,9 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 		return nil, errRevoked
 	}
 	// The intersection along the chain allows nothing (an ancestor was narrowed away from this family): the
-	// family can't do anything, and core.Constraints can't say so, so it is refused like a revoked one.
-	if l.eff.empty() {
+	// family can't do anything, so it is refused like a revoked one. One that follows bundles reaches something again once they
+	// hold something, so it lives on without a connection.
+	if l.eff.nothing(l.follows) {
 		return nil, errNothingLeft
 	}
 	first := rows[len(rows)-1] // the key a token was issued with counts for all that was derived from it
@@ -866,14 +874,17 @@ func (s *Service) NarrowFamily(ctx context.Context, wsp core.WorkspaceID, family
 			}
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		var cur constraintSet
-		if err := json.Unmarshal(f.Constraints, &cur); err != nil {
-			return kelso.Wrap(problem.Internal, err, "")
-		}
 		// An idle family can still be narrowed: one exchanged from it may live on.
 		l, err := s.lineageOf(ctx, q, wsp, f.ID, st, true)
 		if err != nil {
 			return err
+		}
+		cur, err := reached(f.Constraints, f.Reach, l.leaf().Followed)
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		if req.Follow != nil {
+			return kelso.New(problem.InvalidInput, "constraints: follow")
 		}
 		if req.Connections, req.May, err = connectionIDs(ctx, q, wsp, l.root, cur.Connections, req.Connections, req.May); err != nil {
 			return kelso.New(problem.InvalidInput, "constraints: "+err.Error())
@@ -883,7 +894,7 @@ func (s *Service) NarrowFamily(ctx context.Context, wsp core.WorkspaceID, family
 			return kelso.New(problem.InvalidInput, "constraints: "+fieldOf(err))
 		}
 		// Narrowing to nothing along the chain is a revocation in disguise: refuse it, the caller revokes instead.
-		if next.empty() || intersect(l.eff, next).empty() {
+		if next.nothing(l.follows) || intersect(l.eff, next).nothing(l.follows) {
 			return kelso.New(problem.InvalidInput, "constraints: nothing left; revoke the family instead")
 		}
 		if req.TTL != 0 {
@@ -901,6 +912,14 @@ func (s *Service) NarrowFamily(ctx context.Context, wsp core.WorkspaceID, family
 				return kelso.New(problem.InsufficientScope, "scopes")
 			}
 		}
+		if f.Reach == core.ReachBundles {
+			var le limitError
+			if next, err = stillFollowing(f.Constraints, cur, next); errors.As(err, &le) {
+				return kelso.New(problem.InvalidInput, "constraints: "+le.Error())
+			} else if err != nil {
+				return kelso.Wrap(problem.Internal, err, "")
+			}
+		}
 		raw, err := json.Marshal(next)
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
@@ -915,6 +934,29 @@ func (s *Service) NarrowFamily(ctx context.Context, wsp core.WorkspaceID, family
 		return s.appendAudit(ctx, q, wsp, "token.family_narrowed", map[string]any{"family": f.ID, "scopes": scopes})
 	})
 	return asKelso(err)
+}
+
+// stillFollowing is what is stored of a login that follows bundles once it was narrowed from cur to next. What it lost stays
+// away from it whatever is done with the bundles, and their later additions reach it.
+func stillFollowing(stored []byte, cur, next constraintSet) (constraintSet, error) {
+	var own constraintSet
+	if err := json.Unmarshal(stored, &own); err != nil {
+		return constraintSet{}, err
+	}
+	lost := func(id string) bool { return !slices.Contains(next.Connections, id) }
+	next.Except = own.Except
+	for _, id := range cur.Connections {
+		if id != emptyMark && lost(id) {
+			next.Except = append(next.Except, id)
+		}
+	}
+	next.Connections = slices.DeleteFunc(own.Connections, lost)
+	for id := range next.May { // what may be done is stored in the login's own entry
+		if !slices.Contains(next.Connections, id) {
+			return constraintSet{}, mayError("a connection that only a bundle holds can't be limited by itself")
+		}
+	}
+	return next, nil
 }
 
 // outsideAuthorization is the refusal of what the token's own limits leave out.

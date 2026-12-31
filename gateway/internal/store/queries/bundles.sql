@@ -59,3 +59,43 @@ JOIN agents a ON a.workspace_id = n.workspace_id AND a.id = n.agent_id AND a.sta
 JOIN access_bundles b ON b.workspace_id = n.workspace_id AND b.id = n.bundle_id
 WHERE n.workspace_id = @workspace_id AND b.owner_user_id = @owner
 ORDER BY b.name, a.name, a.id;
+
+-- name: FollowBundles :exec
+-- Lets a login follow bundles of its own person; ids that aren't theirs, or are gone, add no row.
+INSERT INTO token_family_bundles (workspace_id, family_id, bundle_id)
+SELECT f.workspace_id, f.id, b.id FROM token_families f
+JOIN access_bundles b ON b.workspace_id = f.workspace_id AND b.owner_user_id = f.root_principal_id
+WHERE f.workspace_id = @workspace_id AND f.id = @family_id AND f.reach = 'bundles' AND b.id = ANY(@bundles::text[]);
+
+-- name: CarryBundles :exec
+-- The family @id follows what @was does. A bundle that is being deleted is waited for, and then gone from here too.
+INSERT INTO token_family_bundles (workspace_id, family_id, bundle_id)
+SELECT fb.workspace_id, @id::text, fb.bundle_id FROM token_family_bundles fb
+JOIN access_bundles b ON b.workspace_id = fb.workspace_id AND b.id = fb.bundle_id
+WHERE fb.workspace_id = @workspace_id AND fb.family_id = @was::text
+FOR KEY SHARE OF b;
+
+-- name: ListFollowedBundles :many
+-- The bundles that these logins follow, with the connections in each.
+SELECT fb.family_id, b.id AS bundle_id, b.name,
+       ARRAY(SELECT e.connection_id FROM access_bundle_entries e
+             WHERE e.workspace_id = b.workspace_id AND e.bundle_id = b.id ORDER BY 1)::text[] AS connections
+FROM token_family_bundles fb
+JOIN token_families f ON f.workspace_id = fb.workspace_id AND f.id = fb.family_id
+JOIN access_bundles b ON b.workspace_id = fb.workspace_id AND b.id = fb.bundle_id AND b.owner_user_id = f.root_principal_id
+WHERE fb.workspace_id = @workspace_id AND fb.family_id = ANY(@families::text[])
+ORDER BY fb.family_id, b.name, b.id;
+
+-- name: ListFollowers :many
+-- The living logins that follow a bundle of the owner, with whose they are and what else they reach. The word counts, as it does
+-- for what they reach: a row that a login left behind when it stopped following names nobody.
+SELECT fb.bundle_id, f.id AS family_id, f.parent_family_id, f.principal_id, f.constraints, coalesce(a.name, d.name, '')::text AS name
+FROM token_family_bundles fb
+JOIN access_bundles b ON b.workspace_id = fb.workspace_id AND b.id = fb.bundle_id
+JOIN token_families f ON f.workspace_id = fb.workspace_id AND f.id = fb.family_id AND f.root_principal_id = b.owner_user_id
+JOIN workspaces w ON w.workspace_id = f.workspace_id
+LEFT JOIN agents a ON a.workspace_id = f.workspace_id AND a.id = f.principal_id
+LEFT JOIN devices d ON d.workspace_id = f.workspace_id AND d.id = f.principal_id
+WHERE fb.workspace_id = @workspace_id AND b.owner_user_id = @owner AND f.reach = 'bundles' AND f.revoked_at IS NULL
+  AND kelso_family_end(f, w, true) > clock_timestamp()
+ORDER BY fb.bundle_id, coalesce(a.name, d.name, ''), f.principal_id, f.id;

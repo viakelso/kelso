@@ -915,10 +915,18 @@ paths:
       description: |
         Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
         agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+
+        Logins that follow the bundle (`followers`) reach what is in it from their next request on. So adding a connection,
+        also one that was taken out before, needs a passkey step-up while somebody follows it, and names them all
+        (step_up_required without one). Taking out needs none.
       x-kelso-stability: beta
       x-kelso-cli: kelso bundle edit
+      x-kelso-step-up:
+        summary: "Change the access bundle {bundle}, which logins follow"
+        fields: [entries]
       parameters:
         - $ref: "#/components/parameters/BundlePath"
+        - $ref: "#/components/parameters/StepUpHeader"
       requestBody:
         required: true
         content:
@@ -937,7 +945,7 @@ paths:
       x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Delete an access bundle.
-      description: The agents authorized from it keep what they have.
+      description: The agents authorized from it keep what they have. A login that follows it loses what the bundle held at once, and reaches nothing if it had nothing else (`only_this`).
       x-kelso-stability: beta
       x-kelso-cli: kelso bundle delete
       parameters:
@@ -1422,7 +1430,7 @@ paths:
       x-kelso-cli: kelso agent token|import
       x-kelso-step-up:
         summary: "Issue a login for agent {agent}"
-        fields: [connections, may, ops, ttl, until_ended, scopes, resources]
+        fields: [connections, follow, may, ops, ttl, until_ended, scopes, resources]
       parameters:
         - { name: agent, in: path, required: true, schema: { type: string } }
         - $ref: "#/components/parameters/StepUpHeader"
@@ -1452,8 +1460,18 @@ paths:
                   description: >-
                     What the agent may do on some of these connections, each by an id or label named in `connections`; on
                     the others it may do what the user may. `read` has to be among them today. Refused without
-                    `connections`.
+                    `connections`. A connection named there is the login's own, also when a bundle in `follow` has it:
+                    it stays when the bundle loses it.
                   allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
+                follow:
+                  type: array
+                  minItems: 1
+                  maxItems: 16
+                  description: >-
+                    Access bundles the login follows: it reaches what is in them, from the next request after each change of
+                    theirs on, and `connections` beside them. A caller whose own login is limited to some connections can't
+                    ask for this.
+                  items: { $ref: "#/components/schemas/FollowBundle" }
                 ttl: { type: string, description: "Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list." }
                 until_ended: { type: boolean, description: "Keep the login until the user ends it, and the other logins of this agent. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit." }
                 scopes:
@@ -7695,11 +7713,13 @@ components:
 
     TokenFamily:
       type: object
-      required: [id, principal, level, scopes, created_at]
+      required: [id, principal, level, scopes, reach, created_at]
       properties:
         id: { type: string }
         principal: { type: string }
         parent: { type: string }
+        reach: { $ref: "#/components/schemas/LoginReach" }
+        follows: { type: array, items: { $ref: "#/components/schemas/NamedRef" }, description: The access bundles it follows. The connections among its constraints have what is in them now. }
         level: { $ref: "#/components/schemas/Level" }
         scopes: { type: array, items: { type: string } }
         constraints:
@@ -7750,12 +7770,14 @@ components:
         items: { $ref: "#/components/schemas/ActionCategory" }
     AgentLogin:
       type: object
-      required: [agent, scopes, refresh_tokens, until_ended]
+      required: [agent, scopes, reach, refresh_tokens, until_ended]
       properties:
         agent: { $ref: "#/components/schemas/Agent" }
         scopes: { type: array, items: { type: string } }
-        connections: { type: array, items: { type: string }, description: Connection ids. Absent - every connection the user can use. }
+        connections: { type: array, items: { type: string }, description: The ids of the connections it reaches now. Absent - every connection the user can use. }
         may: { $ref: "#/components/schemas/ConnectionRights" }
+        reach: { $ref: "#/components/schemas/LoginReach" }
+        follows: { type: array, items: { $ref: "#/components/schemas/NamedRef" }, description: The access bundles it follows. }
         session: { type: string, description: The work session the families share. }
         expires_at:
           description: The chosen end; absent when none was.
@@ -7866,13 +7888,17 @@ components:
         items: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/AccessBundle" } }
     AccessBundle:
       type: object
-      required: [id, name, version, entries, agents, created_at, updated_at]
+      required: [id, name, version, entries, agents, followers, created_at, updated_at]
       properties:
         id: { type: string, description: bdl_… }
         name: { type: string }
         description: { type: string }
         version: { type: integer, format: int32, description: Name it when replacing the bundle. }
         entries: { type: array, maxItems: 64, items: { $ref: "#/components/schemas/AccessBundleEntry" } }
+        followers:
+          type: array
+          description: Who has a living login that follows it, and so reaches what is in it from the next request on.
+          items: { $ref: "#/components/schemas/BundleFollower" }
         agents:
           type: array
           description: >-
@@ -7881,6 +7907,26 @@ components:
           items: { $ref: "#/components/schemas/NamedRef" }
         created_at: { $ref: "#/components/schemas/Time" }
         updated_at: { $ref: "#/components/schemas/Time" }
+    BundleFollower:
+      type: object
+      required: [id, name, only_this]
+      properties:
+        id: { type: string, description: The agent (agt_) or device (dev_). }
+        name: { type: string, description: Its name. Display-escaped. }
+        only_this: { type: boolean, description: "Without the bundle, its logins that follow it reach nothing." }
+    FollowBundle:
+      type: object
+      required: [bundle, version]
+      properties:
+        bundle: { type: string, maxLength: 63, description: One of the caller's own access bundles (bdl_…). }
+        version: { type: integer, format: int32, minimum: 1, description: "The version the user was shown. If the bundle has changed since, conflict." }
+    LoginReach:
+      type: string
+      enum: [fixed, all, bundles]
+      description: >-
+        fixed - the connections named, and none that is added later. all - every connection the user can use, later ones
+        too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the
+        login is made; no setting changes it.
     AccessBundleEntry:
       type: object
       required: [connection, state]
@@ -7952,12 +7998,11 @@ components:
             True when this gateway can't read the limits stored for one of its families, or for one that family was lent from, for
             example because a newer version wrote them. It refuses that family until it is updated; `connections` and `may` are
             about the others. Absent otherwise.
-        reach:
-          type: string
-          enum: [fixed, all]
-          description: >-
-            fixed - the connections named, and none that is added later. all - every connection the user can use, later ones
-            too. Chosen when the login is made; no setting changes it.
+        reach: { $ref: "#/components/schemas/LoginReach" }
+        follows:
+          type: array
+          description: The access bundles its logins follow. `connections` has what is in them now.
+          items: { $ref: "#/components/schemas/NamedRef" }
         bundles:
           type: array
           description: "Agents: the access bundles it was authorized from, as far as the page or the command line said so."

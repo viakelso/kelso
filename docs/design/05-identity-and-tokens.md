@@ -454,6 +454,9 @@ other what its person may.
   sent. Who may only read on a connection confirms no change there for others.
 - The lists of operations and of a service's own tools leave out what the login can't use on a connection. A call without
   an account doesn't avoid the narrower one: `may` takes no part in choosing the account.
+- It is the login's own, also beside [bundles it follows](#access-bundles): a connection it names stays limited when a bundle
+  holds it too. One that only a bundle holds can't be limited for a single login, since no entry would keep the limit; that is
+  refused.
 - `read` has to be among the categories today: most changes find their target with a read of the caller's own. `may`
   without a list, or for a connection outside it, is refused.
 
@@ -532,27 +535,59 @@ and shown with it (`reach` in `GET /v1/me/devices`):
 | | Reaches |
 |---|---|
 | `fixed` | the connections in its list, and none that is added later |
+| `bundles` | what is in the [access bundles](#access-bundles) it follows, at each use, and the connections in its own list |
 | `all` | every connection its person can use, also ones added later; a login made from another one, all that one reaches |
 
-A login with a list is always `fixed` and one without is always `all`, so a missing list never has to say it alone. No setting
-of a workspace, a policy or a connection turns one into the other: that takes a new login. Connections and rights are
+A login that is `fixed` or `bundles` always has a list, also when it is empty, and one that is `all` never has one: the database
+refuses anything else. So whoever reads only the list, an older gateway say, gives a login that follows bundles its own
+connections or nothing, and never everything. A word that a gateway doesn't know is refused. No setting of a workspace, a policy or a connection turns one into another: that takes a new login. Connections and rights are
 separate: a login that may only read goes on only reading when a policy or a ceiling is loosened. What is taken away, from the
 person, a connection or the policy, is gone at the next request.
 
 <a id="access-bundles"></a>**Access bundles.** A person who gives several agents the same connections saves the selection once,
-under a name (`/v1/me/access-bundles`, the Devices page, `kelso bundle`). A bundle gives nobody anything. Whoever makes a
-login from one or several bundles, and from single connections beside them, sees the sum by name and confirms **that list**: the
-login holds the ids, is `fixed`, and is checked as any other. So a change of the bundle reaches no agent, neither a later one nor
-one made while the person was looking at the sum, and no check of a request reads a bundle.
+under a name (`/v1/me/access-bundles`, the Devices page, `kelso bundle`). A bundle by itself gives nobody anything. There are two
+ways to make a login from bundles, and from single connections beside them:
 
-- A bundle is its person's alone. Nobody else sees it, owners and admins included; what an agent can really use stays visible
+- **A copy**, which is what a login gets unless its person says otherwise. They see the sum by name and confirm **that list**: the
+  login holds the ids, is `fixed`, and is checked as any other. A change of the bundle reaches no such login, neither later nor
+  while the person was looking at the sum.
+- **It follows them** (`follow` in `POST /v1/agents/{agent}/login` and in `kelso_constraints`, with the version of each bundle that
+  the person was shown). What is added to such a bundle later reaches the login at once. The single connections stay as they are.
+
+For a login that follows bundles:
+
+- A bundle moves only **which** connections it reaches. What it may do with them is its own, and no change of a bundle touches it.
+- What is taken out of a bundle is gone at the next request, also for the logins made from that one, for open streams, watches, file
+  links and calls that wait for approval. Taking out asks nothing.
+- Adding to a bundle that logins follow is a change of what they reach: it takes a passkey, and the confirmation names what is
+  added and every agent and device that gets it, and says that what these have lent to others can get it too. One that has lost for
+  itself all that is added isn't named, and alone is no reason to ask. Putting back is adding. A login that began to follow meanwhile
+  has the person asked again. A connection that is disabled and enabled was never out; one that is removed and connected again is a new one.
+- A connection named beside the bundle, for a limit on it say, is the login's own: it stays when the bundle loses it.
+- One login can lose a connection that its bundle holds. It stays away from that login, whatever is done with the bundle. The
+  gateway keeps to that already; the route by which a person does it comes with the one that changes a login's limits.
+- An [agent of the workspace](#agents-of-the-workspace) has no person, so it follows no bundle: it can't ask for one, and a login that followed one
+  while the agent was a person's has at most the connections in its own list left.
+- With nothing left it reaches nothing and goes on, since something may be put back: its principal then carries a list that allows
+  no connection, never an empty one.
+- A login never reaches more than the one it was made from. One of an agent's own, which outlives the login that made it, can't
+  follow bundles when that login is itself limited to some connections.
+- Deleting a bundle takes its connections from the logins that follow it. `followers` of a bundle says who they are, and
+  `only_this` which of them then reach nothing.
+- Each change of a bundle that logins follow is an audit entry with what was added and removed and who follows it
+  (`bundle.changed`, `bundle.deleted`).
+- The lists are read in one place, with the chain of the login, so that no reader can see one without the other.
+
+For every bundle:
+
+- A bundle is its person's alone. Nobody else sees it, owners and admins included, and only their own logins can follow it; what an agent can really use stays visible
   where it was. The routes take the person's own login.
 - It holds ids of connections, 1 to 64, as many as a login can have. An entry whose connection was removed or disabled, or
   that the person can't use any more, stays, says so (`state`) and is left out of a login; the page and the CLI name what they
   leave out. One without a label is a connection whose name the person may no longer see. A bundle in which nothing can be used is refused.
 - `POST /v1/agents` takes the ids of the bundles a login is made from. That is a note for the person ("made from work"), given by
   the page or the CLI and read by no check.
-- Changing a bundle takes no passkey, since it changes no access. `PUT` names the version it read, so two open windows don't
+- Changing a bundle that no login follows takes no passkey, since it changes no access. `PUT` names the version it read, so two open windows don't
   overwrite each other.
 - When the person leaves the workspace, their bundles are deleted with their logins.
 
@@ -1048,8 +1083,8 @@ reset them: whoever redeems the code acts for that person, also on their persona
 
 1. **At the confirmation** (`POST /v1/agents/{agent}/reset`), in one transaction: every token family of the agent is revoked, with
    its access tokens, refresh tokens and lent helpers, as when its accesses are ended. In the place of each access comes one that
-   **goes on for it,** with the same limits, chosen end, age and last use, in the same line of sessions and so with the same
-   taint and confidentiality mark. It **waits for a key:** no token names it, none is given for it, and every check refuses it
+   **goes on for it,** with the same limits, [bundles it follows](#access-bundles), chosen end, age and last use, in the same line
+   of sessions and so with the same taint and confidentiality mark. It **waits for a key:** no token names it, none is given for it, and every check refuses it
    (`token_families.awaits_key`). The person gets a code: 8 characters, single use, good for 10 minutes, stored as a hash. After
    five wrong ones it is over.
 2. **The agent's machine** makes a new key and redeems the code with a proof by that key: `kelso agent key`, which asks for the

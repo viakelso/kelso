@@ -38,10 +38,14 @@ func (s *Server) ListSignedInDevices(ctx context.Context, _ gen.ListSignedInDevi
 		g := gen.SignedInDevice{Id: string(d.ID), Kind: gen.SignedInDeviceKind(d.Kind), Name: displayLine(d.Name),
 			Parent: nonEmpty(string(d.Parent)), AppName: nonEmpty(displayLine(d.AppName)), ClientId: nonEmpty(d.ClientID), ClientName: nonEmpty(displayLine(d.ClientName)),
 			CreatedAt: d.CreatedAt, LastUsedAt: d.LastUsedAt, LastAddress: nonEmpty(displayLine(d.LastAddress)),
-			Level: gen.Level(d.Level), Scopes: scopes, ExpiresAt: d.ExpiresAt, WithoutAgentAt: d.WithoutAgentAt, Reach: gen.SignedInDeviceReach(d.Reach)}
+			Level: gen.Level(d.Level), Scopes: scopes, ExpiresAt: d.ExpiresAt, WithoutAgentAt: d.WithoutAgentAt, Reach: gen.LoginReach(d.Reach)}
 		if len(d.Bundles) > 0 {
 			n := namedRefs(d.Bundles)
 			g.Bundles = &n
+		}
+		if len(d.Follows) > 0 {
+			n := namedRefs(d.Follows)
+			g.Follows = &n
 		}
 		if d.Connections != nil {
 			c := d.Connections
@@ -237,9 +241,7 @@ func (s *Server) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginR
 	if err != nil {
 		return nil, err
 	}
-	// What the step-up showed is handed to the login, which compares it with what it derives under its lock.
-	ctx, _ = core.WithStepUpShown(ctx)
-	if err := s.verifyStepUp(ctx, p, req.Params.KelsoStepUp); err != nil {
+	if ctx, err = s.steppedUp(ctx, p, req.Params.KelsoStepUp); err != nil {
 		return nil, err
 	}
 	l, err := s.cfg.Devices.CreateAgentLogin(ctx, p, core.AgentID(req.Agent), lr)
@@ -252,7 +254,11 @@ func (s *Server) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginR
 
 func genAgentLogin(l core.AgentLogin) gen.AgentLogin {
 	out := gen.AgentLogin{Agent: genAgent(l.Agent), Scopes: l.Scopes, ExpiresAt: l.ExpiresAt, UntilEnded: l.UntilEnded,
-		RefreshTokens: l.RefreshTokens, Session: nonEmpty(string(l.Session))}
+		RefreshTokens: l.RefreshTokens, Session: nonEmpty(string(l.Session)), Reach: gen.LoginReach(l.Reach)}
+	if len(l.Follows) > 0 {
+		f := namedRefs(l.Follows)
+		out.Follows = &f
+	}
 	if l.Connections != nil {
 		c := l.Connections
 		out.Connections = &c
@@ -327,6 +333,12 @@ func agentLoginRequest(b gen.CreateAgentLoginJSONRequestBody) (core.AgentLoginRe
 			for _, c := range cats {
 				lr.May[con] = append(lr.May[con], string(c))
 			}
+		}
+	}
+	if b.Follow != nil {
+		lr.Follow = make([]core.FollowBundle, 0, len(*b.Follow)) // an empty list is refused, not read as none
+		for _, f := range *b.Follow {
+			lr.Follow = append(lr.Follow, core.FollowBundle{Bundle: f.Bundle, Version: int(f.Version)})
 		}
 	}
 	if b.Ops != nil {

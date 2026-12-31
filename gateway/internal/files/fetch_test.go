@@ -727,3 +727,23 @@ func TestFetchOutsideTheCeiling(t *testing.T) {
 	_, err = e.fetch(e.p, e.handle(t, ""))
 	refused(t, err, "slack")
 }
+
+// A link that was made while the login reached the connection gives nothing once it doesn't: another connection is left in the
+// bundle that it follows, or none.
+func TestFetchAfterTheConnectionWasTakenAway(t *testing.T) {
+	for name, left := range map[string]string{"another one is left": "con_other", "none is left": core.NoConnection} {
+		t.Run(name, func(t *testing.T) {
+			e := newFetchEnv(t)
+			e.p.Constraints.Connections = []string{"con_demo"}
+			id := e.handle(t, "")
+			now := e.p
+			now.Constraints.Connections = []string{left}
+			if w, err := e.fetch(now, id); kelso.CodeOf(err) != problem.FilePolicyChanged || w.Body.Len() != 0 || len(e.deliver.Steps()) != 0 {
+				t.Fatalf("%v, %d bytes", err, w.Body.Len())
+			}
+			if _, err := e.fetch(e.p, id); err != nil {
+				t.Fatalf("with it back: %v", err)
+			}
+		})
+	}
+}

@@ -433,6 +433,9 @@ This will be the first public release. **There is no upgrade path from an instal
 - **Access bundles:** save the connections you often give together under a name, on the Devices page or with `kelso bundle`, and
   choose them at once when you give an agent a login (`kelso agent token --bundle work`). The agent gets the connections the
   bundle holds then; a later change of the bundle reaches no agent.
+- **A login can also follow access bundles** (`follow` in `POST /v1/agents/{agent}/login`, for now in the API only): what you add to
+  such a bundle later reaches every login that follows it at once, with the rights each has, and what you take out is gone at
+  once. Adding asks for your passkey and names the logins. Until you choose it, a login keeps getting a copy.
 - Every login says what it reaches (`reach` in the API): `fixed`, the connections named, or `all`, also those you add later. A
   login from before the update gets the word for what it already has.
 - An app's consent page offers only connections the person can use: a shared one with members is left out for everybody
@@ -546,6 +549,8 @@ This will be the first public release. **There is no upgrade path from an instal
   the connection (`account_mismatch`), though calls go on.
 - The installer approves the broker it started on the same host, once the owner has enrolled. There is no code to type
   for it any more; a broker on another host is still approved in the admin page with the code its join printed.
+- Let logins follow access bundles only once every gateway is new. An older gateway adds a connection to a bundle without
+  asking for a passkey, and the new ones then give it to the logins that follow.
 - File links are bound to the access that made them. That holds for all links ten minutes after the last older gateway
   stopped.
 - The installer asks whether connections added in the browser may also change things. Yes lets new connections write,

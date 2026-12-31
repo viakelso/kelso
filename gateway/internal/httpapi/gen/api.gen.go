@@ -2949,6 +2949,27 @@ func (e Level) Valid() bool {
 	}
 }
 
+// Defines values for LoginReach.
+const (
+	All     LoginReach = "all"
+	Bundles LoginReach = "bundles"
+	Fixed   LoginReach = "fixed"
+)
+
+// Valid indicates whether the value is a known member of the LoginReach enum.
+func (e LoginReach) Valid() bool {
+	switch e {
+	case All:
+		return true
+	case Bundles:
+		return true
+	case Fixed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MCPServerListedReason.
 const (
 	ServerTimeout  MCPServerListedReason = "timeout"
@@ -4056,24 +4077,6 @@ func (e SignedInDeviceKind) Valid() bool {
 	}
 }
 
-// Defines values for SignedInDeviceReach.
-const (
-	All   SignedInDeviceReach = "all"
-	Fixed SignedInDeviceReach = "fixed"
-)
-
-// Valid indicates whether the value is a known member of the SignedInDeviceReach enum.
-func (e SignedInDeviceReach) Valid() bool {
-	switch e {
-	case All:
-		return true
-	case Fixed:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for StageClass.
 const (
 	StageClassBinary StageClass = "binary"
@@ -4784,6 +4787,9 @@ type AccessBundle struct {
 	Description *string             `json:"description,omitempty"`
 	Entries     []AccessBundleEntry `json:"entries"`
 
+	// Followers Who has a living login that follows it, and so reaches what is in it from the next request on.
+	Followers []BundleFollower `json:"followers"`
+
 	// Id bdl_…
 	Id        string `json:"id"`
 	Name      string `json:"name"`
@@ -4945,14 +4951,20 @@ type AgentKeyCode struct {
 type AgentLogin struct {
 	Agent Agent `json:"agent"`
 
-	// Connections Connection ids. Absent - every connection the user can use.
+	// Connections The ids of the connections it reaches now. Absent - every connection the user can use.
 	Connections *[]string `json:"connections,omitempty"`
 
 	// ExpiresAt The chosen end; absent when none was.
 	ExpiresAt *Time `json:"expires_at,omitempty"`
 
+	// Follows The access bundles it follows.
+	Follows *[]NamedRef `json:"follows,omitempty"`
+
 	// May By connection, the only categories of actions that may be done there, whatever the policy allows. A call that falls into any other is refused. A connection that isn't named has no such limit.
 	May *ConnectionRights `json:"may,omitempty"`
+
+	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+	Reach LoginReach `json:"reach"`
 
 	// RefreshTokens The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
 	RefreshTokens map[string]string `json:"refresh_tokens"`
@@ -5740,6 +5752,18 @@ type BrowserHostTokenRequest struct {
 
 // BrowserHostTokenRequestScope A personal host is the caller's own.
 type BrowserHostTokenRequestScope string
+
+// BundleFollower defines model for BundleFollower.
+type BundleFollower struct {
+	// Id The agent (agt_) or device (dev_).
+	Id string `json:"id"`
+
+	// Name Its name. Display-escaped.
+	Name string `json:"name"`
+
+	// OnlyThis Without the bundle, its logins that follow it reach nothing.
+	OnlyThis bool `json:"only_this"`
+}
 
 // Bytes base64url without padding.
 type Bytes = string
@@ -7579,6 +7603,15 @@ type FilesPolicy struct {
 // FilesPolicyBinary defines model for FilesPolicy.Binary.
 type FilesPolicyBinary string
 
+// FollowBundle defines model for FollowBundle.
+type FollowBundle struct {
+	// Bundle One of the caller's own access bundles (bdl_…).
+	Bundle string `json:"bundle"`
+
+	// Version The version the user was shown. If the bundle has changed since, conflict.
+	Version int32 `json:"version"`
+}
+
 // Hash SHA-256, base64url without padding (43 characters).
 type Hash = string
 
@@ -8002,6 +8035,9 @@ type LinkedIdentity struct {
 type LinkedIdentityPage struct {
 	Items []LinkedIdentity `json:"items"`
 }
+
+// LoginReach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+type LoginReach string
 
 // MCPServerListed defines model for MCPServerListed.
 type MCPServerListed struct {
@@ -9657,6 +9693,9 @@ type SignedInDevice struct {
 	// Families Its live token families.
 	Families *int `json:"families,omitempty"`
 
+	// Follows The access bundles its logins follow. `connections` has what is in them now.
+	Follows *[]NamedRef `json:"follows,omitempty"`
+
 	// Id The device (dev_) or agent (agt_) principal.
 	Id   string             `json:"id"`
 	Kind SignedInDeviceKind `json:"kind"`
@@ -9678,8 +9717,8 @@ type SignedInDevice struct {
 	// Parent Agents: the device or user that registered it.
 	Parent *string `json:"parent,omitempty"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. Chosen when the login is made; no setting changes it.
-	Reach SignedInDeviceReach `json:"reach"`
+	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+	Reach LoginReach `json:"reach"`
 
 	// Scopes The scopes of its live families
 	Scopes []string `json:"scopes"`
@@ -9693,9 +9732,6 @@ type SignedInDevice struct {
 
 // SignedInDeviceKind defines model for SignedInDevice.Kind.
 type SignedInDeviceKind string
-
-// SignedInDeviceReach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. Chosen when the login is made; no setting changes it.
-type SignedInDeviceReach string
 
 // SignedInDeviceList defines model for SignedInDeviceList.
 type SignedInDeviceList struct {
@@ -9996,17 +10032,23 @@ type TokenFamily struct {
 	Dpop        *bool       `json:"dpop,omitempty"`
 
 	// ExpiresAt When it ends if nobody uses or renews it. Left out if it never ends.
-	ExpiresAt *Time  `json:"expires_at,omitempty"`
-	Id        string `json:"id"`
-	Level     Level  `json:"level"`
+	ExpiresAt *Time `json:"expires_at,omitempty"`
+
+	// Follows The access bundles it follows. The connections among its constraints have what is in them now.
+	Follows *[]NamedRef `json:"follows,omitempty"`
+	Id      string      `json:"id"`
+	Level   Level       `json:"level"`
 
 	// LimitsUnreadable True when this gateway can't read the limits stored for the family, for example because a newer version wrote them. It refuses the family until it is updated; `constraints` then allow nothing. Absent otherwise.
-	LimitsUnreadable *bool    `json:"limits_unreadable,omitempty"`
-	Parent           *string  `json:"parent,omitempty"`
-	Principal        string   `json:"principal"`
-	RevokedAt        *Time    `json:"revoked_at,omitempty"`
-	Scopes           []string `json:"scopes"`
-	Session          *string  `json:"session,omitempty"`
+	LimitsUnreadable *bool   `json:"limits_unreadable,omitempty"`
+	Parent           *string `json:"parent,omitempty"`
+	Principal        string  `json:"principal"`
+
+	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+	Reach     LoginReach `json:"reach"`
+	RevokedAt *Time      `json:"revoked_at,omitempty"`
+	Scopes    []string   `json:"scopes"`
+	Session   *string    `json:"session,omitempty"`
 }
 
 // TokenFamilyPage defines model for TokenFamilyPage.
@@ -11069,7 +11111,10 @@ type CreateAgentLoginJSONBody struct {
 	// Connections The connections the agent may use, at least one and at most 64, by id or label. Each has to be one the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every connection the user can use.
 	Connections *[]string `json:"connections,omitempty"`
 
-	// May What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`.
+	// Follow Access bundles the login follows: it reaches what is in them, from the next request after each change of theirs on, and `connections` beside them. A caller whose own login is limited to some connections can't ask for this.
+	Follow *[]FollowBundle `json:"follow,omitempty"`
+
+	// May What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`. A connection named there is the login's own, also when a bundle in `follow` has it: it stays when the bundle loses it.
 	May *ConnectionRights `json:"may,omitempty"`
 
 	// Ops The ops the agent may call, by id or glob (github.issue.*). Absent - all that its scopes allow.
@@ -11394,6 +11439,12 @@ type GetManagedOutcomeParams struct {
 // CreateAccessBundleParams defines parameters for CreateAccessBundle.
 type CreateAccessBundleParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// UpdateAccessBundleParams defines parameters for UpdateAccessBundle.
+type UpdateAccessBundleParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
 // RemoveChosenEndParams defines parameters for RemoveChosenEnd.
@@ -13027,7 +13078,7 @@ type ServerInterface interface {
 	GetAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath)
 	// UpdateAccessBundle Replace an access bundle.
 	// (PUT /v1/me/access-bundles/{bundle})
-	UpdateAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath)
+	UpdateAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath, params UpdateAccessBundleParams)
 	// RemoveChosenEnd Take the chosen end off an agent's login.
 	// (DELETE /v1/me/accesses/{holder}/chosen_end)
 	RemoveChosenEnd(w http.ResponseWriter, r *http.Request, holder HolderPath, params RemoveChosenEndParams)
@@ -20440,8 +20491,32 @@ func (siw *ServerInterfaceWrapper) UpdateAccessBundle(w http.ResponseWriter, r *
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateAccessBundleParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UpdateAccessBundle(w, r, bundle)
+		siw.Handler.UpdateAccessBundle(w, r, bundle, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -30899,6 +30974,7 @@ func (response GetAccessBundledefaultApplicationProblemPlusJSONResponse) VisitGe
 
 type UpdateAccessBundleRequestObject struct {
 	Bundle BundlePath `json:"bundle"`
+	Params UpdateAccessBundleParams
 	Body   *UpdateAccessBundleJSONRequestBody
 }
 
@@ -39436,10 +39512,11 @@ func (sh *strictHandler) GetAccessBundle(w http.ResponseWriter, r *http.Request,
 }
 
 // UpdateAccessBundle operation middleware
-func (sh *strictHandler) UpdateAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath) {
+func (sh *strictHandler) UpdateAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath, params UpdateAccessBundleParams) {
 	var request UpdateAccessBundleRequestObject
 
 	request.Bundle = bundle
+	request.Params = params
 
 	var body UpdateAccessBundleJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {

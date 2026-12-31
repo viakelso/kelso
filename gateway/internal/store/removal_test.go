@@ -28,7 +28,7 @@ var rowsOnly = strings.Fields(`access_bundle_entries access_bundles agent_actor_
 	gateway_instances idempotency_keys identity_providers invites key_rewrap_jobs mcp_usage notify_settings notify_staged
 	oauth_client_jtis oauth_clients oauth_flows oidc_links owner_offers passkey_enrolments pats policy_active
 	policy_versions read_taints refresh_tokens role_bindings roles services setup_modes subscriptions
-	taint_reader_sessions token_families upstream_consumed_tokens upstream_events upstream_keys upstream_requests
+	taint_reader_sessions token_families token_family_bundles upstream_consumed_tokens upstream_events upstream_keys upstream_requests
 	upstream_sessions users watch_batches watches withheld_items work_sessions workspace_manager write_marks`)
 
 // rowsAfter are the workspace's tables whose rows go too, but only after something else: what they stand for is outside
