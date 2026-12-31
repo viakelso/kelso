@@ -953,6 +953,8 @@ func (settingsPolicy) ActivationWidening(context.Context, core.WorkspaceID, int)
 	return nil, nil
 }
 
+func (settingsPolicy) DefaultSource() (string, error) { return "rules: []", nil }
+
 func (f settingsPolicy) DraftSettings(_ context.Context, _ core.WorkspaceID, source string) (json.RawMessage, error) {
 	if strings.Contains(source, "write: deny") {
 		return json.RawMessage(`{"read":"allow","write":"deny","outward":"ask","high_risk":"ask","high_risk_touch":"each"}`), nil

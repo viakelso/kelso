@@ -43,6 +43,8 @@ type ChangeSetPolicy interface {
 	DraftSettings(ctx context.Context, wsp core.WorkspaceID, source string) (json.RawMessage, error)
 	// VersionSettings is the permission settings document of a stored version, as activating it would show them.
 	VersionSettings(ctx context.Context, wsp core.WorkspaceID, version int) (json.RawMessage, error)
+	// DefaultSource is the policy a workspace without a version behaves as.
+	DefaultSource() (string, error)
 }
 
 func (s *Server) changeSets() (*changeset.Service, error) {
@@ -1234,28 +1236,60 @@ func movesPolicy(it changeset.Item) bool {
 	return it.Undo == changeset.UndoPolicy || it.Undo == changeset.UndoRenameBack
 }
 
+// policyBefore is what an undo's policy rollback goes back to: the version before the set, or, when the set wrote the
+// workspace's first one, the source of the defaults the workspace had until then. Zero when there is nothing to roll back.
+type policyBefore struct{ version, defaults string }
+
+func (b policyBefore) name() string {
+	if b.defaults != "" {
+		return "the default settings"
+	}
+	return "version " + b.version
+}
+
+// policyBeforeSet is the rollback of v's policy items, now being the active version.
+func (s *Server) policyBeforeSet(v changeset.View, now string) (policyBefore, error) {
+	if v.PolicyBefore != "" || now == "" {
+		return policyBefore{version: v.PolicyBefore}, nil
+	}
+	if v.PolicyAfter == "" { // which version the set left wasn't recorded: the active one may be somebody else's
+		return policyBefore{}, kelso.New(problem.ChangeSetStale, "it isn't recorded which policy the set left; change it by hand")
+	}
+	if s.cfg.ChangeSetPolicy == nil {
+		return policyBefore{}, kelso.New(problem.Conflict, "the set wrote the workspace's first policy, and this gateway can't "+
+			"write the defaults back: nothing was undone; change the permission settings by hand")
+	}
+	src, err := s.cfg.ChangeSetPolicy.DefaultSource()
+	return policyBefore{defaults: src}, err
+}
+
 // rollbackNotHeld refuses an undo whose policy rollback (activating version before again) the two-person rule would
 // hold, before anything is undone: the rollback runs last, after the renames back, so a held one left the set partly
 // undone. The undo is all or nothing; such a set is rolled back by hand, the policy's activation approved by a second
 // owner or admin. A rollback held all the same (the rule turned on since this check) still answers conflict below, with
 // the earlier items undone.
-func (s *Server) rollbackNotHeld(ctx context.Context, before string) error {
+func (s *Server) rollbackNotHeld(ctx context.Context, before policyBefore) error {
 	if s.cfg.TwoPerson == nil || s.cfg.ChangeSetPolicy == nil {
 		return nil
-	}
-	n, err := strconv.Atoi(before)
-	if err != nil {
-		return kelso.Wrap(problem.Internal, err, "the policy version before the set")
 	}
 	t, err := s.cfg.TwoPerson.Settings(ctx, s.cfg.Workspace)
 	if err != nil || !t.Holding() {
 		return err
 	}
-	reasons, err := s.cfg.ChangeSetPolicy.ActivationWidening(ctx, s.cfg.Workspace, n)
+	var reasons []string
+	if before.defaults != "" {
+		reasons, err = s.cfg.ChangeSetPolicy.DraftWidening(ctx, s.cfg.Workspace, before.defaults)
+	} else {
+		n, aerr := strconv.Atoi(before.version)
+		if aerr != nil {
+			return kelso.Wrap(problem.Internal, aerr, "the policy version before the set")
+		}
+		reasons, err = s.cfg.ChangeSetPolicy.ActivationWidening(ctx, s.cfg.Workspace, n)
+	}
 	if err != nil || len(reasons) == 0 {
 		return err
 	}
-	return kelso.New(problem.Conflict, "rolling the policy back to version "+before+" loosens it, so the two-person rule "+
+	return kelso.New(problem.Conflict, "rolling the policy back to "+before.name()+" loosens it, so the two-person rule "+
 		"would hold it for a second owner or admin: nothing was undone; roll the set back by hand")
 }
 
@@ -1358,6 +1392,7 @@ func (s *Server) UndoChangeSet(ctx context.Context, req gen.UndoChangeSetRequest
 		return nil, err
 	}
 	policy := slices.ContainsFunc(items, movesPolicy)
+	var before policyBefore
 	if policy {
 		now, err := s.activeVersion(ctx)
 		if err != nil {
@@ -1366,14 +1401,17 @@ func (s *Server) UndoChangeSet(ctx context.Context, req gen.UndoChangeSetRequest
 		if v.PolicyAfter != "" && now != v.PolicyAfter {
 			return nil, kelso.New(problem.ChangeSetStale, "the policy changed since the set was applied; roll it back by hand")
 		}
+		if before, err = s.policyBeforeSet(v, now); err != nil {
+			return nil, err
+		}
 	}
 	for _, it := range items {
 		if it.Undo == changeset.UndoRenameBack && it.Prior == "" {
 			return nil, kelso.New(problem.Conflict, "item "+strconv.Itoa(it.Index)+": its label before the rename is not known; rename it back by hand")
 		}
 	}
-	if policy && v.PolicyBefore != "" {
-		if err := s.rollbackNotHeld(ctx, v.PolicyBefore); err != nil {
+	if before != (policyBefore{}) {
+		if err := s.rollbackNotHeld(ctx, before); err != nil {
 			return nil, err
 		}
 	}
@@ -1434,12 +1472,19 @@ func (s *Server) UndoChangeSet(ctx context.Context, req gen.UndoChangeSetRequest
 		}
 	}
 	if len(policyItems) > 0 {
-		if v.PolicyBefore != "" {
+		if before.defaults != "" {
+			dv, err := s.cfg.PolicyStore.Create(uctx, s.cfg.Workspace, p.ID, before.defaults)
+			if err != nil {
+				return nil, err
+			}
+			before.version = strconv.Itoa(dv.Version)
+		}
+		if before.version != "" {
 			etag, err := s.activeETag(uctx)
 			if err != nil {
 				return nil, err
 			}
-			st, b := s.replayItem(uctx, p, http.MethodPost, "/v1/admin/policies/"+v.PolicyBefore+"/activate", nil, etag)
+			st, b := s.replayItem(uctx, p, http.MethodPost, "/v1/admin/policies/"+before.version+"/activate", nil, etag)
 			if st == http.StatusAccepted {
 				// A rollback that widens, held under the two-person rule: nothing is rolled back yet, so the policy
 				// items stay applied; approved, the rollback runs as the approval's own.

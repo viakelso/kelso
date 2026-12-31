@@ -147,6 +147,21 @@ func documentPermissions(doc *Document) *Permissions {
 	return doc.Permissions
 }
 
+// DefaultSource is the policy a workspace without a version behaves as, written out: the default settings, and no
+// connection. Undoing the change set that wrote the first version activates it, as there is no version to go back to.
+func (s *Store) DefaultSource() (string, error) {
+	doc, err := cloneDocument(nil)
+	if err != nil {
+		return "", err
+	}
+	doc.Permissions = defaultPermissions()
+	_, _, src, err := regenerate(doc, s.opts...)
+	if err != nil {
+		return "", kelso.Wrap(problem.Internal, err, "")
+	}
+	return string(src), nil
+}
+
 // DraftSettings is the permission settings document storing and activating source would make active, as Permissions
 // shows them (for a change set: a permissions item after a version replaces that version's settings). A draft that
 // doesn't parse is invalid_input.
