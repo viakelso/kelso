@@ -408,7 +408,8 @@ func (s *Queue) deadLetter(ctx context.Context, q *store.Queries, wsp core.Works
 // Read implements core.SubscriptionStore. limit is clamped to 1..MaxReadLimit (0: DefaultReadLimit) and wait to
 // MaxWait. A waiting read holds a long-poll slot of the caller's owner and workspace (limit_exceeded long_polls) but
 // no database connection while it waits. A waiting read is checked like a stream: before each further read of the queue,
-// and before it answers events.
+// and before it answers events. Events that took longer than Recheck to prepare are prepared again; when the wait is over
+// by then, the answer has none and says that there are more.
 func (s *Queue) Read(ctx context.Context, p core.Principal, id core.SubscriptionID, after string, limit int,
 	wait time.Duration) (core.EventPage, error) {
 	switch {
@@ -439,15 +440,24 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 	w := s.hub.watch(p.Workspace, id)
 	defer w.done()
 	deadline := time.Now().Add(wait)
+	var counted uint64
 	for {
-		ch := w.c()
-		items, more, err := s.deliver(ctx, p, sess, id, readFrom{cursor: after}, limit, 0)
+		ch, at := w.c(), time.Now()
+		items, more, err := s.deliver(ctx, p, sess, id, readFrom{cursor: after, counted: counted}, limit, 0)
 		if err != nil {
 			return core.EventPage{}, err
 		}
 		if rd != nil && len(items) > 0 {
-			if _, _, err := rd.allowed(ctx); err != nil {
+			now, nowSess, err := rd.allowed(ctx)
+			if err != nil {
 				return core.EventPage{}, err
+			}
+			if s.outdated(at) {
+				if time.Until(deadline) > 0 {
+					p, sess, counted = now, nowSess, items[len(items)-1].pos
+					continue
+				}
+				items, more = nil, true
 			}
 		}
 		left := time.Until(deadline)

@@ -833,11 +833,12 @@ but not reset them: whoever redeems the code acts for that person, also on their
 
 ### The live check
 
-**Built:** one calculation of an access's rights for each request, for each check of a stream or a long poll and for an
-approval when it runs; watches, file links, approvals and streams know the access they came from; streams, long polls
-and file links read [the policy's version](#the-policys-version) from the database at each check; a file link needs its
-access. **Not built yet:** the check before each signed order, live rights for watches and sources, and the reset's
-number. A running call goes on under the rights with which it began.
+**Built:** one calculation of an access's rights for each request, for each check of a stream or a long poll of events and
+for an approval when it runs; watches, file links, approvals and streams know the access they came from; streams and long
+polls of events, file links and an approval that runs read [the policy's version](#the-policys-version) from the database
+each time; a file link needs its access. **Not built yet:** the check before each signed order, live rights for watches
+and sources, the check of an approved call's stored result, and the reset's number. A running call goes on under the rights
+with which it began.
 
 One function answers what an access may do **now**: it lives, its person is active, the roles, the consent, the limits
 of the whole chain, and the policy that is active. If the [policy's version](#the-policys-version) or these rights
@@ -889,20 +890,23 @@ answer says that the rest wasn't sent, and why. A rule that now asks stops the c
 
 | Place | Bound |
 |---|---|
-| a new request, a further order of a running call | the next one. For a change of the workspace's policy document at most 5 seconds more, if the message to another gateway was lost |
+| a new request, a further order of a running call | the next one. For a change of the policy at most 5 seconds more, if the message to another gateway was lost. That holds for all three parts of the [policy's version](#the-policys-version): the document, the owners' entries and the way of confirming |
 | an order that is already signed | can't be called back. It may start for 60 seconds, and the broker accepts a clock difference of 30 more. Waiting for its turn at the broker counts into that |
 | a request that already runs | it finishes, within 30 seconds by default and 2 minutes at most |
-| a waiting approval | like a new request, when it runs and before its answer goes out |
-| an event stream, a long poll, an MCP stream | 15 seconds, also for events that were already prepared. This check reads the [policy's version](#the-policys-version), owners' entries included, from the database and not from a cache. At once when the access ends or the person is disabled |
-| a watch | its next round, about every 15 seconds; later under load. What it still finds isn't delivered, because delivery has its own check |
+| a waiting approval | when it runs, by the [policy's version](#the-policys-version) in the database and not in a cache |
+| the result of an approved call | before each answer that has it. Until that is built, a living access that made the call still gets it for 15 minutes after the call, also with fewer rights. An ended access gets nothing |
+| an event stream, a long poll of events | 15 seconds, counted for prepared events from before they were read from the queue: what is older by the time it would go out is prepared again. An event whose sending has begun is finished. The policy's version comes from the database and not from a cache. When the access ends or the person is disabled: at once with the message about it, after at most 15 seconds if that is lost |
+| an MCP stream | the same for the access. It says only that the list of tools changed, and every call is decided anew. The list follows narrowed rights after at most 15 seconds, and another change whose message was lost after at most 30, plus the time to build it |
+| a watch | its next round, about every 15 seconds; later under load. Until rights are live for watches, that holds for an access that was revoked or is past its fixed end, for a lost `events:watch` and for a changed policy document. What it still finds isn't delivered, because delivery has its own check |
 | a source shared by several watches | the ended watch leaves it in that round. Others of the same person go on |
 | a source at a broker that is offline | the broker may go on asking the service until the source runs out, 24 hours at most. Nothing of it is delivered |
 | a file link | the next fetch. A transfer that runs may go on for 10 minutes |
 | an uploaded file that waits | decided with the call that uses it |
 | an item that kelso keeps alive, such as a scheduled message | **doesn't end with the access.** It belongs to the connection ([09](09-connectors.md#items-kelso-keeps-alive)). Whoever ends an access sees these items and can end them |
 
-These are the bounds with a healthy database. Without one, nothing new starts, and a stream ends after 5 seconds without
-an answer.
+These are the bounds with a healthy database. Without one, nothing new starts. If the check of the access gets no answer, a
+stream ends after 5 seconds. If only the queue, the policy or the list of tools can't be read, the stream waits and hands
+out nothing.
 
 - **A watch and its access.** A subscription belongs to a person and a client, and several accesses may use it: two
   machines with the CLI, two servers of an app. When the access of a watch ends, any living access of the same owner

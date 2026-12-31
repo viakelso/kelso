@@ -416,6 +416,12 @@ func (s *Server) pumpSSE(ctx context.Context, st core.EventStream, pw *io.PipeWr
 		return
 	}
 	for {
+		// An empty write returns once the reader is back for more. Only then is an event taken from the stream: one taken
+		// before would wait here, past the time for which the stream may hand it out.
+		if err := write(nil); err != nil {
+			end(err)
+			return
+		}
 		nctx, cancel := context.WithTimeout(ctx, sseHeartbeat)
 		d, err := st.Next(nctx)
 		cancel()

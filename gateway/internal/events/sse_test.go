@@ -2,9 +2,12 @@ package events_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -188,12 +191,13 @@ func TestStreamAsksForItsAccessAgain(t *testing.T) {
 		queued  int // events the stream has read but not handed out when access ends
 		late    bool
 		expires bool // access ends with the token, which nothing signals
+		waits   bool // the interval passes before the stream is asked again
 
 		signal func(core.Principal) core.PrincipalID // whose end is signalled; nil: nobody's
 		want   problem.Code
 	}{
 		"quiet":    {recheck: 100 * time.Millisecond, access: refused, want: problem.Unauthenticated},
-		"buffered": {recheck: time.Nanosecond, access: refused, queued: 2, want: problem.Unauthenticated},
+		"buffered": {recheck: 500 * time.Millisecond, access: refused, queued: 2, waits: true, want: problem.Unauthenticated},
 		// Within the interval the signal alone takes back what the stream has read.
 		"buffered, token signalled": {recheck: 10 * time.Minute, access: refused, queued: 2, want: problem.Unauthenticated,
 			signal: func(p core.Principal) core.PrincipalID { return core.PrincipalID(p.Family) }},
@@ -234,6 +238,9 @@ func TestStreamAsksForItsAccessAgain(t *testing.T) {
 			}
 			if c.signal != nil {
 				w.q.AccessEnded(w.wsp, c.signal(w.appX))
+			}
+			if c.waits {
+				time.Sleep(c.recheck)
 			}
 			if c.late {
 				w.enqueue(sub.ID, w.event(src, "late", "v1", "b", core.TaintNone))
@@ -297,8 +304,9 @@ func TestStreamNeedsTheAccessCheck(t *testing.T) {
 // letters.
 func TestStreamReadsItsBufferAgain(t *testing.T) {
 	var narrow atomic.Bool
+	const recheck = 500 * time.Millisecond // long enough to prepare within it on a busy host
 	w := newWorld(t, func(cfg *events.QueueConfig) {
-		cfg.Recheck = time.Nanosecond
+		cfg.Recheck = recheck
 		cfg.Limits.MaxDeliveries = 2
 		cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
 			if narrow.Load() {
@@ -321,6 +329,7 @@ func TestStreamReadsItsBufferAgain(t *testing.T) {
 		defer func() { _ = s.Close() }()
 		got := deliveryIDs(t, next(t, s, 2))
 		w.policy.set(b, true)
+		time.Sleep(recheck)
 		got = append(got, deliveryIDs(t, next(t, s, 3))...)
 		if want := fmtIDs(evs[0], evs[1], evs[2], evs[4], evs[5]); !slices.Equal(got, want) {
 			t.Fatalf("handed out %v, want %v", got, want)
@@ -344,7 +353,12 @@ func TestStreamReadsItsBufferAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = s.Close() }()
-		if got := deliveryIDs(t, next(t, s, 3)); !slices.Equal(got, fmtIDs(evs...)) {
+		var got []string
+		for range evs {
+			got = append(got, deliveryIDs(t, next(t, s, 1))...)
+			time.Sleep(recheck) // each is read anew
+		}
+		if !slices.Equal(got, fmtIDs(evs...)) {
 			t.Fatalf("handed out %v, want %v", got, fmtIDs(evs...))
 		}
 	})
@@ -363,12 +377,109 @@ func TestStreamReadsItsBufferAgain(t *testing.T) {
 		defer func() { _ = s.Close() }()
 		next(t, s, 1) // the second is buffered
 		narrow.Store(true)
+		time.Sleep(recheck)
 		ctx, cancel := context.WithTimeout(w.ctx, 300*time.Millisecond)
 		defer cancel()
 		if d, err := s.Next(ctx); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("without the scope: %s %v", d.Event, err)
 		}
 	})
+}
+
+// slowPolicy is a DeliveryPolicy that denies a source once deny holds it. Its first answer about the source slow takes
+// until released.
+type slowPolicy struct {
+	denyPolicy
+	slow           core.SourceID
+	once           sync.Once
+	asked, release chan struct{}
+}
+
+func (p *slowPolicy) Deliverable(ctx context.Context, pr core.Principal, src core.SourceID) (bool, error) {
+	if src == p.slow {
+		p.once.Do(func() {
+			close(p.asked)
+			<-p.release
+		})
+	}
+	return p.denyPolicy.Deliverable(ctx, pr, src)
+}
+
+// The policy allowed one source and took long over the next. By then it denies the first: its events don't go out, though
+// the reader's own access was checked again just before.
+func TestEventsPreparedTooLongAgoArePreparedAgain(t *testing.T) {
+	const recheck = 300 * time.Millisecond
+	for _, c := range []struct {
+		name string
+		read func(w *world, sub core.SubscriptionID) ([]string, error)
+		want int // events answered
+	}{
+		{"stream", func(w *world, sub core.SubscriptionID) ([]string, error) {
+			s, err := w.q.Stream(w.ctx, w.appX, sub, "", false)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = s.Close() }()
+			ctx, cancel := context.WithTimeout(w.ctx, 10*time.Second)
+			defer cancel()
+			d, err := s.Next(ctx)
+			return []string{string(d.Event)}, err
+		}, 1},
+		{"long-poll", func(w *world, sub core.SubscriptionID) ([]string, error) {
+			p, err := w.q.Read(w.ctx, w.appX, sub, "", 10, 20*time.Second)
+			return rawStrings(p.Events), err
+		}, 1},
+		{"long-poll whose wait is over", func(w *world, sub core.SubscriptionID) ([]string, error) {
+			p, err := w.q.Read(w.ctx, w.appX, sub, "", 10, time.Millisecond)
+			if err == nil && !p.More {
+				err = errors.New("the answer doesn't say that there are more")
+			}
+			return rawStrings(p.Events), err
+		}, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			first, slow := newSource(), newSource()
+			pol := &slowPolicy{slow: slow, asked: make(chan struct{}), release: make(chan struct{})}
+			w := newWorld(t, func(cfg *events.QueueConfig) {
+				cfg.Recheck, cfg.Delivery = recheck, pol
+				cfg.Limits.MaxDeliveries = 1 // preparing again counts no second delivery
+			})
+			sub := w.create(w.appX, core.SubscriptionRequest{})
+			// The queue asks about its sources in the order of their first events.
+			gone, stays := w.event(first, "1", "v1", "a", core.TaintNone), w.event(slow, "2", "v1", "a", core.TaintNone)
+			w.enqueue(sub.ID, gone, stays)
+			type answer struct {
+				events []string
+				err    error
+			}
+			got := make(chan answer, 1)
+			go func() {
+				evs, err := c.read(w, sub.ID)
+				got <- answer{evs, err}
+			}()
+			<-pol.asked
+			pol.set(first, true)
+			time.Sleep(recheck)
+			close(pol.release)
+			a := <-got
+			if a.err != nil || len(a.events) != c.want {
+				t.Fatalf("answered %v, %v, want %d events", a.events, a.err, c.want)
+			}
+			for _, ev := range a.events {
+				if id := fmtIDs(stays)[0]; !strings.Contains(ev, id) {
+					t.Fatalf("handed out %s, want only %s", ev, id)
+				}
+			}
+		})
+	}
+}
+
+func rawStrings(evs []json.RawMessage) []string {
+	out := make([]string, len(evs))
+	for i, ev := range evs {
+		out[i] = string(ev)
+	}
+	return out
 }
 
 // A check that gets no answer ends a stream and a waiting long-poll soon, with an error a client retries.

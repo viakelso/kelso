@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -102,14 +103,16 @@ type eventStream struct {
 	counted uint64 // the last position read into buf: up to it, reading an event again is no new delivery
 	buf     []item
 	bufCh   <-chan struct{} // the wake channel when buf was filled: once it fires, buf is served only if still current
+	bufAt   time.Time       // before buf was read: a later check of the access doesn't make what the policy said any newer
 	closed  bool
 }
 
 // Next implements core.EventStream: the next event, waiting without a database connection until one is queued,
 // ctx ends, or a newer stream replaces this one (core.ErrStreamReplaced). A deleted subscription ends the stream
 // with subscription_gone, and access that ended with what a request would be refused with: it is checked before every
-// read of the queue and after one that found events, so nothing queued after that is handed out. What was read before is
-// handed out for no longer than Recheck: then it is read again, so that it is what the reader may see by then.
+// read of the queue and after one that found events, so nothing queued after that is handed out. What was read is handed
+// out until Recheck after that read began, however long it took: then it is read again, so that it is what the reader may
+// see by then.
 func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -130,8 +133,9 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 		default:
 		}
 	}
-	for len(e.buf) == 0 {
-		ch := e.w.c()
+	for len(e.buf) == 0 || e.s.outdated(e.bufAt) {
+		e.buf = nil
+		ch, at := e.w.c(), time.Now()
 		p, sess, err := e.rd.allowed(ctx)
 		if err != nil {
 			return core.Delivery{}, err
@@ -151,8 +155,8 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 			if _, _, err := e.rd.allowed(ctx); err != nil {
 				return core.Delivery{}, err
 			}
-			e.buf, e.bufCh = items, ch
-			break
+			e.buf, e.bufCh, e.bufAt = items, ch, at
+			continue
 		}
 		if err := e.rd.Wait(ctx, ch, e.s.cfg.Recheck); err != nil {
 			return core.Delivery{}, err

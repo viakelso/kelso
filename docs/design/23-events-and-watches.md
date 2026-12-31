@@ -1279,9 +1279,12 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
     that request is final. A stream of a web session follows the session.
   - **What was read from the queue but not sent follows the reader too.** After a check it is read again from the last
     event sent, so a lost scope, grant or source policy narrows it. That acks nothing and counts no second delivery. The
-    policy is read from the database for it, with the owners' entries and the way of confirming.
-  - The 15 s are the interval with a healthy database. A check without an answer after 5 s ends the stream with
-    `transient`, and the client opens it again. Bytes already written can't be called back.
+    policy is read from the database for it, with the owners' entries and the way of confirming. The 15 s count from
+    before the read of the queue, so events that took longer to prepare are prepared again. A long poll does the same; if
+    its wait is over by then, it answers no events and `more: true`. The next event is taken from the queue only when the
+    connection has taken the one before.
+  - The 15 s are the interval with a healthy database. A check of the access without an answer after 5 s ends the stream
+    with `transient`, and the client opens it again. While the queue or the policy can't be read, it hands out nothing. Bytes already written can't be called back.
   - The wait for an approval ([08](08-approvals.md)) and the MCP `subscriptions/listen` stream
     ([24](24-agent-interface.md#mcp)) follow the same check, narrower access included. Every answer of a wait is checked,
     also one that needed no waiting, and a read of the approval without an answer after 5 s ends the wait with `transient`.
