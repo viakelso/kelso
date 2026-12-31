@@ -6648,6 +6648,9 @@ type CredentialSlotState struct {
 
 	// StoredAt When this credential was stored - put, signed in or renewed.
 	StoredAt *Time `json:"stored_at,omitempty"`
+
+	// Variant For the connector's own sign-in (oauth2), its kind: the manifest's OAuth auth variant, which signing in again keeps. Absent when the broker doesn't know it.
+	Variant *string `json:"variant,omitempty"`
 }
 
 // DeadLetter defines model for DeadLetter.
@@ -9851,7 +9854,7 @@ type BeginConnectionOAuthJSONBody struct {
 	// Slot The credential slot to sign in to (default "default"). The slot of the connector's remote MCP server, when it has one of its own (Notion's "mcp"), runs that server's own sign-in: the broker discovers its authorization server, registers a client and signs in with PKCE (MCP authorization); its scopes are the ones the server lists, and it has no variants.
 	Slot *string `json:"slot,omitempty"`
 
-	// Variant The manifest's OAuth auth variant to run (its id, as the setup guide names it). Without it the broker runs the first OAuth variant whose scopes hold every requested scope, or the first one.
+	// Variant The kind of sign-in: the manifest's OAuth auth variant to run (its id, as the setup guide names it). Without it a connection that is signed in keeps the kind it has (credentials[].variant); when that kind isn't known and the connector has several, the answer is invalid_input and names them. A first sign-in without it runs the first OAuth variant whose scopes hold every requested scope, or the first one.
 	Variant *string `json:"variant,omitempty"`
 }
 
@@ -10076,7 +10079,7 @@ type CreateAgentLoginJSONBody struct {
 	Resources *[]CreateAgentLoginJSONBodyResources `json:"resources,omitempty"`
 	Scopes    *[]string                            `json:"scopes,omitempty"`
 
-	// Ttl Go duration, 1m to 720h: the login ends then, used or not. Its work session may end it sooner: after a day without use, and after 7 days.
+	// Ttl Go duration, 1m to 720h: the login ends then, used or not. Its work sessions follow each other until then, each with what the one before had read (taint); closing one ends the login.
 	Ttl string `json:"ttl"`
 }
 

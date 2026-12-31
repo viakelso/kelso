@@ -5,7 +5,7 @@ import googleSetup from "../../../../../api/manifests/google/setup.json" with { 
 import slackSetup from "../../../../../api/manifests/slack/setup.json" with { type: "json" };
 import linearSetup from "../../../../../api/manifests/linear/setup.json" with { type: "json" };
 import { guideHref } from "./guide-links";
-import { describeOutcome } from "./oauth";
+import { askedScopes, describeOutcome } from "./oauth";
 import { done, fixPhase, isWizard, openPhase, phases, stepsOf, troubleCode, troubleFor, troubleTitles, type Variant } from "./oauth-wizard";
 
 /** wizardOf splits a real guide's OAuth variant into phases as the gateway does (api/manifests GuideVariant.Phases). */
@@ -25,7 +25,7 @@ const guides = { github: githubSetup, google: googleSetup, slack: slackSetup, li
 
 describe("the OAuth app setup wizard", () => {
   it("splits every first-party OAuth guide into three phases, the callback URL among the app's creation", () => {
-    for (const [id, variant] of [["github", "oauth_app"], ["google", "oauth_app"], ["slack", "oauth_app"], ["slack", "oauth_user"], ["linear", "oauth_app"]] as const) {
+    for (const [id, variant] of [["github", "oauth_app"], ["google", "oauth_app"], ["slack", "oauth_app"], ["slack", "oauth_user"], ["linear", "oauth_app"], ["linear", "oauth_app_read"]] as const) {
       const v = wizardOf(guides[id]!, variant);
       expect(isWizard(v), id).toBe(true);
       for (const ph of phases) expect(stepsOf(v, ph).length, `${id} ${ph}`).toBeGreaterThan(0);
@@ -78,5 +78,20 @@ describe("the OAuth app setup wizard", () => {
     expect(describeOutcome({ result: "refused", reason: "oauth_client_rejected" }).detail).toContain("client ID or secret");
     expect(describeOutcome({ result: "refused", reason: "oauth_redirect_mismatch" }).detail).toContain("redirect URL");
     expect(describeOutcome({ result: "connected", reason: "scopes_missing" })).toMatchObject({ ok: true, warning: true });
+  });
+});
+
+// The page tells the person what the service is about to ask them for: a scope missing here is one nobody announced.
+describe("what a sign-in asks for", () => {
+  const asked = (query: string) => askedScopes(new URL(`https://service.example/authorize?${query}`));
+  it("reads every way a service writes its scopes", () => {
+    expect(asked("scope=repo+read%3Aorg")).toEqual(["repo", "read:org"]);
+    expect(asked("scope=read%2Cwrite")).toEqual(["read", "write"]);
+    expect(asked("scope=chat%3Awrite&user_scope=im%3Ahistory")).toEqual(["chat:write", "im:history"]);
+    expect(asked("scope=openid+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fgmail.modify+https%3A%2F%2Fmail.google.com%2F")).toEqual(["openid", "gmail.modify", "mail.google.com"]);
+  });
+  it("is empty when the address names none", () => {
+    expect(asked("client_id=x")).toEqual([]);
+    expect(asked("scope=")).toEqual([]);
   });
 });

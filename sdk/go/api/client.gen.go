@@ -755,6 +755,7 @@ type ClientInterface interface {
 	// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
 	// it can't open it. The broker opens it only while the connection has that destination: after a change of its
 	// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+	// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
 	//
 	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -773,6 +774,7 @@ type ClientInterface interface {
 	// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
 	// it can't open it. The broker opens it only while the connection has that destination: after a change of its
 	// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+	// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
 	//
 	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -4271,6 +4273,7 @@ func (c *Client) CheckConnection(ctx context.Context, connection ConnectionPath,
 // each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
 // it can't open it. The broker opens it only while the connection has that destination: after a change of its
 // server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
 //
 // For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -4299,6 +4302,7 @@ func (c *Client) PutConnectionCredentialWithBody(ctx context.Context, connection
 // each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
 // it can't open it. The broker opens it only while the connection has that destination: after a change of its
 // server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
 //
 // For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -19739,6 +19743,7 @@ type ClientWithResponsesInterface interface {
 	// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
 	// it can't open it. The broker opens it only while the connection has that destination: after a change of its
 	// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+	// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
 	//
 	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -19757,6 +19762,7 @@ type ClientWithResponsesInterface interface {
 	// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
 	// it can't open it. The broker opens it only while the connection has that destination: after a change of its
 	// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+	// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
 	//
 	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -24666,6 +24672,8 @@ type BeginConnectionOAuthResponse struct {
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *struct {
+		// AsksMore True when the sign-in asks for a scope that the present sign-in wasn't granted. Absent otherwise, and when the present one's scopes aren't known.
+		AsksMore     *bool   `json:"asks_more,omitempty"`
 		AuthorizeUrl string  `json:"authorize_url"`
 		Broker       string  `json:"broker"`
 		ClientId     *string `json:"client_id,omitempty"`
@@ -24675,6 +24683,9 @@ type BeginConnectionOAuthResponse struct {
 
 		// Flow This sign-in's id at this gateway instance, for getConnectionOAuthFlow: a client that can't see the browser's answer (the CLI) learns the outcome from it. Not the OAuth state.
 		Flow *string `json:"flow,omitempty"`
+
+		// Variant The kind of sign-in that runs: the manifest's OAuth auth variant. Absent for an MCP server's own sign-in and from an older broker.
+		Variant *string `json:"variant,omitempty"`
 	}
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
 	ApplicationproblemJSONDefault *Problem
@@ -24682,6 +24693,8 @@ type BeginConnectionOAuthResponse struct {
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r BeginConnectionOAuthResponse) GetJSON200() *struct {
+	// AsksMore True when the sign-in asks for a scope that the present sign-in wasn't granted. Absent otherwise, and when the present one's scopes aren't known.
+	AsksMore     *bool   `json:"asks_more,omitempty"`
 	AuthorizeUrl string  `json:"authorize_url"`
 	Broker       string  `json:"broker"`
 	ClientId     *string `json:"client_id,omitempty"`
@@ -24691,6 +24704,9 @@ func (r BeginConnectionOAuthResponse) GetJSON200() *struct {
 
 	// Flow This sign-in's id at this gateway instance, for getConnectionOAuthFlow: a client that can't see the browser's answer (the CLI) learns the outcome from it. Not the OAuth state.
 	Flow *string `json:"flow,omitempty"`
+
+	// Variant The kind of sign-in that runs: the manifest's OAuth auth variant. Absent for an MCP server's own sign-in and from an older broker.
+	Variant *string `json:"variant,omitempty"`
 } {
 	return r.JSON200
 }
@@ -33305,6 +33321,7 @@ func (c *ClientWithResponses) CheckConnectionWithResponse(ctx context.Context, c
 // each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
 // it can't open it. The broker opens it only while the connection has that destination: after a change of its
 // server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
 //
 // For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -33329,6 +33346,7 @@ func (c *ClientWithResponses) PutConnectionCredentialWithBodyWithResponse(ctx co
 // each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
 // it can't open it. The broker opens it only while the connection has that destination: after a change of its
 // server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
 //
 // For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -38881,6 +38899,8 @@ func ParseBeginConnectionOAuthResponse(rsp *http.Response) (*BeginConnectionOAut
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest struct {
+			// AsksMore True when the sign-in asks for a scope that the present sign-in wasn't granted. Absent otherwise, and when the present one's scopes aren't known.
+			AsksMore     *bool   `json:"asks_more,omitempty"`
 			AuthorizeUrl string  `json:"authorize_url"`
 			Broker       string  `json:"broker"`
 			ClientId     *string `json:"client_id,omitempty"`
@@ -38890,6 +38910,9 @@ func ParseBeginConnectionOAuthResponse(rsp *http.Response) (*BeginConnectionOAut
 
 			// Flow This sign-in's id at this gateway instance, for getConnectionOAuthFlow: a client that can't see the browser's answer (the CLI) learns the outcome from it. Not the OAuth state.
 			Flow *string `json:"flow,omitempty"`
+
+			// Variant The kind of sign-in that runs: the manifest's OAuth auth variant. Absent for an MCP server's own sign-in and from an older broker.
+			Variant *string `json:"variant,omitempty"`
 		}
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err

@@ -157,12 +157,18 @@ func TestCreateRefusals(t *testing.T) {
 // putOverTunnel sends a CREDENTIAL proposal and then the put grant naming it.
 func (e *env) putOverTunnel(con, secret string) (*brokerv1.CredentialResult, error) {
 	e.t.Helper()
+	return e.putSigned(con, secret, "")
+}
+
+// putSigned is putOverTunnel with the consumer the gateway signed.
+func (e *env) putSigned(con, secret, consumer string) (*brokerv1.CredentialResult, error) {
+	e.t.Helper()
 	id := changeID()
 	if o := e.st.Apply(context.Background(), &brokerv1.ChangeProposal{ChangeId: id, Kind: state.KindCredential,
 		ConnectionId: con, Slot: "default", Sealed: e.seal(con, "default", secret)}); o != nil {
 		e.t.Fatalf("credential proposal refused at once: %s", o.GetCode())
 	}
-	g := grant.Grant{Con: con, Act: grant.Action{K: grant.ActionCredential, Op: state.OpPut, Slot: "default", Change: id}}
+	g := grant.Grant{Con: con, Act: grant.Action{K: grant.ActionCredential, Op: state.OpPut, Slot: "default", Change: id, Consumer: consumer}}
 	return e.st.ExecCredential(context.Background(), g, &brokerv1.CredentialAction{Op: state.OpPut, Slot: "default", ChangeId: id})
 }
 

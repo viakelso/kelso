@@ -12,10 +12,10 @@
 # route pins exactly the documents its op sends (and its watch's poll query). The GraphQL tier (raw documents from
 # callers, classified without a schema) has its own rules, in the `graphql` section below.
 #
-# Read-only connections: the broker's pin enforces a read-only ceiling, and the service can enforce it too. Connect
-# a read-only OAuth connection with the scope `read` alone (the first scope entry), so that Linear itself refuses a
-# mutation (FORBIDDEN). A personal API key always carries its user's full rights: for a read-only connection prefer
-# OAuth with `read`, or create the key with Linear's read-only permission.
+# Read-only connections: the broker's pin enforces a read-only ceiling, and the service can enforce it too. Sign in
+# with `oauth_app_read`, which asks for the scope `read` alone, so that Linear itself refuses a mutation (FORBIDDEN).
+# `oauth_app` asks for `read,write` whatever the ceiling. A personal API key carries its user's full rights: for a
+# read-only connection prefer `oauth_app_read`, or create the key with Linear's read-only permission.
 #
 # Targets are names: a team by its key ("ENG"), an issue by its identifier ("ENG-123"). Ops that address an issue
 # carry the computed target team (the identifier's key), and check before they write, or before they return what
@@ -28,6 +28,7 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
+#   1.20.0 A read-only sign-in beside the first: oauth_app_read. An existing connection can use it without a refresh.
 #   1.19.0 Changes to an issue no longer cover linear.issue.get (09 covers).
 #   1.18.0 linear.issue.update covers the state, assignee and label ops for the calls that set those fields,
 #          and linear.file.upload covers linear.comment.create for the calls with a comment (09 covers_when).
@@ -55,7 +56,7 @@
 #   1.3.0  Rate groups of calls: calls and polls share one bucket. The gateway and the broker upgrade together.
 #   1.2.0  File downloads (25 Files): linear.issue.uploads and linear.upload.download.
 id: linear
-version: 1.19.0
+version: 1.20.0
 contract: 1
 title: Linear
 
@@ -77,6 +78,17 @@ auth:
         pkce: S256
         refresh: true
         scopes: ["read", "read,write"]
+      header: { name: Authorization, scheme: Bearer }
+    # The same application, asked to read only.
+    - id: oauth_app_read
+      kind: oauth2
+      oauth:
+        authorize_url: https://linear.app/oauth/authorize
+        token_url: https://api.linear.app/oauth/token
+        client_auth: post
+        pkce: S256
+        refresh: true
+        scopes: ["read"]
       header: { name: Authorization, scheme: Bearer }
     # A personal API key (lin_api_…), entered sealed. Linear takes it in the Authorization header without a scheme.
     - id: api_key

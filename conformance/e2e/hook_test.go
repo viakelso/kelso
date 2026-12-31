@@ -37,6 +37,6 @@ func TestReleaseBinariesHaveNoE2EHooks(t *testing.T) {
 
 // The strings that only a binary with its end-to-end hook contains.
 var (
-	gatewayHook = []string{"KELSO_E2E_AUDIT_CHECKPOINT_INTERVAL", "end-to-end test build"}
+	gatewayHook = []string{"KELSO_E2E_AUDIT_CHECKPOINT_INTERVAL", "KELSO_E2E_BROKER_CERT_LIFE", "end-to-end test build"}
 	brokerHook  = []string{"KELSO_E2E_SERVICES", "end-to-end test build"}
 )

@@ -566,6 +566,7 @@ type oauthStarted struct {
 	AuthorizeURL string   `json:"authorize_url"`
 	ClientID     string   `json:"client_id"`
 	Scopes       []string `json:"scopes"`
+	Variant      string   `json:"variant,omitempty"` // the kind of sign-in that runs
 	ExpiresIn    string   `json:"expires_in"`
 }
 
@@ -581,7 +582,7 @@ func oauthStart(ctx context.Context, a *app, raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	return oauthStarted{AuthorizeURL: b.AuthorizeURL, ClientID: b.ClientID, Scopes: b.Scopes,
-		ExpiresIn: "10m"}, nil
+		Variant: b.Variant, ExpiresIn: "10m"}, nil
 }
 
 type stateLogArgs struct {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/audit"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
 )
 
 func TestE2EAuditCheckpointInterval(t *testing.T) {
@@ -43,5 +44,20 @@ func TestE2EAuditCheckpointInterval(t *testing.T) {
 				t.Errorf("warned %v for %q:\n%s", warned, c.env, out.String())
 			}
 		})
+	}
+}
+
+// The hook only shortens the life of a broker's certificate.
+func TestE2EBrokerCertLife(t *testing.T) {
+	for _, c := range []struct {
+		env     string
+		want    time.Duration
+		wantErr bool
+	}{{"", 0, false}, {"5s", 5 * time.Second, false}, {"25h", 0, true}, {"0s", 0, true}, {"5", 0, true}} {
+		t.Setenv(e2eCertLifeEnv, c.env)
+		var cfg tunnelhub.Config
+		if err := e2eHubOptions(&cfg, slog.New(slog.DiscardHandler)); (err != nil) != c.wantErr || cfg.CertLife != c.want {
+			t.Errorf("%q: %v, %v; want %v, error %v", c.env, cfg.CertLife, err, c.want, c.wantErr)
+		}
 	}
 }

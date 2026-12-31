@@ -372,3 +372,31 @@ func (s *splitmix) IntN(n int) int { return int(s.next() % uint64(n)) }
 
 // Float64 returns a number in [0, 1).
 func (s *splitmix) Float64() float64 { return float64(s.next()>>11) / (1 << 53) }
+
+// A small urgent poll that is served leaves the claim of a larger one: calls don't take what the larger one waits for.
+func TestSmallUrgentPollLeavesTheLargerClaim(t *testing.T) {
+	g, m := ceiling.NewGroups(), groupManifest() // one a second, a burst of 10
+	for range 10 {
+		if err := g.Call("con_a", m, "core", t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ok, wait := g.Poll("con_a", m, "core", 4, true, t0); ok || wait != 4*time.Second {
+		t.Fatalf("the large poll: %v %v", ok, wait)
+	}
+	if ok, _ := g.Poll("con_a", m, "core", 1, true, t0.Add(time.Second)); !ok {
+		t.Fatal("the small poll found no room")
+	}
+	for s := 2; s < 5; s++ {
+		if err := g.Call("con_a", m, "core", t0.Add(time.Duration(s)*time.Second)); err == nil {
+			t.Errorf("second %d: a call took what the large poll waits for", s)
+		}
+	}
+	now := t0.Add(5 * time.Second) // the small poll's request later than it was told
+	if ok, wait := g.Poll("con_a", m, "core", 4, true, now); !ok {
+		t.Fatalf("the large poll has to wait %v more", wait)
+	}
+	if err := g.Call("con_a", m, "core", now.Add(time.Second)); err != nil {
+		t.Fatalf("a call once the large poll was served: %v", err)
+	}
+}

@@ -34,6 +34,13 @@ func (w *world) credentialOf(con string) store.Credential {
 	return c
 }
 
+func (w *world) withdraw(con string, whose store.Consumer, upTo uint64) {
+	w.t.Helper()
+	must(w.t, w.st.Update(func(tx *store.Tx) error {
+		return tx.WithdrawConsent(con, brokerlocal.SlotDefault, whose, upTo)
+	}))
+}
+
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
@@ -154,7 +161,7 @@ func TestOtherConsumersSignInRefused(t *testing.T) {
 	refused("at the beginning", err)
 
 	// Once it is withdrawn it is in nobody's way.
-	must(t, w.st.Update(func(tx *store.Tx) error { return tx.WithdrawConsent(con, brokerlocal.SlotDefault, product, n) }))
+	w.withdraw(con, product, n)
 	must(t, w.signIn(con, "", state.SourceLocal))
 }
 
@@ -349,9 +356,7 @@ func TestLostAppsAreCounted(t *testing.T) {
 			t.Errorf("%s: %+v", name, lost)
 		}
 	}
-	must(t, w.st.Update(func(tx *store.Tx) error {
-		return tx.WithdrawConsent(con, brokerlocal.SlotDefault, store.Consumer{Kind: store.ConsumerProduct, ID: "planner"}, n)
-	}))
+	w.withdraw(con, store.Consumer{Kind: store.ConsumerProduct, ID: "planner"}, n)
 	if lost, _, err := w.state.LostApps(w.ctx, brokerlocal.HostList{V: brokerlocal.Version}); err != nil || len(lost) != 0 {
 		t.Errorf("a withdrawn consent counts: %+v, %v", lost, err)
 	}

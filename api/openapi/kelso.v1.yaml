@@ -1178,7 +1178,7 @@ paths:
                   maxItems: 100
                   description: Connection labels the agent may use. Absent - every connection the user can use.
                   items: { type: string, maxLength: 63 }
-                ttl: { type: string, description: "Go duration, 1m to 720h: the login ends then, used or not. Its work session may end it sooner: after a day without use, and after 7 days." }
+                ttl: { type: string, description: "Go duration, 1m to 720h: the login ends then, used or not. Its work sessions follow each other until then, each with what the one before had read (taint); closing one ends the login." }
                 scopes:
                   type: array
                   maxItems: 16
@@ -3174,6 +3174,7 @@ paths:
         each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
         it can't open it. The broker opens it only while the connection has that destination: after a change of its
         server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+        A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
 
         For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
         (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -3235,8 +3236,11 @@ paths:
                   maxLength: 64
                   pattern: "^[a-z][a-z0-9_]*$"
                   description: >-
-                    The manifest's OAuth auth variant to run (its id, as the setup guide names it). Without it the
-                    broker runs the first OAuth variant whose scopes hold every requested scope, or the first one.
+                    The kind of sign-in: the manifest's OAuth auth variant to run (its id, as the setup guide names it).
+                    Without it a connection that is signed in keeps the kind it has (credentials[].variant); when that
+                    kind isn't known and the connector has several, the answer is invalid_input and names them. A first
+                    sign-in without it runs the first OAuth variant whose scopes hold every requested scope, or the first
+                    one.
                 slot:
                   type: string
                   maxLength: 63
@@ -3258,6 +3262,16 @@ paths:
                   authorize_url: { type: string }
                   broker: { type: string }
                   client_id: { type: string }
+                  variant:
+                    type: string
+                    description: >-
+                      The kind of sign-in that runs: the manifest's OAuth auth variant. Absent for an MCP server's own
+                      sign-in and from an older broker.
+                  asks_more:
+                    type: boolean
+                    description: >-
+                      True when the sign-in asks for a scope that the present sign-in wasn't granted. Absent otherwise,
+                      and when the present one's scopes aren't known.
                   flow:
                     type: string
                     pattern: "^oaf_[A-Za-z0-9_-]{22}$"
@@ -7546,6 +7560,11 @@ components:
         stored_at:
           $ref: "#/components/schemas/Time"
           description: When this credential was stored - put, signed in or renewed.
+        variant:
+          type: string
+          description: >-
+            For the connector's own sign-in (oauth2), its kind: the manifest's OAuth auth variant, which signing in again
+            keeps. Absent when the broker doesn't know it.
     ConnectionLock:
       type: object
       required: [full]

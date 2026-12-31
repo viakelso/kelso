@@ -31,14 +31,15 @@ func TestCredentialSlotsOf(t *testing.T) {
 		t.Fatal("no report: nil")
 	}
 	got := credentialSlotsOf([]*brokerv1.CredentialSlotState{
-		{ConnectionId: "con_a", Slot: "default", Kind: "token", StoredAtUnix: 1000},
-		{ConnectionId: "con_a", Slot: "mcp", Kind: "oauth2", StoredAtUnix: 2000, ExpiresAtUnix: 5000},
+		{ConnectionId: "con_a", Slot: "default", Kind: "token", StoredAtUnix: 1000, Variant: "Text of the broker"},
+		{ConnectionId: "con_a", Slot: "mcp", Kind: "oauth2", StoredAtUnix: 2000, ExpiresAtUnix: 5000, Variant: "oauth_app_read"},
 		{ConnectionId: "nope", Slot: "default", Kind: "token"},
 		{ConnectionId: "con_b", Slot: "", Kind: "token"},
 	})
 	a := got["con_a"]
 	if len(got) != 1 || len(a) != 2 || a[1].Slot != "mcp" || a[1].Kind != "oauth2" ||
-		!a[1].ExpiresAt.Equal(time.Unix(5000, 0)) || !a[1].StoredAt.Equal(time.Unix(2000, 0)) || !a[0].ExpiresAt.IsZero() {
+		!a[1].ExpiresAt.Equal(time.Unix(5000, 0)) || !a[1].StoredAt.Equal(time.Unix(2000, 0)) || !a[0].ExpiresAt.IsZero() ||
+		a[0].Variant != "" || a[1].Variant != "oauth_app_read" {
 		t.Fatalf("slots %+v", got)
 	}
 }

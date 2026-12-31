@@ -8,10 +8,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/audit"
@@ -357,10 +359,18 @@ func (a *Admin) PutConnectionCredential(ctx context.Context, req gen.PutConnecti
 	return gen.PutConnectionCredential200JSONResponse(metadata(body.Slot, r)), nil
 }
 
-// explainSealed adds to a seal_mismatch refusal what happened and what the person does about it.
+// explainSealed adds to a seal_mismatch or entry_used refusal what happened and what the person does about it.
 func explainSealed(err error) error {
 	var ke *kelso.Error
-	if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != grant.RefusalSealMismatch {
+	if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused {
+		return err
+	}
+	if ke.Refusal == grant.RefusalEntryUsed {
+		return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Err: err, Detail: "It was not used: this entry was sent " +
+			"before, or the connection got a newer one meanwhile. Check the connection, then enter the credential again if you " +
+			"still want this one."}
+	}
+	if ke.Refusal != grant.RefusalSealMismatch {
 		return err
 	}
 	return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Err: err, Detail: "The connection's server or its broker's key " +
@@ -886,10 +896,18 @@ func (a *Admin) BeginConnectionOAuth(ctx context.Context, req gen.BeginConnectio
 	r, ex, err := a.credential(ctx, who, core.BrokerID(b.ID), c.ID,
 		grant.Action{K: grant.ActionCredential, Op: "oauth.begin", Slot: slot},
 		&brokerv1.CredentialAction{Op: "oauth.begin", Slot: slot, Scopes: scopes, Variant: variant})
+	ran := variant
+	if v := r.GetVariant(); len(v) <= 64 && variantID.MatchString(v) {
+		ran = v
+	}
 	// Which variant began matters for audit: a user-token flow acts as a person and reads their direct messages.
 	a.auditCredentialWith(ctx, p.ID, c, "connection.oauth_begun", slot, ex, err,
-		map[string]any{"variant": variant, "scopes": scopes})
+		map[string]any{"variant": ran, "scopes": scopes})
 	if err != nil {
+		if kinds := a.unknownKind(c, slot); ex.refusal == grant.RefusalRequestMismatch && variant == "" && len(scopes) == 0 && len(kinds) > 1 {
+			return nil, kelso.New(problem.InvalidInput, "variant: which kind of sign-in this connection has now isn't known; name the one "+
+				"to sign in with: "+strings.Join(kinds, ", "))
+		}
 		return nil, err
 	}
 	state := r.GetState()
@@ -930,7 +948,41 @@ func (a *Admin) BeginConnectionOAuth(ctx context.Context, req gen.BeginConnectio
 	if s := r.GetClientId(); s != "" {
 		out.ClientId = ptr(s)
 	}
+	if ran != "" {
+		out.Variant = ptr(ran)
+	}
+	// The scopes kept are the default slot's.
+	if _, again := a.signedIn(c, slot); again && slot == brokerlocal.SlotDefault && missingScopes(r.GetScopes(), c.CredentialScopes) {
+		out.AsksMore = ptr(true)
+	}
 	return out, nil
+}
+
+// variantID is the form of a manifest's variant id: a broker's other text isn't passed on.
+var variantID = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// signedIn returns the connection's own sign-in in slot as its broker reports it, and whether there is one.
+func (a *Admin) signedIn(c store.Connection, slot string) (tunnelhub.CredentialSlot, bool) {
+	if c.BrokerID == nil {
+		return tunnelhub.CredentialSlot{}, false
+	}
+	m, _ := a.cfg.Hub.Management(a.cfg.Workspace, core.BrokerID(*c.BrokerID))
+	for _, s := range m.Credentials[c.ID] {
+		if s.Slot == slot && s.Kind == "oauth2" {
+			return s, true
+		}
+	}
+	return tunnelhub.CredentialSlot{}, false
+}
+
+// unknownKind returns the connector's OAuth variants when slot holds a sign-in whose own the broker doesn't know.
+func (a *Admin) unknownKind(c store.Connection, slot string) []string {
+	s, ok := a.signedIn(c, slot)
+	m, known := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor))
+	if !ok || !known || s.Variant != "" || slot == m.MCPSignInSlot() {
+		return nil
+	}
+	return m.OAuthKinds()
 }
 
 // checkedScopes are the scopes a sign-in's grant is checked against for scopes_missing: those the broker asked for
