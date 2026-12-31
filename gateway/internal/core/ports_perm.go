@@ -5,6 +5,11 @@ import (
 	"encoding/json"
 )
 
+// NoPolicyETag is the ETag of the permission settings while the workspace has no active policy version: they are the
+// defaults, and settings sent with it as If-Match become the first version, only while there is still none. Any other
+// version's ETag is a quoted hash, never this word.
+const NoPolicyETag = `"` + NoActiveVersion + `"`
+
 // PermissionSettings reads and changes the workspace's permission settings (30 Permission settings, ADR-0044):
 // what agents may do per action category, the policy document's permissions section. Every change is a new active
 // policy version. Implemented by the policy store.
@@ -17,7 +22,7 @@ type PermissionSettings interface {
 	// one whose ETag is ifMatch (conflict otherwise). A loosening needs stepUp: the caller verified a fresh passkey
 	// assertion bound to this request, its body and If-Match (step_up_required otherwise, and nothing is stored); a
 	// tightening activates at once. An allow or ask override sent without categories records the op's current
-	// ones, from cons.
+	// ones, from cons. Before the first version ifMatch is NoPolicyETag, and a loosening is one of the defaults.
 	PutPermissions(ctx context.Context, wsp WorkspaceID, by PrincipalID, settings json.RawMessage, cons []PermissionConnection,
 		ifMatch string, stepUp bool, locale string) (PermissionsView, error)
 	// PreviewPermissions says what a draft of the settings would do, without storing anything: a summary sentence,

@@ -123,14 +123,14 @@ func (m *Manifest) soleRateGroup() string {
 // BackgroundShare is the most of a rate group that background ops may take, together (Op.Background).
 const BackgroundShare = 0.5
 
-// BackgroundRoom is how many requests a full bucket of g leaves background work: what is above BackgroundShare of the
-// burst and above the part polls leave to calls.
-func (g RateGroup) BackgroundRoom() float64 {
-	return min(BackgroundShare, g.ShareOf()) * g.BurstOf()
+// IsBackground reports whether ref ("<op>@<version>") names an op marked background.
+func (m *Manifest) IsBackground(ref string) bool {
+	id, version, err := ParseOpRef(ref)
+	return err == nil && slices.ContainsFunc(m.Ops, func(o Op) bool { return o.Background && o.ID == id && o.Version == version })
 }
 
-// lintBackground checks an op marked background: it is a read, and each of its routes draws from a group that ever has
-// room for it. Without a group nothing would hold it back.
+// lintBackground checks an op marked background: it is a read, and each of its routes draws from a group with a
+// rate. Without a group nothing would hold it back.
 func (l *linter) lintBackground(p string, op Op) {
 	if !op.Background {
 		return
@@ -140,13 +140,8 @@ func (l *linter) lintBackground(p string, op Op) {
 		l.add(p, "op_background_write", "only a read can be background work")
 	}
 	for _, rt := range op.Routes {
-		name := l.m.CallRateGroup(op, rt)
-		g := l.m.RateGroups[name]
-		switch {
-		case !(g.RPS > 0):
+		if g := l.m.RateGroups[l.m.CallRateGroup(op, rt)]; !(g.RPS > 0) {
 			l.add(p, "op_background_no_rate", "%s %s draws from no rate group with a rate", rt.Method, rt.Path)
-		case g.BackgroundRoom() < 1:
-			l.add(p, "op_background_burst", "rate group %q never has room for a background request: raise its burst", name)
 		}
 	}
 }

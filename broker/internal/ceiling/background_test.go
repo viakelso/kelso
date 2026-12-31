@@ -1,10 +1,13 @@
 package ceiling_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
 	"viakelso.com/kelso/broker/internal/ceiling"
+	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 )
@@ -121,4 +124,165 @@ func TestBackgroundWithoutAGroup(t *testing.T) {
 	if err := ceiling.NewGroups().Background("con_a", groupManifest(), "other", t0); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// In a group with a burst of 1, a poll that found no room is served before background work too, and background work still
+// gets its turn after it.
+func TestBackgroundYieldsToPollsWithABurstOfOne(t *testing.T) {
+	g, m := ceiling.NewGroups(), &manifest.Manifest{RateGroups: map[string]manifest.RateGroup{"core": {RPS: 1, Burst: 1}}}
+	if n, _ := background(t, g, "con_a", m, t0); n != 1 {
+		t.Fatalf("%d background calls from a full bucket", n)
+	}
+	ok, wait := g.Poll("con_a", m, "core", 1, false, t0)
+	if ok || wait != time.Second {
+		t.Fatalf("a poll of an empty bucket: %v %v", ok, wait)
+	}
+	now := t0.Add(2 * time.Second) // full, and background work's own half allows one
+	if n, _ := background(t, g, "con_a", m, now); n != 0 {
+		t.Fatal("background work went before a poll that waits")
+	}
+	if ok, _ := g.Poll("con_a", m, "core", 1, false, now); !ok {
+		t.Fatal("the poll had to wait longer than it was told")
+	}
+	if n, _ := background(t, g, "con_a", m, now.Add(time.Second)); n != 1 {
+		t.Fatalf("%d background calls after the poll", n)
+	}
+}
+
+// A small poll that is served leaves what a larger one waits for: the larger one gets its room when it was told to.
+func TestBackgroundLeavesTheLargerPollItsRoom(t *testing.T) {
+	g, m := ceiling.NewGroups(), groupManifest() // one a second, a burst of 10
+	if n, _ := background(t, g, "con_a", m, t0); n != 5 {
+		t.Fatalf("%d background calls from a full bucket", n)
+	}
+	if ok, wait := g.Poll("con_a", m, "core", 4, false, t0); ok || wait != 4*time.Second {
+		t.Fatalf("the large poll: %v %v", ok, wait)
+	}
+	if ok, _ := g.Poll("con_a", m, "core", 1, false, t0.Add(time.Second)); !ok {
+		t.Fatal("the small poll found no room")
+	}
+	for s := 2; s < 5; s++ {
+		if n, _ := background(t, g, "con_a", m, t0.Add(time.Duration(s)*time.Second)); n != 0 {
+			t.Fatalf("second %d: background work took what the large poll waits for", s)
+		}
+	}
+	if ok, wait := g.Poll("con_a", m, "core", 4, false, t0.Add(5*time.Second)); !ok {
+		t.Fatalf("the large poll has to wait %v more", wait)
+	}
+	if n, _ := background(t, g, "con_a", m, t0.Add(6*time.Second)); n != 1 {
+		t.Fatalf("%d background calls once the large poll was served", n)
+	}
+}
+
+// With a burst of 1, a call that is served, also one that didn't wait, doesn't end the turn of another one that waits.
+func TestBackgroundComesAfterEveryWaitingCall(t *testing.T) {
+	r := brokerlocal.Rate{RPS: 1, Burst: 1, Concurrency: 4}
+	m := &manifest.Manifest{RateGroups: map[string]manifest.RateGroup{"core": {RPS: 1, Burst: 1}}}
+	for _, limit := range []string{"connection", "group"} {
+		t.Run(limit, func(t *testing.T) {
+			clock := testkit.NewClock(t0)
+			l, g := ceiling.NewLimiter(clock.Now, 32), ceiling.NewGroups()
+			call := func(name string) (err error) {
+				if limit == "group" {
+					_, err = g.CallWithin("a", m, "core", name, clock.Now(), 0)
+					return err
+				}
+				release, _, err := l.AcquireWithin("a", r, name, 0)
+				if err == nil {
+					release()
+				}
+				return err
+			}
+			back := func() error {
+				if limit == "group" {
+					return g.Background("a", m, "core", clock.Now())
+				}
+				release, _, err := l.AcquireBackground("a", r)
+				if err == nil {
+					release()
+				}
+				return err
+			}
+			if call("first") != nil || call("waits") == nil {
+				t.Fatal("want one call served and one that waits")
+			}
+			clock.Advance(time.Second)
+			if err := call("fresh"); err != nil {
+				t.Fatal(err)
+			}
+			clock.Advance(time.Second)
+			if back() == nil {
+				t.Fatal("background work went before a call that waits")
+			}
+			if err := call("waits"); err != nil {
+				t.Fatal(err)
+			}
+			clock.Advance(time.Second)
+			if err := back(); err != nil {
+				t.Fatalf("no call waits any more: %v", err)
+			}
+		})
+	}
+}
+
+// Calls that overlap every few seconds leave background work the time between them: a call refused several times waits once,
+// and calls that give up one after another don't keep it out for good.
+func TestBackgroundRunsBetweenOverlappingCalls(t *testing.T) {
+	const step = 250 * time.Millisecond
+	t.Run("one slot, calls that ask again", func(t *testing.T) {
+		clock := testkit.NewClock(t0)
+		l, r := ceiling.NewLimiter(clock.Now, 32), brokerlocal.Rate{RPS: 5, Burst: 20, Concurrency: 1}
+		reads := 0
+		for round := range 24 { // two calls of half a second together, every 5 s
+			release, _, err := l.AcquireWithin("a", r, fmt.Sprint("first", round), 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for tick := range 20 {
+				switch {
+				case tick < 2:
+					if _, _, err := l.AcquireWithin("a", r, fmt.Sprint("second", round), 0); err == nil {
+						t.Fatal("two requests at once")
+					}
+				case tick == 2:
+					release()
+					if release, _, err = l.AcquireWithin("a", r, fmt.Sprint("second", round), 0); err != nil {
+						t.Fatal(err)
+					}
+				case tick == 4:
+					release()
+				}
+				if rel, _, err := l.AcquireBackground("a", r); err == nil {
+					rel()
+					reads++
+				}
+				clock.Advance(step)
+			}
+		}
+		if reads < 24*8 { // half of 5 a second, in the 4 s that are free
+			t.Fatalf("%d reads in 2 minutes with the slot free 80 %% of the time", reads)
+		}
+	})
+	t.Run("a burst of 1, calls that give up", func(t *testing.T) {
+		clock := testkit.NewClock(t0)
+		l, r := ceiling.NewLimiter(clock.Now, 32), brokerlocal.Rate{RPS: 1, Burst: 1, Concurrency: 4}
+		reads := 0
+		for tick := range 480 { // two calls every 5 s
+			if tick%20 == 0 {
+				for i := range 2 {
+					if release, _, err := l.AcquireWithin("a", r, fmt.Sprint(tick, i), 0); err == nil {
+						release()
+					}
+				}
+			}
+			if rel, _, err := l.AcquireBackground("a", r); err == nil {
+				rel()
+				reads++
+			}
+			clock.Advance(step)
+		}
+		if reads < 20 {
+			t.Fatalf("%d reads in 2 minutes with 4 of 5 requests unused", reads)
+		}
+	})
 }

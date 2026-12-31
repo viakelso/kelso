@@ -302,6 +302,44 @@ func TestStoreEnsureConnection(t *testing.T) {
 	}
 }
 
+// A rename that is a step of a longer change is made over the version that change builds on, and tells it the version it
+// left. Otherwise the change's next step would write over what somebody else activated in between.
+func TestStoreRenameConnectionOverTheExpectedVersion(t *testing.T) {
+	e := newStoreEnv(t, nil)
+	ctx := context.Background()
+	s := e.s
+	for _, src := range []string{"version: 1\nconnections:\n  work: { shortcut: approve-writes }\n", "version: 1\nconnections:\n  work: { shortcut: read-only }\n"} {
+		v, err := s.Create(ctx, e.ta, owner, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Activate(ctx, e.ta, v.Version, owner, "", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	act, err := s.Active(ctx, e.ta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := &core.PolicyExpected{ETag: act.ETag}
+	ectx := core.WithPolicyExpected(ctx, expected)
+	ran := 0
+	within := func(*store.Queries, core.PolicyVersion) error { ran++; return nil }
+	v, err := s.RenameConnection(ectx, e.ta, "work", "home", owner, within)
+	if err != nil || ran != 1 || v.ETag == act.ETag || expected.ETag != v.ETag {
+		t.Fatalf("rename: %+v %v, expected %s", v, err, expected.ETag)
+	}
+	if _, err := s.Activate(ctx, e.ta, 1, owner, "", true); err != nil { // somebody else, back to an older version
+		t.Fatal(err)
+	}
+	if _, err := s.RenameConnection(ectx, e.ta, "work", "office", owner, within); code(err) != problem.Conflict || ran != 1 || expected.ETag != v.ETag {
+		t.Fatalf("over another version: %v, ran %d", err, ran)
+	}
+	if now, err := s.Active(ctx, e.ta); err != nil || now.Version != 1 {
+		t.Fatalf("after the refusal: %+v %v", now, err)
+	}
+}
+
 func TestStoreRenameConnection(t *testing.T) {
 	e := newStoreEnv(t, nil)
 	ctx := context.Background()

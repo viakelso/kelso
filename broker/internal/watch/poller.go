@@ -56,6 +56,7 @@ type pollRun struct {
 	mail  verify.Mail
 	scan  verify.Scanner
 	lim   PollLimiter
+	src   string // the source's id
 	rec   brokerlocal.ConnectionRecord
 	m     *state.Manifest
 	bound *manifest.Bound
@@ -179,7 +180,7 @@ func (p *pollRun) Do(ctx context.Context, r pollspec.Request) (pollspec.Response
 	}
 	g.Act.Slot = slot
 	if p.lim != nil {
-		release, err := p.lim.Acquire(p.rec.ID, p.rec.Ceiling.Rate)
+		release, err := p.lim.AcquirePoll(p.rec.ID, p.src, p.rec.Ceiling.Rate)
 		if err != nil {
 			return pollspec.Response{}, unsent(grant.RefusalRateLimited)
 		}

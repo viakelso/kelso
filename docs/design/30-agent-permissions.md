@@ -264,7 +264,9 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
   dialog lists what changes, category by category).
 - `full-access` shows its explanation before the touch: "Agents can do anything your connected accounts can,
   including deleting and sending, without asking. kelso still keeps your credentials away from them, screens
-  content and logs every call, but it can't undo what an agent did."
+  content and logs every call, but it can't undo what an agent did." Below it, the page and the dialog say what still
+  stops an agent: the broker's cap for new connections, requests kelso doesn't recognise, explicit
+  ops and tools nobody reviewed.
 
 ### What never relaxes: changes to kelso
 
@@ -381,10 +383,13 @@ proposing grants nothing) sends a list of admin requests as one proposal:
   is reported interrupted (its running item failed as maybe made, the rest skipped); the report and the apply lock
   the set's row in turn, so an apply that ends after the report writes nothing over it and adds no second
   `change_set.applied` entry. The items applied before a stop stay applied, and the set's page offers to
-  undo them as setup mode's **Undo all** does. `kelso admin change-sets confirm` prints the set, then exits 1 with
-  `change_set_failed`, naming the item it stopped at, its request and the gateway's reason (its problem code as the
-  error's `detail`). A set whose `base` no longer matches (someone changed the policy) is refused
-  (`change_set_stale`) and must be proposed again. A set expires after 24 hours.
+  undo them as setup mode's **Undo all** does. Undoing the set that wrote the workspace's first policy brings the
+  default settings back, as a version of their own; nothing is shown as undone that still holds. An undo writes only
+  over the policy it was checked against, and over what its own renames made of it: a choice somebody makes meanwhile
+  stays, and the undo stops with `change_set_stale`. `kelso admin change-sets confirm` prints the set, then exits 1 with `change_set_failed`, naming the item it stopped at, its
+  request and the gateway's reason (its problem code as the error's `detail`). A set whose `base` no longer matches
+  (someone changed the policy) is refused (`change_set_stale`) and must be proposed again. A set expires after 24
+  hours.
 - **What still needs the person themself** is listed in the set as follow-up steps, never as items the touch covers:
   OAuth sign-ins (in the person's browser, [06](06-broker-protocol-and-grants.md)), secrets (sealed in the person's
   browser), commands on a broker host, and changes on the [never in setup](#never-in-setup) list below. After
@@ -554,7 +559,7 @@ kelso was pre-release when the permissions replaced the presets, so there is **n
 | Route | Does |
 |---|---|
 | `GET /v1/admin/permissions` | the workspace's permission settings, resolved per connection, with the shortcut they match and the rules that combine with them |
-| `PUT /v1/admin/permissions` | replaces them as a new policy version; a loosening answers `step_up_required` with a confirmation bound to the version's digest; a tightening activates at once |
+| `PUT /v1/admin/permissions` | replaces them as a new policy version (the first one too, before there is any connection: `If-Match: "none"`); a loosening, at first of the defaults, answers `step_up_required` with a confirmation bound to the version's digest; a tightening activates at once |
 | `POST /v1/admin/permissions/preview` | the summary sentence and, per category, the connected services' actions in it, for a draft |
 | `POST /v1/admin/change-sets`, `GET /v1/admin/change-sets[/{id}]` | an agent with `admin:propose` proposes a change set; the gateway validates it and stores its diff; the owner lists and reads them |
 | `POST /v1/admin/change-sets/{id}/confirm`, `…/deny` | confirms the whole set with one touch bound to its digest (`step_up_required` first), or denies it |

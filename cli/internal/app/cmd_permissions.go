@@ -284,9 +284,6 @@ func (inv *invocation) savePermissions(ctx context.Context, s *session, change f
 		return nil, err
 	}
 	etag := gr.HTTPResponse.Header.Get("ETag")
-	if etag == "" && gr.JSON200 != nil && gr.JSON200.Version == 0 {
-		return nil, clierr.New("not_found", clierr.ExitNotFound, "the workspace has no policy yet: the settings can change once the first connection exists", "")
-	}
 	if etag == "" {
 		return nil, clierr.New("internal", clierr.ExitOther, "the gateway sent the permission settings without an ETag", "")
 	}

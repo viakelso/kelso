@@ -756,6 +756,60 @@ func TestPollsShareTheCeiling(t *testing.T) {
 	}
 }
 
+// On a connection with one request at a time, a long read that asks again as soon as a request has ended doesn't keep a
+// watch's polls out: a refused poll finds the slot free when it is due again. The read gets the rest of the time, and all of
+// it once the watch is gone.
+func TestBackgroundReadsLeaveTheOnlySlotToPolls(t *testing.T) {
+	h := newHarness(t, withLimiter, func(h *harness) { h.slots = 1 })
+	rate := brokerlocal.Rate{RPS: 10, Burst: 20, Concurrency: 1} // conA's ceiling
+	var release func()
+	reads := 0
+	read := func(d time.Duration) { // requests of one second, back to back
+		for range d / time.Second {
+			h.advance(time.Second, time.Second)
+			if release != nil {
+				release()
+				release = nil
+			}
+			if rel, _, err := h.lim.AcquireBackground(h.conA, rate); err == nil {
+				release = rel
+				reads++
+			}
+		}
+	}
+	read(time.Second)
+	rec := h.messageSource(h.conA, "c1")
+	expectApplied(t, h.source(rec))
+	last, longest := h.clk.Now(), time.Duration(0)
+	seen := len(h.svc.requests())
+	for range 600 {
+		read(time.Second)
+		if n := len(h.svc.requests()); n > seen {
+			last, seen = h.clk.Now(), n
+		}
+		longest = max(longest, h.clk.Now().Sub(last))
+	}
+	if longest > time.Minute {
+		t.Errorf("%v without a poll, at a cap of 30 s", longest)
+	}
+	if reads < 150 {
+		t.Errorf("%d reads of a second in 10 minutes", reads)
+	}
+	for i := 0; release != nil; i++ { // until a poll was refused and the slot waits for it
+		if i > 60 {
+			t.Fatal("no poll was refused")
+		}
+		read(time.Second)
+	}
+	rec.Exp = 0
+	expectApplied(t, h.source(rec))
+	reads = 0
+	read(time.Minute)
+	if reads < 50 {
+		t.Errorf("%d reads in the minute after the watch ended", reads)
+	}
+}
+
 // TestPollsAndCallsShareTheRateGroup: op calls and polls of a connection draw from one budget per rate group
 // (23 Cadence, budgets and backoff). Calls come first: polls never take the share kept for calls, so calls at the
 // rest of the group's rate are never refused while polls run; under heavy calls, calls and polls together stay
