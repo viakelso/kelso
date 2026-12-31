@@ -374,7 +374,7 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 		hold = 0 // never held: that takes a token ahead of its time
 		release, refund, err = e.c.Limiter.AcquireBackground(bucket, rate)
 	} else {
-		release, lh, err = e.c.Limiter.AcquireWithin(bucket, rate, hold)
+		release, lh, err = e.c.Limiter.AcquireWithin(bucket, rate, g.Call, hold)
 	}
 	if err != nil {
 		return ck, refusedHeld(6, err, hold)
@@ -404,7 +404,7 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 				refund()
 			}
 		} else {
-			gh, err = e.c.Groups.CallWithin(rec.ID, rm, ck.group, e.c.Now(), hold)
+			gh, err = e.c.Groups.CallWithin(rec.ID, rm, ck.group, g.Call, e.c.Now(), hold)
 		}
 		if err != nil {
 			lh.Cancel()

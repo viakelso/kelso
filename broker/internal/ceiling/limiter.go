@@ -2,6 +2,7 @@ package ceiling
 
 import (
 	"errors"
+	"maps"
 	"math"
 	"sync"
 	"time"
@@ -29,8 +30,9 @@ type connState struct {
 	back     float64 // what background requests may still take, refilled at BackgroundShare of the rate
 	last     time.Time
 	inflight uint
-	calls    callsWaiting // for a token
-	slots    callsWaiting // for a slot
+	calls    callsWaiting         // for a token
+	slots    callsWaiting         // for a slot
+	polls    map[string]time.Time // refused polls by source: when each is due again
 }
 
 // NewLimiter returns a limiter with a broker-wide in-flight cap (broker settings max_inflight). now defaults to
@@ -86,17 +88,17 @@ func Reason(err error) string {
 // The bucket starts full (burst tokens) and refills at r.RPS per second. A narrowed rate applies from the next call;
 // tokens above a lowered burst are dropped.
 func (l *Limiter) Acquire(con string, r brokerlocal.Rate) (func(), error) {
-	release, _, err := l.AcquireWithin(con, r, 0)
+	release, _, err := l.AcquireWithin(con, r, "", 0)
 	return release, err
 }
 
-// AcquireWithin is Acquire for a request that may be held up to hold for its rate token (06 Held requests). When
+// AcquireWithin is Acquire for a request of the call named call that may be held up to hold for its rate token (06 Held requests). When
 // the bucket has no token now but will within hold, the request takes the next one ahead of its time (the bucket
 // goes into debt, so whoever comes later waits behind it: calls, polls and other held requests alike) and the
 // returned Hold says how long until it is due. The request must not run before then; Hold.Cancel gives the token
 // back when it doesn't run at all. A refusal for concurrency or the broker's cap is never held: those slots free
 // when a request in flight ends, which the broker can't foresee. A refused AcquireWithin takes nothing.
-func (l *Limiter) AcquireWithin(con string, r brokerlocal.Rate, hold time.Duration) (func(), Hold, error) {
+func (l *Limiter) AcquireWithin(con string, r brokerlocal.Rate, call string, hold time.Duration) (func(), Hold, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	cs := l.conn(con, r)
@@ -105,7 +107,7 @@ func (l *Limiter) AcquireWithin(con string, r brokerlocal.Rate, hold time.Durati
 	case l.inflight >= l.maxInflight:
 		return nil, h, limitedFor("broker in-flight cap", BusyRetry)
 	case cs.inflight >= r.Concurrency:
-		cs.slots.refused(BusyRetry, cs.last)
+		cs.slots.refused(call, BusyRetry, cs.last)
 		return nil, h, limitedFor("concurrency", BusyRetry)
 	case cs.tokens < 1:
 		wait := BusyRetry // a rate of 0 never refills: the ceiling allows no requests now
@@ -113,7 +115,7 @@ func (l *Limiter) AcquireWithin(con string, r brokerlocal.Rate, hold time.Durati
 			wait = time.Duration(math.Ceil((1-cs.tokens)/float64(r.RPS)*1e3)) * time.Millisecond
 		}
 		if r.RPS <= 0 || wait > hold {
-			cs.calls.refused(wait, cs.last)
+			cs.calls.refused(call, wait, cs.last)
 			return nil, h, limitedFor("rate", wait)
 		}
 		h = Hold{Wait: wait, Reason: "rate", undo: func() {
@@ -123,9 +125,49 @@ func (l *Limiter) AcquireWithin(con string, r brokerlocal.Rate, hold time.Durati
 		}}
 	}
 	cs.tokens--
-	cs.calls.served()
-	cs.slots.served()
+	cs.calls.served(call)
+	cs.slots.served(call)
 	return l.slot(cs), h, nil
+}
+
+// AcquirePoll is Acquire for a request of a poll of source src. While a refused one waits (PollDue), background requests
+// leave the only slot, or the only token, of the connection to it.
+func (l *Limiter) AcquirePoll(con, src string, r brokerlocal.Rate) (func(), error) {
+	release, _, err := l.AcquireWithin(con, r, src, 0)
+	if err != nil {
+		l.PollDue(con, src, l.now().Add(RetryAfter(err)))
+		return nil, err
+	}
+	l.PollDue(con, src, time.Time{})
+	return release, nil
+}
+
+// PollDue says when the refused poll of source src asks again. It then waits until it is served, or until claimGrace after
+// that time. The zero time ends it: the source is gone.
+func (l *Limiter) PollDue(con, src string, due time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cs := l.conns[con]
+	switch {
+	case cs == nil: // nothing was refused
+	case due.IsZero():
+		delete(cs.polls, src)
+	default:
+		if cs.polls == nil {
+			cs.polls = map[string]time.Time{}
+		}
+		cs.polls[src] = due
+	}
+}
+
+// pollWait reports whether a refused poll waits, and how long until the last one that does is due.
+func (cs *connState) pollWait() (time.Duration, bool) {
+	maps.DeleteFunc(cs.polls, func(_ string, due time.Time) bool { return !cs.last.Before(due.Add(claimGrace)) })
+	var wait time.Duration
+	for _, due := range cs.polls {
+		wait = max(wait, due.Sub(cs.last))
+	}
+	return wait, len(cs.polls) > 0
 }
 
 // conn returns the state of con, refilled to now under r. Callers hold l.mu.
@@ -173,8 +215,9 @@ func (e *NoRoomError) Unwrap() error { return denied("no room for background wor
 
 // AcquireBackground is Acquire for a request that is background work (manifest.Op.Background). All of them together take at
 // most half of the rate. They leave one slot and half of the burst to calls and polls, less when that would leave no room
-// for one request; then they go after the calls that wait (callsWaiting). The only slot of a connection they take when nothing
-// runs and no call waits for it. Such a request is never held. refund gives its token back when another limit refuses it; call it at most once, beside release.
+// for one request; then they go after the calls and polls that wait (callsWaiting, PollDue). The only slot of a connection
+// they take when nothing runs and nothing waits. Such a request is never held. refund gives its token back when another
+// limit refuses it; call it at most once, beside release.
 func (l *Limiter) AcquireBackground(con string, r brokerlocal.Rate) (release, refund func(), err error) {
 	switch {
 	case r.RPS < 1:
@@ -188,7 +231,8 @@ func (l *Limiter) AcquireBackground(con string, r brokerlocal.Rate) (release, re
 	defer l.mu.Unlock()
 	cs := l.conn(con, r)
 	burst := float64(r.Burst)
-	keep := cs.calls.keep(burst*(1-manifest.BackgroundShare), burst, cs.last)
+	due, polls := cs.pollWait()
+	keep := backReserve(burst*(1-manifest.BackgroundShare), burst, polls || cs.calls.waiting(cs.last))
 	short := max((keep+1-cs.tokens)/float64(r.RPS),
 		(1-cs.back)/(float64(r.RPS)*manifest.BackgroundShare))
 	switch {
@@ -197,6 +241,8 @@ func (l *Limiter) AcquireBackground(con string, r brokerlocal.Rate) (release, re
 	case r.Concurrency > 1 && cs.inflight+1 >= r.Concurrency,
 		r.Concurrency == 1 && (cs.inflight > 0 || cs.slots.waiting(cs.last)):
 		return nil, nil, limitedFor("concurrency", BusyRetry)
+	case r.Concurrency == 1 && polls:
+		return nil, nil, limitedFor("concurrency", max(due, BusyRetry))
 	case short > 0:
 		return nil, nil, limitedFor("rate", time.Duration(math.Ceil(short*1e3))*time.Millisecond)
 	}

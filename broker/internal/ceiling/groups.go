@@ -2,6 +2,7 @@ package ceiling
 
 import (
 	"errors"
+	"maps"
 	"math"
 	"slices"
 	"sync"
@@ -106,33 +107,50 @@ type groupBucket struct {
 	calls      callsWaiting
 }
 
-// callsWaiting counts the refused calls that wait for a token or a slot. Where background calls can't leave a whole request to
-// calls, they come after those. The count lapses claimGrace after the longest wait a call was told, since one that gave up,
-// or was refused twice, is never served.
-type callsWaiting struct {
-	n     int
-	until time.Time
+// callsWaiting holds the refused calls that wait for a token or a slot, each until claimGrace after the wait it was told.
+// Where background calls can't leave a whole request to calls, they come after those.
+type callsWaiting map[string]time.Time
+
+// maxWaiting bounds the calls remembered. More add nothing: background calls stay out while one waits.
+const maxWaiting = 64
+
+// refused notes that call waits. One that comes while others wait is kept no longer than the last of them, until it is
+// refused again: calls that give up one after another would otherwise keep background calls out for good.
+func (c *callsWaiting) refused(call string, wait time.Duration, now time.Time) {
+	end := now.Add(wait + claimGrace)
+	if _, again := (*c)[call]; c.waiting(now) && !again {
+		last := time.Time{}
+		for _, e := range *c {
+			if e.After(last) {
+				last = e
+			}
+		}
+		if last.Before(end) {
+			end = last
+		}
+		if len(*c) >= maxWaiting {
+			return
+		}
+	}
+	if *c == nil {
+		*c = callsWaiting{}
+	}
+	(*c)[call] = end
 }
 
-func (c *callsWaiting) refused(wait time.Duration, now time.Time) {
-	if !now.Before(c.until) {
-		c.n = 0
-	}
-	c.n++
-	if until := now.Add(wait + claimGrace); until.After(c.until) {
-		c.until = until
-	}
+func (c *callsWaiting) served(call string) { delete(*c, call) }
+
+// waiting reports whether a call waits, and drops those that gave up.
+func (c *callsWaiting) waiting(now time.Time) bool {
+	maps.DeleteFunc(*c, func(_ string, end time.Time) bool { return !now.Before(end) })
+	return len(*c) > 0
 }
 
-func (c *callsWaiting) served() { c.n = max(c.n-1, 0) }
-
-func (c *callsWaiting) waiting(now time.Time) bool { return c.n > 0 && now.Before(c.until) }
-
-// keep is what background calls must leave of a bucket of burst: reserve, but never so much that a full bucket has no
-// request left for them, and a whole request while a call waits.
-func (c *callsWaiting) keep(reserve, burst float64, now time.Time) float64 {
+// backReserve is what background calls must leave of a bucket of burst: reserve, but never so much that a full bucket has
+// no request left for them, and a whole request while others wait.
+func backReserve(reserve, burst float64, waiting bool) float64 {
 	reserve = math.Min(reserve, burst-1)
-	if reserve < 1 && c.waiting(now) {
+	if reserve < 1 && waiting {
 		return 1
 	}
 	return reserve
@@ -155,7 +173,7 @@ func (b *groupBucket) spare(now time.Time) float64 {
 	if !now.Before(b.wantUntil) {
 		b.want = 0
 	}
-	reserve := b.calls.keep(math.Max(1-manifest.BackgroundShare, 1-b.share)*b.burst, b.burst, now)
+	reserve := backReserve(math.Max(1-manifest.BackgroundShare, 1-b.share)*b.burst, b.burst, b.calls.waiting(now))
 	if b.want > 0 {
 		reserve = math.Max(reserve, (1-b.share)*b.burst+b.want)
 	}
@@ -232,7 +250,7 @@ func carryGroup(buckets map[groupKey]*groupBucket, k groupKey, b *groupBucket) {
 	t := buckets[k]
 	if t == nil {
 		c := *b
-		c.claim, c.claimUntil, c.want, c.wantUntil, c.calls = 0, time.Time{}, 0, time.Time{}, callsWaiting{}
+		c.claim, c.claimUntil, c.want, c.wantUntil, c.calls = 0, time.Time{}, 0, time.Time{}, nil
 		buckets[k] = &c
 		return
 	}
@@ -308,16 +326,16 @@ func cmpFloat(a, b float64) int {
 // bucket holds less than one request above an urgent poll's claim. A group m doesn't declare (or "") charges
 // nothing. A refused call takes nothing.
 func (g *Groups) Call(con string, m *manifest.Manifest, group string, now time.Time) error {
-	_, err := g.CallWithin(con, m, group, now, 0)
+	_, err := g.CallWithin(con, m, group, "", now, 0)
 	return err
 }
 
-// CallWithin is Call for a request that may be held up to hold for its token (06 Held requests). When the call
+// CallWithin is Call for a request of the call named call that may be held up to hold for its token (06 Held requests). When the call
 // would fit within hold, it takes its request ahead of time (the bucket goes into debt, so later calls and polls
 // wait behind it, and an urgent poll's claim is kept: the request is due when the bucket would hold the claim and
 // one more) and the returned Hold says how long until it is due; Hold.Cancel gives the request back when it
 // doesn't run. Otherwise it refuses as Call does and takes nothing.
-func (g *Groups) CallWithin(con string, m *manifest.Manifest, group string, now time.Time, hold time.Duration) (Hold, error) {
+func (g *Groups) CallWithin(con string, m *manifest.Manifest, group, call string, now time.Time, hold time.Duration) (Hold, error) {
 	rg, ok := m.RateGroups[group]
 	if !ok || !(rg.RPS > 0) {
 		return Hold{}, nil
@@ -331,7 +349,7 @@ func (g *Groups) CallWithin(con string, m *manifest.Manifest, group string, now 
 	if b.tokens < need {
 		wait := b.waitFor(need)
 		if wait > hold {
-			b.calls.refused(wait, now)
+			b.calls.refused(call, wait, now)
 			return h, &WaitError{Wait: wait, err: limited(ReasonRateGroup)}
 		}
 		// Behind an urgent poll's claim, the request is due after the claim: the poll's admission doesn't count it.
@@ -349,7 +367,7 @@ func (g *Groups) CallWithin(con string, m *manifest.Manifest, group string, now 
 		}}
 	}
 	b.tokens--
-	b.calls.served()
+	b.calls.served(call)
 	return h, nil
 }
 

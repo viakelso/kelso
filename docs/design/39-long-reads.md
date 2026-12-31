@@ -385,14 +385,19 @@ Background requests take at most half of that rate and burst, and always leave o
 rate group refuses costs the connection nothing.
 
 **A connection with one request at a time is the exception:** a background request takes the only slot when nothing runs
-and no call waits for it. A call that comes meanwhile waits until that one request has ended. No setting that lets calls
-run keeps background requests out for good. A ceiling with a rate, a burst or a number of requests of 0 is refused as
-`ceiling_denied`, and the answer names the setting instead of a wait that never helps.
+and nothing waits for it. A call or a poll that comes meanwhile waits until that one request has ended. No setting that
+lets calls run keeps background requests out for good. A ceiling with a rate, a burst or a number of requests of 0 is
+refused as `ceiling_denied`, and the answer names the setting instead of a wait that never helps.
 
 **With a small burst they still get their turn.** What a background request has to leave is never more than the bucket
 can hold beside it: of a burst of 2, one request, and of a burst of 1, nothing. With a burst of 1 it comes after the
-calls that were refused and wait for their turn, and after waiting polls. All background requests together still take at
-most half of the rate. A call that comes just after one waits until the bucket has its next request.
+calls and polls that were refused and wait for their turn. All background requests together still take at most half of
+the rate. A call that comes just after one waits until the bucket has its next request.
+
+**Who waits** is known for each call and each source. A refused call counts until it is served, or until 5 seconds after
+the wait it was told. A call that joins others counts no longer than they do until it asks again, so calls that give up
+one after another don't add up. A poll that the connection's limit refused counts until it is served, or until 5 seconds
+after the time the scheduler tries it again.
 
 **Mark new operations only.** A broker that doesn't know the mark treats the operation as an ordinary call.
 
