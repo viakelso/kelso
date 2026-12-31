@@ -50,7 +50,7 @@ flowchart LR
 | **Gateway** | `kelso-gateway` | workspaces, principals, policies, approvals (sealed inputs), pseudonym vault, audit log, token signing keys, grant signing keys, webhook verification secrets | client auth and token service, policy, approvals, op runtime (input validation, request building, response projection), content pipeline orchestration, routing to brokers, audit, events | hold or see a service credential; open a connection to a service itself |
 | **Broker** | `kelso-broker` | encrypted service credentials, its store KEK reference, pinned gateway keys, local ceiling, connector manifests, its own receipt log | verify grants; keep broker-local state (fences, connection records, account pins, ceilings); enforce fence, SSRF guard and ceiling; inject the credential, make the outbound call, leak-scan the answer; OAuth code exchange and refresh; tier-2 egress proxy | return a secret; act without a valid grant; widen its own state on the gateway's word; run third-party code; listen on an inbound network port |
 | **Sandbox daemon** (optional) | `kelso-sandboxd` | dummy credentials only | runs tier-2 MCP servers in sandboxes on the broker host, under its own OS user; their egress goes through the broker's egress proxy ([06](06-broker-protocol-and-grants.md#tier-2-mcp-servers-next-to-the-broker)) | see real secrets, grant keys or the broker store |
-| **Browser host** (optional, planned) | `kelso-browserd` | browser profiles with their sign-ins, its journal | runs signed-in browsers for agents, relays their commands, lets a person watch and take over ([38](38-browser-sessions.md)) | decide who may open a profile; hold kelso tokens or service credentials from the broker |
+| **Browser host** (optional, resting) | `kelso-browserd` | browser profiles with their sign-ins, its journal | would run signed-in browsers on a machine of yours ([38, annex](38-browser-host.md)). Browsers come from [providers](38-browser-sessions.md) first, whose keys the broker holds | decide who may open a profile; hold kelso tokens or service credentials from the broker |
 | **Screening service** | `kelso-screen` | a cache of context-free detector results (by text hash and versions) | normalise, chunk, detect (secrets, OTP, PII), screen for injection; call model backends | hold policy, keys, pseudonym maps or source text beyond a request |
 | **CLI / MCP shim** | `kelso` | the user's or agent's own token and DPoP key | admin and user commands; `kelso mcp` exposes the catalog to stdio MCP clients and adds DPoP | hold service credentials |
 | **Witness** | `kelso-witness` | its last cosigned checkpoint per log | checks audit-log consistency, cosigns | see log entries' content |
@@ -213,6 +213,8 @@ kelso can watch services and hand their changes to apps
 
 1. The gateway has no code path that can obtain a plaintext service credential. The broker protocol has no
    message that can carry one back ([06](06-broker-protocol-and-grants.md#messages)).
+   Planned exception: the address of one running browser session, which whoever has it can use until the session ends
+   ([38](38-browser-sessions.md#direct)).
 2. Every call, from every tier, becomes a request descriptor and goes through the same decision function.
 3. Every refusal and every execution produces an audit entry, and every entry is in a verifiable log.
 4. Every component fails closed for writes. Reads may degrade, and must say so in the response.

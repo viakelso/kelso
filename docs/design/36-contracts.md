@@ -26,7 +26,8 @@ Two forms keep an old word because it is bound into signatures and hashes: the C
 structures, and the member `tenant` of an audit entry. Both hold the workspace id.
 
 `api/proto/kelso/browserhost` is **not a contract yet**: it is a draft and may change in any way until
-[38](38-browser-sessions.md#testing-both-sides-apart) says otherwise. The gateway implements it, and nothing connects to it yet.
+[38, annex](38-browser-host.md#testing-both-sides-apart) says otherwise. It belongs to an own browser host, which rests: the
+gateway implements it, and nothing connects to it.
 
 ### Before the first release
 

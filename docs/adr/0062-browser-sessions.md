@@ -1,12 +1,12 @@
-# ADR-0062: Give agents signed-in browsers on a host of their own, and decide only who may open one
+# ADR-0062: Give agents signed-in browsers at a provider, and decide only who may open one
 
 - Status: proposed; not built
-- Date: 2026-12-30
+- Date: 2026-12-31
 - Deciders: owner, maintainers
 - Related: [38 Browser sessions](../design/38-browser-sessions.md) (the design),
-  [08 Approvals](../design/08-approvals.md), [06 Broker protocol](../design/06-broker-protocol-and-grants.md),
-  [ADR-0004](0004-separate-broker-and-gateway.md), [ADR-0005](0005-broker-dials-out.md),
-  [ADR-0015](0015-open-core-boundary-and-plugins.md)
+  [38, annex: An own browser host](../design/38-browser-host.md), [08 Approvals](../design/08-approvals.md),
+  [06 Broker protocol](../design/06-broker-protocol-and-grants.md), [ADR-0004](0004-separate-broker-and-gateway.md),
+  [ADR-0005](0005-broker-dials-out.md), [ADR-0015](0015-open-core-boundary-and-plugins.md)
 
 ## Context
 
@@ -17,66 +17,63 @@ missing is what kelso does elsewhere: who may, for how long, with whose approval
 A browser doesn't fit kelso's model in one important way. kelso decides about single operations, and in a browser there
 are none, only clicks and scripts.
 
+An earlier version of this decision, never accepted, put browsers on a host of kelso's own. Running browsers safely and
+keeping an image current is a product in itself, and others offer it: as a cloud service, and as software for an own machine.
+
 ## Decision
 
 1. **kelso decides who may open a profile, not what happens in it,** and says so wherever a profile is made, allowed or
-   approved. Opening asks, unless somebody allows it on purpose for one agent on one profile.
-2. **A browser host is a component of its own,** `kelso-browserd`: not the broker, not the gateway. It dials out to the
-   gateway, and agents and people connect to it directly. The gateway sees no page, command, file or picture.
-3. **A profile is a connection** that names a browser host instead of a broker group. It has no operations in the
-   catalog.
-4. **Opening is an operation the gateway runs itself,** on the path that exists for releasing withheld content: policy,
-   approval, check before running, one transaction. Nothing new runs operations.
-5. **The gateway sends the wanted state of a profile with a number that only rises,** not commands. Everything given to
-   whoever has control belongs to one number and ends with it. One agent or one person has control at a time.
-6. **A browser runs only while its lease does.** A lease is a short duration on the authenticated connection, renewed by
-   the host after a full check at the gateway. The deadline is kept by processes that don't need `kelso-browserd`.
-7. **Every end stops the browser.** An end is shown as done only when the host has confirmed it or the lease has run
-   out.
-8. **Everybody who watches has access of their own** that is checked and can end alone.
-9. **An own protocol, certificate authority and id prefix** for browser hosts, so that none can act as a broker.
-10. **The existing tools stay:** agents speak CDP through a relay, people see the picture through Neko.
-11. **Container and egress proxy are the boundary,** the filter on CDP commands isn't. Private addresses can only be
-    allowed in the configuration on the browser host.
-12. **Own machines and cloud providers have one interface.** The first version has containers on Linux. A provider that
-    can't keep the guarantees isn't connected.
-13. **Profiles aren't encrypted by kelso in the first version, and it is for test accounts only.**
+   approved.
+2. **Browsers run at providers,** behind one interface: cloud services, and browser servers on own machines. An own browser
+   host stays an option and isn't worked on.
+3. **Provider, profile, session, access and lease are five things.** The profile is what people name, share and allow.
+4. **The provider is a connection,** and its key stays at the broker. A profile is a connection too, and names its provider.
+   Agents never get the provider or its operations.
+5. **Opening is an operation the gateway runs itself.** Whether it asks is a setting, and "Full access" includes it.
+6. **An agent connects directly where the provider's address is good for one session only,** and through a relay of kelso
+   everywhere else. The direct address passes through the gateway, which is a stated exception to what a gateway may see.
+7. **A session has ended when the provider says so,** and no other session gets the profile before. A lease that has run out
+   only starts the ending.
+8. **The gateway ends sessions on the authority of the session's own record,** with an ordinary grant for one fixed request.
+   This authority covers ending and looking whether it has ended, nothing else.
+9. **What a provider can't enforce isn't offered.**
+10. **Limits that protect only the owner have a switch.** Those that protect others or the system don't.
+11. **A clean profile is the default after an expired sign-in,** the same one a choice. A person signs in by default, an agent
+    may if the owner allows it, and a sign-in that hides credentials from the agent stays possible.
+12. **A workspace brings its own account** at a provider.
 
 ## Consequences
 
-- An approval to open a browser is worth much more than one for a single operation. The text of the request is part of
-  the security.
-- A compromised gateway can open every profile. The broker's ceiling has no counterpart here.
-- Every connection has a broker group today. A migration ends that, and everything that picks a broker needs a test that
-  it refuses a profile.
-- Revoking access takes effect in the browser when the host confirms it, normally within moments, and after two minutes
-  at the latest. What a page or a cookie does elsewhere can't be called back.
-- A crash or restart of the host ends its sessions. Agents open anew.
-- Taking over isn't safe for typing passwords, because scripts in the page go on. Signing in means an empty profile.
-- File transfers through kelso are recorded. A script in a page can move bytes without a record.
-- A browser host listens on the network and needs the container socket. It is a machine for that purpose.
-- kelso takes on building a browser image and keeping it current.
-- Everything needed works self-hosted, with no closed part.
+- An approval to open a browser is worth much more than one for a single operation. The text of the request is part of the
+  security.
+- A provider sees every page, cookie and password in its browsers. Choosing one means trusting it.
+- With the direct way kelso can't cut a connection itself, and a person who takes over has no lock against the agent.
+- A profile can stay blocked for as long as a provider doesn't answer. A person can free it on their own word.
+- Without an absolute time limit at the provider, a browser runs on when kelso is down.
+- A compromised gateway can open profiles within the broker's ceiling and can use the addresses that pass through it.
+- The relay costs a two-way stream in the tunnel, and page contents then pass through the gateway.
+- Uploads and scripts aren't controlled, and kelso doesn't claim it.
+- What was built for an own host mostly rests. The gateway's queue, approval and rules for ending are used.
+- Everything works with software on an own machine once the relay exists, with no closed part of kelso.
 
 ## Alternatives considered
 
-- **Tables and pages of their own for profiles.** No change to connections, but access per agent, owner's approval,
-  personal and shared use and audit filters would all exist twice, and drift apart. Rejected.
-- **A second kind of executor next to the broker,** with the browser's operations in the catalog. More general, but only
-  opening needs a decision, and the gateway can already run an approved operation itself. Rejected.
-- **Commands such as "take over" and "hand back".** A late or repeated one can act on the next holder. A wanted state
-  with a rising number has no such cases.
-- **A deadline in `kelso-browserd` only.** Simple, but a crash would leave a signed-in browser running for as long as
-  nobody looks. Rejected.
-- **A browser host with its own keys and approvals,** usable without a gateway. A second place that decides who may do
-  what, with weaker sign-in and no passkeys. Rejected.
+- **An own browser host first.** The strongest guarantees: a deadline that needs nobody, a way out of our own, a real lock
+  for whoever takes over. It costs an image to keep current and a machine for every user. Kept as an option, with its
+  [design](../design/38-browser-host.md) and code.
+- **Only the relay, for every provider.** One way, and kelso could always cut. But it is the larger part of the work, and the
+  cloud providers don't need it to be useful. Rejected as a condition for starting.
+- **Only the direct way.** Leaves out browser servers without a sign-in for each session, so nearly all software for own
+  machines. Rejected.
+- **A new kind of grant for ending.** The existing one is already bound to one exact request. A new one would need every
+  broker to be updated and would protect no better against a compromised gateway, which signs both. Rejected.
+- **The approval or token of the opener as the authority to end.** Both can be gone exactly when a session has to end.
+  Rejected.
+- **The adapter at the broker,** with a protocol of its own. It would keep a direct address from the gateway no better, because
+  the agent asks the gateway for it. Rejected for the direct way.
+- **Tables and pages of their own for profiles.** Access per agent, owner's approval, personal and shared use and audit
+  filters would all exist twice, and drift apart. Rejected.
 - **The browser as a tier-2 MCP server at the broker.** Every click would pass the gateway as a call, which is slow, and
-  asking for each is useless. Foreign code with a network would run next to the credentials. Rejected.
-- **Signed leases.** Needed if somebody other than the connected host checked them, or if they travelled through others.
-  Neither is so. Can be added later.
+  asking for each is useless. Rejected.
 - **A list of allowed CDP commands as the boundary.** `Runtime.evaluate` alone can do nearly everything, and without it
-  the usual tools don't work. Rejected as a boundary, kept against accidents.
-- **Neko's published image.** It is rebuilt only with a Neko release, so its Chromium falls months behind, and it
-  contains a proprietary component that kelso can't pass on. Rejected; its server is used.
-- **noVNC instead of Neko.** Simpler, but who may type would be ours to build. Stays the fallback, since the picture is
-  behind the backend interface.
+  the usual tools don't work. Rejected as a boundary.

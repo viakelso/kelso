@@ -44,7 +44,7 @@ Missing numbers were internal notes and are not in this repository.
 | 35 | [Client approvals](35-client-approvals.md) | a registered app decides a held call for its person with a signed decision |
 | 36 | [Contracts](36-contracts.md) | how a contract may change, where each one is, and the ones no other document holds: the step-up request hash, the `Kelso-View` header, the agent catalog, the profile directory, event ids, watch batches on the wire |
 | 37 | [Managed workspaces](37-managed-workspaces.md) | proposed: an outside product runs a workspace per customer, and the customer connects accounts without signing up |
-| 38 | [Browser sessions](38-browser-sessions.md) | proposed: agents use signed-in browser profiles on a host of their own; a person can watch, take over and hand back |
+| 38 | [Browser sessions](38-browser-sessions.md) | proposed: agents use signed-in browser profiles at a provider, in the cloud or on an own machine; who opens one, for how long, and how it ends. Annex: [an own browser host](38-browser-host.md), resting |
 | 39 | [Long reads](39-long-reads.md) | proposed: everything written in a channel or repository since a time, page by page, and what such a read can't show |
 
 ## Requirements traceability
