@@ -28,9 +28,9 @@ func TestAgentReadsOneSlackAndWritesTheOther(t *testing.T) {
 	b.signIn()
 	w.owner = b
 	h := w.joinBroker(b, "broker-a")
-	connect := func(label, shortcut string) string {
+	connect := func(label, shortcut, token string) string {
 		c := w.createAtGateway(b, "slack", label, shortcut)
-		w.sealCredential(b, c.ID, h.sas, fakes.SlackBotToken)
+		w.sealCredential(b, c.ID, h.sas, token)
 		cj, _ := json.Marshal(readWriteCeiling())
 		h.cmd(string(cj), "ceiling", "apply", "--connection", c.ID)
 		w.waitConnection(b, c.ID, "read_write", func(c connection) bool {
@@ -38,7 +38,7 @@ func TestAgentReadsOneSlackAndWritesTheOther(t *testing.T) {
 		})
 		return c.ID
 	}
-	reads, writes := connect("slack-a", "full-access"), connect("slack-b", "approve-writes")
+	reads, writes := connect("slack-a", "full-access", fakes.SlackUserViewToken), connect("slack-b", "approve-writes", fakes.SlackBotToken)
 
 	cli := w.newCLI("cli")
 	cli.login(b)
