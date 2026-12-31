@@ -316,6 +316,7 @@ This will be the first public release. **There is no upgrade path from an instal
   nothing ends for lack of use.
 - An agent with a login from the web admin no longer loses it when the answer to a renewal is lost and it asks again within
   30 seconds.
+- Time in which kelso itself was off for more than a day doesn't count as time without use. An end that was chosen isn't moved.
 - Whoever runs kelso can change when an access ends by itself: `KELSO_ACCESS_IDLE_DEFAULT` (30 days without use; `never` for no
   end), `KELSO_ACCESS_IDLE_MAX` and `KELSO_ACCESS_AGE_MAX`. A longer time holds when the gateway starts. A shorter one waits for
   `kelso-gateway admin access-limits apply`, which says how many accesses it would end, and asks.

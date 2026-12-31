@@ -13,6 +13,10 @@ import (
 type Querier interface {
 	// next → active; the caller retires the old active key first in the same transaction (one active per purpose).
 	ActivateWorkspaceKey(ctx context.Context, notBefore time.Time, workspaceID string, iD string) (int64, error)
+	// Adds the time in which kelso was off, if it was longer than a day, to the lag of the last use of each access: nobody could use it
+	// then. One that was over when the pause began stays over, since its end moves by the pause and no further. The next use sets the lag
+	// anew. The sum ends at five years, so that the end can't overflow. Only RecordAlive may follow: until then kelso_pause adds it too.
+	AllowForPause(ctx context.Context, workspaceID string) (int64, error)
 	// The (user, app) consents that leave a connection ticked: the apps that may see it (connection.state.changed).
 	AppConsentsForConnection(ctx context.Context, workspaceID string, connection string) ([]AppConsentsForConnectionRow, error)
 	AppDeleteConsent(ctx context.Context, workspaceID string, userID string, appID string) (int64, error)
@@ -993,6 +997,7 @@ type Querier interface {
 	LockActiveDevice(ctx context.Context, workspaceID string, iD string) (Device, error)
 	// The active key, locked until the end of the transaction, so concurrent rotations serialize.
 	LockActiveWorkspaceKey(ctx context.Context, workspaceID string, purpose string) (WorkspaceKey, error)
+	LockAlive(ctx context.Context, workspaceID string) error
 	// The head row, locked until the end of the transaction: one sequencer at a time per workspace.
 	LockAuditHead(ctx context.Context, workspaceID string) (AuditHead, error)
 	// One of them, locked and judged again, since a use may have come first; and whether a fixed end was the cause.
@@ -1196,6 +1201,8 @@ type Querier interface {
 	// Records a use of a living access (05 The clock), by the database's clock, unless the last one is recent enough. The
 	// clock is read once the row is locked: an update that waited for the row evaluates its conditions again.
 	RecordAccessUse(ctx context.Context, workspaceID string, iD string) (int64, error)
+	// Never goes back: a machine that starts with an old clock would else count the time in which kelso ran as a pause, at each start.
+	RecordAlive(ctx context.Context, workspaceID string) error
 	// Keeps the taint of references read by or delivered to an owner (chain_hash) until @expires_at, in one statement.
 	// Within its TTL a reference's taint only rises; an expired record is replaced; a new record extends the TTL. The
 	// refs must be distinct (ON CONFLICT can't touch a row twice). Joined through the workspace row so the statement

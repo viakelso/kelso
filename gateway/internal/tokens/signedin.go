@@ -424,6 +424,21 @@ func (s *Service) retireSignedOut(ctx context.Context, q *store.Queries, wsp cor
 // lapsedReason is the revocation reason the sweep records for a device it signs out.
 const lapsedReason = "signed out: no live sign-in"
 
+// recordAlive stores that kelso runs, and allows for a pause that no start noticed, as when the machine slept.
+func (s *Service) recordAlive(ctx context.Context, wsp core.WorkspaceID) error {
+	var n int64
+	if err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) (err error) {
+		n, err = allowForPause(ctx, q, wsp)
+		return err
+	}); err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	if n > 0 {
+		s.log.InfoContext(ctx, "kelso was off for more than a day; that doesn't count as time without use", "workspace", string(wsp), "accesses", n)
+	}
+	return nil
+}
+
 // endAccesses revokes the accesses whose end has passed (05 The clock), each with all that hangs on it and the reason. A
 // request is refused from the end on, before this comes by.
 func (s *Service) endAccesses(ctx context.Context, wsp core.WorkspaceID) error {
@@ -462,6 +477,9 @@ func (s *Service) endAccesses(ctx context.Context, wsp core.WorkspaceID) error {
 // The candidates are read without locks; each is then checked again, and signed out, in a transaction of its own on
 // locked rows (sweepDevice), so a refresh that renewed a family as the sweep read it keeps the device.
 func (s *Service) SweepSignedOut(ctx context.Context, wsp core.WorkspaceID) (int, error) {
+	if err := s.recordAlive(ctx, wsp); err != nil {
+		return 0, err
+	}
 	if err := s.endAccesses(ctx, wsp); err != nil {
 		return 0, err
 	}

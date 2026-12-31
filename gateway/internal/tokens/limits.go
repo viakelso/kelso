@@ -198,7 +198,23 @@ func (a *AccessLimiter) change(ctx context.Context, wsp core.WorkspaceID, via st
 	return out, nil
 }
 
+// allowForPause records that kelso runs, and returns how many accesses a pause before it was added to (05 The clock). It comes
+// before anything that marks accesses as ended. The lock makes two gateways that start together count the pause once.
+func allowForPause(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID) (int64, error) {
+	if err := q.LockAlive(ctx, string(wsp)); err != nil {
+		return 0, err
+	}
+	n, err := q.AllowForPause(ctx, string(wsp))
+	if err != nil {
+		return 0, err
+	}
+	return n, q.RecordAlive(ctx, string(wsp))
+}
+
 func lockLimits(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID) (s LimitsState, used bool, err error) {
+	if _, err := allowForPause(ctx, q, wsp); err != nil {
+		return s, false, err
+	}
 	r, err := q.LockAccessLimits(ctx, string(wsp))
 	if err != nil {
 		return s, false, err

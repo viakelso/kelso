@@ -187,6 +187,10 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
 
 ## Backup and restore
 
+**After a restore, look through the devices, agents and apps, and sign out or revoke again what was withdrawn since the
+backup.** The restored database has forgotten it, and the time since the backup [doesn't count as time without
+use](05-identity-and-tokens.md#the-clock).
+
 Planned: a gateway with [managed workspaces](37-managed-workspaces.md#after-a-restore) needs one more step after a restore,
 because an old database has forgotten stops, retired keys and what was destroyed. Never open a copy of a broker pool's
 store with the live key backend, not even to look at it: using the copy can replace the keys, and the original is then
@@ -512,7 +516,7 @@ expires meanwhile, and what brings it back:
 | The gateway's identity binding | 7 days | signed again before the gateway serves |
 | The gateway's own TLS certificate | your certificate's life; 397 days for one the installer made | nothing renews it while kelso is off. Renew yours, or run the installer again ([deploy/README.md](../../deploy/README.md)). A broker that joined with `--binding-only` connects also with an expired one, browsers don't |
 | The workspace's broker CA | 10 years | every broker joins again, stopped; no command replaces the CA yet |
-| Accesses to kelso: sign-ins in the browser and the CLI, connected apps, agents' own logins | hours to [30 days without use](../adr/0066-every-access-has-a-life-of-its-own.md), if nothing else was chosen | sign in or connect again; passkeys don't expire |
+| Accesses to kelso: sign-ins in the browser and the CLI, connected apps, agents' own logins | hours to [30 days without use](../adr/0066-every-access-has-a-life-of-its-own.md), if nothing else was chosen | the time in which kelso was off [doesn't count as time without use](05-identity-and-tokens.md#the-clock), if it was more than a day. After an end that was chosen, or the greatest age: sign in or connect again; passkeys don't expire |
 | Open approvals, proposed change sets, invitations and join tokens | minutes to 7 days | make them again |
 | Watches | a day without their broker | the gateway sets them up again when the broker is back |
 | A sign-in at a service | as the service says; some end one that isn't used for months | the connection asks for a new sign-in |
