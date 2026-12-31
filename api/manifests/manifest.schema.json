@@ -1640,6 +1640,30 @@
               "type": "string"
             }
           },
+          "answers_with": {
+            "description": "on a write: its answer shows the item the read op op shows. When the policy doesn't allow that read, the gateway leaves out every field keep doesn't name.",
+            "type": "object",
+            "required": [
+              "op",
+              "keep"
+            ],
+            "properties": {
+              "op": {
+                "type": "string"
+              },
+              "keep": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,63}(\\.[a-z][a-z0-9_]{0,63}){0,3}$"
+                },
+                "uniqueItems": true
+              }
+            },
+            "additionalProperties": false
+          },
           "reads": {
             "description": "read ops of this manifest whose requests op code may send as declared reads (kit.Read): lookups, preview state, checks before a write (pkg/manifest reads.go).",
             "type": "array",

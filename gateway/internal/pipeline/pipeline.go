@@ -860,9 +860,18 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 			opts.FieldMap = mcpFieldMap()
 		}
 	}
+	// Before the content goes: a tool's error is one whatever the caller may read of it.
+	toolFailed := r.desc.Tier == core.TierMCP && r.shape == nil && mcpToolFailed(out)
+	out, left := r.leaveOut(ctx, out, rr.Raw)
+	if left != nil && r.desc.Tier != core.TierOp {
+		opts.Unscreened = nil // the bytes it names are left out
+	}
 	scr, err := p.ScreenItems(ctx, r.pr, core.SessionRef{ID: r.pr.Session, Taint: taintOf(r.desc)}, r.def, out, opts)
 	if err != nil {
 		return CallResponse{}, r.failAfterAnswer(ctx, err, res)
+	}
+	if left != nil {
+		left.mark(&scr)
 	}
 	res.File = auditedFile(res.File, shownDigest(scr.Output))
 	r.enter(StepWrap)
@@ -876,7 +885,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		scr.Output = rawBinaryWithheld(scr.Output)
 	}
 	status := StatusOK
-	if r.desc.Tier == core.TierMCP && r.shape == nil && mcpToolFailed(scr.Output) {
+	if toolFailed || r.desc.Tier == core.TierMCP && r.shape == nil && mcpToolFailed(scr.Output) {
 		status = StatusToolError
 	}
 	r.enter(StepLog)
@@ -892,6 +901,9 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 	f["result"] = result
 	f["screening"] = map[string]any{"fields": len(sc.Fields), "withheld": len(scr.Withheld),
 		"markers": scr.Markers, "pipeline": sc.Pipeline}
+	if left != nil {
+		f["answer"] = map[string]any{"left_out": left.paths, "reads": left.reads, "rules": left.rules}
+	}
 	// The broker ran the call: its entry is written even when the caller has gone meanwhile (a client timeout), or
 	// the receipt would have no entry, which reconcile reads as an execution the gateway hid. The write is bounded
 	// (audit.Ran), so a stalled database doesn't hold the request, or the shutdown, forever.

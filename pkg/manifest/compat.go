@@ -272,6 +272,10 @@ func (l *linter) compatOps(prev Manifest) {
 		if !subset(o.Covers, n.Covers) {
 			l.add(p+".covers", "compat_op_covers", "a covered op was removed")
 		}
+		if a, b := o.AnswersWith, n.AnswersWith; a != nil && !slices.Contains(n.Covers, a.Op) &&
+			(b == nil || b.Op != a.Op || !subset(b.Keep, a.Keep)) {
+			l.add(p+".answers_with", "compat_op_answers_with", "the answer keeps more when the read isn't allowed")
+		}
 		if wireOf(n) != wireOf(o) {
 			l.add(p+".wire", "compat_op_wire", "wire mode changed")
 		}

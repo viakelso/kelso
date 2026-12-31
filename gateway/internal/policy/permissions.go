@@ -585,6 +585,8 @@ func descriptorCategories(d *core.Descriptor, norm normalised) []string {
 type permissionResult struct {
 	rule *compiledRule // nil: the settings don't decide (an allow that doesn't reach the call)
 	note string        // why an override was set aside, for the explanation
+	// named: a per-action setting names the op. set: and it decides, rather than being set aside.
+	named, set bool
 }
 
 // permissionRule resolves the permission settings for a call: per category, the service's entry or the
@@ -640,23 +642,25 @@ func (p *Policy) permissionRule(d *core.Descriptor, norm normalised, cats []stri
 		}
 	}
 	var note string
+	var named, set bool
 	// An override names an op or a pattern, so it applies to a call of that op and to a raw request matched to its
 	// route or the pattern, so a forbidden action stays forbidden whichever door it comes through.
 	routed := d.Tier == core.TierOp || (raw && !norm.unmatchedRaw)
 	if ov, ok := svc.Ops[d.Op.ID]; ok && hasSvc && routed {
+		named = true
 		holds := ov.Permission == core.OutcomeDeny || ov.Permission.Restrictiveness() >= outcome.Restrictiveness() ||
 			subsetOf(cats, ov.Categories)
 		if holds {
 			outcome, owners, id = ov.Permission, false, "permissions.services."+label+".ops."+d.Op.ID
 			reason = "permission settings: this action is " + permissionName(outcome)
-			reaches = true
+			reaches, set = true, true
 		} else {
 			note = "the action's override was set when it was in " + strings.Join(ov.Categories, ", ") +
 				"; it is now in " + strings.Join(cats, ", ") + ", so it follows its categories until set again"
 		}
 	}
 	if outcome == core.OutcomeAllow && !reaches {
-		return permissionResult{note: note}
+		return permissionResult{note: note, named: named}
 	}
 	r := &compiledRule{
 		id: id, src: &Rule{ID: id, Outcome: outcome, Reason: reason}, outcome: outcome,
@@ -668,7 +672,7 @@ func (p *Policy) permissionRule(d *core.Descriptor, norm normalised, cats []stri
 			r.approvers.Reviewers = false // a message sent as a person is that person's to confirm
 		}
 	}
-	return permissionResult{rule: r, note: note}
+	return permissionResult{rule: r, note: note, named: named, set: set}
 }
 
 // permissionApprovers is who may decide a generated ask: reviewers only when every category of the call lets them

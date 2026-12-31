@@ -607,6 +607,9 @@
           "channel": "items[*].channel"
         }
       },
+      "covers": [
+        "slack.message.list"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -650,6 +653,9 @@
           "channel": "items[*].channel"
         }
       },
+      "covers": [
+        "slack.message.list"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -743,6 +749,9 @@
           "channel": "items[*].channel"
         }
       },
+      "covers": [
+        "slack.message.list"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -879,6 +888,9 @@
           "channel": "channel"
         }
       },
+      "covers": [
+        "slack.message.list"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -1150,6 +1162,9 @@
           "channel": "items[*].channel"
         }
       },
+      "covers": [
+        "slack.draft.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -2208,7 +2223,7 @@
     }
   ],
   "title": "Slack",
-  "version": "1.30.0",
+  "version": "1.31.0",
   "watches": {
     "slack.dm.message.created": {
       "cadence": {

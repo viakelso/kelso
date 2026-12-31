@@ -90,7 +90,7 @@ func TestPersonalAskOverrideIx(t *testing.T) {
 		"permissions: { shortcut: approve-writes, services: { mine: { "+svc+" } } }", 1))
 	next := mustDoc(t, strings.Replace(personalBase, "permissions: { shortcut: approve-writes }",
 		"permissions: { shortcut: approve-writes, services: { mine: { "+svc+", ops: { github.repo.delete: { permission: ask, categories: [write] } } } } }", 1))
-	ix := OpIndex{"mine": {"github.repo.delete": {"high_risk", "write"}}, "team": {}}
+	ix := OpIndex{"mine": {"github.repo.delete": {Own: []string{"high_risk", "write"}}}, "team": {}}
 	ch := ClassifyChange(prev, next, ix, []PersonalConnection{mine(nil)})
 	t.Logf("change: widening=%v reasons=%v personal=%v", ch.Widening, ch.Reasons, ch.PersonalWidening)
 	if ch.Widening && len(ch.PersonalWidening) == 0 {

@@ -167,6 +167,13 @@ type compiledRule struct {
 	expires                                      time.Duration
 }
 
+// allowsByName reports whether c is an allow somebody wrote for the op with this exact id, not for a pattern or a class.
+// An owner's rule doesn't count while the admin limits the connection: it would set aside what the admin set for an op
+// the call covers.
+func (c *compiledRule) allowsByName(id string) bool {
+	return c.outcome == core.OutcomeAllow && !c.generated && !c.src.limited && c.src.Match.Op != nil && slices.Contains(c.src.Match.Op.ID, id)
+}
+
 // set is a small string set; nil means "no constraint".
 type set map[string]bool
 

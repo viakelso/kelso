@@ -310,6 +310,9 @@
           "chat_id": "chat.id"
         }
       },
+      "covers": [
+        "telegram.message.send"
+      ],
       "effects": [
         "outward"
       ],
@@ -424,6 +427,9 @@
           "chat_id": "chat.id"
         }
       },
+      "covers": [
+        "telegram.message.send"
+      ],
       "effects": [
         "outward"
       ],
@@ -469,6 +475,9 @@
           "chat_id": "messages[*].chat.id"
         }
       },
+      "covers": [
+        "telegram.message.send"
+      ],
       "effects": [
         "outward"
       ],
@@ -1434,7 +1443,7 @@
     }
   ],
   "title": "Telegram",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "watches": {
     "telegram.update.membership_changed": {
       "cadence": {

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Api, Schemas } from "@kelso/sdk-ts";
 
-import { quorumOf, pendingText } from "./approvals";
+import { askedAs, quorumOf, pendingText } from "./approvals";
 import { auditScope, isRedacted } from "./audit";
 import { internalTitle, isRelease } from "./content";
 import { dataRulesOf, locksOf } from "./data-rules";
@@ -140,6 +140,12 @@ describe("invites", () => {
     expect(inviteState({ ...base, accepted_at: "2026-12-01T01:00:00Z" }, now)).toBe("accepted");
     expect(inviteState({ ...base, revoked_at: "2026-12-01T01:00:00Z" }, now)).toBe("revoked");
     expect(inviteState(base, Date.parse("2026-12-09T00:00:00Z"))).toBe("expired");
+  });
+});
+
+describe("why a request asks", () => {
+  it("names the covered action and the rule", () => {
+    expect(askedAs({ rules: ["ask-messages"], decided_as: ["slack.message.list"] })).toBe("This also does what slack.message.list does. Asked by: ask-messages");
   });
 });
 

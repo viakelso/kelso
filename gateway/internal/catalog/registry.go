@@ -116,6 +116,19 @@ func NewRegistry(sources ...Source) (*Registry, error) {
 			}
 			return e.ops[i].mop.Version < e.ops[j].mop.Version
 		})
+		for _, o := range e.ops {
+			if o.mop.AnswersWith == nil {
+				continue
+			}
+			for _, read := range e.ops { // the newest version comes last
+				if read.mop.ID == o.mop.AnswersWith.Op {
+					o.def.AnswersWith = &read.def.Op
+				}
+			}
+			if o.def.AnswersWith == nil {
+				return nil, registryErr("op %s: answers_with names no op", o.mop.ID)
+			}
+		}
 		r.entries[k] = e
 	}
 	return r, nil
@@ -139,6 +152,9 @@ func opDef(m manifest.Manifest, mop manifest.Op, d kit.Definition) (core.OpDef, 
 		k := *mop.Keep
 		k.Input = slices.Clone(k.Input)
 		def.Keep = &k
+	}
+	if a := mop.AnswersWith; a != nil {
+		def.KeepAnswer = slices.Clone(a.Keep) // AnswersWith: New, which has every op
 	}
 	def.Ends = m.Ends(mop.ID)
 	if k, ok := m.RenewKeep(mop.Unkeep); ok {
@@ -229,6 +245,8 @@ type Entry struct {
 	Digest   [32]byte
 	Op       manifest.Op
 	Impl     kit.AnyOp
+	// AnswersWith is the op's core.OpDef.AnswersWith.
+	AnswersWith *core.OpRef
 }
 
 // Op returns the registry entry of an op; version 0 picks the newest.
@@ -241,7 +259,8 @@ func (r *Registry) Op(connector string, major int, opID string, version int) (En
 	if !ok {
 		return Entry{}, false
 	}
-	return Entry{Manifest: &e.manifest, Digest: e.digest, Op: o.mop, Impl: o.impl}, true
+	return Entry{Manifest: &e.manifest, Digest: e.digest, Op: o.mop, Impl: o.impl,
+		AnswersWith: o.def.AnswersWith}, true
 }
 
 // Manifest returns the manifest of a connector major.

@@ -580,7 +580,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	// A per-action override is judged against its op's categories now, not only the ones it records (30).
 	pstore.UseOpCategories(func(ctx context.Context, wsp core.WorkspaceID) (policy.OpIndex, error) {
 		ix, err := cat.OpCategories(ctx, wsp)
-		return policy.OpIndex(ix), err
+		return policy.NewOpIndex(ix), err
 	})
 	stepUp := &stepUpRef{}
 	clients := tokens.DefaultClients()

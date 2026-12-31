@@ -156,6 +156,7 @@ func TestMCPCallToolErrorExitsNonZero(t *testing.T) {
 // The screening note counts what kelso changed: a field only marked as the service's text (injection base) is no
 // "filtered" value.
 func TestScreeningNoteCountsWhatChanged(t *testing.T) {
+	rule := "no-issues"
 	for _, c := range []struct {
 		name  string
 		field gen.ScreeningField
@@ -163,6 +164,8 @@ func TestScreeningNoteCountsWhatChanged(t *testing.T) {
 	}{
 		{"marked base", gen.ScreeningField{Path: "result.content[0].text"}, ""},
 		{"masked", gen.ScreeningField{Path: "result.content[0].text", Actions: &[]gen.ScreeningAction{{Kind: "secret", Action: "mask", Count: 1}}}, "1 value changed by kelso"},
+		{"left out", gen.ScreeningField{Path: "title", Actions: &[]gen.ScreeningAction{{Kind: "read_not_allowed", Action: "withhold", Count: 1, Rule: &rule}}},
+			"left out of the answer, because reading it isn't allowed (no-issues): title"},
 		{"high", gen.ScreeningField{Path: "result.content[0].text"}, "1 value may hold instructions"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -184,8 +187,8 @@ func TestScreeningNoteCountsWhatChanged(t *testing.T) {
 					Screening: &gen.Screening{Pipeline: "p", Fields: []gen.ScreeningField{f}, Unscreened: []string{}}})
 			}
 			r := h.run("mcp", "call", "github", "get_me", "--json")
-			if r.code != 0 || strings.Contains(r.err, "filtered") || (c.want == "") != !strings.Contains(r.err, "value") ||
-				c.want != "" && !strings.Contains(r.err, c.want) {
+			if r.code != 0 || strings.Contains(r.err, "filtered") || c.want == "" && strings.Contains(r.err, "value") ||
+				!strings.Contains(r.err, c.want) {
 				t.Fatalf("exit %d, err %q, want %q", r.code, r.err, c.want)
 			}
 		})

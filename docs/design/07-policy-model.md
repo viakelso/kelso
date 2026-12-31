@@ -128,10 +128,11 @@ Structured matchers cover the common cases and stay editable in a form-based UI:
 | `args.<field>` | comparisons `{eq, ne, lt, lte, gt, gte, in, not_in, glob}`, type-checked against the op's input schema at save |
 
 A target rule holds for the ops its `op` scope names and for the ops that [cover](#covered-ops) them, and only for
-those. Ops that act alike, with no cover declared, are still separate ops:
-a recipient rule scoped to `google.message.send` doesn't hold for `google.draft.send`. Where several ops name the same
-rule field (Google's `recipient` on mail and draft writes), scope one rule to all of them; keep the scope, since an
-op without the field counts as "all values" ([setup/google.md](../setup/google.md)).
+those. Every op that sends a mail covers the plain one, so a recipient rule scoped to `google.message.send` also holds
+for `google.draft.send` and `google.message.attach.send`. Ops that act alike, with no cover declared, are still
+separate ops: saving a draft sends nothing, so that rule doesn't hold for `google.draft.create`. Where several such ops
+name the same rule field (Google's `recipient` on mail and draft writes), scope one rule to all of them; keep the
+scope, since an op without the field counts as "all values" ([setup/google.md](../setup/google.md)).
 
 ### CEL conditions
 
@@ -236,18 +237,45 @@ stays a person's to decide even when only a rule on the read it covers asks.
 - **Everywhere the policy is asked**: calls, raw requests on the op's route (with each of its candidates), the catalog
   people and agents see, watches and their events, steps and files, approvals decided again before they run, kept
   items, `policy explain`, coverage and the permission settings' preview. Per-action overrides count as rules do.
+- **Set by name.** When the op itself has a per-action override, or an `allow` rule with its exact id (no pattern)
+  matches the call, a mere category of an op it covers doesn't count, nor does `defaults.unmatched` for that op. What is
+  said about the covered op by name still holds: its own override, and every rule that matches it, one with a pattern
+  included. So do the taint gate, a person's approval for a high-risk action that is asked for, and the hard invariants.
+  With `outward: ask` and `telegram.message.reply` allowed, a reply runs and a new message asks; with
+  `telegram.message.send` denied as well, replies are refused too. A raw request that may be one of several ops is held
+  by the category unless each of those that cover the op is set by name. On a personal connection an owner's `allow`
+  doesn't count as set by name while the admin's `permissions.services` entry for that connection refuses or asks for
+  anything; where the admin set nothing, it does.
 - **Conditions.** A target or argument the call doesn't have counts as for any rule: a `deny` or `ask` holds, an
   `allow` doesn't. So a `deny` of `slack.message.post` for one channel also refuses direct messages, whose call names a
   user and no channel.
 - **Data rules** ([10](10-content-pipeline.md#data-rules)) that name an op hold for the results of the ops that cover
   it, at the paths they name. A `keep`, which only loosens, stays with the ops it names.
+- **A write that answers with the item it changed** (`answers_with`, [09](09-connectors.md#operation-definition)) isn't
+  decided as the read of that item: who may close an issue may close it, whatever holds for reading it. After it has
+  run, the policy is asked about the read, with the caller, targets and arguments of the write. Unless that is an
+  `allow`, the answer keeps only what says what was done (id, state, times, link), and [says which fields it leaves out
+  and by which rule](10-content-pipeline.md#markers). An `ask` leaves them out too, also when a person approved the
+  write: an approval of the write isn't one of the read. An op can have both, `covers` and `answers_with`. Data rules on
+  the read hold for the answer.
+- **The answer to any other write**, a raw request or a tool of a remote server, has no part kelso knows to be free of
+  content. The policy is asked about a read of the connection the same way, and for a raw request on an op's route
+  about the read that op answers with. Unless each is an `allow`, the answer keeps only the outcome: the HTTP status, or
+  whether the tool reported an error and its code. A rule on one read op by its id reaches a raw answer only when the op
+  on the request's route answers with that item (`answers_with`). For every other raw write, and for a tool, the rules
+  and categories for reads in general decide: the op `gitlab.mr.approve` answers with the approval alone, while GitLab's
+  own answer to that request can hold the merge request.
+- **The outcome is the service's.** What is left out never changes it: a failure stays a failure, an unknown outcome
+  stays unknown, and nothing is filled in.
 - **What decided** is named: `decided_as` on the decision, the explanation and the audit entry lists the covered ops
-  whose rules are part of the answer, and a refusal's `detail` says "decided as".
-- **Allowing one of the two.** An `allow` on an op doesn't lift a `deny` on what it covers. To refuse only the covering
-  op, name it. Refusing only the covered op while the covering one stays open isn't possible by op id, because the
-  second does what the first does. Where their inputs differ, a condition on an input only the covered op takes says so:
-  `{match: {op: {id: [slack.message.post]}}, when: 'has(args.channel)', outcome: deny}` refuses posts to a channel id
-  and leaves direct messages by user open.
+  whose rules are part of the answer, a refusal's `detail` says "decided as", and an approval names them to the person
+  who decides.
+- **Keeping one way open.** An `allow` on an op doesn't lift a `deny` by name on what it covers. To keep only the plain
+  way of sending, refuse the others by name: with `google.message.attach.send` and `google.draft.send` denied,
+  `google.message.send` stays open, while a `deny` of `google.message.send` closes all three. Refusing only the covered
+  op isn't possible by op id, because the covering one does the same. Where their inputs differ, a condition on an input
+  only the covered op takes says so: `{match: {op: {id: [slack.message.post]}}, when: 'has(args.channel)', outcome:
+  deny}` refuses posts to a channel id and leaves direct messages by user open.
 - **What belongs to the call** is checked once, against the op it really calls: the hard invariants (step 6), the file
   settings, and the floor for a release. An agent's `ops` constraint and a ceiling are lists of what may be called, so
   they don't follow covers. A token limited to `github.issue.list` can call it without naming `github.pull.list`, and

@@ -65,7 +65,7 @@ permissions:
       confirm_by: { write: [person, reviewer] }
 `)
 	prev.Permissions.Steering = SteeringAsk
-	ix := OpIndex{"github-org": {"github.search.issues": {"read"}}}
+	ix := OpIndex{"github-org": {"github.search.issues": {Own: []string{"read"}}}}
 	reasons := wideningReasons(prev, next, ix)
 	lines := looseningLines(reasons)
 	for _, want := range []string{

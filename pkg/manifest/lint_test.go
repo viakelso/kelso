@@ -82,6 +82,23 @@ func TestLintRules(t *testing.T) {
 			op(m, "github.issue.list").Covers = []string{"github.repo.get"}
 			op(m, "github.repo.get").Covers = []string{"github.issue.get"}
 		}},
+		{"op_answers_with_unknown", func(m *Manifest) {
+			op(m, "github.issue.comment.create").AnswersWith = &AnswersWith{Op: "github.issue.comment.create", Keep: []string{"id"}}
+		}},
+		{"op_answers_with_read", func(m *Manifest) {
+			op(m, "github.issue.get").AnswersWith = &AnswersWith{Op: "github.repo.get", Keep: []string{"id"}}
+		}},
+		{"op_answers_with_keep", func(m *Manifest) {
+			op(m, "github.issue.comment.create").AnswersWith = &AnswersWith{Op: "github.issue.get"}
+		}},
+		{"op_answers_with_keep", func(m *Manifest) {
+			op(m, "github.issue.comment.create").AnswersWith = &AnswersWith{Op: "github.issue.get", Keep: []string{"items[*].id"}}
+		}},
+		{"op_answers_with_content", func(m *Manifest) {
+			o := op(m, "github.issue.comment.create")
+			o.Content = &ContentMap{FreeText: []string{"issue.labels[*].name"}}
+			o.AnswersWith = &AnswersWith{Op: "github.issue.get", Keep: []string{"issue.labels"}}
+		}},
 		{"op_replaced_by_unknown", func(m *Manifest) { op(m, "github.issue.get").ReplacedBy = "github.issue.get" }},
 		{"op_cache_ttl", func(m *Manifest) { op(m, "github.issue.list").CacheTTL = 61 }},
 		{"op_cache_ttl", func(m *Manifest) { op(m, "github.issue.comment.create").CacheTTL = 10 }},

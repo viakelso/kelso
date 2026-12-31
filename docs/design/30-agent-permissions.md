@@ -153,11 +153,17 @@ Below the four, folded by default:
   touch each; `group` lets risky requests be approved in a group like any other
   ([Approving in bulk](#approving-in-bulk)). Moving it to `group` is a loosening.
 
-Resolution is by specificity: a per-action override wins over a per-service one, which wins over the workspace's
-four. The resolved permission is one generated rule in the decision; rules the policy editor holds combine with it as
-today, the most restrictive outcome winning ([07](07-policy-model.md#outcomes-and-evaluation)). So a person's
-`allow` doesn't undo an admin's hand-written `ask`, and the settings page says so on the categories it affects
+Resolution is by specificity: for the action itself, a per-action override wins over a per-service one, which wins over
+the workspace's four. The resolved permission is one generated rule in the decision; rules the policy editor holds
+combine with it as today, the most restrictive outcome winning ([07](07-policy-model.md#outcomes-and-evaluation)). So a
+person's `allow` doesn't undo an admin's hand-written `ask`, and the settings page says so on the categories it affects
 ("A policy rule asks before GitHub merges").
+
+An action that covers another one ([07](07-policy-model.md#covered-ops)) also follows the other one's setting: with
+*Outward* on Ask me, everything that sends asks. An override on the action itself holds against the other one's
+*category*, but not against an override or a rule on the other one: with replies on Telegram allowed, replies run and
+new messages ask; with new messages forbidden by an override, replies are refused too. Since an override set to `ask`
+can so take the place of a category's `deny`, or of *Send as you* on `deny`, setting one counts as a loosening then.
 
 ### Protection against steering
 

@@ -307,6 +307,9 @@
           "project": "items[*].project_id"
         }
       },
+      "covers": [
+        "gitlab.issue.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -422,6 +425,18 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "iid",
+          "project_id",
+          "state",
+          "updated_at",
+          "closed_at",
+          "url"
+        ],
+        "op": "gitlab.issue.get"
+      },
       "bind": [
         "project",
         "iid"
@@ -464,6 +479,18 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "iid",
+          "project_id",
+          "state",
+          "updated_at",
+          "closed_at",
+          "url"
+        ],
+        "op": "gitlab.issue.get"
+      },
       "bind": [
         "project",
         "iid"
@@ -506,6 +533,19 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "issue.id",
+          "issue.iid",
+          "issue.project_id",
+          "issue.state",
+          "issue.updated_at",
+          "issue.closed_at",
+          "issue.url",
+          "changed"
+        ],
+        "op": "gitlab.issue.get"
+      },
       "bind": [
         "project",
         "iid"
@@ -558,6 +598,18 @@
       "wire": "multi"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "iid",
+          "project_id",
+          "state",
+          "updated_at",
+          "closed_at",
+          "url"
+        ],
+        "op": "gitlab.issue.get"
+      },
       "bind": [
         "project",
         "iid"
@@ -603,6 +655,18 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "iid",
+          "project_id",
+          "state",
+          "updated_at",
+          "closed_at",
+          "url"
+        ],
+        "op": "gitlab.issue.get"
+      },
       "bind": [
         "project",
         "iid"
@@ -773,6 +837,9 @@
           "project": "items[*].project_id"
         }
       },
+      "covers": [
+        "gitlab.mr.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -844,6 +911,19 @@
       "version": 1
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "iid",
+          "project_id",
+          "state",
+          "updated_at",
+          "merged_at",
+          "closed_at",
+          "url"
+        ],
+        "op": "gitlab.mr.get"
+      },
       "bind": [
         "project",
         "iid"
@@ -890,6 +970,19 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "iid",
+          "project_id",
+          "state",
+          "updated_at",
+          "merged_at",
+          "closed_at",
+          "url"
+        ],
+        "op": "gitlab.mr.get"
+      },
       "bind": [
         "project",
         "iid"
@@ -936,6 +1029,19 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "iid",
+          "project_id",
+          "state",
+          "updated_at",
+          "merged_at",
+          "closed_at",
+          "url"
+        ],
+        "op": "gitlab.mr.get"
+      },
       "bind": [
         "project",
         "iid"
@@ -985,6 +1091,19 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "iid",
+          "project_id",
+          "state",
+          "updated_at",
+          "merged_at",
+          "closed_at",
+          "url"
+        ],
+        "op": "gitlab.mr.get"
+      },
       "bind": [
         "project",
         "iid"
@@ -1152,6 +1271,10 @@
           "project": "items[*].project_id"
         }
       },
+      "covers": [
+        "gitlab.issue.note.list",
+        "gitlab.mr.note.list"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -1307,6 +1430,10 @@
           "project": "items[*].project_id"
         }
       },
+      "covers": [
+        "gitlab.issue.note.list",
+        "gitlab.mr.note.list"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -1329,6 +1456,19 @@
       "version": 1
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "project_id",
+          "target_type",
+          "target.id",
+          "target.iid",
+          "state",
+          "updated_at",
+          "url"
+        ],
+        "op": "gitlab.todo.list"
+      },
       "bind": [
         "todo"
       ],
@@ -1435,6 +1575,9 @@
           "project": "project"
         }
       },
+      "covers": [
+        "gitlab.issue.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -1510,6 +1653,9 @@
           "project": "project"
         }
       },
+      "covers": [
+        "gitlab.issue.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -2202,7 +2348,7 @@
     ]
   },
   "title": "GitLab",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "watches": {
     "gitlab.issue.changed": {
       "cadence": {

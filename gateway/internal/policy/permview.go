@@ -61,9 +61,9 @@ func jsonErr(err error) string {
 func opCategoriesOf(cons []core.PermissionConnection) OpIndex {
 	out := OpIndex{}
 	for _, c := range cons {
-		m := map[string][]string{}
+		m := map[string]OpCategories{}
 		for _, d := range c.Ops {
-			m[d.Op.ID] = d.Op.Categories()
+			m[d.Op.ID] = OpCategories{Own: d.Op.Categories()}
 		}
 		out[c.Connection.Label] = m
 	}
@@ -80,7 +80,7 @@ func fillOverrideCategories(p *Permissions, cats OpIndex) {
 				continue
 			}
 			if c, ok := cats[label][id]; ok {
-				o.Categories = slices.Clone(c)
+				o.Categories = slices.Clone(c.Own)
 				s.Ops[id] = o
 			}
 		}
@@ -205,7 +205,7 @@ func (s *Store) PutPermissions(ctx context.Context, wsp core.WorkspaceID, by cor
 	if err != nil {
 		return core.PermissionsView{}, err
 	}
-	ix = ix.with(opCategoriesOf(cons))
+	ix = ix.with(s.withCovered(opCategoriesOf(cons)))
 	var ndoc *Document
 	var reasons []string
 	var changed bool
@@ -266,7 +266,7 @@ func (s *Store) PreviewPermissions(ctx context.Context, wsp core.WorkspaceID, se
 	if err != nil {
 		return core.PermissionsPreview{}, err
 	}
-	ix = ix.with(opCategoriesOf(cons))
+	ix = ix.with(s.withCovered(opCategoriesOf(cons)))
 	_, prev, err := s.activeState(ctx, wsp)
 	if err != nil {
 		return core.PermissionsPreview{}, err
@@ -326,7 +326,8 @@ func permissionsView(v core.PolicyVersion, doc *Document, cons []core.Permission
 		for _, id := range ids {
 			o := svc.Ops[id]
 			ov := core.PermissionOverride{Op: id, Permission: o.Permission, Categories: slices.Clone(o.Categories)}
-			if cur, ok := cats[label][id]; ok {
+			if c, ok := cats[label][id]; ok {
+				cur := c.Own
 				ov.Current = cur
 				ov.ChangedSince = o.Permission != core.OutcomeDeny && !subsetOf(cur, o.Categories) &&
 					o.Permission.Restrictiveness() < strictestOf(perms, label, cur).Restrictiveness()
@@ -497,6 +498,7 @@ func connectionActions(p *Policy, con core.ConnectionRef, ops []core.OpDef, loca
 				a.DecidedBy = "override"
 			}
 		}
+		set, _ := p.coverage(con, op, coverOwn).setByName(op.ID)
 		for _, c := range p.covers.Covered(op.ID) { // decided as what it covers too (Evaluate)
 			desc := core.Descriptor{Connection: con, Tier: core.TierOp, Action: core.ActionCall, Op: &c}
 			norm, ok := normaliseDescriptor(&desc)
@@ -504,6 +506,9 @@ func connectionActions(p *Policy, con core.ConnectionRef, ops []core.OpDef, loca
 				continue
 			}
 			as := p.permissionRule(&desc, norm, descriptorCategories(&desc, norm))
+			if set && !as.named {
+				continue // set by name, the action keeps that against a mere category
+			}
 			if as.rule == nil || a.Permission == "" || as.rule.outcome.Restrictiveness() <= a.Permission.Restrictiveness() {
 				continue
 			}

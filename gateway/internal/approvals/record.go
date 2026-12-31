@@ -37,6 +37,8 @@ type recordContext struct {
 	// server of a tier-2 tool, for the inbox's group (30 Approving in bulk).
 	Categories []string `json:"categories,omitempty"`
 	Service    string   `json:"service,omitempty"`
+	// DecidedAs are the ops the call's op covers whose rules asked (core.Decision.DecidedAs).
+	DecidedAs []string `json:"decided_as,omitempty"`
 	// Locks are the lock keys the call holds while approved or executing (manifest locks, HoldRequest.Locks):
 	// LockHolder finds it by them.
 	Locks []string `json:"locks,omitempty"`
@@ -239,7 +241,7 @@ func (r record) view(decisions []store.ApprovalDecision, withPreview bool) core.
 	a.File = r.ctx.File.view(&dp)                // file_card.go
 	a.Escapes = dp.escapes()
 	a.Taint, a.ConfMax = r.ctx.Taint, r.ctx.ConfMax
-	a.Categories = slices.Clone(r.ctx.Categories)
+	a.Categories, a.DecidedAs = slices.Clone(r.ctx.Categories), slices.Clone(r.ctx.DecidedAs)
 	a.Group = r.group()
 	a.Group.ConnectionLabel = a.ConnectionLabel
 	return a

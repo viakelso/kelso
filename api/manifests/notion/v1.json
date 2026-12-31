@@ -130,6 +130,9 @@
           "database": "items[*].database"
         }
       },
+      "covers": [
+        "notion.page.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -164,6 +167,9 @@
           "database": "items[*].id"
         }
       },
+      "covers": [
+        "notion.database.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -288,6 +294,9 @@
           "database": "items[*].database"
         }
       },
+      "covers": [
+        "notion.page.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -352,6 +361,9 @@
           "database": "database"
         }
       },
+      "covers": [
+        "notion.block.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -432,6 +444,9 @@
           "database": "database"
         }
       },
+      "covers": [
+        "notion.comment.list"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -617,6 +632,17 @@
       "wire": "multi"
     },
     {
+      "answers_with": {
+        "keep": [
+          "page.id",
+          "page.created_time",
+          "page.last_edited_time",
+          "page.archived",
+          "changed",
+          "not_applied"
+        ],
+        "op": "notion.page.get"
+      },
       "bind": [
         "page"
       ],
@@ -631,8 +657,7 @@
           "page.properties[*].options[*]",
           "page.properties[*].people[*].name",
           "page.properties[*].url",
-          "page.properties[*].files[*].name",
-          "changed[*]"
+          "page.properties[*].files[*].name"
         ],
         "pii": {
           "page.properties[*].email": "email",
@@ -714,6 +739,9 @@
           "database": "database"
         }
       },
+      "covers": [
+        "notion.block.append"
+      ],
       "effects": [
         "outward"
       ],
@@ -868,7 +896,7 @@
     ]
   },
   "title": "Notion",
-  "version": "1.14.0",
+  "version": "1.15.0",
   "watches": {
     "notion.page.changed": {
       "cadence": {

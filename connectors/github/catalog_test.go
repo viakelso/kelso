@@ -105,9 +105,17 @@ func TestCatalog(t *testing.T) {
 			t.Errorf("%s: a floor op must be typed_only", o.ID)
 		}
 	}
-	// "No side doors": ops that also return pull requests say so (09 covers).
+	// "No side doors": ops that also return what another one returns say so (09 covers).
 	covers := map[string][]string{
-		"github.issue.get": {"github.pull.get"}, "github.issue.list": {"github.pull.list"}, "github.pull.merge": {"github.pull.get"},
+		"github.issue.get": {"github.pull.get"}, "github.issue.list": {"github.pull.list", "github.issue.get"},
+		"github.pull.list":     {"github.pull.get"},
+		"github.search.issues": {"github.issue.get"}, "github.pull.merge": {"github.pull.get"},
+	}
+	// Reads of other issues.
+	for _, id := range []string{
+		"github.issue.sub_issue.list", "github.issue.parent.get", "github.pull.closing_issue.list",
+	} {
+		covers[id] = []string{"github.issue.get"}
 	}
 	for _, o := range m.Ops {
 		if !slices.Equal(o.Covers, covers[o.ID]) {

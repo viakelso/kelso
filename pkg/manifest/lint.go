@@ -705,6 +705,7 @@ func (l *linter) ops() {
 				l.add(p+".covers", "op_covers_circle", "covers %q, which covers this op", c)
 			}
 		}
+		l.opAnswersWith(p, op)
 		if op.ReplacedBy != "" && (!ids[op.ReplacedBy] || op.ReplacedBy == op.ID) {
 			l.add(p+".replaced_by", "op_replaced_by_unknown", "replaced_by %q names no other op", op.ReplacedBy)
 		}
@@ -852,6 +853,43 @@ func (l *linter) rawBases() {
 			if strings.HasPrefix(a.rel, c.rel) || strings.HasPrefix(c.rel, a.rel) ||
 				strings.HasPrefix(a.url, c.url) || strings.HasPrefix(c.url, a.url) {
 				l.add("raw.bases", "raw_prefix_overlap", "prefixes %q and %q of two raw bases overlap", a.rel, c.rel)
+			}
+		}
+	}
+}
+
+// keptPathRE is a path in answers_with.keep.
+var keptPathRE = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}(\.[a-z][a-z0-9_]{0,63}){0,3}$`)
+
+// opAnswersWith checks answers_with: a write names a read of this connector, and keeps no field that the content map
+// says holds somebody's text or a person.
+func (l *linter) opAnswersWith(p string, op Op) {
+	a := op.AnswersWith
+	if a == nil {
+		return
+	}
+	p += ".answers_with"
+	if op.Kind != KindWrite {
+		l.add(p, "op_answers_with_read", "only a write has answers_with; a read names what it shows in covers")
+	}
+	if !slices.ContainsFunc(l.m.Ops, func(o Op) bool { return o.ID == a.Op && o.Kind == KindRead }) {
+		l.add(p+".op", "op_answers_with_unknown", "%q names no read op of this connector", a.Op)
+	}
+	if len(a.Keep) == 0 || !uniqueNonEmpty(a.Keep) {
+		l.add(p+".keep", "op_answers_with_keep", "keep names at least one field, each once")
+	}
+	var content []string
+	if c := op.Content; c != nil {
+		content = slices.Concat(c.FreeText, slices.Collect(maps.Keys(c.PII)))
+	}
+	for _, k := range a.Keep {
+		if !keptPathRE.MatchString(k) {
+			l.add(p+".keep", "op_answers_with_keep", "%q is no path of a field, as in issue.id", k)
+		}
+		for _, c := range content {
+			c = strings.ReplaceAll(c, "[*]", "")
+			if c == k || strings.HasPrefix(c, k+".") || strings.HasPrefix(k, c+".") {
+				l.add(p+".keep", "op_answers_with_content", "%q holds content (%s)", k, c)
 			}
 		}
 	}

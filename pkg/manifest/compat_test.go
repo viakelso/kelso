@@ -116,6 +116,10 @@ func TestCompatRefused(t *testing.T) {
 		{"compat_op_risk", func(m *Manifest) { m.Ops[6].Risk = 3 }},
 		{"compat_op_effects", func(m *Manifest) { m.Ops[6].Effects = []string{EffectDestructive} }},
 		{"compat_op_flow", func(m *Manifest) { m.Ops[0].Flow = []string{FlowPrivateData} }},
+		{"compat_op_answers_with", func(m *Manifest) {
+			prev.Ops[2].AnswersWith = &AnswersWith{Op: "github.issue.get", Keep: []string{"id"}}
+			m.Ops[2].AnswersWith = &AnswersWith{Op: "github.issue.get", Keep: []string{"id", "url"}}
+		}},
 		{"compat_op_bind", func(m *Manifest) { m.Ops[2].Bind = []string{"owner"} }},
 		{"compat_op_resolve", func(m *Manifest) { m.Ops[2].Resolve = []string{"number"} }},
 		{"compat_op_route", func(m *Manifest) {

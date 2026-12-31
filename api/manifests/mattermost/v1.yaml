@@ -58,6 +58,9 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
+#   1.18.0 Lists of posts and mattermost.thread.get cover mattermost.post.get; mattermost.post.reply and
+#          mattermost.file.upload cover mattermost.post.create. mattermost.post.update says that it answers with the
+#          post (09 answers_with).
 #   1.17.0 The account says when its id is steady (09 Steady account ids): always (the server's id for the user).
 #   1.16.0 id_variants on the change kinds: a reaction's event id no longer depends on who reacted, the emoji or
 #          whether it was added, so these ids change. In the gateway alone: the brokers' order doesn't matter.
@@ -82,7 +85,7 @@
 #   1.4.0  The identity probe says whether the account is a person or a bot (06 Identity probe).
 #   1.3.1  Watch cadence max_s leaves room under the caps (lint watch_cadence_cap).
 id: mattermost
-version: 1.17.0
+version: 1.18.0
 contract: 1
 title: Mattermost
 
@@ -494,6 +497,7 @@ ops:
     risk: 1
     effects: []
     flow: [untrusted_content, private_data]
+    covers: [mattermost.post.get]
     routes: [{ method: GET, path: "/channels/{channel_id}/posts" }]
     identity: { type: mattermost.post, list: /items, id: /id }
     content: &post_list
@@ -524,6 +528,7 @@ ops:
     risk: 1
     effects: []
     flow: [untrusted_content, private_data]
+    covers: [mattermost.post.get]
     routes: [{ method: GET, path: "/posts/{post_id}/thread" }]
     identity: { type: mattermost.post, list: /items, id: /id }
     content: *post_list
@@ -537,6 +542,7 @@ ops:
     risk: 1
     effects: []
     flow: [untrusted_content, private_data]
+    covers: [mattermost.post.list]
     routes:
       - { method: GET, path: /users/me/channels }
       - { method: GET, path: "/channels/{channel_id}/posts" }
@@ -570,6 +576,7 @@ ops:
     wire: single
     idempotency: at_most_once
     bind: [channel_id, root_id]
+    covers: [mattermost.post.create]
     routes: [{ method: POST, path: /posts }]
     content: *post_one
 
@@ -585,6 +592,7 @@ ops:
     wire: multi
     idempotency: natural
     bind: [channel_id, post_id, message]
+    answers_with: { op: mattermost.post.get, keep: [id, channel_id, root_id, created_at, edited_at, updated_at] }
     reads: [mattermost.post.get] # the author and channel check
     routes:
       - { method: PUT, path: "/posts/{post_id}/patch" }
@@ -667,6 +675,7 @@ ops:
     idempotency: at_most_once
     transfer: upload
     bind: [channel_id]
+    covers: [mattermost.post.create]
     routes:
       - { method: POST, path: /files, upload: true }
       - { method: POST, path: /posts }

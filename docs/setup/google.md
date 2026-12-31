@@ -87,10 +87,10 @@ If you don't need two apps, the full sign-in on one connection avoids it.
   files@=report.pdf files@=chart.png`). The approval lists every file with its name, size and hash, and the broker
   sends the staged bytes it verified. Gmail takes at most 35 MB a request, after base64 (about 26 MB of files): it
   refuses a larger mail, which fails with `file_too_large`. The connection's ceiling must allow files.
-- *Recipient rules cover each send op separately:* `google.draft.send` and `google.message.attach.send` are not
-  `google.message.send`, so a rule scoped to `google.message.send` doesn't hold for drafts or mail with
-  attachments. Every op that saves or sends mail names all its recipients (to, cc and bcc) in the rule field
-  `recipient`, so scope one rule to all of them:
+- *A recipient rule on `google.message.send` holds for every way of sending,* `google.draft.send` and
+  `google.message.attach.send` included ([covered ops](../design/07-policy-model.md#covered-ops)). It doesn't hold for
+  saving a draft. Every op that saves or sends mail names all its recipients (to, cc and bcc) in the rule field
+  `recipient`, so scope one rule to all of them if drafts count too:
 
   ```yaml
   rules:

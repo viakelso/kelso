@@ -75,6 +75,7 @@ func genApproval(a core.Approval, canDecide *bool) gen.Approval {
 		r := a.Rules
 		out.Rules = &r
 	}
+	out.DecidedAs = optList(a.DecidedAs)
 	if a.Quorum > 0 {
 		q := a.Quorum
 		out.Quorum = &q

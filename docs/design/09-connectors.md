@@ -346,7 +346,22 @@ type CommentCreateIn struct {
 - **Create and update are separate ops**, never one upsert: risk and summaries differ.
 - **`covers`**: an op that also reaches another op's effect (a list that shows what a get shows) names it. The policy
   decides the op as itself and as everything it covers, the strictest winning: a rule that denies or asks for the
-  covered op holds for this one too ([07](07-policy-model.md#covered-ops)).
+  covered op holds for this one too ([07](07-policy-model.md#covered-ops)). It is declared when every call of the op
+  does what the covered write does, or shows the covered read's content (its title or text) because that is what it is
+  for. A list that shows only names, ids or states of what the read shows in full, a list of places or people
+  (repositories, projects, teams, spaces, channels, users), and an op that does so only with some inputs declare
+  nothing.
+  Each op of each connector has a line in the table of `gateway/internal/policy/cover_table_test.go`, with its covers or
+  the reason why it has none. The test finds a new op without a line, and an op that returns every field of a read
+  without covering it. It can't tell two ops that show the same under other field names, or that send to the same place,
+  nor whether a reason is right: the author compares those, and the review checks it.
+- **`answers_with`**: a write whose answer shows the item it changed names the read that shows it, and in `keep` the
+  fields that stay when the policy doesn't allow that read, as in
+  `{ op: github.issue.get, keep: [id, number, state, url] }`. The write isn't decided as the read
+  ([07](07-policy-model.md#covered-ops)). `keep` holds what says what was done: ids, state, times, the link. It holds no
+  text, no names and no people, so no link that contains the title (Linear, Notion, Confluence). The manifest check
+  refuses a field of the content map there, the connector check one the output doesn't have. A field added later is left
+  out until it is listed. A test finds a write that returns every field of a read's item and doesn't declare this.
 - **Computed rule fields** (`ruleFields`): e.g. all recipients of a mail, so `targets.recipient` rules hold.
 - **`explicit`**: an op that reaches past the targets a preset author thinks in (GitHub's issue search across
   every repository the account can read) is marked `explicit: true`. No preset allows it: a preset's allow rules skip

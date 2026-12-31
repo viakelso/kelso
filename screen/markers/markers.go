@@ -137,6 +137,10 @@ const Unreadable = "[kelso:withheld unreadable]"
 // (read without its sender or subject): the filter ran, and the lock keeps it back.
 const Unclassified = "[kelso:withheld unclassified]"
 
+// ReadNotAllowed is the marker of a field of a write's answer that shows an item the policy doesn't let the caller
+// read. The write ran; the field is left out.
+const ReadNotAllowed = "[kelso:withheld read-not-allowed]"
+
 // Unavailable reports whether text is one of the markers of a value withheld because it couldn't be screened.
 func Unavailable(text string) bool {
 	return text == FilterUnavailable || text == Unreadable || text == Unclassified

@@ -45,8 +45,8 @@ func (c *compiledRule) conditions() []string {
 // Coverage is what p does with a call of op on con before its caller, arguments or conditions are known (a
 // connection page's "needs a rule"), as Evaluate decides it. It runs the engine's own call matchers (connection,
 // tier, action, op id globs, kind, risk, effects and flow), so a glob or a kind-only rule counts, and the permission
-// settings' rule is the one a decision generates (a category's allow skips an explicit op). A rule with matchers only a call settles (its
-// conditions) may or may not match; one without matches every call. So:
+// settings' rule is the one a decision generates (a category's allow skips an explicit op). A rule with matchers only a
+// call settles (its conditions) may or may not match; one without matches every call. So:
 //
 //   - the hard invariants a call can't change come first: a connection without an entry, and a write on a
 //     connection whose ceiling is access: read, are refused whatever the rules say;
@@ -61,29 +61,73 @@ func (c *compiledRule) conditions() []string {
 // The floor only raises allow to ask, so it never changes the status. Checks that depend on the caller alone (the
 // level, a personal connection's owner, the taint gate) are not part of it.
 //
-// As a call is decided as every op its op covers, the coverage is the strictest among them, with the rules of all;
-// DecidedAs names the covered ops that are stricter than the op itself.
+// As a call is decided as every op its op covers, the coverage is the strictest among them, with the rules of all, and
+// the approver sets of all their asking rules intersect as those of one op do; DecidedAs names the covered ops that
+// make it stricter than the op itself. An op set by name keeps that against a category of what it covers, as in Evaluate.
 func (p *Policy) Coverage(con core.ConnectionRef, op core.OpRef) core.OpCoverage {
-	own := p.coverage(con, op)
-	out := own
+	c := p.coverage(con, op, coverOwn)
+	own, always, sometimes, out := c.OpCoverage, c.always, c.sometimes, c.OpCoverage
+	name := func(id string) {
+		if !slices.Contains(out.DecidedAs, id) {
+			out.DecidedAs = append(out.DecidedAs, id)
+		}
+	}
+	var asks []string // the covered ops with an asking rule
+	set, maySet := c.setByName(op.ID)
 	for _, c := range p.covers.Covered(op.ID) {
-		o := p.coverage(con, c)
+		o := p.coverage(con, c, coverCovered)
+		if set || maySet {
+			named := p.coverage(con, c, coverNamedOnly)
+			if !set {
+				// The rule that sets the op by name may match a call or not, and the category counts only when it doesn't.
+				named.sometimes = append(append(named.sometimes, o.always...), o.sometimes...)
+				named.Rules = o.Rules
+				if named.Status != o.Status {
+					named.Status, named.Reason = core.CoverageConditional, ""
+				}
+			}
+			o = named
+		}
 		for _, r := range o.Rules {
 			if !slices.ContainsFunc(out.Rules, func(h core.RuleCoverage) bool { return h.ID == r.ID }) {
 				out.Rules = append(out.Rules, r)
 			}
 		}
+		always, sometimes = append(always, o.always...), append(sometimes, o.sometimes...)
+		if anyAsks(o.always) || anyAsks(o.sometimes) {
+			asks = append(asks, c.ID)
+		}
 		if coverageStrictness(o.Status) <= coverageStrictness(own.Status) {
 			continue
 		}
-		if !slices.Contains(out.DecidedAs, c.ID) {
-			out.DecidedAs = append(out.DecidedAs, c.ID)
-		}
+		name(c.ID)
 		if coverageStrictness(o.Status) > coverageStrictness(out.Status) {
 			out.Status, out.Reason = o.Status, o.Reason
 		}
 	}
+	if len(asks) == 0 || out.Status != core.CoverageCovered && out.Status != core.CoverageConditional {
+		return out
+	}
+	switch {
+	case intersectApprovers(always).empty:
+		out.Status, out.Reason = core.CoverageRefused, noApprover
+	case out.Status == core.CoverageCovered && intersectApprovers(append(slices.Clone(always), sometimes...)).empty:
+		out.Status = core.CoverageConditional
+	default:
+		return out
+	}
+	for _, id := range asks {
+		name(id)
+	}
 	return out
+}
+
+// noApprover is the coverage's reason when no one could approve a call.
+const noApprover = "the approver sets of the asking rules intersect to nobody"
+
+// anyAsks reports whether one of the rules asks.
+func anyAsks(rs []*compiledRule) bool {
+	return slices.ContainsFunc(rs, func(r *compiledRule) bool { return r.restrictive && r.outcome != core.OutcomeDeny })
 }
 
 // coverageStrictness orders coverage statuses: a higher one leaves less to call.
@@ -100,10 +144,31 @@ func coverageStrictness(status string) int {
 	}
 }
 
-// coverage is Coverage of op alone.
-func (p *Policy) coverage(con core.ConnectionRef, op core.OpRef) core.OpCoverage {
+// coverSide says what coverage looks at an op as.
+type coverSide int
+
+const (
+	coverOwn       coverSide = iota // the op called; only then does a read-only connection refuse it (hardInvariants)
+	coverCovered                    // an op it covers
+	coverNamedOnly                  // the same, when the op called is set by name (decideSide.namedOnly)
+)
+
+// opCoverage is Coverage of one op alone.
+type opCoverage struct {
+	core.OpCoverage
+	always, sometimes []*compiledRule // the rules that match every call of it, and those that may
+	set               bool            // a per-action setting decides on it
+}
+
+// setByName reports whether every call of the op id is one somebody set by name (evaluated.set), and whether some may be.
+func (o opCoverage) setByName(id string) (always, sometimes bool) {
+	byName := func(r *compiledRule) bool { return r.allowsByName(id) }
+	return o.set || slices.ContainsFunc(o.always, byName), slices.ContainsFunc(o.sometimes, byName)
+}
+
+func (p *Policy) coverage(con core.ConnectionRef, op core.OpRef, side coverSide) (out opCoverage) {
 	d := core.Descriptor{Connection: con, Tier: core.TierOp, Action: core.ActionCall, Op: &op}
-	out := core.OpCoverage{Op: op.ID, Status: core.CoverageNeedsRule, Rules: []core.RuleCoverage{}}
+	out.OpCoverage = core.OpCoverage{Op: op.ID, Status: core.CoverageNeedsRule, Rules: []core.RuleCoverage{}}
 	norm, ok := normaliseDescriptor(&d)
 	cc := p.conns[con.Label]
 	switch {
@@ -113,11 +178,10 @@ func (p *Policy) coverage(con core.ConnectionRef, op core.OpRef) core.OpCoverage
 	case cc == nil:
 		out.Status, out.Reason = core.CoverageRefused, "the connection has no entry in the policy"
 		return out
-	case con.Access == "read" && norm.write:
+	case side == coverOwn && con.Access == "read" && norm.write:
 		out.Status, out.Reason = core.CoverageRefused, "the connection is read-only (access: read)"
 		return out
 	}
-	var always, sometimes []*compiledRule
 	add := func(r *compiledRule) {
 		if !r.callMatches(&d) {
 			return
@@ -125,9 +189,9 @@ func (p *Policy) coverage(con core.ConnectionRef, op core.OpRef) core.OpCoverage
 		rc := core.RuleCoverage{ID: r.id, Outcome: r.outcome, Preset: r.generated, Conditions: r.conditions()}
 		out.Rules = append(out.Rules, rc)
 		if len(rc.Conditions) == 0 {
-			always = append(always, r)
+			out.always = append(out.always, r)
 		} else {
-			sometimes = append(sometimes, r)
+			out.sometimes = append(out.sometimes, r)
 		}
 	}
 	for _, r := range p.workspace {
@@ -136,11 +200,13 @@ func (p *Policy) coverage(con core.ConnectionRef, op core.OpRef) core.OpCoverage
 	for _, r := range cc.rules {
 		add(r)
 	}
-	if pr := p.permissionRule(&d, norm, descriptorCategories(&d, norm)); pr.rule != nil {
+	if pr := p.permissionRule(&d, norm, descriptorCategories(&d, norm)); pr.rule != nil && (side != coverNamedOnly || pr.named) {
+		out.set = pr.set
 		add(pr.rule) // the permission settings' generated rule matches every call
 	}
+	always, sometimes := out.always, out.sometimes
 	base := p.unmatched
-	if len(always) > 0 {
+	if len(always) > 0 || side == coverNamedOnly {
 		base = core.OutcomeAllow
 		for _, r := range always {
 			if r.outcome.Restrictiveness() > base.Restrictiveness() {
@@ -158,14 +224,6 @@ func (p *Policy) coverage(con core.ConnectionRef, op core.OpRef) core.OpCoverage
 			opens = true
 		}
 	}
-	asking := func(rs []*compiledRule) bool {
-		for _, r := range rs {
-			if r.restrictive && r.outcome != core.OutcomeDeny {
-				return true
-			}
-		}
-		return false
-	}
 	switch {
 	case base == core.OutcomeDeny && len(always) > 0:
 		out.Status = core.CoverageRefused
@@ -173,9 +231,9 @@ func (p *Policy) coverage(con core.ConnectionRef, op core.OpRef) core.OpCoverage
 		out.Status = core.CoverageConditional
 	case base == core.OutcomeDeny:
 		out.Status = core.CoverageNeedsRule
-	case asking(always) && intersectApprovers(always).empty:
-		out.Status, out.Reason = core.CoverageRefused, "the approver sets of the asking rules intersect to nobody"
-	case refuses || asking(sometimes) && intersectApprovers(append(slices.Clone(always), sometimes...)).empty:
+	case anyAsks(always) && intersectApprovers(always).empty:
+		out.Status, out.Reason = core.CoverageRefused, noApprover
+	case refuses || anyAsks(sometimes) && intersectApprovers(append(slices.Clone(always), sometimes...)).empty:
 		out.Status = core.CoverageConditional
 	default:
 		out.Status = core.CoverageCovered

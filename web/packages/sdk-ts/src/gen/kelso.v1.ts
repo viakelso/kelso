@@ -5577,6 +5577,8 @@ export interface components {
                 escapes?: string[];
             };
             rules?: string[];
+            /** @description The operations this one covers (design 09) whose rules asked for the approval; absent when only its own did. */
+            decided_as?: string[];
             quorum?: number;
             status: components["schemas"]["ApprovalStatus"];
             decisions?: {

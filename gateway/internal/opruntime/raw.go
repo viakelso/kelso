@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"mime"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -69,7 +70,33 @@ func (r *Runtime) ClassifyRaw(ctx context.Context, wsp core.WorkspaceID, con cor
 	if tier == core.TierHTTP {
 		raw.Content = m.Raw.ContentFor(call.Method, call.Path)
 	}
+	raw.Answers = r.answers(conn, call.Op)
 	return call, raw, nil
+}
+
+// answers returns the reads whose items the ops a raw request may be answer with.
+func (r *Runtime) answers(conn catalog.Connection, op core.OpRef) []core.OpRef {
+	refs := op.Candidates
+	if len(refs) == 0 && op.ClassifiedBy == manifest.ByOp {
+		refs = []string{op.ID + "@" + strconv.Itoa(op.Version)}
+	}
+	var out []core.OpRef
+	for _, ref := range refs {
+		id, v, err := manifest.ParseOpRef(ref)
+		if err != nil {
+			continue
+		}
+		e, ok := r.cfg.Registry.Op(conn.Ref.Connector, conn.Major, id, v)
+		if !ok || e.AnswersWith == nil {
+			continue
+		}
+		read := *e.AnswersWith
+		read.ClassifiedBy = manifest.ByOp
+		if !slices.ContainsFunc(out, func(o core.OpRef) bool { return o.ID == read.ID }) {
+			out = append(out, read)
+		}
+	}
+	return out
 }
 
 func (r *Runtime) rawEntry(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) (catalog.Connection,
