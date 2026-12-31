@@ -72,6 +72,12 @@ function bracketList(body, key, indent) {
 
 const missing = (want, have) => want.filter((w) => !have.includes(w));
 
+/** The job's name: `gate`, the required check, only where every job runs. */
+const GATE_NAME = "    name: \"${{ github.event.pull_request.draft && 'draft: full checks not run' || 'gate' }}\"";
+
+/** What the job's script takes for a draft, and then looks at leaks and lint only: the same value as the name's. */
+const GATE_DRAFT = "          DRAFT: ${{ github.event.pull_request.draft }}";
+
 /** workflowErrors checks the jobs against the shards and against the lists of check's steps. */
 export function workflowErrors(workflow, shards, parts) {
   const errors = [];
@@ -83,6 +89,11 @@ export function workflowErrors(workflow, shards, parts) {
   for (const j of missing(others, needs)) errors.push(`gate does not need the job ${j}: its failure would not count`);
   // Without it, GitHub skips gate when a job it needs fails, and a skipped required check counts as passed.
   if (!gate.includes("    if: ${{ !cancelled() }}")) errors.push('gate must have "if: ${{ !cancelled() }}"');
+  // On a draft the job passes without the full checks: under the name `gate` it would allow the merge.
+  if (!gate.includes(GATE_NAME)) errors.push(`gate must have "${GATE_NAME.trim()}"`);
+  // With another value, a job named `gate` could pass without looking at the full checks.
+  const drafts = gate.filter((l) => /\bDRAFT[:=]/.test(l));
+  if (drafts.length !== 1 || drafts[0] !== GATE_DRAFT) errors.push(`gate must set DRAFT once, as "${GATE_DRAFT.trim()}"`);
   for (const j of others) {
     if (jobs.get(j).some((l) => /^ {4}continue-on-error:/.test(l))) errors.push(`the job ${j} has continue-on-error: gate would see it as a success`);
   }

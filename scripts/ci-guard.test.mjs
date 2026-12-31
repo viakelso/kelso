@@ -41,6 +41,12 @@ test("a workflow that leaves something out fails", () => {
   };
   assert.match(broken("needs: [generate, lint, ", "needs: [generate, "), /gate does not need the job lint/);
   assert.match(broken("  gate:\n    if: ${{ !cancelled() }}\n", "  gate:\n"), /gate must have "if: /);
+  assert.match(broken("|| 'gate' }}\"", "|| 'gate' }} \""), /gate must have "name: /);
+  assert.match(broken("'draft: full checks not run'", "'gate'"), /gate must have "name: /);
+  const draft = "          DRAFT: ${{ github.event.pull_request.draft }}\n";
+  assert.match(broken(draft, "          DRAFT: true\n"), /gate must set DRAFT once/);
+  assert.match(broken(draft, ""), /gate must set DRAFT once/);
+  assert.match(broken("          if [[ $DRAFT == true ]]", "          DRAFT=true\n          if [[ $DRAFT == true ]]"), /gate must set DRAFT once/);
   assert.match(broken("  gate:\n", "  other:\n"), /no gate job/);
   assert.match(broken("  gate:\n", "  extra:\n    runs-on: ubuntu-24.04\n\n  gate:\n"), /gate does not need the job extra/);
   assert.match(broken("[gateway-1, ", "["), /does not run the shard gateway-1/);
@@ -51,10 +57,10 @@ test("a workflow that leaves something out fails", () => {
 });
 
 // The command of the workflow itself, run as the runner runs it.
-function gate(needs) {
+function gate(needs, draft = "") {
   const lines = parseJobs(workflow).get("gate");
   const script = lines.slice(lines.indexOf("        run: |") + 1).map((l) => l.slice(10)).join("\n");
-  return spawnSync("bash", ["-e", "-c", script], { env: { ...process.env, NEEDS: JSON.stringify(needs) } }).status;
+  return spawnSync("bash", ["-e", "-c", script], { env: { ...process.env, NEEDS: JSON.stringify(needs), DRAFT: draft } }).status;
 }
 
 test("gate passes only when every job succeeded", () => {
@@ -64,4 +70,16 @@ test("gate passes only when every job succeeded", () => {
     assert.notEqual(gate({ a: ok, b: { result } }), 0, `${result}`);
   }
   assert.notEqual(gate({}), 0);
+  assert.notEqual(gate({ leaks: ok, lint: ok, go: { result: "skipped" } }, "false"), 0);
+});
+
+test("a draft's job passes only when leaks and lint succeeded", () => {
+  const ok = { result: "success", outputs: {} };
+  const skipped = { result: "skipped", outputs: {} };
+  assert.equal(gate({ leaks: ok, lint: ok, go: skipped }, "true"), 0);
+  for (const result of ["failure", "cancelled", "skipped", "", undefined]) {
+    assert.notEqual(gate({ leaks: { result }, lint: ok, go: skipped }, "true"), 0, `leaks ${result}`);
+    assert.notEqual(gate({ leaks: ok, lint: { result }, go: skipped }, "true"), 0, `lint ${result}`);
+  }
+  assert.notEqual(gate({}, "true"), 0);
 });
