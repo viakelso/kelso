@@ -1,10 +1,12 @@
 package tokens
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -81,6 +83,40 @@ func looser(a, b int32) int32 {
 	return max(a, b)
 }
 
+// WorkspaceLimits are the limits that the admins of a workspace chose for its accesses, each in seconds. 0 is none. The shortest
+// of these and the host's holds.
+type WorkspaceLimits struct {
+	IdleMax int32 `json:"idle_max_s"` // without use, whatever its person chose
+	AgeMax  int32 `json:"age_max_s"`  // since it was given, used or not
+}
+
+// looserThan reports whether something ends later under l than under o.
+func (l WorkspaceLimits) looserThan(o WorkspaceLimits) bool {
+	later := func(a, b int32) bool { return a != b && looser(a, b) == a }
+	return later(l.IdleMax, o.IdleMax) || later(l.AgeMax, o.AgeMax)
+}
+
+// within refuses limits that are no limits of a workspace under the host's.
+func (l WorkspaceLimits) within(host AccessLimits) error {
+	for _, c := range []struct {
+		name      string
+		own, host int32
+	}{{"idle_max_s", l.IdleMax, host.IdleMax}, {"age_max_s", l.AgeMax, host.AgeMax}} {
+		switch {
+		case c.own == 0:
+		case time.Duration(c.own)*time.Second < minAccessLimit || time.Duration(c.own)*time.Second > maxAccessLimit:
+			return kelso.New(problem.InvalidInput, c.name+": at least a day and at most 50 years")
+		case c.host != 0 && c.own > c.host:
+			return kelso.New(problem.InvalidInput, c.name+": longer than whoever runs this kelso allows, which is "+limitText(c.host))
+		}
+	}
+	return nil
+}
+
+// ownLimitNotice is what an access still has when a stricter limit of its workspace would end it sooner: its person gets the notice
+// (accessEnd) and can use it, or give it again.
+const ownLimitNotice = 7 * 24 * time.Hour
+
 // AccessLimiter reads and changes the limits of a workspace's accesses.
 type AccessLimiter struct {
 	st    *store.Store
@@ -97,6 +133,7 @@ func NewAccessLimiter(st *store.Store, log core.AuditLog, now func() time.Time) 
 // LimitsState is what holds in a workspace and what was asked for. Where Asked is stricter it waits for Apply.
 type LimitsState struct {
 	Holds, Asked AccessLimits
+	Own          WorkspaceLimits
 	Ends         int64 // how many accesses the change ended, or would end (WouldEnd)
 }
 
@@ -106,7 +143,7 @@ func (s LimitsState) Waits() bool { return s.Holds != s.Asked }
 // Ask is the start of a gateway with these limits. If it isn't what was asked for last, whatever is looser holds from now on and
 // whatever is stricter waits, so that a slip ends nothing. In a workspace that never had an access all of it holds.
 func (a *AccessLimiter) Ask(ctx context.Context, wsp core.WorkspaceID, want AccessLimits) (LimitsState, error) {
-	return a.change(ctx, wsp, "gateway start", func(s LimitsState, used bool) (LimitsState, error) {
+	return a.change(ctx, wsp, map[string]any{"via": "gateway start"}, func(s LimitsState, used bool) (LimitsState, error) {
 		s.Asked = want
 		s.Holds = AccessLimits{IdleDefault: looser(s.Holds.IdleDefault, want.IdleDefault), IdleMax: looser(s.Holds.IdleMax, want.IdleMax),
 			AgeMax: looser(s.Holds.AgeMax, want.AgeMax)}
@@ -120,7 +157,7 @@ func (a *AccessLimiter) Ask(ctx context.Context, wsp core.WorkspaceID, want Acce
 // Apply makes what was asked for hold, and ends the accesses that are over by it. asked is what the caller was shown: another
 // wish since then is refused.
 func (a *AccessLimiter) Apply(ctx context.Context, wsp core.WorkspaceID, asked AccessLimits) (LimitsState, error) {
-	return a.change(ctx, wsp, "host", func(s LimitsState, _ bool) (LimitsState, error) {
+	return a.change(ctx, wsp, map[string]any{"via": "host"}, func(s LimitsState, _ bool) (LimitsState, error) {
 		if s.Asked != asked {
 			return s, kelso.New(problem.Conflict, "a gateway started with other limits in the meantime; look at them again")
 		}
@@ -160,13 +197,130 @@ func (a *AccessLimiter) Show(ctx context.Context, wsp core.WorkspaceID) (LimitsS
 	return s, nil
 }
 
-// change sets what next says. In the one transaction that changes the limits it first marks what has ended under the old ones and
-// then what has ended under the new, so a looser limit brings nothing back. A use at the same time has an order with that: both take
-// the row of the access, and one that is marked records no use.
-func (a *AccessLimiter) change(ctx context.Context, wsp core.WorkspaceID, via string,
+// Reached is whom stricter limits of a workspace reach at once: the accesses that would end within the notice if nobody used them.
+type Reached struct {
+	Own    []core.EndingAccess // of the person who asks, the nearest end first
+	Others map[core.UserID]int // how many devices, agents and apps other members gave such an access to
+}
+
+// OwnChange is what a change of a workspace's own limits did or, only previewed, would do.
+type OwnChange struct {
+	LimitsState
+	Loosens bool
+	Reached Reached
+}
+
+// OwnLimits returns what holds in a workspace, its own limits among it.
+func (a *AccessLimiter) OwnLimits(ctx context.Context, wsp core.WorkspaceID) (LimitsState, error) {
+	var s LimitsState
+	err := a.st.WithWorkspace(ctx, wsp, func(q *store.Queries) (err error) {
+		s, _, err = lockLimits(ctx, q, wsp)
+		return err
+	})
+	return s, asKelso(err)
+}
+
+// PreviewOwnLimits is SetOwnLimits, looked at and taken back.
+func (a *AccessLimiter) PreviewOwnLimits(ctx context.Context, p core.Principal, want WorkspaceLimits) (OwnChange, error) {
+	return a.setOwn(ctx, p, want, nil, true, true)
+}
+
+// SetOwnLimits changes the limits that the workspace of p chose, from was. They hold at once; an access that they would end within
+// the notice goes on until that is over, or until the end it had. A looser one needs a step-up.
+func (a *AccessLimiter) SetOwnLimits(ctx context.Context, p core.Principal, was, want WorkspaceLimits, stepped bool) (OwnChange, error) {
+	return a.setOwn(ctx, p, want, &was, stepped, false)
+}
+
+func (a *AccessLimiter) setOwn(ctx context.Context, p core.Principal, want WorkspaceLimits, was *WorkspaceLimits, stepped, dry bool) (OwnChange, error) {
+	var out OwnChange
+	var reached []store.HoldAccessesOffRow
+	err := a.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		var err error
+		out.LimitsState, err = a.changeIn(ctx, q, p.Workspace, map[string]any{"via": "workspace", "by": string(p.ID)},
+			func(s LimitsState, _ bool) (LimitsState, error) {
+				if was != nil && s.Own != *was {
+					return s, kelso.New(problem.Conflict, "somebody changed these limits in the meantime; look at them again")
+				}
+				if err := want.within(s.Holds); err != nil {
+					return s, err
+				}
+				if out.Loosens = want.looserThan(s.Own); out.Loosens && !stepped {
+					return s, kelso.New(problem.StepUpRequired, "a longer time for accesses, or none, needs step-up")
+				}
+				s.Own = want
+				return s, nil
+			}, &reached)
+		if err != nil {
+			return err
+		}
+		if out.Reached, err = whomReached(ctx, q, p, reached); err == nil && dry {
+			err = errDryRun
+		}
+		return err
+	})
+	if err != nil && !errors.Is(err, errDryRun) {
+		return OwnChange{}, asKelso(err)
+	}
+	return out, nil
+}
+
+// whomReached names the reader's own and counts those of others, whom no list shows to an admin.
+func whomReached(ctx context.Context, q *store.Queries, p core.Principal, rows []store.HoldAccessesOffRow) (Reached, error) {
+	out := Reached{Others: map[core.UserID]int{}}
+	type given struct{ user, holder string } // members connect the same app
+	seen := map[given]bool{}
+	mine := map[string]bool{}
+	me := string(p.Root())
+	for _, r := range rows {
+		g := given{deref(r.RootPrincipalID), r.Holder}
+		switch {
+		case g.user == me:
+			mine[r.ID] = true
+		case !seen[g]:
+			out.Others[core.UserID(g.user)]++
+		}
+		seen[g] = true
+	}
+	living, err := livingAccesses(ctx, q, p.Workspace, me)
+	if err != nil {
+		return out, err
+	}
+	names, err := holderNames(ctx, q, p.Workspace, me)
+	if err != nil {
+		return out, err
+	}
+	for holder, a := range living {
+		if mine[a.row.ID] && a.end.At != nil {
+			out.Own = append(out.Own, core.EndingAccess{Holder: holder, Name: names[holder], End: a.end})
+		}
+	}
+	slices.SortFunc(out.Own, func(a, b core.EndingAccess) int {
+		return cmp.Or(a.End.At.Compare(*b.End.At), cmp.Compare(a.Holder, b.Holder))
+	})
+	return out, nil
+}
+
+func (a *AccessLimiter) change(ctx context.Context, wsp core.WorkspaceID, fields map[string]any,
 	next func(s LimitsState, used bool) (LimitsState, error)) (LimitsState, error) {
 	var out LimitsState
-	err := a.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+	err := a.st.WithWorkspace(ctx, wsp, func(q *store.Queries) (err error) {
+		out, err = a.changeIn(ctx, q, wsp, fields, next, nil)
+		return err
+	})
+	if err != nil {
+		return LimitsState{}, asKelso(err)
+	}
+	return out, nil
+}
+
+// changeIn sets what next says. In the one transaction that changes the limits it first marks what has ended under the old ones and
+// then what has ended under the new, so a looser limit brings nothing back. A use at the same time has an order with that: both take
+// the row of the access, and one that is marked records no use. reached gets the accesses that new limits of the workspace itself
+// would have ended within the notice.
+func (a *AccessLimiter) changeIn(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, fields map[string]any,
+	next func(s LimitsState, used bool) (LimitsState, error), reached *[]store.HoldAccessesOffRow) (LimitsState, error) {
+	var out LimitsState
+	err := func() error {
 		cur, used, err := lockLimits(ctx, q, wsp)
 		if err != nil {
 			return err
@@ -174,11 +328,22 @@ func (a *AccessLimiter) change(ctx context.Context, wsp core.WorkspaceID, via st
 		if out, err = next(cur, used); err != nil || out == cur {
 			return err
 		}
-		if out.Holds == cur.Holds {
+		if out.Holds == cur.Holds && out.Own == cur.Own {
 			return setLimits(ctx, q, wsp, out)
 		}
 		if _, err := a.markEnded(ctx, q, wsp); err != nil {
 			return err
+		}
+		from, to := any(cur.Holds), any(out.Holds)
+		if out.Own != cur.Own {
+			from, to = cur.Own, out.Own
+			idle, age := orNull(out.Own.IdleMax), orNull(out.Own.AgeMax)
+			if *reached, err = q.HoldAccessesOff(ctx, int32(ownLimitNotice/time.Second), string(wsp), idle, age); err != nil {
+				return err
+			}
+			if err := q.SetOwnAccessLimits(ctx, idle, age, string(wsp)); err != nil {
+				return err
+			}
 		}
 		if err := setLimits(ctx, q, wsp, out); err != nil {
 			return err
@@ -189,13 +354,11 @@ func (a *AccessLimiter) change(ctx context.Context, wsp core.WorkspaceID, via st
 		if a.audit == nil {
 			return nil
 		}
+		fields["from"], fields["to"], fields["ended"] = from, to, out.Ends
 		return a.audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditAuth, Event: audit.EventSettingsAccessLimitsChanged,
-			Time: a.now(), Fields: map[string]any{"from": cur.Holds, "to": out.Holds, "ended": out.Ends, "via": via}})
-	})
-	if err != nil {
-		return LimitsState{}, asKelso(err)
-	}
-	return out, nil
+			Time: a.now(), Fields: fields})
+	}()
+	return out, err
 }
 
 // allowForPause records that kelso runs, and returns how many accesses a pause before it was added to (05 The clock). It comes
@@ -220,6 +383,7 @@ func lockLimits(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID) (s L
 		return s, false, err
 	}
 	s.Holds = AccessLimits{IdleDefault: deref(r.AccessIdleDefaultS), IdleMax: deref(r.AccessIdleMaxS), AgeMax: deref(r.AccessAgeMaxS)}
+	s.Own = WorkspaceLimits{IdleMax: deref(r.AccessOwnIdleMaxS), AgeMax: deref(r.AccessOwnAgeMaxS)}
 	s.Asked = DefaultAccessLimits
 	if r.AccessLimitsAsked != nil {
 		err = json.Unmarshal(r.AccessLimitsAsked, &s.Asked)
@@ -232,14 +396,16 @@ func setLimits(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, s Lim
 	if err != nil {
 		return err
 	}
-	null := func(n int32) *int32 {
-		if n == 0 {
-			return nil
-		}
-		return &n
-	}
 	return q.SetAccessLimits(ctx, store.SetAccessLimitsParams{WorkspaceID: string(wsp), Asked: asked,
-		IdleDefaultS: null(s.Holds.IdleDefault), IdleMaxS: null(s.Holds.IdleMax), AgeMaxS: null(s.Holds.AgeMax)})
+		IdleDefaultS: orNull(s.Holds.IdleDefault), IdleMaxS: orNull(s.Holds.IdleMax), AgeMaxS: orNull(s.Holds.AgeMax)})
+}
+
+// orNull is a limit as it is stored.
+func orNull(n int32) *int32 {
+	if n == 0 {
+		return nil
+	}
+	return &n
 }
 
 // markEnded marks, in q's transaction, the accesses that are over with all that hangs on them, and returns how many. What was

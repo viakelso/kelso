@@ -774,22 +774,24 @@ runs kelso. **Not built yet:** what a person or a workspace can choose, and the 
 
 | | At first | The person | Whoever runs kelso | A workspace |
 |---|---|---|---|---|
-| **default:** ends without use, if the person chose nothing else | 30 days | can lift it for one access ("keep until I end it") | another time from 1 day, or `never`: `KELSO_ACCESS_IDLE_DEFAULT` | only stricter |
-| **maximum:** the longest time without use | none | can't go past it | from 1 day: `KELSO_ACCESS_IDLE_MAX` | only stricter |
-| **absolute end** | none | can choose one when giving the access | can set the longest: `KELSO_ACCESS_AGE_MAX` | only stricter |
+| **default:** ends without use, if the person chose nothing else | 30 days | can lift it for one access ("keep until I end it") | another time from 1 day, or `never`: `KELSO_ACCESS_IDLE_DEFAULT` | none of its own |
+| **maximum:** the longest time without use | none | can't go past it | from 1 day: `KELSO_ACCESS_IDLE_MAX` | from 1 day, only stricter |
+| **absolute end** | none | can choose one when giving the access | can set the longest: `KELSO_ACCESS_AGE_MAX` | from 1 day, only stricter |
 
 Default and maximum are two settings. **A default never ends an access that its person chose to keep;** a maximum may.
 So "90 days, but a person may lift it" is a default, and "90 days, whatever a person says" is a maximum. The idle limit
 of an access is the strictest of the maxima and, unless its person lifted it, the default.
 
 ```text
-end       =  min(max(last_use + lag + idle_limit, not_before),  given_at + absolute_limit,  chosen_end)
+end       =  min(max(last_use + lag + idle_limit, not_before),  given_at + absolute_limit,  chosen_end,
+                 max(given_at + absolute_limit_of_the_workspace, not_before))
 record    when now > last_use + min(lag, lag_now)    then  last_use = now,  lag = lag_now
 lag_now   =  min(1 day, idle_limit / 30)
 ```
 
 The limits are those that hold now. A limit that isn't set drops out; without an idle limit `lag_now` is one day.
-`not_before` is a stored date before which the idle limit ends nothing; only [the update](#the-update) sets it. `lag` is
+`not_before` is a stored date before which neither the idle limit nor a workspace's absolute limit ends anything. [The
+update](#the-update) sets it, and a stricter [limit of a workspace](#a-workspaces-own-limits). `lag` is
 stored with `last_use`: it says how much later the true last use may have been. So an access never ends early, and at
 most `lag` late. The same function serves the check, the dry run and all that is shown.
 
@@ -830,8 +832,8 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
   shows how many accesses it would end, and asks. Until then the old one holds, and the log and the admins' page say so.
   So a slip such as 1 day for 100 ends nothing. *Later:* it also applies by itself after 7 days, in which the persons
   concerned get the notice.
-- **A workspace's stricter limit** is saved only after the number of accesses it would end was shown, and then holds at
-  once. A dry run says the number in the API.
+- **A workspace's stricter limit** holds when it is saved, with a week's notice for each access that it would end sooner:
+  [A workspace's own limits](#a-workspaces-own-limits).
 - **A loosened limit brings no access back.** Each change of a limit first marks what has ended under the old one, with the
   time and the reason, and then what has ended under the new one, in one transaction with the change of the stored
   limit. An access that is marked can't record a use.
@@ -846,7 +848,9 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
   earlier is told again. The CLI says it on a terminal with any command, at most once a day
   for each access, names the nearest three, and says how many more there are. It looks at most every 5 minutes, and an hour after a look that failed: a look
   that found nothing doesn't hold back the notice of an access that ends within hours. For an end that no use moves, the
-  notice says how to give the access again, and that whoever runs kelso sets the longest time. An end that the person
+  notice says how to give the access again, and whether whoever runs kelso or the workspace sets the longest time. For a
+  workspace's limit without use it says the limit in days, because one use now isn't enough for an agent that works once
+  a month. An end that the person
   chose for less than a day gives no notice. *Keep* counts as a use now. *Keep until I end it* lifts the default and
   takes a confirmation. It holds for all logins of an agent or an app: for those that live, and for a new one
   that is made while the same person keeps a living one, unless an end is chosen for the new one. A device has no next
@@ -872,6 +876,39 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
 - **An app's key that was stolen:** a key change marked as compromised ends all accesses of the app, as disabling it
   does. A planned change ends none.
 
+#### A workspace's own limits
+
+The admins of a workspace can set two limits for all accesses in it, also for those that exist: the longest time
+without use, and the longest time in all. Both are empty at first; kelso never sets one by itself. There is no default
+of the workspace beside them: a limit that each person can lift protects nothing.
+
+- **What they protect against.** The time without use ends what nobody works with any more, also an access that its
+  person chose to keep until they end it. The time in all ends every access, so it is the one that also stops whoever
+  stole a login and uses it.
+- **Who sets and lifts them.** An admin with `admin:policy`, in the API (`/v1/admin/settings/access-limits`). A
+  shorter time needs no confirmation with a passkey; a longer one, or none, does. A person can't lift a limit for one
+  of their accesses. A time longer than whoever runs kelso allows is refused, and if they become stricter later, the
+  shortest holds.
+- **A shorter time ends nothing without a word.** An access that it would end within 7 days goes on for those 7 days,
+  or until the end it had if that is sooner, so no access gets longer by it, not even by several changes. Its person
+  gets the notice at once, however short the limit is and however little time it had left, and again when before the
+  end another time without use is set, or the longest time in all takes its place. A use in that time keeps the access
+  only under the limit without use, and only if it is used that often from then on. The longest time in all is moved
+  by no use; the person has to give the access again.
+- **Before it is saved,** a preview says whom it reaches in those 7 days: the admin's own accesses by name, those of
+  other members as a number for each member. Which agents others have is for them to see.
+- **A longer time brings nothing back:** what has ended under the old one is marked first, in the same transaction.
+- **Whose limit it is** stands with each access (`limited_by`): the person's own choice, whoever runs kelso, or the
+  workspace. Of an access that has ended only the reason is stored, not whose limit it was.
+- **What they don't guarantee.** The time without use doesn't stop somebody who uses what they stole, and a watch on a
+  timer is use. A renewal alone is none. An access may end up to a day later than the limit without use says (`lag`),
+  and a time in which kelso was off is added to it. Personal access tokens, web sessions and managed workspaces have
+  other ends. The notice reaches a person only on the page, in the CLI or through a channel that they set up. A login
+  that was only lent ends with the one it was lent from.
+
+*Not yet:* a card for them on the web admin's permissions page, and a second person for a longer time where the
+[two-person rule](14-team-mode.md) is on. Until then the admin's passkey alone lifts a limit.
+
 Personal access tokens, web sessions and top-level sessions have ends of their own. The clock neither lengthens nor
 shortens them.
 
@@ -892,12 +929,12 @@ If a refresh token had an end of its own, an access that says "never" would stil
 - Rotation at each use, the binding to key and client, and reuse detection stay. No process has to run to keep an unused
   access that never ends.
 
-**Built:** all of this, and the three limits of whoever runs kelso with their command. Not yet: a workspace's own
-stricter limit. *Keep* and *keep until I end
-it* are on the Devices and Apps pages, in the API and in the CLI (`kelso devices keep`). `GET /v1/me` names what ends
-soon (`ending_soon`) and what ended (`ended`), only to the person. One function in the database, `kelso_family_end`, says when a family ends; the
-check of a request, the background work and all that is shown read it, and no table stores a date that it works out. So
-a request that comes before the background work is refused with the same reason as one after it.
+**Built:** all of this, the three limits of whoever runs kelso with their command, and a workspace's own two. *Keep*
+and *keep until I end it* are on the Devices and Apps pages, in the API and in the CLI (`kelso devices keep`). `GET
+/v1/me` names what ends soon (`ending_soon`) and what ended (`ended`), only to the person. One function in the
+database, `kelso_family_end`, says when a family ends; the check of a request, the background work and all that is
+shown read it, and no table stores a date that it works out. So a request that comes before the background work is
+refused with the same reason as one after it.
 
 ### Going on with a session
 

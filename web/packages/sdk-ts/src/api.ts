@@ -190,6 +190,9 @@ export const routes = {
   leaveWorkspace: ["POST", "/v1/me/memberships/{workspace}/leave"],
   getTeamSettings: ["GET", "/v1/admin/settings/team"],
   putTeamSettings: ["PUT", "/v1/admin/settings/team"],
+  getAccessLimits: ["GET", "/v1/admin/settings/access-limits"],
+  putAccessLimits: ["PUT", "/v1/admin/settings/access-limits"],
+  previewAccessLimits: ["POST", "/v1/admin/settings/access-limits/preview"],
   requestContentRelease: ["POST", "/v1/content/releases"],
 } as const satisfies Record<string, readonly ["GET" | "POST" | "PUT" | "PATCH" | "DELETE", string]>;
 
@@ -596,6 +599,14 @@ export class Api {
   getTeamSettings = () => this.data<Schemas["TeamSettings"]>("getTeamSettings");
   /** putTeamSettings changes one team setting: the two-person rule or the invite lifetime. A widening (rule off, a longer lifetime) needs step-up, and while the rule holds answers the held approval. */
   putTeamSettings = (s: Schemas["TeamSettings"], stepUp?: StepUpSigner) => this.data<Schemas["TeamSettings"] | Schemas["Approval"]>("putTeamSettings", { body: j(s), ...(stepUp ? { stepUp } : {}) });
+  /** getAccessLimits is how long the workspace lets agents, apps and devices keep their access, with the ETag that putAccessLimits
+   * needs. */
+  getAccessLimits = () => this.op<Schemas["AccessLimitsView"]>("getAccessLimits");
+  /** putAccessLimits replaces both limits. A longer time, or none, needs a step-up. */
+  putAccessLimits = (l: Schemas["AccessLimits"], ifMatch: string, stepUp?: StepUpSigner) =>
+    this.op<Schemas["AccessLimitsView"]>("putAccessLimits", { body: j(l), ifMatch, ...(stepUp ? { stepUp } : {}) });
+  /** previewAccessLimits says whom limits would reach, without storing them. */
+  previewAccessLimits = (l: Schemas["AccessLimits"]) => this.data<Schemas["AccessLimitsPreview"]>("previewAccessLimits", { body: j(l) });
   /** requestContentRelease asks for a withheld value; the answer names the approval a person decides. */
   requestContentRelease = (withheldID: string, idempotencyKey: string) =>
     this.data<Schemas["ApprovalRequired"]>("requestContentRelease", { body: { withheld_id: withheldID }, idempotencyKey });

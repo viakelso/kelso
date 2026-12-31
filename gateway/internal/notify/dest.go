@@ -259,6 +259,17 @@ func (n Notification) Title() string {
 	return "kelso: " + requests(n.Count, n.More) + " wait for you"
 }
 
+// longTime says a time of a day or more.
+func longTime(d time.Duration) string {
+	switch {
+	case d == 24*time.Hour:
+		return "1 day"
+	case d%(24*time.Hour) == 0:
+		return fmt.Sprintf("%d days", d/(24*time.Hour))
+	}
+	return fmt.Sprintf("%d hours", d/time.Hour)
+}
+
 func requests(n int, more bool) string {
 	plus := ""
 	if more {
@@ -286,6 +297,9 @@ func (n Notification) Body() string {
 				first = "The first stops"
 			}
 			fmt.Fprintf(&b, "%s on %s. Open kelso to see which, and to keep what you still need.\n", first, endTime(*n.Ends))
+			if n.IdleLimit > 0 {
+				fmt.Fprintf(&b, "Your workspace ends an access after %s without use.\n", longTime(n.IdleLimit))
+			}
 		}
 	case KindKeepFailing:
 		if k := n.Keep; k != nil {

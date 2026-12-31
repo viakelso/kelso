@@ -41,6 +41,7 @@ func (n *nearEnds) ToldEnds(_ context.Context, _ core.WorkspaceID, ends []core.N
 		for i := range n.ends {
 			if n.ends[i].Family == e.Family {
 				n.ends[i].Told = true
+				n.ends[i].Notice++
 			}
 		}
 	}
@@ -108,6 +109,56 @@ func TestAPersonIsToldBeforeAccessesEnd(t *testing.T) {
 	n.add("tomorrow", e.clock.Now().Add(20*time.Hour))
 	if e.dispatch() != 1 || e.dispatch() != 0 {
 		t.Fatal("an end before the next message isn't told")
+	}
+}
+
+// Under a limit of the workspace one use isn't enough for an agent that works once a month, so the message says the limit.
+func TestTheMessageSaysTheWorkspacesLimit(t *testing.T) {
+	e, n := newEndsEnv(t)
+	e.put(notify.Update{Dest: e.telegram()})
+	n.add("monthly", time.Date(2026, 12, 15, 10, 30, 0, 0, time.UTC))
+	n.ends[0].End.LimitedBy, n.ends[0].End.UnlessUsed, n.ends[0].End.IdleLimit = core.LimitedByWorkspace, true, 10*24*time.Hour
+	if e.dispatch() != 1 {
+		t.Fatal("not told")
+	}
+	if text := e.rec.all()[0].Text(); !strings.Contains(text, "Your workspace ends an access after 10 days without use.") {
+		t.Errorf("text %q", text)
+	}
+	// A stricter limit with the same end is another message: a receiver that knows the first one's id would drop it.
+	n.ends[0].Told, n.ends[0].End.IdleLimit = false, 2*24*time.Hour
+	e.clock.Advance(24 * time.Hour)
+	if e.dispatch() != 1 {
+		t.Fatal("the other limit isn't told")
+	}
+	if a, b := e.rec.all()[0], e.rec.all()[1]; a.ID == b.ID || !strings.Contains(b.Text(), "after 2 days without use.") {
+		t.Errorf("%s and %s: %q", a.ID, b.ID, b.Text())
+	}
+}
+
+// 10 days, 12 and 10 again: the third message says what the first did, but the person was told otherwise in between. A receiver that
+// drops an id it knows has to take it. A message whose delivery wasn't recorded keeps its id.
+func TestALimitThatComesBackIsAnotherMessage(t *testing.T) {
+	e, n := newEndsEnv(t)
+	e.put(notify.Update{Dest: e.telegram()})
+	n.add("monthly", time.Date(2026, 12, 25, 10, 30, 0, 0, time.UTC))
+	seen := map[string]bool{}
+	for i, days := range []time.Duration{10, 12, 10} {
+		n.ends[0].Told = false
+		n.ends[0].End.LimitedBy, n.ends[0].End.UnlessUsed, n.ends[0].End.IdleLimit = core.LimitedByWorkspace, true, days*24*time.Hour
+		n.unrecorded = errors.New("no database")
+		for range 2 {
+			e.clock.Advance(24 * time.Hour)
+			if e.dispatch() != 1 {
+				t.Fatalf("message %d isn't sent", i)
+			}
+			n.unrecorded = nil
+		}
+		got := e.rec.all()
+		a, b := got[len(got)-2], got[len(got)-1]
+		if a.ID != b.ID || seen[b.ID] {
+			t.Errorf("message %d: ids %s and %s, known %v", i, a.ID, b.ID, seen)
+		}
+		seen[b.ID] = true
 	}
 }
 

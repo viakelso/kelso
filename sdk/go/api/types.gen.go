@@ -11,6 +11,27 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for AccessEndLimitedBy.
+const (
+	AccessEndLimitedByOperator  AccessEndLimitedBy = "operator"
+	AccessEndLimitedByPerson    AccessEndLimitedBy = "person"
+	AccessEndLimitedByWorkspace AccessEndLimitedBy = "workspace"
+)
+
+// Valid indicates whether the value is a known member of the AccessEndLimitedBy enum.
+func (e AccessEndLimitedBy) Valid() bool {
+	switch e {
+	case AccessEndLimitedByOperator:
+		return true
+	case AccessEndLimitedByPerson:
+		return true
+	case AccessEndLimitedByWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ActionCategory.
 const (
 	ActionCategoryHighRisk ActionCategory = "high_risk"
@@ -4615,6 +4636,12 @@ type AccessEnd struct {
 	// EndsAt Absent when it doesn't end by itself.
 	EndsAt *Time `json:"ends_at,omitempty"`
 
+	// IdleLimitS The time without use after which it ends, in seconds. Only with unless_used.
+	IdleLimitS *int64 `json:"idle_limit_s,omitempty"`
+
+	// LimitedBy Whose limit ends_at comes from: an end that the user chose, whoever runs this kelso (its default included), or the workspace's admins. Absent without ends_at.
+	LimitedBy *AccessEndLimitedBy `json:"limited_by,omitempty"`
+
 	// Soon ends_at is near: a week away, or less for an access that lasts less than four. Never for a chosen end of less than a day.
 	Soon bool `json:"soon"`
 
@@ -4623,6 +4650,45 @@ type AccessEnd struct {
 
 	// UntilEnded The user keeps it until they end it.
 	UntilEnded bool `json:"until_ended"`
+}
+
+// AccessEndLimitedBy Whose limit ends_at comes from: an end that the user chose, whoever runs this kelso (its default included), or the workspace's admins. Absent without ends_at.
+type AccessEndLimitedBy string
+
+// AccessLimits Both are sent, and answered, each time.
+type AccessLimits struct {
+	// AgeMaxS The longest time in all in seconds, used or not. At least a day; 0 for none.
+	AgeMaxS *int32 `json:"age_max_s,omitempty"`
+
+	// IdleMaxS The longest time without use in seconds, also for an access that its user keeps. At least a day; 0 for none.
+	IdleMaxS *int32 `json:"idle_max_s,omitempty"`
+}
+
+// AccessLimitsPreview The accesses that would end within 7 days under the limits if nobody used them or gave them again.
+type AccessLimitsPreview struct {
+	// Loosens A time gets longer or goes away, so PUT needs step-up.
+	Loosens bool `json:"loosens"`
+
+	// Others Other members, with how many each. Which ones is only for them to see.
+	Others []ReachedMember `json:"others"`
+
+	// Own The caller's own, the nearest end first.
+	Own []EndingAccess `json:"own"`
+}
+
+// AccessLimitsView defines model for AccessLimitsView.
+type AccessLimitsView struct {
+	// Operator The limits of whoever runs this kelso, in seconds, 0 for none. The shortest limit holds.
+	Operator struct {
+		AgeMaxS int32 `json:"age_max_s"`
+
+		// IdleDefaultS The time without use that holds unless the user keeps the access.
+		IdleDefaultS int32 `json:"idle_default_s"`
+		IdleMaxS     int32 `json:"idle_max_s"`
+	} `json:"operator"`
+
+	// Workspace Both are sent, and answered, each time.
+	Workspace AccessLimits `json:"workspace"`
 }
 
 // Account The person's account (29 Account). It carries no verified address yet.
@@ -7036,11 +7102,11 @@ type EndedAccess struct {
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
 
-	// Reason It wasn't used for a while, or it reached a chosen end or the longest time that this gateway allows.
+	// Reason It wasn't used for a while, or it reached a chosen end or the longest time that this kelso or its workspace allows.
 	Reason EndedAccessReason `json:"reason"`
 }
 
-// EndedAccessReason It wasn't used for a while, or it reached a chosen end or the longest time that this gateway allows.
+// EndedAccessReason It wasn't used for a while, or it reached a chosen end or the longest time that this kelso or its workspace allows.
 type EndedAccessReason string
 
 // EndingAccess defines model for EndingAccess.
@@ -8902,6 +8968,13 @@ type RawHTTPResponse struct {
 	Withheld *string `json:"withheld,omitempty"`
 }
 
+// ReachedMember defines model for ReachedMember.
+type ReachedMember struct {
+	// Count How many of the member's agents, apps and devices.
+	Count int    `json:"count"`
+	User  string `json:"user"`
+}
+
 // RecoveryKey defines model for RecoveryKey.
 type RecoveryKey struct {
 	// Fingerprint The public key's fingerprint, four groups of four (lowercase base32 of the first 10 bytes of its SHA-256, ADR-0045); the downloaded key file and `kelso-gateway recovery-key show` print the same.
@@ -10433,6 +10506,14 @@ type SetRecoveryKeyParams struct {
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
+// PutAccessLimitsParams defines parameters for PutAccessLimits.
+type PutAccessLimitsParams struct {
+	IfMatch *IfMatch `json:"If-Match,omitempty"`
+
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // PutConfirmationSettingsParams defines parameters for PutConfirmationSettings.
 type PutConfirmationSettingsParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
@@ -11087,6 +11168,12 @@ type DraftPolicyRuleJSONRequestBody = PolicyRuleDraft
 
 // SetRecoveryKeyJSONRequestBody defines body for SetRecoveryKey for application/json ContentType.
 type SetRecoveryKeyJSONRequestBody = RecoveryKeySet
+
+// PutAccessLimitsJSONRequestBody defines body for PutAccessLimits for application/json ContentType.
+type PutAccessLimitsJSONRequestBody = AccessLimits
+
+// PreviewAccessLimitsJSONRequestBody defines body for PreviewAccessLimits for application/json ContentType.
+type PreviewAccessLimitsJSONRequestBody = AccessLimits
 
 // PutConfirmationSettingsJSONRequestBody defines body for PutConfirmationSettings for application/json ContentType.
 type PutConfirmationSettingsJSONRequestBody = ConfirmationSettings

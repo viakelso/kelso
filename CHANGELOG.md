@@ -360,6 +360,12 @@ This will be the first public release. **There is no upgrade path from an instal
 - Whoever runs kelso can change when an access ends by itself: `KELSO_ACCESS_IDLE_DEFAULT` (30 days without use; `never` for no
   end), `KELSO_ACCESS_IDLE_MAX` and `KELSO_ACCESS_AGE_MAX`. A longer time holds when the gateway starts. A shorter one waits for
   `kelso-gateway admin access-limits apply`, which says how many accesses it would end, and asks.
+- **A workspace can set shorter times for the access of agents, apps and devices:** the longest time without use, and the
+  longest time in all, also for accesses that somebody keeps until they end them. Nothing is set at first. An access
+  that a new limit would end within 7 days goes on for those days, or until the end it had, and its person is told. A longer
+  time takes the admin's passkey and brings nothing back that has ended. For now in the API only
+  (`/v1/admin/settings/access-limits`, with a preview of whom it reaches). `limited_by` says of each access whether its
+  person, whoever runs kelso or the workspace set its end, and `idle_limit_s` how long it lasts without use.
 - **A token or an agent's login that is limited to connections keeps their ids.** You still write names or ids; what the API
   returns are ids (`connections` of an agent's login and of a signed-in device, with the names of now in
   `connection_labels`). So the login goes on after a rename. A name that no connection you can use has is refused, where it

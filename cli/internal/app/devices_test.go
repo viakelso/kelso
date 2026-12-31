@@ -106,7 +106,7 @@ func TestTheCLINoticesAnAccessThatEndsSoon(t *testing.T) {
 	at := time.Now().Add(6 * 24 * time.Hour)
 	h.g.SignedIn = []gen.SignedInDevice{
 		{Id: agt, Kind: gen.SignedInDeviceKindAgent, Name: "quarterly", Access: &gen.AccessEnd{EndsAt: &at, UnlessUsed: true, Soon: true}},
-		{Id: once, Kind: gen.SignedInDeviceKindAgent, Name: "one-job", Access: &gen.AccessEnd{EndsAt: &at, Soon: true}},
+		{Id: once, Kind: gen.SignedInDeviceKindAgent, Name: "one-job", Access: &gen.AccessEnd{EndsAt: &at, Soon: true, LimitedBy: new(gen.AccessEndLimitedByOperator)}},
 	}
 	held := h.g.SignedIn
 	h.g.SignedIn = nil
@@ -151,6 +151,31 @@ func TestTheCLINoticesAnAccessThatEndsSoon(t *testing.T) {
 	saw(6*time.Minute, 25*time.Hour)
 	if r := h.run(cmd...); r.code != 0 || !strings.Contains(r.err, "quarterly") {
 		t.Fatalf("a day later: %d %s", r.code, r.err)
+	}
+}
+
+// Under a limit of the workspace the notice says how often the access has to be used from now on, promises no keeping "until you end
+// it", and names the workspace, not whoever runs kelso.
+func TestTheNoticeOfAWorkspacesLimit(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	h.tty = true
+	at, workspace := time.Now().Add(6*24*time.Hour), new(gen.AccessEndLimitedByWorkspace)
+	h.g.SignedIn = []gen.SignedInDevice{
+		{Id: "agt_cccccccccccccccccccccccccc", Kind: gen.SignedInDeviceKindAgent, Name: "monthly",
+			Access: &gen.AccessEnd{EndsAt: &at, UnlessUsed: true, Soon: true, UntilEnded: true, LimitedBy: workspace, IdleLimitS: new(int64(10 * 86400))}},
+		{Id: "agt_dddddddddddddddddddddddddd", Kind: gen.SignedInDeviceKindAgent, Name: "old",
+			Access: &gen.AccessEnd{EndsAt: &at, Soon: true, LimitedBy: workspace}},
+	}
+	r := h.run("whoami")
+	for _, want := range []string{"your workspace ends an access after 10 days without use", "It has to be used that often from then on",
+		"the longest time your workspace allows"} {
+		if !strings.Contains(r.err, want) {
+			t.Errorf("no %q in %s", want, r.err)
+		}
+	}
+	if strings.Contains(r.err, "--until-ended") || strings.Contains(r.err, "access-limits show") {
+		t.Errorf("a way that doesn't help: %s", r.err)
 	}
 }
 

@@ -58,8 +58,8 @@ func init() {
 			{Name: "connections", Kind: argv.String, Help: "comma-separated connection labels the agent may use, or `all` for every connection you can use (required)"},
 			{Name: "ops", Kind: argv.String, Help: "comma-separated op ids the agent may call (default: all); ops that look up state read through other ops, which must be listed too (GitHub writes need github.repo.get)"},
 			{Name: "ttl", Kind: argv.String, Help: "end the login after this time, used or not: a Go duration, 1m to 720h (default: it goes on until you end it, " +
-				"or the agent hasn't worked for 30 days or the time that whoever runs kelso has set); with --lent at most 168h, default 8h"},
-			{Name: "until-ended", Kind: argv.Bool, Help: "keep the login until you end it, also if the agent doesn't work for a long time"},
+				"or the agent hasn't worked for 30 days or the time that whoever runs kelso or your workspace has set); with --lent at most 168h, default 8h"},
+			{Name: "until-ended", Kind: argv.Bool, Help: "keep the login until you end it, also if the agent doesn't work for a long time; a longest time of this kelso or your workspace still ends it"},
 			{Name: "lent", Kind: argv.Bool, Help: "lend the agent a part of your own sign-in instead: no confirmation, for scripts that nobody watches; " +
 				"it ends with your sign-in, after 24h without use (the gateway's default) and after --ttl"},
 			noBrowser,
@@ -362,9 +362,9 @@ func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, conns []st
 	case l.ExpiresAt != nil:
 		inv.note("Its login ends at %s, used or not.", l.ExpiresAt.UTC().Format(time.RFC3339))
 	case l.UntilEnded:
-		inv.note("Its login goes on until you end it.")
+		inv.note("Its login goes on until you end it, or a longest time of this kelso or your workspace is over.")
 	default:
-		inv.note("Its login goes on until you end it, or the agent hasn't worked for 30 days or the time that whoever runs kelso has set.")
+		inv.note("Its login goes on until you end it, or the agent hasn't worked for 30 days or the time that whoever runs kelso or your workspace has set.")
 	}
 	inv.note("It doesn't depend on your own sign-in. Run the agent with KELSO_CONFIG_DIR=%s, e.g. `kelso mcp` or `kelso call …`; end it with `kelso agent remove %s`.",
 		dir, n.Id)

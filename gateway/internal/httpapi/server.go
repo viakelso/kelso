@@ -29,6 +29,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/routes"
 	"viakelso.com/kelso/gateway/internal/routing"
 	"viakelso.com/kelso/gateway/internal/team"
+	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/twoperson"
 	"viakelso.com/kelso/gateway/internal/upstream"
 	"viakelso.com/kelso/gateway/internal/webauthn"
@@ -168,7 +169,8 @@ type Config struct {
 	AuditMembers  core.Membership // the member-scoped audit views (audit.Scoped) over Audit
 	// PersonalPolicies is the owner's entry of a personal connection (connection_policy.go); optional.
 	PersonalPolicies PersonalPolicies
-	TwoPerson        *twoperson.Service // the team settings (settings_team.go); optional (unavailable)
+	TwoPerson        *twoperson.Service    // the team settings (settings_team.go); optional (unavailable)
+	AccessLimits     *tokens.AccessLimiter // the workspace's limits on accesses (settings_access.go); optional (unavailable)
 	// ConfirmSettings are the confirmation settings (settings_confirm.go); optional (unavailable).
 	ConfirmSettings ConfirmSettings
 }

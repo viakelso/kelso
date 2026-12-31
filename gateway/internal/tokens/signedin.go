@@ -755,9 +755,9 @@ func (l agentLogin) lines(ctx context.Context, q *store.Queries, p core.Principa
 	case req.TTL != 0:
 		out = append(out, "Until: "+req.TTL.String()+" after it is made, used or not")
 	case req.UntilEnded:
-		out = append(out, "Until: you end it, also if the agent doesn't work for a long time")
+		out = append(out, "Until: you end it, also if the agent doesn't work for a long time, unless a longest time of this kelso or your workspace is over")
 	default:
-		out = append(out, "Until: you end it, or the agent hasn't worked for 30 days (or the time that whoever runs kelso has set)")
+		out = append(out, "Until: you end it, or the agent hasn't worked for 30 days (or the time that whoever runs kelso or your workspace has set)")
 	}
 	return out, nil
 }

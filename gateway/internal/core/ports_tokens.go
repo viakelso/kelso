@@ -393,6 +393,7 @@ type NearEnd struct {
 	EndingAccess
 	Family FamilyID
 	Told   bool // of this end
+	Notice int  // how many notices of an end there were before
 }
 
 // EndedAccess is an access that ended by itself.
@@ -452,12 +453,32 @@ const (
 
 // AccessEnd is when an access ends if nothing more happens.
 type AccessEnd struct {
-	At         *time.Time // nil: never
-	UnlessUsed bool       // each use moves At
-	Soon       bool       // near enough to tell its person
-	Kept       bool       // KeepUntilEnded
-	Chosen     bool       // the person chose an end for this login of an agent, and may take it off
+	At         *time.Time    // nil: never
+	UnlessUsed bool          // each use moves At
+	Soon       bool          // near enough to tell its person
+	Kept       bool          // KeepUntilEnded
+	Chosen     bool          // the person chose an end for this login of an agent, and may take it off
+	LimitedBy  LimitedBy     // whose limit At comes from, "" without one
+	IdleLimit  time.Duration // the time without use that ends it, when UnlessUsed
 }
+
+// WorkspaceIdle is the workspace's time without use where that ends the access, 0 otherwise. A notice names it.
+func (e AccessEnd) WorkspaceIdle() time.Duration {
+	if e.LimitedBy != LimitedByWorkspace || !e.UnlessUsed {
+		return 0
+	}
+	return e.IdleLimit
+}
+
+// LimitedBy says whose limit ends an access.
+type LimitedBy string
+
+// Those who can limit an access (05 The clock).
+const (
+	LimitedByPerson    LimitedBy = "person"
+	LimitedByOperator  LimitedBy = "operator" // the 30 days that hold when nobody set anything included
+	LimitedByWorkspace LimitedBy = "workspace"
+)
 
 // SignedInDevice is a device or an agent with what its live families allow.
 type SignedInDevice struct {

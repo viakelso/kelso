@@ -12,13 +12,13 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 
 | Area | Table | Key columns (beyond `workspace_id`, `id`, timestamps) | Encrypted fields |
 |---|---|---|---|
-| Tenancy | `workspaces` | name, slug, settings, limits, when accesses end (`access_idle_default_s`, `access_idle_max_s`, `access_age_max_s`) and the limits last asked for (`access_limits_asked`), when kelso last ran (`alive_at`), what an unclear browser start does to its profile | — |
+| Tenancy | `workspaces` | name, slug, settings, limits, when accesses end (`access_idle_default_s`, `access_idle_max_s`, `access_age_max_s`; the workspace's own: `access_own_idle_max_s`, `access_own_age_max_s`) and the limits last asked for (`access_limits_asked`), when kelso last ran (`alive_at`), what an unclear browser start does to its profile | — |
 | Identity | `users` | handle, display name, email (optional), status (`active`, `disabled`, `deleted`): one row per person **per workspace**, which is the membership | — |
 | | `roles` | name, built-in flag, permissions (fixed set in the open build) | — |
 | | `role_bindings` | user_id, role_id, scope (`workspace` for the whole workspace, or `connection:<id>`) | — |
 | | `oidc_links` | user_id, issuer, subject, last_checked_at | `idp_refresh_token` (for the hourly re-check) |
 | | `devices`, `agents`, `apps`, `services` | principal records; parent ids; devices: when `without_agent` was stated; apps: redirect URIs, client auth method, JWKS or CIMD URL | app secrets for confidential clients are not stored (private_key_jwt only) |
-| Tokens | `token_families` | principal_id, parent_family_id, level, constraints (jsonb), constraints_version, wsid, dpop_jkt, not_after, not_before, renewed_at, revoked_at, counts_for, last_used_at, use_lag_s, idle_lifted, with_access; when it ends is worked out ([05](05-identity-and-tokens.md#the-clock)) | — |
+| Tokens | `token_families` | principal_id, parent_family_id, level, constraints (jsonb), constraints_version, wsid, dpop_jkt, not_after, not_before, renewed_at, revoked_at, counts_for, last_used_at, use_lag_s, idle_lifted, held_since, told_end, told_idle_s, with_access; when it ends is worked out ([05](05-identity-and-tokens.md#the-clock)) | — |
 | | `refresh_tokens` | family_id, secret_hash, rotated_from, used_at | — |
 | | `pats` | principal_id, secret_hash, constraints, expires_at | — |
 | | `agent_actor_jtis` | agent_id, jti_hash, expires_at: the actor tokens already used for an exchange, until they have expired | — |

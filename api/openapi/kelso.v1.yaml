@@ -5129,6 +5129,77 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Approval" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/settings/access-limits:
+    get:
+      tags: [policy]
+      operationId: getAccessLimits
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:policy]
+      summary: The longest times that this workspace sets for the access of agents, apps and devices.
+      x-kelso-stability: beta
+      x-kelso-cli: none (the web admin's permissions page)
+      responses:
+        "200":
+          description: The limits, beside those of whoever runs this kelso. The ETag is the limits' own.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessLimitsView" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [policy]
+      operationId: putAccessLimits
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:policy]
+      summary: Replace the workspace's limits; a longer time, or none, needs step-up.
+      description: |
+        If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+        runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+        goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+      x-kelso-stability: beta
+      x-kelso-cli: none (the web admin's permissions page)
+      x-kelso-step-up:
+        summary: "Change how long agents, apps and devices keep their access"
+        fields: [idle_max_s, age_max_s]
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/StepUpHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccessLimits" }
+      responses:
+        "200":
+          description: The limits that hold now.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessLimitsView" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/settings/access-limits/preview:
+    post:
+      tags: [policy]
+      operationId: previewAccessLimits
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:policy]
+      summary: Whom these limits would reach, without storing them.
+      x-kelso-stability: beta
+      x-kelso-cli: none (the web admin's permissions page)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccessLimits" }
+      responses:
+        "200":
+          description: The preview.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessLimitsPreview" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/admin/settings/team:
     get:
       tags: [team]
@@ -7303,7 +7374,7 @@ components:
         reason:
           type: string
           enum: [authorization_inactive, authorization_expired]
-          description: It wasn't used for a while, or it reached a chosen end or the longest time that this gateway allows.
+          description: It wasn't used for a while, or it reached a chosen end or the longest time that this kelso or its workspace allows.
     AccessEnd:
       type: object
       description: When an access ends if nothing more happens.
@@ -7316,6 +7387,60 @@ components:
         soon: { type: boolean, description: "ends_at is near: a week away, or less for an access that lasts less than four. Never for a chosen end of less than a day." }
         until_ended: { type: boolean, description: The user keeps it until they end it. }
         chosen: { type: boolean, description: "The user chose an end for this login of an agent, and can take it off (removeChosenEnd). Absent when false." }
+        limited_by:
+          type: string
+          enum: [person, operator, workspace]
+          description: >-
+            Whose limit ends_at comes from: an end that the user chose, whoever runs this kelso (its default included), or
+            the workspace's admins. Absent without ends_at.
+        idle_limit_s: { type: integer, format: int64, description: "The time without use after which it ends, in seconds. Only with unless_used." }
+    AccessLimits:
+      type: object
+      description: Both are sent, and answered, each time.
+      properties:
+        idle_max_s:
+          type: integer
+          format: int32
+          minimum: 0
+          description: The longest time without use in seconds, also for an access that its user keeps. At least a day; 0 for none.
+        age_max_s:
+          type: integer
+          format: int32
+          minimum: 0
+          description: The longest time in all in seconds, used or not. At least a day; 0 for none.
+    AccessLimitsView:
+      type: object
+      required: [workspace, operator]
+      properties:
+        workspace: { $ref: "#/components/schemas/AccessLimits" }
+        operator:
+          type: object
+          description: The limits of whoever runs this kelso, in seconds, 0 for none. The shortest limit holds.
+          required: [idle_default_s, idle_max_s, age_max_s]
+          properties:
+            idle_default_s: { type: integer, format: int32, description: The time without use that holds unless the user keeps the access. }
+            idle_max_s: { type: integer, format: int32 }
+            age_max_s: { type: integer, format: int32 }
+    AccessLimitsPreview:
+      type: object
+      description: The accesses that would end within 7 days under the limits if nobody used them or gave them again.
+      required: [loosens, own, others]
+      properties:
+        loosens: { type: boolean, description: "A time gets longer or goes away, so PUT needs step-up." }
+        own:
+          type: array
+          description: The caller's own, the nearest end first.
+          items: { $ref: "#/components/schemas/EndingAccess" }
+        others:
+          type: array
+          description: Other members, with how many each. Which ones is only for them to see.
+          items: { $ref: "#/components/schemas/ReachedMember" }
+    ReachedMember:
+      type: object
+      required: [user, count]
+      properties:
+        user: { type: string }
+        count: { type: integer, description: "How many of the member's agents, apps and devices." }
     SignedInDevice:
       type: object
       required: [id, kind, name, created_at, level, scopes]
