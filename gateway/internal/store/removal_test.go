@@ -76,6 +76,7 @@ var identityRemoval = map[string]string{
 	"broker_pools":         "stay: of the operator. The workspace whose CA signs for a pool can't go before the pool",
 	"credential_locators":  "go",
 	"gateway_leases":       "stay: of no workspace",
+	"key_roles":            "stay: a key's role is for good, and names no workspace",
 	"instance":             "stay: of the install; its own workspace can't be deleted",
 	"managed_workspaces":   "stay, as deleted and without external_id: the managing app is still told so",
 	"managing_app_counts":  "stay for an hour: a hash that names nobody, and the managing app's limit goes on counting it",
@@ -121,6 +122,8 @@ var identityOthers = map[string]string{
 		pool_stores.broker_id pool_stores.sealing_pub`,
 	"in the record of the deletion, which stays": `workspace_removals.state workspace_removals.asked_by
 		workspace_removals.log_checkpoint workspace_removals.log_keys`,
+	"a key's role, which stays for good and names no workspace; a host's id names nothing once its workspace is gone": `key_roles.key_id
+		key_roles.role key_roles.record_id`,
 	"of the install": `instance.rp_id instance.origin gateway_leases.instance`,
 	"of a managing app, which has many workspaces and names none here": `managing_apps.id managing_apps.name managing_apps.status
 		managing_apps.automation managing_apps.mint_taint_floor managing_apps.steering managing_apps.scopes managing_apps.connectors

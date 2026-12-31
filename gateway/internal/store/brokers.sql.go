@@ -964,6 +964,47 @@ func (q *Queries) BrokerStateDigest(ctx context.Context, stateDigest []byte, now
 	return err
 }
 
+const hostJoinTokenInsert = `-- name: HostJoinTokenInsert :exec
+INSERT INTO broker_join_tokens (workspace_id, id, kind, host_name, host_scope, host_owner, local_machine, local_key,
+                                secret_hash, trust_bundle_hash, created_by, expires_at, created_at)
+VALUES ($1, $2, 'browser_host', $3, $4, $5, $6,
+        $7, $8, $9, $10, $11, $12)
+`
+
+type HostJoinTokenInsertParams struct {
+	WorkspaceID     string
+	ID              string
+	HostName        *string
+	HostScope       *string
+	HostOwner       *string
+	LocalMachine    *string
+	LocalKey        *string
+	SecretHash      []byte
+	TrustBundleHash []byte
+	CreatedBy       string
+	ExpiresAt       time.Time
+	Now             time.Time
+}
+
+// A join token for a browser host (38 Enrolment).
+func (q *Queries) HostJoinTokenInsert(ctx context.Context, arg HostJoinTokenInsertParams) error {
+	_, err := q.db.Exec(ctx, hostJoinTokenInsert,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.HostName,
+		arg.HostScope,
+		arg.HostOwner,
+		arg.LocalMachine,
+		arg.LocalKey,
+		arg.SecretHash,
+		arg.TrustBundleHash,
+		arg.CreatedBy,
+		arg.ExpiresAt,
+		arg.Now,
+	)
+	return err
+}
+
 const joinTokenBind = `-- name: JoinTokenBind :exec
 UPDATE broker_join_tokens SET used_by_broker_id = $1::text
 WHERE workspace_id = $2 AND id = $3 AND used_by_broker_id IS NULL
@@ -986,7 +1027,7 @@ func (q *Queries) JoinTokenConsume(ctx context.Context, now time.Time, workspace
 }
 
 const joinTokenGetForUpdate = `-- name: JoinTokenGetForUpdate :many
-SELECT workspace_id, id, group_id, secret_hash, trust_bundle_hash, created_by, expires_at, used_at, used_by_broker_id, created_at FROM broker_join_tokens WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT workspace_id, id, group_id, secret_hash, trust_bundle_hash, created_by, expires_at, used_at, used_by_broker_id, created_at, kind, host_name, host_scope, host_owner, local_machine, local_key FROM broker_join_tokens WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 // Locks the token: registrations with one token are serialised (the first binds it to its identity key).
@@ -1010,6 +1051,12 @@ func (q *Queries) JoinTokenGetForUpdate(ctx context.Context, workspaceID string,
 			&i.UsedAt,
 			&i.UsedByBrokerID,
 			&i.CreatedAt,
+			&i.Kind,
+			&i.HostName,
+			&i.HostScope,
+			&i.HostOwner,
+			&i.LocalMachine,
+			&i.LocalKey,
 		); err != nil {
 			return nil, err
 		}
@@ -1030,7 +1077,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 type JoinTokenInsertParams struct {
 	WorkspaceID     string
 	ID              string
-	GroupID         string
+	GroupID         *string
 	SecretHash      []byte
 	TrustBundleHash []byte
 	CreatedBy       string
@@ -1050,6 +1097,20 @@ func (q *Queries) JoinTokenInsert(ctx context.Context, arg JoinTokenInsertParams
 		arg.Now,
 	)
 	return err
+}
+
+const joinTokenUse = `-- name: JoinTokenUse :execrows
+UPDATE broker_join_tokens SET used_at = $1::timestamptz
+WHERE workspace_id = $2 AND id = $3 AND used_at IS NULL
+`
+
+// Uses a token up once: of two that ask at once, one gets a row.
+func (q *Queries) JoinTokenUse(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error) {
+	result, err := q.db.Exec(ctx, joinTokenUse, now, workspaceID, iD)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const joinTokensInUse = `-- name: JoinTokensInUse :many

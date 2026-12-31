@@ -18,7 +18,8 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "viakelso.com/kelso/api/gen/kelso/browserhost/v1;browserhostv1";
 
-// Link is served by the gateway. The browser host dials out. Enrolment and certificates are still to come.
+// Link is served by the gateway. The browser host dials out, over mTLS with the certificate it got when it registered
+// with kelso.broker.v1.Tunnel.Register and browser_host set.
 service Link {
   // Connect lasts as long as the host is connected. A new connection of a host ends its older one, and nothing that
   // still arrives on the older one counts. Each side handles the frames of one connection in their order.
@@ -37,6 +38,21 @@ service Link {
   //
   // Data that nobody reads never stops control: see Limits.
   rpc Carry(stream CarryUp) returns (stream CarryDown);
+
+  // RenewCertificate renews the host's 24-hour certificate, like Tunnel.RenewCertificate a broker's: from 12 hours before
+  // it expires, and also after, however long ago. The private key never leaves the host. A host that was withdrawn, or
+  // whose key is no longer its host's, is refused.
+  rpc RenewCertificate(RenewCertificateRequest) returns (RenewCertificateResult);
+}
+
+message RenewCertificateRequest {
+  // PKCS#10 CSR (DER), signed with the host's identity key.
+  bytes csr = 1;
+}
+
+message RenewCertificateResult {
+  // X.509 certificate (DER), Ed25519, 24 hours.
+  bytes certificate = 1;
 }
 
 message HostFrame {

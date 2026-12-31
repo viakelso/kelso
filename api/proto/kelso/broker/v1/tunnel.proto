@@ -62,6 +62,11 @@ message RegisterRequest {
   // A broker pool registers (pool.proto), which holds the credentials of many workspaces. The join token must have been made
   // for a pool. A token made for a broker is refused with it, and one made for a pool without it.
   bool pool = 9;
+  // A browser host registers (kelso.browserhost.v1, docs/design/38-browser-host.md Enrolment). The join token must have
+  // been made for a browser host; one made for a broker or a pool is refused with it, and one made for a host without it.
+  // A host sends no sealing key: sealing_pub and sealing_pub_sig stay empty. Its code is pkg/sas.DeriveHost. Its
+  // certificate opens kelso.browserhost.v1.Link only.
+  bool browser_host = 10;
 }
 
 message RegisterResult {
@@ -92,6 +97,8 @@ message RegisterResult {
   // ACTIVE: the owners' passkeys, dCBOR approver-set (api/cddl/broker-local.cddl), which kelso-broker join pins
   // (26 Owner-confirmed connections). Public keys only. Empty: nothing to pin.
   bytes approvers = 7;
+  // For a browser host: the host's id in the workspace ("brh_…"). broker_id is then the name in its certificate.
+  string browser_host_id = 8;
 }
 
 message RenewCertificateRequest {

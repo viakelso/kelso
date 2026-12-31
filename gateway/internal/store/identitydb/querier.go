@@ -131,6 +131,9 @@ type Querier interface {
 	KeepCredentialLocator(ctx context.Context, kind string, publicID string) error
 	// Whoever is counted already keeps the place for another hour. 0: not counted within the hour.
 	KeepManagingAppPlace(ctx context.Context, arg KeepManagingAppPlaceParams) (int64, error)
+	// What a key is: a browser host's, or a broker's or pool's (38 Enrolment). A claim is made once and never changes.
+	KeyRoleClaim(ctx context.Context, keyID string, role string, recordID string, now time.Time) error
+	KeyRoleOf(ctx context.Context, keyID string) ([]KeyRoleOfRow, error)
 	// Every active passkey of the account, whatever it reaches: a registration excludes them all (credential ids are
 	// unique per instance).
 	ListAccountPasskeys(ctx context.Context, accountID string) ([]AccountPasskey, error)

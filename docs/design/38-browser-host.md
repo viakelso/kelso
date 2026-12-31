@@ -423,15 +423,17 @@ As for a broker ([06](06-broker-protocol-and-grants.md#registration)): a person 
 with a step-up), the worker registers with it and pins the gateway's identity, and gets a certificate from the workspace's
 broker CA that lasts 24 hours, renews itself and is kept on the worker's own volume. A worker belongs to one workspace.
 **What a key may do follows from the records:** a worker's key opens only the link of browser workers, a broker's or a
-pool's key never opens it, and no key is both. A key that isn't in the records, or is there as something else, is refused
-on every link, and tests try each way.
+pool's key never opens it, and no key is both: whichever registers a key first has it for good, also when two do at once.
+A key that isn't in the records, or is there as something else, is refused on every link, and tests try each way.
 
 Two things don't carry over from a broker, and one does:
 
 - **A worker's id isn't made from its key** (`brh_` and a random part), because a worker that comes back keeps its id with a
   new key.
 - **A worker never throws its identity away,** also not when it hears that it was withdrawn: its key is the proof that
-  brings its profiles back. A worker that still waits for its code may enrol again with a new token.
+  brings its profiles back. A worker that still waits for its code may enrol again with a new token, and so may an active
+  one whose answer was lost: a local token for its key gives it its certificate, any other puts it back to wait for its
+  new code.
 - **Its certificate renews itself however long it was off,** as a broker's does. It lapses for good only when the
   workspace's broker CA was replaced.
 
@@ -444,10 +446,10 @@ There are two ways in, and each protects somebody else:
   nobody. The token works once, the list of workers shows from where it registered, and if the start fails the command
   withdraws the token. A setup that was interrupted finds the key when it runs again and goes on with the same worker.
 - **On another machine** the token is shown to paste there. The worker shows a short code, and a person with the right
-  types it on the page and confirms with a step-up. The page never shows the code, as for a broker, because people confirm
-  two codes without looking. This protects against a token that leaked or was pasted on the wrong machine: whoever
-  registers first with it still isn't let in. The code is the broker's; a switch to leave it out, if one ever comes, comes
-  for both.
+  types it on the page and confirms with a step-up; the approval is of that code, so a worker that came with another token
+  meanwhile isn't approved. The page never shows the code, as for a broker, because people confirm two codes without
+  looking. This protects against a token that leaked or was pasted on the wrong machine: whoever registers first with it
+  still isn't let in. The code is the broker's; a switch to leave it out, if one ever comes, comes for both.
 
 An owner or admin enrols, approves and manages a **shared** worker, which may hold shared profiles and anybody's personal
 ones. Any member may enrol a **personal** worker, which holds only their own personal profiles, the same rule as for a

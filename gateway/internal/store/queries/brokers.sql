@@ -18,6 +18,13 @@ INSERT INTO broker_join_tokens (workspace_id, id, group_id, secret_hash, trust_b
                                 created_at)
 VALUES (@workspace_id, @id, @group_id, @secret_hash, @trust_bundle_hash, @created_by, @expires_at, @now);
 
+-- name: HostJoinTokenInsert :exec
+-- A join token for a browser host (38 Enrolment).
+INSERT INTO broker_join_tokens (workspace_id, id, kind, host_name, host_scope, host_owner, local_machine, local_key,
+                                secret_hash, trust_bundle_hash, created_by, expires_at, created_at)
+VALUES (@workspace_id, @id, 'browser_host', @host_name, @host_scope, sqlc.narg(host_owner), sqlc.narg(local_machine),
+        sqlc.narg(local_key), @secret_hash, @trust_bundle_hash, @created_by, @expires_at, @now);
+
 -- name: JoinTokenGetForUpdate :many
 -- Locks the token: registrations with one token are serialised (the first binds it to its identity key).
 SELECT * FROM broker_join_tokens WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
@@ -33,6 +40,11 @@ ORDER BY id;
 -- The first Register binds the token to its broker (identity key); used_at is set when the broker becomes active.
 UPDATE broker_join_tokens SET used_by_broker_id = @broker_id::text
 WHERE workspace_id = @workspace_id AND id = @id AND used_by_broker_id IS NULL;
+
+-- name: JoinTokenUse :execrows
+-- Uses a token up once: of two that ask at once, one gets a row.
+UPDATE broker_join_tokens SET used_at = @now::timestamptz
+WHERE workspace_id = @workspace_id AND id = @id AND used_at IS NULL;
 
 -- name: JoinTokenConsume :exec
 UPDATE broker_join_tokens SET used_at = @now::timestamptz

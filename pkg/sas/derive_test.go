@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"errors"
 	"math/big"
 	"regexp"
 	"testing"
@@ -146,5 +147,40 @@ func TestDeriveIndependent(t *testing.T) {
 	got, _ := Derive(id, seal, spki, jti)
 	if removeDashes(got) != string(want) {
 		t.Fatalf("got %s want %s", got, want)
+	}
+}
+
+// A browser host's string covers its key, the gateway and the token, and is never a broker's, whatever its keys.
+func TestDeriveHost(t *testing.T) {
+	base, err := DeriveHost(k(1), k(3), "join_a")
+	if err != nil || !format.MatchString(base) {
+		t.Fatalf("%q, %v", base, err)
+	}
+	for name, s := range map[string]func() (string, error){
+		"identity": func() (string, error) { return DeriveHost(k(9), k(3), "join_a") },
+		"gid":      func() (string, error) { return DeriveHost(k(1), k(9), "join_a") },
+		"token":    func() (string, error) { return DeriveHost(k(1), k(3), "join_b") },
+		"a broker": func() (string, error) { return Derive(k(1), k(1), k(3), "join_a") },
+	} {
+		if got, err := s(); err != nil || got == base {
+			t.Errorf("%s: %q, %v", name, got, err)
+		}
+	}
+	if got := derive(Tag, k(1), nil, k(3), "join_a"); got == base {
+		t.Error("a broker's tag gives the same string")
+	}
+	if want := "08RK8-J77ZA-T636C-G67ND"; base != want { // the derivation is fixed: a host's code printed once stays right
+		t.Errorf("DeriveHost(k(1), k(3), join_a) = %s, want %s", base, want)
+	}
+	for _, bad := range [][]byte{nil, k(1)[:31]} {
+		if _, err := DeriveHost(bad, k(3), "join_a"); !errors.Is(err, ErrInput) {
+			t.Errorf("identity of %d bytes: %v", len(bad), err)
+		}
+		if _, err := DeriveHost(k(1), bad, "join_a"); !errors.Is(err, ErrInput) {
+			t.Errorf("gid of %d bytes: %v", len(bad), err)
+		}
+	}
+	if _, err := DeriveHost(k(1), k(3), ""); !errors.Is(err, ErrInput) {
+		t.Errorf("no token: %v", err)
 	}
 }

@@ -371,6 +371,11 @@ func (l *poolLink) storeBroker(ctx context.Context, o *brokerv1.StoreOffer) (gro
 	if err != nil {
 		return "", err
 	}
+	if c, err := h.claim(ctx, core.WorkspaceID(wsp), core.BrokerID(ref.GetBrokerId()), store.KeyBroker, ref.GetBrokerId()); err != nil {
+		return "", err
+	} else if c.Role != store.KeyBroker {
+		return "", errStoreTaken
+	}
 	err = h.cfg.Tx(ctx, core.WorkspaceID(wsp), func(q *store.Queries) error {
 		bs, err := q.BrokerGet(ctx, wsp, ref.GetBrokerId())
 		if err != nil {
