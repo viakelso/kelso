@@ -939,7 +939,13 @@ func (r *run) judged(ctx context.Context) context.Context {
 		return ctx
 	case r.again != nil:
 		caller = func(ctx context.Context) (core.Principal, error) { return r.again(ctx, r.p.connectionNow) }
-		may = func(ctx context.Context) error { _, err := caller(ctx); return err }
+		may = func(ctx context.Context) error {
+			_, err := caller(ctx)
+			if err == nil && r.desc.Tier == core.TierMCP {
+				err = r.toolsOpenNow(ctx)
+			}
+			return err
+		}
 	}
 	return core.WithJudge(ctx, core.Judge{May: may, Caller: caller, Stopped: func(err error) { r.stopped.Store(asKelso(err)) }})
 }

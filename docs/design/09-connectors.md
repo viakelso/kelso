@@ -427,7 +427,7 @@ to a stable id, the current state shown to the approver, a check before a write)
 # api/manifests/github/v1.yaml: the merge lists the read op it reads through
 - id: github.pull.merge
   reads: [github.pull.get]          # at most 8; each a read op of this manifest (kind read, risk 1, no effects,
-                                    # read routes only); only ops that are not reads declare reads; lint:
+                                    # read routes only, or a tool marked readOnlyHint); only ops that are not reads declare reads; lint:
                                     # op_reads_unknown, op_reads_not_read, op_reads_unique, op_reads_on_read
   routes:                           # the write only: the GET is github.pull.get's route
     - { method: PUT, path: "/repos/{owner}/{name}/pulls/{number}/merge" }
@@ -476,6 +476,10 @@ err = kit.ReadOp(ctx, "github.pull.get", github.PullIn{IssueRef: ref}, &pull)
   Op code that reads optional details (names for a preview) asks `kit.ReadsLeft(ctx)` (`kit.CanRead`) how many
   declared-read requests the run has left and stops there, instead of copying the limit; the conformance Ctx reports
   and enforces a case's `Reads` the same way.
+- **By a tool.** A read op with a [tool route](31-rules-and-reach.md#operations-through-a-tool) reads through it where its own
+  call would, for instance under a [provider's rule](#a-providers-rule), with the same checks, limits and entry. Only
+  `kit.ReadOp` can do that: `kit.Read` sends a request to the API. The tool has to be one that `hints` binds to
+  `readOnlyHint: true`, which the broker checks before each call. A call counts towards the server's daily limit.
 - **How it is sent.** Each declared read is its own execution with its own grant: `op` is the read op, class `read`
   with no effects, under the caller's connection, chain and call id, with `rules: ["kelso.read.<purpose>"]`
   (`lookup`, `preview`, `plan` or `check`) and an all-zero policy hash: policy decided the read before the grant was

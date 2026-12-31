@@ -110,7 +110,7 @@ func loosens(prev, next gen.PermissionSettings) []string {
 		out = append(out, "permissions.tool_definitions lets tools run on any definition, reviewed or not")
 	}
 	if is.sensitive == "mark" && was.sensitive != "mark" {
-		out = append(out, "permissions.sensitive lets sign-in codes, links and keys that kelso recognises reach agents, marked, in files too")
+		out = append(out, "permissions.sensitive lets sign-in codes, links and keys that kelso recognises reach agents, marked, in files too, and opens a service's own tools that are closed because kelso can't filter them as well")
 	}
 	if next.Services != nil {
 		for label, s := range *next.Services {

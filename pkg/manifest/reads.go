@@ -24,8 +24,8 @@ var (
 	ErrReadUndeclared = errors.New("manifest: the op declares no such read")
 	// ErrReadsOnRead: the calling op is itself a read op; read ops declare no reads.
 	ErrReadsOnRead = errors.New("manifest: a read op declares no reads")
-	// ErrReadNotRead: the declared op is not a read op with risk 1, no effects and only read routes.
-	ErrReadNotRead = errors.New("manifest: a declared read must be a read op with risk 1, no effects and read routes")
+	// ErrReadNotRead: the declared op is not one ReadOnly accepts.
+	ErrReadNotRead = errors.New("manifest: a declared read must be a read op with risk 1, no effects and read routes (a tool: hints readOnlyHint: true)")
 )
 
 // DeclaredRead returns the read op that op caller may send a declared read through: caller is not a read op (a
@@ -51,12 +51,18 @@ func (m *Manifest) DeclaredRead(caller Op, readOp string) (Op, error) {
 }
 
 // ReadOnly reports whether op may serve as a declared read: kind read, risk 1, no effects, at least one route and
-// every route a GET, HEAD or POST marked read_post.
+// every route a GET, HEAD or POST marked read_post, or a tool that has to be marked readOnlyHint: true. The broker checks
+// that mark before each call, so a tool that is no longer a read is not called.
 func ReadOnly(op Op) bool {
 	if op.Kind != KindRead || op.Risk != 1 || len(op.Effects) > 0 || len(op.Routes) == 0 {
 		return false
 	}
-	return !slices.ContainsFunc(op.Routes, func(rt Route) bool { return !readRoute(rt) })
+	return !slices.ContainsFunc(op.Routes, func(rt Route) bool {
+		if rt.Tool != nil {
+			return !rt.Tool.Hints["readOnlyHint"]
+		}
+		return !readRoute(rt)
+	})
 }
 
 // newest returns the op with id at its highest version.
@@ -93,7 +99,7 @@ func (l *linter) opReads(p string, op Op) {
 		case id == op.ID || !ok:
 			l.add(rp, "op_reads_unknown", "reads %q names no other op of this connector", id)
 		case !ReadOnly(target):
-			l.add(rp, "op_reads_not_read", "reads %q: a declared read is a read op with risk 1, no effects and read routes", id)
+			l.add(rp, "op_reads_not_read", "reads %q: a declared read is a read op with risk 1, no effects and read routes (a tool: hints readOnlyHint: true)", id)
 		}
 	}
 }

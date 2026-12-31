@@ -111,12 +111,65 @@ func TestToolTakes(t *testing.T) {
 		"anyOf, none fits":            {`{` + props + `,"anyOf":[{"required":["pages"]},{"required":["page"]}]}`, args, false},
 		"anyOf, declared by a misfit": {`{"properties":{"query":{"type":"string"}},"anyOf":[{"properties":{"limit":{"type":"integer"}},"required":["page"]},{"type":"object"}]}`, args, false},
 		"oneOf, a member of each":     {`{"oneOf":[{"properties":{"query":{"type":"string"}}},{"properties":{"limit":{"type":"integer"}}}]}`, args, false},
+		"beside a reference":          {`{"$ref":"#/$defs/base",` + props + `,"$defs":{"base":{"type":"object"}}}`, args, true},
+		"beside one, nested":          {`{"properties":{"in":{"$ref":"#/$defs/base",` + props + `}},"$defs":{"base":{"type":"object"}}}`, `{"in":` + args + `}`, true},
+		"half beside, half in it":     {`{"$ref":"#/$defs/base","properties":{"query":{"type":"string"}},"$defs":{"base":{"properties":{"limit":{"type":"integer"}}}}}`, args, true},
+		"needs more beside it":        {`{"$ref":"#/$defs/base","required":["page"],"$defs":{"base":{` + props + `}}}`, args, false},
+		"closed beside it":            {`{"$ref":"#/$defs/base","additionalProperties":false,"$defs":{"base":{` + props + `}}}`, args, false},
+		"the reference is closed":     {`{"$ref":"#/$defs/base",` + props + `,"$defs":{"base":{"additionalProperties":false}}}`, args, false},
+		"a reference to itself":       {`{"$ref":"#",` + props + `}`, args, false},
+		"a reference to nothing":      {`{"$ref":"#/$defs/base",` + props + `}`, args, false},
 		"oneOf, the second has both":  {`{"oneOf":[{"properties":{"query":{"type":"string"}}},{` + props + `}]}`, args, true},
 	} {
 		def := `{"name":"search","inputSchema":` + c.schema + `}`
 		rt := Route{Tool: &ToolRoute{Name: "search"}}
 		if err := (Op{Kind: KindRead}).ToolFits(rt, []json.RawMessage{json.RawMessage(def)}, json.RawMessage(c.args)); (err == nil) != c.want {
 			t.Errorf("%s: %v, want it to fit: %t", name, err, c.want)
+		}
+	}
+}
+
+// TestToolReturns: what a schema says beside a reference or a combination holds with it, so an answer that one of them excludes
+// is no answer the operation can read. One that only says nothing of the field is no obstacle.
+func TestToolReturns(t *testing.T) {
+	const id = `"properties":{"id":{"type":"string"}}`
+	for name, c := range map[string]struct {
+		schema, field string
+		want          bool
+	}{
+		"plain":                       {`{"type":"object",` + id + `}`, "id", true},
+		"nothing said":                {`{"type":"object"}`, "id", false},
+		"beside a reference":          {`{"$ref":"#/$defs/b",` + id + `,"$defs":{"b":{"type":"object"}}}`, "id", true},
+		"in the reference":            {`{"$ref":"#/$defs/b","type":"object","$defs":{"b":{` + id + `}}}`, "id", true},
+		"in both":                     {`{"$ref":"#/$defs/b",` + id + `,"$defs":{"b":{` + id + `}}}`, "id", true},
+		"they disagree":               {`{"$ref":"#/$defs/b","type":"object",` + id + `,"$defs":{"b":{"properties":{"id":{"type":"integer"}}}}}`, "id", false},
+		"they disagree, nested":       {`{"$ref":"#/$defs/b","properties":{"file":{` + id + `}},"$defs":{"b":{"properties":{"file":{"properties":{"id":{"type":"integer"}}}}}}}`, "file.id", false},
+		"they disagree on the object": {`{"$ref":"#/$defs/b","properties":{"file":{` + id + `}},"$defs":{"b":{"properties":{"file":{"type":"string"}}}}}`, "file.id", false},
+		"they disagree in a list":     {`{"$ref":"#/$defs/b","properties":{"files":{"items":{` + id + `}}},"$defs":{"b":{"properties":{"files":{"type":"array","items":{"type":"string"}}}}}}`, "files[*].id", false},
+		"the reference is closed":     {`{"$ref":"#/$defs/b",` + id + `,"$defs":{"b":{"additionalProperties":false}}}`, "id", false},
+		"a reference to nothing":      {`{"$ref":"#/$defs/b",` + id + `}`, "id", false},
+		"a reference to elsewhere":    {`{"$ref":"https://x.example/s",` + id + `}`, "id", false},
+		"a nested one to nothing":     {`{"properties":{"file":{"$ref":"#/$defs/b",` + id + `}}}`, "file.id", false},
+		"a reference to itself":       {`{"$ref":"#",` + id + `}`, "id", false},
+		"recursive":                   {`{"$ref":"#/$defs/n","$defs":{"n":{"type":"object","properties":{"id":{"type":"string"},"parent":{"$ref":"#/$defs/n"},"parts":{"type":"array","items":{"$ref":"#/$defs/n"}}}}}}`, "parts[*].parent.id", true},
+		"allOf, split":                {`{"allOf":[{"type":"object"},{` + id + `}]}`, "id", true},
+		"allOf, they disagree":        {`{"allOf":[{` + id + `},{"properties":{"id":{"type":"integer"}}}]}`, "id", false},
+		"anyOf, or null":              {`{"properties":{"id":{"anyOf":[{"type":"null"},{"type":"string"}]}}}`, "id", true},
+		"anyOf, none has it":          {`{` + id + `,"anyOf":[{"properties":{"id":{"type":"integer"}}},{"type":"null"}]}`, "id", false},
+		"anyOf, one says nothing":     {`{` + id + `,"anyOf":[{"properties":{"id":{"type":"integer"}}},{"type":"object"}]}`, "id", true},
+	} {
+		def := `{"name":"search","inputSchema":{},"outputSchema":` + c.schema + `}`
+		rt := Route{Tool: &ToolRoute{Name: "search", Returns: map[string]string{c.field: "string"}}}
+		if err := (Op{Kind: KindRead}).ToolFits(rt, []json.RawMessage{json.RawMessage(def)}, json.RawMessage(`{}`)); (err == nil) != c.want {
+			t.Errorf("%s: %v, want it to fit: %t", name, err, c.want)
+		}
+	}
+	// A number may be a whole one, and only a whole one is asked for: they agree, and one of them must say so.
+	for schema, want := range map[string]bool{`{"allOf":[{"type":"number"},{"type":"integer"}]}`: true, `{"type":"number"}`: false} {
+		def := `{"name":"search","inputSchema":{},"outputSchema":{"properties":{"n":` + schema + `}}}`
+		rt := Route{Tool: &ToolRoute{Name: "search", Returns: map[string]string{"n": "integer"}}}
+		if err := (Op{Kind: KindRead}).ToolFits(rt, []json.RawMessage{json.RawMessage(def)}, json.RawMessage(`{}`)); (err == nil) != want {
+			t.Errorf("%s: %v, want it to fit: %t", schema, err, want)
 		}
 	}
 }

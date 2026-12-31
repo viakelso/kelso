@@ -137,7 +137,7 @@ action, and unknown changes ask. An unknown read follows *Read*, also where a si
 |---|---|---|
 | `marked` | `own_choice`: an [explicit op](09-connectors.md#operation-definition) needs its own setting or a rule. `follow`: it follows its categories like the others | `own_choice` |
 | `unknown` | what happens to [requests kelso doesn't recognise](31-rules-and-reach.md#unknown-requests): `deny`, `reads`, `reads_ask`, or `allow`, where they follow the categories | `deny` |
-| `sensitive` | sign-in codes, sign-in links, sign-in mail and keys that kelso recognises in what a service returns. `hold`: taken out. `mark`: they reach the agent, marked ([10](10-content-pipeline.md#sensitive-text)); whoever tricks this agent can use such a code | `hold` |
+| `sensitive` | sign-in codes, sign-in links, sign-in mail and keys that kelso recognises in what a service returns. `hold`: taken out. `mark`: they reach the agent, marked ([10](10-content-pipeline.md#sensitive-text)); whoever tricks this agent can use such a code. `mark` also opens a service's own tools that are [closed because kelso can't filter them as well](31-rules-and-reach.md#operations-through-a-tool) | `hold` |
 | `tool_definitions` | `pinned`: a service's own tool is known only on the definition the owner pinned. `any`: its pattern makes it known on [whatever definition the server has now](31-rules-and-reach.md#custom-mcp-servers) | `pinned` |
 
 A [shortcut](#shortcuts) writes all four out: `full-access` the loosest values, every other the defaults. For the workspace

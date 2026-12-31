@@ -8686,6 +8686,12 @@ components:
           description: >-
             Set when the limits of the whole listing are why: it was over before the server had answered, or the server's
             tools don't fit beside the others'.
+        closed:
+          type: boolean
+          description: >-
+            True while only kelso's operations call this server's tools: the connection holds back sign-in codes, links and
+            keys, and kelso can't recognise them as well in what the tools return. They open when the connection lets those
+            through (sensitive: mark).
     MCPTool:
       type: object
       required: [name, definition_hash, pin, class, known, definition]

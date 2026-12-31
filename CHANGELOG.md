@@ -53,6 +53,10 @@ This will be the first public release. **There is no upgrade path from an instal
   missing.
 - A service's MCP servers can have an OAuth app and a sign-in of their own beside the connection's, for the same account; no
   connector uses that yet. In the SDKs, `SealApp` and `sealAppCredential` take the slot.
+- A connector can keep a server's own tools closed while a connection holds sign-in codes, links and keys back, where kelso
+  can't recognise those as well in what the tools return; no connector uses that yet. Letting them through
+  (`sensitive: mark`) opens the tools too. Closed tools are refused with `policy_denied`, and the list marks their server
+  `closed`.
 - A connector's manifest can carry a rule of the service's provider that lets AI agents in only by its MCP server from a date on
   (`provider_rules`); no connector uses that yet. A call that has no way left ends as `provider_rule` (403), before anyone is
   asked to approve it. The log entry of each call says for what `use` it was, and by which `way` it went.

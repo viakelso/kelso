@@ -5847,6 +5847,8 @@ export interface components {
              * @enum {string}
              */
             reason?: "timeout" | "too_large";
+            /** @description True while only kelso's operations call this server's tools: the connection holds back sign-in codes, links and keys, and kelso can't recognise them as well in what the tools return. They open when the connection lets those through (sensitive: mark). */
+            closed?: boolean;
         };
         MCPTool: {
             /** @description The tool's name, after the server's id and a / if it has one; pins, patterns and calls use it as it is here. */
