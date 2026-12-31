@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/accessuse"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/events"
@@ -748,5 +749,80 @@ func TestWaitersEndWhenTheTokenExpires(t *testing.T) {
 	p.TokenExpiresAt = time.Now().Add(300 * time.Millisecond)
 	if _, err := w.q.Read(ctx, p, sub.ID, "", 10, 30*time.Second); kelso.CodeOf(err) != problem.Unauthenticated {
 		t.Fatalf("long-poll: %v", err)
+	}
+}
+
+// A stream counts as use of the reader's access when it opens and at each check, also while no event comes: a quiet
+// subscription is no idle one. One that is refused doesn't count, and neither does a stream of somebody else's.
+func TestAnOpenStreamIsUse(t *testing.T) {
+	var ended atomic.Bool
+	var used atomic.Int64
+	w := newWorld(t, func(cfg *events.QueueConfig) {
+		cfg.Recheck = 20 * time.Millisecond
+		cfg.Used = func(context.Context, core.Principal) { used.Add(1) }
+		cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
+			if ended.Load() {
+				return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+			}
+			return p, nil
+		}
+	})
+	sub := w.create(w.appX, core.SubscriptionRequest{})
+	if _, err := w.q.Stream(w.ctx, w.other, sub.ID, "", false); err == nil || used.Load() != 0 {
+		t.Fatalf("a stream of another person's subscription: %v, %d uses", err, used.Load())
+	}
+	s, err := w.q.Stream(w.ctx, w.appX, sub.ID, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx, cancel := context.WithTimeout(w.ctx, 10*time.Second)
+	defer cancel()
+	go func() {
+		for used.Load() < 3 && ctx.Err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		ended.Store(true)
+	}()
+	_, err = s.Next(ctx)
+	wantCode(t, err, problem.Unauthenticated, "a stream whose access ended")
+	n := used.Load()
+	if n < 3 {
+		t.Fatalf("%d uses", n)
+	}
+	if _, err := s.Next(ctx); err == nil || used.Load() != n {
+		t.Fatalf("a refused check: %v, %d more uses", err, used.Load()-n)
+	}
+}
+
+// Acknowledging the same events again and saving a subscription as it was change nothing, so they are no use: a client may
+// do both on a timer.
+func TestOnlyAChangeOfASubscriptionIsUse(t *testing.T) {
+	w := newWorld(t, nil)
+	src := newSource()
+	sub := w.create(w.appX, core.SubscriptionRequest{Name: "a"})
+	w.enqueue(sub.ID, w.event(src, "1", "v1", "one", core.TaintNone))
+	cursor := w.read(w.appX, sub.ID, "", 10).Cursor
+	name, other := "a", "b"
+	for _, c := range []struct {
+		what string
+		do   func(context.Context) error
+		used bool
+	}{
+		{"an ack", func(ctx context.Context) error { return w.q.Ack(ctx, w.appX, sub.ID, cursor) }, true},
+		{"the same ack", func(ctx context.Context) error { return w.q.Ack(ctx, w.appX, sub.ID, cursor) }, false},
+		{"the same name", func(ctx context.Context) error {
+			_, err := w.q.Update(ctx, w.appX, sub.ID, core.SubscriptionPatch{Name: &name})
+			return err
+		}, false},
+		{"another name", func(ctx context.Context) error {
+			_, err := w.q.Update(ctx, w.appX, sub.ID, core.SubscriptionPatch{Name: &other})
+			return err
+		}, true},
+	} {
+		ctx, used := accessuse.With(w.ctx)
+		if err := c.do(ctx); err != nil || used() != c.used {
+			t.Errorf("%s: %v, use %v", c.what, err, used())
+		}
 	}
 }

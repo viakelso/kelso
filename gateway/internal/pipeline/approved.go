@@ -228,6 +228,9 @@ func (p *Pipeline) executeInternal(ctx context.Context, wsp core.WorkspaceID, cl
 	*resp = CallResponse{Call: a.Call, Status: StatusOK, Decision: cl.Decision,
 		Internal: &InternalResult{Op: name, Result: out}}
 	finish(core.ExecutionResult{Status: core.ApprovalExecuted}, nil)
+	if p.cfg.Used != nil {
+		p.cfg.Used(ctx, cl.Descriptor.Principal)
+	}
 	return *resp, nil
 }
 

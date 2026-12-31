@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/accessuse"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -547,7 +548,9 @@ func (s *Queue) Ack(ctx context.Context, p core.Principal, id core.SubscriptionI
 func (s *Queue) ack(ctx context.Context, p core.Principal, id core.SubscriptionID, cursor string, epoch int64,
 	takeover bool) error {
 	wsp := p.Workspace
-	return s.tx(ctx, wsp, func(q *store.Queries) error {
+	moved := false
+	err := s.tx(ctx, wsp, func(q *store.Queries) error {
+		moved = false
 		rows, err := q.SubGetForUpdate(ctx, string(wsp), string(id))
 		if err != nil {
 			return err
@@ -583,8 +586,13 @@ func (s *Queue) ack(ctx context.Context, p core.Principal, id core.SubscriptionI
 		if err := q.SubSetAcked(ctx, int64(pos), string(wsp), r.ID); err != nil { //nolint:gosec // <= delivered
 			return err
 		}
+		moved = true
 		return s.auditAck(ctx, q, wsp, id, pos)
 	})
+	if err == nil && moved {
+		accessuse.Count(ctx)
+	}
+	return err
 }
 
 // auditAck appends subscription.acked at most once a minute per subscription, with the number of acks since the

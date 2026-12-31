@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/accessuse"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/callstart"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -206,6 +207,7 @@ func (s *Server) GetIdempotencyKey(ctx context.Context, req gen.GetIdempotencyKe
 		if out, err = s.lookupOutcome(ctx, p, e.Outcome); err != nil {
 			return nil, err
 		}
+		accessuse.Count(ctx)
 	}
 	// What the request was takes the scopes of its own route; before it finished only its state is told.
 	if e.State == idempotency.Finished {
@@ -364,6 +366,7 @@ func (s *Server) replay(ctx context.Context, p core.Principal, o idempotency.Out
 		if m.Decision == nil {
 			return nil, kelso.New(problem.Internal, "")
 		}
+		accessuse.Count(ctx)
 		return gen.CallOp200JSONResponse(gen.CallResult{Call: m.Call, Status: gen.CallResultStatus(m.Status),
 			Decision: *m.Decision}), nil
 	}
@@ -411,6 +414,7 @@ func (s *Server) replayHeld(ctx context.Context, p core.Principal, a core.Approv
 		if err != nil {
 			return nil, err
 		}
+		accessuse.Count(ctx)
 		return gen.CallOp200JSONResponse(res), nil
 	}
 	switch a.Status {
@@ -421,6 +425,7 @@ func (s *Server) replayHeld(ctx context.Context, p core.Principal, a core.Approv
 		if err != nil {
 			return nil, err
 		}
+		accessuse.Count(ctx)
 		return gen.CallOp200JSONResponse(gen.CallResult{Call: string(a.Call), Status: gen.CallResultStatusOk, Decision: dec}), nil
 	case core.ApprovalFailed:
 		code := problem.Internal

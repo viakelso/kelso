@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/accessuse"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -159,7 +160,8 @@ func (s *Service) RevokeFamilyAs(ctx context.Context, p core.Principal, fam core
 	if ids.Check(ids.PrefixFamily, string(fam)) != nil {
 		return errNotFound("family")
 	}
-	return s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
+	var revoked []string
+	err := s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
 		f, err := q.GetTokenFamily(ctx, string(p.Workspace), string(fam))
 		if err != nil {
 			if store.IsNotFound(err) {
@@ -170,9 +172,13 @@ func (s *Service) RevokeFamilyAs(ctx context.Context, p core.Principal, fam core
 		if deref(f.RootPrincipalID) != string(c.root) || (!c.web && !slices.Contains(c.family, f.ID)) {
 			return errNotFound("family")
 		}
-		_, err = s.revokeTree(ctx, q, p.Workspace, f.ID, "revoked by "+string(p.ID))
+		revoked, err = s.revokeTree(ctx, q, p.Workspace, f.ID, "revoked by "+string(p.ID))
 		return err
 	})
+	if err == nil && len(revoked) > 0 {
+		accessuse.Count(ctx)
+	}
+	return err
 }
 
 // ListAgents implements core.TokenAdmin.
@@ -384,7 +390,8 @@ func (s *Service) GetSession(ctx context.Context, p core.Principal, id core.Sess
 // CloseSession implements core.TokenAdmin. Closing narrows, so a session (or token) in the lineage suffices. It closes the
 // sessions this one went on in too: whoever names an app's earlier session means to end its access, not a part of it.
 func (s *Service) CloseSession(ctx context.Context, p core.Principal, id core.SessionID) error {
-	return s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
+	ended := false
+	err := s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
 		ws, err := s.visibleSession(ctx, q, c, id)
 		if err != nil {
 			return err
@@ -401,6 +408,7 @@ func (s *Service) CloseSession(ctx context.Context, p core.Principal, id core.Se
 			case err != nil:
 				return kelso.Wrap(problem.Internal, err, "")
 			default:
+				ended = true
 				if err := s.appendAudit(ctx, q, p.Workspace, "session.closed", map[string]any{"session": closed.ID, "by": string(p.ID)}); err != nil {
 					return err
 				}
@@ -409,4 +417,8 @@ func (s *Service) CloseSession(ctx context.Context, p core.Principal, id core.Se
 		}
 		return nil
 	})
+	if err == nil && ended {
+		accessuse.Count(ctx)
+	}
+	return err
 }

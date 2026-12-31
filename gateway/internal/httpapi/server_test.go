@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -634,7 +635,11 @@ func TestOAuthBackChannelSkipsTheClientHeader(t *testing.T) {
 // requester's wait still finds it (it is stored before the approval turns executed), and another principal's wait on
 // the same approval sees the status, never the result.
 func TestApprovedResultsGoToTheRequesterOnly(t *testing.T) {
-	w := newWorld(t, func(cfg *httpapi.Config) { cfg.Executor = func(fn func()) { go fn() } })
+	var uses atomic.Int32
+	w := newWorld(t, func(cfg *httpapi.Config) {
+		cfg.Executor = func(fn func()) { go fn() }
+		cfg.Used = func(context.Context, core.Principal) { uses.Add(1) }
+	})
 	w.router.Func = okComment
 	me := w.principal()
 	r := w.send(me, http.MethodPost, "/v1/connections/work-github/ops/github.issue.comment.create",
@@ -652,6 +657,7 @@ func TestApprovedResultsGoToTheRequesterOnly(t *testing.T) {
 	other := me
 	other.ID = core.PrincipalID(ids.New(ids.PrefixUser))
 	other.Chain = core.Chain{IDs: []core.PrincipalID{me.Chain.Root(), other.ID}}
+	uses.Store(0)
 	var wt gen.ApprovalWait
 	if r = w.send(other, http.MethodGet, "/v1/approvals/"+id+"/wait?timeout=5", nil); r.code == http.StatusOK {
 		r.json(&wt)
@@ -659,11 +665,17 @@ func TestApprovedResultsGoToTheRequesterOnly(t *testing.T) {
 			t.Fatalf("another principal took the result: %s", r.body)
 		}
 	}
+	if uses.Load() != 0 {
+		t.Fatal("a wait that hands out a status is use")
+	}
 	r = w.send(me, http.MethodGet, "/v1/approvals/"+id+"/wait?timeout=5", nil)
 	wt = gen.ApprovalWait{}
 	r.json(&wt)
 	if r.code != http.StatusOK || wt.Approval.Status != gen.ApprovalStatusExecuted || wt.Result == nil {
 		t.Fatalf("requester's wait: %d %s", r.code, r.body)
+	}
+	if n := uses.Load(); n != 1 { // what a client that only fetches results lives by
+		t.Fatalf("handing out the result was %d uses", n)
 	}
 }
 

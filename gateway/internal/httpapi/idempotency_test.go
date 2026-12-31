@@ -44,6 +44,7 @@ type idemWorld struct {
 	subs     *fakes.Subscriptions
 	fix      *team.T
 	second   *callstart.Records // another gateway's on the database
+	uses     atomic.Int32       // what httpapi.Config.Used was told
 }
 
 // approvalNow is the approval service with the outcome a test gives every approval.
@@ -120,6 +121,7 @@ func newIdemWorldOps(t *testing.T, retention time.Duration, ops ...kit.AnyOp) *i
 	}, func(cfg *httpapi.Config) {
 		w.approval.ApprovalService = cfg.Approvals
 		cfg.Idempotency, cfg.Approvals, cfg.Watches, cfg.Subscriptions = w.keys, &w.approval, w.watches, w.subs
+		cfg.Used = func(context.Context, core.Principal) { w.uses.Add(1) }
 	})
 	w.tx, w.fix = st.WithWorkspace, team.New(t, db)
 	seed := "-- +goose Up\nINSERT INTO workspaces (workspace_id, name, slug) VALUES ('" + string(w.wsp) +

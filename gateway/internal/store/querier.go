@@ -692,7 +692,8 @@ type Querier interface {
 	GetTokenFamily(ctx context.Context, workspaceID string, iD string) (TokenFamily, error)
 	// A family and its ancestors, leaf first (hop 0), each with the status of its principal and of the chain root. The
 	// walk stops after 16 hops, so a corrupted parent cycle can't loop; callers fail closed when the chain doesn't end
-	// at a root family. history and manager are this side's part of the live check (37), the same in every row.
+	// at a root family. history and manager are this side's part of the live check (37), the same in every row. use_due
+	// tells whether a use would be recorded now (RecordAccessUse), so that most requests need no further statement for it.
 	GetTokenFamilyChain(ctx context.Context, workspaceID string, iD string) ([]GetTokenFamilyChainRow, error)
 	GetUser(ctx context.Context, workspaceID string, iD string) (User, error)
 	GetUserByHandle(ctx context.Context, workspaceID string, handle string) (User, error)
@@ -1074,12 +1075,19 @@ type Querier interface {
 	RaiseWorkSessionTaint(ctx context.Context, taint string, workspaceID string, iD string) (WorkSession, error)
 	// The live read taints of an owner's references.
 	ReadTaintsOf(ctx context.Context, workspaceID string, chainHash []byte, refs []string, now time.Time) ([]ReadTaintsOfRow, error)
+	// Records a use of a living access (05 The clock), by the database's clock, unless the last one is recent enough. The
+	// clock is read once the row is locked: an update that waited for the row evaluates its conditions again.
+	RecordAccessUse(ctx context.Context, workspaceID string, iD string) (int64, error)
 	// Keeps the taint of references read by or delivered to an owner (chain_hash) until @expires_at, in one statement.
 	// Within its TTL a reference's taint only rises; an expired record is replaced; a new record extends the TTL. The
 	// refs must be distinct (ON CONFLICT can't touch a row twice). Joined through the workspace row so the statement
 	// names the workspace (there is no VALUES form for arrays); a workspace row the transaction can't see writes
 	// nothing, so it touches one row per ref only when the write landed.
 	RecordReadTaints(ctx context.Context, arg RecordReadTaintsParams) (int64, error)
+	// RecordAccessUse for every access that a round of its watches uses now. A watch whose source no broker works on does
+	// nothing, and that of an agent lent by a sign-in counts for nobody (counts_for). A row that somebody holds is left to the
+	// next round: waiting for each could take longer than the round has.
+	RecordUseByWatches(ctx context.Context, workspaceID string) error
 	// A new code replaces every unused code of the same user.
 	RetireEnrolCodes(ctx context.Context, now time.Time, workspaceID string, userID string) (int64, error)
 	// Active → retiring: still usable to unwrap and verify, never to wrap or sign. retire_after NULL means "until

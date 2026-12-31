@@ -412,6 +412,8 @@ func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage)
 		App:         string(l.app()),
 		DPoP:        leaf.DpopJkt != nil,
 		Constraints: l.eff.toCore(s.now(), l.notAfter),
+		CountsFor:   core.FamilyID(leaf.CountsFor),
+		UseDue:      leaf.UseDue,
 	}
 	if leaf.AuthTime != nil {
 		p.AuthTime = *leaf.AuthTime

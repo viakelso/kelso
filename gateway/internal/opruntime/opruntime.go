@@ -44,6 +44,7 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/accessuse"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -180,7 +181,30 @@ func New(cfg Config) (*Runtime, error) {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = DefaultTimeout
 	}
+	cfg.Signer = usingSigner{of: cfg.Signer}
 	return &Runtime{cfg: cfg, limits: newLimiter(cfg.ReadRate)}, nil
+}
+
+// usingSigner tells accessuse of every order that is signed. No broker runs anything without one, so no way to a service,
+// a later one neither, can do work that isn't counted as use of its caller's access.
+type usingSigner struct{ of GrantSigner }
+
+func (s usingSigner) GrantSigner(ctx context.Context, wsp core.WorkspaceID, by core.Principal) (grant.Signer, error) {
+	sg, err := s.of.GrantSigner(ctx, wsp, by)
+	if err != nil {
+		return nil, err
+	}
+	return toldSigner{sg}, nil
+}
+
+type toldSigner struct{ grant.Signer }
+
+func (s toldSigner) Sign(ctx context.Context, message []byte) ([]byte, error) {
+	sig, err := s.Signer.Sign(ctx, message)
+	if err == nil {
+		accessuse.Signed(ctx)
+	}
+	return sig, err
 }
 
 func (r *Runtime) entry(ctx context.Context, wsp core.WorkspaceID, def core.OpDef) (catalog.Connection, catalog.Entry, error) {

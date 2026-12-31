@@ -32,7 +32,7 @@ func (s *Server) FetchFile(ctx context.Context, req gen.FetchFileRequestObject) 
 	if err != nil {
 		return nil, err
 	}
-	return fileResponse{ctx: ctx, f: s.cfg.Files, p: p, id: core.FileHandleID(req.Handle)}, nil
+	return fileResponse{ctx: ctx, f: s.cfg.Files, p: p, id: core.FileHandleID(req.Handle), used: s.cfg.Used}, nil
 }
 
 // fileResponse streams in Visit: the strict handler hands it the response writer, and a refusal before the first
@@ -42,11 +42,16 @@ type fileResponse struct {
 	f   FileFetcher
 	p   core.Principal
 	id  core.FileHandleID
+	// used is Config.Used: whether the file was handed out is known only here, after the handler.
+	used func(ctx context.Context, p core.Principal)
 }
 
 func (r fileResponse) VisitFetchFileResponse(w http.ResponseWriter) error {
 	err := r.f.Fetch(r.ctx, w, r.p, r.id)
 	var cut fileCut
+	if (err == nil || errors.As(err, &cut)) && r.used != nil {
+		r.used(r.ctx, r.p)
+	}
 	if errors.As(err, &cut) {
 		// The headers went out: cut the connection, no clean end. http.ErrAbortHandler is net/http's documented
 		// way to abort a response (the server recovers it without logging); a returned error can't undo the 200.
