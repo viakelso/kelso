@@ -147,7 +147,26 @@ func (t *Tx) putConsentRow(r consentRow) error {
 	if err != nil {
 		return err
 	}
+	t.unsummed = t.unsummed || t.s.managed
 	return t.tx.Bucket(bucketConsents).Put(consentKey(r.Con, r.Slot, r.Consumer), b)
+}
+
+// checkConsents returns ErrCorrupt unless every row has its form and no number above the newest given one.
+func (t *Tx) checkConsents(given uint64) error {
+	return t.tx.Bucket(bucketConsents).ForEach(func(k, _ []byte) error {
+		p := strings.SplitN(string(k), "\x00", 4)
+		if len(p) != 4 {
+			return fmt.Errorf("%w: consent row", ErrCorrupt)
+		}
+		r, _, err := t.consentRow(p[0], p[1], Consumer{Kind: p[2], ID: p[3]})
+		if err != nil {
+			return err
+		}
+		if r.Withdrawn == 0 || r.Withdrawn > given || r.Newest > given {
+			return fmt.Errorf("%w: the highest number is lower than a consent's", ErrCorrupt)
+		}
+		return nil
+	})
 }
 
 // noteConsents ends the withdrawal of each consumer that agreed again.
@@ -230,6 +249,7 @@ func (t *Tx) deleteConsents(con string) error {
 		keys = append(keys, slices.Clone(k))
 	}
 	for _, k := range keys {
+		t.unsummed = t.unsummed || t.s.managed
 		if err := t.tx.Bucket(bucketConsents).Delete(k); err != nil {
 			return err
 		}

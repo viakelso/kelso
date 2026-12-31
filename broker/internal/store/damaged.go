@@ -36,8 +36,8 @@ func (t *Tx) start() error {
 // isNew reports whether the store never had a key.
 func (t *Tx) isNew() bool { return t.tx.Bucket(bucketMeta).Get(keyNew) != nil }
 
-// sum is the checksum of the numbers, the key's reference and check value, the plan of a key change and the slots' rows. It
-// finds damage, not somebody who can write the file.
+// sum is the checksum of the numbers, the key's reference and check value, the plan of a key change, the slots' rows and the
+// withdrawn consents. It finds damage, not somebody who can write the file.
 func (t *Tx) sum() []byte {
 	h := sha256.New()
 	add := func(v []byte) {
@@ -53,6 +53,18 @@ func (t *Tx) sum() []byte {
 		add(m.Get(k))
 	}
 	_ = t.tx.Bucket(bucketGenerations).ForEach(func(k, v []byte) error { // fails only with its function
+		add(k)
+		add(v)
+		return nil
+	})
+	// Nothing is added for a store without any, so one from before there were consents keeps its checksum, and one that lost
+	// them, or their bucket, doesn't have it.
+	marked := false
+	_ = t.tx.Bucket(bucketConsents).ForEach(func(k, v []byte) error {
+		if !marked {
+			add(bucketConsents)
+			marked = true
+		}
 		add(k)
 		add(v)
 		return nil
@@ -111,7 +123,7 @@ func (t *Tx) check() error {
 		if m.Get(keyStoreKey) != nil || m.Get(keyKeyCheck) != nil || replaced != 0 {
 			return bad("a new store with a key")
 		}
-		for _, b := range [][]byte{bucketCreds, bucketGenerations, bucketRecords, bucketIDs} {
+		for _, b := range [][]byte{bucketCreds, bucketGenerations, bucketRecords, bucketIDs, bucketConsents} {
 			if k, _ := t.tx.Bucket(b).Cursor().First(); k != nil {
 				return bad("a new store with " + string(b))
 			}
@@ -140,6 +152,9 @@ func (t *Tx) check() error {
 		}
 		return nil
 	}); err != nil {
+		return err
+	}
+	if err := t.checkConsents(given); err != nil {
 		return err
 	}
 	// Before the credentials: one that doesn't agree with a damaged slot would look like a damaged row alone (errRow).
