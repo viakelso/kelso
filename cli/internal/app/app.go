@@ -77,6 +77,7 @@ func Run(ctx context.Context, env Env) int {
 	}
 	inv.persistRotation()
 	if err == nil {
+		inv.noticeEndingAccesses(ctx)
 		return clierr.ExitOK
 	}
 	var ex exitStatus

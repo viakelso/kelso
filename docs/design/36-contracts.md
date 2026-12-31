@@ -189,7 +189,7 @@ must pass `api/testvectors/cli-items.json`.
 
 ## The profile directory
 
-A profile directory holds the CLI's `config.json`, `tokens.json`, `audit.json` and key, and `profile.json`
+A profile directory holds the CLI's `config.json`, `tokens.json`, `audit.json`, `notice.json` and key, and `profile.json`
 (`api/schemas/profile-dir.v1.json`): `version` 1, `name`, `kind`, a login profile's `login_id` (new at every
 `kelso login`), and for a child profile `child.parent`, `child.connections` (each connection as `config.toml` wrote it →
 the id it resolved to at the first mint) and `child.session` (`wsid`, `parent_login_id`, `created_at`). A directory

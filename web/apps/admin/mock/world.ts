@@ -460,11 +460,17 @@ export class World {
     return ch;
   }
 
+  /** endingSoon are the owner's devices, agents and apps whose access ends soon. */
+  endingSoon(): Pick<S["Me"], "ending_soon"> {
+    const held = [...this.signedIn.map((d) => ({ holder: d.id, name: d.name, access: d.access })), ...[...this.appsWorld.consents.values()].map((a) => ({ holder: a.app, name: a.name, access: a.access }))];
+    const soon = held.flatMap(({ access, ...h }) => (access?.soon ? [{ ...h, access }] : [])).sort((a, b) => Date.parse(a.access.ends_at!) - Date.parse(b.access.ends_at!));
+    return soon.length ? { ending_soon: soon } : {};
+  }
   me(sessionID: string): S["Me"] {
     const s = this.sessions.get(sessionID)!;
     // The session's member (mock/team.ts); the owner unless a test made the session another member's.
     const u = this.team.users.get(s.user);
-    return { workspace, principal: s.user, kind: "user", ...(s.user === this.user ? { handle: "owner" } : {}), display_name: u?.display_name ?? "Owner", level: "top", scopes: this.team.scopes(s.user), roles: u?.roles ?? ["owner"], use: "without_agent", session: "wss_" + sessionID.slice(0, 26), session_expires_at: iso(s.created + 12 * 3600e3), session_idle_timeout: 7200, session_idle_expires_at: iso(Date.now() + 7200e3), confirmation_method: this.identity.method(), ...(this.identity.settings.method_changed_at ? { confirmation_method_changed_at: this.identity.settings.method_changed_at } : {}) };
+    return { workspace, principal: s.user, kind: "user", ...(s.user === this.user ? { handle: "owner" } : {}), display_name: u?.display_name ?? "Owner", level: "top", scopes: this.team.scopes(s.user), roles: u?.roles ?? ["owner"], use: "without_agent", session: "wss_" + sessionID.slice(0, 26), session_expires_at: iso(s.created + 12 * 3600e3), session_idle_timeout: 7200, session_idle_expires_at: iso(Date.now() + 7200e3), confirmation_method: this.identity.method(), ...(s.user === this.user ? this.endingSoon() : {}), ...(this.identity.settings.method_changed_at ? { confirmation_method_changed_at: this.identity.settings.method_changed_at } : {}) };
   }
 
   async buildStatement(ids: string[]): Promise<S["ApprovalStatement"]> {
@@ -706,7 +712,10 @@ export function handlers(w: World) {
     const jkt = await verifyDPoP(c.req.headers.get("DPoP"), "POST", c.req.url, w.jtis, null);
     const sid = b64url.encode(rnd(24));
     w.sessions.set(sid, { user: w.user, jkt, created: Date.now() });
-    return json(me(sid), 200, { "Set-Cookie": `${sessionCookie}=${sid}; Path=/; Secure; HttpOnly; SameSite=Strict` });
+    // As the gateway's, the answer to a sign-in doesn't name the accesses that end soon.
+    const signedIn = me(sid);
+    delete signedIn.ending_soon;
+    return json(signedIn, 200, { "Set-Cookie": `${sessionCookie}=${sid}; Path=/; Secure; HttpOnly; SameSite=Strict` });
   };
   route("POST", "/v1/auth/enrol", { auth: false }, async (c) => {
     const b = B<S["WebAuthnAttestation"]>(c);

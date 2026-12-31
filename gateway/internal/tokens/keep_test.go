@@ -297,3 +297,55 @@ func TestANewLoginIsKeptLikeTheOneBefore(t *testing.T) {
 		}
 	})
 }
+
+// A person hears which of their accesses end soon, by name, from the web and from any of their devices. An agent hears nothing of
+// them, nor another person.
+func TestOnlyThePersonHearsWhichAccessesEndSoon(t *testing.T) {
+	e := setup(t)
+	_, _, dev := e.device(allScope)
+	login, k := e.ownAgent(0)
+	agent := e.mustVerify(e.mustRefreshAt(k, login.RefreshTokens["/v1"]).AccessToken, k)
+	soon := func(p core.Principal) []core.EndingAccess {
+		t.Helper()
+		out, err := e.svc.EndingSoon(e.ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := soon(dev); len(got) != 0 {
+		t.Fatalf("nothing ends soon, but: %+v", got)
+	}
+	// One made for a job of a few hours says nothing in its last ones, and one made for a day does.
+	given := func(name string, ttl time.Duration) string {
+		t.Helper()
+		a, _ := e.agent(e.web(e.owner), name)
+		if _, err := e.svc.CreateAgentLogin(e.ctx, e.web(e.owner), a.ID, core.AgentLoginRequest{TTL: ttl}); err != nil {
+			t.Fatal(err)
+		}
+		return string(a.ID)
+	}
+	given("a-job", 8*time.Hour)
+	aDay := given("a-day", 24*time.Hour)
+	storetest.PassTime(t, e.db, 7*time.Hour)
+	if got := soon(dev); len(got) != 0 {
+		t.Fatalf("a chosen end of today is news: %+v", got)
+	}
+	storetest.PassTime(t, e.db, 16*time.Hour)
+	if got := soon(dev); len(got) != 1 || got[0].Holder != aDay {
+		t.Fatalf("an hour before the end of a login for a day: %+v", got)
+	}
+	storetest.PassTime(t, e.db, 2*time.Hour)
+	e.usedBefore(agent.Family, 25*day, daySec)
+	for who, p := range map[string]core.Principal{"web": e.web(e.owner), "device": dev} {
+		got := soon(p)
+		if len(got) != 1 || got[0].Holder != string(agent.ID) || got[0].Name != login.Agent.Name || got[0].Name == "" || !got[0].End.Soon {
+			t.Errorf("%s hears %+v", who, got)
+		}
+	}
+	for who, p := range map[string]core.Principal{"the agent": agent, "another person": e.web(e.addUser("other", "member"))} {
+		if got := soon(p); len(got) != 0 {
+			t.Errorf("%s hears %+v", who, got)
+		}
+	}
+}

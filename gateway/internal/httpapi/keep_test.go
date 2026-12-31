@@ -3,8 +3,10 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +21,7 @@ type keeper struct {
 	core.DeviceAdmin
 	asked []core.Keep
 	ends  map[string]core.AccessEnd
+	fail  error
 }
 
 func (k *keeper) KeepAccess(_ context.Context, _ core.Principal, holder string, how core.Keep) (core.AccessEnd, error) {
@@ -28,6 +31,40 @@ func (k *keeper) KeepAccess(_ context.Context, _ core.Principal, holder string, 
 
 func (k *keeper) AccessEnds(context.Context, ids.WorkspaceID, core.UserID) (map[string]core.AccessEnd, error) {
 	return k.ends, nil
+}
+
+func (k *keeper) EndingSoon(_ context.Context, p core.Principal) (out []core.EndingAccess, err error) {
+	for holder, end := range k.ends {
+		if end.Soon {
+			out = append(out, core.EndingAccess{Holder: holder, Name: "Bo\x1b[31mard", End: end})
+		}
+	}
+	return out, k.fail
+}
+
+// The caller's own description names the accesses that end soon, with their names made safe to show. It still answers when they
+// can't be read, since every page and command starts with it.
+func TestMeNamesTheAccessesThatEndSoon(t *testing.T) {
+	at := time.Now().Add(48 * time.Hour).UTC().Truncate(time.Second)
+	k := &keeper{ends: map[string]core.AccessEnd{"app_x": {At: &at, UnlessUsed: true, Soon: true}, "app_y": {At: &at}}}
+	w, _ := appsWorld(t, func(c *httpapi.Config) { c.Devices = k })
+	get := func() map[string]json.RawMessage {
+		t.Helper()
+		r := w.send(w.principal(core.ScopeOpsRead), http.MethodGet, "/v1/me", nil)
+		var me map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(r.body), &me); err != nil || r.code != http.StatusOK {
+			t.Fatalf("%d %s: %v", r.code, r.body, err)
+		}
+		return me
+	}
+	var list []struct{ Holder, Name string }
+	if err := json.Unmarshal(get()["ending_soon"], &list); err != nil || len(list) != 1 || list[0].Holder != "app_x" || strings.Contains(list[0].Name, "\x1b") {
+		t.Fatalf("ending soon: %+v %v", list, err)
+	}
+	k.ends, k.fail = nil, errors.New("no database")
+	if me := get(); me["ending_soon"] != nil || me["principal"] == nil {
+		t.Fatalf("without an answer: %v", me)
+	}
 }
 
 // Keeping an access until its person ends it widens it, so it takes a step-up; one more time without use and the way back

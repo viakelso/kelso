@@ -129,6 +129,25 @@ test("an agent login is made with a passkey and shown once, as a file to import"
   await expect(page.getByTestId("signed-in").filter({ hasText: "Review bot" })).toBeVisible();
 });
 
+test("a login that is shown once doesn't wait for its end to be known", async ({ signedIn: page }) => {
+  await go(page, "/connect");
+  let answer = () => {};
+  const held = new Promise<void>((r) => (answer = r));
+  await page.route("**/v1/me/devices", async (r) => {
+    await held;
+    await r.continue();
+  });
+  await page.getByLabel("Agent name").fill("Slow answer");
+  await page.getByRole("radio", { name: /All connections you can use/ }).check();
+  await page.getByRole("button", { name: "Create login with passkey" }).click();
+  await confirmStepUp(page, "Give an agent a login");
+  const issued = page.getByTestId("agent-login");
+  await expect(issued.getByRole("button", { name: /Download kelso-agent-slow-answer.json/ })).toBeVisible();
+  await expect(issued).toContainText("The Devices page shows when it ends.");
+  answer();
+  await expect(issued).toContainText("unless it is used before");
+});
+
 test("keeping an access until its person ends it takes a confirmation, and letting it end again doesn't", async ({ signedIn: page, mockLog }) => {
   await go(page, "/devices");
   const laptop = page.locator("[data-id=dev_laptoplaptoplaptoplaptop]");
@@ -158,9 +177,9 @@ test("an agent login can be kept until its person ends it, and names no other en
   await axe(page, "connect with a kept login");
   await page.getByRole("button", { name: "Create login with passkey" }).click();
   await confirmStepUp(page, "Give an agent a login");
-  await expect(page.getByTestId("agent-login")).toContainText("Ends only when you end it");
+  await expect(page.getByTestId("agent-login")).toContainText("Ends: When you end it.");
   const { stepUps, log } = await mockLog();
-  expect(stepUps.at(-1)?.summary).toContain("Ends: only when you end it");
+  expect(stepUps.at(-1)?.summary).toContain("Ends: only when you end it, or at a maximum of this gateway");
   const sent = JSON.parse(log.find((x) => x.method === "POST" && x.path.endsWith("/login"))!.requestBody) as Record<string, unknown>;
   expect(sent.until_ended).toBe(true);
   expect(sent).not.toHaveProperty("ttl");

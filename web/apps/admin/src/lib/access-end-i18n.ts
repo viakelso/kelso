@@ -19,10 +19,20 @@ const en = {
   keepUntilEndedLabel: (name: string) => `Keep until I end it: ${name}`,
   whileUsed: "End it when unused",
   whileUsedLabel: (name: string) => `End it when unused: ${name}`,
+  keptApp: "You keep this app until you end it. That stays so when you allow this.",
+  onDevices: "The Devices page shows when it ends.",
   stepUp: "Keep an access until you end it",
+  soonTitle: "These will stop working for you soon",
+  soonBody: "Keep them, or connect them again later.",
+  moreDevices: (n: number) => (n === 1 ? "1 more device or agent" : `${n} more devices and agents`),
+  moreApps: (n: number) => (n === 1 ? "1 more app" : `${n} more apps`),
+  againAgent: "Make a new login for the agent.",
+  againApp: "Connect the app again, from the app.",
+  againDevice: "Sign in again there, with kelso login.",
+  longest: "If nobody chose this end, it is the longest this gateway allows: whoever runs it sees that with kelso-gateway admin access-limits show.",
   holder: "Access of",
   effect: "Lack of use",
-  effectValue: "no longer ends it",
+  effectValue: "no longer ends it, unless whoever runs this gateway set a maximum",
 };
 
 export const accessEndText: Record<Lang, typeof en> = { en };
