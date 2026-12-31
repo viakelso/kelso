@@ -649,7 +649,7 @@ the two lists that exist: what others see of an entry on a [personal connection]
 | Part of the log | Members that stay |
 |---|---|
 | Every entry | version, kind, event, time, workspace, connection id, connector, for whom it ran ([consumer](40-oauth-app-use.md#the-consumer)) |
-| Who | ids of the chain's root and leaf and its hash; session, client id, the id of an [app](35-client-approvals.md#audit) |
+| Who | ids of the chain's root and leaf and its hash; session, client id, the ids of an [app](35-client-approvals.md#audit) and of a [broker pool](37-managed-workspaces.md#pool-and-gateway) |
 | Call, refusal, declared read | call, op, tier, broker, approval id, the ids of grants, the hashes of signed receipts; status, outcome, `http`, `answered`, `last`; the refusal codes, the gateway's and the broker's |
 | Decision | its outcome; for an approval also who decided and with which passkey (`credential_id`) |
 | File step | direction, side, what bound its link, `unfinished` |

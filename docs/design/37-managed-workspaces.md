@@ -1163,7 +1163,35 @@ possible for later.
 
 The pool has one connection of its own to the gateway, the service `Pool` (`pool.proto`), beside the tunnel of each
 store. It carries what no store's tunnel can, because that begins with an open store. The messages and their refusals
-are fixed, and [the pool](#the-pools-host) is built. The gateway's side isn't, so no gateway takes a pool yet.
+are fixed. [The pool](#the-pools-host) is built, and so is what follows here at the gateway: pairing, enrolling, and what comes
+before a store is used. But nothing at the gateway asks a pool for a store, orders anything destroyed or removes a store yet. So
+a pool can be paired, and then holds nothing.
+
+**Pairing.** A pool will hold the accounts of many workspaces, so no workspace's admin lets one in. The gateway's operator does,
+on its host: `kelso-gateway admin broker-pools token` prints a token of its own kind, and `approve` takes the pool's id and the
+code that its host shows. The broker CA of the operator's workspace signs the pool's certificate. `revoke` ends a pool for good, and
+the tunnels of all its stores with it. It also takes back a token that no pool has used, by the id that `list` shows.
+
+**A pool can always come back.** Losing it would strand the credentials of every workspace in it. So what holds for a broker that
+was off ([06](06-broker-protocol-and-grants.md#registration)) holds for a pool: its certificate, also one that has expired, gets it a
+new one and nothing else, with no limit on how long it was off. If the answer to its first join was lost, a new token of the same
+operator's workspace lets it in again with the same two keys, without a new approval (`kelso-broker pool setup --rejoin`). A pool that
+still waits for its approval keeps the token that this is for. A revoked pool stays out, and is told so. Both ways back are in the
+audit log. Whether a renewal is late follows from the certificate that was shown, so an old copy of the folder that renews beside
+the pool is there too.
+
+Its stores come back with it, and like every broker they [follow the changes of the grant key](06-broker-protocol-and-grants.md#gateway-keys)
+that they missed. **One case has no way back yet:** a key was revoked while the store was away, or changed under a gateway from before
+that rule. The store then connects but refuses every call. A broker would join again with `--rejoin`. A store has no join, and
+`pool repin` changes only the gateway's identity.
+
+**One key, one role, within a workspace.** What a certificate is good for follows from the workspace whose CA signed it and from
+what the key is there: a pool, a store or a broker, never two of them. A key that joins as a pool and as a broker at the same moment
+is a pool: the gateway asks again whenever a broker connects or renews, and while its tunnel is open. Across workspaces
+two things are refused: a store with the key of a pool or of another store, and an ordinary broker with a pool's. Otherwise kelso
+doesn't compare: somebody can have the key of an ordinary broker let in elsewhere as a pool or a store later. Neither role lends the
+other anything. Revoking the pool doesn't end the ordinary broker, which is revoked where it was paired. A pool and its stores make keys of their own, and the
+pool's setup refuses a folder with a broker's key, also one whose join isn't finished.
 
 - **The pool's certificate is good for `Pool` only,** and a store's for its tunnel only. The pool has no rights in the
   workspace it was paired from.
@@ -1175,7 +1203,9 @@ are fixed, and [the pool](#the-pools-host) is built. The gateway's side isn't, s
 **Enrolling.** The gateway asks for a workspace's store. The pool answers with an offer: a random enrolment id, the store's
 public keys, and a signature by its identity key over all of that and the connection's nonce. The gateway keeps the first
 offer. The same one again gets the same binding, so a lost answer costs nothing. Other keys, another app, another
-enrolment or a replayed signature are refused. At each connection the pool offers again, unasked, every store that has no
+enrolment or a replayed signature are refused. The store becomes a broker of its workspace, in the group `default`, or in one of its own
+(`broker-pool`) where `default` requires an [assurance](06-broker-protocol-and-grants.md#attestation): nobody attested a store. A
+broker's join token never takes the place of its enrolment. At each connection the pool offers again, unasked, every store that has no
 binding yet, and names every store that is removed.
 
 **Before a store is used,** at every connection of the pool:
@@ -1199,8 +1229,20 @@ binding yet, and names every store that is removed.
   gateway stops all of them. No tunnel connects again on its own: the pool allows it only while its connection is up.
 - A store that is removed stays removed. The pool's word for it wins over any older order, and the gateway takes it over
   also when it has forgotten that it ordered it. If a backup brings the store back, the order to remove it comes again.
+- **A workspace can't get a second store yet.** Its admin may revoke the store like any broker, and the operator may revoke the
+  pool. Each is final, and the gateway then refuses to ask for a store again. A store's file can also be lost. The gateway doesn't
+  know that: for it the store is still there, and asking again changes nothing.
+- **What has to come before any workspace is given a store:** a new store after the old one is gone, in which the accounts are
+  connected again, while the old one stays out; and a way for a store to trust the gateway's keys again after one was revoked while
+  it was away.
 - An ordinary workspace's store hears the highest number but no order, and refuses one. The gateway doesn't order it removed
   either.
+
+**At the gateway** the records of the pools, their epochs and whose stores they hold are on the identity side of the database
+([29](29-workspaces-and-teams.md#the-identity-schema)), since a pool belongs to no workspace. The numbers, the orders and the
+permit are among the workspace's own tables ([11](11-data-model-and-keys.md)). No transaction spans both, so everything that
+decides on a permit is on the workspace's side, and the permit counts only while its epoch is the pool's present one. A step that
+fails between the two sides is done again, by the running gateway or when the pool offers the store at its next connection.
 
 **Everything has a limit** (`pkg/poolwire`). Both sides refuse a frame over 512 KiB before they decode it, compressed or
 not. One list, in however many parts, has at most 4 MiB, and that is also the most either side keeps for one store. Only
@@ -1245,6 +1287,13 @@ the other way round:
 - **What keeps a store closed is said in `pool status`.** The host can then put the right file back, go on without what the
   missing keys opened (`pool store accept`), remove one damaged credential (`pool store remove-credential`), or take in a
   store that an older register doesn't know, or takes for a new one (`pool store adopt`). None of these is offered to the gateway.
+- **A store that such a register takes for a new one can itself be lost,** with only its keys left, or its file can be half
+  written. Then it isn't taken in. The host puts the right file back, or gives up what it held (`pool store reset`): the same
+  enrolment gets an empty store, and the old keys are destroyed when that store makes its own. If the identity in the store's folder
+  is missing too, nothing can go on as that enrolment: it is dropped, and the keys are destroyed at once. No file goes without this
+  command.
+- **A damaged file is one store's trouble.** The pool looks at a store's file before it opens it, because a missing page would
+  end the process and with it every store.
 - **An enrolment that the gateway doesn't want is dropped only if its store was never used.** The register alone can't tell, because
   it may be older than the store. So the pool looks at the store's file and its keys first. A store that was used, or that can't be
   read, stays closed with everything it has until the host decides.

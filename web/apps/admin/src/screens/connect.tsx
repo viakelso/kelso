@@ -172,7 +172,7 @@ const ttls = [
 const defaultScopes = ["ops:read", "ops:write", "catalog:read", "approvals:wait"];
 const optionalScopes = ["http:raw", "graphql:raw", "events:read", "events:watch", "content:release"];
 
-type Issued = { name: string; file: string; fileName: string; expires: string; scopes: string[]; connections: string; resources: string };
+type Issued = { name: string; file: string; fileName: string; expires?: string | undefined; scopes: string[]; connections: string; resources: string };
 
 function AgentLogin({ identity }: { identity: string | undefined }) {
   const { api } = useSession();
@@ -320,7 +320,7 @@ function IssuedLogin({ issued, onDone }: { issued: Issued; onDone: () => void })
       <CardHeader>
         <CardTitle>Login for {issued.name}</CardTitle>
         <CardDescription>
-          Ends {when(issued.expires)}. Connections: {issued.connections}. Scopes: {issued.scopes.join(" ")}.
+          {issued.expires ? `Ends ${when(issued.expires)}. ` : ""}Connections: {issued.connections}. Scopes: {issued.scopes.join(" ")}.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">

@@ -10,11 +10,11 @@
 -- name: InsertTokenFamily :one
 INSERT INTO token_families (
   workspace_id, id, principal_id, parent_family_id, root_principal_id, level, scopes, constraints, wsid, dpop_jkt,
-  client_id, depth, not_after, auth_time, refreshable, resource, app_id)
+  client_id, depth, not_after, auth_time, refreshable, resource, app_id, idle_lifted)
 VALUES (
   @workspace_id, @id, @principal_id, sqlc.narg(parent_family_id), @root_principal_id, @level, @scopes, @constraints,
   sqlc.narg(wsid), sqlc.narg(dpop_jkt), sqlc.narg(client_id), @depth, @not_after, sqlc.narg(auth_time),
-  @refreshable, sqlc.narg(resource), sqlc.narg(app_id))
+  @refreshable, sqlc.narg(resource), sqlc.narg(app_id), @idle_lifted)
 RETURNING coalesce(extract(epoch FROM nullif(kelso_family_end(token_families,
   (SELECT w FROM workspaces w WHERE w.workspace_id = @workspace_id), true), 'infinity')), 0)::bigint AS access_end,
           clock_timestamp()::timestamptz AS now;
@@ -490,6 +490,43 @@ FOR NO KEY UPDATE OF w;
 UPDATE workspaces SET access_idle_default_s = sqlc.narg(idle_default_s), access_idle_max_s = sqlc.narg(idle_max_s),
   access_age_max_s = sqlc.narg(age_max_s), access_limits_asked = @asked
 WHERE workspace_id = @workspace_id;
+
+-- name: ListLivingAccesses :many
+-- The accesses a user gave that still live: who holds each, when it ends if nothing more happens and by what (05 The clock). Times
+-- in seconds since 1970, and 0 where there is none.
+SELECT f.id, f.principal_id, coalesce(f.app_id, '')::text AS app_id, f.idle_lifted,
+       coalesce(extract(epoch FROM nullif(kelso_family_end(f, w, true), 'infinity')), 0)::bigint AS ends_at,
+       coalesce(extract(epoch FROM kelso_fixed_end(f, w)), 0)::bigint AS fixed_end,
+       coalesce(kelso_idle_s(f, w), 0)::bigint AS idle_s,
+       extract(epoch FROM f.created_at)::bigint AS given_at, extract(epoch FROM clock_timestamp())::bigint AS now
+FROM token_families f
+JOIN workspaces w ON w.workspace_id = f.workspace_id
+WHERE f.workspace_id = @workspace_id AND f.root_principal_id = @root_principal_id AND f.parent_family_id IS NULL AND f.refreshable
+  AND f.revoked_at IS NULL AND kelso_family_end(f, w, true) > clock_timestamp()
+ORDER BY f.id
+LIMIT 2000;
+
+-- name: LockLivingAccesses :many
+-- The living accesses that a user gave to a holder: a device, an agent or an app.
+SELECT f.id FROM token_families f
+JOIN workspaces w ON w.workspace_id = f.workspace_id
+WHERE f.workspace_id = @workspace_id AND f.root_principal_id = @root_principal_id AND f.parent_family_id IS NULL AND f.refreshable
+  AND f.revoked_at IS NULL AND kelso_family_end(f, w, true) > clock_timestamp()
+  AND CASE WHEN f.app_id IS NULL THEN f.principal_id = @holder::text ELSE f.app_id = @holder::text END
+ORDER BY f.id
+FOR NO KEY UPDATE OF f;
+
+-- name: LiftIdleLimit :exec
+-- Whether the default limit without use ends these accesses, with what was exchanged from them or lent.
+UPDATE token_families SET idle_lifted = @lifted
+WHERE workspace_id = @workspace_id AND counts_for = ANY(@ids::text[]) AND revoked_at IS NULL;
+
+-- name: UseAccesses :exec
+-- Counts as a use now of accesses that LockLivingAccesses found, however recent the last one is: their person asked for it. It
+-- doesn't ask again whether they live: one whose default limit was just put back may be long over by its last use.
+UPDATE token_families f SET last_used_at = clock_timestamp(), use_lag_s = kelso_use_lag(f, w)
+FROM workspaces w
+WHERE f.workspace_id = @workspace_id AND f.id = ANY(@ids::text[]) AND w.workspace_id = f.workspace_id;
 
 -- name: CountLivingAccesses :one
 SELECT count(*) FROM token_families f

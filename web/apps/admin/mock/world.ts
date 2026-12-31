@@ -1539,7 +1539,7 @@ export function handlers(w: World) {
     for (const r of res) refresh_tokens[r === "api" ? "/v1" : "/mcp"] = "kelso_rt_" + b64url.encode(rnd(24));
     const expires_at = iso(Date.now() + ms);
     w.signedIn.push({ id: a.id, kind: "agent", name: a.name, parent: w.user, created_at: a.created_at, last_used_at: a.created_at, level: "standard", scopes, ...reach, ...(picked ? { connection_labels: Object.fromEntries(picked.map((x) => [x.id, x.label])) } : {}), expires_at, families: res.length });
-    return { agent: a, scopes, ...reach, session: id("wss_"), expires_at, refresh_tokens };
+    return { agent: a, scopes, ...reach, session: id("wss_"), expires_at, until_ended: false, refresh_tokens };
   });
   route("DELETE", "/v1/agents/{agent}", { status: 204 }, (c) => {
     if (!w.agents.delete(c.params.agent!)) throw new MockError(404, "not_found");

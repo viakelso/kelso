@@ -53,6 +53,12 @@ func checkPoolFolder(dir string, wantPool bool) error {
 	if cfg, err := loadConfig(dir); err == nil {
 		isPool, isBroker = isPool || cfg.Pool, isBroker || !cfg.Pool
 	}
+	if p, ok := loadPendingJoin(dir); ok { // the gateway may know the key already
+		isPool, isBroker = isPool || p.Pool, isBroker || !p.Pool
+	}
+	if !isPool && exists(filepath.Join(dir, identityFile)) && !exists(filepath.Join(dir, limitsFile)) {
+		isBroker = true // whose key it is isn't said, and a pool takes no broker's
+	}
 	switch {
 	case exists(filepath.Join(dir, storeEnrolment)):
 		return errPoolStore
@@ -361,6 +367,7 @@ var poolHandlers = map[string]poolHandler{
 	"pool.limits":            {run: poolLimits},
 	"pool.accept":            {run: poolAccept, daemon: true},
 	"pool.adopt":             {run: poolAdopt, daemon: true},
+	"pool.reset":             {run: poolReset, daemon: true},
 	"pool.remove-credential": {run: poolRemoveCredential, daemon: true},
 	"pool.repin":             {run: poolRepin},
 }
@@ -558,6 +565,17 @@ func poolAdopt(ctx context.Context, h *poolHost, raw json.RawMessage) (any, erro
 	return "the store of " + in.Workspace + " is this pool's again (see kelso-broker pool status)", nil
 }
 
+func poolReset(ctx context.Context, h *poolHost, raw json.RawMessage) (any, error) {
+	var in poolStoreArgs
+	if err := decode(raw, &in); err != nil {
+		return nil, err
+	}
+	if err := h.pool.Reset(ctx, in.Workspace); err != nil {
+		return nil, err
+	}
+	return "the store of " + in.Workspace + " begins anew once the gateway confirms it, without what it held (see kelso-broker pool status)", nil
+}
+
 func poolRemoveCredential(ctx context.Context, h *poolHost, raw json.RawMessage) (any, error) {
 	var in poolStoreArgs
 	if err := decode(raw, &in); err != nil {
@@ -608,6 +626,8 @@ One process that holds the stores of many workspaces. Its folder is its own: a b
   store accept WORKSPACE                     go on with a store whose file and keys come from different backups
   store adopt WORKSPACE                      take in a store that the pool's register, from an older backup,
                                              doesn't know or takes for a new one
+  store reset WORKSPACE                      begin a store anew that such a register takes for a new one and that is
+                                             lost or damaged: what it held is given up for good
   store remove-credential WORKSPACE --connection ID [--slot S]     remove a damaged credential
   repin --gateway-identity kelso-gw:…        trust another gateway identity, for the pool and all its stores
 
@@ -701,7 +721,7 @@ func poolCommand(ctx context.Context, dir string, args []string, e *env) error {
 			in.PerStoreMiB = per
 		}
 		return call("pool.limits", in)
-	case "store accept", "store adopt":
+	case "store accept", "store adopt", "store reset":
 		workspace, err := parse(fs, rest, true)
 		if err != nil {
 			return err

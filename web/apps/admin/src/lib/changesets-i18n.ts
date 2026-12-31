@@ -77,12 +77,19 @@ const en = {
   undoTitle: "Undo these changes?",
   undoBody: "Connections they renamed get their names back, the policy goes back to the version before them (to the default settings, if there was none), connections they created are disabled and join tokens they made stop working. Changes marked \"undo by hand\" stay as they are.",
   undoWithPasskey: "Undo with passkey",
+  othersTitle: "Others changed the policy while setup mode was on",
+  othersBody: "Undo all goes back to the policy from before setup mode, so it would undo these changes too:",
+  othersChange: (version: number, at: string) => `policy version ${version}, ${at}`,
+  othersDiff: (version: number) => `What policy version ${version} changed`,
+  undoOthers: "Undo these too, with passkey",
+  leaveIt: "Leave everything as it is",
   undone: "Undone.",
   undonePartly: "Undo all undid what it could. The changes still marked applied, undo by hand or failed are as they were: check them and undo them by hand.",
   undoKind: { policy: "rolls back", disable_connection: "disabled on undo", revoke_join_token: "revoked on undo", rename_back: "renamed back on undo", manual: "undo by hand" } as Record<Schemas["ChangeSetItem"]["undo"], string>,
   stepUp: {
     confirm: "Apply these changes",
     undo: "Undo these changes",
+    undoOthers: "Also undoes",
     agentTitle: (who: string) => `Title, in ${who}'s words (not checked)`,
     set: "Change set",
     summary: "What kelso checked",
@@ -148,6 +155,7 @@ export function stepUpChange(t: ChangeSetsText, s: ChangeSet, action: "confirm" 
     lines: [
       titleLine,
       { label: t.stepUp.summary, value: s.summary },
+      ...(action === "undo" ? (s.policy_changes_by_others ?? []).map((c) => ({ label: t.stepUp.undoOthers, value: `${c.name || c.by}: ${t.othersChange(c.version, c.at)}` })) : []),
       ...s.items.flatMap((it) => [
         { label: t.stepUp.change(it.index + 1), value: it.diff.summary },
         ...(it.diff.lines ?? []).filter((l) => l.op !== " ").map((l) => ({ label: l.op === "+" ? t.stepUp.added(it.index + 1) : t.stepUp.removed(it.index + 1), value: l.text, code: true })),

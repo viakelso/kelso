@@ -33,9 +33,11 @@ type hostJoinToken struct {
 }
 
 // command is the `kelso-broker join` line for the token.
-func (t hostJoinToken) command() string {
-	return fmt.Sprintf("kelso-broker join --gateway %s --token %s --gateway-identity %s --trust-bundle-hash %s",
-		t.Gateway, t.Token, gatewayid.Fingerprint(t.GID), base64.RawURLEncoding.EncodeToString(t.TrustBundleHash))
+func (t hostJoinToken) command() string { return t.commandOf("join") }
+
+func (t hostJoinToken) commandOf(name string) string {
+	return fmt.Sprintf("kelso-broker %s --gateway %s --token %s --gateway-identity %s --trust-bundle-hash %s",
+		name, t.Gateway, t.Token, gatewayid.Fingerprint(t.GID), base64.RawURLEncoding.EncodeToString(t.TrustBundleHash))
 }
 
 // print writes the token for the operator: the join command to copy, with the token's group and expiry.

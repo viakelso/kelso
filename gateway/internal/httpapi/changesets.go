@@ -148,8 +148,53 @@ func (s *Server) GetChangeSet(ctx context.Context, req gen.GetChangeSetRequestOb
 	if err != nil {
 		return nil, err
 	}
+	if p, err := principal(ctx); err == nil && isAdmin(p) {
+		s.showOthersPolicy(ctx, v.PolicyByOthers)
+	}
 	g, err := genChangeSet(v)
 	return gen.GetChangeSet200JSONResponse(g), err
+}
+
+// showOthersPolicy fills in what each change did to the policy. One that can't be worked out in time stays without: who
+// made it, when and which version are there all the same.
+func (s *Server) showOthersPolicy(ctx context.Context, changes []changeset.PolicyChange) {
+	ctx, cancel := context.WithTimeout(ctx, s.diffTimeout())
+	defer cancel()
+	for i, c := range changes {
+		var before json.RawMessage
+		if c.Previous > 0 {
+			v, err := s.cfg.PolicyStore.Get(ctx, s.cfg.Workspace, c.Previous)
+			if err != nil {
+				continue
+			}
+			before = v.Document
+		}
+		after, err := s.cfg.PolicyStore.Get(ctx, s.cfg.Workspace, c.Version)
+		if err != nil {
+			continue
+		}
+		if lines, err := policyDiff(ctx, before, after.Document); err == nil {
+			changes[i].Lines = lines
+		}
+	}
+}
+
+// othersPolicy says who else changed the policy during a setup mode, for the refusal of an undo that would undo it too.
+func othersPolicy(changes []changeset.PolicyChange) string {
+	const most = 5
+	var said []string
+	for i, c := range changes {
+		if i == most {
+			said = append(said, strconv.Itoa(len(changes)-most)+" more")
+			break
+		}
+		who := c.By
+		if c.Name != "" {
+			who = strconv.Quote(c.Name) + " (" + c.By + ")"
+		}
+		said = append(said, who+" activated version "+strconv.Itoa(c.Version)+" at "+c.At.Format(time.RFC3339))
+	}
+	return strings.Join(said, "; ")
 }
 
 func (s *Server) visibleSet(ctx context.Context, id string) (changeset.View, error) {
@@ -1233,12 +1278,6 @@ func (w *recorder) Write(b []byte) (int, error) {
 	return w.body.Write(b)
 }
 
-// movesPolicy reports an item whose undo moves the policy: a policy item (rolled back), or a rename (the rename moved
-// the policy to the new label).
-func movesPolicy(it changeset.Item) bool {
-	return it.Undo == changeset.UndoPolicy || it.Undo == changeset.UndoRenameBack
-}
-
 // policyBefore is what an undo's policy rollback goes back to: the version before the set, or, when the set wrote the
 // workspace's first one, the source of the defaults the workspace had until then. Zero when there is nothing to roll back.
 type policyBefore struct{ version, defaults string }
@@ -1305,14 +1344,14 @@ func withPolicyItems(v changeset.View, only []int) []int {
 		return only
 	}
 	policy := slices.ContainsFunc(only, func(k int) bool {
-		return k >= 0 && k < len(v.Items) && movesPolicy(v.Items[k])
+		return k >= 0 && k < len(v.Items) && v.Items[k].MovesPolicy()
 	})
 	if !policy {
 		return only
 	}
 	out := slices.Clone(only)
 	for _, it := range v.Items {
-		if movesPolicy(it) && it.Status == changeset.ItemApplied && !slices.Contains(out, it.Index) {
+		if it.MovesPolicy() && it.Status == changeset.ItemApplied && !slices.Contains(out, it.Index) {
 			out = append(out, it.Index)
 		}
 	}
@@ -1394,7 +1433,7 @@ func (s *Server) UndoChangeSet(ctx context.Context, req gen.UndoChangeSetRequest
 	if err != nil {
 		return nil, err
 	}
-	policy := slices.ContainsFunc(items, movesPolicy)
+	policy := slices.ContainsFunc(items, changeset.Item.MovesPolicy)
 	var before policyBefore
 	var expected *core.PolicyExpected
 	if policy {
@@ -1405,6 +1444,10 @@ func (s *Server) UndoChangeSet(ctx context.Context, req gen.UndoChangeSetRequest
 		expected = &core.PolicyExpected{ETag: etag}
 		if v.PolicyAfter != "" && now != v.PolicyAfter {
 			return nil, kelso.New(problem.ChangeSetStale, "the policy changed since the set was applied; roll it back by hand")
+		}
+		if len(v.PolicyByOthers) > 0 && (req.Body == nil || req.Body.UndoOthers == nil || !*req.Body.UndoOthers) {
+			return nil, kelso.New(problem.ChangeSetStale, "nothing was undone: others changed the policy during the setup mode, and the "+
+				"undo goes back to the policy from before it: "+othersPolicy(v.PolicyByOthers)+". To undo that too, ask for it (undo_others)")
 		}
 		if before, err = s.policyBeforeSet(v, now); err != nil {
 			return nil, err

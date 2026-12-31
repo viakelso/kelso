@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"viakelso.com/kelso/cli/internal/fakegw/gen"
 	kelso "viakelso.com/kelso/sdk/go"
@@ -256,4 +257,64 @@ func (g *Gateway) RevokeSignedInDevice(ctx context.Context, req gen.RevokeSigned
 		return gen.RevokeSignedInDevicedefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, ""), StatusCode: 404}, nil
 	}
 	return gen.RevokeSignedInDevice204Response{}, nil
+}
+
+// keep changes the access of a signed-in device or agent, as the gateway: the top level only.
+func (g *Gateway) keep(ctx context.Context, holder string, untilEnded *bool) (gen.AccessEnd, *gen.Problem, int) {
+	if top, _ := ctx.Value(topKey{}).(bool); !top {
+		p := Prob("insufficient_scope", 403, "")
+		return gen.AccessEnd{}, &p, 403
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for i, d := range g.SignedIn {
+		if d.Id != holder || d.Access == nil {
+			continue
+		}
+		end := gen.AccessEnd{UntilEnded: d.Access.UntilEnded}
+		if untilEnded != nil {
+			end.UntilEnded = *untilEnded
+		}
+		if !end.UntilEnded {
+			at := g.now().Add(30 * 24 * time.Hour)
+			end.EndsAt, end.UnlessUsed = &at, true
+		}
+		g.SignedIn[i].Access = &end
+		return end, nil, 0
+	}
+	p := Prob("not_found", 404, "")
+	return gen.AccessEnd{}, &p, 404
+}
+
+// KeepAccess counts as a use of an access now.
+func (g *Gateway) KeepAccess(ctx context.Context, req gen.KeepAccessRequestObject) (gen.KeepAccessResponseObject, error) {
+	end, p, status := g.keep(ctx, req.Holder, nil)
+	if p != nil {
+		return gen.KeepAccessdefaultApplicationProblemPlusJSONResponse{Body: *p, StatusCode: status}, nil
+	}
+	return gen.KeepAccess200JSONResponse(end), nil
+}
+
+// KeepAccessUntilEnded keeps an access until its person ends it.
+func (g *Gateway) KeepAccessUntilEnded(ctx context.Context, req gen.KeepAccessUntilEndedRequestObject) (gen.KeepAccessUntilEndedResponseObject, error) {
+	if !g.checkStepUp(req.Params.KelsoStepUp, kelso.StepUpRequest{Method: "PUT", Route: "/v1/me/accesses/{holder}/until_ended",
+		Params: map[string]string{"holder": req.Holder}}) {
+		return gen.KeepAccessUntilEndeddefaultApplicationProblemPlusJSONResponse{Body: Prob("step_up_required", 401, ""), StatusCode: 401}, nil
+	}
+	yes := true
+	end, p, status := g.keep(ctx, req.Holder, &yes)
+	if p != nil {
+		return gen.KeepAccessUntilEndeddefaultApplicationProblemPlusJSONResponse{Body: *p, StatusCode: status}, nil
+	}
+	return gen.KeepAccessUntilEnded200JSONResponse(end), nil
+}
+
+// KeepAccessWhileUsed lets an access end again when it isn't used.
+func (g *Gateway) KeepAccessWhileUsed(ctx context.Context, req gen.KeepAccessWhileUsedRequestObject) (gen.KeepAccessWhileUsedResponseObject, error) {
+	no := false
+	end, p, status := g.keep(ctx, req.Holder, &no)
+	if p != nil {
+		return gen.KeepAccessWhileUseddefaultApplicationProblemPlusJSONResponse{Body: *p, StatusCode: status}, nil
+	}
+	return gen.KeepAccessWhileUsed200JSONResponse(end), nil
 }

@@ -334,15 +334,16 @@ func (t *trust) openCA(ctx context.Context, wsp core.WorkspaceID, r store.Broker
 	return &ca{cert: cert, key: key}, nil
 }
 
+// validCSR reports whether the CSR is signed by the broker's identity key and names the broker.
+func validCSR(csrDER []byte, brk core.BrokerID, identityPub ed25519.PublicKey) bool {
+	csr, err := x509.ParseCertificateRequest(csrDER)
+	return err == nil && ownsIdentity(csrDER, identityPub) && csr.Subject.CommonName == string(brk)
+}
+
 // issue signs a broker client certificate for a CSR whose key is the broker's identity key: CN is the broker id,
 // the key Ed25519, the usage client authentication only.
 func (c *ca) issue(csrDER []byte, brk core.BrokerID, identityPub ed25519.PublicKey, now time.Time, life time.Duration) ([]byte, time.Time, error) {
-	csr, err := x509.ParseCertificateRequest(csrDER)
-	if err != nil || csr.CheckSignature() != nil {
-		return nil, time.Time{}, kelso.New(problem.InvalidInput, "csr")
-	}
-	pub, ok := csr.PublicKey.(ed25519.PublicKey)
-	if !ok || !pub.Equal(identityPub) || csr.Subject.CommonName != string(brk) {
+	if !validCSR(csrDER, brk, identityPub) {
 		return nil, time.Time{}, kelso.New(problem.InvalidInput, "csr")
 	}
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
@@ -356,7 +357,7 @@ func (c *ca) issue(csrDER []byte, brk core.BrokerID, identityPub ed25519.PublicK
 	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: serial,
 		Subject: pkix.Name{CommonName: string(brk)}, NotBefore: now.Add(-time.Minute), NotAfter: notAfter,
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}},
-		c.cert, pub, c.key)
+		c.cert, identityPub, c.key)
 	if err != nil {
 		return nil, time.Time{}, kelso.Wrap(problem.Internal, err, "")
 	}

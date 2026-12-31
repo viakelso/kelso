@@ -747,6 +747,15 @@ func (s *Store) setActive(ctx context.Context, q *store.Queries, wsp core.Worksp
 	if err := q.PolicySetActive(ctx, string(wsp), row.ID, string(by), now); err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}
+	previous := int32(0)
+	if prevRow != nil {
+		previous = prevRow.Version
+	}
+	via, _ := core.AdminViaFrom(ctx)
+	if err := q.SetupModeLogPolicy(ctx, store.SetupModeLogPolicyParams{WorkspaceID: string(wsp), Version: row.Version,
+		Previous: previous, By: string(by), At: now, Mode: via.SetupMode}); err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
 	if keeps, err = s.keepForOthers(ctx, q, wsp, next, others, by, now); err != nil {
 		return nil, err
 	}
@@ -844,7 +853,7 @@ func (s *Store) Activate(ctx context.Context, wsp core.WorkspaceID, version int,
 		}
 		switch {
 		case found && (ifMatch == core.NoActiveVersion || (ifMatch == "" && expected != nil && expected.ETag == "")):
-			return kelso.New(problem.Conflict, "a policy version became active meanwhile")
+			return kelso.New(problem.Conflict, "a policy version became active meanwhile: reload and try again")
 		case ifMatch != "" && ifMatch != core.NoActiveVersion &&
 			(!found || subtle.ConstantTimeCompare([]byte(etag(act.Hash)), []byte(ifMatch)) != 1):
 			return kelso.New(problem.Conflict, "If-Match does not match the active policy version")

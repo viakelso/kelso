@@ -903,11 +903,11 @@ const insertTokenFamily = `-- name: InsertTokenFamily :one
 
 INSERT INTO token_families (
   workspace_id, id, principal_id, parent_family_id, root_principal_id, level, scopes, constraints, wsid, dpop_jkt,
-  client_id, depth, not_after, auth_time, refreshable, resource, app_id)
+  client_id, depth, not_after, auth_time, refreshable, resource, app_id, idle_lifted)
 VALUES (
   $1, $2, $3, $4, $5, $6, $7, $8,
   $9, $10, $11, $12, $13, $14,
-  $15, $16, $17)
+  $15, $16, $17, $18)
 RETURNING coalesce(extract(epoch FROM nullif(kelso_family_end(token_families,
   (SELECT w FROM workspaces w WHERE w.workspace_id = $1), true), 'infinity')), 0)::bigint AS access_end,
           clock_timestamp()::timestamptz AS now
@@ -931,6 +931,7 @@ type InsertTokenFamilyParams struct {
 	Refreshable     bool
 	Resource        *string
 	AppID           *string
+	IdleLifted      bool
 }
 
 type InsertTokenFamilyRow struct {
@@ -964,6 +965,7 @@ func (q *Queries) InsertTokenFamily(ctx context.Context, arg InsertTokenFamilyPa
 		arg.Refreshable,
 		arg.Resource,
 		arg.AppID,
+		arg.IdleLifted,
 	)
 	var i InsertTokenFamilyRow
 	err := row.Scan(&i.AccessEnd, &i.Now)
@@ -1027,6 +1029,17 @@ func (q *Queries) InsertWorkSession(ctx context.Context, arg InsertWorkSessionPa
 		&i.ContinuedBy,
 	)
 	return i, err
+}
+
+const liftIdleLimit = `-- name: LiftIdleLimit :exec
+UPDATE token_families SET idle_lifted = $1
+WHERE workspace_id = $2 AND counts_for = ANY($3::text[]) AND revoked_at IS NULL
+`
+
+// Whether the default limit without use ends these accesses, with what was exchanged from them or lent.
+func (q *Queries) LiftIdleLimit(ctx context.Context, lifted bool, workspaceID string, ids []string) error {
+	_, err := q.db.Exec(ctx, liftIdleLimit, lifted, workspaceID, ids)
+	return err
 }
 
 const listAgentsByOwner = `-- name: ListAgentsByOwner :many
@@ -1244,6 +1257,64 @@ func (q *Queries) ListLiveTokenFamiliesByRoot(ctx context.Context, workspaceID s
 			&i.TokenFamily.IdleLifted,
 			&i.TokenFamily.WithAccess,
 			&i.EndsAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLivingAccesses = `-- name: ListLivingAccesses :many
+SELECT f.id, f.principal_id, coalesce(f.app_id, '')::text AS app_id, f.idle_lifted,
+       coalesce(extract(epoch FROM nullif(kelso_family_end(f, w, true), 'infinity')), 0)::bigint AS ends_at,
+       coalesce(extract(epoch FROM kelso_fixed_end(f, w)), 0)::bigint AS fixed_end,
+       coalesce(kelso_idle_s(f, w), 0)::bigint AS idle_s,
+       extract(epoch FROM f.created_at)::bigint AS given_at, extract(epoch FROM clock_timestamp())::bigint AS now
+FROM token_families f
+JOIN workspaces w ON w.workspace_id = f.workspace_id
+WHERE f.workspace_id = $1 AND f.root_principal_id = $2 AND f.parent_family_id IS NULL AND f.refreshable
+  AND f.revoked_at IS NULL AND kelso_family_end(f, w, true) > clock_timestamp()
+ORDER BY f.id
+LIMIT 2000
+`
+
+type ListLivingAccessesRow struct {
+	ID          string
+	PrincipalID string
+	AppID       string
+	IdleLifted  bool
+	EndsAt      int64
+	FixedEnd    int64
+	IdleS       int64
+	GivenAt     int64
+	Now         int64
+}
+
+// The accesses a user gave that still live: who holds each, when it ends if nothing more happens and by what (05 The clock). Times
+// in seconds since 1970, and 0 where there is none.
+func (q *Queries) ListLivingAccesses(ctx context.Context, workspaceID string, rootPrincipalID *string) ([]ListLivingAccessesRow, error) {
+	rows, err := q.db.Query(ctx, listLivingAccesses, workspaceID, rootPrincipalID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLivingAccessesRow{}
+	for rows.Next() {
+		var i ListLivingAccessesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PrincipalID,
+			&i.AppID,
+			&i.IdleLifted,
+			&i.EndsAt,
+			&i.FixedEnd,
+			&i.IdleS,
+			&i.GivenAt,
+			&i.Now,
 		); err != nil {
 			return nil, err
 		}
@@ -1652,6 +1723,37 @@ func (q *Queries) LockEndedAccess(ctx context.Context, workspaceID string, iD st
 	var by_ceiling bool
 	err := row.Scan(&by_ceiling)
 	return by_ceiling, err
+}
+
+const lockLivingAccesses = `-- name: LockLivingAccesses :many
+SELECT f.id FROM token_families f
+JOIN workspaces w ON w.workspace_id = f.workspace_id
+WHERE f.workspace_id = $1 AND f.root_principal_id = $2 AND f.parent_family_id IS NULL AND f.refreshable
+  AND f.revoked_at IS NULL AND kelso_family_end(f, w, true) > clock_timestamp()
+  AND CASE WHEN f.app_id IS NULL THEN f.principal_id = $3::text ELSE f.app_id = $3::text END
+ORDER BY f.id
+FOR NO KEY UPDATE OF f
+`
+
+// The living accesses that a user gave to a holder: a device, an agent or an app.
+func (q *Queries) LockLivingAccesses(ctx context.Context, workspaceID string, rootPrincipalID *string, holder string) ([]string, error) {
+	rows, err := q.db.Query(ctx, lockLivingAccesses, workspaceID, rootPrincipalID, holder)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lockPrincipalFamilies = `-- name: LockPrincipalFamilies :many
@@ -2087,6 +2189,19 @@ func (q *Queries) TouchWorkSession(ctx context.Context, now time.Time, workspace
 		iD,
 		before,
 	)
+	return err
+}
+
+const useAccesses = `-- name: UseAccesses :exec
+UPDATE token_families f SET last_used_at = clock_timestamp(), use_lag_s = kelso_use_lag(f, w)
+FROM workspaces w
+WHERE f.workspace_id = $1 AND f.id = ANY($2::text[]) AND w.workspace_id = f.workspace_id
+`
+
+// Counts as a use now of accesses that LockLivingAccesses found, however recent the last one is: their person asked for it. It
+// doesn't ask again whether they live: one whose default limit was just put back may be long over by its last use.
+func (q *Queries) UseAccesses(ctx context.Context, workspaceID string, ids []string) error {
+	_, err := q.db.Exec(ctx, useAccesses, workspaceID, ids)
 	return err
 }
 

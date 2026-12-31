@@ -200,9 +200,10 @@ sequenceDiagram
   the join command the admin copies names both: `kelso-broker join --gateway … --gateway-identity kelso-gw:… --trust-bundle-hash
   … --token …`. `RegisterResult.group_config` is the dCBOR `group-config` of `api/cddl/broker-local.cddl`:
   `{v: 1, group: "bgr_…"}`.
-- **A broker pool's token is of its own kind** (the gateway doesn't issue any yet, [37](37-managed-workspaces.md#pool-and-gateway)). A pool says
-  in `Register` that it is one (`pool`), and the approving admin sees that it will hold the accounts of many
-  workspaces. A token for a broker never lets a pool in, nor the other way round, and the refusal doesn't use it up.
+- **A broker pool's token is of its own kind** ([37](37-managed-workspaces.md#pool-and-gateway)). A pool says in `Register`
+  that it is one (`pool`). It will hold the accounts of many workspaces, so only the gateway's operator makes such a token and
+  approves the pool, both on the gateway's host (`kelso-gateway admin broker-pools`). A token for a broker never lets a pool in, nor the other way round, and the refusal doesn't use it up. A pool
+  that was off comes back as a broker does.
 - **An interrupted join resumes.** The first `Register` binds the token to the identity key, and the gateway
   refuses that identity with any other token while it is pending. So `kelso-broker join` saves the token it is
   joining with (`join-pending.json`, 0600, next to the identity) before it registers, and a later run on the same

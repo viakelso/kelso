@@ -1,0 +1,464 @@
+// Package brokerpools keeps the records of the broker pools and of the stores they hold (docs/design/37-managed-workspaces.md,
+// Broker pool). A pool holds the stores of many workspaces and has rights in none, so no workspace's admin pairs one: the
+// gateway's operator does, on its host. The records are therefore on the identity side of the database.
+//
+// The tunnel hub acts on them. It takes what brokers send, so it gets these methods and not the identity side's queries, which
+// reach the accounts and sessions too.
+package brokerpools
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/identitydb"
+	"viakelso.com/kelso/pkg/sas"
+)
+
+// The states of a pool.
+const (
+	Invited = "invited" // nobody has used its token yet
+	Pending = "pending" // the operator hasn't compared its code yet
+	Active  = "active"
+	Revoked = "revoked"
+)
+
+// The states of a workspace's store.
+const (
+	StoreWanted   = "wanted"   // the pool hasn't offered it yet
+	StoreActive   = "active"   // it is the one that was offered first, for good
+	StoreRemoving = "removing" // ordered
+	StoreRemoved  = "removed"  // the pool said that nothing is left of it
+)
+
+// Audit events. Those of a pool are in the log of its home, the workspace whose CA signs its certificate. An enrolled store is in its
+// workspace's.
+const (
+	EventToken    = "broker_pool.join_token_created"
+	EventApproved = "broker_pool.approved"
+	EventRevoked  = "broker_pool.revoked"
+	EventStore    = "broker_pool.store_enrolled"
+	// EventWithdrawn: a join token that no pool had used was taken back.
+	EventWithdrawn = "broker_pool.join_token_withdrawn"
+	// EventRenewedLate: a pool renewed its certificate after it had expired. An old copy of a pool's folder would come back so too.
+	EventRenewedLate = "broker_pool.renewed_after_expiry"
+	// EventRejoined: an active pool joined again with a new token.
+	EventRejoined = "broker_pool.rejoined"
+)
+
+// Pool and Store are the rows.
+type (
+	Pool  = identitydb.BrokerPool
+	Store = identitydb.PoolStore
+)
+
+var (
+	// ErrRefused is returned for a join token that doesn't let this key in, without a reason for whoever tried.
+	ErrRefused = errors.New("brokerpools: join token refused")
+	// ErrRevoked is returned to the key of a pool that was revoked.
+	ErrRevoked = errors.New("brokerpools: the pool is revoked")
+	// ErrKeysChanged is returned when the trust bundle isn't the one that the token names.
+	ErrKeysChanged = errors.New("brokerpools: the gateway's keys changed since the token was created")
+	// ErrNotActive is returned for a connection of a pool that isn't active.
+	ErrNotActive = errors.New("brokerpools: not an active pool")
+	// ErrUnknown is returned for a store that no pool was asked for.
+	ErrUnknown = kelso.New(problem.NotFound, "a store in a broker pool")
+	// ErrTaken is returned for a key or an enrolment that is another store's or a pool's.
+	ErrTaken = errors.New("brokerpools: the key or the enrolment is another's")
+)
+
+// Records are the pools and stores of one gateway.
+type Records struct{ db *store.Identity }
+
+// New returns the records on the identity side db.
+func New(db *store.Identity) *Records { return &Records{db: db} }
+
+// one runs a query for at most one row, in the scope of a workspace unless wsp is empty.
+func one[T any](ctx context.Context, r *Records, wsp core.WorkspaceID, query func(q *identitydb.Queries) ([]T, error)) (*T, error) {
+	var rows []T
+	run := func(q *identitydb.Queries) (err error) { rows, err = query(q); return err }
+	var err error
+	if wsp == "" {
+		err = r.db.WithIdentity(ctx, run)
+	} else {
+		err = r.db.WithIdentityFor(ctx, wsp, run)
+	}
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return &rows[0], nil
+}
+
+// audited writes an entry in the transaction of what it tells of.
+func audited(ctx context.Context, q *identitydb.Queries, wsp core.WorkspaceID, kind core.AuditKind, event string, now time.Time, fields map[string]any) error {
+	raw, err := json.Marshal(core.AuditEntry{Workspace: wsp, Kind: kind, Event: event, Time: now, Fields: fields})
+	if err != nil {
+		return err
+	}
+	_, err = q.EnqueueAuditEntry(ctx, string(wsp), raw, nil, now)
+	return err
+}
+
+// internalUnless leaves an error that is for the caller as it is.
+func internalUnless(err error) error {
+	var ke *kelso.Error
+	switch {
+	case err == nil, errors.As(err, &ke):
+		return err
+	case store.IsDeleting(err):
+		return kelso.New(problem.Conflict, "the workspace is being deleted")
+	}
+	return kelso.Wrap(problem.Internal, err, "")
+}
+
+// Invitation is a join token for a pool.
+type Invitation struct {
+	Home                        core.WorkspaceID
+	TokenID                     string
+	SecretHash, TrustBundleHash []byte
+	Expires                     time.Time
+}
+
+// Invite stores a join token.
+func (r *Records) Invite(ctx context.Context, i Invitation, now time.Time) error {
+	return r.db.WithIdentityFor(ctx, i.Home, func(q *identitydb.Queries) error {
+		if err := q.PoolInvite(ctx, identitydb.PoolInviteParams{JoinTokenID: i.TokenID, WorkspaceID: string(i.Home), SecretHash: i.SecretHash,
+			TrustBundleHash: i.TrustBundleHash, ExpiresAt: i.Expires, Now: now}); err != nil {
+			return err
+		}
+		return audited(ctx, q, i.Home, core.AuditAdmin, EventToken, now, map[string]any{"join_token": i.TokenID,
+			"expires_at": i.Expires.UTC().Format(time.RFC3339), "via": "host"})
+	})
+}
+
+// List returns every pool, the oldest first.
+func (r *Records) List(ctx context.Context) (out []Pool, err error) {
+	err = r.db.WithIdentity(ctx, func(q *identitydb.Queries) (err error) { out, err = q.PoolList(ctx); return err })
+	return out, internalUnless(err)
+}
+
+// Get returns the pool with this broker id, nil if there is none.
+func (r *Records) Get(ctx context.Context, id core.BrokerID) (*Pool, error) {
+	return one(ctx, r, "", func(q *identitydb.Queries) ([]Pool, error) { return q.PoolGet(ctx, string(id)) })
+}
+
+// Approve lets in the pool that waits under this id, if code is the one that its host shows.
+func (r *Records) Approve(ctx context.Context, id core.BrokerID, code string, now time.Time) error {
+	return r.change(ctx, id, func(q *identitydb.Queries, p Pool) error {
+		switch {
+		case p.Status == Revoked:
+			return kelso.New(problem.InvalidInput, "the pool is revoked")
+		case p.Sas == nil || !sas.Equal(*p.Sas, code):
+			return kelso.New(problem.InvalidInput, "the code isn't the one that the pool's host shows; don't approve it")
+		case p.Status == Active:
+			return nil
+		}
+		if _, err := q.PoolApprove(ctx, string(id)); err != nil {
+			return err
+		}
+		return audited(ctx, q, core.WorkspaceID(p.WorkspaceID), core.AuditAdmin, EventApproved, now, map[string]any{"pool": string(id), "via": "host"})
+	})
+}
+
+// Revoke ends a pool for good. Its connection, and the tunnels of its stores, end when the hub next looks at them.
+func (r *Records) Revoke(ctx context.Context, id core.BrokerID, now time.Time) error {
+	return r.change(ctx, id, func(q *identitydb.Queries, p Pool) error {
+		if n, err := q.PoolRevoke(ctx, string(id)); err != nil || n == 0 {
+			return err
+		}
+		return audited(ctx, q, core.WorkspaceID(p.WorkspaceID), core.AuditAdmin, EventRevoked, now, map[string]any{"pool": string(id), "via": "host"})
+	})
+}
+
+// Withdraw takes back a join token that no pool has used.
+func (r *Records) Withdraw(ctx context.Context, tokenID string, now time.Time) error {
+	return internalUnless(r.db.WithIdentity(ctx, func(q *identitydb.Queries) error {
+		rows, err := q.PoolOfToken(ctx, tokenID)
+		switch {
+		case err != nil:
+			return err
+		case len(rows) != 1:
+			return kelso.New(problem.NotFound, "a broker pool's join token")
+		case rows[0].ID != nil || rows[0].UsedAt != nil:
+			return kelso.New(problem.InvalidInput, "a pool joined with this token; revoke the pool by its own id")
+		case rows[0].Status == Revoked:
+			return nil
+		}
+		if err := q.PoolWithdraw(ctx, tokenID); err != nil {
+			return err
+		}
+		return audited(ctx, q, core.WorkspaceID(rows[0].WorkspaceID), core.AuditAdmin, EventWithdrawn, now, map[string]any{"join_token": tokenID, "via": "host"})
+	}))
+}
+
+func (r *Records) change(ctx context.Context, id core.BrokerID, fn func(q *identitydb.Queries, p Pool) error) error {
+	return internalUnless(r.db.WithIdentity(ctx, func(q *identitydb.Queries) error {
+		rows, err := q.PoolLock(ctx, string(id))
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 {
+			return kelso.New(problem.NotFound, "broker pool")
+		}
+		return fn(q, rows[0])
+	}))
+}
+
+// Registration is a pool that joins with a token.
+type Registration struct {
+	Home                        core.WorkspaceID // the workspace that the token was found by
+	TokenID                     string
+	SecretHash, TrustBundleHash []byte
+	ID                          core.BrokerID
+	IdentityPub, SealingPub     []byte
+	SAS, Version, From          string
+	Proved                      bool // the caller has the identity key
+}
+
+// Register binds the token to the first key that uses it, and returns the pool's state. The same key asks until it is approved. A
+// pool that is active already is let in with a new token of its home too, if it has the same keys: the operator approved those.
+// Without that nobody could reach what its stores hold any more, once the answer to its first join was lost.
+func (r *Records) Register(ctx context.Context, m Registration, now time.Time) (status string, err error) {
+	err = r.db.WithIdentityFor(ctx, m.Home, func(q *identitydb.Queries) error {
+		rows, err := q.PoolOfToken(ctx, m.TokenID)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 || rows[0].WorkspaceID != string(m.Home) || subtle.ConstantTimeCompare(rows[0].SecretHash, m.SecretHash) != 1 {
+			return ErrRefused
+		}
+		p := rows[0]
+		if p.ID != nil && (*p.ID != string(m.ID) || subtle.ConstantTimeCompare(p.SealingPub, m.SealingPub) != 1) {
+			return ErrRefused // bound to another registrant
+		}
+		if p.Status == Revoked {
+			if p.ID != nil {
+				return ErrRevoked
+			}
+			return ErrRefused
+		}
+		if p.UsedAt != nil || p.ID == nil && !now.Before(p.ExpiresAt) {
+			return ErrRefused
+		}
+		if subtle.ConstantTimeCompare(p.TrustBundleHash, m.TrustBundleHash) != 1 {
+			return ErrKeysChanged
+		}
+		if p.ID != nil {
+			status = p.Status
+			return nil
+		}
+		others, err := q.PoolLock(ctx, string(m.ID)) // it joined with another token
+		if err != nil {
+			return err
+		}
+		if len(others) > 0 {
+			o := others[0]
+			switch {
+			case !m.Proved || o.WorkspaceID != string(m.Home) || subtle.ConstantTimeCompare(o.SealingPub, m.SealingPub) != 1:
+				return ErrRefused
+			case o.Status == Revoked:
+				return ErrRevoked
+			case o.Status != Active: // it waits with the token that its approval is for
+				return ErrRefused
+			}
+			status = Active
+			return nil
+		}
+		status = Pending
+		return q.PoolRegister(ctx, identitydb.PoolRegisterParams{ID: string(m.ID), IdentityPub: m.IdentityPub, SealingPub: m.SealingPub,
+			Sas: m.SAS, Version: m.Version, RegisteredFrom: m.From, JoinTokenID: m.TokenID})
+	})
+	return status, err
+}
+
+// TokenUsed ends the join token with which the pool got a certificate. ErrRefused: it was used meanwhile.
+func (r *Records) TokenUsed(ctx context.Context, home core.WorkspaceID, tokenID string, id core.BrokerID, now time.Time) error {
+	return r.db.WithIdentityFor(ctx, home, func(q *identitydb.Queries) error {
+		rows, err := q.PoolOfToken(ctx, tokenID)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 || rows[0].UsedAt != nil || rows[0].Status == Revoked {
+			return ErrRefused
+		}
+		if err := q.PoolTokenUsed(ctx, now, tokenID); err != nil {
+			return err
+		}
+		if rows[0].ID != nil {
+			return nil
+		}
+		return audited(ctx, q, home, core.AuditAdmin, EventRejoined, now, map[string]any{"pool": string(id), "join_token": tokenID})
+	})
+}
+
+// CertificateIssued notes until when the pool's newest certificate is good. expired is when the one ended that it was renewed with,
+// nil if that is no news. The pool's own record doesn't decide it: an old copy of its folder may renew while the pool runs.
+func (r *Records) CertificateIssued(ctx context.Context, home core.WorkspaceID, id core.BrokerID, notAfter time.Time, expired *time.Time, now time.Time) error {
+	return r.db.WithIdentityFor(ctx, home, func(q *identitydb.Queries) error {
+		if err := q.PoolCertificateIssued(ctx, notAfter, string(id)); err != nil || expired == nil {
+			return err
+		}
+		return audited(ctx, q, home, core.AuditAdmin, EventRenewedLate, now, map[string]any{"pool": string(id),
+			"expired_at": expired.UTC().Format(time.RFC3339)})
+	})
+}
+
+// Connected begins a connection of an active pool, and returns its epoch.
+func (r *Records) Connected(ctx context.Context, id core.BrokerID, run, version string, now time.Time) (int64, error) {
+	epoch, err := one(ctx, r, "", func(q *identitydb.Queries) ([]int64, error) {
+		return q.PoolConnected(ctx, run, version, now, string(id))
+	})
+	if err == nil && epoch == nil {
+		err = ErrNotActive
+	}
+	if err != nil {
+		return 0, err
+	}
+	return *epoch, nil
+}
+
+// Look returns a pool, nil if there is none, and the stores that it is still to be asked for: those wanted, and those to be removed.
+func (r *Records) Look(ctx context.Context, id core.BrokerID) (p *Pool, open []Store, err error) {
+	err = r.db.WithIdentity(ctx, func(q *identitydb.Queries) error {
+		pools, err := q.PoolGet(ctx, string(id))
+		if err != nil || len(pools) == 0 {
+			return err
+		}
+		p = &pools[0]
+		open, err = q.PoolStoresOpen(ctx, string(id))
+		return err
+	})
+	return p, open, err
+}
+
+// Store returns the workspace's store, nil if no pool was asked for one.
+func (r *Records) Store(ctx context.Context, wsp core.WorkspaceID) (*Store, error) {
+	return one(ctx, r, wsp, func(q *identitydb.Queries) ([]Store, error) { return q.PoolStoreGet(ctx, string(wsp)) })
+}
+
+// Holds reports whether an active pool holds this store of the workspace, and the epoch of the pool's newest connection.
+func (r *Records) Holds(ctx context.Context, wsp core.WorkspaceID, broker core.BrokerID) (epoch int64, ok bool, err error) {
+	a, err := one(ctx, r, wsp, func(q *identitydb.Queries) ([]identitydb.PoolStoreAdmissionRow, error) {
+		return q.PoolStoreAdmission(ctx, string(wsp))
+	})
+	if err != nil || a == nil || a.State != StoreActive || a.PoolStatus != Active || a.BrokerID == nil || *a.BrokerID != string(broker) {
+		return 0, false, err
+	}
+	return a.Epoch, true, nil
+}
+
+// Want asks a pool for the store of a workspace that has none. app is what the workspace's own side names as the app that runs it,
+// or empty.
+func (r *Records) Want(ctx context.Context, wsp core.WorkspaceID, pool core.BrokerID, app string, now time.Time) error {
+	return internalUnless(r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		st, err := q.GetManagedStanding(ctx, string(wsp))
+		if err != nil {
+			return err
+		}
+		if st.AppID != app {
+			return core.CheckUnavailable(errors.New("brokerpools: the two sides name different apps"))
+		}
+		pools, err := q.PoolGet(ctx, string(pool))
+		if err != nil {
+			return err
+		}
+		if len(pools) != 1 || pools[0].Status != Active {
+			return kelso.New(problem.NotFound, "an active broker pool")
+		}
+		if err := q.PoolStoreWant(ctx, string(wsp), string(pool), app, now); err != nil {
+			return err
+		}
+		have, err := q.PoolStoreGet(ctx, string(wsp))
+		if err != nil {
+			return err
+		}
+		if len(have) != 1 || have[0].PoolID != string(pool) || have[0].State == StoreRemoving || have[0].State == StoreRemoved {
+			return kelso.New(problem.Conflict, "the workspace's store is another pool's, or was removed")
+		}
+		return nil
+	}))
+}
+
+// Offer is what a pool offers as a workspace's store.
+type Offer struct {
+	Workspace  core.WorkspaceID
+	Pool       core.BrokerID
+	Enrolment  string
+	Broker     core.BrokerID
+	SealingPub []byte
+}
+
+// Bind makes the offer the workspace's store, unless it is already. accept judges the offer against the row, which is locked: two
+// offers at once are judged one after the other. If it returns false, nothing is written.
+func (r *Records) Bind(ctx context.Context, o Offer, now time.Time, accept func(Store) bool) error {
+	err := r.db.WithIdentityFor(ctx, o.Workspace, func(q *identitydb.Queries) error {
+		rows, err := q.PoolStoreLock(ctx, string(o.Workspace))
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 {
+			return ErrUnknown
+		}
+		if !accept(rows[0]) || rows[0].State != StoreWanted {
+			return nil
+		}
+		if pools, err := q.PoolGet(ctx, string(o.Broker)); err != nil {
+			return err
+		} else if len(pools) > 0 {
+			return ErrTaken // a pool's key is no store's
+		}
+		if err := q.PoolStoreBind(ctx, identitydb.PoolStoreBindParams{WorkspaceID: string(o.Workspace), EnrolmentID: o.Enrolment,
+			BrokerID: string(o.Broker), SealingPub: o.SealingPub, Now: now}); err != nil {
+			return err
+		}
+		return audited(ctx, q, o.Workspace, core.AuditSystem, EventStore, now, map[string]any{"broker": string(o.Broker), "pool": string(o.Pool)})
+	})
+	if store.IsUniqueViolation(err) { // it is another workspace's store
+		return ErrTaken
+	}
+	return err
+}
+
+// Remove orders a managed workspace's store removed for good, and returns it. The store of an ordinary workspace is its host's to
+// remove.
+func (r *Records) Remove(ctx context.Context, wsp core.WorkspaceID, now time.Time) (st Store, err error) {
+	err = r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		rows, err := q.PoolStoreLock(ctx, string(wsp))
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 {
+			return ErrUnknown
+		}
+		if st = rows[0]; st.AppID == "" {
+			return kelso.New(problem.InvalidInput, "an ordinary workspace's store is removed on its host")
+		}
+		switch st.State {
+		case StoreWanted: // the pool holds nothing that counts
+			return q.PoolStoreState(ctx, StoreRemoved, now, string(wsp))
+		case StoreActive:
+			return q.PoolStoreState(ctx, StoreRemoving, now, string(wsp))
+		}
+		return nil
+	})
+	return st, internalUnless(err)
+}
+
+// Gone notes that nothing is left of the workspace's store, if is says that it is the one meant. It returns what is said.
+func (r *Records) Gone(ctx context.Context, wsp core.WorkspaceID, now time.Time, is func(Store) bool) (gone bool, err error) {
+	err = r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		rows, err := q.PoolStoreLock(ctx, string(wsp))
+		if err != nil || len(rows) != 1 || !is(rows[0]) {
+			return err
+		}
+		gone = true
+		return q.PoolStoreState(ctx, StoreRemoved, now, string(wsp))
+	})
+	return gone && err == nil, err
+}

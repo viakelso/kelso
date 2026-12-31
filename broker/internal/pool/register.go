@@ -305,8 +305,8 @@ func (r *Register) All() (out []Entry, err error) {
 	return out, err
 }
 
-// Adopt writes the enrolment of a store that is there without one, or one that is bound over a place that was only reserved: the
-// register is older than the store's folder. The limits don't count, because nothing new is taken.
+// Adopt writes the enrolment of a store that is there without one, or over a place that was only reserved, by this enrolment or by an
+// earlier one: the register is older than the store's folder. The limits don't count, because nothing new is taken.
 func (r *Register) Adopt(e Entry) error {
 	if !workspaceForm.MatchString(e.Workspace) || e.ID == "" || e.Broker == "" || e.State != Reserved && e.State != Bound ||
 		e.Ordinary != (e.App == "") || e.App != "" && !appForm.MatchString(e.App) {
@@ -319,7 +319,7 @@ func (r *Register) Adopt(e Entry) error {
 			switch {
 			case have.State >= Removing:
 				return ErrRemoved
-			case have.State != Reserved || e.State != Bound:
+			case have.State != Reserved || have.ID == e.ID && e.State != Bound:
 				return ErrConflict
 			}
 		}
