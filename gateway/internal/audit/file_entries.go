@@ -73,6 +73,14 @@ func ChainField(c core.Chain) map[string]any {
 	return m
 }
 
+// AddAccess names in f the access that a call, a refusal or an approval rested on (12 Entry shape). Without one, as for a
+// web session, f gets no member: an empty id would read like an access that can't be found.
+func AddAccess(f map[string]any, access core.FamilyID) {
+	if access != "" {
+		f["access"] = string(access)
+	}
+}
+
 func chainIDs(c core.Chain) []string {
 	out := make([]string, len(c.IDs))
 	for i, id := range c.IDs {
@@ -88,6 +96,7 @@ func WithCaller(e core.AuditEntry, p core.Principal, con core.ConnectionID, op s
 	}
 	idsOut := chainIDs(p.Chain)
 	e.Fields["chain"] = map[string]any{"root": string(p.Chain.Root()), "leaf": string(p.Chain.Leaf()), "ids": idsOut}
+	AddAccess(e.Fields, p.Access)
 	if p.Session != "" {
 		e.Fields["session"] = string(p.Session)
 	}

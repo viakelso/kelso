@@ -66,7 +66,7 @@ func (c *clientApp) token(user core.UserID, roles ...string) core.Principal {
 	id := core.PrincipalID(user)
 	return core.Principal{Workspace: c.w.wsp, ID: id, Kind: ids.KindUser, Level: core.LevelStandard, Roles: roles,
 		Scopes: []string{core.ScopeApprovalsDecide, core.ScopeOpsWrite}, Chain: core.Chain{IDs: []core.PrincipalID{id}},
-		App: string(c.app.App), ClientID: c.app.ClientID, DPoP: true, Family: core.FamilyID(ids.New(ids.PrefixFamily))}
+		App: string(c.app.App), ClientID: c.app.ClientID, DPoP: true, Access: "fam_app", Family: core.FamilyID(ids.New(ids.PrefixFamily))}
 }
 
 // inbox is the app's own token for user with approvals:read_all as well: the person's approval surface.
@@ -761,7 +761,7 @@ func TestClientRefusalAudited(t *testing.T) {
 		if e.Event != approvals.AuditClientRefused {
 			continue
 		}
-		if e.Fields["app"] != string(c.app.App) || e.Fields["decider"] != string(w.ownerID) {
+		if e.Fields["app"] != string(c.app.App) || e.Fields["decider"] != string(w.ownerID) || e.Fields["access"] != "fam_app" {
 			t.Fatalf("entry %+v", e.Fields)
 		}
 		got = append(got, e.Fields["approval"].(string)+" "+e.Fields["problem"].(string)+" "+e.Fields["reason"].(string))

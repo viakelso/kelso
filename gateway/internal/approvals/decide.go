@@ -406,9 +406,9 @@ func (s *Service) insertDecisionVia(ctx context.Context, q *store.Queries, rec r
 // without padding (audit.CredentialKey, as in passkey.registered). The decider is the human user, which the
 // evidence's who names. The call, chain, connection and op are added. A deny carries no statement or evidence.
 func decidedEntry(rec record, decider core.UserID, verdict string, st, ev, cred []byte, at time.Time) core.AuditEntry {
-	extra := map[string]any{
+	extra := rec.logged(map[string]any{
 		"call": rec.row.CallID, "chain": rec.row.Chain, "connection": string(rec.connection()), "op": rec.row.Op,
-	}
+	})
 	if rec.ctx.Floor && st != nil {
 		extra["floor"] = true // as the statement says (ADR-0027 §7); offline verification checks they agree
 	}
@@ -479,8 +479,8 @@ func (s *Service) cancel(ctx context.Context, wsp core.WorkspaceID, id core.Appr
 			return err
 		}
 		aud = rec.audience()
-		f := map[string]any{"approval": string(id), "by": by, "reason": reason, "op": rec.row.Op,
-			"connection": string(rec.connection()), "call": rec.row.CallID}
+		f := rec.logged(map[string]any{"approval": string(id), "by": by, "reason": reason, "op": rec.row.Op,
+			"connection": string(rec.connection()), "call": rec.row.CallID})
 		if app != "" {
 			f["app"] = string(app)
 		}

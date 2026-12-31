@@ -1064,6 +1064,7 @@ func (rd *reader) entry(ctx context.Context, kind core.AuditKind, event string, 
 		f["actor"] = "system"
 		f["source"] = string(rd.source.ID)
 	}
+	audit.AddAccess(f, rd.p.Access)
 	if rd.p.Session != "" {
 		f["session"] = string(rd.p.Session)
 	}

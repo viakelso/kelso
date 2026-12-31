@@ -23,7 +23,7 @@ ceiling = {
   access: "read" / "read_write",
   ops: [* op-pattern],                       ; "github.issue.get" or "github.issue.*" or "*"
   raw: tier-level, mcp: tier-level,
-  ? root_principals: [+ tstr],
+  ? root_principals: [+ tstr],               ; "usr_…", "agt_…" or "app_…"
   rate: { rps: uint, burst: uint, concurrency: uint },
   ? files: tier-level,                       ; absent = read; deny = no downloads; read = downloads; allow = downloads and, later, uploads
   ? max_file_bytes: uint,                    ; decoded bytes; absent = the manifest's files.max_bytes; at most 104857600

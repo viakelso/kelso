@@ -148,8 +148,8 @@ func (s *Service) reassign(ctx context.Context, wsp core.WorkspaceID, id core.Ap
 				return err
 			}
 			return s.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditApproval, Event: EventCancelled,
-				Time: now, Fields: map[string]any{"approval": string(id), "by": "system", "reason": string(problem.NoEligibleApprover),
-					"left": string(user), "op": rec.row.Op, "connection": string(rec.connection()), "call": rec.row.CallID}})
+				Time: now, Fields: rec.logged(map[string]any{"approval": string(id), "by": "system", "reason": string(problem.NoEligibleApprover),
+					"left": string(user), "op": rec.row.Op, "connection": string(rec.connection()), "call": rec.row.CallID})})
 		case err != nil:
 			return err
 		}
@@ -164,8 +164,8 @@ func (s *Service) reassign(ctx context.Context, wsp core.WorkspaceID, id core.Ap
 		}
 		changed = true
 		return s.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditApproval, Event: EventReassigned,
-			Time: now, Fields: map[string]any{"approval": string(id), "left": string(user), "approvers": len(users),
-				"op": rec.row.Op, "connection": string(rec.connection())}})
+			Time: now, Fields: rec.logged(map[string]any{"approval": string(id), "left": string(user), "approvers": len(users),
+				"op": rec.row.Op, "connection": string(rec.connection())})})
 	})
 	if err != nil {
 		return err
