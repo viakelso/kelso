@@ -250,6 +250,9 @@ func (r *Rule) namesOps() bool {
 	if r.Outcome == core.OutcomeAllow {
 		return false
 	}
+	if t := r.Match.Tier; len(t) > 0 && !slices.ContainsFunc(t, func(t string) bool { return t != string(core.TierOp) }) {
+		return false // an unknown request is no typed call
+	}
 	if o := r.Match.Op; o != nil {
 		return o.Known == nil && (len(o.Kind) == 0 || slices.ContainsFunc(o.Kind, func(k string) bool { return k != manifest.KindRead }))
 	}
@@ -257,6 +260,26 @@ func (r *Rule) namesOps() bool {
 }
 
 var whenOnOps = regexp.MustCompile(`\bop\s*[.\[]`)
+
+// exceptionKept is the kept rule that sets aside r, an exception (allowsUnknown) the workspace made after its owner's
+// connection asked. It has r's matchers and matches no call.
+func exceptionKept(r Rule) Rule {
+	when := "false"
+	if r.When != "" && len(r.When)+len("false && ()") <= MaxWhenBytes {
+		when = "false && (" + r.When + ")"
+	}
+	r.Match.Connection = nil
+	return Rule{Match: r.Match, When: when, Outcome: core.OutcomeDeny}
+}
+
+// setsAside reports whether k, a rule of an owner's entry, is the one kept against the workspace's exception r.
+func (k *Rule) setsAside(r *Rule) bool {
+	if !strings.HasPrefix(strings.TrimPrefix(k.ID, ownerPrefix), keptPrefix+keptException) {
+		return false
+	}
+	want := exceptionKept(*r)
+	return k.When == want.When && sameJSONAny(k.Match, want.Match)
+}
 
 // allowsUnknown reports whether r is somebody's choice that requests kelso doesn't recognise run (op.known: false).
 func (r *Rule) allowsUnknown() bool {
@@ -266,20 +289,22 @@ func (r *Rule) allowsUnknown() bool {
 // mayBeStricter reports whether d, an unknown change that unknown: allow lets through, may be an action somebody set to ask
 // or deny on this connection, by its own setting or a rule that names actions: sent as a raw request or in GraphQL it isn't
 // recognised as that action. A matching rule that allows unknown requests outweighs this, on a personal connection only for
-// what the same side set: the owner's for the owner's, the workspace's for the workspace's.
+// what the same side set: the owner's for the owner's, the workspace's for the workspace's. One of the workspace's that came
+// later than the question counts only once the owner takes it over (setsAside).
 func (p *Policy) mayBeStricter(d *core.Descriptor, matched []*compiledRule) bool {
 	owners := func(r *Rule) bool { return strings.HasPrefix(r.ID, ownerPrefix) }
+	rules := p.workspace
+	if cc := p.conns[d.Connection.Label]; cc != nil {
+		rules = slices.Concat(rules, cc.rules)
+	}
 	allowed := func(own bool) bool {
 		return slices.ContainsFunc(matched, func(r *compiledRule) bool {
-			return !r.generated && r.src.allowsUnknown() && owners(r.src) == own
+			return !r.generated && r.src.allowsUnknown() && owners(r.src) == own &&
+				(own || !slices.ContainsFunc(rules, func(k *compiledRule) bool { return k.src.setsAside(r.src) }))
 		})
 	}
 	if !allowed(false) && slices.ContainsFunc(slices.Collect(maps.Values(p.perms.Services[d.Connection.Label].Ops)), OpPermission.strict) {
 		return true
-	}
-	rules := p.workspace
-	if cc := p.conns[d.Connection.Label]; cc != nil {
-		rules = slices.Concat(rules, cc.rules)
 	}
 	return slices.ContainsFunc(rules, func(r *compiledRule) bool {
 		return r.src.namesOps() && r.mayReach(d) && !allowed(owners(r.src))

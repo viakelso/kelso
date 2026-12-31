@@ -136,6 +136,12 @@ func settingsYAML(rt *rapid.T, name string) string {
 			rules = append(rules, fmt.Sprintf("{ id: r-%s, match: { op: { id: [%s] } }, outcome: %s }", strings.ReplaceAll(id, ".", "-"), id, o))
 		}
 	}
+	if o := pick("exception", "", "", "op: { known: false }", "op: { known: false }, http: { methods: [GET] }", "op: { known: false }, http: { methods: [POST] }"); o != "" {
+		rules = append(rules, "{ id: exception, match: { "+o+" }, outcome: allow }")
+	}
+	if rapid.Bool().Draw(rt, name+" rule on typed calls") {
+		rules = append(rules, "{ id: typed, match: { tier: [op], op: { id: [github.repo.delete] } }, outcome: deny }")
+	}
 	b.WriteString("rules: [" + strings.Join(rules, ", ") + "]\n")
 	return b.String()
 }
@@ -248,7 +254,9 @@ func TestKeptSettingsAreTheStricterOfBothProperty(t *testing.T) {
 			personOnly = personOnly || now.Outcome == want.Outcome && persons(now)
 			// A kept category also holds for an op that covers one of it, where the op's own setting by name had set it aside.
 			covering := id == "github.message.reply" || id == "github.repo.archive" || id == "github.repo.edit" && (input != "none" || raw == "known")
-			if got.Outcome.Restrictiveness() < want.Outcome.Restrictiveness() || got.Outcome != want.Outcome && (!covering || !byName(trail, id)) {
+			// A wider exception in place of an older one waits for the owner too, so what the older one let run can ask.
+			excepted := raw == "POST" && strings.Contains(strings.Join(trail, ""), "id: exception") && got.Outcome == core.OutcomeAsk
+			if got.Outcome.Restrictiveness() < want.Outcome.Restrictiveness() || got.Outcome != want.Outcome && (!covering || !byName(trail, id)) && !excepted {
 				rt.Fatalf("mine: %s, want %s\n%s", got.Outcome, want.Outcome, strings.Join(trail, "\n"))
 			}
 			if personOnly && got.Approvers.Reviewers {

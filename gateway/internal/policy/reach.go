@@ -91,6 +91,9 @@ func reachWideningReasons(pp, np *Permissions, prev *Document, labels []string) 
 const (
 	keptMarked = "marked"
 	keptTools  = "tool-definitions"
+	// keptException stands for no exception: a rule of the workspace that allows unknown requests and has its matchers doesn't
+	// count for the connection (setsAside).
+	keptException = "exception"
 )
 
 // reachOf reports which strict values rule r of an owner's entry stands for.

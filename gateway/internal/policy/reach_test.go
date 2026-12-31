@@ -286,6 +286,51 @@ func TestUnknownAllowOnAPersonalConnection(t *testing.T) {
 	}
 }
 
+// An exception that somebody else adds changes nothing about which unknown changes ask on the owner's connection: what asked
+// before still does, also beside an older exception for other calls, and what ran still runs.
+func TestLaterExceptionLeavesOthersAsTheyWere(t *testing.T) {
+	const blanket = "{ id: all, match: { op: { known: false } }, outcome: allow }"
+	const gets = "{ id: gets, match: { op: { known: false }, http: { methods: [GET] } }, outcome: allow }"
+	const posts = "{ id: posts, match: { op: { known: false }, http: { methods: [POST], path: [/ok] } }, outcome: allow }"
+	const forbid = "ops: { github.repo.delete: deny }"
+	const typed = "{ id: typed, match: { tier: [op], op: { id: [github.repo.delete] } }, outcome: deny }"
+	const untyped = "{ id: any, match: { op: { id: [github.repo.delete] } }, outcome: deny }"
+	for _, c := range []struct {
+		name, ops, before, path string
+		added                   string
+		want                    core.Outcome
+	}{
+		{"nothing before", forbid, "", "/x", blanket, core.OutcomeAsk},
+		{"an exception for reads before", forbid, gets, "/x", blanket, core.OutcomeAsk},
+		{"an exception for other changes before", forbid, posts, "/x", blanket, core.OutcomeAsk},
+		{"an exception for this change before", forbid, posts, "/ok", blanket, core.OutcomeAllow},
+		{"a condition", forbid, "", "/x", `{ id: all, match: { op: { known: false } }, when: 'tier == "http"', outcome: allow }`, core.OutcomeAsk},
+		{"a rule on typed calls alone", "", typed, "/x", blanket, core.OutcomeAllow},
+		{"a rule on an action", "", untyped, "/x", blanket, core.OutcomeAsk},
+		{"nothing stricter", "", "", "/x", blanket, core.OutcomeAllow},
+	} {
+		doc := func(rules ...string) *Document {
+			rules = slices.DeleteFunc(rules, func(r string) bool { return r == "" })
+			return mustDoc(t, "connections: { mine: {}, team: {} }\npermissions: { shortcut: full-access, unknown: allow, services: { mine: { "+c.ops+" } } }\nrules: ["+strings.Join(rules, ", ")+"]\n")
+		}
+		post := raw("POST", c.path)
+		prev, next := doc(c.before), doc(c.before, c.added)
+		if got := decideMine(t, prev, mine(nil), post).Outcome; got != c.want {
+			t.Fatalf("%s: before, %s, want %s", c.name, got, c.want)
+		}
+		con, e := withKept(prev, next, mine(nil), nil)
+		if got := decideMine(t, next, con, post); got.Outcome != c.want || got.Approvers.Reviewers {
+			t.Errorf("%s: after, %+v, want %s; kept %+v", c.name, got, c.want, e.keep)
+		}
+		if again, e := withKept(prev, next, con, nil); len(e.keep) != 0 || decideMine(t, next, again, post).Outcome != c.want {
+			t.Errorf("%s: kept twice: %+v", c.name, e.keep)
+		}
+		if got := decideMine(t, next, mine(nil), post).Outcome; got != core.OutcomeAllow {
+			t.Errorf("%s: once its owner took it over, %s", c.name, got)
+		}
+	}
+}
+
 // A kept rule that its owner changed stands for no strict value any more, so the next loosening keeps one again.
 func TestReachIsKeptAgain(t *testing.T) {
 	doc := func(v string) *Document {

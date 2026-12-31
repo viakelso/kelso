@@ -186,7 +186,8 @@ permissions:
   write it is, so a person looks at each. The question says so. Rules on reads alone or on another tier don't count.
   A rule that allows `op.known: false` is an explicit choice and lifts this question, never a refusal or another ask of the
   same call. On a personal connection the owner's rule lifts it only for what the owner set, the workspace's for what the
-  workspace set. An unknown read follows *Read*, also where a single read is refused.
+  workspace set. Such a rule that somebody else adds to the workspace doesn't reach a personal connection on which unknown
+  writes ask, until its owner [follows the workspace again](14-team-mode.md). Earlier ones go on as they were. An unknown read follows *Read*, also where a single read is refused.
 - **Exceptions use what exists.** To treat some unknown requests differently, describe them with a pattern (then
   they are actions, with their category and per-action overrides); to refuse some, write a rule matching
   `op.known: false` ([level 3](#the-simple-path)). There is no second list of unknown-request rules.

@@ -428,11 +428,16 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 			set.add("unknown", "changes kelso doesn't recognise asked", Rule{When: "!op.known && !" + whenReads, Outcome: core.OutcomeAsk})
 		}
 	}
-	// Changes kelso doesn't recognise asked because an action was set stricter (mayBeStricter). What was stricter is kept above;
-	// a rule of the workspace that now allows them would set it aside.
-	if u := was.p.unknown(c.Label); u == UnknownAllow && is.p.unknown(c.Label) == u && !allowsUnknown(pd) && allowsUnknown(nd) && namesOps(pd, c.Label) {
-		set.add("unknown", "changes kelso doesn't recognise asked, as single actions were stricter",
-			Rule{When: "!op.known && !" + whenReads, Outcome: core.OutcomeAsk})
+	// Changes kelso doesn't recognise ask where an action is stricter (mayBeStricter). An exception the workspace makes now
+	// waits for the owner; which calls ask is decided at each call, so older exceptions go on as they were.
+	if was.p.unknown(c.Label) == UnknownAllow && is.p.unknown(c.Label) == UnknownAllow && namesOps(pd, c.Label) {
+		old := workspaceRules(pd)
+		for _, r := range workspaceRules(nd) {
+			if r.allowsUnknown() && !slices.ContainsFunc(old, func(o Rule) bool { return sameException(o, r) }) &&
+				!slices.ContainsFunc(set.have, func(k Rule) bool { return k.setsAside(&r) }) {
+				set.put(keptException, "the workspace allowed changes kelso doesn't recognise, which asked, as single actions were stricter", exceptionKept(r))
+			}
+		}
 	}
 	if was.p.steering(c.Label) != SteeringOff && is.p.steering(c.Label) == SteeringOff { // taintGate, as rules
 		tainted := List{string(core.TaintBase), string(core.TaintHigh)}
@@ -475,8 +480,10 @@ func workspaceRules(d *Document) []Rule {
 	return slices.DeleteFunc(out, func(r Rule) bool { return strings.HasPrefix(r.ID, ownerPrefix) })
 }
 
-func allowsUnknown(d *Document) bool {
-	return slices.ContainsFunc(workspaceRules(d), func(r Rule) bool { return r.allowsUnknown() })
+// sameException reports whether two rules differ at most in their name and reason.
+func sameException(a, b Rule) bool {
+	a.ID, b.ID, a.Reason, b.Reason = "", "", "", ""
+	return sameJSONAny(a, b)
 }
 
 func namesOps(d *Document, label string) bool {
