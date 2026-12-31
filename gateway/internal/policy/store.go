@@ -923,8 +923,8 @@ func (s *Store) Activate(ctx context.Context, wsp core.WorkspaceID, version int,
 // shortcut names one for the connection, which is written out as its service entry. A personal connection's is
 // checked against what was written ahead for its label (personal_store.go, ensurePersonal).
 func (s *Store) EnsureConnection(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef, shortcut string, locks []core.DefaultLock, by core.PrincipalID) (core.PolicyVersion, error) {
-	label := con.Label
-	if !labelRe.MatchString(label) || idLike(label) {
+	key := entryKey(con)
+	if !labelRe.MatchString(con.Label) || idLike(con.Label) {
 		return core.PolicyVersion{}, kelso.New(problem.InvalidInput, "connection label")
 	}
 	if _, ok := ShortcutPermissions(shortcut); shortcut != "" && !ok {
@@ -940,7 +940,7 @@ func (s *Store) EnsureConnection(ctx context.Context, wsp core.WorkspaceID, con 
 	var base *Document
 	o := insertOpts{gateBase: func() *Document { return base }, probe: s.gate != nil && shortcut != "" && con.Scope != scopePersonal}
 	if con.Scope == scopePersonal {
-		o.ensured = label
+		o.ensured = key
 	}
 	v, err := s.ensureConnection(ctx, wsp, con, shortcut, locks, by, ix, o, &base)
 	if !errors.Is(err, errGateHolds) {
@@ -960,7 +960,7 @@ func (s *Store) EnsureConnection(ctx context.Context, wsp core.WorkspaceID, con 
 		if err != nil {
 			return nil, nil, "", false, err
 		}
-		if _, ok := doc.Connections[label]; !ok || servicesEntry(doc, label) != nil {
+		if _, ok := doc.Connections[key]; !ok || servicesEntry(doc, key) != nil {
 			return nil, nil, "", true, nil // removed, or given settings, meanwhile
 		}
 		if doc.Permissions == nil {
@@ -969,7 +969,7 @@ func (s *Store) EnsureConnection(ctx context.Context, wsp core.WorkspaceID, con 
 		if doc.Permissions.Services == nil {
 			doc.Permissions.Services = map[string]ServicePermissions{}
 		}
-		doc.Permissions.Services[label] = ServicePermissions{Shortcut: shortcut}
+		doc.Permissions.Services[key] = ServicePermissions{Shortcut: shortcut}
 		return s.regenerated(wsp, doc)
 	})
 	var h *core.HeldError
@@ -986,7 +986,7 @@ func (s *Store) EnsureConnection(ctx context.Context, wsp core.WorkspaceID, con 
 // baseline (ensurePersonal) and never widened by the workspace's admins; nil otherwise (the active version).
 func (s *Store) ensureConnection(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef, shortcut string,
 	locks []core.DefaultLock, by core.PrincipalID, ix OpIndex, o insertOpts, base **Document) (core.PolicyVersion, error) {
-	label := con.Label
+	key := entryKey(con)
 	return s.insertWith(ctx, wsp, by, true, "policy.connection_added", o, func(prev *Document) (*Document, *Policy, string, bool, error) {
 		*base = nil
 		doc, changed, err := ensureDoc(prev, con, shortcut, locks)
@@ -1007,7 +1007,7 @@ func (s *Store) ensureConnection(ctx context.Context, wsp core.WorkspaceID, con 
 		}
 		had := false
 		if prev != nil {
-			_, had = prev.Connections[label]
+			_, had = prev.Connections[key]
 		}
 		switch {
 		case con.Scope == scopePersonal:
@@ -1030,7 +1030,7 @@ func (s *Store) ensureConnection(ctx context.Context, wsp core.WorkspaceID, con 
 // the locks. A personal connection's shortcut is written unless a service entry was written ahead, which
 // ensurePersonal then keeps only when it is no looser.
 func ensureDoc(prev *Document, con core.ConnectionRef, shortcut string, locks []core.DefaultLock) (*Document, bool, error) {
-	label := con.Label
+	key := entryKey(con)
 	doc, err := cloneDocument(prev)
 	if err != nil {
 		return nil, false, err
@@ -1040,13 +1040,13 @@ func ensureDoc(prev *Document, con core.ConnectionRef, shortcut string, locks []
 	// connection even when the document already has its entry (written ahead of it), unless the document already
 	// holds each of them: a label is taken once (a removed or former label stays reserved), so the only lock this
 	// can bring back is one never written for this connection.
-	changed := addLocks(doc, label, locks)
-	if _, ok := doc.Connections[label]; !ok {
-		doc.Connections[label], changed = ConnectionPolicy{}, true
+	changed := addLocks(doc, key, locks)
+	if _, ok := doc.Connections[key]; !ok {
+		doc.Connections[key], changed = ConnectionPolicy{}, true
 	} else if con.Scope != scopePersonal {
 		shortcut = "" // the entry the document has keeps its permission settings
 	}
-	if shortcut != "" && servicesEntry(doc, label) == nil {
+	if shortcut != "" && servicesEntry(doc, key) == nil {
 		// Written out when the version is regenerated (normalisePermissions).
 		if doc.Permissions == nil {
 			doc.Permissions = defaultPermissions()
@@ -1054,7 +1054,7 @@ func ensureDoc(prev *Document, con core.ConnectionRef, shortcut string, locks []
 		if doc.Permissions.Services == nil {
 			doc.Permissions.Services = map[string]ServicePermissions{}
 		}
-		doc.Permissions.Services[label], changed = ServicePermissions{Shortcut: shortcut}, true
+		doc.Permissions.Services[key], changed = ServicePermissions{Shortcut: shortcut}, true
 	}
 	return doc, changed, nil
 }
@@ -1070,15 +1070,15 @@ func (s *Store) regenerated(wsp core.WorkspaceID, doc *Document) (*Document, *Po
 	return ndoc, p, string(src), false, nil
 }
 
-// addLocks adds to doc's masking.locks each of locks, naming the connection label, that the document doesn't hold
-// yet (a lock naming label with the same scope and every class of it); it reports whether it added any.
-func addLocks(doc *Document, label string, locks []core.DefaultLock) bool {
+// addLocks adds to doc's masking.locks each of locks, naming the connection key, that the document doesn't hold
+// yet (a lock naming key with the same scope and every class of it); it reports whether it added any.
+func addLocks(doc *Document, key string, locks []core.DefaultLock) bool {
 	added := false
 	for _, l := range locks {
 		held := false
 		if doc.Masking != nil {
 			for _, x := range doc.Masking.Locks {
-				if x.Connection == label && maps.Equal(x.Scope, l.Scope) && containsAll(x.NeverPass, l.NeverPass) {
+				if x.Connection == key && maps.Equal(x.Scope, l.Scope) && containsAll(x.NeverPass, l.NeverPass) {
 					held = true
 					break
 				}
@@ -1090,7 +1090,7 @@ func addLocks(doc *Document, label string, locks []core.DefaultLock) bool {
 		if doc.Masking == nil {
 			doc.Masking = &Masking{}
 		}
-		doc.Masking.Locks = append(doc.Masking.Locks, Lock{Connection: label, Scope: maps.Clone(l.Scope),
+		doc.Masking.Locks = append(doc.Masking.Locks, Lock{Connection: key, Scope: maps.Clone(l.Scope),
 			NeverPass: List(slices.Clone(l.NeverPass))})
 		added = true
 	}

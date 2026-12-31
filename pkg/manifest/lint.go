@@ -97,6 +97,7 @@ func Lint(m Manifest) []Finding {
 	l.surfaces()          // surfaces.go
 	l.watches()           // lint_watch.go
 	l.rateGroupsOfCalls() // rategroups.go
+	l.lintRateShare()
 	l.subjects()
 	l.files()    // lint_files.go
 	l.lintMail() // ADR-0060 (mail.go)

@@ -613,15 +613,17 @@ func mcpFieldMap() *manifest.ContentMap { return &manifest.ContentMap{AllStrings
 // image and audio content or of a block with a mimeType; manifest.MCPAnswerEncoded) are encoded fields, as a raw response's binary body
 // is: what decodes to text is screened, and what doesn't is withheld under a never_pass lock of the connection,
 // else passed and listed unscreened (the session's taint goes high). The files rules have checked them before
-// (opruntime checkMCPBinaries).
+// (opruntime checkMCPBinaries). A question the server asked is free text by an outsider, so it is delimited however
+// short and harmless it reads.
 func mcpResultFieldMap() *manifest.ContentMap {
 	fm := mcpFieldMap()
 	fm.Encoded = manifest.MCPAnswerEncoded()
+	fm.FreeText = []string{"input_required.questions[*].message"}
 	return fm
 }
 
 // mcpToolFailed reports whether a tool call's answer is a tool error: the server's result says isError: true (MCP
-// tools/call), or the server answered with a JSON-RPC error.
+// tools/call), the server answered with a JSON-RPC error, or it asked a question instead of finishing.
 func mcpToolFailed(out json.RawMessage) bool {
 	var a struct {
 		Result *struct {
@@ -632,5 +634,14 @@ func mcpToolFailed(out json.RawMessage) bool {
 	if json.Unmarshal(out, &a) != nil {
 		return false
 	}
-	return a.Result != nil && a.Result.IsError || len(a.Error) > 0 && string(a.Error) != "null"
+	return a.Result != nil && a.Result.IsError || len(a.Error) > 0 && string(a.Error) != "null" || MCPToolAsked(out)
+}
+
+// MCPToolAsked reports whether a tool call's answer is a question of the server ({"input_required": …}, a member only
+// the broker writes). Nothing has answered it.
+func MCPToolAsked(out json.RawMessage) bool {
+	var a struct {
+		Asked *struct{} `json:"input_required"`
+	}
+	return json.Unmarshal(out, &a) == nil && a.Asked != nil
 }

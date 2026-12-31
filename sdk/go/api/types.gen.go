@@ -5329,11 +5329,15 @@ type CallResult struct {
 
 	// Status tool_error - a vendor MCP tool call (design 31) that ran and that the server answered as failed (its
 	// result says isError, or a JSON-RPC error): data is that answer, screened like any; the call is no success.
+	// With data.input_required the tool didn't finish: the server asked the questions named there, whose text is
+	// the service's, and kelso sent no answer.
 	Status CallResultStatus `json:"status"`
 }
 
 // CallResultStatus tool_error - a vendor MCP tool call (design 31) that ran and that the server answered as failed (its
 // result says isError, or a JSON-RPC error): data is that answer, screened like any; the call is no success.
+// With data.input_required the tool didn't finish: the server asked the questions named there, whose text is
+// the service's, and kelso sent no answer.
 type CallResultStatus string
 
 // Catalog defines model for Catalog.
@@ -6385,7 +6389,7 @@ type ConnectionHealthReportList struct {
 type ConnectionHealthWatches struct {
 	Active int `json:"active"`
 
-	// BudgetSharedConnections How many connections, this one included, share its poll budget (the connections of one service app, as its broker learned from the app's stream); absent when it has a budget of its own.
+	// BudgetSharedConnections How many connections, this one included, share its poll budget (the connections of one account or app that the service counts one limit for); absent when it has a budget of its own.
 	BudgetSharedConnections *int  `json:"budget_shared_connections,omitempty"`
 	FailingSince            *Time `json:"failing_since,omitempty"`
 
@@ -9330,7 +9334,7 @@ type Watch struct {
 	App  *string     `json:"app,omitempty"`
 	Args *JSONObject `json:"args,omitempty"`
 
-	// BudgetSharedConnections How many connections, this one included, share the poll budget the watch's source draws on (the connections of one service app: Slack limits each app and workspace); absent when the connection has a budget of its own. Their sources are admitted and polled against one budget.
+	// BudgetSharedConnections How many connections, this one included, share the poll budget the watch's source draws on (the connections of one account or app that the service counts one limit for); absent when the connection has a budget of its own. Their sources are admitted and polled against one budget.
 	BudgetSharedConnections *int `json:"budget_shared_connections,omitempty"`
 
 	// Cadence The poll cadence of the watch's source, while it is active.

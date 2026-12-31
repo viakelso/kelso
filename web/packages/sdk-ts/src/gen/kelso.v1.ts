@@ -1044,8 +1044,8 @@ export interface paths {
          *     classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
          *     a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
          *     CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-         *     prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-         *     broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+         *     prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+         *     ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
          *     The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
          *     connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
          *     Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
@@ -1077,7 +1077,8 @@ export interface paths {
          *     broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
          *     and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
          *     write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-         *     among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+         *     among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+         *     document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
          *     is a RawHTTPResponse.
          */
         post: operations["callGraphQL"];
@@ -5393,7 +5394,7 @@ export interface components {
             failing_since?: components["schemas"]["Time"];
             /** @description The reason code a failing or degraded source reported. */
             reason?: string;
-            /** @description How many connections, this one included, share its poll budget (the connections of one service app, as its broker learned from the app's stream); absent when it has a budget of its own. */
+            /** @description How many connections, this one included, share its poll budget (the connections of one account or app that the service counts one limit for); absent when it has a budget of its own. */
             budget_shared_connections?: number;
         };
         /** @description The last call that failed after the policy decision, as its audit entry records it. */
@@ -5494,6 +5495,8 @@ export interface components {
             /**
              * @description tool_error - a vendor MCP tool call (design 31) that ran and that the server answered as failed (its
              *     result says isError, or a JSON-RPC error): data is that answer, screened like any; the call is no success.
+             *     With data.input_required the tool didn't finish: the server asked the questions named there, whose text is
+             *     the service's, and kelso sent no answer.
              * @enum {string}
              */
             status: "ok" | "dry_run" | "tool_error";
@@ -6820,7 +6823,7 @@ export interface components {
             cap_s?: number;
             /** @description The latency the owner accepted, looser than the events' caps (then it is cap_s); absent when none. */
             max_latency_s?: number;
-            /** @description How many connections, this one included, share the poll budget the watch's source draws on (the connections of one service app: Slack limits each app and workspace); absent when the connection has a budget of its own. Their sources are admitted and polled against one budget. */
+            /** @description How many connections, this one included, share the poll budget the watch's source draws on (the connections of one account or app that the service counts one limit for); absent when the connection has a budget of its own. Their sources are admitted and polled against one budget. */
             budget_shared_connections?: number;
             /** @description The owner principal. */
             owner: string;

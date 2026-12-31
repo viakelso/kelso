@@ -49,9 +49,11 @@ type Manifest struct {
 	Webhooks   *Webhooks            `json:"webhooks,omitempty"`
 	Streams    []Stream             `json:"streams,omitempty"`
 	RateGroups map[string]RateGroup `json:"rate_groups,omitempty"`
-	Headers    *Headers             `json:"headers,omitempty"`
-	Limits     *Limits              `json:"limits,omitempty"`
-	Files      *Files               `json:"files,omitempty"` // file hosts and download limits (files.go)
+	// RateShare (rategroups.go) says which connections share the service's limits; absent: each has its own.
+	RateShare *RateShare `json:"rate_share,omitempty"`
+	Headers   *Headers   `json:"headers,omitempty"`
+	Limits    *Limits    `json:"limits,omitempty"`
+	Files     *Files     `json:"files,omitempty"` // file hosts and download limits (files.go)
 	// Defaults are what a new connection of this connector starts with in the workspace's policy (defaults.go).
 	Defaults *Defaults `json:"defaults,omitempty"`
 	Ops      []Op      `json:"ops"`

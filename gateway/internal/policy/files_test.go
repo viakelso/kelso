@@ -204,7 +204,7 @@ func TestFileFamily(t *testing.T) {
 			t.Errorf("FileFamily(%q) = %q, want %q", typ, got, want)
 		}
 	}
-	r := fileRules(nil, "x", "")
+	r := fileRules(nil, core.ConnectionRef{Label: "x"})
 	if r.Allows(FamilyOther, "image/tiff") || !r.Allows(FamilyImages, "image/png") || r.Binary != BinaryAllow {
 		t.Fatal("defaults")
 	}

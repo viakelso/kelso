@@ -5,6 +5,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strings"
 
 	"viakelso.com/kelso/pkg/brokerlocal"
 )
@@ -154,6 +155,56 @@ func (m *Manifest) soleRateGroup() string {
 		}
 	}
 	return ""
+}
+
+// RateShare says who shares the service's limits (39 Budget).
+type RateShare struct {
+	By string `json:"by"` // RateShareAccount or RateShareApp
+	// Within is, for RateShareApp, the pointer of account.id that names the place the service counts an app's requests in
+	// (Slack: the workspace).
+	Within string `json:"within,omitempty"`
+}
+
+// Values of RateShare.By.
+const (
+	RateShareAccount = "account" // the service counts all requests of one account together, whatever token they carry
+	RateShareApp     = "app"     // the service counts all requests of one app in one place together
+)
+
+// RateSharePlace returns the part of a pinned account id that RateShare.Within names.
+func (m *Manifest) RateSharePlace(account string) (string, bool) {
+	if m.RateShare == nil || m.Account == nil {
+		return "", false
+	}
+	parts := strings.Split(account, ":")
+	i := slices.Index(m.Account.ID, m.RateShare.Within)
+	if i < 0 || len(parts) != len(m.Account.ID) || parts[i] == "" {
+		return "", false
+	}
+	return parts[i], true
+}
+
+// lintRateShare checks rate_share: by an account the manifest pins, on one server; or by an app, within a part of the
+// account id.
+func (l *linter) lintRateShare() {
+	m := l.m
+	if m.RateShare == nil {
+		return
+	}
+	var ids []string
+	if m.Account != nil {
+		ids = m.Account.ID
+	}
+	switch s := *m.RateShare; {
+	case len(m.RateGroups) == 0:
+		l.add("rate_share", "rate_share", "there are no rate_groups to share")
+	case s.By == RateShareAccount && (len(ids) == 0 || s.Within != "" || TakesConfig(m)):
+		l.add("rate_share", "rate_share", "by account needs an account id on one server and takes no within")
+	case s.By == RateShareApp && !slices.Contains(ids, s.Within):
+		l.add("rate_share.within", "rate_share", "%q is not one of the pointers of account.id", s.Within)
+	case s.By != RateShareAccount && s.By != RateShareApp:
+		l.add("rate_share.by", "rate_share", "%q is neither account nor app", s.By)
+	}
 }
 
 // BackgroundShare is the most of a rate group that background ops may take, together (Op.Background).

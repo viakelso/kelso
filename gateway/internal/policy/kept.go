@@ -178,7 +178,7 @@ func (s settingsOf) decide(id string, cats []string) (v permValue, set bool) {
 // allowed are the allow rules by op id that set the op by name for c (compiledRule.allowsByName).
 func allowed(d *Document, c PersonalConnection) map[string][]Rule {
 	out := map[string][]Rule{}
-	for _, r := range slices.Concat(d.Rules, d.Connections[c.Label].Rules) {
+	for _, r := range slices.Concat(d.Rules, d.Connections[c.key()].Rules) {
 		if r.Outcome == core.OutcomeAllow && !r.limited && r.Match.Op != nil {
 			for _, id := range r.Match.Op.ID {
 				out[id] = append(out[id], r)
@@ -324,12 +324,12 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 	if c.Entry != nil {
 		set.have = c.Entry.Rules
 	}
-	was, is := newSettingsOf(prev, c.Label, ix), newSettingsOf(next, c.Label, ix)
-	if was.p.marked(c.Label) != MarkedFollow && is.p.marked(c.Label) == MarkedFollow {
+	was, is := newSettingsOf(prev, c.key(), ix), newSettingsOf(next, c.key(), ix)
+	if was.p.marked(c.key()) != MarkedFollow && is.p.marked(c.key()) == MarkedFollow {
 		set.stand(keptMarked, "marked actions needed a choice of their own", Rule{When: "false", Outcome: core.OutcomeDeny})
-		is.p = is.p.withMarked(c.Label, MarkedOwnChoice) // so nothing more has to be kept for them below
+		is.p = is.p.withMarked(c.key(), MarkedOwnChoice) // so nothing more has to be kept for them below
 	}
-	if was.p.toolDefinitions(c.Label) != ToolDefinitionsAny && is.p.toolDefinitions(c.Label) == ToolDefinitionsAny {
+	if was.p.toolDefinitions(c.key()) != ToolDefinitionsAny && is.p.toolDefinitions(c.key()) == ToolDefinitionsAny {
 		set.stand(keptTools, "tools ran only on the definition the owner pinned",
 			Rule{Match: Match{Tier: List{string(core.TierMCP)}}, When: "false", Outcome: core.OutcomeDeny})
 	}
@@ -338,16 +338,16 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 	before, after := allowed(pd, c), allowed(nd, c)
 
 	// Single actions first: a category's rule leaves out those that were looser than it.
-	ops := ix[c.Label]
+	ops := ix[c.key()]
 	ids := map[string][]string{}
 	if c.Connector == core.ConnectorBrowser {
 		ids[core.OpBrowserOpen().ID] = []string{manifest.CategoryHighRisk}
 	}
 	for _, s := range []settingsOf{was, is} {
-		for id, ov := range s.p.Services[c.Label].Ops {
+		for id, ov := range s.p.Services[c.key()].Ops {
 			ids[id] = ov.Categories
 		}
-		for _, id := range s.d.Connections[c.Label].TopDirect {
+		for _, id := range s.d.Connections[c.key()].TopDirect {
 			ids[id] = manifest.Categories
 		}
 	}
@@ -376,8 +376,8 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 			keepOp(id, kind{v, true, when})
 		}
 		v := was.op(id, cats)
-		direct := v.outcome == core.OutcomeAsk && !slices.Contains(prev.Connections[c.Label].TopDirect, id) &&
-			slices.Contains(next.Connections[c.Label].TopDirect, id)
+		direct := v.outcome == core.OutcomeAsk && !slices.Contains(prev.Connections[c.key()].TopDirect, id) &&
+			slices.Contains(next.Connections[c.key()].TopDirect, id)
 		if direct || is.op(id, cats).looserThan(v) {
 			keepOp(id, kind{v, false, ""})
 		}
@@ -392,7 +392,7 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 		if when != "" {
 			name = keptInput
 		} else if k.outcome == core.OutcomeAsk && !k.covered {
-			when = asking("", prev, c.Label, inert)
+			when = asking("", prev, c.key(), inert)
 		}
 		set.add(name, "single actions were "+permissionName(k.outcome), k.rule(Match{Op: &OpMatch{ID: single[k]}}, when))
 	}
@@ -402,7 +402,7 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 			continue
 		}
 		var but []string
-		for id := range was.p.Services[c.Label].Ops {
+		for id := range was.p.Services[c.key()].Ops {
 			if was.op(id, ids[id]).looserThan(v) {
 				but = append(but, `"`+id+`"`)
 			}
@@ -413,12 +413,12 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 			when = "(" + when + ") && !(op.id in [" + strings.Join(but, ", ") + "])"
 		}
 		if v.outcome == core.OutcomeAsk {
-			when = asking(when, prev, c.Label, inert)
+			when = asking(when, prev, c.key(), inert)
 		}
 		set.add(strings.ReplaceAll(cat, "_", "-"), categoryName(cat)+" was "+permissionName(v.outcome), v.rule(Match{}, when))
 	}
 
-	if a, b := was.p.unknown(c.Label), is.p.unknown(c.Label); unknownLooseness(b) > unknownLooseness(a) {
+	if a, b := was.p.unknown(c.key()), is.p.unknown(c.key()); unknownLooseness(b) > unknownLooseness(a) {
 		switch a {
 		case UnknownDeny:
 			set.add("unknown", "requests kelso doesn't recognise were Forbidden", Rule{When: "!op.known", Outcome: core.OutcomeDeny})
@@ -430,7 +430,7 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 	}
 	// Changes kelso doesn't recognise ask where an action is stricter (mayBeStricter). An exception the workspace makes now
 	// waits for the owner; which calls ask is decided at each call, so older exceptions go on as they were.
-	if was.p.unknown(c.Label) == UnknownAllow && is.p.unknown(c.Label) == UnknownAllow && namesOps(pd, c.Label) {
+	if was.p.unknown(c.key()) == UnknownAllow && is.p.unknown(c.key()) == UnknownAllow && namesOps(pd, c.key()) {
 		old := workspaceRules(pd)
 		for _, r := range workspaceRules(nd) {
 			if r.allowsUnknown() && !slices.ContainsFunc(old, func(o Rule) bool { return sameException(o, r) }) &&
@@ -439,7 +439,7 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 			}
 		}
 	}
-	if was.p.steering(c.Label) != SteeringOff && is.p.steering(c.Label) == SteeringOff { // taintGate, as rules
+	if was.p.steering(c.key()) != SteeringOff && is.p.steering(c.key()) == SteeringOff { // taintGate, as rules
 		tainted := List{string(core.TaintBase), string(core.TaintHigh)}
 		const why = "the protection against steering was on"
 		set.add("steering", why, Rule{Match: Match{Session: &SessionMatch{Taint: tainted},
@@ -465,8 +465,8 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 	for _, r := range pd.Rules {
 		keep("", "", r)
 	}
-	for _, r := range pd.Connections[c.Label].Rules {
-		keep(c.Label, "connections."+c.Label+".", r)
+	for _, r := range pd.Connections[c.key()].Rules {
+		keep(c.key(), "connections."+c.key()+".", r)
 	}
 	return set.added, copied
 }
@@ -511,8 +511,8 @@ func effectOnOthers(prev, next *Document, c PersonalConnection, ix OpIndex, iner
 	e.keep, copied = keptRules(pe, ne, c, ix, inert, now)
 	pp, np := projectOnto(pe, c), projectOnto(ne, c)
 	e.refused = append(e.refused, trustWidening(pp.Trust, np.Trust)...)
-	e.refused = append(e.refused, classificationReasons(pp.Permissions, np.Permissions, true, c.Label)...)
-	for _, k := range []string{c.Label, string(c.ID)} {
+	e.refused = append(e.refused, classificationReasons(pp.Permissions, np.Permissions, true, c.key())...)
+	for _, k := range connectionNames(c.ref()) {
 		if taintSwitch(pp, k) && !taintSwitch(np, k) {
 			e.refused = append(e.refused, "modes.connections."+k+" switches taint off")
 		}
@@ -535,8 +535,8 @@ func taintSwitch(d *Document, key string) bool {
 // personalPair is prev and next with c's entry applied, each with a connection entry for c.
 func personalPair(prev, next *Document, c PersonalConnection) (pe, ne *Document) {
 	with := func(d *Document) *Document {
-		if _, ok := d.Connections[c.Label]; !ok {
-			d = withEntry(d, c.Label, ConnectionPolicy{}, nil)
+		if _, ok := d.Connections[c.key()]; !ok {
+			d = withEntry(d, c.key(), ConnectionPolicy{}, nil)
 		}
 		return mergePersonal(d, []PersonalConnection{c})
 	}

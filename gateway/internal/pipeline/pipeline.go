@@ -253,7 +253,7 @@ const (
 	StatusDryRun           = "dry_run"
 	StatusApprovalRequired = "approval_required"
 	// StatusToolError is a vendor MCP tool call that ran and that the server answered with isError: true (the
-	// tool failed, 31 Custom MCP servers). Its answer is the data, screened like any; the call is not a success.
+	// tool failed, 31 Custom MCP servers) or with a question (MCPToolAsked). Its answer is the data, screened like any; the call is not a success.
 	StatusToolError = "tool_error"
 )
 
@@ -679,6 +679,10 @@ func (r *run) hold(ctx context.Context) (_ core.Approval, err error) {
 			}
 		}
 		ctx = opruntime.WithStages(ctx, r.desc.File.Staged())
+	}
+	if r.def.Op.Kind == manifest.KindRead && h.N == 1 && r.def.Op.Wire != manifest.WireSingle {
+		// A read isn't planned, so what it needs isn't known: it may send what any run may.
+		h.N = kit.MaxRequests
 	}
 	if p.cfg.Planner != nil && r.def.Op.Kind != manifest.KindRead { // an unknown kind is planned as a write
 		// The write's declared reads in Plan and Preview are authorized as part of it (opruntime write_reads.go).

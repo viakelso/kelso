@@ -188,7 +188,7 @@ func (s *Store) personalEffect(ctx context.Context, q *store.Queries, wsp core.W
 			continue
 		}
 		o := effectOnOthers(prev, next, c, ix, upstream, now)
-		if _, listed := next.Connections[c.Label]; listed && len(o.keep) > 0 {
+		if _, listed := next.Connections[c.key()]; listed && len(o.keep) > 0 {
 			e.keeps = append(e.keeps, c.Label)
 		}
 		for _, r := range o.loosened {
@@ -274,7 +274,7 @@ func (s *Store) activationChecks(ctx context.Context, q *store.Queries, wsp core
 	for _, c := range cons {
 		// The connection EnsureConnection gives its entry is checked against its creator's baseline (ensurePersonal),
 		// not against the version before it, which may not have had its entry.
-		if ensured != "" && c.Label == ensured {
+		if ensured != "" && c.key() == ensured {
 			continue
 		}
 		lines := personalLines(prev, next, ix, c)
@@ -361,7 +361,7 @@ func (s *Store) keepForOthers(ctx context.Context, q *store.Queries, wsp core.Wo
 			Document: canon, Notice: raw, UpdatedBy: string(o.con.Owner), UpdatedAt: now}); err != nil {
 			return nil, kelso.Wrap(problem.Internal, err, "")
 		}
-		if _, listed := next.Connections[o.con.Label]; listed && len(o.keep) > 0 {
+		if _, listed := next.Connections[o.con.key()]; listed && len(o.keep) > 0 {
 			keeps = append(keeps, o.con.Label)
 		}
 		if err := s.appendAudit(ctx, q, wsp, audit.EventConnectionSettingsKept, by, map[string]any{"connection": string(o.con.ID),
@@ -417,11 +417,7 @@ func (s *Store) ensurePersonal(wsp core.WorkspaceID, prev, doc *Document, con co
 	if prev == nil {
 		return nil // no version, nothing written ahead
 	}
-	names := []string{con.Label}
-	if con.ID != "" {
-		names = append(names, string(con.ID))
-	}
-	base, err := withoutNames(prev, names...)
+	base, err := withoutNames(prev, connectionNames(con)...)
 	if err != nil {
 		return err
 	}
