@@ -45,10 +45,11 @@ const (
 type actor struct {
 	chain []string // root first
 	id    core.PrincipalID
+	p     core.Principal // who asked; zero when a flow goes on without them, whose consumer the broker kept
 }
 
 func actorOf(p core.Principal) (actor, error) {
-	out := actor{id: p.ID}
+	out := actor{id: p.ID, p: p}
 	for _, id := range p.Chain.IDs {
 		out.chain = append(out.chain, string(id))
 	}
@@ -186,6 +187,7 @@ func (a *Admin) signGrant(ctx context.Context, who actor, brk core.BrokerID, con
 	if _, err := rand.Read(gid); err != nil {
 		return grant.Grant{}, nil, internal(err)
 	}
+	act.Consumer = core.GrantConsumer(a.cfg.Hub, who.p, a.cfg.Workspace, brk)
 	now := a.cfg.Clock.Now()
 	g := grant.Grant{
 		V: grant.Version, Iss: a.cfg.Origin, Aud: string(brk), Wsp: string(a.cfg.Workspace), Gid: gid,
@@ -872,11 +874,8 @@ func (a *Admin) BeginConnectionOAuth(ctx context.Context, req gen.BeginConnectio
 	if err != nil {
 		return nil, err
 	}
-	act := grant.Action{K: grant.ActionCredential, Op: "oauth.begin", Slot: slot}
-	if a.cfg.Hub.ConsumerProtocol(a.cfg.Workspace, core.BrokerID(b.ID)) >= grant.ConsumerProtocol {
-		act.Consumer = p.Consumer()
-	}
-	r, ex, err := a.credential(ctx, who, core.BrokerID(b.ID), c.ID, act,
+	r, ex, err := a.credential(ctx, who, core.BrokerID(b.ID), c.ID,
+		grant.Action{K: grant.ActionCredential, Op: "oauth.begin", Slot: slot},
 		&brokerv1.CredentialAction{Op: "oauth.begin", Slot: slot, Scopes: scopes, Variant: variant})
 	// Which variant began matters for audit: a user-token flow acts as a person and reads their direct messages.
 	a.auditCredentialWith(ctx, p.ID, c, "connection.oauth_begun", slot, ex, err,

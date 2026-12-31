@@ -410,7 +410,7 @@ func (w *fworld) grant(s step) []byte {
 	now := uint64(time.Now().Unix())
 	g := grant.Grant{V: 1, Kid: w.gk.Kid, Iss: "https://kelso.example.org", Aud: w.brokerID, Wsp: workspace, Gid: gid,
 		Iat: now, Exp: now + 60, Call: "call_1", Con: s.con,
-		Act:   grant.Action{K: grant.ActionHTTP, Op: s.op, Slot: brokerlocal.SlotDefault, RH: rh, Xfer: s.xfer},
+		Act:   grant.Action{K: grant.ActionHTTP, Op: s.op, Slot: brokerlocal.SlotDefault, RH: rh, Xfer: s.xfer, Consumer: "app_01"},
 		Cls:   grant.Class{Kind: "read", Eff: []grant.Effect{}},
 		Chain: grant.Chain{Root: root, Leaf: agent, H: ch},
 		Dec:   grant.Decision{Out: "allow", PV: bytes.Repeat([]byte{7}, 32), Rules: []string{}}}
@@ -489,7 +489,7 @@ func (w *fworld) expect(o outcome, st brokerv1.ExecResult_Status, code string) {
 	}
 }
 
-// receiptOf verifies the outcome's receipt v3.
+// receiptOf verifies the outcome's receipt v3, which names the grant's consumer.
 func (w *fworld) receiptOf(o outcome) grant.Receipt {
 	w.t.Helper()
 	r, err := grant.VerifyReceipt(o.receipt(), w.brokerPK)
@@ -498,6 +498,9 @@ func (w *fworld) receiptOf(o outcome) grant.Receipt {
 	}
 	if r.V != grant.ReceiptV3 || len(r.Hosts) == 0 {
 		w.t.Fatalf("not a v3 receipt with hosts: v%d %v", r.V, r.Hosts)
+	}
+	if r.Consumer != "app_01" {
+		w.t.Fatalf("the receipt is for %q", r.Consumer)
 	}
 	return r
 }

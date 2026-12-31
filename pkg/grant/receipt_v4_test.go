@@ -53,12 +53,14 @@ func TestReceiptV4(t *testing.T) {
 	pub := brk.Priv.Public().(ed25519.PublicKey)
 	withPages := samplePollV4()
 	withPages.Empty = false
-	for name, r := range map[string]Receipt{"call": sampleReceiptV4(), "file": sampleFileV4(), "poll": samplePollV4(), "poll with pages": withPages} {
+	forApp := sampleReceiptV4()
+	forApp.Consumer = "app_01"
+	for name, r := range map[string]Receipt{"for an app": forApp, "call": sampleReceiptV4(), "file": sampleFileV4(), "poll": samplePollV4(), "poll with pages": withPages} {
 		b, err := SignReceipt(ctx, brk, r)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if got, err := VerifyReceipt(b, pub); err != nil || got.V != ReceiptV4 || got.File != r.File || got.Empty != r.Empty || !bytes.Equal(got.C, r.C) {
+		if got, err := VerifyReceipt(b, pub); err != nil || got.V != ReceiptV4 || got.File != r.File || got.Empty != r.Empty || got.Consumer != r.Consumer || !bytes.Equal(got.C, r.C) {
 			t.Fatalf("%s: %+v %v", name, got, err)
 		}
 	}
@@ -82,6 +84,8 @@ func TestReceiptV4(t *testing.T) {
 		"poll of a file":        {samplePollV4(), func(r *Receipt) { r.File = true }},
 		"poll without source":   {samplePollV4(), func(r *Receipt) { r.Src = "" }},
 		"poll with an approval": {samplePollV4(), func(r *Receipt) { r.Aid = "apr_1" }},
+		"poll for somebody":     {samplePollV4(), func(r *Receipt) { r.Consumer = ConsumerKelso }},
+		"no such consumer":      {sampleReceiptV4(), func(r *Receipt) { r.Consumer = "planner" }},
 		"short grant id":        {sampleReceiptV4(), func(r *Receipt) { r.Gid = r.Gid[:8] }},
 		"v2 with a commitment":  {sampleReceipt(), func(r *Receipt) { r.V, r.Op, r.Con, r.C = ReceiptV2, "github.issue.get@1", "con_01", h32("c") }},
 		"v2 without hashes": {sampleReceipt(), func(r *Receipt) {

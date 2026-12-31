@@ -7,26 +7,31 @@ import (
 	"viakelso.com/kelso/pkg/grant"
 )
 
-// Step 13 signs receipt v2: the receipt names the grant's op and connection, executed or refused, so
+// Step 13 signs receipt v2: the receipt names the grant's op, connection and consumer, executed or refused, so
 // reconcile can compare them with the gateway's entry.
 func TestReceiptNamesOpAndConnection(t *testing.T) {
 	h := newHarness(t)
 	r := issueGet()
-	res := h.execHTTP(h.sign(h.gk, h.baseGrant(h.con, "github.issue.get@1", r)), r)
+	g := h.baseGrant(h.con, "github.issue.get@1", r)
+	g.Act.Consumer = "app_01"
+	res := h.execHTTP(h.sign(h.gk, g), r)
 	expectStatus(t, res, brokerv1.ExecResult_OK, "")
 	rc, err := grant.VerifyReceipt(res.Frame.GetReceipt(), h.idPub)
-	if err != nil || rc.V != grant.ReceiptV2 || rc.Op != "github.issue.get@1" || rc.Con != h.con || rc.Src != "" {
+	if err != nil || rc.V != grant.ReceiptV2 || rc.Op != "github.issue.get@1" || rc.Con != h.con || rc.Src != "" || rc.Consumer != "app_01" {
 		t.Fatalf("receipt %+v %v", rc, err)
 	}
 
 	// A refusal after step 2 names them too: the grant was the gateway's.
 	r = issueGet()
-	res = h.execHTTP(h.sign(h.gk, h.baseGrant(h.con, "github.issue.comment.create@1", r)), r)
+	g = h.baseGrant(h.con, "github.issue.comment.create@1", r)
+	g.Act.Consumer = grant.ConsumerPrograms
+	res = h.execHTTP(h.sign(h.gk, g), r)
 	if len(res.Frame.GetReceipt()) == 0 {
 		t.Fatal("no receipt for a refusal after step 2")
 	}
 	rc, err = grant.VerifyReceipt(res.Frame.GetReceipt(), h.idPub)
-	if err != nil || rc.V != grant.ReceiptV2 || rc.Op != "github.issue.comment.create@1" || rc.Con != h.con || rc.Out != "refused" {
+	if err != nil || rc.V != grant.ReceiptV2 || rc.Op != "github.issue.comment.create@1" || rc.Con != h.con || rc.Out != "refused" ||
+		rc.Consumer != grant.ConsumerPrograms {
 		t.Fatalf("refusal receipt %+v %v", rc, err)
 	}
 }

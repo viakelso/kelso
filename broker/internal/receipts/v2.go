@@ -42,6 +42,7 @@ func Op(a grant.Action) string {
 // and connection.
 func ForGrant(r grant.Receipt, g grant.Grant) grant.Receipt {
 	op := Op(g.Act)
+	r.Consumer = g.Act.Consumer
 	if op == "" || g.Con == "" {
 		r.V, r.Op, r.Con, r.Src = grant.ReceiptV1, "", "", ""
 		return r

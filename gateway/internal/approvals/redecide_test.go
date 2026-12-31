@@ -8,6 +8,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/pkg/grant"
 )
 
 // asks returns a policy that asks under spec (with floor) until the approval is counted, and then allows: the
@@ -166,8 +167,13 @@ func TestFamilylessRequester(t *testing.T) {
 		return a.ID
 	}
 	ok, revoked, disabled, managed := fromUI("one"), fromUI("two"), fromUI("three"), fromUI("four")
-	if _, err := w.svc.Claim(w.ctx, w.wsp, ok); err != nil {
+	got, err := w.svc.Claim(w.ctx, w.wsp, ok)
+	if err != nil {
 		t.Fatalf("claim with a live session: %v", err)
+	}
+	// The call is still kelso's own, not somebody's unknown.
+	if c := got.Descriptor.Principal.Consumer(); c != grant.ConsumerKelso {
+		t.Errorf("the approved call is for %q", c)
 	}
 	// Without a token nothing asks whether the managing app may still act.
 	w.exec(fmt.Sprintf(`INSERT INTO workspace_manager (workspace_id, app_id) VALUES ('%s', 'app_board00000000000000000000')`, w.wsp))

@@ -367,7 +367,7 @@ message Hello {
   uint32 destroy_protocol = 12;             // 1: a pool's store, which takes "destroy"; 0: every other broker
   string run = 13;                          // random, new at every start of the broker, the same in all its tunnels
   bytes pool_permit = 14;                   // only from a broker pool's store: lets this tunnel in (37 Pool and gateway)
-  uint32 consumer_protocol = 15;            // 1: takes the consumer in an oauth.begin grant; 0: would refuse it
+  uint32 consumer_protocol = 15;            // 2: takes the consumer in every grant; below: would refuse it
 }
 
 message ExecRequest {
@@ -456,6 +456,8 @@ grant = {
 }
 
 action = http-action / mcp-action / credential-action / stream-action
+                                 ; each may also have ? csm: "kelso" / "programs" / an app's id: for whom it is
+                                 ; (40 The consumer); only to a broker that announces consumer_protocol 2
 
 http-action = {
   k: "http",
@@ -482,8 +484,6 @@ credential-action = {
   ? change: tstr,                ; change id of the ChangeProposal that carries the sealed blob (put/rotate)
   ? sh: bstr .size 32,           ; oauth.complete: SHA-256 of the state the code belongs to
   ? gen: uint .gt 0              ; destroy: every sign-in of the slot up to this number (only a pool's store)
-  ? csm: "kelso" / "programs" / tstr ; oauth.begin: who begins the sign-in, or an app's id (40 The consumer); only to a
-                                 ; broker that announces consumer_protocol 1
 }
 
 stream-action = { k: "stream", op: "start" / "stop", kind: tstr }
@@ -1474,7 +1474,8 @@ From R2 the broker signs receipt `v: 2`: version 1 plus `op` and `con`, the op (
 calls: `http`, `graphql`, `mcp`, which the CDDL comment lists without `mcp`; the action for credential grants) and
 connection the grant was for, and for a poll of a source its `src` ([23](23-events-and-watches.md),
 `api/cddl/receipt.cddl`), so reconciliation catches an entry that describes an execution as another op or
-connection. Verifiers accept both versions.
+connection. Verifiers accept both versions. A receipt of any version repeats the grant's `csm`, except on a poll. It says
+for whom the gateway said the call was, not what the broker found.
 
 Signed with the broker's identity key. The broker appends receipts to its own hash-chained log
 ([12](12-audit-log.md#broker-receipt-log)). The gateway stores the receipt hash in its audit entry. Reconciliation

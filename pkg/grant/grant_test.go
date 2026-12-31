@@ -220,10 +220,11 @@ func TestValidate(t *testing.T) {
 		"sign-in of an app without an id": {func(g *Grant) {
 			g.Act = Action{K: ActionCredential, Op: "oauth.begin", Slot: "default", Consumer: "app_"}
 		}, false},
-		"another credential action with a consumer": {func(g *Grant) {
+		"a check for somebody": {func(g *Grant) {
 			g.Act = Action{K: ActionCredential, Op: "check", Consumer: ConsumerKelso}
-		}, false},
-		"http with a consumer": {func(g *Grant) { g.Act.Consumer = ConsumerKelso }, false},
+		}, true},
+		"a call for an app":             {func(g *Grant) { g.Act.Consumer = "app_01" }, true},
+		"a call for nobody that exists": {func(g *Grant) { g.Act.Consumer = "planner" }, false},
 		"credential destroy": {func(g *Grant) {
 			g.Act = Action{K: ActionCredential, Op: "destroy", Slot: "default", Gen: 7}
 		}, true},

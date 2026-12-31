@@ -279,7 +279,7 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 			code := string(kelso.CodeOf(err))
 			return d, core.Decision{}, s.failClaim(ctx, rec, code, "re-decision: the requester is no longer valid ("+code+")", err)
 		}
-		d.Principal.Roles = roles
+		d.Principal.Roles, d.Principal.WebSession = roles, rec.ctx.WebSession
 	}
 	if s.cfg.Taint != nil && d.Session.ID != "" {
 		t, err := s.cfg.Taint(ctx, wsp, d.Session.ID)
