@@ -12233,6 +12233,12 @@ type ServerInterface interface {
 	// InviteRegisterOptions Start creating an account by invite with its first passkey.
 	// (POST /v1/invites/register/options)
 	InviteRegisterOptions(w http.ResponseWriter, r *http.Request)
+	// ListManagingAppKeys The app's own keys, both sets.
+	// (GET /v1/managing-app/keys)
+	ListManagingAppKeys(w http.ResponseWriter, r *http.Request)
+	// RetireManagingAppKey Retire one of the app's keys for good; only the operator adds keys.
+	// (DELETE /v1/managing-app/keys/{kid})
+	RetireManagingAppKey(w http.ResponseWriter, r *http.Request, kid string)
 	// GetMe The calling principal, its workspace, roles, level and scopes.
 	// (GET /v1/me)
 	GetMe(w http.ResponseWriter, r *http.Request)
@@ -18459,6 +18465,46 @@ func (siw *ServerInterfaceWrapper) InviteRegisterOptions(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// ListManagingAppKeys operation middleware
+func (siw *ServerInterfaceWrapper) ListManagingAppKeys(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListManagingAppKeys(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RetireManagingAppKey operation middleware
+func (siw *ServerInterfaceWrapper) RetireManagingAppKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "kid" -------------
+	var kid string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "kid", r.PathValue("kid"), &kid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RetireManagingAppKey(w, r, kid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetMe operation middleware
 func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request) {
 
@@ -20616,6 +20662,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/connections/{connection}/policy", wrapper.GetPersonalPolicy)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/connections/{connection}/policy", wrapper.PutPersonalPolicy)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/connections/{connection}/policy/follow", wrapper.FollowWorkspacePolicy)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managing-app/keys", wrapper.ListManagingAppKeys)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/managing-app/keys/{kid}", wrapper.RetireManagingAppKey)
 
 	return m
 }
@@ -27499,6 +27547,85 @@ func (response InviteRegisterOptionsdefaultApplicationProblemPlusJSONResponse) V
 	return err
 }
 
+type ListManagingAppKeysRequestObject struct {
+}
+
+type ListManagingAppKeysResponseObject interface {
+	VisitListManagingAppKeysResponse(w http.ResponseWriter) error
+}
+
+type ListManagingAppKeys200JSONResponse struct {
+	Items []ManagingAppKey `json:"items"`
+}
+
+func (response ListManagingAppKeys200JSONResponse) VisitListManagingAppKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListManagingAppKeysdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListManagingAppKeysdefaultApplicationProblemPlusJSONResponse) VisitListManagingAppKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetireManagingAppKeyRequestObject struct {
+	Kid string `json:"kid"`
+}
+
+type RetireManagingAppKeyResponseObject interface {
+	VisitRetireManagingAppKeyResponse(w http.ResponseWriter) error
+}
+
+type RetireManagingAppKey200JSONResponse ManagingAppKey
+
+func (response RetireManagingAppKey200JSONResponse) VisitRetireManagingAppKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetireManagingAppKeydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RetireManagingAppKeydefaultApplicationProblemPlusJSONResponse) VisitRetireManagingAppKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetMeRequestObject struct {
 }
 
@@ -30081,6 +30208,12 @@ type StrictServerInterface interface {
 	// InviteRegisterOptions Start creating an account by invite with its first passkey.
 	// (POST /v1/invites/register/options)
 	InviteRegisterOptions(ctx context.Context, request InviteRegisterOptionsRequestObject) (InviteRegisterOptionsResponseObject, error)
+	// ListManagingAppKeys The app's own keys, both sets.
+	// (GET /v1/managing-app/keys)
+	ListManagingAppKeys(ctx context.Context, request ListManagingAppKeysRequestObject) (ListManagingAppKeysResponseObject, error)
+	// RetireManagingAppKey Retire one of the app's keys for good; only the operator adds keys.
+	// (DELETE /v1/managing-app/keys/{kid})
+	RetireManagingAppKey(ctx context.Context, request RetireManagingAppKeyRequestObject) (RetireManagingAppKeyResponseObject, error)
 	// GetMe The calling principal, its workspace, roles, level and scopes.
 	// (GET /v1/me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
@@ -35015,6 +35148,56 @@ func (sh *strictHandler) InviteRegisterOptions(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(InviteRegisterOptionsResponseObject); ok {
 		if err := validResponse.VisitInviteRegisterOptionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListManagingAppKeys operation middleware
+func (sh *strictHandler) ListManagingAppKeys(w http.ResponseWriter, r *http.Request) {
+	var request ListManagingAppKeysRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListManagingAppKeys(ctx, request.(ListManagingAppKeysRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListManagingAppKeys")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListManagingAppKeysResponseObject); ok {
+		if err := validResponse.VisitListManagingAppKeysResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RetireManagingAppKey operation middleware
+func (sh *strictHandler) RetireManagingAppKey(w http.ResponseWriter, r *http.Request, kid string) {
+	var request RetireManagingAppKeyRequestObject
+
+	request.Kid = kid
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RetireManagingAppKey(ctx, request.(RetireManagingAppKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RetireManagingAppKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RetireManagingAppKeyResponseObject); ok {
+		if err := validResponse.VisitRetireManagingAppKeyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

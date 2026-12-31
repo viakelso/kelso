@@ -664,6 +664,19 @@ func PrincipalFrom(ctx context.Context) (Principal, bool) {
 	return p, ok
 }
 
+type managingCallerKey struct{}
+
+// WithManagingCaller returns ctx carrying the managing app that calls. It carries no principal.
+func WithManagingCaller(ctx context.Context, c ManagingCaller) context.Context {
+	return context.WithValue(ctx, managingCallerKey{}, c)
+}
+
+// ManagingCallerFrom returns the managing app attached by WithManagingCaller.
+func ManagingCallerFrom(ctx context.Context) (ManagingCaller, bool) {
+	c, ok := ctx.Value(managingCallerKey{}).(ManagingCaller)
+	return c, ok
+}
+
 // RecoveryKey is the gateway's recovery key as the API shows it (ADR-0045): whether its public half is set, its
 // fingerprint and when it was set. The private half never reaches the gateway.
 type RecoveryKey struct {

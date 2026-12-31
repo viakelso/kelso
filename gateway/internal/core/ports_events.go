@@ -36,6 +36,8 @@ const (
 	// not only its own requests: the person's approval inbox (35 Client approvals). Delegated, so bounded by the
 	// person, as a delegated *.Read.All permission is bounded by its user.
 	ScopeApprovalsReadAll = "approvals:read_all"
+	// ScopeWorkspacesManage is the only scope of a managing app's own token, and no other token has it (37).
+	ScopeWorkspacesManage = "workspaces:manage"
 	ScopeAgentsMint       = "agents:mint" // token exchange for agents (act app → agent), kelso_session=child
 )
 

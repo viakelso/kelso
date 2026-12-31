@@ -6,8 +6,8 @@
 > but nothing opens such a store yet. The gateway keeps the [managing apps](#the-ceiling-and-the-stop) with their
 > ceiling, [keys](#keys) and stop, and which workspace each runs. It makes the [live check](#the-ceiling-and-the-stop)
 > at every request, token and background job of a managed workspace and before each grant, and holds every decision to
-> the [ceiling](#policy-within-the-ceiling). It can check an app's client authentication, remember used signatures and
-> count the hourly limits, but no route uses that yet. Nothing can make a workspace managed yet. The rest needs the
+> the [ceiling](#policy-within-the-ceiling). An app gets its [own token](#acting-for-a-user) and can list and
+> retire its keys with it. The gateway can count the hourly limits, but no route uses that yet. Nothing can make a workspace managed yet. The rest needs the
 > runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
 > isn't built either.
 >
@@ -15,8 +15,8 @@
 > [OpenAPI document](../../api/openapi/kelso.v1.yaml), tag `managed`, and the assertion has a
 > [schema](../../api/schemas/user-assertion.v1.json) and
 > [vectors](../../api/testvectors/user-assertion.json). The refusals have a
-> [schema](../../api/schemas/managed-answers.v1.json) too. A gateway has none of these routes yet and answers each with
-> `501 not_implemented`. A [small product](../../web/packages/sdk-ts/examples/managed-product.ts) shows how they fit
+> [schema](../../api/schemas/managed-answers.v1.json) too. A gateway answers those that aren't built yet, tag
+> `not-built`, with `501 not_implemented`. A [small product](../../web/packages/sdk-ts/examples/managed-product.ts) shows how they fit
 > together, and there is a [fake gateway](../../conformance/managed/README.md) to build and test a product against, with
 > a suite for the product and one for the gateway.
 
@@ -242,6 +242,12 @@ POST /oauth2/token        client authentication: private_key_jwt; DPoP proof
 grant_type=client_credentials
 scope=workspaces:manage
 ```
+
+It lives for 5 minutes, without a refresh token, and is bound to the key of the DPoP proof. Its type is
+`kelso-app+jwt`, not that of an access token, and it names the app, not a user. No other route takes it, `/mcp` included,
+and no other token opens a management route. It can't be ended alone: at every request the gateway reads whether the app
+is stopped and whether the **manage** key it was issued with still works. The audit log of the home workspace has an
+entry for each one. The client authentication is refused from its `exp` on, without an allowance.
 
 Which set the client authentication's key is in decides: a **manage** key gets only the second token, an **act** key
 only the first. The other one is `invalid_client`.

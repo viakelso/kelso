@@ -63,7 +63,8 @@ info:
     `features` in `/.well-known/kelso`. What it checks on every request comes first: a malformed `Kelso-View` header or a
     body that is too large, for example, gets 400. The form of such an operation may still change.
 
-    Managed workspaces (37, ADR-0061; not built yet): a product that the operator made a managing app runs a workspace for
+    Managed workspaces (37, ADR-0061; built so far: the token for the management routes and those for the app's own keys): a
+    product that the operator made a managing app runs a workspace for
     each of its customers. Its management routes (tag `managed`) take a DPoP-bound client_credentials token with the scope
     `workspaces:manage`, authenticated with a key of the app's manage set. Everything else, such as calls, watches, events
     and approvals, is the existing API with a user's token, which the app gets for a signed assertion (grant
@@ -105,7 +106,9 @@ tags:
   - name: team
     description: Users, invites, roles, connection members and personal connections.
   - name: managed
-    description: Workspaces a managing app runs for its customers (docs/design/37-managed-workspaces.md). Not built yet.
+    description: Workspaces a managing app runs for its customers (docs/design/37-managed-workspaces.md). Not all built yet.
+  - name: not-built
+    description: Contract only (x-kelso-not-built). No server or client code is generated for these operations.
 security:
   - dpop: []
   - bearer: []
@@ -204,10 +207,11 @@ paths:
       description: |
         DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 
-        Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-        grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-        managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-        need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+        For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+        management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+        `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+        managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+        refresh token. A management token lives for 5 minutes and opens no other route. The
         assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
         `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
         such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -5664,7 +5668,7 @@ paths:
   # -------------------------------------------------------------------------------------------------------------
   /v1/managed-workspaces:
     post:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: createManagedWorkspace
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -5698,7 +5702,7 @@ paths:
               schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
         default: { $ref: "#/components/responses/Problem" }
     get:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: listManagedWorkspaces
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -5725,7 +5729,7 @@ paths:
         default: { $ref: "#/components/responses/Problem" }
   /v1/managed-workspaces/connectors:
     get:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: listManagedConnectors
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -5748,7 +5752,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     get:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: getManagedWorkspace
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -5764,7 +5768,7 @@ paths:
               schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
         default: { $ref: "#/components/responses/Problem" }
     patch:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: updateManagedWorkspace
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -5793,7 +5797,7 @@ paths:
               schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
         default: { $ref: "#/components/responses/Problem" }
     delete:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: deleteManagedWorkspace
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -5833,7 +5837,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     post:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: suspendManagedWorkspace
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -5855,7 +5859,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     post:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: resumeManagedWorkspace
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -5877,7 +5881,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     post:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: restoreManagedWorkspace
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -5901,7 +5905,7 @@ paths:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
       - $ref: "#/components/parameters/ManagedUserPath"
     put:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: putManagedUser
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -5923,7 +5927,7 @@ paths:
               schema: { $ref: "#/components/schemas/ManagedUser" }
         default: { $ref: "#/components/responses/Problem" }
     get:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: getManagedUser
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -5939,7 +5943,7 @@ paths:
               schema: { $ref: "#/components/schemas/ManagedUser" }
         default: { $ref: "#/components/responses/Problem" }
     delete:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: deleteManagedUser
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -5962,7 +5966,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     get:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: getManagedOutcome
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -5991,7 +5995,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     post:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: createConnectSession
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -6030,7 +6034,7 @@ paths:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
       - $ref: "#/components/parameters/ConnectSessionPath"
     get:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: getConnectSession
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -6047,7 +6051,7 @@ paths:
               schema: { $ref: "#/components/schemas/ConnectSession" }
         default: { $ref: "#/components/responses/Problem" }
     delete:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: cancelConnectSession
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -6075,7 +6079,7 @@ paths:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
       - $ref: "#/components/parameters/ConnectSessionPath"
     post:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: completeConnectSession
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -6118,7 +6122,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     get:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: listManagedConnections
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -6149,7 +6153,7 @@ paths:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
       - { name: connection, in: path, required: true, schema: { type: string, pattern: "^con_[a-z2-7]{26}$" } }
     delete:
-      tags: [managed]
+      tags: [managed, not-built]
       operationId: deleteManagedConnection
       x-kelso-not-built: true
       x-kelso-stability: alpha
@@ -6178,7 +6182,6 @@ paths:
     get:
       tags: [managed]
       operationId: listManagingAppKeys
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -6201,7 +6204,6 @@ paths:
     delete:
       tags: [managed]
       operationId: retireManagingAppKey
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]

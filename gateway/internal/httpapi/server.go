@@ -96,6 +96,10 @@ type Config struct {
 	// Executor runs approved calls after a decision; nil runs them in the request's goroutine context detached
 	// from it (go). Tests set it to run synchronously.
 	Executor func(fn func())
+	// Managing admits the management token of a managing app, and ManagingApps keeps the apps (managing.go). Optional:
+	// without them the management routes refuse every caller.
+	Managing     ManagingTokens
+	ManagingApps ManagingApps
 	// Refusals appends an audit entry for a request refused before the pipeline (EventRequestRefused), in its own
 	// transaction in the entry's workspace; optional (no entry without it).
 	Refusals func(ctx context.Context, e core.AuditEntry) error
@@ -552,6 +556,12 @@ func (s *Server) authMiddleware(f gen.StrictHandlerFunc, op string) gen.StrictHa
 			}
 			return f(s.asCaller(ctx, el.p), w, r, req)
 		}
+		if token, ok := s.managingToken(ctx, r); ok && forManagingApps(opScopes[op]) {
+			if ctx, err = s.asManagingApp(ctx, r, token); err != nil {
+				return nil, err
+			}
+			return f(ctx, w, r, req)
+		}
 		p, err := s.authenticate(ctx, r)
 		if err != nil {
 			s.auditRefusal(r, nil, err)
@@ -655,32 +665,47 @@ func (s *Server) verifyCaller(ctx context.Context, r *http.Request) (core.Princi
 	if p := info(ctx).caller; p != nil {
 		return *p, nil
 	}
-	auth := r.Header.Values("Authorization")
-	if len(auth) == 0 {
+	if len(r.Header.Values("Authorization")) == 0 {
 		return s.cfg.Authenticator.Authenticate(ctx, r)
 	}
+	if req, ok := s.managingToken(ctx, r); ok { // on a route that isn't for it
+		if _, err := s.cfg.Managing.VerifyManaging(ctx, s.cfg.Workspace, req); err != nil {
+			return core.Principal{}, err
+		}
+		return core.Principal{}, kelso.New(problem.InsufficientScope, "")
+	}
+	req, err := s.accessRequest(ctx, r)
+	if err != nil {
+		return core.Principal{}, err
+	}
+	return s.cfg.Tokens.VerifyAccess(ctx, req)
+}
+
+// accessRequest is what the request says of its access token. Nothing of it is verified.
+func (s *Server) accessRequest(ctx context.Context, r *http.Request) (core.AccessRequest, error) {
+	auth := r.Header.Values("Authorization")
 	if len(auth) != 1 || len(r.Header.Values("DPoP")) > 1 {
-		return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+		return core.AccessRequest{}, kelso.New(problem.Unauthenticated, "")
 	}
 	scheme, token, ok := strings.Cut(auth[0], " ")
 	token = strings.TrimSpace(token)
 	switch {
 	case !ok || token == "":
-		return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+		return core.AccessRequest{}, kelso.New(problem.Unauthenticated, "")
 	case strings.EqualFold(scheme, "DPoP"):
 		scheme = "DPoP"
 	case strings.EqualFold(scheme, "Bearer"):
 		scheme = "Bearer"
 	default:
-		return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+		return core.AccessRequest{}, kelso.New(problem.Unauthenticated, "")
 	}
 	resource := "/v1"
 	if p := r.URL.Path; p == "/mcp" || strings.HasPrefix(p, "/mcp/") {
 		resource = "/mcp"
 	}
-	return s.cfg.Tokens.VerifyAccess(ctx, core.AccessRequest{Token: token, Scheme: scheme, DPoP: r.Header.Get("DPoP"),
+	return core.AccessRequest{Token: token, Scheme: scheme, DPoP: r.Header.Get("DPoP"),
 		Method: r.Method, URL: s.cfg.PublicOrigin + r.URL.EscapedPath(), Resource: resource,
-		ClientAddr: info(ctx).clientAddr})
+		ClientAddr: info(ctx).clientAddr}, nil
 }
 
 // principal returns the authenticated principal of a request.

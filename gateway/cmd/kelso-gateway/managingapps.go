@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/authn"
+	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/managed"
@@ -71,11 +72,7 @@ func cmdManagingApps(ctx context.Context, args []string, stdout, stderr io.Write
 	if err != nil {
 		return err
 	}
-	var connectors []string
-	for _, s := range srcs {
-		connectors = append(connectors, s.Connector.ID)
-	}
-	reg, err := managed.New(managed.Config{Identity: idn, Home: h.cfg.Workspace, Connectors: connectors,
+	reg, err := managed.New(managed.Config{Identity: idn, Home: h.cfg.Workspace, Connectors: connectorIDs(srcs),
 		Log: slog.New(slog.NewTextHandler(stderr, nil))})
 	if err != nil {
 		return err
@@ -91,6 +88,13 @@ func cmdManagingApps(ctx context.Context, args []string, stdout, stderr io.Write
 		}
 	}
 	return deliverAudit(ctx, h, idn, stderr)
+}
+
+func connectorIDs(srcs []catalog.Source) (out []string) {
+	for _, s := range srcs {
+		out = append(out, s.Connector.ID)
+	}
+	return out
 }
 
 // deliverAudit writes what a command recorded on the identity side into the audit log.

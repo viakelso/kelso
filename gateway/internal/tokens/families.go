@@ -345,6 +345,9 @@ func (s *Service) Token(ctx context.Context, home core.WorkspaceID, req core.Tok
 	if ids.Check(ids.PrefixWorkspace, string(home)) != nil {
 		return core.TokenResult{}, oauthInternal(errors.New("tokens: malformed workspace"))
 	}
+	if req.GrantType == GrantClientCredentials && s.managing != nil {
+		return s.grantManaging(ctx, home, req)
+	}
 	wsp, err := s.grantWorkspace(ctx, home, req)
 	if err != nil {
 		return core.TokenResult{}, asOAuth(err)

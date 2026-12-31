@@ -89,7 +89,7 @@ func ownJWT(header, claims, issuer string) bool {
 		if b, err := base64.RawURLEncoding.DecodeString(header[i:]); err != nil || json.Unmarshal(b, &h) != nil {
 			continue
 		}
-		if t := strings.ToLower(h.Typ); t == "at+jwt" || t == "application/at+jwt" {
+		if t := strings.TrimPrefix(strings.ToLower(h.Typ), "application/"); t == "at+jwt" || t == "kelso-app+jwt" {
 			return true
 		}
 		read = true

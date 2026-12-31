@@ -247,7 +247,7 @@ workspace and for one connection ([30](30-agent-permissions.md#how-far-allow-rea
   and invitation tokens are removed wherever they are found (`[kelso:removed kelso-token]`), in files too. The opaque ones
   are known by their whole form, so text that only names the format stays. An access token is a JWT and is known by its
   issuer, this gateway, read without checking the signature; another issuer's JWT is a key like any other. Where the
-  gateway's issuer isn't known, every JWT of type `at+jwt`, or with a header that can't be read, counts as kelso's.
+  gateway's issuer isn't known, every JWT of type `at+jwt` or `kelso-app+jwt`, or with a header that can't be read, counts as kelso's.
   Whatever kelso recognises never passes; it can't look into archives, unknown encodings or parts beyond the limit.
 - **Limits from outside stay limits.** Where a provider's terms forbid passing something on, or the operator of a broker
   holds back codes on a connection for incoming mail ([32](32-mail.md)), the setting doesn't lift it.

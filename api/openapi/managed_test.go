@@ -20,10 +20,10 @@ import (
 
 const managedDesign = "../../docs/design/37-managed-workspaces.md"
 
-// The tag managed and the mark x-kelso-not-built name the same operations: the generators leave the tag out, and the
+// The tag not-built and the mark x-kelso-not-built name the same operations: the generators leave the tag out, and the
 // gateway answers the marked ones with not_implemented. An operation with only one of the two would be served by nobody,
-// or need a handler that doesn't exist. Each takes the managing app's scope alone, over a DPoP-bound token.
-func TestManagedOperationsAreNotBuilt(t *testing.T) {
+// or need a handler that doesn't exist. Each managed one takes the managing app's scope alone, over a DPoP-bound token.
+func TestManagedOperations(t *testing.T) {
 	ops, err := Operations(Spec)
 	if err != nil {
 		t.Fatal(err)
@@ -46,8 +46,8 @@ func TestManagedOperationsAreNotBuilt(t *testing.T) {
 			t.Fatal(err)
 		}
 		managed := slices.Contains(op.Tags, "managed")
-		if managed != o.NotBuilt {
-			t.Errorf("%s: tag managed %v, x-kelso-not-built %v", o.ID, managed, o.NotBuilt)
+		if tagged := slices.Contains(op.Tags, "not-built"); tagged != o.NotBuilt {
+			t.Errorf("%s: tag not-built %v, x-kelso-not-built %v", o.ID, tagged, o.NotBuilt)
 		}
 		if !managed {
 			continue

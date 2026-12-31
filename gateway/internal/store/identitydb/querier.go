@@ -105,6 +105,8 @@ type Querier interface {
 	GetManagingApp(ctx context.Context, id string) (ManagingApp, error)
 	// Every change of an app or its keys holds this row, so two at once can't add a third key or both see the old ceiling.
 	GetManagingAppForUpdate(ctx context.Context, id string) (ManagingApp, error)
+	// What the live check for the management routes needs, of one moment. No row: the app has no such working manage key.
+	GetManagingAppStanding(ctx context.Context, kid string, iD string) (GetManagingAppStandingRow, error)
 	// A session by id with its grant for the workspace, whatever their state (callers check revoked_at, ended_at and the
 	// expiries), the provenance of the passkey that admitted it (NULL without one) and the account's status.
 	GetSessionByID(ctx context.Context, workspaceID string, iD string) (GetSessionByIDRow, error)

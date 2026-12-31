@@ -345,3 +345,51 @@ func TestUseWaitsInLinesOfItsOwn(t *testing.T) {
 	free()
 	wg.Wait()
 }
+
+// An app that is stopped or whose key is retired gets no token and no entry for one, and its client authentication is used
+// up all the same.
+func TestIssueForAManagingApp(t *testing.T) {
+	u := newUse(t)
+	k, app := u.keyed(managed.SetManage, "m1")
+	issue := func(jti string, before func()) (string, error) {
+		t.Helper()
+		c, err := u.reg.VerifyManaging(t.Context(), gwIssuer, tokens.ClientAssertionType, u.client(k, "m1", app.ID, jti, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if before != nil {
+			before()
+		}
+		return c.Issue(t.Context(), "jkt")
+	}
+	entries := func() int {
+		return u.fix.Count(`SELECT count(*) FROM `+u.fix.Ident("audit_outbox")+` WHERE entry::text LIKE '%' || $1 || '%'`, managed.EventTokenIssued)
+	}
+	if h, err := issue("one", nil); err != nil || h == "" || entries() != 1 {
+		t.Fatalf("%q %v, %d entries", h, err, entries())
+	}
+	_, err := issue("one", nil)
+	want(t, err, problem.InvalidClient)
+	_, err = issue("two", func() {
+		if _, err := u.reg.Stop(t.Context(), app.ID); err != nil {
+			t.Fatal(err)
+		}
+	})
+	want(t, err, problem.AppStopped)
+	want(t, u.reg.MayManage(t.Context(), app.ID, "m1"), problem.AppStopped)
+	if _, err := u.reg.Start(t.Context(), app.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = issue("two", nil)
+	want(t, err, problem.InvalidClient)
+	_, err = issue("three", func() {
+		if _, err := u.reg.RetireKey(t.Context(), app.ID, "m1"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	want(t, err, problem.Unauthenticated)
+	want(t, u.reg.MayManage(t.Context(), app.ID, "m1"), problem.Unauthenticated)
+	if entries() != 1 {
+		t.Errorf("%d entries", entries())
+	}
+}

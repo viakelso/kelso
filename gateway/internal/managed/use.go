@@ -102,28 +102,35 @@ func (r *Registry) Spend(ctx context.Context, all ...Signed) error {
 	if len(all) == 0 {
 		return kelso.New(problem.Internal, "")
 	}
+	return r.spend(ctx, nil, all...)
+}
+
+// spend is Spend, and runs then, if any, in the same transaction.
+func (r *Registry) spend(ctx context.Context, then func(*identitydb.Queries) (*core.AuditEntry, error), all ...Signed) error {
 	var used Kind
-	err := r.cfg.Identity.WithManagingApp(ctx, string(all[0].App), func(q *identitydb.Queries) error {
-		now := r.now() // one time for both, after the wait for a connection
-		for _, s := range all {
+	err := r.txIn(ctx, r.lineOf(all[0].App), func(q *identitydb.Queries, now time.Time) (*core.AuditEntry, error) {
+		for _, s := range all { // now is one time for both, after the wait for a connection
 			forgotten := s.exp.Add(clockSpread)
 			if !now.Before(forgotten) {
 				used = s.Kind
-				return errUsed
+				return nil, errUsed
 			}
 			if err := q.PruneManagingAppJTIs(ctx, string(s.App), now); err != nil {
-				return err
+				return nil, err
 			}
 			n, err := q.SpendManagingAppJTI(ctx, string(s.App), string(s.Kind), s.jti, forgotten)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if n == 0 {
 				used = s.Kind
-				return errUsed
+				return nil, errUsed
 			}
 		}
-		return nil
+		if then == nil {
+			return nil, nil
+		}
+		return then(q)
 	})
 	switch {
 	case errors.Is(err, errUsed) && used == KindAssertion:
@@ -153,10 +160,7 @@ func (r *Registry) count(ctx context.Context, app core.AppID, limit Limit, what 
 	h := sha256.Sum256([]byte(what))
 	var refusal *kelso.Error
 	alert, most := false, 0
-	line := func(ctx context.Context, fn func(*identitydb.Queries) error) error {
-		return r.cfg.Identity.WithManagingApp(ctx, string(app), fn)
-	}
-	err := r.txIn(ctx, line, func(q *identitydb.Queries, now time.Time) (*core.AuditEntry, error) {
+	err := r.txIn(ctx, r.lineOf(app), func(q *identitydb.Queries, now time.Time) (*core.AuditEntry, error) {
 		since := now.Add(-countedFor)
 		keep := func() (bool, error) {
 			n, err := q.KeepManagingAppPlace(ctx, identitydb.KeepManagingAppPlaceParams{Now: now, AppID: string(app), Limited: string(limit), Counted: h[:], Since: since})
