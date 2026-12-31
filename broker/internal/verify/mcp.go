@@ -153,7 +153,8 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	acct := ck.rec.Account
 	// The slot the session's requests use: the server's sign-in slot while it holds a credential, else the slot the
 	// server takes (the connection's own credential, of a variant the server accepts). Decided by the first request,
-	// which fails before anything is sent when its slot is empty; the session keeps it.
+	// which fails before anything is sent when its slot is empty. The session keeps it to its end: if the credential goes
+	// meanwhile, the action fails, since the rest would run as another client.
 	slot, variants := ck.slot, srv.Variants
 	if ck.signIn != "" {
 		slot, variants = ck.signIn, nil
@@ -162,6 +163,7 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	if ck.tool != nil {
 		scopes = ck.tool.op.Scopes
 	}
+	first := true
 	transport := func(ctx context.Context, r mcpclient.Request) (*mcpclient.Response, error) {
 		method := http.MethodPost
 		if r.Method != "" {
@@ -175,10 +177,11 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		}
 		resp, err := do()
 		var empty *OutboundError
-		if err != nil && slot != ck.slot && errors.As(err, &empty) && empty.Code == grant.RefusalCredentialMissing && !empty.Sent {
+		if first && err != nil && slot != ck.slot && errors.As(err, &empty) && empty.Code == grant.RefusalCredentialMissing && !empty.Sent {
 			slot, variants = ck.slot, srv.Variants // the sign-in slot is empty: the connection's own credential
 			resp, err = do()
 		}
+		first = false
 		if r.Write {
 			var oe *OutboundError
 			// Any answer counts, a 401 too: nothing says that a server checks the sign-in before it runs the tool.

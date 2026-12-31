@@ -101,7 +101,8 @@ type MCP struct {
 	// authorization server offers no dynamic client registration (Slack's). Empty: the sign-in registers a client.
 	// "own" says the sign-in is one of the connector's own OAuth variants with a second client, in the slot
 	// brokerlocal.SlotMCPApp: for a service whose MCP servers take only a client of a special kind. Its credential is the
-	// account's as the connection's own is, so the identity probe runs with it. Several servers can share that sign-in.
+	// account's as the connection's own is, so the identity probe runs when it is entered, not at a renewal. Several servers
+	// can share that sign-in.
 	Client string `json:"client,omitempty"`
 	// Scopes are the scopes the server's sign-in asks for when the owner names none; empty asks for every scope the
 	// server lists. The server must list each one (the broker checks at sign-in).
@@ -259,7 +260,7 @@ func (m *Manifest) MCPSignInSlot() string {
 
 // MCPTokenSlot returns MCPSignInSlot if the credential there is one that only the MCP server takes, else "". With a client
 // of its own (MCPClientOwn) the sign-in is one of the connector's, so its slot is like the default one: it has the
-// connector's kinds of sign-in, and an identity probe checks the account.
+// connector's kinds of sign-in, and an identity probe checks the account when one is entered.
 func (m *Manifest) MCPTokenSlot() string {
 	if s := m.MCPSignInServer(); s != nil && s.Client != MCPClientOwn {
 		if slot := m.SignInSlot(s); slot != brokerlocal.SlotDefault {

@@ -1,6 +1,7 @@
 package outbound_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/url"
 	"slices"
@@ -9,8 +10,10 @@ import (
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	apimanifests "viakelso.com/kelso/api/manifests"
+	"viakelso.com/kelso/broker/internal/outbound"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/pkg/brokerlocal"
@@ -131,6 +134,70 @@ func TestMCPSignInWithItsOwnClient(t *testing.T) {
 		if form, _ := url.ParseQuery(string(rs[len(rs)-1].Body)); form.Get("grant_type") != "refresh_token" || form.Get("client_id") != id {
 			t.Errorf("%s was renewed with client %q", slot, form.Get("client_id"))
 		}
+	}
+}
+
+// signInGone deletes the MCP servers' sign-in before the request number at of an action takes it.
+type signInGone struct {
+	outbound.Refresher
+	w  *world
+	at int
+}
+
+func (g *signInGone) Prepare(ctx context.Context, con, slot string) (store.Credential, error) {
+	if slot == brokerlocal.SlotMCP {
+		if g.at--; g.at == 0 {
+			must(g.w.t, g.w.state.LocalDeleteCredential(ctx, con, slot))
+		}
+	}
+	return g.Refresher.Prepare(ctx, con, slot)
+}
+
+// TestMCPSessionKeepsItsSignIn: a session that began with the MCP servers' own sign-in never goes on with the connection's,
+// not even to end itself. If the sign-in goes in between, the action fails without the tool having run, and the next one
+// starts afresh with the connection's.
+func TestMCPSessionKeepsItsSignIn(t *testing.T) {
+	w, con := ownClientWorld(t)
+	w.agents(con, fakes.GitHubLogin)
+	tool, _ := w.env.GitHubMCP.Tool(fakes.MCPToolRead)
+	def, _ := json.Marshal(tool)
+	tdh, err := manifest.ToolDefinitionHash(def)
+	must(t, err)
+	first := "Bearer " + w.accessOf(con, brokerlocal.SlotDefault)
+	call := func() verify.Result {
+		return w.mcpExec(con, "github", fakes.MCPToolRead, "read", tdh, `{"owner":"kelso-test","repo":"widgets","issue_number":1}`)
+	}
+	for at, before := range []string{1: "initialize", 2: "initialized", 3: "the tools", 4: "more tools", 5: "the call", 6: "the end"} {
+		if at == 0 {
+			continue
+		}
+		_, err := w.signInTo(con, brokerlocal.SlotMCP)
+		must(t, err)
+		w.out.SetRefresher(&signInGone{Refresher: w.oauth, w: w, at: at})
+		sent, ran := len(w.env.Requests(fakes.HostGitHubMCP)), w.env.GitHubMCP.CallCount(fakes.MCPToolRead)
+		r := call()
+		w.out.SetRefresher(w.oauth)
+		rs := w.env.Requests(fakes.HostGitHubMCP)[sent:]
+		withFirst := slices.ContainsFunc(rs, func(q fakes.Recorded) bool { return q.Header.Get("Authorization") == first })
+		ran = w.env.GitHubMCP.CallCount(fakes.MCPToolRead) - ran
+		if at == 1 { // nothing was sent yet: the whole session is the connection's
+			if r.Frame.GetStatus() != brokerv1.ExecResult_OK || !withFirst || ran != 1 {
+				t.Errorf("gone before %s: %v %s, ran %d times", before, r.Frame.GetStatus(), r.Frame.GetRefusal(), ran)
+			}
+			continue
+		}
+		if withFirst || len(rs) != at-1 {
+			t.Errorf("gone before %s: %d requests, with the connection's sign-in: %v", before, len(rs), withFirst)
+		}
+		if at == 6 {
+			expect(t, r, brokerv1.ExecResult_OK, "")
+			continue
+		}
+		expect(t, r, brokerv1.ExecResult_REFUSED, grant.RefusalCredentialMissing)
+		if ran != 0 {
+			t.Errorf("gone before %s: the tool ran", before)
+		}
+		expect(t, call(), brokerv1.ExecResult_OK, "")
 	}
 }
 
