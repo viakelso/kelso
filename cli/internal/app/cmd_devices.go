@@ -52,6 +52,16 @@ func init() {
 		run: runDevicesKeep,
 	})
 	register(&command{
+		name: "devices without-agent",
+		summary: "State that no AI agent or model is behind a signed-in CLI, for services that let agents in by another way " +
+			"(needs kelso login --admin; takes a confirmation; kelso can't check it; it lasts for this one sign-in)",
+		examples: []string{"kelso devices without-agent dev_…", "kelso devices without-agent dev_… --off"},
+		spec: argv.Spec{Args: []argv.Arg{{Name: "device", Required: true}}, Flags: []argv.Flag{
+			{Name: "off", Kind: argv.Bool, Help: "take it back: what it does counts as an agent's again"},
+		}},
+		run: runDevicesWithoutAgent,
+	})
+	register(&command{
 		name:     "devices revoke",
 		summary:  "Sign out a CLI (with its agents) or remove an agent; its tokens stop working at once",
 		examples: []string{"kelso devices revoke dev_…", "kelso devices revoke agt_… --json"},
@@ -70,6 +80,33 @@ func init() {
 			return inv.print(map[string]any{"revoked": id}, nil)
 		},
 	})
+}
+
+func runDevicesWithoutAgent(ctx context.Context, inv *invocation) error {
+	s, err := inv.open()
+	if err != nil {
+		return err
+	}
+	id, stated := inv.str("device"), !inv.flag("off")
+	if stated {
+		hdr, err := inv.stepUp(ctx, s, http.MethodPut, "/v1/me/devices/{principal}/without_agent", map[string]string{"principal": id}, nil,
+			"State that no AI agent or model is behind "+id)
+		if err != nil {
+			return err
+		}
+		r, err := s.admin().StateDeviceWithoutAgentWithResponse(ctx, id, &api.StateDeviceWithoutAgentParams{KelsoStepUp: &hdr})
+		if err := check(r, err, http.StatusNoContent); err != nil {
+			return err
+		}
+		inv.note("Stated: no AI agent or model is behind %s. Sign agents in with a login of their own (kelso agent token).", output.Clean(id))
+	} else {
+		r, err := s.admin().WithdrawDeviceWithoutAgentWithResponse(ctx, id)
+		if err := check(r, err, http.StatusNoContent); err != nil {
+			return err
+		}
+		inv.note("Taken back: what %s does counts as an agent's.", output.Clean(id))
+	}
+	return inv.print(map[string]any{"device": id, "without_agent": stated}, nil)
 }
 
 func runDevicesKeep(ctx context.Context, inv *invocation) error {

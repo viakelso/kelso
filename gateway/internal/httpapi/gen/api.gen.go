@@ -4215,6 +4215,24 @@ func (e UpstreamBeginRequestPurpose) Valid() bool {
 	}
 }
 
+// Defines values for Use.
+const (
+	UseAgent        Use = "agent"
+	UseWithoutAgent Use = "without_agent"
+)
+
+// Valid indicates whether the value is a known member of the Use enum.
+func (e Use) Valid() bool {
+	switch e {
+	case UseAgent:
+		return true
+	case UseWithoutAgent:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WatchPausedReason.
 const (
 	WatchPausedReasonConnection    WatchPausedReason = "connection"
@@ -4610,6 +4628,15 @@ type App struct {
 	Scopes                  []string  `json:"scopes"`
 	SignedApprovalDecisions *bool     `json:"signed_approval_decisions,omitempty"`
 	Status                  AppStatus `json:"status"`
+
+	// WithoutAgent An admin stated that no AI agent or model is behind the app.
+	WithoutAgent *bool `json:"without_agent,omitempty"`
+
+	// WithoutAgentAt When it was stated.
+	WithoutAgentAt *Time `json:"without_agent_at,omitempty"`
+
+	// WithoutAgentBy Who stated it.
+	WithoutAgentBy *string `json:"without_agent_by,omitempty"`
 }
 
 // AppStatus defines model for App.Status.
@@ -4649,6 +4676,9 @@ type AppPatch struct {
 	// SignedApprovalDecisions The app may approve and reject held calls of the person it acts for with a decision signed by its registered key (35 Client approvals; POST /v1/approvals/{approval}/client-decision). Off by default; turning it on is a widening (step-up). The app's scopes may hold approvals:decide and approvals:read_all (every approval the person may decide, not only the app's own requests) only while it is on.
 	SignedApprovalDecisions *SignedApprovalDecisions `json:"signed_approval_decisions,omitempty"`
 	Status                  *AppPatchStatus          `json:"status,omitempty"`
+
+	// WithoutAgent The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive; turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
+	WithoutAgent *WithoutAgent `json:"without_agent,omitempty"`
 }
 
 // AppPatchStatus defines model for AppPatch.Status.
@@ -4676,6 +4706,9 @@ type AppRegistration struct {
 
 	// SignedApprovalDecisions The app may approve and reject held calls of the person it acts for with a decision signed by its registered key (35 Client approvals; POST /v1/approvals/{approval}/client-decision). Off by default; turning it on is a widening (step-up). The app's scopes may hold approvals:decide and approvals:read_all (every approval the person may decide, not only the app's own requests) only while it is on.
 	SignedApprovalDecisions *SignedApprovalDecisions `json:"signed_approval_decisions,omitempty"`
+
+	// WithoutAgent The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive; turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
+	WithoutAgent *WithoutAgent `json:"without_agent,omitempty"`
 }
 
 // AppReturn A return_to URL the add-account link may offer.
@@ -7810,8 +7843,11 @@ type Me struct {
 
 	// SessionIdleTimeout A web session's idle timeout in seconds: it ends that long after the last call that was not a background
 	// poll (22 Authentication to the API). Absent for tokens.
-	SessionIdleTimeout *int   `json:"session_idle_timeout,omitempty"`
-	Workspace          string `json:"workspace"`
+	SessionIdleTimeout *int `json:"session_idle_timeout,omitempty"`
+
+	// Use What a call is for, as far as kelso knows. without_agent is a person in kelso's own pages, or an app or a device of which somebody stated that no AI agent or model is behind it; everything else counts as an agent's.
+	Use       Use    `json:"use"`
+	Workspace string `json:"workspace"`
 }
 
 // MeKind defines model for Me.Kind.
@@ -8945,6 +8981,9 @@ type SignedInDevice struct {
 
 	// Stopped True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list.
 	Stopped *bool `json:"stopped,omitempty"`
+
+	// WithoutAgentAt When the user stated that no AI agent or model is behind this device; absent while they haven't.
+	WithoutAgentAt *Time `json:"without_agent_at,omitempty"`
 }
 
 // SignedInDeviceKind defines model for SignedInDevice.Kind.
@@ -9362,6 +9401,9 @@ type UpstreamBeginResponse struct {
 	Url string `json:"url"`
 }
 
+// Use What a call is for, as far as kelso knows. without_agent is a person in kelso's own pages, or an app or a device of which somebody stated that no AI agent or model is behind it; everything else counts as an agent's.
+type Use string
+
 // Watch defines model for Watch.
 type Watch struct {
 	// App The registered app (app_…) whose chain owns the watch; absent for kelso's own clients.
@@ -9553,6 +9595,9 @@ type WellKnown struct {
 	// TlsBinding COSE_Sign1 tls-binding signed by the identity key, listing the SPKI hashes the gateway's TLS may present.
 	TlsBinding *Bytes `json:"tls_binding,omitempty"`
 }
+
+// WithoutAgent The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive; turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
+type WithoutAgent = bool
 
 // WorkSession defines model for WorkSession.
 type WorkSession struct {
@@ -10506,6 +10551,12 @@ type CheckAppReturnParams struct {
 
 // AddMyAppRuleParams defines parameters for AddMyAppRule.
 type AddMyAppRuleParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// StateDeviceWithoutAgentParams defines parameters for StateDeviceWithoutAgent.
+type StateDeviceWithoutAgentParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
@@ -12017,6 +12068,12 @@ type ServerInterface interface {
 	// RevokeSignedInDevice Sign out a device or remove an agent; every token family it holds and their subtrees are revoked.
 	// (POST /v1/me/devices/{principal}/revoke)
 	RevokeSignedInDevice(w http.ResponseWriter, r *http.Request, principal string)
+	// WithdrawDeviceWithoutAgent Take back that no AI agent is behind a signed-in device.
+	// (DELETE /v1/me/devices/{principal}/without_agent)
+	WithdrawDeviceWithoutAgent(w http.ResponseWriter, r *http.Request, principal string)
+	// StateDeviceWithoutAgent State that no AI agent or model is behind a signed-in device.
+	// (PUT /v1/me/devices/{principal}/without_agent)
+	StateDeviceWithoutAgent(w http.ResponseWriter, r *http.Request, principal string, params StateDeviceWithoutAgentParams)
 	// ListIdentities The caller's links to the workspace's upstream provider.
 	// (GET /v1/me/identities)
 	ListIdentities(w http.ResponseWriter, r *http.Request)
@@ -18567,6 +18624,82 @@ func (siw *ServerInterfaceWrapper) RevokeSignedInDevice(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// WithdrawDeviceWithoutAgent operation middleware
+func (siw *ServerInterfaceWrapper) WithdrawDeviceWithoutAgent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "principal" -------------
+	var principal string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "principal", r.PathValue("principal"), &principal, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "principal", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WithdrawDeviceWithoutAgent(w, r, principal)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StateDeviceWithoutAgent operation middleware
+func (siw *ServerInterfaceWrapper) StateDeviceWithoutAgent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "principal" -------------
+	var principal string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "principal", r.PathValue("principal"), &principal, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "principal", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StateDeviceWithoutAgentParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StateDeviceWithoutAgent(w, r, principal, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListIdentities operation middleware
 func (siw *ServerInterfaceWrapper) ListIdentities(w http.ResponseWriter, r *http.Request) {
 
@@ -19960,6 +20093,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/passkeys/{passkey}", wrapper.RemovePasskey)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/me/devices", wrapper.ListSignedInDevices)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/devices/{principal}/revoke", wrapper.RevokeSignedInDevice)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/devices/{principal}/without_agent", wrapper.WithdrawDeviceWithoutAgent)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/devices/{principal}/without_agent", wrapper.StateDeviceWithoutAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/accesses/{holder}/keep", wrapper.KeepAccess)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/accesses/{holder}/until_ended", wrapper.KeepAccessWhileUsed)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/accesses/{holder}/until_ended", wrapper.KeepAccessUntilEnded)
@@ -27522,6 +27657,73 @@ func (response RevokeSignedInDevicedefaultApplicationProblemPlusJSONResponse) Vi
 	return err
 }
 
+type WithdrawDeviceWithoutAgentRequestObject struct {
+	Principal string `json:"principal"`
+}
+
+type WithdrawDeviceWithoutAgentResponseObject interface {
+	VisitWithdrawDeviceWithoutAgentResponse(w http.ResponseWriter) error
+}
+
+type WithdrawDeviceWithoutAgent204Response struct {
+}
+
+func (response WithdrawDeviceWithoutAgent204Response) VisitWithdrawDeviceWithoutAgentResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type WithdrawDeviceWithoutAgentdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response WithdrawDeviceWithoutAgentdefaultApplicationProblemPlusJSONResponse) VisitWithdrawDeviceWithoutAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StateDeviceWithoutAgentRequestObject struct {
+	Principal string `json:"principal"`
+	Params    StateDeviceWithoutAgentParams
+}
+
+type StateDeviceWithoutAgentResponseObject interface {
+	VisitStateDeviceWithoutAgentResponse(w http.ResponseWriter) error
+}
+
+type StateDeviceWithoutAgent204Response struct {
+}
+
+func (response StateDeviceWithoutAgent204Response) VisitStateDeviceWithoutAgentResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type StateDeviceWithoutAgentdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response StateDeviceWithoutAgentdefaultApplicationProblemPlusJSONResponse) VisitStateDeviceWithoutAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListIdentitiesRequestObject struct {
 }
 
@@ -29503,6 +29705,12 @@ type StrictServerInterface interface {
 	// RevokeSignedInDevice Sign out a device or remove an agent; every token family it holds and their subtrees are revoked.
 	// (POST /v1/me/devices/{principal}/revoke)
 	RevokeSignedInDevice(ctx context.Context, request RevokeSignedInDeviceRequestObject) (RevokeSignedInDeviceResponseObject, error)
+	// WithdrawDeviceWithoutAgent Take back that no AI agent is behind a signed-in device.
+	// (DELETE /v1/me/devices/{principal}/without_agent)
+	WithdrawDeviceWithoutAgent(ctx context.Context, request WithdrawDeviceWithoutAgentRequestObject) (WithdrawDeviceWithoutAgentResponseObject, error)
+	// StateDeviceWithoutAgent State that no AI agent or model is behind a signed-in device.
+	// (PUT /v1/me/devices/{principal}/without_agent)
+	StateDeviceWithoutAgent(ctx context.Context, request StateDeviceWithoutAgentRequestObject) (StateDeviceWithoutAgentResponseObject, error)
 	// ListIdentities The caller's links to the workspace's upstream provider.
 	// (GET /v1/me/identities)
 	ListIdentities(ctx context.Context, request ListIdentitiesRequestObject) (ListIdentitiesResponseObject, error)
@@ -34722,6 +34930,59 @@ func (sh *strictHandler) RevokeSignedInDevice(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RevokeSignedInDeviceResponseObject); ok {
 		if err := validResponse.VisitRevokeSignedInDeviceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// WithdrawDeviceWithoutAgent operation middleware
+func (sh *strictHandler) WithdrawDeviceWithoutAgent(w http.ResponseWriter, r *http.Request, principal string) {
+	var request WithdrawDeviceWithoutAgentRequestObject
+
+	request.Principal = principal
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.WithdrawDeviceWithoutAgent(ctx, request.(WithdrawDeviceWithoutAgentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "WithdrawDeviceWithoutAgent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(WithdrawDeviceWithoutAgentResponseObject); ok {
+		if err := validResponse.VisitWithdrawDeviceWithoutAgentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StateDeviceWithoutAgent operation middleware
+func (sh *strictHandler) StateDeviceWithoutAgent(w http.ResponseWriter, r *http.Request, principal string, params StateDeviceWithoutAgentParams) {
+	var request StateDeviceWithoutAgentRequestObject
+
+	request.Principal = principal
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.StateDeviceWithoutAgent(ctx, request.(StateDeviceWithoutAgentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StateDeviceWithoutAgent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StateDeviceWithoutAgentResponseObject); ok {
+		if err := validResponse.VisitStateDeviceWithoutAgentResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
