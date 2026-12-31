@@ -109,8 +109,8 @@ func (s *Store) withPermissions(wsp core.WorkspaceID, prev *Document, settings j
 }
 
 // activeState reads the active version and its document in one transaction, so the ETag and the settings shown are
-// the same version's. Before the first version (a fresh workspace: the first connection writes it) it gives version
-// 0, no ETag and an empty document, whose settings are the defaults the first version will hold.
+// the same version's. Before the first version (a fresh workspace: the first settings or the first connection writes it)
+// it gives version 0, core.NoPolicyETag and an empty document, whose settings are the defaults.
 func (s *Store) activeState(ctx context.Context, wsp core.WorkspaceID) (core.PolicyVersion, *Document, error) {
 	var v core.PolicyVersion
 	var doc *Document
@@ -134,6 +134,7 @@ func (s *Store) activeState(ctx context.Context, wsp core.WorkspaceID) (core.Pol
 		if doc, err = cloneDocument(nil); err != nil {
 			return core.PolicyVersion{}, nil, err
 		}
+		v.ETag = core.NoPolicyETag
 	}
 	return v, doc, nil
 }
@@ -144,6 +145,21 @@ func documentPermissions(doc *Document) *Permissions {
 		return defaultPermissions()
 	}
 	return doc.Permissions
+}
+
+// DefaultSource is the policy a workspace without a version behaves as, written out: the default settings, and no
+// connection. Undoing the change set that wrote the first version activates it, as there is no version to go back to.
+func (s *Store) DefaultSource() (string, error) {
+	doc, err := cloneDocument(nil)
+	if err != nil {
+		return "", err
+	}
+	doc.Permissions = defaultPermissions()
+	_, _, src, err := regenerate(doc, s.opts...)
+	if err != nil {
+		return "", kelso.Wrap(problem.Internal, err, "")
+	}
+	return string(src), nil
 }
 
 // DraftSettings is the permission settings document storing and activating source would make active, as Permissions
@@ -211,7 +227,8 @@ func (s *Store) PutPermissions(ctx context.Context, wsp core.WorkspaceID, by cor
 	var changed bool
 	var before, after json.RawMessage
 	v, err := s.insertWith(ctx, wsp, by, true, "policy.created", insertOpts{
-		ifMatch: ifMatch,
+		ifMatch:      ifMatch,
+		fromDefaults: true,
 		within: func(q *store.Queries, v core.PolicyVersion) error {
 			if !changed {
 				return nil
@@ -222,9 +239,6 @@ func (s *Store) PutPermissions(ctx context.Context, wsp core.WorkspaceID, by cor
 			})
 		},
 	}, func(prev *Document) (*Document, *Policy, string, bool, error) {
-		if prev == nil {
-			return nil, nil, "", false, kelso.New(problem.NotFound, "no active policy: the settings can change once the first connection exists")
-		}
 		d, p, src, err := s.withPermissions(wsp, prev, settings, ix)
 		if err != nil {
 			return nil, nil, "", false, err
@@ -234,13 +248,14 @@ func (s *Store) PutPermissions(ctx context.Context, wsp core.WorkspaceID, by cor
 			return nil, nil, "", false, kelso.New(problem.StepUpRequired,
 				"loosening the permission settings needs a passkey step-up over this request: "+strings.Join(reasons, "; "))
 		}
-		if before, err = json.Marshal(prev.Permissions); err != nil {
+		if before, err = json.Marshal(documentPermissions(prev)); err != nil {
 			return nil, nil, "", false, kelso.Wrap(problem.Internal, err, "")
 		}
 		if after, err = json.Marshal(d.Permissions); err != nil {
 			return nil, nil, "", false, kelso.Wrap(problem.Internal, err, "")
 		}
-		changed = !bytes.Equal(before, after)
+		// The first version is written even when it holds the defaults: from then on they are the workspace's choice.
+		changed = ifMatch == core.NoPolicyETag || !bytes.Equal(before, after)
 		ndoc = d
 		return d, p, string(src), !changed, nil
 	})

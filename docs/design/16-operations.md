@@ -165,12 +165,13 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
 - **Rollback:** binaries can roll back one minor within the expand phase, except over the release above. Data-format
   changes that can't be rolled back (e.g. a re-seal) are announced in release notes, with a backup first ([Backup and
   restore](#backup-and-restore)). **A broker** that goes back to a release from before it recorded [whose app made a
-  credential](40-oauth-app-use.md#the-app-on-a-credential) can't use the credentials that were signed in or renewed
-  with that record: it refuses them as unreadable and sends nothing. Sign in again there, or return to the newer
-  release, which reads them again. Pasted tokens and OAuth app secrets aren't affected. A broker that has stored [an
-  app's own source](23-events-and-watches.md#source-records) doesn't start with a release that doesn't know such
-  sources: it takes the record for a damaged one. Return to the newer release. `install.sh` refuses a release
-  older than the installed one unless `--allow-downgrade` is given.
+  credential](40-oauth-app-use.md#the-app-on-a-credential) and which kind of sign-in it is can't use the credentials that
+  were signed in or renewed with that record: it refuses them as unreadable and sends nothing. Return to the newer
+  release, which reads them again, or delete each one there (`kelso-broker credential delete`) and then sign in again:
+  the older release doesn't replace what it can't read. Pasted tokens and OAuth app secrets aren't affected. A broker
+  that has stored [an app's own source](23-events-and-watches.md#source-records) doesn't start with a release that
+  doesn't know such sources: it takes the record for a damaged one. Return to the newer release. `install.sh` refuses a
+  release older than the installed one unless `--allow-downgrade` is given.
 - **[Products on a host that serves several](40-oauth-app-use.md#the-hosts-list):** `kelso-broker host-list apply` says
   which apps belong to which product, on each broker of the host. A product's `id` never changes, its `name` may.
   `"hosted": true` in it says that the broker [serves other people's

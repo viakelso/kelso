@@ -101,6 +101,7 @@ type pendingAuth struct {
 	named    []string // those of scopes that the caller named, for an MCP server's own sign-in
 	expires  time.Time
 	variant  string  // the auth variant's id (chooseVariant); Complete refuses if the manifest lost it
+	kind     string  // the variant to record with the credential (recordedKind)
 	redirect string  // the redirect URI the authorization request named; the code exchange names it again
 	client   *Client // an MCP server's own sign-in (mcp.go): the client it registered; nil otherwise
 	// issuer is the authorization server an MCP sign-in discovered (its metadata's issuer), for the authorization
@@ -168,32 +169,18 @@ type Begun struct {
 	State        string
 	ClientID     string
 	Scopes       []string
+	Variant      string // the manifest's OAuth variant that runs; "" for an MCP server's own sign-in
 	Generation   uint64 // the sign-in's number in a broker pool's store, else 0
 }
 
 func refusal(code, reason string) error { return &grant.Error{Code: code, Reason: reason} }
 
-// dropCovered drops each scope entry that another entry covers. A manifest entry may be a comma-separated scope
-// set for a service that takes its scope parameter comma-separated (Linear: "read" and "read,write"); entries are
-// joined with spaces, so asking for both would send "read read,write", which such a service reads as the scopes
-// "read read" and "write". An entry covers another when it has more comma-separated scopes and every one of the
-// other's is among them, so the request carries "read,write" alone. Entries without commas cover only an equal entry, which Compact already
-// removed.
-func dropCovered(scopes []string) []string {
-	parts := func(s string) []string { return strings.Split(s, ",") }
-	covers := func(a, b string) bool {
-		pa, pb := parts(a), parts(b)
-		return len(pa) > len(pb) && !slices.ContainsFunc(pb, func(x string) bool { return !slices.Contains(pa, x) })
-	}
-	return slices.DeleteFunc(slices.Clone(scopes), func(b string) bool {
-		return slices.ContainsFunc(scopes, func(a string) bool { return covers(a, b) })
-	})
-}
-
 // Begin starts an authorization for a connection's slot ("default" when empty). scopes must be within the
-// manifest's list; none means all of them. An entry another requested entry covers is dropped (dropCovered).
-// variant names the manifest's oauth2 auth variant to run; empty runs the first whose scopes hold every requested
-// scope (chooseVariant). source is state.SourceTunnel or state.SourceLocal.
+// manifest's list, as listed or as a person types them (manifest.AskedScopes); none means all of them. An entry another
+// requested entry covers is dropped (manifest.RequestedScopes).
+// variant names the manifest's oauth2 auth variant to run; empty keeps the kind of the sign-in the slot holds
+// (presentKind), and without one runs the first whose scopes hold every requested scope (chooseVariant). source is
+// state.SourceTunnel or state.SourceLocal.
 func (m *Manager) Begin(ctx context.Context, con, slot string, scopes []string, variant, source string) (Begun, error) {
 	return m.begin(ctx, con, slot, scopes, variant, source, "")
 }
@@ -219,6 +206,14 @@ func (m *Manager) begin(ctx context.Context, con, slot string, scopes []string, 
 	if err != nil {
 		return Begun{}, err
 	}
+	if len(scopes) > 64 {
+		return Begun{}, refusal(grant.RefusalRequestMismatch, "too many scopes")
+	}
+	if variant == "" {
+		if variant, err = m.presentKind(mf.Manifest, con, slot, scopes); err != nil {
+			return Begun{}, err
+		}
+	}
 	variant, o, ok := chooseVariant(mf.Manifest, variant, scopes, o) // token_at.go
 	if !ok {
 		return Begun{}, refusal(grant.RefusalRequestMismatch, "no such OAuth variant")
@@ -238,15 +233,11 @@ func (m *Manager) begin(ctx context.Context, con, slot string, scopes []string, 
 	if len(scopes) == 0 {
 		scopes = slices.Clone(o.Scopes)
 	}
-	if len(scopes) > 64 {
-		return Begun{}, refusal(grant.RefusalRequestMismatch, "too many scopes")
+	if scopes, ok = manifest.AskedScopes(o.Scopes, scopes); !ok {
+		return Begun{}, refusal(grant.RefusalRequestMismatch, "scope outside the manifest's list: the sign-in "+variant+
+			" can be asked for "+manifest.ScopeChoices(o.Scopes))
 	}
-	for _, s := range scopes {
-		if !slices.Contains(o.Scopes, s) {
-			return Begun{}, refusal(grant.RefusalRequestMismatch, "scope outside the manifest's list")
-		}
-	}
-	scopes = dropCovered(slices.Compact(slices.Sorted(slices.Values(scopes))))
+	scopes = manifest.RequestedScopes(scopes)
 	au, err := netguard.ParseURL(o.AuthorizeURL)
 	if err != nil {
 		return Begun{}, refusal(grant.RefusalRequestMismatch, "manifest authorize url")
@@ -291,10 +282,11 @@ func (m *Manager) begin(ctx context.Context, con, slot string, scopes []string, 
 		return Begun{}, refusal(grantCode(err), "")
 	}
 	if err := m.addPending(st, pendingAuth{con: con, slot: slot, source: source, verifier: verifier, scopes: scopes,
-		variant: variant, redirect: redirect, rec: rec, generation: gen, consumer: consumer, consent: consent, clientID: clientID}, nil); err != nil {
+		variant: variant, kind: recordedKind(mf.Manifest, variant, scopes), redirect: redirect, rec: rec, generation: gen,
+		consumer: consumer, consent: consent, clientID: clientID}, nil); err != nil {
 		return Begun{}, err
 	}
-	return Begun{AuthorizeURL: au.String(), State: st, ClientID: clientID, Scopes: scopes, Generation: gen}, nil
+	return Begun{AuthorizeURL: au.String(), State: st, ClientID: clientID, Scopes: scopes, Variant: variant, Generation: gen}, nil
 }
 
 // addPending keeps an authorization for its callback, until StateTTL, within MaxPending and MaxPendingPerConnection.
@@ -477,9 +469,13 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 		return state.Committed{}, refusal(exchangeRefusal(err), "code exchange")
 	}
 	defer is.tokens.Clear()
-	if extra := beyondVariant(o, is.scopes); len(extra) > 0 {
-		// Slack adds every user scope an app and user were ever granted to each later user token: a read-only
-		// variant can come back with write scopes. The token is not kept.
+	kind := o
+	if k, ok := oauthVariant(mf.Manifest, p.kind); ok {
+		kind = k
+	}
+	if extra := beyondVariant(mf.Manifest, kind, is.scopes); len(extra) > 0 {
+		// Slack adds every user scope an app and user were ever granted to each later user token, and another service may
+		// too: a read-only variant can come back with write scopes. The token is not kept.
 		return state.Committed{}, refusal(grant.RefusalRequestMismatch, "the token holds scopes beyond the "+
 			"variant ("+strings.Join(mf.Manifest.ShownScopes(extra), ", ")+"); revoke the app's access for this user at the service, then sign in again")
 	}
@@ -494,8 +490,8 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 	scopes := is.shownScopes(mf.Manifest, false, nil, is.grantedOr(p.scopes))
 	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: con, Slot: slot, Kind: store.KindOAuth2,
 		App: &is.app, Consumer: p.consumer, Consent: p.agreed(is.app, scopes),
-		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Source: p.source, Destination: m.c.State.Destination(p.rec),
-		Generation: p.generation})
+		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Variant: p.kind, Source: p.source,
+		Destination: m.c.State.Destination(p.rec), Generation: p.generation})
 	if err != nil {
 		return state.Committed{}, commitRefusal(err)
 	}
@@ -645,7 +641,7 @@ func (m *Manager) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1
 			return nil, err
 		}
 		return &brokerv1.CredentialResult{AuthorizeUrl: b.AuthorizeURL, State: b.State, ClientId: b.ClientID,
-			Scopes: b.Scopes, Generation: b.Generation}, nil
+			Scopes: b.Scopes, Variant: b.Variant, Generation: b.Generation}, nil
 	case state.OpOAuthComplete:
 		c, err := m.Complete(ctx, g.Con, a.GetSlot(), a.GetOauthState(), a.GetOauthCode(), a.GetOauthIss())
 		if err != nil {

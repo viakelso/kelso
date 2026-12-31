@@ -36,6 +36,7 @@ type Commit struct {
 	ExpiresAt  time.Time
 	Scopes     []string
 	ClientID   string // slot "app": the OAuth client id
+	Variant    string // a sign-in: the manifest's OAuth variant to record for it
 	Source     string // SourceTunnel or SourceLocal
 	ChangeID   string // tunnel: the change id (put/rotate) or "" (OAuth)
 	// Expect, when set, is the version the caller read (an OAuth refresh: the credential it refreshed). The commit
@@ -286,7 +287,7 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 		}
 	}
 	revision, err := s.st.SealAndPut(ctx, store.Credential{Connection: rec.ID, Slot: c.Slot, Kind: c.Kind, Secret: store.NewSecret(c.Secret),
-		ExpiresAt: c.ExpiresAt, Scopes: c.Scopes, ClientID: c.ClientID, Local: c.Source == SourceLocal,
+		ExpiresAt: c.ExpiresAt, Scopes: c.Scopes, ClientID: c.ClientID, Variant: c.Variant, Local: c.Source == SourceLocal,
 		Servers: rec.Servers(c.Slot, s.files(rec)), Generation: c.Generation, App: c.App, Consents: consents}, expect, func(tx *store.Tx, put func() error) error {
 		record, was, actsAsWas = nil, "", "" // it may run again
 		cur, ok, err := tx.Record(rec.ID)

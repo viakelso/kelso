@@ -788,8 +788,8 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		var scopes string
 		fs.StringVar(&in.Connection, "connection", "", "connection id")
 		fs.StringVar(&in.Slot, "slot", "", "credential slot (default)")
-		fs.StringVar(&scopes, "scopes", "", "scopes to request, comma separated (default: the manifest's)")
-		fs.StringVar(&in.Variant, "variant", "", "the manifest's OAuth variant to run (default: the first whose scopes hold the requested ones)")
+		fs.StringVar(&scopes, "scopes", "", "scopes to request, comma separated, such as read,write (default: all of the sign-in's)")
+		fs.StringVar(&in.Variant, "variant", "", "the kind of sign-in: the manifest's OAuth variant to run (default: the kind the connection has now; for a first sign-in, the first whose scopes hold the requested ones)")
 		if _, err := parse(fs, rest, false); err != nil {
 			return err
 		}

@@ -408,7 +408,8 @@ message CredentialAction {
   string oauth_state = 4; // oauth.complete: "<brk>.<con>.<random>"; SHA-256 of it equals the grant's sh
   string oauth_code = 5; // oauth.complete: the authorization code from the gateway callback
   repeated string scopes = 6; // oauth.begin: requested scopes, within the manifest's list
-  // oauth.begin: the manifest's oauth2 auth variant to run (its id, e.g. "oauth_user_read"). Empty: the first
+  // oauth.begin: the manifest's oauth2 auth variant to run (its id, e.g. "oauth_user_read"). Empty: the
+  // kind of the sign-in the slot holds, and request_mismatch when that isn't known; in a slot without a sign-in the first
   // oauth2 variant whose scopes hold every requested scope, or the first one.
   string variant = 7;
   // oauth.complete: the authorization response's iss (RFC 9207), as the callback received it; empty if none. A
@@ -459,6 +460,7 @@ message CredentialResult {
   string account_acts_as_was = 16;
   // Whether account_id is the account's own (CredentialSlotState.account_id_steady).
   optional bool account_id_steady = 17;
+  string variant = 18; // oauth.begin: the manifest's OAuth variant that runs; empty for an MCP server's own sign-in
 }
 
 message ExecResult {
@@ -490,7 +492,8 @@ message ExecResult {
   // "submission://smtp.example.com:465: connect timeout (no answer in 8s); check the host, the port and the broker
   // host's network". Made by the broker from the connection's config and its own dial, never from a service's
   // answer. With refusal "credential_moved" (the slot goes to a server its pasted credential wasn't entered for): the
-  // servers it was entered for and the new ones, from the broker's own records. Empty otherwise.
+  // servers it was entered for and the new ones, from the broker's own records. With refusal "ceiling_denied" of a
+  // background read that the connection's ceiling never leaves room for: the setting. Empty otherwise.
   string refusal_detail = 11;
   ReceiptOpening receipt_opening = 12; // beside a receipt v4
 }
@@ -679,6 +682,9 @@ message CredentialSlotState {
   // is from before this field.
   string account_id = 9;
   optional bool account_id_steady = 10;
+  // A sign-in (kind oauth2) of the connector's own: the manifest's OAuth variant it ran. Empty: not known, or no such
+  // sign-in, or a broker from before this field.
+  string variant = 11;
 }
 
 // ConnectionLock is a connection's lock as the broker reports it (27 Locks, ADR-0039).

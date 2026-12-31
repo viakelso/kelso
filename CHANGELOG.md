@@ -33,6 +33,16 @@ This will be the first public release. **There is no upgrade path from an instal
 - An operation the connection's sign-in lacks the scope for (a write on a read-only sign-in) isn't offered to agents.
 - Google has two narrower sign-ins beside the full one: calendar and sending mail, without a scope Google restricts, and
   mail and files.
+- Linear has a read-only sign-in (`oauth_app_read`) beside the full one, with the same OAuth application: Linear itself
+  then refuses every change.
+- Before a sign-in, the page and `kelso connections oauth` say what it asks the service for, and that kelso still limits
+  the connection. `--scopes` takes a scope with a comma in it as it reads: `--scopes read,write` for Linear.
+- Signing in again keeps the kind of sign-in the connection has, for example the read-only one; before, it ran the
+  connector's first. Another kind is a choice (the page, `--variant`), and both say which one is about to run. If kelso
+  doesn't know the present kind, it asks. Both also say when a sign-in asks for more than was granted last time. In the API, `beginConnectionOAuth` without `variant` then answers
+  `invalid_input`, and `credentials[].variant` names the kind.
+- A sign-in that comes back with a permission that only another kind asks for is refused at every service, not only for
+  Slack's user tokens.
 - Slack has a sign-in as the person without the scope `search:read` (`oauth_user_no_search`). With it kelso can't search
   Slack, and new direct messages take longer to arrive unless Socket Mode is set up.
 - Several accounts per service. A call that doesn't name one never picks silently between them. A connection says which
@@ -47,8 +57,8 @@ This will be the first public release. **There is no upgrade path from an instal
   one, delete and enter them again, or return to this version, which reads them again. What the older broker stored
   meanwhile is bound at the next start of this one.
 - The broker records which OAuth app made a credential, and for whom the person agreed to it. Nothing is refused
-  because of it yet. After going back to a broker from before that, sign in again for the connections that signed in
-  or renewed since, or return to this version. Pasted tokens aren't affected.
+  because of it yet. After going back to a broker from before that, the credentials that signed in or renewed since
+  can't be read: delete them there and sign in again, or return to this version. Pasted tokens aren't affected.
 - `kelso-broker host-list apply` says which apps belong to which product, on a host that serves several. It only decides
   what the broker records about a sign-in. An install without a list needs none.
 - `"hosted": true` in the list of `kelso-broker host-list apply` says that the broker serves other people's workspaces.
@@ -133,6 +143,8 @@ This will be the first public release. **There is no upgrade path from an instal
   others join; name the scope `shared` to share it. Page, CLI and API have the same default. The forms say what the
   workspace's permissions let agents do now. **If your app creates connections and relies on them being shared, send
   `scope: shared`.**
+- What agents may do can be chosen before the first connection, where the setup steps ask for it: on the page, with
+  `kelso permissions set` and through the API. Connections added later follow it.
 - **Look at your policies:** a rule for an operation now also applies to the operations that cover it, as the design
   says. The same holds for data rules and for the settings of single actions. An action you set by name, by its own
   setting or an allow rule with its exact id, keeps that against the mere category of an operation it covers, as with

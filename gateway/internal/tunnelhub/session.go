@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -466,7 +467,11 @@ type CredentialSlot struct {
 	Kind      string
 	ExpiresAt time.Time
 	StoredAt  time.Time
+	Variant   string // the manifest's OAuth variant a sign-in ran; empty when the broker doesn't say
 }
+
+// variantID is the form of a manifest's variant id: a report's other text isn't passed on.
+var variantID = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 // maxReportedSlots bounds the credential slots kept per broker.
 const maxReportedSlots = 4 * brokerlocal.MaxLocks
@@ -553,6 +558,9 @@ func credentialSlotsOf(cs []*brokerv1.CredentialSlotState) map[string][]Credenti
 		}
 		if t := c.GetStoredAtUnix(); t > 0 {
 			cs.StoredAt = time.Unix(t, 0).UTC()
+		}
+		if v := c.GetVariant(); len(v) <= 64 && variantID.MatchString(v) {
+			cs.Variant = v
 		}
 		out[id] = append(out[id], cs)
 		n++

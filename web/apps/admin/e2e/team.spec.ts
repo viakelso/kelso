@@ -71,6 +71,13 @@ test("inviting somebody says which connections they can't use because they are p
   await go(page, "/team/invites");
   await expect(page.getByTestId("invite-personal")).toContainText("Every connection here is personal, so whoever joins can't use any of them");
   await axe(page, "invites beside personal connections");
+  // Only the first page of a longer list is read, and a shared connection may be on the next one.
+  await page.route("**/v1/connections", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), complete: false, next: "con_next" } });
+  });
+  await page.reload();
+  await expect(page.getByTestId("invite-personal")).toContainText("Some connections here are personal, so whoever joins can't use them: to share one, ");
 });
 
 test("a member who can't open the permission settings reads what a new connection follows", async ({ signedIn: page }) => {

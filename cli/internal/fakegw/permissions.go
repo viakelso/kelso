@@ -23,6 +23,8 @@ type PermState struct {
 	HoldWidenings bool
 	// Keeps are the personal connections of other members that a loosening leaves as they are.
 	Keeps []string
+	// Fresh: the workspace has no policy yet; the settings are the defaults, version 0.
+	Fresh bool
 }
 
 func permOf(v string) *gen.Permission {
@@ -38,8 +40,10 @@ var shortcutFour = map[gen.Shortcut][4]string{
 
 func (g *Gateway) permsLocked() *PermState {
 	p := &g.Perms
-	if p.Version == 0 {
-		p.Version = 1
+	if p.Version == 0 && p.Settings.Read == nil {
+		if !p.Fresh {
+			p.Version = 1
+		}
 		p.Settings = gen.PermissionSettings{Read: permOf("allow"), Write: permOf("allow"), Outward: permOf("ask"), HighRisk: permOf("ask")}
 		t := gen.PermissionSettingsHighRiskTouch("each")
 		p.Settings.HighRiskTouch = &t
@@ -143,7 +147,12 @@ func (g *Gateway) permView(p *PermState) gen.PermissionsView {
 	return v
 }
 
-func etagPerm(v int) string { return fmt.Sprintf(`"p%d"`, v) }
+func etagPerm(v int) string {
+	if v == 0 {
+		return `"none"`
+	}
+	return fmt.Sprintf(`"p%d"`, v)
+}
 
 func (g *Gateway) GetPermissions(_ context.Context, req gen.GetPermissionsRequestObject) (gen.GetPermissionsResponseObject, error) {
 	g.mu.Lock()
