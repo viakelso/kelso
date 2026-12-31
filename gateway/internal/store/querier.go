@@ -711,10 +711,11 @@ type Querier interface {
 	// Records a renewal: what was exchanged, lent or isn't bound to a key ends without one (kelso_family_end). It returns the end that
 	// was chosen for the family, as it is under the lock.
 	FamilyRenewed(ctx context.Context, workspaceID string, iD string) (*time.Time, error)
+	FenceClosed(ctx context.Context, workspaceID string) (bool, error)
 	FenceClosedAt(ctx context.Context, workspaceID string, generation int64) (bool, error)
 	// What the beginning of a workspace's deletion ends on the workspace side (11 Deletion and crypto-shredding). Each can be
 	// repeated.
-	// Holds the workspace's mark as it is until the transaction ends. It comes before FenceClosedAt.
+	// Holds the workspace's mark as it is until the transaction ends. It comes before FenceClosed and FenceClosedAt.
 	FenceHold(ctx context.Context, workspaceID string) error
 	// Until when this side keeps the audit log, and the time by which that counts.
 	FenceLogAfter(ctx context.Context, workspaceID string) (FenceLogAfterRow, error)

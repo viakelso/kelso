@@ -125,6 +125,16 @@ func (r *Remover) Restore(ctx context.Context, wsp core.WorkspaceID, by string) 
 		return tooLate(was)
 	}
 	defer r.cfg.Wake()
+	// What the deletion ends must not come back, also when it was ordered a moment ago or its gateway died: once it is taken back
+	// its number is over, and no step of it could end that any more.
+	if err := r.carryOn(ctx, wsp, func(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
+		if d.State != "closed" || d.Stopped {
+			return nil
+		}
+		return r.closeAndStop(ctx, wsp, d)
+	}); err != nil {
+		return fmt.Errorf("removal: ending what the deletion ends, before the restore: %w", err)
+	}
 	e, err := r.homeEntry(wsp, EventRestored, map[string]any{"by": by})
 	if err != nil {
 		return err
@@ -363,14 +373,7 @@ func (r *Remover) reopen(ctx context.Context, wsp core.WorkspaceID, d store.Remo
 		return err
 	}
 	if err := r.cfg.Store.ReopenWorkspace(ctx, wsp, d.Generation); err != nil {
-		// The deletion may not have got as far as this side. It gets the mark now, and this restore lifts it: then a step of that
-		// deletion that is still on its way is refused by its number.
-		if cerr := r.cfg.Store.CloseWorkspace(ctx, wsp, d.Generation-1, Grace, logStays); cerr != nil {
-			return errors.Join(err, cerr)
-		}
-		if err := r.cfg.Store.ReopenWorkspace(ctx, wsp, d.Generation); err != nil {
-			return err
-		}
+		return err
 	}
 	if err := r.cfg.Store.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		return r.append(ctx, q, wsp, EventRestored, nil)

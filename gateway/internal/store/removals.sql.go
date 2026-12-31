@@ -10,6 +10,17 @@ import (
 	"time"
 )
 
+const fenceClosed = `-- name: FenceClosed :one
+SELECT EXISTS (SELECT 1 FROM workspace_fences WHERE workspace_id = $1 AND state <> 'open')
+`
+
+func (q *Queries) FenceClosed(ctx context.Context, workspaceID string) (bool, error) {
+	row := q.db.QueryRow(ctx, fenceClosed, workspaceID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const fenceClosedAt = `-- name: FenceClosedAt :one
 SELECT EXISTS (SELECT 1 FROM workspace_fences WHERE workspace_id = $1 AND generation = $2 AND state = 'closed')
 `
@@ -28,7 +39,7 @@ SELECT pg_advisory_xact_lock_shared(hashtextextended('kelso_fence:' || workspace
 
 // What the beginning of a workspace's deletion ends on the workspace side (11 Deletion and crypto-shredding). Each can be
 // repeated.
-// Holds the workspace's mark as it is until the transaction ends. It comes before FenceClosedAt.
+// Holds the workspace's mark as it is until the transaction ends. It comes before FenceClosed and FenceClosedAt.
 func (q *Queries) FenceHold(ctx context.Context, workspaceID string) error {
 	_, err := q.db.Exec(ctx, fenceHold, workspaceID)
 	return err

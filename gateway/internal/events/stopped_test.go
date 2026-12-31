@@ -188,6 +188,42 @@ func TestWatchesOfADeletedWorkspace(t *testing.T) {
 	}
 }
 
+// The workspace is restored and its watch resumed while a round is between finding the watches of the closed workspace and
+// pausing them. The watch stays as it is.
+func TestAWatchResumedAfterARestoreIsLeftAlone(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	wt := w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")
+	w.sync()
+	w.round()
+	if err := storetest.TryAdmin(t, w.db, `UPDATE "`+w.db.IdentitySchema+`".instance SET operator_workspace = 'wsp_other'`); err != nil { // the install's own can't be deleted
+		t.Fatal(err)
+	}
+	if err := w.st.CloseWorkspace(w.ctx, w.wsp, 1, time.Hour, 0); err != nil {
+		t.Fatal(err)
+	}
+	tx, restored := w.watches.cfg.Tx, false
+	w.watches.cfg.Tx = func(ctx context.Context, wsp core.WorkspaceID, f func(*store.Queries) error) error {
+		err := tx(ctx, wsp, f)
+		if !restored {
+			restored = true
+			if err := w.st.ReopenWorkspace(w.ctx, w.wsp, 2); err != nil {
+				t.Error(err)
+			}
+			if _, err := w.watches.Resume(w.ctx, p, wt.ID); err != nil {
+				t.Error(err)
+			}
+		}
+		return err
+	}
+	n, err := w.watches.Enforce(w.ctx, w.wsp)
+	w.watches.cfg.Tx = tx
+	w.sources.Wait()
+	if st, why := w.status(p, wt.ID); err != nil || n != 0 || !restored || st != core.WatchActive {
+		t.Errorf("paused %d, %v; the watch: %s %s", n, err, st, why)
+	}
+}
+
 // A watch from before a stop is paused in the next round, though neither the policy nor anything else of it changed: its
 // owner is told, it shows, and it lets go of its source. The evaluation of a new policy doesn't get to blame the policy. One
 // that nobody can judge stays as it is until somebody can.

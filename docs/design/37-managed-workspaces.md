@@ -161,7 +161,7 @@ error counts as no.
 | goes on, as cleaning up | removing what has ended, pausing watches, taking sources back from their brokers, telling brokers which connections to disable, signing out devices without a live sign-in |
 | goes on, because it uses nothing | the audit log with its checkpoints, the care of the keys (rotation, moving data to a new key), and working out and reporting the state of connections |
 | goes on, as the one exception | renewing a scheduled draft that kelso keeps |
-| goes on once a deletion can no longer be undone | deleting kept items at their service, before its credentials are destroyed |
+| goes on once a deletion is recorded as final | deleting kept items at their service, before its credentials are destroyed |
 | rests | proposing and renewing sources, resuming watches, deleting kept items at their service, notifications |
 
 - **A scheduled draft is still moved on** ([09](09-connectors.md#items-kelso-keeps-alive)), because one that isn't posts by
@@ -179,7 +179,8 @@ error counts as no.
   signs no grant for the connection. One that posts meanwhile is recorded, and named after resuming.
 - **Drafts of a workspace that is being deleted** are deleted at the service, whoever suspended the workspace or stopped its
   app before: with the credentials the only way to do it goes, and each draft would post by itself. That begins when the
-  deletion can no longer be undone; until then they are renewed. No other call reaches a service for such a workspace.
+  deletion is recorded as final, by no gateway's clock; until then they are renewed. A draft of a connection that somebody had
+  removed before waits as well: it is deleted after a restore, or with the others. No other call reaches a service for such a workspace.
   Nobody in the workspace is told of a draft that can't be deleted. The gateway's log and the audit log name it, and so does
   the home workspace's log, with the connection, the draft's id and the time it posts. A call that ran when the deletion began still
   records the draft it made, so that this one is deleted too. All of this holds for a workspace that no app runs as well: from

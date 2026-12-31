@@ -329,7 +329,7 @@ can't, so a pool's store doesn't open with it.
     that allows it has to bring its own way to resolve it. Tests of the schema fail on each of these.
   - **Beginning** writes the record in `workspace_removals` with an entry for the home workspace's log. From then on the
     [live check](37-managed-workspaces.md#the-ceiling-and-the-stop) refuses every use of the workspace, also of one that no
-    app runs, except ending drafts and, while it can be restored, renewing them. Then a managed workspace becomes `deleting`,
+    app runs, except renewing drafts until the deletion is final, and from then on ending them. Then a managed workspace becomes `deleting`,
     and the workspace's own side is closed. Ordered again, a deletion keeps its times. Only a managed workspace can be
     deleted without the grace period of 7 days, and a repeated order can skip what is left of it, but not an app's order for a
     deletion that the operator ordered too. The record says who ordered it, for this deletion only, and when an operator takes
@@ -341,9 +341,11 @@ can't, so a pool's store doesn't open with it.
     thrown away. **Nothing is stopped at a broker, ended at a service or destroyed yet**, because none of it could be given
     back: only the broker's own host can enable a connection again. Scheduled drafts are moved on, as during a
     [suspension](37-managed-workspaces.md#background-work-while-suspended). So the credentials stay where they are. Who wants
-    one gone at once disconnects that connection before the deletion, or, in a managed workspace, also during these days.
+    one gone at once disconnects that connection before the deletion, or, in a managed workspace, also during these days; with
+    a scheduled draft on it the draft has to be deleted first, or it keeps the credential until the deletion is final.
     Whoever runs the broker can remove one there at any time.
-  - **Restoring** needs the grace period to run, and lifts both marks, the identity side's first. Connections and drafts go on
+  - **Restoring** needs the grace period to run. It first ends what the deletion ends at once, if that hadn't happened yet, so
+    that no token, sign-in or approval from before comes back. Then it lifts both marks, the identity side's first. Connections and drafts go on
     as they were, and a managed workspace gets back the state it had. An app can't restore what the operator deleted, or ordered
     to be deleted as well. The database checks the grace period by its own clock when it lifts the mark. What the deletion ended stays ended: people sign in again, approvals are asked for again, and paused
     watches have to be resumed. A sign-in at a service that ran out meanwhile has to be made anew: kelso renews one only when

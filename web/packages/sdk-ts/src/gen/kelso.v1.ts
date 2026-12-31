@@ -3969,7 +3969,8 @@ export interface paths {
         /**
          * Take back the app's own deletion within its grace period.
          * @description The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
-         *     disconnected stays gone. Users need new tokens, approvals have to be asked for again, and watches resumed.
+         *     disconnected stays gone. Users need new tokens, approvals have to be asked for again, and paused
+         *     watches resumed.
          *     A deletion by the operator is refused with workspace_deleting, detail by_operator. On a workspace that isn't in
          *     deletion it changes nothing.
          */
@@ -13950,7 +13951,7 @@ export interface operations {
     deleteManagedWorkspace: {
         parameters: {
             query?: {
-                /** @description none: no grace period, so the credentials go now and nothing can be restored. Refused with ceiling_denied, detail grace, unless the operator allows it for the app. Absent: the grace period. */
+                /** @description none: no grace period, so nothing can be restored. What follows the grace period begins at once: calls that still run may end, scheduled drafts are deleted at their services, and then the credentials are destroyed, about 8 days later in the worst case; credentials_destroyed_at says when. Refused with ceiling_denied, detail grace, unless the operator allows it for the app. Absent: the grace period. */
                 grace?: "none";
             };
             header?: never;

@@ -2,8 +2,11 @@
 -- repeated.
 
 -- name: FenceHold :exec
--- Holds the workspace's mark as it is until the transaction ends. It comes before FenceClosedAt.
+-- Holds the workspace's mark as it is until the transaction ends. It comes before FenceClosed and FenceClosedAt.
 SELECT pg_advisory_xact_lock_shared(hashtextextended('kelso_fence:' || workspace_id, 0)) FROM workspaces WHERE workspace_id = @workspace_id;
+
+-- name: FenceClosed :one
+SELECT EXISTS (SELECT 1 FROM workspace_fences WHERE workspace_id = @workspace_id AND state <> 'open');
 
 -- name: FenceClosedAt :one
 SELECT EXISTS (SELECT 1 FROM workspace_fences WHERE workspace_id = @workspace_id AND generation = @generation AND state = 'closed');

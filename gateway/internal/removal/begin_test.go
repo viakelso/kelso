@@ -326,7 +326,8 @@ func TestBeginAndRestoreGoOnAfterACrash(t *testing.T) {
 		t.Errorf("the restore: %s", got)
 	}
 
-	// Restored before the deletion had reached the workspace's own side. A step of it that comes late changes nothing.
+	// Restored before the deletion had reached the workspace's own side. What it ends is ended all the same, and a step of it that
+	// comes late changes nothing.
 	b := w.workspace("bob")
 	w.used(b)
 	w.must(w.idn.BeginRemoval(t.Context(), b, 1, removal.Grace, 0, "app_one", store.HomeEntry{}))
@@ -337,20 +338,45 @@ func TestBeginAndRestoreGoOnAfterACrash(t *testing.T) {
 	w.must(w.remover().Restore(t.Context(), b, "app_one"))
 	for name, step := range map[string]error{
 		"closing":              w.remover().CloseAndStop(t.Context(), list[0]),
-		"ending sign-ins":      w.idn.EndSignIns(t.Context(), a, list[0].Generation),
+		"ending sign-ins":      w.idn.EndSignIns(t.Context(), b, list[0].Generation),
 		"stopping connections": w.remover().Settle(t.Context(), list[0]),
 	} {
 		if step == nil {
 			t.Errorf("%s after the restore went through", name)
 		}
 	}
-	if got := w.says(b); got != "open/2 open/2 active/0" {
+	if got := w.says(b); got != "open/2 open/2 active/1" {
 		t.Errorf("restored: %s", got)
 	}
 	if got := w.connections(b); !strings.HasPrefix(got, "active active 0 -1") {
 		t.Errorf("its connections: %s", got)
 	}
-	w.works(b, 1)
+	w.works(b, 0)
+	if !slices.Contains(w.withdrawn, b) {
+		t.Error("the approvals that waited weren't cancelled")
+	}
+}
+
+// While what a deletion ends can't be ended, the workspace isn't opened again: it stays in deletion, and can be restored later.
+func TestARestoreWaitsForWhatTheDeletionEnds(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.used(a)
+	w.must(w.idn.BeginRemoval(t.Context(), a, 1, removal.Grace, 0, "app_one", store.HomeEntry{}))
+	withdraw := w.cfg.Withdraw
+	w.cfg.Withdraw = func(context.Context, core.WorkspaceID, []string) error { return errors.New("not now") }
+	if err := w.remover().Restore(t.Context(), a, "app_one"); err == nil {
+		t.Error("restored with approvals that still wait")
+	}
+	if got := w.says(a); got != "closed/1 closed/1 deleting/by_app/1/restorable" {
+		t.Errorf("after the attempt: %s", got)
+	}
+	w.cfg.Withdraw = withdraw
+	w.must(w.remover().Restore(t.Context(), a, "app_one"))
+	if got := w.says(a); got != "open/2 open/2 active/1" {
+		t.Errorf("restored: %s", got)
+	}
+	w.works(a, 0)
 }
 
 // A restore stops right after its record, and before it goes on the operator orders the deletion again. It must not open the
@@ -435,16 +461,22 @@ func TestALateStepSparesNewApprovals(t *testing.T) {
 			now() + interval '1 h')`, string(a), id)
 	}
 	hold("apr_old")
-	var cancelled []string
+	var late, first []string
 	w.cfg.Withdraw = func(ctx context.Context, wsp core.WorkspaceID, ids []string) error {
+		w.cfg.Withdraw = func(_ context.Context, _ core.WorkspaceID, ids []string) error { // the restore's own, before it opens
+			first = ids
+			return nil
+		}
 		w.must(w.remover().Restore(ctx, wsp, "app_one"))
 		hold("apr_new")
-		cancelled = ids
+		late = ids
 		return nil
 	}
 	w.order(removal.Order{Workspace: a, By: "app_one"})
-	if len(cancelled) != 1 || cancelled[0] != "apr_old" {
-		t.Errorf("cancelled: %v", cancelled)
+	for by, got := range map[string][]string{"the late gateway": late, "the restore": first} {
+		if !slices.Equal(got, []string{"apr_old"}) {
+			t.Errorf("%s cancelled %v", by, got)
+		}
 	}
 }
 
