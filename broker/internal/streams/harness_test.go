@@ -18,6 +18,7 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/leakscan"
 	"viakelso.com/kelso/broker/internal/outbound"
+	"viakelso.com/kelso/broker/internal/ratekey"
 	"viakelso.com/kelso/broker/internal/receipts"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
@@ -219,7 +220,7 @@ func newHarness(t testing.TB) *harness {
 		t.Fatal(err)
 	}
 	if h.sch, err = watch.NewScheduler(watch.Config{State: h.state, Sources: h.srcs, Outbound: h.out,
-		Scanner: leakscan.Scanner{}, Receipts: h.rl, Clock: env.Clock, Rand: func() float64 { return 0.5 }}); err != nil {
+		Scanner: leakscan.Scanner{}, Receipts: h.rl, Clock: env.Clock, Keys: ratekey.New(h.state), Rand: func() float64 { return 0.5 }}); err != nil {
 		t.Fatal(err)
 	}
 	h.guard = streams.NewGuard(h.out)

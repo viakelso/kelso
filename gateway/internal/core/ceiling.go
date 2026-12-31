@@ -116,3 +116,14 @@ func MissingScope(p Principal, scope string) *kelso.Error {
 	}
 	return kelso.New(problem.InsufficientScope, scope)
 }
+
+// RawNeedsWrite refuses a raw request that isn't recognised as a read to a login without ops:write (MissingScope). The
+// detail starts with the scope, as every missing scope's does, and says who can give it.
+func RawNeedsWrite(p Principal) *kelso.Error {
+	e := MissingScope(p, ScopeOpsWrite)
+	if e.Code == problem.InsufficientScope {
+		e.Detail += ": kelso doesn't recognise this request as a read, so the login needs the right to change things; " +
+			"whoever gave the login can give a new one with it"
+	}
+	return e
+}

@@ -114,6 +114,33 @@ func TestStreamForThoseWhoMay(t *testing.T) {
 	}
 }
 
+// A withdrawal while no request is held, here in the wait after a 429, shows its reason as soon as the next one is refused. The
+// stream's own state, which ends with it, doesn't take the reason away.
+func TestWithdrawalBetweenTwoRequests(t *testing.T) {
+	h := newHarness(t)
+	con := h.telegramConnection(fakes.TelegramBotToken)
+	src := h.source(con, tgKind, map[string]any{"chat_id": int64(fakes.TelegramSupergroup)})
+	h.waitFor("the fixtures' update", 10*time.Second, func() bool { return len(h.batchesOf(src)) > 0 })
+	s := h.env.Telegram.Script
+	h.env.Inject(fakes.HostTelegram, fakes.Fault{Status: http.StatusTooManyRequests,
+		Body: `{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 5","parameters":{"retry_after":5}}`})
+	s.At(fakes.Change{At: s.Clock().Now(), Kind: fakes.ChangeMessage, Target: strconv.Itoa(fakes.TelegramSupergroup), Data: map[string]any{"text": "ends the hold"}})
+	s.Tick()
+	h.waitFor("degraded", 10*time.Second, func() bool { st, _ := h.status(src); return st == watch.StateDegraded })
+	h.armed(s, 5*time.Second, "the wait after the 429")
+	h.withdraw(con, store.Workspace)
+	n := len(h.getUpdates())
+	s.Advance(5 * time.Second) // far from the host's next look at its sources
+	h.waitFor("the reason", 10*time.Second, func() bool { return h.notPermitted(src) })
+	h.waitFor("the end of the stream", 10*time.Second, h.host.Ended)
+	if !h.notPermitted(src) {
+		t.Error("the end of the stream took the reason away")
+	}
+	if m := len(h.getUpdates()); m != n {
+		t.Errorf("%d requests after the withdrawal", m-n)
+	}
+}
+
 // The app-level token opens the socket, but what it announces is the connection's: without that consent no socket is opened,
 // and the polls of the same source send nothing either.
 func TestNoSocketWithoutConsent(t *testing.T) {

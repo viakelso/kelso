@@ -696,3 +696,20 @@ func TestRevokedWhileItRenews(t *testing.T) {
 		t.Fatal("a session was started for a revoked family")
 	}
 }
+
+// Who keeps an app until they end it keeps it when they connect it again too, and nobody else's of the same app.
+func TestAnAppConnectedAgainIsKept(t *testing.T) {
+	e := setup(t)
+	c := e.register(nil)
+	c.connect(e.owner, "ops:read", nil)
+	other := e.addUser("other")
+	if _, err := e.svc.KeepAccess(e.ctx, e.web(e.owner), string(c.app.App), core.KeepUntilEnded); err != nil {
+		t.Fatal(err)
+	}
+	for user, want := range map[ids.UserID]bool{e.owner: true, other: false} {
+		p := e.mustVerify(c.connect(user, "ops:read", nil).AccessToken)
+		if got := e.family(p.Family).IdleLifted; got != want {
+			t.Errorf("connected again: kept %v, want %v", got, want)
+		}
+	}
+}

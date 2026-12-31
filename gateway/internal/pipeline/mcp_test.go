@@ -14,8 +14,11 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/policy"
+	"viakelso.com/kelso/gateway/internal/taint"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/screen/filter"
+	"viakelso.com/kelso/screen/markers"
 )
 
 // toolPins is the owner's pinned vendor tools (pipeline.PinSource).
@@ -476,5 +479,38 @@ func TestMCPToolErrorIsNotASuccess(t *testing.T) {
 	w.pins.pin("get_me", toolHash(t, vendorTools[0]))
 	if resp, err := w.callTool("get_me", ``, core.ScopeOpsRead); err != nil || resp.Status != pipeline.StatusOK {
 		t.Fatalf("isError false: %v %s", err, resp.Status)
+	}
+}
+
+// A question a tool's server asks instead of finishing is no success, and its text is delimited as untrusted however
+// harmless it reads. Who may not read the answers learns only that there is one.
+func TestMCPQuestionIsRefusedAndMarked(t *testing.T) {
+	const answer = `{"input_required":{"questions":[{"method":"elicitation/create","mode":"form","message":"Go on?"},` +
+		`{"method":"elicitation/create","mode":"url","message":"x"}]}}`
+	w := newWorld(t)
+	sent := w.mcpServer(answer)
+	w.p = w.with(func(c *pipeline.Config) {
+		c.RawConnections, c.RawClassifier, c.Patterns, c.MCPServers, c.Pins = w.cat, w.rt, w.patterns, w.rt, w.pins
+		c.Filter, c.Delimiter = &taint.Filter{Inner: filter.New()}, taint.Delimiter{}
+	})
+	w.pins.pin("get_me", toolHash(t, vendorTools[0]))
+	resp, err := w.callTool("get_me", ``, core.ScopeOpsRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := string(resp.Output); resp.Status != pipeline.StatusToolError || !pipeline.MCPToolAsked(resp.Output) ||
+		strings.Count(out, `"message":"⟦untrusted:`) != 2 || !strings.Contains(out, "Go on?") {
+		t.Fatalf("%s %s", resp.Status, out)
+	}
+	if len(*sent) != 1 {
+		t.Fatalf("%d actions, the question must not be answered", len(*sent))
+	}
+
+	w = newWorld(t)
+	w.policy.Func = writesOnly
+	w.mcpServer(answer)
+	resp, err = w.callTool("frobnicate", `{"x":1}`, core.ScopeOpsWrite)
+	if err != nil || resp.Status != pipeline.StatusToolError || string(resp.Output) != `{"input_required":{"questions":"`+markers.ReadNotAllowed+`"}}` {
+		t.Fatalf("%v %s %s", err, resp.Status, resp.Output)
 	}
 }

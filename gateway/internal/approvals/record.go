@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -26,6 +27,8 @@ type recordContext struct {
 	WebSession string `json:"web_session,omitempty"`
 	// App is the registered app the requester's chain acts through (ADR-0031), when there is one.
 	App core.AppID `json:"app,omitempty"`
+	// Access is the access the request was made with: every entry of the approval names it, also after it ended.
+	Access core.FamilyID `json:"access,omitempty"`
 	// Joiners are the requester chains of identical calls that joined this approval from another leaf (08 rule 4),
 	// at most the workspace's joiners_per_approval: they see and wait on it and get its events, as its requester does.
 	Joiners [][]core.PrincipalID `json:"joiners,omitempty"`
@@ -94,6 +97,12 @@ func unmarshalJSON(b []byte, v any) error {
 		return nil
 	}
 	return json.Unmarshal(b, v)
+}
+
+// logged is f, the members of an entry about r, with the access of the request.
+func (r record) logged(f map[string]any) map[string]any {
+	audit.AddAccess(f, r.ctx.Access)
+	return f
 }
 
 func (r record) id() core.ApprovalID           { return core.ApprovalID(r.row.ID) }

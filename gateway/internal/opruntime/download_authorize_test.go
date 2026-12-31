@@ -165,6 +165,10 @@ func dlCall(pl *pipeline.Pipeline, op string, in json.RawMessage) (pipeline.Call
 // readsBy returns read.authorized_by of every declared read audited, and how many were refused.
 func readsBy(e *dlEnv) (by []string, refused int) {
 	for _, en := range e.audit.all() {
+		if en.Fields["access"] != "fam_root" {
+			refused = -1 // every entry of a declared read names the access it was made with
+			return
+		}
 		switch en.Event {
 		case opruntime.EventRead:
 			r, _ := en.Fields["read"].(map[string]any)

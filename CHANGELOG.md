@@ -27,6 +27,9 @@ This will be the first public release. **There is no upgrade path from an instal
   instance takes an access token.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
   before they are sent; and a service's own MCP tools through kelso, where it has them.
+- A service's MCP server may speak the version 2026-07-28, which has no sessions; kelso finds out by itself. If such a server
+  asks a question instead of finishing a call, the call ends as `tool_error` with `input_required` and the question's text,
+  and kelso sends no answer.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.
@@ -109,6 +112,12 @@ This will be the first public release. **There is no upgrade path from an instal
   behind gets a new token too. A 401 for another reason doesn't say it.
 - Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read
   events from durable queues, by long-poll or server-sent events.
+- Watches on connections that share a service's rate limit share one budget in kelso: those of one GitHub user, and those
+  of one Slack app in one workspace, also without Socket Mode when they signed in with the app. **Watches on two such
+  connections can then be polled later than before,** and new ones refused with `poll_budget_shared`. The connection
+  page shows a watch that falls behind as degraded. Remove watches you don't need, or give them a longer
+  `max_latency_s`. A Slack app used in several workspaces now has a budget in each. kelso no longer refuses a call because
+  another connection of the same Slack app was busy.
 - Slack and Mattermost watches report edits, deletions and reactions, added and removed. Slack's come only over Socket
   Mode and need the `reactions:read` scope for reactions; the setup guides say what is lost when a stream is down.
 - Slack drafts no longer post by themselves after their connection is removed or the member who made them leaves: kelso
@@ -191,6 +200,8 @@ This will be the first public release. **There is no upgrade path from an instal
   provider; approving in bulk; notifications through Telegram, ntfy or a signed webhook.
 - Content filters that remove secrets, one-time codes and sign-in links, and hold back sign-in mail; data rules for
   what else to mask; release of a withheld value as an approval.
+- A read that waits for an approval works once it is approved. Before, one that needs several requests, such as a mail
+  search, failed at the second, and some reads, such as `google.message.get`, were refused instead of waiting.
 - Taint: after reading untrusted content, an agent's outward writes can be held for approval.
 - One touch approves at most 20 requests. The page offered 100 before, but couldn't confirm more than 20; an API
   client of your own could approve up to 66 with one touch, and now has to ask in parts. Each decision's entry in the
@@ -215,6 +226,11 @@ This will be the first public release. **There is no upgrade path from an instal
   Or export the log first, with `kelso-gateway admin audit-export`.
   The update also adds an index to the log. Until it is built, which took under a second for a million entries on a fast
   disk, nothing can be written to the log, and calls wait. With a large log or a slow disk, update at a quiet time.
+- **A login without `ops:write` only reads, through the raw doors too.** A raw HTTP or GraphQL request that kelso doesn't
+  recognise as a read now needs `ops:write` beside `http:raw` or `graphql:raw`, whatever the policy and the connection
+  allow; the answer is `insufficient_scope` and starts with `ops:write`. A login that has only the raw scope keeps
+  reading; to change things it has to be made again with `ops:write`. A request of such a login that is still waiting
+  for approval ends as failed and says why.
 
 ### People and apps
 
@@ -248,6 +264,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - A broker that has stored such a watch of an app doesn't start any more with an older release. Going back needs the newer
   release again ([16](docs/design/16-operations.md)).
 - Entries of calls in the audit log say for whom the call was: `consumer`.
+- Entries of calls, refusals and approvals in the audit log name the access they were made with (`access`), and the entry of a
+  new agent says whose it is (`owner`) and who made it (`by`).
 - A watch lives as long as its subscription: deleting a subscription, revoking or disabling an app and removing a user
   delete the watches too, so none stays behind and counts against the limits.
 - A sign-in, a connected app and an agent's own login end after 30 days without use, and no longer after 30 days without a
@@ -262,10 +280,11 @@ This will be the first public release. **There is no upgrade path from an instal
   end), `KELSO_ACCESS_IDLE_MAX` and `KELSO_ACCESS_AGE_MAX`. A longer time holds when the gateway starts. A shorter one waits for
   `kelso-gateway admin access-limits apply`, which says how many accesses it would end, and asks.
 - A person can keep a sign-in, a connected app or an agent that would end for lack of use: `kelso devices keep`, once or with
-  `--until-ended`, for example for an agent that works rarely. The lists of devices and connected apps say in `access` when each
-  ends. A new login of the same device, agent or app is kept as well, unless an end is chosen for it. An agent login from the
-  web admin's API needs no chosen end any more: `ttl` is optional, `expires_at` is absent without one, and `until_ended` says
-  whether it is kept.
+  `--until-ended`, for example for an agent that works rarely, or the same on the Devices and Apps pages. The lists of devices and
+  connected apps say in `access` when each ends. Whoever keeps an agent or an app until they
+  end it keeps all its logins, also one made later, unless an end is chosen for that. Each `kelso login` makes a new device,
+  which has to be kept again. An agent login from the web admin's API needs no chosen end any more: `ttl` is optional, `expires_at` is absent
+  without one, and `until_ended` says whether it is kept.
 - When an app's work session ends, after a day without use or after 7 days, the next
   renewal starts another one with the same taint. The same holds for an agent with a login from the web admin (`kelso agent
   import`), which now works on until it ends as the others do or at the end chosen for it. A login that had stopped earlier than that, because its
