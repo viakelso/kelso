@@ -946,7 +946,7 @@ func TestAStoreThatItsPoolNamesAgainIsNotSettled(t *testing.T) {
 	c.notHere(ref)
 	p.missing(true)
 	// Another gateway only now handles what the pool said at its connection before.
-	before, is := int64(c.epoch)-1, func(brokerpools.Store) bool { return true } //nolint:gosec // counts up from 1
+	before, is := int64(c.epoch)-1, func(brokerpools.Store) bool { return true }
 	if err := p.pools().Missing(p.ctx, wsp, before, time.Now(), is); err != nil {
 		t.Fatal(err)
 	}
