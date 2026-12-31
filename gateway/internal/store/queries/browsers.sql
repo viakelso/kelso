@@ -41,7 +41,8 @@ SELECT count(*) FROM users WHERE workspace_id = @workspace_id AND id = @id AND s
 
 -- name: BrowserProfileSet :exec
 -- The wanted state with its number, the session that has the profile and its lease, in one step.
-UPDATE browser_profiles SET number = @number, want = sqlc.narg(want), session_id = sqlc.narg(session_id), lease_end = sqlc.narg(lease_end)
+UPDATE browser_profiles SET number = @number, want = sqlc.narg(want), session_id = sqlc.narg(session_id), lease_end = sqlc.narg(lease_end),
+  uncertain_since = sqlc.narg(uncertain_since)
 WHERE workspace_id = @workspace_id AND connection_id = @connection_id;
 
 -- name: BrowserProfileConnection :many

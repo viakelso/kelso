@@ -68,7 +68,7 @@ const (
 	// EventUnknownBrowser: a provider lists browsers under this workspace's name that kelso can't tell to be its own, or can't
 	// end. They are left alone.
 	EventUnknownBrowser = "browser.unknown_browser"
-	// EventUncertain: for a while nobody could tell whether a browser runs, or whether its profile is saved. The profile waits.
+	// EventUncertain: nobody can tell whether a browser runs, or whether its profile is saved. The profile waits.
 	EventUncertain = "browser.uncertain"
 	// EventSaidEnded: a person says that a browser has ended.
 	EventSaidEnded = "browser.said_ended"

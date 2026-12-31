@@ -73,20 +73,36 @@ func (s *Service) hello(ctx context.Context, f from, h *v1.Hello) error {
 	for _, con := range cons {
 		if err := s.ofHost(ctx, f, con, func(p *profile) error {
 			p.tell = true
-			number, ok := numberOf(has[con].GetNumber())
-			switch {
-			case !ok || number > p.row.Number:
-				return p.behind(number)
-			case p.cur == nil || has[con].GetSessionId() == p.cur.ID:
-				return nil
-			case p.cur.TurnAt != nil || number == p.row.Number && p.row.Want != nil && has[con].GetSessionId() == "":
-				// It had a browser and has none now. The host may have lost it before it could say that it ran.
-				return p.finish("browser_gone")
-			}
-			return nil
+			return p.compare(has[con])
 		}); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// compare acts on what a Hello says about the profile, nil for nothing. Only "none" says that a browser is gone.
+func (p *profile) compare(st *v1.ProfileState) error {
+	number, ok := numberOf(st.GetNumber())
+	if !ok || number > p.row.Number {
+		return p.behind(number)
+	}
+	none, over := st.GetPresence() == v1.Presence_PRESENCE_NONE, p.uncertainHere()
+	if p.cur != nil {
+		over = over || p.cur.State == stateEnding
+		// It had a browser that the host doesn't name now. The host may have lost it before it could say that it ran.
+		if !over && st.GetSessionId() != p.cur.ID && (p.cur.TurnAt != nil || number == p.row.Number && p.row.Want != nil && st.GetSessionId() == "") {
+			if !none {
+				if err := p.end(p.cur, "browser_gone"); err != nil {
+					return err
+				}
+				return p.unsure()
+			}
+			over = true
+		}
+	}
+	if over && none {
+		return p.finish("browser_gone")
 	}
 	return nil
 }
@@ -122,7 +138,7 @@ func (s *Service) reached(ctx context.Context, f from, r *v1.Reached) error {
 		if r.GetFailure() == v1.Failure_FAILURE_CONFLICT {
 			return p.stop(p.row.Number, "conflict") // whatever ran, nothing goes on
 		}
-		if p.cur == nil {
+		if p.cur == nil && !p.uncertainHere() {
 			return nil
 		}
 		run, err := p.running()
@@ -193,7 +209,7 @@ func (s *Service) renew(ctx context.Context, f from, r *v1.Renew) (ok bool, err 
 			p.tell = true // it hasn't heard what is wanted, or this answer overtakes it
 			return nil
 		case p.row.LeaseEnd != nil && !p.now.Before(*p.row.LeaseEnd):
-			return p.finish("lease_ended") // the browser is gone, and this question was late
+			return p.end(p.cur, "lease_ended") // this question was late, and is no word that the browser is gone
 		}
 		lost := p.over(r.GetIdle().AsDuration())
 		if lost == "" {
@@ -399,8 +415,8 @@ func originOf(s string) string {
 	return u.Scheme + "://" + u.Host
 }
 
-// Sweep ends what only time ends: sessions whose lease has run out without the host's word, those that have waited too
-// long, and requests that nobody can approve any more.
+// Sweep ends what only time ends: the access of sessions whose lease has run out, those that have waited too long, and requests
+// that nobody can approve any more. It frees no profile: a machine that sleeps, or was taken over, stops nothing in time.
 func (s *Service) Sweep(ctx context.Context) error {
 	var due []string
 	now := s.now()
@@ -435,7 +451,10 @@ func (s *Service) Sweep(ctx context.Context) error {
 				if p.atProvider() {
 					return p.end(p.cur, "time_up") // a provider's browser doesn't stop because kelso's time is over
 				}
-				return p.finish("lease_ended")
+				if err := p.end(p.cur, "lease_ended"); err != nil {
+					return err
+				}
+				return p.unsure()
 			case p.waited(p.cur):
 				return p.end(p.cur, "waited_too_long") // its turn, but the host never answered
 			}

@@ -421,6 +421,10 @@ deletion waits for, and `--run <run>` says that one is gone. **Without this comm
 provider that never answers would keep a workspace from ever being deleted. If the provider lists that browser later, it is ended after
 all. The provider's connection and its key are removed after the browsers, not before.
 
+A profile on kelso's own worker counts as well, from the moment a session gets it until the worker has said that no browser is
+left. So a worker that is away holds up the deletion, unless it is given up as one that [doesn't come
+back](38-browser-host.md#setting-up). `browser-gone` is only about browsers at a provider.
+
 ### The grants that end and find sessions
 
 A session must be able to end when its agent is gone, its token revoked, or its approval used up. **This needs no new kind
@@ -607,14 +611,14 @@ The gateway's part was written for an own browser host, which is now kelso's wor
 |---|---|
 | Request, approval, queue, closing, audit events | stays. Only the source of the agent's address changes |
 | Whose turn it is, checking access again, ending | stays, but talks to an adapter instead of a host |
-| **A lease that has run out frees the profile** | must go. It was right for a host that stops its browsers by itself. Here it only starts the ending |
+| **A lease that has run out frees the profile** | gone. At a provider it only starts the ending, and at kelso's worker it ends access |
 | **A profile must name a browser host and can't name a broker** | gone. It has a host or a provider's connection |
 | `browser_sessions` | stays. The stored attempts, the provider's id for the session, on whose authority it ends and the ending are in a table of their own, `browser_runs`. Nothing calls the code that writes it yet |
 | `browser_profiles` | has the provider's project and profile id, unique together, and "every public site". No provider has an adapter yet, so nobody can connect one |
 | Making a profile writes "ask" for it | gone. Without a choice of its own a profile follows the workspace: opening asks, unless all four permissions and "Send as you" are allowed. The explanation of "Full access" names browsers once a profile can be connected |
 | One workspace for the whole service | stays in the first version |
 | `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | **the first provider** ([annex](38-browser-host.md)). The contract gets streams and loses `Token` and `View`; the program `kelso-browserd`, enrolment and the ways in for agents and people are still to come |
-| The profile is free when the host's lease has run out | goes for the worker too: only the worker's confirmation frees it, or the statement that it doesn't come back |
+| The profile is free when the host's lease has run out | gone for the worker too: only its confirmation frees the profile. The statement that it doesn't come back has no page or command yet |
 
 **Tests** use a pretend provider, and every adapter passes the same list. No test reaches a real one. The cases:
 

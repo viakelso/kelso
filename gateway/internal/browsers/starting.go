@@ -487,7 +487,9 @@ func (p *profile) run(id string) (*store.BrowserRun, error) {
 
 // Uncertain is a browser of a profile of which nobody can tell what it does.
 type Uncertain struct {
-	Run string // what Free and SayEnded take
+	// Run is what Free and SayEnded take. Empty for a browser on kelso's own worker: nobody can release its profile, because a new
+	// browser would have to wait for the same worker.
+	Run string
 	// ReleasedBy is who has freed the profile from it. Empty for the one that keeps the profile from everybody.
 	ReleasedBy core.PrincipalID
 	Since      time.Time
@@ -496,8 +498,11 @@ type Uncertain struct {
 	Until *time.Time
 }
 
-// uncertain is nil while the provider has answered lately.
+// uncertain is nil while the provider has answered lately, or the profile's worker can still give its word in time.
 func (p *profile) uncertain() (*Uncertain, error) {
+	if p.uncertainHere() {
+		return &Uncertain{Since: *p.row.UncertainSince, Reason: "its worker hasn't confirmed that no browser of it is left"}, nil
+	}
 	r, err := p.holding()
 	if err != nil || r == nil || r.UncertainSince == nil || r.Tries < unconfirmedAfter {
 		return nil, err
@@ -534,11 +539,15 @@ func (p *profile) uncertainText() (string, error) {
 	if err != nil || u == nil {
 		return "", err
 	}
+	since := "the browser profile is uncertain since " + u.Since.Format(time.RFC3339) + ": " + u.Reason
+	if u.Run == "" {
+		return since + "; nobody gets it until its worker is back and has said so", nil
+	}
 	who := "an owner or admin of the workspace"
 	if p.con.OwnerUserID != nil {
 		who = "the profile's owner"
 	}
-	return "the browser profile is uncertain since " + u.Since.Format(time.RFC3339) + ": " + u.Reason + "; " + who + " can release it", nil
+	return since + "; " + who + " can release it", nil
 }
 
 // Uncertain tells whoever may free a profile why it is kept, and which browsers it was freed from that may still
