@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
+	"strings"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/cli/internal/argv"
@@ -55,6 +57,11 @@ func runMCP(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	switch {
+	case entry != nil && len(entry.Folder.Removed) > 0:
+		e := profile.Unconfirmed(entry.Folder)
+		return mcpshim.ServeAmbiguous(ctx, inv.env.Stdin, inv.env.Stdout, mcpshim.Ambiguity{Code: string(e.Code), Message: e.Message,
+			Next: e.Next, Dir: entry.Dir, Version: Version,
+			Fix: "The user runs `" + confirmCommand(entry.Folder) + "` on a terminal, then restarts this server."})
 	case len(served) > 1:
 		return inv.runMCPProfiles(ctx, served, entry, services)
 	case len(served) == 1 && served[0] != entry.Folder.Default:
@@ -121,7 +128,8 @@ func (inv *invocation) mcpShim(r resolve.Resolved, s *session) (*mcpshim.Shim, e
 
 // mcpFolderProfiles returns the profiles `kelso mcp` serves together (34 Which profiles a server serves): those of
 // the folder entry that applies, when it allows several and nothing on the command line or in the environment named
-// one; nil otherwise (one profile, resolved as every command resolves it).
+// one; nil otherwise (one profile, resolved as every command resolves it). An entry that waits for a person comes without
+// profiles.
 func (inv *invocation) mcpFolderProfiles(ctx context.Context) ([]string, *profile.Entry, error) {
 	pr, ok := inv.resolverFor(false).(*profile.Resolver)
 	if !ok || inv.preGlobal("--profile") != "" || inv.env.Getenv("KELSO_PROFILE") != "" || inv.env.Getenv("KELSO_CONFIG_DIR") != "" {
@@ -135,28 +143,36 @@ func (inv *invocation) mcpFolderProfiles(ctx context.Context) ([]string, *profil
 		}
 		return nil, nil, resolveErr(err)
 	}
+	if entry != nil && len(entry.Folder.Removed) > 0 {
+		return nil, entry, nil
+	}
 	if entry == nil || len(entry.Folder.Profiles) < 2 {
 		return nil, nil, nil
 	}
-	return servedProfiles(cfg.File, entry.Folder.Profiles), entry, nil
+	return profile.Served(cfg.File, entry.Folder.Profiles), entry, nil
 }
 
-// servedProfiles are the allowed profiles but a login profile whose child is also allowed: the child exists to
-// limit its parent for agents, so the parent stays the person's, reached with --profile.
-func servedProfiles(f *profile.File, allowed []string) []string {
-	var out []string
-	for _, name := range allowed {
-		superseded := false
-		for _, other := range allowed {
-			if p := f.Profile[other]; p != nil && p.IsChild() && p.Parent == name {
-				superseded = true
-			}
-		}
-		if !superseded {
-			out = append(out, name)
+// agentsGet says in one sentence what agents get in a folder that allows these profiles.
+func agentsGet(f *profile.File, allowed []string) string {
+	served := profile.Served(f, allowed)
+	s := "Agents here get " + joinAnd(served) + " through `kelso mcp`"
+	var parents []string
+	for _, n := range allowed {
+		if !slices.Contains(served, n) {
+			parents = append(parents, n)
 		}
 	}
-	return out
+	if len(parents) > 0 {
+		s += ", not " + strings.Join(parents, " or ")
+	}
+	return s + "."
+}
+
+func joinAnd(l []string) string {
+	if len(l) < 2 {
+		return strings.Join(l, "")
+	}
+	return strings.Join(l[:len(l)-1], ", ") + " and " + l[len(l)-1]
 }
 
 // runMCPProfiles serves several profiles as one MCP server (mcpshim.Mux): each profile resolved in the folder as if

@@ -153,7 +153,8 @@ This will be the first public release. **There is no upgrade path from an instal
   gateway's configuration, a protection, a fixed rule or the service) and who can change it. The texts for agents and in the
   CLI say the same.
 - A CLI for people and agents, with profiles, a folder map and `kelso init`, and an MCP server that can serve several
-  profiles.
+  profiles. `kelso init` and `kelso folder add` say what agents in the folder get. When a child profile is removed, its
+  folder uses no wider profile in its place until you confirm it with `kelso folder confirm`.
 - A public REST API and a Go SDK. `kelso mcp` uses only an exchanged token, and now also renews the sign-in once a
   week, so that the other commands go on working; other long-lived clients can ask the SDK for it (`Client.KeepLogin`). If
   the gateway's answer to that is lost, the refresh token isn't sent again, because that could end the exchanged token too.

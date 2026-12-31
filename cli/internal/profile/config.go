@@ -90,6 +90,9 @@ type Folder struct {
 	Pin       []string          `toml:"pin,omitempty"`
 	Budget    int               `toml:"budget,omitempty"`
 	ReadRoots []string          `toml:"read_roots,omitempty"`
+	// Removed are the child profiles that were removed while the entry allowed them (RemoveProfile). While there are any,
+	// the folder chooses no profile: what is left may be more than the child was allowed.
+	Removed []string `toml:"removed,omitempty"`
 	// PerProfile is what each profile sees in this folder ([folder.profile.<name>], 34 Config changes).
 	PerProfile map[string]*FolderProfile `toml:"profile,omitempty"`
 }

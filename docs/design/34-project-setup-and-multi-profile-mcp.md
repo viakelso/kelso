@@ -199,7 +199,8 @@ focus = { services = ["github"] }
 (their content moves into each profile's table that it applied to). It rewrites the whole `[[folder]]` block of the
 entry it edits, so comments inside that block are not kept; comments above it, and every other line of the file, are.
 
-No other key is added. Which profiles `kelso mcp` serves is derived (below), not configured.
+`removed` is the one other key, and no person writes it ([A removed child](#a-removed-child)). Which profiles
+`kelso mcp` serves is derived (below), not configured.
 
 ## `kelso mcp` with several profiles
 
@@ -211,10 +212,34 @@ No other key is added. Which profiles `kelso mcp` serves is derived (below), not
 | the folder entry allows one profile | that one (unchanged) |
 | the folder entry allows several | all of them, **except a login profile whose child is also allowed there**: the child exists to limit that parent for agents (24's two-profile example), so its parent stays the person's, reached with `--profile` |
 | that leaves one (a login profile and its child) | the child, whatever the folder's `default` says (rule `folder_child`): an agent never gets the parent's power by a folder default or by its absence |
+| a child that the entry allowed was removed | nothing, until a person confirms the entry ([A removed child](#a-removed-child)): the explanation-only server |
 | no folder entry, several profiles, nothing chose one | the explanation-only server of 24 (unchanged) |
 
 When the folder's default is that child, the rule stays `folder_default`. A folder's `default` doesn't narrow the
 set: it chooses for commands that need one profile, and an MCP server can serve several.
+
+`kelso init` and `kelso folder add` say what follows from the entry in one sentence: "Agents here get acme and home through
+`kelso mcp`.", or "Agents here get acme-ro through `kelso mcp`, not acme."
+
+### A removed child
+
+A child profile limits what agents get in a folder. When it is removed, the login that is left would take its place, and
+the agents would have more than before without anybody having decided it. So `kelso profile remove` keeps the entry and
+notes the child in its `removed` list, if without the child `kelso mcp` would serve, or a command would use, a login that it
+doesn't now, or if no profile is left (then `default_profile` would apply). While `removed` is there:
+
+- `kelso mcp` serves no tool of any profile, only `kelso_session_info`, which says why. It calls no gateway.
+- A command that names no profile fails with `profile_not_allowed`, and `next` is `kelso folder confirm <path>`, with
+  `--profile` where none is left. So does one that names the removed child. The refusal doesn't name the profiles that are
+  left. `--profile` with one of them still works: it is a choice, not a fallback, and a folder entry is no boundary for
+  whoever chooses ([24](24-agent-interface.md#choosing-the-profile)).
+- A person ends it on a terminal: `kelso folder confirm` shows what agents will get, asks, and takes the profiles that are
+  left or those named with `--profile`. `kelso init` does it too, and in such a folder needs a terminal.
+
+Every other entry goes on, such as one with another child of the same login, and so does one that loses a login profile. Where
+no folder entry applies nothing waits: the question of `kelso profile remove` says which login then applies by itself, if
+the child was `default_profile` or one login is all that is left, and the answer decides it. Editing `config.toml` by
+hand is the person's own decision.
 
 ### Naming
 

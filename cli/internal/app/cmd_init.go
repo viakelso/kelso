@@ -124,6 +124,9 @@ func runInit(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
+	if plan.old != nil && len(plan.old.Removed) > 0 && !inv.interactive() && !inv.flag("dry_run") {
+		return terminalRequired("kelso init in a folder whose child profile was removed")
+	}
 	inv.note("kelso init · %s · %s (until now: %s)", plan.path, map[bool]string{true: "new folder entry", false: "editing its entry"}[plan.old == nil], plan.before)
 
 	profiles, err := inv.initProfiles(ctx, cfg, plan, ask)
@@ -170,6 +173,11 @@ func runInit(ctx context.Context, inv *invocation) error {
 
 	out := initOutput(plan)
 	inv.initSummary(plan)
+	after := &profile.File{Profile: maps.Clone(cfg.File.Profile)}
+	if c := plan.child; c != nil {
+		after.Profile[c.Name] = &profile.Profile{Kind: config.KindChild, Parent: c.Parent}
+	}
+	inv.note("%s", output.Clean(agentsGet(after, profiles)))
 	if inv.flag("dry_run") {
 		out["written"] = false
 		return inv.print(out, nil)

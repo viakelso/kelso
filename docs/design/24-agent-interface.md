@@ -273,7 +273,7 @@ stable `code` in the JSON tells them apart:
 | Code | Exit | When |
 |---|---|---|
 | `profile_ambiguous` | 2 | several profiles apply and nothing chose one |
-| `profile_not_allowed` | 2 | the chosen profile isn't allowed in this folder |
+| `profile_not_allowed` | 2 | the chosen profile isn't allowed in this folder, or a child profile the folder used was removed and nobody confirmed what takes its place |
 | `profile_workspace_changed` | 2 | a login would land in another workspace or account than the profile pinned ([29](29-workspaces-and-teams.md#cli-profiles)) |
 | `account_ambiguous` | 2 | several accounts of the service are visible and nothing chose one |
 | `account_unknown` | 3 | an explicit account or a configured default names no visible account (never falls back) |
@@ -405,6 +405,9 @@ The first rule that gives an answer wins:
 - A folder entry with several profiles and no `default` makes every command without `--profile` fail with
   `profile_ambiguous`. That is the owner's "error listing options when ambiguous", and it is the right default for a
   folder where the choice matters (a read-only child next to a full profile).
+- A folder entry whose child profile was removed chooses none until a person confirms it on a terminal
+  (`kelso folder confirm`), and rule 5 doesn't step in either
+  ([34](34-project-setup-and-multi-profile-mcp.md#a-removed-child)).
 - `kelso status`, the MCP instructions and `kelso_session_info` always say which rule chose the profile. When a flag
   or env variable overrides a folder's `default`, the CLI prints one stderr line (`profile acme from KELSO_PROFILE
   overrides this folder's default acme-ro`): an inherited `KELSO_PROFILE` in the shell an agent starts from gives
@@ -499,7 +502,8 @@ X0; if it doesn't, the gateway change belongs to X0, not to the blocks after it.
 - Child profiles need no re-login of their own: after the parent signs in again they renew at their next use,
   in a new work session ([Work sessions](#soft-and-hard-limits-per-folder), point 5).
 - `kelso logout --profile x` ends that family at the gateway and deletes its tokens; `kelso profile remove x` also
-  deletes its directory and its folder references (after a confirmation on a terminal). When the family is a
+  deletes its directory and its folder references (after a confirmation on a terminal; an entry that used a removed child
+  [waits for the person](34-project-setup-and-multi-profile-mcp.md#a-removed-child)). When the family is a
   device's own sign-in (not a child profile's or a top-level session's), the gateway signs the device out with it,
   its agents too, as Devices › Sign out does, so it no longer lists as active.
 
