@@ -403,8 +403,9 @@ accepts, a `header` when the credential goes there in another form, and, for a s
   variants with that app; no metadata of the server is read. When it is entered it is probed like the connection's own and
   must be the same account, so the fence of `mcp` holds the identity probe too. A renewal isn't probed again, as in every
   slot. While the slot `mcp` is filled, the MCP servers get it and nothing else does; while it is empty, they get the
-  connection's own. Which one is decided before an action's first request and holds to its end. All servers of the
-  connector share it. No connector uses it yet.
+  connection's own. Which one is decided by an action's first request, also for an operation that a tool carries out. Later
+  requests never change to the other sign-in; if theirs is gone, they fail. Failing to end the session doesn't change a finished
+  action. All servers of the connector share it. No connector uses it yet.
 - `scopes`: what the sign-in asks for when the owner names none. Without it, it asks for every scope the server lists.
 - `identity`: pointers into the token answer that name who signed in, in the order of `account.id`. The broker refuses
   another account than the connection's (`account_mismatch`), and an answer that names nobody or a connection without

@@ -153,8 +153,9 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	acct := ck.rec.Account
 	// The slot the session's requests use: the server's sign-in slot while it holds a credential, else the slot the
 	// server takes (the connection's own credential, of a variant the server accepts). Decided by the first request,
-	// which fails before anything is sent when its slot is empty. The session keeps it to its end: if the credential goes
-	// meanwhile, the action fails, since the rest would run as another client.
+	// which fails before anything is sent when its slot is empty. Later requests never change to the
+	// other sign-in, for they would run as another client: if the credential goes meanwhile, they fail. That fails the
+	// action too, unless only the end of the session is left.
 	slot, variants := ck.slot, srv.Variants
 	if ck.signIn != "" {
 		slot, variants = ck.signIn, nil

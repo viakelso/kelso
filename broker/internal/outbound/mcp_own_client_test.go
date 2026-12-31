@@ -37,6 +37,8 @@ func ownClientWorld(t *testing.T) (*world, string) {
 		doc["account"].(map[string]any)["probe"] = map[string]any{"method": "GET", "url": probe}
 		doc["fence"].(map[string]any)["mcp"] = []string{server, probe}
 		doc["mcp"].(map[string]any)["client"] = manifest.MCPClientOwn
+		doc["ops"] = append(doc["ops"].([]any), map[string]any{"id": "github.ticket.get", "version": 1, "kind": "read", "risk": 1, "effects": []string{},
+			"flow": []string{}, "wire": "single", "routes": []any{map[string]any{"tool": map[string]any{"name": fakes.MCPToolRead}}}})
 		b, err := json.Marshal(doc)
 		must(t, err)
 		dm, err := manifest.Decode(b)
@@ -157,15 +159,23 @@ func (g *signInGone) Prepare(ctx context.Context, con, slot string) (store.Crede
 // not even to end itself. If the sign-in goes in between, the action fails without the tool having run, and the next one
 // starts afresh with the connection's.
 func TestMCPSessionKeepsItsSignIn(t *testing.T) {
+	t.Run("a tool as such", func(t *testing.T) { sessionKeepsItsSignIn(t, "") })
+	t.Run("an operation's tool", func(t *testing.T) { sessionKeepsItsSignIn(t, "github.ticket.get@1") })
+}
+
+func sessionKeepsItsSignIn(t *testing.T, op string) {
 	w, con := ownClientWorld(t)
 	w.agents(con, fakes.GitHubLogin)
 	tool, _ := w.env.GitHubMCP.Tool(fakes.MCPToolRead)
 	def, _ := json.Marshal(tool)
 	tdh, err := manifest.ToolDefinitionHash(def)
 	must(t, err)
+	if op != "" {
+		tdh = nil // an operation's tool has no pin
+	}
 	first := "Bearer " + w.accessOf(con, brokerlocal.SlotDefault)
 	call := func() verify.Result {
-		return w.mcpExec(con, "github", fakes.MCPToolRead, "read", tdh, `{"owner":"kelso-test","repo":"widgets","issue_number":1}`)
+		return w.mcpExecOp(con, op, "github", fakes.MCPToolRead, "read", tdh, `{"owner":"kelso-test","repo":"widgets","issue_number":1}`)
 	}
 	for at, before := range []string{1: "initialize", 2: "initialized", 3: "the tools", 4: "more tools", 5: "the call", 6: "the end"} {
 		if at == 0 {
