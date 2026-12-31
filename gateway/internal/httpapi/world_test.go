@@ -254,7 +254,7 @@ func newWorldPipeline(t *testing.T, ops []kit.AnyOp, alter func(*pipeline.Config
 	pcfg := pipeline.Config{Catalog: cat, Runtime: rt, Planner: rt, Policy: w.policy,
 		Approvals: w.approvals, Filter: &fakes.ContentFilter{}, FieldMaps: cat, Audit: w.audit, Results: results,
 		RawConnections: cat, RawClassifier: rt,
-		Outbound: pipeline.SecretCheck{},
+		Outbound: pipeline.SecretCheck{Issuer: "https://gw.example"},
 		Tx: func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
 			if w.tx != nil {
 				return w.tx(ctx, wsp, fn)

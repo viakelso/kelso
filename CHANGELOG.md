@@ -187,6 +187,8 @@ This will be the first public release. **There is no upgrade path from an instal
   they are until somebody saves *Full access* again or sets the value. kelso marks what it recognises and can miss some, and
   whoever tricks such an agent can use a code. The stored credentials and kelso's own tokens never pass where kelso
   recognises them, whatever is set; it can't look into archives, unknown encodings or parts beyond the limit.
+- What an agent sends or uploads through kelso is refused when it carries one of kelso's own access tokens, as it was
+  already for refresh, personal access and join tokens.
 - A new connection follows the workspace's permissions unless you pick a shortcut for it; the page used to preselect
   *Balanced*, whatever the workspace said. While you are the workspace's only member it is personal, and stays yours when
   others join; name the scope `shared` to share it. Page, CLI and API have the same default. The forms say what the

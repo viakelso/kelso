@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	testsecret "viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/files"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
@@ -23,7 +24,7 @@ import (
 func (e *env) stages(t *testing.T) *files.Stages {
 	t.Helper()
 	s, err := files.NewStages(files.StagesConfig{Tx: e.st.WithWorkspace, Keys: e.km, Wrapper: e.kw,
-		Clock: e.clock, Budget: files.NewBudget(0)})
+		Clock: e.clock, Budget: files.NewBudget(0), Issuer: gatewayIssuer})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +159,10 @@ func TestStageChecks(t *testing.T) {
 	// kelso's own tokens refuse the stage, in text and in binary, across a chunk boundary too.
 	tok := []byte("kelso_pat_" + strings.Repeat("A", 30))
 	split := append(bytes.Repeat([]byte{0}, core.StageChunk-5), tok...)
-	for name, b := range map[string][]byte{"text": append([]byte("token: "), tok...), "binary split": split} {
+	access := testsecret.JWT("own", "at+jwt", gatewayIssuer)
+	for name, b := range map[string][]byte{"text": append([]byte("token: "), tok...), "binary split": split,
+		"access token in text": []byte("token: " + access + "\n"), "access token in UTF-16": utf16le("token: " + access + "\n"),
+		"access token split": append(bytes.Repeat([]byte{0}, core.StageChunk-len(access)/2), access...)} {
 		if _, err := create("f", "", b, 0); code(err) != problem.InvalidInput {
 			t.Fatalf("%s: kelso token: %v", name, err)
 		}
@@ -166,6 +170,12 @@ func TestStageChecks(t *testing.T) {
 	// Text that only names the format passes.
 	if _, err := create("doc.md", "text/markdown", []byte("refresh tokens look like kelso_rt_<secret>"), 0); err != nil {
 		t.Fatal(err)
+	}
+
+	// Another issuer's token is a finding like any other key.
+	theirs := testsecret.JWT("theirs", "at+jwt", "https://idp.example")
+	if f, err := create("their.txt", "text/plain", []byte("token: "+theirs+"\n"), 0); err != nil || len(f.Findings) == 0 || strings.Contains(f.Preview, theirs) {
+		t.Fatalf("another issuer's token: %+v, %v", f, err)
 	}
 
 	// Other secrets are findings with a line, never a value, and the preview masks them.

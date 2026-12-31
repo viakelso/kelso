@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
@@ -32,6 +34,27 @@ func TestSecretCheck(t *testing.T) {
 		case want != "" && (kelso.CodeOf(err) != problem.InvalidInput ||
 			err.Error() == "" || !containsPath(err, want)):
 			t.Errorf("%s: %v, want a refusal at %s", in, err, want)
+		}
+	}
+}
+
+// An access token of this gateway is refused wherever it stands in the input, another issuer's passes. Where the gateway's
+// issuer isn't known, every access token is refused.
+func TestSecretCheckAccessToken(t *testing.T) {
+	const gw = "https://gw.example"
+	own, theirs := canary.JWT("own", "at+jwt", gw), canary.JWT("theirs", "at+jwt", "https://idp.example")
+	for _, c := range []struct{ issuer, in, want string }{
+		{gw, `{"body":"use ` + own + ` now"}`, "input.body"},
+		{gw, `{"headers":{"authorization":"Bearer ` + own + `"}}`, "input.headers.authorization"},
+		{gw, `{"` + own + `":1}`, "input.<member>"},
+		{gw, `{"body":"` + strings.Replace(own, ".", `\u002e`, 1) + `"}`, "input.body"},
+		{gw, `{"body":"` + theirs + `"}`, ""},
+		{"", `{"body":"` + theirs + `"}`, "input.body"},
+		{"", `{"body":"` + canary.JWT("theirs", "JWT", "https://idp.example") + `"}`, ""},
+	} {
+		err := pipeline.SecretCheck{Issuer: c.issuer}.CheckOutbound(t.Context(), core.Descriptor{}, json.RawMessage(c.in))
+		if c.want == "" && err != nil || c.want != "" && (kelso.CodeOf(err) != problem.InvalidInput || !containsPath(err, c.want)) {
+			t.Errorf("issuer %q, %s: %v, want a refusal at %q", c.issuer, c.in, err, c.want)
 		}
 	}
 }

@@ -115,10 +115,8 @@ func (r *run) raw1to6(ctx context.Context, req RawCallRequest) (*CallResponse, e
 		return nil, err
 	}
 	r.enter(StepOutbound)
-	if p.cfg.Outbound != nil {
-		if err := p.cfg.Outbound.CheckOutbound(ctx, r.desc, r.input); err != nil {
-			return nil, err
-		}
+	if err := p.checkOutbound(ctx, r.desc, r.input); err != nil {
+		return nil, err
 	}
 	r.enter(StepDecide)
 	r.decision = p.cfg.Policy.Decide(ctx, r.desc, core.DecisionContext{DryRun: req.DryRun})

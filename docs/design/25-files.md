@@ -954,12 +954,12 @@ Computed while the bytes stream in, before the stage is answered:
   stricter class wins. `files.upload.types` holds the upload allowlist (default: text, documents, images, as for
   downloads, plus archives); executables, disk images and active content are refused by default
   (`file_type_refused`), and only an admin's rule allows them.
-- **Text-like files up to 2 MiB** run the outbound detectors: kelso's own token prefixes **refuse the stage**
-  (`file_refused`, reason `kelso_secret`, as in 24); the `secret` detector's other hits (private keys, cloud keys,
+- **Text-like files up to 2 MiB** run the outbound detectors: kelso's own tokens, by the prefixes and the issuer that 24
+  names, **refuse the stage** (`file_refused`); the `secret` detector's other hits (private keys, cloud keys,
   tokens) and auth links are **findings**: kinds and line numbers, never values. A finding makes the call `ask`
   whatever the rule outcome (like a floor), and the card lists them. `files.upload.findings: deny` refuses instead.
 - **Text-like files over 2 MiB** can't be scanned: marked `unscanned: size`, which asks.
-- **Binary files** are scanned for kelso's token prefixes and PEM private-key armour in the raw bytes (a refusal and a
+- **Binary files** are scanned for kelso's own tokens and PEM private-key armour in the raw bytes (a refusal and a
   finding, as above), and are otherwise marked `unscanned: binary`. `files.upload.binary: allow | ask | deny` decides
   (default `allow`; `ask` on connections with a never-pass lock). The scan can't see inside compressed containers;
   that residual is the same as for downloads and is named in the card.
