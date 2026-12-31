@@ -269,7 +269,10 @@ func (h *Hub) stillAdmitted(ctx context.Context, ss *session) (store.Broker, err
 	case row.GroupID != ss.group:
 		return row, connect.NewError(connect.CodeUnavailable, errors.New("the broker moved to another group"))
 	}
-	_, err = h.poolStoreStands(ctx, row)
+	link, err := h.poolStoreStands(ctx, row)
+	if err == nil && link != nil && link.Run != ss.poolRun {
+		err = errOtherRun
+	}
 	return row, err
 }
 
@@ -407,7 +410,8 @@ func (s *service) connect(ctx context.Context, stream *tunnelStream, p peer, att
 	case err != nil || row.Status != "active":
 		return connect.NewError(connect.CodePermissionDenied, errors.New("broker not active"))
 	}
-	if err := h.checkPermit(ctx, row, hello.GetPoolPermit()); err != nil {
+	poolRun, err := h.checkPermit(ctx, row, hello.GetPoolPermit())
+	if err != nil {
 		return err
 	}
 	reqbody.Stream(ctx) // an active broker with its certificate: from here on the session has no end
@@ -451,7 +455,7 @@ func (s *service) connect(ctx context.Context, stream *tunnelStream, p peer, att
 		return err
 	}
 	ss := newSession(h, p, row.GroupID, hello)
-	ss.run, ss.attempt = run, attempt
+	ss.run, ss.attempt, ss.poolRun = run, attempt, poolRun
 	defer func() {
 		ss.close()
 		h.remove(ss)

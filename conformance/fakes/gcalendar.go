@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 )
 
 // Calendar fakes the Google Calendar API subset the google connector uses: the calendar list, events
@@ -356,6 +357,16 @@ func (c *Calendar) get(w http.ResponseWriter, r *http.Request, _ Grant) {
 	writeJSON(w, http.StatusOK, e.wire())
 }
 
+// saved is what Google Calendar keeps of a text: the first most UTF-16 units, without saying so and without half an emoji.
+func saved(s string, most int) string {
+	for i, r := range s {
+		if most -= utf16.RuneLen(r); most < 0 {
+			return s[:i]
+		}
+	}
+	return s
+}
+
 type calWrite struct {
 	Summary     *string           `json:"summary"`
 	Description *string           `json:"description"`
@@ -387,13 +398,13 @@ func (c *Calendar) insert(w http.ResponseWriter, r *http.Request, _ Grant) {
 	}
 	c.sent = append(c.sent, r.URL.Query().Get("sendUpdates"))
 	c.seq++
-	e := &calEvent{ID: "evnew" + strconv.FormatUint(c.seq, 10), Status: "confirmed", Summary: *in.Summary, Start: in.Start, End: in.End,
+	e := &calEvent{ID: "evnew" + strconv.FormatUint(c.seq, 10), Status: "confirmed", Summary: saved(*in.Summary, 1024), Start: in.Start, End: in.End,
 		Organizer: map[string]any{"email": strings.ToLower(GmailAddress), "self": true}, Created: now, Updated: now, Seq: c.seq}
 	if in.Description != nil {
-		e.Description = *in.Description
+		e.Description = saved(*in.Description, 8192)
 	}
 	if in.Location != nil {
-		e.Location = *in.Location
+		e.Location = saved(*in.Location, 1024)
 	}
 	if in.Attendees != nil {
 		e.Attendees = *in.Attendees
@@ -429,13 +440,13 @@ func (c *Calendar) patch(w http.ResponseWriter, r *http.Request, _ Grant) {
 	}
 	c.sent = append(c.sent, r.URL.Query().Get("sendUpdates"))
 	if in.Summary != nil {
-		e.Summary = *in.Summary
+		e.Summary = saved(*in.Summary, 1024)
 	}
 	if in.Description != nil {
-		e.Description = *in.Description
+		e.Description = saved(*in.Description, 8192)
 	}
 	if in.Location != nil {
-		e.Location = *in.Location
+		e.Location = saved(*in.Location, 1024)
 	}
 	if in.Start != nil {
 		e.Start = in.Start

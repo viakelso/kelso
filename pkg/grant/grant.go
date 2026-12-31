@@ -267,6 +267,9 @@ func validateAction(a Action) error {
 	if a.Consumer != "" && !validConsumer(a.Consumer) { // on every kind
 		return invalid("bad consumer")
 	}
+	if a.Use != "" && a.Use != UseAgent && a.Use != UseWithoutAgent {
+		return invalid("bad use")
+	}
 	// Order: Op, Slot, RH, DH, Srv, Tool, TDH, AH, Egress, Change, SH, Kind, Verb, Gen.
 	has := present(a.Op, a.Slot, a.RH, a.DH, a.Srv, a.Tool, a.TDH, a.AH, a.Egress, a.Change, a.SH, a.Kind, a.Verb, a.Gen)
 	allowed := func(idx ...int) bool {

@@ -44,7 +44,7 @@ type agent struct {
 	tokens kelso.TokenStore
 }
 
-// newAgent runs `kelso agent token` as the CLI user: the CLI registers the agent under its device with a key of its
+// newAgent runs `kelso agent token --lent` as the CLI user: the CLI registers the agent under its device with a key of its
 // own, exchanges its login for a narrowed family bound to that key and writes them to a config directory for the
 // agent. The agent here is a Go SDK program that reads that directory (the CLI's file keystore layout, see
 // readAgentDir); `kelso mcp` reads the same directory as the agent.
@@ -58,7 +58,7 @@ func (c *cliUser) newAgent(name string, args ...string) (*agent, string) {
 		} `json:"agent"`
 		ExpiresAt time.Time `json:"expires_at"`
 	}
-	stdout := c.must("", append([]string{"agent", "token", name, "--out", dir, "--json"}, args...)...)
+	stdout := c.must("", append([]string{"agent", "token", name, "--lent", "--out", dir, "--json"}, args...)...)
 	if err := json.Unmarshal([]byte(stdout), &out); err != nil || !strings.HasPrefix(out.Agent.ID, "agt_") {
 		w.t.Fatalf("kelso agent token: %v %s", err, stdout)
 	}

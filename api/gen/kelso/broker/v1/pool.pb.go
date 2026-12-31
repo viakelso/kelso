@@ -64,6 +64,9 @@ const (
 	// The list, or what would then be kept for the store, is over the limit. Nothing of it was carried out or counted as
 	// heard, and the store stays held.
 	StoreRefusal_CODE_TOO_MUCH StoreRefusal_Code = 12
+	// The pool: it was ordered to remove an enrolment that it doesn't have and never removed. So it can't say that the store is
+	// gone: it may be in another copy of the pool's files.
+	StoreRefusal_CODE_NOT_HERE StoreRefusal_Code = 13
 )
 
 // Enum value maps for StoreRefusal_Code.
@@ -82,6 +85,7 @@ var (
 		10: "CODE_UNAVAILABLE",
 		11: "CODE_DAMAGED",
 		12: "CODE_TOO_MUCH",
+		13: "CODE_NOT_HERE",
 	}
 	StoreRefusal_Code_value = map[string]int32{
 		"CODE_UNSPECIFIED":   0,
@@ -97,6 +101,7 @@ var (
 		"CODE_UNAVAILABLE":   10,
 		"CODE_DAMAGED":       11,
 		"CODE_TOO_MUCH":      12,
+		"CODE_NOT_HERE":      13,
 	}
 )
 
@@ -1251,7 +1256,7 @@ func (x *RemoveStore) GetStore() *StoreRef {
 }
 
 // StoreRemoved: the store and its keys are gone, now or since long ago. It wins over every older frame about the store. The
-// pool also sends it instead of StoreStanding.
+// pool also sends it instead of StoreStanding, and about a store that the workspace had before its present one.
 type StoreRemoved struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Store         *StoreRef              `protobuf:"bytes,1,opt,name=store,proto3" json:"store,omitempty"`
@@ -1433,10 +1438,10 @@ const file_kelso_broker_v1_pool_proto_rawDesc = "" +
 	"\vRemoveStore\x12/\n" +
 	"\x05store\x18\x01 \x01(\v2\x19.kelso.broker.v1.StoreRefR\x05store\"?\n" +
 	"\fStoreRemoved\x12/\n" +
-	"\x05store\x18\x01 \x01(\v2\x19.kelso.broker.v1.StoreRefR\x05store\"\x85\x03\n" +
+	"\x05store\x18\x01 \x01(\v2\x19.kelso.broker.v1.StoreRefR\x05store\"\x98\x03\n" +
 	"\fStoreRefusal\x12/\n" +
 	"\x05store\x18\x01 \x01(\v2\x19.kelso.broker.v1.StoreRefR\x05store\x126\n" +
-	"\x04code\x18\x02 \x01(\x0e2\".kelso.broker.v1.StoreRefusal.CodeR\x04code\"\x8b\x02\n" +
+	"\x04code\x18\x02 \x01(\x0e2\".kelso.broker.v1.StoreRefusal.CodeR\x04code\"\x9e\x02\n" +
 	"\x04Code\x12\x14\n" +
 	"\x10CODE_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fCODE_UNKNOWN\x10\x01\x12\x11\n" +
@@ -1451,7 +1456,8 @@ const file_kelso_broker_v1_pool_proto_rawDesc = "" +
 	"\x10CODE_UNAVAILABLE\x10\n" +
 	"\x12\x10\n" +
 	"\fCODE_DAMAGED\x10\v\x12\x11\n" +
-	"\rCODE_TOO_MUCH\x10\f2\xbb\x01\n" +
+	"\rCODE_TOO_MUCH\x10\f\x12\x11\n" +
+	"\rCODE_NOT_HERE\x10\r2\xbb\x01\n" +
 	"\x04Pool\x12L\n" +
 	"\aConnect\x12\x1a.kelso.broker.v1.PoolFrame\x1a!.kelso.broker.v1.PoolGatewayFrame(\x010\x01\x12e\n" +
 	"\x10RenewCertificate\x12(.kelso.broker.v1.RenewCertificateRequest\x1a'.kelso.broker.v1.RenewCertificateResultB5Z3viakelso.com/kelso/api/gen/kelso/broker/v1;brokerv1b\x06proto3"

@@ -129,13 +129,13 @@ func (h *Hub) inStore(ctx context.Context, wsp core.WorkspaceID, brk core.Broker
 	}))
 }
 
-// signInTime is the longest that a sign-in counts as under way: the longest wait for a broker's answer, and two minutes for storing its
+// SignInTime is the longest that a sign-in counts as under way: the longest wait for a broker's answer, and two minutes for storing its
 // number and for the difference between the clocks of two gateways.
-const signInTime = grant.MaxTimeoutMillis*time.Millisecond + 2*time.Minute
+const SignInTime = grant.MaxTimeoutMillis*time.Millisecond + 2*time.Minute
 
 // openSince is when a sign-in that is still under way began at the earliest. One that nobody settled by then is given up: its gateway
 // was stopped, or its answer lost.
-func (h *Hub) openSince() time.Time { return h.cfg.Clock.Now().Add(-signInTime) }
+func (h *Hub) openSince() time.Time { return h.cfg.Clock.Now().Add(-SignInTime) }
 
 // SignInBegins is asked before a broker is sent a credential for a slot, or begins a sign-in there. For a pool's store it keeps the
 // place for the slot's order, and is an error if there is none left or the workspace is being deleted: then nothing may be sent.
@@ -145,6 +145,12 @@ func (h *Hub) SignInBegins(ctx context.Context, wsp core.WorkspaceID, brk core.B
 		return began, nil // no sign-in is there, and no order can name it
 	}
 	err = h.inStore(ctx, wsp, brk, func(q *store.Queries, have poolwire.List) error {
+		// Under the lock that an order takes too: whoever ends the connection orders its slots in the same transaction.
+		if n, err := q.ConnectionGoesOn(ctx, string(wsp), connection); err != nil {
+			return err
+		} else if len(n) == 0 {
+			return kelso.New(problem.Conflict, "the connection has ended")
+		}
 		_, ordered, err := orderOf(ctx, q, wsp, connection, slot)
 		if err != nil {
 			return err
@@ -170,6 +176,16 @@ func (h *Hub) SignInBegins(ctx context.Context, wsp core.WorkspaceID, brk core.B
 		return room(have, places)
 	})
 	return began, err
+}
+
+// GiveUpSignIns removes the sign-ins whose time is over. They have counted for nothing since then.
+func (h *Hub) GiveUpSignIns(ctx context.Context, wsp core.WorkspaceID) error {
+	return h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		if _, err := q.StoreStandingLock(ctx, string(wsp)); err != nil {
+			return err
+		}
+		return q.SignInsGivenUp(ctx, string(wsp), h.openSince())
+	})
 }
 
 // SignInRefused notes that the store has nothing of a sign-in that began, and gets nothing of it any more. When that isn't known,
@@ -266,16 +282,16 @@ func (h *Hub) Orders(ctx context.Context, wsp core.WorkspaceID) (out StoreOrders
 		return out, nil
 	}
 	// Read after the orders: a connection that began since makes confirmations count less, never more.
-	epoch, holds, err := h.cfg.Pools.Holds(ctx, wsp, out.Broker)
+	link, err := h.cfg.Pools.Holds(ctx, wsp, out.Broker)
 	if err != nil {
 		return StoreOrders{}, kelso.Wrap(problem.Internal, err, "")
 	}
-	if holds && permit != nil && *permit == epoch {
-		out.Epoch = epoch
+	if link != nil && permit != nil && *permit == link.Epoch {
+		out.Epoch = link.Epoch
 	}
 	for _, r := range rows {
 		o := Order{Connection: r.ConnectionID, Slot: r.Slot, UpTo: uint64(r.UpTo), Since: r.ChangedAt, Unheard: r.ConfirmedAt == nil} //nolint:gosec // G115: > 0 by the schema
-		if holds && r.ConfirmedEpoch != nil && *r.ConfirmedEpoch == epoch {
+		if link != nil && r.ConfirmedEpoch != nil && *r.ConfirmedEpoch == link.Epoch {
 			o.ConfirmedAt = r.ConfirmedAt
 		}
 		out.Orders = append(out.Orders, o)

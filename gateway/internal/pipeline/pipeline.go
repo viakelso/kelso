@@ -1176,6 +1176,7 @@ func (r *run) entry(kind core.AuditKind, event string) core.AuditEntry {
 		f["connection"] = string(r.def.Connection.ID)
 		f["connector"] = r.def.Connection.Connector
 		f["op"], f["tier"] = r.opTier()
+		f["use"] = string(r.pr.Use())
 		if isRaw(r.desc.Tier) {
 			r.rawFields(f)
 		}
@@ -1236,6 +1237,9 @@ func (r *run) addExecution(f map[string]any, res core.RunResult) {
 	}
 	if res.Broker != "" {
 		f["broker"] = string(res.Broker)
+	}
+	if res.Way != "" {
+		f["way"] = res.Way
 	}
 	if len(res.Grants) > 0 {
 		f["grant"] = hex.EncodeToString(res.Grants[len(res.Grants)-1])

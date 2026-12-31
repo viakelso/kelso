@@ -23,7 +23,7 @@ type Mailbox struct {
 	// NameShowsOtherAddress: the display name contains a mail address other than Address, a common spoofing trick.
 	NameShowsOtherAddress bool `json:"name_shows_other_address,omitempty" doc:"The display name shows a mail address that is not this mailbox's address: likely spoofing."`
 	// Truncated: name past the connection's max_body_chars, with its length.
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // Header is one signal header of a message (SignalHeaders).
@@ -31,7 +31,7 @@ type Header struct {
 	Name  string `json:"name" doc:"Header name, one of the signal headers."`
 	Value string `json:"value" doc:"Header value as the sender wrote it, on one line (screened free text)."`
 	// Truncated: value past the connection's max_body_chars, with its length.
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // Attachment is one attachment part of a message, from its structure.
@@ -73,7 +73,7 @@ type MessageSummary struct {
 	References []string `json:"references,omitempty" doc:"The References header's message ids, root first; at most max_items (the root and the nearest); pass them as references, with message_id as in_reply_to, to reply. The sender's claim."`
 	// Truncated names what a bound cut: to, cc and reply_to at max_recipients, references at max_items,
 	// attachments at 100; on mail.message.get also body and hidden_text at max_body_chars, links at 100.
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // Message is one message with its text.

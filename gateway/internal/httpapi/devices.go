@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"time"
 
@@ -184,7 +185,7 @@ func (s *Server) SeeEndedAccess(ctx context.Context, req gen.SeeEndedAccessReque
 	return gen.SeeEndedAccess204Response{}, nil
 }
 
-// CreateAgentLogin issues a login for an agent the caller registered from the web session (step-up).
+// CreateAgentLogin issues a login for an agent the caller registered (step-up).
 func (s *Server) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginRequestObject) (gen.CreateAgentLoginResponseObject, error) {
 	if s.cfg.Devices == nil {
 		return nil, unavailable("agent logins")
@@ -197,26 +198,12 @@ func (s *Server) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginR
 	if err != nil {
 		return nil, err
 	}
-	var ttl time.Duration
-	if b.Ttl != nil {
-		if ttl, err = time.ParseDuration(*b.Ttl); err != nil || ttl == 0 {
-			return nil, kelso.New(problem.InvalidInput, "ttl")
-		}
+	lr, err := agentLoginRequest(*b)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.verifyStepUp(ctx, p, req.Params.KelsoStepUp); err != nil {
 		return nil, err
-	}
-	lr := core.AgentLoginRequest{TTL: ttl, UntilEnded: b.UntilEnded != nil && *b.UntilEnded}
-	if b.Connections != nil {
-		lr.Connections = *b.Connections
-	}
-	if b.Scopes != nil {
-		lr.Scopes = *b.Scopes
-	}
-	if b.Resources != nil {
-		for _, r := range *b.Resources {
-			lr.Resources = append(lr.Resources, string(r))
-		}
 	}
 	l, err := s.cfg.Devices.CreateAgentLogin(ctx, p, core.AgentID(req.Agent), lr)
 	if err != nil {
@@ -230,6 +217,40 @@ func (s *Server) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginR
 		out.Connections = &c
 	}
 	return gen.CreateAgentLogin201JSONResponse(out), nil
+}
+
+func agentLoginRequest(b gen.CreateAgentLoginJSONRequestBody) (core.AgentLoginRequest, error) {
+	lr := core.AgentLoginRequest{UntilEnded: b.UntilEnded != nil && *b.UntilEnded}
+	if b.Ttl != nil {
+		var err error
+		if lr.TTL, err = time.ParseDuration(*b.Ttl); err != nil || lr.TTL == 0 {
+			return core.AgentLoginRequest{}, kelso.New(problem.InvalidInput, "ttl")
+		}
+	}
+	if b.Connections != nil {
+		lr.Connections = *b.Connections
+	}
+	if b.Ops != nil {
+		lr.Ops = *b.Ops
+	}
+	if b.Scopes != nil {
+		lr.Scopes = *b.Scopes
+	}
+	if b.Resources != nil {
+		for _, r := range *b.Resources {
+			lr.Resources = append(lr.Resources, string(r))
+		}
+	}
+	return lr, nil
+}
+
+// AgentLoginRequestOf decodes the body of an agent's login, for its step-up.
+func AgentLoginRequestOf(body json.RawMessage) (core.AgentLoginRequest, error) {
+	var b gen.CreateAgentLoginJSONRequestBody
+	if json.Unmarshal(body, &b) != nil {
+		return core.AgentLoginRequest{}, kelso.New(problem.InvalidInput, "body")
+	}
+	return agentLoginRequest(b)
 }
 
 // ListCLIDownloads lists the CLI builds the gateway serves (none without --cli-downloads).

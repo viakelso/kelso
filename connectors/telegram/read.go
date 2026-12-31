@@ -108,7 +108,7 @@ type Admin struct {
 type AdminList struct {
 	ChatID    int64         `json:"chat"`
 	Items     []Admin       `json:"items"`
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 type tgMember struct {
@@ -210,7 +210,7 @@ type Updates struct {
 	Items  []Update `json:"items"`
 	// Truncated: the chat's pending updates past limit (counted; null when the Bot API's 100 were all read, so
 	// more may be pending).
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // AllowedUpdates are the update types the per-chat kind and telegram.update.list understand, in the Bot API's
@@ -314,7 +314,7 @@ type Reaction struct {
 	Old       []string  `json:"old"`                  // emoji (a custom emoji as "custom:<id>", a paid one as "paid")
 	New       []string  `json:"new"`
 	// Truncated: old or new reactions of a kind kelso doesn't know, or with an emoji or id it can't carry.
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 type tgMessage struct {

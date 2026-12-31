@@ -537,6 +537,42 @@ err = kit.ReadOp(ctx, "github.pull.get", github.PullIn{IssueRef: ref}, &pull)
   `notion.discussion.get`, `telegram.chat.membership.get`) is refused by it with `route_mismatch`, which fails the
   call with `broker_upgrade_needed` naming the read op, and the write isn't sent.
 
+## A provider's rule
+
+A service may let AI agents in only by its own MCP server and keep its API for other programs. That is the provider's rule, not
+kelso's: kelso doesn't mix it with policies, ceilings or approvals, names the provider wherever it refuses because of it, and has no
+setting to ignore it. The connector's manifest says it, so a change of the provider's is a new manifest version and no code:
+
+```yaml
+provider_rules:
+  - use: agent                          # whose calls (05 The use of a caller)
+    way: tool                           # the only way left to them: a tool of the service's MCP server
+    from: "2027-02-01T00:00:00Z"        # from when on
+    provider: Example                   # whose rule it is
+    url: https://example.com/terms      # where the provider says so
+```
+
+There are two ways to a service: its **API** (an operation's request, a raw request, a mail verb) and a **tool** of its MCP
+server (called as such, or [by an operation](31-rules-and-reach.md#operations-through-a-tool)). From the date on:
+
+- **An operation that has both ways takes its tool** for an agent, and the API for everyone else and before the date. Its code asks
+  `kit.ByTool` which it is. The name, the input and the answer stay the same.
+- **A call with no way left is refused** as `provider_rule`, and kelso never steps back to the API. That is decided before the
+  policy, so nobody is asked to approve what can't run, and a dry run says it too. Nothing was sent.
+- **It is decided again for each request.** A call that was approved before the date and runs after it is refused.
+- **The broker decides by itself**, by its own manifest and clock ([06](06-broker-protocol-and-grants.md#the-use-and-a-providers-rule)).
+  It takes the gateway's word for the use.
+- **The log says both:** `use` in the entry of each call, and `way` once something was sent ([12](12-audit-log.md#entry-shape)).
+- **The only way round is what is true of the caller:** its person or an admin states that no AI agent or model is behind it.
+
+The rule covers what kelso sends for a caller. What an app does with data it has received, kelso can't follow.
+
+Lint (`provider_rule`): `use` is `agent` and `way` is `tool`, the connector has an MCP server, there is one rule for a use, `from` is a
+time as in RFC 3339, `provider` a short plain name and `url` an https address of at most 100 characters.
+
+**Not built yet:** no connector has such a rule. Watches and kept content don't know the use of those who asked for them, so their
+reads count as an agent's and end once a rule holds; a watch then says `provider_rule`. `abilities` and the pages don't show beforehand what a rule takes away.
+
 ## Catalog conventions
 
 | Topic | Rule |
@@ -588,7 +624,8 @@ inside one answer) says so, in one of two ways, whichever connector and whicheve
   say. `{"to": 240, "body": 523811}` on a message: 100 of 240 recipients are listed, and the body is the start of a
   523,811-character text. A whole field is not named, and an object with nothing cut has no `truncated` at all, so a
   client checks one name on any object. The count costs nothing where kelso holds the whole list and cuts it
-  itself; where the service only says that there is more (GraphQL's `hasNextPage`), the value is `null`.
+  itself; where the service only says that there is more (GraphQL's `hasNextPage`), the value is `null`. It is `null` too where
+  the service cuts at the length the field has and gives no sign: such a field may be whole.
   `kit.CheckOp` refuses an output field named `truncated` of any other type or description, and a `kit.Truncated`
   under any other name or outside an object, so no op can use the name for something else; a call whose
   `truncated` names a field its object doesn't have fails as a connector bug. A view that hides a field (`fields`)
@@ -607,6 +644,7 @@ may wait behind them), and lists a service cuts inside the one answer kelso read
 | a Notion page's properties (`notion.page.get`, `.page.search`, `.database.query`, the page watch) | a relation's references past 25, with `has_more` | `{"relations": null}` on the property |
 | the same | a people property's users past 25; Notion gives no sign of more | `{"people": null}` on a property holding 25: it may have more |
 | the same | a title or rich text's page and person mentions past 25; no sign of more either | `{"text": null}` on a property whose text holds 25 such mentions |
+| an event's title, description and location (every Google Calendar read, the event watch) | the text past what Calendar saves (1024, 8192 and 1024); no sign of it | `{"description": null}` on an event whose text is that long: it may be whole |
 
 These stay `truncated` rather than pages: the object read is one item, and the rest sits behind a different
 endpoint per field (Confluence's page labels, Notion's page-property item) that no op reads yet; an op that does
@@ -689,7 +727,7 @@ the event description read were lower, and rise to its 200000:
 | Setting | Default | What it bounds |
 |---|---|---|
 | `max_items` | 100 | the messages one list, search, draft list or thread page or history record returns, and the message ids a message summary's `references` lists (1.11.0; the root and the nearest, as the mail connector's, [32](32-mail.md#ops)). A list page also stays within the request cap of one op run (below); a page asks for 20 unless it says, a thread page for `max_items`. A history record's messages and references past it are named in `truncated` (1.13.0) |
-| `max_body_chars` | 200000 | the longest body `google.message.get` returns (a read asks for 20000 unless it says; `google.draft.get` reads 20000), an event's description a read returns, and a summary's subject, display names and signal header values (1.13.0: a display name was cut at a fixed 200 before; more is named in `truncated`); the longest text a write sends: a mail body (a fixed 100000 before), an event's title, description and location (fixed 1024, 8192 and 1024 before). Google documents no length for event texts; its own limit on a description is reported near 8192 characters, so a longer one is refused by Google (its answer, not `invalid_input`), never cut |
+| `max_body_chars` | 200000 | the longest body `google.message.get` returns (a read asks for 20000 unless it says; `google.draft.get` reads 20000), an event's description a read returns, and a summary's subject, display names and signal header values (1.13.0: a display name was cut at a fixed 200 before; more is named in `truncated`); the longest text a write sends: a mail body (a fixed 100000 before), an event's title, description and location (fixed 1024, 8192 and 1024 before). Google documents no length for event texts. It saves 8192 characters of a description and 1024 of a title and of a location, and cuts a longer text without saying so (measured in December 2026 with a test account, by the API and by Google's MCP server; counted in UTF-16 units, so most emoji are two). So the typed operations refuse to write a longer one (`invalid_input`), and a read names a text of that length, or one unit less, in `truncated` with `null`: it may be a part. A raw request to Calendar isn't checked for this |
 | `max_recipients` | 100 | the recipients of one message, `to`, `cc` and `bcc` together (send, draft create, update and send), and the addresses a read lists per header (more are named in `truncated`) |
 | `max_attendees` | 200 | the attendees an event write names (create, update, delete) and an event read lists (more are named in `truncated`) |
 

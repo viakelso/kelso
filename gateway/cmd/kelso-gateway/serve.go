@@ -676,7 +676,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	dpop := httpapi.NonceSignal(tok.ProofVerifier(cfg.Workspace), func(err error) bool { return errors.Is(err, tokens.ErrDPoPNonce) })
 	an, err := authn.New(authn.Config{Workspace: cfg.Workspace, Store: st, Identity: g.idn, Log: log, Audit: alog, Keys: km, DPoP: dpop,
 		AllowUnboundSessions: f.unboundSessions, IdleTimeout: f.sessionIdle, AbsoluteTimeout: f.sessionLifetime, Clock: clock, TopClients: tokens.TopLevelClients(clients),
-		StepUpDetails: upstreamStepUpDetails(up, stepUpDetails(policyStepUpDetails(pstore, sets, appReg, func() *admin.Admin { return g.admin }), func() *notify.Service { return g.notify })),
+		StepUpDetails: upstreamStepUpDetails(up, stepUpDetails(policyStepUpDetails(pstore, sets, appReg, tok, func() *admin.Admin { return g.admin }), func() *notify.Service { return g.notify })),
 		Upstream:      up, Confirmer: conf, RegistrationGate: conf})
 	if err != nil {
 		return err
@@ -1753,13 +1753,18 @@ func floorRoutes(ps *policy.Store) confirm.FloorRoutes {
 	}
 }
 
+// agentLogins says what an agent's login gives (tokens.Service).
+type agentLogins interface {
+	AgentLoginStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, req core.AgentLoginRequest) ([]string, error)
+}
+
 // policyStepUpDetails gives the step-up screen everything a change of what agents may do loosens, in full: for the
 // permission settings, for activating a policy version (05 Step-up, 30 Rules 6) and for an owner's entry of their
 // personal connection; and, for a connection created, adopted or refreshed, where each credential goes and who may use
 // it, the apps it joins by a grant rule, and, for an app's consent widened by one connection or rule, what the app
 // gains. Only a caller who may change the policy (or refresh the connection) gets them; the route itself refuses anyone
 // else. adm is read late: the admin service is made after authn.
-func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Registry, adm func() *admin.Admin) func(context.Context, core.Principal, core.StepUpRequest) ([]string, error) {
+func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Registry, logins agentLogins, adm func() *admin.Admin) func(context.Context, core.Principal, core.StepUpRequest) ([]string, error) {
 	return func(ctx context.Context, p core.Principal, req core.StepUpRequest) ([]string, error) {
 		ifMatch := ""
 		if req.ExpectedVersion != nil {
@@ -1799,6 +1804,12 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 				return nil, err
 			}
 			return reg.ChangeStepUpDetails(ctx, p, core.AppID(req.Params["app"]), patch)
+		case "POST /v1/agents/{agent}/login":
+			lr, err := httpapi.AgentLoginRequestOf(req.Body)
+			if err != nil {
+				return nil, err
+			}
+			return logins.AgentLoginStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]), lr)
 		case "PUT /v1/connections/{connection}/policy":
 			// The owner's widening of their personal connection: why it widens, as the store judges it.
 			return ps.PersonalStepUpDetails(ctx, p, core.ConnectionID(req.Params["connection"]), req.Body, ifMatch)

@@ -213,8 +213,12 @@ For a [broker pool](37-managed-workspaces.md#broker-pool), into which no gateway
   on the operator's order. The gateway keeps which sign-ins were destroyed, so no number comes back.
 - **A warning that a pool has not confirmed that it destroyed credentials** names the workspace and how many. The orders are an hour
   old or more, and the credentials may still be readable in the pool. Look at `kelso-broker pool status` on its host.
+- **A store that its pool doesn't have.** The gateway ordered it removed, and the pool has no record of it: its files are older than the
+  store, or were replaced. `kelso-gateway admin broker-pools stores` shows it. Look first for a newer copy of the pool's files.
+  If there is none, `kelso-gateway admin broker-pools settle --workspace ID --yes` takes this one store for gone. The pool and its
+  other stores go on.
 - **Never run a copy of the whole pool.** It has the same identity. The gateway then admits only the one that connected
-  last. But the copy has the credentials too and can use them at the services. Revoke
+  last, ends the tunnels of the other within minutes, and counts nothing that the other says it destroyed. But the copy has the credentials too and can use them at the services. Revoke
   the pool then (`kelso-gateway admin broker-pools revoke`), and have the accounts connected again.
 
 Also planned: after a restore, the [marks of ended authorizations](40-oauth-app-use.md#when-an-authorization-ends) are

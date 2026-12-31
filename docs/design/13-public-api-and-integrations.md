@@ -46,7 +46,7 @@ Kelso was pre-release when the rename landed, so the old forms (`ten_…`, `kels
 | Vendor MCP tools (2r) | `GET /v1/connections/{c}/mcp/tools`, `POST /v1/connections/{c}/mcp` (`{tool, arguments}`) | the service's own MCP server through the broker; listing with definition hashes, pin state and class; a call needs `ops:read` for a known read tool, else `ops:write` ([31](31-rules-and-reach.md#custom-mcp-servers)) |
 | Approvals | `GET /v1/approvals`, `GET /v1/approvals/{id}`, `POST /v1/approvals/{id}/decision`, `GET /v1/approvals/{id}/wait`, `POST /v1/approvals/{id}/cancel` | decisions need a passkey assertion or reviewer-level DPoP proof |
 | Content | `POST /v1/content/releases` (`{withheld_id}`) → approval; `GET /v1/sessions/{ws}` | |
-| Agents | `POST /v1/agents` (`{name, jkt}`), `GET`, `DELETE` | registers an agent principal and its DPoP key under the calling device or app ([05](05-identity-and-tokens.md#act-chains)) |
+| Agents | `POST /v1/agents` (`{name, jkt}`), `GET`, `DELETE` | registers an agent principal and its DPoP key under the calling user, device or app ([05](05-identity-and-tokens.md#act-chains)) |
 | Sessions | `POST /v1/sessions`, `POST /v1/sessions/{ws}/close` | work sessions; creating one needs a `user` or `device` principal, or an app with `sessions:create`, which nothing grants yet ([05](05-identity-and-tokens.md#work-sessions)) |
 | Events | `GET /v1/subscriptions/{s}/events` (long-poll), `…/stream` (SSE), `POST …/ack`; `…/webhook-endpoints` planned | |
 | Audit | [12](12-audit-log.md#api) | |
@@ -222,6 +222,7 @@ that failed, once kelso no longer keeps its error.
 | `insufficient_scope`, `level_required` | 403 | with step-up hint |
 | `policy_denied`, `floor_denied`, `taint_denied` | 403 | the deciding rule's id, never more |
 | `use_not_permitted` | 403 | the connection's credential may not be used for this, or not by this caller; `reason` says why, and the detail who can change it ([40](40-oauth-app-use.md#where-it-is-decided)) |
+| `provider_rule` | 403 | the service's provider doesn't let AI agents in this way; nothing was sent. The detail names the provider and where it says so ([09](09-connectors.md#a-providers-rule)) |
 | `source_forbidden` | 403 | the service refused (permission at the service) |
 | `not_found` | 404 | unknown **or invisible** connection/op: indistinguishable on purpose |
 | `definition_changed`, `unclassified` | 409 | tier-2 tool needs review |

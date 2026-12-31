@@ -25,6 +25,9 @@ This will be the first public release. **There is no upgrade path from an instal
   for a pasted GitLab or Linear token.
 - GitLab.com connects with a sign-in (your own GitLab.com application) as well as with an access token. A self-managed
   instance takes an access token.
+- Google Calendar saves only 8192 characters of an event's description and 1024 of its title and of its place, and doesn't say so.
+  kelso now refuses to write longer ones (`invalid_input`), and names a text of that length in `truncated` when it reads one.
+- `null` in `truncated` can also mean that the service cuts at this length without saying so: the field may then be whole.
 - Background work, such as a long read, comes after a connection's other requests. When it gets no room for more than a
   minute beyond the wait it was told, its `rate_limited` answer says so in `detail`, with the number of minutes.
 - `github.repo.activity.list` reads everything written or changed in a GitHub repository since a time, page by page: issues,
@@ -50,6 +53,9 @@ This will be the first public release. **There is no upgrade path from an instal
   missing.
 - A service's MCP servers can have an OAuth app and a sign-in of their own beside the connection's, for the same account; no
   connector uses that yet. In the SDKs, `SealApp` and `sealAppCredential` take the slot.
+- A connector's manifest can carry a rule of the service's provider that lets AI agents in only by its MCP server from a date on
+  (`provider_rules`); no connector uses that yet. A call that has no way left ends as `provider_rule` (403), before anyone is
+  asked to approve it. The log entry of each call says for what `use` it was, and by which `way` it went.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.
@@ -139,8 +145,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - You can state that no AI agent or model is behind an app (`without_agent`; the app's page, `kelso admin apps change
   --without-agent on`) or behind a CLI sign-in of your own, for example of a nightly script (Devices, `kelso devices
   without-agent`). It takes a confirmation, and kelso can't check it. Everything else counts as an agent's, except what you
-  do in kelso's own pages. `GET /v1/me` says which in `use`. So far nothing is decided by it: it is there for services
-  that let agents in by another way than other programs.
+  do in kelso's own pages. `GET /v1/me` says which in `use`. It counts at services that let agents in by another way than
+  other programs.
 - Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read
   events from durable queues, by long-poll or server-sent events.
 - Watches on connections that share a service's rate limit share one budget in kelso: those of one GitHub user, and those
@@ -371,6 +377,16 @@ This will be the first public release. **There is no upgrade path from an instal
   end it keeps all its logins, also one made later, unless an end is chosen for that. Each `kelso login` makes a new device,
   which has to be kept again. An agent login from the web admin's API needs no chosen end any more: `ttl` is optional, `expires_at` is absent
   without one, and `until_ended` says whether it is kept.
+- `kelso agent token` now gives an agent a login of its own, as the web admin does. You confirm it once in a browser, on any
+  device, and it goes on when your own sign-in ends: until you end it, or until the agent hasn't worked for 30 days or the time
+  that whoever runs kelso has set. `--until-ended` keeps it also then, and `--ttl` (1m to 720h) ends it at a time you choose. The
+  confirmation names the agent, the machine, what it may do, the connections and the end. **This breaks scripts that nobody watches:** they need
+  the new `--lent`, which lends the agent a part of your own sign-in without a confirmation, as before (8 hours by default, at most
+  168h). Without it the command waits for the confirmation, for 10 minutes (5 at an identity provider), and fails if nobody gives
+  it. In the output, `expires_at` is there
+  only with a chosen end, `lent` says which of the two it is, and `connections` and `ops` take the place of `constraints` for a login
+  of its own. Agents set up before go on as they are.
+- `kelso agent list` and `kelso agent remove` also cover your agents with a login of their own, whichever way they were made.
 - A person can take the end that they chose off an agent's login, on the Devices page or with `kelso devices keep agt_…
   --without-end`; both take a confirmation. The agent needs no new login for it, and the longest times that whoever runs kelso
   sets still hold. `access.chosen` in the list of devices says which agent has such an end.
@@ -409,6 +425,9 @@ This will be the first public release. **There is no upgrade path from an instal
 - A CLI for people and agents, with profiles, a folder map and `kelso init`, and an MCP server that can serve several
   profiles. `kelso init` and `kelso folder add` say what agents in the folder get. When a child profile is removed, its
   folder uses no wider profile in its place until you confirm it with `kelso folder confirm`.
+- `kelso account default` keeps the connection's id, so the default stays with it when it is renamed or its name passes to
+  another connection. A connection's name written by hand in `config.toml`, as a default or in a focus, is refused with the id
+  to write; aliases, `me` and `bot` stay as they are.
 - A public REST API and a Go SDK.
 - The contract of managed workspaces, for a product that runs a workspace for each of its customers, is in the OpenAPI
   document. A gateway serves only its first part: an app's own token and its keys, and creating, reading and listing its

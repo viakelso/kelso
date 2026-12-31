@@ -237,7 +237,7 @@ func (c *runCtx) MailUpload(req *kit.MailRequest, body kit.UploadBody) (answer *
 			c.lastVerb(brokerv1.ExecResult_UNKNOWN_OUTCOME, 0)
 			return nil, kelso.Wrap(problem.UnknownOutcome, err, "broker timeout")
 		}
-		c.unexecuted(true, nil, nil, nil)
+		c.unexecuted(true, nil, gid, nil)
 		return nil, err
 	}
 	c.addUploadStep(gid, host)

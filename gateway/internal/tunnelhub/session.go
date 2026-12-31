@@ -33,6 +33,7 @@ type session struct {
 	hello   *brokerv1.Hello
 	attempt uint64 // the number of the attempt that opened it (refusals.go)
 	run     int64  // the number of the broker's run (broker_runs), 0 when its Hello names none
+	poolRun string // of a pool's store: the pool's run whose permit opened it
 	// manifests are the connector manifest versions the broker announced in its Hello (id → version).
 	manifests map[string]string
 

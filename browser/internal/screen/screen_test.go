@@ -2,6 +2,7 @@ package screen
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -148,6 +149,40 @@ func TestAWebSocketInPlaceOfAnother(t *testing.T) {
 		t.Fatal(err)
 	}
 	before()
+	if err := k.Give(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Input(ctx, key('a', true)); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "the input arrives", func() bool { return len(n.Typed()) == 1 })
+}
+
+// A WebSocket whose dial ends after its stream did, and after the next stream's WebSocket was opened, doesn't take that
+// one's place: Neko already ended it for the newer one.
+func TestALateWebSocketTakesNoPlace(t *testing.T) {
+	n := screentest.New(t)
+	ctx := t.Context()
+	k, err := Login(ctx, n.Dial, screentest.KeeperName, screentest.KeeperPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := k.Account()
+	if err := k.Make(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	old, cancel := context.WithCancel(ctx)
+	late, err := a.connect(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Connect(ctx); err != nil { // the next stream's
+		t.Fatal(err)
+	}
+	cancel()
+	if _, err := a.use(old, late); err == nil {
+		t.Error("the late WebSocket is taken")
+	}
 	if err := k.Give(ctx, a); err != nil {
 		t.Fatal(err)
 	}

@@ -27,6 +27,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/notify/notifytest"
 	"viakelso.com/kelso/gateway/internal/removal"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
 	"viakelso.com/kelso/pkg/grant"
 )
 
@@ -98,6 +99,12 @@ var allWork = []work{
 	{job: "OAuth flows", seed: `INSERT INTO oauth_flows (workspace_id, flow_id, principal_id, connection_id, state_hash, expires_at, created_at)
 			VALUES ('@w', 'oaf_a', '@u', 'con_live', '\x00', '@end', now())`,
 		left: `SELECT count(*) FROM oauth_flows WHERE workspace_id = $1`, due: "oauth_flows.expires_at", rule: admin.OAuthStateTTL},
+	{job: "OAuth flows", seed: `INSERT INTO brokers (workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, sas, join_token_id)
+			VALUES ('@w', 'brk_s', 'bgr_a', '\x01', '\x02', '\x03', 'active', 's', 'enr_a');
+			INSERT INTO store_standings (workspace_id, broker_id, ordinary) VALUES ('@w', 'brk_s', false);
+			INSERT INTO sign_in_places (workspace_id, connection_id, slot) VALUES ('@w', 'con_live', 'default');
+			INSERT INTO sign_ins_under_way (workspace_id, id, connection_id, slot, ordered, begun_at) VALUES ('@w', 'a', 'con_live', 'default', 0, '@end')`,
+		left: `SELECT count(*) FROM sign_ins_under_way WHERE workspace_id = $1`, due: "sign_ins_under_way.begun_at", rule: tunnelhub.SignInTime},
 	{job: statesJob, // the broker of the connection is not there
 		left: `SELECT count(*) FROM connections WHERE workspace_id = $1 AND id = 'con_live' AND app_state = 'ok'`},
 	{job: "keys", seed: `INSERT INTO workspace_keys (workspace_id, id, purpose, key_ref, version, status, public_key, retire_after)
