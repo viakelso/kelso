@@ -2178,6 +2178,7 @@ const (
 	ErrorCodePolicyDenied               ErrorCode = "policy_denied"
 	ErrorCodeProfileAmbiguous           ErrorCode = "profile_ambiguous"
 	ErrorCodeProfileNotAllowed          ErrorCode = "profile_not_allowed"
+	ErrorCodeProviderRule               ErrorCode = "provider_rule"
 	ErrorCodeProviderSecretMissing      ErrorCode = "provider_secret_missing"
 	ErrorCodeRateLimited                ErrorCode = "rate_limited"
 	ErrorCodeReauthRequired             ErrorCode = "reauth_required"
@@ -2356,6 +2357,8 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeProfileAmbiguous:
 		return true
 	case ErrorCodeProfileNotAllowed:
+		return true
+	case ErrorCodeProviderRule:
 		return true
 	case ErrorCodeProviderSecretMissing:
 		return true

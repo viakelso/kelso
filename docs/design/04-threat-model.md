@@ -174,6 +174,9 @@ split exists for. Here is what the design does and doesn't deliver against it.
    ([26](26-owner-confirmed-connections.md#security-analysis)).
 11. **Deny service.** It can narrow ceilings and disable connections. All of that is narrowing, so
    brokers accept it, log it and the admin can reverse it locally.
+12. **Get round a provider's rule about AI agents.** Whether an agent is behind a call is the gateway's word in the grant; the
+   broker refuses an agent's call by its own manifest, but can't tell a false word
+   ([09](09-connectors.md#a-providers-rule)). It widens nothing else.
 
 Two planned parts of [27](27-platforms-and-tenancy.md) would change this list: remote widening lets the gateway raise a
 ceiling that only the tunnel ever set, up to the creation cap, and an admin window lets a stolen web session make

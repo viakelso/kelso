@@ -222,6 +222,7 @@ that failed, once kelso no longer keeps its error.
 | `insufficient_scope`, `level_required` | 403 | with step-up hint |
 | `policy_denied`, `floor_denied`, `taint_denied` | 403 | the deciding rule's id, never more |
 | `use_not_permitted` | 403 | the connection's credential may not be used for this, or not by this caller; `reason` says why, and the detail who can change it ([40](40-oauth-app-use.md#where-it-is-decided)) |
+| `provider_rule` | 403 | the service's provider doesn't let AI agents in this way; nothing was sent. The detail names the provider and where it says so ([09](09-connectors.md#a-providers-rule)) |
 | `source_forbidden` | 403 | the service refused (permission at the service) |
 | `not_found` | 404 | unknown **or invisible** connection/op: indistinguishable on purpose |
 | `definition_changed`, `unclassified` | 409 | tier-2 tool needs review |

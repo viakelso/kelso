@@ -1220,6 +1220,22 @@
         "additionalProperties": false
       }
     },
+    "provider_rules": {
+      "type": "array",
+      "description": "the service's own rules about which callers may take which way: for calls of use, from a date on, only way is left",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["use", "way", "from", "provider", "url"],
+        "properties": {
+          "use": { "type": "string", "enum": ["agent"] },
+          "way": { "type": "string", "enum": ["tool"] },
+          "from": { "type": "string", "format": "date-time" },
+          "provider": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "url": { "type": "string", "pattern": "^https://" }
+        }
+      }
+    },
     "rate_share": {
       "type": "object",
       "description": "who shares the service's rate limits; absent: every connection has its own",

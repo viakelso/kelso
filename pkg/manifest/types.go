@@ -51,9 +51,11 @@ type Manifest struct {
 	RateGroups map[string]RateGroup `json:"rate_groups,omitempty"`
 	// RateShare (rategroups.go) says which connections share the service's limits; absent: each has its own.
 	RateShare *RateShare `json:"rate_share,omitempty"`
-	Headers   *Headers   `json:"headers,omitempty"`
-	Limits    *Limits    `json:"limits,omitempty"`
-	Files     *Files     `json:"files,omitempty"` // file hosts and download limits (files.go)
+	// ProviderRules (provider_rules.go) are the service's own rules about which callers may take which way.
+	ProviderRules []ProviderRule `json:"provider_rules,omitempty"`
+	Headers       *Headers       `json:"headers,omitempty"`
+	Limits        *Limits        `json:"limits,omitempty"`
+	Files         *Files         `json:"files,omitempty"` // file hosts and download limits (files.go)
 	// Defaults are what a new connection of this connector starts with in the workspace's policy (defaults.go).
 	Defaults *Defaults `json:"defaults,omitempty"`
 	Ops      []Op      `json:"ops"`

@@ -537,6 +537,42 @@ err = kit.ReadOp(ctx, "github.pull.get", github.PullIn{IssueRef: ref}, &pull)
   `notion.discussion.get`, `telegram.chat.membership.get`) is refused by it with `route_mismatch`, which fails the
   call with `broker_upgrade_needed` naming the read op, and the write isn't sent.
 
+## A provider's rule
+
+A service may let AI agents in only by its own MCP server and keep its API for other programs. That is the provider's rule, not
+kelso's: kelso doesn't mix it with policies, ceilings or approvals, names the provider wherever it refuses because of it, and has no
+setting to ignore it. The connector's manifest says it, so a change of the provider's is a new manifest version and no code:
+
+```yaml
+provider_rules:
+  - use: agent                          # whose calls (05 The use of a caller)
+    way: tool                           # the only way left to them: a tool of the service's MCP server
+    from: "2027-02-01T00:00:00Z"        # from when on
+    provider: Example                   # whose rule it is
+    url: https://example.com/terms      # where the provider says so
+```
+
+There are two ways to a service: its **API** (an operation's request, a raw request, a mail verb) and a **tool** of its MCP
+server (called as such, or [by an operation](31-rules-and-reach.md#operations-through-a-tool)). From the date on:
+
+- **An operation that has both ways takes its tool** for an agent, and the API for everyone else and before the date. Its code asks
+  `kit.ByTool` which it is. The name, the input and the answer stay the same.
+- **A call with no way left is refused** as `provider_rule`, and kelso never steps back to the API. That is decided before the
+  policy, so nobody is asked to approve what can't run, and a dry run says it too. Nothing was sent.
+- **It is decided again for each request.** A call that was approved before the date and runs after it is refused.
+- **The broker decides by itself**, by its own manifest and clock ([06](06-broker-protocol-and-grants.md#the-use-and-a-providers-rule)).
+  It takes the gateway's word for the use.
+- **The log says both:** `use` in the entry of each call, and `way` once something was sent ([12](12-audit-log.md#entry-shape)).
+- **The only way round is what is true of the caller:** its person or an admin states that no AI agent or model is behind it.
+
+The rule covers what kelso sends for a caller. What an app does with data it has received, kelso can't follow.
+
+Lint (`provider_rule`): `use` is `agent` and `way` is `tool`, the connector has an MCP server, there is one rule for a use, `from` is a
+time as in RFC 3339, `provider` a short plain name and `url` an https address of at most 100 characters.
+
+**Not built yet:** no connector has such a rule. Watches and kept content don't know the use of those who asked for them, so their
+reads count as an agent's and end once a rule holds; a watch then says `provider_rule`. `abilities` and the pages don't show beforehand what a rule takes away.
+
 ## Catalog conventions
 
 | Topic | Rule |
