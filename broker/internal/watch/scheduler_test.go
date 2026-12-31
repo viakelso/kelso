@@ -1636,7 +1636,9 @@ func TestFanOutRecencyChargedToItsGroup(t *testing.T) {
 // message arrives exactly once, also with more conversations than a poll reads and over a restart in the middle of a
 // cycle: without the request the turns alone must carry them.
 func TestFanOutRecencyNeedsItsScope(t *testing.T) {
-	const channels = 11 // a poll reads two: a cycle takes six polls, well over the minute it overlaps the last one by
+	// A poll reads two, so a cycle takes 16 polls: minutes, well over the 60 s by which it overlaps the last one. With a
+	// cycle about as long as the overlap, a next cycle that starts from the wrong time would lose nothing here.
+	const channels = 31
 	for _, group := range []string{"search", ""} {
 		for _, c := range []struct {
 			name   string
@@ -1682,7 +1684,7 @@ func TestFanOutRecencyNeedsItsScope(t *testing.T) {
 				h.open()
 				h.start()
 				run(25)
-				h.advance(5*time.Minute, time.Second) // the last ones' turns
+				h.advance(15*time.Minute, time.Second) // the last ones' turns
 
 				got := map[string]int{}
 				batches, _, _ := h.gw.received()
