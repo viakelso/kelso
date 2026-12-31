@@ -246,7 +246,7 @@ func TestSteeringKeepsStoredHashes(t *testing.T) {
 		t.Fatalf("steering: %q", p.perms.Steering)
 	}
 	hash := func(s string) [32]byte {
-		doc, err := ParseDocument([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: full-access" + s + " }\n"))
+		doc, err := ParseDocument([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow" + s + " }\n"))
 		if err != nil {
 			t.Fatal(err)
 		}

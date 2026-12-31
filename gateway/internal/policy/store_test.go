@@ -290,8 +290,8 @@ func TestStoreEnsureConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := doc.Permissions.Services
-	if len(doc.Rules) != 2 || MatchShortcut(svc["slack"].CategoryPermissions, nil) != ShortcutReadOnly ||
-		MatchShortcut(svc["github-org"].CategoryPermissions, nil) != ShortcutApproveWrites {
+	if len(doc.Rules) != 2 || MatchShortcut(svc["slack"].CategoryPermissions, nil, core.PermissionReach{}) != ShortcutReadOnly ||
+		MatchShortcut(svc["github-org"].CategoryPermissions, nil, core.PermissionReach{}) != ShortcutApproveWrites {
 		t.Fatalf("document: %+v", doc)
 	}
 	if _, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: "bad label!"}, "", nil, owner); code(err) != problem.InvalidInput {
@@ -434,8 +434,8 @@ rules:
 	}
 	cp, ok := doc.Connections["work-github"]
 	svc := doc.Permissions.Services
-	if _, old := doc.Connections["work"]; old || !ok || MatchShortcut(svc["work-github"].CategoryPermissions, nil) != ShortcutApproveWrites ||
-		MatchShortcut(svc["other"].CategoryPermissions, nil) != ShortcutReadOnly || len(svc) != 2 {
+	if _, old := doc.Connections["work"]; old || !ok || MatchShortcut(svc["work-github"].CategoryPermissions, nil, core.PermissionReach{}) != ShortcutApproveWrites ||
+		MatchShortcut(svc["other"].CategoryPermissions, nil, core.PermissionReach{}) != ShortcutReadOnly || len(svc) != 2 {
 		t.Fatalf("connections: %+v", doc.Connections)
 	}
 	if len(cp.Rules) != 1 || cp.Rules[0].ID != "own" {
@@ -961,7 +961,7 @@ rules:
 	if doc.Masking == nil || len(doc.Masking.Locks) != 1 || doc.Masking.Locks[0].Connection != "work-mail" {
 		t.Fatalf("masking %+v", doc.Masking)
 	}
-	if svc := doc.Permissions.Services["work-mail"]; MatchShortcut(svc.CategoryPermissions, nil) != ShortcutReadOnly {
+	if svc := doc.Permissions.Services["work-mail"]; MatchShortcut(svc.CategoryPermissions, nil, core.PermissionReach{}) != ShortcutReadOnly {
 		t.Fatalf("the entry's settings changed: %+v", svc)
 	}
 	if again, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: "work-mail"}, "", []core.DefaultLock{lock}, owner); err != nil || again.Version != v.Version {

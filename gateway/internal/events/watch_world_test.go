@@ -396,6 +396,7 @@ func (w *world) round() time.Duration {
 	if err != nil {
 		w.t.Logf("round: %v", err)
 	}
+	w.sources.Wait()
 	return next
 }
 
@@ -459,6 +460,7 @@ func (w *world) mustCreate(p core.Principal, sub core.SubscriptionID, args map[s
 	if err != nil {
 		w.t.Fatal(err)
 	}
+	w.sources.Wait() // its background sync reads the world, which a test changes next
 	return wt
 }
 

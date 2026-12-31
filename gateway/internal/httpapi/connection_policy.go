@@ -50,6 +50,15 @@ func genPersonalPolicy(v policy.PersonalPolicyView) (gen.PersonalPolicy, error) 
 		sc := gen.Shortcut(v.Entry.Shortcut)
 		out.Shortcut = &sc
 	}
+	if m := gen.MarkedActions(v.Entry.Marked); m != "" {
+		out.Marked = &m
+	}
+	if u := gen.UnknownRequests(v.Entry.Unknown); u != "" {
+		out.Unknown = &u
+	}
+	if d := gen.ToolDefinitions(v.Entry.ToolDefinitions); d != "" {
+		out.ToolDefinitions = &d
+	}
 	if v.Kept != nil {
 		out.Kept = &gen.KeptSettings{Since: v.Kept.Since, Kept: nonNil(v.Kept.Kept), Loosened: nonNil(v.Kept.Loosened)}
 	}
@@ -92,9 +101,12 @@ func (s *Server) PutPersonalPolicy(ctx context.Context, req gen.PutPersonalPolic
 		return nil, kelso.New(problem.InvalidInput, "body")
 	}
 	body := struct {
-		Shortcut *gen.Shortcut     `json:"shortcut,omitempty"`
-		Rules    *[]gen.JSONObject `json:"rules,omitempty"`
-	}{req.Body.Shortcut, req.Body.Rules}
+		Shortcut        *gen.Shortcut        `json:"shortcut,omitempty"`
+		Marked          *gen.MarkedActions   `json:"marked,omitempty"`
+		Unknown         *gen.UnknownRequests `json:"unknown,omitempty"`
+		ToolDefinitions *gen.ToolDefinitions `json:"tool_definitions,omitempty"`
+		Rules           *[]gen.JSONObject    `json:"rules,omitempty"`
+	}{req.Body.Shortcut, req.Body.Marked, req.Body.Unknown, req.Body.ToolDefinitions, req.Body.Rules}
 	src, err := json.Marshal(body)
 	if err != nil {
 		return nil, kelso.Wrap(problem.InvalidInput, err, "body")

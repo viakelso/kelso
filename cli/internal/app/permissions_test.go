@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"viakelso.com/kelso/cli/internal/fakegw/gen"
 )
 
 func TestPermissionsShowAndSet(t *testing.T) {
@@ -219,5 +221,97 @@ func TestPermissionsSetBeforeTheFirstConnection(t *testing.T) {
 		if r.code != 0 || r.json(t)["version"] != float64(1) || r.json(t)["shortcut"] != shortcut || len(h.g.StepUpRequests) != touches {
 			t.Errorf("%s: %d %s %s, %d step-ups", shortcut, r.code, r.out, r.err, len(h.g.StepUpRequests))
 		}
+	}
+}
+
+// How far allow reaches goes with the shortcut: a value set before isn't sent along with a new one, for the workspace and
+// for one connection, and a flag beside the shortcut is.
+func TestShortcutSetsReach(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	for _, scope := range [][]string{nil, {"--connection", "work-github"}} {
+		for _, args := range [][]string{{"--marked", "follow", "--unknown", "reads"}, {"--shortcut", "approve-writes", "--unknown", "reads"}} {
+			if r := h.run(append(append([]string{"permissions", "set"}, args...), scope...)...); r.code != 0 {
+				t.Fatalf("%v %v: %d %s %s", args, scope, r.code, r.out, r.err)
+			}
+		}
+		put := h.g.Perms.Puts[len(h.g.Perms.Puts)-1]
+		marked, unknown := put.Marked, put.Unknown
+		if scope != nil {
+			svc := (*put.Services)["work-github"]
+			marked, unknown = svc.Marked, svc.Unknown
+		}
+		if marked != nil || unknown == nil || *unknown != "reads" {
+			t.Errorf("%v: %+v", scope, put)
+		}
+	}
+}
+
+// A change of the workspace's settings names the connections that keep their own values for what changed, a tightening too:
+// they stay open.
+func TestWorkspaceChangeNamesConnectionsWithOwnValues(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	set := func(args ...string) string {
+		t.Helper()
+		r := h.run(append([]string{"permissions", "set"}, args...)...)
+		if r.code != 0 {
+			t.Fatalf("%v: %d %s", args, r.code, r.err)
+		}
+		return r.err
+	}
+	const line = "doesn't reach these connections where they have their own values: "
+	if got := set("--shortcut", "approve-writes"); strings.Contains(got, line) {
+		t.Errorf("no connection has its own: %s", got)
+	}
+	if got := set("--connection", "work-github", "--unknown", "allow") + set("--connection", "chat", "--outward", "allow"); strings.Contains(got, line) {
+		t.Errorf("a connection's own change: %s", got)
+	}
+	for _, c := range []struct{ flag, value, want string }{
+		{"--unknown", "deny", line + "work-github."}, {"--outward", "deny", line + "chat."}, {"--shortcut", "read-only", line + "chat, work-github."},
+		{"--steering", "ask", ""}, {"--write", "deny", ""},
+	} {
+		got := set(c.flag, c.value)
+		if c.want != "" && !strings.Contains(got, c.want) || c.want == "" && strings.Contains(got, line) {
+			t.Errorf("%s %s: %s", c.flag, c.value, got)
+		}
+	}
+}
+
+// Settings that allow more than a connection's broker does say so with what opens it, and only then. Before the first account
+// the command would keep the sign-in out of the browser, so it isn't named.
+func TestLooserSettingsNameWhatTheBrokerHolds(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	const command = "kelso-broker ceiling apply --connection con_x --allow-changes"
+	account, cmd := "1", command
+	withConnection(h.g)
+	read := gen.Ceiling{Access: "read", Ops: []string{"*"}, Raw: "deny", Mcp: "deny"}
+	open := gen.Ceiling{Access: "read_write", Ops: []string{"*"}, Raw: "allow", Mcp: "allow"}
+	c := &h.g.Connections[0]
+	c.LocalCeilingCommand = &cmd
+	loosen := func() string {
+		t.Helper()
+		if r := h.run("permissions", "set", "--shortcut", "read-only"); r.code != 0 || strings.Contains(r.err, "its broker") {
+			t.Fatalf("tighten: %d %s", r.code, r.err)
+		}
+		r := h.run("permissions", "set", "--shortcut", "full-access")
+		if r.code != 0 {
+			t.Fatalf("loosen: %d %s", r.code, r.err)
+		}
+		return r.err
+	}
+	c.StoredCeiling, c.AccountId = &read, &account
+	if got := loosen(); !strings.Contains(got, c.Label+": its broker still doesn't allow changes, requests kelso doesn't recognise, the service's own tools.") ||
+		!strings.Contains(got, command) {
+		t.Errorf("a broker that lets it read: %s", got)
+	}
+	c.AccountId = nil
+	if got := loosen(); !strings.Contains(got, "Connect the account first") || strings.Contains(got, command) {
+		t.Errorf("without an account: %s", got)
+	}
+	c.StoredCeiling, c.AccountId = &open, &account
+	if got := loosen(); strings.Contains(got, "its broker") {
+		t.Errorf("nothing held back: %s", got)
 	}
 }

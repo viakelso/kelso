@@ -482,10 +482,13 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     if (b.shortcut !== undefined && !(b.shortcut in shortcutRank)) throw invalid("shortcut");
     const was = p.entry.shortcut;
     const widens = was === undefined || b.shortcut === undefined ? was !== b.shortcut : shortcutRank[b.shortcut]! > shortcutRank[was]!;
+    const reach = (e: S["PersonalPolicy"]) => ({ ...(e.marked ? { marked: e.marked } : {}), ...(e.unknown ? { unknown: e.unknown } : {}), ...(e.tool_definitions ? { tool_definitions: e.tool_definitions } : {}) });
+    if (b.shortcut === undefined && Object.keys(reach(b)).length) throw invalid("shortcut");
+    const wider = b.shortcut === "full-access" && JSON.stringify(reach(b)) !== JSON.stringify(reach(p.entry));
     const rulesChanged = JSON.stringify(b.rules ?? []) !== JSON.stringify(p.entry.rules ?? []);
     const stepped = await stepUpCheck(d, c, "PUT", "/v1/connections/{connection}/policy");
-    if ((widens || rulesChanged) && !stepped) throw new MockError(401, "step_up_required");
-    p.entry = { ...(b.shortcut !== undefined ? { shortcut: b.shortcut } : {}), rules: b.rules ?? [] };
+    if ((widens || wider || rulesChanged) && !stepped) throw new MockError(401, "step_up_required");
+    p.entry = { ...(b.shortcut !== undefined ? { shortcut: b.shortcut } : {}), ...reach(b), rules: b.rules ?? [] };
     p.version++;
     return policyView(p);
   });
@@ -509,7 +512,7 @@ export const keptNotice = { kept: ["Other changes was Ask first"], loosened: ["r
 
 /** teamControl is the tests' /__mock/team: who the sessions are, the personal connection, the team approvals and
  * data rules, the two-person rule, the provider requirement, and a fresh invite (its token in the answer). */
-export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; invite?: string }) {
+export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; invite?: string }) {
   const now = Date.now();
   if (b.viewer) for (const s of d.sessions.values()) s.user = b.viewer === "member" ? bobID : ownerID;
   if (b.alone) for (const u of [...tw.users.values()]) if (u.id !== ownerID) tw.users.delete(u.id);
@@ -517,6 +520,7 @@ export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; al
   if (b.twoPerson) tw.twoPerson = b.twoPerson === "undecided" ? undefined : b.twoPerson;
   if (b.idpRequired !== undefined) tw.idpRequired = b.idpRequired;
   if (b.loosened) tw.loosened.add(bobMailID);
+  if (b.fullBefore) tw.policies.set(bobMailID, { entry: { shortcut: "full-access", rules: [] }, version: 1 });
   if (b.personal) {
     const gmail = [...d.connections.values()].find((c) => c.connector === "google");
     d.connections.set(bobMailID, { ...(gmail ?? ({} as S["Connection"])), id: bobMailID, label: "bob-mail", connector: "google", connector_major: 1, scope: "personal", owner: bobID, owner_name: "Bob Member", status: "active", health: "ok", created_at: iso(now - 86400e3), ...(b.kept ? { keeps_settings_since: iso(now - 3600e3) } : {}) });

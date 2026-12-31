@@ -30,12 +30,13 @@ func TestSetupExcludedReasons(t *testing.T) {
 		prev, next string
 		want       string // a substring of a reason; "" for none
 	}{
-		{"a looser shortcut", "permissions: { shortcut: approve-writes }", "permissions: { shortcut: full-access }", ""},
-		{"steering turned on", "permissions: { shortcut: full-access }", "permissions: { shortcut: full-access, steering: ask }", ""},
-		{"steering turned off", "permissions: { shortcut: full-access, steering: ask }", "permissions: { shortcut: full-access }", "permissions.steering"},
-		{"steering off for a service", "permissions: { shortcut: full-access, steering: ask }",
-			"permissions: { shortcut: full-access, steering: ask, services: { billing: { steering: off } } }", "permissions for billing"},
-		{"steering stays off", "permissions: { shortcut: approve-writes }", "permissions: { shortcut: full-access }", ""},
+		{"a looser shortcut", "permissions: { shortcut: approve-writes }", "permissions: { read: allow, write: allow, outward: allow, high_risk: allow }", ""},
+		{"full access", "permissions: { shortcut: approve-writes }", "permissions: { shortcut: full-access }", "permissions: changes kelso doesn't recognise run without a person"},
+		{"steering turned on", "permissions: { read: allow, write: allow, outward: allow, high_risk: allow }", "permissions: { read: allow, write: allow, outward: allow, high_risk: allow, steering: ask }", ""},
+		{"steering turned off", "permissions: { read: allow, write: allow, outward: allow, high_risk: allow, steering: ask }", "permissions: { read: allow, write: allow, outward: allow, high_risk: allow }", "permissions.steering"},
+		{"steering off for a service", "permissions: { read: allow, write: allow, outward: allow, high_risk: allow, steering: ask }",
+			"permissions: { read: allow, write: allow, outward: allow, high_risk: allow, steering: ask, services: { billing: { steering: off } } }", "permissions for billing"},
+		{"steering stays off", "permissions: { shortcut: approve-writes }", "permissions: { read: allow, write: allow, outward: allow, high_risk: allow }", ""},
 		{"a trusted org", "", "trust: { connectors: { github: { orgs: [acme] } } }", "trust"},
 		{"a trusted domain", "", "trust: { connections: { billing: { domains: [corp.example] } } }", "trust"},
 		{"a pattern", "permissions: { shortcut: trusted-writes }", "permissions: { shortcut: trusted-writes" + pat + " }", ": pattern billing.search"},
@@ -50,11 +51,11 @@ func TestSetupExcludedReasons(t *testing.T) {
 		})
 	}
 	// A new connection that follows the workspace's protection turns nothing off.
-	prev, err := ParseDocument([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: full-access, steering: ask }\n"))
+	prev, err := ParseDocument([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow, steering: ask }\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := setupDoc(t, "permissions: { shortcut: full-access, steering: ask }")
+	next := setupDoc(t, "permissions: { read: allow, write: allow, outward: allow, high_risk: allow, steering: ask }")
 	if got := SetupExcludedReasons(prev, next); len(got) != 0 {
 		t.Fatalf("a new connection: %q", got)
 	}
@@ -81,13 +82,14 @@ func TestSetupModeActivation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A loosening that isn't excluded.
-	if err := activate(inMode, setupBase+"permissions: { shortcut: full-access, steering: ask }\n"); err != nil {
+	if err := activate(inMode, setupBase+"permissions: { read: allow, write: allow, outward: allow, high_risk: allow, steering: ask }\n"); err != nil {
 		t.Fatalf("a looser shortcut in setup mode: %v", err)
 	}
 	for name, src := range map[string]string{
-		"steering off":     "permissions: { shortcut: full-access }\n",
-		"trust":            "permissions: { shortcut: full-access, steering: ask }\ntrust: { connectors: { github: { orgs: [acme] } } }\n",
-		"service steering": "permissions: { shortcut: full-access, steering: ask, services: { billing: { steering: off } } }\n",
+		"full access":      "permissions: { shortcut: full-access, steering: ask }\n",
+		"steering off":     "permissions: { read: allow, write: allow, outward: allow, high_risk: allow }\n",
+		"trust":            "permissions: { read: allow, write: allow, outward: allow, high_risk: allow, steering: ask }\ntrust: { connectors: { github: { orgs: [acme] } } }\n",
+		"service steering": "permissions: { read: allow, write: allow, outward: allow, high_risk: allow, steering: ask, services: { billing: { steering: off } } }\n",
 	} {
 		if err := activate(inMode, setupBase+src); code(err) != problem.ChangeSetNotAllowed {
 			t.Fatalf("%s in setup mode: %v", name, err)
@@ -97,7 +99,7 @@ func TestSetupModeActivation(t *testing.T) {
 		if err := activate(cs, setupBase+src); err != nil {
 			t.Fatalf("%s in a change set: %v", name, err)
 		}
-		if err := activate(ctx, setupBase+"permissions: { shortcut: full-access, steering: ask }\n"); err != nil {
+		if err := activate(ctx, setupBase+"permissions: { read: allow, write: allow, outward: allow, high_risk: allow, steering: ask }\n"); err != nil {
 			t.Fatal(err)
 		}
 	}

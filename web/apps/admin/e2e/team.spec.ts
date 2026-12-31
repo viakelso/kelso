@@ -288,6 +288,22 @@ test("the owner of a personal connection edits its policy; a widening steps up",
   expect(puts.map((x) => (JSON.parse(x.requestBody) as { shortcut: string }).shortcut)).toEqual(["read-only", "trusted-writes"]);
 });
 
+test("an owner's full access from before says what is held back, and one button opens it", async ({ signedIn: page, mockLog }) => {
+  await team(page, { viewer: "member", personal: true, fullBefore: true });
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await go(page, `/connections/${bobMail}/policy`);
+  const held = page.getByTestId("held-back");
+  await expect(held).toContainText("requests kelso doesn't recognise");
+  await held.getByRole("button", { name: "Allow these too" }).click();
+  await confirmStepUp(page, /Change your permissions for/);
+  await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
+  await expect(held).toHaveCount(0);
+  const { log } = await mockLog();
+  const puts = log.filter((x) => x.method === "PUT" && x.path === `/v1/connections/${bobMail}/policy`);
+  expect(puts.map((x) => [x.status, JSON.parse(x.requestBody)])).toEqual([[200, { shortcut: "full-access", marked: "follow", unknown: "allow", tool_definitions: "any", rules: [] }]]);
+});
+
 test("a personal connection that keeps its settings says so; its owner follows the workspace again with one touch", async ({ signedIn: page, mockLog }) => {
   await team(page, { viewer: "member", personal: true, kept: true, loosened: true });
   await page.reload();

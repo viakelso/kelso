@@ -5929,7 +5929,7 @@ export interface components {
          */
         Permission: "allow" | "ask" | "deny";
         /**
-         * @description A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+         * @description A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
          * @enum {string}
          */
         Shortcut: "read-only" | "approve-writes" | "trusted-writes" | "reviewer-assisted" | "full-access";
@@ -6031,6 +6031,7 @@ export interface components {
             write: components["schemas"]["Permission"];
             outward: components["schemas"]["Permission"];
             high_risk: components["schemas"]["Permission"];
+            marked: components["schemas"]["MarkedActions"];
             confirm_by?: components["schemas"]["ConfirmBy"];
         };
         /** @description The policy's permissions section (design 30 Policy shape). The workspace sets all four categories, or a shortcut sets those it leaves out; the stored form has no shortcut keys. */
@@ -7454,7 +7455,11 @@ export interface components {
             users: string[];
         };
         PersonalPolicy: {
+            /** @description Here it sets the four permissions alone. Marked, unknown and tool_definitions say how far they reach; they go with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is follow, allow and any. */
             shortcut?: components["schemas"]["Shortcut"];
+            marked?: components["schemas"]["MarkedActions"];
+            unknown?: components["schemas"]["UnknownRequests"];
+            tool_definitions?: components["schemas"]["ToolDefinitions"];
             /** @description The owner's entries, in the permission settings' shape, for this connection only. */
             rules?: components["schemas"]["JSONObject"][];
             readonly etag?: string;

@@ -228,7 +228,7 @@ func TestShortcutsInDocument(t *testing.T) {
 		if p.conns["github-org"] == nil || svc.CategoryPermissions != want || svc.Shortcut != "" {
 			t.Fatalf("%s: %+v", name, svc)
 		}
-		if got := MatchShortcut(svc.CategoryPermissions, svc.ConfirmBy); got != name {
+		if got := MatchShortcut(svc.CategoryPermissions, svc.ConfirmBy, p.perms.reach("github-org")); got != name {
 			t.Fatalf("%s matches %q", name, got)
 		}
 	}

@@ -89,11 +89,15 @@ function written(raw: unknown, cons: PermConnection[]): Settings {
   const perm = (p: unknown, path: string) => {
     if (p !== undefined && !(typeof p === "string" && p in rank)) throw bad(path);
   };
-  const expand = (x: { shortcut?: S["Shortcut"] } & Partial<Record<Cat, Perm>>, path: string) => {
+  const expand = (x: { shortcut?: S["Shortcut"]; marked?: S["MarkedActions"]; unknown?: S["UnknownRequests"]; tool_definitions?: S["ToolDefinitions"] } & Partial<Record<Cat, Perm>>, path: string) => {
     if (x.shortcut !== undefined) {
       const f = four[x.shortcut];
       if (!f) throw bad(`${path}.shortcut`);
       for (const c of cats) x[c] ??= f[c];
+      const full = x.shortcut === "full-access";
+      x.marked ??= full ? "follow" : "own_choice";
+      x.unknown ??= full ? "allow" : "deny";
+      x.tool_definitions ??= full ? "any" : "pinned";
       delete x.shortcut;
     }
     for (const c of cats) perm(x[c], `${path}.${c}`);
@@ -102,6 +106,9 @@ function written(raw: unknown, cons: PermConnection[]): Settings {
   for (const c of cats) if (!s[c]) throw bad(`permissions.${c}`);
   if (s.steering !== undefined && s.steering !== "off" && s.steering !== "ask") throw bad("permissions.steering");
   if (s.steering === "off") delete s.steering;
+  if (s.marked === "own_choice") delete s.marked;
+  if (s.unknown === "deny") delete s.unknown;
+  if (s.tool_definitions === "pinned") delete s.tool_definitions;
   perm(s.send_as_you, "permissions.send_as_you");
   if (s.high_risk_touch !== undefined && s.high_risk_touch !== "each" && s.high_risk_touch !== "group") throw bad("permissions.high_risk_touch");
   for (const [label, svc] of Object.entries(s.services ?? {})) {
@@ -157,9 +164,10 @@ function resolve(s: Settings, label: string, op: S["ConnectorOp"]): { perm: Perm
   return { perm: p, by: "category", changed: outgrown };
 }
 
-function shortcutOf(f: Record<Cat, Perm>, cb: Settings["confirm_by"]): string {
+function shortcutOf(f: Record<Cat, Perm>, cb: Settings["confirm_by"], reach: ReturnType<typeof reachOf>): string {
   const reviewers = !!cb?.write?.includes("reviewer") && !!cb?.outward?.includes("reviewer");
-  for (const [name, x] of Object.entries(four)) if (cats.every((c) => x[c] === f[c]) && (name === "reviewer-assisted") === reviewers) return name;
+  const further = reach.marked !== "own_choice" || reach.unknown !== "deny" || reach.tool_definitions !== "pinned";
+  for (const [name, x] of Object.entries(four)) if (cats.every((c) => x[c] === f[c]) && (name === "reviewer-assisted") === reviewers && (name === "full-access" || !further)) return name;
   return "custom";
 }
 const fourOf = (s: Settings, label?: string) => Object.fromEntries(cats.map((c) => [c, label ? eff(s, label, c) : s[c]!])) as Record<Cat, Perm>;
@@ -242,7 +250,7 @@ function viewOf(pw: PermWorld, cons: PermConnection[], rules: S["PermissionRule"
   return {
     version: pw.version,
     settings: { ...s, steering: steeringOf(s), high_risk_touch: s.high_risk_touch ?? "each" },
-    shortcut: shortcutOf(fourOf(s), s.confirm_by),
+    shortcut: shortcutOf(fourOf(s), s.confirm_by, reachOf(s)),
     steering: steeringOf(s),
     send_as_you: sendAsYouOf(s),
     ...reachOf(s),
@@ -254,7 +262,7 @@ function viewOf(pw: PermWorld, cons: PermConnection[], rules: S["PermissionRule"
         connection_id: con.id,
         connector: con.connector,
         own: !!s.services?.[con.label],
-        shortcut: shortcutOf(f, s.services?.[con.label]?.confirm_by ?? s.confirm_by),
+        shortcut: shortcutOf(f, s.services?.[con.label]?.confirm_by ?? s.confirm_by, reachOf(s, con.label)),
         steering: steeringOf(s, con.label),
         send_as_you: sendAsYouOf(s, con.label),
         ...reachOf(s, con.label),
@@ -274,7 +282,7 @@ function previewOf(prev: Settings, s: Settings, cons: PermConnection[], lang: La
   const reasons = loosens(prev, s, cons);
   return {
     summary: summary(lang, s),
-    shortcut: shortcutOf(fourOf(s), s.confirm_by),
+    shortcut: shortcutOf(fourOf(s), s.confirm_by, reachOf(s)),
     steering: steeringOf(s),
     send_as_you: { category: "send_as_you", name: sendAsYouWords[lang][0], description: sendAsYouWords[lang][1], permission: sendAsYouOf(s) },
     widening: reasons.length > 0,
@@ -289,7 +297,7 @@ function previewOf(prev: Settings, s: Settings, cons: PermConnection[], lang: La
         connection_id: con.id,
         connector: con.connector,
         own: !!s.services?.[con.label],
-        shortcut: shortcutOf(f, s.services?.[con.label]?.confirm_by ?? s.confirm_by),
+        shortcut: shortcutOf(f, s.services?.[con.label]?.confirm_by ?? s.confirm_by, reachOf(s, con.label)),
         steering: steeringOf(s, con.label),
         send_as_you: sendAsYouOf(s, con.label),
         categories: cats.map((c) => entry(lang, c, f[c])),
@@ -304,10 +312,10 @@ function previewOf(prev: Settings, s: Settings, cons: PermConnection[], lang: La
   };
 }
 
-/** workspacePermissions is what the connector list says of the settings: the workspace's own four, no connection's. */
+/** workspacePermissions is what the connector list says of the settings: the workspace's own, no connection's. */
 export function workspacePermissions(pw: PermWorld): Schemas["WorkspacePermissions"] {
   const s = pw.settings;
-  return { ...fourOf(s), shortcut: shortcutOf(fourOf(s), s.confirm_by), ...(s.confirm_by ? { confirm_by: s.confirm_by } : {}) };
+  return { ...fourOf(s), marked: s.marked ?? "own_choice", shortcut: shortcutOf(fourOf(s), s.confirm_by, reachOf(s)), ...(s.confirm_by ? { confirm_by: s.confirm_by } : {}) };
 }
 
 /** permissionRoutes registers the settings' routes. cons lists the connections with their ops; rules the active
