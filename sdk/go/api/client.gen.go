@@ -988,14 +988,14 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/remove (the `RemoveConnection` operationId).
 	RemoveConnection(ctx context.Context, connection ConnectionPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenameConnectionWithBody Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+	// RenameConnectionWithBody Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/rename (the `RenameConnection` operationId).
 	RenameConnectionWithBody(ctx context.Context, connection ConnectionPath, params *RenameConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+	// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -4789,7 +4789,7 @@ func (c *Client) RemoveConnection(ctx context.Context, connection ConnectionPath
 	return c.Client.Do(req)
 }
 
-// RenameConnectionWithBody Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+// RenameConnectionWithBody Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 //
 // Takes any type of body and a specified content type.
 //
@@ -4806,7 +4806,7 @@ func (c *Client) RenameConnectionWithBody(ctx context.Context, connection Connec
 	return c.Client.Do(req)
 }
 
-// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -20346,14 +20346,14 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/remove (the `RemoveConnection` operationId).
 	RemoveConnectionWithResponse(ctx context.Context, connection ConnectionPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*RemoveConnectionResponse, error)
 
-	// RenameConnectionWithBodyWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+	// RenameConnectionWithBodyWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/rename (the `RenameConnection` operationId).
 	RenameConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *RenameConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenameConnectionResponse, error)
 
-	// RenameConnectionWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+	// RenameConnectionWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -34351,7 +34351,7 @@ func (c *ClientWithResponses) RemoveConnectionWithResponse(ctx context.Context, 
 	return ParseRemoveConnectionResponse(rsp)
 }
 
-// RenameConnectionWithBodyWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+// RenameConnectionWithBodyWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -34364,7 +34364,7 @@ func (c *ClientWithResponses) RenameConnectionWithBodyWithResponse(ctx context.C
 	return ParseRenameConnectionResponse(rsp)
 }
 
-// RenameConnectionWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+// RenameConnectionWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

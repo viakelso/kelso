@@ -141,7 +141,7 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 	}
 	cons, err := ParseConstraintRequest(req.KelsoConstraints)
 	if err != nil {
-		return core.TokenResult{}, oauthErr("invalid_request", "kelso_constraints")
+		return core.TokenResult{}, constraintsErr(err)
 	}
 	subj, err := s.parseAccess(ctx, req.SubjectToken)
 	if err != nil && !errors.Is(err, errAccess) {
@@ -265,6 +265,9 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		if len(scopes) == 0 {
 			return oauthErr("invalid_scope", "")
 		}
+		if cons.Connections, err = connectionIDs(ctx, q, wsp, l.root, l.eff.Connections, cons.Connections); err != nil {
+			return constraintsErr(err)
+		}
 		child, err := narrow(l.eff, cons)
 		if err != nil {
 			return oauthErr("invalid_request", "kelso_constraints: "+fieldOf(err))
@@ -341,7 +344,7 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 	}
 	cons, err := ParseConstraintRequest(req.KelsoConstraints)
 	if err != nil {
-		return core.TokenResult{}, oauthErr("invalid_request", "kelso_constraints")
+		return core.TokenResult{}, constraintsErr(err)
 	}
 	subj, err := s.parseAccess(ctx, req.SubjectToken)
 	if err != nil && !errors.Is(err, errAccess) {
@@ -419,6 +422,9 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		if len(scopes) == 0 {
 			return oauthErr("invalid_scope", "the subject holds no scope this resource serves")
 		}
+		if cons.Connections, err = connectionIDs(ctx, q, wsp, l.root, l.eff.Connections, cons.Connections); err != nil {
+			return constraintsErr(err)
+		}
 		child, err := narrow(l.eff, cons)
 		if err != nil {
 			return oauthErr("invalid_request", "kelso_constraints: "+fieldOf(err))
@@ -458,6 +464,18 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		return core.TokenResult{}, faultOAuth(st, err, subj.Cnf != nil)
 	}
 	return s.finish(ctx, m, TokenTypeAccess)
+}
+
+// constraintsErr is the answer to a kelso_constraints that can't be read, or whose connections can't be used.
+func constraintsErr(err error) error {
+	var ce connectionsError
+	switch {
+	case errors.As(err, &ce):
+		return oauthErr("invalid_request", "kelso_constraints: "+ce.Error())
+	case errors.Is(err, ErrConstraintsFormat):
+		return oauthErr("invalid_request", "kelso_constraints")
+	}
+	return asOAuth(err)
 }
 
 func fieldOf(err error) string {

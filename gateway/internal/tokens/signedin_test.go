@@ -142,6 +142,7 @@ func TestWebAgentLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.connection("gh")
 	req := core.AgentLoginRequest{TTL: 8 * time.Hour, Connections: []string{"gh"}}
 	l, err := e.svc.CreateAgentLogin(e.ctx, e.web(e.owner), a.ID, req)
 	if err != nil {
@@ -161,9 +162,9 @@ func TestWebAgentLogin(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 	for name, bad := range map[string]core.AgentLoginRequest{
-		"ttl":    {TTL: 31 * 24 * time.Hour},
-		"admin":  {TTL: time.Hour, Scopes: []string{"admin:policy"}},
-		"labels": {TTL: time.Hour, Connections: []string{"Not A Label"}},
+		"ttl":   {TTL: 31 * 24 * time.Hour},
+		"admin": {TTL: time.Hour, Scopes: []string{"admin:policy"}},
+		"names": {TTL: time.Hour, Connections: []string{"Not A Label"}},
 	} {
 		if _, err := e.svc.CreateAgentLogin(e.ctx, e.web(e.owner), a.ID, bad); err == nil {
 			t.Fatalf("%s accepted", name)

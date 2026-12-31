@@ -40,6 +40,9 @@ func (s *Server) ListSignedInDevices(ctx context.Context, _ gen.ListSignedInDevi
 		if d.Connections != nil {
 			c := d.Connections
 			g.Connections = &c
+			if len(d.ConnectionLabels) > 0 {
+				g.ConnectionLabels = &d.ConnectionLabels
+			}
 		}
 		if d.Families > 0 {
 			n := d.Families

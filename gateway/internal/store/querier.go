@@ -13,9 +13,6 @@ import (
 type Querier interface {
 	// next → active; the caller retires the old active key first in the same transaction (one active per purpose).
 	ActivateWorkspaceKey(ctx context.Context, notBefore time.Time, workspaceID string, iD string) (int64, error)
-	// The connections a user may let an app use: the workspace's active shared connections and the user's own personal
-	// ones, in label order.
-	AppConsentConnections(ctx context.Context, workspaceID string, userID string) ([]AppConsentConnectionsRow, error)
 	// The (user, app) consents that leave a connection ticked: the apps that may see it (connection.state.changed).
 	AppConsentsForConnection(ctx context.Context, workspaceID string, connection string) ([]AppConsentsForConnectionRow, error)
 	AppDeleteConsent(ctx context.Context, workspaceID string, userID string, appID string) (int64, error)
@@ -474,8 +471,8 @@ type Querier interface {
 	ConnectionDeletedAtBroker(ctx context.Context, arg ConnectionDeletedAtBrokerParams) error
 	// Removes a connection: its last stop, and what kelso keeps with it is to be ended (end_stop); no row when it is removed
 	// already. One that is ending already (its owner left) and whose broker waits for that isn't stopped anew. It keeps its
-	// label for good: policy entries and token constraints name connections by label, so a new
-	// connection under the same label would inherit them.
+	// label for good: policy entries name connections by label, so a new connection under the same
+	// label would inherit them.
 	ConnectionEnd(ctx context.Context, now time.Time, workspaceID string, iD string) ([]Connection, error)
 	// A connection by id or label.
 	ConnectionGet(ctx context.Context, workspaceID string, ref string) ([]Connection, error)
@@ -971,6 +968,10 @@ type Querier interface {
 	// A family and its descendants, by id.
 	ListTokenFamilyTree(ctx context.Context, workspaceID string, after string, lim int32, iD string) ([]ListTokenFamilyTreeRow, error)
 	ListUnsequencedAuditEntries(ctx context.Context, workspaceID string, maxRows int32) ([]ListUnsequencedAuditEntriesRow, error)
+	// The connections a user can use, of refs (ids or labels) or, with NULL, all of them, in label order. By the rule of
+	// MemberVisibility: a personal one is its active owner's, and a shared one that lists members is theirs, by user or by a
+	// role held workspace-wide. A disabled one too, since it may be enabled again.
+	ListUsableConnections(ctx context.Context, workspaceID string, refs []string, userID string) ([]ListUsableConnectionsRow, error)
 	// The active agents owned by a user, newest first.
 	ListUserAgents(ctx context.Context, workspaceID string, ownerUserID string) ([]Agent, error)
 	// ---------------------------------------------------------------------------------------------------------------

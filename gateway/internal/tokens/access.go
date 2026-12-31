@@ -728,7 +728,7 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 		if err != nil {
 			return err
 		}
-		if !ConnectionAllowed(p.Constraints, d.Connection.ID, d.Connection.Label) {
+		if !ConnectionAllowed(p.Constraints, d.Connection.ID) {
 			return outsideAuthorization("constraints: connection")
 		}
 		switch {
@@ -819,16 +819,19 @@ func (s *Service) NarrowFamily(ctx context.Context, wsp core.WorkspaceID, family
 		if err := json.Unmarshal(f.Constraints, &cur); err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		next, err := narrow(cur, req)
-		if err != nil {
-			return kelso.New(problem.InvalidInput, "constraints: "+fieldOf(err))
-		}
-		// Narrowing to nothing along the chain is a revocation in disguise: refuse it, the caller revokes instead.
 		// An idle family can still be narrowed: one exchanged from it may live on.
 		l, err := s.lineageOf(ctx, q, wsp, f.ID, st, true)
 		if err != nil {
 			return err
 		}
+		if req.Connections, err = connectionIDs(ctx, q, wsp, core.UserID(deref(f.RootPrincipalID)), cur.Connections, req.Connections); err != nil {
+			return kelso.New(problem.InvalidInput, "constraints: "+err.Error())
+		}
+		next, err := narrow(cur, req)
+		if err != nil {
+			return kelso.New(problem.InvalidInput, "constraints: "+fieldOf(err))
+		}
+		// Narrowing to nothing along the chain is a revocation in disguise: refuse it, the caller revokes instead.
 		if next.empty() || intersect(l.eff, next).empty() {
 			return kelso.New(problem.InvalidInput, "constraints: nothing left; revoke the family instead")
 		}

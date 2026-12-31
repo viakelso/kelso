@@ -1278,8 +1278,12 @@ paths:
               properties:
                 connections:
                   type: array
-                  maxItems: 100
-                  description: Connection labels the agent may use. Absent - every connection the user can use.
+                  minItems: 1
+                  maxItems: 64
+                  description: >-
+                    The connections the agent may use, at least one and at most 64, by id or label. Each has to be one
+                    the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every
+                    connection the user can use.
                   items: { type: string, maxLength: 63 }
                 ttl: { type: string, description: "Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list." }
                 until_ended: { type: boolean, description: "Keep the login until the user ends it, and the other logins of this agent. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit." }
@@ -2844,7 +2848,8 @@ paths:
         Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every
         rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher
         already names the new label, refuses the rename. The old
-        label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+        label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds
+        ids and goes on.
       x-kelso-stability: beta
       x-kelso-step-up:
         summary: "Rename connection {connection}"
@@ -6731,7 +6736,7 @@ components:
         client_assertion: { type: string }
         client_assertion_type: { type: string }
         assertion: { type: string, maxLength: 8192, description: "The jwt-bearer grant's user assertion (api/schemas/user-assertion.v1.json). Not built yet." }
-        kelso_constraints: { type: string, description: JSON constraints (connections, ops, ttl). }
+        kelso_constraints: { type: string, description: "JSON constraints (connections, ops, ttl). Connections are named by id or label; the token keeps the ids, and one the caller can't use is refused." }
         kelso_session:
           type: string
           description: >-
@@ -7127,7 +7132,7 @@ components:
       properties:
         agent: { $ref: "#/components/schemas/Agent" }
         scopes: { type: array, items: { type: string } }
-        connections: { type: array, items: { type: string }, description: Absent - every connection the user can use. }
+        connections: { type: array, items: { type: string }, description: Connection ids. Absent - every connection the user can use. }
         session: { type: string, description: The work session the families share. }
         expires_at:
           description: The chosen end; absent when none was.
@@ -7178,7 +7183,11 @@ components:
         connections:
           type: array
           items: { type: string }
-          description: The connections its families are limited to; absent when one of them is not limited.
+          description: The ids of the connections its families are limited to; absent when one of them is not limited, empty when it reaches none.
+        connection_labels:
+          type: object
+          additionalProperties: { type: string }
+          description: The present labels of these connections, by id. One the user can no longer use is missing.
         expires_at: { $ref: "#/components/schemas/Time" }
         families: { type: integer, description: Its live token families. }
         without_agent_at:

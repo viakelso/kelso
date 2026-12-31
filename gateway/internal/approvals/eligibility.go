@@ -19,7 +19,6 @@ type Subject struct {
 	Workspace  core.WorkspaceID
 	Requester  core.Chain
 	Connection core.ConnectionID
-	Label      string      // connection label, for token constraints that name labels
 	Owner      core.UserID // connection owner (personal connections)
 	Op         string      // op@version
 	Spec       core.ApproverSpec
@@ -88,9 +87,7 @@ func ownClient(p core.Principal) (Decider, bool) {
 // reaches reports whether the decider's token constraints include the approval's connection and op (a decider
 // limited to other connections or ops neither sees nor decides it).
 func reaches(c core.Constraints, sub Subject) bool {
-	if len(c.Connections) > 0 && !slices.ContainsFunc(c.Connections, func(x string) bool {
-		return x == string(sub.Connection) || (sub.Label != "" && x == sub.Label)
-	}) {
+	if len(c.Connections) > 0 && !slices.Contains(c.Connections, string(sub.Connection)) {
 		return false
 	}
 	if len(c.Ops) > 0 {

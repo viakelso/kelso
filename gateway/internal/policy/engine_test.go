@@ -386,7 +386,7 @@ func TestHardInvariants(t *testing.T) {
 			d.Principal.Chain.IDs = slices.Repeat([]core.PrincipalID{agent}, 9)
 		}),
 		"constraint ops":         desc(func(d *core.Descriptor) { d.Principal.Constraints.Ops = []string{"slack.*"} }),
-		"constraint connections": desc(func(d *core.Descriptor) { d.Principal.Constraints.Connections = []string{"slack"} }),
+		"constraint connections": desc(func(d *core.Descriptor) { d.Principal.Constraints.Connections = []string{"con_slack"} }),
 		"constraint ops on raw":  desc(raw("GET", "/x"), func(d *core.Descriptor) { d.Principal.Constraints.Ops = []string{"*"} }),
 	}
 	for name, d := range tests {
@@ -402,7 +402,7 @@ func TestHardInvariants(t *testing.T) {
 		"read-only connection, read": desc(func(d *core.Descriptor) { d.Connection.Access = "read" }),
 		"constraints match": desc(func(d *core.Descriptor) {
 			d.Principal.Constraints.Ops = []string{"github.issue.*"}
-			d.Principal.Constraints.Connections = []string{"github-org"}
+			d.Principal.Constraints.Connections = []string{string(d.Connection.ID)}
 		}),
 		"web session (no level)": desc(level("")),
 	}
