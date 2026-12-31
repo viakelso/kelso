@@ -1322,6 +1322,11 @@ type Querier interface {
 	RecordUseByWatches(ctx context.Context, workspaceID string) error
 	// The browsers at a provider that run or may still run, by the rule of the seal (0043), oldest first.
 	RemovalBrowsers(ctx context.Context, workspaceID string) ([]RemovalBrowsersRow, error)
+	// What people have of the workspace on machines of their own, where kelso can have nothing destroyed. brokers: whether one joined that
+	// isn't a pool's store (those have an enrolment in place of a join token). browser_host: a host with profiles that nobody said is gone
+	// for good, and profiles how many. given_up: profiles whose host is gone. connections: those that a broker had, also removed ones,
+	// but not those that never became one.
+	RemovalLeftOutside(ctx context.Context, workspaceID string) (RemovalLeftOutsideRow, error)
 	RemovalRevokeFamilies(ctx context.Context, now time.Time, workspaceID string) (int64, error)
 	RemovalRevokePATs(ctx context.Context, now time.Time, workspaceID string) (int64, error)
 	// Stops every connection for good, as MemberDisableConnection does: its broker is told once what kelso keeps with it is ended.

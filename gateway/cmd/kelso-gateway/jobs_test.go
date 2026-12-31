@@ -757,15 +757,11 @@ func TestJobsInASealedWorkspace(t *testing.T) {
 	for _, step := range []func() error{
 		func() error { return home.st.CloseWorkspace(ctx, wsp, 1, 0, 0) },
 		func() error { return home.idn.BeginRemoval(ctx, wsp, 1, 0, 0, "test", store.HomeEntry{}) },
-		func() error {
-			if next, err := home.removal.Round(ctx); err == nil {
-				t.Errorf("a deletion went past its grace period with nobody to remove what is outside: %v", next)
-			}
-			return nil
-		},
-		func() error { return home.st.OutsideRemoved(ctx, wsp, 1, removal.Confirmed) },
+		func() error { return home.st.OutsideRemoved(ctx, wsp, 1, "test") },
 		func() error { return home.idn.NoteRemoval(ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}) },
-		func() error { return home.idn.NoteRemoval(ctx, wsp, 1, store.RemovalNote{Step: store.StepOutside}) },
+		func() error {
+			return home.idn.NoteOutside(ctx, wsp, 1, true, func(string) (store.HomeEntry, error) { return store.HomeEntry{}, nil })
+		},
 	} {
 		if err := step(); err != nil {
 			t.Fatal(err)

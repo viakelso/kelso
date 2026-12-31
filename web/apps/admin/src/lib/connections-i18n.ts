@@ -333,6 +333,9 @@ const en = {
     item: (id: string, channel: string | undefined, at: string | undefined, code: string) => `${id}${channel ? ` in ${channel}` : ""}, posts ${at ? `on ${at}` : "at an unknown time"} (${code})`,
     noId: "a draft without a known id",
     retrying: "kelso goes on trying to delete it",
+    resting: (n: number) => `${n === 1 ? "1 draft is" : `${n} drafts are`} still at the service. kelso can't delete ${n === 1 ? "it" : "them"} now and does it later:`,
+    restingDeleted: "kelso deletes it once the workspace's deletion is final, or after a restore",
+    restingStopped: "kelso deletes it once the workspace may be used again",
     more: (n: number) => `and ${n} more`,
   },
   create: {

@@ -473,7 +473,8 @@ func TestRenewalsWhileAWorkspaceRests(t *testing.T) {
 				t.Errorf("stopped %v, %s: a call was signed", stopped, c.name)
 			}
 			_, inUse, _ := m.live.InUse(m.ctx, m.wsp)
-			_, may, _ := m.live.MayEnd(m.ctx, m.wsp)
+			_, waits, err := m.live.MayEnd(m.ctx, m.wsp)
+			may := waits == nil && err == nil
 			gone := strings.HasPrefix(c.name, "final")
 			if err := m.svc.MaySign(ending, m.p); may != (inUse || gone) || (err == nil) != (called == nil || gone) {
 				t.Errorf("stopped %v, %s: the keeper ends drafts %v, the signer says %v", stopped, c.name, may, err)

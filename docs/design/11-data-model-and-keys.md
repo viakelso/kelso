@@ -376,15 +376,23 @@ can't, so a pool's store doesn't open with it.
     4. **Browsers:** the deletion waits until no [browser at a provider](38-browser-sessions.md#ending) runs or may still run,
        by the rule of the seal, and then stops the connections that were left for them. Without the provider's key nothing
        could end such a browser, so this wait has no limit; an operator can say that a browser is gone.
-    5. **Credentials** (planned): the authorizations are ended at their services where that is asked for, for up to 7 days, and
-       the credentials destroyed. So the last of them can go about 15 days after the deletion began. Until this is built, the
-       deletion of a workspace that a broker pool was ever asked for a store of stops here with that reason: it is neither
-       sealed nor recorded as complete.
-    6. **Outside:** what brokers and browser hosts have is removed, and they confirm it (planned; until then no deletion gets past
-       this step). An operator can go on without them; the record then has no time at which the credentials were destroyed.
-       Nor has it one for a workspace on a broker that people run themselves: such a broker takes no order to destroy, and
-       whoever runs it does that there.
-       The step ends only when no connection of the workspace can be used any more: closing the workspace refuses no call.
+    5. **Credentials:** the workspace's store in a [broker pool](37-managed-workspaces.md#destroying-a-credential) is removed with
+       every credential in it. The job orders that in every round and goes on when the pool has said, at its present connection,
+       that the store is gone. The database looks for that itself, in the step that records it. A pool that stays away holds the
+       deletion up, and the gateway's log says so; the operator can revoke the pool and settle the store
+       ([16](16-operations.md)). A store that a backup brings back later is ordered removed again, also when nothing else is left
+       of the workspace. Ending the authorizations at their services before that is planned
+       ([40](40-oauth-app-use.md#revoking-at-the-service)), for up to 7 days. With it the last credential can go about 15 days
+       after the deletion began.
+    6. **What people keep themselves:** a broker that people run takes no order to destroy, because a gateway that was taken over
+       could use one, so nothing waits for it and whoever runs it deletes the credentials there. Browser profiles on a
+       [browser host](38-browser-sessions.md) of the workspace's own can't be deleted from here yet: the deletion stops and names
+       the host, until it is recorded that the host is gone for good.
+       The record then says of the credentials what kelso knows: `destroyed`, with the time, when pools confirmed all of them;
+       `not_confirmed`, without a time, when somebody else had some, when the operator settled a store or gave up a pool that had
+       one, or when a browser host is gone with its profiles; `none` when nobody had any. The home workspace's log has an entry
+       with that word and with how many connections had their authorization ended at the service: none yet.
+       All this comes only when no connection of the workspace can be used any more: closing the workspace refuses no call.
     7. **Seal:** waits until every recorded call has ended ([12](12-audit-log.md#before-a-call)). Then the log's last entries
        get their numbers and a last checkpoint, and both sides are sealed. The record keeps that checkpoint and the log's
        public keys, and the home workspace's log its size and root hash. So a log that stays, and an export up to that size,

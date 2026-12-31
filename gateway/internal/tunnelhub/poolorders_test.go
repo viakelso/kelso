@@ -10,6 +10,7 @@ import (
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/brokerpools"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
@@ -837,6 +838,24 @@ func TestTheEndOfAStore(t *testing.T) {
 	p.ends(wsp, true)
 
 	// A backup of the pool brings the store back.
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Standing{Standing: &brokerv1.StoreStanding{Store: ref, Parts: 1}}})
+	c.told(ref)
+	p.ends(wsp, false)
+	c.removed(ref)
+	p.ends(wsp, true)
+
+	// The same after the deletion has recorded that the credentials are destroyed, and has sealed the workspace.
+	word := ""
+	note := func(credentials string) (store.HomeEntry, error) { word = credentials; return store.HomeEntry{}, nil }
+	if err := errors.Join(p.idn.NoteRemoval(p.ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}), p.idn.NoteOutside(p.ctx, wsp, 1, false, note)); err != nil || word != "destroyed" {
+		t.Fatalf("the record says %q, %v", word, err)
+	}
+	fix := team.New(t, p.db)
+	fix.Exec(`DELETE FROM `+fix.Ident("audit_outbox")+` WHERE workspace_id = $1`, string(wsp)) // delivered
+	if err := p.idn.SealRemoval(p.ctx, wsp, 1); err != nil {
+		t.Fatal(err)
+	}
+	c = p.connectPool(pool)
 	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Standing{Standing: &brokerv1.StoreStanding{Store: ref, Parts: 1}}})
 	c.told(ref)
 	p.ends(wsp, false)

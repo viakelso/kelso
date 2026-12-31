@@ -7062,7 +7062,7 @@ type DraftLeft struct {
 	// Channel The conversation it is in.
 	Channel *string `json:"channel,omitempty"`
 
-	// Code Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a renewal had it. broker_revoked: its broker never comes back. timeout, credential_refused, a problem code or a broker's refusal code otherwise.
+	// Code Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a renewal had it. workspace_deleting: it is deleted once the workspace's deletion is final, or after a restore. workspace_suspended and app_stopped: once the workspace may be used again. broker_revoked: its broker never comes back. timeout, credential_refused, a problem code or a broker's refusal code otherwise.
 	Code       string `json:"code"`
 	Connection string `json:"connection"`
 
@@ -7908,7 +7908,7 @@ type ManagedWorkspace struct {
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then, and so during the whole grace period.
+	// CredentialsDestroyedAt In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.
@@ -7955,7 +7955,7 @@ type ManagedWorkspaceAnswer struct {
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then, and so during the whole grace period.
+	// CredentialsDestroyedAt In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.

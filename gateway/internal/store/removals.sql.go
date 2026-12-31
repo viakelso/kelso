@@ -105,6 +105,43 @@ func (q *Queries) RemovalBrowsers(ctx context.Context, workspaceID string) ([]Re
 	return items, nil
 }
 
+const removalLeftOutside = `-- name: RemovalLeftOutside :one
+SELECT EXISTS (SELECT 1 FROM brokers b WHERE b.workspace_id = $1 AND b.status <> 'pending' AND b.join_token_id NOT LIKE 'enr\_%')::boolean AS brokers,
+       (SELECT count(*) FROM connections c WHERE c.workspace_id = $1 AND c.broker_id IS NOT NULL
+          AND NOT (c.status = 'removed' AND c.label = c.id))::bigint AS connections,
+       coalesce(min(h.id) FILTER (WHERE h.status <> 'gone'), '')::text AS browser_host,
+       count(h.id) FILTER (WHERE h.status <> 'gone')::bigint AS profiles, count(h.id) FILTER (WHERE h.status = 'gone')::bigint AS given_up
+FROM browser_profiles p
+JOIN connections o ON o.workspace_id = p.workspace_id AND o.id = p.connection_id
+JOIN browser_hosts h ON h.workspace_id = o.workspace_id AND h.id = o.browser_host_id
+WHERE p.workspace_id = $1
+`
+
+type RemovalLeftOutsideRow struct {
+	Brokers     bool
+	Connections int64
+	BrowserHost string
+	Profiles    int64
+	GivenUp     int64
+}
+
+// What people have of the workspace on machines of their own, where kelso can have nothing destroyed. brokers: whether one joined that
+// isn't a pool's store (those have an enrolment in place of a join token). browser_host: a host with profiles that nobody said is gone
+// for good, and profiles how many. given_up: profiles whose host is gone. connections: those that a broker had, also removed ones,
+// but not those that never became one.
+func (q *Queries) RemovalLeftOutside(ctx context.Context, workspaceID string) (RemovalLeftOutsideRow, error) {
+	row := q.db.QueryRow(ctx, removalLeftOutside, workspaceID)
+	var i RemovalLeftOutsideRow
+	err := row.Scan(
+		&i.Brokers,
+		&i.Connections,
+		&i.BrowserHost,
+		&i.Profiles,
+		&i.GivenUp,
+	)
+	return i, err
+}
+
 const removalRevokeFamilies = `-- name: RemovalRevokeFamilies :execrows
 UPDATE token_families tf SET revoked_at = $1::timestamptz, revoked_reason = 'workspace_deleted'
 WHERE tf.workspace_id = $2 AND tf.id IN (

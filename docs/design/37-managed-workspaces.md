@@ -1051,6 +1051,8 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   said it again. If the pool's operator keeps backups that hold keys, those have to age out, and only the operator can say for how
   long they are kept. The order's entry in the audit log says how many connections were ended at their service, and how many were not
   or aren't known to be: none is yet, as the next point says. Connections that were removed in kelso before count too.
+  `credentials_destroyed_at` is given only when every credential of the workspace is gone by a pool's word. A store that the operator
+  settled without its pool, one whose pool was revoked, or a broker that people run themselves leaves it absent for good.
 - **At the service.** kelso doesn't revoke the token there until [40](40-oauth-app-use.md#revoking-at-the-service) is
   built, and says so in the answer (`provider_revocation: not_attempted`). Then the answer says `ending`, `ended` or
   `could_not_be_ended`. While it is `ending`, for up to 7 days, no call can use the credential, but it isn't destroyed

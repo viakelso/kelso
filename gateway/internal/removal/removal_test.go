@@ -19,6 +19,7 @@ import (
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/audit"
+	"viakelso.com/kelso/gateway/internal/brokerpools"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/keys"
@@ -37,18 +38,19 @@ import (
 const week = 7 * 24 * time.Hour
 
 type world struct {
-	mu   sync.Mutex
-	t    *testing.T
-	db   *testkit.DB
-	fix  *team.T
-	st   *store.Store
-	idn  *store.Identity
-	km   *keys.Manager
-	pins string
-	cfg  removal.Config
-	home core.WorkspaceID
-	// outside is what Config.Outside answers.
-	outside func(core.WorkspaceID) (string, error)
+	mu    sync.Mutex
+	t     *testing.T
+	db    *testkit.DB
+	fix   *team.T
+	st    *store.Store
+	idn   *store.Identity
+	km    *keys.Manager
+	pins  string
+	cfg   removal.Config
+	home  core.WorkspaceID
+	pools *brokerpools.Records
+	// pool answers the order to remove a workspace's store: whether that is gone.
+	pool func(core.WorkspaceID) (gone bool, err error)
 	// kept is how many drafts can't be ended, withdrawn whose approvals were cancelled, tries how often drafts were to be ended,
 	// last how often what was left had to be given up, and woken how often the job was.
 	kept, tries, last int
@@ -59,7 +61,7 @@ type world struct {
 func newWorld(t *testing.T, opts ...keys.Option) *world {
 	t.Helper()
 	db := testkit.NewDB(t, migrations.FS)
-	w := &world{t: t, db: db, fix: team.New(t, db), pins: t.TempDir(), outside: func(core.WorkspaceID) (string, error) { return removal.Confirmed, nil }}
+	w := &world{t: t, db: db, fix: team.New(t, db), pins: t.TempDir(), pool: func(core.WorkspaceID) (bool, error) { return true, nil }}
 	var err error
 	w.st, err = store.Open(t.Context(), db.AppDSN, store.Options{MaxConns: 8})
 	w.must(err)
@@ -81,8 +83,7 @@ func newWorld(t *testing.T, opts ...keys.Option) *world {
 	w.must(err)
 	w.home = storetest.NewWorkspace(t, db, w.st, "home", w.provision).ID
 	w.cfg = removal.Config{Home: w.home, Store: w.st, Identity: w.idn, Audit: alog, Pins: pins, Keys: w.km,
-		Outside: func(_ context.Context, wsp core.WorkspaceID) (string, error) { return w.outside(wsp) },
-		Wake:    func() { w.woken.Add(1) },
+		EndStore: w.endStore, Wake: func() { w.woken.Add(1) },
 		Withdraw: func(_ context.Context, wsp core.WorkspaceID, _ []string) error {
 			w.mu.Lock()
 			defer w.mu.Unlock()
@@ -103,7 +104,30 @@ func newWorld(t *testing.T, opts ...keys.Option) *world {
 		"operations": [], "raw_http": false, "raw_graphql": false, "mcp_tools": false, "loosest_read": "allow", "loosest_write": "ask", "loosest_outward": "ask",
 		"loosest_high_risk": "ask", "users_per_hour": -1, "destructions_per_hour": -1, "without_grace": true, "stops": 0, "narrowings": 0,
 		"created_at": "2026-01-01T00:00:00Z", "changed_at": "2026-01-01T00:00:00Z"}')).*`)
+	w.pools = brokerpools.New(w.idn)
+	w.fix.Exec(`INSERT INTO `+w.fix.Ident("broker_pools")+` (join_token_id, workspace_id, secret_hash, trust_bundle_hash, expires_at, status,
+		id, identity_pub, sealing_pub, sas, epoch, created_at) VALUES ('join_a', $1, '\x00', '\x00', now(), 'active', 'brk_pool', '\x00', '\x00', 'sas', 1, now())`, string(w.home))
 	return w
+}
+
+// endStore does what the gateway does, with the real records and w.pool in place of the pool, whose present connection is the one
+// that the record names.
+func (w *world) endStore(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
+	if _, err := w.pools.Remove(ctx, wsp, time.Now(), nil); err != nil {
+		return false, err
+	}
+	if gone, err := w.pool(wsp); err != nil {
+		return false, err
+	} else if gone {
+		epoch := int64(w.fix.Count(`SELECT epoch::int FROM ` + w.fix.Ident("broker_pools")))
+		if _, err := w.pools.Gone(ctx, wsp, epoch, time.Now(), func(brokerpools.Store) bool { return true }); err != nil {
+			return false, err
+		}
+	}
+	// The gateway delivers the entry about the order to the workspace's log by itself, and the seal waits for it.
+	w.fix.Exec(`DELETE FROM `+w.fix.Ident("audit_outbox")+` WHERE workspace_id = $1`, string(wsp))
+	at, err := w.pools.Ended(ctx, wsp)
+	return at != nil, err
 }
 
 func (w *world) must(err error) {
@@ -126,6 +150,8 @@ func (w *world) workspace(handle string) core.WorkspaceID {
 	ws := storetest.NewWorkspace(w.t, w.db, w.st, handle, w.provision)
 	wsp, in := string(ws.ID), func(table string) string { return w.fix.Ident(table) }
 	storetest.Manage(w.t, w.db, wsp, "app_one")
+	w.fix.Exec(`INSERT INTO `+in("pool_stores")+` (workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at)
+		VALUES ($1, 'brk_pool', 'app_one', 'active', 'enr_' || $1, 'brk_' || $1, '\x00', now(), now())`, wsp)
 	invite, _ := w.fix.Invite(wsp, store.RoleMember, string(ws.Owner), time.Hour)
 	pk, sess := "pk_"+handle, "wss_"+handle
 	w.fix.Exec(`INSERT INTO `+in("account_passkeys")+` (id, account_id, credential_id, public_key, alg, provenance, idp_workspace)
@@ -208,13 +234,13 @@ func (w *world) events(wsp core.WorkspaceID) string {
 	return s
 }
 
-const allEvents = removal.EventSealed + " " + removal.EventRemoved + " " + removal.EventLogRemoved
+const allEvents = removal.EventCredentials + " " + removal.EventSealed + " " + removal.EventRemoved + " " + removal.EventLogRemoved
 
 // gone checks that nothing is left of the workspace but what says that it was deleted.
 func (w *world) gone(wsp core.WorkspaceID) {
 	w.t.Helper()
 	left := w.rows(wsp)
-	for _, stays := range []string{"workspace_fences", "workspace_removals", "managed_workspaces"} {
+	for _, stays := range []string{"workspace_fences", "workspace_removals", "managed_workspaces", "pool_stores"} {
 		if left[stays] == "" {
 			w.t.Errorf("%s has no row any more", stays)
 		}
@@ -253,7 +279,7 @@ func TestDeletion(t *testing.T) {
 			}
 
 			w.due(a, "rows")
-			w.outside = func(core.WorkspaceID) (string, error) { return "", nil }
+			w.pool = func(core.WorkspaceID) (bool, error) { return false, nil }
 			w.round(-1, -1)
 			if err := w.idn.UndoRemoval(ctx, a, 2, false, store.HomeEntry{}); err == nil {
 				t.Fatal("restored although what is outside is being removed")
@@ -264,14 +290,14 @@ func TestDeletion(t *testing.T) {
 			if n := w.fix.Count(`SELECT count(*) FROM workspace_fences WHERE state = 'sealed'`); n != 0 {
 				t.Fatal("sealed while its connections can still be used")
 			}
-			w.outside = func(core.WorkspaceID) (string, error) { return removal.Confirmed, nil }
+			w.pool = func(core.WorkspaceID) (bool, error) { return true, nil }
 			w.round(week-time.Hour, week)
 
 			// Only the log is left, and no secret key is needed to verify it.
 			left := w.rows(a)
 			for table := range left {
 				if !strings.HasPrefix(table, "audit_") && !slices.Contains([]string{"workspaces", "workspace_fences", "workspace_removals",
-					"managed_workspaces", "workspace_directory"}, table) {
+					"managed_workspaces", "workspace_directory", "pool_stores"}, table) {
 					t.Errorf("%s still has rows", table)
 				}
 			}
@@ -442,9 +468,9 @@ func TestDeletionWithoutThePin(t *testing.T) {
 	w.must(w.cfg.Audit.Finish(t.Context(), a))
 	w.must(os.Remove(filepath.Join(w.pins, string(a)+".pin")))
 	w.begin(a, time.Hour)
-	w.outside = func(core.WorkspaceID) (string, error) {
-		t.Error("the brokers were asked")
-		return "", nil
+	w.pool = func(core.WorkspaceID) (bool, error) {
+		t.Error("the pool was asked")
+		return false, nil
 	}
 	stops := func() {
 		t.Helper()
@@ -514,13 +540,13 @@ func TestOneDeletionFails(t *testing.T) {
 		w.due(wsp, "log")
 	}
 	asked, broken := 0, true
-	w.outside = func(wsp core.WorkspaceID) (string, error) {
+	w.pool = func(wsp core.WorkspaceID) (bool, error) {
 		if wsp == a {
 			if asked++; broken {
-				return "", errors.New("no answer")
+				return false, errors.New("no answer")
 			}
 		}
-		return removal.Confirmed, nil
+		return true, nil
 	}
 	r := w.remover()
 	for range 2 { // the second round is for others: the failed one waits, and is still told of
@@ -557,18 +583,18 @@ func TestOneDeletionHangs(t *testing.T) {
 				w.due(wsp, "log")
 			}
 			asked := 0
-			w.cfg.Outside = func(ctx context.Context, wsp core.WorkspaceID) (string, error) {
+			w.cfg.EndStore = func(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
 				if wsp == a {
 					asked++
 					<-ctx.Done()
-					return "", ctx.Err()
+					return false, ctx.Err()
 				}
-				return removal.Confirmed, nil
+				return w.endStore(ctx, wsp)
 			}
 			r := w.remover()
 			r.SetTimes(round, 3*time.Second)
 			_, err := r.Round(t.Context())
-			if err == nil || !strings.Contains(err.Error(), string(a)+": its turn of 3s ran out: brokers and browser hosts") {
+			if err == nil || !strings.Contains(err.Error(), string(a)+": its turn of 3s ran out: its store in a broker pool") {
 				t.Fatalf("the round said %v", err)
 			}
 			if round < time.Second { // the first turn used the round up
@@ -633,12 +659,12 @@ func TestAnOrderOfAnotherProcessIsFound(t *testing.T) {
 	found("restored", 0)
 }
 
-// A broker that never confirms is no failure, so nothing else would name the deletion that waits for it. It is said once.
+// A pool that never answers is no failure, so nothing else would name the deletion that waits for it. It is said once.
 func TestAnUnconfirmedDeletionIsNamed(t *testing.T) {
 	w := newWorld(t)
 	a := w.workspace("alice")
 	w.begin(a, 0)
-	w.outside = func(core.WorkspaceID) (string, error) { return "", nil }
+	w.pool = func(core.WorkspaceID) (bool, error) { return false, nil }
 	var log bytes.Buffer
 	w.cfg.Log = slog.New(slog.NewTextHandler(&log, nil))
 	r := w.remover()
@@ -647,7 +673,7 @@ func TestAnUnconfirmedDeletionIsNamed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n := strings.Count(log.String(), "waits for brokers and browser hosts to confirm"); n != 1 || !strings.Contains(log.String(), string(a)) {
+	if n := strings.Count(log.String(), "waits until its broker pool says"); n != 1 || !strings.Contains(log.String(), string(a)) {
 		t.Errorf("said %d times: %s", n, log.String())
 	}
 }

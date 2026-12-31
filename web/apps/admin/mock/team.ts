@@ -498,12 +498,12 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
 }
 
 /** endDrafts ends the drafts of connections (set with /__mock/connection): the first can't be deleted, the rest are. With
- * tried, kelso goes on trying to delete that one. */
-export function endDrafts(cs: S["Connection"][], tried = false): S["ConnectionDrafts"] | undefined {
+ * tried, the code of what stopped it, kelso deletes that one later. */
+export function endDrafts(cs: S["Connection"][], tried = ""): S["ConnectionDrafts"] | undefined {
   const c = cs.find((x) => x.drafts?.waiting);
   if (!c?.drafts) return undefined;
   const at = c.drafts.first_posts_at;
-  const left = [{ connection: c.id, id: "Q0KELSOLEFT", channel: "C0KELSOCHAN", code: tried ? "timeout" : "credential_refused", retrying: tried, ...(at ? { posts_at: at } : {}) }];
+  const left = [{ connection: c.id, id: "Q0KELSOLEFT", channel: "C0KELSOCHAN", code: tried || "credential_refused", retrying: tried !== "", ...(at ? { posts_at: at } : {}) }];
   const deleted = c.drafts.waiting - 1;
   delete c.drafts;
   return { waiting: 1, deleted, left, ...(at ? { first_posts_at: at } : {}) };
