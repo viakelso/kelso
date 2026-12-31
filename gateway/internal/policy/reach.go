@@ -72,7 +72,7 @@ func reachWideningReasons(pp, np *Permissions, prev *Document, labels []string) 
 		out = append(out, "permissions.marked lets marked actions follow their categories")
 	}
 	if np.toolDefinitions("") == ToolDefinitionsAny && pp.toolDefinitions("") != ToolDefinitionsAny {
-		out = append(out, "permissions.tool_definitions lets tools run on any definition")
+		out = append(out, "permissions.tool_definitions lets tools run on any definition, reviewed or not")
 	}
 	for _, l := range labels {
 		_, existed := prev.Connections[l]
@@ -80,7 +80,7 @@ func reachWideningReasons(pp, np *Permissions, prev *Document, labels []string) 
 			out = append(out, fmt.Sprintf("permissions for %s: marked actions follow their categories", l))
 		}
 		if np.toolDefinitions(l) == ToolDefinitionsAny && (!existed || pp.toolDefinitions(l) != ToolDefinitionsAny) {
-			out = append(out, fmt.Sprintf("permissions for %s: tools run on any definition", l))
+			out = append(out, fmt.Sprintf("permissions for %s: tools run on any definition, reviewed or not", l))
 		}
 	}
 	return out

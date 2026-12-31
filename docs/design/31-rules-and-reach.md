@@ -337,6 +337,8 @@ Tier 2 (sandboxed) and 2r (vendor remote) use the same definition and the same t
   points for tools a pattern describes: its class counts on whatever definition the server lists right before the call,
   and pins decide nothing. The grant names that definition's hash and the broker refuses another one, so the log says
   which definition ran. It doesn't say that anybody looked at it.
+- **Right before the order** the tool is classified again by the settings of that moment. If it would need an approval by
+  then, or is pinned on another definition, it isn't called.
 - Tool results are shaped as any output; tool descriptions go through screening as today.
 
 **Vendor MCP servers as built.** Until API definitions exist at the broker the import is the live `tools/list` and

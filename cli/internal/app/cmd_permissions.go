@@ -68,7 +68,7 @@ func init() {
 			{Name: "steering", Kind: argv.String, Values: []string{"off", "ask"}, Help: "protection against steering agents through other people's text: ask before sending or publishing after untrusted text (ask), or not (off)"},
 			{Name: "marked", Kind: argv.String, Values: []string{"own_choice", "follow"}, Help: "actions marked because they reach further than their category suggests: each needs its own setting (own_choice), or they follow their categories (follow)"},
 			{Name: "unknown", Kind: argv.String, Values: []string{"deny", "reads", "reads_ask", "allow"}, Help: "requests kelso doesn't recognise: refuse them, allow reads, allow reads and ask for changes, or let both follow the categories"},
-			{Name: "tool-definitions", Kind: argv.String, Values: []string{"pinned", "any"}, Help: "a service's own MCP tools: known only on the definition you pinned, or on any they have"},
+			{Name: "tool-definitions", Kind: argv.String, Values: []string{"pinned", "any"}, Help: "a service's own MCP tools: known only on the definition you reviewed and pinned, or on any definition, also one nobody reviewed"},
 			{Name: "op", Kind: argv.List, Help: "a per-action override, <op id>=allow|ask|deny|inherit (with --connection)"},
 			{Name: "inherit", Kind: argv.Bool, Help: "drop the connection's own settings: it follows the workspace's (with --connection)"},
 			{Name: "locale", Kind: argv.String, Help: "language of action labels (en; a locale kelso doesn't ship gives English)"},

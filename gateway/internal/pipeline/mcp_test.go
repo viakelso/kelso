@@ -13,6 +13,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
+	"viakelso.com/kelso/gateway/internal/policy"
 	"viakelso.com/kelso/pkg/manifest"
 )
 
@@ -23,7 +24,7 @@ type toolPins struct {
 	any  bool
 }
 
-func (p *toolPins) Pins(context.Context, core.WorkspaceID, core.ConnectionRef) (map[string][]byte, bool, error) {
+func (p *toolPins) Pins(context.Context, core.WorkspaceID, core.ConnectionRef, bool) (map[string][]byte, bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := map[string][]byte{}
@@ -281,6 +282,95 @@ func TestMCPToolsOnAnyDefinition(t *testing.T) {
 				t.Errorf("any %v: %s is listed as known %v", anyDefinition, tl.Name, tl.Known)
 			}
 		}
+	}
+}
+
+// cachedPolicy is a policy source whose cache still has the settings from before a change.
+type cachedPolicy struct {
+	*policy.StaticSource
+	latest *policy.StaticSource
+}
+
+func (c cachedPolicy) LatestPolicy(ctx context.Context, wsp core.WorkspaceID) (*policy.Policy, error) {
+	return c.latest.LatestPolicy(ctx, wsp)
+}
+
+// Settings changed while a call lists the tools hold for its order: a tool that isn't known any more, or is pinned on another
+// definition, isn't called, though the gateway's cache still has the old settings.
+func TestMCPSettingsChangedWhileListing(t *testing.T) {
+	compile := func(tools string) *policy.Policy {
+		doc, err := policy.ParseDocument([]byte("version: 1\nconnections: { work-github: {} }\npermissions: { read: allow, " +
+			"write: allow, outward: allow, high_risk: allow, unknown: allow, " + tools + " }\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := policy.Compile(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	pinned := func(hash []byte) string {
+		return "services: { work-github: { tools: { get_me: \"" + manifest.ToolHashString(hash) + "\" } } }"
+	}
+	listed, other := toolHash(t, vendorTools[0]), bytes.Repeat([]byte{7}, 32)
+	write := []string{core.ScopeOpsRead, core.ScopeOpsWrite}
+	for name, c := range map[string]struct {
+		then   string
+		scopes []string
+		code   problem.Code // "": the tool is called
+		detail string
+	}{
+		"nothing changed":               {then: "tool_definitions: any", scopes: write},
+		"pinned definitions only":       {then: "tool_definitions: pinned", scopes: write, code: problem.PolicyDenied, detail: "needs an approval now"},
+		"no longer a read":              {then: "tool_definitions: pinned", scopes: write[:1], code: problem.InsufficientScope},
+		"pinned on what the call found": {then: pinned(listed), scopes: write},
+		"pinned on another definition":  {then: pinned(other), scopes: write, code: problem.DefinitionChanged},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			src := cachedPolicy{policy.NewStaticSource(), policy.NewStaticSource()}
+			src.Set(w.wsp, compile("tool_definitions: any"))
+			src.latest.Set(w.wsp, compile("tool_definitions: any"))
+			eng := policy.NewEngine(src)
+			w.policy.Func = func(d core.Descriptor, dc core.DecisionContext) core.Decision {
+				return eng.Decide(context.Background(), d, dc)
+			}
+			w.p = w.with(func(c *pipeline.Config) {
+				c.RawConnections, c.RawClassifier, c.Patterns, c.MCPServers, c.Pins = w.cat, w.rt, eng, w.rt, eng
+				c.Stands = func(_ context.Context, d core.Descriptor) (core.Principal, error) { // as the tokens service asks for a scope
+					if scope := map[string]string{"read": core.ScopeOpsRead, "write": core.ScopeOpsWrite}[d.Op.Kind]; !d.Principal.HasScope(scope) {
+						return core.Principal{}, kelso.New(problem.InsufficientScope, scope)
+					}
+					return d.Principal, nil
+				}
+			})
+			sent := w.mcpServer(`{"result":{"content":[]}}`)
+			answer := w.router.Func
+			w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+				if req.Exec.GetMcp().GetTool() == manifest.ToolsList {
+					src.latest.Set(w.wsp, compile(c.then))
+				}
+				return answer(req)
+			}
+			_, err := w.callTool("get_me", `{}`, c.scopes...)
+			var tools []string
+			for _, m := range *sent {
+				tools = append(tools, m.GetTool())
+			}
+			if c.code == "" {
+				if err != nil || len(tools) != 2 || !bytes.Equal((*sent)[1].GetToolDefinitionHash(), listed) {
+					t.Fatalf("%v, the broker got %v", err, tools)
+				}
+				return
+			}
+			if kelso.CodeOf(err) != c.code || !strings.Contains(err.Error(), c.detail) {
+				t.Errorf("%v, want %s", err, c.code)
+			}
+			if len(tools) != 1 || tools[0] != manifest.ToolsList {
+				t.Errorf("the broker got %v, want the listing only", tools)
+			}
+		})
 	}
 }
 

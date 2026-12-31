@@ -25,7 +25,7 @@ func TestSettingsNamer(t *testing.T) {
 		{[]string{"services", "github", "unknown"}, "allow", "github · Requests kelso doesn't recognise", "Follow the permissions"},
 		{[]string{"unknown"}, "reads", "Requests kelso doesn't recognise", "Only reads"},
 		{[]string{"marked"}, "follow", "Marked actions", "Follow their permission"},
-		{[]string{"services", "github", "tool_definitions"}, "any", "github · A service's own tools", "Also when they changed"},
+		{[]string{"services", "github", "tool_definitions"}, "any", "github · A service's own tools", "Any definition, reviewed or not"},
 		{[]string{"services", "github", "tools", "draft_message"}, "sha256:00", "", ""},
 		{[]string{"write"}, "sometimes", "Write", ""},
 	} {

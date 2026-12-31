@@ -39,7 +39,7 @@ var settingWords = map[string]settingText{
 			"marked": {MarkedOwnChoice: "Need their own choice", MarkedFollow: "Follow their permission"},
 			"unknown": {UnknownDeny: "Forbidden", UnknownReads: "Only reads", UnknownReadsAsk: "Reads, and ask for changes",
 				UnknownAllow: "Follow the permissions"},
-			"tool_definitions": {ToolDefinitionsPinned: "Only as reviewed", ToolDefinitionsAny: "Also when they changed"},
+			"tool_definitions": {ToolDefinitionsPinned: "Only as reviewed", ToolDefinitionsAny: "Any definition, reviewed or not"},
 		},
 	},
 }

@@ -96,7 +96,7 @@ func loosens(prev, next gen.PermissionSettings) []string {
 		out = append(out, "permissions.unknown is looser")
 	}
 	if is.tools == "any" && was.tools != "any" {
-		out = append(out, "permissions.tool_definitions lets tools run on any definition")
+		out = append(out, "permissions.tool_definitions lets tools run on any definition, reviewed or not")
 	}
 	if next.Services != nil {
 		for label, s := range *next.Services {

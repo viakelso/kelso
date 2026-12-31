@@ -970,7 +970,7 @@ func TestPersonalPinsByOwner(t *testing.T) {
 		if err := try(); code(err) != problem.PersonalConnection {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if pins, _, err := NewEngine(e.s).Pins(ctx, e.ta, mine); err != nil || len(pins) != 0 {
+		if pins, _, err := NewEngine(e.s).Pins(ctx, e.ta, mine, false); err != nil || len(pins) != 0 {
 			t.Fatalf("%s pinned a tool on B's connection: %v %v", name, pins, err)
 		}
 	}
@@ -980,7 +980,7 @@ func TestPersonalPinsByOwner(t *testing.T) {
 	if err := pin(core.WithStepUp(ctx), core.PrincipalID(e.bob), true); err != nil {
 		t.Fatalf("B pins on B's connection: %v", err)
 	}
-	if pins, _, err := NewEngine(e.s).Pins(ctx, e.ta, mine); err != nil || len(pins["draft_message"]) != 32 {
+	if pins, _, err := NewEngine(e.s).Pins(ctx, e.ta, mine, false); err != nil || len(pins["draft_message"]) != 32 {
 		t.Fatalf("the pin: %v %v", pins, err)
 	}
 }

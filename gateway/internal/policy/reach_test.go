@@ -131,7 +131,7 @@ func TestReachIsALoosening(t *testing.T) {
 	}
 	added := mustDoc(t, "connections: { github-org: {}, new: {} }\npermissions: { shortcut: full-access, marked: follow, tool_definitions: any }\n")
 	rs := WideningReasons(mustDoc(t, "connections: { github-org: {} }\npermissions: { shortcut: full-access, marked: follow, tool_definitions: any }\n"), added)
-	for _, want := range []string{"permissions for new: marked actions follow their categories", "permissions for new: tools run on any definition"} {
+	for _, want := range []string{"permissions for new: marked actions follow their categories", "permissions for new: tools run on any definition, reviewed or not"} {
 		if !slices.Contains(rs, want) {
 			t.Errorf("a new connection: %q", rs)
 		}

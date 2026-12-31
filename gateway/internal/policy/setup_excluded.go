@@ -44,7 +44,7 @@ func SetupExcludedReasons(prev, next *Document) []string {
 			out = append(out, fmt.Sprintf("permissions for %s: the protection against steering is off", l))
 		}
 	}
-	anyTool, anyChange := "%s: tools run on any definition", "%s: changes kelso doesn't recognise run without a person"
+	anyTool, anyChange := "%s: tools run on any definition, reviewed or not", "%s: changes kelso doesn't recognise run without a person"
 	if np.toolDefinitions("") == ToolDefinitionsAny && pp.toolDefinitions("") != ToolDefinitionsAny {
 		out = append(out, fmt.Sprintf(anyTool, "permissions"))
 	}

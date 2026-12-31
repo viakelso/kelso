@@ -291,6 +291,8 @@ type run struct {
 	stages  []core.StageID   // the call's staged files, once Describe resolved them
 	raw     *core.RawRequest // A raw call's request (raw.go)
 	mcp     *core.MCPCall    // 2r: a vendor tool call (mcp.go)
+	// mcpServer is the manifest whose tool patterns classified the call's tool.
+	mcpServer *manifest.Manifest
 	// shape, when set, turns the runtime's output into what is screened, and wrap the screened output into the
 	// caller's: a tool listing screens the definitions alone and adds kelso's hashes and pin states after (mcp.go).
 	shape, wrap func(json.RawMessage) (json.RawMessage, error)
@@ -884,6 +886,16 @@ func (r *run) judge(ctx context.Context) error {
 	d.Principal, d.Now = now, r.p.cfg.Clock.Now()
 	if d.Connection, err = r.p.connectionNow(ctx, d); err != nil {
 		return err
+	}
+	if d.Tier == core.TierMCP {
+		// What counts as a known tool may have changed too, while the call listed the tools. The access is asked again, as
+		// another class may need another scope.
+		if d, err = r.toolNow(ctx, d); err != nil {
+			return err
+		}
+		if d.Principal, err = r.p.cfg.Stands(ctx, d); err != nil {
+			return err
+		}
 	}
 	dec := r.p.cfg.Policy.Decide(ctx, d, core.DecisionContext{Latest: true, KeepTaint: true})
 	switch ask := dec.Outcome == core.OutcomeAsk || dec.Outcome == core.OutcomeAskJudge; {
