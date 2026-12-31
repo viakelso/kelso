@@ -86,11 +86,15 @@ func AskedOf(asked, granted []string) []string {
 		return slices.Clone(granted)
 	}
 	names := scopeSet(asked)
+	notAsked := func(n string) bool {
+		if n == identityScopes["email"] && names["email"] || n == identityScopes["profile"] && names["profile"] {
+			return false
+		}
+		return !names[n]
+	}
 	out := []string{}
 	for _, g := range granted {
-		if !slices.ContainsFunc(strings.Split(g, ","), func(n string) bool {
-			return !names[n] && !(names["email"] && n == identityScopes["email"]) && !(names["profile"] && n == identityScopes["profile"])
-		}) {
+		if !slices.ContainsFunc(strings.Split(g, ","), notAsked) {
 			out = append(out, g)
 		}
 	}
