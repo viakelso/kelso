@@ -1610,7 +1610,7 @@ func TestBudgetShareReports(t *testing.T) {
 type rateKeys map[string]ratekey.Key
 
 func (k rateKeys) Of(_ context.Context, con string) ratekey.Key { return k[con] }
-func (rateKeys) StreamApp(string, string)                       {}
+func (rateKeys) StreamApp(string, ratekey.Token, string)        {}
 
 // Connections with one key share a budget from their first poll, without a stream, and the gateway hears of it. One that
 // has only a place, as its app isn't known, keeps its own.

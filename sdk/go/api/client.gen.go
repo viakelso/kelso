@@ -2912,8 +2912,8 @@ type ClientInterface interface {
 	// The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 	// source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 	// (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-	// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-	// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+	// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+	// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 	// max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 	// workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 	//
@@ -2931,8 +2931,8 @@ type ClientInterface interface {
 	// The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 	// source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 	// (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-	// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-	// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+	// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+	// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 	// max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 	// workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 	//
@@ -8743,8 +8743,8 @@ func (c *Client) ListWatches(ctx context.Context, params *ListWatchesParams, req
 // The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 // source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 // (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 // max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 // workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 //
@@ -8772,8 +8772,8 @@ func (c *Client) CreateWatchWithBody(ctx context.Context, params *CreateWatchPar
 // The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 // source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 // (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 // max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 // workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 //
@@ -22299,8 +22299,8 @@ type ClientWithResponsesInterface interface {
 	// The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 	// source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 	// (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-	// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-	// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+	// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+	// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 	// max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 	// workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 	//
@@ -22318,8 +22318,8 @@ type ClientWithResponsesInterface interface {
 	// The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 	// source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 	// (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-	// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-	// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+	// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+	// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 	// max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 	// workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 	//
@@ -37428,8 +37428,8 @@ func (c *ClientWithResponses) ListWatchesWithResponse(ctx context.Context, param
 // The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 // source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 // (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 // max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 // workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 //
@@ -37453,8 +37453,8 @@ func (c *ClientWithResponses) CreateWatchWithBodyWithResponse(ctx context.Contex
 // The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 // source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 // (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 // max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 // workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 //

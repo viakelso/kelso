@@ -27,7 +27,7 @@ type Keys struct {
 
 	mu   sync.Mutex
 	apps map[string]signIn // connection → the app its credential was made with
-	told map[string]string // connection → the app its stream named
+	told map[string]named  // connection → the app its stream named
 }
 
 type signIn struct {
@@ -35,16 +35,43 @@ type signIn struct {
 	app         string
 }
 
-// New returns the keys of st's connections.
-func New(st *state.State) *Keys {
-	return &Keys{st: st, apps: map[string]signIn{}, told: map[string]string{}}
+// Token is the stored credential a stream connected with: its slot and store.CredentialMeta.Fingerprint.
+type Token struct {
+	Slot        string
+	Fingerprint [32]byte
 }
 
-// StreamApp notes the app that a connection's stream named.
-func (k *Keys) StreamApp(con, app string) {
+// named is the app a stream named.
+type named struct {
+	app  string
+	by   Token  // the stream's token, which the app belongs to
+	kind string // of the credential the connection's calls carried then
+}
+
+// New returns the keys of st's connections.
+func New(st *state.State) *Keys {
+	return &Keys{st: st, apps: map[string]signIn{}, told: map[string]named{}}
+}
+
+// StreamApp notes the app that a connection's stream named when it connected with the token by. It holds as long as that
+// token is stored: only another one makes the stream name an app again.
+func (k *Keys) StreamApp(con string, by Token, app string) {
+	meta, _ := k.credential(con, brokerlocal.SlotDefault)
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.told[con] = app
+	k.told[con] = named{app: app, by: by, kind: meta.Kind}
+}
+
+func (k *Keys) credential(con, slot string) (store.CredentialMeta, bool) {
+	var meta store.CredentialMeta
+	var ok bool
+	if err := k.st.Store().View(func(tx *store.Tx) (err error) {
+		meta, ok, err = tx.CredentialMeta(con, slot)
+		return err
+	}); err != nil {
+		return store.CredentialMeta{}, false
+	}
+	return meta, ok
 }
 
 // Of returns the key of a connection.
@@ -75,18 +102,17 @@ func (k *Keys) Of(ctx context.Context, con string) Key {
 // sign-in, else what the connection's stream named, else "". The sign-in's is in the sealed credential, so it is read once
 // for each stored credential.
 func (k *Keys) app(ctx context.Context, con string) string {
-	var meta store.CredentialMeta
-	var ok bool
-	if err := k.st.Store().View(func(tx *store.Tx) (err error) {
-		meta, ok, err = tx.CredentialMeta(con, brokerlocal.SlotDefault)
-		return err
-	}); err != nil {
-		ok = false
-	}
+	meta, ok := k.credential(con, brokerlocal.SlotDefault)
 	k.mu.Lock()
 	seen, have := k.apps[con]
-	told := k.told[con]
+	stream := k.told[con]
 	k.mu.Unlock()
+	told := ""
+	if stream.app != "" && stream.kind == meta.Kind {
+		if now, ok := k.credential(con, stream.by.Slot); ok && now.Fingerprint == stream.by.Fingerprint {
+			told = stream.app
+		}
+	}
 	if !ok || meta.Kind != store.KindOAuth2 {
 		return told
 	}
