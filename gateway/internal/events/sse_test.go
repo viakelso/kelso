@@ -659,6 +659,35 @@ func TestASlowSourceHoldsUpOnlyWhatComesAfterIt(t *testing.T) {
 	})
 }
 
+// A stream whose policy refused all that one preparation could hold goes on at once: what comes after it must not wait for the
+// next check of the access.
+func TestAStreamGoesOnPastWhatIsRefused(t *testing.T) {
+	refused, quick := newSource(), newSource()
+	w := newWorld(t, func(cfg *events.QueueConfig) {
+		pol := &denyPolicy{}
+		pol.set(refused, true)
+		cfg.Recheck, cfg.Delivery = time.Minute, pol
+		cfg.Limits.MaxPageBytes = 1 // a preparation holds one event
+	})
+	sub := w.create(w.appX, core.SubscriptionRequest{}).ID
+	want := w.event(quick, "3", "v1", "a", core.TaintNone)
+	w.enqueue(sub, w.event(refused, "1", "v1", "a", core.TaintNone), w.event(refused, "2", "v1", "a", core.TaintNone), want)
+	s, err := w.q.Stream(w.ctx, w.appX, sub, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx, cancel := context.WithTimeout(w.ctx, 20*time.Second)
+	defer cancel()
+	d, err := s.Next(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := deliveryIDs(t, []core.Delivery{d}); !slices.Equal(ids, fmtIDs(want)) {
+		t.Fatalf("handed out %v, want %v", ids, fmtIDs(want))
+	}
+}
+
 func rawStrings(evs []json.RawMessage) []string {
 	out := make([]string, len(evs))
 	for i, ev := range evs {
