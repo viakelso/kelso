@@ -53,6 +53,17 @@ func TestMCPToolsPinAndCall(t *testing.T) {
 	}
 	h.g.MCPToolLists[conID] = l
 
+	// So is one whose tools are closed; the JSON has it as it is, without a note.
+	yes := true
+	h.g.MCPToolLists[conID] = gen.MCPToolList{Connection: l.Connection, Tools: l.Tools, Servers: []gen.MCPServerListed{{Url: l.Servers[0].Url, Closed: &yes}}}
+	if r = h.run("mcp", "tools", "github", "--plain"); r.code != 0 || !strings.Contains(r.err, "The tools of the server are closed") || !strings.Contains(r.out, "get_issue") {
+		t.Fatalf("closed tools: %d %s %s", r.code, r.out, r.err)
+	}
+	if r = h.run("mcp", "tools", "github", "--json"); r.code != 0 || strings.Contains(r.err, "are closed") || !strings.Contains(r.out, `"closed"`) {
+		t.Fatalf("closed tools as JSON: %d %s %s", r.code, r.out, r.err)
+	}
+	h.g.MCPToolLists[conID] = l
+
 	// One left out by the limits of the whole list says so in words, before "all" are pinned too.
 	late, slow := gen.ServerTimeout, h.g.MCPToolLists[conID]
 	slow.Servers = append(slices.Clone(l.Servers), gen.MCPServerListed{Id: &id, Url: "https://files.example.com/mcp", Error: &down, Reason: &late})
@@ -103,13 +114,15 @@ func TestMCPToolsPinAndCall(t *testing.T) {
 }
 
 // The pin-all step after a stored credential pins the definitions it showed: a tool the server changes between that
-// listing and the confirmation is not pinned on its new definition.
+// listing and the confirmation is not pinned on its new definition. That the tools are closed is said before.
 func TestCredentialPinToolsPinsTheShownDefinitions(t *testing.T) {
 	h := newHarness(t)
 	h.loginAdmin()
 	withConnection(h.g)
 	h.g.Connections[0].Label = "work"
 	mcpToolsFixture(h)
+	yes := true
+	h.g.MCPToolLists[conID].Servers[0].Closed = &yes
 	h.g.StepUpAfter = 1
 	b := newBroker(t, h.g)
 	h.g.SealTarget = b.target
@@ -122,6 +135,9 @@ func TestCredentialPinToolsPinsTheShownDefinitions(t *testing.T) {
 	r := h.runIn(canary.New("credential")+"\n", "connections", "credential", conID, "--sas", sasFor(t, b), "--pin-tools")
 	if r.code != 0 || len(h.g.Perms.Puts) == 0 {
 		t.Fatalf("credential --pin-tools: %d %s %s", r.code, r.out, r.err)
+	}
+	if !strings.Contains(r.err, "are closed") {
+		t.Errorf("the offer doesn't say that the tools are closed: %s", r.err)
 	}
 	tools := (*h.g.Perms.Puts[len(h.g.Perms.Puts)-1].Services)[conID].Tools
 	if tools == nil || (*tools)["rotate_deploy_keys"] != "sha256:"+strings.Repeat("c", 64) {

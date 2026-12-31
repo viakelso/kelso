@@ -131,7 +131,7 @@ func (o Op) ToolFits(rt Route, tools []json.RawMessage, args json.RawMessage) er
 	}
 	for _, f := range sortedKeys(rt.Tool.Returns) {
 		out := schemaWalk{root: tool.Out, steps: maxSchemaSteps}
-		if !out.has(tool.Out, strings.Split(strings.ReplaceAll(f, "[*]", ".[*]"), "."), rt.Tool.Returns[f]) {
+		if out.finds(tool.Out, strings.Split(strings.ReplaceAll(f, "[*]", ".[*]"), "."), rt.Tool.Returns[f]) != declared {
 			return misfit("its answer no longer has %s (%s)", f, rt.Tool.Returns[f])
 		}
 	}
@@ -196,27 +196,83 @@ func hasType(m map[string]any, t string) bool {
 	return is(m["type"]) || slices.ContainsFunc(l, is)
 }
 
-// has reports whether an answer of schema s can hold the field at path with type t. "[*]" stands for the elements of a list.
-func (w *schemaWalk) has(s any, path []string, t string) bool {
+// found is what a schema says about a field: nothing, that it can be there with the type asked for, or that it can't. Of
+// schemas that hold together the greatest applies.
+type found int
+
+const (
+	absent found = iota
+	declared
+	excluded
+)
+
+// finds returns what schema s says about the field at path with type t. "[*]" stands for the elements of a list. A schema that
+// can't be read excludes the field.
+func (w *schemaWalk) finds(s any, path []string, t string) found {
+	if s == true {
+		return absent
+	}
 	m, ref, ok := w.open(s)
 	if !ok {
-		return false
+		return excluded
 	}
-	switch {
-	case len(path) == 0:
-		if hasType(m, t) {
-			return true
+	f := w.itself(m, path, t)
+	for _, part := range append(ref, branches(m, "allOf")...) {
+		if f == excluded {
+			return f
 		}
-	case path[0] == "[*]":
-		if w.has(m["items"], path[1:], t) {
-			return true
-		}
-	default:
-		if p, _ := m["properties"].(map[string]any); p[path[0]] != nil && w.has(p[path[0]], path[1:], t) {
-			return true
-		}
+		f = max(f, w.finds(part, path, t))
 	}
-	return slices.ContainsFunc(append(ref, branches(m, "anyOf", "oneOf", "allOf")...), func(b any) bool { return w.has(b, path, t) })
+	for _, kw := range []string{"anyOf", "oneOf"} {
+		parts := branches(m, kw)
+		if len(parts) == 0 {
+			continue
+		}
+		best := excluded // one part is enough, so the best of them applies
+		for _, part := range parts {
+			if x := w.finds(part, path, t); x == declared {
+				best = declared
+				break
+			} else if x == absent {
+				best = absent
+			}
+		}
+		f = max(f, best)
+	}
+	return f
+}
+
+// itself is finds for m without its reference and combinations.
+func (w *schemaWalk) itself(m map[string]any, path []string, t string) found {
+	if len(path) == 0 {
+		switch {
+		case hasType(m, t):
+			return declared
+		case m["type"] == nil, t == "integer" && hasType(m, "number"):
+			return absent
+		}
+		return excluded
+	}
+	key, holder := path[0], "object"
+	if key == "[*]" {
+		key, holder = "items", "array"
+	}
+	if m["type"] != nil && !hasType(m, holder) {
+		return excluded
+	}
+	if holder == "array" {
+		if hasKey(m, key) {
+			return w.finds(m[key], path[1:], t)
+		}
+		return absent
+	}
+	if props, _ := m["properties"].(map[string]any); hasKey(props, key) {
+		return w.finds(props[key], path[1:], t)
+	}
+	if rest, ok := m["additionalProperties"]; ok && w.finds(rest, path[1:], t) == excluded {
+		return excluded
+	}
+	return absent
 }
 
 // takes reports whether schema s describes the value v: s allows it, and every member of an object in v is declared somewhere in

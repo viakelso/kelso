@@ -102,16 +102,17 @@ func (e *capEnv) ways(t *testing.T) string {
 }
 
 // The reads of an operation take its way, whichever that is: its preview's, screened like any, and its check before the write.
-// Each is a read of the read op under a grant and an entry of its own, and counts towards the service's limit.
+// Each is a read of the read op under a grant and an entry of its own, and counts towards the service's limit as often as the
+// broker sent it.
 func TestReadsTakeTheOpsWay(t *testing.T) {
 	for name, c := range map[string]struct {
 		early   bool
 		want    string
 		preview string
-		counted int
+		counted int64
 	}{
 		"by the API":  {true, "demo.page.get@1 http, demo.page.get@1 http, demo.page.set@1 http", "now api", 0},
-		"by the tool": {false, "demo.page.get@1 mcp, demo.page.get@1 mcp, demo.page.set@1 mcp", "now screened", 3},
+		"by the tool": {false, "demo.page.get@1 mcp, demo.page.get@1 mcp, demo.page.set@1 mcp", "now screened", 5},
 	} {
 		at := ruleStart
 		if c.early {
@@ -119,6 +120,14 @@ func TestReadsTakeTheOpsWay(t *testing.T) {
 		}
 		log, sink := &usageLog{}, &auditSink{}
 		e := toolReadEnv(t, testkit.NewClock(at), log, sink)
+		once := e.router.Func
+		e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+			res, err := once(req)
+			if call := req.Exec.GetMcp(); call != nil && call.GetEgress() == manifest.KindRead {
+				sentTimes(res.Result, 2) // after a renewed sign-in
+			}
+			return res, err
+		}
 		ctx := context.Background()
 		def, op, err := e.cat.Resolve(ctx, principal, e.conn, "demo.page.set", 0)
 		if err != nil {
@@ -134,8 +143,12 @@ func TestReadsTakeTheOpsWay(t *testing.T) {
 		if got := e.ways(t); got != c.want {
 			t.Errorf("%s: sent %s", name, got)
 		}
-		if len(log.counted) != c.counted {
-			t.Errorf("%s: %d counted", name, len(log.counted))
+		var counted int64
+		for _, u := range log.counted {
+			counted += u.Weight
+		}
+		if counted != c.counted {
+			t.Errorf("%s: %d counted", name, counted)
 		}
 		reads := 0
 		for _, a := range sink.all() {
