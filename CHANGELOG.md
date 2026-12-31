@@ -241,6 +241,12 @@ This will be the first public release. **There is no upgrade path from an instal
   for it any more; a broker on another host is still approved in the admin page with the code its join printed.
 - File links are bound to the access that made them. That holds for all links ten minutes after the last older gateway
   stopped.
+- The installer asks whether connections added in the browser may also change things. Yes lets new connections write,
+  upload files, send requests kelso doesn't recognise and use the services' own tools, within your permission settings.
+  No, no answer and an unattended install keep them read-only, as before. `kelso-broker join --allow-changes` is the same
+  choice for a broker on another host. Connections that exist stay as they are.
+- A connection added in the admin, except a read-only one, now asks its broker for raw requests and the service's own
+  tools too. It gets them only where the broker's host has allowed that for new connections.
 - Install with Docker Compose or as binaries with systemd; limits, retention, request and response sizes are settings.
 - A Postgres on another host must present a verified certificate (`sslmode=verify-full`), unless
   `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS=true` says the network is private.

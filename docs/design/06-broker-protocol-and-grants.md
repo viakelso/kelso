@@ -619,7 +619,7 @@ operator can widen it**. Widening it remotely, with evidence from approvers, com
 | State | Content | Initial source |
 |---|---|---|
 | Trust bundle | pinned gateway keyset (grant keys), broker CA, `gateway_identity` (the `gid`, formerly `gateway_spki`) | the join token carries its hash |
-| Broker settings | the **creation cap** for connections created over the tunnel, broker-wide rate cap | `kelso-broker join` writes the defaults; the local operator changes them |
+| Broker settings | the **creation cap** for connections created over the tunnel, broker-wide rate cap | `kelso-broker join` writes the defaults (`--allow-changes`: a wider cap); the local operator changes them |
 | Manifests | connector manifests by `id@version` and digest | first-party manifests are compiled into the signed broker binary (embedded from `api/manifests/<id>/v<major>.yaml`, [09](09-connectors.md#manifest)); installing third-party manifests locally, with their signature checked, is planned |
 | Connection records | connector and major version, the **resolved fence**, the config values that shape it, slots, the **account pin**, scope (shared or personal), owner, ceiling | the gateway or the local operator, per the table below |
 | Host's list | the products of a host that serves several, and their apps ([40](40-oauth-app-use.md#the-hosts-list)) | empty; the local operator |
@@ -704,7 +704,14 @@ both per connection and **unique per broker**:
   `raw: deny`, `mcp: deny`, with the default rates. A new account the gateway connects over the tunnel therefore starts
   read-only, and writes need `kelso-broker ceiling apply` on the broker host. The installer offers that step for the
   first connection ([16](16-operations.md#install)). An operator who trusts the gateway for new connections can raise
-  the cap.
+  the cap: `kelso-broker join --allow-changes`, which the installer passes only after a yes typed at its terminal, sets
+  `access: read_write`, `raw: allow`, `mcp: allow` and `files: allow` and keeps the cap's other fields.
+  `files` follows once the broker has met its gateway, which has to know the field, with the limit of 25 MiB if the cap
+  has none. Settings applied in between, even the same ones, are the operator's last word: then nothing more opens,
+  whatever another join does meanwhile. `kelso-broker settings apply` sets any of them later. A join without the flag
+  leaves the cap as it is. `pool setup` refuses the flag: each store of a pool has its own settings. A cap holds for
+  connections made after it: ceilings and locks that exist don't change. For a new connection that isn't read-only the
+  gateway proposes the first three, so the cap decides; it doesn't ask for uploads yet.
 
 Together, a compromised gateway can't widen what an already connected account may do. It can still connect a **new**
 account up to the cap, which needs the user to complete a consent flow for an account no connection holds yet.

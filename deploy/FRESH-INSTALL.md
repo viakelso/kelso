@@ -303,8 +303,9 @@ Create a connection in the admin, or on the broker host so its credential never 
 `kelso-broker connection add --connector <id> --label <label>`, then `kelso-broker credential set` (or `kelso-broker
 oauth start`). OAuth apps of the services need `https://kelso.example.ts.net/oauth/callback` as a redirect URI.
 
-**The ceiling.** Without `--ceiling`, `connection add` gives the broker's creation cap, which is **read only**
-(`access: read`). The admin can only narrow a ceiling; widening, e.g. to `read_write`, is done on the broker host,
+**The ceiling.** Without `--ceiling`, `connection add` on the host gives a **read only** ceiling (`access: read`). So
+does the admin, unless this host allowed changes for new connections (the installer's question, not asked with
+`--answers-from-stdin`). The admin can only narrow a ceiling; widening, e.g. to `read_write`, is done on the broker host,
 with the JSON on standard input:
 
 ```sh

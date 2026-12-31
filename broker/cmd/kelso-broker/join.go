@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +36,9 @@ type joinArgs struct {
 	// RegisterOnly ends the join once the gateway holds this broker as waiting; a later join with the same arguments
 	// resumes it. See registration for what it prints.
 	RegisterOnly bool
+	// AllowChanges raises the creation cap (allowChanges) once the broker has joined. Without it a join leaves the cap
+	// as it is: the default, or what this host set before.
+	AllowChanges bool
 }
 
 // registration is what join --register-only prints, as one line of JSON: the broker as the gateway knows it now.
@@ -199,21 +203,24 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 	}
 	cfg.BrokerID, cfg.Workspace, cfg.Group = res.BrokerID, res.Workspace, res.Group
 	cfg.GatewayIdentity = gatewayid.Fingerprint(res.GID)
+	save := func() error {
+		if err := writeFileAtomic(filepath.Join(dir, certFile), res.Certificate, 0o600); err != nil {
+			return err
+		}
+		return cfg.save(dir)
+	}
 	if in.Pool {
 		cfg.Workspace, cfg.Group = "", "" // each store has its own
 		if err := initPool(ctx, dir, id, opts, res.TrustBundle); err != nil {
 			return err
 		}
-	} else if err := initBroker(ctx, dir, cfg, id, opts.log, res); err != nil {
+		if err := save(); err != nil {
+			return err
+		}
+	} else if err := initBroker(ctx, dir, cfg, id, opts.log, res, in.AllowChanges, save); err != nil {
 		return err
 	} else {
 		printJoinedApprovers(stdout, res)
-	}
-	if err := writeFileAtomic(filepath.Join(dir, certFile), res.Certificate, 0o600); err != nil {
-		return err
-	}
-	if err := cfg.save(dir); err != nil {
-		return err
 	}
 	_ = os.Remove(filepath.Join(dir, pendingJoinFile))
 	if in.Pool {
@@ -224,11 +231,12 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 	return nil
 }
 
-func initBroker(ctx context.Context, dir string, cfg *config, id *tunnel.Identity, log *slog.Logger, res *tunnel.Joined) error {
+func initBroker(ctx context.Context, dir string, cfg *config, id *tunnel.Identity, log *slog.Logger, res *tunnel.Joined, changes bool,
+	save func() error) error {
 	if cfg.Group == "" {
 		return errors.New("the gateway sent no broker group in the group configuration")
 	}
-	return initStore(ctx, dir, cfg, id, log, res.TrustBundle, res.Approvers)
+	return initStore(ctx, dir, cfg, id, log, res.TrustBundle, res.Approvers, changes, save)
 }
 
 // pendingJoinFile holds the join token of a join that has not finished: the gateway binds a token to the first
@@ -327,9 +335,10 @@ func loadOrCreateIdentity(path string) (*tunnel.Identity, error) {
 	return id, id.Save(path)
 }
 
-// initStore creates the keyring and the store and pins the trust bundle.
+// initStore creates the keyring and the store, pins the trust bundle and, with changes, raises the creation cap. save
+// writes cfg while the store is still locked.
 func initStore(ctx context.Context, dir string, cfg *config, id *tunnel.Identity, log *slog.Logger, trustBundle []byte,
-	approvers *brokerlocal.ApproverSet) error {
+	approvers *brokerlocal.ApproverSet, changes bool, save func() error) error {
 	kp := filepath.Join(dir, keyringFile)
 	if _, err := os.Stat(kp); errors.Is(err, os.ErrNotExist) {
 		if err := localfile.Create(kp); err != nil {
@@ -348,6 +357,11 @@ func initStore(ctx context.Context, dir string, cfg *config, id *tunnel.Identity
 		return fmt.Errorf("store: %w", err)
 	}
 	defer func() { _ = st.Close() }()
+	// What a join before this one left for the first Welcome is still to be done, unless the operator took it back while
+	// this one waited for its approval: it counts as it is under the lock.
+	if prev, err := loadConfig(dir); err == nil {
+		cfg.FilesCapPending, cfg.AllowChangesCap = prev.FilesCapPending, prev.AllowChangesCap
+	}
 	out, err := outbound.New(outbound.Config{Dialer: &netguard.Dialer{}}, st)
 	if err != nil {
 		return err
@@ -380,7 +394,40 @@ func initStore(ctx context.Context, dir string, cfg *config, id *tunnel.Identity
 	if _, err := s.PinApprovers(set); err != nil {
 		return err
 	}
-	return nil
+	if !changes {
+		return save()
+	}
+	// A cap with file fields can't be edited before the gateway's Welcome (state.LocalEditSettings): it waits whole.
+	if _, err := s.LocalEditSettings(ctx, func(st *brokerlocal.BrokerSettings) bool {
+		return !brokerlocal.HasFileFields(st.CreationCap) && allowChanges(st)
+	}); err != nil {
+		return fmt.Errorf("the creation cap: %w", err)
+	}
+	left, err := s.Settings()
+	if err != nil {
+		return err
+	}
+	if cfg.AllowChangesCap, err = settingsDigest(left); err != nil {
+		return err
+	}
+	return save()
+}
+
+func settingsDigest(st brokerlocal.BrokerSettings) (string, error) {
+	d, err := brokerlocal.SettingsDigest(st)
+	return hex.EncodeToString(d.SHA256[:]), err
+}
+
+// allowChanges lets connections created over the tunnel from now on change things, send requests kelso doesn't
+// recognise and use the services' own tools; uploads follow at the Welcome (writeJoinFilesCap). The cap's other fields
+// stay as this host set them, and so do the connections that exist.
+func allowChanges(st *brokerlocal.BrokerSettings) bool {
+	c := &st.CreationCap
+	if c.Access == brokerlocal.AccessReadWrite && c.Raw == brokerlocal.TierAllow && c.MCP == brokerlocal.TierAllow {
+		return false
+	}
+	c.Access, c.Raw, c.MCP = brokerlocal.AccessReadWrite, brokerlocal.TierAllow, brokerlocal.TierAllow
+	return true
 }
 
 // printJoinedApprovers says which owner passkeys the join pinned.

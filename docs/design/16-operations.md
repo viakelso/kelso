@@ -50,6 +50,12 @@ The script is short and readable, and is published with its own signature. It:
    owners' passkeys when it joins ([26](26-owner-confirmed-connections.md#3-pinned-approvers)). Nobody types a code:
    the installer started this broker and has its SAS first hand, and host access is the root of trust already. Every
    other broker is approved in the admin page.
+
+   Before it prints the enrol code, it asks one question: may connections added in the browser also change things? Yes
+   joins with `--allow-changes`, which raises the broker's creation cap
+   ([06](06-broker-protocol-and-grants.md#account-pin-and-the-account-index)). Only a yes typed at a terminal counts. An
+   empty or unclear answer, `--answers-from-stdin` and an install without a terminal keep the cap read-only, with raw
+   requests and the services' own tools shut. An upgrade doesn't ask and changes nothing.
 5. Prints the URL to finish setup in the browser: enrol a passkey. Right after enrolment the owner's Home leads to
    **Account, Recovery key**: the page generates the recovery key (X25519) in the browser with WebCrypto, shows it
    once with Copy and Download (a file that says what the key is and how to restore with it), and only after "I
