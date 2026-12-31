@@ -589,6 +589,9 @@ type Querier interface {
 	// Tenancy and identity basics (11 Tables: workspaces, users, roles, role_bindings). Every query filters by workspace_id
 	// explicitly; row-level security is the second line of defence (11 Workspace isolation).
 	CreateWorkspace(ctx context.Context, workspaceID string, name string, slug string) (Workspace, error)
+	CredentialOrders(ctx context.Context, workspaceID string) ([]CredentialOrdersRow, error)
+	// An order never gets lower.
+	CredentialOrdersPut(ctx context.Context, arg CredentialOrdersPutParams) error
 	// The workspace set for this transaction by WithWorkspace ('' when unset). Owned by Block 0.
 	CurrentWorkspace(ctx context.Context) (string, error)
 	DeadLetterExpire(ctx context.Context, workspaceID string, now time.Time) (int64, error)
@@ -1272,6 +1275,14 @@ type Querier interface {
 	// The live staged bytes the workspace's quota counts: each stage what it holds so far, and at least @min_charge (one
 	// chunk), so the quota bounds the number of open stages as well as their bytes.
 	StageUsage(ctx context.Context, minCharge int64, workspaceID string, now time.Time) (int64, error)
+	StoreHighest(ctx context.Context, highest int64, workspaceID string) error
+	// No row when a newer connection of the pool gave one already.
+	StorePermit(ctx context.Context, permit []byte, epoch int64, workspaceID string) (int64, error)
+	// What a broker pool's store and the gateway know of each other (37 Before a store is used). Whoever reads or writes orders holds
+	// the lock on the store's row, so that a permit is never given for less than what is known.
+	StoreStandingAdd(ctx context.Context, workspaceID string, brokerID string, ordinary bool) error
+	StoreStandingGet(ctx context.Context, workspaceID string) ([]StoreStanding, error)
+	StoreStandingLock(ctx context.Context, workspaceID string) ([]StoreStanding, error)
 	// A new SSE stream replaces the open one: its epoch is the new value.
 	SubBumpStream(ctx context.Context, workspaceID string, iD string) (int64, error)
 	SubCountOwner(ctx context.Context, workspaceID string, rootPrincipalID string, client string) (int32, error)

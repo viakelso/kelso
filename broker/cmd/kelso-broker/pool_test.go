@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -63,8 +64,12 @@ func newPoolHost(t testing.TB, g poolcases.PoolGateway) *testPool {
 			return nil, errors.New("no service in this test")
 		}},
 		minBackoff: 10 * time.Millisecond, maxBackoff: 50 * time.Millisecond, joinPoll: 10 * time.Millisecond}}
-	h.ok("pool", "setup", "--gateway", g.URL, "--token", g.Token, "--gateway-identity", gatewayid.Fingerprint(g.Identity),
+	out := h.ok("pool", "setup", "--gateway", g.URL, "--token", g.Token, "--gateway-identity", gatewayid.Fingerprint(g.Identity),
 		"--trust-bundle-hash", base64.RawURLEncoding.EncodeToString(g.TrustBundleHash))
+	// No page lists a pool that waits, so its host is told the command, with what it needs.
+	if !regexp.MustCompile(`kelso-gateway admin broker-pools approve --pool brk_[a-z2-7]+ --sas \S+\n`).MatchString(out) || strings.Contains(out, "open Brokers") {
+		t.Fatalf("setup doesn't say how the pool is approved:\n%s", out)
+	}
 	t.Cleanup(func() {
 		if h.end != nil {
 			h.stop(t)

@@ -183,13 +183,13 @@ unreadable for good. The broker notices a copy only when the same process has th
 (a credential is destroyed, deleted or replaced by a new sign-in, or catching up brings an order) the newer file is lost
 for good. So decide which file to keep before the pool starts, and keep the pool stopped until then.
 
-For a [broker pool](37-managed-workspaces.md#broker-pool), which no gateway takes yet:
+For a [broker pool](37-managed-workspaces.md#broker-pool), into which no gateway puts a store yet:
 
 - **If its disk is lost, so are the credentials.** The people concerned connect their accounts again, in stores made anew
   on the operator's order. The gateway keeps which sign-ins were destroyed, so no number comes back.
 - **Never run a copy of the whole pool.** It has the same identity. The gateway then admits only the one that connected
-  last, and shows that two take turns. But the copy has the credentials too and can use them at the services. Revoke
-  the pool then, and have the accounts connected again.
+  last. But the copy has the credentials too and can use them at the services. Revoke
+  the pool then (`kelso-gateway admin broker-pools revoke`), and have the accounts connected again.
 
 Also planned: after a restore, the [marks of ended authorizations](40-oauth-app-use.md#when-an-authorization-ends) are
 applied before anything runs.

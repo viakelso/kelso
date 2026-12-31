@@ -128,7 +128,10 @@ func (tg Target) client(t testing.TB, k Keys, cert []byte) *http.Client {
 func (tg Target) httpClient(k Keys, cert []byte) *http.Client {
 	conf := &tls.Config{RootCAs: tg.RootCAs, MinVersion: tls.VersionTLS13}
 	if cert != nil {
-		conf.Certificates = []tls.Certificate{{Certificate: [][]byte{cert}, PrivateKey: k.Identity}}
+		// As a broker does it: whatever CAs the server names.
+		conf.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			return &tls.Certificate{Certificate: [][]byte{cert}, PrivateKey: k.Identity}, nil
+		}
 	}
 	return &http.Client{Transport: &http.Transport{TLSClientConfig: conf, ForceAttemptHTTP2: true}}
 }

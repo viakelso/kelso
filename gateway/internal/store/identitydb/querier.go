@@ -135,6 +135,29 @@ type Querier interface {
 	// Whether the passkey's passkey.registered for the workspace waits in the audit outbox: until it is in the
 	// workspace's log the passkey doesn't reach it.
 	PasskeyRegistrationPending(ctx context.Context, passkeyID string, workspaceID string) (bool, error)
+	PoolApprove(ctx context.Context, id string) (int64, error)
+	PoolCertificateIssued(ctx context.Context, certNotAfter time.Time, iD string) error
+	// Begins a connection: the next epoch, or no row for a pool that isn't active.
+	PoolConnected(ctx context.Context, run string, version string, now time.Time, iD string) ([]int64, error)
+	PoolGet(ctx context.Context, id string) ([]BrokerPool, error)
+	// Broker pools (37 Broker pool): the pools, and which one holds a workspace's store.
+	PoolInvite(ctx context.Context, arg PoolInviteParams) error
+	PoolList(ctx context.Context) ([]BrokerPool, error)
+	PoolLock(ctx context.Context, id string) ([]BrokerPool, error)
+	PoolOfToken(ctx context.Context, joinTokenID string) ([]BrokerPool, error)
+	// Binds the token to the first who uses it.
+	PoolRegister(ctx context.Context, arg PoolRegisterParams) error
+	PoolRevoke(ctx context.Context, id string) (int64, error)
+	// What a store's tunnel is admitted by on this side.
+	PoolStoreAdmission(ctx context.Context, workspaceID string) ([]PoolStoreAdmissionRow, error)
+	PoolStoreBind(ctx context.Context, arg PoolStoreBindParams) error
+	PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolStore, error)
+	PoolStoreLock(ctx context.Context, workspaceID string) ([]PoolStore, error)
+	PoolStoreState(ctx context.Context, state string, now time.Time, workspaceID string) error
+	PoolStoreWant(ctx context.Context, workspaceID string, poolID string, appID string, now time.Time) error
+	// What the pool is still to be asked for.
+	PoolStoresOpen(ctx context.Context, poolID string) ([]PoolStore, error)
+	PoolTokenUsed(ctx context.Context, now time.Time, joinTokenID string) error
 	// Stores the sign counter of a verified assertion. The counter must increase (or stay 0 for authenticators that
 	// don't count), so two concurrent uses of one assertion can't both pass. The backup state follows the authenticator.
 	RecordAccountPasskeyUse(ctx context.Context, signCount int64, backupState bool, now time.Time, iD string) (string, error)

@@ -607,6 +607,7 @@ named after the install's own (`<schema>_identity`, `public_identity` by default
 | `webauthn_ceremonies` | sign-in and registration challenges that run before a workspace is known |
 | `credential_locators` | the public `<id>` of an opaque credential (refresh token, PAT, join token, invite, enrol code, device code), its kind and workspace id; never a secret or its hash |
 | `managing_apps`, `managing_app_keys` | the apps that may run workspaces, with ceiling and stop, and their public keys, retired ones included ([37](37-managed-workspaces.md#the-ceiling-and-the-stop)) |
+| `broker_pools`, `pool_stores` | the broker pools with their pairing, keys and newest connection, and which pool holds a workspace's store. The second stays after the workspace is deleted, because a backup of the pool may bring the store back ([37](37-managed-workspaces.md#pool-and-gateway)) |
 | `pending_device_authorizations` (planned) | device flows started before a workspace was chosen, until the approval names one |
 
 - **A separate database role**, `<schema>_identity` (one per install, named after the install's schema and granted
@@ -616,7 +617,7 @@ named after the install's own (`<schema>_identity`, `public_identity` by default
   created by the installer like the other roles); neither login may be a member of the other's role, since a member
   can `SET ROLE`, and the store's role check refuses one that is. The pool is reachable only through
   `Store.WithIdentity`, used only by the authenticator, the passkey verifier of confirmations, the managing
-  apps, the credential locators and the account routes; the same lint rule that confines `Queries` to `WithWorkspace`
+  apps, the broker pools, the credential locators and the account routes; the same lint rule that confines `Queries` to `WithWorkspace`
   confines identity queries to `WithIdentity`.
 - **Two-sided membership.** A request is admitted to workspace W for account X only when **both** hold: the identity
   index has an active `(X, W, usr)` row, and, inside `WithWorkspace(W)`, the `users` row `usr` is active with

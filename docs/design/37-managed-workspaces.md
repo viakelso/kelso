@@ -1135,7 +1135,15 @@ possible for later.
 
 The pool has one connection of its own to the gateway, the service `Pool` (`pool.proto`), beside the tunnel of each
 store. It carries what no store's tunnel can, because that begins with an open store. The messages and their refusals
-are fixed, and [the pool](#the-pools-host) is built. The gateway's side isn't, so no gateway takes a pool yet.
+are fixed. [The pool](#the-pools-host) is built, and so is what follows here at the gateway: pairing, enrolling, and what comes
+before a store is used. But nothing at the gateway asks a pool for a store, orders anything destroyed or removes a store yet. So
+a pool can be paired, and then holds nothing.
+
+**Pairing.** A pool will hold the accounts of many workspaces, so no workspace's admin lets one in. The gateway's operator does,
+on its host: `kelso-gateway admin broker-pools token` prints a token of its own kind, and `approve` takes the pool's id and the
+code that its host shows. The broker CA of the operator's workspace signs the pool's certificate. What a certificate is good for
+follows from whose key it is, and a key is a pool's, a store's or a broker's, never two of them. `revoke` ends a pool for good, and
+the tunnels of all its stores with it.
 
 - **The pool's certificate is good for `Pool` only,** and a store's for its tunnel only. The pool has no rights in the
   workspace it was paired from.
@@ -1173,6 +1181,12 @@ binding yet, and names every store that is removed.
   also when it has forgotten that it ordered it. If a backup brings the store back, the order to remove it comes again.
 - An ordinary workspace's store hears the highest number but no order, and refuses one. The gateway doesn't order it removed
   either.
+
+**At the gateway** the records of the pools, their epochs and whose stores they hold are on the identity side of the database
+([29](29-workspaces-and-teams.md#the-identity-schema)), since a pool belongs to no workspace. The numbers, the orders and the
+permit are among the workspace's own tables ([11](11-data-model-and-keys.md)). No transaction spans both, so everything that
+decides on a permit is on the workspace's side, and the permit counts only while its epoch is the pool's present one. A step that
+fails between the two sides is done again, by the running gateway or when the pool offers the store at its next connection.
 
 **Everything has a limit** (`pkg/poolwire`). Both sides refuse a frame over 512 KiB before they decode it, compressed or
 not. One list, in however many parts, has at most 4 MiB, and that is also the most either side keeps for one store. Only

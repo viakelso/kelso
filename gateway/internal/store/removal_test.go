@@ -45,9 +45,11 @@ var rowsAfter = map[string]string{
 	"browser_runs":           "the browser at the provider ends first",
 	"browser_sessions":       "the browser on the host ends first",
 	"connections":            "the broker has destroyed the credential first",
+	"credential_orders":      "the store that they are for is removed first",
 	"credentials_sealed":     "a broker may still have to fetch or refuse it",
 	"kept_items":             "the item is ended at the service first, with the credential that is destroyed after it",
 	"sources":                "the broker has let go of the source first",
+	"store_standings":        "as credential_orders",
 	"workspace_key_material": "the keys are destroyed first; what is left of them keeps new ones from being made",
 	"workspace_keys":         "the keys are destroyed first",
 	"workspaces":             "last: the foreign keys keep it until every table tied to it is empty",
@@ -71,6 +73,7 @@ var identityRemoval = map[string]string{
 	"account_sessions":    "stay: a sign-in is the person's, for all their workspaces",
 	"accounts":            "stay: an account is the person's",
 	"audit_outbox":        "go, after delivery: the log they are for goes too",
+	"broker_pools":        "stay: of the operator. The workspace whose CA signs for a pool can't go before the pool",
 	"credential_locators": "go",
 	"gateway_leases":      "stay: of no workspace",
 	"instance":            "stay: of the install; its own workspace can't be deleted",
@@ -78,6 +81,7 @@ var identityRemoval = map[string]string{
 	"managing_app_keys":   "stay: of the managing app",
 	"managing_apps":       "stay: of the operator",
 	"memberships":         "go",
+	"pool_stores":         "stay: a store that a backup brings back must be removed again",
 	"session_grants":      "go",
 	"webauthn_ceremonies": "those for an invite or enrolment code of the workspace go",
 	"workspace_removals":  "stays: the record of the deletion, and the mark that refuses a late write",
@@ -87,6 +91,7 @@ var identityRemoval = map[string]string{
 // identityNames are the columns on the identity side that name a workspace or something of one: by them a deletion finds
 // its rows.
 var identityNames = strings.Fields(`account_emails.verified_by account_passkeys.idp_workspace audit_outbox.workspace_id
+	broker_pools.workspace_id pool_stores.enrolment_id pool_stores.workspace_id
 	credential_locators.workspace_id instance.operator_workspace managed_workspaces.workspace_id memberships.user_id
 	memberships.workspace_id
 	session_grants.idp_id session_grants.workspace_id webauthn_ceremonies.enrol_code_id webauthn_ceremonies.invite_id
@@ -105,6 +110,11 @@ var identityOthers = map[string]string{
 	"in a row that is found by its invite or enrolment code, or is of no workspace": `webauthn_ceremonies.id webauthn_ceremonies.kind
 		webauthn_ceremonies.challenge webauthn_ceremonies.account_id webauthn_ceremonies.session_id
 		webauthn_ceremonies.new_account_id webauthn_ceremonies.new_account_name`,
+	"of a pool, which has many workspaces": `broker_pools.join_token_id broker_pools.secret_hash broker_pools.trust_bundle_hash
+		broker_pools.status broker_pools.id broker_pools.identity_pub broker_pools.sealing_pub broker_pools.sas broker_pools.version
+		broker_pools.registered_from broker_pools.run`,
+	"in the record of a pool's store, which stays": `pool_stores.pool_id pool_stores.app_id pool_stores.state
+		pool_stores.broker_id pool_stores.sealing_pub`,
 	"in the record of the deletion, which stays": `workspace_removals.state workspace_removals.asked_by`,
 	"of the install": `instance.rp_id instance.origin gateway_leases.instance`,
 	"of a managing app, which has many workspaces and names none here": `managing_apps.id managing_apps.name managing_apps.status
@@ -124,6 +134,7 @@ var references = map[string]string{
 	"account_sessions(passkey_id) -> account_passkeys(id)": "cleared for a passkey that goes; the session stays",
 	"managed_workspaces(app_id) -> managing_apps(id)":      "both stay",
 	"managing_app_keys(app_id) -> managing_apps(id)":       "neither is a workspace's",
+	"pool_stores(pool_id) -> broker_pools(id)":             "both stay",
 	"memberships(account_id) -> accounts(id)":              "the membership goes; the account stays",
 	"session_grants(session_id) -> account_sessions(id)":   "the grant goes; the session stays",
 	"webauthn_ceremonies(account_id) -> accounts(id)":      "the account stays",

@@ -36,24 +36,30 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/grant/dcbor"
+	"viakelso.com/kelso/pkg/poolwire"
 	"viakelso.com/kelso/pkg/sas"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 )
 
-// Mount adds the Tunnel service's procedures to r. The server's TLS config must be one VerifyClients was called on.
+// Mount adds the procedures of the Tunnel and Pool services to r. The server's TLS config must be one VerifyClients was called on.
 func (h *Hub) Mount(r *routes.Set) {
 	path, handler := brokerv1connect.NewTunnelHandler(&service{h: h}, connect.WithReadMaxBytes(ChunkSize*2))
 	mount(r, brokerv1.File_kelso_broker_v1_tunnel_proto.Services().ByName("Tunnel"), peerCert(handler))
+	poolPath, poolHandler := brokerv1connect.NewPoolHandler(&poolService{h: h}, connect.WithReadMaxBytes(poolwire.MaxFrame))
+	mount(r, brokerv1.File_kelso_broker_v1_pool_proto.Services().ByName("Pool"), peerCert(poolHandler))
 	// A procedure this version doesn't have, which a newer broker may call.
 	r.Handle(path, openapi.WorkspaceAny, http.NotFoundHandler())
+	r.Handle(poolPath, openapi.WorkspaceAny, http.NotFoundHandler())
 }
 
-// procedureClass is the workspace class of each of the tunnel's procedures.
+// procedureClass is the workspace class of each of their procedures.
 var procedureClass = map[string]openapi.WorkspaceClass{
 	brokerv1connect.TunnelRegisterProcedure:         openapi.WorkspaceCredential, // the join token
 	brokerv1connect.TunnelConnectProcedure:          openapi.WorkspaceCredential, // the broker's certificate
 	brokerv1connect.TunnelRenewCertificateProcedure: openapi.WorkspaceCredential,
+	brokerv1connect.PoolConnectProcedure:            openapi.WorkspaceCredential, // the pool's certificate
+	brokerv1connect.PoolRenewCertificateProcedure:   openapi.WorkspaceCredential,
 }
 
 // mount adds a route for each procedure of svc, so that a new one needs a class like any other route.
@@ -183,6 +189,11 @@ type tunnelStream = connect.BidiStream[brokerv1.BrokerFrame, brokerv1.GatewayFra
 
 // send writes one frame to the broker within SendTimeout. A frame that takes longer resets the stream.
 func (h *Hub) send(ctx context.Context, stream *tunnelStream, f *brokerv1.GatewayFrame) error {
+	return h.within(ctx, func() error { return stream.Send(f) })
+}
+
+// within runs a send to ctx's client, which may take SendTimeout.
+func (h *Hub) within(ctx context.Context, send func() error) error {
 	rc, _ := ctx.Value(controllerKey{}).(*http.ResponseController)
 	if rc == nil {
 		return connect.NewError(connect.CodeInternal, errors.New("no response controller"))
@@ -190,7 +201,7 @@ func (h *Hub) send(ctx context.Context, stream *tunnelStream, f *brokerv1.Gatewa
 	if err := rc.SetWriteDeadline(time.Now().Add(h.cfg.SendTimeout)); err != nil {
 		return connect.NewError(connect.CodeInternal, errors.New("no write deadline"))
 	}
-	if err := stream.Send(f); err != nil {
+	if err := send(); err != nil {
 		return err
 	}
 	return rc.SetWriteDeadline(time.Time{})
@@ -222,7 +233,8 @@ func (h *Hub) stillAdmitted(ctx context.Context, ss *session) (store.Broker, err
 	case row.GroupID != ss.group:
 		return row, connect.NewError(connect.CodeUnavailable, errors.New("the broker moved to another group"))
 	}
-	return row, nil
+	_, err = h.poolStoreStands(ctx, row)
+	return row, err
 }
 
 // watchAdmission reads a session's admission again and again, and returns why the session must end; nil when it ended
@@ -356,6 +368,9 @@ func (s *service) connect(ctx context.Context, stream *tunnelStream, p peer, att
 		return errStore // says nothing of the broker
 	case err != nil || row.Status != "active":
 		return connect.NewError(connect.CodePermissionDenied, errors.New("broker not active"))
+	}
+	if err := h.checkPermit(ctx, row, hello.GetPoolPermit()); err != nil {
+		return err
 	}
 	reqbody.Stream(ctx) // an active broker with its certificate: from here on the session has no end
 	ks, err := h.Keyset(ctx, wsp)
@@ -701,6 +716,9 @@ func (s *service) RenewCertificate(ctx context.Context, req *connect.Request[bro
 	if err != nil || row.Status != "active" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("broker not active"))
 	}
+	if _, err := h.poolStoreStands(ctx, row); err != nil {
+		return nil, err
+	}
 	der, err := h.issue(ctx, wsp, p.ca, brk, row.IdentityPub, req.Msg.GetCsr())
 	if errors.Is(err, errNoCA) {
 		return nil, errPeer
@@ -794,6 +812,14 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 	bundle, bundleHash, ca, err := h.trust.bundle(ctx, wsp)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("trust bundle unavailable"))
+	}
+	if m.GetPool() {
+		return h.registerPool(ctx, m, poolRegistration{tok: tok, id: brk, sas: code, home: wsp, from: from, bundle: bundle, bundleHash: bundleHash, ca: ca})
+	}
+	if isPool, err := h.isPool(ctx, brk); err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("registration failed"))
+	} else if isPool { // one key is a pool's or a broker's
+		return nil, denied
 	}
 	now := h.cfg.Clock.Now()
 	var row store.Broker
@@ -890,13 +916,17 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 	if err := h.cfg.Locators.DropLocator(ctx, store.LocatorJoinToken, tok.ID, wsp); err != nil {
 		h.cfg.Log.WarnContext(ctx, "the locator of a used join token stays", "workspace", string(wsp), "err", err)
 	}
-	gc, err := dcbor.Marshal(map[string]any{"v": 1, "group": group})
+	gc, err := groupConfig(group)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("group config"))
 	}
 	res.Status, res.Certificate, res.TrustBundle, res.GroupConfig = brokerv1.RegisterResult_STATUS_ACTIVE, der, bundle, gc
 	res.Approvers = h.approvers(ctx, wsp) // 26: the owners' passkeys, which kelso-broker join pins
 	return connect.NewResponse(res), nil
+}
+
+func groupConfig(group string) ([]byte, error) {
+	return dcbor.Marshal(map[string]any{"v": 1, "group": group})
 }
 
 // RevokedMessage is Register's refusal for a revoked broker identity (the broker's tunnel.RevokedMessage).
@@ -957,15 +987,9 @@ func (h *Hub) NewJoinToken(ctx context.Context, wsp core.WorkspaceID, group stri
 	if err != nil {
 		return IssuedJoinToken{}, err
 	}
-	secret := make([]byte, 32)
-	if _, err := rand.Read(secret); err != nil {
-		return IssuedJoinToken{}, kelso.Wrap(problem.Internal, err, "")
-	}
-	sec := hex.EncodeToString(secret)
-	id := ids.New(ids.PrefixJoinToken)
 	now := h.cfg.Clock.Now()
-	out := IssuedJoinToken{Token: "kelso_join_" + strings.TrimPrefix(id, "join_") + "_" + sec, ID: id,
-		ExpiresAt: now.Add(ttl), TrustBundleHash: bundleHash}
+	out, secretHash := newJoinToken(now.Add(ttl), bundleHash)
+	id := out.ID
 	err = h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		gs, err := q.BrokerGroupGet(ctx, string(wsp), group)
 		if err != nil {
@@ -976,7 +1000,7 @@ func (h *Hub) NewJoinToken(ctx context.Context, wsp core.WorkspaceID, group stri
 		}
 		out.Group = gs[0].ID
 		if err := q.JoinTokenInsert(ctx, store.JoinTokenInsertParams{WorkspaceID: string(wsp), ID: id,
-			GroupID: gs[0].ID, SecretHash: SecretHash(sec), TrustBundleHash: bundleHash, CreatedBy: string(by),
+			GroupID: gs[0].ID, SecretHash: secretHash, TrustBundleHash: bundleHash, CreatedBy: string(by),
 			ExpiresAt: out.ExpiresAt, Now: now}); err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
@@ -989,6 +1013,16 @@ func (h *Hub) NewJoinToken(ctx context.Context, wsp core.WorkspaceID, group stri
 		return IssuedJoinToken{}, kelso.Wrap(problem.Internal, err, "")
 	}
 	return out, nil
+}
+
+// newJoinToken makes a token and the hash that is stored of its secret.
+func newJoinToken(expires time.Time, bundleHash []byte) (tok IssuedJoinToken, secretHash []byte) {
+	secret := make([]byte, 32)
+	_, _ = rand.Read(secret) // crypto/rand.Read never fails (Go 1.24+)
+	sec := hex.EncodeToString(secret)
+	id := ids.New(ids.PrefixJoinToken)
+	return IssuedJoinToken{Token: "kelso_join_" + strings.TrimPrefix(id, "join_") + "_" + sec, ID: id, ExpiresAt: expires,
+		TrustBundleHash: bundleHash}, SecretHash(sec)
 }
 
 // locateJoinTokens adds the locators of wsp's join tokens from before tokens had them. Without one, a broker that waited

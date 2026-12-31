@@ -127,8 +127,12 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 		reg.Broker, reg.SAS = id.BrokerID(), code
 		_, _ = fmt.Fprintf(stdout, "Broker:  %s\nSAS:     %s\nGateway: %s (%s)\n\n", id.BrokerID(), code, origin,
 			gatewayid.Fingerprint(gid))
-		_, _ = fmt.Fprintln(stdout, "To approve this broker, sign in to the admin, open Brokers and type the SAS above into the card of the\n"+
-			"broker waiting from this host; the gateway checks it against this broker. The admin page never shows the SAS.")
+		if in.Pool {
+			_, _ = fmt.Fprintf(stdout, "To approve this pool, run on the gateway's host:\nkelso-gateway admin broker-pools approve --pool %s --sas %s\n", id.BrokerID(), code)
+		} else {
+			_, _ = fmt.Fprintln(stdout, "To approve this broker, sign in to the admin, open Brokers and type the SAS above into the card of the\n"+
+				"broker waiting from this host; the gateway checks it against this broker. The admin page never shows the SAS.")
+		}
 		hash, err := parseHash(p.TrustBundleHash)
 		if err != nil {
 			return nil, err
@@ -137,7 +141,11 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 		defer registered(nil)
 		j := &tunnel.Join{Gateway: gw, ID: id, Token: p.Token, TrustBundleHash: hash, Version: version, Pool: in.Pool,
 			HostClaims: hostClaims(), Poll: opts.joinPoll, Pending: func() {
-				_, _ = fmt.Fprintln(stdout, "Waiting for an admin to approve this broker…")
+				who, what := "an admin", "broker"
+				if in.Pool {
+					who, what = "the gateway's operator", "pool"
+				}
+				_, _ = fmt.Fprintf(stdout, "Waiting for %s to approve this %s…\n", who, what)
 				if in.RegisterOnly {
 					registered(errRegistered)
 				}

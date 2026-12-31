@@ -49,6 +49,27 @@ type AccountSession struct {
 	RevokedAt         *time.Time
 }
 
+type BrokerPool struct {
+	JoinTokenID     string
+	WorkspaceID     string
+	SecretHash      []byte
+	TrustBundleHash []byte
+	ExpiresAt       time.Time
+	UsedAt          *time.Time
+	Status          string
+	ID              *string
+	IdentityPub     []byte
+	SealingPub      []byte
+	Sas             *string
+	Version         string
+	RegisteredFrom  string
+	CertNotAfter    *time.Time
+	Epoch           int64
+	Run             string
+	ConnectedAt     *time.Time
+	CreatedAt       time.Time
+}
+
 type CredentialLocator struct {
 	Kind        string
 	PublicID    string
@@ -108,6 +129,18 @@ type Membership struct {
 	Status      string
 	CreatedAt   time.Time
 	EndedAt     *time.Time
+}
+
+type PoolStore struct {
+	WorkspaceID string
+	PoolID      string
+	AppID       string
+	State       string
+	EnrolmentID *string
+	BrokerID    *string
+	SealingPub  []byte
+	CreatedAt   time.Time
+	ChangedAt   time.Time
 }
 
 type WebauthnCeremony struct {
