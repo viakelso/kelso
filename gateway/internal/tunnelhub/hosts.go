@@ -560,6 +560,11 @@ func (h *Hub) claimWith(ctx context.Context, wsp core.WorkspaceID, tok JoinToken
 		if t.UsedByBrokerID != nil && *t.UsedByBrokerID != string(key) {
 			return errTokenRefused // bound to another registrant
 		}
+		// Bound or not: a key without a record has nothing that waits for its approval, and a token that was refused
+		// after it was bound would otherwise outlive its end.
+		if !h.cfg.Clock.Now().Before(t.ExpiresAt) {
+			return errTokenRefused
+		}
 		if err := fits(t); err != nil {
 			return err
 		}
