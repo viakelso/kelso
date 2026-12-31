@@ -6,7 +6,8 @@ import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, C
 import { b64url, gatewayid, type Schemas } from "@kelso/sdk-ts";
 import { useState } from "react";
 
-import { accessEndText, endText } from "../lib/access-end-i18n";
+import { accessEndText, endText, spanText } from "../lib/access-end-i18n";
+import { inEffect } from "../lib/access-limits";
 import { agentKey, loginFile, slug } from "../lib/agent-login";
 import { Link } from "../lib/router";
 import { scopeInfo } from "../lib/scopes";
@@ -170,21 +171,35 @@ const ttls = [
   { value: "24h", label: "1 day" },
   { value: "168h", label: "7 days" },
 ];
-/** ends are the ways a login ends (05 The clock). The first is what happens when nobody chooses. */
-const ends = [
-  { value: "unused", title: "When it isn't used", detail: "After 30 days without use, unless whoever runs this gateway set another time. An agent that works goes on." },
-  { value: "kept", title: "Only when I end it", detail: "For an agent that works rarely, such as once a quarter." },
+/** ends are the ways a login ends (05 The clock), under the limits l where the reader may know them. The first is what happens when
+ * nobody chooses. */
+const endsUnder = (l: ReturnType<typeof inEffect> | undefined) => [
+  {
+    value: "unused",
+    title: "When it isn't used",
+    detail: l
+      ? `${l.unused ? `After ${spanText(l.unused)} without use.` : "No time without use is set here, so it stays until you end it."}${l.age ? ` After ${spanText(l.age)} in any case.` : ""}`
+      : "After 30 days without use, unless whoever runs this gateway or your workspace set another time. An agent that works goes on.",
+  },
+  {
+    value: "kept",
+    title: "Only when I end it",
+    detail: `For an agent that works rarely, such as once a quarter.${l?.kept ? ` Here it still ends after ${spanText(l.kept)} without use.` : ""}${l?.age ? ` ${l.kept ? "It" : "Here it"} ends after ${spanText(l.age)} in any case.` : ""}`,
+  },
   { value: "chosen", title: "At a time I choose", detail: "For one job: it stops then, used or not." },
-] as const;
+] as const satisfies readonly { value: string; title: string; detail: string }[];
 const defaultScopes = ["ops:read", "ops:write", "catalog:read", "approvals:wait"];
 const optionalScopes = ["http:raw", "graphql:raw", "events:read", "events:watch", "content:release"];
 
 type Issued = { name: string; file: string; fileName: string; access?: Schemas["AccessEnd"] | undefined; scopes: string[]; connections: string; resources: string };
 
 function AgentLogin({ identity }: { identity: string | undefined }) {
-  const { api } = useSession();
+  const { api, me } = useSession();
   const stepUp = useStepUp();
   const conns = useLoad(() => api.listConnections(), [api]);
+  const mayRead = !!me?.scopes.includes("admin:policy");
+  const limits = useLoad(async () => (mayRead ? inEffect((await api.getAccessLimits()).data) : undefined), [api, mayRead]);
+  const ends = endsUnder(limits.data);
   const [name, setName] = useState("");
   const [all, setAll] = useState(false);
   const [picked, setPicked] = useState<string[]>([]); // connection ids: a login keeps them, whatever the connections are called later
@@ -211,7 +226,7 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
             { label: "Agent", value: n },
             { label: "Connections", value: reach },
             { label: "Scopes", value: ordered.join(" ") },
-            { label: "Ends", value: end === "chosen" ? `after ${ttls.find((t) => t.value === ttl)?.label ?? ttl} at the latest` : end === "kept" ? "only when you end it, or at a maximum of this gateway" : "when it isn't used, if this gateway sets a time for that" },
+            { label: "Ends", value: end === "chosen" ? `after ${ttls.find((t) => t.value === ttl)?.label ?? ttl} at the latest` : end === "kept" ? "only when you end it, or at a maximum of this gateway or your workspace" : "when it isn't used, if this gateway or your workspace sets a time for that" },
           ],
         }),
       );
@@ -313,7 +328,7 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
                 </label>
               ))}
             </div>
-            <p className="text-xs text-muted-foreground">You can end it on Devices at any time, and change this choice there. Whoever runs this gateway may set a maximum that ends any login.</p>
+            <p className="text-xs text-muted-foreground">You can end it on Devices at any time, and change this choice there. Whoever runs this gateway, and your workspace, may set a maximum that ends any login.</p>
           </fieldset>
           <div className="grid gap-3 sm:grid-cols-2">
             {end === "chosen" ? (

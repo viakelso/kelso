@@ -22,12 +22,12 @@ import slackManifest from "../../../../api/manifests/slack/v1.json" with { type:
 import slackSetup from "../../../../api/manifests/slack/setup.json" with { type: "json" };
 
 import { MockAuditLog } from "./audit";
-import { loosensHeading, PermWorld, permissionDetails, permissionRoutes, workspacePermissions } from "./permissions";
+import { accessLimitRoutes, loosensHeading, PermWorld, permissionDetails, permissionRoutes, workspacePermissions } from "./permissions";
 import { PolicyWorld, policyRoutes } from "./policy";
 import { boardApp, AppsWorld, appRoutes } from "./apps";
 import { ChangeSetWorld, changeSetRoutes } from "./changesets";
 import { missingScope } from "./scopes";
-import { endDrafts, keptNotice, TeamWorld, teamControl, teamRoutes } from "./team";
+import { bobID, endDrafts, keptNotice, TeamWorld, teamControl, teamRoutes } from "./team";
 import { healthRoutes, pickLocale, stateOf, setActivity } from "./health";
 import { IdentityWorld, identityRoutes, isFloorStepUp } from "./identity";
 import { checkClientData, MockError, mockWorkspace, type StoredPasskey, verifyAssertion, verifyDPoP } from "./verify";
@@ -833,6 +833,7 @@ export function handlers(w: World) {
     () => [...w.connections.values()],
   );
   // What agents may do (mock/permissions.ts): the settings page.
+  accessLimitRoutes(w.permissions, w, route, () => bobID);
   permissionRoutes(
     w.permissions,
     w,
