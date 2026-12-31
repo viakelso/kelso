@@ -2079,7 +2079,8 @@ type ClientInterface interface {
 	// broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
 	// and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
 	// write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-	// among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+	// among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+	// document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
 	// is a RawHTTPResponse.
 	//
 	// Takes any type of body and a specified content type.
@@ -2097,7 +2098,8 @@ type ClientInterface interface {
 	// broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
 	// and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
 	// write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-	// among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+	// among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+	// document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
 	// is a RawHTTPResponse.
 	//
 	// Takes a body of the `application/json` content type.
@@ -2113,8 +2115,8 @@ type ClientInterface interface {
 	// classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
 	// a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
 	// CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-	// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-	// broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+	// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+	// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
 	// The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
 	// connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
 	// Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
@@ -2133,8 +2135,8 @@ type ClientInterface interface {
 	// classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
 	// a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
 	// CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-	// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-	// broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+	// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+	// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
 	// The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
 	// connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
 	// Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
@@ -7037,7 +7039,8 @@ func (c *Client) GetConnection(ctx context.Context, connection ConnectionPath, r
 // broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
 // and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
 // write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-// among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+// among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+// document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
 // is a RawHTTPResponse.
 //
 // Takes any type of body and a specified content type.
@@ -7065,7 +7068,8 @@ func (c *Client) CallGraphQLWithBody(ctx context.Context, connection ConnectionP
 // broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
 // and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
 // write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-// among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+// among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+// document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
 // is a RawHTTPResponse.
 //
 // Takes a body of the `application/json` content type.
@@ -7091,8 +7095,8 @@ func (c *Client) CallGraphQL(ctx context.Context, connection ConnectionPath, par
 // classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
 // a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
 // CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-// broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
 // The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
 // connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
 // Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
@@ -7121,8 +7125,8 @@ func (c *Client) CallHTTPWithBody(ctx context.Context, connection ConnectionPath
 // classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
 // a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
 // CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-// broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
 // The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
 // connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
 // Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
@@ -21171,7 +21175,8 @@ type ClientWithResponsesInterface interface {
 	// broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
 	// and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
 	// write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-	// among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+	// among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+	// document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
 	// is a RawHTTPResponse.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -21189,7 +21194,8 @@ type ClientWithResponsesInterface interface {
 	// broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
 	// and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
 	// write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-	// among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+	// among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+	// document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
 	// is a RawHTTPResponse.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -21205,8 +21211,8 @@ type ClientWithResponsesInterface interface {
 	// classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
 	// a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
 	// CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-	// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-	// broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+	// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+	// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
 	// The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
 	// connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
 	// Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
@@ -21225,8 +21231,8 @@ type ClientWithResponsesInterface interface {
 	// classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
 	// a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
 	// CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-	// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-	// broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+	// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+	// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
 	// The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
 	// connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
 	// Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
@@ -35613,7 +35619,8 @@ func (c *ClientWithResponses) GetConnectionWithResponse(ctx context.Context, con
 // broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
 // and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
 // write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-// among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+// among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+// document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
 // is a RawHTTPResponse.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -35637,7 +35644,8 @@ func (c *ClientWithResponses) CallGraphQLWithBodyWithResponse(ctx context.Contex
 // broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
 // and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
 // write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-// among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+// among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+// document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
 // is a RawHTTPResponse.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -35659,8 +35667,8 @@ func (c *ClientWithResponses) CallGraphQLWithResponse(ctx context.Context, conne
 // classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
 // a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
 // CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-// broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
 // The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
 // connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
 // Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
@@ -35685,8 +35693,8 @@ func (c *ClientWithResponses) CallHTTPWithBodyWithResponse(ctx context.Context, 
 // classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
 // a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
 // CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-// broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
 // The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
 // connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
 // Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has

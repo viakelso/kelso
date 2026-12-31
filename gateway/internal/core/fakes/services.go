@@ -124,6 +124,8 @@ func (p *PasskeyKeys) PublicKey(_ context.Context, _ core.WorkspaceID, credentia
 
 // TokenService maps access tokens to principals and tracks revoked families.
 type TokenService struct {
+	// Refuse, when set, is CheckLineage's answer: the requester's login no longer covers the request.
+	Refuse  error
 	mu      sync.Mutex
 	Tokens  map[string]core.Principal
 	Revoked map[core.FamilyID]bool
@@ -163,6 +165,9 @@ func (t *TokenService) CheckLineage(_ context.Context, _ core.WorkspaceID, fam c
 	defer t.mu.Unlock()
 	if t.Revoked[fam] {
 		return core.Principal{}, kelso.New(problem.Unauthenticated, "family revoked")
+	}
+	if t.Refuse != nil {
+		return core.Principal{}, t.Refuse
 	}
 	if t.Session != "" && d.Session.ID != "" && d.Session.ID != t.Session {
 		return core.Principal{}, kelso.New(problem.Unauthenticated, "session ended")

@@ -332,7 +332,7 @@ and no command opens a pool's store yet.
   from the server; the broker's ceiling, its check of the class and its fence; the screening of descriptions and answers;
   and the log, which has the hash of the definition that ran. That is a record, not a check.
 - **Changes nobody described.** Under `unknown: allow` a raw request or tool call that kelso can't classify runs without a
-  person where every write category is allowed. Where a single action or a rule on actions is stricter it asks, since it may be
+  person where every write category is allowed, and its login may change things (`ops:write`). Where a single action or a rule on actions is stricter it asks, since it may be
   that action; a rule that allows `op.known: false` lifts that. An unknown read may be one that is refused by name. The broker's ceiling, the fence, the protection against steering where it
   is on, and the log hold.
 - **Declared reads** (R2, [09](09-connectors.md#declared-reads)): connector code reads before the decision or for a
