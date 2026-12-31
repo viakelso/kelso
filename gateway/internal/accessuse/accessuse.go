@@ -69,7 +69,7 @@ var Routes = kinds(map[Kind][]string{
 		RevokeMyApp AddMyAppConnection RemoveMyAppConnection AddMyAppRule RemoveMyAppRule CreateStage UnlinkIdentity
 		LeaveWorkspace CreateIdentityProvider UpdateIdentityProvider DeleteIdentityProvider PutConfirmationSettings
 		PutTeamSettings ConfirmWithPasskey CreateUser UpdateUser RemoveUser GrantUserRole RevokeUserRole CreateInvite
-		RevokeInvite PutConnectionMembers PutPersonalPolicy`},
+		RevokeInvite PutConnectionMembers PutPersonalPolicy FollowWorkspacePolicy`},
 
 	Told: {
 		// A call counts when kelso signs its first order to a broker (WhenSigned), and when the result of an earlier one is

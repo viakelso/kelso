@@ -117,7 +117,8 @@ func runPolicyCheck(ctx context.Context, inv *invocation) error {
 }
 
 func runPolicyAddRule(ctx context.Context, inv *invocation) error {
-	body := api.DraftPolicyRuleJSONRequestBody{Connection: inv.str("connection"), Kind: api.PolicyRuleDraftKind(inv.str("kind"))}
+	connection := inv.str("connection")
+	body := api.DraftPolicyRuleJSONRequestBody{Connection: &connection, Kind: api.PolicyRuleDraftKind(inv.str("kind"))}
 	if body.Kind == api.PolicyRuleDraftKindAllowOp && inv.str("op") == "" {
 		return clierr.Usage("--kind allow_op needs --op, the exact op id")
 	}

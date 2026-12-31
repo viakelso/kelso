@@ -1052,9 +1052,13 @@ type Querier interface {
 	// @workspace_id.
 	// The workspace's personal connections that have an owner and aren't removed, each with its owner's entry if it has
 	// one: what the effective policy and the personal-widening check read. A pending one counts: nothing may widen it
-	// between its creation's check and its first call.
+	// between its creation's check and its first call. Every row has the active version too ('' for none), and without such
+	// a connection there is one row with an empty id: read apart, a version from before a change and an entry from after it
+	// could together let through what neither did.
 	PersonalPolicyConnections(ctx context.Context, workspaceID string) ([]PersonalPolicyConnectionsRow, error)
 	PersonalPolicyEntry(ctx context.Context, workspaceID string, connectionID string) ([]ConnectionPolicy, error)
+	// Since when each connection of the workspace that keeps settings has kept them (gateway/internal/policy/kept.go).
+	PersonalPolicyKeptSince(ctx context.Context, workspaceID string) ([]PersonalPolicyKeptSinceRow, error)
 	// Declares the user this transaction writes an owner's entry for: the table's trigger refuses an entry whose updated_by
 	// isn't this actor.
 	PersonalPolicySetActor(ctx context.Context, actor string, workspaceID string) error

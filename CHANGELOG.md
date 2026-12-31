@@ -183,7 +183,18 @@ This will be the first public release. **There is no upgrade path from an instal
   the workspace's own OpenID Connect provider.
 - The two-person rule, under which a change that gives more power waits for a second owner or admin, holds only where
   somebody turned it on. It used to start with the second owner or admin; now the Team page asks. A workspace where it
-  held before keeps it.
+  held before keeps it: after the update, a workspace that already has two owners or admins shows the rule as turned on,
+  though nobody chose it, and the audit log has no entry about that.
+- Loosening the permission settings is no longer refused because of somebody's personal connection. The connections of
+  others keep the settings they had, by name in the answer (`keeps_settings`), and tightening holds for them as before.
+  Their owner can let them follow the workspace again on the connection's page or with `kelso connections policy follow`.
+  For your own personal connections one touch is enough, also over a change set or a setup mode that lists them.
+- What else a policy version loosens for the whole workspace (rules with conditions, content rules, files, the mode) now
+  loosens for the personal connections of others too, and their owners get a notice that names it. Trusting more authors,
+  switching off taint, and request patterns or pinned tools on somebody else's personal connection stay refused.
+- `trust.connectors.<service>.shared` trusts authors on the shared connections of a service only. When a version is refused
+  for trusting them on somebody's personal connection too, the page and `kelso policy apply --trust-shared` take that form
+  in one step.
 - Registered apps that act for a person after consent. A person can let an app use the connections they add later, add
   a connection from a link in the app, and let the app sign approvals for them.
 - An app starts no work session of its own, and its token stays in the session of its sign-in. An agent it starts gets a

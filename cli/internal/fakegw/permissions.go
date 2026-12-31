@@ -21,6 +21,8 @@ type PermState struct {
 	Locales  []string // the locale of every request
 	// HoldWidenings answers a loosening with 202 and its approval, as the two-person rule does.
 	HoldWidenings bool
+	// Keeps are the personal connections of other members that a loosening leaves as they are.
+	Keeps []string
 }
 
 func permOf(v string) *gen.Permission {
@@ -163,7 +165,11 @@ func (g *Gateway) PreviewPermissions(_ context.Context, req gen.PreviewPermissio
 	if reasons == nil {
 		reasons = []string{}
 	}
-	return gen.PreviewPermissions200JSONResponse{Summary: "Agents can read without asking.", Shortcut: "custom", Steering: steeringOf(next.Steering),
+	var keeps *[]string
+	if len(reasons) > 0 && len(p.Keeps) > 0 {
+		keeps = &p.Keeps
+	}
+	return gen.PreviewPermissions200JSONResponse{KeepsSettings: keeps, Summary: "Agents can read without asking.", Shortcut: "custom", Steering: steeringOf(next.Steering),
 		SendAsYou: gen.PermissionCategory{Category: "send_as_you", Name: "Send as you", Permission: *sendAsYouOf(next.SendAsYou)},
 		Widening:  len(reasons) > 0, WideningReasons: reasons, Settings: next,
 		Categories: []gen.PermissionCategory{}, Services: []gen.PermissionServicePreview{}}, nil

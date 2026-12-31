@@ -14,7 +14,8 @@ package policy
 //     (PersonalWidening): the rules whose connection matchers can match it, its own entry, its four permissions
 //     (unless the owner's shortcut sets them), the masking rules and locks, trust and modes that name it or every
 //     connection, and the files sections; and when an asking rule that reaches it names approvers other than its
-//     owner. Activation refuses such a version (problem personal_connection), whoever activates.
+//     owner. Without that owner's confirmation the connection keeps its permission settings, and what can't be kept
+//     from it refuses the version (kept.go).
 
 import (
 	"bytes"
@@ -384,9 +385,8 @@ func PersonalWidening(prev, next *Document, ix OpIndex, cons []PersonalConnectio
 		return out
 	}
 	for _, c := range cons {
-		// Removing the connection's entry or its permissions.services entry is refused: a later version writing an
-		// empty one back would lift the admin's rules and caps in it without a single widening step, and nothing
-		// remembers the entry once it is gone. Disabling or removing the connection is the way to stop it.
+		// Removing the connection's entry or its permissions.services entry counts as widening: a later version
+		// writing an empty one back would lift the admin's rules and caps in it without a single widening step.
 		removed := removedEntry(prev, next, c.Label)
 		// Every other section that reaches the connection is compared too, as if next kept prev's entry. A
 		// previous version without the entry (one that never had it) is compared as one with an empty entry: the
@@ -422,7 +422,7 @@ func servicesEntry(d *Document, label string) *ServicePermissions {
 // doesn't.
 func removedEntry(prev, next *Document, label string) []string {
 	var out []string
-	const fix = ": removed (disable or remove the connection instead)"
+	const fix = ": removed (to stop the connection, disable or remove it)"
 	if _, ok := prev.Connections[label]; ok {
 		if _, ok := next.Connections[label]; !ok {
 			out = append(out, "connections."+label+fix)
@@ -496,19 +496,6 @@ func ClassifyChange(prev, next *Document, ix OpIndex, cons []PersonalConnection)
 	return c
 }
 
-// personalWideningDetail is the refusal of a workspace-wide version that widens personal connections.
-func personalWideningDetail(w map[core.ConnectionID][]string, cons []PersonalConnection) string {
-	var parts []string
-	for _, c := range cons {
-		if r, ok := w[c.ID]; ok {
-			parts = append(parts, c.Label+" ("+strings.Join(r, "; ")+")")
-		}
-	}
-	sort.Strings(parts)
-	return "the version widens another member's personal connection, which only its owner may widen; scope the change to " +
-		"shared connections (match.connection.scope: [shared]) or to other labels: " + strings.Join(parts, ", ")
-}
-
 // reaches reports whether a rule's connection matcher can match c (exact sets, as the engine matches them).
 func reaches(m *ConnectionMatch, c PersonalConnection) bool {
 	if m == nil {
@@ -571,6 +558,7 @@ func projectOnto(d *Document, c PersonalConnection) *Document {
 	if d.Trust != nil {
 		t := Trust{}
 		if s, ok := d.Trust.Connectors[c.Connector]; ok {
+			s.Shared = nil
 			t.Connectors = map[string]TrustSpec{c.Connector: s}
 		}
 		for k, s := range d.Trust.Connections {

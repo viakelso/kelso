@@ -1745,6 +1745,9 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 		case "PUT /v1/connections/{connection}/policy":
 			// The owner's widening of their personal connection: why it widens, as the store judges it.
 			return ps.PersonalStepUpDetails(ctx, p, core.ConnectionID(req.Params["connection"]), req.Body, ifMatch)
+		case "POST /v1/connections/{connection}/policy/follow":
+			// What the connection may do again once it follows the workspace.
+			return ps.FollowStepUpDetails(ctx, p, core.ConnectionID(req.Params["connection"]))
 		case "POST /v1/admin/connections", "POST /v1/admin/connections/{connection}/adopt",
 			"POST /v1/admin/connections/{connection}/refresh":
 			// Where each credential goes (the fence a create derives, an adopted record's, every change of a

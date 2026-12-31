@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -365,6 +366,34 @@ func WithOwnerConfirmed(ctx context.Context, cons []ConnectionID) context.Contex
 func OwnerConfirmedFrom(ctx context.Context) []ConnectionID {
 	v, _ := ctx.Value(ownerConfirmedKey{}).([]ConnectionID)
 	return v
+}
+
+type ownerTouchKey struct{}
+
+// ownerTouch is what a person's touch over more than one request covers on their own personal connections: the lines it
+// showed, or whatever the request loosens.
+type ownerTouch struct {
+	all   bool
+	shown []string
+}
+
+// WithOwnerTouch returns ctx, a request the gateway runs with a person's touch over a change set or a setup mode, with
+// the lines that touch, or the mode's log, showed for it. An activation loosens the person's own personal connection
+// only when all of its lines are among them. Only the gateway's own code puts it in a context.
+func WithOwnerTouch(ctx context.Context, shown []string) context.Context {
+	return context.WithValue(ctx, ownerTouchKey{}, ownerTouch{shown: shown})
+}
+
+// WithOwnerUndo returns ctx, the undo of a change set by a person with their touch: what the undo brings back holds for
+// their own personal connections too.
+func WithOwnerUndo(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ownerTouchKey{}, ownerTouch{all: true})
+}
+
+// OwnerTouchCovers reports whether ctx carries a touch that covers all of lines.
+func OwnerTouchCovers(ctx context.Context, lines []string) bool {
+	t, ok := ctx.Value(ownerTouchKey{}).(ownerTouch)
+	return ok && (t.all || !slices.ContainsFunc(lines, func(l string) bool { return !slices.Contains(t.shown, l) }))
 }
 
 type stepUpKey struct{}

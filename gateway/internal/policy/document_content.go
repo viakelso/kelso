@@ -101,6 +101,9 @@ type TrustSpec struct {
 	Orgs          List `yaml:"orgs" json:"orgs,omitempty"`                   // members of these orgs or workspaces
 	Collaborators bool `yaml:"collaborators" json:"collaborators,omitempty"` // collaborators with push access, on repositories of owners Orgs lists
 	OwnChats      bool `yaml:"own_chats" json:"own_chats,omitempty"`         // the user's own chats and channels
+	// Shared, under trust.connectors only: who else is trusted on the connector's shared connections, those made later
+	// included. It never reaches a personal connection, whose owner alone may trust more there.
+	Shared *TrustSpec `yaml:"shared" json:"shared,omitempty"`
 }
 
 // Modes is the modes section (10 Modes): per connection and per scope.

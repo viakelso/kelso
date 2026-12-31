@@ -465,7 +465,7 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 	budget := decisionBudget
 	var matched []*compiledRule
 	consider := func(r *compiledRule) {
-		if !r.structural(&d) {
+		if !r.structural(&d) || dc.Listing && r.forInput() {
 			return
 		}
 		note := ""

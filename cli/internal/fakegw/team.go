@@ -32,6 +32,7 @@ type TeamState struct {
 	Hold bool
 	// PersonalWidens makes a PUT of an owner's entry a widening (step-up required).
 	PersonalWidens bool
+	Followed       []string // the connections that follow the workspace again
 	// LastOwner refuses leaving and removal with last_owner.
 	LastOwner bool
 	// ConfirmChangedAfterRead changes the confirmation settings right after a GET answers them.
@@ -337,6 +338,26 @@ func (g *Gateway) PutPersonalPolicy(_ context.Context, req gen.PutPersonalPolicy
 	g.Team.Personal[req.Connection] = next
 	g.Team.PolicyPuts, g.Team.PolicyMatch = append(g.Team.PolicyPuts, *req.Body), append(g.Team.PolicyMatch, match)
 	return gen.PutPersonalPolicy200JSONResponse(next), nil
+}
+
+// FollowWorkspacePolicy drops what the connection keeps, with a step-up when it keeps something.
+func (g *Gateway) FollowWorkspacePolicy(_ context.Context, req gen.FollowWorkspacePolicyRequestObject) (gen.FollowWorkspacePolicyResponseObject, error) {
+	g.mu.Lock()
+	p, ok := g.Team.Personal[req.Connection]
+	g.mu.Unlock()
+	if !ok {
+		return gen.FollowWorkspacePolicydefaultApplicationProblemPlusJSONResponse{Body: teamProblem("personal_connection", 403, ""), StatusCode: 403}, nil
+	}
+	if !g.stepped(req.Params.KelsoStepUp, p.Kept != nil, kelso.StepUpRequest{Method: "POST", Route: "/v1/connections/{connection}/policy/follow",
+		Params: map[string]string{"connection": req.Connection}}) {
+		return gen.FollowWorkspacePolicydefaultApplicationProblemPlusJSONResponse{Body: teamProblem("step_up_required", 401, ""), StatusCode: 401}, nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p.Kept = nil
+	g.Team.Personal[req.Connection] = p
+	g.Team.Followed = append(g.Team.Followed, req.Connection)
+	return gen.FollowWorkspacePolicy200JSONResponse(p), nil
 }
 
 // ListIdentities answers Team.Links.

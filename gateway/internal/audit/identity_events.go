@@ -38,12 +38,14 @@ const (
 	EventUserRoleChanged = "user.role_changed"
 	// An admin gave themselves a role below owner (approver or auditor): actor and target are the same user, and the
 	// event is its own so owners see it apart from the role changes one member makes to another.
-	EventUserRoleSelfGranted      = "user.role_self_granted"
-	EventUserDisabled             = "user.disabled" // with reason
-	EventUserLeft                 = "user.left"     // left or removed: the leave procedure ran for the membership
-	EventConnectionMembersChanged = "connection.members_changed"
-	EventConnectionPolicyChanged  = "connection.policy_changed"
-	EventConnectionPolicyRefused  = "connection.policy_refused" // a refused change of a personal connection's entry
+	EventUserRoleSelfGranted        = "user.role_self_granted"
+	EventUserDisabled               = "user.disabled" // with reason
+	EventUserLeft                   = "user.left"     // left or removed: the leave procedure ran for the membership
+	EventConnectionMembersChanged   = "connection.members_changed"
+	EventConnectionPolicyChanged    = "connection.policy_changed"
+	EventConnectionSettingsKept     = "connection.settings_kept"
+	EventConnectionFollowsWorkspace = "connection.follows_workspace"
+	EventConnectionPolicyRefused    = "connection.policy_refused" // a refused change of a personal connection's entry
 	// Account events (29), metadata only.
 	EventAccountPasskeyAdded   = "account.passkey_added"
 	EventAccountPasskeyRemoved = "account.passkey_removed"
@@ -87,6 +89,7 @@ var IdentityEvents = []string{
 	EventConfirmFailed, EventPasskeyEnrolHeld,
 	EventUserInvited, EventInviteRevoked, EventUserJoined, EventUserRoleChanged, EventUserRoleSelfGranted, EventUserDisabled, EventUserLeft,
 	EventConnectionMembersChanged, EventConnectionPolicyChanged, EventConnectionPolicyRefused,
+	EventConnectionSettingsKept, EventConnectionFollowsWorkspace,
 	EventAccountPasskeyAdded, EventAccountPasskeyRemoved, EventAccountRecovered, EventAccountEmailVerified,
 	EventAccountLinked,
 }

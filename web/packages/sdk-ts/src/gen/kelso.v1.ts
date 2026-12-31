@@ -3648,6 +3648,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/connections/{connection}/policy/follow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let a personal connection that keeps its settings follow the workspace again (owner only; step-up).
+         * @description When somebody else loosens the workspace, a personal connection keeps the permission settings it had, as rules
+         *     in its owner's entry whose ids begin with kept- (PersonalPolicy.kept). Here its owner removes those rules, and
+         *     the notice with them; what the owner set themselves stays. That needs the owner's step-up when it loosens
+         *     something. A connection that keeps nothing follows already: no step-up is needed.
+         */
+        post: operations["followWorkspacePolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/managed-workspaces": {
         parameters: {
             query?: never;
@@ -4851,6 +4874,8 @@ export interface components {
             /** @description The broker that holds the connection's record and credentials; absent until a broker has recorded it. */
             broker?: string;
             env?: string;
+            /** @description Personal connections, on GET and list: since when the connection keeps the settings it had, because somebody else loosened the workspace. Absent while it follows the workspace. Its owner lets it follow again (followWorkspacePolicy). */
+            keeps_settings_since?: components["schemas"]["Time"];
             /** @description The digest (SHA-256, hex) of the broker's record of the connection the gateway holds: its fence and slots. Adopting a pending connection names it (ConnectionAdopt.record), so what is adopted is the record shown. Absent until a broker has reported one. */
             record_digest?: string;
             status: components["schemas"]["ConnectionStatus"];
@@ -5698,8 +5723,11 @@ export interface components {
             active: boolean;
             /** @description Whether activating it in place of the active version widens the policy and so needs step-up. Always false for the active version itself. */
             widening: boolean;
-            /** @description Why activating it widens the active version (widening is true): rule ids, connection labels and sections, never values. The check is a conservative diff, so an added ask rule counts as widening. */
+            /** @description Why activating it widens the active version (widening is true): rule ids, connection labels and sections, never values. The check is a conservative diff, so an added ask rule counts as widening. Of the personal connections, only the caller's own are among them (keeps_settings has the others). */
             widening_reasons?: string[];
+            /** @description The labels of other members' personal connections that keep the permission settings they have when this version is activated, until their owner follows the workspace again (followWorkspacePolicy). */
+            keeps_settings?: string[];
+            personal_refusal?: components["schemas"]["PersonalRefusal"];
             source?: string;
             document?: components["schemas"]["JSONObject"];
             /** @description Save-time checks this stored version fails, e.g. a matchesTarget value that is no longer in the connector's canonical form after an upgrade. Such rules may not work as written; the version can't be activated, and the active one keeps deciding until a fixed version is saved. */
@@ -5743,16 +5771,23 @@ export interface components {
             lint_omitted?: number;
             fixtures?: components["schemas"]["PolicyFixtureResult"][];
         };
+        /** @description On GET: the version can't be activated by the caller. For other members' personal connections it loosens what only their owners may: more trusted authors, reads that no longer taint, request patterns or pinned tools. */
+        PersonalRefusal: {
+            /** @description The connections by label and what it would loosen for them. */
+            reasons: string[];
+            /** @description It can be once what it newly trusts holds for the shared connections only: draftPolicyRule with kind trust_shared writes that. */
+            trust_shared: boolean;
+        };
         PolicyRuleDraft: {
             /** @description The draft to add to; the active version's source when absent. */
             source?: string;
-            /** @description The connection's label (its entry in the policy). */
-            connection: string;
+            /** @description The connection's label (its entry in the policy); every kind but trust_shared needs it. */
+            connection?: string;
             /**
-             * @description allow_op: allow one exact op; read_only: refuse writes; ask_writes: ask before writes.
+             * @description allow_op: allow one exact op; read_only: refuse writes; ask_writes: ask before writes; trust_shared: what the draft trusts for whole services beyond the active version holds for their shared connections only (trust.connectors.<service>.shared).
              * @enum {string}
              */
-            kind: "allow_op" | "read_only" | "ask_writes";
+            kind: "allow_op" | "read_only" | "ask_writes" | "trust_shared";
             /** @description allow_op: the exact op id. */
             op?: string;
             /** @description Only the calls made through this app: its id (app_...), never its name. */
@@ -5760,7 +5795,7 @@ export interface components {
         };
         PolicyDraft: {
             source: string;
-            /** @description The new rule's id. */
+            /** @description The new rule's id; for trust_shared the section it wrote, empty when there was nothing to move. */
             rule: string;
             path: string;
             line?: number;
@@ -5926,6 +5961,8 @@ export interface components {
             /** @description PUT only: whether the change loosened the settings (and took a step-up). */
             widening?: boolean;
             widening_reasons?: string[];
+            /** @description The labels of other members' personal connections that keep the permission settings they had before the change a PUT made, until their owner follows the workspace again (followWorkspacePolicy). */
+            keeps_settings?: string[];
         };
         PermissionService: {
             /** @description The connection's label. */
@@ -6168,6 +6205,8 @@ export interface components {
             /** @description Saving the draft loosens the active settings and needs a step-up. */
             widening: boolean;
             widening_reasons: string[];
+            /** @description The labels of other members' personal connections that keep the permission settings they have when the draft is saved, until their owner follows the workspace again (followWorkspacePolicy). */
+            keeps_settings?: string[];
             settings: components["schemas"]["PermissionSettings"];
             categories: components["schemas"]["PermissionCategory"][];
             services: components["schemas"]["PermissionServicePreview"][];
@@ -7265,6 +7304,15 @@ export interface components {
             /** @description The owner's entries, in the permission settings' shape, for this connection only. */
             rules?: components["schemas"]["JSONObject"][];
             readonly etag?: string;
+            kept?: components["schemas"]["KeptSettings"];
+        };
+        /** @description What a loosening of the workspace by somebody else left here, until the owner follows the workspace again (followWorkspacePolicy). Absent when there was none. */
+        KeptSettings: {
+            since: components["schemas"]["Time"];
+            /** @description The permission settings the connection keeps, each a rule of the entry whose id begins with kept-. */
+            kept: string[];
+            /** @description What else loosened, for this connection as for every other; the owner may set rules of their own. */
+            loosened: string[];
         };
         /** @description The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is. */
         ManagedExternalId: string;
@@ -13199,6 +13247,33 @@ export interface operations {
         };
         responses: {
             /** @description Set. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalPolicy"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    followWorkspacePolicy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                /** @description Connection id (con_…) or label. */
+                connection: components["parameters"]["ConnectionPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection follows the workspace; the owner's entry without the kept rules. */
             200: {
                 headers: {
                     [name: string]: unknown;

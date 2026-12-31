@@ -24,7 +24,7 @@ import { PolicyWorld, policyRoutes } from "./policy";
 import { boardApp, AppsWorld, appRoutes } from "./apps";
 import { ChangeSetWorld, changeSetRoutes } from "./changesets";
 import { missingScope } from "./scopes";
-import { endDrafts, TeamWorld, teamControl, teamRoutes } from "./team";
+import { endDrafts, keptNotice, TeamWorld, teamControl, teamRoutes } from "./team";
 import { healthRoutes, pickLocale, stateOf, setActivity } from "./health";
 import { IdentityWorld, identityRoutes, isFloorStepUp } from "./identity";
 import { checkClientData, MockError, mockWorkspace, type StoredPasskey, verifyAssertion, verifyDPoP } from "./verify";
@@ -748,11 +748,14 @@ export function handlers(w: World) {
     const lang = pickLocale(c.url.searchParams.get("locale"));
     let details: string[] = [];
     if (target.method === "PUT" && target.route === "/v1/admin/permissions") {
-      const cons = [...w.connections.values()].map((x) => ({ id: x.id, label: x.label, connector: x.connector, ops: opsOf(x.connector) }));
+      const cons = [...w.connections.values()].map((x) => ({ id: x.id, label: x.label, connector: x.connector, ops: opsOf(x.connector), other: x.scope === "personal" && x.owner !== w.user }));
       details = permissionDetails(w.permissions, cons, target.body, target.expected_version, lang);
     } else if (target.method === "POST" && target.route === "/v1/admin/policies/{version}/activate") {
       const v = w.policy.versions.find((x) => String(x.version) === target.params.version);
+      if (v?.personal_refusal) throw new MockError(403, "personal_connection", v.personal_refusal.reasons.join("; "));
       if (v?.widening_reasons?.length) details = [loosensHeading[lang], ...v.widening_reasons.map((r) => "- " + r)];
+    } else if (target.method === "POST" && target.route === "/v1/connections/{connection}/policy/follow") {
+      details = [loosensHeading[lang], ...keptNotice.kept.map((r) => "- " + r)];
     } else if (target.method === "POST" && (target.route === "/v1/admin/connections" || target.route === "/v1/admin/connections/{connection}/adopt")) {
       // As the gateway (admin.ConnectionScopeStepUpDetails): who may use the connection.
       const body = (target.body ?? {}) as { scope?: string; owner?: string };
@@ -795,6 +798,7 @@ export function handlers(w: World) {
     ch.handOff.denied = true;
     return new HttpResponse(null, { status: 204 });
   });
+  w.policy.others = () => [...w.connections.values()].filter((c) => c.scope === "personal" && c.owner !== w.user);
   // Policies (mock/policy.ts): the Policy page, and what the step-up page shows an activation replaces.
   policyRoutes(
     w.policy,
@@ -812,8 +816,11 @@ export function handlers(w: World) {
     w.permissions,
     w,
     route,
-    () => [...w.connections.values()].map((c) => ({ id: c.id, label: c.label, connector: c.connector, ops: opsOf(c.connector) })),
+    () => [...w.connections.values()].map((c) => ({ id: c.id, label: c.label, connector: c.connector, ops: opsOf(c.connector), other: c.scope === "personal" && c.owner !== w.user })),
     () => [{ id: "no-raw-http", outcome: "deny", reason: "raw HTTP is off" }],
+    (labels) => {
+      for (const c of w.connections.values()) if (labels.includes(c.label)) c.keeps_settings_since ??= iso(Date.now());
+    },
   );
   route("GET", "/v1/me", {}, (c) => w.me(c.session!));
   route("GET", "/v1/me/passkeys", {}, () => ({ items: w.passkeys.map((p) => ({ id: p.id, name: p.name, created_at: p.createdAt, ...(w.pinned.has(p.id) ? { pinned_by: [brokerKeys.broker] } : {}) })), complete: true }));
