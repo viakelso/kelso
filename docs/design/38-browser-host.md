@@ -3,7 +3,8 @@
 > **State:** proposed ([#279](https://github.com/viakelso/kelso/issues/279)). kelso's own worker is the first
 > [provider](38-browser-sessions.md#providers-and-what-they-can-do). The draft contract `kelso.browserhost.v1` follows this
 > text. The code in `browser/` and the cases in `conformance/browserhost` cover the control part (wanted state, leases,
-> events) and the container. Streams, presence, enrolment, the worker's own process and its container are planned, and so
+> events), the container, the worker's own process in its container, and the agent's CDP as a stream on the worker's side.
+> Pictures and input, the lease from the gateway's settings, enrolment, setup and presence are planned or in review, and so
 > are the tests this text names for them. No worker can enrol yet, and no image is published.
 
 This annex describes a machine you run yourself with Docker and kelso's worker on it. What it says about leases, control,
@@ -68,7 +69,8 @@ The program can also run outside a container, for development. That isn't a way 
 
 ## Setting up
 
-`kelso browser setup`, run on the machine by an owner or admin of the workspace who is signed in:
+`kelso browser setup`, run on the machine by a person of the workspace who is signed in: an owner or admin for a shared
+worker, any member for a personal one ([Enrolment](#enrolment)):
 
 - **checks** that Docker 28 or later answers, the architecture (amd64 or arm64), whether Chromium's own sandbox works, and
   that the free memory fits the number of browsers chosen: for each, its memory, the transfer folder and the egress proxy,
@@ -81,8 +83,17 @@ The program can also run outside a container, for development. That isn't a way 
 - **never** installs Docker, uses `sudo`, changes Docker's settings, adds anybody to a group, opens or publishes a port, or
   deletes a profile without asking.
 
-Updating builds a new image and starts the worker anew, which stops every browser cleanly first. Profiles stay. Removing it
-stops everything and takes the worker out of kelso; profiles are deleted only on request, with their names listed.
+Updating builds a new image and starts the worker anew, which stops every browser cleanly first. Profiles stay. Three words
+are kept apart in every text, each with one sentence about what stays:
+
+- **Pause:** the worker is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay.
+- **Withdraw:** the worker is taken out of kelso, and its certificate opens nothing any more. Its profiles stay as records,
+  and their data on its machine, until somebody deletes them. It asks for a confirmation and nothing more; a shared worker
+  that holds other people's personal profiles names them first.
+- **Delete:** a profile's data is removed from the machine, only on request, with the profiles' names listed.
+
+A worker that hears that its workspace is gone says so in its log and in `kelso browser status`, with the command that
+removes its data. It deletes nothing by itself.
 
 ## A person takes over
 
@@ -377,11 +388,32 @@ again: only then it is certain what the disk has.
 
 ### Enrolment
 
-As for a broker ([06](06-broker-protocol-and-grants.md#registration)): an owner or admin makes a join token (one use,
-10 minutes), the worker registers with it and pins the gateway's identity, both sides show the same short code, and a
-person confirms it with a step-up. The certificate lasts 24 hours and renews itself, and is kept on the worker's own
-volume. A worker belongs to one workspace. `kelso browser setup` does all of this for the person who runs it
-([Setting up](#setting-up)).
+As for a broker ([06](06-broker-protocol-and-grants.md#registration)), with the broker's CA, renewal and return after a
+long pause: a person makes a join token (one use, 10 minutes, with a step-up), the worker registers with it and pins the
+gateway's identity, and gets a certificate that lasts 24 hours, renews itself and is kept on the worker's own volume. A
+worker belongs to one workspace. What a key may do follows from the records: a worker's key opens only the link of
+browser workers, a broker's or a pool's key never opens it, and no key is both.
+
+There are two ways in, and each protects somebody else:
+
+- **On the same machine** `kelso browser setup` makes a token that says, when it is made, that it is local and for which
+  machine; the step-up names that machine. The command hands it to the worker's container without showing it, and the
+  worker is active at once, with no code to compare: one process holds both ends. The token works once, the list of
+  workers shows from where it registered, and if the start fails the command withdraws the token. This protects the
+  person on their own machine from a step that would only make them compare a code with itself.
+- **On another machine** the token is shown to paste there. The worker waits until a person with the right sees the same
+  short code on both sides and confirms it with a step-up. This protects against a token that leaked or was pasted on
+  the wrong machine: whoever registers first with it still isn't let in.
+
+An owner or admin enrols, approves and withdraws a **shared** worker, which may hold shared profiles and anybody's personal
+ones. Any member may enrol a **personal** worker, which holds only their own personal profiles, the same rule as for a
+personal provider, and withdraw it; owners and admins may withdraw any worker.
+
+**The same machine comes back.** When a worker's certificate has lapsed for good, or it was withdrawn by mistake, its
+profiles and their sign-ins are still on its machine. A worker that enrols again from the same state proves it with its old
+key and goes on under its old record, with a new key, if the person who enrols it may manage that worker. After a
+withdrawal that person is told which profiles come back, and confirms. A copied state folder doesn't run beside the
+original: the older key opens nothing once the newer one is there.
 
 ### Testing both sides apart
 

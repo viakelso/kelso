@@ -427,9 +427,10 @@ With "Full access" nobody is asked before an agent opens one ([38](38-browser-se
   another worker or as a person, and a stream names a session, never an address.
 - **A lease that ran out** ends access to a worker's browser, and frees its profile only when the worker confirms that the
   browser is gone.
-- **A start whose answer was lost** can be carried out after its profile was given to somebody else. Then two browsers run in one
-  profile until the late one is found and ended, and newer sign-ins can be replaced
-  ([38](38-browser-sessions.md#when-an-unclear-start-frees-the-profile)).
+- **A start whose answer was lost** frees its profile by itself only by a confirmed end or a limit the provider itself enforces.
+  If a person releases the profile after the warning, or a provider breaks its own limit, the start can be carried out after
+  the profile was given to somebody else. Then two browsers run in one profile until the late one is found and ended, and newer
+  sign-ins can be replaced ([38](38-browser-sessions.md#when-an-unclear-start-frees-the-profile)).
 
 [38](38-browser-sessions.md#threats) has the full table.
 

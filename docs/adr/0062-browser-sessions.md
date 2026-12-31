@@ -62,10 +62,11 @@ browser, both on Linux and arm64.
 - A provider sees every page, cookie and password in its browsers. Choosing one means trusting it.
 - With the direct way kelso can't cut a connection itself. An agent whose access has ended keeps the browser until the provider
   has ended it, and a person has it alone only after the agent's session has ended.
-- A profile can stay blocked for as long as a provider doesn't answer. A person can free it on their own word, except on
-  kelso's own worker, where that would give nobody a browser. At a cloud provider, after a start without a clear answer
-  it is freed by itself after a while. If that start is still carried out later, two browsers run in one profile until
-  the late one is found and ended, and the one that saves last can replace newer sign-ins. Nobody can bring those back.
+- A profile can stay blocked for as long as a provider doesn't answer. kelso frees it by itself only when the end is
+  confirmed or the provider's own limit rules out a late browser; no time of kelso's own does. A person can free it on
+  their own word, after a warning, except on kelso's own worker, where that would give nobody a browser. If a start
+  without a clear answer is still carried out after such a release, two browsers run in one profile until the late one is
+  found and ended, and the one that saves last can replace newer sign-ins. Nobody can bring those back.
 - The first version serves one workspace of a gateway and profiles that were signed in at the provider.
 - Without an absolute time limit at the provider, a browser runs on when kelso is down.
 - A compromised gateway can open profiles within the broker's ceiling and can use the addresses that pass through it.
