@@ -191,6 +191,14 @@ How it works:
   admin isn't blocked. Once a second owner or admin joins, the Team page asks whether the rule should hold; until
   somebody answers, each of them can widen alone, with their own confirmation and an audit entry. The rule doesn't
   start by itself, or changes the first admin makes alone would be held from the day a second one joins.
+- **It covers members too.** While it holds, these wait for a second owner or admin (`kelso.team.member@1`):
+  - giving any role but `member`, to anybody, and any role to oneself;
+  - re-enabling somebody who has more than `member`;
+  - taking `owner` or `admin` from another member, disabling or removing them.
+
+  So nobody alone becomes the one who decides approvals or reads the audit log, or gives that to a second account of
+  their own. A new user joins as `member` only and is given more afterwards; an older invite with more is refused when it
+  is used, and stays open. Taking other roles away, and giving up one's own, goes ahead at once.
 
 ### Members leaving
 

@@ -5244,7 +5244,7 @@ paths:
       operationId: grantUserRole
       x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
-      summary: Give a user a role (step-up; a widening, held when two_person is on).
+      summary: Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
       x-kelso-stability: beta
       x-kelso-cli: kelso team role add
       x-kelso-step-up:
@@ -5306,7 +5306,7 @@ paths:
       operationId: createInvite
       x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
-      summary: Invite someone with a role (step-up); the token is shown once.
+      summary: Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
       x-kelso-stability: beta
       x-kelso-cli: kelso team invite
       x-kelso-step-up:

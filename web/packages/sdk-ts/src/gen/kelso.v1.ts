@@ -3540,7 +3540,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Give a user a role (step-up; a widening, held when two_person is on). */
+        /** Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself). */
         put: operations["grantUserRole"];
         post?: never;
         /** Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds). */
@@ -3560,7 +3560,7 @@ export interface paths {
         /** Open and recent invitations. */
         get: operations["listInvites"];
         put?: never;
-        /** Invite someone with a role (step-up); the token is shown once. */
+        /** Invite someone with a role (step-up; only as member while two_person holds); the token is shown once. */
         post: operations["createInvite"];
         delete?: never;
         options?: never;

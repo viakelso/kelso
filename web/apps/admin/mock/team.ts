@@ -2,9 +2,9 @@
 // members, a personal connection's owner entry, the two-person rule's held answers, and the team approvals the
 // inbox shows (a content release, a quorum of two, a held member change). It follows the gateway where the web
 // admin's safety depends on it: member routes need a step-up bound to the request, an admin can't change an owner,
-// the last owner can't leave, while the two-person rule holds a change that gives or takes an owner's or admin's
-// standing answers 202 with the held approval, an admin reads no member's personal policy entry, and the invite token
-// travels in bodies only. Not shipped: the build includes only src/.
+// the last owner can't leave, while the two-person rule holds a change that gives a role above member or takes an
+// owner's or admin's standing answers 202 with the held approval, an admin reads no member's personal policy entry, and
+// the invite token travels in bodies only. Not shipped: the build includes only src/.
 
 import { b64url, type Schemas } from "@kelso/sdk-ts";
 
@@ -231,8 +231,8 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     noOwnerChangeByAdmin(v, t);
     const p = B<S["TeamUserPatch"]>(c);
     if (p.status && t.id === v.id) throw invalid("status: leave instead");
-    if (p.status && p.status !== t.status && isManager(t) && t.id !== v.id && tw.holds()) {
-      return p.status === "disabled" ? hold(v, "kelso.team.member@1", `Disable ${t.id}`, { change: "disable", user: t.id }, "one owner or admin fewer to hold the two-person rule") : hold(v, "kelso.team.member@1", `Re-enable ${t.id}`, { change: "enable", user: t.id }, "another person could approve the two-person rule's changes");
+    if (p.status && p.status !== t.status && (p.status === "disabled" ? isManager(t) : t.roles.some((r) => r !== "member")) && t.id !== v.id && tw.holds()) {
+      return p.status === "disabled" ? hold(v, "kelso.team.member@1", `Disable ${t.id}`, { change: "disable", user: t.id }, "one owner or admin fewer to hold the two-person rule") : hold(v, "kelso.team.member@1", `Re-enable ${t.id}`, { change: "enable", user: t.id }, "their roles would count again");
     }
     if (p.status === "disabled" && t.roles.includes("owner") && activeOwners().length <= 1) throw new MockError(409, "last_owner");
     if (p.status) t.status = p.status;
@@ -270,7 +270,10 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     }
     noOwnerChangeByAdmin(v, t);
     if (t.id === v.id && managers.has(role)) throw new MockError(403, "forbidden");
-    if (managers.has(role) && tw.holds()) return hold(v, "kelso.team.member@1", `Give ${t.id} the role ${role}`, { change: "grant", user: t.id, role }, "another person could approve the two-person rule's changes");
+    if ((role !== "member" || t.id === v.id) && tw.holds()) {
+      const reason = role === "admin" ? "another person could approve the two-person rule's changes" : role === "auditor" ? "another person could read the whole audit log" : "another person could decide approvals";
+      return hold(v, "kelso.team.member@1", t.id === v.id ? `Give themselves (${t.id}) the role ${role}` : `Give ${t.id} the role ${role}`, { change: "grant", user: t.id, role }, reason);
+    }
     t.roles = [...t.roles, role];
     return new Response(null, { status: 204 });
   });
@@ -320,7 +323,7 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     const v = manager(c);
     const b = B<S["InviteCreate"]>(c);
     if (!["admin", "approver", "member", "auditor"].includes(b.role)) throw invalid("role: a built-in role of at most admin");
-    if (b.role === "admin" && tw.holds()) throw new MockError(409, "conflict", "a new user can't start as admin while the two-person rule holds");
+    if (b.role !== "member" && tw.holds()) throw new MockError(409, "conflict", "a new user joins as a member while the two-person rule holds");
     const max = tw.inviteTtl ?? defaultInviteTtl;
     if (b.ttl !== undefined && (b.ttl < 60 || b.ttl > max)) throw invalid("ttl: at most the workspace's invite lifetime");
     const s = tw.newInvite(b.role, v.id, Date.now(), b.ttl ?? max);

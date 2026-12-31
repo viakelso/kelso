@@ -240,6 +240,9 @@ This will be the first public release. **There is no upgrade path from an instal
   somebody turned it on. It used to start with the second owner or admin; now the Team page asks. A workspace where it
   held before keeps it: after the update, a workspace that already has two owners or admins shows the rule as turned on,
   though nobody chose it, and the audit log has no entry about that.
+- While the two-person rule holds, it covers every role but `member`. An admin who gives themselves `approver` or `auditor`, or
+  gives it to anybody else, waits for a second owner or admin, and so does letting a disabled one back in. New users join as
+  `member` only. With the rule off nothing changes.
 - Loosening the permission settings is no longer refused because of somebody's personal connection. The connections of
   others keep the settings they had, by name in the answer (`keeps_settings`), and tightening holds for them as before.
   Their owner can let them follow the workspace again on the connection's page or with `kelso connections policy follow`.

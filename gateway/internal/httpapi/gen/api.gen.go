@@ -11660,7 +11660,7 @@ type ServerInterface interface {
 	// ListInvites Open and recent invitations.
 	// (GET /v1/admin/invites)
 	ListInvites(w http.ResponseWriter, r *http.Request)
-	// CreateInvite Invite someone with a role (step-up); the token is shown once.
+	// CreateInvite Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 	// (POST /v1/admin/invites)
 	CreateInvite(w http.ResponseWriter, r *http.Request, params CreateInviteParams)
 	// RevokeInvite Revoke an open invitation (invite.revoked).
@@ -11747,7 +11747,7 @@ type ServerInterface interface {
 	// RevokeUserRole Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds).
 	// (DELETE /v1/admin/users/{user}/roles/{role})
 	RevokeUserRole(w http.ResponseWriter, r *http.Request, user UserPath, role string, params RevokeUserRoleParams)
-	// GrantUserRole Give a user a role (step-up; a widening, held when two_person is on).
+	// GrantUserRole Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
 	// (PUT /v1/admin/users/{user}/roles/{role})
 	GrantUserRole(w http.ResponseWriter, r *http.Request, user UserPath, role string, params GrantUserRoleParams)
 	// GetWorkspaceSettings The workspace's settings: its connection settings (14 Shared and personal connections) and its limits (watches, subscriptions and approvals), each with its default and the principals near it.
@@ -29146,7 +29146,7 @@ type StrictServerInterface interface {
 	// ListInvites Open and recent invitations.
 	// (GET /v1/admin/invites)
 	ListInvites(ctx context.Context, request ListInvitesRequestObject) (ListInvitesResponseObject, error)
-	// CreateInvite Invite someone with a role (step-up); the token is shown once.
+	// CreateInvite Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 	// (POST /v1/admin/invites)
 	CreateInvite(ctx context.Context, request CreateInviteRequestObject) (CreateInviteResponseObject, error)
 	// RevokeInvite Revoke an open invitation (invite.revoked).
@@ -29233,7 +29233,7 @@ type StrictServerInterface interface {
 	// RevokeUserRole Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds).
 	// (DELETE /v1/admin/users/{user}/roles/{role})
 	RevokeUserRole(ctx context.Context, request RevokeUserRoleRequestObject) (RevokeUserRoleResponseObject, error)
-	// GrantUserRole Give a user a role (step-up; a widening, held when two_person is on).
+	// GrantUserRole Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
 	// (PUT /v1/admin/users/{user}/roles/{role})
 	GrantUserRole(ctx context.Context, request GrantUserRoleRequestObject) (GrantUserRoleResponseObject, error)
 	// GetWorkspaceSettings The workspace's settings: its connection settings (14 Shared and personal connections) and its limits (watches, subscriptions and approvals), each with its default and the principals near it.
