@@ -567,7 +567,8 @@ The family itself has no absolute end. If one is wanted, it caps the family's en
 ## Accesses
 
 *Proposed in [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md), not built, except a first part of [the live
-check](#the-live-check). Until then the rules above and the [lifetimes](#lifetimes-and-revocation) below hold.*
+check](#the-live-check) and [the record of the last use](#whose-use-it-is), which ends nothing yet. Until then the rules
+above and the [lifetimes](#lifetimes-and-revocation) below hold.*
 
 Four things with four lives:
 
@@ -672,13 +673,25 @@ Work counts for the access it was done under, once:
 - content of something that kelso keeps, when it is handed out: an approval with what it would do, a file, the result of
   an earlier call. A list counts too, when it hands out such content.
 
-**Not use:** a renewal, an exchange, a refused request, a read of events that is refused, a failed delivery, a failed or
+**Not use:** what kelso does by itself, such as keeping a scheduled draft from posting or listing a service's MCP tools
+before a call; a renewal, an exchange, a refused request, a read of events that is refused, a failed delivery, a failed or
 repeated decision, a change that changed nothing, a dry run, `GET /v1/me`, the state of connections, lists without such
-content, waiting for an approval, and an open MCP `subscriptions/listen` stream. Clients do these on a timer, with
+content, waiting for an approval that has no result yet, and an open MCP `subscriptions/listen` stream. Clients do these on a timer, with
 nothing behind them.
 
 One function records use. One table names every route and every background job and says whether it counts, and a test
 fails for one that is missing.
+
+**Built:** all of this. Each token family names the access its work counts for, from when it is made, so a request needs
+no further look at the chain. The check of a request says whether a use is due, and only then is one written: about once
+a day for each access. A call counts when kelso signs its first order to a broker: nothing reaches a service without one, so
+no kind of call can be left out. An internal operation that a person has to approve
+counts when it runs, not when it is asked for. A setting that is saved again as it was isn't told apart from a change: a
+person does that, and no client on a timer. kelso delivers events only to readers so far, so no delivery counts yet. Until
+there are limits the lag is one day. A use whose record fails holds up no request: the gateway keeps it in memory and writes it with the next round of its
+background work. If the gateway ends before that, the use is lost, and the access may end too
+early: if its next recorded use comes later than the one before it allows, which is its lag and the limit without use
+after that. With a limit of 30 days and uses on days 0, 20 and 40, losing the one of day 20 ends it on day 31. **Not built yet:** the end itself, the limits and the notice.
 
 ### The clock
 

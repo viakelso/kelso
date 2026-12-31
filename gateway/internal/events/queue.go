@@ -38,7 +38,7 @@
 //     minute, so a workspace can exceed it in between by what its subscriptions take in a minute (each still capped).
 //     A page or stream batch holds about MaxPageBytes of plaintext. Long-poll and stream limits are per instance:
 //     with n instances behind a balancer a principal can hold n times as many.
-//   - Deliveries are counted per read, not per position: parallel long-polls of one subscription that each get the
+//   - Deliveries are counted per event handed out, not per position: parallel long-polls of one subscription that each get the
 //     same event count one delivery each, so MaxDeliveries is reached sooner by a consumer that polls in parallel.
 //   - DeleteForChain with an empty client deletes every subscription of the root (user revocation only). It
 //     deletes by owner key, so an agent's subscriptions (owner agt_…) go with the agent's chain, not the app's.
@@ -61,6 +61,7 @@ import (
 	"unicode/utf8"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/accessuse"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -153,6 +154,8 @@ type QueueConfig struct {
 	// Access answers a reader as its credentials stand now, or refuses it once they ended: an open stream and a waiting
 	// long-poll ask it again (reader.go), and so does whoever uses WatchAccess. Without it no stream opens and no poll waits.
 	Access func(ctx context.Context, p core.Principal) (core.Principal, error)
+	// Used is told of a stream when it opens and at each check (accessuse.Routes). Optional.
+	Used func(ctx context.Context, p core.Principal)
 	// AccessTimeout bounds one such check; without an answer by then the stream or poll ends. 0: DefaultAccessTimeout.
 	AccessTimeout time.Duration
 	Limits        QueueLimits
@@ -319,6 +322,11 @@ func (s *Queue) SetApprovals(a ApprovalVisibility) { s.cfg.Approvals = a }
 // used.
 func (s *Queue) SetAccess(f func(ctx context.Context, p core.Principal) (core.Principal, error)) {
 	s.cfg.Access = f
+}
+
+// SetUsed sets QueueConfig.Used, as SetAccess does.
+func (s *Queue) SetUsed(f func(ctx context.Context, p core.Principal)) {
+	s.cfg.Used = f
 }
 
 // SetWatches sets the delivery policy and the source manager (QueueConfig.Delivery and Sources) where the watches
@@ -825,6 +833,7 @@ func (s *Queue) Update(ctx context.Context, p core.Principal, id core.Subscripti
 		v := int32(ttl / time.Second) //nolint:gosec // TTL checked to 1h..7d
 		arg.TtlS = &v
 	}
+	changed := false
 	err := s.tx(ctx, p.Workspace, func(q *store.Queries) error {
 		rows, err := q.SubGetForUpdate(ctx, string(p.Workspace), string(id))
 		if err != nil {
@@ -833,6 +842,9 @@ func (s *Queue) Update(ctx context.Context, p core.Principal, id core.Subscripti
 		if len(rows) != 1 || !subOwned(p, rows[0]) {
 			return subNotFound()
 		}
+		was := rows[0]
+		changed = arg.Name != nil && *arg.Name != was.Name || arg.TtlS != nil && *arg.TtlS != was.TtlS ||
+			arg.SystemTypes != nil && !slices.Equal(arg.SystemTypes, was.SystemTypes)
 		if _, err = q.SubUpdate(ctx, arg); err != nil {
 			return err
 		}
@@ -851,6 +863,9 @@ func (s *Queue) Update(ctx context.Context, p core.Principal, id core.Subscripti
 	})
 	if err != nil {
 		return core.Subscription{}, err
+	}
+	if changed {
+		accessuse.Count(ctx)
 	}
 	return s.Get(ctx, p, id)
 }

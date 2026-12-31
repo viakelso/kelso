@@ -54,10 +54,10 @@
 // A pull request's number works for every issue write (GitHub treats each pull request as an issue), which is how
 // a comment, a label or a close reaches a pull request. Closing and reopening are writes with their risk tier, never
 // reads. Nothing before the policy decision can tell a pull request's number from an issue's (Describe sends no
-// request, and the number space is shared), and writes have no covers, so a rule written for github.pull.* doesn't
-// cover closing, labelling, assigning or reacting to a pull request through github.issue.*: a policy that guards
-// pull requests must name those github.issue.* writes too (github.issue.* with the same targets.repo). Routing them
-// through pull rules needs a Describe-time read.
+// request, and the number space is shared), and an issue write covers no write on pull requests, so a rule written for
+// those doesn't cover closing, labelling, assigning or reacting to a pull request through github.issue.*: a policy that
+// guards pull requests must name those github.issue.* writes too (github.issue.* with the same targets.repo). Routing
+// the writes through pull rules needs a Describe-time read.
 //
 // Labels, assignments and state changes can start a repository's automation (label-gated workflows, bot accounts,
 // issues: closed workflows), so labels (label.add, label.remove) and assignees are policy targets: rules can allow

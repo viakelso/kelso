@@ -265,7 +265,8 @@
         }
       },
       "covers": [
-        "github.pull.list"
+        "github.pull.list",
+        "github.issue.get"
       ],
       "effects": [],
       "flow": [
@@ -345,6 +346,9 @@
           "repo": "items[*].repo"
         }
       },
+      "covers": [
+        "github.issue.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -382,6 +386,9 @@
           "repo": "repo"
         }
       },
+      "covers": [
+        "github.issue.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -538,6 +545,9 @@
           "repo": "items[*].repo"
         }
       },
+      "covers": [
+        "github.pull.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -620,6 +630,9 @@
           "repo": "repo"
         }
       },
+      "covers": [
+        "github.issue.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -689,6 +702,10 @@
           "repo": "items[*].repo"
         }
       },
+      "covers": [
+        "github.issue.get",
+        "github.pull.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -760,6 +777,20 @@
       "version": 1
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "repo",
+          "number",
+          "kind",
+          "state",
+          "state_reason",
+          "updated_at",
+          "closed_at",
+          "url"
+        ],
+        "op": "github.issue.get"
+      },
       "bind": [
         "owner",
         "name",
@@ -800,6 +831,20 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "repo",
+          "number",
+          "kind",
+          "state",
+          "state_reason",
+          "updated_at",
+          "closed_at",
+          "url"
+        ],
+        "op": "github.issue.get"
+      },
       "bind": [
         "owner",
         "name",
@@ -840,6 +885,22 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "issue.id",
+          "issue.repo",
+          "issue.number",
+          "issue.kind",
+          "issue.state",
+          "issue.state_reason",
+          "issue.updated_at",
+          "issue.closed_at",
+          "issue.url",
+          "changed",
+          "not_applied"
+        ],
+        "op": "github.issue.get"
+      },
       "bind": [
         "owner",
         "name",
@@ -959,6 +1020,20 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "repo",
+          "number",
+          "kind",
+          "state",
+          "state_reason",
+          "updated_at",
+          "closed_at",
+          "url"
+        ],
+        "op": "github.issue.get"
+      },
       "bind": [
         "owner",
         "name",
@@ -1000,6 +1075,20 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "repo",
+          "number",
+          "kind",
+          "state",
+          "state_reason",
+          "updated_at",
+          "closed_at",
+          "url"
+        ],
+        "op": "github.issue.get"
+      },
       "bind": [
         "owner",
         "name",
@@ -1141,6 +1230,9 @@
           "repo": "items[*].repo"
         }
       },
+      "covers": [
+        "github.issue.get"
+      ],
       "effects": [],
       "explicit": true,
       "flow": [
@@ -1667,7 +1759,7 @@
     "rate_group": "core"
   },
   "title": "GitHub",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "watches": {
     "github.issue.changed": {
       "cadence": {

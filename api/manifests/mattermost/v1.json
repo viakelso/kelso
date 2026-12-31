@@ -252,6 +252,9 @@
           "channel": "items[*].channel_id"
         }
       },
+      "covers": [
+        "mattermost.post.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -326,6 +329,9 @@
           "channel": "items[*].channel_id"
         }
       },
+      "covers": [
+        "mattermost.post.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -363,6 +369,9 @@
           "channel": "items[*].channel_id"
         }
       },
+      "covers": [
+        "mattermost.post.list"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -444,6 +453,9 @@
           "channel": "channel_id"
         }
       },
+      "covers": [
+        "mattermost.post.create"
+      ],
       "effects": [
         "outward"
       ],
@@ -464,6 +476,17 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "channel_id",
+          "root_id",
+          "created_at",
+          "edited_at",
+          "updated_at"
+        ],
+        "op": "mattermost.post.get"
+      },
       "bind": [
         "channel_id",
         "post_id",
@@ -639,6 +662,9 @@
           "channel": "channel_id"
         }
       },
+      "covers": [
+        "mattermost.post.create"
+      ],
       "effects": [
         "outward"
       ],
@@ -963,7 +989,7 @@
     }
   ],
   "title": "Mattermost",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "watches": {
     "mattermost.post.account_changed": {
       "cadence": {

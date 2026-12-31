@@ -580,7 +580,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	// A per-action override is judged against its op's categories now, not only the ones it records (30).
 	pstore.UseOpCategories(func(ctx context.Context, wsp core.WorkspaceID) (policy.OpIndex, error) {
 		ix, err := cat.OpCategories(ctx, wsp)
-		return policy.OpIndex(ix), err
+		return policy.NewOpIndex(ix), err
 	})
 	stepUp := &stepUpRef{}
 	clients := tokens.DefaultClients()
@@ -650,6 +650,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return tok.Current(ctx, p)
 	}
 	g.events.SetAccess(access)
+	g.events.SetUsed(tok.Used)
 	hub.SetApprovers(an.Approvers) // 26 Pinned approvers: RegisterResult and Welcome carry the owners' passkeys
 	signer := grantSigner{km: km, home: cfg.Workspace, may: tok.MaySign}
 	previews := &laterPreviews{} // the content release renders its previews; set below
@@ -762,7 +763,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if g.starts, err = callstart.New(callstart.Config{Store: st, Lease: g.lease, Audit: alog, Approvals: apr, Keys: g.idem, Clock: clock, Log: log}); err != nil {
 		return err
 	}
-	pl, err := pipeline.New(pipeline.Config{Catalog: cat, Runtime: tg.Runtime(rt), Planner: rt, Policy: tg.Policy(engine), Approvals: apr,
+	pl, err := pipeline.New(pipeline.Config{Catalog: cat, Used: tok.Used, Runtime: tg.Runtime(rt), Planner: rt, Policy: tg.Policy(engine), Approvals: apr,
 		Filter: tg.Filter(filter.New()),
 		Taints: g.taint, Delimiter: tg.Delimiter(),
 		Withheld: g.content, InternalOps: tp.With(conf.With(mergeOps(g.content.Ops(), g.browsers.Ops(), up.Ops(), core.InternalOps{core.OpSettingsLimits: limitsOp}))),
@@ -890,7 +891,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if err != nil {
 		return err
 	}
-	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access,
+	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access, Used: tok.Used,
 		Upstream: up, UpstreamSignIn: an,
 		Confirmations: conf, UpstreamConfirm: conf.Complete,
 		ConfirmSettings:  conf,
@@ -939,7 +940,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	// The MCP endpoint (13 MCP surface). Its public origin is the token service's issuer: the DPoP htu, the /mcp
 	// audience and the resource_metadata URL in its challenges all derive from the same origin, or every token would
 	// be refused and clients pointed at the wrong metadata.
-	g.mcp, err = mcpserver.New(mcpserver.Config{Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Tokens: tok, Nonces: tok,
+	g.mcp, err = mcpserver.New(mcpserver.Config{Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Tokens: tok, Used: tok.Used, Nonces: tok,
 		Catalog: cat, Pipeline: pl, Approvals: apr, Results: results, Sessions: tok, TrustedProxies: proxies,
 		Accounts: accounts, Identities: identities,
 		Refusals: refusals, Version: version, Clock: clock, Log: log, Files: fetcher, Bodies: bodies,

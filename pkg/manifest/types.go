@@ -592,7 +592,12 @@ type Op struct {
 	Routes      []Route  `json:"routes"`
 	Bind        []string `json:"bind,omitempty"`   // target fields signed into approval statements
 	Covers      []string `json:"covers,omitempty"` // other op ids this op also reaches
-	TypedOnly   bool     `json:"typed_only,omitempty"`
+	// AnswersWith marks a write whose answer shows an item a read op shows.
+	AnswersWith *AnswersWith `json:"answers_with,omitempty"`
+	// RawAnswersWith is a read op whose item the service's own answer on the op's routes can show, while the op's output
+	// doesn't. It holds for raw requests on those routes: their caller sees only the status unless the read is allowed.
+	RawAnswersWith string `json:"raw_answers_with,omitempty"`
+	TypedOnly      bool   `json:"typed_only,omitempty"`
 	// Explicit keeps the op out of every preset: a connection's preset rules never match it,
 	// so only a rule the admin writes allows (or asks for) it. For an op that reaches past the targets a preset
 	// author thinks in (GitHub's issue search across every repository the account can read). The floor still applies.
@@ -782,4 +787,13 @@ type ItemMap struct {
 	Headers string            `json:"headers,omitempty"` // relative path of a [{name, value}] header list
 	Keep    []string          `json:"keep,omitempty"`    // relative paths kept when the item is dropped (from, date, labels)
 	Fields  map[string]string `json:"fields,omitempty"`  // other named relative paths (snippet, body, links)
+}
+
+// AnswersWith says that a write's answer shows the item the read op Op shows. The write isn't decided as that read. When
+// the policy doesn't allow the read, the gateway leaves out of the answer every field that Keep doesn't name.
+type AnswersWith struct {
+	Op string `json:"op"`
+	// Keep are the paths of the fields that say what was changed and that it was, without the item's content: its ids,
+	// state, times and link. Names are joined by dots (issue.id); a path keeps all that lies below it.
+	Keep []string `json:"keep"`
 }

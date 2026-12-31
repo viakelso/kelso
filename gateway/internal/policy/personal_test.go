@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -413,5 +414,50 @@ func TestTheOwnersLimitIsNamed(t *testing.T) {
 				t.Fatalf("%+v: %+v", dec, by)
 			}
 		})
+	}
+}
+
+// TestPersonalAllowByNameUnderALimit: an owner's allow with the exact id sets aside the owner's own category of an op
+// the call covers, and not one while the admin limits the connection. It catches a member who lifts a limit set for them.
+func TestPersonalAllowByNameUnderALimit(t *testing.T) {
+	ix := NewCoverIndex(catalogManifests(t)...)
+	forward := op("mail.message.forward", "write", 3, "outward")
+	entry := mustEntry(t, `{"shortcut": "full-access", "rules": [{"id": "fwd", "match": {"op": {"id": ["mail.message.forward"]}}, "outcome": "allow"}]}`)
+	strict := mustEntry(t, `{"rules": [{"id": "fwd", "match": {"op": {"id": ["mail.message.forward"]}}, "outcome": "allow"}]}`)
+	const src = "permissions: { shortcut: full-access%s }\nconnections: { mine: {} }\n"
+	asks := strings.Replace(src, "shortcut: full-access", "shortcut: full-access, read: ask", 1)
+	for _, c := range []struct {
+		name, src, services string
+		entry               *PersonalEntry
+		want                core.Outcome
+	}{
+		{"no limit", src, "", entry, core.OutcomeAllow},
+		{"no limit, the workspace's default asks for reads", asks, "", strict, core.OutcomeAllow},
+		{"reads denied", src, ", services: { mine: { read: deny } }", entry, core.OutcomeDeny},
+		{"reads ask", src, ", services: { mine: { read: ask } }", entry, core.OutcomeAsk},
+		{"an entry that only allows", src, ", services: { mine: { read: allow } }", entry, core.OutcomeAllow},
+	} {
+		base, err := Compile(mustDoc(t, fmt.Sprintf(c.src, c.services)), WithCovers(ix))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		eff, errs := base.WithPersonal([]PersonalConnection{mine(c.entry)}, WithCovers(ix))
+		if len(errs) != 0 {
+			t.Fatal(errs)
+		}
+		if got := Evaluate(eff, personalDesc("mine", mineID, "personal", forward), core.DecisionContext{}).Decision; got.Outcome != c.want {
+			t.Errorf("%s: %s by %v as %v, want %s", c.name, got.Outcome, got.Rules, got.DecidedAs, c.want)
+		}
+	}
+
+	// Lifting the limit widens the connection also when the owner's own categories are as strict.
+	own := mustEntry(t, `{"shortcut": "approve-writes", "rules": [{"id": "fwd", "match": {"op": {"id": ["mail.message.forward"]}}, "outcome": "allow"}]}`)
+	limited, free := mustDoc(t, fmt.Sprintf(src, ", services: { mine: { outward: ask } }")), mustDoc(t, fmt.Sprintf(src, ", services: { mine: { outward: allow } }"))
+	cons := []PersonalConnection{mine(own)}
+	if got := PersonalWidening(limited, free, nil, cons)[mineID]; !slices.ContainsFunc(got, func(r string) bool { return strings.Contains(r, "owner.fwd") }) {
+		t.Errorf("lifting the limit: %v", got)
+	}
+	if got := PersonalWidening(free, limited, nil, cons); len(got) != 0 {
+		t.Errorf("setting the limit: %v", got)
 	}
 }

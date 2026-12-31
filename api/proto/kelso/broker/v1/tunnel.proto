@@ -641,6 +641,10 @@ message StateReport {
   // from before what the gateway knows, it takes nothing about records. A broker restored from a backup counts on from the
   // backup's, in a new run. Never 0: the gateway refuses such a report.
   int64 record_revision = 8;
+  // "hosted" if this broker serves other people's workspaces, else "standalone" (40 Standalone or hosted). Set only on the
+  // broker host; a pool's store is always hosted. The gateway has no setting of its own and takes a value it doesn't know as
+  // hosted. Not in the state digest. Empty: a broker before this field, which can't be hosted.
+  string install_mode = 9;
 }
 
 // CredentialSlotState is the stored credential of one slot of a connection (metadata only).

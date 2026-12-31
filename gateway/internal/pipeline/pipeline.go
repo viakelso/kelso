@@ -37,6 +37,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/accessuse"
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/callstart"
@@ -153,13 +154,16 @@ type Config struct {
 	// InternalOps runs approved kelso.* ops inside the gateway (core.InternalOp); an approved kelso.* op without an
 	// entry fails closed.
 	InternalOps core.InternalOps
-	Outbound    OutboundChecker
-	Emitter     Emitter
-	Audit       core.AuditLog
-	Tx          TxFunc
-	Clock       core.Clock
-	Recorder    Recorder
-	Results     *Results // optional: results of approved calls for the wait endpoint
+	// Used is told of each call that counts as use of its caller's access (05 Whose use it is), with who asked: when its
+	// first order to a broker is signed, and when an internal op ran. Optional.
+	Used     func(ctx context.Context, p core.Principal)
+	Outbound OutboundChecker
+	Emitter  Emitter
+	Audit    core.AuditLog
+	Tx       TxFunc
+	Clock    core.Clock
+	Recorder Recorder
+	Results  *Results // optional: results of approved calls for the wait endpoint
 	// OnAuditError is told when an audit entry could not be appended after the fact (a refusal's entry; the
 	// refusal still stands). Entries of executions are appended before the response and fail the call (OnLateError).
 	OnAuditError func(error)
@@ -284,6 +288,7 @@ type run struct {
 	shape, wrap func(json.RawMessage) (json.RawMessage, error)
 	renewal     *Renewal          // a renewal the keeper runs (keep.go)
 	joint       *Ending           // what ends with the call (CallRequest.Ending, ExecuteApproved)
+	forCall     bool              // a tool listing that a tool call makes for itself (mcp.go currentTool)
 	released    string            // the reason a renewal released its item (keep.go recordKeeps)
 	ending      bool              // renewal is ended instead of renewed (keep.go End)
 	start       *callstart.Record // set once the call runs, if Config.Starts is
@@ -817,6 +822,16 @@ func (r *run) filterConnection(ctx context.Context) (screen.Connection, error) {
 	return r.p.filterConnection(ctx, r.pr, r.def)
 }
 
+// using has the run counted as use of its caller's access when its first order is signed. What kelso does by itself with
+// that access isn't: a renewal or the end of a kept item, which would keep the access alive with nobody behind it, and the
+// listing before a tool call, which may still be refused or wait for an approval.
+func (r *run) using(ctx context.Context) context.Context {
+	if r.p.cfg.Used == nil || r.renewal != nil || r.forCall {
+		return ctx
+	}
+	return accessuse.WhenSigned(ctx, func(ctx context.Context) { r.p.cfg.Used(ctx, r.pr) })
+}
+
 // execute runs steps 7 to 12 of an allowed call.
 func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, error) {
 	p := r.p
@@ -830,7 +845,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		rr.Retract = func() error { return r.retract(ctx) }
 	}
 	defer r.recordStart(&rr)()
-	res, err := p.cfg.Runtime.Run(ctx, rr)
+	res, err := p.cfg.Runtime.Run(r.using(ctx), rr)
 	res.File = auditedFile(res.File, "") // until the screening says what is delivered
 	if err != nil {
 		return CallResponse{}, r.refuseAfterSend(ctx, err, res)
@@ -860,9 +875,18 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 			opts.FieldMap = mcpFieldMap()
 		}
 	}
+	// Before the content goes: a tool's error is one whatever the caller may read of it.
+	toolFailed := r.desc.Tier == core.TierMCP && r.shape == nil && mcpToolFailed(out)
+	out, left := r.leaveOut(ctx, out, rr.Raw)
+	if left != nil && r.desc.Tier != core.TierOp {
+		opts.Unscreened = nil // the bytes it names are left out
+	}
 	scr, err := p.ScreenItems(ctx, r.pr, core.SessionRef{ID: r.pr.Session, Taint: taintOf(r.desc)}, r.def, out, opts)
 	if err != nil {
 		return CallResponse{}, r.failAfterAnswer(ctx, err, res)
+	}
+	if left != nil {
+		left.mark(&scr)
 	}
 	res.File = auditedFile(res.File, shownDigest(scr.Output))
 	r.enter(StepWrap)
@@ -876,7 +900,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		scr.Output = rawBinaryWithheld(scr.Output)
 	}
 	status := StatusOK
-	if r.desc.Tier == core.TierMCP && r.shape == nil && mcpToolFailed(scr.Output) {
+	if toolFailed || r.desc.Tier == core.TierMCP && r.shape == nil && mcpToolFailed(scr.Output) {
 		status = StatusToolError
 	}
 	r.enter(StepLog)
@@ -892,6 +916,9 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 	f["result"] = result
 	f["screening"] = map[string]any{"fields": len(sc.Fields), "withheld": len(scr.Withheld),
 		"markers": scr.Markers, "pipeline": sc.Pipeline}
+	if left != nil {
+		f["answer"] = map[string]any{"left_out": left.paths, "reads": left.reads, "rules": left.rules}
+	}
 	// The broker ran the call: its entry is written even when the caller has gone meanwhile (a client timeout), or
 	// the receipt would have no entry, which reconcile reads as an execution the gateway hid. The write is bounded
 	// (audit.Ran), so a stalled database doesn't hold the request, or the shutdown, forever.

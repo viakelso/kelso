@@ -409,19 +409,19 @@ func (p *Pipeline) ListMCPTools(ctx context.Context, req MCPListRequest) (MCPToo
 // listTools is ListMCPTools; forCall marks the listing a tool call makes for itself (currentTool), which the call's
 // own scope check covers.
 func (p *Pipeline) listTools(ctx context.Context, req MCPListRequest, forCall bool) (MCPToolList, error) {
-	r := &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), pr: req.Principal}
+	r := &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), pr: req.Principal, forCall: forCall}
 	ctx = core.WithCall(ctx, r.call)
-	return r.listMCP(ctx, req, forCall)
+	return r.listMCP(ctx, req)
 }
 
-func (r *run) listMCP(ctx context.Context, req MCPListRequest, forCall bool) (MCPToolList, error) {
+func (r *run) listMCP(ctx context.Context, req MCPListRequest) (MCPToolList, error) {
 	p := r.p
 	r.enter(StepAuthenticate)
 	if r.pr.ID == "" || r.pr.Workspace == "" {
 		return MCPToolList{}, r.refuse(ctx, kelso.New(problem.Unauthenticated, ""))
 	}
 	r.desc.Tier = core.TierMCP
-	if !forCall && !r.pr.HasScope(core.ScopeOpsRead) && !r.pr.HasScope(core.ScopeAdminConnections) &&
+	if !r.forCall && !r.pr.HasScope(core.ScopeOpsRead) && !r.pr.HasScope(core.ScopeAdminConnections) &&
 		!r.pr.HasScope(core.ScopeAdminPersonalConnections) {
 		return MCPToolList{}, r.refuse(ctx, kelso.New(problem.InsufficientScope, core.ScopeOpsRead))
 	}

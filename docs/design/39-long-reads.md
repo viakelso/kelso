@@ -334,7 +334,7 @@ This is part of the same step as the switch. Both come before Slack is offered t
 
 ```json
 "abilities": {
-  "history": { "possible": true, "permitted": false, "reason": "shared_app_not_authorized", "app": "shared",
+  "history": { "possible": true, "permitted": false, "reason": "app_not_authorized", "app": "shared",
                "recent_days": 30 }
 }
 ```
@@ -344,7 +344,7 @@ This is part of the same step as the switch. Both come before Slack is offered t
 | `not_supported` | the connector has no long read, or not for this kind of account | nobody |
 | `missing_scope` | the credential lacks a scope; `needed` names it | whoever may reconnect |
 | `own_app_not_stated` | no owner has made the statement for this app, or it [ended](#possible-and-permitted) | an owner of the workspace |
-| `shared_app_not_authorized` | the operator hasn't turned this use on | the operator |
+| `app_not_authorized` | the operator hasn't turned this use on, for a shared app or a product's | the operator |
 
 `recent_days` says how far the ordinary reads go back, where that is limited. Where the service limits this connection
 more than usual, `limits` says how: requests a minute, items an answer. The operation isn't offered to agents on a

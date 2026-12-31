@@ -256,6 +256,7 @@ type Service struct {
 	grace  *refreshGrace
 	nonces *nonceSource
 	vkeys  *verifierCache
+	missed missedUses
 }
 
 // New validates cfg and returns a Service.

@@ -1,0 +1,232 @@
+package appuse
+
+import "testing"
+
+var (
+	kelso    = Consumer{Kind: Kelso}
+	programs = Consumer{Kind: Programs}
+	planner  = Consumer{Kind: Product, ID: "planner"}
+	notes    = Consumer{Kind: Product, ID: "notes"}
+	unlisted = Consumer{Kind: Product}
+	nobody   = Consumer{}
+
+	ownApp     = App{Service: "slack", Client: "own", ID: "A1"}
+	sharedApp  = App{Service: "slack", Client: "shared", ID: "A2"}
+	plannerApp = App{Service: "slack", Client: "planner", ID: "A3"}
+
+	bound   = Use{Cleared: true}
+	history = Use{History: true, Cleared: true}
+)
+
+func host(p ...Permission) Host {
+	return Host{Read: true, Apps: []HostApp{{App: sharedApp}, {App: plannerApp, Product: "planner"}}, Permissions: p}
+}
+
+// signedIn is a credential of app that every one of these agreed to.
+func signedIn(app App, by ...Consumer) Credential {
+	c := Credential{App: app}
+	for _, x := range by {
+		if x.Kind != Product {
+			x = Consumer{Kind: Workspace}
+		}
+		if x != unlisted && x != nobody {
+			c.Entries = append(c.Entries, Entry{Consumer: x})
+		}
+	}
+	return c
+}
+
+// The table of docs/design/40 "Permitted use", row by row, for consumers a person has agreed to.
+func TestPermittedUse(t *testing.T) {
+	allow := func(app App, who Consumer, history, asked bool) Permission {
+		return Permission{App: app, Consumer: who, History: history, Asked: asked}
+	}
+	workspace := Consumer{Kind: Workspace}
+	uncleared := Use{}
+	stated := func(c Credential) Credential { c.Stated = true; return c }
+	for _, tc := range []struct {
+		name string
+		c    Credential
+		who  Consumer
+		use  Use
+		host Host
+		want Reason
+	}{
+		{"shared, kelso", signedIn(sharedApp, kelso), kelso, uncleared, host(), Permitted},
+		{"shared, kelso, history", signedIn(sharedApp, kelso), kelso, history, host(), AppNotAuthorized},
+		{"shared, kelso, history permitted", signedIn(sharedApp, kelso), kelso, history, host(allow(sharedApp, workspace, true, false)), Permitted},
+		{"shared, programs", signedIn(sharedApp, programs), programs, bound, host(), Permitted},
+		{"shared, programs, not cleared", signedIn(sharedApp, programs), programs, uncleared, host(), SharedAppOutsideProduct},
+		{"shared, programs, cleared by the host", signedIn(sharedApp, programs), programs, uncleared, host(allow(sharedApp, programs, false, false)), Permitted},
+		{"shared, programs, only history permitted", signedIn(sharedApp, programs), programs, uncleared, host(allow(sharedApp, programs, true, false)), SharedAppOutsideProduct},
+		{"shared, a product", signedIn(sharedApp, planner), planner, bound, host(), SharedAppOutsideProduct},
+		{"shared, a product, permitted", signedIn(sharedApp, planner), planner, bound, host(allow(sharedApp, planner, false, false)), Permitted},
+		{"shared, a product, another permitted", signedIn(sharedApp, planner), planner, bound, host(allow(sharedApp, notes, false, false)), SharedAppOutsideProduct},
+		{"shared, a product, history needs its own", signedIn(sharedApp, planner), planner, history, host(allow(sharedApp, planner, false, false)), AppNotAuthorized},
+		{"shared, an unlisted product", signedIn(sharedApp, unlisted), unlisted, bound, host(allow(sharedApp, unlisted, false, false)), SharedAppOutsideProduct},
+		{"a product's, itself", signedIn(plannerApp, planner), planner, bound, host(), Permitted},
+		{"a product's, itself, history", signedIn(plannerApp, planner), planner, history, host(), AppNotAuthorized},
+		{"a product's, itself, history permitted", signedIn(plannerApp, planner), planner, history, host(allow(plannerApp, planner, true, false)), Permitted},
+		{"a product's, kelso", signedIn(plannerApp, kelso), kelso, bound, host(), AppOfAnotherProduct},
+		{"a product's, another", signedIn(plannerApp, notes), notes, bound, host(), AppOfAnotherProduct},
+		{"a product's, another, the product didn't ask", signedIn(plannerApp, notes), notes, bound, host(allow(plannerApp, notes, false, false)), AppOfAnotherProduct},
+		{"a product's, another, permitted", signedIn(plannerApp, notes), notes, bound, host(allow(plannerApp, notes, false, true)), Permitted},
+		{"a product's, another, history is never", signedIn(plannerApp, notes), notes, history,
+			host(allow(plannerApp, notes, false, true), allow(plannerApp, notes, true, true)), AppOfAnotherProduct},
+		{"own, a program", signedIn(ownApp, programs), programs, uncleared, host(), Permitted},
+		{"own, an app the workspace granted", signedIn(ownApp, kelso), unlisted, bound, host(), Permitted},
+		{"own, history", signedIn(ownApp, kelso), kelso, history, host(), OwnAppNotStated},
+		{"own, history stated", stated(signedIn(ownApp, kelso)), kelso, history, host(), Permitted},
+		{"a shared app isn't own by a statement", stated(signedIn(sharedApp, planner)), planner, bound, host(), SharedAppOutsideProduct},
+		{"one name of a shared app is enough", signedIn(App{Service: "slack", ID: "A2"}, planner), planner, bound, host(), SharedAppOutsideProduct},
+		{"the same name at another service isn't", signedIn(App{Service: "google", ID: "A2"}, planner), planner, bound, host(), Permitted},
+		{"unknown", Credential{Pasted: true}, kelso, bound, host(), AppNotVerified},
+		{"unknown, stated", Credential{Stated: true}, kelso, history, host(), Permitted},
+		{"unknown, stated, the host forbids it", Credential{Stated: true}, kelso, bound, Host{Read: true, NoStatements: true}, AppNotVerified},
+		{"nobody known", signedIn(ownApp, kelso), nobody, bound, host(), NotAuthorizedForConsumer},
+	} {
+		if got := Decide(tc.c, tc.who, tc.use, tc.host, Hosted); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// What the host permits, or the workspace, is no person's consent.
+func TestConsent(t *testing.T) {
+	both := host(Permission{App: sharedApp, Consumer: planner}, Permission{App: sharedApp, Consumer: notes})
+	withdrawn := func(app App, who Consumer) Credential {
+		c := signedIn(app, who)
+		c.Entries[0].Withdrawn = true
+		return c
+	}
+	pasted := func(c Credential) Credential { c.Pasted = true; return c }
+	free := both
+	free.SendingFree = true
+	sending := Use{Sending: true}
+	for _, tc := range []struct {
+		name string
+		c    Credential
+		who  Consumer
+		use  Use
+		host Host
+		want Reason
+	}{
+		{"for another product", signedIn(sharedApp, planner), notes, bound, both, NotAuthorizedForConsumer},
+		{"for a product, asked by kelso", signedIn(sharedApp, planner), kelso, bound, both, NotAuthorizedForConsumer},
+		{"for the workspace, asked by a product", signedIn(sharedApp, kelso), planner, bound, both, NotAuthorizedForConsumer},
+		{"none", signedIn(sharedApp), kelso, bound, both, NotAuthorizedForConsumer},
+		{"none, own app", signedIn(ownApp), kelso, bound, both, NotAuthorizedForConsumer},
+		{"none, own app, pasted", pasted(signedIn(ownApp)), kelso, bound, both, Permitted},
+		{"none, shared app, pasted", pasted(signedIn(sharedApp)), kelso, bound, both, NotAuthorizedForConsumer},
+		{"none, not bound", signedIn(sharedApp), notes, Use{Free: true}, both, Permitted},
+		{"none, unknown app, not bound", Credential{Pasted: true}, nobody, Use{Free: true, History: true}, both, Permitted},
+		{"another's, not bound", signedIn(plannerApp, planner), notes, Use{Free: true}, both, Permitted},
+		{"withdrawn, not bound", withdrawn(sharedApp, planner), planner, Use{Free: true}, both, NotAuthorizedForConsumer},
+		{"withdrawn, own app, pasted", pasted(withdrawn(ownApp, kelso)), programs, bound, both, NotAuthorizedForConsumer},
+		{"withdrawn from the workspace, asked by its app", pasted(withdrawn(ownApp, kelso)), planner, bound, both, NotAuthorizedForConsumer},
+		{"withdrawn, somebody who isn't known", withdrawn(sharedApp, planner), nobody, Use{Free: true}, both, NotAuthorizedForConsumer},
+		{"withdrawn from another", withdrawn(sharedApp, planner), notes, Use{Free: true}, both, Permitted},
+		{"sending is bound", signedIn(sharedApp), notes, sending, both, NotAuthorizedForConsumer},
+		{"sending, freed, a product", signedIn(sharedApp), notes, sending, free, Permitted},
+		{"sending, freed, kelso", signedIn(sharedApp), kelso, sending, free, Permitted},
+		{"sending, freed, withdrawn", withdrawn(sharedApp, planner), planner, sending, free, NotAuthorizedForConsumer},
+		{"more than sending", signedIn(sharedApp), notes, bound, free, NotAuthorizedForConsumer},
+	} {
+		if got := Decide(tc.c, tc.who, tc.use, tc.host, Hosted); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// An entry keeps to its own scopes when its credential holds more.
+func TestEntryKeepsItsScopes(t *testing.T) {
+	read, both := []string{"mail.read"}, []string{"mail.read", "calendar"}
+	op := func(alternatives ...string) Use { return Use{Free: true, Scopes: alternatives} }
+	for _, tc := range []struct {
+		name              string
+		credential, entry []string
+		use               Use
+		want              Reason
+	}{
+		{"an op within", both, read, op("mail.read"), Permitted},
+		{"an op by its other alternative", both, read, op("calendar", "mail.read"), Permitted},
+		{"an op outside", both, read, op("calendar"), NotAuthorizedForConsumer},
+		{"an op that needs both", both, read, op("mail.read calendar"), NotAuthorizedForConsumer},
+		{"a raw request, or an op that declares none", both, read, op(), NotAuthorizedForConsumer},
+		{"a raw request, all held", both, []string{"calendar,mail.read"}, op(), Permitted},
+		{"an op outside, all held", read, read, op("calendar"), Permitted},
+		{"none known", nil, nil, op(), Permitted},
+		{"the credential's not known", nil, read, op(), NotAuthorizedForConsumer},
+		{"the entry's not known", both, nil, op("mail.read"), NotAuthorizedForConsumer},
+		{"none granted", both, []string{}, op("mail.read"), NotAuthorizedForConsumer},
+	} {
+		c := Credential{App: sharedApp, Scopes: tc.credential, Entries: []Entry{{Consumer: planner, Scopes: tc.entry}}}
+		for _, who := range []Consumer{planner, nobody} {
+			if got := Decide(c, who, tc.use, host(), Hosted); got != tc.want {
+				t.Errorf("%s, by %+v: %q, want %q", tc.name, who, got, tc.want)
+			}
+		}
+	}
+}
+
+// A caller that leaves something out, or misspells it, gets no more than with it.
+func TestMissingIsStricter(t *testing.T) {
+	stated := signedIn(ownApp, kelso)
+	stated.Stated = true
+	withdrawn := Credential{App: ownApp, Entries: []Entry{{Consumer: Consumer{Kind: Workspace}, Withdrawn: true}}}
+	for _, who := range []Consumer{{}, {Kind: "program"}, {Kind: "Programs"}, {Kind: Workspace}, {Kind: "Product", ID: "planner"},
+		{ID: "planner"}, {Kind: Kelso, ID: "planner"}} {
+		if got := Decide(signedIn(ownApp, kelso), who, bound, host(), Hosted); got != NotAuthorizedForConsumer {
+			t.Errorf("%+v, bound: %q", who, got)
+		}
+		if got := Decide(withdrawn, who, Use{Free: true}, host(), Hosted); got != NotAuthorizedForConsumer {
+			t.Errorf("%+v, withdrawn: %q", who, got)
+		}
+	}
+	byClient := Host{Read: true, Apps: []HostApp{{App: App{Service: "slack", Client: "shared"}}}}
+	unread := host()
+	unread.Read = false
+	for _, tc := range []struct {
+		name string
+		c    Credential
+		host Host
+	}{
+		{"an app without its service", signedIn(App{Client: "shared", ID: "A2"}, kelso), host()},
+		{"a listed app that shows its other name", signedIn(App{Service: "slack", ID: "A2"}, kelso), byClient},
+		{"a list that wasn't read", signedIn(ownApp, kelso), unread},
+		{"a list that wasn't read, stated", stated, unread},
+	} {
+		if got := Decide(tc.c, kelso, bound, tc.host, Hosted); got != AppNotVerified {
+			t.Errorf("%s: %q", tc.name, got)
+		}
+	}
+	if got := Decide(signedIn(App{Service: "google", ID: "G"}, kelso), kelso, bound, byClient, Hosted); got != Permitted {
+		t.Errorf("another service's app is compared: %q", got)
+	}
+	if got := Decide(signedIn(sharedApp, planner), planner, Use{}, host(), Hosted); got != SharedAppOutsideProduct {
+		t.Errorf("a use of which nothing is said: %q", got)
+	}
+}
+
+// Somebody who hosts for themself is refused nothing by any of this, except a history that the service ties to the app. A mode
+// that is missing or misspelt is no such install.
+func TestStandaloneRefusesNothing(t *testing.T) {
+	refused := []Credential{{Pasted: true}, signedIn(sharedApp), signedIn(plannerApp, planner),
+		{App: sharedApp, Entries: []Entry{{Consumer: notes, Withdrawn: true}}}}
+	for _, c := range refused {
+		if got := Decide(c, notes, bound, host(), Standalone); got != Permitted {
+			t.Errorf("%+v: %q", c, got)
+		}
+		for _, m := range []Mode{Hosted, "", "Standalone"} {
+			if Decide(c, notes, bound, host(), m) == Permitted {
+				t.Errorf("mode %q permits %+v", m, c)
+			}
+		}
+		if Decide(c, notes, history, host(), Standalone) == Permitted {
+			t.Errorf("a history is permitted: %+v", c)
+		}
+	}
+	if got := Decide(Credential{App: ownApp, Stated: true}, kelso, history, host(), Standalone); got != Permitted {
+		t.Errorf("a history of an own app, stated: %q", got)
+	}
+}

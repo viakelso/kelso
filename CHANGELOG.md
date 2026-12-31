@@ -61,6 +61,8 @@ This will be the first public release. **There is no upgrade path from an instal
   can't be read: delete them there and sign in again, or return to this version. Pasted tokens aren't affected.
 - `kelso-broker host-list apply` says which apps belong to which product, on a host that serves several. It only decides
   what the broker records about a sign-in. An install without a list needs none.
+- `"hosted": true` in the list of `kelso-broker host-list apply` says that the broker serves other people's workspaces.
+  Nothing depends on it yet. If you run kelso for yourself, you set nothing.
 - `kelso-broker ceiling apply`, `settings apply` and `connection add` refuse an input with anything after the JSON
   document.
 - A sign-in that begins in the admin page or the CLI is recorded as the workspace's, if gateway and broker are both of
@@ -129,9 +131,29 @@ This will be the first public release. **There is no upgrade path from an instal
 - Agent permissions by category (read, write, outward, high-risk), per service and per action, and a policy language
   with conditions for what they don't cover.
 - **Look at your policies:** a rule for an operation now also applies to the operations that cover it, as the design
-  says. The same holds for data rules and for the settings of single actions. The permission shortcuts decide as
-  before. `decided_as` in a decision, an explanation and the audit log names the operation whose rule decided
-  ([Covered ops](docs/design/07-policy-model.md#covered-ops)).
+  says. The same holds for data rules and for the settings of single actions. An action you set by name, by its own
+  setting or an allow rule with its exact id, keeps that against the mere category of an operation it covers, as with
+  Slack's direct messages: allowed by name, they don't ask because new messages do. On a personal connection that an
+  admin limits in the permission settings, the owner's own rule doesn't do that. The permission shortcuts decide as
+  before. With settings of your own where reading asks and writing is allowed, a write that looks up what a read shows,
+  such as `linear.issue.state.update`, now asks too. `decided_as` in a decision, an approval, an explanation and the
+  audit log names the operation whose rule decided ([Covered ops](docs/design/07-policy-model.md#covered-ops)).
+- More operations say what they cover, in every connector. A rule or a single action's setting on the plain operation now
+  also applies to them:
+  - in Google, mail, Mattermost and Telegram, those that send cover the plain way of sending or posting, and
+    `notion.file.upload` covers adding a block;
+  - lists, searches and threads that show what the plain read of an item shows, its title and text, cover that read. So
+    do the notifications in GitHub and Linear and the to-do list in GitLab, which show the titles of issues, pull
+    requests and merge requests.
+- A change that answers with the item it changed, such as closing an issue, keeps the item's text to itself when your
+  rules don't allow reading it. The answer still has the id, the state and, where it holds no title, the link. Each
+  field left out has a marker, and the answer names the rule. This holds in GitHub, GitLab, Linear, Google
+  Calendar, Confluence, Notion and Mattermost. Of a raw request that changes something, and of such a call of a remote
+  server's tool, the answer then has only the outcome ([Covered ops](docs/design/07-policy-model.md#covered-ops)).
+  The same holds for a few raw requests, some of them reads, whose answer from GitLab, Jira, Slack or Telegram shows an
+  item that kelso's own operation leaves out.
+- Setting an action to "Ask me" needs a confirmation when it takes the place of a category that is forbidden for what the
+  action covers, or of a forbidden "Send as you".
 - Approvals in the web admin or the CLI, confirmed with a passkey or a fresh sign-in at the workspace's identity
   provider; approving in bulk; notifications through Telegram, ntfy or a signed webhook.
 - Content filters that remove secrets, one-time codes and sign-in links, and hold back sign-in mail; data rules for

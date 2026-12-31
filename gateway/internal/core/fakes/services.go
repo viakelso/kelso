@@ -270,7 +270,7 @@ func (s *ApprovalService) Hold(_ context.Context, h core.HoldRequest) (core.Appr
 		Op:         op, Tier: h.Descriptor.Tier, Summary: h.Summary, Preview: h.Preview, Bind: h.Bind, Rules: h.Decision.Rules,
 		Approvers: h.Decision.Approvers, Quorum: 1, Status: core.ApprovalPending, CreatedAt: s.now(), ExpiresAt: s.now().Add(exp),
 		Taint: h.Descriptor.Session.Taint, ConfMax: h.Descriptor.Session.ConfMax,
-		Categories: slices.Clone(h.Decision.Categories), DH: h.DH,
+		Categories: slices.Clone(h.Decision.Categories), DecidedAs: slices.Clone(h.Decision.DecidedAs), DH: h.DH,
 	}
 	if h.Descriptor.Op != nil {
 		a.Effects, a.Critical = h.Descriptor.Op.Effects, h.Descriptor.Op.Critical()

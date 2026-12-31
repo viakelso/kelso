@@ -7,7 +7,9 @@ package policy
 //     alone. The effective policy (Policy.WithPersonal) is the workspace-wide document with, on each personal
 //     connection whose owner wrote an entry, the owner's shortcut in place of the connection's four permissions and
 //     the owner's rules beside the connection's own, under ids prefixed owner. (reserved in the workspace document).
-//     Rules combine as everywhere: the most restrictive wins, so a workspace-wide deny or ask still applies.
+//     Rules combine as everywhere: the most restrictive wins, so a workspace-wide deny or ask still applies. While the
+//     admin's permissions.services entry for the connection refuses or asks for anything, an owner's allow by name
+//     doesn't set aside the category of an op the call covers (Rule.limited).
 //   - A workspace-wide change widens a personal connection when the document as it reaches that connection widens
 //     (PersonalWidening): the rules whose connection matchers can match it, its own entry, its four permissions
 //     (unless the owner's shortcut sets them), the masking rules and locks, trust and modes that name it or every
@@ -162,9 +164,10 @@ func mergePersonal(doc *Document, cons []PersonalConnection) *Document {
 		if c.Entry == nil || !ok {
 			continue
 		}
-		rules := slices.Clone(cp.Rules)
+		rules, limited := slices.Clone(cp.Rules), perms.Services[c.Label].limits()
 		for _, r := range c.Entry.Rules {
 			r.ID = ownerPrefix + r.ID
+			r.limited = limited
 			rules = append(rules, r)
 		}
 		cp.Rules = rules
@@ -174,6 +177,12 @@ func mergePersonal(doc *Document, cons []PersonalConnection) *Document {
 		}
 	}
 	return &out
+}
+
+// limits reports whether the entry refuses or asks for a category, or for sending as the person.
+func (s ServicePermissions) limits() bool {
+	strict := func(o core.Outcome) bool { return o != "" && o != core.OutcomeAllow }
+	return strict(s.SendAsYou) || slices.ContainsFunc(manifest.Categories, func(c string) bool { return strict(s.Get(c)) })
 }
 
 // capByAdmin is the service entry of a personal connection whose owner set a shortcut: the owner's four permissions
@@ -453,8 +462,24 @@ func personalReasons(pe, ne *Document, ix OpIndex, c PersonalConnection) []strin
 	pp, np := projectOnto(pe, c), projectOnto(ne, c)
 	reasons := slices.DeleteFunc(wideningReasons(pp, np, ix), newAsks(pp, np))
 	reasons = append(reasons, approverReasons(pp, np)...)
+	reasons = append(reasons, limitReasons(pp, np, c)...)
 	sort.Strings(reasons)
 	return slices.Compact(reasons)
+}
+
+// limitReasons names the owner's rules that count as set by name in ne and don't in pe, because the admin's limit went
+// (Rule.limited). The categories alone don't show it when the owner's own are as strict.
+func limitReasons(pe, ne *Document, c PersonalConnection) []string {
+	var out []string
+	for _, r := range ne.Connections[c.Label].Rules {
+		if r.limited || r.Outcome != core.OutcomeAllow || r.Match.Op == nil || len(r.Match.Op.ID) == 0 {
+			continue
+		}
+		if slices.ContainsFunc(pe.Connections[c.Label].Rules, func(p Rule) bool { return p.limited && p.ID == r.ID }) {
+			out = append(out, "rule "+r.ID+" (allow) is no longer under a limit of permissions.services."+c.Label)
+		}
+	}
+	return out
 }
 
 // ClassifyChange is the classification of activating next in place of prev (the widening reasons over the whole

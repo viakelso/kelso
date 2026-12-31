@@ -2,7 +2,9 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,7 +13,11 @@ import (
 
 // TestRulesFollowCovers: through the real gateway, over REST and MCP, a rule that denies an operation also refuses one
 // that covers it, for a write (nothing reaches the service) and a read; the refusal names the operation whose rule
-// decided. It catches a gateway whose policies are compiled without the covers of its connectors.
+// decided, and so does the approval of a call that such a rule holds, to the person who decides it. It catches a gateway
+// whose policies are compiled without the covers of its connectors.
+//
+// A write that answers with an item nobody may read runs, and its answer says what was done, what it leaves out and by
+// which rule, the same over both.
 func TestRulesFollowCovers(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -42,6 +48,10 @@ func TestRulesFollowCovers(t *testing.T) {
 		"match": map[string]any{"op": map[string]any{"id": []string{"slack.message.post"}}}})
 	cli.addRule(nil, map[string]any{"id": "no-pulls", "outcome": "deny",
 		"match": map[string]any{"op": map[string]any{"id": []string{"github.pull.list"}}}})
+	cli.addRule(b, map[string]any{"id": "ask-messages", "outcome": "ask",
+		"match": map[string]any{"op": map[string]any{"id": []string{"slack.message.list"}}}})
+	cli.addRule(nil, map[string]any{"id": "no-old-question", "outcome": "deny", "when": fmt.Sprintf("has(args.number) && args.number == %d", fakes.GitHubIssueClosed),
+		"match": map[string]any{"op": map[string]any{"id": []string{"github.issue.get"}}}})
 	ag, _ := cli.newAgent("rest", "--connections", "slack,github", "--ttl", "1h", "--resource", "api")
 	_, dir := cli.newAgent("mcp", "--connections", "slack,github", "--ttl", "1h", "--resource", "mcp")
 	mc := w.mcp(dir)
@@ -76,5 +86,41 @@ func TestRulesFollowCovers(t *testing.T) {
 		if n := w.countRequests(host, method, c.route); n != 0 {
 			t.Errorf("%s: %d requests reached %s", c.op, n, c.route)
 		}
+	}
+
+	closing := map[string]any{"owner": "kelso-test", "name": "widgets", "number": fakes.GitHubIssueClosed}
+	rest := ag.op("github", "github.issue.close", closing)
+	over := mc.op("github.issue.close", "write", "github", closing)
+	if rest.status != http.StatusOK || over.isError {
+		t.Errorf("closing an issue that may not be read: %d %s; MCP %s", rest.status, rest.body, over.raw)
+	}
+	for by, answer := range map[string]string{"REST": string(rest.body), "MCP": string(over.raw)} {
+		for _, want := range []string{"kelso:withheld read-not-allowed", "read_not_allowed", "no-old-question", "closed"} {
+			if !strings.Contains(answer, want) {
+				t.Errorf("%s: the answer lacks %q: %s", by, want, answer)
+			}
+		}
+		if strings.Contains(answer, "Old question") || strings.Contains(answer, "Resolved.") {
+			t.Errorf("%s: the answer shows the issue: %s", by, answer)
+		}
+	}
+	if n := w.countRequests(fakes.HostGitHubAPI, http.MethodPatch, fmt.Sprintf("/repos/kelso-test/widgets/issues/%d", fakes.GitHubIssueClosed)); n != 2 {
+		t.Errorf("%d requests closed the issue, want 2", n)
+	}
+
+	r := ag.op("slack", "slack.thread.get", map[string]any{"channel": fakes.SlackDM, "ts": "1700000000.000100"})
+	if r.status != http.StatusAccepted {
+		t.Fatalf("a thread, with a rule that asks for messages: %d %s, want 202", r.status, r.body)
+	}
+	var held heldCall
+	r.decode(t, &held)
+	var shown struct {
+		Rules     []string `json:"rules"`
+		DecidedAs []string `json:"decided_as"`
+	}
+	b.must(http.StatusOK, request{method: "GET", route: "/v1/approvals/{approval}",
+		params: map[string]string{"approval": held.Approval.ID}}).decode(t, &shown)
+	if !slices.Contains(shown.Rules, "ask-messages") || !slices.Equal(shown.DecidedAs, []string{"slack.message.list"}) {
+		t.Errorf("the approval names %v as %v, want ask-messages as slack.message.list", shown.Rules, shown.DecidedAs)
 	}
 }

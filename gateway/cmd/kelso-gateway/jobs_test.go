@@ -16,6 +16,7 @@ import (
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/conformance/testkit/team"
+	"viakelso.com/kelso/gateway/internal/accessuse"
 	"viakelso.com/kelso/gateway/internal/admin"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -203,6 +204,24 @@ func TestAuditRetentionKeep(t *testing.T) {
 	}
 	if n := fix.Count(`SELECT count(*) FROM audit_entries WHERE workspace_id = $1 AND pruned_at IS NOT NULL`, wsp); n != 0 {
 		t.Errorf("%d entries pruned", n)
+	}
+}
+
+// Whoever adds a background job says whether its rounds count as use of an access: one that did by mistake would keep every
+// access alive.
+func TestEveryJobSaysWhetherItIsUse(t *testing.T) {
+	home, _, _ := newSides(t)
+	var names []string
+	for _, j := range home.backgroundJobs(home.audit) {
+		names = append(names, j.Name)
+		if accessuse.Jobs[j.Name] == 0 {
+			t.Errorf("%q isn't in accessuse.Jobs", j.Name)
+		}
+	}
+	for name := range accessuse.Jobs {
+		if !slices.Contains(names, name) {
+			t.Errorf("%q is in accessuse.Jobs and is no job", name)
+		}
 	}
 }
 

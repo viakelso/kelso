@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/accessuse"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -75,6 +76,7 @@ func genApproval(a core.Approval, canDecide *bool) gen.Approval {
 		r := a.Rules
 		out.Rules = &r
 	}
+	out.DecidedAs = optList(a.DecidedAs)
 	if a.Quorum > 0 {
 		q := a.Quorum
 		out.Quorum = &q
@@ -181,6 +183,9 @@ func (s *Server) ListApprovals(ctx context.Context, req gen.ListApprovalsRequest
 	list, next, err := s.cfg.Approvals.List(ctx, p, f)
 	if err != nil {
 		return nil, err
+	}
+	if len(list) > 0 {
+		accessuse.Count(ctx)
 	}
 	out := gen.ApprovalPage{Items: make([]gen.Approval, 0, len(list))}
 	out.Next, out.Complete = nextOf(next)
@@ -515,9 +520,17 @@ func (s *Server) WaitApproval(ctx context.Context, req gen.WaitApprovalRequestOb
 		timeout = min(time.Duration(*t)*time.Second, MaxWait)
 	}
 	id := core.ApprovalID(req.Approval)
-	out, err := pipeline.AnswerWait(ctx, s.cfg.Approvals, s.cfg.Results, p, id, timeout, s.waited)
+	var result bool // of the preparation that went out, the last one
+	out, err := pipeline.AnswerWait(ctx, s.cfg.Approvals, s.cfg.Results, p, id, timeout,
+		func(ctx context.Context, w pipeline.Waited) (gen.ApprovalWait, error) {
+			result = w.HasResult
+			return s.waited(ctx, w)
+		})
 	if err != nil {
 		return nil, err
+	}
+	if result {
+		accessuse.Count(ctx)
 	}
 	return gen.WaitApproval200JSONResponse(out), nil
 }

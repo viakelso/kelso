@@ -19,6 +19,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/accessuse"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -52,6 +53,9 @@ const MetaDryRun = "kelso/dry_run"
 
 // toolName is what MCP clients accept everywhere (the strictest common limit is 64 characters).
 var toolName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// metaOp names the op in the metadata of an op's own tool. The tools without it are kelso's own.
+const metaOp = "kelso/op"
 
 // opGroup is one op version visible on one or more accounts (connections).
 type opGroup struct {
@@ -214,6 +218,10 @@ func (sess *session) build(ctx context.Context) (*toolSet, error) {
 	mk := func(t *mcp.Tool, h mcp.ToolHandler, scopes ...string) *entry {
 		if !toolName.MatchString(t.Name) {
 			sess.s.cfg.Log.WarnContext(ctx, "mcp tool skipped: invalid name", "tool", t.Name)
+			return nil
+		}
+		if _, op := t.Meta[metaOp]; !op && accessuse.MCPTools[t.Name] == 0 {
+			sess.s.cfg.Log.ErrorContext(ctx, "mcp tool skipped: accessuse.MCPTools doesn't say whether it counts as use", "tool", t.Name)
 			return nil
 		}
 		b, err := json.Marshal(t)
@@ -581,7 +589,7 @@ func opTool(g *opGroup, latest bool) (*mcp.Tool, error) {
 		Description: opDescription(g),
 		InputSchema: in,
 		Annotations: compact(annotations(d)),
-		Meta:        mcp.Meta{"kelso/op": g.ref()}, // the hash is one kelso_op_describe away
+		Meta:        mcp.Meta{metaOp: g.ref()}, // the hash is one kelso_op_describe away
 	}, nil
 }
 

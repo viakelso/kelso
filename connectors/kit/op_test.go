@@ -308,6 +308,12 @@ func TestCheckConnector(t *testing.T) {
 		m.Ops[0].Identity = &manifest.ItemIdentity{Type: "demo.thing", ID: "/id", Version: ptr, VersionOrder: manifest.VersionTime}
 		return m
 	}
+	answers := func(keep string) manifest.Manifest {
+		m := demoManifest
+		m.Ops = append([]manifest.Op{}, demoManifest.Ops...)
+		m.Ops[2].AnswersWith = &manifest.AnswersWith{Op: "demo.thing.get", Keep: []string{keep}}
+		return m
+	}
 
 	tests := []struct {
 		name string
@@ -322,6 +328,7 @@ func TestCheckConnector(t *testing.T) {
 		{"bind not target", demoConnector, m, "bind field body"},
 		{"id prefix", kit.Connector{ID: "other", Major: 1, Ops: demoConnector.Ops}, demoManifest, "must start with other."},
 		{"version not in the output", demoConnector, versioned("/nope"), "identity.version /nope"},
+		{"kept field not in the output", demoConnector, answers("nope"), "answers_with keeps nope"},
 		{"major", kit.Connector{ID: "demo", Major: 2, Ops: demoConnector.Ops}, demoManifest, "connector major 2"},
 		{"twice", kit.Connector{ID: "demo", Major: 1, Ops: []kit.AnyOp{thingGet, thingGet, thingList, commentCreate}}, demoManifest, "defined twice"},
 		{"trust incomplete", withTrust(kit.AuthorTrust{ReadOp: "demo.thing.get"}), demoManifest, "read op, input and push are required"},

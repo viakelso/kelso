@@ -1,0 +1,147 @@
+package storetest
+
+import (
+	"context"
+	"io/fs"
+	"strings"
+	"testing"
+	"time"
+
+	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/store/migrations"
+)
+
+func exec(t testing.TB, db *testkit.DB, sql string, args ...any) {
+	t.Helper()
+	if _, err := db.Admin.Exec(t.Context(), sql, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// SetLastUse moves an access's last use that far back, recorded with a lag of so many seconds.
+func SetLastUse(t testing.TB, db *testkit.DB, access string, ago time.Duration, lag int) {
+	t.Helper()
+	exec(t, db, `UPDATE token_families SET last_used_at = clock_timestamp() - make_interval(secs => $2), use_lag_s = $3 WHERE id = $1`,
+		access, ago.Seconds(), lag)
+}
+
+// LastUse is how long ago the access was last used, and the lag in seconds it was recorded with.
+func LastUse(t testing.TB, db *testkit.DB, access string) (ago time.Duration, lag int) {
+	t.Helper()
+	var s float64
+	if err := db.Admin.QueryRow(t.Context(), `SELECT extract(epoch FROM clock_timestamp() - last_used_at)::float8, use_lag_s
+		FROM token_families WHERE id = $1`, access).Scan(&s, &lag); err != nil {
+		t.Fatal(err)
+	}
+	return time.Duration(s * float64(time.Second)), lag
+}
+
+// CountsFor is the access that a token family's work counts for, or "", and whether the family has a last use and is a root.
+func CountsFor(t testing.TB, db *testkit.DB, family string) (access string, used, root bool) {
+	t.Helper()
+	if err := db.Admin.QueryRow(t.Context(), `SELECT coalesce(counts_for, ''), last_used_at IS NOT NULL, parent_family_id IS NULL
+		FROM token_families WHERE id = $1`, family).Scan(&access, &used, &root); err != nil {
+		t.Fatal(err)
+	}
+	return access, used, root
+}
+
+// MakeFamilyOfApp gives a family to an app, and makes a family under it that is for the rest like another one.
+func MakeFamilyOfApp(t testing.TB, db *testkit.DB, family, like string) (child string) {
+	t.Helper()
+	exec(t, db, `UPDATE token_families SET app_id = 'app_x' WHERE id = $1`, family)
+	child = ids.New(ids.PrefixFamily)
+	exec(t, db, `INSERT INTO token_families (workspace_id, id, principal_id, parent_family_id, root_principal_id, level, depth, expires_at)
+		SELECT workspace_id, $1, principal_id, $2, root_principal_id, level, depth, expires_at FROM token_families WHERE id = $3`,
+		child, family, like)
+	return child
+}
+
+// UseFromBefore makes every family 20 days old and without a last use, as before migration 0027, its refresh tokens as old as
+// renewed says (10 days if it doesn't), and runs what that migration does for the families it finds.
+func UseFromBefore(t testing.TB, db *testkit.DB, renewed map[string]time.Duration) {
+	t.Helper()
+	src, err := fs.ReadFile(migrations.FS, "0027_access_last_use.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, fill, _ := strings.Cut(string(src), "-- The families from before")
+	fill, _, ok := strings.Cut(fill, "-- +goose Down")
+	if !ok {
+		t.Fatal("the migration has no part for the families from before")
+	}
+	exec(t, db, `UPDATE token_families SET counts_for = NULL, last_used_at = NULL, use_lag_s = NULL,
+		created_at = clock_timestamp() - interval '20 days'`)
+	exec(t, db, `UPDATE refresh_tokens SET created_at = clock_timestamp() - interval '10 days'`)
+	for family, ago := range renewed {
+		exec(t, db, `UPDATE refresh_tokens SET created_at = clock_timestamp() - make_interval(secs => $2) WHERE family_id = $1`,
+			family, ago.Seconds())
+	}
+	exec(t, db, "--"+fill)
+}
+
+// EndFamilyAt sets the end that was chosen for a token family, from now by the database's clock.
+func EndFamilyAt(t testing.TB, db *testkit.DB, family string, in time.Duration) {
+	t.Helper()
+	exec(t, db, `UPDATE token_families SET not_after = clock_timestamp() + make_interval(secs => $2) WHERE id = $1`, family, in.Seconds())
+}
+
+// HoldFamily keeps a token family's row locked until release, which leaves it as it was or, with revoke, revoked. waited returns once
+// another transaction waits for a lock.
+func HoldFamily(t testing.TB, db *testkit.DB, family string) (release func(revoke bool), waited func()) {
+	t.Helper()
+	tx, err := db.Admin.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM token_families WHERE id = $1 FOR UPDATE`, family); err != nil {
+		t.Fatal(err)
+	}
+	return func(revoke bool) {
+			t.Helper()
+			if revoke {
+				if _, err := tx.Exec(t.Context(), `UPDATE token_families SET revoked_at = now() WHERE id = $1`, family); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tx.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}, func() {
+			t.Helper()
+			for waits := false; !waits; time.Sleep(5 * time.Millisecond) {
+				if err := db.Admin.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+					WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waits); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+}
+
+// WatchSources makes a connection with three sources: src_a works, src_failing doesn't, and src_over has run out.
+func WatchSources(t testing.TB, db *testkit.DB, wsp, owner string) {
+	t.Helper()
+	exec(t, db, `INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, 'bgr_a', 'a')`, wsp)
+	exec(t, db, `INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin)
+		VALUES ($1, 'con_a', 'a', 'github', 1, 'bgr_a', 'active', 'tunnel')`, wsp)
+	exec(t, db, `INSERT INTO subscriptions (workspace_id, id, root_principal_id, client, key_wdek, key_kref)
+		VALUES ($1, 'sub_a', $2, 'c', '\x00', 'k')`, wsp, owner)
+	for id, s := range map[string]struct{ status, exp string }{"src_a": {"active", "1 hour"}, "src_failing": {"failing", "1 hour"},
+		"src_over": {"active", "-1 hour"}} {
+		exec(t, db, `INSERT INTO sources (workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status)
+			VALUES ($1, $2, 'con_a', 'k', '\x00', convert_to($2, 'UTF8'), $3, 60, 60, 60, clock_timestamp() + $4::text::interval, $5)`,
+			wsp, id, owner, s.exp, s.status)
+	}
+}
+
+// AddWatch makes a watch of a family on one of WatchSources' sources, active or paused by its user.
+func AddWatch(t testing.TB, db *testkit.DB, wsp, owner, family, source string, paused bool) {
+	t.Helper()
+	exec(t, db, `INSERT INTO watches (workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, cap_s,
+		owner_principal_id, chain, root_principal_id, client, principal, status, paused_reason)
+		VALUES ($1, $2, 'con_a', 'k', '{}', '{e}', 'sub_a', $3, 60, $4, ARRAY[$4], $4, 'c', jsonb_build_object('family', $5::text),
+		CASE WHEN $6 THEN 'paused' ELSE 'active' END, CASE WHEN $6 THEN 'user' END)`,
+		wsp, ids.New(ids.PrefixWatch), source, owner, family, paused)
+}

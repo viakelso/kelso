@@ -93,6 +93,10 @@ type Rule struct {
 	Approvers *Approvers   `yaml:"approvers" json:"approvers,omitempty"`
 	Expires   Duration     `yaml:"expires" json:"expires,omitempty"`
 	Reason    string       `yaml:"reason" json:"reason,omitempty"`
+
+	// limited: the rule is the owner's of a personal connection whose permissions the admin limits (mergePersonal), so it
+	// doesn't count as one set by name (compiledRule.allowsByName).
+	limited bool
 }
 
 // Approvers is a rule's approver spec (08 Who may decide). Empty means the default: the workspace owner in solo mode.

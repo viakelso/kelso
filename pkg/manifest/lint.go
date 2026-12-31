@@ -705,6 +705,8 @@ func (l *linter) ops() {
 				l.add(p+".covers", "op_covers_circle", "covers %q, which covers this op", c)
 			}
 		}
+		l.opAnswersWith(p, op)
+		l.opRawAnswersWith(p, op)
 		if op.ReplacedBy != "" && (!ids[op.ReplacedBy] || op.ReplacedBy == op.ID) {
 			l.add(p+".replaced_by", "op_replaced_by_unknown", "replaced_by %q names no other op", op.ReplacedBy)
 		}
@@ -854,6 +856,62 @@ func (l *linter) rawBases() {
 				l.add("raw.bases", "raw_prefix_overlap", "prefixes %q and %q of two raw bases overlap", a.rel, c.rel)
 			}
 		}
+	}
+}
+
+// keptPathRE is a path in answers_with.keep.
+var keptPathRE = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}(\.[a-z][a-z0-9_]{0,63}){0,3}$`)
+
+// opAnswersWith checks answers_with: a write names a read of this connector, and keeps no field that the content map
+// says holds somebody's text or a person.
+func (l *linter) opAnswersWith(p string, op Op) {
+	a := op.AnswersWith
+	if a == nil {
+		return
+	}
+	p += ".answers_with"
+	if op.Kind != KindWrite {
+		l.add(p, "op_answers_with_read", "only a write has answers_with; a read names what it shows in covers")
+	}
+	if !slices.ContainsFunc(l.m.Ops, func(o Op) bool { return o.ID == a.Op && o.Kind == KindRead }) {
+		l.add(p+".op", "op_answers_with_unknown", "%q names no read op of this connector", a.Op)
+	}
+	if len(a.Keep) == 0 || !uniqueNonEmpty(a.Keep) {
+		l.add(p+".keep", "op_answers_with_keep", "keep names at least one field, each once")
+	}
+	var content []string
+	if c := op.Content; c != nil {
+		content = slices.Concat(c.FreeText, slices.Collect(maps.Keys(c.PII)))
+	}
+	for _, k := range a.Keep {
+		if !keptPathRE.MatchString(k) {
+			l.add(p+".keep", "op_answers_with_keep", "%q is no path of a field, as in issue.id", k)
+		}
+		for _, c := range content {
+			c = strings.ReplaceAll(c, "[*]", "")
+			if c == k || strings.HasPrefix(c, k+".") || strings.HasPrefix(k, c+".") {
+				l.add(p+".keep", "op_answers_with_content", "%q holds content (%s)", k, c)
+			}
+		}
+	}
+}
+
+// opRawAnswersWith checks raw_answers_with: a read of this connector other than the op and the one in answers_with, on an
+// op that raw requests can reach.
+func (l *linter) opRawAnswersWith(p string, op Op) {
+	id := op.RawAnswersWith
+	if id == "" {
+		return
+	}
+	p += ".raw_answers_with"
+	if !slices.ContainsFunc(l.m.Ops, func(o Op) bool { return o.ID == id && o.Kind == KindRead }) {
+		l.add(p, "op_raw_answers_with_unknown", "%q names no read op of this connector", id)
+	}
+	if id == op.ID || op.AnswersWith != nil && op.AnswersWith.Op == id {
+		l.add(p, "op_raw_answers_with_twice", "raw requests follow %q already", id)
+	}
+	if op.TypedOnly || l.m.Raw == nil {
+		l.add(p, "op_raw_answers_with_no_raw", "no raw request reaches the op")
 	}
 }
 

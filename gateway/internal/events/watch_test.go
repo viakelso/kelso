@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/accessuse"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -814,5 +815,33 @@ func TestSubscriptionLimitAuditedWhenTheCallerIsGone(t *testing.T) {
 		owner: core.OwnerKey{Root: core.PrincipalID(w.owner), Client: "cli"}}, w.clock.Now())
 	if r := w.audited(EventSubscriptionLimitReached); len(r) != 1 || r[0].Fields["count"] != 2 {
 		t.Fatalf("reached, the caller gone: %+v", r)
+	}
+}
+
+// Pausing, resuming or saving a watch that is so already changes nothing, so it is no use: a client may repeat it on a timer.
+func TestOnlyAChangeOfAWatchIsUse(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.newUser(), "app_x")
+	id := w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated").ID
+	pause := func(ctx context.Context) error { _, err := w.watches.Pause(ctx, p, id); return err }
+	resume := func(ctx context.Context) error { _, err := w.watches.Resume(ctx, p, id); return err }
+	save := func(evs ...string) func(context.Context) error {
+		return func(ctx context.Context) error {
+			_, err := w.watches.Update(ctx, p, id, core.WatchPatch{Events: evs})
+			return err
+		}
+	}
+	for _, c := range []struct {
+		what string
+		do   func(context.Context) error
+		used bool
+	}{
+		{"saved as it was", save("issue.updated"), false}, {"other events", save("issue.commented", "issue.updated"), true},
+		{"resumed while active", resume, false}, {"paused", pause, true}, {"paused again", pause, false}, {"resumed", resume, true},
+	} {
+		ctx, used := accessuse.With(w.ctx)
+		if err := c.do(ctx); err != nil || used() != c.used {
+			t.Errorf("%s: %v, use %v", c.what, err, used())
+		}
 	}
 }

@@ -200,7 +200,8 @@ func result(t *testing.T, r resp) map[string]any {
 // TestHeldCallRunsAfterApproval: a write is held (approval_required, not an error), a person approves, the gateway
 // executes it, and kelso_approval_wait returns the result to the requester once (08 Agent experience).
 func TestHeldCallRunsAfterApproval(t *testing.T) {
-	w := newWorld(t)
+	used := 0
+	w := newWorld(t, func(c *mcpserver.Config) { c.Used = func(context.Context, core.Principal) { used++ } })
 	w.router.Func = okComment
 	me := w.principal()
 	cs := w.client(me, mcpserver.Revision, nil)
@@ -227,6 +228,9 @@ func TestHeldCallRunsAfterApproval(t *testing.T) {
 	if err != nil || res.IsError || structured(t, res)["status"] != "approval_pending" {
 		t.Fatalf("pending wait: %v %+v", err, res)
 	}
+	if used != 0 {
+		t.Fatal("waiting is use")
+	}
 	// A person approves; the gateway executes the approved call.
 	approver := w.principal()
 	if _, err := w.approvals.Decide(ctx, approver, core.DecisionInput{IDs: []core.ApprovalID{core.ApprovalID(id)},
@@ -243,6 +247,9 @@ func TestHeldCallRunsAfterApproval(t *testing.T) {
 	sc = structured(t, res)
 	if data, _ := sc["data"].(map[string]any); sc["status"] != "ok" || data["body"] != "LGTM" {
 		t.Fatalf("result %v", sc)
+	}
+	if used != 1 { // what a client that only fetches results lives by
+		t.Fatalf("handing out the result was %d uses", used)
 	}
 	if len(w.router.Requests) != 1 {
 		t.Fatalf("ran %d times", len(w.router.Requests))

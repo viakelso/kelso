@@ -205,7 +205,8 @@ func (s *StaticSource) PolicyByHash(_ context.Context, _ core.WorkspaceID, h [32
 //
 // A call is decided as its op and as every op that op covers (WithCovers), and a raw request whose route several ops
 // share, with nothing in it to pick one (core.OpRef.Candidates), as each of them and what they cover. The strictest
-// decision stands: a rule or a per-action override on any of the ops reaches the call. When the strictest is ask, every
+// decision stands: a rule or a per-action override on any of the ops reaches the call. An op somebody set by name keeps
+// that against a mere category of what it covers (decideSide.namedOnly). When the strictest is ask, every
 // op that asks is joined in as asking rules are (intersectApprovers): the approver sets intersect, the largest quorum,
 // the shortest expiry, a person with a passkey or one touch when any asks for it; sets that intersect to nobody deny.
 // Decision.DecidedAs names the covered ops whose rules are part of the answer.
@@ -216,32 +217,30 @@ func Evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext) core.Explan
 		return hardDescriptor(p, "a candidate op of the request's route can't be read")
 	}
 	if len(as) < 2 {
-		return evaluate(p, d, dc, decideOwn)
+		return evaluate(p, d, dc, decideSide{}).Explanation
 	}
 	each := dc
 	each.Approved = false // counted once, on the joined decision
-	xs := make([]core.Explanation, 0, len(as))
-	best, highRisk := 0, false
+	xs := make([]evaluated, 0, len(as))
+	best, highRisk, set := 0, false, map[string]bool{}
 	for i := range as {
 		one := d
 		one.Op = &as[i].op
-		side := decideOwn
+		var side decideSide
 		if as[i].coveredBy != "" {
-			side = decideCovered
-			if highRisk {
-				// The call stays as risky as it is whichever covered op's rule asks (humanOnly). Its own ops come first.
-				side = decideCoveredRisky
-			}
+			// The call stays as risky as it is whichever covered op's rule asks (humanOnly). Its own ops come first.
+			side = decideSide{covered: true, risky: highRisk, namedOnly: p.setBesides(as, set, as[i].op.ID)}
 		}
 		xs = append(xs, evaluate(p, one, each, side))
-		if side == decideOwn && slices.Contains(xs[i].Categories, manifest.CategoryHighRisk) {
-			highRisk = true
+		if !side.covered {
+			highRisk = highRisk || slices.Contains(xs[i].Categories, manifest.CategoryHighRisk)
+			set[one.Op.ID] = xs[i].set
 		}
 		if xs[i].Decision.Outcome.Restrictiveness() > xs[best].Decision.Outcome.Restrictiveness() {
 			best = i
 		}
 	}
-	x := xs[best]
+	x := xs[best].Explanation
 	dec := &x.Decision
 	dec.Rules = slices.Clone(dec.Rules)
 	dec.Reasons = slices.Clone(dec.Reasons)
@@ -256,9 +255,18 @@ func Evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext) core.Explan
 	if dec.Outcome == core.OutcomeAsk {
 		for i, o := range xs {
 			if i != best && o.Decision.Outcome == core.OutcomeAsk && dec.Outcome == core.OutcomeAsk {
-				joinAsk(&x, o)
+				joinAsk(&x, o.Explanation)
 				name(as[i])
 			}
+		}
+	}
+	for i, o := range xs {
+		// The covered op's category doesn't ask here, but what it says about who may approve a high-risk action holds.
+		if o.person && dec.Outcome == core.OutcomeAsk {
+			dec.Floor = true
+			dec.Approvers.HumanOnly, dec.Approvers.Reviewers, dec.Approvers.AllowSelf = true, false, false
+			dec.Approvers.OneTouch = dec.Approvers.OneTouch || p.perms.HighRiskTouch != HighRiskTouchGroup
+			name(as[i])
 		}
 	}
 	if len(d.Op.Candidates) > 1 {
@@ -386,19 +394,39 @@ func joinAsk(x *core.Explanation, o core.Explanation) {
 	dec.Approvers = out
 }
 
-// decideSide says what evaluate decides a call as.
-type decideSide int
+// setBesides reports whether every op of the call that covers the op id has a setting of its own (evaluated.set).
+func (p *Policy) setBesides(as []decidedOp, set map[string]bool, id string) bool {
+	for _, a := range as {
+		if a.coveredBy == "" && !set[a.op.ID] &&
+			slices.ContainsFunc(p.covers.Covered(a.op.ID), func(o core.OpRef) bool { return o.ID == id }) {
+			return false
+		}
+	}
+	return true
+}
 
-const (
-	decideOwn          decideSide = iota // its own op, or a candidate of its raw route
-	decideCovered                        // an op its own op covers
-	decideCoveredRisky                   // the same, of a high-risk call: a person decides an ask, whatever the covered op's class
-)
+// decideSide says what evaluate decides a call as. The zero value is its own op, or a candidate of its raw route.
+type decideSide struct {
+	covered bool // an op its own op covers
+	risky   bool // covered, of a high-risk call: a person decides an ask, whatever the covered op's class
+	// namedOnly: covered, and somebody set the call's own op by name (evaluated.set). What was set for the covered op's
+	// category, or for ops nothing matches, then doesn't count; what was said about the covered op itself does.
+	namedOnly bool
+}
+
+// evaluated is the decision on a call as one op.
+type evaluated struct {
+	core.Explanation
+	set    bool // a per-action setting, or an allow rule with the op's exact id, decides on this op by name
+	person bool // namedOnly, and the category left out would have a person approve a high-risk action
+}
 
 // evaluate decides a call as one op. Which op may be called is a question about the call's own op; which rules and
 // protections its effects meet is one about everything it covers too. So each step has a side:
 //
-//	rules, permission settings, unmatched   both: they speak about what an op does, and hold for whatever does it
+//	rules                                   both: they speak about what an op does, and hold for whatever does it
+//	permission settings, unmatched          both; for a covered op only its per-action setting when the call's own op is
+//	                                        set by name (decideSide.namedOnly)
 //	floor for unknown writes                own only: such a request has no op, so nothing is covered
 //	floor for detokenize and release        own only: it is the call's action, the same whatever is covered
 //	a person for high-risk asks             both: from the call's own class or the covered op's
@@ -408,8 +436,8 @@ const (
 //	files                                   own only: the file is the call's, and so is the transfer's direction
 //	hard invariants                         own only: see hardInvariants
 //	approver sets that intersect to nobody  both: they come from the rules
-func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decideSide) core.Explanation {
-	var x core.Explanation
+func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decideSide) evaluated {
+	var x evaluated
 	dec := &x.Decision
 	dec.PolicyVersion = p.hash
 	taint := effectiveTaint(d.Session.Taint)
@@ -480,7 +508,10 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 		// 31 Unknown requests: only this setting reaches an unknown request; when it refuses, nothing reopens it.
 		matched = append(matched, ur)
 		x.Matched = append(x.Matched, core.RuleExplanation{ID: ur.id, Outcome: ur.outcome, Reason: ur.src.Reason})
-	} else if pr := p.permissionRule(&d, norm, cats); pr.rule != nil {
+	} else if pr := p.permissionRule(&d, norm, cats); side.namedOnly && !pr.named {
+		x.person = highRisk && pr.rule != nil && pr.rule.restrictive
+	} else if pr.rule != nil {
+		x.set = pr.set
 		matched = append(matched, pr.rule)
 		x.Matched = append(x.Matched, core.RuleExplanation{ID: pr.rule.id, Outcome: pr.rule.outcome, Reason: pr.rule.src.Reason})
 		if pr.note != "" {
@@ -493,9 +524,13 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 		x.Matched = []core.RuleExplanation{}
 	}
 
+	x.set = x.set || slices.ContainsFunc(matched, func(r *compiledRule) bool { return r.allowsByName(d.Op.ID) })
+
 	// 2–3. Combine.
 	outcome := p.unmatched
-	if len(matched) == 0 {
+	if len(matched) == 0 && side.namedOnly {
+		outcome = core.OutcomeAllow
+	} else if len(matched) == 0 {
 		x.Unmatched = string(p.unmatched)
 		dec.Rules = append(dec.Rules, unmatchedRuleID)
 		dec.Reasons = append(dec.Reasons, "no rule matched; defaults.unmatched is "+string(p.unmatched))
@@ -558,7 +593,7 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 			raise(core.OutcomeAsk, "floor.unknown_write", "a change kelso doesn't recognise needs a person's approval")
 		}
 	}
-	if outcome != core.OutcomeDeny && side == decideOwn {
+	if outcome != core.OutcomeDeny && !side.covered {
 		switch d.Action {
 		case core.ActionDetokenize:
 			raise(core.OutcomeAsk, "floor.detokenize", "detokenising a pseudonym needs approval")
@@ -570,7 +605,7 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 	// allow high-risk actions. When one asks, whatever rule asks, it is decided by a person with a passkey; never a
 	// reviewer agent, never self-approval.
 	humanOnly := func() {
-		if (highRisk || side == decideCoveredRisky) && outcome == core.OutcomeAsk {
+		if (highRisk || side.risky) && outcome == core.OutcomeAsk {
 			dec.Floor = true
 			appr.spec.HumanOnly = true
 			appr.spec.Reviewers = false
@@ -594,16 +629,16 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 	}
 
 	// 6. Taint gate (taintgate.go).
-	outcome = taintGate(&d, norm, taint, p.perms.steering(d.Connection.Label), outcome, dec, &x)
-	if side == decideOwn {
-		outcome = filesGate(p, &d, outcome, dec, &x) // files.go: types, max_bytes and binary before any byte
+	outcome = taintGate(&d, norm, taint, p.perms.steering(d.Connection.Label), outcome, dec, &x.Explanation)
+	if !side.covered {
+		outcome = filesGate(p, &d, outcome, dec, &x.Explanation) // files.go: types, max_bytes and binary before any byte
 	}
 	// A high-risk call the settings allowed and a gate made ask is still a person's to decide.
 	humanOnly()
 
 	// 7. Hard invariants: only ever lower to deny.
 	var hard []hardFinding
-	if side == decideOwn {
+	if !side.covered {
 		hard = hardInvariants(&d, norm, cc != nil)
 	}
 	for _, h := range hard {

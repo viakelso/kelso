@@ -147,9 +147,11 @@ func TestKeptDrafts(t *testing.T) {
 		return core.Decision{Outcome: core.OutcomeAllow, Rules: []string{"allow-all"}}
 	}
 	kept := &keeps{items: map[string]store.KeptPutParams{}}
+	used := 0
 	p, err := pipeline.New(pipeline.Config{Catalog: w.cat, Runtime: w.rt, Planner: w.rt, Policy: w.policy,
 		Approvals: w.approvals, Filter: w.filter, FieldMaps: w.cat, Audit: w.audit, Results: w.results, Keeps: kept,
-		Tx: func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }})
+		Used: func(context.Context, core.Principal) { used++ },
+		Tx:   func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,6 +184,9 @@ func TestKeptDrafts(t *testing.T) {
 		tin["id"] != "" || !tent.RenewAt.After(time.Now()) || tent.RenewAt.After(time.Now().Add(pipeline.TentativeWait+time.Minute)) {
 		t.Fatalf("tentative record %+v, input %v", tent, tin)
 	}
+	if used != 1 {
+		t.Fatalf("creating a draft was %d uses of the access", used)
+	}
 	// The call succeeded: the tentative record gives way to the item.
 	if got := kept.ids(); !slices.Equal(got, []string{"slack.draft.renew/" + d.ID}) {
 		t.Fatalf("kept %v", got)
@@ -212,8 +217,13 @@ func TestKeptDrafts(t *testing.T) {
 		Chain: core.Chain{IDs: []core.PrincipalID{w.user, "svc_kelsokeeperaaaaaaaaaaaaaa"}}}
 	asked = nil
 	renewItem := func(op, item string, input json.RawMessage) (pipeline.RenewResult, error) {
-		return p.Renew(ctx, pipeline.Renewal{Principal: keeper, Connection: w.conn.Ref.ID, Op: op, Item: item, Input: input,
+		before := used
+		res, err := p.Renew(ctx, pipeline.Renewal{Principal: keeper, Connection: w.conn.Ref.ID, Op: op, Item: item, Input: input,
 			Chain: it.Chain, Family: it.FamilyID})
+		if used != before { // the keeper goes on by itself: the access that made the draft would never end
+			t.Fatalf("kelso's own renewal of %s counts as use", item)
+		}
+		return res, err
 	}
 	renew := func(op, item string, input json.RawMessage) (pipeline.CallResponse, bool, error) {
 		res, err := renewItem(op, item, input)
@@ -439,7 +449,10 @@ func TestEndKeptDraft(t *testing.T) {
 				return core.Decision{Outcome: core.OutcomeDeny, Rules: []string{"deny-all"}}
 			}
 			kept := &keeps{items: map[string]store.KeptPutParams{}}
-			w.p = w.with(func(c *pipeline.Config) { c.Keeps = kept })
+			w.p = w.with(func(c *pipeline.Config) {
+				c.Keeps = kept
+				c.Used = func(context.Context, core.Principal) { t.Error("kelso's own ending of a draft counts as use") }
+			})
 			ctx := context.Background()
 
 			// A draft as slack.draft.create leaves it.

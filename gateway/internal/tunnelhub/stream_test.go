@@ -19,6 +19,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/grant"
 )
 
@@ -439,6 +440,19 @@ func TestExecuteStreamRefusesOldBroker(t *testing.T) {
 	s.hello.ConsumerProtocol = 1
 	if p, none := h.ConsumerProtocol("wsp_01", "brk_aaaa"), h.ConsumerProtocol("wsp_01", "brk_none"); p != 1 || none != 0 {
 		t.Fatalf("ConsumerProtocol = %d, %d of an unconnected broker", p, none)
+	}
+	if m := h.InstallMode("wsp_01", "brk_aaaa"); m == appuse.Standalone {
+		t.Fatal("a broker that hasn't reported yet is standalone")
+	}
+	for reported, want := range map[string]appuse.Mode{"": appuse.Standalone, "standalone": appuse.Standalone, "hosted": appuse.Hosted,
+		"another": appuse.Hosted} {
+		s.setInstallMode(reported)
+		if m := h.InstallMode("wsp_01", "brk_aaaa"); m != want {
+			t.Errorf("a broker that reports %q is %q, want %q", reported, m, want)
+		}
+	}
+	if m := h.InstallMode("wsp_01", "brk_none"); m == appuse.Standalone {
+		t.Error("a broker that isn't connected is standalone")
 	}
 }
 

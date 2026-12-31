@@ -91,6 +91,11 @@ func (w *world) callTool(tool, args string, scopes ...string) (pipeline.CallResp
 // grant binds the hash the server lists now.
 func TestMCPUnpinnedCallWithWriteScopeOnly(t *testing.T) {
 	w := newWorld(t)
+	used := 0
+	w.p = w.with(func(c *pipeline.Config) {
+		c.RawConnections, c.RawClassifier, c.Patterns, c.MCPServers, c.Pins = w.cat, w.rt, w.patterns, w.rt, w.pins
+		c.Used = func(context.Context, core.Principal) { used++ }
+	})
 	sent := w.mcpServer(`{"result":{"content":[]}}`)
 	resp, err := w.callTool("frobnicate", `{"x":1}`, core.ScopeOpsWrite)
 	if err != nil {
@@ -101,6 +106,9 @@ func TestMCPUnpinnedCallWithWriteScopeOnly(t *testing.T) {
 	}
 	if len(*sent) != 1 || (*sent)[0].GetTool() != manifest.ToolsList {
 		t.Fatalf("broker got %v, want one listing", *sent)
+	}
+	if used != 0 {
+		t.Fatal("a call that waits for an approval counts as use")
 	}
 	held, err := w.approvals.Get(context.Background(), w.wsp, resp.Approval.ID)
 	if err != nil {

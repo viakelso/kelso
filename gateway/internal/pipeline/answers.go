@@ -1,0 +1,231 @@
+package pipeline
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/screen"
+	"viakelso.com/kelso/screen/markers"
+)
+
+// kindReadNotAllowed is the kind screening reports for a field leftOut keeps back.
+const kindReadNotAllowed = "read_not_allowed"
+
+// answerRead is the id of the read that the answer to a raw write or a remote tool's write is decided as: a read of the
+// connection, of no op in particular.
+const answerRead = "kelso.answer.read"
+
+// leftOut is what a write's answer doesn't show because the policy doesn't allow the read that shows it.
+type leftOut struct {
+	reads  []string // the reads that aren't allowed
+	rules  []string // the rules that don't allow them
+	paths  []string // the fields, as screening names them; "" is the whole answer
+	failed bool     // the service reported errors in a part that is left out
+}
+
+// answerReads are the reads that show what the call's answer holds beside what the call was decided as: for an op the item
+// it answers with (core.OpDef.AnswersWith), for any other write a read of the connection, and for a raw request the items
+// the service's answer can show (core.RawRequest.Answers).
+func (r *run) answerReads(raw *core.RawRequest) []core.OpRef {
+	if r.desc.Tier == core.TierOp {
+		if r.def.AnswersWith == nil {
+			return nil
+		}
+		return []core.OpRef{*r.def.AnswersWith}
+	}
+	if r.desc.Op == nil {
+		return nil
+	}
+	var reads []core.OpRef
+	if r.desc.Op.Kind != manifest.KindRead {
+		reads = append(reads, core.OpRef{ID: answerRead, Version: 1, Kind: manifest.KindRead, Risk: 1, Effects: []string{},
+			Flow: []string{}, Wire: manifest.WireSingle, ClassifiedBy: manifest.ByPattern})
+	}
+	if raw != nil {
+		reads = append(reads, raw.Answers...)
+	}
+	return reads
+}
+
+// leaveOut decides the reads of an answer (answerReads) on the call's own descriptor and, unless the policy allows
+// them outright, returns the answer without the item: an op's keeps the fields KeepAnswer names, a raw request's or a
+// remote tool's only the outcome. An ask counts as not allowed: the call has run, and nobody was asked about that read.
+// It decides with the policy as it is now, also for a call approved earlier.
+//
+// The fields go before the screening, which so neither raises the session's taint nor stores a value for release on
+// their account; mark puts the markers in after it, since it escapes markers in text.
+func (r *run) leaveOut(ctx context.Context, out json.RawMessage, raw *core.RawRequest) (json.RawMessage, *leftOut) {
+	left := &leftOut{}
+	for _, read := range r.answerReads(raw) {
+		d := r.desc
+		d.Op = &read
+		if d.MCP != nil {
+			ref := *d.MCP
+			ref.Class = manifest.KindRead
+			d.MCP = &ref
+		}
+		d.Now = r.p.cfg.Clock.Now()
+		dec := r.p.cfg.Policy.Decide(ctx, d, core.DecisionContext{})
+		if dec.Outcome == core.OutcomeAllow {
+			continue
+		}
+		left.reads = append(left.reads, read.ID)
+		for _, rule := range dec.Rules {
+			if !slices.Contains(left.rules, rule) {
+				left.rules = append(left.rules, rule)
+			}
+		}
+	}
+	if len(left.reads) == 0 {
+		return out, nil
+	}
+	whole := func() (json.RawMessage, *leftOut) {
+		left.paths = []string{""}
+		return json.RawMessage("null"), left
+	}
+	var doc map[string]any
+	dc := json.NewDecoder(bytes.NewReader(out))
+	dc.UseNumber()
+	if err := dc.Decode(&doc); err != nil || doc == nil {
+		return whole()
+	}
+	switch r.desc.Tier {
+	case core.TierOp:
+		left.prune(doc, "", r.def.KeepAnswer)
+	case core.TierMCP:
+		doc = left.toolOutcome(doc)
+	default:
+		doc = left.rawOutcome(doc)
+	}
+	b, err := json.Marshal(doc)
+	if err != nil {
+		return whole()
+	}
+	return b, left
+}
+
+// rawOutcome keeps of a raw response (opruntime.RawResponse) its HTTP status.
+func (l *leftOut) rawOutcome(doc map[string]any) map[string]any {
+	kept := map[string]any{"status": doc["status"]}
+	for k, v := range doc {
+		if k != "status" && k != "content_type" && v != nil {
+			l.paths = []string{"body"}
+		}
+	}
+	if body, ok := doc["body"].(map[string]any); ok { // GraphQL reports a failure with status 200
+		errs, _ := body["errors"].([]any)
+		l.failed = len(errs) > 0
+	}
+	return kept
+}
+
+// toolOutcome keeps of a remote tool's answer whether it is an error, and the error's code.
+func (l *leftOut) toolOutcome(doc map[string]any) map[string]any {
+	kept := map[string]any{}
+	if res, ok := doc["result"].(map[string]any); ok {
+		in := map[string]any{}
+		if failed, ok := res["isError"].(bool); ok {
+			in["isError"] = failed
+		}
+		kept["result"] = in
+		if len(res) > len(in) {
+			l.paths = append(l.paths, "result.content")
+		}
+	}
+	if e, ok := doc["error"].(map[string]any); ok {
+		in := map[string]any{}
+		if code, ok := e["code"].(json.Number); ok {
+			in["code"] = code
+		}
+		kept["error"] = in
+		l.paths = append(l.paths, "error.message")
+	} else if e, has := doc["error"]; has && e != nil {
+		kept["error"] = map[string]any{}
+		l.paths = append(l.paths, "error.message")
+	}
+	if len(kept) == 0 {
+		l.paths = []string{""}
+	}
+	return kept
+}
+
+// prune removes from o, which lies at prefix, what keep doesn't name, and records it.
+func (l *leftOut) prune(o map[string]any, prefix string, keep []string) {
+	names := make([]string, 0, len(o))
+	for k := range o {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	for _, k := range names {
+		at := prefix + k
+		if slices.Contains(keep, at) {
+			continue
+		}
+		if slices.ContainsFunc(keep, func(p string) bool { return strings.HasPrefix(p, at+".") }) {
+			if in, ok := o[k].(map[string]any); ok {
+				l.prune(in, at+".", keep)
+				continue
+			}
+		}
+		delete(o, k)
+		l.paths = append(l.paths, at)
+	}
+}
+
+// mark puts a marker where each field was and reports it in the screening block, with the rule: what the API, MCP and the
+// command line show of withheld content.
+func (l *leftOut) mark(scr *Screened) {
+	if len(l.paths) == 0 {
+		return
+	}
+	var doc map[string]any
+	dc := json.NewDecoder(bytes.NewReader(scr.Output))
+	dc.UseNumber()
+	if l.paths[0] == "" || dc.Decode(&doc) != nil || doc == nil {
+		l.paths = []string{""}
+		scr.Output = json.RawMessage(`"` + markers.ReadNotAllowed + `"`)
+	} else {
+		for _, p := range l.paths {
+			o, names := doc, strings.Split(p, ".")
+			for _, n := range names[:len(names)-1] {
+				in, ok := o[n].(map[string]any)
+				if !ok {
+					in = nil
+				}
+				o = in
+			}
+			if o != nil { // else the screening has replaced the object with a marker of its own
+				o[names[len(names)-1]] = markers.ReadNotAllowed
+			}
+		}
+		b, err := json.Marshal(doc)
+		if err != nil {
+			b = json.RawMessage(`"` + markers.ReadNotAllowed + `"`)
+		}
+		scr.Output = b
+	}
+	rule := strings.Join(l.rules, ", ")
+	for _, p := range l.paths {
+		scr.Screening.Fields = append(scr.Screening.Fields, screen.FieldScreening{Path: p, Action: screen.ActionWithhold,
+			Actions: []screen.ActionReport{{Kind: kindReadNotAllowed, Action: screen.ActionWithhold, Count: 1, Rule: rule}}})
+	}
+	scr.Markers += len(l.paths)
+	note := "Fields marked " + markers.ReadNotAllowed + " are left out of the answer, because reading them isn't allowed " +
+		"without asking"
+	if rule != "" {
+		note += " (" + rule + ")"
+	}
+	note += "."
+	if l.failed {
+		note += " The service reported errors in what is left out."
+	}
+	if scr.Screening.Note != "" {
+		note = scr.Screening.Note + " " + note
+	}
+	scr.Screening.Note = note
+}

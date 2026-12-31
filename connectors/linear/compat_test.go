@@ -52,7 +52,7 @@ func TestCompatWithPrevious(t *testing.T) {
 	// 1.11.0 (cut lists say so) asks for pageInfo of an issue's labels and of the uploads document's attachments and
 	// comments, so the routes of linear.issue.get, linear.issue.list, the three issueUpdate writes and
 	// linear.issue.uploads pin new documents again, on the same terms (the uploads route the one more compat_op_route).
-	// 1.17.0 adds a sign-in that asks for less than the first (compat_auth_variant), on the same terms.
+	// 1.18.0 adds a sign-in that asks for less than the first (compat_auth_variant), on the same terms.
 	want := []string{"compat_auth_variant", "compat_fence_widened", "compat_files_limit", "compat_headers",
 		"compat_op_route", "compat_op_route", "compat_op_route", "compat_op_route", "compat_op_route", "compat_op_route"}
 	if !slices.Equal(codes, want) {

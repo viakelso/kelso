@@ -187,8 +187,9 @@ func (s *State) Report() (*brokerv1.StateReport, error) {
 		return nil, err
 	}
 	mode, mg := s.managementReport()
+	install, _ := s.InstallMode() // hosted when it can't be read
 	rep := &brokerv1.StateReport{StateDigest: slices.Clone(d[:]), Changes: changes, ApproverCreds: s.approverCreds(),
-		ManagementMode: mode, RecordRevision: revision}
+		ManagementMode: mode, InstallMode: string(install), RecordRevision: revision}
 	for _, id := range mg.LockedIDs() {
 		l := mg.Locks[id]
 		max, err := brokerlocal.Marshal(l.Max)

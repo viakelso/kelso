@@ -618,10 +618,13 @@ type Querier interface {
 	// reader has been given doesn't expire on its own (it is carried into the next gap when other events expire), so it
 	// doesn't name its subscription here.
 	EventExpiredSubs(ctx context.Context, workspaceID string, now time.Time, lim int32) ([]string, error)
+	// Counts a delivery of each of @positions (ascending) and returns those that may go out: not one that was acked or dropped
+	// since it was read, nor one that other readers got the last of its @max deliveries of. None once a newer stream replaced
+	// @epoch (0: no stream). The subscription's row comes first, as everywhere, so two readers don't deadlock.
+	EventHandOut(ctx context.Context, arg EventHandOutParams) ([]int64, error)
 	EventInsert(ctx context.Context, arg EventInsertParams) error
 	// The subscription with the most queued bytes (the workspace cap drops its oldest events first).
 	EventLargestBacklog(ctx context.Context, workspaceID string) ([]EventLargestBacklogRow, error)
-	EventMarkDelivered(ctx context.Context, workspaceID string, subscriptionID string, positions []int64) error
 	// Up to @lim deliverable events after position @after, oldest first, cut where the plaintext bytes before an event
 	// reach @max_bytes (so the first event always comes, however large). @system_only skips source events (no delivery
 	// policy is wired: they stay queued, and don't hold back the system events behind them). Events scoped to a scope
@@ -631,8 +634,6 @@ type Querier interface {
 	EventPendingGap(ctx context.Context, workspaceID string, subscriptionID string) (EventPendingGapRow, error)
 	// Events queued on one subscription and their plaintext bytes (the per-subscription caps).
 	EventStats(ctx context.Context, workspaceID string, subscriptionID string) (EventStatsRow, error)
-	// Takes back one delivery each of events that no reader was given. Run under SubGetForUpdate.
-	EventUnmarkDelivered(ctx context.Context, workspaceID string, subscriptionID string, positions []int64) error
 	EventWorkspaceBytes(ctx context.Context, workspaceID string) (int64, error)
 	// What a handle's approval says now (25 Approvals): its status, descriptor hash and bind, and its newest consumed
 	// statement's broker, expiry and grant count.
@@ -692,7 +693,8 @@ type Querier interface {
 	GetTokenFamily(ctx context.Context, workspaceID string, iD string) (TokenFamily, error)
 	// A family and its ancestors, leaf first (hop 0), each with the status of its principal and of the chain root. The
 	// walk stops after 16 hops, so a corrupted parent cycle can't loop; callers fail closed when the chain doesn't end
-	// at a root family. history and manager are this side's part of the live check (37), the same in every row.
+	// at a root family. history and manager are this side's part of the live check (37), the same in every row. use_due
+	// tells whether a use would be recorded now (RecordAccessUse), so that most requests need no further statement for it.
 	GetTokenFamilyChain(ctx context.Context, workspaceID string, iD string) ([]GetTokenFamilyChainRow, error)
 	GetUser(ctx context.Context, workspaceID string, iD string) (User, error)
 	GetUserByHandle(ctx context.Context, workspaceID string, handle string) (User, error)
@@ -1074,12 +1076,19 @@ type Querier interface {
 	RaiseWorkSessionTaint(ctx context.Context, taint string, workspaceID string, iD string) (WorkSession, error)
 	// The live read taints of an owner's references.
 	ReadTaintsOf(ctx context.Context, workspaceID string, chainHash []byte, refs []string, now time.Time) ([]ReadTaintsOfRow, error)
+	// Records a use of a living access (05 The clock), by the database's clock, unless the last one is recent enough. The
+	// clock is read once the row is locked: an update that waited for the row evaluates its conditions again.
+	RecordAccessUse(ctx context.Context, workspaceID string, iD string) (int64, error)
 	// Keeps the taint of references read by or delivered to an owner (chain_hash) until @expires_at, in one statement.
 	// Within its TTL a reference's taint only rises; an expired record is replaced; a new record extends the TTL. The
 	// refs must be distinct (ON CONFLICT can't touch a row twice). Joined through the workspace row so the statement
 	// names the workspace (there is no VALUES form for arrays); a workspace row the transaction can't see writes
 	// nothing, so it touches one row per ref only when the write landed.
 	RecordReadTaints(ctx context.Context, arg RecordReadTaintsParams) (int64, error)
+	// RecordAccessUse for every access that a round of its watches uses now. A watch whose source no broker works on does
+	// nothing, and that of an agent lent by a sign-in counts for nobody (counts_for). A row that somebody holds is left to the
+	// next round: waiting for each could take longer than the round has.
+	RecordUseByWatches(ctx context.Context, workspaceID string) error
 	// A new code replaces every unused code of the same user.
 	RetireEnrolCodes(ctx context.Context, now time.Time, workspaceID string, userID string) (int64, error)
 	// Active → retiring: still usable to unwrap and verify, never to wrap or sign. retire_after NULL means "until
@@ -1271,7 +1280,6 @@ type Querier interface {
 	SubReserve(ctx context.Context, n int64, workspaceID string, iD string) (int64, error)
 	// The caller checked @pos <= delivered_through under the row lock.
 	SubSetAcked(ctx context.Context, pos int64, workspaceID string, iD string) error
-	SubSetDelivered(ctx context.Context, pos int64, workspaceID string, iD string) error
 	SubStreamEpoch(ctx context.Context, workspaceID string, iD string) ([]int64, error)
 	// NULL arguments keep the current value.
 	SubUpdate(ctx context.Context, arg SubUpdateParams) (int64, error)

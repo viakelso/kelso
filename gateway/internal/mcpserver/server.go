@@ -107,6 +107,9 @@ type Config struct {
 	Approvals    core.ApprovalService
 	// Access follows the caller of a subscriptions/listen stream, which ends with its access; nil refuses the stream.
 	Access core.AccessWatcher
+	// Used is told when a file or the result of an approved call was handed out (05 Whose use it is). A call itself counts in
+	// the pipeline. Optional.
+	Used func(ctx context.Context, p core.Principal)
 	// Accounts chooses a call's account by the rules of 24; *routing.Accounts.
 	Accounts AccountChooser
 	// Identities reads the account at the service of each connection, shown next to account references; optional.

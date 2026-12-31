@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 )
@@ -31,6 +32,19 @@ func (s *State) HostList() (brokerlocal.HostList, error) {
 	return l, nil
 }
 
+// InstallMode says whether this broker serves other people's workspaces, as its operator set it in the host's list. A pool's
+// store always does. A list that can't be read counts as hosted, with the error.
+func (s *State) InstallMode() (appuse.Mode, error) {
+	if s.st.Managed() {
+		return appuse.Hosted, nil
+	}
+	l, err := s.HostList()
+	if err != nil || l.Hosted {
+		return appuse.Hosted, err
+	}
+	return appuse.Standalone, nil
+}
+
 // LostApps is a product that lost apps by a change of the list. Its consents still name it, so the apps can't sign in again on
 // those connections: they are another consumer now, or nobody's.
 type LostApps struct {
@@ -49,13 +63,18 @@ func (s *State) LostApps(ctx context.Context, l brokerlocal.HostList) (lost []Lo
 	at := map[string]int{}
 	for _, p := range have.Products {
 		var gone []string
-		for _, a := range p.Apps {
-			if l.ProductOf(a) != p.ID {
-				gone = append(gone, a)
+		// As SignInConsumer finds a product: by the managing app in a pool's store, by the others elsewhere. A managing app of
+		// no product can still sign in there, because then nobody knows for whom it is.
+		if s.st.Managed() {
+			if next := l.ProductManagedBy(p.ManagingApp); next != "" && next != p.ID {
+				gone = append(gone, p.ManagingApp)
 			}
-		}
-		if p.ManagingApp != "" && l.ProductManagedBy(p.ManagingApp) != p.ID {
-			gone = append(gone, p.ManagingApp)
+		} else {
+			for _, a := range p.Apps {
+				if l.ProductOf(a) != p.ID {
+					gone = append(gone, a)
+				}
+			}
 		}
 		if len(gone) > 0 {
 			at[p.ID] = len(lost)

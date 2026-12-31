@@ -158,7 +158,8 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 		Taint: d.Session.Taint, ConfMax: d.Session.ConfMax, Floor: h.Decision.Floor,
 		ConnectionLabel: d.Connection.Label, ConnectionOwner: d.Connection.Owner, App: core.AppID(d.Principal.App),
 		NoBatch: h.Decision.NoBatch, Locks: h.Locks, Categories: slices.Clone(h.Decision.Categories),
-		Service: d.Connection.Connector, Rule: rule, TwoPerson: s.ruleOp(op),
+		DecidedAs: slices.Clone(h.Decision.DecidedAs),
+		Service:   d.Connection.Connector, Rule: rule, TwoPerson: s.ruleOp(op),
 	}
 	if d.Tier == core.TierMCP && d.MCP != nil {
 		rc.Service = d.MCP.Server
