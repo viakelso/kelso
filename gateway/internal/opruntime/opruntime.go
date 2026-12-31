@@ -242,10 +242,15 @@ func (r *Runtime) Describe(ctx context.Context, p core.Principal, def core.OpDef
 	if err != nil {
 		return core.Descriptor{}, "", err
 	}
+	now := r.cfg.Clock.Now()
+	byTool, err := way(e.Manifest, e.Op, p, now)
+	if err != nil {
+		return core.Descriptor{}, "", err
+	}
 	if err := r.describeGate(ctx, p.Workspace, conn.Ref.ID, e.Op, input); err != nil { // download.go
 		return core.Descriptor{}, "", err
 	}
-	dc := &describeCtx{Context: ctx, conn: kitConnection(conn), now: r.cfg.Clock.Now(),
+	dc := &describeCtx{Context: ctx, conn: kitConnection(conn), now: now, byTool: byTool,
 		rd: r.newReader(ctx, p, conn, e, PurposeLookup, "")}
 	d, err := op.Describe(dc, input)
 	if dc.rd.failed() {
@@ -283,7 +288,12 @@ func (r *Runtime) Preview(ctx context.Context, p core.Principal, def core.OpDef,
 	if err != nil {
 		return kit.Preview{}, err
 	}
-	dc := &describeCtx{Context: ctx, conn: kitConnection(conn), now: r.cfg.Clock.Now(),
+	now := r.cfg.Clock.Now()
+	byTool, err := way(e.Manifest, e.Op, p, now)
+	if err != nil {
+		return kit.Preview{}, err
+	}
+	dc := &describeCtx{Context: ctx, conn: kitConnection(conn), now: now, byTool: byTool,
 		rd: r.newReader(ctx, p, conn, e, PurposePreview, "").forWrite(writeTargetsOf(ctx))}
 	dc.rd.ownChecked = true
 	pv, err := op.RenderPreview(dc, input)
@@ -326,7 +336,12 @@ func (r *Runtime) Plan(ctx context.Context, p core.Principal, def core.OpDef, op
 	if err != nil {
 		return Plan{}, err
 	}
-	pc := &planCtx{describeCtx: describeCtx{Context: ctx, conn: kitConnection(conn), now: r.cfg.Clock.Now(),
+	now := r.cfg.Clock.Now()
+	byTool, err := way(e.Manifest, e.Op, p, now)
+	if err != nil {
+		return Plan{}, err
+	}
+	pc := &planCtx{describeCtx: describeCtx{Context: ctx, conn: kitConnection(conn), now: now, byTool: byTool,
 		rd: r.newReader(ctx, p, conn, e, PurposePlan, "").forWrite(writeTargetsOf(ctx))}, m: e.Manifest, op: e.Op, config: conn.Config}
 	pc.rd.ownChecked = true
 	_, runErr := op.Invoke(pc, input)
@@ -398,6 +413,11 @@ func (r *Runtime) run(ctx context.Context, call core.RunRequest) (core.RunResult
 	if err != nil {
 		return core.RunResult{}, err
 	}
+	now := r.cfg.Clock.Now()
+	byTool, err := way(e.Manifest, e.Op, d.Principal, now)
+	if err != nil {
+		return core.RunResult{}, err
+	}
 	brk := call.Broker
 	if brk == "" {
 		if brk, err = r.cfg.Router.Pick(ctx, d.Workspace, conn.Ref.ID); err != nil {
@@ -417,7 +437,7 @@ func (r *Runtime) run(ctx context.Context, call core.RunRequest) (core.RunResult
 		return core.RunResult{}, kelso.Wrap(problem.Internal, err, "chain")
 	}
 	rc := &runCtx{
-		describeCtx: describeCtx{Context: ctx, conn: kitConnection(conn), now: r.cfg.Clock.Now(),
+		describeCtx: describeCtx{Context: ctx, conn: kitConnection(conn), now: now, byTool: byTool,
 			rd: r.newReader(core.WithCall(ctx, call.Call), d.Principal, conn, e, PurposeCheck, brk)},
 		rt: r, call: call, conn: conn, m: e.Manifest, op: e.Op, broker: brk, signer: signer,
 		chain: grant.Chain{Root: chainIDs[0], Leaf: chainIDs[len(chainIDs)-1], H: ch},
@@ -497,6 +517,8 @@ type describeCtx struct {
 	conn kit.Connection
 	now  time.Time
 	rd   *reader
+	// byTool: the call goes by the op's tool, not the API (way)
+	byTool bool
 }
 
 func (c *describeCtx) Request(method, pathTemplate string, opts ...kit.RequestOption) *kit.Request {
@@ -578,6 +600,7 @@ type runCtx struct {
 	grants     [][]byte
 	openings   []tlog.Opening
 	consumer   string            // for whom the grants were signed
+	way        string            // the way the last of them took (wayOf); "" for mail
 	receipts   map[string][]byte // receipt hash by grant id: a request whose answer never came has none
 	status     int
 	httpStatus int                   // the service's last HTTP answer to a request of the op's own (0: none; unconfirmed)
@@ -816,7 +839,7 @@ func sentNothing(r *brokerv1.ExecResult, mcp bool) bool {
 		return false
 	}
 	switch r.GetRefusal() {
-	case grant.RefusalGrantInvalid, grant.RefusalUnknownKid, grant.RefusalWrongAudience, grant.RefusalGrantExpired,
+	case grant.RefusalProviderRule, grant.RefusalGrantInvalid, grant.RefusalUnknownKid, grant.RefusalWrongAudience, grant.RefusalGrantExpired,
 		grant.RefusalConnectionUnknown, grant.RefusalCeilingDenied, grant.RefusalLocalOnly,
 		grant.RefusalRequestMismatch, grant.RefusalXferMismatch, grant.RefusalChangeRequired, grant.RefusalStateMismatch,
 		grant.RefusalEvidenceUnsupported, "sender_not_allowed":
@@ -1076,7 +1099,7 @@ func (c *runCtx) executions() (grants, receipts [][]byte) {
 func (c *runCtx) addOpenings(res *core.RunResult) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	res.Openings, res.Consumer = slices.Clone(c.openings), c.consumer
+	res.Openings, res.Consumer, res.Way = slices.Clone(c.openings), c.consumer, c.way
 }
 
 func (c *runCtx) addGrant(gid []byte) {
@@ -1105,6 +1128,9 @@ func refusal(code string) error {
 			"credential wasn't entered for: an admin enters it again (kelso connections credential)"}
 	case grant.RefusalUseNotPermitted:
 		return notPermitted("")
+	case grant.RefusalProviderRule:
+		return &kelso.Error{Code: problem.ProviderRule, Refusal: code,
+			Detail: nothingWasSent + "the service's own terms don't let AI agents in this way; this is the service's rule, not a setting of kelso"}
 	case grant.RefusalRateLimited:
 		// An older broker sends no wait with some of its rate refusals: rate_limited always carries one.
 		return &kelso.Error{Code: problem.RateLimited, Refusal: code, RetryAfter: DefaultRateRetry}
@@ -1204,7 +1230,14 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 	if mod != nil {
 		mod(&g.Act)
 	}
-	g.Act.Consumer = core.GrantConsumer(c.rt.cfg.Router, d.Principal, d.Workspace, c.broker) // after mod, which may replace the action
+	if err := c.rt.name(&g.Act, c.m, d.Principal, d.Workspace, c.broker); err != nil { // after mod, which may replace the action
+		return nil, nil, err
+	}
+	if k := g.Act.K; k == grant.ActionHTTP || k == grant.ActionMCP {
+		c.mu.Lock()
+		c.way = wayOf(k)
+		c.mu.Unlock()
+	}
 	// A broker that lost its session meanwhile gets a grant that names nobody, and earlier receipts still name the consumer.
 	if g.Act.Consumer != "" {
 		c.mu.Lock()

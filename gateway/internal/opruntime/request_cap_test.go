@@ -40,7 +40,7 @@ type capEnv struct {
 	pub    ed25519.PublicKey // the key grants are signed with
 }
 
-func newCapEnv(t *testing.T, c kit.Connector, m manifest.Manifest, answer func(method, path string) string) *capEnv {
+func newCapEnv(t *testing.T, c kit.Connector, m manifest.Manifest, answer func(method, path string) string, clock ...core.Clock) *capEnv {
 	t.Helper()
 	reg, err := catalog.NewRegistry(catalog.Source{Connector: c, Manifest: m})
 	if err != nil {
@@ -61,7 +61,7 @@ func newCapEnv(t *testing.T, c kit.Connector, m manifest.Manifest, answer func(m
 			Http: &brokerv1.HttpResponse{Status: 200, BodySize: uint64(len(body)),
 				Headers: []*brokerv1.Header{{Name: "Content-Type", Value: "application/json"}}}}, Body: []byte(body)}, nil
 	}}
-	rt, err := opruntime.New(opruntime.Config{Registry: reg, Connections: cs, Router: router,
+	cfg := opruntime.Config{Registry: reg, Connections: cs, Router: router,
 		Signer: signer{"key_g", gpriv}, Issuer: "https://gw.test", Cursors: keyOf(make([]byte, 32)),
 		Audit: (&auditSink{}).append,
 		Authorize: opruntime.ReadAuthorizerFunc(func(context.Context, core.Principal, core.ConnectionID, string, int,
@@ -71,7 +71,11 @@ func newCapEnv(t *testing.T, c kit.Connector, m manifest.Manifest, answer func(m
 		WriteReads: opruntime.WriteReadAuthorizerFunc(func(context.Context, core.Principal, core.ConnectionID, string, int,
 			json.RawMessage, map[string][]string) (bool, error) {
 			return true, nil
-		})})
+		})}
+	if len(clock) > 0 {
+		cfg.Clock = clock[0]
+	}
+	rt, err := opruntime.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

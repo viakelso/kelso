@@ -50,6 +50,9 @@ This will be the first public release. **There is no upgrade path from an instal
   missing.
 - A service's MCP servers can have an OAuth app and a sign-in of their own beside the connection's, for the same account; no
   connector uses that yet. In the SDKs, `SealApp` and `sealAppCredential` take the slot.
+- A connector's manifest can carry a rule of the service's provider that lets AI agents in only by its MCP server from a date on
+  (`provider_rules`); no connector uses that yet. A call that has no way left ends as `provider_rule` (403), before anyone is
+  asked to approve it. The log entry of each call says for what `use` it was, and by which `way` it went.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.
@@ -139,8 +142,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - You can state that no AI agent or model is behind an app (`without_agent`; the app's page, `kelso admin apps change
   --without-agent on`) or behind a CLI sign-in of your own, for example of a nightly script (Devices, `kelso devices
   without-agent`). It takes a confirmation, and kelso can't check it. Everything else counts as an agent's, except what you
-  do in kelso's own pages. `GET /v1/me` says which in `use`. So far nothing is decided by it: it is there for services
-  that let agents in by another way than other programs.
+  do in kelso's own pages. `GET /v1/me` says which in `use`. It counts at services that let agents in by another way than
+  other programs.
 - Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read
   events from durable queues, by long-poll or server-sent events.
 - Watches on connections that share a service's rate limit share one budget in kelso: those of one GitHub user, and those

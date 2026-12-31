@@ -37,7 +37,7 @@ type RawConnections interface {
 
 // RawClassifier classifies a raw request: *opruntime.Runtime implements it.
 type RawClassifier interface {
-	ClassifyRaw(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID, tier core.Tier, in reach.Input,
+	ClassifyRaw(ctx context.Context, p core.Principal, con core.ConnectionID, tier core.Tier, in reach.Input,
 		owner []manifest.Pattern) (reach.Call, core.RawRequest, error)
 }
 
@@ -160,7 +160,7 @@ func (r *run) describeRaw(ctx context.Context, tier core.Tier, in reach.Input) e
 			return err
 		}
 	}
-	call, raw, err := p.cfg.RawClassifier.ClassifyRaw(ctx, r.pr.Workspace, r.def.Connection.ID, tier, in, owner)
+	call, raw, err := p.cfg.RawClassifier.ClassifyRaw(ctx, r.pr, r.def.Connection.ID, tier, in, owner)
 	if err != nil {
 		return err
 	}

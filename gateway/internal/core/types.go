@@ -193,8 +193,8 @@ type Use string
 
 // Uses. What kelso doesn't know is an agent's.
 const (
-	UseAgent        Use = "agent"
-	UseWithoutAgent Use = "without_agent"
+	UseAgent        Use = grant.UseAgent
+	UseWithoutAgent Use = grant.UseWithoutAgent
 )
 
 // Use is the use of p's calls. A person's approval doesn't change it.

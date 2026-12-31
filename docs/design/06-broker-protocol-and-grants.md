@@ -403,7 +403,7 @@ message Hello {
   uint32 destroy_protocol = 12;             // 1: a pool's store, which takes "destroy"; 0: every other broker
   string run = 13;                          // random, new at every start of the broker, the same in all its tunnels
   bytes pool_permit = 14;                   // only from a broker pool's store: lets this tunnel in (37 Pool and gateway)
-  uint32 consumer_protocol = 15;            // 2: takes the consumer in every grant; below: would refuse it
+  uint32 consumer_protocol = 15;            // 2: takes the consumer in every grant; 3: the use too; below: would refuse it
   uint32 receipt_version = 16;              // the newest receipt it can write (Receipts)
 }
 
@@ -494,7 +494,8 @@ grant = {
 
 action = http-action / mcp-action / credential-action / stream-action
                                  ; each may also have ? csm: "kelso" / "programs" / an app's id: for whom it is
-                                 ; (40 The consumer); only to a broker that announces consumer_protocol 2
+                                 ; (40 The consumer); only to a broker that announces consumer_protocol 2 or more;
+                                 ; and ? use: "agent" / "without_agent" (05 The use of a caller); only from 3 on
 
 http-action = {
   k: "http",
@@ -1491,7 +1492,7 @@ rate tokens instead of refusing it, and a grant it refused without running doesn
   returned grant, and the same proof. For any action the broker gives these only before it connects: `rate_limited`,
   `endpoint_unreachable`, `grant_invalid`, `unknown_kid`, `wrong_audience`, `grant_expired`, `connection_unknown`,
   `ceiling_denied`, `local_only`, `request_mismatch`, `xfer_mismatch`, `change_required`,
-  `state_mismatch`, `evidence_unsupported` and `sender_not_allowed`. For a request over HTTP or a mail verb also
+  `state_mismatch`, `evidence_unsupported`, `sender_not_allowed` and `provider_rule`. For a request over HTTP or a mail verb also
   `fence_violation`, `ssrf_blocked`, `credential_missing`, `credential_moved`, `use_not_permitted`, `store_unavailable`,
   `oauth_refresh_rejected`, `oauth_client_rejected` and `conflict`; in a session with an MCP server these can follow its
   first request. Every other refusal may have come after a request, and leaves it unknown. A code belongs here only while no path of the broker gives
@@ -1501,6 +1502,14 @@ rate tokens instead of refusing it, and a grant it refused without running doesn
   is no operation, and its answer says nothing about what was sent. Except for `rate_limited`, a refusal without a receipt
   leaves it unknown too. The broker signs none for steps 1 to 4 (`grant_invalid`, `unknown_kid`, `wrong_audience`,
   `grant_expired`), and for steps 5 and 6 only within its budget. None of this changes how many grants an approval has left.
+
+### The use and a provider's rule
+
+Step 8 begins with the rules a service has about AI agents ([09](09-connectors.md#a-providers-rule)). The broker takes them
+from its own manifest and goes by its own clock. A request, a mail verb or a tool call that such a rule keeps off its way is
+refused with `provider_rule`, before anything is sent. The use is the gateway's word, in the grant (`use`): the broker can't know
+who holds a token. A grant without it counts as an agent's, so a gateway that is older than its broker gets refusals and never
+more than the rule allows.
 
 ### The app and the consumer
 

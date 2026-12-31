@@ -41,7 +41,7 @@ one day while the log keeps verifying ([why, and what lies where](#deleting-cont
   "chain": { "root": "usr_2k9…", "leaf": "agt_5q2…", "hash": "…" },
   "access": "fam_…",
   "client_id": "https://client.example/metadata.json",
-  "consumer": "programs",
+  "consumer": "programs", "use": "agent", "way": "api",
   "session": "ws_9q…",
   "call": "call_4d…",
   "connection": "con_…", "connector": "github",
@@ -68,6 +68,9 @@ one day while the log keeps verifying ([why, and what lies where](#deleting-cont
 - **`consumer`** says for whom the call was, as its grants do: `kelso`, `programs` or an app's id
   ([40](40-oauth-app-use.md#the-consumer)). It is absent when the gateway doesn't know. A renewal by kelso itself names
   whose item it renews.
+- **`use`** says for what the call was, as far as kelso knows: `agent` or `without_agent`
+  ([05](05-identity-and-tokens.md#the-use-of-a-caller)). **`way`** is how it went to the service: `api`, or `tool` for a tool of
+  the service's MCP server ([09](09-connectors.md#a-providers-rule)). It is absent when nothing was sent.
 - **`access`** is the id of the [access](05-identity-and-tokens.md#the-clock) the caller came with: a sign-in, a connected app or
   an agent's own login. Calls, refusals and approvals name it, so that the log shows what was done with one access, also
   when the same agent had another before. It is absent without one: for a person in the web admin, a request refused before
@@ -661,7 +664,7 @@ the two lists that exist: what others see of an entry on a [personal connection]
 
 | Part of the log | Members that stay |
 |---|---|
-| Every entry | version, kind, event, time, workspace, connection id, connector, for whom it ran ([consumer](40-oauth-app-use.md#the-consumer)) |
+| Every entry | version, kind, event, time, workspace, connection id, connector, for whom it ran ([consumer](40-oauth-app-use.md#the-consumer)), for what use and by which way |
 | Who | ids of the chain's root and leaf and its hash; the [access](#entry-shape), session, client id, the ids of an [app](35-client-approvals.md#audit) and of a [broker pool](37-managed-workspaces.md#pool-and-gateway) |
 | Call, refusal, declared read | call, op, tier, broker, approval id, the ids of grants, the hashes of signed receipts; status, outcome, `http`, `answered`, `last`; the refusal codes, the gateway's and the broker's |
 | Decision | its outcome; for an approval also who decided and with which passkey (`credential_id`) |

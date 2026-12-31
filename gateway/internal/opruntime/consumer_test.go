@@ -12,7 +12,7 @@ import (
 	"viakelso.com/kelso/pkg/mailwire"
 )
 
-// Every grant of a call names who makes it: the call's own request, a read before it, a mail verb, a file step and an MCP
+// Every grant of a call names who makes it and for what use: the call's own request, a read before it, a mail verb, a file step and an MCP
 // tool. One that left it out would later be refused as somebody unknown. A broker that doesn't know the field refuses a grant
 // that has it, so it gets none.
 func TestEveryGrantOfACallNamesItsConsumer(t *testing.T) {
@@ -58,7 +58,9 @@ func TestEveryGrantOfACallNamesItsConsumer(t *testing.T) {
 			protocol uint32
 			app      string
 			want     string
-		}{{grant.ConsumerProtocol, app, app}, {grant.ConsumerProtocol, "", ""}, {grant.ConsumerProtocol - 1, app, ""}} {
+			use      string
+		}{{grant.UseProtocol, app, app, grant.UseAgent}, {grant.ConsumerProtocol, app, app, ""}, {grant.ConsumerProtocol, "", "", ""},
+			{grant.ConsumerProtocol - 1, app, "", ""}} {
 			principal, reader = was, wasReader
 			principal.App, reader.App = tc.app, tc.app
 			reqs, pub := requests(t, tc.protocol)
@@ -68,8 +70,9 @@ func TestEveryGrantOfACallNamesItsConsumer(t *testing.T) {
 			for i, r := range reqs {
 				g, err := grant.Verify(r.Exec.GetGrant(), grant.Keyset{V: 1, Wsp: "wsp_t",
 					Keys: []grant.KeysetKey{{Kid: "key_g", Alg: grant.AlgEd25519, Pub: pub}}})
-				if err != nil || g.Act.Consumer != tc.want {
-					t.Errorf("%s, protocol %d, app %q: request %d is for %q (%v), want %q", name, tc.protocol, tc.app, i, g.Act.Consumer, err, tc.want)
+				if err != nil || g.Act.Consumer != tc.want || g.Act.Use != tc.use {
+					t.Errorf("%s, protocol %d, app %q: request %d is for %q, use %q (%v), want %q, %q", name, tc.protocol, tc.app, i,
+						g.Act.Consumer, g.Act.Use, err, tc.want, tc.use)
 				}
 			}
 		}

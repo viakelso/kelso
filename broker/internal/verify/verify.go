@@ -684,11 +684,30 @@ func (e *Executor) widerThanCap(ck *checked) bool {
 	return brokerlocal.WiderThanCap(st.CreationCap, ck.rec.Ceiling, most) // file fields count only when files are on
 }
 
+// providerRule refuses a request on a way that a rule of the service keeps such calls off (09 A provider's rule), by the
+// broker's own manifest and clock. A grant that says nothing of its use counts as an agent's.
+func (e *Executor) providerRule(ck *checked) *refusal {
+	if ck.m == nil {
+		return nil
+	}
+	way := manifest.WayAPI
+	if ck.g.Act.K == grant.ActionMCP {
+		way = manifest.WayTool
+	}
+	if ck.m.Manifest.Forbids(ck.g.Act.Use, way, e.c.Now()) != nil {
+		return refusedCode(8, grant.RefusalProviderRule)
+	}
+	return nil
+}
+
 // matchRoute is step 8 for http actions: the manifest, not the gateway, says which route this is and how it is
 // classified. A raw request may not carry a "_method" override (09 Raw HTTP) or a compressed body the broker can't
 // look into: some stacks take "_method" as the real method, so a request classified as a read could run a write.
 func (e *Executor) matchRoute(req *brokerv1.ExecRequest, body []byte, ck *checked) *refusal {
 	hr := req.GetHttp()
+	if r := e.providerRule(ck); r != nil {
+		return r
+	}
 	if req.GetMail() != nil {
 		return e.matchMailRoute(body, ck) // mail.go
 	}

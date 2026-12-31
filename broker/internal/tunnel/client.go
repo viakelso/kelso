@@ -638,7 +638,7 @@ func (s *session) hello(permit []byte) error {
 	}
 	h := &brokerv1.Hello{BrokerId: c.BrokerID, Version: c.Version, ProtocolVersions: []uint32{ProtocolMajor},
 		StateDigest: digest[:], Manifests: c.State.ManifestRefs(), StoreMode: "local", MaxInflight: c.MaxInflight,
-		BootTimeUnix: c.Boot.Unix(), Run: c.State.Run(), ConsumerProtocol: grant.ConsumerProtocol,
+		BootTimeUnix: c.Boot.Unix(), Run: c.State.Run(), ConsumerProtocol: grant.UseProtocol,
 		PoolPermit: permit, ReceiptVersion: grant.ReceiptV4}
 	if c.Watch != nil {
 		h.WatchProtocol = watch.Protocol

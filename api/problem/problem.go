@@ -22,6 +22,7 @@ const (
 	FloorDenied            Code = "floor_denied"
 	TaintDenied            Code = "taint_denied"
 	UseNotPermitted        Code = "use_not_permitted" // 403: the connection's credential may not be used for this, or not by this caller; reason says why (40)
+	ProviderRule           Code = "provider_rule"     // 403: a rule of the service itself keeps such callers off this way to it; no setting of kelso changes that (09)
 	SourceForbidden        Code = "source_forbidden"
 	NotFound               Code = "not_found"
 	DefinitionChanged      Code = "definition_changed"
@@ -206,6 +207,7 @@ var registry = map[Code]Info{
 	FloorDenied:            {http.StatusForbidden, "Denied by the floor", 4},
 	TaintDenied:            {http.StatusForbidden, "Denied in a tainted session", 4},
 	UseNotPermitted:        {http.StatusForbidden, "Use not permitted", 4},
+	ProviderRule:           {http.StatusForbidden, "Not allowed by the service's own rule", 4},
 	SourceForbidden:        {http.StatusForbidden, "The service refused", 4},
 	NotFound:               {http.StatusNotFound, "Not found", 3},
 	DefinitionChanged:      {http.StatusConflict, "Tool definition changed", 4},

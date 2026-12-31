@@ -23,8 +23,11 @@ const (
 
 // newOpToolWorld is newMCPWorld with two operations carried out by tools. Neither tool is a read by the patterns, and the
 // writing one has a critical effect, so only the operation can give the class.
-func newOpToolWorld(t *testing.T) *mcpWorld {
+func newOpToolWorld(t *testing.T, alter ...func(*manifest.Manifest)) *mcpWorld {
 	w := newMCPWorld(t, func(m *manifest.Manifest) {
+		for _, f := range alter {
+			f(m)
+		}
 		m.Patterns = nil
 		m.RateGroups = map[string]manifest.RateGroup{"tools": {RPS: 0.1, Burst: 10}}
 		m.Ops = append(m.Ops,
@@ -212,4 +215,35 @@ func (w *mcpWorld) execAs(consumer, con, tool string, tdh []byte, args string) v
 	c := &brokerv1.McpCall{Server: g.Act.Srv, Tool: tool, Egress: g.Act.Egress, ToolDefinitionHash: tdh, Arguments: []byte(args)}
 	return w.harness.exec.Exec(w.ctx, &brokerv1.ExecRequest{ExecId: "a-" + tool, Grant: w.sign(w.gk, g),
 		Action: &brokerv1.ExecRequest_Mcp{Mcp: c}}, nil)
+}
+
+// TestProviderRule: once a rule of the service holds, the broker refuses an agent's request to the API by its own manifest and
+// clock, whatever the gateway asked for, and sends nothing. A grant that says nothing of its use is an agent's.
+func TestProviderRule(t *testing.T) {
+	start := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC) // half a day after the harness's clock
+	w := newOpToolWorld(t, func(m *manifest.Manifest) {
+		m.ProviderRules = []manifest.ProviderRule{{Use: grant.UseAgent, Way: manifest.WayTool, From: start.Format(time.RFC3339),
+			Provider: "Demo", URL: "https://demo.example/terms"}}
+	})
+	toTool := w.out.answer
+	api := func(op, use string) verify.Result {
+		w.out.answer = nil
+		defer func() { w.out.answer = toTool }()
+		g := w.baseGrant(w.con, op, issueGet())
+		g.Act.Use = use
+		return w.execHTTP(w.sign(w.gk, g), issueGet())
+	}
+	expectStatus(t, api("github.issue.get@1", grant.UseAgent), brokerv1.ExecResult_OK, "")
+	w.clock.Set(start)
+	sent := w.out.count()
+	for _, op := range []string{"github.issue.get@1", "http.raw"} {
+		for _, use := range []string{grant.UseAgent, ""} {
+			expectStatus(t, api(op, use), brokerv1.ExecResult_REFUSED, grant.RefusalProviderRule)
+		}
+	}
+	if n := w.out.count() - sent; n != 0 {
+		t.Errorf("%d requests sent", n)
+	}
+	expectStatus(t, api("github.issue.get@1", grant.UseWithoutAgent), brokerv1.ExecResult_OK, "")
+	expectStatus(t, w.execOp(w.cons["deny"], readByTool, fakes.MCPToolRead, ticketArgs, nil), brokerv1.ExecResult_OK, "")
 }
