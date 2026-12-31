@@ -6,9 +6,10 @@
 > but nothing opens such a store yet. The gateway keeps the [managing apps](#the-ceiling-and-the-stop) with their
 > ceiling, [keys](#keys) and stop, and which workspace each runs. It makes the [live check](#the-ceiling-and-the-stop)
 > at every request, token and background job of a managed workspace and before each grant, and holds every decision to
-> the [ceiling](#policy-within-the-ceiling). The hourly limits aren't counted yet. Nothing can make a workspace managed yet. The rest
-> needs the runtime part of several workspaces per gateway, slice W2a of
-> [29](29-workspaces-and-teams.md#what-is-built), which isn't built either.
+> the [ceiling](#policy-within-the-ceiling). It can check an app's client authentication, remember used signatures and
+> count the hourly limits, but no route uses that yet. Nothing can make a workspace managed yet. The rest needs the
+> runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
+> isn't built either.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
 > [OpenAPI document](../../api/openapi/kelso.v1.yaml), tag `managed`, and the assertion has a
@@ -197,12 +198,18 @@ The app has two key sets. A key works only for its own purpose, and each set can
 A quorum of users is no protection against a thief who holds the **act** key. The operator's ceiling and stop are.
 
 **What the hourly limits count.** Different users and different workspaces within the last 60 minutes. One that is
-already counted, and a repeated request, takes no new place. Checking and counting are one transaction.
+already counted, and a repeated request, takes no new place. Checking and counting are one transaction. A place is taken
+before the token is given out or something is destroyed, and holds for 60 minutes from the last time; ordinary use of a
+token doesn't extend it. So the user limit is the number of users with access within the last hour. Whoever has a place
+is never refused because of others; a new one over the limit is told when the next place is free. An outcome that was
+lost keeps its place until the hour is over.
 
 **What the hourly limits do.** They stop a thief from reaching every customer at once, and they raise an alarm. They
 don't stop one who goes slowly, protect the users reached within the limit, or tell a thief from the product: a thief
 can use the limit up, and the product is then refused too. Both limits are counted in the database, across all
-workspaces of the app.
+workspaces of the app; what is stored is a hash that names neither the user nor the workspace. The alert is an error in
+the gateway's log and an entry in the audit log of the installation's own workspace, at most once an hour for each app
+and limit. Passing it on, by mail for example, is left to the operator's monitoring.
 
 **Retiring a key.** The app can retire any of its own keys with its **manage** key, but never add one; adding stays with
 the operator. Retiring a key, by either side, ends every token issued with it and every token derived from those. A

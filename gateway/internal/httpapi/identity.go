@@ -74,7 +74,7 @@ func meOf(p core.Principal) gen.Me {
 		chain[i] = string(id)
 	}
 	roles := p.Roles
-	if roles == nil {
+	if roles == nil || p.App != "" { // an app doesn't learn what its user is here
 		roles = []string{}
 	}
 	scopes := p.Scopes
@@ -232,7 +232,7 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 			me.Handle, me.DisplayName = nonEmpty(h), nonEmpty(n)
 		}
 	}
-	if s.cfg.ConfirmSettings != nil {
+	if s.cfg.ConfirmSettings != nil && p.App == "" {
 		// The method a page names before it asks for a confirmation, and when it last changed. Settings that can't be
 		// read leave them out rather than fail the session's own description: the page then asks in passkey, and every
 		// confirmation still fails closed at the gateway, which reads them again. Under per_person the method is the
@@ -266,7 +266,16 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 		me.SessionExpiresAt = &t
 	}
 	if s.cfg.Devices != nil {
-		// A notice that can't be read is left out, as the settings above are.
+		// What can't be read here is left out, as the settings above are.
+		if own, err := s.cfg.Devices.OwnAccess(ctx, p); err != nil {
+			s.cfg.Log.Warn("me: the end of the caller's access can't be read", "err", err)
+		} else if own != nil {
+			end, page := accessEnd(*own), s.cfg.PublicOrigin+"/devices"
+			if p.App != "" {
+				page = s.cfg.PublicOrigin + "/apps"
+			}
+			me.Access, me.AccessPage = &end, &page
+		}
 		soon, err := s.cfg.Devices.EndingSoon(ctx, p)
 		if err != nil {
 			s.cfg.Log.Warn("me: the accesses that end soon can't be read", "err", err)

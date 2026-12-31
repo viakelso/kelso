@@ -95,6 +95,9 @@ type fakeBroker struct {
 	sealMismatch bool                     // put and rotate answer seal_mismatch
 	entryUsed    bool                     // put and rotate answer entry_used
 	opened       bool                     // put, rotate and oauth.begin answer widening_requires_local
+	entryEnded   bool                     // put and rotate answer entry_ended
+	numbered     []string                 // "connection slot" of each number asked for
+	noNumber     string                   // why it gives none
 	unreachable  string                   // put and rotate answer endpoint_unreachable with this detail
 	checkRefusal string                   // check answers this refusal when set
 	checkHangs   bool                     // check never answers: Execute waits for its context
@@ -115,6 +118,19 @@ type fakeBroker struct {
 }
 
 func (f *fakeBroker) ConsumerProtocol(core.WorkspaceID, core.BrokerID) uint32 { return f.consumers }
+
+// testNumber is what a client sends back of a seal target.
+var testNumber = base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef"))
+
+func (f *fakeBroker) EntryNumber(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con, slot string) ([]byte, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.online {
+		return nil, "", kelso.New(problem.BrokerUnavailable, "")
+	}
+	f.numbered = append(f.numbered, con+" "+slot)
+	return []byte("0123456789abcdef"), f.noNumber, nil
+}
 
 func (f *fakeBroker) NewJoinToken(context.Context, core.WorkspaceID, string, core.PrincipalID, time.Duration) (tunnelhub.IssuedJoinToken, error) {
 	return tunnelhub.IssuedJoinToken{Token: "kelso_join_abc_secret", ID: "join_abc", Group: "bgr_x",
@@ -370,6 +386,9 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 		delete(f.held, a.GetChangeId())
 		if f.sealMismatch {
 			return refused(grant.RefusalSealMismatch)
+		}
+		if f.entryEnded {
+			return core.ExecResult{Result: &brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalEntryEnded}}, nil
 		}
 		if f.entryUsed {
 			return refused(grant.RefusalEntryUsed)
@@ -1098,7 +1117,7 @@ func TestPinnedAccountRefusalNamesTheHolder(t *testing.T) {
 		sealed := base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))
 		_, err = w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: label,
 			Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: target.(gen.GetSealTarget200JSONResponse).Broker, Op: gen.Put,
-				Slot: "default", Sealed: sealed}})
+				Slot: "default", Sealed: sealed, Number: testNumber}})
 		return err
 	}
 	if err := put("work"); err != nil {
@@ -1233,7 +1252,7 @@ func TestCredentialActionsAreAuditedWhenTheCallerIsGone(t *testing.T) {
 	}{
 		{"connection.credential_put", "1234", func(ctx context.Context) {
 			_, _ = w.admin.PutConnectionCredential(ctx, gen.PutConnectionCredentialRequestObject{Connection: "work",
-				Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: string(w.broker.brk), Op: gen.Put, Slot: "default", Sealed: sealed}})
+				Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: string(w.broker.brk), Op: gen.Put, Slot: "default", Sealed: sealed, Number: testNumber}})
 		}},
 		{"connection.checked", "1234", func(ctx context.Context) {
 			_, _ = w.admin.CheckConnection(ctx, gen.CheckConnectionRequestObject{Connection: "work"})
@@ -1540,7 +1559,7 @@ func TestCredentialSealedForAnotherServer(t *testing.T) {
 	for _, slot := range []string{"default", "app"} {
 		_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
 			Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: string(w.broker.brk), Op: gen.Put, Slot: slot,
-				Sealed: base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))}})
+				Sealed: base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16)), Number: testNumber}})
 		var ke *kelso.Error
 		if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != grant.RefusalSealMismatch ||
 			!strings.Contains(ke.Detail, "enter the credential again") {
@@ -1562,11 +1581,61 @@ func TestCredentialEntryUsedBefore(t *testing.T) {
 	w.broker.entryUsed = true
 	_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
 		Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: string(w.broker.brk), Op: gen.Put, Slot: "default",
-			Sealed: base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))}})
+			Sealed: base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16)), Number: testNumber}})
 	var ke *kelso.Error
 	if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != grant.RefusalEntryUsed ||
 		!strings.Contains(ke.Detail, "enter the credential again if you still want this one") || strings.Contains(ke.Detail, "CLI") {
 		t.Errorf("%v", err)
+	}
+}
+
+// The refusal says what to do, and nothing of numbers, which a person never sees.
+func TestCredentialThatTookTooLongSaysWhatToDo(t *testing.T) {
+	w := newWorld(t)
+	w.create("work", gen.ShortcutReadOnly, nil)
+	w.broker.entryEnded = true
+	_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
+		Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: string(w.broker.brk), Op: gen.Put, Slot: "default",
+			Sealed: base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16)), Number: testNumber}})
+	var ke *kelso.Error
+	if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != grant.RefusalEntryEnded ||
+		!strings.Contains(ke.Detail, "took too long") || strings.Contains(ke.Detail, "number") {
+		t.Errorf("%v", err)
+	}
+}
+
+// Everything that would refuse the credential refuses the seal target, before anybody types it. Whoever may not put one asks
+// the broker for nothing, because a new number can end somebody else's.
+func TestSealTargetIsRefusedWhereTheCredentialIs(t *testing.T) {
+	w := newWorld(t)
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	target := func(ctx context.Context, slot string) error {
+		_, err := w.admin.GetSealTarget(ctx, gen.GetSealTargetRequestObject{Connection: "work", Params: gen.GetSealTargetParams{Slot: &slot}})
+		return err
+	}
+	if err := target(w.as(), "app"); err != nil || !slices.Equal(w.broker.numbered, []string{c.Id + " app"}) {
+		t.Fatalf("%v, asked for %q", err, w.broker.numbered)
+	}
+	w.broker.numbered = nil
+	id := core.PrincipalID(ids.New(ids.PrefixUser))
+	member := core.WithPrincipal(w.ctx, core.Principal{Workspace: w.wsp, ID: id, Kind: ids.KindUser, Roles: []string{"member"},
+		Scopes: roleScopes("member"), Chain: core.Chain{IDs: []core.PrincipalID{id}}})
+	if err := target(w.as(), "stream"); kelso.CodeOf(err) != problem.InvalidInput {
+		t.Errorf("a slot the connector doesn't have: %v", err)
+	}
+	if err := target(member, "default"); kelso.CodeOf(err) != problem.LevelRequired {
+		t.Errorf("a member, for a shared connection: %v", err)
+	}
+	if len(w.broker.numbered) != 0 {
+		t.Errorf("the broker was asked for %q", w.broker.numbered)
+	}
+	w.broker.noNumber = brokerlocal.CodeCeilingLocked
+	if err := target(w.as(), "default"); refusal(err) != brokerlocal.CodeCeilingLocked {
+		t.Errorf("refused by the broker: %v", err)
+	}
+	w.broker.noNumber, w.broker.online = "", false
+	if err := target(w.as(), "default"); kelso.CodeOf(err) != problem.BrokerUnavailable {
+		t.Errorf("an offline broker: %v", err)
 	}
 }
 
@@ -1589,7 +1658,7 @@ func TestCredentialPutIsSealedAndGranted(t *testing.T) {
 	}
 	sealed := base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))
 	res, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
-		Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "default", Sealed: sealed}})
+		Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "default", Sealed: sealed, Number: testNumber}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1610,10 +1679,10 @@ func TestCredentialPutIsSealedAndGranted(t *testing.T) {
 		body gen.PutConnectionCredentialJSONRequestBody
 		code problem.Code
 	}{
-		{"other broker", gen.PutConnectionCredentialJSONRequestBody{Broker: "brk_other", Op: gen.Put, Slot: "default", Sealed: sealed}, problem.Conflict},
+		{"other broker", gen.PutConnectionCredentialJSONRequestBody{Broker: "brk_other", Op: gen.Put, Slot: "default", Sealed: sealed, Number: testNumber}, problem.Conflict},
 		{"short blob", gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "default", Sealed: "AA"}, problem.InvalidInput},
-		{"bad op", gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: "delete", Slot: "default", Sealed: sealed}, problem.InvalidInput},
-		{"not a slot of the connector", gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "token", Sealed: sealed}, problem.InvalidInput},
+		{"bad op", gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: "delete", Slot: "default", Sealed: sealed, Number: testNumber}, problem.InvalidInput},
+		{"not a slot of the connector", gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "token", Sealed: sealed, Number: testNumber}, problem.InvalidInput},
 	} {
 		_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work", Body: &c.body})
 		if kelso.CodeOf(err) != c.code {
@@ -1631,7 +1700,7 @@ func TestCredentialPutIsSealedAndGranted(t *testing.T) {
 		w.broker.unreachable = c.detail
 		w.broker.mu.Unlock()
 		_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
-			Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Rotate, Slot: "default", Sealed: sealed}})
+			Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Rotate, Slot: "default", Sealed: sealed, Number: testNumber}})
 		var ke *kelso.Error
 		if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != grant.RefusalEndpointUnreachable || ke.Detail != c.want {
 			t.Fatalf("unreachable %q: %v", c.detail, err)
@@ -1655,12 +1724,12 @@ func TestCredentialPutIsSealedAndGranted(t *testing.T) {
 		}},
 		{"token", "kelso-broker credential set --connection " + con + " --slot default", func() error {
 			_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
-				Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "default", Sealed: sealed}})
+				Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "default", Sealed: sealed, Number: testNumber}})
 			return err
 		}},
 		{"OAuth app", "kelso-broker credential set --connection " + con + " --slot app --client-id CLIENT_ID, then kelso-broker oauth start", func() error {
 			_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
-				Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "app", Sealed: sealed}})
+				Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "app", Sealed: sealed, Number: testNumber}})
 			return err
 		}},
 	} {
@@ -1675,7 +1744,7 @@ func TestCredentialPutIsSealedAndGranted(t *testing.T) {
 	w.broker.mu.Unlock()
 	// The OAuth app's client id and secret go the same way (sealed together); the connection then shows the client id.
 	res, err = w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
-		Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "app", Sealed: sealed}})
+		Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "app", Sealed: sealed, Number: testNumber}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2464,7 +2533,7 @@ func TestCatalogChangesAreSignalled(t *testing.T) {
 	step("credential put", func() error {
 		_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
 			Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: target.(gen.GetSealTarget200JSONResponse).Broker,
-				Op: gen.Put, Slot: "default", Sealed: sealed}})
+				Op: gen.Put, Slot: "default", Sealed: sealed, Number: testNumber}})
 		return err
 	})
 	step("narrow", func() error {

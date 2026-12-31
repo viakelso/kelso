@@ -16,6 +16,7 @@ interface RFC {
 }
 const rfc = vector<RFC>("rfc9180-x25519-sha256-aes256gcm.json");
 const go = vector<GoVectors>("go-crosscheck.json").broker;
+const number = new Uint8Array(16).fill(7);
 const p1 = testvector<HPKEVectors>("hpke.json");
 
 describe("api/testvectors/hpke.json (pkg/hpke)", () => {
@@ -24,26 +25,29 @@ describe("api/testvectors/hpke.json (pkg/hpke)", () => {
   });
   it.each(p1.vectors.map((v) => [v.name, v] as const))("%s: info matches, the blob opens, and no other binding opens it", async (_, v) => {
     const dst = v.destination ?? [];
-    expect(toHex(info(v.ten, v.brk, v.con, v.slot, ...dst))).toBe(v.info);
+    const n = hex(v.number);
+    expect(toHex(info(n, v.ten, v.brk, v.con, v.slot, ...dst))).toBe(v.info);
     const skR = await importX25519Private(hex(v.recipient_sk));
     const pkR = hex(v.recipient_pk);
     expect(toHex(await open(skR, pkR, hex(v.info), hex(v.blob)))).toBe(v.plaintext);
-    for (const other of [info(v.ten + "x", v.brk, v.con, v.slot, ...dst), info(v.ten, v.brk + "x", v.con, v.slot, ...dst), info(v.ten, v.brk, v.con + "x", v.slot, ...dst), info(v.ten, v.brk, v.con, v.slot + "x", ...dst), info(v.ten, v.brk, v.con, v.slot, ...dst, "x")]) {
+    for (const other of [info(hex(v.number).fill(0), v.ten, v.brk, v.con, v.slot, ...dst), info(n, v.ten + "x", v.brk, v.con, v.slot, ...dst), info(n, v.ten, v.brk + "x", v.con, v.slot, ...dst), info(n, v.ten, v.brk, v.con + "x", v.slot, ...dst), info(n, v.ten, v.brk, v.con, v.slot + "x", ...dst), info(n, v.ten, v.brk, v.con, v.slot, ...dst, "x")]) {
       await expect(open(skR, pkR, other, hex(v.blob))).rejects.toBeInstanceOf(HPKEError);
     }
   });
-  it("sealCredential mirrors pkg/hpke.Seal's limits", async () => {
+  it("sealCredential mirrors pkg/hpke.SealEntry's limits", async () => {
     const v = p1.vectors.find((x) => x.destination)!;
     const dst = v.destination!;
+    const n = hex(v.number);
     const pk = hex(v.recipient_pk);
-    const blob = await sealCredential(pk, v.ten, v.brk, v.con, v.slot, dst, hex(v.plaintext));
+    const blob = await sealCredential(pk, n, v.ten, v.brk, v.con, v.slot, dst, hex(v.plaintext));
     expect(toHex(await open(await importX25519Private(hex(v.recipient_sk)), pk, hex(v.info), blob))).toBe(v.plaintext);
     for (const b of [["", v.brk, v.con, v.slot], [v.ten, "", v.con, v.slot], [v.ten, v.brk, "", v.slot], [v.ten, v.brk, v.con, ""]] as const) {
-      await expect(sealCredential(pk, b[0], b[1], b[2], b[3], dst, hex(v.plaintext))).rejects.toBeInstanceOf(HPKEError);
+      await expect(sealCredential(pk, n, b[0], b[1], b[2], b[3], dst, hex(v.plaintext))).rejects.toBeInstanceOf(HPKEError);
     }
-    await expect(sealCredential(pk, v.ten, v.brk, v.con, v.slot, [], hex(v.plaintext))).rejects.toBeInstanceOf(HPKEError);
-    await expect(sealCredential(pk, v.ten, v.brk, v.con, v.slot, dst, new Uint8Array(maxPlaintext + 1))).rejects.toBeInstanceOf(HPKEError);
-    await expect(sealCredential(pk, v.ten, v.brk, v.con, v.slot, dst, new Uint8Array(maxPlaintext))).resolves.toHaveLength(maxPlaintext + 32 + 16);
+    await expect(sealCredential(pk, new Uint8Array(0), v.ten, v.brk, v.con, v.slot, dst, hex(v.plaintext))).rejects.toBeInstanceOf(HPKEError);
+    await expect(sealCredential(pk, n, v.ten, v.brk, v.con, v.slot, [], hex(v.plaintext))).rejects.toBeInstanceOf(HPKEError);
+    await expect(sealCredential(pk, n, v.ten, v.brk, v.con, v.slot, dst, new Uint8Array(maxPlaintext + 1))).rejects.toBeInstanceOf(HPKEError);
+    await expect(sealCredential(pk, n, v.ten, v.brk, v.con, v.slot, dst, new Uint8Array(maxPlaintext))).resolves.toHaveLength(maxPlaintext + 32 + 16);
   });
   it.each(p1.vectors.map((v) => [v.name, v] as const))("%s: what this package seals opens with the vector's key", async (_, v) => {
     const skR = await importX25519Private(hex(v.recipient_sk));
@@ -86,10 +90,6 @@ describe("HPKE base mode, DHKEM(X25519)/HKDF-SHA256/AES-256-GCM", () => {
     expect(toHex(await open(skR, hex(rfc.pkRm), hex(rfc.info), blob, hex(rfc.encryption.aad)))).toBe(rfc.encryption.pt);
   });
 
-  it("info is byte-identical to pkg/hpke.Info", () => {
-    expect(info(go.tenant, go.broker, go.connection, go.slot)).toEqual(b64u(go.info));
-  });
-
   it("opens a blob Go's crypto/hpke sealed (enc ‖ ct)", async () => {
     const skR = await importX25519Private(b64u(go.sealing_priv));
     const pt = await open(skR, b64u(go.sealing_pub), b64u(go.info), b64u(go.sealed));
@@ -99,7 +99,7 @@ describe("HPKE base mode, DHKEM(X25519)/HKDF-SHA256/AES-256-GCM", () => {
   it("seals what it opens, with a fresh ephemeral key each time", async () => {
     const skR = await importX25519Private(b64u(go.sealing_priv));
     const pk = b64u(go.sealing_pub);
-    const inf = info(go.tenant, go.broker, go.connection, go.slot);
+    const inf = info(number, go.tenant, go.broker, go.connection, go.slot);
     const a = await seal(pk, inf, new TextEncoder().encode("x"));
     const b = await seal(pk, inf, new TextEncoder().encode("x"));
     expect(a.subarray(0, 32)).not.toEqual(b.subarray(0, 32));
@@ -113,9 +113,9 @@ describe("HPKE base mode, DHKEM(X25519)/HKDF-SHA256/AES-256-GCM", () => {
     await fc.assert(
       fc.asyncProperty(ids, ids, fc.uint8Array({ maxLength: 64 }), async (a, b, pt) => {
         fc.pre(a.join("\0") !== b.join("\0"));
-        const blob = await seal(pk, info(...a), pt);
-        await expect(open(skR, pk, info(...b), blob)).rejects.toBeInstanceOf(HPKEError);
-        expect(await open(skR, pk, info(...a), blob)).toEqual(pt);
+        const blob = await seal(pk, info(number, ...a), pt);
+        await expect(open(skR, pk, info(number, ...b), blob)).rejects.toBeInstanceOf(HPKEError);
+        expect(await open(skR, pk, info(number, ...a), blob)).toEqual(pt);
       }),
       { numRuns: 100 },
     );
@@ -125,7 +125,7 @@ describe("HPKE base mode, DHKEM(X25519)/HKDF-SHA256/AES-256-GCM", () => {
   }, 60_000);
 
   it("frames fields, so moving bytes between them changes info", () => {
-    expect(info("ab", "c", "d", "e")).not.toEqual(info("a", "bc", "d", "e"));
+    expect(info(number, "ab", "c", "d", "e")).not.toEqual(info(number, "a", "bc", "d", "e"));
   });
 
   it("refuses a bad recipient key and a short or tampered blob", async () => {
@@ -166,8 +166,8 @@ describe("app credential (pkg/brokerlocal.MarshalAppCredential)", () => {
   it("seals for the app slot: the broker opens it with the app binding", async () => {
     const kp = (await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"])) as CryptoKeyPair;
     const pub = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey));
-    const blob = await sealAppCredential(pub, "wsp_a", "brk_b", "con_c", ["fence oauth https://git.example.org/oauth/token"], "Iv1.abc", te("s3cret"));
-    const pt = await open(kp.privateKey, pub, info("wsp_a", "brk_b", "con_c", "app", "fence oauth https://git.example.org/oauth/token"), blob);
+    const blob = await sealAppCredential(pub, number, "wsp_a", "brk_b", "con_c", ["fence oauth https://git.example.org/oauth/token"], "Iv1.abc", te("s3cret"));
+    const pt = await open(kp.privateKey, pub, info(number, "wsp_a", "brk_b", "con_c", "app", "fence oauth https://git.example.org/oauth/token"), blob);
     expect(toHex(pt)).toBe("a2667365637265744673336372657469636c69656e745f6964674976312e616263");
   });
 });

@@ -94,10 +94,8 @@ func (p *Pipeline) AuthorizeWriteRead(ctx context.Context, pr core.Principal, co
 		return false, err
 	}
 	desc.Now = p.cfg.Clock.Now()
-	if p.cfg.Outbound != nil {
-		if err := p.cfg.Outbound.CheckOutbound(ctx, desc, input); err != nil {
-			return false, err
-		}
+	if err := p.checkOutbound(ctx, desc, input); err != nil {
+		return false, err
 	}
 	if core.IsEnding(ctx) {
 		// KeeperRule decided the ending as a whole: a rule for the person who has left, or a stricter one since, must
@@ -146,10 +144,8 @@ func (p *Pipeline) decideRead(ctx context.Context, pr core.Principal, con core.C
 		return err
 	}
 	desc.Now = p.cfg.Clock.Now()
-	if p.cfg.Outbound != nil {
-		if err := p.cfg.Outbound.CheckOutbound(ctx, desc, input); err != nil {
-			return err
-		}
+	if err := p.checkOutbound(ctx, desc, input); err != nil {
+		return err
 	}
 	d := p.cfg.Policy.Decide(ctx, desc, core.DecisionContext{Latest: true})
 	switch d.Outcome {

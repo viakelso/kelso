@@ -420,6 +420,9 @@ type DeviceAdmin interface {
 	EndingSoon(ctx context.Context, p Principal) ([]EndingAccess, error)
 	// StateWithoutAgent states of a device of the user that no AI agent or model is behind it, or takes that back.
 	StateWithoutAgent(ctx context.Context, p Principal, device PrincipalID, stated bool) error
+	// OwnAccess says when the access ends that p itself holds, nil when it has none of its own: a web session, a token without
+	// renewal, and what was lent.
+	OwnAccess(ctx context.Context, p Principal) (*AccessEnd, error)
 	// Ended lists the accesses of the person p that ended by themselves and that they haven't seen as ended, the latest first.
 	// An agent or an app gets none.
 	Ended(ctx context.Context, p Principal) ([]EndedAccess, error)

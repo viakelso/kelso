@@ -110,6 +110,8 @@ type Config struct {
 	// Used is told when a file or the result of an approved call was handed out (05 Whose use it is). A call itself counts in
 	// the pipeline. Optional.
 	Used func(ctx context.Context, p core.Principal)
+	// OwnAccess says when the caller's own access ends, nil when it has none (core.DeviceAdmin). Optional.
+	OwnAccess func(ctx context.Context, p core.Principal) (*core.AccessEnd, error)
 	// Accounts chooses a call's account by the rules of 24; *routing.Accounts.
 	Accounts AccountChooser
 	// Identities reads the account at the service of each connection, shown next to account references; optional.
@@ -162,6 +164,8 @@ type Server struct {
 	listening   atomic.Int64 // listen streams acknowledged and watching (tests wait for it)
 	listenRead  func()       // tests: runs after a listen stream's session read the catalog, before its ack
 	installStep func()       // tests: runs before each change a refresh makes to a session's tools
+
+	ends endLooks
 
 	mu      sync.Mutex
 	changed chan struct{} // closed and replaced by CatalogChanged

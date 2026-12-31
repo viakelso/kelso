@@ -152,10 +152,8 @@ func (r *run) renew1to5(ctx context.Context, rn Renewal) error {
 		return err
 	}
 	r.enter(StepOutbound)
-	if p.cfg.Outbound != nil {
-		if err := p.cfg.Outbound.CheckOutbound(ctx, r.desc, r.input); err != nil {
-			return err
-		}
+	if err := p.checkOutbound(ctx, r.desc, r.input); err != nil {
+		return err
 	}
 	r.decideOwn(KeeperRule)
 	return r.checkLocks(ctx, r.desc)

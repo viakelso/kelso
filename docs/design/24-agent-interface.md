@@ -171,7 +171,10 @@ kelso <service>[@<account>] <noun>… <verb> [field…] [flags]
   directory, unless the folder entry lists the directory in `read_roots`. An agent on the same OS user can still
   `cat` the file and paste it; the point is that kelso is not the one-command path for its own secrets. As a second
   line, the gateway's outbound checks ([10](10-content-pipeline.md#outbound-checks)) refuse any outgoing value that
-  starts with kelso's own token prefixes (`kelso_rt_`, `kelso_pat_`, `kelso_join_`), whatever the source. Generic
+  carries one of kelso's own tokens, whatever the source and the settings: the prefixes `kelso_rt_`, `kelso_pat_` and
+  `kelso_join_`, and an access token, a JWT known by its issuer, this gateway. Another issuer's JWT passes. The
+  body of a raw request is checked as the bytes that are sent, and an approved call once more before it runs. A value
+  that was compressed or encoded before kelso got it isn't recognised. Generic
   secret formats (`whsec_` webhook secrets, PEM private keys) are deliberately **not** refused there: ops that set CI
   or deploy secrets carry them legitimately, and kelso's own keys of those formats are covered by the file rule above.
   A deployment that wants a stop on them sets policy on those ops to ask ([08](08-approvals.md)); this broad
@@ -734,6 +737,7 @@ kept short.
 | Denied by policy | exit 4, `policy_denied` with the rule id; `next` is empty: retrying won't help, ask the user | `isError: true`, one line |
 | Values removed or withheld | the data contains markers; stderr once per call: `2 values withheld by kelso (w_9f2k, w_3m1a): don't guess them. To ask your user: kelso content release w_9f2k` | the screening note once in the server instructions; the `screening` block in `structuredContent` |
 | Session tainted, write now needs approval | the approval line names the reason (`untrusted content read in this session`) | same, in the text |
+| Its own access ends soon, used or not ([05](05-identity-and-tokens.md#the-clock)) | stderr, once a day: when, and what the person can do | the same as a last text and as `notice` in `structuredContent`, once a day |
 | Dry run | `--dry-run` prints the decision, approver spec and account, exit 0 | `_meta` dry run (R1) |
 
 Approvals are never answered by the agent's own host prompt (elicitation): the approver is often not the person

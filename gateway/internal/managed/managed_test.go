@@ -2,6 +2,7 @@ package managed_test
 
 import (
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -37,7 +38,7 @@ func newWorld(t *testing.T) world {
 	}
 	t.Cleanup(idn.Close)
 	reg, err := managed.New(managed.Config{Identity: idn, Home: core.WorkspaceID(ids.New(ids.PrefixWorkspace)),
-		Connectors: []string{"github", "slack"}})
+		Connectors: []string{"github", "slack"}, Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}

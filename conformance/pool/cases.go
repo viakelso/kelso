@@ -1001,13 +1001,15 @@ func fullStore(t *testing.T, tg Target) {
 // slowPool: more words wait for a pool that doesn't read than may wait. The gateway stops for it or ends the connection. If it
 // went on without some of them, the pool would miss orders and never know.
 func slowPool(t *testing.T, tg Target) {
-	c, k, cert := tg.pool(t)
+	k, cert := tg.join(t, true)
+	// Compressed, these lists are so small that the network holds them all, and nothing would wait at the gateway.
+	c := tg.connect(t, k, cert, connect.WithAcceptCompression("gzip", nil, nil))
 	s := tg.enrol(c, true)
 	full := longList(poolwire.MaxList/longList(1).Size() - 1)
 	c.sendStanding(s, full)
 	c.hear(s)
 
-	const words = 10 // over twice MaxQueue, and what the network holds
+	const words = 6 // over MaxQueue, and what the network holds
 	c.stall.Lock()
 	for range words {
 		_ = c.stream.Send(&brokerv1.PoolFrame{Epoch: c.epoch, Frame: &brokerv1.PoolFrame_Standing{Standing: &brokerv1.StoreStanding{Store: s.ref,
@@ -1015,9 +1017,10 @@ func slowPool(t *testing.T, tg Target) {
 	}
 	n := full.Highest + 1
 	tg.order(t, s.ref.GetWorkspace(), conA, slot, n)
+	time.Sleep(2 * time.Second) // the gateway fills what can wait
 	c.stall.Unlock()
 	var col poolwire.Collector
-	for whole, limit := 0, time.After(wait); whole < words; {
+	for whole, limit := 0, time.After(wait); whole < words; { // for each word: under load one takes seconds
 		select {
 		case fr, ok := <-c.frames:
 			w := fr.GetWord()
@@ -1030,6 +1033,7 @@ func slowPool(t *testing.T, tg Target) {
 				}
 				if l != nil {
 					whole++
+					limit = time.After(wait)
 				}
 			}
 		case <-limit:

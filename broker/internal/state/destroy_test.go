@@ -177,13 +177,12 @@ func TestCatchingUpLeavesNoCopyOfALock(t *testing.T) {
 func TestPoolRefusesASealedCredentialUnopened(t *testing.T) {
 	p := newPool(t)
 	con := p.add(nil)
-	for name, sealed := range map[string][]byte{
+	for name, sealed := range map[string]numberedEntry{
 		"a good one":        p.seal(con, brokerlocal.SlotDefault, theToken),
-		"one it can't open": make([]byte, 200),
+		"one it can't open": {slot: brokerlocal.SlotDefault, number: make([]byte, 16), sealed: make([]byte, 200)},
 	} {
 		id := changeID()
-		o := p.st.Apply(context.Background(), &brokerv1.ChangeProposal{ChangeId: id, Kind: state.KindCredential,
-			ConnectionId: con, Slot: brokerlocal.SlotDefault, Sealed: sealed})
+		o := p.st.Apply(context.Background(), sealed.change(id, con, brokerlocal.SlotDefault))
 		if o == nil || o.GetCode() != grant.RefusalLocalOnly {
 			t.Errorf("%s: %v, want %s", name, o, grant.RefusalLocalOnly)
 		}

@@ -644,6 +644,7 @@ named after the install's own (`<schema>_identity`, `public_identity` by default
 | `unreachable_accounts` | accounts that belong to no workspace and that nobody can sign in to, since when, and how much of that time counts ([Accounts nobody can reach](#accounts-nobody-can-reach)) |
 | `credential_locators` | the public `<id>` of an opaque credential (refresh token, PAT, join token, invite, enrol code, device code), its kind and workspace id; never a secret or its hash |
 | `managing_apps`, `managing_app_keys` | the apps that may run workspaces, with ceiling and stop, and their public keys, retired ones included ([37](37-managed-workspaces.md#the-ceiling-and-the-stop)) |
+| `managing_app_jtis`, `managing_app_counts` | the signatures an app has used, until they can't be accepted any more, and whom and what its hourly limits have counted, as hashes ([37](37-managed-workspaces.md#keys)) |
 | `broker_pools`, `pool_stores` | the broker pools with their pairing, keys and newest connection, and which pool holds a workspace's store. The second stays after the workspace is deleted, because a backup of the pool may bring the store back ([37](37-managed-workspaces.md#pool-and-gateway)) |
 | `pending_device_authorizations` (planned) | device flows started before a workspace was chosen, until the approval names one |
 

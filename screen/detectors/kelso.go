@@ -17,12 +17,20 @@ var kelsoToken = regexp.MustCompile(`kelso_(?:rt|pat|join|inv)_(?:[a-z]{2,8}_)?[
 // JWTs of this gateway, its access tokens, by their issuer. issuer is the gateway's; where it isn't known ("") every access
 // token (typ at+jwt) counts as kelso's.
 func KelsoTokens(text, issuer string) []Span {
-	var out []Span
+	out := kelsoJWTs(text, issuer)
 	if strings.Contains(text, "kelso_") {
 		for _, m := range kelsoToken.FindAllStringIndex(text, -1) {
 			out = append(out, kelsoSpan(m[0], m[1]))
 		}
 	}
+	return out
+}
+
+// HasKelsoJWT reports whether text holds an access token of kelso's own, as KelsoTokens finds it.
+func HasKelsoJWT(text, issuer string) bool { return len(kelsoJWTs(text, issuer)) > 0 }
+
+func kelsoJWTs(text, issuer string) []Span {
+	var out []Span
 	// Each JWT is looked for around the dot before its claims, and not with a pattern: a pattern's matches don't overlap, so
 	// one that begins in the text before a token could swallow half of it.
 	for at := 0; ; {

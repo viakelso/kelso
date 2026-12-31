@@ -187,6 +187,8 @@ This will be the first public release. **There is no upgrade path from an instal
   they are until somebody saves *Full access* again or sets the value. kelso marks what it recognises and can miss some, and
   whoever tricks such an agent can use a code. The stored credentials and kelso's own tokens never pass where kelso
   recognises them, whatever is set; it can't look into archives, unknown encodings or parts beyond the limit.
+- What an agent sends or uploads through kelso is refused when it carries one of kelso's own access tokens, as it was
+  already for refresh, personal access and join tokens.
 - A new connection follows the workspace's permissions unless you pick a shortcut for it; the page used to preselect
   *Balanced*, whatever the workspace said. While you are the workspace's only member it is personal, and stays yours when
   others join; name the scope `shared` to share it. Page, CLI and API have the same default. The forms say what the
@@ -347,6 +349,11 @@ This will be the first public release. **There is no upgrade path from an instal
   which may come twice with the same `webhook-id`.
 - What ended by itself is named with the reason and the way to give it again: on the home page until dismissed, and once by the
   CLI (`ended` in `GET /v1/me`, for the person only). Accesses that ended before the update aren't named.
+- An agent hears once a day that its own access ends soon at a chosen or a longest time, to pass it on: in an answer of `/mcp`
+  (`notice`) and from the CLI. `GET /v1/me` tells an app or an agent when its access ends (`access`) and where the person can
+  keep it (`access_page`).
+- `GET /v1/me` no longer tells an app the roles of its user, nor how they confirm: `roles` is empty, and
+  `confirmation_method`, `confirmation_method_changed_at` and `passkey_needed` are absent.
 - When an app's work session ends, after a day without use or after 7 days, the next
   renewal starts another one with the same taint. The same holds for an agent with a login from the web admin (`kelso agent
   import`), which now works on until it ends as the others do or at the end chosen for it. A login that had stopped earlier than that, because its
@@ -414,6 +421,12 @@ This will be the first public release. **There is no upgrade path from an instal
 - `kelso-broker join --rejoin` refuses while the broker runs, before it uses up the join token: stop the broker first.
   Afterwards `kelso connections credential` asks for the new code that the join printed, or takes it from `--sas`; before,
   it refused the broker for good.
+- A token or an OAuth app's secret that somebody enters in the web admin or with `kelso connections credential` can be stored
+  for ten minutes at most, and no longer once something else changed at the connection. If it took longer, you confirm once
+  more and don't type it again. If the broker isn't connected, the page and the command say so before you type. Update the
+  gateway, the broker and the CLI together: other versions can't store a credential with each other. For clients that seal by
+  themselves: the seal target has a `number` and takes a `slot`, storing needs that `number`, both are only for who may change
+  the connection, and `entry_ended` says that nothing was stored.
 - As a broker now comes back by itself, a copy of a broker's folder, on a lost disk or in an old backup, can connect until you revoke the
   broker. Before, it was no use to anybody after a day. The audit log shows a renewal after expiry as
   `broker.renewed_after_expiry`. What else expires during a long pause is in

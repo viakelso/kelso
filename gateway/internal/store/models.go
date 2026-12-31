@@ -958,29 +958,45 @@ type ManagedWorkspace struct {
 }
 
 type ManagingApp struct {
-	ID                  string
-	Name                string
-	Status              string
-	Automation          string
-	MintTaintFloor      string
-	Steering            string
-	Scopes              []string
-	Connectors          []string
-	Operations          []string
-	RawHttp             bool
-	RawGraphql          bool
-	McpTools            bool
-	LoosestRead         string
-	LoosestWrite        string
-	LoosestOutward      string
-	LoosestHighRisk     string
-	UsersPerHour        int32
-	DestructionsPerHour int32
-	WithoutGrace        bool
-	Stops               int64
-	Narrowings          int64
-	CreatedAt           time.Time
-	ChangedAt           time.Time
+	ID                    string
+	Name                  string
+	Status                string
+	Automation            string
+	MintTaintFloor        string
+	Steering              string
+	Scopes                []string
+	Connectors            []string
+	Operations            []string
+	RawHttp               bool
+	RawGraphql            bool
+	McpTools              bool
+	LoosestRead           string
+	LoosestWrite          string
+	LoosestOutward        string
+	LoosestHighRisk       string
+	UsersPerHour          int32
+	DestructionsPerHour   int32
+	WithoutGrace          bool
+	Stops                 int64
+	Narrowings            int64
+	CreatedAt             time.Time
+	ChangedAt             time.Time
+	UsersAlertedAt        *time.Time
+	DestructionsAlertedAt *time.Time
+}
+
+type ManagingAppCount struct {
+	AppID   string
+	Limited string
+	Counted []byte
+	LastAt  time.Time
+}
+
+type ManagingAppJti struct {
+	AppID     string
+	Kind      string
+	JtiHash   []byte
+	ExpiresAt time.Time
 }
 
 type ManagingAppKey struct {

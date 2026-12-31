@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"slices"
 	"strconv"
@@ -74,7 +75,8 @@ func cmdManagingApps(ctx context.Context, args []string, stdout, stderr io.Write
 	for _, s := range srcs {
 		connectors = append(connectors, s.Connector.ID)
 	}
-	reg, err := managed.New(managed.Config{Identity: idn, Home: h.cfg.Workspace, Connectors: connectors})
+	reg, err := managed.New(managed.Config{Identity: idn, Home: h.cfg.Workspace, Connectors: connectors,
+		Log: slog.New(slog.NewTextHandler(stderr, nil))})
 	if err != nil {
 		return err
 	}

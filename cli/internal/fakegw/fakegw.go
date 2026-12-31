@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
@@ -30,6 +31,8 @@ import (
 	"viakelso.com/kelso/cli/internal/fakegw/gen"
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/hpke"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/oauthscope"
 	kelso "viakelso.com/kelso/sdk/go"
@@ -61,6 +64,9 @@ type Gateway struct {
 	SignedIn []gen.SignedInDevice
 	// Ended is what GetMe names as ended.
 	Ended *[]gen.EndedAccess
+	// AgentAccess makes GetMe answer as an agent with this access, and Looks counts how often.
+	AgentAccess *gen.AccessEnd
+	Looks       int
 
 	// Notify is the caller's notification settings (notify.go); NotifyStaged are the staged destinations not yet
 	// used, NotifyPuts the PUT bodies received, and NotifyTests counts test notifications.
@@ -139,6 +145,8 @@ type Gateway struct {
 	// StepUpChallengeOverride, when set, is the challenge id the status claims (a gateway answering for another one).
 	StepUpChallengeOverride string
 	SealTarget              gen.SealTarget
+	OnSealTarget            func(*gen.SealTarget) // after each answer: what the next one says
+	EntriesEnded            int                   // so many credentials come after their number has ended
 	TestResult              gen.PolicyTestResult
 	Explanation             gen.Explanation
 
@@ -819,6 +827,11 @@ func (g *Gateway) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetM
 			Scopes: []string{"ops:read", "ops:write", "admin:policy", "admin:connections", "admin:brokers", "approvals:decide"},
 			Roles:  []string{"owner"},
 		}, nil
+	}
+	if g.AgentAccess != nil {
+		g.Looks++
+		return gen.GetMe200JSONResponse{Workspace: Workspace, Principal: "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa", Kind: gen.MeKindAgent,
+			Level: gen.Standard, Scopes: []string{"ops:read"}, Roles: []string{"owner"}, Access: g.AgentAccess}, nil
 	}
 	return gen.GetMe200JSONResponse{
 		Workspace: Workspace, Principal: "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa", Kind: gen.MeKindDevice,
@@ -1507,14 +1520,23 @@ func (g *Gateway) AdoptConnection(_ context.Context, req gen.AdoptConnectionRequ
 	return gen.AdoptConnectiondefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, ""), StatusCode: 404}, nil
 }
 
-// GetSealTarget returns g.SealTarget.
+// GetSealTarget returns g.SealTarget with a number of its own, which is good until the next one is given.
 func (g *Gateway) GetSealTarget(context.Context, gen.GetSealTargetRequestObject) (gen.GetSealTargetResponseObject, error) {
-	return gen.GetSealTarget200JSONResponse(g.SealTarget), nil
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	number := make([]byte, hpke.NumberSize)
+	_, _ = rand.Read(number)
+	g.SealTarget.Number = base64.RawURLEncoding.EncodeToString(number)
+	t := g.SealTarget
+	if g.OnSealTarget != nil {
+		g.OnSealTarget(&g.SealTarget)
+	}
+	return gen.GetSealTarget200JSONResponse(t), nil
 }
 
 // PutConnectionCredential records a sealed credential after a step-up.
 func (g *Gateway) PutConnectionCredential(_ context.Context, req gen.PutConnectionCredentialRequestObject) (gen.PutConnectionCredentialResponseObject, error) {
-	body := map[string]any{"broker": req.Body.Broker, "slot": req.Body.Slot, "op": string(req.Body.Op), "sealed": req.Body.Sealed}
+	body := map[string]any{"broker": req.Body.Broker, "slot": req.Body.Slot, "op": string(req.Body.Op), "sealed": req.Body.Sealed, "number": req.Body.Number}
 	if !g.checkStepUp(req.Params.KelsoStepUp, kelso.StepUpRequest{
 		Method: "POST", Route: "/v1/admin/connections/{connection}/credentials",
 		Params: map[string]string{"connection": req.Connection}, Body: body,
@@ -1522,8 +1544,17 @@ func (g *Gateway) PutConnectionCredential(_ context.Context, req gen.PutConnecti
 		return gen.PutConnectionCredentialdefaultApplicationProblemPlusJSONResponse{Body: Prob("step_up_required", 401, ""), StatusCode: 401}, nil
 	}
 	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.EntriesEnded > 0 {
+		g.EntriesEnded--
+		g.SealTarget.Number = ""
+	}
+	if req.Body.Number != g.SealTarget.Number {
+		p, ended := Prob("broker_refused", 400, ""), grant.RefusalEntryEnded
+		p.Refusal = &ended
+		return gen.PutConnectionCredentialdefaultApplicationProblemPlusJSONResponse{Body: p, StatusCode: 400}, nil
+	}
 	g.Puts = append(g.Puts, *req.Body)
-	g.mu.Unlock()
 	label := "octocat"
 	return gen.PutConnectionCredential200JSONResponse{Slot: req.Body.Slot, AccountLabel: &label}, nil
 }

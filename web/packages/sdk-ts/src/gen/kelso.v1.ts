@@ -2371,7 +2371,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas). */
+        /**
+         * The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
+         * @description Every request asks the broker for a new number, so it must be connected; the caller must be one who may put the
+         *     credential. Each slot has a few open numbers: a newer one can end the oldest. One person gets 1,024 in ten
+         *     minutes, and the broker keeps a limited number in all: beyond that the answer is rate_limited, with Retry-After.
+         */
         get: operations["getSealTarget"];
         put?: never;
         post?: never;
@@ -2392,11 +2397,14 @@ export interface paths {
         put?: never;
         /**
          * Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
-         * @description The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
-         *     each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+         * @description The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
+         *     each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
          *     it can't open it. The broker opens it only while the connection has that destination: after a change of its
          *     server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
          *     A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
+         *     The seal target's number is good for ten minutes and ends earlier when something changes at the connection. The
+         *     refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
+         *     person to confirm again, if the target is otherwise the one shown.
          *
          *     For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
          *     (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -4613,6 +4621,7 @@ export interface components {
             display_name?: string;
             level: components["schemas"]["Level"];
             scopes: string[];
+            /** @description The user's roles. Always empty for an app and its agents, which don't learn them. */
             roles: string[];
             chain?: string[];
             use: components["schemas"]["Use"];
@@ -4622,6 +4631,13 @@ export interface components {
             session_expires_at?: components["schemas"]["Time"];
             /** @description When the access that the token belongs to ends if nothing more happens. Use moves it; a renewal and this request don't. Absent when it never ends, and for a web session. */
             authorization_expires_at?: components["schemas"]["Time"];
+            /** @description When the caller's own access ends, as the lists of devices and connected apps say it: warn the person when soon is true. Absent for a web session, a token without renewal, and an agent that works with the access of somebody else. */
+            access?: components["schemas"]["AccessEnd"];
+            /**
+             * Format: uri
+             * @description Where the person can keep that access, or let it stay until they end it, with access. The holder can only lead them there: it can't keep the access itself.
+             */
+            access_page?: string;
             /** @description The caller's accesses whose end is near: their devices, agents and apps, the nearest end first. Only for the person themselves (a web session or one of their devices), never for an agent or an app. Absent when there is none. */
             ending_soon?: components["schemas"]["EndingAccess"][];
             /** @description The caller's accesses that ended by themselves and that they haven't seen as ended (seeEndedAccess), the latest first. Only for the person themselves, as ending_soon. Not for an end chosen for less than a day, nor when the holder has a newer access. Absent when there is none. */
@@ -4640,7 +4656,7 @@ export interface components {
              * @description How the caller confirms step-ups and approvals here (ADR-0027 §1): the workspace's method, or under
              *     per_person the caller's default (their passkey when they have one, otherwise at the provider when its
              *     settings can take confirmations, otherwise a passkey). A page says "confirm with your passkey" or "confirm at your identity provider"
-             *     before it asks. Absent when the gateway has no confirmation settings.
+             *     before it asks. Absent when the gateway has no confirmation settings, and for an app and its agents.
              */
             confirmation_method?: components["schemas"]["ConfirmMethod"];
             /**
@@ -5333,7 +5349,8 @@ export interface components {
          *     of it on the verified identity_chain (pkg/gatewayid.VerifyChain), and recomputes pkg/sas.Derive(identity_pub,
          *     sealing_pub, join_gid, join_token_id) to compare with the string kelso-broker join printed (or its pin).
          *     It fetches the target and shows the destination's servers before the person types the credential, and seals
-         *     under that destination, not under one fetched later.
+         *     under that destination, not under one fetched later. Just before sealing it fetches the target again for a fresh
+         *     number, and goes on only if everything else is as shown.
          */
         SealTarget: {
             workspace: string;
@@ -5353,6 +5370,8 @@ export interface components {
             join_gid: components["schemas"]["Hash"];
             /** @description "DHKEM(X25519,HKDF-SHA256)/HKDF-SHA256/AES-256-GCM" */
             suite: string;
+            /** @description A random number of the broker (16 bytes) for one credential in the slot asked for, good for ten minutes. */
+            number: components["schemas"]["Bytes"];
         };
         HeldMail: {
             /** Format: int64 */
@@ -11179,7 +11198,10 @@ export interface operations {
     };
     getSealTarget: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The credential slot the number is for; default when absent. */
+                slot?: string;
+            };
             header?: never;
             path: {
                 /** @description Connection id (con_…) or label. */
@@ -11222,6 +11244,8 @@ export interface operations {
                     /** @enum {string} */
                     op: "put" | "rotate";
                     sealed: components["schemas"]["Bytes"];
+                    /** @description The seal target's number that the blob is sealed with. */
+                    number: components["schemas"]["Bytes"];
                 };
             };
         };

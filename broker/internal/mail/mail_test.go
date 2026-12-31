@@ -531,13 +531,14 @@ func TestProbeUnreachable(t *testing.T) {
 // connect_timeout and sign_in_timeout bound the connect and the probe's sign-in, and a value that isn't a whole
 // number of seconds reads as the transport's default.
 func TestVerbUnreachable(t *testing.T) {
+	e := newEnv(t, fakes.MailOptions{}, map[string]string{"smtp_host": "localhost"})
+	// Only once the fake has its ports, or it could be given the freed one and answer there.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	closed := port(ln.Addr().String())
 	_ = ln.Close()
-	e := newEnv(t, fakes.MailOptions{}, map[string]string{"smtp_host": "localhost"})
 	unreachable := func(err error, scheme, want string) {
 		t.Helper()
 		var oe *verify.OutboundError

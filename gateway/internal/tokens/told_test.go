@@ -28,6 +28,13 @@ func TestAnEndIsToldOnceUntilAUseMovesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	near(1, true)
+	e.usedBefore(agent.Family, 25*day-time.Hour, daySec) // an hour later is the same end, as after a pause that isn't counted yet
+	near(1, true)
+	e.usedBefore(agent.Family, 25*day-3*time.Hour, daySec)
+	near(1, false)
+	e.usedBefore(agent.Family, 25*day+3*time.Hour, daySec) // an earlier one is news too
+	near(1, false)
+	e.usedBefore(agent.Family, 25*day, daySec)
 	storetest.PassTime(t, e.db, 2*24*time.Hour)
 	near(1, true)
 	e.usedBefore(agent.Family, 24*day, daySec)

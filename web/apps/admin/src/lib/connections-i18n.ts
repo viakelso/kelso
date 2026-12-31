@@ -151,7 +151,7 @@ const en = {
     accountUnknown:
       "kelso doesn't know the details of this account: who it is, whether it is a person's or a bot's, and whether it administers the service. A missing warning doesn't mean that it is no administrator. Press Check now after adopting it, or store the credential again on the broker host first. Only its owner can check a personal connection. If a check adds nothing, the service gives no name for the account.",
   },
-  sealedFor: { only: "The broker takes this only for:", files: "For files it also sends it to:", loading: "Checking where the connection sends it…" },
+  sealedFor: { only: "The broker takes this only for:", files: "For files it also sends it to:", loading: "Checking where the connection sends it…", changed: "The connection's server or its broker changed after you typed this, so nothing was sent. Check the server shown now, then enter it again.", again: "Confirm once more", why: "Storing it took too long, or something changed at the connection. You don't have to type it again." },
   fields: { label: "Label", sharedOrPersonal: "Shared or personal", connection: "Connection", connector: "Connector", slot: "Slot", sealedTo: "Sealed to broker", from: "From", to: "To", signIn: "Sign-in", clientId: "Client ID" },
   app: {
     uses: "The sign-in uses the OAuth app with client ID",

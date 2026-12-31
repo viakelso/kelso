@@ -603,6 +603,8 @@ func (s *service) receive(ctx context.Context, ss *session, stream *tunnelStream
 			ss.onChanges(fr.State.GetChanges())
 		case *brokerv1.BrokerFrame_RecordAnswer:
 			ss.onRecord(ctx, fr.RecordAnswer)
+		case *brokerv1.BrokerFrame_EntryNumber:
+			ss.onEntryNumber(fr.EntryNumber)
 		case *brokerv1.BrokerFrame_Health:
 			now := h.cfg.Clock.Now()
 			_ = h.cfg.Tx(ctx, ss.wsp, func(q *store.Queries) error {

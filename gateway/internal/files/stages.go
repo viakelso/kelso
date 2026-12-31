@@ -48,6 +48,8 @@ type StagesConfig struct {
 	OnDelete func(ctx context.Context, wsp core.WorkspaceID, id core.StageID, reason core.StageDeleteReason)
 	// Quota is the workspace's staged bytes at once; 0 is core.StageWorkspaceQuota.
 	Quota int64
+	// Issuer is the gateway's own (DelivererConfig.Issuer).
+	Issuer string
 }
 
 // Stages implements core.FileStages over file_stages and file_stage_chunks (25 Staging). Each
@@ -225,9 +227,10 @@ func (s *Stages) Create(ctx context.Context, wsp core.WorkspaceID, spec core.Sta
 	return facts, nil
 }
 
-// scanner looks at a stage's bytes as they arrive: kelso's token prefixes and PEM private-key armour anywhere in the
+// scanner looks at a stage's bytes as they arrive: kelso's own tokens and PEM private-key armour anywhere in the
 // raw bytes (across chunk boundaries), and the first StageScanMax bytes kept for the detectors.
 type scanner struct {
+	issuer  string // the gateway's own
 	carry   []byte
 	kelso   bool
 	pemKey  bool
@@ -236,27 +239,14 @@ type scanner struct {
 	maxText int
 }
 
-const scanCarry = 64
+// scanCarry is how much of the bytes before is looked at again: a token has to lie in it whole to be found across chunks.
+const scanCarry = 16 << 10
 
 var pemKeyMarker = []byte("PRIVATE KEY-----")
 
 func (sc *scanner) write(b []byte) {
 	joined := append(sc.carry, b...) //nolint:gocritic // carry is our own copy
-	for _, p := range pipeline.KelsoSecretPrefixes {
-		if i := bytes.Index(joined, []byte(p)); i >= 0 {
-			rest := joined[i+len(p):]
-			for len(rest) > 0 && !sc.kelso {
-				if c := rest[0]; c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
-					sc.kelso = true
-				}
-				j := bytes.Index(rest, []byte(p))
-				if j < 0 {
-					break
-				}
-				rest = rest[j+len(p):]
-			}
-		}
-	}
+	sc.kelso = sc.kelso || pipeline.CarriesSecret(string(joined), sc.issuer)
 	if bytes.Contains(joined, []byte("-----BEGIN ")) && bytes.Contains(joined, pemKeyMarker) {
 		sc.pemKey = true
 	}
@@ -275,6 +265,10 @@ func (sc *scanner) write(b []byte) {
 	}
 }
 
+func errKelsoToken() error {
+	return kelso.New(problem.InvalidInput, "file_refused: the file carries a kelso token; kelso never sends its own secrets")
+}
+
 // fill streams body into the stage's chunks and completes the stage with its facts.
 func (s *Stages) fill(ctx context.Context, wsp core.WorkspaceID, id core.StageID, dek []byte, name, declared string, limit int64, body io.Reader) (core.StageFacts, error) {
 	br := bufio.NewReaderSize(body, 4096)
@@ -282,7 +276,7 @@ func (s *Stages) fill(ctx context.Context, wsp core.WorkspaceID, id core.StageID
 	h := sha256.New()
 	var size int64
 	var head []byte
-	sc := &scanner{maxText: core.StageScanMax}
+	sc := &scanner{issuer: s.cfg.Issuer, maxText: core.StageScanMax}
 	for seq := int32(0); ; seq++ {
 		if err := ctx.Err(); err != nil {
 			return core.StageFacts{}, err
@@ -311,8 +305,7 @@ func (s *Stages) fill(ctx context.Context, wsp core.WorkspaceID, id core.StageID
 		}
 		sc.write(chunk)
 		if sc.kelso {
-			return core.StageFacts{}, kelso.New(problem.InvalidInput,
-				"file_refused: the file carries a kelso token; kelso never sends its own secrets")
+			return core.StageFacts{}, errKelsoToken()
 		}
 		ct, err := aead.SealWithKey(dek, chunk, chunkAAD(wsp, id, seq, last))
 		if err != nil {
@@ -356,6 +349,9 @@ func (s *Stages) fill(ctx context.Context, wsp core.WorkspaceID, id core.StageID
 	switch {
 	case sn.TextLike && !sc.over:
 		text := DecodeText(sc.text)
+		if pipeline.CarriesSecret(text, s.cfg.Issuer) { // in another encoding than the raw bytes show
+			return core.StageFacts{}, errKelsoToken()
+		}
 		spans, err := detectors.DetectContext(ctx, text, []string{screen.KindSecret, screen.KindAuthLink}, "")
 		if err != nil {
 			return core.StageFacts{}, internal("scan", err)

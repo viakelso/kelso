@@ -73,14 +73,16 @@ func TestBrokerManagementModes(t *testing.T) {
 	}
 	credential := func(con string) resp {
 		t.Helper()
-		var target struct {
-			Broker string `json:"broker"`
+		// The target is refused as the credential is, so that nobody types one in vain.
+		put := b.call(request{method: "POST", route: "/v1/admin/connections/{connection}/credentials",
+			params: map[string]string{"connection": con}, stepUp: true, body: map[string]any{"broker": h.id, "op": "rotate",
+				"slot": "default", "sealed": base64.RawURLEncoding.EncodeToString(make([]byte, 128)),
+				"number": base64.RawURLEncoding.EncodeToString(make([]byte, 16))}})
+		if r := b.call(request{method: "GET", route: "/v1/admin/connections/{connection}/seal-target",
+			params: map[string]string{"connection": con}}); r.status != put.status || r.m(t)["refusal"] != put.m(t)["refusal"] {
+			t.Fatalf("seal target: %d %s, but the credential: %d %s", r.status, r.body, put.status, put.body)
 		}
-		b.must(http.StatusOK, request{method: "GET", route: "/v1/admin/connections/{connection}/seal-target",
-			params: map[string]string{"connection": con}}).decode(t, &target)
-		return b.call(request{method: "POST", route: "/v1/admin/connections/{connection}/credentials",
-			params: map[string]string{"connection": con}, stepUp: true, body: map[string]any{"broker": target.Broker, "op": "rotate",
-				"slot": "default", "sealed": base64.RawURLEncoding.EncodeToString(make([]byte, 128))}})
+		return put
 	}
 
 	step("the host fully locks the connection: the admin's credential entry is refused, disabling still works")

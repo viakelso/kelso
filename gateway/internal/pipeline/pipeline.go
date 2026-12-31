@@ -559,10 +559,8 @@ func (r *run) call1to6(ctx context.Context, req CallRequest) (*CallResponse, err
 	r.dh = [32]byte(dh)
 	// 4. Outbound content checks.
 	r.enter(StepOutbound)
-	if p.cfg.Outbound != nil {
-		if err := p.cfg.Outbound.CheckOutbound(ctx, desc, r.input); err != nil {
-			return nil, err
-		}
+	if err := p.checkOutbound(ctx, desc, r.input); err != nil {
+		return nil, err
 	}
 	// 5. Decide.
 	r.enter(StepDecide)

@@ -223,8 +223,9 @@ Comment what the code can't show, and say what breaks otherwise. If there is not
 - Queries live in `gateway/internal/store/queries/<area>.sql`, one file per area. The shared sqlc output
   (`models.go`, `db.go`, `querier.go`) is never hand-merged: whoever merges runs `make generate` on the merged tree
   and commits the result.
-- Migrations are new files with a number above every existing one. An existing file is never edited, comments
-  included: the runner checks its checksum.
+- Migrations are new files with a number of their own. It can be below the newest one: the runner applies whatever a
+  database hasn't recorded, so branches with different numbers merge in any order. An existing file is never edited,
+  comments included: the runner checks its checksum.
   Every new table calls `kelso_workspace_table(...)` and starts its keys with `workspace_id`.
 - Contracts ([36](docs/design/36-contracts.md)) may change until the first release, everywhere at once and without
   compatibility code; name each break and its reason in the pull request. After it they change only by addition. The

@@ -34,7 +34,7 @@ commands generated from schemas (the Google Workspace CLI builds its tree from d
    directory, a profile directory or a key file is refused, and so is, for a caller without a terminal, a file outside
    the working directory's subtree (not when that is the home directory or above it), the temporary directory and
    the folder's `read_roots`. The check is made on the opened file, not on a path checked before opening. The
-   gateway's outbound checks also refuse values with kelso's own token prefixes; generic formats (`whsec_`, PEM keys)
+   gateway's outbound checks also refuse values with kelso's own tokens; generic formats (`whsec_`, PEM keys)
    are not refused, because ops that set CI or deploy secrets carry them.
 3. **`kelso call <op> [items] [--account …]`** is the low-level form, op first, account optional. R1's
    `kelso call <connection> <op>` form is dropped before the first release, because connection labels may contain dots.

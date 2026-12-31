@@ -28,6 +28,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/hpke"
 	"viakelso.com/kelso/pkg/tunnelwire"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
@@ -543,6 +544,26 @@ func (h *Hub) AskRecord(wsp core.WorkspaceID, brk core.BrokerID, con string) err
 	}
 	s.records.want(con)
 	return nil
+}
+
+// entryNumberTimeout bounds how long a person's page waits for a connected broker that doesn't answer.
+const entryNumberTimeout = 10 * time.Second
+
+// EntryNumber asks a connected broker for a number to seal a credential with for one slot (06 A sealed entry is for one
+// change). code is the broker's reason for giving none.
+func (h *Hub) EntryNumber(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con, slot string) (number []byte, code string, err error) {
+	s, err := h.session(wsp, brk)
+	if err != nil {
+		return nil, "", err
+	}
+	n, err := s.entryNumber(ctx, con, slot)
+	if err != nil {
+		return nil, "", err
+	}
+	if n.GetCode() == "" && len(n.GetNumber()) != hpke.NumberSize {
+		return nil, "", kelso.New(problem.BrokerUnavailable, "the broker answered without a number")
+	}
+	return n.GetNumber(), n.GetCode(), nil
 }
 
 // RenewSource sends a SourceRenew to a connected broker that speaks the watch protocol. The broker clamps exp to at

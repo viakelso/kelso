@@ -4,7 +4,7 @@
 // broker host, which is stricter). Disabling is one-way from the UI; the screen shows the local command to re-enable.
 
 import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Code, Dialog, Field, Input, JsonDiff, PlainText, SecretField, type SecretFieldHandle, Select, Spinner, useStepUp } from "@kelso/ui";
-import { ApiError, brokerkey, connstatement, hpke, type Schemas, b64url, webauthn } from "@kelso/sdk-ts";
+import { ApiError, connstatement, hpke, type Schemas, webauthn } from "@kelso/sdk-ts";
 import { Fragment, type ReactNode, type Ref, useEffect, useMemo, useRef, useState } from "react";
 
 import { opTitle, serviceName, withinCeiling } from "../lib/actions";
@@ -19,6 +19,7 @@ import { coverageRules, coverageTextOf, docLocks, lockText as policyLockText } f
 import { defaultPreset, opsByTier, type Outcome, type Preset, type PresetChoice, presetOutcomes, presets, presetText, sendAsYouOutcome, type Tier, workspaceOutcomes } from "../lib/presets";
 import { strictReach, text as permText } from "../lib/permissions";
 import { Link, p, useRouter } from "../lib/router";
+import { putSealed, sealTarget } from "../lib/sealing";
 import { useSession } from "../lib/session";
 import { BackLink, Command, Empty, ErrorAlert, Loading, newKey, Page, PageLang, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
@@ -1313,26 +1314,14 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
   );
 }
 
-interface Sealing {
-  target: Schemas["SealTarget"];
-  pk: Uint8Array<ArrayBuffer>;
-}
-
-/** sealTarget fetches the broker key a credential is sealed to and checks it is this connection's broker's (06). */
-async function sealTarget(api: ReturnType<typeof useSession>["api"], con: string): Promise<Sealing> {
-  const target = await api.getSealTarget(con);
-  if (target.connection !== con) throw new Error("The seal target names another connection.");
-  if (target.suite !== hpke.suiteName) throw new Error("The broker uses an HPKE suite this page doesn't know.");
-  return { target, pk: await brokerkey.verifySealTarget(target) };
-}
-
 /**
  * useSealing holds the seal target from before the person types: the credential is sealed for the servers the form shows,
- * and the broker refuses it once the connection goes to others. It is fetched again when the broker's record changes.
+ * and the broker refuses it once the connection goes to others. It is fetched again when the broker's record changes. A
+ * broker that isn't connected is told here, before anything is typed.
  */
-function useSealing(c: Connection) {
+function useSealing(c: Connection, slot: string) {
   const { api } = useSession();
-  return useLoad(() => sealTarget(api, c.id), [api, c.id, c.record_digest]);
+  return useLoad(() => sealTarget(api, c.id, slot), [api, c.id, c.record_digest, slot]);
 }
 
 /**
@@ -1393,25 +1382,25 @@ function AppCredentialForm({ c, onDone }: { c: Connection; onDone: () => void })
   const replace = c.app_client_id !== undefined;
   const { t: all } = useText();
   const t = all.app;
-  const sealing = useSealing(c);
+  const sealing = useSealing(c, "app");
   const put = useAction(async () => {
     if (!sealing.data) return;
-    const { target, pk } = sealing.data;
     const bytes = secret.current?.take();
     if (!bytes) throw new Error(t.enterSecret);
-    let sealed: string;
-    try {
-      sealed = b64url.encode(await hpke.sealAppCredential(pk, target.workspace, target.broker, target.connection, target.destination, clientId, bytes));
-    } finally {
-      bytes.fill(0);
-    }
     let md: Schemas["CredentialMetadata"];
     try {
-      md = await api.putConnectionCredential(
-        c.id,
-        { broker: target.broker, slot: "app", op: replace ? "rotate" : "put", sealed },
-        stepUp({ title: replace ? t.stepUpReplace : t.stepUpSet, lines: [{ label: all.fields.connection, value: c.label }, { label: all.fields.clientId, value: clientId }, { label: all.fields.sealedTo, value: target.broker }] }),
-      );
+      md = await putSealed(api, sealing.data, {
+        slot: "app",
+        op: replace ? "rotate" : "put",
+        bytes,
+        changed: all.sealedFor.changed,
+        seal: ({ target, pk }, number) => hpke.sealAppCredential(pk, number, target.workspace, target.broker, target.connection, target.destination, clientId, bytes),
+        confirm: (again) =>
+          stepUp({
+            title: replace ? t.stepUpReplace : t.stepUpSet,
+            lines: [...(again ? [{ label: all.sealedFor.again, value: all.sealedFor.why }] : []), { label: all.fields.connection, value: c.label }, { label: all.fields.clientId, value: clientId }, { label: all.fields.sealedTo, value: sealing.data!.target.broker }],
+          }),
+      });
     } catch (e) {
       sealing.reload(); // the servers may have changed: the next try shows the ones the connection has now
       throw e;
@@ -1860,26 +1849,26 @@ function Credential({ c, onDone, signIn, reconnect }: { c: Connection; onDone: (
   const g = all.guide;
   // With an account in place the guide is folded under "Replace credential": the page leads with what is connected.
   const [replacing, setReplacing] = useState<boolean | null>(null);
-  const sealing = useSealing(c);
+  const sealing = useSealing(c, slot);
   const put = useAction(async () => {
     if (slot === "app") throw new Error(t.appSlot);
     if (!sealing.data) return;
-    const { target, pk } = sealing.data;
     const bytes = secret.current?.take();
     if (!bytes) throw new Error(t.enterToken);
-    let sealed: string;
-    try {
-      sealed = b64url.encode(await hpke.sealCredential(pk, target.workspace, target.broker, target.connection, slot, target.destination, bytes));
-    } finally {
-      bytes.fill(0);
-    }
     try {
       setStored(
-        await api.putConnectionCredential(
-          c.id,
-          { broker: target.broker, slot, op: c.account_id ? "rotate" : "put", sealed },
-          stepUp({ title: c.account_id ? t.stepUpRotate : t.stepUpStore, lines: [{ label: all.fields.connection, value: c.label }, { label: all.fields.slot, value: slot }, { label: all.fields.sealedTo, value: target.broker }] }),
-        ),
+        await putSealed(api, sealing.data, {
+          slot,
+          op: c.account_id ? "rotate" : "put",
+          bytes,
+          changed: all.sealedFor.changed,
+          seal: ({ target, pk }, number) => hpke.sealCredential(pk, number, target.workspace, target.broker, target.connection, slot, target.destination, bytes),
+          confirm: (again) =>
+            stepUp({
+              title: c.account_id ? t.stepUpRotate : t.stepUpStore,
+              lines: [...(again ? [{ label: all.sealedFor.again, value: all.sealedFor.why }] : []), { label: all.fields.connection, value: c.label }, { label: all.fields.slot, value: slot }, { label: all.fields.sealedTo, value: sealing.data!.target.broker }],
+            }),
+        }),
       );
     } catch (e) {
       sealing.reload(); // as in AppCredentialForm

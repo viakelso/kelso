@@ -36,6 +36,7 @@ const refusals: Record<string, string> = {
   invalid_object: "the change is malformed for this connection (for example a credential slot its connector doesn't have)",
   seal_mismatch: "the broker didn't take the credential",
   entry_used: "this entry came before, or a newer one came meanwhile",
+  entry_ended: "storing it took too long, or something changed at the connection meanwhile; enter it again",
   account_mismatch: "the credential belongs to another account than the one the connection is pinned to",
   account_renamed: "the account has another address at the service now; sign in again to take it",
   account_pinned_elsewhere: "that account is already connected on another connection of this broker",

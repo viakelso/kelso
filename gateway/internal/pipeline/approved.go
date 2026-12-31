@@ -88,6 +88,12 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 		cl.Descriptor.Op != nil && strings.HasPrefix(cl.Descriptor.Op.ID, core.InternalOpPrefix) {
 		return p.executeInternal(ctx, wsp, cl, finish, func(err error) error { return r.refuse(ctx, err) }, &resp)
 	}
+	// Step 4 again, before anything is sent, a lookup included: what the check refuses can have changed since the call was
+	// held, also with an update of the gateway.
+	r.enter(StepOutbound)
+	if err := p.checkOutbound(ctx, cl.Descriptor, cl.Input); err != nil {
+		return fail(kelso.CodeOf(err), err)
+	}
 	if cl.Descriptor.Tier == core.TierMCP { // 2r (mcp.go)
 		rr, err := r.approvedMCP(ctx, cl)
 		if err != nil {

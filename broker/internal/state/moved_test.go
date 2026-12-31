@@ -66,9 +66,8 @@ func TestCredentialNotStoredAfterAMove(t *testing.T) {
 	})
 	t.Run("after the token was sealed", func(t *testing.T) {
 		e, con, move := setup(t)
-		put := func(sealed []byte) *brokerv1.ChangeOutcome {
-			return e.st.Apply(ctx, &brokerv1.ChangeProposal{ChangeId: changeID(), Kind: state.KindCredential, ConnectionId: con,
-				Slot: brokerlocal.SlotDefault, Sealed: sealed})
+		put := func(sealed numberedEntry) *brokerv1.ChangeOutcome {
+			return e.st.Apply(ctx, sealed.change(changeID(), con, brokerlocal.SlotDefault))
 		}
 		sealed := e.seal(con, brokerlocal.SlotDefault, secret)
 		move()
@@ -90,8 +89,7 @@ func TestCredentialNotStoredAfterAMove(t *testing.T) {
 	t.Run("while the sealed token is held", func(t *testing.T) {
 		e, con, move := setup(t)
 		id := changeID()
-		if o := e.st.Apply(ctx, &brokerv1.ChangeProposal{ChangeId: id, Kind: state.KindCredential, ConnectionId: con,
-			Slot: brokerlocal.SlotDefault, Sealed: e.seal(con, brokerlocal.SlotDefault, secret)}); o.GetStatus() == brokerlocal.OutcomeRefused {
+		if o := e.st.Apply(ctx, e.seal(con, brokerlocal.SlotDefault, secret).change(id, con, brokerlocal.SlotDefault)); o.GetStatus() == brokerlocal.OutcomeRefused {
 			t.Fatalf("hold: %s", o.GetCode())
 		}
 		move()

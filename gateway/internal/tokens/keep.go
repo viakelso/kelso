@@ -124,6 +124,33 @@ func isPerson(p core.Principal) bool {
 	return p.App == "" && (p.Kind == ids.KindUser || p.Kind == ids.KindDevice)
 }
 
+// OwnAccess implements core.DeviceAdmin.
+func (s *Service) OwnAccess(ctx context.Context, p core.Principal) (*core.AccessEnd, error) {
+	if p.Access == "" {
+		return nil, nil
+	}
+	var out *core.AccessEnd
+	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		user := string(p.Root())
+		a, err := q.GetLivingAccess(ctx, store.GetLivingAccessParams{WorkspaceID: string(p.Workspace), ID: string(p.Access),
+			RootPrincipalID: &user, PrincipalID: string(p.ID), AppID: p.App})
+		if store.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		end := accessEnd(store.ListLivingAccessesRow(a))
+		out = &end
+		return nil
+	})
+	return out, asKelso(err)
+}
+
+// sameEnd, in seconds, is how far an end may move and still be the one a person was told of. After a pause that no round has counted
+// yet, which takes about an hour, an end moves with the clock, and each look would else find a new one.
+const sameEnd = 2 * 3600
+
 // NearEnds lists the accesses that user gave whose end is near, the nearest first (notify.Accesses).
 func (s *Service) NearEnds(ctx context.Context, wsp ids.WorkspaceID, user core.UserID) ([]core.NearEnd, error) {
 	var out []core.NearEnd
@@ -142,7 +169,7 @@ func (s *Service) NearEnds(ctx context.Context, wsp ids.WorkspaceID, user core.U
 		}
 		for holder, a := range living {
 			out = append(out, core.NearEnd{EndingAccess: core.EndingAccess{Holder: holder, Name: names[holder], End: a.end},
-				Family: core.FamilyID(a.row.ID), Told: a.row.ToldEnd == a.row.EndsAt})
+				Family: core.FamilyID(a.row.ID), Told: a.row.ToldEnd != 0 && max(a.row.EndsAt-a.row.ToldEnd, a.row.ToldEnd-a.row.EndsAt) <= sameEnd})
 		}
 		return nil
 	})

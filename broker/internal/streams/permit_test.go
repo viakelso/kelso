@@ -243,14 +243,18 @@ func TestOwedGapNeedsNoEvent(t *testing.T) {
 				Secret: []byte(fakes.TelegramBotToken)}); err != nil {
 				t.Fatal(err)
 			}
-			h.advanceUntil(s, 5*time.Second, "the next held request", h.env.Telegram.Holding)
+			// The host looks at one source after the other, so the credential may come after its look at src. Until it looks
+			// again, on its clock, src is still refused and an answer doesn't bring the gap.
+			h.advanceUntil(s, 5*time.Second, "the next held request, with a consent for the source", func() bool {
+				return h.env.Telegram.Holding() && !h.notPermitted(src)
+			})
 			if text != "" {
 				tgSay(s, fakes.TelegramGroup, text)
-				h.waitFor("the other's event", 10*time.Second, func() bool { return h.pagesHave(other, text) })
+				h.waitFor("the other's event", eventually, func() bool { return h.pagesHave(other, text) })
 			} else {
 				h.advance(s, 2*time.Minute, 5*time.Second)
 			}
-			h.waitFor("the gap", 10*time.Second, func() bool { return len(h.batchesOf(src)) > n })
+			h.waitFor("the gap", eventually, func() bool { return len(h.batchesOf(src)) > n })
 			h.advance(s, 2*time.Minute, 5*time.Second) // more empty answers
 			got := h.batchesOf(src)[n:]
 			if len(got) != 1 || !got[0].GetGap() || len(got[0].GetPages()) != 0 {

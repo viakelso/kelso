@@ -768,6 +768,8 @@ type Querier interface {
 	GetDeviceAuthorizationByUserCode(ctx context.Context, workspaceID string, userCode string) (DeviceAuthorization, error)
 	GetKeyMaterial(ctx context.Context, workspaceID string, purpose string, version int32) (WorkspaceKeyMaterial, error)
 	GetLatestAuditCheckpoint(ctx context.Context, workspaceID string) (AuditCheckpoint, error)
+	// One of them by its id, if this holder has it itself: ListLivingAccesses is cut, and long for one row.
+	GetLivingAccess(ctx context.Context, arg GetLivingAccessParams) (GetLivingAccessRow, error)
 	// The workspace side of the live check without a token (37): the database's history, and the app that runs the workspace
 	// ('' for none).
 	GetManagedSide(ctx context.Context, workspaceID string) (GetManagedSideRow, error)

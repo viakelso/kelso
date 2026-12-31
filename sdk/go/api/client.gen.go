@@ -757,11 +757,14 @@ type ClientInterface interface {
 
 	// PutConnectionCredentialWithBody Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
 	//
-	// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
-	// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+	// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
+	// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
 	// it can't open it. The broker opens it only while the connection has that destination: after a change of its
 	// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
 	// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
+	// The seal target's number is good for ten minutes and ends earlier when something changes at the connection. The
+	// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
+	// person to confirm again, if the target is otherwise the one shown.
 	//
 	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -776,11 +779,14 @@ type ClientInterface interface {
 
 	// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
 	//
-	// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
-	// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+	// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
+	// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
 	// it can't open it. The broker opens it only while the connection has that destination: after a change of its
 	// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
 	// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
+	// The seal target's number is good for ten minutes and ends earlier when something changes at the connection. The
+	// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
+	// person to confirm again, if the target is otherwise the one shown.
 	//
 	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -1004,8 +1010,12 @@ type ClientInterface interface {
 
 	// GetSealTarget The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
 	//
+	// Every request asks the broker for a new number, so it must be connected; the caller must be one who may put the
+	// credential. Each slot has a few open numbers: a newer one can end the oldest. One person gets 1,024 in ten
+	// minutes, and the broker keeps a limited number in all: beyond that the answer is rate_limited, with Retry-After.
+	//
 	// Corresponds with GET /v1/admin/connections/{connection}/seal-target (the `GetSealTarget` operationId).
-	GetSealTarget(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetSealTarget(ctx context.Context, connection ConnectionPath, params *GetSealTargetParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListIdentityProviders The workspace's upstream OpenID providers (at most one for now).
 	//
@@ -4338,11 +4348,14 @@ func (c *Client) CheckConnection(ctx context.Context, connection ConnectionPath,
 
 // PutConnectionCredentialWithBody Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
 //
-// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
-// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
+// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
 // it can't open it. The broker opens it only while the connection has that destination: after a change of its
 // server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
 // A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
+// The seal target's number is good for ten minutes and ends earlier when something changes at the connection. The
+// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
+// person to confirm again, if the target is otherwise the one shown.
 //
 // For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -4367,11 +4380,14 @@ func (c *Client) PutConnectionCredentialWithBody(ctx context.Context, connection
 
 // PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
 //
-// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
-// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
+// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
 // it can't open it. The broker opens it only while the connection has that destination: after a change of its
 // server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
 // A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
+// The seal target's number is good for ten minutes and ends earlier when something changes at the connection. The
+// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
+// person to confirm again, if the target is otherwise the one shown.
 //
 // For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -4835,9 +4851,13 @@ func (c *Client) RenameConnection(ctx context.Context, connection ConnectionPath
 
 // GetSealTarget The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
 //
+// Every request asks the broker for a new number, so it must be connected; the caller must be one who may put the
+// credential. Each slot has a few open numbers: a newer one can end the oldest. One person gets 1,024 in ten
+// minutes, and the broker keeps a limited number in all: beyond that the answer is rate_limited, with Retry-After.
+//
 // Corresponds with GET /v1/admin/connections/{connection}/seal-target (the `GetSealTarget` operationId).
-func (c *Client) GetSealTarget(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetSealTargetRequest(c.Server, connection)
+func (c *Client) GetSealTarget(ctx context.Context, connection ConnectionPath, params *GetSealTargetParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSealTargetRequest(c.Server, connection, params)
 	if err != nil {
 		return nil, err
 	}
@@ -12161,7 +12181,7 @@ func NewRenameConnectionRequestWithBody(server string, connection ConnectionPath
 }
 
 // NewGetSealTargetRequest constructs an http.Request for the GetSealTarget method
-func NewGetSealTargetRequest(server string, connection ConnectionPath) (*http.Request, error) {
+func NewGetSealTargetRequest(server string, connection ConnectionPath, params *GetSealTargetParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -12184,6 +12204,33 @@ func NewGetSealTargetRequest(server string, connection ConnectionPath) (*http.Re
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Slot != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "slot", *params.Slot, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -20165,11 +20212,14 @@ type ClientWithResponsesInterface interface {
 
 	// PutConnectionCredentialWithBodyWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
 	//
-	// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
-	// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+	// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
+	// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
 	// it can't open it. The broker opens it only while the connection has that destination: after a change of its
 	// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
 	// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
+	// The seal target's number is good for ten minutes and ends earlier when something changes at the connection. The
+	// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
+	// person to confirm again, if the target is otherwise the one shown.
 	//
 	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -20184,11 +20234,14 @@ type ClientWithResponsesInterface interface {
 
 	// PutConnectionCredentialWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
 	//
-	// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
-	// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+	// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
+	// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
 	// it can't open it. The broker opens it only while the connection has that destination: after a change of its
 	// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
 	// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
+	// The seal target's number is good for ten minutes and ends earlier when something changes at the connection. The
+	// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
+	// person to confirm again, if the target is otherwise the one shown.
 	//
 	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -20426,10 +20479,14 @@ type ClientWithResponsesInterface interface {
 
 	// GetSealTargetWithResponse The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
 	//
+	// Every request asks the broker for a new number, so it must be connected; the caller must be one who may put the
+	// credential. Each slot has a few open numbers: a newer one can end the oldest. One person gets 1,024 in ten
+	// minutes, and the broker keeps a limited number in all: beyond that the answer is rate_limited, with Retry-After.
+	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/admin/connections/{connection}/seal-target (the `GetSealTarget` operationId).
-	GetSealTargetWithResponse(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*GetSealTargetResponse, error)
+	GetSealTargetWithResponse(ctx context.Context, connection ConnectionPath, params *GetSealTargetParams, reqEditors ...RequestEditorFn) (*GetSealTargetResponse, error)
 
 	// ListIdentityProvidersWithResponse The workspace's upstream OpenID providers (at most one for now).
 	//
@@ -34085,11 +34142,14 @@ func (c *ClientWithResponses) CheckConnectionWithResponse(ctx context.Context, c
 
 // PutConnectionCredentialWithBodyWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
 //
-// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
-// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
+// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
 // it can't open it. The broker opens it only while the connection has that destination: after a change of its
 // server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
 // A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
+// The seal target's number is good for ten minutes and ends earlier when something changes at the connection. The
+// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
+// person to confirm again, if the target is otherwise the one shown.
 //
 // For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -34110,11 +34170,14 @@ func (c *ClientWithResponses) PutConnectionCredentialWithBodyWithResponse(ctx co
 
 // PutConnectionCredentialWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
 //
-// The blob is sealed in the client to the broker's key with info "kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖
-// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
+// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
+// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
 // it can't open it. The broker opens it only while the connection has that destination: after a change of its
 // server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
 // A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
+// The seal target's number is good for ten minutes and ends earlier when something changes at the connection. The
+// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
+// person to confirm again, if the target is otherwise the one shown.
 //
 // For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -34496,11 +34559,15 @@ func (c *ClientWithResponses) RenameConnectionWithResponse(ctx context.Context, 
 
 // GetSealTargetWithResponse The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
 //
+// Every request asks the broker for a new number, so it must be connected; the caller must be one who may put the
+// credential. Each slot has a few open numbers: a newer one can end the oldest. One person gets 1,024 in ten
+// minutes, and the broker keeps a limited number in all: beyond that the answer is rate_limited, with Retry-After.
+//
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /v1/admin/connections/{connection}/seal-target (the `GetSealTarget` operationId).
-func (c *ClientWithResponses) GetSealTargetWithResponse(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*GetSealTargetResponse, error) {
-	rsp, err := c.GetSealTarget(ctx, connection, reqEditors...)
+func (c *ClientWithResponses) GetSealTargetWithResponse(ctx context.Context, connection ConnectionPath, params *GetSealTargetParams, reqEditors ...RequestEditorFn) (*GetSealTargetResponse, error) {
+	rsp, err := c.GetSealTarget(ctx, connection, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}

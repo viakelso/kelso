@@ -552,7 +552,10 @@ func (sess *session) guard(name string, scopes []string, h mcp.ToolHandler) mcp.
 		if req == nil || req.Params == nil {
 			return sess.errorResult(ctx, kelso.New(problem.InvalidInput, "params")), nil
 		}
-		return h(ctx, req)
+		if res, err = h(ctx, req); err != nil {
+			return res, err
+		}
+		return sess.withOwnEnd(ctx, res), nil
 	}
 }
 
@@ -798,6 +801,7 @@ func resultSchema(data any) map[string]any {
 			"call":        str,
 			"data":        data,
 			"screening":   obj,
+			"notice":      map[string]any{"type": "string"},
 			"decision":    obj,
 			"approval_id": str,
 			"summary":     str,

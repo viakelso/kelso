@@ -164,8 +164,7 @@ func (e *env) putOverTunnel(con, secret string) (*brokerv1.CredentialResult, err
 func (e *env) putSigned(con, secret, consumer string) (*brokerv1.CredentialResult, error) {
 	e.t.Helper()
 	id := changeID()
-	if o := e.st.Apply(context.Background(), &brokerv1.ChangeProposal{ChangeId: id, Kind: state.KindCredential,
-		ConnectionId: con, Slot: "default", Sealed: e.seal(con, "default", secret)}); o != nil {
+	if o := e.st.Apply(context.Background(), e.seal(con, "default", secret).change(id, con, "default")); o != nil {
 		e.t.Fatalf("credential proposal refused at once: %s", o.GetCode())
 	}
 	g := grant.Grant{Con: con, Act: grant.Action{K: grant.ActionCredential, Op: state.OpPut, Slot: "default", Change: id, Consumer: consumer}}
@@ -350,15 +349,13 @@ func TestCredentialProposals(t *testing.T) {
 	apply := func(p *brokerv1.ChangeProposal) *brokerv1.ChangeOutcome { return e.st.Apply(ctx, p) }
 	// The app slot takes the OAuth app's client id and secret together (an app-credential), never a bare secret;
 	// the commit stores it as kind app with the client id and probes nothing.
-	expectOutcome(t, apply(&brokerv1.ChangeProposal{ChangeId: changeID(), Kind: state.KindCredential, ConnectionId: conA,
-		Slot: "app", Sealed: e.seal(conA, "app", canary.ClientSecret("app"))}), brokerlocal.OutcomeRefused, brokerlocal.CodeInvalidObject)
+	expectOutcome(t, apply(e.seal(conA, "app", canary.ClientSecret("app")).change(changeID(), conA, "app")), brokerlocal.OutcomeRefused, brokerlocal.CodeInvalidObject)
 	appCred, err := brokerlocal.MarshalAppCredential(brokerlocal.AppCredential{ClientID: "Iv1.web", Secret: []byte(canary.ClientSecret("app"))})
 	if err != nil {
 		t.Fatal(err)
 	}
 	appChange := changeID()
-	if o := apply(&brokerv1.ChangeProposal{ChangeId: appChange, Kind: state.KindCredential, ConnectionId: conA, Slot: "app",
-		Sealed: e.seal(conA, "app", string(appCred))}); o != nil {
+	if o := apply(e.seal(conA, "app", string(appCred)).change(appChange, conA, "app")); o != nil {
 		t.Fatalf("app credential not held: %v", o)
 	}
 	probes := e.prober.count()
@@ -378,8 +375,7 @@ func TestCredentialProposals(t *testing.T) {
 		t.Fatal(err)
 	}
 	hostChange := changeID()
-	if o := apply(&brokerv1.ChangeProposal{ChangeId: hostChange, Kind: state.KindCredential, ConnectionId: conA, Slot: "app",
-		Sealed: e.seal(conA, "app", string(appCred))}); o != nil {
+	if o := apply(e.seal(conA, "app", string(appCred)).change(hostChange, conA, "app")); o != nil {
 		t.Fatalf("app credential not held: %v", o)
 	}
 	if _, err := e.st.ExecCredential(ctx, grant.Grant{Con: conA, Act: grant.Action{K: grant.ActionCredential, Op: state.OpRotate,
@@ -390,22 +386,17 @@ func TestCredentialProposals(t *testing.T) {
 		t.Fatalf("host-set app after the refused rotate: %v %v", c, err)
 	}
 	// A blob sealed for another connection, slot or broker doesn't open.
-	expectOutcome(t, apply(&brokerv1.ChangeProposal{ChangeId: changeID(), Kind: state.KindCredential, ConnectionId: conA,
-		Slot: "default", Sealed: e.seal(conB, "default", sec)}), brokerlocal.OutcomeRefused, brokerlocal.CodeSealMismatch)
-	expectOutcome(t, apply(&brokerv1.ChangeProposal{ChangeId: changeID(), Kind: state.KindCredential, ConnectionId: conA,
-		Slot: "default", Sealed: e.seal(conA, "oauth", sec)}), brokerlocal.OutcomeRefused, brokerlocal.CodeSealMismatch)
+	expectOutcome(t, apply(e.seal(conB, "default", sec).change(changeID(), conA, "default")), brokerlocal.OutcomeRefused, brokerlocal.CodeSealMismatch)
+	expectOutcome(t, apply(e.seal(conA, "oauth", sec).change(changeID(), conA, "default")), brokerlocal.OutcomeRefused, brokerlocal.CodeSealMismatch)
 	// Unknown connection, unknown slot, missing blob.
-	expectOutcome(t, apply(&brokerv1.ChangeProposal{ChangeId: changeID(), Kind: state.KindCredential, ConnectionId: conC,
-		Slot: "default", Sealed: e.seal(conC, "default", sec)}), brokerlocal.OutcomeRefused, brokerlocal.CodeInvalidObject)
-	expectOutcome(t, apply(&brokerv1.ChangeProposal{ChangeId: changeID(), Kind: state.KindCredential, ConnectionId: conA,
-		Slot: "nope", Sealed: e.seal(conA, "nope", sec)}), brokerlocal.OutcomeRefused, brokerlocal.CodeInvalidObject)
+	expectOutcome(t, apply(e.seal(conC, "default", sec).change(changeID(), conC, "default")), brokerlocal.OutcomeRefused, brokerlocal.CodeInvalidObject)
+	expectOutcome(t, apply(e.seal(conA, "nope", sec).change(changeID(), conA, "nope")), brokerlocal.OutcomeRefused, brokerlocal.CodeInvalidObject)
 	expectOutcome(t, apply(&brokerv1.ChangeProposal{ChangeId: changeID(), Kind: state.KindCredential, ConnectionId: conA,
 		Slot: "default"}), brokerlocal.OutcomeRefused, brokerlocal.CodeInvalidObject)
 
 	// A put without a held change, or naming another connection's change, is change_required.
 	id := changeID()
-	if o := apply(&brokerv1.ChangeProposal{ChangeId: id, Kind: state.KindCredential, ConnectionId: conA, Slot: "default",
-		Sealed: e.seal(conA, "default", sec)}); o != nil {
+	if o := apply(e.seal(conA, "default", sec).change(id, conA, "default")); o != nil {
 		t.Fatalf("held proposal answered: %v", o)
 	}
 	if !e.st.PendingChange(id, conA, "default") || e.st.PendingChange(id, conB, "default") {
@@ -431,7 +422,7 @@ func TestCredentialProposals(t *testing.T) {
 	}
 	// Held changes expire.
 	id2 := changeID()
-	apply(&brokerv1.ChangeProposal{ChangeId: id2, Kind: state.KindCredential, ConnectionId: conA, Slot: "default", Sealed: e.seal(conA, "default", sec)})
+	apply(e.seal(conA, "default", sec).change(id2, conA, "default"))
 	e.clock.Advance(state.PendingTTL + 1)
 	if err := put(conA, id2); grant.RefusalCode(err) != grant.RefusalChangeRequired {
 		t.Fatalf("expired change: %v", err)
