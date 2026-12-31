@@ -20,7 +20,7 @@ import (
 // Client approvals (docs/design/35-client-approvals.md): a registered app whose admin turned on
 // signed_approval_decisions approves or rejects a held call for the person it acts for. Its own token for the
 // person builds kelso's statement for the approval (ClientStatement); after its own step-up of the person it sends
-// a decision signed with its registered key over the statement's hash (ClientDecide). The person decides: every
+// a decision signed with its registered key over the statement's hash (ClientDecide); a reject needs no statement. The person decides: every
 // eligibility check of kelso's page applies to them, and the decision is recorded as theirs, through the app.
 
 var _ core.ClientApprovalService = (*Service)(nil)
@@ -293,8 +293,8 @@ func (s *Service) ClientStatement(ctx context.Context, p core.Principal, id core
 
 // ClientDecide implements core.ClientApprovalService (35 Verification): the caller, the app's setting and the
 // signed decision (Config.Clients), the person's eligibility as on kelso's page, what the policy asks of a client's
-// decision, and then, in one transaction with the approval locked, the statement the decision names, the jti spent
-// once, the statement consumed, the decision recorded through the app and the approval.decided entry. An approve
+// decision, and then, in one transaction with the approval locked, the statement the decision names (a reject may
+// name none), the jti spent once, the statement consumed, the decision recorded through the app and the approval.decided entry. An approve
 // that reaches the quorum makes the approval approved, to execute as after a passkey approval; a reject denies it.
 func (s *Service) ClientDecide(ctx context.Context, p core.Principal, id core.ApprovalID, compact string) (core.Approval, error) {
 	a, err := s.clientDecide(ctx, p, id, compact)
@@ -422,9 +422,17 @@ func (s *Service) clientDecideTx(ctx context.Context, q *store.Queries, dec Deci
 	case rec.status() != core.ApprovalPending:
 		return kelso.New(problem.ApprovalClosed, string(rec.status()))
 	}
-	row, item, err := clientStatement(ctx, q, rec, cd.App, dec.User, cd.StatementHash, now)
-	if err != nil {
-		return err
+	if cd.StatementHash == nil && verdict != VerdictDeny {
+		return kelso.New(problem.Conflict, "statement")
+	}
+	var (
+		row  store.ApprovalStatement // empty for a reject that names no statement
+		item evidence.Statement
+	)
+	if cd.StatementHash != nil {
+		if row, item, err = clientStatement(ctx, q, rec, cd.App, dec.User, cd.StatementHash, now); err != nil {
+			return err
+		}
 	}
 	n, err := q.AppSpendClientJTI(ctx, string(wsp), string(cd.App), cd.JTIHash, cd.Expiry)
 	switch {
@@ -433,10 +441,12 @@ func (s *Service) clientDecideTx(ctx context.Context, q *store.Queries, dec Deci
 	case n == 0:
 		return kelso.New(problem.ClientDecisionInvalid, DetailReplayed)
 	}
-	if n, err := q.ApprovalConsumeStatement(ctx, now, string(wsp), item.Aid, item.Nonce); err != nil {
-		return internal("consume statement", err)
-	} else if n != 1 {
-		return kelso.New(problem.ApprovalClosed, "statement already used")
+	if cd.StatementHash != nil {
+		if n, err := q.ApprovalConsumeStatement(ctx, now, string(wsp), item.Aid, item.Nonce); err != nil {
+			return internal("consume statement", err)
+		} else if n != 1 {
+			return kelso.New(problem.ApprovalClosed, "statement already used")
+		}
 	}
 	in := core.DecisionInput{Verdict: verdict}
 	if err := s.insertDecisionVia(ctx, q, rec, dec, in, row.Statement, []byte(cd.JWS), nil, cd.App,

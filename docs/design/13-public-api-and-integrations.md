@@ -377,7 +377,7 @@ sequenceDiagram
 - **Client approvals** ([35](35-client-approvals.md)): an app whose admin turned on `signed_approval_decisions`
   decides in its own UI instead. It builds kelso's statement (`POST /v1/approvals/{id}/client-statement`), steps the
   person up itself, and sends a decision signed with its registered key over the statement's hash
-  (`POST /v1/approvals/{id}/client-decision`). kelso records it as the person's decision through the app; policy can
+  (`POST /v1/approvals/{id}/client-decision`); a reject needs no statement. kelso records it as the person's decision through the app; policy can
   keep chosen actions on kelso's page (`kelso_page_only`) or ask for a stronger step-up (`client_step_up`).
 - **App-specific agents:** an app may mint agent tokens for its users through token exchange (with `act` = app →
   agent), within what the user consented to. Useful for apps that run their own agents.

@@ -35,7 +35,7 @@ type ClientDecision struct {
 	Iss      string // the app's client id
 	Sub      string // the person
 	Aid      string // the approval
-	STHash   []byte // SHA-256 of the statement bytes
+	STHash   []byte // SHA-256 of the statement bytes; nil for a reject that names no statement
 	Decision string // approve or reject
 	AMR      []string
 	AuthTime time.Time // zero for ["none"]
@@ -101,7 +101,7 @@ func VerifyClientDecision(compact string, jwkRaw []byte) (ClientDecision, error)
 		Iss      string   `json:"iss"`
 		Sub      string   `json:"sub"`
 		Aid      string   `json:"aid"`
-		STHash   string   `json:"st_hash"`
+		STHash   *string  `json:"st_hash"`
 		Decision string   `json:"decision"`
 		AMR      []string `json:"amr"`
 		AuthTime *int64   `json:"auth_time"`
@@ -113,8 +113,11 @@ func VerifyClientDecision(compact string, jwkRaw []byte) (ClientDecision, error)
 		(c.Decision != "approve" && c.Decision != "reject") {
 		return d, clientErr("claims")
 	}
-	st, err := base64.RawURLEncoding.DecodeString(c.STHash)
-	if err != nil || len(st) != sha256.Size {
+	var st []byte
+	if c.STHash != nil {
+		st, err = base64.RawURLEncoding.DecodeString(*c.STHash)
+	}
+	if err != nil || len(st) != sha256.Size && (c.STHash != nil || c.Decision != "reject") {
 		return d, clientErr("st_hash")
 	}
 	d = ClientDecision{Kid: h.Kid, Iss: c.Iss, Sub: c.Sub, Aid: c.Aid, STHash: st, Decision: c.Decision,
@@ -131,14 +134,14 @@ type ClientDecisionWant struct {
 	Decider   string // the entry's decider: the decision's subject
 	Approval  string
 	Decision  string // the entry's decision: approve or deny
-	Statement []byte // the entry's statement bytes
+	Statement []byte // the entry's statement bytes; none for a reject that names no statement
 	JKT       string // the entry's client_key.jkt
 	At        time.Time
 }
 
 // VerifyClientDecisionFor verifies a client decision as VerifyClientDecision does and checks that it is the one the
 // entry records: issued by the entry's app for its decider, naming its approval, with its verdict (reject is the
-// entry's deny), over SHA-256 of its statement, verified by the key whose thumbprint it records, and valid when the
+// entry's deny), over SHA-256 of its statement (a reject may name none; then the entry has none), verified by the key whose thumbprint it records, and valid when the
 // entry was written.
 func VerifyClientDecisionFor(compact string, jwkRaw []byte, w ClientDecisionWant) (ClientDecision, error) {
 	d, err := VerifyClientDecision(compact, jwkRaw)
@@ -155,7 +158,9 @@ func VerifyClientDecisionFor(compact string, jwkRaw []byte, w ClientDecisionWant
 		return d, clientErr("the key isn't the one the entry names")
 	case d.Iss != w.App || d.Sub != w.Decider || d.Aid != w.Approval || verdict != w.Decision:
 		return d, clientErr("the decision isn't the entry's")
-	case subtle.ConstantTimeCompare(sum[:], d.STHash) != 1:
+	case d.STHash == nil && len(w.Statement) != 0:
+		return d, clientErr("the entry records a statement that the decision doesn't sign")
+	case d.STHash != nil && subtle.ConstantTimeCompare(sum[:], d.STHash) != 1:
 		return d, clientErr("the decision signs another statement than the entry records")
 	case !w.At.IsZero() && (w.At.Before(d.Iat.Add(-5*time.Second)) || !w.At.Before(d.Exp)):
 		return d, clientErr("the entry was written outside the decision's validity")

@@ -122,7 +122,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - One touch approves at most 20 requests. The page offered 100 before, but couldn't confirm more than 20; an API
   client of your own could approve up to 66 with one touch, and now has to ask in parts. Each decision's entry in the
   audit log now always holds its evidence whole; a request too large for that can't be approved, only denied, and says
-  so before you sign. Before, one touch over about 14 or more requests, or over fewer large ones, left entries without
+  so before you sign. An app that decides for its user rejects such a request without `st_hash`, which a reject no
+  longer needs. Before, one touch over about 14 or more requests, or over fewer large ones, left entries without
   the evidence. They stay as they are, and `kelso audit verify-approval` can't prove those decisions. An entry can now
   have 64 KiB, and names a decision's statement only inside its evidence, so update the CLI together with the gateway:
   an older one can't verify new entries.

@@ -268,7 +268,7 @@ func anchorKey(sets []loggedSet, app, jkt string, seq uint64) (anchor, replacedB
 
 // verifyClientEntry checks a client decision entry (35 Audit): the JWS verifies with the JWK the entry records (whose
 // thumbprint it also records) and is the entry's decision over the entry's statement, which names the approval and
-// the workspace; and that key is one an app.keys_seen entry logged for the entry's app before the entry.
+// the workspace (a reject may have none); and that key is one an app.keys_seen entry logged for the entry's app before the entry.
 func verifyClientEntry(r Record, decider, decision string, statement []byte, b ApprovalBundle, appKeys []loggedSet) (VerifiedDecision, error) {
 	var f struct {
 		App            string `json:"app"`
@@ -287,12 +287,14 @@ func verifyClientEntry(r Record, decider, decision string, statement []byte, b A
 	if err != nil {
 		return VerifiedDecision{}, evidenceErr(r.Seq, "client decision", err)
 	}
-	st, err := evidence.DecodeStatement(statement)
-	if err != nil {
-		return VerifiedDecision{}, evidenceErr(r.Seq, "statement", err)
-	}
-	if st.Aid != b.Approval || st.Wsp != b.Workspace {
-		return VerifiedDecision{}, evidenceErr(r.Seq, "the statement names another approval or workspace", nil)
+	var st evidence.Statement // zero for a reject that names no statement
+	if d.STHash != nil {
+		if st, err = evidence.DecodeStatement(statement); err != nil {
+			return VerifiedDecision{}, evidenceErr(r.Seq, "statement", err)
+		}
+		if st.Aid != b.Approval || st.Wsp != b.Workspace {
+			return VerifiedDecision{}, evidenceErr(r.Seq, "the statement names another approval or workspace", nil)
+		}
 	}
 	anchor, replaced := anchorKey(appKeys, f.App, d.Thumbprint, r.Seq)
 	if anchor == 0 {

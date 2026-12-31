@@ -43,6 +43,11 @@ func TestVerifyApprovalClientDecision(t *testing.T) {
 	const afterRotation = "apr_client06"
 	st6 := audittest.Statement(t, l.Workspace, afterRotation)
 	app.Decide(l, afterRotation, "usr_alice", st6, app.Sign(t, afterRotation, "usr_alice", st6, nil), app)
+	const rejected = "apr_client07"
+	app.Decide(l, rejected, "usr_alice", nil, app.Sign(t, rejected, "usr_alice", nil, func(c map[string]any) {
+		c["decision"] = "reject"
+		delete(c, "st_hash")
+	}), app)
 	l.AppendN(1)
 	l.Checkpoint()
 	srv := audittest.NewServer(l)
@@ -78,8 +83,19 @@ func TestVerifyApprovalClientDecision(t *testing.T) {
 		res.Decisions[0].KeyReplacedBy != 0 || slices.ContainsFunc(res.Notes, func(n string) bool { return strings.Contains(n, "rotated out") }) {
 		t.Fatalf("a current key flagged: %+v %v", res, err)
 	}
+	noStatement := func(res audit.ApprovalResult, err error) {
+		t.Helper()
+		if err != nil || !res.OK || len(res.Decisions) != 1 || res.Decisions[0].Decision != "deny" ||
+			res.Decisions[0].ClientKey != app.JKT || !res.Decisions[0].IssuedAt.IsZero() {
+			t.Fatalf("a reject without a statement: %+v %v", res, err)
+		}
+	}
+	res, _, err = audit.VerifyApproval(context.Background(), srv.Source(), lg, &config.AuditState{}, rejected)
+	noStatement(res, err)
 	var buf bytes.Buffer
 	l.Export(&buf, 1)
+	res, err = audit.VerifyApprovalExport(context.Background(), bytes.NewReader(buf.Bytes()), lg, &config.AuditState{}, rejected, audit.ExportOptions{})
+	noStatement(res, err)
 	res, err = audit.VerifyApprovalExport(context.Background(), bytes.NewReader(buf.Bytes()), lg, &config.AuditState{}, afterRotation, audit.ExportOptions{})
 	rotatedOK(res, err)
 	res, err = audit.VerifyApprovalExport(context.Background(), bytes.NewReader(buf.Bytes()), lg, &config.AuditState{}, good, audit.ExportOptions{})
