@@ -28,7 +28,8 @@ import (
 type Backend struct {
 	Client     *http.Client
 	Credential string
-	Variant    string // auth variant to inject with; "" means the manifest's first. A token variant must be the one the broker picks for Credential (manifest.PastedVariant)
+	Tools      ToolServer // the service's MCP servers, for a connector whose ops use their tools; nil without
+	Variant    string     // auth variant to inject with; "" means the manifest's first. A token variant must be the one the broker picks for Credential (manifest.PastedVariant)
 }
 
 // Exchange is one request a Ctx sent, as golden files record it. Credentials are never recorded.
@@ -88,6 +89,10 @@ type Ctx struct {
 	// gateway's per-run limit does; 0 sets no bound. A read past it is refused with limit_exceeded.
 	ReadLimit int
 	readBase  int // len(Reads) when the current Describe, preview or Run began
+
+	// Tools makes an op with both ways take its tool, as a provider's rule does for some callers (ByTool).
+	Tools bool
+	calls []string // the tools called, by address
 
 	respond responder
 
@@ -227,6 +232,7 @@ func (c *Ctx) ReadOp(readOp string, input json.RawMessage) (json.RawMessage, err
 	}
 	sub := *c
 	sub.Op, sub.Asked, sub.Sent, sub.Violations, sub.Reads, sub.Ops, sub.Previewing = ro, nil, nil, nil, nil, nil, false
+	sub.calls = nil
 	sub.runSent, sub.inRead = 0, false // the read op runs as its own execution, as at the gateway
 	out, err := impl.Invoke(&sub, input)
 	c.Asked = append(c.Asked, sub.Asked...)
@@ -235,6 +241,9 @@ func (c *Ctx) ReadOp(readOp string, input json.RawMessage) (json.RawMessage, err
 	c.Scrubbed = sub.Scrubbed
 	for _, a := range sub.Asked {
 		c.Reads = append(c.Reads, readOp+" "+a.Method+" "+a.PathTemplate)
+	}
+	for _, tool := range sub.calls {
+		c.Reads = append(c.Reads, readOp+" "+MethodTool+" "+tool)
 	}
 	if err != nil {
 		return nil, err
@@ -249,6 +258,23 @@ func (c *Ctx) ReadOp(readOp string, input json.RawMessage) (json.RawMessage, err
 	return b, nil
 }
 
+// countRequest counts a request of the op's own against its cap.
+func (c *Ctx) countRequest() error {
+	if c.inRead {
+		return nil
+	}
+	limit := kit.RequestCap(c.Op, len(c.stagedFiles()))
+	if c.runSent++; c.runSent <= limit {
+		return nil
+	}
+	c.Violations = append(c.Violations, "more than "+strconv.Itoa(limit)+" requests in one op run")
+	if c.Op.Kind == manifest.KindRead {
+		return kit.ErrRequestCap
+	}
+	return &kit.CallError{Code: problem.UnknownOutcome, Reason: "request_cap: the write needed more than " +
+		strconv.Itoa(limit) + " requests in one op run; some were sent"}
+}
+
 // DoRaw checks and sends one request.
 func (c *Ctx) DoRaw(req *kit.Request) (*kit.Response, error) {
 	return c.doRaw(req, nil)
@@ -257,16 +283,11 @@ func (c *Ctx) DoRaw(req *kit.Request) (*kit.Response, error) {
 // doRaw checks and sends one request; up, when set, is an upload step's body (upload.go).
 func (c *Ctx) doRaw(req *kit.Request, up *uploadStep) (*kit.Response, error) {
 	c.Asked = append(c.Asked, req)
-	if !c.inRead {
-		limit := kit.RequestCap(c.Op, len(c.stagedFiles()))
-		if c.runSent++; c.runSent > limit {
-			c.Violations = append(c.Violations, "more than "+strconv.Itoa(limit)+" requests in one op run")
-			if c.Op.Kind == manifest.KindRead {
-				return nil, kit.ErrRequestCap
-			}
-			return nil, &kit.CallError{Code: problem.UnknownOutcome, Reason: "request_cap: the write needed more than " +
-				strconv.Itoa(limit) + " requests in one op run; some were sent"}
-		}
+	if err := c.countRequest(); err != nil {
+		return nil, err
+	}
+	if err := c.noAPI(req); err != nil {
+		return nil, err
 	}
 	p, err := kit.Prepare(c.Op, c.Manifest.Headers, c.Manifest.Limits, req)
 	if err != nil {
@@ -352,23 +373,21 @@ func (c *Ctx) doRaw(req *kit.Request, up *uploadStep) (*kit.Response, error) {
 	}
 	header := c.keepHeaders(hresp.Header)
 	if !c.NoLeakScan {
-		body = c.leakScan(body, hreq, header)
+		body = c.leakScan(body, hreq.Header.Get("Authorization"), header)
 	}
 	return &kit.Response{Status: hresp.StatusCode, Header: header, Body: body}, nil
 }
 
 // leakScan replaces every injected secret in the response body and kept headers with kit.Redacted, in raw, base64,
-// base64url, hex and URL-encoded forms, as the broker does. The secrets are the backend credential and every value
-// inject placed on the request.
-func (c *Ctx) leakScan(body []byte, sent *http.Request, h http.Header) []byte {
+// base64url, hex and URL-encoded forms, as the broker does. The secrets are the backend credential and the one in the
+// Authorization header that was sent.
+func (c *Ctx) leakScan(body []byte, sent string, h http.Header) []byte {
 	var secrets []string
 	if c.Backend != nil && c.Backend.Credential != "" {
 		secrets = append(secrets, c.Backend.Credential)
 	}
-	if v := sent.Header.Get("Authorization"); v != "" {
-		if _, tok, ok := strings.Cut(v, " "); ok {
-			secrets = append(secrets, tok)
-		}
+	if _, tok, ok := strings.Cut(sent, " "); ok {
+		secrets = append(secrets, tok)
 	}
 	var forms [][]byte
 	for _, s := range secrets {

@@ -111,6 +111,14 @@ func TestToolTakes(t *testing.T) {
 		"anyOf, none fits":            {`{` + props + `,"anyOf":[{"required":["pages"]},{"required":["page"]}]}`, args, false},
 		"anyOf, declared by a misfit": {`{"properties":{"query":{"type":"string"}},"anyOf":[{"properties":{"limit":{"type":"integer"}},"required":["page"]},{"type":"object"}]}`, args, false},
 		"oneOf, a member of each":     {`{"oneOf":[{"properties":{"query":{"type":"string"}}},{"properties":{"limit":{"type":"integer"}}}]}`, args, false},
+		"beside a reference":          {`{"$ref":"#/$defs/base",` + props + `,"$defs":{"base":{"type":"object"}}}`, args, true},
+		"beside one, nested":          {`{"properties":{"in":{"$ref":"#/$defs/base",` + props + `}},"$defs":{"base":{"type":"object"}}}`, `{"in":` + args + `}`, true},
+		"half beside, half in it":     {`{"$ref":"#/$defs/base","properties":{"query":{"type":"string"}},"$defs":{"base":{"properties":{"limit":{"type":"integer"}}}}}`, args, true},
+		"needs more beside it":        {`{"$ref":"#/$defs/base","required":["page"],"$defs":{"base":{` + props + `}}}`, args, false},
+		"closed beside it":            {`{"$ref":"#/$defs/base","additionalProperties":false,"$defs":{"base":{` + props + `}}}`, args, false},
+		"the reference is closed":     {`{"$ref":"#/$defs/base",` + props + `,"$defs":{"base":{"additionalProperties":false}}}`, args, false},
+		"a reference to itself":       {`{"$ref":"#",` + props + `}`, args, false},
+		"a reference to nothing":      {`{"$ref":"#/$defs/base",` + props + `}`, args, false},
 		"oneOf, the second has both":  {`{"oneOf":[{"properties":{"query":{"type":"string"}}},{` + props + `}]}`, args, true},
 	} {
 		def := `{"name":"search","inputSchema":` + c.schema + `}`

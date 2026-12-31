@@ -430,7 +430,7 @@ export const text = {
       marked: { name: "Far-reaching actions", hint: "Actions a service marks because they reach further than others, such as a search across everything the account can read." },
       unknown: { name: "Requests kelso doesn't recognise", hint: "Requests to a service that match no action kelso knows. Where a single action asks or is forbidden, a change among them still asks, as it could be that one." },
       tool_definitions: { name: "A service's own tools", hint: "On any version, a tool also runs when nobody reviewed it or it changed since. The log says which version ran." },
-      sensitive: { name: "Sign-in codes, links and keys", hint: "Those that kelso recognises reach the agent, marked, when you let them. Whoever tricks this agent can use such a code. kelso marks what it recognises; it can miss some." },
+      sensitive: { name: "Sign-in codes, links and keys", hint: "Those that kelso recognises reach the agent, marked, when you let them. Whoever tricks this agent can use such a code. kelso marks what it recognises; it can miss some. Some services have tools of their own that kelso can't filter as well: those stay closed until you let these through." },
     } as Record<ReachField, { name: string; hint: string }>,
     reachValue: {
       own_choice: "Need your choice", follow: "Follow their category",

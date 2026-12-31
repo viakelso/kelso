@@ -111,6 +111,10 @@ type MCP struct {
 	// is (Slack's server takes user tokens only): "Send as you" applies to its outward tools. Empty: calls speak as
 	// the connection's account. The servers of a connector agree on it: the connection is chosen before the tool is known.
 	Actor string `json:"actor,omitempty"`
+	// Tools "filtered" says that the content filter knows less about what the server's tools return than about kelso's own
+	// operations (a mail server that leaves out the headers): while the connection holds sensitive text back, only
+	// operations call them. Empty: whoever may use the connection may call the tools too.
+	Tools string `json:"tools,omitempty"`
 	// Daily is how many calls a day the service allows on this server (daily.go); nil when it names no such limit.
 	Daily *DailyLimit `json:"daily,omitempty"`
 }
@@ -120,6 +124,9 @@ const (
 	MCPClientApp = "app"
 	MCPClientOwn = "own"
 )
+
+// MCPToolsFiltered is MCP.Tools for a server whose tools are closed while the connection holds sensitive text back.
+const MCPToolsFiltered = "filtered"
 
 // MCPAsPerson reports whether tool calls on the manifest's MCP servers speak as a person (MCP.Actor).
 func (m *Manifest) MCPAsPerson() bool {
@@ -466,6 +473,9 @@ func (l *linter) mcp() {
 // mcpServer lints one server: an https URL inside the fence of its slot, known variants and a valid header.
 func (l *linter) mcpServer(at string, s *MCP) {
 	l.dailyLimit(at+".daily", s.Daily)
+	if s.Tools != "" && s.Tools != MCPToolsFiltered {
+		l.add(at+".tools", "mcp_tools", "%q: %q or nothing", s.Tools, MCPToolsFiltered)
+	}
 	slot, own := s.CredentialSlot(), l.m.SignInSlot(s)
 	if !validIdent(slot) || brokerlocal.IsAppSlot(slot) {
 		l.add(at+".slot", "mcp_slot", "a slot name other than app")

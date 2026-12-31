@@ -298,7 +298,7 @@ func TestLeakScanForms(t *testing.T) {
 	body := strings.Join([]string{cred, base64.StdEncoding.EncodeToString(b), base64.RawURLEncoding.EncodeToString(b),
 		hex.EncodeToString(b), strings.ToUpper(hex.EncodeToString(b)), url.QueryEscape(cred)}, " | ")
 	h := http.Header{"X-Echo": {"Bearer " + cred}}
-	got := ctx.leakScan([]byte(body), req, h)
+	got := ctx.leakScan([]byte(body), req.Header.Get("Authorization"), h)
 	canary.AssertAbsent(t, "body", got)
 	canary.AssertAbsent(t, "header", []byte(h.Get("X-Echo")))
 	if ctx.Scrubbed < 7 {

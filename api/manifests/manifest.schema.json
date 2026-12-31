@@ -3068,6 +3068,13 @@
           ],
           "description": "every tool call on the server speaks as a person, whatever the connection's account (Send as you applies)"
         },
+        "tools": {
+          "type": "string",
+          "enum": [
+            "filtered"
+          ],
+          "description": "filtered: the content filter knows less about what the server's tools return, so only operations call them while the connection holds sensitive text back"
+        },
         "daily": {
           "type": "object",
           "description": "how many calls a day the service allows on this server; kelso counts against it as an estimate and refuses nothing",

@@ -23,6 +23,16 @@ import (
 
 var ruleStart = time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)
 
+// ruleManifest is a connector's without operations.
+func ruleManifest() manifest.Manifest {
+	return manifest.Manifest{ID: "demo", Version: "1.0.0", Contract: manifest.ContractVersion,
+		Auth:  manifest.Auth{Variants: []manifest.AuthVariant{{ID: "token", Kind: "bearer"}}},
+		Fence: map[string][]string{"default": {"https://api.demo.example/", "https://mcp.demo.example/docs"}},
+		MCP:   manifest.MCPServers{{ID: "docs", URL: "https://mcp.demo.example/docs"}},
+		ProviderRules: []manifest.ProviderRule{{Use: grant.UseAgent, Way: manifest.WayTool, From: ruleStart.Format(time.RFC3339),
+			Provider: "Demo", URL: "https://demo.example/terms"}}}
+}
+
 // ruleEnv is a connector whose service lets agents in by its tools only from ruleStart on. demo.page.get has both ways,
 // demo.page.drop the API alone.
 func ruleEnv(t *testing.T, clock core.Clock) *capEnv {
@@ -41,18 +51,13 @@ func ruleEnv(t *testing.T, clock core.Clock) *capEnv {
 			Run:     func(ctx kit.Ctx, in toolIn) (toolOut, error) { return byAPI(ctx, "DELETE", in) },
 			Preview: func(_ kit.Ctx, in toolIn) (kit.Preview, error) { return kit.Preview{Text: in.Title}, nil }},
 	}}
-	m := manifest.Manifest{ID: "demo", Version: "1.0.0", Contract: manifest.ContractVersion,
-		Auth:  manifest.Auth{Variants: []manifest.AuthVariant{{ID: "token", Kind: "bearer"}}},
-		Fence: map[string][]string{"default": {"https://api.demo.example/", "https://mcp.demo.example/docs"}},
-		MCP:   manifest.MCPServers{{ID: "docs", URL: "https://mcp.demo.example/docs"}},
-		ProviderRules: []manifest.ProviderRule{{Use: grant.UseAgent, Way: manifest.WayTool, From: ruleStart.Format(time.RFC3339),
-			Provider: "Demo", URL: "https://demo.example/terms"}},
-		Ops: []manifest.Op{
-			{ID: "demo.page.get", Version: 1, Kind: manifest.KindRead, Risk: 1, Effects: []string{}, Routes: []manifest.Route{
-				{Method: "GET", Path: "/pages/{title}"}, {Tool: &manifest.ToolRoute{Name: "docs/get"}}}},
-			{ID: "demo.page.drop", Version: 1, Kind: manifest.KindWrite, Risk: 2, Effects: []string{}, Wire: manifest.WireSingle,
-				Idempotency: manifest.IdempotencyAtMostOnce, Routes: []manifest.Route{{Method: "DELETE", Path: "/pages/{title}"}}},
-		}}
+	m := ruleManifest()
+	m.Ops = []manifest.Op{
+		{ID: "demo.page.get", Version: 1, Kind: manifest.KindRead, Risk: 1, Effects: []string{}, Routes: []manifest.Route{
+			{Method: "GET", Path: "/pages/{title}"}, {Tool: &manifest.ToolRoute{Name: "docs/get"}}}},
+		{ID: "demo.page.drop", Version: 1, Kind: manifest.KindWrite, Risk: 2, Effects: []string{}, Wire: manifest.WireSingle,
+			Idempotency: manifest.IdempotencyAtMostOnce, Routes: []manifest.Route{{Method: "DELETE", Path: "/pages/{title}"}}},
+	}
 	e := newCapEnv(t, c, m, func(string, string) string { return `{"id":"api"}` }, func(cfg *opruntime.Config) { cfg.Clock = clock })
 	byHTTP := e.router.Func
 	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {

@@ -21,10 +21,14 @@ var (
 	_ kit.WayChooser = (*runCtx)(nil)
 	_ kit.WayChooser = (*planCtx)(nil)
 	_ kit.WayChooser = (*describeCtx)(nil)
+	_ kit.WayChooser = (*opReadCtx)(nil)
 )
 
 // ByTool implements kit.WayChooser.
 func (c *describeCtx) ByTool() bool { return c.byTool }
+
+// ByTool implements kit.WayChooser.
+func (c *opReadCtx) ByTool() bool { return c.byTool }
 
 // way returns whether p's call of op goes by its tool now, or the refusal when a provider's rule leaves it no way.
 func way(m *manifest.Manifest, op manifest.Op, p core.Principal, now time.Time) (byTool bool, err error) {

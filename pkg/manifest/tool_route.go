@@ -155,29 +155,29 @@ type schemaWalk struct {
 	steps int
 }
 
-// resolve follows s's reference, if it has one. ok is false for a schema that can't be read.
-func (w *schemaWalk) resolve(s any) (m map[string]any, ok bool) {
-	for {
-		if w.steps--; w.steps < 0 {
-			return nil, false
-		}
-		if m, ok = s.(map[string]any); !ok {
-			return nil, false
-		}
-		ref, isRef := m["$ref"]
-		if !isRef {
-			return m, true
-		}
-		r, _ := ref.(string)
-		if r != "#" && !strings.HasPrefix(r, "#/") {
-			return nil, false
-		}
-		s = w.root
-		for _, k := range strings.Split(r, "/")[1:] {
-			o, _ := s.(map[string]any)
-			s = o[strings.NewReplacer("~1", "/", "~0", "~").Replace(k)]
-		}
+// open returns schema s as an object and, if it has a reference, the schema that this names: both hold, so what stands beside
+// a reference counts too. ok is false for a schema that can't be read.
+func (w *schemaWalk) open(s any) (m map[string]any, ref []any, ok bool) {
+	if w.steps--; w.steps < 0 {
+		return nil, nil, false
 	}
+	if m, ok = s.(map[string]any); !ok {
+		return nil, nil, false
+	}
+	at, isRef := m["$ref"]
+	if !isRef {
+		return m, nil, true
+	}
+	r, _ := at.(string)
+	if r != "#" && !strings.HasPrefix(r, "#/") {
+		return nil, nil, false
+	}
+	t := w.root
+	for _, k := range strings.Split(r, "/")[1:] {
+		o, _ := t.(map[string]any)
+		t = o[strings.NewReplacer("~1", "/", "~0", "~").Replace(k)]
+	}
+	return m, []any{t}, true
 }
 
 // branches returns the schemas a combination lists.
@@ -198,7 +198,7 @@ func hasType(m map[string]any, t string) bool {
 
 // has reports whether an answer of schema s can hold the field at path with type t. "[*]" stands for the elements of a list.
 func (w *schemaWalk) has(s any, path []string, t string) bool {
-	m, ok := w.resolve(s)
+	m, ref, ok := w.open(s)
 	if !ok {
 		return false
 	}
@@ -216,7 +216,7 @@ func (w *schemaWalk) has(s any, path []string, t string) bool {
 			return true
 		}
 	}
-	return slices.ContainsFunc(branches(m, "anyOf", "oneOf", "allOf"), func(b any) bool { return w.has(b, path, t) })
+	return slices.ContainsFunc(append(ref, branches(m, "anyOf", "oneOf", "allOf")...), func(b any) bool { return w.has(b, path, t) })
 }
 
 // takes reports whether schema s describes the value v: s allows it, and every member of an object in v is declared somewhere in
@@ -228,18 +228,19 @@ func (w *schemaWalk) takes(s, v any) bool { return w.fits([]any{s}, nil, v, true
 // declared by one of them; without it only what they forbid counts. In a oneOf that is one part alone: two parts that each
 // declare a half of v are two calls, not one.
 func (w *schemaWalk) fits(todo []any, seen []map[string]any, v any, declared bool) bool {
+	todo, seen = slices.Clip(todo), slices.Clip(seen) // the caller tries other parts with them
 	for len(todo) > 0 {
 		s := todo[0]
-		todo = slices.Clip(todo[1:])
+		todo = todo[1:]
 		if s == true {
 			continue
 		}
-		m, ok := w.resolve(s)
+		m, ref, ok := w.open(s)
 		if !ok || !allows(m, v) {
 			return false
 		}
-		seen = append(slices.Clip(seen), m)
-		todo = append(todo, branches(m, "allOf")...)
+		seen = append(seen, m)
+		todo = append(append(todo, ref...), branches(m, "allOf")...)
 		if parts := branches(m, "anyOf"); len(parts) > 0 {
 			parts = slices.DeleteFunc(parts, func(p any) bool { return !w.fits([]any{p}, nil, v, false) })
 			if len(parts) == 0 {

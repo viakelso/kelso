@@ -7575,6 +7575,9 @@ type LinkedIdentityPage struct {
 
 // MCPServerListed defines model for MCPServerListed.
 type MCPServerListed struct {
+	// Closed True while only kelso's operations call this server's tools: the connection holds back sign-in codes, links and keys, and kelso can't recognise them as well in what the tools return. They open when the connection lets those through (sensitive: mark).
+	Closed *bool `json:"closed,omitempty"`
+
 	// Error The problem code of a server that couldn't be listed; its tools are missing.
 	Error *string `json:"error,omitempty"`
 
