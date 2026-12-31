@@ -379,10 +379,12 @@ several has an `id`, a short name:
 - **A policy rule that names only `mcp.tool` holds for that tool on every server**, of this connector and of any other the rule
   covers. Whoever means one server names `mcp.server` too: `mcp.server: ["github/files"]`, `mcp.tool: ["get_me"]`.
 - **The list is one read for each server**, each decided and logged by itself, four at a time. Together they have the time and
-  the size that one server's list has (30 seconds; the response limit), so a slow server doesn't hold up the others' start and
-  sixteen don't fetch sixteen times as much. A server that can't be listed, or not within these limits (`reason`: `timeout`,
-  `too_large`), is named with its error, the others are shown, and `complete` is false; the admin page and the CLI say so before
-  they offer to pin. A call lists only its own tool's server.
+  the size that one server's list has (30 seconds; the response limit), so a slow server doesn't hold up the others' start.
+  Every list that arrives counts towards the size, also one that is then left out, and once the size is used up no further
+  server is asked: the lists fetched are at most that size and what the up to four requests running then bring. What a
+  failed request brought isn't known and doesn't count; only the time limits it. A server that can't be listed, or not
+  within these limits (`reason`: `timeout`, `too_large`), is named with its error, the others are shown, and `complete` is
+  false; the admin page and the CLI say so before they offer to pin. A call lists only its own tool's server.
 - **A connector has at most 16 servers**, which the manifest check enforces.
 - **One server at most has a sign-in of its own**; the others take the connection's credential. The servers agree on `actor`,
   because the connection is chosen before the tool is known.

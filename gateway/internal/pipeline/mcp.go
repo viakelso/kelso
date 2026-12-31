@@ -500,9 +500,10 @@ const (
 )
 
 // ListMCPTools lists a connection's vendor tools: for each server one read of its tool definitions under its own call,
-// decided and logged as one. Together they get the time and the size that the listing of one server has. A server that can't
-// be listed, or not within them, is named with its error and doesn't hide the others; if none can, the first one's error is
-// the answer. Each definition is screened like a tool's answer (a description is text the server
+// decided and logged as one. Together they get the time and the size that the listing of one server has: once the lists that
+// arrived use the size up, no further server is asked, so at most the listAtOnce running then come on top. A server that
+// can't be listed, or not within them, is named with its error and doesn't hide the others; if none can, the first one's
+// error is the answer. Each definition is screened like a tool's answer (a description is text the server
 // wrote: injection in it is marked, filtered content removed); its hash, pin state and class are kelso's.
 func (p *Pipeline) ListMCPTools(ctx context.Context, req MCPListRequest) (MCPToolList, error) {
 	r := p.listing(req, false)
@@ -518,10 +519,12 @@ func (p *Pipeline) ListMCPTools(ctx context.Context, req MCPListRequest) (MCPToo
 	defer cancel()
 	lists, errs, reasons := make([]MCPToolList, len(m.MCP)), make([]error, len(m.MCP)), make([]string, len(m.MCP))
 	var mu sync.Mutex
-	var size int64 // of the lists taken so far
+	// fetched counts every list that arrived, also one that is then left out: otherwise each server after a nearly full
+	// list would still be asked for one of its own.
+	var fetched, kept int64
 	one := func(i int) {
 		mu.Lock()
-		full := size >= most
+		full := fetched >= most
 		mu.Unlock()
 		if lctx.Err() == nil && !full {
 			lists[i], errs[i] = p.listTools(lctx, req, m.MCP[i].ID, false)
@@ -533,18 +536,19 @@ func (p *Pipeline) ListMCPTools(ctx context.Context, req MCPListRequest) (MCPToo
 			}
 			return
 		}
+		mu.Lock()
+		defer mu.Unlock()
+		fetched += lists[i].size
 		if errs[i] != nil {
 			return
 		}
-		mu.Lock()
-		defer mu.Unlock()
 		// The first list always fits: the broker holds each to the same limit.
-		if full || size > 0 && size+lists[i].size > most {
+		if full || kept > 0 && kept+lists[i].size > most {
 			lists[i], reasons[i] = MCPToolList{}, ListingTooLarge
 			errs[i] = kelso.New(problem.LimitExceeded, "the tool lists of the service's MCP servers are too large together")
 			return
 		}
-		size += lists[i].size
+		kept += lists[i].size
 	}
 	next := make(chan int)
 	var wg sync.WaitGroup
@@ -716,7 +720,7 @@ func (r *run) listMCP(ctx context.Context, req MCPListRequest, server string) (M
 	resp, err := r.execute(ctx, core.RunRequest{Call: r.call, Descriptor: r.desc, Decision: r.decision, Def: r.def,
 		Input: r.input, DH: r.dh, MCP: r.mcp})
 	if err != nil {
-		return fail(err)
+		return MCPToolList{size: size}, err // a list that arrived counts, whatever became of it
 	}
 	var list MCPToolList
 	if err := json.Unmarshal(resp.Output, &list); err != nil {

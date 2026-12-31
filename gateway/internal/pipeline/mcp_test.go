@@ -678,6 +678,39 @@ func TestMCPListingIsBounded(t *testing.T) {
 			t.Errorf("%d servers are named as left out, want %d: %+v", left, servers-3, l.Servers)
 		}
 	})
+	// Lists that arrive and are left out, or can't be read, use the size up too: otherwise a list one byte short of the
+	// size would let every other server send one of its own.
+	for name, tc := range map[string]struct {
+		answer string // "" for the usual list
+		kept   int
+	}{"left out": {kept: 2}, "not a list": {answer: `{"tools":"` + strings.Repeat("x", 300) + `"}`}} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorldWith(t, nil, manyServers(manifest.MaxMCPServers))
+			w.mcpServer(`{}`)
+			one := int64(len(`{"tools":[` + strings.Join(vendorTools, ",") + `]}`))
+			answer := w.router.Func
+			if tc.answer != "" {
+				one = int64(len(tc.answer))
+			}
+			bounded(w, 0, 2*one+1)
+			var asked atomic.Int32
+			w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+				asked.Add(1)
+				res, err := answer(req)
+				if tc.answer != "" {
+					res.Result.Mcp.Result = []byte(tc.answer)
+				}
+				return res, err
+			}
+			l, err := list(w)
+			if (err == nil) != (tc.kept > 0) || l.Complete || len(l.Tools) != tc.kept*len(vendorTools) {
+				t.Errorf("%v: complete %t, %d tools, want those of %d servers", err, l.Complete, len(l.Tools), tc.kept)
+			}
+			if n := asked.Load(); n > 2+4 { // two lists fit, and four more may be under way by then
+				t.Errorf("%d servers were asked", n)
+			}
+		})
+	}
 }
 
 // An approved call runs on the server the approver saw.
