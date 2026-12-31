@@ -142,9 +142,9 @@ WHERE workspace_id = @workspace_id AND kind = 'approval' AND entry ->> 'approval
 ORDER BY seq;
 
 -- name: ListAuditContentSeqs :many
--- The numbers of the entries that still have a content, of one connection or, with none, those of seqs.
+-- The numbers after after_seq of the entries that still have a content, of one connection or, with none, those of seqs.
 SELECT seq::bigint FROM audit_entries
-WHERE workspace_id = @workspace_id AND seq IS NOT NULL AND content IS NOT NULL
+WHERE workspace_id = @workspace_id AND seq > @after_seq::bigint AND content IS NOT NULL
   AND CASE WHEN @connection::text <> '' THEN entry ->> 'connection' = @connection::text ELSE seq = ANY(@seqs::bigint[]) END
 ORDER BY seq
 LIMIT @max_rows;

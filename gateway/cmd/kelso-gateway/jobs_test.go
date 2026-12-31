@@ -656,7 +656,8 @@ func TestObjectsOfAnotherWorkspaceAreNotFound(t *testing.T) {
 	}
 }
 
-// The beginning of a deletion with the gateway's own parts: what waits in the workspace ends, and of the other one nothing does.
+// The beginning of a deletion with the gateway's own parts: what waits in the workspace ends, and of the other one nothing
+// does. Its connections and drafts stay as they are, or a restore couldn't give them back.
 func TestADeletionBeginsInTheGateway(t *testing.T) {
 	home, other, _ := newSides(t)
 	ctx, fix := t.Context(), team.New(t, home.db)
@@ -665,7 +666,8 @@ INSERT INTO approvals (workspace_id, id, call_id, requester_leaf, requester_root
 	summary, policy_version, approvers, expires_at) VALUES ('@w', '@a', 'call_a', '@u', '@u', '{@u}', '\x00', 'fam_a', 'con_live', 'x.y@1', 'op', '\x00', 's', '\x00', '{}', now() + interval '1 h');
 INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level) VALUES ('@w', 'fam_a', '@u', '@u', 'standard');
 INSERT INTO watches (workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, cap_s, owner_principal_id,
-	chain, root_principal_id, client, principal) VALUES ('@w', 'wat_a', 'con_live', 'k', '{}', '{e}', 'sub_a', 'src_gone', 60, '@u', '{@u}', '@u', 'c', '{"family": "fam_a"}');
+	chain, root_principal_id, client, principal) VALUES ('@w', 'wat_a', 'con_live', 'k', '{}', '{e}', 'sub_a', 'src_gone', 60, '@u', '{@u}', '@u', 'c', '{"family": "fam_a"}'),
+	('@w', 'wat_b', 'con_live', 'k', '{"n": 2}', '{e}', 'sub_a', 'src_gone', 60, '@u', '{@u}', '@u', 'c', '{}');
 INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, created_at)
 	VALUES ('@w', 'con_live', 'o', 'Q1', '{}', now() + interval '90 days', now() + interval '90 days', 'call_a', '{@u}', now())`
 	for _, s := range []*side{home, other} {
@@ -675,15 +677,21 @@ INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, 
 			}
 		}
 	}
-	waits := func(wsp core.WorkspaceID) (n int) {
-		for _, q := range []string{`approvals WHERE status = 'pending' AND`, `token_families WHERE revoked_at IS NULL AND`, `watches WHERE status = 'active' AND`,
-			`connections WHERE status = 'active' AND`, `kept_items WHERE left_code IS NULL AND`} {
-			n += fix.Count(`SELECT count(*) FROM `+q+` workspace_id = $1`, string(wsp))
+	// What waits or works, and what a restore has to find again.
+	left := func(wsp core.WorkspaceID) (n [2]int) {
+		for i, qs := range [2][]string{
+			{`approvals WHERE status = 'pending' AND`, `token_families WHERE revoked_at IS NULL AND`, `watches WHERE status = 'active' AND`},
+			{`connections WHERE status = 'active' AND`, `kept_items WHERE left_code IS NULL AND`},
+		} {
+			for _, q := range qs {
+				n[i] += fix.Count(`SELECT count(*) FROM `+q+` workspace_id = $1`, string(wsp))
+			}
 		}
 		return n
 	}
-	if waits(home.cfg.Workspace) != 5 || waits(other.cfg.Workspace) != 5 {
-		t.Fatalf("seeded: %d, %d", waits(home.cfg.Workspace), waits(other.cfg.Workspace))
+	all := [2]int{4, 2}
+	if left(home.cfg.Workspace) != all || left(other.cfg.Workspace) != all {
+		t.Fatalf("seeded: %d, %d", left(home.cfg.Workspace), left(other.cfg.Workspace))
 	}
 	if err := home.removal.Begin(ctx, removal.Order{Workspace: other.cfg.Workspace, By: string(other.ownerID)}); err != nil {
 		t.Fatal(err)
@@ -705,17 +713,20 @@ INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, 
 			}
 		}
 	}
-	if n := waits(other.cfg.Workspace); n != 0 {
-		t.Errorf("%d things still wait or work in the workspace that is being deleted", n)
+	if n := left(other.cfg.Workspace); n != [2]int{0, 2} {
+		t.Errorf("in the workspace that is being deleted %d things still wait or work, and %d of 2 are kept for a restore", n[0], n[1])
 	}
-	if n := waits(home.cfg.Workspace); n != 5 {
-		t.Errorf("%d of 5 things are left in the other one", n)
+	if n := left(home.cfg.Workspace); n != all {
+		t.Errorf("in the other one %d of %d are left", n, all)
 	}
 	if err := home.removal.Restore(ctx, other.cfg.Workspace, string(other.ownerID)); err != nil {
 		t.Fatal(err)
 	}
 	if may, err := home.live.MayUse(ctx, other.cfg.Workspace); !may || err != nil {
 		t.Errorf("restored, it may be used: %v %v", may, err)
+	}
+	if n := left(other.cfg.Workspace); n[1] != 2 {
+		t.Errorf("the restore gives back %d of 2 connections and drafts", n[1])
 	}
 }
 

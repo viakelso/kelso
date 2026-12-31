@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/removal"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
@@ -70,8 +72,14 @@ func (w *world) order(o removal.Order) {
 	w.must(w.remover().Begin(w.t.Context(), o))
 }
 
-// A deletion ends tokens, sign-ins and approvals at once, stops the connections when the running calls have ended, then ends
-// the drafts, and waits for the end of the grace period. Nothing of another workspace changes.
+const (
+	untouched = "active active 0 -1, disabled disabled 1 -1, pending pending 0 -1"
+	stopped   = "active disabled 1 1, disabled disabled 1 0, pending disabled 1 1"
+)
+
+// A deletion ends tokens, sign-ins and approvals at once, and nothing that a restore couldn't give back: connections and
+// drafts stay as they are for the whole grace period. After it the workspace can't be restored any more, and only then the
+// connections are stopped, when the running calls have ended, and then the drafts ended. Nothing of another workspace changes.
 func TestBegin(t *testing.T) {
 	w := newWorld(t)
 	a, b := w.workspace("alice"), w.workspace("bob")
@@ -95,33 +103,36 @@ func TestBegin(t *testing.T) {
 	if got := w.events(a); got != removal.EventBegun {
 		t.Errorf("told the home workspace's log %q", got)
 	}
-	const before = "active active 0 -1, disabled disabled 1 -1, pending pending 0 -1"
+	w.fix.Exec(`UPDATE `+w.fix.Ident("workspace_removals")+` SET closed_at = now() - interval '6 days' WHERE workspace_id = $1`, string(a))
+	w.round(removal.LogAgain, removal.LogAgain)
+	if got := w.connections(a); got != untouched || w.tries != 0 {
+		t.Errorf("in the grace period: %s, drafts to be ended %d times", got, w.tries)
+	}
+
+	w.due(a, "rows")
 	w.round(time.Millisecond, time.Second)
-	if got := w.connections(a); got != before {
-		t.Errorf("while calls run: %s", got)
+	if got := w.connections(a); got != untouched || w.tries != 0 {
+		t.Errorf("while calls run: %s, drafts to be ended %d times", got, w.tries)
+	}
+	if err := w.idn.UndoRemoval(t.Context(), a, 2, false, store.HomeEntry{}); err == nil {
+		t.Fatal("restored although its connections are about to be stopped")
 	}
 	w.fix.Exec(`DELETE FROM call_starts`)
 	w.round(time.Second, time.Minute) // a draft is left
-	if got := w.connections(a); got != "active disabled 1 1, disabled disabled 1 0, pending disabled 1 1" {
+	if got := w.connections(a); got != stopped {
 		t.Errorf("when they have ended: %s", got)
-	}
-	w.began(a, 2*time.Hour)
-	w.round(time.Second, time.Minute) // and is tried for as long as the workspace can be restored
-	w.kept = 0
-	w.round(removal.LogAgain, removal.LogAgain)
-	if w.last != 0 {
-		t.Error("drafts were given up while there was time")
 	}
 	for name, sum := range w.rows(b) {
 		if sum != other[name] {
 			t.Errorf("%s of the other workspace changed", name)
 		}
 	}
-
-	// It ends like any other.
-	w.due(a, "rows")
+	w.kept = 0
 	w.due(a, "log")
 	w.round(0, 0)
+	if w.last != 0 {
+		t.Error("drafts were given up while there was time")
+	}
 	if got, want := w.events(a), removal.EventBegun+" "+allEvents; got != want {
 		t.Errorf("told the home workspace's log %q, want %q", got, want)
 	}
@@ -237,8 +248,8 @@ func TestRestore(t *testing.T) {
 		t.Error("the app's suspension is gone")
 	}
 	w.works(a, 0)
-	if got := w.connections(a); strings.Contains(got, "active active") {
-		t.Errorf("a connection works again: %s", got)
+	if got := w.connections(a); got != untouched || w.tries != 0 {
+		t.Errorf("a restore gave back %s, and drafts were to be ended %d times", got, w.tries)
 	}
 	w.append(a, 9)
 	w.round(0, 0) // nothing is left to do
@@ -315,7 +326,8 @@ func TestBeginAndRestoreGoOnAfterACrash(t *testing.T) {
 		t.Errorf("the restore: %s", got)
 	}
 
-	// Restored before the deletion had reached the workspace's own side. A step of it that comes late changes nothing.
+	// Restored before the deletion had reached the workspace's own side. What it ends is ended all the same, and a step of it that
+	// comes late changes nothing.
 	b := w.workspace("bob")
 	w.used(b)
 	w.must(w.idn.BeginRemoval(t.Context(), b, 1, removal.Grace, 0, "app_one", store.HomeEntry{}))
@@ -326,20 +338,45 @@ func TestBeginAndRestoreGoOnAfterACrash(t *testing.T) {
 	w.must(w.remover().Restore(t.Context(), b, "app_one"))
 	for name, step := range map[string]error{
 		"closing":              w.remover().CloseAndStop(t.Context(), list[0]),
-		"ending sign-ins":      w.idn.EndSignIns(t.Context(), a, list[0].Generation),
+		"ending sign-ins":      w.idn.EndSignIns(t.Context(), b, list[0].Generation),
 		"stopping connections": w.remover().Settle(t.Context(), list[0]),
 	} {
 		if step == nil {
 			t.Errorf("%s after the restore went through", name)
 		}
 	}
-	if got := w.says(b); got != "open/2 open/2 active/0" {
+	if got := w.says(b); got != "open/2 open/2 active/1" {
 		t.Errorf("restored: %s", got)
 	}
 	if got := w.connections(b); !strings.HasPrefix(got, "active active 0 -1") {
 		t.Errorf("its connections: %s", got)
 	}
-	w.works(b, 1)
+	w.works(b, 0)
+	if !slices.Contains(w.withdrawn, b) {
+		t.Error("the approvals that waited weren't cancelled")
+	}
+}
+
+// While what a deletion ends can't be ended, the workspace isn't opened again: it stays in deletion, and can be restored later.
+func TestARestoreWaitsForWhatTheDeletionEnds(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.used(a)
+	w.must(w.idn.BeginRemoval(t.Context(), a, 1, removal.Grace, 0, "app_one", store.HomeEntry{}))
+	withdraw := w.cfg.Withdraw
+	w.cfg.Withdraw = func(context.Context, core.WorkspaceID, []string) error { return errors.New("not now") }
+	if err := w.remover().Restore(t.Context(), a, "app_one"); err == nil {
+		t.Error("restored with approvals that still wait")
+	}
+	if got := w.says(a); got != "closed/1 closed/1 deleting/by_app/1/restorable" {
+		t.Errorf("after the attempt: %s", got)
+	}
+	w.cfg.Withdraw = withdraw
+	w.must(w.remover().Restore(t.Context(), a, "app_one"))
+	if got := w.says(a); got != "open/2 open/2 active/1" {
+		t.Errorf("restored: %s", got)
+	}
+	w.works(a, 0)
 }
 
 // A restore stops right after its record, and before it goes on the operator orders the deletion again. It must not open the
@@ -424,16 +461,22 @@ func TestALateStepSparesNewApprovals(t *testing.T) {
 			now() + interval '1 h')`, string(a), id)
 	}
 	hold("apr_old")
-	var cancelled []string
+	var late, first []string
 	w.cfg.Withdraw = func(ctx context.Context, wsp core.WorkspaceID, ids []string) error {
+		w.cfg.Withdraw = func(_ context.Context, _ core.WorkspaceID, ids []string) error { // the restore's own, before it opens
+			first = ids
+			return nil
+		}
 		w.must(w.remover().Restore(ctx, wsp, "app_one"))
 		hold("apr_new")
-		cancelled = ids
+		late = ids
 		return nil
 	}
 	w.order(removal.Order{Workspace: a, By: "app_one"})
-	if len(cancelled) != 1 || cancelled[0] != "apr_old" {
-		t.Errorf("cancelled: %v", cancelled)
+	for by, got := range map[string][]string{"the late gateway": late, "the restore": first} {
+		if !slices.Equal(got, []string{"apr_old"}) {
+			t.Errorf("%s cancelled %v", by, got)
+		}
 	}
 }
 
@@ -465,9 +508,9 @@ func TestARestoreThatWaitsTooLong(t *testing.T) {
 	}
 }
 
-// A draft waits for the whole grace period, because its broker is away. A log that can't be signed to its end is found out all
-// the same, at once and once, while the workspace can still be restored; also when the log breaks later on.
-func TestAWaitingDraftHidesNoBrokenLog(t *testing.T) {
+// A log that can't be signed to its end is found out at once, and said once, while the workspace can still be restored; also when
+// it breaks later in the grace period. A draft whose broker is away hides that no more than anything else.
+func TestABrokenLogIsFoundInTime(t *testing.T) {
 	w := newWorld(t)
 	a := w.workspace("alice")
 	w.used(a)
@@ -499,16 +542,15 @@ func TestAWaitingDraftHidesNoBrokenLog(t *testing.T) {
 	fails(r, 1)
 	w.must(os.Rename(saved, pin))
 
-	w.round(time.Second, time.Minute)       // the draft holds it up
-	w.began(a, removal.Grace-5*time.Minute) // and does so to the end of the grace period
+	w.round(removal.LogAgain, removal.LogAgain)
 	for _, table := range []string{"workspace_fences", w.fix.Ident("workspace_removals")} {
 		w.fix.Exec(`UPDATE `+table+` SET rows_after = now() + interval '5 min' WHERE workspace_id = $1`, string(a))
 	}
-	w.round(time.Second, time.Minute)
+	w.round(4*time.Minute, 5*time.Minute)
 	w.must(os.Rename(pin, saved))
 	fails(w.remover(), 2)
-	if w.last != 0 {
-		t.Error("the draft was given up")
+	if w.tries != 0 {
+		t.Error("drafts were to be ended")
 	}
 	w.must(w.remover().Restore(t.Context(), a, "app_one"))
 	if got := w.says(a); !strings.HasPrefix(got, "open/2 open/2") {
@@ -516,18 +558,86 @@ func TestAWaitingDraftHidesNoBrokenLog(t *testing.T) {
 	}
 }
 
+// Nothing is ended that a restore can't give back before the deletion is final: a restore that comes after the grace period, but
+// before that, still finds everything.
+func TestNothingEndsBeforeItIsFinal(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.used(a)
+	w.kept = 1
+	w.must(w.cfg.Audit.Finish(t.Context(), a))
+	w.order(removal.Order{Workspace: a, By: "app_one"})
+	before := w.connections(a)
+	w.due(a, "rows")
+	w.must(os.Rename(filepath.Join(w.pins, string(a)+".pin"), filepath.Join(w.pins, "away"))) // so its log can't be signed to the end
+	if _, err := w.remover().Round(t.Context()); !errors.Is(err, audit.ErrNotAdopted) {
+		t.Fatalf("the round said %v", err)
+	}
+	if got := w.connections(a); got != before || !strings.Contains(got, "active active") || w.tries != 0 {
+		t.Errorf("connections: %s, before: %s; asked %d times to end drafts", got, before, w.tries)
+	}
+}
+
+// Nothing here can have a pool destroy a store yet. So the deletion of a workspace with one never says that it is complete, also
+// when brokers and browser hosts are said to be empty.
+func TestAStoreInAPoolHoldsTheDeletion(t *testing.T) {
+	for _, state := range []string{"wanted", "active", "removing", "removed"} {
+		t.Run(state, func(t *testing.T) {
+			w := newWorld(t)
+			a, b := w.workspace("alice"), w.workspace("bob")
+			w.fix.Exec(`INSERT INTO `+w.fix.Ident("broker_pools")+` (join_token_id, workspace_id, secret_hash, trust_bundle_hash, expires_at, status,
+				id, identity_pub, sealing_pub, sas, created_at) VALUES ('join_a', $1, '\x00', '\x00', now(), 'active', 'brk_pool', '\x00', '\x00', 'sas', now())`, string(w.home))
+			w.fix.Exec(`INSERT INTO `+w.fix.Ident("pool_stores")+` (workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at)
+				SELECT $1, 'brk_pool', 'app_one', $2::text, CASE WHEN bound THEN 'enr_a' END, CASE WHEN bound THEN 'brk_a' END, CASE WHEN bound THEN '\x00'::bytea END,
+				now(), now() FROM (SELECT $2::text <> 'wanted' AS bound) x`, string(a), state)
+			w.begin(a, 0)
+			w.begin(b, 0)
+			asked := []core.WorkspaceID{}
+			w.outside = func(wsp core.WorkspaceID) (string, error) {
+				asked = append(asked, wsp)
+				return removal.Confirmed, nil
+			}
+			for range 2 {
+				if _, err := w.remover().Round(t.Context()); err == nil || !strings.Contains(err.Error(), "its store in a broker pool") {
+					t.Fatalf("the round said %v", err)
+				}
+			}
+			if !slices.Equal(asked, []core.WorkspaceID{b}) {
+				t.Errorf("asked what is left outside of %v, want only the workspace without a store", asked)
+			}
+			if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND final_at IS NOT NULL
+				AND num_nonnulls(credentials_destroyed_at, outside_at, sealed_at, keys_destroyed_at, rows_removed_at, log_removed_at, log_checkpoint) = 0`, string(a)); n != 1 {
+				t.Error("the record says more than that the deletion is final")
+			}
+			if n := w.fix.Count(`SELECT count(*) FROM workspace_fences WHERE workspace_id = $1 AND state = 'closed'`, string(a)); n != 1 {
+				t.Error("the workspace isn't closed any more, or sealed")
+			}
+			if got := w.events(a); strings.Contains(got, removal.EventSealed) || strings.Contains(got, removal.EventRemoved) {
+				t.Errorf("told the home workspace's log %q", got)
+			}
+			if got := w.events(b); !strings.Contains(got, removal.EventSealed) {
+				t.Errorf("the other deletion didn't go on: %q", got)
+			}
+		})
+	}
+}
+
 // A call that hangs and a draft that can't be ended hold a deletion up only for a time: then the call is named and the
-// connections are stopped, and the draft is given up when the workspace can't be restored any more.
+// connections are stopped, and the draft is given up a day after the grace period.
 func TestWhatNeverEndsIsNamed(t *testing.T) {
 	w := newWorld(t)
 	a := w.workspace("alice")
 	w.used(a)
 	w.calls(a)
 	w.kept = 1
+	const left = `INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, created_at, ending_since, left_code, acts_at) `
+	w.fix.Exec(left+`VALUES ($1, 'con_active', 'o', 'Q_late', '{"channel": "C1", "text": "hello"}', now(), now(), 'call_a', '{usr_a}', now(), now(), 'broker_revoked', '2030-01-02T03:04:05Z'),
+		($1, 'con_active', 'o', $2, '{}', now(), now(), 'call_b', '{usr_a}', now(), now(), 'broker_revoked', NULL)`, string(a), pipeline.TentativeItem("call_b"))
+	w.fix.Exec(left+`SELECT $1, 'con_active', 'o', 'Q' || n, '{}', now(), now(), 'call_a', '{usr_a}', now(), now(), 'broker_revoked', now() FROM generate_series(1, 100) n`, string(a))
 	w.order(removal.Order{Workspace: a, By: "app_one", NoGrace: true})
-	w.began(a, 9*time.Minute)
+	w.over(a, 9*time.Minute)
 	w.round(time.Millisecond, time.Second)
-	w.began(a, 10*time.Minute)
+	w.over(a, 10*time.Minute)
 	w.round(time.Second, time.Minute)
 	if got := w.connections(a); strings.Contains(got, "active active") {
 		t.Errorf("a connection still works: %s", got)
@@ -536,14 +646,32 @@ func TestWhatNeverEndsIsNamed(t *testing.T) {
 		AND convert_from(content, 'UTF8') LIKE '%call_old%'`, string(a), removal.EventStopped); n != 1 {
 		t.Errorf("%d entries name the call", n)
 	}
-	w.began(a, 59*time.Minute)
+	w.over(a, 23*time.Hour)
 	w.round(time.Second, time.Minute)
 	if w.last != 0 {
-		t.Error("the draft was given up before its hour was over")
+		t.Error("the draft was given up before its day was over")
 	}
-	w.began(a, time.Hour)
+	w.over(a, 24*time.Hour)
 	if _, err := w.remover().Round(t.Context()); err == nil || !strings.Contains(err.Error(), "haven't ended") || w.last != 1 {
 		t.Errorf("then: %v, given up %d times", err, w.last)
+	}
+	items := `SELECT jsonb_array_elements(entry -> 'fields' -> 'items') i FROM ` + w.fix.Ident("audit_outbox") + `
+		WHERE workspace_id = $1 AND entry ->> 'event' = $2 AND entry -> 'fields' ->> 'workspace' = $3`
+	for what, c := range map[string]struct {
+		where string
+		want  int
+	}{
+		"every draft that is left":        {`i ->> 'connection' = 'con_active' AND i ->> 'code' = 'broker_revoked'`, 102},
+		"the one at the service":          {`i ->> 'item' = 'Q_late' AND (i ->> 'acts_at')::timestamptz = '2030-01-02T03:04:05Z'`, 1},
+		"the one whose id nobody learned": {`i ->> 'item' = '' AND NOT i ? 'acts_at'`, 1},
+		"anything else of a draft":        {`i - 'connection' - 'code' - 'item' - 'acts_at' <> '{}'`, 0},
+	} {
+		if n := w.fix.Count(`SELECT count(*) FROM (`+items+`) x WHERE `+c.where, string(w.home), removal.EventDraftsLeft, string(a)); n != c.want {
+			t.Errorf("%s: named %d times in the home workspace's log, want %d", what, n, c.want)
+		}
+	}
+	if _, err := w.remover().Round(t.Context()); err == nil || strings.Count(w.events(a), removal.EventDraftsLeft) != 2 {
+		t.Errorf("a round later: %v, entries %s", err, w.events(a))
 	}
 }
 
@@ -554,5 +682,89 @@ func TestTheLogGoesBeforeItsContentsWould(t *testing.T) {
 	w.order(removal.Order{Workspace: a, By: "app_one"})
 	if n := w.fix.Count(`SELECT count(*) FROM workspace_fences WHERE workspace_id = $1 AND log_after < now() + $2 * interval '1 day'`, string(a), audit.MinRetentionDays); n != 1 {
 		t.Error("the log stays longer than the shortest retention")
+	}
+}
+
+// A browser at a provider can be ended only with the provider's key. So while one runs or may still run, its provider's
+// connection isn't stopped and nothing outside is removed, however long it takes. An operator's word ends the wait, and the
+// seal then goes by the same rule.
+func TestBrowsersEndBeforeTheirProvidersKeyGoes(t *testing.T) {
+	for name, c := range map[string]struct {
+		set  string // the run's state as it is found
+		open bool
+	}{
+		"end not confirmed":       {`state = 'ending', external_id = 'b1'`, true},
+		"running":                 {`state = 'running', external_id = 'b1'`, true},
+		"start unclear":           {`state = 'unclear'`, true},
+		"start being sent":        {`state = 'sending'`, true},
+		"freed early by a person": {`state = 'freed', freed_by = 'usr_a'`, true},
+		"freed early, not over":   {`state = 'freed', freed_by = 'usr_a', over_at = now() + interval '1 h'`, true},
+		"freed early, over":       {`state = 'freed', freed_by = 'usr_a', over_at = now() - interval '1 s'`, false},
+		"freed by itself":         {`state = 'freed'`, false},
+		"refused":                 {`state = 'refused'`, false},
+		"ended":                   {`state = 'ended', external_id = 'b1'`, false},
+		"saved":                   {`state = 'saved', external_id = 'b1'`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			a := w.workspace("alice")
+			w.used(a)
+			w.fix.Exec(`INSERT INTO browser_runs SELECT (jsonb_populate_record(NULL::browser_runs, jsonb_build_object('workspace_id', $1::text,
+				'id', 'brr_a', 'provider_id', 'con_active', 'root', 'usr_a', 'holds', false, 'tries', 0, 'state', 'unclear', 'sent_at', now() - interval '3 h'))).*`, string(a))
+			w.fix.Exec(`ALTER TABLE browser_runs DISABLE TRIGGER USER`)
+			w.fix.Exec(`UPDATE browser_runs SET ` + c.set)
+			w.fix.Exec(`ALTER TABLE browser_runs ENABLE TRIGGER USER`)
+			asked, connections := 0, ""
+			w.outside = func(core.WorkspaceID) (string, error) {
+				asked++
+				connections = w.connections(a) // the rows go right after this
+				return removal.Confirmed, nil
+			}
+			const kept = "active active 0 -1, disabled disabled 1 0, pending disabled 1 1"
+			w.order(removal.Order{Workspace: a, By: "app_one"})
+			w.due(a, "rows")
+			if c.open {
+				w.round(time.Second, time.Minute)
+				if got := w.connections(a); got != kept {
+					t.Errorf("while it may run: %s", got)
+				}
+				w.over(a, 24*time.Hour)
+				for range 2 {
+					if _, err := w.remover().Round(t.Context()); err == nil || !strings.Contains(err.Error(), "brr_a at the provider con_active") {
+						t.Fatalf("a day after the grace period: %v", err)
+					}
+				}
+				if asked != 0 || w.says(a) != "closed/1 closed/1 deleting/by_app/1/restorable" {
+					t.Fatalf("asked outside %d times, %s", asked, w.says(a))
+				}
+				w.fix.Exec(`UPDATE browser_runs SET gone_by = 'Olga'`)
+			}
+			w.round(week-time.Hour, week) // for its log
+			if asked != 1 || connections != stopped || !strings.HasPrefix(w.says(a), "sealed/1 sealed/1") {
+				t.Errorf("asked outside %d times with %q, now %s", asked, connections, w.says(a))
+			}
+		})
+	}
+}
+
+// One that is found after the deletion became final is waited for too.
+func TestABrowserThatIsFoundLate(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.used(a)
+	asked, confirmed := 0, ""
+	w.outside = func(core.WorkspaceID) (string, error) {
+		asked++
+		return confirmed, nil
+	}
+	w.order(removal.Order{Workspace: a, By: "app_one", NoGrace: true})
+	w.round(-1, -1) // nobody has confirmed yet
+	w.fix.Exec(`INSERT INTO browser_runs (workspace_id, id, provider_id, root, external_id, state, holds, sent_at)
+		VALUES ($1, 'brr_late', 'con_active', 'usr_a', 'b1', 'ending', false, now())`, string(a))
+	confirmed = removal.Confirmed
+	w.over(a, 24*time.Hour)
+	if _, err := w.remover().Round(t.Context()); err == nil || !strings.Contains(err.Error(), "brr_late") || asked != 1 {
+		t.Fatalf("asked outside %d times: %v", asked, err)
 	}
 }
