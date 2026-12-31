@@ -46,12 +46,21 @@ var ErrNeko = errors.New("screen: Neko refused")
 
 var errMissing = errors.New("not found")
 
+// errSignedOut is a sign-in that Neko has ended, as it does when the same account signs in again.
+var errSignedOut = errors.New("signed out")
+
+// ErrNotConnected is input of a viewer whose WebSocket isn't open (Viewer.Connect).
+var ErrNotConnected = errors.New("screen: the viewer isn't connected")
+
 // Door connects to the browser's View door.
 type Door func(context.Context) (net.Conn, error)
 
 // Keeper is Neko's account that makes viewers and gives them control. One for each browser.
 type Keeper struct {
-	c     *http.Client
+	c              *http.Client
+	name, password string
+
+	mu    sync.Mutex
 	token string
 }
 
@@ -62,7 +71,25 @@ func Login(ctx context.Context, door Door, name, password string) (*Keeper, erro
 	if err != nil {
 		return nil, err
 	}
-	return &Keeper{c: c, token: token}, nil
+	return &Keeper{c: c, name: name, password: password, token: token}, nil
+}
+
+// ask asks Neko as the keeper. A sign-in that Neko has ended is renewed once, and the request asked again: Neko ends the
+// keeper's session when it signs in again, also with a sign-in whose answer was cut off and that Neko finished later.
+// Without that the browser would have no live view for the rest of its life.
+func (k *Keeper) ask(ctx context.Context, method, path string, body []byte) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	err := call(ctx, k.c, k.token, method, path, body, nil)
+	if !errors.Is(err, errSignedOut) {
+		return err
+	}
+	token, err := login(ctx, k.c, k.name, k.password)
+	if err != nil {
+		return err
+	}
+	k.token = token
+	return call(ctx, k.c, k.token, method, path, body, nil)
 }
 
 func client(door Door) *http.Client {
@@ -85,7 +112,7 @@ func (k *Keeper) Make(ctx context.Context, v *Viewer) error {
 		"is_admin": false, "can_share_media": false, "can_access_clipboard": false, "sends_inactive_cursor": false,
 		"can_see_inactive_cursors": false}
 	body, _ := json.Marshal(map[string]any{"username": v.name, "password": v.password, "profile": profile}) //nolint:errchkjson // plain values
-	if err := call(ctx, k.c, k.token, http.MethodPost, "/api/members", body, nil); err != nil {
+	if err := k.ask(ctx, http.MethodPost, "/api/members", body); err != nil {
 		return err
 	}
 	token, err := login(ctx, k.c, v.name, v.password)
@@ -96,20 +123,21 @@ func (k *Keeper) Make(ctx context.Context, v *Viewer) error {
 	return nil
 }
 
-// Give gives Neko's control to a viewer: only its input does something from now on.
+// Give gives Neko's control to a viewer: only its input does something from now on. Neko takes it away again a few
+// seconds after the viewer's WebSocket ends, unless a new one has come: give it anew for each new one.
 func (k *Keeper) Give(ctx context.Context, v *Viewer) error {
-	return call(ctx, k.c, k.token, http.MethodPost, "/api/room/control/give/"+v.name, nil, nil)
+	return k.ask(ctx, http.MethodPost, "/api/room/control/give/"+v.name, nil)
 }
 
 // Reset takes Neko's control from whoever has it, and lets go of the keys that are held down.
 func (k *Keeper) Reset(ctx context.Context) error {
-	return call(ctx, k.c, k.token, http.MethodPost, "/api/room/control/reset", nil, nil)
+	return k.ask(ctx, http.MethodPost, "/api/room/control/reset", nil)
 }
 
 // Remove deletes a viewer's account, and ends its sign-in and its WebSocket with it. An account that isn't there is
 // removed.
 func (k *Keeper) Remove(ctx context.Context, v *Viewer) error {
-	err := call(ctx, k.c, k.token, http.MethodDelete, "/api/members/"+v.name, nil, nil)
+	err := k.ask(ctx, http.MethodDelete, "/api/members/"+v.name, nil)
 	if errors.Is(err, errMissing) {
 		return nil
 	}
@@ -137,8 +165,31 @@ func (v *Viewer) Picture(ctx context.Context) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// Input passes one event to Neko as this viewer. One that can't be an event is dropped. ctx bounds only the
-// connection, which stays open for the next one until Close.
+// Connect opens the viewer's WebSocket, in place of one it had, and returns what closes this one. Neko counts a viewer
+// as there while it has one, and for a few seconds after it ended.
+func (v *Viewer) Connect(ctx context.Context) (closeIt func(), err error) {
+	ws, err := v.connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.ws != nil {
+		_ = v.ws.CloseNow()
+	}
+	v.ws = ws
+	return func() {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		_ = ws.CloseNow()
+		if v.ws == ws {
+			v.ws = nil
+		}
+	}, nil
+}
+
+// Input passes one event to Neko as this viewer, on its WebSocket (Connect). One that can't be an event is dropped.
+// After an error the WebSocket is closed, and no other is opened for the next one: control would be gone with it.
 func (v *Viewer) Input(ctx context.Context, in *v1.Input) error {
 	event, payload := neko(in)
 	if event == "" {
@@ -148,11 +199,7 @@ func (v *Viewer) Input(ctx context.Context, in *v1.Input) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.ws == nil {
-		ws, err := v.connect(ctx)
-		if err != nil {
-			return err
-		}
-		v.ws = ws
+		return ErrNotConnected
 	}
 	asked, cancel := context.WithTimeout(ctx, asking)
 	defer cancel()
@@ -173,7 +220,7 @@ func (v *Viewer) connect(ctx context.Context) (*websocket.Conn, error) {
 		return nil, err
 	}
 	ws.SetReadLimit(1 << 20)
-	go func() { //nolint:gosec // the connection outlives the input that opened it, until Close. It reads Neko's own messages and pings, which only reading answers
+	go func() { //nolint:gosec // the connection outlives the call that opened it, until it is closed. It reads Neko's own messages and pings, which only reading answers
 		for {
 			if _, _, err := ws.Read(context.Background()); err != nil {
 				return
@@ -262,6 +309,10 @@ func call(ctx context.Context, c *http.Client, token, method, path string, body 
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusUnauthorized && token != "" {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+		return fmt.Errorf("%w: %s %s: %w", ErrNeko, method, path, errSignedOut)
+	}
 	if resp.StatusCode == http.StatusNotFound {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 		return fmt.Errorf("%w: %s %s: %w", ErrNeko, method, path, errMissing)

@@ -101,6 +101,11 @@ func TestWorkerInAContainer(t *testing.T) {
 		{Event: &v1.Input_Key_{Key: &v1.Input_Key{Keysym: 'k', Down: true}}},
 		{Event: &v1.Input_Key_{Key: &v1.Input_Key{Keysym: 'k'}}},
 	} {
+		if in.GetKey() != nil && in.GetKey().GetDown() {
+			// This is the first click in that browser: Chromium's window only now gets the focus, and a key that comes
+			// at once goes nowhere.
+			time.Sleep(100 * time.Millisecond)
+		}
 		if err := view.Input(in); err != nil {
 			t.Fatal(err)
 		}

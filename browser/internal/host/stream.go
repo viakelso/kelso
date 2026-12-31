@@ -41,6 +41,8 @@ type stream struct {
 	fence  *cdp.Fence // closed with the stream, at once: nothing passes after that
 	conn   *conn      // that it belongs to
 	viewer *viewer    // nil: the agent's CDP
+
+	connected bool // a viewer's: its WebSocket at Neko is open. h.mu guards it
 }
 
 // closed is why a stream ends, as the cause of its context.

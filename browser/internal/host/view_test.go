@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -470,5 +471,69 @@ func TestPictureTooLarge(t *testing.T) {
 	first, err := ann.Picture()
 	if err != nil || first.GetWidth() != 64 || first.GetCounter() != 1 {
 		t.Fatalf("the first picture: %dx%d, number %d, %v", first.GetWidth(), first.GetHeight(), first.GetCounter(), err)
+	}
+}
+
+// Neko takes control away a few seconds after a viewer's WebSocket ended, unless another one came. A viewer in control
+// whose stream is opened anew, or who takes over again at once after a hand-back, still types after that time.
+func TestControlOutlastsAStream(t *testing.T) {
+	const gone = 100 * time.Millisecond
+	typesLater := func(t *testing.T, m *machine, ann *browserhost.Stream) {
+		t.Helper()
+		if _, err := ann.Picture(); err != nil { // the stream is there
+			t.Fatal(err)
+		}
+		time.Sleep(3 * gone) // longer than Neko counts the WebSocket before as there
+		if err := ann.Input(key('b')); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the key arrives", func() bool {
+			return slices.ContainsFunc(m.neko.Typed(), func(e screentest.Event) bool { return string(e.Payload) == `{"keysym":98}` })
+		})
+	}
+	t.Run("its stream is opened anew", func(t *testing.T) {
+		g, m, session, ann := takenOver(t)
+		m.neko.SetGone(gone)
+		again := watcher(t, g, session, "ann")
+		closedBy(t, ann, "ENDED")
+		typesLater(t, m, again)
+	})
+	t.Run("it takes over again at once", func(t *testing.T) {
+		g, m, session, ann := takenOver(t)
+		m.neko.SetGone(gone)
+		g.HandBack(session)
+		closedBy(t, ann, "NUMBER")
+		until(t, g, session, browserhost.Agent)
+		g.TakeOver(session, "ann")
+		until(t, g, session, browserhost.Person)
+		typesLater(t, m, watcher(t, g, session, "ann"))
+	})
+}
+
+// The keeper's sign-in isn't cut short when the stream it was made for ends: Neko may finish a cut one after a later
+// one, and that ends the later one's session. The fake finishes one that waits in Hold also when it was cut.
+func TestTheKeepersSignInOutlastsAStream(t *testing.T) {
+	g, m := connected(t)
+	m.neko.SetPicture(picture(t, 64, 48))
+	p, _ := g.Profiles()
+	session := g.Open(p)
+	until(t, g, session, browserhost.Agent)
+	release := m.neko.Hold(screentest.Login)
+	ann := watcher(t, g, session, "ann")
+	eventually(t, "the keeper signs in", func() bool { return m.neko.Waiting(screentest.Login) })
+	g.EndView("ann") // its stream ends while the worker still waits for Neko
+	for {
+		if _, err := ann.Picture(); err != nil {
+			break
+		}
+	}
+	time.Sleep(50 * time.Millisecond) // too short only hides a fault, and never makes one up
+	release()
+	bob := watcher(t, g, session, "bob")
+	if _, err := bob.Picture(); err != nil {
+		t.Fatal(err)
+	}
+	if n := m.neko.SignIns(screentest.KeeperName); n != 1 { // a sign-in cut short is made again
+		t.Errorf("the keeper signed in %d times", n)
 	}
 }

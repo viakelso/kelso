@@ -58,6 +58,14 @@ func TestViewers(t *testing.T) {
 		t.Fatalf("a picture that is too large: %v", err)
 	}
 
+	if err := a.Input(ctx, key('a', true)); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("input before its WebSocket: %v", err)
+	}
+	for _, v := range []*Viewer{a, b} {
+		if _, err := v.Connect(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := a.Input(ctx, key('a', true)); err != nil {
 		t.Fatal(err)
 	}
@@ -92,9 +100,61 @@ func TestViewers(t *testing.T) {
 		t.Fatalf("control for a removed viewer: %v", err)
 	}
 	a.Close()
-	if err := a.Input(ctx, key('c', true)); err == nil {
+	if err := a.Input(ctx, key('c', true)); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("a closed viewer's input: %v", err)
+	}
+	if _, err := a.Connect(ctx); err == nil {
 		t.Fatal("a removed viewer connects again")
 	}
+}
+
+// Neko ends the keeper's session when the keeper signs in again, also with a sign-in that it finished after a later
+// one. The keeper then signs in anew, and what it asked is done.
+func TestTheKeeperSignsInAgain(t *testing.T) {
+	n := screentest.New(t)
+	ctx := t.Context()
+	k, err := Login(ctx, n.Dial, screentest.KeeperName, screentest.KeeperPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := k.Account()
+	n.SignInAgain(screentest.KeeperName)
+	if err := k.Make(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	n.SignInAgain(screentest.KeeperName)
+	if err := k.Remove(ctx, a); err != nil || len(n.Viewers()) != 0 {
+		t.Fatalf("%v, viewers %v", err, n.Viewers())
+	}
+}
+
+// A viewer's new WebSocket ends the one before; closing the one before then leaves the new one open.
+func TestAWebSocketInPlaceOfAnother(t *testing.T) {
+	n := screentest.New(t)
+	ctx := t.Context()
+	k, err := Login(ctx, n.Dial, screentest.KeeperName, screentest.KeeperPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := k.Account()
+	if err := k.Make(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	before, err := a.Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before()
+	if err := k.Give(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Input(ctx, key('a', true)); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "the input arrives", func() bool { return len(n.Typed()) == 1 })
 }
 
 // An account whose making had no answer may be there: it keeps its name, so that it can be removed. Removing one that

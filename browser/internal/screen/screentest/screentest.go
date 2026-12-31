@@ -42,7 +42,11 @@ const (
 	Remove = "remove" // DELETE /api/members/{name}
 	Reset  = "reset"  // POST /api/room/control/reset
 	Give   = "give"   // POST /api/room/control/give/{name}
+	Login  = "login"  // POST /api/login
 )
+
+// Gone is how long Neko counts a viewer as there after its WebSocket ended, and keeps control for it.
+const Gone = 5 * time.Second
 
 // Event is one input event that reached the fake.
 type Event struct {
@@ -69,15 +73,17 @@ type Neko struct {
 	trouble  map[string]Trouble
 	hold     map[string]chan struct{}
 	waiting  map[string]int
+	signIns  map[string]int
+	gone     time.Duration
 }
 
 // New starts a fake that ends with the test.
 func New(t *testing.T) *Neko {
 	n := &Neko{conns: make(chan net.Conn), closed: make(chan struct{}), accounts: map[string]string{KeeperName: KeeperPassword},
 		tokens: map[string]string{}, sockets: map[string]*websocket.Conn{}, picture: []byte("picture 0"), held: map[uint32]bool{},
-		trouble: map[string]Trouble{}, hold: map[string]chan struct{}{}, waiting: map[string]int{}}
+		trouble: map[string]Trouble{}, hold: map[string]chan struct{}{}, waiting: map[string]int{}, signIns: map[string]int{}, gone: Gone}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/login", n.login)
+	mux.HandleFunc("POST /api/login", n.troubled(Login, n.login))
 	mux.HandleFunc("POST /api/members", n.troubled(Create, n.keeper(n.create)))
 	mux.HandleFunc("DELETE /api/members/{name}", n.troubled(Remove, n.keeper(n.remove)))
 	mux.HandleFunc("POST /api/room/control/give/{name}", n.troubled(Give, n.keeper(n.give)))
@@ -131,6 +137,21 @@ func (n *Neko) Hold(request string) (release func()) {
 		delete(n.hold, request)
 		close(c)
 	}
+}
+
+// SetGone sets how long a viewer is counted as there after its WebSocket ended (Gone).
+func (n *Neko) SetGone(d time.Duration) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.gone = d
+}
+
+// SignInAgain signs an account in once more, as Neko does for a sign-in that it finishes after a later one: the
+// sign-in before it ends.
+func (n *Neko) SignInAgain(name string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.signIn(name)
 }
 
 // Waiting reports whether a request waits in Hold.
@@ -244,9 +265,31 @@ func (n *Neko) login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "wrong password", http.StatusUnauthorized)
 		return
 	}
+	if n.sockets[in.Username] != nil {
+		http.Error(w, "session is already connected", http.StatusConflict)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]string{"id": in.Username, "token": n.signIn(in.Username)})
+}
+
+// SignIns is how many times an account signed in.
+func (n *Neko) SignIns(name string) int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.signIns[name]
+}
+
+// signIn makes a new session of an account, in place of the one it had. The caller holds n.mu.
+func (n *Neko) signIn(name string) string {
+	n.signIns[name]++
+	for t, who := range n.tokens {
+		if who == name {
+			delete(n.tokens, t)
+		}
+	}
 	token := rand.Text()
-	n.tokens[token] = in.Username
-	_ = json.NewEncoder(w).Encode(map[string]string{"id": in.Username, "token": token})
+	n.tokens[token] = name
+	return token
 }
 
 // who is the account of a request, "" for none. The caller holds n.mu.
@@ -258,7 +301,12 @@ func (n *Neko) keeper(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		if n.who(r) != KeeperName {
+		switch n.who(r) {
+		case "":
+			http.Error(w, "invalid token", http.StatusUnauthorized)
+			return
+		case KeeperName:
+		default:
 			http.Error(w, "admins only", http.StatusForbidden)
 			return
 		}
@@ -343,8 +391,12 @@ func (n *Neko) ws(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n.mu.Lock()
+	if old := n.sockets[who]; old != nil { // Neko ends the one before
+		_ = old.CloseNow()
+	}
 	n.sockets[who] = c
 	n.mu.Unlock()
+	defer n.disconnected(who, c)
 	_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"event":"system/init","payload":{}}`))
 	for {
 		_, msg, err := c.Read(r.Context())
@@ -373,6 +425,25 @@ func (n *Neko) ws(w http.ResponseWriter, r *http.Request) {
 		}
 		n.mu.Unlock()
 	}
+}
+
+// disconnected is the end of a viewer's WebSocket. Neko counts the viewer as there for a while, and keeps control for
+// it; if no other WebSocket of the viewer came meanwhile, it then takes control away and lets go of the keys.
+func (n *Neko) disconnected(who string, c *websocket.Conn) {
+	n.mu.Lock()
+	gone := n.gone
+	n.mu.Unlock()
+	time.AfterFunc(gone, func() {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if n.sockets[who] != c {
+			return
+		}
+		delete(n.sockets, who)
+		if n.host == who {
+			n.host, n.held = "", map[uint32]bool{}
+		}
+	})
 }
 
 // Accept implements net.Listener.

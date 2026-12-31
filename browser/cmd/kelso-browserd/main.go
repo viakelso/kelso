@@ -217,7 +217,8 @@ func transport(roots *x509.CertPool, certs []tls.Certificate, l limits) *http.Tr
 	return t
 }
 
-// receiving is the HTTP/2 configuration of a receiver that keeps to the limits. The gateway needs the same.
+// receiving is the HTTP/2 configuration of a receiver that keeps to the limits. The gateway's server needs the same
+// windows (38 Streams): with Go's defaults, pictures that nobody reads hold up the whole link.
 func receiving(l limits) *http.HTTP2Config {
 	return &http.HTTP2Config{
 		SendPingTimeout: pingAfter, PingTimeout: pingAfter,

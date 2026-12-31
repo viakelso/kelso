@@ -65,6 +65,7 @@ type view struct {
 	mu     sync.Mutex
 	keeper *screen.Keeper
 	holder *viewer          // the viewer that Neko may have given control to; nil: nobody
+	given  *stream          // the holder's stream that control was given for
 	stale  []*screen.Viewer // accounts that may be there without a viewer, to be removed
 }
 
@@ -359,9 +360,13 @@ func (h *Host) settleView(r *run, b backend.Browser) error {
 		case v.profile != r.profile || v.session != r.session:
 		case v.ended && v.neko != nil:
 			gone = append(gone, v)
-		case v.stream != nil && v.neko != nil && h.controls(v, v.stream):
+		case v.stream != nil && v.stream.connected && v.neko != nil && h.controls(v, v.stream):
 			give = v
 		}
+	}
+	var giveSt *stream
+	if give != nil {
+		giveSt = give.stream
 	}
 	h.control(r, give) // before it is given: a hand-over waits for Neko from now on
 	r.untidy, r.tidied = true, h.cfg.Now()
@@ -375,7 +380,7 @@ func (h *Host) settleView(r *run, b backend.Browser) error {
 	}()
 	ctx, cancel := context.WithTimeout(h.ctx, 10*time.Second)
 	defer cancel()
-	k, err := h.keeper(ctx, r, b)
+	k, err := h.keeper(r, b)
 	if err != nil {
 		return err
 	}
@@ -386,13 +391,15 @@ func (h *Host) settleView(r *run, b backend.Browser) error {
 				return err
 			}
 		}
-		r.view.holder = nil
+		r.view.holder, r.view.given = nil, nil
 		h.mu.Lock()
 		h.control(r, give)
 		h.mu.Unlock()
 	}
-	if give != nil && r.view.holder != give {
-		r.view.holder = give // also if the answer is lost
+	// Given anew for each new stream: Neko takes control away a few seconds after a viewer's WebSocket ends, and the
+	// stream before had another one.
+	if give != nil && (r.view.holder != give || r.view.given != giveSt) {
+		r.view.holder, r.view.given = give, giveSt // also if the answer is lost
 		if err := k.Give(ctx, give.neko); err != nil {
 			h.cfg.Log.Warn("Neko doesn't give control", "error", err)
 			ok = false
@@ -431,7 +438,7 @@ func (h *Host) remove(ctx context.Context, k *screen.Keeper, r *run, v *viewer) 
 	}
 	v.neko = nil
 	if r.view.holder == v {
-		r.view.holder = nil
+		r.view.holder, r.view.given = nil, nil
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -467,11 +474,14 @@ func (h *Host) controls(v *viewer, st *stream) bool {
 		p.want.GetRunning().GetViewerId() == v.id && p.want.GetRunning().GetSessionId() == v.session
 }
 
-// keeper is the run's keeper at Neko, signed in once. The caller holds r.view.mu.
-func (h *Host) keeper(ctx context.Context, r *run, b backend.Browser) (*screen.Keeper, error) {
+// keeper is the run's keeper at Neko, signed in once. The sign-in isn't cut short with a stream: Neko may finish it
+// anyway, after a later one, and that would end the later one's session. The caller holds r.view.mu.
+func (h *Host) keeper(r *run, b backend.Browser) (*screen.Keeper, error) {
 	if r.view.keeper != nil {
 		return r.view.keeper, nil
 	}
+	ctx, cancel := context.WithTimeout(h.ctx, 10*time.Second)
+	defer cancel()
 	name, password := b.Keeper()
 	k, err := screen.Login(ctx, func(ctx context.Context) (net.Conn, error) { return b.Dial(ctx, backend.View) }, name, password)
 	if err != nil {
@@ -499,7 +509,7 @@ func (h *Host) account(ctx context.Context, r *run, b backend.Browser, v *viewer
 	if full {
 		return nil, errPending
 	}
-	k, err := h.keeper(ctx, r, b)
+	k, err := h.keeper(r, b)
 	if err != nil {
 		return nil, err
 	}
@@ -548,10 +558,20 @@ func (h *Host) picture(ctx context.Context, open carrier, st *stream, link []byt
 	if err != nil {
 		return
 	}
-	_ = h.settleView(r, b)       // it may have control
-	if !st.fence.Cut(nv.Close) { // a send to Neko that hangs ends when the stream closes
+	// Its WebSocket is open before it may be given control, and for as long as the stream: Neko takes control away a few
+	// seconds after it ends, also from a viewer that hasn't typed yet.
+	closeWS, err := nv.Connect(ctx)
+	if err != nil {
+		h.cfg.Log.Warn("Neko doesn't connect a viewer", "error", err)
 		return
 	}
+	if !st.fence.Cut(closeWS) { // a send to Neko that hangs ends when the stream closes
+		return
+	}
+	h.mu.Lock()
+	st.connected = true
+	h.mu.Unlock()
+	_ = h.settleView(r, b) // it may have control
 	watching, end := context.WithCancelCause(ctx)
 	defer end(nil)
 	var pace atomic.Uint32
