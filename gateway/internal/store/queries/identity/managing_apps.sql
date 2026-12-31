@@ -46,3 +46,41 @@ SELECT * FROM managing_app_keys WHERE app_id = @app_id ORDER BY added_at, kid;
 
 -- name: RetireManagingAppKey :execrows
 UPDATE managing_app_keys SET retired_at = @now::timestamptz WHERE app_id = @app_id AND kid = @kid AND retired_at IS NULL;
+
+-- name: SpendManagingAppJTI :execrows
+-- 0: it was used before.
+INSERT INTO managing_app_jtis (app_id, kind, jti_hash, expires_at) VALUES (@app_id, @kind, @jti_hash, @expires_at)
+ON CONFLICT DO NOTHING;
+
+-- name: PruneManagingAppJTIs :exec
+-- SKIP LOCKED: two requests at once would otherwise wait for each other in different orders.
+DELETE FROM managing_app_jtis j USING (
+  SELECT x.app_id, x.kind, x.jti_hash FROM managing_app_jtis x WHERE x.app_id = @app_id AND x.expires_at <= @now
+  ORDER BY x.expires_at LIMIT 100 FOR UPDATE SKIP LOCKED) old
+WHERE j.app_id = old.app_id AND j.kind = old.kind AND j.jti_hash = old.jti_hash;
+
+-- name: KeepManagingAppPlace :execrows
+-- Whoever is counted already keeps the place for another hour. 0: not counted within the hour.
+UPDATE managing_app_counts SET last_at = greatest(last_at, @now::timestamptz)
+WHERE app_id = @app_id AND limited = @limited AND counted = @counted AND last_at > @since::timestamptz;
+
+-- name: TakeManagingAppPlace :exec
+INSERT INTO managing_app_counts (app_id, limited, counted, last_at) VALUES (@app_id, @limited, @counted, @now);
+
+-- name: PruneManagingAppCounts :exec
+-- The caller holds the app's row.
+DELETE FROM managing_app_counts WHERE app_id = @app_id AND limited = @limited AND last_at <= @since;
+
+-- name: ManagingAppPlaces :one
+-- How many places are taken, and when the last of those was used that must end before one is free under the limit. The caller
+-- holds the app's row.
+SELECT count(*)::bigint AS taken,
+       coalesce((array_agg(last_at ORDER BY last_at DESC))[@most::integer], 'epoch')::timestamptz AS free_after
+FROM managing_app_counts WHERE app_id = @app_id AND limited = @limited;
+
+-- name: ManagingAppAlerted :execrows
+-- 1: the operator wasn't told of this limit within the hour, and is told now.
+UPDATE managing_apps
+SET users_alerted_at = CASE WHEN @limited::text = 'users' THEN @now::timestamptz ELSE users_alerted_at END,
+    destructions_alerted_at = CASE WHEN @limited = 'destructions' THEN @now ELSE destructions_alerted_at END
+WHERE id = @id AND coalesce(CASE WHEN @limited = 'users' THEN users_alerted_at ELSE destructions_alerted_at END, '-infinity') <= @since::timestamptz;

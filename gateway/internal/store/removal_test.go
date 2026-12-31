@@ -78,6 +78,8 @@ var identityRemoval = map[string]string{
 	"gateway_leases":       "stay: of no workspace",
 	"instance":             "stay: of the install; its own workspace can't be deleted",
 	"managed_workspaces":   "stay, as deleted and without external_id: the managing app is still told so",
+	"managing_app_counts":  "stay for an hour: a hash that names nobody, and the managing app's limit goes on counting it",
+	"managing_app_jtis":    "stay until they expire: of the managing app",
 	"managing_app_keys":    "stay: of the managing app",
 	"managing_apps":        "stay: of the operator",
 	"memberships":          "go",
@@ -124,7 +126,8 @@ var identityOthers = map[string]string{
 		managing_apps.automation managing_apps.mint_taint_floor managing_apps.steering managing_apps.scopes managing_apps.connectors
 		managing_apps.operations managing_apps.loosest_read managing_apps.loosest_write managing_apps.loosest_outward
 		managing_apps.loosest_high_risk managing_app_keys.app_id managing_app_keys.kid managing_app_keys.key_set
-		managing_app_keys.jwk managing_app_keys.thumbprint`,
+		managing_app_keys.jwk managing_app_keys.thumbprint managing_app_jtis.app_id managing_app_jtis.kind managing_app_jtis.jti_hash
+		managing_app_counts.app_id managing_app_counts.limited managing_app_counts.counted`,
 }
 
 // references are the foreign keys that the general rule in TestEveryReferenceHasItsRemoval doesn't cover, with what a
@@ -136,6 +139,8 @@ var references = map[string]string{
 	"account_sessions(account_id) -> accounts(id)":         "neither is a workspace's",
 	"account_sessions(passkey_id) -> account_passkeys(id)": "cleared for a passkey that goes; the session stays, ended",
 	"managed_workspaces(app_id) -> managing_apps(id)":      "both stay",
+	"managing_app_counts(app_id) -> managing_apps(id)":     "neither is a workspace's",
+	"managing_app_jtis(app_id) -> managing_apps(id)":       "neither is a workspace's",
 	"managing_app_keys(app_id) -> managing_apps(id)":       "neither is a workspace's",
 	"pool_stores(pool_id) -> broker_pools(id)":             "both stay",
 	"memberships(account_id) -> accounts(id)":              "the membership goes; the account stays",

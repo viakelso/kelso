@@ -58,7 +58,7 @@ var waysOut = map[string]wayOut{
 func (s *side) manage() (*managed.Registry, managed.App) {
 	t := s.t
 	t.Helper()
-	reg, err := managed.New(managed.Config{Identity: s.idn, Home: core.WorkspaceID(ids.New(ids.PrefixWorkspace)), Connectors: []string{"github"}})
+	reg, err := managed.New(managed.Config{Identity: s.idn, Home: core.WorkspaceID(ids.New(ids.PrefixWorkspace)), Connectors: []string{"github"}, Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}

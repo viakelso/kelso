@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -72,7 +73,7 @@ func setupManaged(t *testing.T, mod ...func(*tokens.Config)) *managedEnv {
 	}, mod...)
 	var err error
 	if m.reg, err = managed.New(managed.Config{Identity: m.idn, Home: core.WorkspaceID(ids.New(ids.PrefixWorkspace)),
-		Connectors: []string{"github"}, Clock: m.clock}); err != nil {
+		Connectors: []string{"github"}, Clock: m.clock, Log: slog.New(slog.DiscardHandler)}); err != nil {
 		t.Fatal(err)
 	}
 	j := tokenstest.NewES256().JWK()
