@@ -1343,6 +1343,10 @@ export interface paths {
          * Long-poll until the approval is terminal (or timeout); returns the call result once executed.
          * @description A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
          *     with unauthenticated, get a new token and ask again.
+         *
+         *     The result is given only while the caller may still have it. Otherwise a read that ran has a problem instead, with
+         *     the reason, and a write has its status with "[kelso:withheld read-not-allowed]" as its data; a raw request keeps
+         *     the service's HTTP status beside it.
          */
         get: operations["waitApproval"];
         put?: never;

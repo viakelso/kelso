@@ -54,7 +54,7 @@ func TestTaintGateNoBatchAskJudge(t *testing.T) {
 		d := desc()
 		var dec core.Decision
 		var x core.Explanation
-		out := taintGate(&d, normalised{}, c.taint, SteeringAsk, c.in, &dec, &x)
+		out, _ := taintGate(&d, normalised{}, c.taint, SteeringAsk, c.in, &dec, &x)
 		if out != c.in || dec.NoBatch != c.want {
 			t.Errorf("%s %s: %s no_batch=%v, want no_batch=%v", c.taint, c.in, out, dec.NoBatch, c.want)
 		}

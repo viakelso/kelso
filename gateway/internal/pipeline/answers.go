@@ -62,16 +62,11 @@ func (r *run) answerReads(raw *core.RawRequest) []core.OpRef {
 func (r *run) leaveOut(ctx context.Context, out json.RawMessage, raw *core.RawRequest) (json.RawMessage, *leftOut) {
 	left := &leftOut{}
 	for _, read := range r.answerReads(raw) {
-		d := r.desc
-		d.Op = &read
-		if d.MCP != nil {
-			ref := *d.MCP
-			ref.Class = manifest.KindRead
-			d.MCP = &ref
-		}
+		d := asRead(r.desc, read)
 		d.Now = r.p.cfg.Clock.Now()
 		dec := r.p.cfg.Policy.Decide(ctx, d, core.DecisionContext{})
 		if dec.Outcome == core.OutcomeAllow {
+			r.shown = append(r.shown, read)
 			continue
 		}
 		left.reads = append(left.reads, read.ID)
@@ -109,6 +104,42 @@ func (r *run) leaveOut(ctx context.Context, out json.RawMessage, raw *core.RawRe
 	return b, left
 }
 
+// asRead is the call d as read, one of the reads that its answer holds.
+func asRead(d core.Descriptor, read core.OpRef) core.Descriptor {
+	d.Op = &read
+	if d.MCP != nil {
+		ref := *d.MCP
+		ref.Class = manifest.KindRead
+		d.MCP = &ref
+	}
+	return d
+}
+
+// withoutContent is the response of a kept write whose reader may no longer have what the service answered (no): how it ended,
+// and of a raw request how the service answered.
+func (e resultEntry) withoutContent(no error) CallResponse {
+	left := &leftOut{failed: e.failed}
+	if rule := asKelso(no).Rule; rule != "" {
+		left.rules = []string{rule}
+	}
+	scr := Screened{}
+	var doc map[string]any
+	dc := json.NewDecoder(bytes.NewReader(e.resp.Output))
+	dc.UseNumber()
+	if isRaw(e.desc.Tier) && dc.Decode(&doc) == nil && doc != nil {
+		scr.Output, _ = json.Marshal(left.rawOutcome(doc))
+	} else {
+		left.paths = []string{""}
+	}
+	left.mark(&scr)
+	resp := e.resp
+	resp.Output, resp.Screening = scr.Output, nil
+	if len(left.paths) > 0 {
+		resp.Screening = &scr.Screening
+	}
+	return resp
+}
+
 // rawOutcome keeps of a raw response (opruntime.RawResponse) its HTTP status.
 func (l *leftOut) rawOutcome(doc map[string]any) map[string]any {
 	kept := map[string]any{"status": doc["status"]}
@@ -119,7 +150,7 @@ func (l *leftOut) rawOutcome(doc map[string]any) map[string]any {
 	}
 	if body, ok := doc["body"].(map[string]any); ok { // GraphQL reports a failure with status 200
 		errs, _ := body["errors"].([]any)
-		l.failed = len(errs) > 0
+		l.failed = l.failed || len(errs) > 0
 	}
 	return kept
 }
