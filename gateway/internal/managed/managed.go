@@ -269,6 +269,30 @@ func (r *Registry) List(ctx context.Context) ([]App, error) {
 	return out, err
 }
 
+// Workspaces are the ids of the workspaces that id runs, or once ran and still has a record of.
+func (r *Registry) Workspaces(ctx context.Context, id core.AppID) (out []core.WorkspaceID, err error) {
+	const page = 500
+	for {
+		var ids []string
+		if err := r.cfg.Identity.WithIdentity(ctx, func(q *identitydb.Queries) (err error) {
+			after := ""
+			if len(out) > 0 {
+				after = string(out[len(out)-1])
+			}
+			ids, err = q.ManagedWorkspacesOf(ctx, string(id), after, page)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+		for _, wsp := range ids {
+			out = append(out, core.WorkspaceID(wsp))
+		}
+		if len(ids) < page {
+			return out, nil
+		}
+	}
+}
+
 // change runs fn on an app whose row it holds, and returns the app after it.
 func (r *Registry) change(ctx context.Context, id core.AppID, fn func(q *identitydb.Queries, a App, now time.Time) (*core.AuditEntry, error)) (App, error) {
 	err := r.tx(ctx, func(q *identitydb.Queries, now time.Time) (*core.AuditEntry, error) {

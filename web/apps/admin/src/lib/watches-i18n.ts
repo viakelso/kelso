@@ -48,6 +48,7 @@ const en = {
     membership: "its user lost access to the connection",
     source_failing: "its source kept failing",
     consent: "the user revoked the app or unticked this connection",
+    stopped: "the workspace or the app that runs it was stopped; it goes on once it is resumed",
   } satisfies Record<NonNullable<Watch["paused_reason"]>, string>,
   fields: { events: "Events", latency: "Latency", cadence: "Cadence", lastBatch: "Last batch", lastGap: "Last gap", subscription: "Subscription", arguments: "Arguments" },
   noneYet: "none yet",

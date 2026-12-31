@@ -49,7 +49,7 @@ func (testSigner) Sign(_ context.Context, m []byte) ([]byte, error) { return mak
 
 type signerSource struct{}
 
-func (signerSource) GrantSigner(context.Context, core.WorkspaceID) (grant.Signer, error) {
+func (signerSource) GrantSigner(context.Context, core.WorkspaceID, core.Principal) (grant.Signer, error) {
 	return testSigner{}, nil
 }
 

@@ -38,6 +38,7 @@ type endWorld struct {
 	here     keeper.Reach // while neither away nor gone
 	audited  []map[string]any
 	may      bool             // the workspace may be used
+	stops    int64            // of the workspace so far
 	fail     map[string]error // by item; not_found from the connector counts as executed
 }
 
@@ -63,7 +64,7 @@ func (w *endWorld) restart(t *testing.T) {
 	t.Helper()
 	var err error
 	w.k, err = keeper.New(keeper.Config{Items: w.s, Renewer: w.r, Lineage: lineage{}, Notifier: w.n, Clock: w.clk,
-		MayUse: func(context.Context, core.WorkspaceID) (bool, error) { return w.may, nil },
+		InUse: func(context.Context, core.WorkspaceID) (int64, bool, error) { return w.stops, w.may, nil }, MayKeep: core.AlwaysUsable,
 		Reachable: func(context.Context, core.WorkspaceID, core.ConnectionID) keeper.Reach {
 			switch {
 			case w.gone:
@@ -187,6 +188,93 @@ func TestEnd(t *testing.T) {
 	w.sweep(t)
 	if !slices.Equal(w.finished, []core.ConnectionID{"con_a"}) || len(w.s.rows) != 1 || len(w.n.got) != 2 {
 		t.Fatalf("finished %v, rows %v, notices %v", w.finished, w.s.rows, w.n.got)
+	}
+}
+
+// A stop that comes while items are ended doesn't give them up: they are ended once the workspace may be used again. Each
+// run carries the number of stops it began under.
+func TestAStopWhileItemsAreEnded(t *testing.T) {
+	for name, refusal := range map[string]*kelso.Error{
+		"stopped":                kelso.New(problem.AppStopped, ""),
+		"suspended":              kelso.New(problem.WorkspaceSuspended, "by_app"),
+		"stopped and started":    kelso.New(problem.Conflict, core.StoppedSince),
+		"nobody can say":         core.CheckUnavailable(nil),
+		"to be deleted, for now": kelso.New(problem.WorkspaceDeleting, "by_app"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newEndWorld(t, "Q1")
+			w.stops = 4
+			w.fail["Q1"] = refusal
+			if res := w.end(t, limits); left(res) != "Q1 "+string(refusal.Code)+"+" {
+				t.Fatalf("left %s", left(res))
+			}
+			w.stops = 5
+			delete(w.fail, "Q1")
+			w.clk.Advance(time.Minute)
+			w.sweep(t)
+			if len(w.s.rows) != 0 || len(w.r.got) != 2 || w.r.got[0].Principal.ManagedEpoch != 4 || w.r.got[1].Principal.ManagedEpoch != 5 {
+				t.Fatalf("rows %v, ended by %+v", w.s.rows, w.r.got)
+			}
+		})
+	}
+	// The tries at the service are used up, and the last one only meets the stop: that wasn't a try. After the start the item is
+	// ended, or the service has its full time again.
+	const q1 = "con_a/slack.draft.renew/Q1"
+	spent := func(fail error) *endWorld {
+		w := newEndWorld(t, "Q1")
+		since := w.clk.Now().Add(-20 * time.Minute)
+		w.s.ending = []core.ConnectionID{"con_a"}
+		w.s.rows[q1].EndingSince, w.s.rows[q1].Attempts, w.s.rows[q1].NextTry = &since, 2, w.clk.Now()
+		w.fail["Q1"] = fail
+		w.sweep(t)
+		return w
+	}
+	for _, refusal := range []*kelso.Error{kelso.New(problem.AppStopped, ""), kelso.New(problem.WorkspaceSuspended, "by_app"),
+		kelso.New(problem.WorkspaceDeleting, "by_app"), kelso.New(problem.Conflict, core.StoppedSince), core.CheckUnavailable(nil)} {
+		for _, down := range []bool{false, true} {
+			w := spent(refusal)
+			if r := w.s.rows[q1]; r == nil || r.LeftCode != nil || len(w.finished) != 0 || len(w.n.got) != 0 {
+				t.Errorf("%v: given up: %+v, broker told %v, notices %v", refusal, r, w.finished, w.n.got)
+				continue
+			}
+			delete(w.fail, "Q1")
+			if down {
+				w.fail["Q1"] = kelso.New(problem.Transient, "")
+			}
+			w.clk.Advance(time.Minute)
+			w.sweep(t)
+			if r := w.s.rows[q1]; (r != nil) != down {
+				t.Errorf("%v, after the start, service down %v: %+v", refusal, down, r)
+			}
+		}
+	}
+	// The refusal is one write. If the gateway ends there, it hasn't become a try: the next failure is the service's second.
+	for _, broken := range []error{nil, errors.New("the gateway ended")} {
+		w := newEndWorld(t, "Q1")
+		since := w.clk.Now().Add(-20 * time.Minute)
+		w.s.ending = []core.ConnectionID{"con_a"}
+		w.s.rows[q1].EndingSince, w.s.rows[q1].Attempts, w.s.rows[q1].NextTry = &since, 1, w.clk.Now()
+		w.fail["Q1"], w.s.broken = kelso.New(problem.AppStopped, ""), broken
+		w.sweep(t)
+		if r := w.s.rows[q1]; w.s.writes != 1 || r == nil || r.Attempts != map[bool]int32{true: 0, false: 1}[broken == nil] {
+			t.Errorf("%v: %d writes, %+v", broken, w.s.writes, r)
+		}
+		w.s.broken, w.fail["Q1"] = nil, kelso.New(problem.Transient, "")
+		w.clk.Advance(6 * time.Minute) // past the claim
+		w.sweep(t)
+		if r := w.s.rows[q1]; r == nil || r.LeftCode != nil || len(w.n.got) != 0 {
+			t.Errorf("%v: given up after the second failure: %+v, notices %v", broken, r, w.n.got)
+		}
+	}
+	// The service itself had its time.
+	if w := spent(kelso.New(problem.Transient, "")); len(w.s.rows) != 0 || !slices.Equal(w.n.got, []string{"usr_owner: Q1 left transient"}) {
+		t.Errorf("not given up: %v, notices %v", w.s.rows, w.n.got)
+	}
+	// The service's own conflict is about the one item, and it is named at once.
+	w := newEndWorld(t, "Q1")
+	w.fail["Q1"] = kelso.New(problem.Conflict, "")
+	if res := w.end(t, limits); left(res) != "Q1 conflict" {
+		t.Fatalf("left %s", left(res))
 	}
 }
 

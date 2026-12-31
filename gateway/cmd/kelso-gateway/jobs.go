@@ -208,6 +208,12 @@ func earlier(a, b time.Duration) time.Duration {
 	return a
 }
 
+// mayUse is g.inUse for work that asks only whether.
+func (g *gateway) mayUse(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
+	_, may, err := g.inUse(ctx, wsp)
+	return may, err
+}
+
 // notifyRound sends the workspace's notifications that are due. While the workspace may not be used it sends none, and
 // afterwards one for all approvals that still wait: what was missed isn't kept.
 func (g *gateway) notifyRound(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {

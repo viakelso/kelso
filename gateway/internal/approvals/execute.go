@@ -26,7 +26,7 @@ const (
 	CodeSealedInput = "sealed_input"     // the held request doesn't open (moved, tampered or its key is gone)
 	CodeDescriptor  = "descriptor"       // the held descriptor no longer matches the approval
 	CodeRestarted   = "gateway_restart"  // its gateway ended while executing: never re-run
-	CodeStopped     = "stopped_since"    // the app or the workspace was stopped after the request was held (37)
+	CodeStopped     = core.StoppedSince  // the app or the workspace was stopped after the request was held (37)
 	MaxResultBytes  = 500                // result summaries are short, human-readable and value-free
 	sweepBatch      = 100                // approvals expired per sweep round
 	ChallengeGrace  = 1 * time.Hour      // how long spent or expired approval challenges are kept

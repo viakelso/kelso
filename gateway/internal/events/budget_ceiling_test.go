@@ -26,7 +26,7 @@ func TestAdmissionAtTheCeilingRate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.sources, err = NewSources(SourceConfig{Tx: w.st.WithWorkspace, Kinds: kinds, Tunnel: w.tunnel, Audit: w.audit, Clock: w.clock, MayUse: core.AlwaysUsable})
+	w.sources, err = NewSources(SourceConfig{Tx: w.st.WithWorkspace, Kinds: kinds, Tunnel: w.tunnel, Audit: w.audit, Clock: w.clock, InUse: core.AlwaysInUse})
 	if err != nil {
 		t.Fatal(err)
 	}

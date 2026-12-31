@@ -190,6 +190,7 @@ const (
 	PauseConnection    WatchPauseReason = "connection"
 	PauseMembership    WatchPauseReason = "membership"
 	PauseSourceFailing WatchPauseReason = "source_failing"
+	PauseStopped       WatchPauseReason = "stopped" // the workspace or its app was stopped since; only resuming takes it up again
 	PauseConsent       WatchPauseReason = "consent" // the app's consent narrowed (an unticked connection) or was revoked
 )
 

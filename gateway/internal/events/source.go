@@ -66,8 +66,8 @@ type SourceConfig struct {
 	Log    *slog.Logger
 	// PerConnection is the most live sources on one connection; 0 means DefaultSourcesPerConnection.
 	PerConnection int
-	// MayUse says whether sources may be proposed and renewed; removals go out whatever it says.
-	MayUse core.MayUse
+	// InUse says whether sources may be proposed and renewed, and for which watches; removals go out whatever it says.
+	InUse core.InUse
 }
 
 // Sources implements core.SourceManager (23 Sources and the broker). The database is the truth: Ensure and
@@ -100,8 +100,8 @@ var _ core.SourceManager = (*Sources)(nil)
 
 // NewSources returns a source manager.
 func NewSources(cfg SourceConfig) (*Sources, error) {
-	if cfg.Tx == nil || cfg.Kinds == nil || cfg.MayUse == nil {
-		return nil, errors.New("events: Sources needs Tx, Kinds and MayUse")
+	if cfg.Tx == nil || cfg.Kinds == nil || cfg.InUse == nil {
+		return nil, errors.New("events: Sources needs Tx, Kinds and InUse")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
@@ -491,10 +491,10 @@ func (s *Sources) Sync(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	s.mu.Unlock()
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
-	may, merr := s.cfg.MayUse.Allows(ctx, wsp)
+	epoch, may, merr := s.cfg.InUse.Now(ctx, wsp)
 	var rows []store.Source
 	if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
-		rows, err = q.SourcesToSync(ctx, string(wsp), may, syncBatch)
+		rows, err = q.SourcesToSync(ctx, string(wsp), may, epoch, syncBatch)
 		return err
 	}); err != nil {
 		return 0, errors.Join(merr, err)
@@ -618,7 +618,8 @@ func trimCode(c string) string {
 // A source a broker refused more than RetryFailingAfter ago is proposed again too (its ceiling or broker may have
 // changed); its watches pause after SourceFailingGrace (Watches.Enforce).
 func (s *Sources) Renew(ctx context.Context, wsp core.WorkspaceID) error {
-	if may, err := s.cfg.MayUse.Allows(ctx, wsp); !may {
+	epoch, may, err := s.cfg.InUse.Now(ctx, wsp)
+	if !may {
 		return err
 	}
 	now := s.cfg.Clock.Now()
@@ -626,17 +627,17 @@ func (s *Sources) Renew(ctx context.Context, wsp core.WorkspaceID) error {
 		_, err := q.SourcesRetryFailing(ctx, now, string(wsp), now.Add(-RetryFailingAfter))
 		return err
 	})
-	return errors.Join(rerr, s.renew(ctx, wsp, "", now.Add(SourceLifetime-RenewEvery)))
+	return errors.Join(rerr, s.renew(ctx, wsp, epoch, "", now.Add(SourceLifetime-RenewEvery)))
 }
 
-func (s *Sources) renew(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, before time.Time) error {
+func (s *Sources) renew(ctx context.Context, wsp core.WorkspaceID, epoch int64, brk core.BrokerID, before time.Time) error {
 	t := s.tun()
 	if t == nil {
 		return nil
 	}
 	var rows []store.Source
 	if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
-		rows, err = q.SourcesToRenew(ctx, string(wsp), string(brk), before)
+		rows, err = q.SourcesToRenew(ctx, string(wsp), string(brk), before, epoch)
 		return err
 	}); err != nil {
 		return err
@@ -675,7 +676,8 @@ func (s *Sources) BrokerUp(ctx context.Context, wsp core.WorkspaceID, brk core.B
 	if watchProtocol == 0 {
 		return nil
 	}
-	if may, err := s.cfg.MayUse.Allows(ctx, wsp); !may {
+	epoch, may, err := s.cfg.InUse.Now(ctx, wsp)
+	if !may {
 		_, serr := s.Sync(ctx, wsp)
 		return errors.Join(err, serr)
 	}
@@ -685,7 +687,7 @@ func (s *Sources) BrokerUp(ctx context.Context, wsp core.WorkspaceID, brk core.B
 	}); err != nil {
 		return err
 	}
-	err := s.renew(ctx, wsp, brk, s.cfg.Clock.Now().Add(2*SourceLifetime)) // all of them
+	err = s.renew(ctx, wsp, epoch, brk, s.cfg.Clock.Now().Add(2*SourceLifetime)) // all of them
 	_, serr := s.Sync(ctx, wsp)
 	return errors.Join(err, serr)
 }

@@ -76,3 +76,29 @@ func (q *Queries) GetManagedStanding(ctx context.Context, workspaceID string) (G
 	)
 	return i, err
 }
+
+const managedWorkspacesOf = `-- name: ManagedWorkspacesOf :many
+SELECT workspace_id FROM managed_workspaces
+WHERE app_id = $1 AND state <> 'deleted' AND workspace_id > $2 ORDER BY workspace_id LIMIT $3
+`
+
+// An app's workspaces that still have rows, by id, after a cursor.
+func (q *Queries) ManagedWorkspacesOf(ctx context.Context, appID string, after string, lim int32) ([]string, error) {
+	rows, err := q.db.Query(ctx, managedWorkspacesOf, appID, after, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var workspace_id string
+		if err := rows.Scan(&workspace_id); err != nil {
+			return nil, err
+		}
+		items = append(items, workspace_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

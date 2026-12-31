@@ -111,6 +111,30 @@ func (c *runCtx) noteStop(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.stopped = c.stopped || (err != nil && c.wrote)
+	c.lost = c.lost || kelso.CodeOf(err) == problem.UnknownOutcome
+}
+
+// liveRefused reports that the live check refused a request of the run's own.
+func (c *runCtx) liveRefused() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.unsigned
+}
+
+// afterLoss is a gateway's refusal in the middle of a run, unless the answer to an earlier write of the run never came: the
+// refusal says nothing about that write, and whoever reads its code would send it again. Then the outcome stays unknown, in op
+// code's words (err) if it said so. brokenOff is the same for a write that was answered.
+func (c *runCtx) afterLoss(refusal, err error) error {
+	c.mu.Lock()
+	lost := c.lost
+	c.mu.Unlock()
+	if !lost || c.op.Kind == manifest.KindRead {
+		return refusal
+	}
+	if said := ErrorFor(err); kelso.CodeOf(said) == problem.UnknownOutcome {
+		return said
+	}
+	return kelso.Wrap(problem.UnknownOutcome, refusal, "the service may have made the change, and kelso could not look; check there before trying again")
 }
 
 // brokenOff reports whether kelso broke off a write that may have taken effect in part (core.RunResult.BrokenOff):

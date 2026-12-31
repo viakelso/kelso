@@ -65,9 +65,19 @@ const (
 )
 
 // GrantSigner returns the workspace's current grant-signing key (keywrap.PurposeGrantSign) as a grant.Signer whose key
-// id is the one the workspace's keyset publishes.
+// id is the one the workspace's keyset publishes. Each signing asks first whether by may still act, so one run can be
+// stopped between two of its grants (37 The live check): the signer then fails with that refusal, a *kelso.Error.
 type GrantSigner interface {
-	GrantSigner(ctx context.Context, wsp core.WorkspaceID) (grant.Signer, error)
+	GrantSigner(ctx context.Context, wsp core.WorkspaceID, by core.Principal) (grant.Signer, error)
+}
+
+// notSigned is the error of a grant that wasn't signed: the live check's refusal as it is, anything else internal.
+func notSigned(err error) *kelso.Error {
+	var ke *kelso.Error
+	if errors.As(err, &ke) && ke.Code != problem.Internal {
+		return ke
+	}
+	return kelso.Wrap(problem.Internal, err, "sign grant")
 }
 
 // CursorKeys returns the 32-byte AEAD keys that seal the workspace's pagination cursors (kit.CursorSealer). The
@@ -358,7 +368,7 @@ func (r *Runtime) run(ctx context.Context, call core.RunRequest) (core.RunResult
 			return core.RunResult{}, err
 		}
 	}
-	signer, err := r.cfg.Signer.GrantSigner(ctx, d.Workspace)
+	signer, err := r.cfg.Signer.GrantSigner(ctx, d.Workspace, d.Principal)
 	if err != nil {
 		return core.RunResult{}, kelso.Wrap(problem.Internal, err, "")
 	}
@@ -394,9 +404,12 @@ func (r *Runtime) run(ctx context.Context, call core.RunRequest) (core.RunResult
 	if err != nil {
 		var failed error
 		if f := rc.rd.failure(); f != nil && f.final != nil {
-			failed = f.final // whatever op code made of the refused read: broker_upgrade_needed, policy_denied
+			failed = rc.afterLoss(f.final, err) // whatever op code made of the refused read: broker_upgrade_needed, policy_denied
 		} else {
 			failed = rc.unconfirmed(ErrorFor(rc.uploadRefusal(err)))
+			if rc.liveRefused() {
+				failed = rc.afterLoss(failed, err)
+			}
 		}
 		if !kit.IsNotDone(err) {
 			res.BrokenOff, failed = rc.brokenOff(failed), rc.withoutWait(failed)
@@ -541,6 +554,8 @@ type runCtx struct {
 	wrote      bool                  // the service answered a write of the run's own and didn't refuse it (brokenOff)
 	earlier    bool                  // the last answer came after one that set wrote (withoutWait)
 	stopped    bool                  // after that, a request of the run's own failed without the service's answer (brokenOff)
+	lost       bool                  // nobody knows what a request of the run's own did: its answer never came (afterLoss)
+	unsigned   bool                  // the live check refused a grant for a request of the run's own (afterLoss)
 }
 
 // requestCap is the most requests this run may send (kit.RequestCap): MaxRequests, or an upload's declared writes
@@ -1071,7 +1086,13 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 	}
 	signed, err := grant.Sign(c, c.signer, g)
 	if err != nil {
-		return nil, nil, kelso.Wrap(problem.Internal, err, "sign grant")
+		ke := notSigned(err)
+		if ke.Code != problem.Internal {
+			c.mu.Lock()
+			c.unsigned = true
+			c.mu.Unlock()
+		}
+		return nil, nil, ke
 	}
 	c.openGrant(1)
 	return signed, gid, nil

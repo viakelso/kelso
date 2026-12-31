@@ -44,7 +44,7 @@ func (s testSigner) Sign(_ context.Context, m []byte) ([]byte, error) {
 
 type signerSource struct{ s testSigner }
 
-func (s signerSource) GrantSigner(context.Context, core.WorkspaceID) (grant.Signer, error) {
+func (s signerSource) GrantSigner(context.Context, core.WorkspaceID, core.Principal) (grant.Signer, error) {
 	return s.s, nil
 }
 

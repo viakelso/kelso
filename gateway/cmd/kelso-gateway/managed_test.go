@@ -13,14 +13,17 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/openapi"
+	"viakelso.com/kelso/api/problem"
 	contract "viakelso.com/kelso/conformance/managed"
 	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/apitest"
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
+	"viakelso.com/kelso/pkg/grant"
 )
 
 // wayOut says when a request that was admitted asks the live check again.
@@ -180,6 +183,119 @@ func TestEveryWayOutAsksTheLiveCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused("key retired", http.StatusUnauthorized, "unauthenticated", http.StatusBadRequest, "invalid_grant")
+}
+
+// Work that began before a stop isn't taken up after the start, even when both come between two checks: an open stream and a
+// long-poll end without what came meanwhile, and a run signs no further grant. What begins after the start works.
+func TestAStopEndsWhatIsInHand(t *testing.T) {
+	home, other, _ := newSides(t)
+	bg, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = home.events.Run(bg) }()
+	t.Cleanup(func() { stop(); <-done })
+	pk := newProofKey(t)
+	tr, err := deviceLogin(t, other, pk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, app := other.manage()
+	wsp := other.cfg.Workspace
+	proof := func(method, path string) string {
+		nonce, err := home.tokens.DPoPNonce(t.Context(), wsp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pk.proof(t, method, gwOrigin+path, nonce, tr.AccessToken)
+	}
+	request := func(ctx context.Context, method, path, query, body string) *http.Request {
+		r := httptest.NewRequestWithContext(ctx, method, gwOrigin+path+query, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "DPoP "+tr.AccessToken)
+		r.Header.Set("DPoP", proof(method, path))
+		return r
+	}
+	verify := func() core.Principal {
+		t.Helper()
+		p, err := home.tokens.VerifyAccess(t.Context(), core.AccessRequest{Token: tr.AccessToken, Scheme: "DPoP",
+			DPoP: proof(http.MethodGet, "/v1/me"), Method: http.MethodGet, URL: gwOrigin + "/v1/me", Resource: "/v1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	before := verify()
+	signer := grantSigner{km: home.keys, home: home.cfg.Workspace, may: home.tokens.MaySign}
+	run, err := signer.GrantSigner(t.Context(), wsp, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := signer.GrantSigner(t.Context(), home.cfg.Workspace, core.Principal{Workspace: home.cfg.Workspace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signs := func(when string, s grant.Signer, want problem.Code) {
+		t.Helper()
+		if _, err := s.Sign(t.Context(), []byte("grant")); (err == nil) != (want == "") || err != nil && kelso.CodeOf(err) != want {
+			t.Errorf("%s: %v, want %q", when, err, want)
+		}
+	}
+	signs("before", run, "")
+	if _, err := signer.GrantSigner(t.Context(), home.cfg.Workspace, before); err == nil {
+		// The home workspace is asked about nothing, so nobody else's work may pass as its own.
+		t.Error("a signer of the home workspace for another one's principal")
+	}
+	if _, err := signer.GrantSigner(t.Context(), wsp, core.Principal{Workspace: home.cfg.Workspace}); err == nil {
+		t.Error("a signer of a managed workspace for another one's principal")
+	}
+
+	a := home.serve(request(t.Context(), http.MethodPost, "/v1/subscriptions", "", `{"system_types":["watch.paused"]}`))
+	var sub struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(a.body, &sub); err != nil || a.code != http.StatusCreated {
+		t.Fatalf("subscription: %d %s", a.code, a.body)
+	}
+	of := "/v1/subscriptions/" + sub.ID
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second) // less than between two checks
+	defer cancel()
+	type ended struct {
+		what string
+		answer
+	}
+	got := make(chan ended, 2)
+	poll, stream := request(ctx, http.MethodGet, of+"/events", "?wait=20", ""), request(ctx, http.MethodGet, of+"/stream", "", "")
+	go func() { got <- ended{"long-poll", home.serve(poll)} }()
+	go func() { got <- ended{"stream", home.serve(stream)} }()
+	time.Sleep(500 * time.Millisecond) // both wait
+	if _, err := reg.Stop(t.Context(), app.ID); err != nil {
+		t.Fatal(err)
+	}
+	signs("stopped", run, problem.AppStopped)
+	signs("stopped, the home workspace", own, "")
+	if _, err := reg.Start(t.Context(), app.ID); err != nil {
+		t.Fatal(err)
+	}
+	id := ids.New(ids.PrefixWatch)
+	if err := home.events.System(t.Context(), wsp, core.Audience{Root: before.Root()}, "watch.paused", id, nil); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if e := <-got; strings.Contains(string(e.body), id) || !strings.Contains(string(e.body), `"code":"unauthenticated"`) {
+			t.Errorf("%s: %d %s", e.what, e.code, e.body)
+		}
+	}
+	if ctx.Err() != nil {
+		t.Error("they ended with the test's own time")
+	}
+	signs("started again, the run from before", run, problem.Conflict)
+	next, err := signer.GrantSigner(t.Context(), wsp, verify())
+	if err != nil {
+		t.Fatal(err)
+	}
+	signs("started again, a new run", next, "")
+	if a := home.serve(request(t.Context(), http.MethodGet, of+"/events", "", "")); a.code != http.StatusOK || !strings.Contains(string(a.body), id) {
+		t.Errorf("a new read: %d %s", a.code, a.body)
+	}
 }
 
 // A person removed from a managed workspace is told so with the history the answer was read from: only then may the app

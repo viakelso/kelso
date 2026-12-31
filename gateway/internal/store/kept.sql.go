@@ -42,6 +42,18 @@ func (q *Queries) KeptClaim(ctx context.Context, arg KeptClaimParams) (int64, er
 	return result.RowsAffected(), nil
 }
 
+const keptCount = `-- name: KeptCount :one
+SELECT count(*) FROM kept_items WHERE workspace_id = $1 AND ending_since IS NULL AND left_code IS NULL
+`
+
+// The items kelso renews, without those of a connection that ends.
+func (q *Queries) KeptCount(ctx context.Context, workspaceID string) (int64, error) {
+	row := q.db.QueryRow(ctx, keptCount, workspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const keptDelete = `-- name: KeptDelete :execrows
 DELETE FROM kept_items
 WHERE workspace_id = $1 AND connection_id = $2 AND op = $3 AND item = $4
@@ -151,6 +163,38 @@ func (q *Queries) KeptEnd(ctx context.Context, now time.Time, lease time.Time, w
 		lease,
 		workspaceID,
 		connectionIds,
+	)
+	return err
+}
+
+const keptEndRefused = `-- name: KeptEndRefused :exec
+UPDATE kept_items SET ending_since = $1::timestamptz, attempts = 0,
+    last_error = CASE WHEN op = $2::text AND item = $3::text THEN $4::text ELSE last_error END,
+    next_try = CASE WHEN op = $2::text AND item = $3::text THEN $5::timestamptz ELSE next_try END
+WHERE workspace_id = $6 AND connection_id = $7 AND ending_since IS NOT NULL AND left_code IS NULL
+`
+
+type KeptEndRefusedParams struct {
+	Now          time.Time
+	Op           string
+	Item         string
+	Code         string
+	NextTry      time.Time
+	WorkspaceID  string
+	ConnectionID string
+}
+
+// As KeptEndWaits, when the live check refused the ending of one item: that one also gets the code and its next try. One
+// statement, so that the refusal never counts as a try at the service, whatever ends the gateway.
+func (q *Queries) KeptEndRefused(ctx context.Context, arg KeptEndRefusedParams) error {
+	_, err := q.db.Exec(ctx, keptEndRefused,
+		arg.Now,
+		arg.Op,
+		arg.Item,
+		arg.Code,
+		arg.NextTry,
+		arg.WorkspaceID,
+		arg.ConnectionID,
 	)
 	return err
 }

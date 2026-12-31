@@ -4126,6 +4126,7 @@ const (
 	WatchPausedReasonPolicy        WatchPausedReason = "policy"
 	WatchPausedReasonRevoked       WatchPausedReason = "revoked"
 	WatchPausedReasonSourceFailing WatchPausedReason = "source_failing"
+	WatchPausedReasonStopped       WatchPausedReason = "stopped"
 	WatchPausedReasonUser          WatchPausedReason = "user"
 )
 
@@ -4143,6 +4144,8 @@ func (e WatchPausedReason) Valid() bool {
 	case WatchPausedReasonRevoked:
 		return true
 	case WatchPausedReasonSourceFailing:
+		return true
+	case WatchPausedReasonStopped:
 		return true
 	case WatchPausedReasonUser:
 		return true
@@ -9107,7 +9110,7 @@ type Watch struct {
 	// Owner The owner principal.
 	Owner string `json:"owner"`
 
-	// PausedReason Why it is paused (a code, never values).
+	// PausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
 	PausedReason *WatchPausedReason `json:"paused_reason,omitempty"`
 
 	// SourceReason The broker's code for a degraded or failing source (retry_after, unauthorized, …); never content.
@@ -9117,7 +9120,7 @@ type Watch struct {
 	Subscription string             `json:"subscription"`
 }
 
-// WatchPausedReason Why it is paused (a code, never values).
+// WatchPausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
 type WatchPausedReason string
 
 // WatchSourceStatus defines model for Watch.SourceStatus.

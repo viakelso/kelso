@@ -46,13 +46,13 @@ func (s *Watches) Reevaluate(ctx context.Context, wsp core.WorkspaceID, pv [32]b
 // reevaluate also returns how long until a watch whose evaluation failed may be tried again, 0 when none waits.
 func (s *Watches) reevaluate(ctx context.Context, wsp core.WorkspaceID, hash []byte) (paused int, wait time.Duration, err error) {
 	after := ""
-	may, merr := s.cfg.MayUse.Allows(ctx, wsp)
+	epoch, may, merr := s.cfg.InUse.Now(ctx, wsp)
 	errs := []error{merr}
 	for {
 		var rows []store.Watch
 		if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
 			rows, err = q.WatchesForReevaluation(ctx, store.WatchesForReevaluationParams{WorkspaceID: string(wsp), After: after,
-				Resume: may, Hash: hash, Lim: reevalPage})
+				Resume: may, Epoch: epoch, Hash: hash, Lim: reevalPage})
 			return err
 		}); err != nil {
 			return paused, 0, err
@@ -117,6 +117,7 @@ func ownerPrincipal(r store.Watch) (core.Principal, error) {
 		p.ID == "" || len(p.Chain.IDs) == 0 || string(p.Chain.IDs[0]) != r.RootPrincipalID {
 		return core.Principal{}, kelso.New(problem.Internal, "watch principal")
 	}
+	p.ManagedEpoch = r.ManagedEpoch
 	return p, nil
 }
 
@@ -230,26 +231,38 @@ func (s *Watches) allowedFor(ctx context.Context, p core.Principal, r store.Watc
 	return pl.decision.Outcome == core.OutcomeAllow, pl, nil
 }
 
-// internalOnly keeps internal errors and drops the others (a refusal of the evaluation).
+// internalOnly keeps internal errors and drops a refusal of the evaluation. A refusal of the live check, also one that couldn't
+// be made, says nothing about the policy and is kept too: the next round asks again, or finds the stop (Enforce).
 func internalOnly(err error) error {
-	if c := kelso.CodeOf(err); c != "" && c != problem.Internal {
-		return nil
+	var ke *kelso.Error
+	if !errors.As(err, &ke) {
+		return err
 	}
-	return err
+	switch ke.Code {
+	case problem.Internal, problem.CheckUnavailable, problem.AppStopped, problem.WorkspaceSuspended, problem.WorkspaceDeleting:
+		return err
+	case problem.Conflict:
+		if ke.Detail == core.StoppedSince {
+			return err
+		}
+	}
+	return nil
 }
 
 // Enforce pauses what the owner's standing no longer allows, outside policy: watches on a disabled or removed
 // connection (reason connection), watches whose owner's token family is revoked, gone or past its absolute end
 // (reason revoked; an idle expiry doesn't pause: a new login of the same owner reads the same queue), watches
 // whose root user is no longer an active member or whose family lost the events:watch scope (reason membership),
-// and watches on a source that has been failing for SourceFailingGrace (reason source_failing). It returns how
-// many it paused.
+// watches on a source that has been failing for SourceFailingGrace (reason source_failing), and watches made or last
+// resumed before the workspace's last stop (reason stopped): those get nothing already, and without the pause nobody
+// would see it. It returns how many it paused.
 func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	type pauseSet struct {
 		ids    []string
 		reason core.WatchPauseReason
 	}
 	var sets []pauseSet
+	stops, _, merr := s.cfg.InUse.Now(ctx, wsp) // the number holds also while the workspace may not be used
 	if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		con, err := q.WatchesOnInactiveConnections(ctx, string(wsp))
 		if err != nil {
@@ -269,19 +282,27 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 		}
 		sets = []pauseSet{{con, core.PauseConnection}, {rev, core.PauseRevoked}, {mem, core.PauseMembership},
 			{fail, core.PauseSourceFailing}}
+		if merr == nil {
+			old, err := q.WatchesFromBeforeAStop(ctx, string(wsp), stops)
+			if err != nil {
+				return err
+			}
+			sets = append(sets, pauseSet{old, core.PauseStopped})
+		}
 		return nil
 	}); err != nil {
 		return 0, err
 	}
 	n := 0
-	var errs []error
+	errs := []error{merr}
 	for _, set := range sets {
 		for _, id := range set.ids {
 			var row store.Watch
 			done := false
 			err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 				rows, err := q.WatchGetForUpdate(ctx, string(wsp), id)
-				if err != nil || len(rows) == 0 || rows[0].Status != string(core.WatchActive) {
+				if err != nil || len(rows) == 0 || rows[0].Status != string(core.WatchActive) ||
+					set.reason == core.PauseStopped && rows[0].ManagedEpoch >= stops { // resumed meanwhile
 					return err
 				}
 				row, done = rows[0], true
@@ -303,16 +324,18 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 	return n, errors.Join(errs...)
 }
 
-// Round keeps one workspace's watches in line: it evaluates every watch whose stored policy version isn't the active one,
-// and runs Enforce. It returns how long until a watch whose evaluation failed is tried again, 0 when none waits. Policy
-// activations, token revocations, membership and connection changes don't call the watch service: the gateway's background
-// work runs Round within EnforceInterval of each.
+// Round keeps one workspace's watches in line: it runs Enforce, and evaluates every watch whose stored policy version
+// isn't the active one. Enforce comes first, because for a watch from before a stop the evaluation would blame the policy, and
+// again after it, because a policy may have taken up a watch that something else keeps paused. It returns how long until a
+// watch whose evaluation failed is tried again, 0 when none waits. Policy activations, token revocations, membership and
+// connection changes don't call the watch service: the gateway's background work runs Round within EnforceInterval of each.
 func (s *Watches) Round(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+	_, eerr := s.Enforce(ctx, wsp)
 	hash, err := s.activeHash(ctx, wsp)
 	if err != nil {
-		return 0, err
+		return 0, errors.Join(eerr, err)
 	}
 	_, wait, err := s.reevaluate(ctx, wsp, hash)
-	_, eerr := s.Enforce(ctx, wsp)
-	return wait, errors.Join(err, eerr)
+	_, again := s.Enforce(ctx, wsp)
+	return wait, errors.Join(eerr, err, again)
 }

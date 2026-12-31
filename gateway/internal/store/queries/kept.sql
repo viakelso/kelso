@@ -81,6 +81,14 @@ WHERE workspace_id = @workspace_id AND connection_id = ANY(@connection_ids::text
 UPDATE kept_items SET ending_since = @now::timestamptz, attempts = 0
 WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND ending_since IS NOT NULL AND left_code IS NULL;
 
+-- name: KeptEndRefused :exec
+-- As KeptEndWaits, when the live check refused the ending of one item: that one also gets the code and its next try. One
+-- statement, so that the refusal never counts as a try at the service, whatever ends the gateway.
+UPDATE kept_items SET ending_since = @now::timestamptz, attempts = 0,
+    last_error = CASE WHEN op = @op::text AND item = @item::text THEN @code::text ELSE last_error END,
+    next_try = CASE WHEN op = @op::text AND item = @item::text THEN @next_try::timestamptz ELSE next_try END
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND ending_since IS NOT NULL AND left_code IS NULL;
+
 -- name: KeptEnding :many
 -- The connections that end (ConnectionsEnding) and still have items: to end, or given up and to be told of. An item a call
 -- or a renewal recorded after its connection had ended counts too, though nothing marked it.
@@ -129,3 +137,7 @@ JOIN users u ON u.workspace_id = b.workspace_id AND u.id = b.user_id
 WHERE b.workspace_id = @workspace_id AND r.name IN ('owner', 'admin') AND b.scope = 'workspace' AND u.status = 'active'
   AND NOT EXISTS (SELECT 1 FROM root) AND NOT EXISTS (SELECT 1 FROM owner)
 ORDER BY 1;
+
+-- name: KeptCount :one
+-- The items kelso renews, without those of a connection that ends.
+SELECT count(*) FROM kept_items WHERE workspace_id = @workspace_id AND ending_since IS NULL AND left_code IS NULL;

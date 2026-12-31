@@ -272,6 +272,22 @@ func TestStore(t *testing.T) {
 	if got = next(); !got["QLATER"].EndingSince.Equal(now.Add(time.Hour)) {
 		t.Fatalf("after waiting for the broker: %+v", got)
 	}
+	if err := s.Failed(ctx, w, got["QLATER"], "transient", now.Add(time.Hour), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EndRefused(ctx, w, got["QLATER"], "app_stopped", now.Add(2*time.Hour), now.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	was := got["QCLAIMED"]
+	got = next()
+	later, claimed := got["QLATER"], got["QCLAIMED"]
+	if later.Attempts != 0 || later.LastError == nil || *later.LastError != "app_stopped" || !later.NextTry.Equal(now.Add(3*time.Hour)) ||
+		!later.EndingSince.Equal(now.Add(2*time.Hour)) {
+		t.Fatalf("after a refusal: %+v", later)
+	}
+	if claimed.LastError != nil || !claimed.NextTry.Equal(was.NextTry) || !claimed.EndingSince.Equal(now.Add(2*time.Hour)) {
+		t.Fatalf("another item of the connection: %+v", claimed)
+	}
 	want := []core.ConnectionID{core.ConnectionID(cons[0]), end[0]}
 	slices.Sort(want)
 	if cs, err := s.Ending(ctx, w); err != nil || !slices.Equal(cs, want) {

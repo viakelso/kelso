@@ -99,24 +99,43 @@ A key belongs to the principal that used it, so the lookup takes the user's kels
 with that user's own tokens. An agent's keys are its own. For an id the workspace never had the answer is `not_found`,
 not `user_unknown`, so that a wrong id never looks like the end of an access.
 
-**The check also runs before every grant is signed,** with the class of that grant. Today every path that signs a grant
-gets its signer from one place, so queued work, approved calls and an agent's child tokens can't go round it.
+**The check also runs before every grant is signed,** with the class of that grant. Every path that signs a grant gets its
+signer from one place, and the signer asks at each signature, so queued work, approved calls and an agent's child tokens
+can't go round it. A run that needs several grants can be stopped between two of them. It then ends with the check's
+refusal, and says that it broke off if a part of it was sent before. If the answer to a write never came and the stop
+comes before kelso could look what became of it, the outcome stays `unknown_outcome`: a stop says nothing about it.
+
+**What it costs.** The check reads both sides of the database, in two short transactions, before each signature, in every
+workspace but the install's own. That holds for ordinary workspaces too: a record lost on one side must not turn a managed
+workspace into an ordinary one, so neither side alone can say that there is nothing to ask. A page of twenty requests asks
+twenty times.
 
 Watches need one more step. A broker polls a source on its own until the source expires (24 hours unless renewed,
 [23](23-events-and-watches.md#source-records)). So suspending, stopping or lowering the ceiling also releases the
 sources no longer allowed. A broker that is offline then can go on polling until they expire. What it polls is dropped
-at the gateway.
+at the gateway: it takes the batch, so that the broker doesn't send it again, and queues it for nobody. When the check can't
+be made, the gateway doesn't take the batch, and the broker sends it again later. A batch that was being screened when the
+stop came is dropped too, also if its watch was resumed before the screening was done: resuming begins new work. The
+subscription then gets a gap.
 
 `kelso-gateway admin managing-apps stop --app <app>` ends all of an app's access from the next check on. **The boundary is
-the signing of a grant:** after the stop none is signed. One signed just before may still run until it ends, at most 60
-seconds, also when the broker holds it back for a rate limit. A request already sent to a service can't be recalled; it
-finishes and its outcome is recorded.
+the check before a signature:** a check that begins after the stop refuses. A signature whose check had begun when the stop
+took effect counts as made before it. Such a grant may still run until it ends, at most 60 seconds after the stop and 30 more
+that the broker allows for clocks that differ, also when the broker holds it back for a rate limit. Its end is set before the
+check begins, so a gateway that pauses between the check and the signature doesn't make it last longer. A request already
+sent to a service can't be recalled; it finishes and its outcome is recorded.
 
 **A stop has a number,** which only grows. It is raised in the transaction of the stop, and a start leaves it. What waits
 or goes on by itself (an approval and its call, a watch, a source, an event stream, a transfer) carries the number under
 which it was begun, or last resumed by the product, and the check refuses it when that is older than the last stop,
-whether or not kelso has cleaned up yet. So nothing approved before a stop runs after the next start. A **token** given
-out before the stop works again after the start: the stop is the operator's emergency brake, not the retirement of a key.
+whether or not kelso has cleaned up yet. kelso's own work has no token but carries the number too: looking up an author's
+rights for a batch of events, deleting a kept item. Only the renewal of a scheduled draft
+([below](#background-work-while-suspended)) doesn't ask for it.
+
+So nothing approved before a stop runs after the next start, a run in hand signs nothing more, and a watch from before the
+stop gets no events and no longer holds its source until it is resumed. The next round pauses it with the reason `stopped`
+and a `watch.paused` event, so that the product sees what it has to resume. A **token** given out before the stop works
+again after the start: the stop is the operator's emergency brake, not the retirement of a key.
 
 Suspending and resuming a workspace has such a number too, and so has every change that takes something out of the ceiling.
 A late clean-up touches only what is older than the number it was written for.
@@ -130,8 +149,17 @@ error counts as no.
 |---|---|
 | goes on, as cleaning up | removing what has ended, pausing watches, taking sources back from their brokers, telling brokers which connections to disable, signing out devices without a live sign-in |
 | goes on, because it uses nothing | the audit log with its checkpoints, the care of the keys (rotation, moving data to a new key), and working out and reporting the state of connections |
-| rests | proposing and renewing sources, resuming watches, renewing kept items or deleting them at their service, notifications |
+| goes on, as the one exception | renewing a scheduled draft that kelso keeps |
+| rests | proposing and renewing sources, resuming watches, deleting kept items at their service, notifications |
 
+- **A scheduled draft is still moved on** ([09](09-connectors.md#items-kelso-keeps-alive)), because one that isn't posts by
+  itself. That holds during a stop, a suspension and the time in which a deletion can be undone, under a lowered ceiling and
+  after a key was retired, but only for a draft that was recorded before and with its recorded input. kelso does it in its
+  own name, and the audit log says so. `managing-apps stop` says how many drafts are kept. If a renewal fails meanwhile,
+  nobody in the workspace is told; the gateway's log has an error with the time at which the draft would post. The same goes
+  for a draft that somebody moved to an earlier time in the service, which kelso then lets go. Where the
+  check can't be made, or the workspace is being removed for good, nothing is renewed. That is decided first and by itself:
+  a stop doesn't hide it, though a refused request names the stop.
 - **Notifications** aren't kept for later. What waits may reach its own end meanwhile, and after resuming a person gets one
   message about what is still open, not one for each that was missed.
 - **Drafts of a removed connection** ([09](09-connectors.md#items-kelso-keeps-alive)) are deleted once the workspace may be

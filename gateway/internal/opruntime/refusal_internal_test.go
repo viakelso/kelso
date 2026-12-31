@@ -10,6 +10,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // A rate group's refusal carries the broker's wait (retry_after_ms) as rate_limited's retry delay, rounded by the
@@ -103,5 +104,16 @@ func TestSentNothing(t *testing.T) {
 	}
 	if sentNothing(nil, false) {
 		t.Error("no answer")
+	}
+}
+
+// A read changes nothing, so a refusal in the middle of one stays what it is.
+func TestALossSaysNothingOfARead(t *testing.T) {
+	refusal := kelso.New(problem.AppStopped, "")
+	for kind, want := range map[string]problem.Code{manifest.KindRead: problem.AppStopped, manifest.KindWrite: problem.UnknownOutcome} {
+		c := &runCtx{lost: true, op: manifest.Op{Kind: kind}}
+		if err := c.afterLoss(refusal, refusal); kelso.CodeOf(err) != want {
+			t.Errorf("%s: %v, want %s", kind, err, want)
+		}
 	}
 }

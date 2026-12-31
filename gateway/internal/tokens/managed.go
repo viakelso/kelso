@@ -8,6 +8,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
 )
 
 // lateRefusal is a lineage that is whole but may not be used now: its root user is disabled, or the live check of a managed
@@ -66,4 +67,49 @@ func faultOAuth(st core.Standing, err error, proven bool) error {
 func oauthFault(err error) bool {
 	var oe *core.OAuthError
 	return errors.As(err, &oe) && oe.Code == "server_error"
+}
+
+// MaySign is the live check right before a grant is signed for p (37 The live check). It asks again what the request was
+// checked for when it came: a run can last for minutes and sign many grants. Work that began before a stop isn't taken up
+// after the start: p carries the number of stops it began under, also where it has no token (kelso's own work, which without
+// a number counts as begun before the first stop). Never call it for the home workspace, which no app runs, nor in a
+// transaction.
+//
+// The number of stops is read first, on its own: no transaction spans both sides of the database. A stop that commits after that
+// read may let this one signature through; its grant still ends in time, because the caller sets the grant's end before it
+// asks.
+//
+// A renewal of an item kelso keeps (core.IsRenewal) goes on while the workspace rests (core.Standing.CheckRenewal), whoever
+// asked for the item.
+func (s *Service) MaySign(ctx context.Context, p core.Principal) error {
+	st := s.standing(ctx, p.Workspace)
+	renewal := core.IsRenewal(ctx)
+	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		if !renewal && p.Family != "" && (st.App != "" || st.Refusal != nil) {
+			_, err := s.loadLineage(ctx, q, p.Workspace, string(p.Family), st)
+			return err
+		}
+		r, err := q.GetManagedSide(ctx, string(p.Workspace))
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		side := core.ManagedSide{App: core.AppID(r.Manager), History: r.History, NoToken: true}
+		var refusal *kelso.Error
+		if renewal {
+			refusal = st.CheckRenewal(side)
+		} else {
+			_, refusal = st.Check(side)
+		}
+		if refusal != nil {
+			return refusal
+		}
+		return nil
+	})
+	if err != nil {
+		return st.Fault(asKelso(err), true)
+	}
+	if !renewal && p.ManagedEpoch != st.Epoch {
+		return kelso.New(problem.Conflict, core.StoppedSince)
+	}
+	return nil
 }
