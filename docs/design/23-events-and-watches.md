@@ -85,7 +85,9 @@ A watch is created through the API (`POST /v1/watches`) by an app acting for a u
   a policy version is activated, every active watch is re-evaluated; one that no longer gets `allow` is paused with a
   `watch.paused` event to its subscribers. Each watch stores the policy version it was last evaluated under, and
   the gateway evaluates every watch whose stored version isn't the active one, so a watch created or changed while
-  an activation is being applied is evaluated too. A watch that can't be evaluated (its owner can't be rebuilt, or
+  an activation is being applied is evaluated too. In a
+  [managed workspace](37-managed-workspaces.md#policy-within-the-ceiling) a changed ceiling counts like a new policy
+  version. A watch that can't be evaluated (its owner can't be rebuilt, or
   evaluation keeps failing) is paused: enforcement fails closed.
 - **Ownership and visibility.** A watch belongs to its owner principal and its act chain, like a token. Revoking the
   owner's token family ([the end of its access](05-identity-and-tokens.md#the-clock) revokes it too; a family that ended alone for lack

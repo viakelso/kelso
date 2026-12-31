@@ -197,12 +197,12 @@ func TestALimitNamesItsLayer(t *testing.T) {
 		t.Errorf("ceiling: %+v %q", p.DecidedBy, line(p))
 	}
 	for want, e := range map[string]*kelso.Error{
-		"you set this yourself":      {Code: problem.PolicyDenied, Layer: kelso.LayerConnection, Caller: true},
+		"Ask the user.":              {Code: problem.PolicyDenied, Layer: kelso.LayerConnection, Caller: true},
 		"a new work session":         {Code: problem.TaintDenied, Detail: "taint.opaque_write", Rule: "taint.opaque_write", Layer: kelso.LayerProtection},
 		"Write the path without":     {Code: problem.PolicyDenied, Detail: "hard.http_path", Rule: "hard.http_path"},
 		"The connection is disabled": {Code: problem.SourceForbidden, Detail: "connection disabled"},
 	} {
-		if l := line(problemOf(e)); !strings.Contains(l, want) || strings.Contains(l, "The service refused") {
+		if l := line(problemOf(e)); !strings.Contains(l, want) || strings.Contains(l, "The service refused") || strings.Contains(l, "you set") {
 			t.Errorf("%q, want %q", l, want)
 		}
 	}

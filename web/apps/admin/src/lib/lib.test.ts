@@ -85,6 +85,8 @@ describe("errors", () => {
     expect(describeError(e)).toBe("A connection with this label exists.");
     const bare = new ApiError(409, { type: "about:blank", title: "Conflict", status: 409, code: "conflict" } as Schemas["Problem"]);
     expect(describeError(bare)).toBe("Someone changed this in the meantime. Reload and try again.");
+    const race = new ApiError(409, { type: "about:blank", title: "Conflict", status: 409, code: "conflict", detail: "If-Match does not match the active policy version" } as Schemas["Problem"]);
+    expect(describeError(race)).toBe("Someone changed this in the meantime. Reload and try again.");
   });
 
   it("says what a transient failure with a detail waits for", () => {

@@ -162,14 +162,12 @@ func (a *renameAdmin) RenameConnection(ctx context.Context, req gen.RenameConnec
 		return nil, errors.New("no such connection")
 	}
 	e := core.PolicyExpectedFrom(ctx) // as policy.Store keeps it
-	if act, _ := a.c.pstore.Active(ctx, a.c.wsp); e != nil && act.ETag != e.ETag {
+	act, _ := a.c.pstore.Active(ctx, a.c.wsp)
+	if e != nil && act.ETag != e.ETag {
 		return nil, kelso.New(problem.Conflict, "If-Match does not match the active policy version")
 	}
 	a.label = req.Body.Label
-	v := a.c.activate("connection: " + a.label)
-	if e != nil {
-		e.ETag = v.ETag
-	}
+	core.PolicyWritten(ctx, act.ETag, a.c.activate("connection: "+a.label))
 	if a.renamed != nil {
 		a.renamed()
 	}

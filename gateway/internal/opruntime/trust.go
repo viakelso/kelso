@@ -38,7 +38,7 @@ func (r *Runtime) IntakeAuthorPush(ctx context.Context, wsp core.WorkspaceID, sr
 	}
 	root := core.PrincipalID(src.Root)
 	p := core.Principal{Workspace: wsp, ID: root, Kind: root.Kind(), Chain: core.Chain{IDs: []core.PrincipalID{root}},
-		ManagedEpoch: src.ManagedEpoch, ActsFor: src.Consumer}
+		ManagedEpoch: src.Begun.Stops, ManagedNarrowings: src.Begun.Narrowings, ActsFor: src.Consumer}
 	return r.authorPush(ctx, p, &src, con, opID, version, container, author)
 }
 

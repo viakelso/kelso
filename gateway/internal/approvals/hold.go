@@ -244,8 +244,8 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 			if err != nil {
 				return internal("decode", err)
 			}
-			// One from before a stop never runs (redecide), so nothing joins it.
-			if cand.row.ManagedEpoch != d.Principal.ManagedEpoch || !joinable(cand, sess, rc, spec, quorum) {
+			// One from before a stop or a lower ceiling never runs (redecide), so nothing joins it.
+			if code, _ := cand.outdated(d.Principal); code != "" || !joinable(cand, sess, rc, spec, quorum) {
 				continue
 			}
 			if !cand.joinedBy(chain) {

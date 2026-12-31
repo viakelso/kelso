@@ -111,7 +111,8 @@ func choices(cs []Choice) string {
 // write that is done in part.
 const checkFirst = "The service may have received the request: if it was a write, check its effect before calling again."
 
-// heldBack says whose limit refused a call and who can change it, for the agent to pass on.
+// heldBack says whose limit refused a call and who can change it, for the agent to pass on. An agent reads it, also where the
+// caller is the owner of the connection, so it never says "you".
 func heldBack(d *DecidedBy) string {
 	if d != nil {
 		switch kelso.Layer(d.Layer) {
@@ -130,9 +131,6 @@ func heldBack(d *DecidedBy) string {
 			}
 			return s + "."
 		case kelso.LayerConnection:
-			if d.Caller {
-				return "Don't retry; you set this yourself, on the connection, and can change it there."
-			}
 			return "Don't retry; the connection's owner set this for it and can change it there. Ask the user."
 		case kelso.LayerWorkspace:
 			return "Don't retry; the workspace's permissions refuse it, and an admin can change them. Ask the user whether this should be allowed."
@@ -175,7 +173,7 @@ func line(p Problem) string {
 		s = with("This agent's token lacks a scope") + ". Ask the user to grant it; don't retry."
 	case problem.LevelRequired:
 		s = with("This call needs a higher access level") + ". Ask the user; don't retry."
-	case problem.PolicyDenied, problem.FloorDenied, problem.TaintDenied, problem.NoEligibleApprover:
+	case problem.PolicyDenied, problem.FloorDenied, problem.TaintDenied, problem.CeilingDenied, problem.NoEligibleApprover:
 		s = with(p.Title) + ". " + heldBack(p.DecidedBy)
 		if strings.HasPrefix(d, "hard.http_path") {
 			s = with(p.Title) + ". Write the path without empty, . or .. segments, backslashes or encoded separators, and call again."

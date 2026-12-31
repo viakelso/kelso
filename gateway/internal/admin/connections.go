@@ -79,14 +79,24 @@ func apiCeiling(raw json.RawMessage) *gen.Ceiling {
 	return &c
 }
 
-// presetCeiling is what a new connection asks for when the admin gives no ceiling: what its permission shortcut can
-// use, which is everything unless it is read-only (none: the workspace's settings, which may allow writes, requests
-// kelso doesn't recognise and the service's own tools). The broker clips it to its creation cap, read-only unless its
-// host raised it.
-func presetCeiling(shortcut string) brokerlocal.Ceiling {
+// presetCeiling is what a new connection asks for when the admin gives no ceiling: everything the service has, unless its
+// permission shortcut is read-only (none: the workspace's settings, which may allow writes, requests kelso doesn't
+// recognise, the service's own tools and uploads). The broker clips it to its creation cap, read-only unless its host
+// raised it.
+func presetCeiling(shortcut string, m *manifest.Manifest) brokerlocal.Ceiling {
 	c := brokerlocal.DefaultCreationCap()
-	if shortcut != "read-only" {
-		c.Access, c.Raw, c.MCP = brokerlocal.AccessReadWrite, brokerlocal.TierAllow, brokerlocal.TierAllow
+	if shortcut == "read-only" {
+		return c
+	}
+	c.Access = brokerlocal.AccessReadWrite
+	if m.Raw != nil || m.GraphQL != nil {
+		c.Raw = brokerlocal.TierAllow
+	}
+	if m.MCP != nil {
+		c.MCP = brokerlocal.TierAllow
+	}
+	if slices.ContainsFunc(m.Ops, manifest.IsUpload) {
+		c.Files = brokerlocal.TierAllow
 	}
 	return c
 }
@@ -202,6 +212,16 @@ func (a *Admin) ownMCPSlot(c store.Connection) string {
 	return ""
 }
 
+// ceilingFileCommand sets the whole ceiling of connection id on its broker's host, from a file.
+func ceilingFileCommand(id string) string {
+	return "kelso-broker ceiling apply --connection " + id + " --file FILE"
+}
+
+// allowChangesCommand opens connection id for changes on its broker's host. It needs no input.
+func allowChangesCommand(id string) string {
+	return "kelso-broker ceiling apply --connection " + id + " --allow-changes"
+}
+
 func (a *Admin) connectionView(c store.Connection) gen.Connection {
 	v := gen.Connection{
 		Id: c.ID, Label: c.Label, Connector: c.Connector, ConnectorMajor: int(c.ConnectorMajor), BrokerGroup: optional(c.BrokerGroupID),
@@ -210,7 +230,7 @@ func (a *Admin) connectionView(c store.Connection) gen.Connection {
 		AccountId: c.AccountID, AccountLabel: displayLine(c.AccountLabel),
 		AccountKind: (*gen.ConnectionAccountKind)(c.AccountKind), AccountContext: displayLine(c.AccountContext), AppClientId: c.AppClientID, Env: c.Env, PresetHint: c.PresetHint,
 		RequestedCeiling: apiCeiling(c.RequestedCeiling), StoredCeiling: apiCeiling(c.StoredCeiling),
-		LocalCeilingCommand:    ptr("kelso-broker ceiling apply --connection " + c.ID),
+		LocalCeilingCommand:    ptr(allowChangesCommand(c.ID)),
 		LocalCredentialCommand: ptr("kelso-broker credential set --connection " + c.ID + " --slot {slot}"),
 		LocalDeleteCommand:     ptr(localDeleteCommand(c.ID)),
 		LocalEnableCommand:     ptr("kelso-broker connection enable " + c.ID),
@@ -1421,8 +1441,13 @@ func (a *Admin) NarrowConnectionCeiling(ctx context.Context, req gen.NarrowConne
 		return nil, err
 	}
 	if ok, field := brokerlocal.CeilingNarrowing(rec.Ceiling, next); !ok {
+		how := "widening is local. To open less, set the ceiling from a file with --file FILE instead; this opens changes, file " +
+			"uploads, requests kelso doesn't recognise and the service's own tools together: " + allowChangesCommand(c.ID)
+		if !slices.Contains([]string{"access", "raw", "mcp", "files"}, field) { // the flag opens only these
+			how = "widening is local: " + ceilingFileCommand(c.ID)
+		}
 		return nil, &kelso.Error{Code: problem.InvalidInput, Refusal: brokerlocal.CodeWideningRequiresLocal,
-			Detail: "ceiling." + field + " widens; widening is local: kelso-broker ceiling apply --connection " + c.ID}
+			Detail: "ceiling." + field + " widens; " + how}
 	}
 	// file_hosts are local only and not in the API's ceiling: a narrowing keeps those the broker holds.
 	next.FileHosts = rec.Ceiling.FileHosts

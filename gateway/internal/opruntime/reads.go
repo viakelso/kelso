@@ -697,7 +697,7 @@ func (rd *reader) ownAllowed(ctx context.Context, p core.Principal, ro manifest.
 
 func (rd *reader) ownRead(ctx context.Context, p core.Principal, ro manifest.Op) error {
 	if !p.HasScope(core.ScopeOpsRead) {
-		return rd.refuse(ctx, &ro, reasonScope, kelso.New(problem.InsufficientScope, core.ScopeOpsRead))
+		return rd.refuse(ctx, &ro, reasonScope, core.MissingScope(p, core.ScopeOpsRead))
 	}
 	if !tokens.OpAllowed(p.Constraints, ro.ID, ro.Version) {
 		return rd.refuse(ctx, &ro, reasonConstraint, kelso.New(problem.NotFound, "op"))

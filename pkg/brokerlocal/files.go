@@ -186,6 +186,18 @@ func WithinCap(limit, c Ceiling) bool {
 	return ok
 }
 
+// WiderThanCap reports whether ceiling c allows more than the creation cap limit in any field. Only what c allows counts: how
+// its ops are written and root_principals the cap doesn't restrict don't. Downloads without max_file_bytes (absent files is
+// read) are compared at the size in effect, at most manifestMax: otherwise every connection added locally with the default
+// ceiling would be wider than the join cap's 25 MiB however small the manifest's size.
+func WiderThanCap(limit, c Ceiling, manifestMax uint64) bool {
+	if c.MaxFileBytes == nil && FilesAllowRead(c) {
+		n := EffectiveFileBytes(c, manifestMax)
+		c.MaxFileBytes = &n
+	}
+	return !WithinCap(limit, c)
+}
+
 // sameFiles reports whether two ceilings' file fields are identical (absent differs from any value).
 func sameFiles(a, b Ceiling) bool {
 	if a.Files != b.Files || (a.MaxFileBytes == nil) != (b.MaxFileBytes == nil) ||

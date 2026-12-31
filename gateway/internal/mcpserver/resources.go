@@ -56,7 +56,7 @@ func (sess *session) readFile(ctx context.Context, uri string) (mcp.Result, erro
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
 	if !sess.p.HasScope(core.ScopeOpsRead) {
-		return nil, sess.rpcError(ctx, kelso.New(problem.InsufficientScope, core.ScopeOpsRead))
+		return nil, sess.rpcError(ctx, core.MissingScope(sess.p, core.ScopeOpsRead))
 	}
 	b, err := sess.s.cfg.Files.Blob(ctx, sess.p, id, MaxFileBlob)
 	if err != nil {

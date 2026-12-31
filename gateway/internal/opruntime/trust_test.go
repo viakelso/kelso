@@ -138,7 +138,7 @@ func TestAuthorPushFailsClosed(t *testing.T) {
 // source.
 func TestIntakeAuthorPush(t *testing.T) {
 	ctx := context.Background()
-	src := core.IntakeSource{ID: "src_1", Root: "usr_src", Broker: "brk_src", Consumer: "app_1", ManagedEpoch: 3}
+	src := core.IntakeSource{ID: "src_1", Root: "usr_src", Broker: "brk_src", Consumer: "app_1", Begun: core.Begun{Stops: 3, Narrowings: 2}}
 	refusing, signsFor = &refusal{after: 1000}, nil // only to see who a grant is signed for
 	t.Cleanup(func() { refusing = nil })
 	e := newReadEnv(t, readOpts{answerFn: permAnswer(200, "maintain"), authorize: func(string, int, json.RawMessage) error {
@@ -152,8 +152,8 @@ func TestIntakeAuthorPush(t *testing.T) {
 	if a := e.authorizedReads(); len(a) != 0 {
 		t.Fatalf("policy asked: %v", a)
 	}
-	// It has no token, so the number of stops the batch began under is all that ties it to the time before a stop.
-	if len(signsFor) != 1 || signsFor[0].Workspace != "wsp_t" || signsFor[0].ManagedEpoch != 3 {
+	// It has no token, so the numbers the batch began under are all that ties it to the time before a stop or a lowered ceiling.
+	if len(signsFor) != 1 || signsFor[0].Workspace != "wsp_t" || signsFor[0].ManagedEpoch != 3 || signsFor[0].ManagedNarrowings != 2 {
 		t.Fatalf("signed for %+v", signsFor)
 	}
 	s := e.sent(t)

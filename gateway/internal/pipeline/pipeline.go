@@ -477,7 +477,7 @@ func (r *run) call1to6(ctx context.Context, req CallRequest) (*CallResponse, err
 		return nil, kelso.New(problem.Unauthenticated, "")
 	}
 	if !r.pr.HasScope(core.ScopeOpsRead) && !r.pr.HasScope(core.ScopeOpsWrite) {
-		return nil, kelso.New(problem.InsufficientScope, core.ScopeOpsRead)
+		return nil, core.MissingScope(r.pr, core.ScopeOpsRead)
 	}
 	// 2. Resolve.
 	r.enter(StepResolve)
@@ -499,7 +499,7 @@ func (r *run) call1to6(ctx context.Context, req CallRequest) (*CallResponse, err
 		scope = core.ScopeOpsRead
 	}
 	if !r.pr.HasScope(scope) {
-		return nil, kelso.New(problem.InsufficientScope, scope)
+		return nil, core.MissingScope(r.pr, scope)
 	}
 	if len(r.input) == 0 {
 		r.input = json.RawMessage("{}")

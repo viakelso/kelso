@@ -723,8 +723,14 @@ both per connection and **unique per broker**:
   has none. Settings applied in between, even the same ones, are the operator's last word: then nothing more opens,
   whatever another join does meanwhile. `kelso-broker settings apply` sets any of them later. A join without the flag
   leaves the cap as it is. `pool setup` refuses the flag: each store of a pool has its own settings. A cap holds for
-  connections made after it: ceilings and locks that exist don't change. For a new connection that isn't read-only the
-  gateway proposes the first three, so the cap decides; it doesn't ask for uploads yet.
+  connections made after it: ceilings and locks that exist don't change. For a new connection whose shortcut isn't
+  `read-only` the gateway proposes all four, each only where the connector has it, so the cap decides. The gateway keeps
+  the proposal beside the ceiling the broker stored, and the connection's page names what is closed, with the command
+  for it once an account is connected (before that the wider connection would take its first account on the host only,
+  [Local connections and the gateway](#local-connections-and-the-gateway)). Where the settings allow no changes it says that
+  nothing needs opening. The command is `kelso-broker ceiling apply --connection <id> --allow-changes`. It opens a connection as the join's flag does the
+  cap; the ceiling's other fields stay. Uploads need a concurrency of 2. If files were off, the size comes from the cap
+  ([25](25-files.md#broker-local-state-downloads-are-reads)). A lock holds against it as against any widening.
 
 Together, a compromised gateway can't widen what an already connected account may do. It can still connect a **new**
 account up to the cap, which needs the user to complete a consent flow for an account no connection holds yet.
