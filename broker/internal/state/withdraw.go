@@ -85,9 +85,9 @@ func slotsOf(tx *store.Tx, r brokerlocal.ConnectionRecord) []string {
 // Withdrawal is what WithdrawConsent did.
 type Withdrawal struct {
 	UpTo uint64 // every consent up to this number, which the same withdrawal needs again after a restore
-	// Newer says that the consumer agreed again after that number, so its newer consent still holds.
+	// Newer says that the slot has a credential that the withdrawal doesn't refuse the consumer: it agreed again after that number.
 	Newer bool
-	Had   bool // the credential had a consent of the consumer
+	Had   bool // the credential has a consent of the consumer, withdrawn or not
 	// Unreadable says that the credential doesn't open, so neither of these is known. The withdrawal holds all the same.
 	Unreadable bool
 	PasteEnds  bool // entering a token ends it, not only a sign-in
@@ -95,19 +95,44 @@ type Withdrawal struct {
 
 // WithdrawConsent withdraws a consumer's consent to the credential of a slot as the local operator, up to a number or, for 0,
 // every one given so far. That includes those of sign-ins and tokens under way. Only a later act of the consumer ends it.
+// The answer is read after the withdrawal is stored, so that it is true of whatever credential the slot has by then.
 func (s *State) WithdrawConsent(ctx context.Context, con, slot string, whose store.Consumer, upTo uint64) (Withdrawal, error) {
 	managed := s.st.TakesOrders()
 	if managed && whose == store.Workspace {
 		return Withdrawal{}, refuse(brokerlocal.CodeInvalidObject, "an app manages this workspace, so its only consumer is that app's "+
 			"product, and a withdrawal for the workspace would refuse everybody with nothing to end it: withdraw the product's consent")
 	}
+	upTo, err := s.withdraw(con, slot, whose, upTo)
+	if err != nil {
+		return Withdrawal{}, err
+	}
+	if s.withdrawn != nil {
+		s.withdrawn()
+	}
+	out := Withdrawal{UpTo: upTo, PasteEnds: managed || whose == store.Workspace}
 	c, err := s.st.Credential(ctx, con, slot)
 	c.Secret.Clear()
-	out := Withdrawal{UpTo: upTo, Unreadable: err != nil && !errors.Is(err, store.ErrNotFound), Had: slices.ContainsFunc(c.Consents, func(e store.Consent) bool { return e.Consumer == whose }) ||
-		c.Kind == store.KindToken && (managed || whose == store.Workspace), PasteEnds: managed || whose == store.Workspace}
+	if errors.Is(err, store.ErrNotFound) {
+		return out, nil
+	}
+	var have []store.ConsentState
+	if err == nil {
+		err = s.st.View(func(tx *store.Tx) (err error) { have, err = tx.Consents(con, slot, c.Consents); return err })
+	}
+	if err != nil {
+		out.Unreadable = true
+		return out, nil
+	}
+	out.Had = slices.ContainsFunc(c.Consents, func(e store.Consent) bool { return e.Consumer == whose }) || c.Kind == store.KindToken && out.PasteEnds
+	out.Newer = !slices.ContainsFunc(have, func(e store.ConsentState) bool { return e.Consumer == whose && e.Withdrawn })
+	return out, nil
+}
+
+// withdraw stores the withdrawal and logs it. It returns the number it holds up to.
+func (s *State) withdraw(con, slot string, whose store.Consumer, upTo uint64) (uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	err = s.update(func(tx *store.Tx) error {
+	err := s.update(func(tx *store.Tx) error {
 		rec, ok, err := tx.Record(con)
 		switch {
 		case err != nil:
@@ -117,23 +142,18 @@ func (s *State) WithdrawConsent(ctx context.Context, con, slot string, whose sto
 		case !slices.Contains(slotsOf(tx, rec), slot):
 			return refuse(brokerlocal.CodeInvalidObject, "the connection has no such credential slot")
 		}
-		if out.UpTo == 0 {
-			out.UpTo = max(tx.ConsentsGiven(), 1)
+		if upTo == 0 {
+			upTo = max(tx.ConsentsGiven(), 1)
 		}
-		if err := tx.WithdrawConsent(con, slot, whose, out.UpTo); err != nil {
+		if err := tx.WithdrawConsent(con, slot, whose, upTo); err != nil {
 			if errors.Is(err, store.ErrInvalid) {
 				return refuse(brokerlocal.CodeInvalidObject, "product or consent number")
 			}
 			return err
 		}
-		have, err := tx.Consents(con, slot, c.Consents)
-		if err != nil {
-			return err
-		}
-		out.Newer = !slices.ContainsFunc(have, func(e store.ConsentState) bool { return e.Consumer == whose && e.Withdrawn })
 		d := recordDigest(rec)
 		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceLocal, Kind: brokerlocal.KindCredential, ID: con,
-			Op: opWithdraw, Generation: out.UpTo, PrevDigest: d, NewDigest: d, Outcome: brokerlocal.OutcomeAppliedLocally})
+			Op: opWithdraw, Generation: upTo, PrevDigest: d, NewDigest: d, Outcome: brokerlocal.OutcomeAppliedLocally})
 	})
-	return out, err
+	return upTo, err
 }

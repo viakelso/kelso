@@ -95,16 +95,23 @@ type consentWithdrawArgs struct {
 	UpTo       uint64 `json:"up_to,omitempty"`
 }
 
+func (in consentWithdrawArgs) check() error {
+	if in.Connection == "" {
+		return usagef("consent withdraw: --connection is required")
+	}
+	if in.Workspace == (in.Product != "") {
+		return usagef("consent withdraw: give either --product or --workspace")
+	}
+	return nil
+}
+
 func consentWithdraw(ctx context.Context, a *app, raw json.RawMessage) (any, error) {
 	var in consentWithdrawArgs
 	if err := decode(raw, &in); err != nil {
 		return nil, err
 	}
-	if in.Connection == "" {
-		return nil, usagef("consent withdraw: --connection is required")
-	}
-	if in.Workspace == (in.Product != "") {
-		return nil, usagef("consent withdraw: give either --product or --workspace")
+	if err := in.check(); err != nil {
+		return nil, err
 	}
 	whose := store.Workspace
 	if in.Product != "" {

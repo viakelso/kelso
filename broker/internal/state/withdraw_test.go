@@ -60,6 +60,85 @@ func TestOperatorWithdraws(t *testing.T) {
 	})
 }
 
+// The answer is about the credential that is there once the withdrawal is stored, whatever came or went meanwhile. A withdrawal
+// is stored in any case, and once.
+func TestWithdrawalWhileTheCredentialChanges(t *testing.T) {
+	ctx := context.Background()
+	consentStores(t, func(t *testing.T, e *env, st *store.Store) {
+		signIn := func() { e.signedIn(st, nil, nil, plannerProduct) }
+		remove := func() {
+			if err := e.st.LocalDeleteCredential(ctx, conA, "default"); err != nil {
+				t.Error(err)
+			}
+		}
+		for _, tc := range []struct {
+			name              string
+			before, meanwhile func()
+			all, had, newer   bool // all: everything given so far, else only what was given before
+		}{
+			{"a sign-in completes", signIn, signIn, false, true, true},
+			{"a sign-in completes, everything meant", signIn, signIn, true, true, true},
+			{"a sign-in just before", func() { signIn(); signIn() }, func() {}, true, true, false},
+			{"a sign-in completes and is deleted", signIn, func() { signIn(); remove() }, false, false, false},
+			{"deleted", signIn, remove, true, false, false},
+			{"deleted, then a sign-in", signIn, func() { remove(); signIn() }, true, true, true},
+			{"no credential at all", func() { signIn(); remove() }, func() {}, true, false, false},
+		} {
+			tc.before()
+			var upTo uint64
+			if !tc.all {
+				if err := st.View(func(tx *store.Tx) error { upTo = tx.ConsentsGiven(); return nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			logged, err := e.st.ChangeLog(0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.st.SetWithdrawn(tc.meanwhile)
+			w := e.withdraw(plannerProduct, upTo)
+			e.st.SetWithdrawn(nil)
+			if w.Had != tc.had || w.Newer != tc.newer || w.Unreadable {
+				t.Errorf("%s: %+v, want had %v, newer %v", tc.name, w, tc.had, tc.newer)
+			}
+			if tc.had {
+				e.mayUse(st, tc.name, map[string]bool{"app_1": tc.newer}) // the answer is what happens
+			}
+			log, err := e.st.ChangeLog(0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := 0
+			for _, l := range log[len(logged):] {
+				if l.Op == "withdraw" && l.Generation == w.UpTo {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Errorf("%s: logged %d times", tc.name, n)
+			}
+		}
+	})
+}
+
+// An old withdrawal that is repeated after a newer token was entered and deleted finds nothing that goes on.
+func TestOldWithdrawalWithoutACredential(t *testing.T) {
+	consentStores(t, func(t *testing.T, e *env, _ *store.Store) {
+		e.paste(tokenA)
+		old := e.withdraw(store.Workspace, 0)
+		e.paste(tokenB)
+		if w := e.withdraw(store.Workspace, old.UpTo); !w.Newer || !w.Had {
+			t.Errorf("a newer token: %+v", w)
+		}
+		if err := e.st.LocalDeleteCredential(context.Background(), conA, "default"); err != nil {
+			t.Fatal(err)
+		}
+		if w := e.withdraw(store.Workspace, old.UpTo); w.Newer || w.Had {
+			t.Errorf("the newer token was deleted: %+v", w)
+		}
+	})
+}
+
 // Before anybody agreed to anything there is no number yet. The withdrawal holds all the same, until somebody agrees.
 func TestWithdrawalBeforeAnyConsent(t *testing.T) {
 	consentStores(t, func(t *testing.T, e *env, st *store.Store) {

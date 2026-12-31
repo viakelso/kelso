@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -42,8 +43,12 @@ func TestConsentCommands(t *testing.T) {
 
 	for _, bad := range [][]string{{}, {"--connection", rec.ID}, {"--workspace"}, {"--connection", rec.ID, "--workspace", "--product", "planner"},
 		{"--connection", rec.ID, "--workspace", "--up-to", "0"}, {"--connection", "con_unknown", "--workspace"}} {
-		if _, _, code := h.cmd("", append([]string{"consent", "withdraw"}, bad...)...); code == 0 {
-			t.Errorf("consent withdraw %v succeeded", bad)
+		want := 2 // wrong usage
+		if slices.Contains(bad, "con_unknown") {
+			want = 1
+		}
+		if _, _, code := h.cmd("", append([]string{"consent", "withdraw"}, bad...)...); code != want {
+			t.Errorf("consent withdraw %v: exit code %d, want %d", bad, code, want)
 		}
 	}
 	if got := h.consents(); len(got) != 1 || len(got[0].Consents) != 0 {

@@ -878,6 +878,9 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		if givenFlags(fs)["up-to"] && in.UpTo == 0 {
 			return usagef("consent withdraw: --up-to is a consent's number, from 1 on")
 		}
+		if err := in.check(); err != nil {
+			return err
+		}
 		return call("consent.withdraw", in)
 	case "host-list show":
 		if _, err := parse(fs, rest, false); err != nil {
