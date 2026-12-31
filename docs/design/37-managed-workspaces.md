@@ -926,9 +926,12 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   nothing, and 0 when none is kept. Until when a backup may still hold a deleted workspace's rows is another fact,
   `backups_until`.
 - **At the service.** kelso doesn't revoke the token there until [40](40-oauth-app-use.md#revoking-at-the-service) is
-  built, and says so in the answer (`provider_revocation: not_attempted`). Then it tries for one hour at most before it
-  destroys the credential, and the answer says `revoked`, `refused` or `unknown`. At Google revoking ends all tokens of
-  the same user and project, so it isn't tried while another connection uses them.
+  built, and says so in the answer (`provider_revocation: not_attempted`). Then the answer says `ending`, `ended` or
+  `could_not_be_ended`. While it is `ending`, for up to 7 days, no call can use the credential, but it isn't destroyed
+  yet, so `destroyed_at` and `credentials_destroyed_at` stay absent. The pool keeps it under a key of its own, outside
+  the workspace's store, so an order's new store key, the end of the grace period and `grace=none` don't wait for it.
+  It holds up no new sign-in to the account. The product can have it destroyed at once. At Google revoking ends all
+  tokens of the same user and project, so it isn't tried while another connection uses them.
 - Other connections and the shared OAuth app are untouched. Restoring a workspace restores no credentials.
 
 ### The account keeps its limit

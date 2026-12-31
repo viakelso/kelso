@@ -56,7 +56,7 @@ entry is one consent and holds:
 |---|---|
 | consumer | this **workspace** and its people, or one named **product** |
 | app, account | those the broker verified when the sign-in ended |
-| scopes | those this consumer asked for and got |
+| scopes | what was asked for **this consumer** and granted, never the whole of the sign-in |
 | time, generation | when the person agreed; the generation is new with each consent |
 
 The workspace's entry allows kelso itself and people's programs. With the workspace's own app it also allows the apps
@@ -70,12 +70,20 @@ else.
 2. The pending sign-in holds the consumer, **from admitted state only:** in a managed workspace from the enrolment on
    the pool host, elsewhere from the consumer that began it. No parameter of a request, a callback or a completion can
    supply, change or widen it.
-3. The sign-in asks for what the new consumer needs and what the other entries hold. When it ends, the broker checks
-   that app and account are the same and that no entry would lose a scope. It then replaces the credential and
-   **adds** the entry, in one commit. If the list has changed meanwhile, it checks again.
-4. From then on both use the connection. Neither needs another consent when the other has used it.
+3. The sign-in asks the service for what the new consumer needs **and** what the other entries hold, because one
+   credential serves all. If the credential has no entries, it asks for all that the credential holds, so that its
+   unbound uses go on. The broker's pending sign-in keeps the two sets apart, and kelso's page shows them apart: what
+   the product gets, and what is asked for only so that the others go on working.
+4. When it ends, the broker checks that app and account are the same and that what was asked for the others was
+   granted. It then replaces the credential and **adds** the entry, in one commit. The new entry gets what was asked
+   for its consumer, as far as the service granted it, and nothing of the others. If the list has changed meanwhile,
+   the broker checks against the new one.
+5. From then on both use the connection. Neither needs another consent when the other has used it.
 
 If a check fails, credential and list stay as they were.
+
+For example, A may read mail, and B asks for the calendar only. The sign-in asks for both, but B's entry has the
+calendar alone. B can't read mail with it, and can't send raw requests or use MCP tools.
 
 ### What an entry can't do
 
@@ -88,15 +96,16 @@ If a check fails, credential and list stay as they were.
 - **It doesn't outlive its ground.** Another app or account, a pasted token, an ended authorization and a
   [take-over](#a-later-take-over) end all entries. A renewal ends none.
 - **It can be withdrawn alone.** Its watches, queued events and kept things end with it, and a mark keeps an old
-  backup from bringing it back. The service isn't told, because the others still use the credential. The last entry
-  ends the authorization.
+  backup from bringing it back. The service isn't told, because the others still use the credential. The consumer gets
+  nothing on this connection until a new consent, unbound uses included. The last entry ends the authorization.
 - **A managed workspace has one entry,** for its product.
 - A slot with a credential of its own has a list of its own.
 
 **A pasted token** brings no consent for a product. With an own app, verified or stated by an owner, the paste itself
 is the workspace's entry. With any other app there is none.
 
-A credential from before this field has no entry. That allows nothing for a bound use, and changes nothing elsewhere.
+A credential without entries, such as one from before this field, allows nothing for a [bound use](#permitted-use).
+For every other use nothing changes.
 
 ### The credential before it
 
@@ -164,11 +173,17 @@ are **hosted**. The difference matters for a credential whose app is unknown.
 
 ## Permitted use
 
-This is the rule on a hosted install. **First, for every app:** `authorized_for` has an entry for the consumer, and
-the entry covers the use. The host's permission comes on top and never replaces it. If a credential was authorized for
-product A and the host allows products A and B, B is refused until the person consents to B.
+This is the rule on a hosted install. The order matters:
 
-Then, for a bound use:
+1. **Is the use bound?** The manifest says it for the service, and at Google also the credential's scopes and the route.
+2. **If it isn't,** the workspace's policy decides, as today. No verified app, entry, statement or new sign-in is
+   needed. Only where a consumer has an entry does it keep to the entry's scopes, and one whose consent was withdrawn
+   is refused. So a GitHub connection from before, a pasted GitHub token and a credential for the calendar alone go on
+   as they are.
+3. **If it is,** `authorized_for` must have an entry for the consumer that covers the use. The host's permission comes
+   on top and never replaces it. If a credential was authorized for product A and the host allows products A and B, B
+   is refused until the person consents to B.
+4. **Then the table decides:**
 
 | App | Consumer | Operations, raw requests, MCP tools, events, files | History |
 |---|---|---|---|
@@ -225,9 +240,9 @@ the same statement and the same question as for a history, not a second one.
 
 ## Where it is decided
 
-**One pure function** decides. It takes the credential's app and `authorized_for`, the consumer, the use, the host's
-entries and the resolved mode, and answers *allowed* or a reason. It reads and stores nothing. Broker and gateway use
-the same code, at two kinds of place:
+**One pure function** decides. It takes the credential's app and `authorized_for`, whether the use is bound, the
+consumer, the use, the host's entries and the resolved mode, and answers *allowed* or a reason. It reads and stores
+nothing. Broker and gateway use the same code, at two kinds of place:
 
 | Before a request leaves | Before content is handed out |
 |---|---|
@@ -298,9 +313,9 @@ record. An act never claims another: "disconnected" doesn't say that the service
 For shared and product apps kelso knows the uses in its own stores, and the host states others when it adds the app.
 
 **Deleting never gets in the way of ending.** If both are asked for, or a connection, a workspace or a broker's record
-is deleted while an ending is under way, the credential goes to the job that ends it. From then on it can do nothing
-else, and drafts and other cleanup are finished by the same job. It survives a restart and doesn't need the deleted
-record.
+is deleted while an ending is under way, the credential goes to the [job that ends it](#revoking-at-the-service). No
+call can use it from that moment. The job survives a restart and doesn't need the deleted record or the workspace's
+store.
 
 This section is about services with bound uses, and about others as far as somebody chose to end or erase.
 
@@ -314,36 +329,73 @@ This section is about services with bound uses, and about others as far as someb
 | somebody [deletes the credential](#four-different-acts) or ends the authorization, or the last consent is withdrawn | this connection |
 
 1. **Mark.** Written first, and once: app or project, installation or account, slot, generation, the event's id, and
-   the end of the time for revoking. It survives a crash and is applied again after a restore. A signal about an older
+   until when the ending is tried. It survives a crash and is applied again after a restore. A signal about an older
    authorization never touches a newer one. Where the order can't be told, the credential is checked first.
 2. **Fence.** This generation gets no new use, and nothing that comes late is written: no answer, event, approval or
    renewal.
-3. **Settle and end drafts,** in the order that deleting a workspace has: first every call that can still make a draft,
-   then the drafts. What can't be ended is named in the record.
-4. **Revoke,** if the authorization [is to end](#four-different-acts) at the service, then **destroy** the credential.
-5. **Erase** [what may not stay](#what-may-stay-afterwards), then write the record.
+3. **Settle and end drafts,** in the order that deleting a workspace has: first every call that can still make a
+   draft, then the drafts. This has a fixed, short time. What can't be ended in it is named in the record, and isn't
+   tried again.
+4. **Erase** [what may not stay](#what-may-stay-afterwards). This never waits for the service: a slow ending keeps one
+   secret longer, not the content.
+5. **Revoke,** if the authorization [is to end](#four-different-acts) at the service, then **destroy** the credential.
+   If it isn't to end there, destroy it at once. Steps 4 and 5 run beside each other.
+6. **Write the outcome.**
 
-If the credential is dead already, steps 3 and 4 record that.
+If the credential is dead already, steps 3 and 5 record that. For the person the connection is gone after step 2,
+whatever follows.
 
 ### Revoking at the service
 
 Google's [OAuth policies](https://developers.google.com/identity/protocols/oauth2/policies) ask apps to revoke tokens
 they no longer need and then to delete them. So kelso gets a step for it, for each service that offers one.
 
-- **One hour at most.** The end of the hour is stored with the mark and never starts anew: not with another try, a
-  restart or a restore. Each try must fit into what is left. Meanwhile the credential can do nothing else.
-- **Then it is destroyed in any case,** also after an answer that never came.
-- **A failed ending is never reported as done.** Only the service's own confirmation gives `revoked`. Anything else
-  stays an open point of the workspace, or of the host for a deleted workspace. It names the app and the account, and
-  says how to end the access at the service by hand. It closes when the service reports the end or when somebody
-  states that they did it, and the record says which. The account's name goes with it.
-- **The record says what is known:** `revoked`, `refused` or `unknown`; `not_attempted` with the reason if kelso
-  didn't try.
+- **Out of use at once.** After a removal or a deletion no call, watch or renewal for one can use the credential. If
+  the service can't be reached or fails, the broker keeps it, sealed, **for ending the authorization and nothing
+  else.** Drafts are done with before, so no cleanup can ask for it either. What is kept is a record of its own: the
+  secret, what a renewal needs if the service demands one for the ending, the app, the account, the end of the time,
+  and what the last try gave. Nothing in the broker can send another request with it.
+- **For up to 7 days,** with growing pauses between the tries. Whoever runs the broker can set another time. Its end
+  is stored with the mark and never starts anew: not with another try, a restart or a restore. Each try has a short
+  limit of its own and must fit into what is left.
+- **It is destroyed by the first of these:** the service confirms the end; the service says definitely that the
+  authorization is already gone, which an expired access token doesn't prove; the time is over; or somebody who may
+  delete the connection says **"destroy it now".** The page says before that kelso then can't end the access any more.
+- **A lost answer isn't a success.** The next try finds out, or the ending stays uncertain.
+- **A try never ends a newer authorization.** The two are decided together for each app or project and account, in all
+  stores of a pool, and that covers the pauses between the tries:
+  - A new sign-in doesn't wait for an ending. The page says before that it stops the ending.
+  - Exchanging the code and a try for the same app or project take turns. That lasts as long as one request, never as
+    long as the person takes or the days of the ending.
+  - The commit that stores the new credential destroys the old one that was kept. From then on the new connection is
+    the one that ends the authorization. If the sign-in is refused, the ending goes on.
+  - A try whose answer was lost may still arrive. So the new credential is checked after it is stored, and the person
+    is asked to sign in again if it is dead.
+  - After a restore no try starts before the newer authorizations are known. Where that can't be told, there is none.
+- **The record also says what the last try gave:** `revoked`, `refused` or `unknown`; `not_attempted` with the reason
+  if kelso didn't try.
 - **At Google a revocation ends the person's tokens for the whole project,** also those of [its other
   clients](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke). So kelso doesn't revoke
-  while another live connection uses the same project and account; at Slack, the same app and account. This is decided
-  one at a time per project and account, together with new sign-ins, across all stores of a pool. kelso can't know of
-  clients outside the host's list, and says so when an app is added.
+  while another live connection uses the same project and account; at Slack, the same app and account. kelso can't
+  know of clients outside the host's list, and says so when an app is added.
+
+### What the person sees
+
+The page, the API and the record show the state as it is:
+
+| State | Meaning | Shown with it |
+|---|---|---|
+| `ending` | the broker is still trying | since when, until when, how to end it at the service by hand, and "destroy it now" |
+| `ended` | the service confirmed it, or said that it was gone already | when |
+| `could_not_be_ended` | the time ran out, the credential was destroyed before, or the authorization is still or again in use | which of these, that the access may still exist, and how to end it at the service by hand |
+
+In each state the connection is gone from kelso already. Another workspace that uses the same authorization is never
+named. The last state outlives the connection, the workspace and the broker's record, and a restore doesn't turn it
+back.
+
+Only an answer or a signal of the service gives `ended`. If the person says that they ended it by hand, the record has
+that as their statement, and the point is closed. The account's name stays only as long as the point is open. For a
+deleted workspace the point is the host's.
 
 ### What may stay afterwards
 
@@ -405,8 +457,9 @@ round a ceiling with it. **That protection stays, but it belongs to the account 
   connection is shown what the account can still do through the others, and can narrow the account instead.
 - **Disabling or removing a connection doesn't free the account from its limit.** One that the broker host disabled
   stops the account until the host says otherwise.
-- The connections share the service's limits per account. Each polls for itself, and ending one authorization may end
-  another; the page says so.
+- **Rates and calls at the same time are counted once for the account,** not once for each connection. The account is
+  the one the service names, with its server, never an e-mail address or an OAuth client.
+- Each polls for itself, and ending one authorization may end another; the page says so.
 
 In a managed workspace the account's limit exists already, and one connection per account stays the rule of its first
 version. Another product has a workspace and a store of its own.
@@ -446,17 +499,18 @@ host. Each change is logged.
 | A shared app is closed to a person's programs, for a use that isn't cleared | [per service and use](#a-persons-own-agent-and-a-shared-app); otherwise open | the host, per app and use |
 | A shared app is closed to outside products | closed | the host, per app and product |
 | A product's app is closed to everybody else | closed | the host, per consumer, at the product's request |
-| An unknown app is refused on a hosted install | refused | an owner, by the [statement](#an-app-that-isnt-known). The host can forbid it |
+| An unknown app is refused for a bound use on a hosted install | refused | an owner, by the [statement](#an-app-that-isnt-known). The host can forbid it |
 | Sending through Gmail is a bound use for outside products | bound | the host, for sending alone |
 | Ordinary reads through a shared app go back [30 days](39-long-reads.md#without-the-permission-of-a-shared-app) | 30 days | the host, per app: shorter, or longer with the reason |
 | All connections to an account stay within [its limit](#several-authorizations-for-one-account) | the first connection's ceiling | an owner; the operator on the broker host |
 | Disconnecting ends the authorization at the service | [by provider and other uses](#four-different-acts) | own app and standalone: whoever disconnects. Shared and product apps: the host, but not where the provider demands it |
+| An ending at the service is tried for a limited time | [7 days](#revoking-at-the-service) | whoever runs the broker; "destroy it now": whoever may delete the connection |
 | The log loses the service's content after an end | [yes; standalone no](#what-may-stay-afterwards) | own app and standalone: an owner |
 
 **No switch,** because these protect other people or make the other limits hold: the app is the one the broker
 verified, or an owner's statement by name; the consumer never comes from a request; the stricter mode wins; an entry
-never gains scopes without a sign-in; a credential that is ending is destroyed after an hour at the latest; nothing
-carries over at a take-over; a service can't be turned on while a part is missing.
+never gains scopes without a sign-in; a credential that is ending can't be used for anything else and has an end;
+nothing carries over at a take-over; a service can't be turned on while a part is missing.
 
 ## Order of work
 
@@ -473,6 +527,11 @@ Tests that decide:
 
 - A credential authorized for A refuses B although the host permits both, until the person consents to B. Then both
   work in turn without another sign-in.
+- A may read mail, and B signs in for the calendar only: the service is asked for both, B's entry has the calendar
+  alone, and B gets no mail by an operation, a raw request or an MCP tool. The same holds when both sign in at once.
+- On a hosted install a GitHub connection from before, a pasted GitHub token of an unknown app and a calendar-only
+  credential work as before, without an entry or a statement, also after a product's sign-in on the same connection.
+  Slack and mail credentials without an entry are refused.
 - B's sign-in brings more scopes: A gets none of them, not by an operation, a raw request or an MCP tool, also when that
   sign-in broke off after the service had granted them.
 - Two consumers sign in at the same time: both entries are there, or one sign-in is refused. None is lost.
@@ -489,13 +548,19 @@ Tests that decide:
 - A connection is removed on a standalone install without a choice: nothing goes to the service, the log stays whole,
   and the result says that the authorization still stands.
 - A connection, its workspace or the broker's record is deleted while the service doesn't answer: the ending goes on,
-  nothing else can use the credential, and an ending that failed is an open point and never `revoked`.
+  nothing else can use the credential, and one that failed is `could_not_be_ended` and never `ended`.
 - A second connection to an account, made by the gateway alone, does nothing that the account's limit forbids, also
   after the first was disabled or removed. An owner's confirmation widens the limit and leaves the first connection's
   ceiling.
 - A late, pasted, swapped or restored credential inherits neither app nor `authorized_for`.
 - A permission withdrawn after the answer: no waited call, preview, file or event gives it out.
-- The gateway restarts within the hour for revoking: the hour ends when it would have.
+- The service fails while an authorization is ending. A call, a poll or a raw request gets nothing from the first
+  moment, the tries go on after a restart and a restore, and the time ends when it would have.
+- "Destroy it now", the end of the time and "already gone" each destroy the credential, and only the last gives
+  `ended`. An expired access token doesn't.
+- Content is erased while the service doesn't answer.
+- A new sign-in to the same authorization between two tries, during one, in another workspace of the pool and after a
+  restore: no later try ends the new one.
 - A credential replaced while its predecessor ends stays as it is.
 
 ## Decided

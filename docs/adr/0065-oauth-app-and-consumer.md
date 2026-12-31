@@ -21,8 +21,9 @@ ADR-0061 also says that kelso doesn't revoke a token at the service. Google's po
 1. **Three kinds of app:** own, shared, and a product's. The broker records with each credential the app that the
    service named or accepted. What somebody typed is no proof, and *unknown* stays unknown.
 2. **Each credential has a list of consents:** the workspace and its people, and any named product, each with its own
-   scopes. Only a sign-in that the broker finished adds one. On a hosted install that condition holds for every app.
-   The host's permission comes on top.
+   scopes. Only a sign-in that the broker finished adds one, with what was asked for that consumer and not with all
+   that the sign-in asked for. On a hosted install a **bound** use needs the consumer's consent, and the host's
+   permission comes on top. Other uses need neither and stay as they are.
 3. **The gateway derives the consumer from its own records** and signs it into grants and sources. Only a signed-in web
    session is kelso itself. The CLI, `kelso mcp` and agents of a person are that person's programs.
 4. **One pure decision for all uses,** history included, at the broker before a request leaves and at the gateway before
@@ -36,10 +37,11 @@ ADR-0061 also says that kelso doesn't revoke a token at the service. Google's po
 7. **Taking away access, disconnecting, ending the authorization at the service and deleting are four acts,** each
    with a result of its own. Ending is the default where the provider demands it or no other use is disturbed; for an
    own app the person chooses.
-8. **An authorization ends in a fixed order:** mark, fence, drafts, revoke, destroy, erase, record. Revoking has one
-   hour that never starts anew, and the credential is destroyed in any case. A failed ending stays an open point
-   and is never reported as done; deleting doesn't prevent it. This replaces what design 37 said about
-   revoking.
+8. **An authorization ends in a fixed order:** mark, fence, drafts, then erasing and, beside it, revoking and
+   destroying, then the outcome. Nothing can use the credential from the start. If revoking fails, the broker keeps it
+   for that purpose only and tries for up to 7 days, unless the person has it destroyed at once. A failed ending is
+   shown as one; deleting doesn't prevent it, erasing doesn't wait for it, and it never ends a newer authorization.
+   This replaces what design 37 said about revoking.
 9. **Only operational data that may be kept stays afterwards.** Content from the service goes. How is a design of its
    own.
 10. **Several authorizations for one account are possible.** Its limit belongs to the account, so a further connection
@@ -63,8 +65,8 @@ ADR-0061 also says that kelso doesn't revoke a token at the service. Google's po
 - **Accepted:** a compromised gateway can name another consumer that is allowed in the same workspace and has a
   consent, or show the person a wrong name before a sign-in. In a managed workspace it can't.
 - A person's own agent can't use kelso's shared app for Slack or for the scopes Google restricts until that is cleared.
-- **Accepted:** after an hour without an answer the authorization may still stand at the service, and kelso can no
-  longer end it. It is shown as an open point, with the way to end it by hand.
+- **Accepted:** while the service can't be reached, a sealed credential that nobody can use for calls lives some days
+  longer. After that the authorization may still stand there, and the page says so, with the way to end it by hand.
 
 ## Alternatives considered
 
@@ -74,7 +76,9 @@ ADR-0061 also says that kelso doesn't revoke a token at the service. Google's po
 - **Count the CLI as kelso itself.** Any program can hold its token, so the rule would mean nothing. Rejected.
 - **A second mechanism beside ADR-0064's.** Two answers to one question would drift apart. Rejected.
 - **A signing key per consumer.** The same gateway would hold them all. Rejected.
-- **Keep the credential until revoking worked.** An outage at the service would keep it alive. Rejected.
+- **Destroy the credential at once, or after an hour.** An outage at the service would then prevent an ending that the
+  provider demands. Rejected.
+- **Keep the credential until revoking worked,** without an end. Rejected.
 - **One consumer for each credential.** Whoever uses an account in kelso and in a product would sign in again at every
   change. Rejected.
 - **Consent on kelso's page only,** without the service. The broker would have only the gateway's word. Rejected.
