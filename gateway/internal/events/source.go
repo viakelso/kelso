@@ -482,8 +482,8 @@ func record(r store.Source, exp time.Time, remove bool) brokerlocal.SourceRecord
 
 // Sync tells the brokers about every source still marked: a SOURCE proposal of the record (exp now + 24 h) to the
 // broker holding the connection's record, or a removal (exp 0) to the broker that accepted it. A broker that isn't
-// connected, or that doesn't know a source's consumer, keeps the mark for the next Sync. A refused proposal fails the source with the broker's code
-// (source.failing). In a workspace that may not be used only the removals go out. It returns how many sources it settled.
+// connected keeps the mark for the next Sync, and one that has to be updated first (held) until it connects again. A
+// refused proposal fails the source with the broker's code (source.failing). In a workspace that may not be used only the removals go out. It returns how many sources it settled.
 func (s *Sources) Sync(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	t := s.tun()
 	if t == nil {
@@ -516,6 +516,29 @@ func (s *Sources) Sync(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	return done, merr
 }
 
+// held says whether r has to wait before brk is told of it. A broker that doesn't know consumers would refuse an app's
+// source, or poll it as the workspace's: it waits for the broker's update. The people's own waits while brk has an app's
+// from before without its name, which it would take for the same one and refuse.
+func (s *Sources) held(ctx context.Context, t Tunnel, wsp core.WorkspaceID, brk core.BrokerID, r store.Source) (bool, error) {
+	old := t.ConsumerProtocol(wsp, brk) < grant.ConsumerProtocol
+	if r.Consumer != "" && !old {
+		return false, nil
+	}
+	hold, now, b := true, s.cfg.Clock.Now(), string(brk)
+	err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
+		if r.Consumer == "" {
+			if hold, err = q.SourceUnnamedAtBroker(ctx, string(wsp), r.ID, &b, now); err != nil {
+				return err
+			}
+		}
+		if !hold || !old {
+			return nil // an updated broker is told the app's name first; the next Sync tries again
+		}
+		return q.SourceAwaits(ctx, now, string(wsp), r.ID, r.UpdatedAt)
+	})
+	return hold, err
+}
+
 func (s *Sources) syncOne(ctx context.Context, t Tunnel, wsp core.WorkspaceID, r store.Source) (bool, error) {
 	now := s.cfg.Clock.Now()
 	remove := r.Sync == "remove"
@@ -533,8 +556,8 @@ func (s *Sources) syncOne(ctx context.Context, t Tunnel, wsp core.WorkspaceID, r
 			return false, err
 		}
 		brk = b
-		if r.Consumer != "" && t.ConsumerProtocol(wsp, brk) < grant.ConsumerProtocol {
-			return false, nil // it would refuse the record, or poll as if it were the workspace's: it waits for the broker's update
+		if hold, err := s.held(ctx, t, wsp, brk, r); hold || err != nil {
+			return false, err
 		}
 	}
 	obj, err := brokerlocal.Marshal(record(r, exp, remove))

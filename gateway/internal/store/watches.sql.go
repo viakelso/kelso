@@ -89,6 +89,26 @@ func (q *Queries) ConnectionBudgetShareSet(ctx context.Context, arg ConnectionBu
 	return result.RowsAffected(), nil
 }
 
+const sourceAwaits = `-- name: SourceAwaits :exec
+UPDATE sources SET sync = 'await', updated_at = $1,
+                   status = CASE WHEN broker_id IS NULL THEN 'pending' ELSE status END,
+                   failing_since = CASE WHEN broker_id IS NULL THEN NULL ELSE failing_since END,
+                   state_reason = CASE WHEN broker_id IS NULL OR status = 'pending' THEN 'broker_outdated' ELSE state_reason END
+WHERE workspace_id = $2 AND id = $3 AND updated_at = $4 AND sync = 'propose'
+`
+
+// The broker can't take the source before its update. One that no broker polls yet says so and doesn't count as failing, so
+// its watches aren't paused.
+func (q *Queries) SourceAwaits(ctx context.Context, now time.Time, workspaceID string, iD string, was time.Time) error {
+	_, err := q.db.Exec(ctx, sourceAwaits,
+		now,
+		workspaceID,
+		iD,
+		was,
+	)
+	return err
+}
+
 const sourceBudgetOfGroup = `-- name: SourceBudgetOfGroup :many
 SELECT s.id, s.connection_id, s.kind, s.rate_group, s.requests_per_poll, s.cap_s, s.max_s FROM sources s
 WHERE s.workspace_id = $1::text AND s.status <> 'removed'
@@ -548,6 +568,7 @@ func (q *Queries) SourceSetState(ctx context.Context, arg SourceSetStateParams) 
 
 const sourceSynced = `-- name: SourceSynced :exec
 UPDATE sources SET sync = 'none', broker_id = $1, exp = $2, status = $3,
+                   state_reason = CASE WHEN state_reason = 'broker_outdated' THEN '' ELSE state_reason END,
                    failing_since = CASE WHEN $3 = 'failing' THEN failing_since END,
                    renewed_at = $4::timestamptz, updated_at = $4
 WHERE workspace_id = $5 AND id = $6 AND updated_at = $7 AND sync = $8 AND status = $9
@@ -582,14 +603,36 @@ func (q *Queries) SourceSynced(ctx context.Context, arg SourceSyncedParams) erro
 	return err
 }
 
+const sourceUnnamedAtBroker = `-- name: SourceUnnamedAtBroker :one
+SELECT EXISTS (SELECT 1 FROM sources o JOIN sources s ON s.workspace_id = o.workspace_id AND s.connection_id = o.connection_id
+    AND s.kind = o.kind AND s.args_hash = o.args_hash AND s.root_principal_id = o.root_principal_id
+  WHERE s.workspace_id = $1 AND s.id = $2 AND o.id <> s.id AND o.consumer <> '' AND o.sync <> 'none'
+    AND o.broker_id = $3 AND o.exp > $4::timestamptz)
+`
+
+// Whether the broker still has an app's source without its name: to it that is the same source as the people's own (@id).
+func (q *Queries) SourceUnnamedAtBroker(ctx context.Context, workspaceID string, iD string, brokerID *string, now time.Time) (bool, error) {
+	row := q.db.QueryRow(ctx, sourceUnnamedAtBroker,
+		workspaceID,
+		iD,
+		brokerID,
+		now,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const sourcesOfBrokerConnections = `-- name: SourcesOfBrokerConnections :exec
 UPDATE sources s SET sync = 'propose', updated_at = $1
 FROM connections c
-WHERE s.workspace_id = $2 AND c.workspace_id = s.workspace_id AND c.id = s.connection_id AND c.broker_id = $3
-  AND s.status <> 'removed' AND s.broker_id IS NULL AND s.sync = 'none'
+WHERE s.workspace_id = $2 AND c.workspace_id = s.workspace_id AND c.id = s.connection_id AND s.status <> 'removed'
+  AND (c.broker_id = $3 AND s.broker_id IS NULL AND s.sync = 'none'
+       OR (c.broker_id = $3 OR c.broker_id IS NULL) AND s.sync = 'await')
 `
 
-// A broker connected: sources on the connections whose record it holds that no broker has yet are proposed again.
+// A broker connected: sources on the connections whose record it holds that no broker has yet, or that waited for its
+// update, are proposed again.
 func (q *Queries) SourcesOfBrokerConnections(ctx context.Context, now time.Time, workspaceID string, brokerID *string) error {
 	_, err := q.db.Exec(ctx, sourcesOfBrokerConnections, now, workspaceID, brokerID)
 	return err
@@ -597,10 +640,12 @@ func (q *Queries) SourcesOfBrokerConnections(ctx context.Context, now time.Time,
 
 const sourcesRetryFailing = `-- name: SourcesRetryFailing :execrows
 UPDATE sources SET sync = 'propose', updated_at = $1
-WHERE workspace_id = $2 AND status = 'failing' AND sync = 'none' AND updated_at < $3
+WHERE workspace_id = $2 AND status <> 'removed' AND (status = 'failing' AND sync = 'none' OR sync = 'await')
+  AND updated_at < $3
 `
 
-// Sources a broker refused before @before are proposed again (the ceiling or the broker may have changed).
+// Sources that a broker refused before @before, or that waited for its update since then, are proposed again: the ceiling
+// or the broker may have changed.
 func (q *Queries) SourcesRetryFailing(ctx context.Context, now time.Time, workspaceID string, before time.Time) (int64, error) {
 	result, err := q.db.Exec(ctx, sourcesRetryFailing, now, workspaceID, before)
 	if err != nil {
@@ -674,14 +719,14 @@ func (q *Queries) SourcesToRenew(ctx context.Context, workspaceID string, broker
 }
 
 const sourcesToSync = `-- name: SourcesToSync :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer FROM sources s WHERE s.workspace_id = $1 AND (s.sync = 'remove' OR $2::boolean AND s.sync <> 'none'
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer FROM sources s WHERE s.workspace_id = $1 AND (s.sync = 'remove' OR $2::boolean AND s.sync = 'propose'
   AND EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = s.workspace_id AND w.source_id = s.id AND w.status = 'active'
               AND w.managed_epoch = $3))
-ORDER BY s.updated_at, s.id LIMIT $4
+ORDER BY s.sync <> 'remove', s.updated_at, s.id LIMIT $4
 `
 
 // Sources the brokers still have to be told about: the removed ones and, with @propose, the others that have a watch since the
-// last stop (@epoch).
+// last stop (@epoch). The removals go first, so that no broker that is away keeps one from going out.
 func (q *Queries) SourcesToSync(ctx context.Context, workspaceID string, propose bool, epoch int64, lim int32) ([]Source, error) {
 	rows, err := q.db.Query(ctx, sourcesToSync,
 		workspaceID,

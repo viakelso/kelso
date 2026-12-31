@@ -620,6 +620,8 @@ For the first version:
 3. The check at the broker. It isn't turned on for any service before a withdrawal is remembered outside the broker's
    store (step 5): otherwise a restore would permit again what was withdrawn. Nor before an operator can see the
    entries on the broker's host and withdraw them: a gateway that was compromised may have had wrong ones recorded.
+   Kept items from before name nobody and need a plan by then, because an unknown consumer is refused. The simplest:
+   the renewal of an item that was already accepted goes on.
 4. The check before content is handed out, `abilities` and the reasons. The owner's statement.
 5. Erasing, by the design for it; then the four acts and ending an authorization.
 6. Slack's signed events. Google's revoking.

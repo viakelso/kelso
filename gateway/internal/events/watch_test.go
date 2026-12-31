@@ -221,8 +221,106 @@ func TestAnAppsWatchHasItsOwnSource(t *testing.T) {
 	if !slices.ContainsFunc(w.tunnel.Renewals, func(r *brokerv1.SourceRenew) bool { return r.GetSourceId() == string(ones.Source) }) {
 		t.Error("a source that waits for the broker's update isn't renewed")
 	}
-	if s := w.source(ones.Source); s.Sync != "propose" || s.Status != "active" {
+	if s := w.source(ones.Source); s.Sync != "await" || s.Status != "active" || s.StateReason != "" {
 		t.Errorf("it is %+v", s)
+	}
+}
+
+// A broker that is updated after the gateway still has an app's source from before, without its name, and takes the people's
+// own for the same one. Theirs waits and says why, isn't paused for failing, and starts once the updated broker has the
+// app's name.
+func TestAWatchWaitsForItsBrokersUpdate(t *testing.T) {
+	w := newWorld(t)
+	p, a := w.user(w.owner, ""), w.user(w.owner, "app_one")
+	apps := w.mustCreate(a, w.subscription(a, "full"), project42, "issue.updated")
+	w.sync()
+	w.q(func(q *store.Queries) error {
+		return q.SourceSetState(w.ctx, store.SourceSetStateParams{Status: "active", Repropose: true, Now: w.clock.Now(),
+			WorkspaceID: string(w.wsp), ID: string(apps.Source)})
+	})
+	w.tunnel.Old = true
+	proposed := len(w.tunnel.proposals())
+	mine := w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")
+	other := w.mustCreate(p, w.subscription(p, "full"), map[string]any{"project": 43}, "issue.updated")
+	w.sync()
+	for range 26 {
+		w.clock.Advance(time.Hour + time.Minute)
+		if err := w.sources.Renew(w.ctx, w.wsp); err != nil {
+			t.Fatal(err)
+		}
+		w.sync()
+	}
+	w.round()
+	for _, c := range w.tunnel.proposals()[proposed:] {
+		if rec, err := brokerlocal.DecodeSource(c.GetObject()); err != nil || rec.ID != string(other.Source) {
+			t.Fatalf("the older broker got %+v, %v", rec, err)
+		}
+	}
+	if got, err := w.watches.Get(w.ctx, p, mine.ID); err != nil || got.Status != core.WatchActive ||
+		got.SourceStatus != core.SourcePending || got.SourceReason != "broker_outdated" {
+		t.Fatalf("while it waits: %+v, %v", got, err)
+	}
+	if err := w.sources.BrokerUp(w.ctx, w.wsp, "brk_test", 1); err != nil {
+		t.Fatal(err)
+	}
+	if s := w.source(mine.Source); s.Sync != "await" {
+		t.Fatalf("the older broker came back: %+v", s)
+	}
+
+	w.tunnel.Old = false
+	proposed = len(w.tunnel.proposals())
+	if err := w.sources.BrokerUp(w.ctx, w.wsp, "brk_test", 1); err != nil {
+		t.Fatal(err)
+	}
+	w.sync()
+	var order []string
+	for _, c := range w.tunnel.proposals()[proposed:] {
+		rec, err := brokerlocal.DecodeSource(c.GetObject())
+		if err != nil {
+			t.Fatal(err)
+		}
+		order = append(order, rec.ID)
+	}
+	if !slices.Equal(order, []string{string(apps.Source), string(mine.Source)}) {
+		t.Errorf("the updated broker got %v, want the app's %s first, then %s", order, apps.Source, mine.Source)
+	}
+	if got, err := w.watches.Get(w.ctx, p, mine.ID); err != nil || got.SourceStatus != core.SourceActive || got.SourceReason != "" {
+		t.Errorf("after the update: %+v, %v", got, err)
+	}
+}
+
+// What waits for a broker's update takes no place among what goes out, and a removal goes before anything else: with more
+// waiting than one Sync takes, the others would never be told.
+func TestWaitingSourcesHoldUpNobody(t *testing.T) {
+	w := newWorld(t)
+	p, a := w.user(w.owner, ""), w.user(w.owner, "app_one")
+	gone := w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")
+	w.sync()
+	w.tunnel.Old = true
+	waits := w.mustCreate(a, w.subscription(a, "full"), project42, "issue.updated")
+	w.sync()
+	w.tunnel.Unavailable = true
+	w.clock.Advance(time.Minute)
+	next := w.mustCreate(p, w.subscription(p, "full"), map[string]any{"project": 43}, "issue.updated")
+	w.clock.Advance(time.Minute)
+	if err := w.watches.Delete(w.ctx, p, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.sources.Wait()
+	w.q(func(q *store.Queries) error {
+		// The removal's own sync may have gone out: mark it again, as when its broker was away.
+		return q.SourceRemove(w.ctx, w.clock.Now(), string(w.wsp), string(gone.Source))
+	})
+	var got []string
+	w.q(func(q *store.Queries) error {
+		rows, err := q.SourcesToSync(w.ctx, string(w.wsp), true, 0, 10)
+		for _, r := range rows {
+			got = append(got, r.ID)
+		}
+		return err
+	})
+	if !slices.Equal(got, []string{string(gone.Source), string(next.Source)}) {
+		t.Errorf("to tell: %v, want the removed %s, then %s, and not the waiting %s", got, gone.Source, next.Source, waits.Source)
 	}
 }
 

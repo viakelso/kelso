@@ -204,7 +204,9 @@ source-record = {
   the same user and arguments, because a product may be allowed less than the workspace itself
   ([40](40-oauth-app-use.md#the-consumer)). The broker takes the app for a source that named none, which polls on where
   it was, and refuses any other change of it. A broker that doesn't know the field (`consumer_protocol` below 2) isn't
-  given an app's new source until it is updated. One that it already has goes on.
+  given an app's new source until it is updated. One that it already has goes on. Meanwhile the people's own source
+  for the same target waits too: such a broker would take the two for one and refuse it. What waits is `pending` with
+  the reason `broker_outdated`, isn't counted as failing, and starts when the updated broker connects.
 - **The ceiling applies.** A source is accepted only if the connection's ceiling allows the kind's read op for its
   root principal (access, ops glob, root principals), so a gateway can't make the broker poll more than the local
   operator allowed. Creating a source is not a widening of where credentials go: it uses a read route the manifest

@@ -2,11 +2,14 @@
 -- Whose a source and a kept item are (40 The consumer).
 --   sources.consumer     the id of the app whose watches it feeds, '' for the watches of the workspace's people and their
 --                        programs. It is part of the key, so that one product's watch never feeds another's.
+--   sources.sync         'await': the broker has to be updated before it can be told.
 --   kept_items.consumer  whose call made the item, as grant.Action.Consumer names it; '' when nobody knows, as for items from
 --                        before.
 ALTER TABLE sources ADD COLUMN consumer text NOT NULL DEFAULT '' CHECK (consumer = '' OR consumer LIKE 'app\_%');
 ALTER TABLE kept_items ADD COLUMN consumer text NOT NULL DEFAULT ''
   CHECK (consumer IN ('', 'kelso', 'programs') OR consumer LIKE 'app\_%');
+ALTER TABLE sources DROP CONSTRAINT sources_sync_check;
+ALTER TABLE sources ADD CONSTRAINT sources_sync_check CHECK (sync IN ('none', 'propose', 'await', 'remove'));
 DROP INDEX sources_key;
 
 -- A source that feeds one app's watches alone becomes that app's under the id it has, so its poll goes on where it is. Of a
