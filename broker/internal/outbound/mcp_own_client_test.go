@@ -1,0 +1,171 @@
+package outbound_test
+
+import (
+	"encoding/json"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	apimanifests "viakelso.com/kelso/api/manifests"
+	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/conformance/fakes"
+	"viakelso.com/kelso/conformance/testkit/canary"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+// ownClientWorld is a broker whose GitHub manifest says that the MCP server's sign-in has a client of its own.
+func ownClientWorld(t *testing.T) (*world, string) {
+	t.Helper()
+	const probe, server = "https://" + fakes.HostGitHubAPI + "/user", "https://" + fakes.HostGitHubMCP + fakes.GitHubMCPPath
+	var src []state.ManifestSource
+	for _, m := range apimanifests.All() {
+		if m.ID != "github" {
+			continue
+		}
+		var doc map[string]any
+		local := strings.NewReplacer("https://github.com/login/oauth/authorize", "https://"+fakes.HostOAuth+fakes.OAuthAuthorizePath,
+			"https://github.com/login/oauth/access_token", "https://"+fakes.HostOAuth+fakes.OAuthTokenPath).Replace(string(m.JSON))
+		must(t, json.Unmarshal([]byte(local), &doc))
+		doc["account"].(map[string]any)["probe"] = map[string]any{"method": "GET", "url": probe}
+		doc["fence"].(map[string]any)["mcp"] = []string{server, probe}
+		doc["mcp"].(map[string]any)["client"] = manifest.MCPClientOwn
+		b, err := json.Marshal(doc)
+		must(t, err)
+		dm, err := manifest.Decode(b)
+		must(t, err)
+		if fs := manifest.Lint(dm); len(fs) > 0 {
+			t.Fatal(fs)
+		}
+		src = append(src, state.ManifestSource{JSON: b})
+	}
+	ms, err := state.NewManifests(src)
+	must(t, err)
+	w := newWorldManifests(t, ms)
+	con := w.mcpConnection("github", nil)
+	w.app(con, fakes.GitHubClient)
+	w.connectOAuth(con)
+	return w, con
+}
+
+// agents registers a second client at the service, whose sign-ins are account's, and stores it for the MCP server.
+func (w *world) agents(con, account string) fakes.Client {
+	w.t.Helper()
+	c := fakes.GitHubClient
+	c.ID, c.Secret, c.Account = "agents-"+account, canary.ClientSecret("agents"), account
+	w.env.OAuth.Register(c)
+	_, err := w.state.LocalSetCredential(w.ctx, state.Commit{Connection: con, Slot: brokerlocal.SlotMCPApp, Kind: store.KindApp,
+		Secret: []byte(c.Secret), ClientID: c.ID})
+	must(w.t, err)
+	return c
+}
+
+func (w *world) signInTo(con, slot string) (state.Committed, error) {
+	w.t.Helper()
+	b, err := w.oauth.Begin(w.ctx, con, slot, nil, "", state.SourceTunnel)
+	if err != nil {
+		return state.Committed{}, err
+	}
+	code, st := w.consent(b.AuthorizeURL)
+	return w.oauth.Complete(w.ctx, con, slot, st, code, "")
+}
+
+func (w *world) accessOf(con, slot string) string {
+	w.t.Helper()
+	tk := w.tokens(con, slot)
+	return string(tk.Access)
+}
+
+// TestMCPSignInWithItsOwnClient: the MCP server gets the sign-in made with the second client and nothing else does, each
+// sign-in is renewed with its own client, and without the second one the server gets the connection's own.
+func TestMCPSignInWithItsOwnClient(t *testing.T) {
+	w, con := ownClientWorld(t)
+	last := func(host string) string {
+		rs := w.env.Requests(host)
+		return strings.TrimPrefix(rs[len(rs)-1].Header.Get("Authorization"), "Bearer ")
+	}
+	list := func() {
+		t.Helper()
+		expect(t, w.mcpExec(con, "github", manifest.ToolsList, "read", nil, `{}`), brokerv1.ExecResult_OK, "")
+	}
+	first := w.accessOf(con, brokerlocal.SlotDefault)
+	list()
+	if last(fakes.HostGitHubMCP) != first {
+		t.Fatal("the server didn't get the connection's sign-in while it had none of its own")
+	}
+	if _, err := w.oauth.Begin(w.ctx, con, brokerlocal.SlotMCP, nil, "", state.SourceTunnel); refusal(err) != grant.RefusalChangeRequired ||
+		!strings.Contains(err.Error(), brokerlocal.SlotMCPApp) {
+		t.Fatalf("a sign-in without the second client: %v", err)
+	}
+	agents := w.agents(con, fakes.GitHubLogin)
+	b, err := w.oauth.Begin(w.ctx, con, brokerlocal.SlotMCP, nil, "", state.SourceTunnel)
+	must(t, err)
+	if u, _ := url.Parse(b.AuthorizeURL); b.ClientID != agents.ID || u.Query().Get("client_id") != agents.ID || !strings.Contains(b.State, ".mcp~") {
+		t.Fatalf("begun %+v", b)
+	}
+	c, err := w.signInTo(con, brokerlocal.SlotMCP)
+	must(t, err)
+	if rec, _, _ := w.state.Record(con); c.Account.ID == "" || c.Account.ID != rec.Account {
+		t.Fatalf("the account wasn't checked: %+v", c.Account)
+	}
+	second := w.accessOf(con, brokerlocal.SlotMCP)
+	list()
+	if last(fakes.HostGitHubMCP) != second {
+		t.Fatal("the server didn't get its own sign-in")
+	}
+	expect(t, w.get(con), brokerv1.ExecResult_OK, "")
+	if last(fakes.HostGitHubAPI) != first || w.accessOf(con, brokerlocal.SlotDefault) != first {
+		t.Fatal("the API didn't keep the connection's sign-in")
+	}
+	for slot, id := range map[string]string{brokerlocal.SlotDefault: fakes.GitHubClient.ID, brokerlocal.SlotMCP: agents.ID} {
+		cur, err := w.st.Credential(w.ctx, con, slot)
+		must(t, err)
+		if _, err := w.oauth.Refresh(w.ctx, con, slot, cur.Version); err != nil {
+			t.Fatalf("%s: %v", slot, err)
+		}
+		rs := w.env.Requests(fakes.HostOAuth)
+		if form, _ := url.ParseQuery(string(rs[len(rs)-1].Body)); form.Get("grant_type") != "refresh_token" || form.Get("client_id") != id {
+			t.Errorf("%s was renewed with client %q", slot, form.Get("client_id"))
+		}
+	}
+}
+
+// TestMCPSignInOfAnotherAccount: a second sign-in as somebody else is refused and nothing of it is kept.
+func TestMCPSignInOfAnotherAccount(t *testing.T) {
+	w, con := ownClientWorld(t)
+	w.agents(con, fakes.GitHubOtherLogin)
+	if _, err := w.signInTo(con, brokerlocal.SlotMCP); refusal(err) != grant.RefusalAccountMismatch {
+		t.Fatalf("another account: %v", err)
+	}
+	if _, err := w.st.Credential(w.ctx, con, brokerlocal.SlotMCP); err == nil {
+		t.Fatal("the sign-in was stored")
+	}
+}
+
+// TestSecondClientIsNoCredential: over the tunnel the second client can be set and nothing else, one from the host stays the
+// host's, and it is never used for a call.
+func TestSecondClientIsNoCredential(t *testing.T) {
+	w, con := ownClientWorld(t)
+	w.agents(con, fakes.GitHubLogin)
+	for _, op := range []string{state.OpCheck, state.OpOAuthBegin} {
+		r := w.credential(t, con, usrA, &brokerv1.CredentialAction{Op: op, Slot: brokerlocal.SlotMCPApp}, nil)
+		if r.GetStatus() != brokerv1.ExecResult_REFUSED || r.GetRefusal() != grant.RefusalLocalOnly {
+			t.Errorf("%s: %v %s", op, r.GetStatus(), r.GetRefusal())
+		}
+	}
+	if _, err := w.state.CommitCredential(w.ctx, state.Commit{Connection: con, Slot: brokerlocal.SlotMCPApp, Kind: store.KindApp,
+		Secret: []byte("another"), ClientID: "another", Source: state.SourceTunnel}); state.Code(err) != brokerlocal.CodeAppSecretLocalOnly {
+		t.Errorf("replaced over the tunnel: %v", err)
+	}
+	if _, err := w.state.LocalSetCredential(w.ctx, state.Commit{Connection: con, Slot: brokerlocal.SlotMCPApp, Kind: store.KindToken,
+		Secret: []byte(fakes.GitHubToken)}); err == nil {
+		t.Error("a token was stored as a client")
+	}
+	if rec, _, _ := w.state.Record(con); !slices.Contains(rec.Slots, brokerlocal.SlotMCPApp) || rec.Fence[brokerlocal.SlotMCPApp] != nil {
+		t.Errorf("slots %v", rec.Slots)
+	}
+}

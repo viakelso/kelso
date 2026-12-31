@@ -388,7 +388,7 @@ func readSecret(e *env, label string, ask func() string) ([]byte, error) {
 // secretLabel names what the prompt reads for a slot.
 func secretLabel(slot string) string {
 	switch slot {
-	case brokerlocal.SlotApp:
+	case brokerlocal.SlotApp, brokerlocal.SlotMCPApp:
 		return "Client secret"
 	case brokerlocal.SlotDefault:
 		return "Token"
@@ -752,9 +752,9 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		fs.StringVar(&in.Connection, "connection", "", "connection id")
 		fs.StringVar(&in.Slot, "slot", "default", "credential slot")
 		fs.StringVar(&in.Kind, "kind", "", "token (default) or app")
-		fs.StringVar(&in.ClientID, "client-id", "", "OAuth app client id (slot app)")
+		fs.StringVar(&in.ClientID, "client-id", "", "OAuth app client id (slot app or mcp_app)")
 		fs.StringVar(&scopes, "scopes", "", "scopes the token carries, comma separated")
-		fs.StringVar(&in.AppFrom, "app-from", "", "share the OAuth app of this connection (slot app; no secret is read)")
+		fs.StringVar(&in.AppFrom, "app-from", "", "share the OAuth app of this connection (slot app or mcp_app; no secret is read)")
 		if _, err := parse(fs, rest, false); err != nil {
 			return err
 		}

@@ -387,7 +387,8 @@ several has an `id`, a short name:
   within these limits (`reason`: `timeout`, `too_large`), is named with its error, the others are shown, and `complete` is
   false; the admin page and the CLI say so before they offer to pin. A call lists only its own tool's server.
 - **A connector has at most 16 servers**, which the manifest check enforces.
-- **One server at most has a sign-in of its own**; the others take the connection's credential. The servers agree on `actor`,
+- **One server at most has a sign-in of its own**, unless all share one (`client: own`, below); the others take the
+  connection's credential. The servers agree on `actor`,
   because the connection is chosen before the tool is known.
 
 **What the manifest says about a server (`mcp`).** `id`, `url` (inside the fence of its slot), `slot`, the auth `variants` it
@@ -396,6 +397,13 @@ accepts, a `header` when the credential goes there in another form, and, for a s
 - `client`: by default the sign-in registers a client at the server's authorization server. `app` uses the client in the
   connection's `app` slot instead, the owner's own OAuth app, for a server that registers none (Slack's). The secret is
   read from that slot for every exchange and refresh and never copied, so changing it needs no new sign-in.
+  `own` is for a service that wants another OAuth app for its MCP servers than for its API. The servers are on the default
+  slot, the fence has the slot `mcp`, and the second app goes in the slot `mcp_app`, set like the first
+  ([06](06-broker-protocol-and-grants.md#oauth-apps-and-callback-routing)). The sign-in is one of the connector's own OAuth
+  variants with that app; no metadata of the server is read. It is probed like the connection's own and must be the same
+  account, so the fence of `mcp` holds the identity probe too. While the slot `mcp` is filled, the MCP servers get it and
+  nothing else does; while it is empty, they get the connection's own. All servers of the connector share it. No connector
+  uses it yet.
 - `scopes`: what the sign-in asks for when the owner names none. Without it, it asks for every scope the server lists.
 - `identity`: pointers into the token answer that name who signed in, in the order of `account.id`. The broker refuses
   another account than the connection's (`account_mismatch`), and an answer that names nobody or a connection without

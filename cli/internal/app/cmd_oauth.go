@@ -17,6 +17,7 @@ import (
 	"viakelso.com/kelso/cli/internal/argv"
 	"viakelso.com/kelso/cli/internal/clierr"
 	"viakelso.com/kelso/cli/internal/output"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 	kelso "viakelso.com/kelso/sdk/go"
@@ -420,7 +421,7 @@ func signInScopes(connector string, major int, slot, variant string, typed []str
 		return typed, nil
 	}
 	m, err := manifest.Decode(mf.JSON)
-	if err != nil || (slot != "" && slot == m.MCPSignInSlot()) {
+	if err != nil || (slot != "" && slot == m.MCPTokenSlot()) {
 		return typed, nil
 	}
 	var choices []string
@@ -476,12 +477,16 @@ func (k signInKind) String() string {
 }
 
 // signInKinds returns the connector's kinds of sign-in and the one that slot was signed in with: "" when no sign-in
-// filled it or the broker reports nothing, kindUnknown when it can't tell. An MCP server's own sign-in has no kinds.
+// filled it or the broker reports nothing, kindUnknown when it can't tell. An MCP server's own sign-in has no kinds,
+// unless it is one of the connector's with a client of its own.
 func signInKinds(c *api.Connection, slot string) (kinds []signInKind, present string) {
 	if slot == "" {
 		slot = "default"
 	}
-	if c.Setup == nil || slot == deref(c.McpSignInSlot) {
+	if c.Setup == nil {
+		return nil, ""
+	}
+	if slot == deref(c.McpSignInSlot) && (c.CredentialSlots == nil || !slices.Contains(*c.CredentialSlots, brokerlocal.SlotMCPApp)) {
 		return nil, ""
 	}
 	for _, v := range c.Setup.Variants {
@@ -591,9 +596,9 @@ func authorizeHosts(connector string, major int, slot string) (hosts []string, k
 			hosts = append(hosts, strings.ToLower(u.Hostname()))
 		}
 	}
-	// The MCP server with a sign-in of its own, as the broker reads it (manifest.MCPSignInServer), if slot is its.
+	// The MCP server whose sign-in no manifest describes (manifest.MCPTokenSlot), if slot is its.
 	var srv *manifest.MCP
-	if mf, err := manifest.Decode(m.JSON); err == nil && slot != "" && slot == mf.MCPSignInSlot() {
+	if mf, err := manifest.Decode(m.JSON); err == nil && slot != "" && slot == mf.MCPTokenSlot() {
 		srv = mf.MCPSignInServer()
 	}
 	if srv != nil {

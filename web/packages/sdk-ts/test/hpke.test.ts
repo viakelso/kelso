@@ -61,6 +61,7 @@ describe("destinationServers", () => {
   it("names the slot's own servers, an OAuth app's token endpoint, or every server for a slot without its own", () => {
     expect(destinationServers(dst, "default")).toEqual(["https://git.example.org/api/v4/"]);
     expect(destinationServers(dst, "app")).toEqual(["https://git.example.org/oauth/token"]);
+    expect(destinationServers(dst, "mcp_app")).toEqual(["https://git.example.org/oauth/token"]);
     expect(destinationServers(dst, "stream")).toEqual(["https://git.example.org/api/v4/", "https://git.example.org/oauth/token"]);
   });
   it("refuses a destination without a server, and one that could show as another", () => {
@@ -166,8 +167,8 @@ describe("app credential (pkg/brokerlocal.MarshalAppCredential)", () => {
   it("seals for the app slot: the broker opens it with the app binding", async () => {
     const kp = (await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"])) as CryptoKeyPair;
     const pub = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey));
-    const blob = await sealAppCredential(pub, number, "wsp_a", "brk_b", "con_c", ["fence oauth https://git.example.org/oauth/token"], "Iv1.abc", te("s3cret"));
-    const pt = await open(kp.privateKey, pub, info(number, "wsp_a", "brk_b", "con_c", "app", "fence oauth https://git.example.org/oauth/token"), blob);
+    const blob = await sealAppCredential(pub, number, "wsp_a", "brk_b", "con_c", "mcp_app", ["fence oauth https://git.example.org/oauth/token"], "Iv1.abc", te("s3cret"));
+    const pt = await open(kp.privateKey, pub, info(number, "wsp_a", "brk_b", "con_c", "mcp_app", "fence oauth https://git.example.org/oauth/token"), blob);
     expect(toHex(pt)).toBe("a2667365637265744673336372657469636c69656e745f6964674976312e616263");
   });
 });

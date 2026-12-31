@@ -67,11 +67,15 @@ func (f *flight) loseAnswer(cred [32]byte, now time.Time) {
 	}
 }
 
-// appFingerprint is the fingerprint of the connection's app slot (zero when it holds none or can't be read).
-func (m *Manager) appFingerprint(con string) [32]byte {
+// appFingerprint is the fingerprint of the app the sign-in in slot uses (zero when there is none or it can't be read).
+func (m *Manager) appFingerprint(con, slot string) [32]byte {
 	var fp [32]byte
 	_ = m.c.State.Store().View(func(tx *store.Tx) error {
-		if meta, ok, err := tx.CredentialMeta(con, brokerlocal.SlotApp); err == nil && ok {
+		rec, _, err := tx.Record(con)
+		if err != nil {
+			return err
+		}
+		if meta, ok, err := tx.CredentialMeta(con, rec.AppSlot(slot)); err == nil && ok {
 			fp = meta.Fingerprint
 		}
 		return nil
@@ -81,13 +85,13 @@ func (m *Manager) appFingerprint(con string) [32]byte {
 
 // stillRefused reports whether the refusal f remembers holds for the credential with fingerprint cred: the same
 // refresh token, and for a refusal of the client, the same app credential.
-func (m *Manager) stillRefused(f *flight, con string, cred [32]byte) bool {
+func (m *Manager) stillRefused(f *flight, con, slot string, cred [32]byte) bool {
 	if !f.refused || f.refusedCred != cred {
 		return false
 	}
 	var rr *state.RenewRefused
 	if errors.As(f.refusedErr, &rr) && rr.Code == grant.RefusalOAuthClientRejected {
-		return m.appFingerprint(con) == f.refusedApp
+		return m.appFingerprint(con, slot) == f.refusedApp
 	}
 	return true
 }
@@ -170,7 +174,7 @@ func (m *Manager) Prepare(ctx context.Context, con, slot string) (store.Credenti
 	}
 	f := m.flight(con, slot)
 	f.mu.Lock()
-	waiting, refused := f.pending != nil, m.stillRefused(f, con, cur.Fingerprint)
+	waiting, refused := f.pending != nil, m.stillRefused(f, con, slot, cur.Fingerprint)
 	f.mu.Unlock()
 	if !waiting && !refused && !m.expiring(cur) {
 		return cur, nil
@@ -238,7 +242,7 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 		cur.Secret.Clear()
 		return store.Credential{}, ErrNoRefresh
 	}
-	if m.stillRefused(f, con, cur.Fingerprint) {
+	if m.stillRefused(f, con, slot, cur.Fingerprint) {
 		cur.Secret.Clear()
 		return store.Credential{}, f.refusedErr
 	}
@@ -255,7 +259,7 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 	if len(old.Refresh) == 0 {
 		return store.Credential{}, ErrNoRefresh
 	}
-	appFP := m.appFingerprint(con) // before the app is read: a later change of it lifts a refusal of the client
+	appFP := m.appFingerprint(con, slot) // before the app is read: a later change of it lifts a refusal of the client
 	is, mf, err := m.renew(ctx, con, slot, old)
 	if err != nil {
 		if errors.Is(err, ErrRefused) {
@@ -368,7 +372,7 @@ func (m *Manager) renew(ctx context.Context, con, slot string, old Tokens) (issu
 	if o.RefreshRedirectURI && old.Redirect != "" {
 		form.Set("redirect_uri", old.Redirect)
 	}
-	a, err := m.app(ctx, rec)
+	a, err := m.app(ctx, rec, slot)
 	if err != nil {
 		return issued{}, nil, err
 	}

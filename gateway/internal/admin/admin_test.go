@@ -393,7 +393,7 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 		if f.entryUsed {
 			return refused(grant.RefusalEntryUsed)
 		}
-		if a.GetSlot() == "app" { // the OAuth app's client id and secret: stored without a probe
+		if brokerlocal.IsAppSlot(a.GetSlot()) { // the OAuth app's client id and secret: stored without a probe
 			res.ClientId = "Iv1.web"
 			break
 		}

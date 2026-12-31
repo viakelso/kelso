@@ -571,7 +571,7 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 			return mismatch
 		}
 		slot := slotOf(hr.GetCredentialSlot())
-		if slot != slotOf(g.Act.Slot) || slot == brokerlocal.SlotApp || !slices.Contains(ck.rec.Slots, slot) {
+		if slot != slotOf(g.Act.Slot) || brokerlocal.IsAppSlot(slot) || !slices.Contains(ck.rec.Slots, slot) {
 			return mismatch
 		}
 		upload := g.Act.Xfer == grant.XferUpload // upload.go: the body streams; rh covers the upload digest
@@ -621,7 +621,7 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 		// The OAuth app's client secret is used by the broker only, for the code exchange and refresh, never as a
 		// bearer credential: over the tunnel it can be set (put, rotate, sealed to this broker) but no action reads,
 		// probes or signs in with it (06 OAuth apps).
-		if slot == brokerlocal.SlotApp && c.GetOp() != state.OpPut && c.GetOp() != state.OpRotate {
+		if brokerlocal.IsAppSlot(slot) && c.GetOp() != state.OpPut && c.GetOp() != state.OpRotate {
 			return refusedCode(7, grant.RefusalLocalOnly)
 		}
 		// A connection the local operator made wider than the creation cap gets its first account locally: over the

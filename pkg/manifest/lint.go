@@ -198,7 +198,7 @@ func (l *linter) fence() {
 	}
 	for _, slot := range sortedKeys(l.m.Fence) {
 		p := "fence." + slot
-		if !validIdent(slot) || slot == brokerlocal.SlotApp {
+		if !validIdent(slot) || brokerlocal.IsAppSlot(slot) {
 			l.add(p, "fence_slot_invalid", "slot names are identifiers; the app slot is never sent anywhere")
 		}
 		for i, tpl := range l.m.Fence[slot] {

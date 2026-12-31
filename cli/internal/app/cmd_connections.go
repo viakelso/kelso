@@ -141,8 +141,8 @@ func init() {
 			"kelso connections credential github-org --slot app --client-id Iv1.0123456789abcdef < client-secret.txt",
 		},
 		spec: argv.Spec{Args: []argv.Arg{{Name: "connection", Required: true}}, Flags: []argv.Flag{
-			{Name: "slot", Kind: argv.String, Help: `credential slot (default "default"; "app" for the OAuth app's client secret, with --client-id)`},
-			{Name: "client-id", Kind: argv.String, Help: `the OAuth app's client id (slot app only); setting the app on the broker host is stricter: the secret never passes through the gateway`},
+			{Name: "slot", Kind: argv.String, Help: `credential slot (default "default"; "app" for the OAuth app's client secret, with --client-id; "mcp_app" for that of the MCP servers' own sign-in)`},
+			{Name: "client-id", Kind: argv.String, Help: `the OAuth app's client id (slots app and mcp_app); setting the app on the broker host is stricter: the secret never passes through the gateway`},
 			{Name: "rotate", Kind: argv.Bool, Help: "replace the current credential"},
 			{Name: "sas", Kind: argv.String, Help: "the short authentication string `kelso-broker join` printed for this broker"},
 			{Name: "pin-tools", Kind: argv.Bool, Help: "when the connector has a vendor MCP server, pin all the tools it lists now (one passkey step-up)"},
@@ -439,10 +439,10 @@ func runCredentialPut(ctx context.Context, inv *invocation) error {
 	}
 	clientID := inv.str("client_id")
 	switch {
-	case slot == brokerlocal.SlotApp && !brokerlocal.ValidClientID(clientID):
-		return clierr.Usage(`slot "app" takes the OAuth app's --client-id (printable, no spaces) and its client secret on standard input`)
-	case slot != brokerlocal.SlotApp && clientID != "":
-		return clierr.Usage(`--client-id goes with --slot app`)
+	case brokerlocal.IsAppSlot(slot) && !brokerlocal.ValidClientID(clientID):
+		return clierr.Usage(`slot ` + slot + ` takes the OAuth app's --client-id (printable, no spaces) and its client secret on standard input`)
+	case !brokerlocal.IsAppSlot(slot) && clientID != "":
+		return clierr.Usage(`--client-id goes with --slot app or mcp_app`)
 	}
 	if s.trust == nil || s.cfg.GatewayIdentity == "" {
 		return clierr.New("no_gateway_pin", clierr.ExitDenied, "no pinned gateway identity to check the broker against", "sign in again with `kelso login` over https")
@@ -526,9 +526,9 @@ func runCredentialPut(ctx context.Context, inv *invocation) error {
 			return nil, clierr.New("broker_mismatch", clierr.ExitDenied, err.Error(), "check the connection, then run the command again")
 		}
 		var blob []byte
-		if slot == brokerlocal.SlotApp {
+		if brokerlocal.IsAppSlot(slot) {
 			// The client id is sealed with the secret, so the gateway can't pair the secret with another app.
-			blob, err = seal.Default.SealApp(verified, clientID, secret)
+			blob, err = seal.Default.SealApp(verified, slot, clientID, secret)
 		} else {
 			blob, err = seal.Default.Seal(verified, slot, secret)
 		}
@@ -572,7 +572,7 @@ func runCredentialPut(ctx context.Context, inv *invocation) error {
 	if err := inv.print(pr.JSON200, nil); err != nil {
 		return err
 	}
-	if slot == brokerlocal.SlotApp {
+	if brokerlocal.IsAppSlot(slot) {
 		return nil
 	}
 	// The add-connection flow's last step (design 31 Custom MCP servers): the tools, pinned in the same confirmation.

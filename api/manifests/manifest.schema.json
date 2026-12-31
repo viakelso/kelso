@@ -3011,9 +3011,10 @@
         "client": {
           "type": "string",
           "enum": [
-            "app"
+            "app",
+            "own"
           ],
-          "description": "the server's sign-in uses the connection's app client instead of registering one (no dynamic client registration)"
+          "description": "app: the server's sign-in uses the connection's app client instead of registering one (no dynamic client registration); own: it is one of the connector's OAuth variants with a second client, in the slot mcp_app"
         },
         "scopes": {
           "type": "array",

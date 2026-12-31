@@ -308,15 +308,18 @@ func (f Funcs) joined(idPub, sealPub []byte, joinGIDB64, joinTokenID string, gw 
 	return joinGID, code, nil
 }
 
-// SealApp encrypts an OAuth app's client id and client secret for the "app" slot of the verified target, sealed
+// SealApp encrypts an OAuth app's client id and client secret for slot ("app" or "mcp_app") of the verified target, sealed
 // together (an app-credential, api/cddl/broker-local.cddl) so the gateway can't pair the secret with another app.
-func (f Funcs) SealApp(t *Target, clientID string, secret []byte) ([]byte, error) {
+func (f Funcs) SealApp(t *Target, slot, clientID string, secret []byte) ([]byte, error) {
+	if !brokerlocal.IsAppSlot(slot) {
+		return nil, fmt.Errorf("seal: slot %q takes no app credential", slot)
+	}
 	pt, err := brokerlocal.MarshalAppCredential(brokerlocal.AppCredential{ClientID: clientID, Secret: secret})
 	if err != nil {
 		return nil, fmt.Errorf("seal: %w", err)
 	}
 	defer clear(pt)
-	return f.Seal(t, brokerlocal.SlotApp, pt)
+	return f.Seal(t, slot, pt)
 }
 
 // Seal encrypts secret for slot of the verified target.
@@ -327,11 +330,11 @@ func (f Funcs) Seal(t *Target, slot string, secret []byte) ([]byte, error) {
 	if slot == "" {
 		return nil, errors.New("seal: no slot")
 	}
-	if slot == brokerlocal.SlotApp {
+	if brokerlocal.IsAppSlot(slot) {
 		// The app slot's plaintext is the OAuth app's client id and secret together (SealApp builds it).
 		a, err := brokerlocal.DecodeAppCredential(secret)
 		if err != nil {
-			return nil, errors.New(`seal: slot "app" takes an app credential (use SealApp)`)
+			return nil, errors.New(`seal: an app slot takes an app credential (use SealApp)`)
 		}
 		clear(a.Secret)
 	}

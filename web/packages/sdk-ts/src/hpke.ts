@@ -152,7 +152,7 @@ export const maxClientID = 256;
 export const maxAppSecret = 4096;
 
 /**
- * appCredential is the plaintext of the "app" slot: the OAuth app's client id and secret together, the
+ * appCredential is the plaintext of an app slot: the OAuth app's client id and secret together, the
  * deterministic CBOR map {client_id, secret} of api/cddl/broker-local.cddl (pkg/brokerlocal.MarshalAppCredential;
  * "secret" sorts first). It is built straight into one buffer so the caller can clear every copy of the secret.
  */
@@ -171,11 +171,15 @@ export function appCredential(clientId: string, secret: Uint8Array<ArrayBuffer>)
   return out;
 }
 
-/** sealAppCredential seals an OAuth app's client id and secret for the connection's "app" slot; it clears its copy. */
-export async function sealAppCredential(pkR: Uint8Array<ArrayBuffer>, number: Uint8Array<ArrayBuffer>, ten: string, brk: string, con: string, destination: readonly string[], clientId: string, secret: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+/** isAppSlot reports whether slot holds an OAuth app's client id and secret: the connection's, or its MCP servers' own. */
+export const isAppSlot = (slot: string): boolean => slot === "app" || slot === "mcp_app";
+
+/** sealAppCredential seals an OAuth app's client id and secret for one of the connection's app slots; it clears its copy. */
+export async function sealAppCredential(pkR: Uint8Array<ArrayBuffer>, number: Uint8Array<ArrayBuffer>, ten: string, brk: string, con: string, slot: string, destination: readonly string[], clientId: string, secret: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  if (!isAppSlot(slot)) throw new HPKEError("not an app slot");
   const pt = appCredential(clientId, secret);
   try {
-    return await sealCredential(pkR, number, ten, brk, con, "app", destination, pt);
+    return await sealCredential(pkR, number, ten, brk, con, slot, destination, pt);
   } finally {
     pt.fill(0);
   }
@@ -203,7 +207,7 @@ export function destinationFileServers(destination: readonly string[], slot: str
   return destinationLines(destination, "files").filter((l) => l.slot === ownSlot(slot) && !servers.includes(l.url)).map((l) => l.url);
 }
 
-const ownSlot = (slot: string) => (slot === "app" ? "oauth" : slot);
+const ownSlot = (slot: string) => (isAppSlot(slot) ? "oauth" : slot);
 
 function destinationLines(destination: readonly string[], kind: "fence" | "files"): { slot: string; url: string }[] {
   return destination.flatMap((l) => {
