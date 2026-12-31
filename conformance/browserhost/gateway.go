@@ -85,6 +85,11 @@ func (g *FakeGateway) Profiles() (p, q string) { return "p", "q" }
 func (g *FakeGateway) Address() (string, *http.Client) { return g.url, g.client }
 
 // Connect is one connection of the host.
+// Carry refuses every stream: the fake sends no Open yet.
+func (*FakeGateway) Carry(context.Context, *connect.BidiStream[v1.CarryUp, v1.CarryDown]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("no streams yet"))
+}
+
 func (g *FakeGateway) Connect(ctx context.Context, s *connect.BidiStream[v1.HostFrame, v1.GatewayFrame]) error {
 	f, err := s.Receive()
 	if err != nil {
