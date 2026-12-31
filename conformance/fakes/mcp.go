@@ -43,7 +43,9 @@ type MCPTool struct {
 	Title       string         `json:"title,omitempty"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"inputSchema"`
-	Annotations map[string]any `json:"annotations,omitempty"`
+	// OutputSchema describes the structured part of Answer.
+	OutputSchema map[string]any `json:"outputSchema,omitempty"`
+	Annotations  map[string]any `json:"annotations,omitempty"`
 	// Answer is the call's result for the given arguments: text content and, when set, structured content.
 	Answer func(args map[string]any) (text string, structured map[string]any, isError bool) `json:"-"`
 	// Ask, at a server without sessions, is the question a call is answered with instead of being run.

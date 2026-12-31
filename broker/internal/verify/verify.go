@@ -33,6 +33,7 @@
 package verify
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -187,8 +188,9 @@ type checked struct {
 	rec   brokerlocal.ConnectionRecord
 	m     *state.Manifest
 	route *manifest.RouteMatch
-	group string // the rate group the request draws from (manifest.CallRateGroup); "" for none
-	cost  int    // how much it takes from the group (manifest.CallRateCost); 0 counts as 1
+	tool  *opTool // the op a remote MCP action carries out (mcp.go)
+	group string  // the rate group the request draws from (manifest.CallRateGroup); "" for none
+	cost  int     // how much it takes from the group (manifest.CallRateCost); 0 counts as 1
 	// background: the grant's op is background work (manifest.Op.Background), so it takes only what the connection's limit
 	// and its rate group can spare. Step 8 holds the request to that op's routes.
 	background bool
@@ -597,7 +599,7 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 	case *brokerv1.ExecRequest_Mcp:
 		c := a.Mcp
 		if g.Act.K != grant.ActionMCP || c == nil || c.GetServer() != g.Act.Srv || c.GetTool() != g.Act.Tool ||
-			c.GetEgress() != g.Act.Egress || !grant.EqualHash(c.GetToolDefinitionHash(), g.Act.TDH) {
+			c.GetEgress() != g.Act.Egress || !bytes.Equal(c.GetToolDefinitionHash(), g.Act.TDH) {
 			return mismatch
 		}
 		ah, err := grant.JSONHash(c.GetArguments())
@@ -693,10 +695,13 @@ func (e *Executor) matchRoute(req *brokerv1.ExecRequest, body []byte, ck *checke
 	if srv := remoteMCP(ck, req.GetMcp()); srv != nil {
 		return e.matchTool(req.GetMcp(), srv, ck) // tier 2r (mcp.go)
 	}
+	bad := refusedCode(8, grant.RefusalRouteMismatch)
 	if hr == nil {
+		if ck.g.Act.K == grant.ActionMCP && ck.g.Act.Op != "" {
+			return bad // an op's tool is on a server of its connector
+		}
 		return noFileStep(ck.g) // files.go: an MCP call is never a file step
 	}
-	bad := refusedCode(8, grant.RefusalRouteMismatch)
 	if ck.m == nil {
 		return bad
 	}

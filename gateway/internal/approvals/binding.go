@@ -126,6 +126,9 @@ func InputRequests(routes []manifest.Route, input json.RawMessage) []kit.Request
 	}
 	var out []kit.Request
 	for _, rt := range routes {
+		if rt.Tool != nil {
+			continue // its arguments have the tool's names, not the input's
+		}
 		params := map[string]string{}
 		for _, name := range kit.Placeholders(rt.Path) {
 			v, ok := scalarMember(in[name])
