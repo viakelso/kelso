@@ -32,7 +32,7 @@ type MessageRef struct {
 	ID        string        `json:"id" doc:"Gmail message id; read it with google.message.get."`
 	ThreadID  string        `json:"thread_id" doc:"Gmail thread id."`
 	Labels    []string      `json:"labels" doc:"The message's label ids when it was added."`
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // HistoryRecord is one change: messages added to the mailbox.
@@ -40,7 +40,7 @@ type HistoryRecord struct {
 	HistoryID string       `json:"history_id" doc:"The change's history id; later changes have larger ids."`
 	Messages  []MessageRef `json:"messages" doc:"The messages added (usually one), at most max_items."`
 	// Truncated: messages past the connection's max_items.
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // HistoryPage is google.history.list's output.

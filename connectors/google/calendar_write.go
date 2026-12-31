@@ -98,7 +98,7 @@ func span(start, end string) (when, when, error) {
 // texts). Title and location are shown in the approver's preview and mailed to attendees on one line, so they also
 // refuse Unicode format characters (bidi overrides, zero-width characters) and line separators, as the subject of a
 // mail does (checkSubject); a description refuses the bidi controls, which can make the preview read differently
-// from what attendees get.
+// from what attendees get. A text that Calendar would save only in part (savedUnits) is refused too.
 func checkText(name, s string, maxRunes int, multiLine bool) error {
 	if !utf8.ValidString(s) {
 		return invalidInput("input." + name + ": not UTF-8")
@@ -116,6 +116,10 @@ func checkText(name, s string, maxRunes int, multiLine bool) error {
 		case !multiLine && (unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029'):
 			return invalidInput("input." + name + ": must be one line without format characters")
 		}
+	}
+	if n, most := units(normalizeNewlines(s)), savedUnits[name]; n > most {
+		return invalidInput("input." + name + ": " + strconv.Itoa(n) + " characters, and Google Calendar would save only " + strconv.Itoa(most) +
+			" without saying so (counted in UTF-16 units: most emoji are two)")
 	}
 	return nil
 }

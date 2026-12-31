@@ -25,6 +25,9 @@ This will be the first public release. **There is no upgrade path from an instal
   for a pasted GitLab or Linear token.
 - GitLab.com connects with a sign-in (your own GitLab.com application) as well as with an access token. A self-managed
   instance takes an access token.
+- Google Calendar saves only 8192 characters of an event's description and 1024 of its title and of its place, and doesn't say so.
+  kelso now refuses to write longer ones (`invalid_input`), and names a text of that length in `truncated` when it reads one.
+- `null` in `truncated` can also mean that the service cuts at this length without saying so: the field may then be whole.
 - Background work, such as a long read, comes after a connection's other requests. When it gets no room for more than a
   minute beyond the wait it was told, its `rate_limited` answer says so in `detail`, with the number of minutes.
 - `github.repo.activity.list` reads everything written or changed in a GitHub repository since a time, page by page: issues,
