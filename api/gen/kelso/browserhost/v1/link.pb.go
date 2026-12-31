@@ -1223,9 +1223,8 @@ func (x *RenewResult) GetLease() *durationpb.Duration {
 }
 
 // TokenRequest asks for a new token for the agent in control. It replaces the one before.
-//
-// Deprecated: the worker no longer listens, so it hands out no token. The gateway checks its own and sends Open. Nothing
-// new uses it, and it goes when the gateway no longer does.
+// Nothing new uses it: the worker no longer listens, so it hands out no token, and the gateway checks its own and sends
+// Open. It goes when the present code no longer needs it.
 type TokenRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Rises with every TokenRequest and ViewRequest on a connection. The host ignores one that doesn't, because a repeated
@@ -1373,8 +1372,7 @@ func (*TokenResult_Failure) isTokenResult_Result() {}
 
 // ViewRequest asks for a link for a new viewer. The gateway has checked who that is; whoever opens the link is that
 // viewer.
-//
-// Deprecated: as TokenRequest. A viewer's picture is a VIEW stream.
+// Nothing new uses it either: a viewer's picture is a VIEW stream.
 type ViewRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RequestId     uint64                 `protobuf:"varint,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"` // see TokenRequest

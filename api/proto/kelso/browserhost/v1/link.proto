@@ -167,9 +167,8 @@ message RenewResult {
 // ---------------------------------------------------------------------------------------------------------------
 
 // TokenRequest asks for a new token for the agent in control. It replaces the one before.
-//
-// Deprecated: the worker no longer listens, so it hands out no token. The gateway checks its own and sends Open. Nothing
-// new uses it, and it goes when the gateway no longer does.
+// Nothing new uses it: the worker no longer listens, so it hands out no token, and the gateway checks its own and sends
+// Open. It goes when the present code no longer needs it.
 message TokenRequest {
   // Rises with every TokenRequest and ViewRequest on a connection. The host ignores one that doesn't, because a repeated
   // request would replace the token the agent was just given.
@@ -188,8 +187,7 @@ message TokenResult {
 
 // ViewRequest asks for a link for a new viewer. The gateway has checked who that is; whoever opens the link is that
 // viewer.
-//
-// Deprecated: as TokenRequest. A viewer's picture is a VIEW stream.
+// Nothing new uses it either: a viewer's picture is a VIEW stream.
 message ViewRequest {
   uint64 request_id = 1; // see TokenRequest
   string viewer_id = 2;
