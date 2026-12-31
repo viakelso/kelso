@@ -141,7 +141,7 @@ func (s *PolicyStore) Get(_ context.Context, wsp core.WorkspaceID, version int) 
 }
 
 // Activate implements core.PolicyStore.
-func (s *PolicyStore) Activate(_ context.Context, wsp core.WorkspaceID, version int, _ core.PrincipalID, ifMatch string, stepUp bool) (core.PolicyVersion, error) {
+func (s *PolicyStore) Activate(ctx context.Context, wsp core.WorkspaceID, version int, _ core.PrincipalID, ifMatch string, stepUp bool) (core.PolicyVersion, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.init()
@@ -154,8 +154,17 @@ func (s *PolicyStore) Activate(_ context.Context, wsp core.WorkspaceID, version 
 	if v := s.view(wsp, s.versions[wsp][version-1]); v.Widening && !stepUp {
 		return core.PolicyVersion{}, kelso.New(problem.StepUpRequired, "widening policy change")
 	}
+	from := ""
+	if a := s.active[wsp]; a != 0 {
+		from = s.versions[wsp][a-1].ETag
+	}
+	if e := core.PolicyExpectedFrom(ctx); ifMatch == "" && from != "" && e != nil && e.ETag == "" {
+		return core.PolicyVersion{}, kelso.New(problem.Conflict, "a policy version became active meanwhile")
+	}
 	s.active[wsp] = version
-	return s.view(wsp, s.versions[wsp][version-1]), nil
+	v := s.view(wsp, s.versions[wsp][version-1])
+	core.PolicyWritten(ctx, from, v)
+	return v, nil
 }
 
 // Test implements core.PolicyStore with the configured result.
