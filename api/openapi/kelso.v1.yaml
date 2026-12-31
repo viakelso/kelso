@@ -5509,7 +5509,7 @@ paths:
       x-kelso-cli: kelso connections policy set
       x-kelso-step-up:
         summary: "Change your permissions for {connection}"
-        fields: [shortcut, rules]
+        fields: [shortcut, marked, unknown, tool_definitions, rules]
       parameters:
         - $ref: "#/components/parameters/ConnectionPath"
         - $ref: "#/components/parameters/StepUpHeader"
@@ -8741,8 +8741,9 @@ components:
       enum: [read-only, approve-writes, trusted-writes, reviewer-assisted, full-access]
       description: >-
         A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the
-        one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain
-        MCP server).
+        one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm),
+        full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown
+        and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
     Steering:
       type: string
       enum: [off, ask]
@@ -8883,7 +8884,7 @@ components:
         effects: { type: array, items: { type: string, enum: [outward, money, cost, destructive, security, irreversible] } }
     WorkspacePermissions:
       type: object
-      required: [shortcut, read, write, outward, high_risk]
+      required: [shortcut, read, write, outward, high_risk, marked]
       description: >-
         The workspace's own permissions, resolved, without its connections and rules (design 30). A rule of the policy
         may still ask for more or refuse.
@@ -8893,6 +8894,7 @@ components:
         write: { $ref: "#/components/schemas/Permission" }
         outward: { $ref: "#/components/schemas/Permission" }
         high_risk: { $ref: "#/components/schemas/Permission" }
+        marked: { $ref: "#/components/schemas/MarkedActions" }
         confirm_by: { $ref: "#/components/schemas/ConfirmBy" }
     PermissionSettings:
       type: object
@@ -10770,7 +10772,15 @@ components:
     PersonalPolicy:
       type: object
       properties:
-        shortcut: { $ref: "#/components/schemas/Shortcut" }
+        shortcut:
+          $ref: "#/components/schemas/Shortcut"
+          description: >-
+            Here it sets the four permissions alone. Marked, unknown and tool_definitions say how far they reach; they go
+            with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is
+            follow, allow and any.
+        marked: { $ref: "#/components/schemas/MarkedActions" }
+        unknown: { $ref: "#/components/schemas/UnknownRequests" }
+        tool_definitions: { $ref: "#/components/schemas/ToolDefinitions" }
         rules:
           type: array
           items: { $ref: "#/components/schemas/JSONObject" }

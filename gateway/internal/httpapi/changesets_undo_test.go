@@ -325,7 +325,11 @@ func TestSetupModeUndoNamesWhatOthersChanged(t *testing.T) {
 			for _, s := range tc.steps {
 				if s == theirs {
 					choose("read-only")
-				} else if r := c.send(c.agentP(c.agent), http.MethodPut, "/v1/admin/permissions", map[string]any{"shortcut": s}, "If-Match", now().ETag); r.code != http.StatusOK {
+					continue
+				}
+				// The mode may not set the reach of full access for unknown requests and tools; the four categories are enough here.
+				body := map[string]any{"shortcut": s, "unknown": "deny", "tool_definitions": "pinned"}
+				if r := c.send(c.agentP(c.agent), http.MethodPut, "/v1/admin/permissions", body, "If-Match", now().ETag); r.code != http.StatusOK {
 					t.Fatalf("%s in the mode: %d %s", s, r.code, r.body)
 				}
 			}

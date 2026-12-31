@@ -44,8 +44,12 @@ func TestShortcutTable(t *testing.T) {
 		if dec := decide(p, crit2); dec.Outcome != w.w4 || (dec.Outcome == ask && !dec.Approvers.HumanOnly) {
 			t.Errorf("%s high-risk: %+v", preset, dec)
 		}
-		// Shortcuts never open the raw tier.
-		if dec := decide(p, desc(raw("GET", "/user"))); dec.Outcome != deny {
+		// Full access alone opens the raw tier.
+		rawRead := deny
+		if preset == ShortcutFullAccess {
+			rawRead = allow
+		}
+		if dec := decide(p, desc(raw("GET", "/user"))); dec.Outcome != rawRead {
 			t.Errorf("%s raw: %+v", preset, dec)
 		}
 	}
@@ -78,12 +82,16 @@ func TestExplainGoldenShortcuts(t *testing.T) {
 	}
 }
 
-// TestShortcutsSkipExplicitOps: a category's allow doesn't reach an op the manifest marks explicit; it falls to
-// defaults.unmatched until a rule of the admin's names it, and that rule allows it.
+// TestShortcutsSkipExplicitOps: under every shortcut but full access (TestFullAccessWritesOutItsReach) a category's allow
+// doesn't reach an op the manifest marks explicit; it falls to defaults.unmatched until a rule of the admin's names it, and
+// that rule allows it.
 func TestShortcutsSkipExplicitOps(t *testing.T) {
 	explicit := func(d *core.Descriptor) { d.Op.Explicit = true }
 	search := desc(op("github.search.issues", "read", 1), explicit)
 	for _, preset := range Shortcuts {
+		if preset == ShortcutFullAccess {
+			continue
+		}
 		p := mustPolicy(t, "version: 1\nconnections: { github-org: { shortcut: "+preset+" } }\n")
 		if dec := decide(p, search); dec.Outcome != core.OutcomeDeny || len(dec.Rules) != 1 || dec.Rules[0] != "defaults.unmatched" {
 			t.Errorf("%s: %+v", preset, dec)
@@ -110,7 +118,7 @@ func TestShortcutsStayStrictForExplicitOps(t *testing.T) {
 	for preset, want := range map[string]core.Outcome{
 		ShortcutReadOnly: core.OutcomeDeny, ShortcutApproveWrites: core.OutcomeAsk, ShortcutReviewerAssisted: core.OutcomeAsk,
 		ShortcutTrustedWrites: core.OutcomeAllow, // its write allow doesn't reach it; the admin's allow decides
-		ShortcutFullAccess:    core.OutcomeAllow,
+		ShortcutFullAccess:    core.OutcomeAllow, // its write allow does
 	} {
 		p := mustPolicy(t, "version: 1\nconnections: { github-org: { shortcut: "+preset+
 			", rules: [{id: all, match: {op: {id: [\"github.*\"]}}, outcome: allow}] } }\n")
@@ -118,7 +126,7 @@ func TestShortcutsStayStrictForExplicitOps(t *testing.T) {
 		if dec.Outcome != want {
 			t.Errorf("%s: %+v", preset, dec)
 		}
-		if want == core.OutcomeAllow && (len(dec.Rules) != 1 || dec.Rules[0] != "connections.github-org.all") {
+		if preset == ShortcutTrustedWrites && (len(dec.Rules) != 1 || dec.Rules[0] != "connections.github-org.all") {
 			t.Errorf("%s: allowed by %v, want the admin's rule alone", preset, dec.Rules)
 		}
 	}

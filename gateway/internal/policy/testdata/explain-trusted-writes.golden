@@ -114,13 +114,13 @@
       ],
       "relaxed": false,
       "rules": [
-        "permissions.unknown"
+        "permissions.services.github-org.unknown"
       ],
       "taint": "none"
     },
     "matched": [
       {
-        "id": "permissions.unknown",
+        "id": "permissions.services.github-org.unknown",
         "outcome": "deny",
         "reason": "permission settings: requests kelso doesn't recognise are forbidden"
       }

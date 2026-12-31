@@ -12,7 +12,7 @@ import { useState } from "react";
 import { connPageText } from "../lib/connections-i18n";
 import type { Lang } from "../lib/connstate";
 import { describe } from "../lib/errors";
-import { text as permText, type Shortcut } from "../lib/permissions";
+import { fullReach, reachFields, strictReach, text as permText, type Shortcut } from "../lib/permissions";
 import { presets } from "../lib/presets";
 import { Link } from "../lib/router";
 import { useConfirmWords } from "../lib/confirm-words";
@@ -181,13 +181,18 @@ function PolicyForm({ id, label, saved, etag }: { id: string; label: string; sav
   const [done, setDone] = useState(false);
   const next: Shortcut | undefined = shortcut || undefined;
   const name = (s: Shortcut | undefined) => (s ? t.shortcut[s] : "Follow the workspace");
-  const save = useAction(async () => {
+  // The stored entry keeps the shortcut's word, which sets the four permissions alone; how far they reach goes beside it. An
+  // entry from before that names the word only: it stays so until its owner opens the rest.
+  const held = next === "full-access" && base.entry.shortcut === next ? reachFields.filter((f) => base.entry[f] !== fullReach[f]) : [];
+  const save = useAction(async (rest: boolean) => {
     setDone(false);
-    const body: Policy = { ...(next ? { shortcut: next } : {}), rules: base.entry.rules ?? [] };
-    const signer = () => stepUp({ title: `Change your permissions for ${label}`, lines: [{ label: "What agents may do", value: `${name(base.entry.shortcut)} → ${name(next)}` }] });
+    const kept = { marked: base.entry.marked, unknown: base.entry.unknown, tool_definitions: base.entry.tool_definitions };
+    const reach = !next ? {} : next === base.entry.shortcut && !rest ? kept : next === "full-access" ? fullReach : strictReach;
+    const body: Policy = { ...(next ? { shortcut: next } : {}), ...reach, rules: base.entry.rules ?? [] };
+    const signer = () => stepUp({ title: `Change your permissions for ${label}`, lines: [{ label: "What agents may do", value: `${name(base.entry.shortcut)} → ${name(next)}` }, ...(next === "full-access" ? reachFields.map((f) => ({ label: t.reach[f].name, value: t.reachValue[body[f] ?? strictReach[f]] })) : [])] });
     // The gateway decides what widens (against the effective policy); the page's guess only saves a refused try.
     const put = (withStepUp: boolean) => api.putPersonalPolicy(id, body, base.etag, withStepUp ? signer() : undefined);
-    const widens = policyWidens(base.entry.shortcut, next);
+    const widens = rest || policyWidens(base.entry.shortcut, next);
     const r = await put(widens).catch((e: unknown) => {
       if (!widens && e instanceof ApiError && e.code === "step_up_required") return put(true);
       throw e;
@@ -202,7 +207,7 @@ function PolicyForm({ id, label, saved, etag }: { id: string; label: string; sav
         data-testid="personal-policy"
         onSubmit={(e) => {
           e.preventDefault();
-          void save.run();
+          void save.run(false);
         }}
       >
         <CardHeader>
@@ -228,6 +233,14 @@ function PolicyForm({ id, label, saved, etag }: { id: string; label: string; sav
             </Select>
           </Field>
           {next === "full-access" ? <Alert variant="warning">{t.fullAccess}</Alert> : null}
+          {held.length ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm" data-testid="held-back">
+              <span className="text-muted-foreground">{t.heldBack(held)}</span>
+              <Button type="button" size="sm" variant="outline" onClick={() => void save.run(true)} disabled={save.busy}>
+                {t.openRest}
+              </Button>
+            </div>
+          ) : null}
           <div className="flex flex-col gap-1.5">
             <h3 className="text-sm font-medium">Your rules for this connection</h3>
             {rules.length ? (

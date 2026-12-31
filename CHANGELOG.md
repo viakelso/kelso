@@ -147,8 +147,14 @@ This will be the first public release. **There is no upgrade path from an instal
 - Three settings say how far an allowed category reaches, for the workspace and for one connection: `marked: follow` lets
   the actions a connector marks (such as GitHub's search) follow their category, `unknown: allow` does the same for
   requests kelso doesn't recognise, and `tool_definitions: any` lets a service's own tools run without pinning each
-  definition. The defaults stay strict, and no shortcut sets them. `kelso permissions set` has a flag for each. Update the CLI
-  together with the gateway: an older one sets them back to the default with any change of the settings.
+  definition. The defaults stay strict. `kelso permissions set` has a flag for each, and the permissions page shows them
+  under Advanced. Update the CLI together with the gateway: an older one sets them back to the default with any change of
+  the settings.
+- **Full access is full.** The shortcut now writes those three settings out as well, for the workspace, a service and a
+  personal connection. Nothing changes for settings that allow everything today: the page says in one line what is still
+  held back and opens it with one button. Every other shortcut sets the three back to their defaults.
+  Settings with the categories of another shortcut and a further reach show as *Custom*, with a line on what goes beyond.
+  Page and CLI name the connections that keep their own values when the workspace's change.
 - A new connection follows the workspace's permissions unless you pick a shortcut for it; the page used to preselect
   *Balanced*, whatever the workspace said. While you are the workspace's only member it is personal, and stays yours when
   others join; name the scope `shared` to share it. Page, CLI and API have the same default. The forms say what the

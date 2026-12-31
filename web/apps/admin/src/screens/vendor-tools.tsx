@@ -34,9 +34,9 @@ const text: Record<Lang, {
     title: "The service's own MCP tools",
     description:
       "Tools the service's MCP server offers agents through kelso, with your credential kept at the broker. A tool you pin is " +
-      "trusted on the definition shown here and gets the class its pattern gives it; an unpinned tool is a change kelso " +
-      "doesn't know, which your setting for unknown requests decides. If the service changes a pinned tool, calls are " +
-      "refused until you pin it again. What the server says of a tool (read only, destructive) is shown, never trusted.",
+      "trusted on the definition shown here and gets the class its pattern gives it, and calls are refused if the service " +
+      "changes it, until you pin it again. An unpinned tool is a change kelso doesn't know, which your setting for unknown " +
+      "requests decides. Where tools may run on any version, pins don't count and the patterns alone decide. What the server says of a tool (read only, destructive) is shown, never trusted.",
     pinned: "Pinned",
     changed: "Changed since pinned",
     unpinned: "Not pinned",

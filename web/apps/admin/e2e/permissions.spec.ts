@@ -69,7 +69,9 @@ test("full access is explained, lists what will run without asking, and saves wi
   await open(page);
   await page.getByRole("radio", { name: /Full access/ }).click();
   await expect(page.getByTestId("full-access-warning")).toContainText("it can't undo what an agent did");
-  await expect(page.getByTestId("full-access-warning")).toContainText("A new connection can still only read unless changes were allowed on its broker. Unless you allow them too, requests kelso doesn't recognise are refused");
+  await expect(page.getByTestId("full-access-warning")).toContainText("A new connection can still only read unless changes were allowed on its broker.");
+  // Full access lets them through now; the page may not promise a refusal.
+  await expect(page.getByTestId("full-access-warning")).not.toContainText("are refused");
   await expect(row(page, "Risky actions").getByRole("radio", { name: "Allowed" })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByText("kelso can't undo what an agent deletes, pays or shares.")).toBeVisible();
   const changes = page.getByTestId("what-changes");
@@ -83,7 +85,7 @@ test("full access is explained, lists what will run without asking, and saves wi
   await expect(dialog).toContainText("Risky actions");
   await expect(dialog).toContainText("Ask me → Allowed");
   await expect(dialog).toContainText("Agents can do anything your connected accounts can");
-  await expect(dialog).toContainText("A new connection can still only read unless changes were allowed on its broker. Unless you allow them too, requests kelso doesn't recognise are refused");
+  await expect(dialog).toContainText("A new connection can still only read unless changes were allowed on its broker.");
   // What the passkey signs: the gateway's every reason, under the page's own account.
   await confirmStepUp(page, "Change what agents may do", ["This loosens what agents may do:", "- permissions.high_risk is looser", "- permissions for work-github: github.repo.delete is looser"]);
   await expect(page.getByText("Saved as policy version 5.")).toBeVisible();
@@ -92,6 +94,55 @@ test("full access is explained, lists what will run without asking, and saves wi
   const put = log.filter((x) => x.method === "PUT" && x.path.startsWith("/v1/admin/permissions"));
   expect(put.map((x) => x.status)).toEqual([200]);
   expect(stepUps.at(-1)?.summary).toContain("Risky actions: Ask me → Allowed");
+});
+
+test("settings that allow everything from before say what is held back, and one button opens it", async ({ signedIn: page, mockLog }) => {
+  await open(page);
+  const held = page.getByRole("region", { name: "Shortcuts" }).getByTestId("held-back");
+  await expect(held).toHaveCount(0);
+  await page.getByRole("radio", { name: /Full access/ }).click();
+  await expect(held).toHaveCount(0);
+  // Taken back under Advanced, as settings from before the three are.
+  await advanced(page).click();
+  const reach = page.getByTestId("reach").last();
+  await reach.getByLabel("Far-reaching actions").selectOption("own_choice");
+  await reach.getByLabel("A service's own tools").selectOption("pinned");
+  await expect(held).toHaveText(/^Still held back: actions a service marks as far-reaching, tools you haven't reviewed\./);
+  await expect(page.getByRole("radio", { name: /Full access/ })).toHaveAttribute("aria-checked", "true");
+  await held.getByRole("button", { name: "Allow these too" }).click();
+  await expect(held).toHaveCount(0);
+  await expect(page.getByTestId("what-changes")).toContainText("A service's own tools: Only the version you reviewed → Any version, reviewed or not");
+  await page.getByRole("button", { name: "Save with passkey" }).click();
+  await expect(page.getByRole("dialog", { name: "Confirm with your passkey" })).toContainText("Refused → Follow the categories");
+  await confirmStepUp(page, "Change what agents may do");
+  await expect(page.getByText("Saved as policy version 5.")).toBeVisible();
+  const put = (await mockLog()).log.filter((x) => x.method === "PUT" && x.path.startsWith("/v1/admin/permissions"));
+  expect(JSON.parse(put[0]!.requestBody)).toMatchObject({ marked: "follow", unknown: "allow", tool_definitions: "any" });
+});
+
+test("the categories of a shortcut with the reach of full access are Custom, and the page says what reaches further", async ({ signedIn: page }) => {
+  await open(page);
+  const shortcuts = page.getByRole("region", { name: "Shortcuts" });
+  await page.getByRole("radio", { name: /Full access/ }).click();
+  for (const c of ["Outward", "Risky actions"]) await row(page, c).getByRole("radio", { name: "Ask me" }).click();
+  await expect(shortcuts.getByTestId("reaches-further")).toHaveText("Reaches further than Balanced: actions a service marks as far-reaching, requests kelso doesn't recognise, tools you haven't reviewed.");
+  await expect(page.getByRole("radio", { name: /Balanced/ })).toHaveAttribute("aria-checked", "false");
+  await expect(shortcuts.getByText("Custom", { exact: true })).toBeVisible();
+  await page.getByRole("radio", { name: /Balanced/ }).click();
+  await expect(shortcuts.getByTestId("reaches-further")).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: /Balanced/ })).toHaveAttribute("aria-checked", "true");
+});
+
+test("a service with values of its own is named where the workspace's change", async ({ signedIn: page }) => {
+  await open(page, "/settings/permissions?connection=work-github");
+  const lines = page.getByTestId("not-reached");
+  await expect(lines).toHaveCount(0);
+  await page.locator("[data-service=work-github]").getByRole("radio", { name: /Full access/ }).click();
+  // Under the categories and under the workspace's reach; tightening the workspace leaves the service open.
+  await expect(lines).toHaveText(Array(2).fill("A change here doesn't reach work-github where it has its own values (see Per service)."));
+  await page.getByRole("region", { name: "Shortcuts" }).getByRole("radio", { name: /Read only/ }).click();
+  await expect(lines).toHaveCount(2);
+  await expect(page.locator("[data-service=work-github]").getByRole("radio", { name: /Full access/ })).toHaveAttribute("aria-checked", "true");
 });
 
 test("cancelling the passkey keeps the draft; per-action overrides and per-service steering", async ({ signedIn: page, mockLog }) => {
