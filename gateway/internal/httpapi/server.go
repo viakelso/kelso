@@ -396,6 +396,8 @@ type reqInfo struct {
 	// an operation that looks at none.
 	tokenRefused bool
 	byToken      *core.Principal
+	// managing is the managing app whose token and proof were verified, admitted or not. It is no principal.
+	managing *core.ManagingCaller
 }
 
 func info(ctx context.Context) *reqInfo {
@@ -669,7 +671,7 @@ func (s *Server) verifyCaller(ctx context.Context, r *http.Request) (core.Princi
 		return s.cfg.Authenticator.Authenticate(ctx, r)
 	}
 	if req, ok := s.managingToken(ctx, r); ok { // on a route that isn't for it
-		if _, err := s.cfg.Managing.VerifyManaging(ctx, s.cfg.Workspace, req); err != nil {
+		if _, err := s.verifyManaging(ctx, req); err != nil {
 			return core.Principal{}, err
 		}
 		return core.Principal{}, kelso.New(problem.InsufficientScope, "")

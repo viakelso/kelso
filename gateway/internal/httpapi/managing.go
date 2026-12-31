@@ -39,10 +39,19 @@ func (s *Server) managingToken(ctx context.Context, r *http.Request) (core.Acces
 	return req, err == nil && tokens.IsManaging(req.Token)
 }
 
+// verifyManaging verifies a management token and keeps whose it is for the log (auditRefusal), once that is proven.
+func (s *Server) verifyManaging(ctx context.Context, token core.AccessRequest) (core.ManagingCaller, error) {
+	by, err := s.cfg.Managing.VerifyManaging(ctx, s.cfg.Workspace, token)
+	if by.App != "" {
+		info(ctx).managing = &by
+	}
+	return by, err
+}
+
 // asManagingApp admits a managing app to a management route. It gets no principal, so nothing that asks for one runs for
 // an app. Everybody else meets the checks of any other route, and has no such scope.
 func (s *Server) asManagingApp(ctx context.Context, r *http.Request, token core.AccessRequest) (context.Context, error) {
-	by, err := s.cfg.Managing.VerifyManaging(ctx, s.cfg.Workspace, token)
+	by, err := s.verifyManaging(ctx, token)
 	info(ctx).tokenRefused = problem.TokenRefused(kelso.CodeOf(err))
 	if err == nil {
 		err = s.checkWorkspace(ctx, r, core.Principal{Workspace: s.cfg.Workspace})

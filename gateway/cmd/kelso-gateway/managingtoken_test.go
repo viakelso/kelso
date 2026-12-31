@@ -14,6 +14,7 @@ import (
 	contract "viakelso.com/kelso/conformance/managed"
 	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/httpapi"
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
@@ -315,5 +316,44 @@ func TestManagingTokenIsLogged(t *testing.T) {
 	}
 	if n := fix.Count(`SELECT count(*) FROM audit_entries WHERE position($1 in convert_from(content, 'UTF8')) > 0`, tok); n != 0 {
 		t.Error("the token is in the log")
+	}
+}
+
+// A refusal of a proven app is logged as the app's, with its key, and takes from the app's own budget: neither a stranger at
+// the same address nor another app loses an entry to it. A token that only names an app counts for nobody.
+func TestRefusalsOfAManagingAppAreItsOwn(t *testing.T) {
+	home, other, _ := newSides(t)
+	p, q := newProduct(t, home), newProduct(t, home)
+	tok, second := p.token("m1"), q.token("m2")
+	fix := team.New(t, home.db)
+	refused := func(app, kid, code string) int {
+		return fix.Count(`SELECT count(*) FROM audit_entries WHERE workspace_id = $1 AND entry->>'event' = $2
+			AND coalesce(entry->>'app', '') = $3 AND coalesce(convert_from(content, 'UTF8')::jsonb->>'kid', '') = $4 AND entry->'refusal'->>'code' = $5`,
+			string(home.cfg.Workspace), httpapi.EventRequestRefused, app, kid, code)
+	}
+	id := string(p.app.ID)
+	home.call(p.dpop, tok, http.MethodGet, ownKeys, "Kelso-Workspace", string(other.cfg.Workspace)).is(t, "another workspace named", http.StatusForbidden, "workspace_mismatch")
+	if n := refused(id, "m1", "workspace_mismatch"); n != 1 {
+		t.Errorf("%d entries of the app for a wrong workspace", n)
+	}
+	for range httpapi.DefaultRefusalAuditLimit.Burst + 5 {
+		home.call(p.dpop, tok, http.MethodGet, "/v1/me").is(t, "a route for people", http.StatusForbidden, "insufficient_scope")
+	}
+	if n := refused(id, "m1", "insufficient_scope"); n < 1 || n > httpapi.DefaultRefusalAuditLimit.Burst {
+		t.Errorf("%d entries of the app for a route that isn't for it", n)
+	}
+	home.call(q.dpop, second, http.MethodGet, "/v1/me").is(t, "another app", http.StatusForbidden, "insufficient_scope")
+	if n := refused(string(q.app.ID), "m2", "insufficient_scope"); n != 1 {
+		t.Errorf("%d entries of another app", n)
+	}
+	before := refused("", "", "unauthenticated")
+	home.serve(httptest.NewRequest(http.MethodGet, gwOrigin+ownKeys, nil)).is(t, "a stranger", http.StatusUnauthorized, "unauthenticated")
+	stolen := home.call(newProofKey(t), tok, http.MethodGet, ownKeys)
+	stolen.is(t, "without the token's key", http.StatusUnauthorized, "unauthenticated")
+	if n := refused("", "", "unauthenticated"); n != before+2 {
+		t.Errorf("%d entries of strangers, want 2", n-before)
+	}
+	if n := refused(id, "m1", "unauthenticated"); n != 0 {
+		t.Errorf("%d entries name an app that wasn't proven", n)
 	}
 }

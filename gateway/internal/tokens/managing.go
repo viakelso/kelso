@@ -111,7 +111,8 @@ func IsManaging(token string) bool {
 }
 
 // VerifyManaging verifies a management token with its DPoP proof, and makes the live check. Every refusal that is about the
-// token or the proof is unauthenticated without a cause, but for a nonce the client has to use.
+// token or the proof is unauthenticated without a cause, but for a nonce the client has to use. Once both are proven the
+// caller is answered also with a refusal of the live check, so that it counts for the app.
 func (s *Service) VerifyManaging(ctx context.Context, home core.WorkspaceID, req core.AccessRequest) (core.ManagingCaller, error) {
 	none := core.ManagingCaller{}
 	refused := kelso.New(problem.Unauthenticated, "")
@@ -148,8 +149,6 @@ func (s *Service) VerifyManaging(ctx context.Context, home core.WorkspaceID, req
 	case pr.jkt != c.Cnf.JKT || s.spend(&pr) != nil:
 		return none, refused
 	}
-	if err := s.managing.MayManage(ctx, core.AppID(c.Sub), c.Kid); err != nil {
-		return none, err
-	}
-	return core.ManagingCaller{App: core.AppID(c.Sub), Kid: c.Kid}, nil
+	by := core.ManagingCaller{App: core.AppID(c.Sub), Kid: c.Kid}
+	return by, s.managing.MayManage(ctx, by.App, by.Kid)
 }

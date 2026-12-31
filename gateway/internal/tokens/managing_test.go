@@ -50,8 +50,9 @@ func TestManagingTokenVerified(t *testing.T) {
 	}
 	verify := func(token string) error {
 		by, err := e.svc.VerifyManaging(e.ctx, e.wsp, request(token))
-		if err == nil && (by.App != apps.app || by.Kid != "m1") {
-			t.Errorf("%+v", by)
+		// Named once it is proven, also when the live check refuses, and never by what a token only claims.
+		if proven := err == nil || kelso.CodeOf(err) != problem.Unauthenticated; proven != (by.App == apps.app && by.Kid == "m1") || !proven && by.App != "" {
+			t.Errorf("%+v with %v", by, err)
 		}
 		return err
 	}
