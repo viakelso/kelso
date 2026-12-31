@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -129,5 +130,46 @@ func TestTheControlSocketEndsWithItsLastCommand(t *testing.T) {
 	case <-ended:
 	case <-time.After(10 * time.Second):
 		t.Error("a silent connection holds it up")
+	}
+}
+
+// A command that is done holds nothing up either: its client may have stopped reading in the middle of a large answer.
+func TestAnAnswerNobodyReadsDoesNotHoldTheStop(t *testing.T) {
+	dir, err := os.MkdirTemp("", "kc") // a short path, as the socket's must be
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	ln, err := listenControl(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	large, err := json.Marshal(strings.Repeat("x", 4<<20)) // more than the socket's buffers take
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		serveControl(ctx, ln, func(controlRequest) controlResponse { return controlResponse{OK: true, Result: large} })
+	}()
+	c, err := dialControl(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	if err := json.NewEncoder(c).Encode(controlRequest{Cmd: "receipts.export"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Read(make([]byte, 1)); err != nil { // the answer is on its way
+		t.Fatal(err)
+	}
+	stop()
+	select {
+	case <-ended:
+	case <-time.After(controlTimeout / 2):
+		t.Error("an answer that nobody reads holds the stop up")
 	}
 }
