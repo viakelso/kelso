@@ -18,6 +18,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 )
@@ -330,3 +331,10 @@ func (e *env) noLeaks(errs ...error) {
 }
 
 func b64dec(s string) ([]byte, error) { return base64.RawURLEncoding.DecodeString(s) }
+
+// pass lets d go by, for the gateway's clock and for the database's, which says when a family ends.
+func (e *env) pass(d time.Duration) {
+	e.t.Helper()
+	e.clock.Advance(d)
+	storetest.PassTime(e.t, e.db, d)
+}

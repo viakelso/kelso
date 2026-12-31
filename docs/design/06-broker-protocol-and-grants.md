@@ -368,6 +368,7 @@ message Hello {
   string run = 13;                          // random, new at every start of the broker, the same in all its tunnels
   bytes pool_permit = 14;                   // only from a broker pool's store: lets this tunnel in (37 Pool and gateway)
   uint32 consumer_protocol = 15;            // 2: takes the consumer in every grant; below: would refuse it
+  uint32 receipt_version = 16;              // the newest receipt it can write (Receipts)
 }
 
 message ExecRequest {
@@ -1322,7 +1323,7 @@ For each `ExecRequest`, stop at the first failure and answer `REFUSED` with the 
 | 3 | `iat ≤ now + 30 s`, `exp ≥ now - 30 s`, `exp - iat ≤ 60`, `iat ≥ boot_time` | `grant_expired` |
 | 4 | `gid` not seen. Each `gid` is kept until `exp + 30 s`. Grants issued before the broker booted fail step 3, so an in-memory cache is enough across restarts. "Before" is in the gateway's time: the broker moves its boot time forward by how far the gateway's clock runs ahead (`Welcome.server_time`, at most 30 s), so an honest gateway's grant accepted just before a restart doesn't pass again after it. A grant whose `iat` runs ahead of the gateway's own reported clock can still replay across a restart; only the gateway can sign one, and it can sign fresh grants anyway | `grant_replayed` |
 | 5 | connection known in broker-local state; store available | `connection_unknown`, `store_unavailable` |
-| 6 | ceiling: access, ops glob, tier (raw/mcp), root principal, rate and concurrency | `ceiling_denied`, `rate_limited` |
+| 6 | ceiling: access, ops glob, tier (raw/mcp), root principal, rate and concurrency ([background reads](39-long-reads.md#budget) take part of them; a ceiling that never lets one run is `ceiling_denied`, and `refusal_detail` names the setting) | `ceiling_denied`, `rate_limited` |
 | 7 | action matches: recomputed `rh` (http) or `ah`/`tdh` (mcp) equals the grant; credential actions are allowed over the tunnel ([Who can change it](#who-can-change-it)) and name a matching change | `request_mismatch`, `change_required`, `state_mismatch` |
 | 8 | manifest: method and path match a route of `op` (for `http.raw`, the manifest router classifies them); route kind and effects not weaker than `cls`; `read` connections accept read routes only | `route_mismatch` |
 | 9 | reserved for approval evidence ([later](#approval-statement-and-checks)). A v1 broker refuses a grant that carries `appr`, so a gateway can't believe evidence was checked when it wasn't | `evidence_unsupported` |
@@ -1484,7 +1485,13 @@ From R2 the broker signs receipt `v: 2`: version 1 plus `op` and `con`, the op (
 calls: `http`, `graphql`, `mcp`, which the CDDL comment lists without `mcp`; the action for credential grants) and
 connection the grant was for, and for a poll of a source its `src` ([23](23-events-and-watches.md),
 `api/cddl/receipt.cddl`), so reconciliation catches an entry that describes an execution as another op or
-connection. Verifiers accept both versions.
+connection. A file step's receipt is [`v: 3`](25-files.md#receipt-v3).
+
+**Receipt `v: 4`** has no open hash of content: one salted commitment stands for the hash of the request, that of the answer,
+the account's id and a file step's hosts. The broker sends these values and the salt beside the receipt
+(`ExecResult.receipt_opening`, for a streamed file `ExecTrailer.receipt_opening`) and keeps neither. It also names the
+grant's consumer (`csm`). A broker writes it to a gateway whose `Welcome.receipt_version` is 4, and the earlier versions to
+any other ([12](12-audit-log.md#the-receipt)). Verifiers accept every version.
 
 Signed with the broker's identity key. The broker appends receipts to its own hash-chained log
 ([12](12-audit-log.md#broker-receipt-log)). The gateway stores the receipt hash in its audit entry. Reconciliation

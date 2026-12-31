@@ -154,6 +154,11 @@ func buildGrantVectors(t *testing.T) grantFile {
 		"v4-call": sampleReceiptV4(),
 		"v4-file": sampleFileV4(),
 		"v4-poll": samplePollV4(),
+		"v4-consumer": func() Receipt {
+			r := sampleReceiptV4()
+			r.Consumer = ConsumerKelso
+			return r
+		}(),
 	} {
 		rb, err := SignReceipt(ctx, brk, r)
 		if err != nil {

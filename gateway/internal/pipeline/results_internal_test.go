@@ -29,7 +29,7 @@ func TestResultsLook(t *testing.T) {
 	taints := &fakes.Taints{}
 	r := NewResults(nil, 0, 0)
 	r.taints = taints
-	r.put(wsp, id, CallResponse{Call: "call_a", Screening: &screen.Screening{Session: &screen.SessionState{ID: "ses_a", Taint: string(core.TaintHigh)}}}, nil, false)
+	r.put(wsp, id, resultEntry{resp: CallResponse{Call: "call_a", Screening: &screen.Screening{Session: &screen.SessionState{ID: "ses_a", Taint: string(core.TaintHigh)}}}})
 	for name, c := range map[string]struct {
 		p    core.Principal
 		want bool
@@ -54,7 +54,7 @@ func TestResultsLook(t *testing.T) {
 		t.Fatalf("the root's device read the result in session ses_b, whose taint is %q", got)
 	}
 	in := core.Approval{ID: "apr_b", Requester: agent.Chain, Session: "ses_a", Op: core.InternalOpPrefix + "content.release@1"}
-	r.put(wsp, in.ID, CallResponse{Call: "call_b"}, nil, false)
+	r.put(wsp, in.ID, resultEntry{resp: CallResponse{Call: "call_b"}})
 	if _, ok := r.Look(t.Context(), wsp, core.Principal{ID: "dev_b", Kind: ids.KindDevice, Chain: chain("usr_a", "dev_b")}, in); ok {
 		t.Fatal("the root read an internal op's value")
 	}
@@ -85,7 +85,7 @@ func TestResultsHaveFairParts(t *testing.T) {
 	}
 	put := func(r *Results, clock *fakes.Clock, wsp core.WorkspaceID, i, size int) {
 		clock.Advance(time.Second)
-		r.put(wsp, core.ApprovalID(fmt.Sprint(i)), CallResponse{Output: make(json.RawMessage, size-1<<10)}, nil, true)
+		r.put(wsp, core.ApprovalID(fmt.Sprint(i)), resultEntry{resp: CallResponse{Output: make(json.RawMessage, size-1<<10)}, read: true})
 	}
 	want := func(r *Results, wa, wb string) {
 		t.Helper()
@@ -144,7 +144,7 @@ func TestResultsBeingReadCount(t *testing.T) {
 	r := NewResults(nil, 0, 0)
 	r.size = 6 * size
 	for _, wsp := range []core.WorkspaceID{a, b} {
-		r.put(wsp, id, CallResponse{Output: make(json.RawMessage, size-1<<10)}, nil, false)
+		r.put(wsp, id, resultEntry{resp: CallResponse{Output: make(json.RawMessage, size-1<<10)}})
 	}
 	take := func(wsp core.WorkspaceID, once bool) (answered func(), err error) {
 		t.Helper()

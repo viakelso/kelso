@@ -410,6 +410,12 @@ collaborators with push access, the user's own chats and channels. Untrusted aut
 the trusted domains, external Jira reporters, GitHub users without push access, Slack guests and unknown Telegram
 chats.
 
+**On the shared connections only** (`trust: { connectors: { google: { shared: { domains: [partner.example] } } } }`). What a
+connector's entry lists holds for every connection of the service, personal ones included; what it lists under `shared`
+holds for the shared connections alone, and only when kelso knows that the connection is shared. An owner or admin who
+trusts more authors for a whole service needs this form when another member has a personal connection there
+([14](14-team-mode.md#kept-settings)).
+
 **GitHub collaborators with push access** (`trust: { collaborators: true, orgs: [acme] }`). GitHub's
 `author_association` says only that an author is the repository's owner (`OWNER`), an invited collaborator
 (`COLLABORATOR`) or a member of the owning organisation (`MEMBER`), not with which permission. It is a fact about

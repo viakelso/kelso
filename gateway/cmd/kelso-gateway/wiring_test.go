@@ -68,7 +68,7 @@ func TestTaintWiring(t *testing.T) {
 		}
 		_, err := q.InsertTokenFamily(ctx, store.InsertTokenFamilyParams{WorkspaceID: string(wsp), ID: fam, PrincipalID: user,
 			RootPrincipalID: &user, Level: "standard", Scopes: []string{core.ScopeEventsRead, core.ScopeOpsRead},
-			Constraints: []byte(`{}`), Wsid: &ws, ClientID: &app, ExpiresAt: now.Add(24 * time.Hour), AppID: &app})
+			Constraints: []byte(`{}`), Wsid: &ws, ClientID: &app, AppID: &app})
 		return err
 	})
 	p := core.Principal{Workspace: wsp, ID: core.PrincipalID(user), Kind: ids.KindUser, Level: core.LevelStandard,
@@ -142,7 +142,7 @@ func TestTaintWiring(t *testing.T) {
 		}
 		_, err := q.InsertTokenFamily(ctx, store.InsertTokenFamilyParams{WorkspaceID: string(wsp), ID: fam2, PrincipalID: user,
 			RootPrincipalID: &user, Level: "standard", Scopes: []string{core.ScopeOpsRead}, Constraints: []byte(`{}`), Wsid: &ws2, ClientID: &app,
-			ExpiresAt: now.Add(24 * time.Hour), AppID: &app})
+			AppID: &app})
 		return err
 	})
 	p2 := p

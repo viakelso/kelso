@@ -11,11 +11,14 @@ export const presets = ["read-only", "approve-writes", "trusted-writes", "review
 export type Preset = (typeof presets)[number];
 
 /**
- * The shortcut the new-connection and adopt forms preselect: the one default of 30 Shortcuts, which the permission
- * settings page shows as "Balanced" and the gateway starts a workspace at (policy.DefaultShortcut). Balanced is
- * `trusted-writes`: reads and changes inside the service run, what other people see and risky actions ask.
+ * The one default of 30 Shortcuts, which the permission settings page shows as "Balanced", the connection forms mark as
+ * the default and the gateway starts a workspace at (policy.DefaultShortcut). Balanced is `trusted-writes`: reads and
+ * changes inside the service run, what other people see and risky actions ask.
  */
 export const defaultPreset: Preset = defaultShortcut;
+
+/** A connection form's choice: a shortcut of the connection's own, or "" for none, which follows the workspace. */
+export type PresetChoice = Preset | "";
 
 export const presetSummary: Record<Preset, string> = {
   "read-only": "reads only",
@@ -45,6 +48,12 @@ export const presetOutcomes: Record<Preset, Record<Tier, Outcome>> = {
   "reviewer-assisted": { read: "allow", write: "ask_reviewer", outward: "ask_reviewer", high_risk: "ask_person", explicit: "needs_rule" },
   "full-access": { read: "allow", write: "allow", outward: "allow", high_risk: "allow", explicit: "needs_rule" },
 };
+
+/** workspaceOutcomes is what the workspace's own permissions set for each tier, for a connection that follows them. */
+export function workspaceOutcomes(w: Schemas["WorkspacePermissions"]): Record<Tier, Outcome> {
+  const of = (c: "write" | "outward"): Outcome => (w[c] === "ask" && w.confirm_by?.[c]?.includes("reviewer") ? "ask_reviewer" : w[c]);
+  return { read: w.read, write: of("write"), outward: of("outward"), high_risk: w.high_risk === "ask" ? "ask_person" : w.high_risk, explicit: "needs_rule" };
+}
 
 export const outcomeText: Record<Outcome, { label: string; detail: string; tone: "secondary" | "outline" | "warning" | "destructive" }> = {
   allow: { label: "Runs", detail: "without asking", tone: "secondary" },

@@ -5,7 +5,8 @@ import "viakelso.com/kelso/gateway/internal/core"
 // taintGate is step 6 of Evaluate (07 Taint gate): a tainted session's opaque writes (raw HTTP, GraphQL, tier 2) are
 // denied, a public sink asks, and a highly tainted session's writes ask. In a highly tainted session every ask,
 // ask_judge included, is NoBatch: the approver signs it alone, after its own preview (08 Approval fatigue). It returns
-// the outcome, possibly raised, and records why in dec and x.
+// the outcome, possibly raised, whether it asks itself, and records why in dec and x. Its ask is a person's to confirm,
+// also when a rule that asks as well lets a reviewer agent do it: a rule must not weaken the protection.
 //
 // The gate is the protection against steering agents through other people's text (30 Protection against
 // steering): with steering off for the call's connection (the default) it raises nothing, and what the permission
@@ -18,7 +19,7 @@ import "viakelso.com/kelso/gateway/internal/core"
 // hidden in a document declared as a query is caught only if the descriptor's Type comes from the parsed document, not
 // from the caller.
 func taintGate(d *core.Descriptor, norm normalised, taint core.Taint, steering string, outcome core.Outcome,
-	dec *core.Decision, x *core.Explanation) core.Outcome {
+	dec *core.Decision, x *core.Explanation) (out core.Outcome, asks bool) {
 	if steering == SteeringOff && taint != core.TaintNone {
 		x.Taint = append(x.Taint, "the protection against steering is off for this connection: taint raises nothing")
 	}
@@ -26,6 +27,7 @@ func taintGate(d *core.Descriptor, norm normalised, taint core.Taint, steering s
 		write := norm.write
 		publicSink := hasString(d.Op.Flow, "public_sink")
 		taintRaise := func(rule, why string) {
+			asks = true
 			x.Taint = append(x.Taint, why)
 			if outcome.Restrictiveness() < core.OutcomeAsk.Restrictiveness() {
 				outcome = core.OutcomeAsk
@@ -52,5 +54,5 @@ func taintGate(d *core.Descriptor, norm normalised, taint core.Taint, steering s
 		dec.NoBatch = true
 		x.Taint = append(x.Taint, "highly tainted session: no batch approval")
 	}
-	return outcome
+	return outcome, asks
 }

@@ -259,8 +259,7 @@ func (p *Policy) unknownRule(d *core.Descriptor, norm normalised) *compiledRule 
 }
 
 // unknownWideningReasons lists what next's unknown-requests settings and patterns let through that prev's did not:
-// the setting moved toward allow, or a pattern added, changed or removed (it moves requests between this setting and
-// the categories).
+// the setting moved toward allow, or the classification changed (classificationReasons).
 func unknownWideningReasons(pp, np *Permissions, prev, next *Document, labels []string) []string {
 	var out []string
 	if unknownLooseness(np.unknown("")) > unknownLooseness(pp.unknown("")) {
@@ -275,35 +274,43 @@ func unknownWideningReasons(pp, np *Permissions, prev, next *Document, labels []
 		if unknownLooseness(np.unknown(l)) > unknownLooseness(was) {
 			out = append(out, fmt.Sprintf("permissions for %s: unknown requests are looser", l))
 		}
-		old := map[string]string{}
-		if existed {
-			for i, pt := range pp.Services[l].Patterns {
-				b, _ := json.Marshal(pt)
-				old[pt.ID] = fmt.Sprint(i, string(b)) // the first match wins: a moved pattern may match more
-			}
+		out = append(out, classificationReasons(pp, np, existed, l)...)
+	}
+	return out
+}
+
+// classificationReasons lists the patterns and pinned tools of connection l that next adds, changes or removes: each
+// moves requests between the unknown-requests setting and the categories. existed: prev had an entry for l.
+func classificationReasons(pp, np *Permissions, existed bool, l string) []string {
+	var out []string
+	old := map[string]string{}
+	if existed {
+		for i, pt := range pp.Services[l].Patterns {
+			b, _ := json.Marshal(pt)
+			old[pt.ID] = fmt.Sprint(i, string(b)) // the first match wins: a moved pattern may match more
 		}
-		kept := map[string]bool{}
-		for i, pt := range np.Services[l].Patterns {
-			kept[pt.ID] = true
-			if b, _ := json.Marshal(pt); old[pt.ID] != fmt.Sprint(i, string(b)) {
-				out = append(out, fmt.Sprintf("permissions for %s: pattern %s classifies requests", l, pt.ID))
-			}
+	}
+	kept := map[string]bool{}
+	for i, pt := range np.Services[l].Patterns {
+		kept[pt.ID] = true
+		if b, _ := json.Marshal(pt); old[pt.ID] != fmt.Sprint(i, string(b)) {
+			out = append(out, fmt.Sprintf("permissions for %s: pattern %s classifies requests", l, pt.ID))
 		}
-		// A tool pinned or pinned again makes calls of it known: its pattern's categories decide them now.
-		// Sorted: the reasons are what the owner's step-up shows, in a stable order.
-		for _, name := range slices.Sorted(maps.Keys(np.Services[l].Tools)) {
-			if h := np.Services[l].Tools[name]; !existed || pp.Services[l].Tools[name] != h {
-				out = append(out, fmt.Sprintf("permissions for %s: tool %s is pinned", l, name))
-			}
+	}
+	// A tool pinned or pinned again makes calls of it known: its pattern's categories decide them now.
+	// Sorted: the reasons are what the owner's step-up shows, in a stable order.
+	for _, name := range slices.Sorted(maps.Keys(np.Services[l].Tools)) {
+		if h := np.Services[l].Tools[name]; !existed || pp.Services[l].Tools[name] != h {
+			out = append(out, fmt.Sprintf("permissions for %s: tool %s is pinned", l, name))
 		}
-		// A removed write pattern hands its requests back to the protocol default: a GET it made a write becomes an
-		// unknown read, and a write its category denied becomes an unknown write the setting may ask for. A removed
-		// read pattern only makes its requests unknown.
-		if existed {
-			for _, pt := range pp.Services[l].Patterns {
-				if !kept[pt.ID] && pt.As.Kind == manifest.KindWrite {
-					out = append(out, fmt.Sprintf("permissions for %s: pattern %s no longer classifies requests", l, pt.ID))
-				}
+	}
+	// A removed write pattern hands its requests back to the protocol default: a GET it made a write becomes an
+	// unknown read, and a write its category denied becomes an unknown write the setting may ask for. A removed
+	// read pattern only makes its requests unknown.
+	if existed {
+		for _, pt := range pp.Services[l].Patterns {
+			if !kept[pt.ID] && pt.As.Kind == manifest.KindWrite {
+				out = append(out, fmt.Sprintf("permissions for %s: pattern %s no longer classifies requests", l, pt.ID))
 			}
 		}
 	}

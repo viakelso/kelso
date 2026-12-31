@@ -1,8 +1,8 @@
 ; Broker receipt, versions 1 to 4. Spec: docs/design/06-broker-protocol-and-grants.md#receipts.
 ; Public contract (docs/design/36-contracts.md, How a contract may change). Go types:
 ; pkg/grant/types.go (Receipt). COSE_Sign1 signed with the broker's Ed25519 identity key; payload deterministic CBOR.
-; Verifiers accept every version (grant.ValidateReceipt); brokers emit v: 2, and v: 3 for file
-; steps only. No broker emits v: 4 yet.
+; Verifiers accept every version (grant.ValidateReceipt). Brokers emit v: 4 to a gateway whose Welcome.receipt_version
+; is 4 or more; to any other, and before the first Welcome, v: 2, and v: 3 for file steps only.
 
 receipt = receipt-v1 / receipt-v2 / receipt-v3 / receipt-v4
 
@@ -54,6 +54,7 @@ receipt-v3 = {
 ;   c = SHA-256("kelso-receipt-content-v1" || salt || dCBOR(receipt-content))      salt: 16 random bytes
 ;   - a call: c, and file: true for a file step, whose opening then has hosts;
 ;   - a poll (call "poll", with src): no c, and empty: true when it returned no pages.
+; Version 4 can't get another member later: a reader refuses one it doesn't know. That needs version 5.
 receipt-v4 = {
   v: 4,
   brk: tstr, gid: bstr, call: tstr,
@@ -67,6 +68,7 @@ receipt-v4 = {
   con: tstr,
   ? src: tstr,
   ? c: bstr .size 32,
+  ? csm: tstr,                     ; act.csm of the grant (grant.cddl), when it named one; never on a poll
   ? file: true,
   ? empty: true
 }
@@ -74,7 +76,7 @@ receipt-v4 = {
 receipt-content = {
   rh: bstr .size 32,
   respd: bstr .size 32,
-  ? acct: tstr,
+  ? acct: tstr .size (1..512),     ; no control characters
   ? hosts: [+ tstr]                ; a file step's only, as in version 3
 }
 

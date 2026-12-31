@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 )
 
 // SetupExcludedReasons lists what next changes against prev that setup mode never covers (30 Never in setup): a trust
@@ -44,15 +43,9 @@ func SetupExcludedReasons(prev, next *Document) []string {
 			out = append(out, fmt.Sprintf("permissions for %s: the protection against steering is off", l))
 		}
 	}
-	// Classification is what the unknown-requests check reports about patterns and pinned tools.
-	prevDoc := prev
-	if prevDoc == nil {
-		prevDoc = &Document{}
-	}
-	for _, r := range unknownWideningReasons(pp, np, prevDoc, next, slices.Sorted(maps.Keys(next.Connections))) {
-		if strings.Contains(r, ": pattern ") || strings.Contains(r, ": tool ") {
-			out = append(out, r)
-		}
+	for _, l := range slices.Sorted(maps.Keys(next.Connections)) {
+		_, existed := prevConns[l]
+		out = append(out, classificationReasons(pp, np, existed, l)...)
 	}
 	slices.Sort(out)
 	return slices.Compact(out)

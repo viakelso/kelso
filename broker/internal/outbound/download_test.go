@@ -213,3 +213,22 @@ func TestFileStepJSONBase64Scan(t *testing.T) {
 		t.Fatal("json_base64 body changed")
 	}
 }
+
+// The receipt of a file step that streamed comes with its opening in the trailer, and names no host in the open.
+func TestFileStepReceiptWithItsOpening(t *testing.T) {
+	w := newFWorld(t)
+	w.receipts.SetGatewayReads(grant.ReceiptV4)
+	con := w.fconn("filesvc", filesCeiling(4), newSecret("basic"))
+	w.svc.handle(hostAPI+"/files/42/content", serve([]byte("bytes"), "text/plain"))
+	o := w.run(step{con: con, op: "filesvc.file.download@1", url: fileURL, maxb: u64(5)})
+	w.expect(o, brokerv1.ExecResult_OK, "")
+	r, err := grant.VerifyReceipt(o.receipt(), w.brokerPK)
+	if err != nil || r.V != grant.ReceiptV4 || !r.File || r.Hosts != nil {
+		t.Fatalf("receipt %+v %v", r, err)
+	}
+	f, sum := o.trailer.GetReceiptOpening(), sha256.Sum256([]byte("bytes"))
+	op := grant.ReceiptOpening{Salt: f.GetSalt(), RH: f.GetRh(), RespD: f.GetRespd(), Acct: f.GetAcct(), Hosts: f.GetHosts()}
+	if err := op.Opens(r); err != nil || strings.Join(op.Hosts, ",") != hostAPI || !bytes.Equal(op.RespD, sum[:]) {
+		t.Fatalf("opening %+v: %v", op, err)
+	}
+}

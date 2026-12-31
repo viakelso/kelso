@@ -2,10 +2,12 @@ package policy
 
 import (
 	"crypto/sha256"
+	"fmt"
 	"strings"
 	"testing"
 
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // The protection against steering (30 Protection against steering): permissions.steering, off by default, ask, or set
@@ -107,6 +109,45 @@ rules: [{id: raw, match: {tier: [http]}, outcome: allow}]
 `)
 	if got := decide(rawOff, desc(raw("POST", "/x"), taint(core.TaintBase))); got.Outcome != core.OutcomeAsk || got.DenyCode != "" {
 		t.Fatalf("raw write after untrusted input, steering off: %+v", got)
+	}
+}
+
+// An ask of the protection is the person's, whatever else asks and lets a reviewer confirm: a rule, a setting, or one of
+// them on an op that the call covers or is covered by. Where the protection doesn't ask, the reviewer still may.
+func TestSteeringAskIsThePersons(t *testing.T) {
+	ix := NewCoverIndex(demo(demoOp("github.a.reply", "write", 2, "github.b.send"), demoOp("github.b.send", "write", 2)))
+	sink := func(id string) manifest.Op {
+		o := demoOp(id, "write", 2)
+		o.Flow = []string{"public_sink"}
+		return o
+	}
+	covering := NewCoverIndex(demo(demoOp("github.a.reply", "write", 2, "github.b.send"), sink("github.b.send")))
+	const (
+		ruleOn  = "rules: [ { id: r, match: { op: { id: [%s] } }, outcome: ask, approvers: { reviewers: true } } ]\n"
+		setting = "permissions: { read: allow, write: ask, outward: ask, high_risk: ask, steering: %s, confirm_by: { write: [person, reviewer] } }\n"
+		allows  = "permissions: { shortcut: full-access, steering: %s }\n"
+	)
+	reply := op("github.a.reply", "write", 2)
+	for _, c := range []struct {
+		name, src string
+		ix        *CoverIndex
+		d         core.Descriptor
+	}{
+		{"a rule", allows + fmt.Sprintf(ruleOn, "github.a.reply"), ix, desc(reply, flow("public_sink"), taint(core.TaintBase))},
+		{"a setting", setting, ix, desc(reply, flow("public_sink"), taint(core.TaintBase))},
+		{"every write after a hit", setting, ix, desc(reply, taint(core.TaintHigh))},
+		{"the rule on the covered op, the protection on the call's", allows + fmt.Sprintf(ruleOn, "github.b.send"), ix,
+			desc(reply, flow("public_sink"), taint(core.TaintBase))},
+		{"the rule on the call's op, the protection on the covered one", allows + fmt.Sprintf(ruleOn, "github.a.reply"), covering,
+			desc(reply, taint(core.TaintBase))},
+	} {
+		for _, steering := range []string{"ask", "off"} {
+			p := coversPolicy(t, c.ix, "version: 1\nconnections: { github-org: {} }\n"+strings.Replace(c.src, "%s", steering, 1))
+			got := decide(p, c.d)
+			if got.Outcome != core.OutcomeAsk || got.Approvers.Reviewers != (steering == "off") || got.Approvers.HumanOnly {
+				t.Errorf("%s, steering %s: %s, approvers %+v", c.name, steering, got.Outcome, got.Approvers)
+			}
+		}
 	}
 }
 

@@ -7,10 +7,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/audit"
@@ -26,7 +28,19 @@ type PersonalPolicyView struct {
 	Entry      PersonalEntry
 	Version    int
 	ETag       string
+	Kept       *KeptView // nil: it follows the workspace
 }
+
+// KeptView is what a loosening by somebody else left with a personal connection (kept.go): since when, what it keeps, and
+// what loosened for it as for everybody. JSON: connection_policies.notice, which holds all but Kept.
+type KeptView struct {
+	Since    time.Time `json:"since"`
+	Kept     []string  `json:"-"` // the marked rules' reasons
+	Loosened []string  `json:"loosened,omitempty"`
+}
+
+// maxLoosened bounds the notice's list; the log has the rest.
+const maxLoosened = 50
 
 // effKey keys the effective-policy cache: the workspace's version and what was applied to it.
 type effKey struct {
@@ -39,15 +53,29 @@ type effCached struct {
 	p      *Policy
 }
 
-// personalConnections reads the workspace's personal connections in use with their owners' entries. An entry that
-// doesn't parse (it was checked when written) is reported in broken: its connection is denied, never opened.
-func (s *Store) personalConnections(ctx context.Context, q *store.Queries, wsp core.WorkspaceID) (cons []PersonalConnection, broken []string, digest [32]byte, err error) {
+// personalEntries are the workspace's personal connections in use with their owners' entries, and the id of the version
+// that was active with them ("": none), read in one statement.
+type personalEntries struct {
+	cons   []PersonalConnection
+	broken []string // labels whose entry doesn't parse
+	digest [32]byte
+	active string
+}
+
+// personalEntries reads them. An entry that doesn't parse (it was checked when written) is reported in broken: its
+// connection is denied, never opened.
+func (s *Store) personalEntries(ctx context.Context, q *store.Queries, wsp core.WorkspaceID) (personalEntries, error) {
+	var out personalEntries
 	rows, err := q.PersonalPolicyConnections(ctx, string(wsp))
 	if err != nil {
-		return nil, nil, digest, kelso.Wrap(problem.Internal, err, "")
+		return out, kelso.Wrap(problem.Internal, err, "")
 	}
 	h := sha256.New()
 	for _, r := range rows {
+		out.active = r.ActiveVersion
+		if r.ID == "" {
+			continue
+		}
 		c := PersonalConnection{ID: core.ConnectionID(r.ID), Label: r.Label, Connector: r.Connector, Env: r.Env, Owner: core.UserID(r.OwnerUserID)}
 		var v int32
 		if r.EntryVersion != nil {
@@ -55,7 +83,7 @@ func (s *Store) personalConnections(ctx context.Context, q *store.Queries, wsp c
 			e, perr := ParsePersonalEntry(r.EntryDocument)
 			if perr != nil {
 				s.log.Error("policy: a personal connection's stored entry doesn't parse; the connection is denied", "connection", r.ID, "error", perr)
-				broken = append(broken, r.Label)
+				out.broken = append(out.broken, r.Label)
 			} else {
 				c.Entry = e
 			}
@@ -65,10 +93,15 @@ func (s *Store) personalConnections(ctx context.Context, q *store.Queries, wsp c
 			h.Write([]byte(f))
 		}
 		_ = binary.Write(h, binary.BigEndian, v)
-		cons = append(cons, c)
+		out.cons = append(out.cons, c)
 	}
-	copy(digest[:], h.Sum(nil))
-	return cons, broken, digest, nil
+	copy(out.digest[:], h.Sum(nil))
+	return out, nil
+}
+
+func (s *Store) personalConnections(ctx context.Context, q *store.Queries, wsp core.WorkspaceID) ([]PersonalConnection, error) {
+	e, err := s.personalEntries(ctx, q, wsp)
+	return e.cons, err
 }
 
 // confirmUpstream reports whether the workspace may confirm through its upstream provider (ADR-0027): the upstream
@@ -83,15 +116,12 @@ func confirmUpstream(ctx context.Context, q *store.Queries, wsp core.WorkspaceID
 
 // effective is base with what the workspace adds to it at decision time: the owners' entries of its personal
 // connections (WithPersonal), and top_direct made inert in the upstream confirmation method. It keeps base's hash.
-func (s *Store) effective(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, base *Policy) (*Policy, error) {
+func (s *Store) effective(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, base *Policy, entries personalEntries) (*Policy, error) {
 	upstream, err := confirmUpstream(ctx, q, wsp)
 	if err != nil {
 		return nil, err
 	}
-	cons, broken, digest, err := s.personalConnections(ctx, q, wsp)
-	if err != nil {
-		return nil, err
-	}
+	digest := entries.digest
 	if upstream {
 		digest[0] ^= 1 // a different key for the same entries in the other method
 	}
@@ -103,14 +133,14 @@ func (s *Store) effective(ctx context.Context, q *store.Queries, wsp core.Worksp
 		return c.p, nil
 	}
 	p := base
-	if len(broken) > 0 {
+	if len(entries.broken) > 0 {
 		d := base.doc
-		for _, l := range broken {
+		for _, l := range entries.broken {
 			d = withoutConnection(d, l)
 		}
 		p = withDoc(base, d, s.opts)
 	}
-	p, errs := p.WithPersonal(cons, s.loading(wsp, 0)...)
+	p, errs := p.WithPersonal(entries.cons, s.loading(wsp, 0)...)
 	for _, e := range errs {
 		s.log.Error("policy: a personal connection is denied", "error", e)
 	}
@@ -126,25 +156,65 @@ func (s *Store) effective(ctx context.Context, q *store.Queries, wsp core.Worksp
 	return p, nil
 }
 
-// personalWideningReasons is why activating next in place of prev would widen the workspace's personal
-// connections, as the activation judges it ("personal connection <label>: <reason>", sorted). Only the owner's own
-// step-up lets such an activation through, so a view that says whether a step-up is needed counts these too, though
-// the workspace-wide classification may not (removing the connection's entry widens nothing workspace-wide).
-func (s *Store) personalWideningReasons(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, prev, next *Document,
-	ix OpIndex) ([]string, error) {
-	cons, _, _, err := s.personalConnections(ctx, q, wsp)
-	if err != nil || len(cons) == 0 {
-		return nil, err
+// personalEffect is what activating a version does to the workspace's personal connections, as the activation judges
+// it. lines has every connection it widens, and why; mine only those of the person behind ctx's request (all of them
+// without one), whose confirmation lets it through. Of the others' (effectOnOthers), keeps has the labels of those that
+// keep settings, loosened what loosens for them, and refused why the version can't be activated.
+type personalEffect struct {
+	lines, mine, keeps, loosened, refused []string
+}
+
+func (s *Store) personalEffect(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, prev, next *Document,
+	ix OpIndex) (personalEffect, error) {
+	var e personalEffect
+	cons, err := s.personalConnections(ctx, q, wsp)
+	if err != nil || prev == nil {
+		return e, err
 	}
-	var out []string
-	pw := PersonalWidening(prev, next, ix, cons)
+	upstream, err := confirmUpstream(ctx, q, wsp)
+	if err != nil {
+		return e, err
+	}
+	_, known := core.PrincipalFrom(ctx)
+	now := s.clock.Now()
 	for _, c := range cons {
-		for _, r := range pw[c.ID] {
-			out = append(out, "personal connection "+c.Label+": "+r)
+		lines := personalLines(prev, next, ix, c)
+		if len(lines) == 0 {
+			continue
+		}
+		e.lines = append(e.lines, lines...)
+		if !known || ownedBy(ctx, c) {
+			e.mine = append(e.mine, lines...)
+			continue
+		}
+		o := effectOnOthers(prev, next, c, ix, upstream, now)
+		if _, listed := next.Connections[c.Label]; listed && len(o.keep) > 0 {
+			e.keeps = append(e.keeps, c.Label)
+		}
+		for _, r := range o.loosened {
+			e.loosened = append(e.loosened, personalLine(c.Label, r))
+		}
+		for _, r := range o.refused {
+			e.refused = append(e.refused, personalLine(c.Label, r))
 		}
 	}
-	slices.Sort(out)
-	return out, nil
+	for _, l := range [][]string{e.lines, e.mine, e.keeps, e.loosened, e.refused} {
+		slices.Sort(l)
+	}
+	return e, nil
+}
+
+// reasonsFor is what the person behind ctx's request reads of why a version loosens: the document's reasons and those of
+// their own personal connections. The document's lines about another member's connection are left out, because that
+// connection keeps its settings; they stay when there is no other line, since a loosening always says why.
+func (e personalEffect) reasonsFor(reasons []string) []string {
+	out := withPersonalReasons(slices.DeleteFunc(slices.Clone(reasons), func(r string) bool {
+		return slices.ContainsFunc(e.keeps, func(label string) bool { return strings.HasPrefix(r, "permissions for "+label+": ") })
+	}), e.mine)
+	if len(out) == 0 {
+		return reasons
+	}
+	return out
 }
 
 // withPersonalReasons adds the personal widening reasons extra to a view's reasons, without repeats.
@@ -158,72 +228,149 @@ func withPersonalReasons(reasons, extra []string) []string {
 }
 
 // ownerConfirms reports whether the activation in ctx, by by, widens personal connection c with its owner's own
-// confirmation: by is c's owner themselves (not an agent of theirs, which is its own principal), and either this
-// request carries the owner's fresh step-up (core.WithStepUp: an elevated request, a change set's item or setup
-// mode, doesn't) or it is the run of a held activation the owner asked for (core.WithApproved, by its requester)
-// whose hold bound c among the connections the owner confirmed then (core.WithOwnerConfirmed). It is the same
-// confirmation the owner's entry asks for a widening (SetPersonalPolicy).
-func ownerConfirms(ctx context.Context, by core.PrincipalID, c PersonalConnection) bool {
+// confirmation: by is c's owner themselves (not an agent of theirs, which is its own principal), and one touch of theirs
+// covers it: this request's own step-up (core.WithStepUp), the run of a held activation the owner asked for
+// (core.WithApproved) whose hold bound c among the connections confirmed then (core.WithOwnerConfirmed), or the touch
+// over a change set or a setup mode that listed all of lines, why it widens c (core.WithOwnerTouch).
+func ownerConfirms(ctx context.Context, by core.PrincipalID, c PersonalConnection, lines []string) bool {
 	if c.Owner == "" || string(by) != string(c.Owner) {
 		return false
 	}
-	if core.SteppedUp(ctx) {
+	if core.SteppedUp(ctx) || core.OwnerTouchCovers(ctx, lines) {
 		return true
 	}
 	_, approved := core.ApprovedFrom(ctx)
 	return approved && slices.Contains(core.OwnerConfirmedFrom(ctx), c.ID)
 }
 
-// activationChecks are what every activation of next in place of prev must pass, whatever the two-person rule
-// says: no personal connection is widened (personal_connection) but by its own owner with their confirmation
-// (ownerConfirms), and in the upstream confirmation method no top_direct relaxation is added (ADR-0027 §4). It
-// returns the change's classification: PersonalWidening names the connections refused, OwnerWidening those their
-// owner widens.
+// othersChange is what an activation by somebody else does to one personal connection.
+type othersChange struct {
+	con PersonalConnection
+	othersEffect
+}
+
+// activationChecks are what every activation of next in place of prev must pass, whatever the two-person rule says: in
+// the upstream confirmation method no top_direct relaxation is added (ADR-0027 §4), and nothing is loosened for another
+// person's personal connection that can't be kept from it (effectOnOthers). It returns the change's classification, with
+// the connections its owner widens (ownerConfirms, OwnerWidening), and what becomes of the others.
 func (s *Store) activationChecks(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, prev, next *Document, ix OpIndex,
-	version int, by core.PrincipalID, ensured string) (Change, error) {
-	cons, _, _, err := s.personalConnections(ctx, q, wsp)
-	if err != nil {
-		return Change{}, err
-	}
-	// The connection EnsureConnection gives its entry is checked against its creator's baseline (ensurePersonal),
-	// not against the version before it, which may not have had its entry.
-	cons = slices.DeleteFunc(cons, func(c PersonalConnection) bool { return ensured != "" && c.Label == ensured })
+	version int, by core.PrincipalID, ensured string) (Change, []othersChange, error) {
+	reasons := wideningReasons(prev, next, ix)
+	ch := Change{Widening: len(reasons) > 0, Reasons: reasons}
 	refused := func(err error, fields map[string]any) error {
 		fields["version"], fields["code"] = version, string(kelso.CodeOf(err))
 		return &refusal{err: err, event: eventActivationRefused, by: by, fields: fields}
 	}
-	ch := ClassifyChange(prev, next, ix, cons)
-	if len(ch.PersonalWidening) > 0 {
-		pw := PersonalWidening(prev, next, ix, cons)
-		for _, c := range cons {
-			if _, ok := pw[c.ID]; ok && ownerConfirms(ctx, by, c) {
-				delete(pw, c.ID)
-				ch.OwnerWidening = append(ch.OwnerWidening, c.ID)
-			}
-		}
-		ch.PersonalWidening = slices.DeleteFunc(ch.PersonalWidening, func(id core.ConnectionID) bool { _, ok := pw[id]; return !ok })
-		if len(pw) > 0 {
-			ids := make([]string, 0, len(pw))
-			for id := range pw {
-				ids = append(ids, string(id))
-			}
-			slices.Sort(ids)
-			return ch, refused(kelso.New(problem.PersonalConnection, personalWideningDetail(pw, cons)),
-				map[string]any{"connections": ids})
-		}
+	cons, err := s.personalConnections(ctx, q, wsp)
+	if err != nil {
+		return ch, nil, err
 	}
-	if added := topDirectAdded(prev, next); len(added) > 0 {
-		upstream, err := confirmUpstream(ctx, q, wsp)
+	upstream, err := confirmUpstream(ctx, q, wsp)
+	if err != nil {
+		return ch, nil, err
+	}
+	var changes []othersChange
+	var no, stopped []string
+	for _, c := range cons {
+		// The connection EnsureConnection gives its entry is checked against its creator's baseline (ensurePersonal),
+		// not against the version before it, which may not have had its entry.
+		if ensured != "" && c.Label == ensured {
+			continue
+		}
+		lines := personalLines(prev, next, ix, c)
+		if len(lines) == 0 {
+			continue
+		}
+		if ownerConfirms(ctx, by, c, lines) {
+			ch.OwnerWidening = append(ch.OwnerWidening, c.ID)
+			continue
+		}
+		o := othersChange{c, effectOnOthers(prev, next, c, ix, upstream, s.clock.Now())}
+		for _, r := range o.refused {
+			no = append(no, personalLine(c.Label, r))
+		}
+		if len(o.refused) > 0 {
+			stopped = append(stopped, string(c.ID))
+		}
+		changes = append(changes, o)
+	}
+	if len(no) > 0 {
+		slices.Sort(no)
+		return ch, nil, refused(kelso.New(problem.PersonalConnection, refusedDetail(no, newTrust(prev, next))),
+			map[string]any{"connections": stopped})
+	}
+	if added := topDirectAdded(prev, next); len(added) > 0 && upstream {
+		return ch, nil, refused(kelso.New(problem.ConfirmationMethodMismatch, "the workspace confirms through its identity provider, where "+
+			"floor ops always ask: a version that adds top_direct ("+strings.Join(added, ", ")+") can be stored, not activated"),
+			map[string]any{"top_direct_added": added})
+	}
+	return ch, changes, nil
+}
+
+// keepForOthers writes what the connections of others keep into their owners' entries, with the notice their owners
+// see and a log entry on each. It returns the labels of those that keep settings and go on working.
+func (s *Store) keepForOthers(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, next *Document, changes []othersChange,
+	by core.PrincipalID, now time.Time) (keeps []string, err error) {
+	changes = slices.DeleteFunc(changes, func(o othersChange) bool { return len(o.keep) == 0 && len(o.loosened) == 0 })
+	if len(changes) == 0 {
+		return nil, nil
+	}
+	// An entry refers to its owner's row, which comes before the connections' (11 Workspace isolation, Order of locks).
+	var owners []string
+	for _, o := range changes {
+		owners = append(owners, string(o.con.Owner))
+	}
+	if _, err := q.UserHoldAll(ctx, string(wsp), owners); err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	if err := q.PersonalPolicySetActor(ctx, string(by), string(wsp)); err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	for _, o := range changes {
+		rows, err := q.PersonalPolicyEntry(ctx, string(wsp), string(o.con.ID))
 		if err != nil {
-			return ch, err
+			return nil, kelso.Wrap(problem.Internal, err, "")
 		}
-		if upstream {
-			return ch, refused(kelso.New(problem.ConfirmationMethodMismatch, "the workspace confirms through its identity provider, where "+
-				"floor ops always ask: a version that adds top_direct ("+strings.Join(added, ", ")+") can be stored, not activated"),
-				map[string]any{"top_direct_added": added})
+		cur, err := entryView(o.con.ID, rows)
+		if err != nil {
+			return nil, err
+		}
+		notice := KeptView{Since: now}
+		if cur.Kept != nil {
+			notice.Since, notice.Loosened = cur.Kept.Since, cur.Kept.Loosened
+		}
+		for _, r := range o.loosened {
+			if !slices.Contains(notice.Loosened, r) && len(notice.Loosened) < maxLoosened {
+				notice.Loosened = append(notice.Loosened, r)
+			}
+		}
+		entry := cur.Entry
+		entry.Rules = append(slices.Clone(entry.Rules), o.keep...)
+		canon, err := entry.Canonical()
+		if err != nil {
+			return nil, kelso.Wrap(problem.Internal, err, "")
+		}
+		if _, err := ParsePersonalEntry(canon); err != nil {
+			return nil, kelso.New(problem.Conflict, "personal connection "+o.con.Label+" can't keep its settings: "+err.Error())
+		}
+		raw, err := json.Marshal(notice)
+		if err != nil {
+			return nil, kelso.Wrap(problem.Internal, err, "")
+		}
+		if _, err := q.PersonalPolicyUpsert(ctx, store.PersonalPolicyUpsertParams{WorkspaceID: string(wsp), ConnectionID: string(o.con.ID),
+			Document: canon, Notice: raw, UpdatedBy: string(o.con.Owner), UpdatedAt: now}); err != nil {
+			return nil, kelso.Wrap(problem.Internal, err, "")
+		}
+		if _, listed := next.Connections[o.con.Label]; listed && len(o.keep) > 0 {
+			keeps = append(keeps, o.con.Label)
+		}
+		if err := s.appendAudit(ctx, q, wsp, audit.EventConnectionSettingsKept, by, map[string]any{"connection": string(o.con.ID),
+			"rules": entrySummary(PersonalEntry{Rules: o.keep})["rules"], "loosened": o.loosened}); err != nil {
+			return nil, err
 		}
 	}
-	return ch, nil
+	slices.Sort(keeps)
+	return keeps, nil
 }
 
 const scopePersonal = "personal"
@@ -337,6 +484,17 @@ func personalConnection(ctx context.Context, q *store.Queries, p core.Principal,
 	return c, nil
 }
 
+// kept are the reasons of the entry's marked rules.
+func (v PersonalPolicyView) kept() []string {
+	out := []string{}
+	for _, r := range v.Entry.Rules {
+		if isKept(r) {
+			out = append(out, r.Reason)
+		}
+	}
+	return out
+}
+
 func entryView(con core.ConnectionID, rows []store.ConnectionPolicy) (PersonalPolicyView, error) {
 	v := PersonalPolicyView{Connection: con, Entry: PersonalEntry{Rules: []Rule{}}, ETag: personalETag(0)}
 	if len(rows) == 0 {
@@ -350,6 +508,14 @@ func entryView(con core.ConnectionID, rows []store.ConnectionPolicy) (PersonalPo
 		e.Rules = []Rule{}
 	}
 	v.Entry, v.Version, v.ETag = *e, int(rows[0].Version), personalETag(int(rows[0].Version))
+	if len(rows[0].Notice) > 0 {
+		var k KeptView
+		if err := json.Unmarshal(rows[0].Notice, &k); err != nil {
+			return v, kelso.Wrap(problem.Internal, err, "stored notice")
+		}
+		v.Kept = &k
+		k.Kept = v.kept()
+	}
 	return v, nil
 }
 
@@ -399,6 +565,27 @@ func (s *Store) PersonalPolicy(ctx context.Context, p core.Principal, con core.C
 // errPersonalStepUp is SetPersonalPolicy's signal that the entry widens and the step-up wasn't verified yet.
 var errPersonalStepUp = errors.New("policy: the owner's widening needs a step-up")
 
+// personalEdit is an owner's change of their entry: from the entry as it is under the lock to the new one.
+type personalEdit struct {
+	of     func(cur PersonalEntry) *PersonalEntry
+	follow bool // the marked rules and the notice go (FollowWorkspace)
+}
+
+// replaceEntry is the edit that puts src ({shortcut, rules}) in place of the entry.
+func replaceEntry(src []byte) (personalEdit, error) {
+	e, err := ParsePersonalEntry(src)
+	if err != nil {
+		return personalEdit{}, invalid(err)
+	}
+	return personalEdit{of: func(cur PersonalEntry) *PersonalEntry { return ownKept(e, cur) }}, nil
+}
+
+// followEdit drops what the connection keeps since somebody else loosened the workspace.
+var followEdit = personalEdit{follow: true, of: func(cur PersonalEntry) *PersonalEntry {
+	cur.Rules = slices.DeleteFunc(slices.Clone(cur.Rules), isKept)
+	return &cur
+}}
+
 // SetPersonalPolicy replaces the owner's entry of personal connection con (its id or label; src: {shortcut,
 // rules}), by its owner only. An entry that widens what the connection lets through (against the effective policy
 // now) needs stepUp, called before the change, which returns the context the change applies in (holding what the
@@ -407,16 +594,27 @@ var errPersonalStepUp = errors.New("policy: the owner's widening needs a step-up
 // floor_passkey a floor action).
 func (s *Store) SetPersonalPolicy(ctx context.Context, p core.Principal, con core.ConnectionID, src []byte, ifMatch string,
 	stepUp func(context.Context) (context.Context, error)) (PersonalPolicyView, Change, error) {
-	entry, err := ParsePersonalEntry(src)
+	edit, err := replaceEntry(src)
 	if err != nil {
-		return PersonalPolicyView{}, Change{}, invalid(err)
-	}
-	if con, err = s.connectionID(ctx, p.Workspace, con); err != nil {
 		return PersonalPolicyView{}, Change{}, err
 	}
-	canon, err := entry.Canonical()
+	return s.editPersonal(ctx, p, con, edit, ifMatch, stepUp)
+}
+
+// FollowWorkspace lets personal connection con (its id or label) follow the workspace again: the marked rules and the
+// notice go, by its owner only, with their step-up as in SetPersonalPolicy when that loosens something. Everything the
+// owner set themselves stays.
+func (s *Store) FollowWorkspace(ctx context.Context, p core.Principal, con core.ConnectionID,
+	stepUp func(context.Context) (context.Context, error)) (PersonalPolicyView, error) {
+	v, _, err := s.editPersonal(ctx, p, con, followEdit, "", stepUp)
+	return v, err
+}
+
+func (s *Store) editPersonal(ctx context.Context, p core.Principal, con core.ConnectionID, edit personalEdit, ifMatch string,
+	stepUp func(context.Context) (context.Context, error)) (PersonalPolicyView, Change, error) {
+	con, err := s.connectionID(ctx, p.Workspace, con)
 	if err != nil {
-		return PersonalPolicyView{}, Change{}, kelso.Wrap(problem.Internal, err, "")
+		return PersonalPolicyView{}, Change{}, err
 	}
 	ix, err := s.opIndex(ctx, p.Workspace)
 	if err != nil {
@@ -424,7 +622,7 @@ func (s *Store) SetPersonalPolicy(ctx context.Context, p core.Principal, con cor
 	}
 	stepped := false
 	for {
-		v, ch, err := s.setPersonal(ctx, p, con, entry, canon, ifMatch, stepped, false, ix)
+		v, ch, err := s.setPersonal(ctx, p, con, edit, ifMatch, stepped, false, ix)
 		if !errors.Is(err, errPersonalStepUp) {
 			if err == nil {
 				s.Invalidate(p.Workspace)
@@ -452,29 +650,35 @@ func (s *Store) SetPersonalPolicy(ctx context.Context, p core.Principal, con cor
 	}
 }
 
-// errPersonalPreview ends setPersonal's transaction once the change is judged, for PersonalStepUpDetails.
+// errPersonalPreview ends setPersonal's transaction once the change is judged, for its step-up's details.
 var errPersonalPreview = errors.New("policy: personal entry previewed")
 
 // PersonalStepUpDetails lists what PUT /v1/connections/{connection}/policy with body (src as SetPersonalPolicy takes
 // it) over the entry ifMatch names would widen, as SetPersonalPolicy judges it, in plain lines for the step-up screen;
 // nothing is changed. A change that widens nothing lists nothing.
 func (s *Store) PersonalStepUpDetails(ctx context.Context, p core.Principal, con core.ConnectionID, src []byte, ifMatch string) ([]string, error) {
-	entry, err := ParsePersonalEntry(src)
+	edit, err := replaceEntry(src)
 	if err != nil {
-		return nil, invalid(err)
-	}
-	if con, err = s.connectionID(ctx, p.Workspace, con); err != nil {
 		return nil, err
 	}
-	canon, err := entry.Canonical()
+	return s.previewPersonal(ctx, p, con, edit, ifMatch)
+}
+
+// FollowStepUpDetails is PersonalStepUpDetails for FollowWorkspace.
+func (s *Store) FollowStepUpDetails(ctx context.Context, p core.Principal, con core.ConnectionID) ([]string, error) {
+	return s.previewPersonal(ctx, p, con, followEdit, "")
+}
+
+func (s *Store) previewPersonal(ctx context.Context, p core.Principal, con core.ConnectionID, edit personalEdit, ifMatch string) ([]string, error) {
+	con, err := s.connectionID(ctx, p.Workspace, con)
 	if err != nil {
-		return nil, kelso.Wrap(problem.Internal, err, "")
+		return nil, err
 	}
 	ix, err := s.opIndex(ctx, p.Workspace)
 	if err != nil {
 		return nil, err
 	}
-	_, ch, err := s.setPersonal(ctx, p, con, entry, canon, ifMatch, false, true, ix)
+	_, ch, err := s.setPersonal(ctx, p, con, edit, ifMatch, false, true, ix)
 	if err != nil && !errors.Is(err, errPersonalPreview) {
 		return nil, err
 	}
@@ -506,7 +710,7 @@ func (s *Store) recordPersonalRefusal(ctx context.Context, p core.Principal, con
 	return s.record(ctx, s.tx, p.Workspace, &refusal{err: err, event: audit.EventConnectionPolicyRefused, by: p.ID, fields: fields})
 }
 
-func (s *Store) setPersonal(ctx context.Context, p core.Principal, con core.ConnectionID, entry *PersonalEntry, canon []byte,
+func (s *Store) setPersonal(ctx context.Context, p core.Principal, con core.ConnectionID, edit personalEdit,
 	ifMatch string, stepped, preview bool, ix OpIndex) (PersonalPolicyView, Change, error) {
 	var v PersonalPolicyView
 	var ch Change
@@ -533,6 +737,15 @@ func (s *Store) setPersonal(ctx context.Context, p core.Principal, con core.Conn
 		if ifMatch != "" && ifMatch != cur.ETag {
 			return kelso.New(problem.Conflict, "If-Match does not match the entry")
 		}
+		entry := edit.of(cur.Entry)
+		canon, err := entry.Canonical()
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		if edit.follow && cur.Kept == nil && len(entry.Rules) == len(cur.Entry.Rules) {
+			v = cur
+			return nil
+		}
 		act, found, err := activeRow(ctx, q, p.Workspace)
 		if err != nil {
 			return err
@@ -544,7 +757,7 @@ func (s *Store) setPersonal(ctx context.Context, p core.Principal, con core.Conn
 		if err != nil {
 			return err
 		}
-		cons, _, _, err := s.personalConnections(ctx, q, p.Workspace)
+		cons, err := s.personalConnections(ctx, q, p.Workspace)
 		if err != nil {
 			return err
 		}
@@ -564,6 +777,9 @@ func (s *Store) setPersonal(ctx context.Context, p core.Principal, con core.Conn
 			return invalid(entryError(err))
 		}
 		reasons := personalReasons(mergePersonal(base.doc, []PersonalConnection{before}), mergePersonal(base.doc, []PersonalConnection{after}), ix, self)
+		if edit.follow && len(reasons) > 0 {
+			reasons = cur.kept() // in the words the owner sees, not by the rules' ids
+		}
 		ch = Change{Widening: len(reasons) > 0, Reasons: reasons}
 		if preview {
 			return errPersonalPreview
@@ -584,15 +800,24 @@ func (s *Store) setPersonal(ctx context.Context, p core.Principal, con core.Conn
 		if err := q.PersonalPolicySetActor(ctx, string(p.ID), string(p.Workspace)); err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
+		// The notice stays while the entry keeps something.
+		var notice []byte
+		if cur.Kept != nil && slices.ContainsFunc(entry.Rules, isKept) {
+			notice = rows[0].Notice
+		}
 		row, err := q.PersonalPolicyUpsert(ctx, store.PersonalPolicyUpsertParams{WorkspaceID: string(p.Workspace),
-			ConnectionID: string(con), Document: canon, UpdatedBy: string(p.ID), UpdatedAt: s.clock.Now().UTC()})
+			ConnectionID: string(con), Document: canon, Notice: notice, UpdatedBy: string(p.ID), UpdatedAt: s.clock.Now().UTC()})
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
 		if v, err = entryView(con, []store.ConnectionPolicy{row}); err != nil {
 			return err
 		}
-		return s.appendAudit(ctx, q, p.Workspace, audit.EventConnectionPolicyChanged, p.ID, map[string]any{
+		event := audit.EventConnectionPolicyChanged
+		if edit.follow {
+			event = audit.EventConnectionFollowsWorkspace
+		}
+		return s.appendAudit(ctx, q, p.Workspace, event, p.ID, map[string]any{
 			"connection": string(con), "version": v.Version, "widening": ch.Widening, "widening_reasons": ch.Reasons,
 			"step_up": stepped, "before": entrySummary(cur.Entry), "after": entrySummary(*entry),
 		})

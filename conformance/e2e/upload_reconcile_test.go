@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"viakelso.com/kelso/conformance/fakes"
+	"viakelso.com/kelso/pkg/brokerlog"
+	"viakelso.com/kelso/pkg/grant"
 )
 
 // connect adds a connection at the broker as its local operator does (the credential set there), applies a
@@ -46,7 +49,7 @@ func (u uploadWorld) approveUpload(ag *agent, con, op string, input map[string]a
 }
 
 // TestUploadReconcile: every upload op runs through the real gateway and broker, and reconciliation of
-// the broker's receipts with the gateway's log agrees on all of them: the upload steps' receipts v3 name the hosts
+// the broker's receipts with the gateway's log agrees on all of them: the openings of the upload steps' receipts name the hosts
 // the call entries' upload file objects list, whatever the body's encoding (multipart, base64 in JSON, MIME), in a
 // call of one step or of several, and a call the service refused for the file's size (an executed request, as the
 // broker's receipt says) is no finding either. The refusal reaches the caller as file_too_large with the sizes the
@@ -134,12 +137,13 @@ func TestUploadReconcile(t *testing.T) {
 	if r := ag.op("github", "github.issue.get", map[string]any{"owner": fakes.GitHubOrg, "name": fakes.GitHubRepo, "number": 1}); r.status != http.StatusOK {
 		t.Fatalf("read: %d %s", r.status, r.body)
 	}
-	n := 0
+	n, last := 0, ""
 	var rep reconcileReport
 	var code int
 	waitFor(t, "a checkpoint covering the uploads", 150*time.Second, func() bool {
 		n++
 		file := filepath.Join(u.w.dir, fmt.Sprintf("upload-receipts-%d.cbor", n))
+		last = file
 		u.h.cmd("", "receipts", "export", "--out", file)
 		out, stderr, err := cli.run("", "audit", "reconcile", "--broker", u.h.id, "--receipts", file, "--grace", "1s", "--json")
 		rep = reconcileReport{}
@@ -161,5 +165,23 @@ func TestUploadReconcile(t *testing.T) {
 			t.Logf("finding %s: %s", f.Kind, u.w.entriesOf(f.Grant))
 		}
 		t.Fatalf("kelso audit reconcile after every upload op exited %d: %+v", code, rep)
+	}
+	// The broker and the gateway agreed on receipts without open hashes. Older ones would reconcile just as well.
+	raw, err := os.ReadFile(last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ex, key, err := brokerlog.DecodeExport(raw, u.h.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs, err := brokerlog.VerifyReceipts(ex, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rs.Receipts {
+		if r.V != grant.ReceiptV4 {
+			t.Errorf("the receipt of %s %s is of version %d", r.Call, r.Op, r.V)
+		}
 	}
 }

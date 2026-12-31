@@ -221,6 +221,8 @@ type Receipt struct {
 	File bool `cbor:"file,omitempty"`
 	// Empty says that a poll returned no pages. v4 only, on a poll's receipt.
 	Empty bool `cbor:"empty,omitempty"`
+	// Consumer is the grant's (Action.Consumer), "" when it names none. v4 only, never on a poll's receipt.
+	Consumer string `cbor:"csm,omitempty"`
 }
 
 // Receipt versions, and the Call value of a poll's receipt (api/cddl/receipt.cddl).
@@ -303,10 +305,16 @@ const (
 const MaxRefusalDetail = 300
 
 // RefusalDetail is the detail of an endpoint_unreachable refusal (the endpoint and how the connect failed, which the
-// broker builds from the connection's config and its own dial) or a credential_moved one (the servers, from its own
-// records) when it is short printable ASCII; "" for any other refusal or detail.
+// broker builds from the connection's config and its own dial), a credential_moved one (the servers, from its own
+// records) or a ceiling_denied one (the setting that never lets the request run) when it is short printable ASCII; ""
+// for any other refusal or detail.
 func RefusalDetail(refusal, detail string) string {
-	if refusal != RefusalEndpointUnreachable && refusal != RefusalCredentialMoved || detail == "" || len(detail) > MaxRefusalDetail {
+	switch refusal {
+	case RefusalEndpointUnreachable, RefusalCredentialMoved, RefusalCeilingDenied:
+	default:
+		return ""
+	}
+	if len(detail) > MaxRefusalDetail {
 		return ""
 	}
 	for _, c := range detail {

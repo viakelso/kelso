@@ -439,6 +439,7 @@ type harness struct {
 	tokS     string // the stream slot's canary on conA
 	rnd      func() float64
 	lim      *ceiling.Limiter // the ceiling's limiter, shared with calls, when set
+	slots    uint             // the connections' requests at once, when set
 	groups   *ceiling.Groups  // the rate group budget, shared with calls, when set
 	log      *slog.Logger     // the scheduler's log, when set
 	mail     verify.Mail      // the mail transport, when set
@@ -505,6 +506,9 @@ func newHarness(t testing.TB, opts ...hopt) *harness {
 	h.open()
 	wide := brokerlocal.Ceiling{Access: brokerlocal.AccessRead, Ops: []string{"sample.*"}, Raw: brokerlocal.TierDeny,
 		MCP: brokerlocal.TierDeny, Rate: brokerlocal.Rate{RPS: 10, Burst: 20, Concurrency: 4}}
+	if h.slots > 0 {
+		wide.Rate.Concurrency = h.slots
+	}
 	recA, err := h.state.LocalAddConnection(h.ctx, state.LocalConnection{Connector: "sample", Major: 1, Ceiling: &wide})
 	if err != nil {
 		t.Fatal(err)

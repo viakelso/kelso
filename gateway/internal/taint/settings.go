@@ -18,7 +18,7 @@ import (
 // switch. The policy package parses the sections and contentcfg hands them to Compile; the zero value (and nil) is what
 // a workspace without them gets: nobody is trusted, every connection is in audit mode with taint on.
 type Settings struct {
-	connectors  map[string]*trust.Matcher
+	connectors  map[string]*trust.Matcher // key: connectorKey
 	connections map[string]*trust.Matcher
 	hosts       map[string][]string // trusted mail domains per connector or connection key, for exfil URLs
 	def         inject.Mode
@@ -42,13 +42,16 @@ type scopeMode struct {
 func Compile(t policy.Trust, m policy.Modes) (*Settings, error) {
 	s := &Settings{connectors: map[string]*trust.Matcher{}, connections: map[string]*trust.Matcher{},
 		hosts: map[string][]string{}, modes: map[string]compiledMode{}}
-	for name, spec := range t.Connectors {
-		mt, err := trust.Compile(trustSpec(spec))
-		if err != nil {
-			return nil, fmt.Errorf("trust.connectors.%s: %w", name, err)
+	for name, all := range t.Connectors {
+		for shared, spec := range map[bool]policy.TrustSpec{false: all, true: all.OnShared()} {
+			mt, err := trust.Compile(trustSpec(spec))
+			if err != nil {
+				return nil, fmt.Errorf("trust.connectors.%s: %w", name, err)
+			}
+			k := connectorKey(screen.Connection{Connector: name, Shared: shared})
+			s.connectors[k] = mt
+			s.hosts["connector:"+k] = append([]string(nil), spec.Domains...)
 		}
-		s.connectors[name] = mt
-		s.hosts["connector:"+name] = append([]string(nil), spec.Domains...)
 	}
 	for name, spec := range t.Connections {
 		mt, err := trust.Compile(trustSpec(spec))
@@ -90,6 +93,14 @@ func Compile(t policy.Trust, m policy.Modes) (*Settings, error) {
 		s.modes[name] = cm
 	}
 	return s, nil
+}
+
+// connectorKey keys a connector's trust, which may reach further on its shared connections (policy.TrustSpec.Shared).
+func connectorKey(con screen.Connection) string {
+	if con.Shared {
+		return "shared:" + con.Connector
+	}
+	return con.Connector
 }
 
 func trustSpec(t policy.TrustSpec) trust.Spec {
@@ -167,7 +178,7 @@ func (s *Settings) Trust(con screen.Connection) *trust.Matcher {
 			return m
 		}
 	}
-	return s.connectors[con.Connector]
+	return s.connectors[connectorKey(con)]
 }
 
 // KnownHosts returns the trusted mail domains of a connection's trust section: URLs to them are never
@@ -181,7 +192,7 @@ func (s *Settings) KnownHosts(con screen.Connection) []string {
 			return h
 		}
 	}
-	return s.hosts["connector:"+con.Connector]
+	return s.hosts["connector:"+connectorKey(con)]
 }
 
 func (s *Settings) modeSpec(con screen.Connection) (compiledMode, bool) {

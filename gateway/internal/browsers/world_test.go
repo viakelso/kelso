@@ -218,14 +218,14 @@ func (w *world) agent(user core.PrincipalID, more ...string) core.Principal {
 	w.Helper()
 	dev, agt, devFam, fam, ws := ids.New(ids.PrefixDevice), ids.New(ids.PrefixAgent), ids.New(ids.PrefixFamily), ids.New(ids.PrefixFamily), ids.New(ids.PrefixSession)
 	now := w.clock.Now().UTC().Format(time.RFC3339)
-	const family = `INSERT INTO token_families (workspace_id, id, principal_id, parent_family_id, level, scopes, wsid, depth, expires_at, root_principal_id)
-	  VALUES ('%s', '%s', '%s', %s, 'standard', '{ops:read,ops:write}', %s, %d, timestamptz '%s' + interval '30 days', '%s');`
+	const family = `INSERT INTO token_families (workspace_id, id, principal_id, parent_family_id, level, scopes, wsid, depth, root_principal_id)
+	  VALUES ('%s', '%s', '%s', %s, 'standard', '{ops:read,ops:write}', %s, %d, '%s');`
 	w.exec(`INSERT INTO devices (workspace_id, id, user_id) VALUES ('%[1]s', '%[2]s', '%[3]s');
 	  INSERT INTO agents (workspace_id, id, parent_id, owner_user_id, name, jkt) VALUES ('%[1]s', '%[4]s', '%[2]s', '%[3]s', '%[4]s', 'k')`, w.wsp, dev, user, agt)
-	w.exec(family, w.wsp, devFam, dev, "NULL", "NULL", 0, now, user)
+	w.exec(family, w.wsp, devFam, dev, "NULL", "NULL", 0, user)
 	w.exec(`INSERT INTO work_sessions (workspace_id, id, root_principal_id, creator_family_id, created_at, last_active_at, expires_at)
 	  VALUES ('%s', '%s', '%s', '%s', '%[5]s', '%[5]s', timestamptz '%[5]s' + interval '7 days')`, w.wsp, ws, user, devFam, now)
-	w.exec(family, w.wsp, fam, agt, "'"+devFam+"'", "'"+ws+"'", 1, now, user)
+	w.exec(family, w.wsp, fam, agt, "'"+devFam+"'", "'"+ws+"'", 1, user)
 	p, err := w.tokens.CheckLineage(w.ctx, w.wsp, core.FamilyID(fam), core.Descriptor{})
 	if err != nil {
 		w.Fatal(err)

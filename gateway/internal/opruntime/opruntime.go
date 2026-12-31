@@ -52,6 +52,7 @@ import (
 	"viakelso.com/kelso/pkg/aead"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/tlog"
 )
 
 // Defaults.
@@ -435,6 +436,7 @@ func (r *Runtime) run(ctx context.Context, call core.RunRequest) (core.RunResult
 	rc.mu.Unlock()
 	res := core.RunResult{Grants: grants, Receipts: receipts, Broker: brk, Status: status, Answered: answered,
 		Last: last, File: rc.fileObject(), UploadHosts: rc.upHosts}
+	rc.addOpenings(&res)
 	if err != nil {
 		var failed error
 		if f := rc.rd.failure(); f != nil && f.final != nil {
@@ -573,6 +575,8 @@ type runCtx struct {
 	mu         sync.Mutex
 	sent       int
 	grants     [][]byte
+	openings   []tlog.Opening
+	consumer   string            // for whom the grants were signed
 	receipts   map[string][]byte // receipt hash by grant id: a request whose answer never came has none
 	status     int
 	httpStatus int                   // the service's last HTTP answer to a request of the op's own (0: none; unconfirmed)
@@ -871,7 +875,7 @@ func (r *Runtime) refusalProof(ctx context.Context, wsp core.WorkspaceID, brk co
 	if r.cfg.Brokers == nil {
 		return errors.New("no broker keys to verify the refusal's receipt")
 	}
-	rc, err := r.checkReceipt(ctx, wsp, brk, call, b, gid, rh)
+	rc, err := r.checkReceipt(ctx, wsp, brk, call, res, gid, rh)
 	if err != nil {
 		return err
 	}
@@ -1018,7 +1022,7 @@ func (c *runCtx) response(res core.ExecResult, gid, rh []byte) (*kit.Response, e
 		return nil, kelso.New(problem.UnknownOutcome, "no result")
 	}
 	if len(r.GetReceipt()) > 0 {
-		c.receipt(r.GetReceipt(), gid, rh)
+		c.receipt(r, gid, rh)
 	}
 	switch r.GetStatus() {
 	case brokerv1.ExecResult_OK:
@@ -1065,6 +1069,13 @@ func (c *runCtx) executions() (grants, receipts [][]byte) {
 	return grants, receipts
 }
 
+// addOpenings sets on res what the entry records of the grants beside executions.
+func (c *runCtx) addOpenings(res *core.RunResult) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	res.Openings, res.Consumer = slices.Clone(c.openings), c.consumer
+}
+
 func (c *runCtx) addGrant(gid []byte) {
 	c.mu.Lock()
 	c.grants = append(c.grants, gid)
@@ -1105,9 +1116,14 @@ func refusalOf(r *brokerv1.ExecResult) error {
 		return &kelso.Error{Code: problem.RateLimited, Refusal: r.GetRefusal(),
 			RetryAfter: time.Duration(r.GetRetryAfterMs()) * time.Millisecond}
 	}
-	if d := grant.RefusalDetail(r.GetRefusal(), r.GetRefusalDetail()); d != "" && r.GetRefusal() == grant.RefusalCredentialMoved {
-		return &kelso.Error{Code: problem.BrokerRefused, Refusal: r.GetRefusal(),
-			Detail: nothingWasSent + d + " (an admin: kelso connections credential)"}
+	if d := grant.RefusalDetail(r.GetRefusal(), r.GetRefusalDetail()); d != "" {
+		switch r.GetRefusal() {
+		case grant.RefusalCredentialMoved:
+			d += " (an admin: kelso connections credential)"
+			fallthrough
+		case grant.RefusalCeilingDenied:
+			return &kelso.Error{Code: problem.BrokerRefused, Refusal: r.GetRefusal(), Detail: nothingWasSent + d}
+		}
 	}
 	return refusal(r.GetRefusal())
 }
@@ -1150,6 +1166,12 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 		mod(&g.Act)
 	}
 	g.Act.Consumer = core.GrantConsumer(c.rt.cfg.Router, d.Principal, d.Workspace, c.broker) // after mod, which may replace the action
+	// A broker that lost its session meanwhile gets a grant that names nobody, and earlier receipts still name the consumer.
+	if g.Act.Consumer != "" {
+		c.mu.Lock()
+		c.consumer = g.Act.Consumer
+		c.mu.Unlock()
+	}
 	signed, err := grant.Sign(c, c.signer, g)
 	if err != nil {
 		ke := notSigned(err)
@@ -1164,45 +1186,56 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 	return signed, gid, nil
 }
 
-// receipt verifies a receipt when broker keys are configured and records its hash.
-func (c *runCtx) receipt(b, gid, rh []byte) {
-	sum := sha256.Sum256(b)
+// receipt verifies an answer's receipt when broker keys are configured and records its hash and opening.
+func (c *runCtx) receipt(a audit.SignedAnswer, gid, rh []byte) {
+	sum, openings := sha256.Sum256(a.GetReceipt()), audit.Openings(a)
 	c.mu.Lock()
 	if c.receipts == nil {
 		c.receipts = make(map[string][]byte)
 	}
 	c.receipts[string(gid)] = sum[:]
+	c.openings = append(c.openings, openings...)
 	c.mu.Unlock()
 	if c.rt.cfg.Brokers == nil {
 		return
 	}
-	c.rt.verifyReceipt(c, c.call.Descriptor.Workspace, c.broker, c.call.Call, b, gid, rh)
+	c.rt.verifyReceipt(c, c.call.Descriptor.Workspace, c.broker, c.call.Call, a, gid, rh)
 }
 
 // verifyReceipt checks a receipt against the broker's identity key, the grant, the request and the call when broker
 // keys are configured, and tells OnReceiptError when it doesn't verify. A caller that has gone is no reason for that, so
 // the key is read past the run's end.
-func (r *Runtime) verifyReceipt(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, call core.CallID, b, gid, rh []byte) {
+func (r *Runtime) verifyReceipt(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, call core.CallID, a audit.SignedAnswer, gid, rh []byte) {
 	if r.cfg.Brokers == nil {
 		return
 	}
 	ctx, cancel := audit.Outlive(ctx)
 	defer cancel()
-	if _, err := r.checkReceipt(ctx, wsp, brk, call, b, gid, rh); err != nil && r.cfg.OnReceiptError != nil {
+	if _, err := r.checkReceipt(ctx, wsp, brk, call, a, gid, rh); err != nil && r.cfg.OnReceiptError != nil {
 		r.cfg.OnReceiptError(wsp, brk, call, err)
 	}
 }
 
 // checkReceipt verifies a receipt under the broker's identity key (Brokers, which must be set) and checks that it
-// names the broker, the grant, the request and the call.
-func (r *Runtime) checkReceipt(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, call core.CallID, b, gid, rh []byte) (grant.Receipt, error) {
+// names the broker, the grant, the request and the call. A receipt with a commitment is checked with its opening.
+func (r *Runtime) checkReceipt(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, call core.CallID, a audit.SignedAnswer, gid, rh []byte) (grant.Receipt, error) {
 	pub, err := r.cfg.Brokers.IdentityPub(ctx, wsp, brk)
 	if err != nil {
 		return grant.Receipt{}, err
 	}
-	rc, err := grant.VerifyReceipt(b, pub)
+	rc, err := grant.VerifyReceipt(a.GetReceipt(), pub)
 	if err != nil {
 		return grant.Receipt{}, err
+	}
+	if rc.V >= grant.ReceiptV4 { // it holds no request hash: its opening does
+		o := audit.ReceiptOpening(a)
+		if o == nil {
+			return grant.Receipt{}, errors.New("receipt without its opening")
+		}
+		if err := o.Opens(rc); err != nil {
+			return grant.Receipt{}, err
+		}
+		rc.RH = o.RH
 	}
 	switch {
 	case rc.Brk != string(brk) || grant.BrokerID(pub) != string(brk):

@@ -50,6 +50,20 @@ func (q *Queries) MemberAddConnectionMember(ctx context.Context, workspaceID str
 	return err
 }
 
+const memberAlone = `-- name: MemberAlone :one
+SELECT (EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = $1 AND u.id = $2::text AND u.status = 'active')
+        AND NOT EXISTS (SELECT 1 FROM users u
+                        WHERE u.workspace_id = $1 AND u.id <> $2::text AND u.status = 'active'))::bool AS alone
+`
+
+// Whether the user is the workspace's only active member.
+func (q *Queries) MemberAlone(ctx context.Context, workspaceID string, userID string) (bool, error) {
+	row := q.db.QueryRow(ctx, memberAlone, workspaceID, userID)
+	var alone bool
+	err := row.Scan(&alone)
+	return alone, err
+}
+
 const memberClearConnectionMembers = `-- name: MemberClearConnectionMembers :execrows
 DELETE FROM connection_members WHERE workspace_id = $1 AND connection_id = $2
 `

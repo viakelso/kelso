@@ -18,7 +18,7 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | | `role_bindings` | user_id, role_id, scope (`workspace` for the whole workspace, or `connection:<id>`) | — |
 | | `oidc_links` | user_id, issuer, subject, last_checked_at | `idp_refresh_token` (for the hourly re-check) |
 | | `devices`, `agents`, `apps`, `services` | principal records; parent ids; apps: redirect URIs, client auth method, JWKS or CIMD URL | app secrets for confidential clients are not stored (private_key_jwt only) |
-| Tokens | `token_families` | principal_id, parent_family_id, level, constraints (jsonb), constraints_version, wsid, dpop_jkt, expires_at, revoked_at, counts_for, last_used_at, use_lag_s | — |
+| Tokens | `token_families` | principal_id, parent_family_id, level, constraints (jsonb), constraints_version, wsid, dpop_jkt, not_after, not_before, renewed_at, revoked_at, counts_for, last_used_at, use_lag_s; when it ends is worked out ([05](05-identity-and-tokens.md#the-clock)) | — |
 | | `refresh_tokens` | family_id, secret_hash, rotated_from, used_at | — |
 | | `pats` | principal_id, secret_hash, constraints, expires_at | — |
 | | `agent_actor_jtis` | agent_id, jti_hash, expires_at: the actor tokens already used for an exchange, until they have expired | — |
@@ -393,3 +393,5 @@ second implementation, not changed callers. SQLite has no RLS. It is allowed onl
 where the `WithWorkspace` function enforces the workspace in code. Query layer: `sqlc` + `pgx` for Postgres.
 Migrations are plain SQL, versioned and forward-only, with `goose`. Each migration follows expand/contract so that N
 and N-1 gateway versions can run against the same schema during rolling upgrades ([16](16-operations.md#upgrades)).
+The one exception so far is `0035_access_end.sql`, which drops the stored ends that an older gateway reads: every older
+gateway stops before it runs, and none can go back onto this schema.

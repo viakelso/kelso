@@ -179,6 +179,7 @@ export const routes = {
   putConnectionMembers: ["PUT", "/v1/admin/connections/{connection}/members"],
   getPersonalPolicy: ["GET", "/v1/connections/{connection}/policy"],
   putPersonalPolicy: ["PUT", "/v1/connections/{connection}/policy"],
+  followWorkspacePolicy: ["POST", "/v1/connections/{connection}/policy/follow"],
   leaveWorkspace: ["POST", "/v1/me/memberships/{workspace}/leave"],
   getTeamSettings: ["GET", "/v1/admin/settings/team"],
   putTeamSettings: ["PUT", "/v1/admin/settings/team"],
@@ -564,6 +565,9 @@ export class Api {
   /** putPersonalPolicy sets the owner's entry; a widening needs a step-up, a narrowing sends none. */
   putPersonalPolicy = (connection: string, p: Schemas["PersonalPolicy"], ifMatch: string | undefined, stepUp?: StepUpSigner) =>
     this.op<Schemas["PersonalPolicy"]>("putPersonalPolicy", { params: { connection }, body: j(p), ...(ifMatch ? { ifMatch } : {}), ...(stepUp ? { stepUp } : {}) });
+  /** followWorkspacePolicy lets a personal connection follow the workspace again and removes its notice; a step-up when it
+   * keeps settings. */
+  followWorkspacePolicy = (connection: string, stepUp?: StepUpSigner) => this.data<Schemas["PersonalPolicy"]>("followWorkspacePolicy", { params: { connection }, ...(stepUp ? { stepUp } : {}) });
   /** leaveWorkspace runs the leave procedure for the caller's own membership (step-up). */
   leaveWorkspace = (workspace: string, stepUp: StepUpSigner) => this.data<Schemas["MembershipEnded"]>("leaveWorkspace", { params: { workspace }, stepUp });
   getTeamSettings = () => this.data<Schemas["TeamSettings"]>("getTeamSettings");

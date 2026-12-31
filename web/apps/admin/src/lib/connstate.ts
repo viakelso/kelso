@@ -105,6 +105,7 @@ const en = {
     disabled: "Disabled: agents can't use it. Re-enabling takes a command on the broker host.",
     removed: "Removed.",
   } satisfies Record<ConnState, string>,
+  personal: "Personal",
   access: { read: "Read only", read_write: "Read and write" } satisfies Record<Access, string>,
   accessHint: { read: "Agents can read; every write is blocked at the broker.", read_write: "Agents can read and write, as the permissions allow." } satisfies Record<Access, string>,
 };

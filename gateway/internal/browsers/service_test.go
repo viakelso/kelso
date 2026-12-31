@@ -395,8 +395,17 @@ func TestRenewalChecksAccess(t *testing.T) {
 		}, "access_ended"},
 		"parent narrowed": {func(w *world, p core.Principal, _ string) { w.narrow(w.parent(p), "other") }, "access_ended"},
 		"family expired": {func(w *world, p core.Principal, _ string) {
-			w.exec("UPDATE token_families SET expires_at = '%s' WHERE id = '%s'", start.Format(time.RFC3339), p.Family)
+			storetest.EndFamilyAt(w, w.db, string(p.Family), -time.Second)
 		}, "access_ended"},
+		"access at its chosen end": {func(w *world, p core.Principal, _ string) {
+			storetest.EndFamilyAt(w, w.db, string(w.parent(p)), -time.Second)
+		}, "access_ended"},
+		"access unused": {func(w *world, p core.Principal, _ string) {
+			storetest.SetLastUse(w, w.db, string(w.parent(p)), 31*24*time.Hour, 3600)
+		}, "access_ended"},
+		"access used in time": {func(w *world, p core.Principal, _ string) {
+			storetest.SetLastUse(w, w.db, string(w.parent(p)), 29*24*time.Hour, 3600)
+		}, ""},
 		"work session closed": {func(w *world, p core.Principal, _ string) {
 			w.exec("UPDATE work_sessions SET closed_at = now() WHERE id = '%s'", p.Session)
 		}, "access_ended"},

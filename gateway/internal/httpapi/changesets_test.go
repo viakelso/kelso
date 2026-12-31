@@ -53,12 +53,10 @@ type csWorld struct {
 type viaStore struct {
 	*fakes.PolicyStore
 	vias     []core.AdminVia
-	onCreate func()         // runs before a write made under a change set or setup mode stores its version
-	onActive func()         // runs before each read of the active version
-	held     *core.Approval // when set, every activation is held for it (the two-person rule)
-	// personal, when set, refuses an activation without the request's own step-up in its context (core.WithStepUp)
-	// with personal_connection, as policy.Store refuses a widening of the owner's personal connection without it.
-	personal bool
+	onCreate func()          // runs before a write made under a change set or setup mode stores its version
+	onActive func()          // runs before each read of the active version
+	held     *core.Approval  // when set, every activation is held for it (the two-person rule)
+	ctx      context.Context // the last activation's
 }
 
 func (s *viaStore) Active(ctx context.Context, wsp core.WorkspaceID) (core.PolicyVersion, error) {
@@ -78,13 +76,11 @@ func (s *viaStore) Create(ctx context.Context, wsp core.WorkspaceID, author core
 }
 
 func (s *viaStore) Activate(ctx context.Context, wsp core.WorkspaceID, version int, by core.PrincipalID, ifMatch string, stepUp bool) (core.PolicyVersion, error) {
+	s.ctx = ctx
 	v, _ := core.AdminViaFrom(ctx)
 	s.vias = append(s.vias, v)
 	if s.held != nil {
 		return core.PolicyVersion{}, &core.HeldError{Approval: *s.held}
-	}
-	if s.personal && !core.SteppedUp(ctx) {
-		return core.PolicyVersion{}, kelso.New(problem.PersonalConnection, "the owner's widening needs their own step-up")
 	}
 	return s.PolicyStore.Activate(ctx, wsp, version, by, ifMatch, stepUp)
 }
@@ -1355,37 +1351,42 @@ func TestChangeSetHeldRollbackIsNotUndone(t *testing.T) {
 	}
 }
 
-// The owner widens their own personal connection only with a step-up of the request's own (policy.Store's
-// activation checks read core.WithStepUp): an elevated request, a change set's item the owner confirmed or an
-// agent's in setup mode, runs as the owner with the step-up covered but doesn't carry it, so the owner's widening is
-// refused there (personal_connection); the owner's own request with its step-up carries it.
-func TestElevatedRequestsDoNotCarryTheOwnersStepUp(t *testing.T) {
+// The owner's one touch over a change set, and the one that opened the setup mode, covers their own personal connections
+// for what the set, or the mode's log, listed (core.WithOwnerTouch, which policy.Store's activation checks read): each
+// request runs with those lines and not with a step-up of its own; the owner's own request carries that instead.
+func TestOneTouchCoversWhatTheSetListed(t *testing.T) {
 	c := newCSWorld(t)
 	c.activate("rules: []")
 	c.pstore.Widening = func(_, _ string) bool { return true }
-	c.perms.personal, c.vias.personal = true, true
+	c.perms.personal = []string{"personal connection mine: permissions: other_changes"}
 	if _, err := c.pstore.Create(context.Background(), c.wsp, c.owner, "rules: []\nmore: true"); err != nil {
 		t.Fatal(err)
 	}
 	web, agent := c.web(), c.agentP(c.agent)
-
-	// A change set's items, confirmed by the owner with a touch.
-	for _, it := range []map[string]any{
-		item("PUT", "/v1/admin/permissions", map[string]any{"write": "allow"}),
-		item("POST", "/v1/admin/policies/2/activate", nil),
-	} {
-		v := c.proposed(agent, it)
-		r := c.confirm(web, v.Id, v.Digest, true)
-		var out gen.ChangeSetApplied
-		r.json(&out)
-		items := out.ChangeSet.Items
-		if r.code != http.StatusOK || len(items) != 1 || items[0].Status != "failed" || items[0].Problem == nil ||
-			string(*items[0].Problem) != string(problem.PersonalConnection) {
-			t.Fatalf("change set item %s %s: %d %s", it["method"], it["path"], r.code, r.body)
+	covers := func(name string, ctx context.Context) {
+		t.Helper()
+		if ctx == nil || core.SteppedUp(ctx) || !core.OwnerTouchCovers(ctx, c.perms.personal) || core.OwnerTouchCovers(ctx, []string{"personal connection other: x"}) {
+			t.Fatalf("%s: the touch doesn't cover what was listed, or more than that", name)
 		}
 	}
-	if c.activeVersion() != 1 || c.perms.steppedCtx {
-		t.Fatalf("a change set's item carried the owner's step-up: active %d", c.activeVersion())
+
+	v := c.proposed(agent, item("PUT", "/v1/admin/permissions", map[string]any{"write": "allow"}))
+	reasons := *v.Items[0].Diff.Reasons
+	if !slices.Contains(reasons, c.perms.personal[0]) || !slices.ContainsFunc(reasons, func(r string) bool { return strings.Contains(r, "only if its owner is the one who confirms") }) {
+		t.Fatalf("the set lists %q", reasons)
+	}
+	if r := c.confirm(web, v.Id, v.Digest, true); r.code != http.StatusOK {
+		t.Fatalf("confirm: %d %s", r.code, r.body)
+	}
+	covers("a change set's item", c.perms.ctx)
+
+	// The undo is the person's own touch too.
+	c.vias.ctx = nil
+	if r := c.send(web, http.MethodPost, "/v1/admin/change-sets/"+v.Id+"/undo", map[string]any{}, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusOK {
+		t.Fatalf("undo: %d %s", r.code, r.body)
+	}
+	if c.vias.ctx != nil && !core.OwnerTouchCovers(c.vias.ctx, []string{"personal connection mine: anything"}) {
+		t.Fatal("the undo doesn't cover the person's own connections")
 	}
 
 	// An agent's request in setup mode.
@@ -1393,10 +1394,11 @@ func TestElevatedRequestsDoNotCarryTheOwnersStepUp(t *testing.T) {
 		"Kelso-Step-Up", stepUpHeader()); r.code != http.StatusCreated {
 		t.Fatalf("open setup mode: %d %s", r.code, r.body)
 	}
-	wantProblem(t, c.send(agent, http.MethodPut, "/v1/admin/permissions", map[string]any{"write": "allow"}, "If-Match", `"v3"`),
-		http.StatusForbidden, problem.PersonalConnection)
-	wantProblem(t, c.send(agent, http.MethodPost, "/v1/admin/policies/2/activate", nil, "If-Match", c.etag()),
-		http.StatusForbidden, problem.PersonalConnection)
+	c.perms.ctx = nil
+	if r := c.send(agent, http.MethodPut, "/v1/admin/permissions", map[string]any{"write": "allow"}, "If-Match", `"v3"`); r.code != http.StatusOK {
+		t.Fatalf("in setup mode: %d %s", r.code, r.body)
+	}
+	covers("a request in setup mode", c.perms.ctx)
 
 	// The owner's own requests with their step-up.
 	if r := c.send(web, http.MethodPut, "/v1/admin/permissions", map[string]any{"write": "allow"}, "If-Match", `"v3"`,

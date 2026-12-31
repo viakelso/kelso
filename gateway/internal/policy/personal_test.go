@@ -126,7 +126,7 @@ func TestPersonalWideningMissingEntry(t *testing.T) {
 	has := func(got map[core.ConnectionID][]string, want string) bool {
 		return slices.ContainsFunc(got[mineID], func(r string) bool { return strings.Contains(r, want) })
 	}
-	if got := PersonalWidening(full, gone, nil, cons); !has(got, "connections.mine: removed (disable or remove the connection instead)") {
+	if got := PersonalWidening(full, gone, nil, cons); !has(got, "connections.mine: removed (to stop the connection, disable or remove it)") {
 		t.Fatalf("removing the entry: %v", got)
 	}
 	capped := strings.Replace(personalBase, "permissions: { shortcut: approve-writes }",

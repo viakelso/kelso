@@ -104,7 +104,7 @@ func Lint(doc *Document, apps []LintApp) (findings []LintFinding, omitted int) {
 // trust checks one map of trust specs, by key.
 func (l *linter) trust(path string, specs map[string]TrustSpec) {
 	for _, k := range slices.Sorted(maps.Keys(specs)) {
-		if s := specs[k]; s.Collaborators && len(s.Orgs) == 0 {
+		if s := specs[k].OnShared(); s.Collaborators && len(s.Orgs) == 0 {
 			l.add(LintCollaboratorsWithoutOrgs, path+"."+k+".collaborators", "",
 				"collaborators trusts nobody here: a repository's collaborators count only on repositories whose "+
 					"owner orgs lists (an organisation or your own login)", nil, "")

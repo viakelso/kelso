@@ -18,13 +18,13 @@ func TestLimiterHoldsWithinItsBudget(t *testing.T) {
 	clock := testkit.NewClock(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
 	l := ceiling.NewLimiter(clock.Now, 32)
 	r := brokerlocal.Rate{RPS: 4, Burst: 1, Concurrency: 3}
-	rel1, h, err := l.AcquireWithin("a", r, time.Second)
+	rel1, h, err := l.AcquireWithin("a", r, "call", time.Second)
 	if err != nil || h.Held() {
 		t.Fatalf("the burst: %v, held %v", err, h.Wait)
 	}
 	defer rel1()
 	// No token now: held for the next one, a quarter of a second away.
-	rel2, h2, err := l.AcquireWithin("a", r, time.Second)
+	rel2, h2, err := l.AcquireWithin("a", r, "call", time.Second)
 	if err != nil || h2.Wait != 250*time.Millisecond || h2.Reason != "rate" {
 		t.Fatalf("held: %v, wait %v %q", err, h2.Wait, h2.Reason)
 	}
@@ -34,28 +34,28 @@ func TestLimiterHoldsWithinItsBudget(t *testing.T) {
 		t.Fatalf("behind a held request: %v, wait %v", err, ceiling.RetryAfter(err))
 	}
 	// A wait longer than the hold is refused and takes nothing.
-	if _, _, err := l.AcquireWithin("a", r, 400*time.Millisecond); ceiling.RetryAfter(err) != 500*time.Millisecond {
+	if _, _, err := l.AcquireWithin("a", r, "call", 400*time.Millisecond); ceiling.RetryAfter(err) != 500*time.Millisecond {
 		t.Fatalf("over the hold: %v, wait %v", err, ceiling.RetryAfter(err))
 	}
 	// A held request that doesn't run gives its token back: the next is due when the cancelled one was.
 	h2.Cancel()
 	rel2()
-	rel3, h3, err := l.AcquireWithin("a", r, time.Second)
+	rel3, h3, err := l.AcquireWithin("a", r, "call", time.Second)
 	if err != nil || h3.Wait != 250*time.Millisecond {
 		t.Fatalf("after a cancel: %v, wait %v", err, h3.Wait)
 	}
 	defer rel3()
 	// The connection's slots are taken (two in flight, one held): concurrency refuses at once, whatever the hold.
-	rel4, _, err := l.AcquireWithin("a", r, time.Second)
+	rel4, _, err := l.AcquireWithin("a", r, "call", time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rel4()
-	if _, h, err := l.AcquireWithin("a", r, time.Minute); ceiling.Reason(err) != "concurrency" || h.Held() {
+	if _, h, err := l.AcquireWithin("a", r, "call", time.Minute); ceiling.Reason(err) != "concurrency" || h.Held() {
 		t.Fatalf("concurrency: %v", err)
 	}
 	// A rate of 0 never refills: nothing is held for it.
-	if _, _, err := l.AcquireWithin("b", brokerlocal.Rate{RPS: 0, Burst: 0, Concurrency: 1}, time.Minute); ceiling.Reason(err) != "rate" {
+	if _, _, err := l.AcquireWithin("b", brokerlocal.Rate{RPS: 0, Burst: 0, Concurrency: 1}, "call", time.Minute); ceiling.Reason(err) != "rate" {
 		t.Fatalf("a rate of 0: %v", err)
 	}
 }
@@ -70,16 +70,16 @@ func TestGroupsHoldACallWithinItsBudget(t *testing.T) {
 			t.Fatalf("call %d: %v", i, err)
 		}
 	}
-	h1, err := g.CallWithin("con_a", m, "imap", t0, 5*time.Second)
+	h1, err := g.CallWithin("con_a", m, "imap", "call", t0, 5*time.Second)
 	if err != nil || h1.Wait != 500*time.Millisecond || h1.Reason != ceiling.ReasonRateGroup {
 		t.Fatalf("held: %v, wait %v %q", err, h1.Wait, h1.Reason)
 	}
-	h2, err := g.CallWithin("con_a", m, "imap", t0, 5*time.Second)
+	h2, err := g.CallWithin("con_a", m, "imap", "call", t0, 5*time.Second)
 	if err != nil || h2.Wait != time.Second {
 		t.Fatalf("held second: %v, wait %v", err, h2.Wait)
 	}
 	// Over its hold: refused with the wait, nothing taken.
-	if _, err := g.CallWithin("con_a", m, "imap", t0, time.Second); ceiling.RetryAfter(err) != 1500*time.Millisecond {
+	if _, err := g.CallWithin("con_a", m, "imap", "call", t0, time.Second); ceiling.RetryAfter(err) != 1500*time.Millisecond {
 		t.Fatalf("over the hold: %v, wait %v", err, ceiling.RetryAfter(err))
 	}
 	// Once both held calls are due, a poll still finds the calls' reserve gone: polls come after the held calls.
@@ -102,7 +102,7 @@ func TestGroupsHoldACallWithinItsBudget(t *testing.T) {
 		t.Fatalf("an urgent poll on an empty bucket: admitted %v, wait %v", ok, wait)
 	}
 	for i, want := range []time.Duration{1500 * time.Millisecond, 2 * time.Second} {
-		h, err := g.CallWithin("con_a", m, "imap", t0, 5*time.Second)
+		h, err := g.CallWithin("con_a", m, "imap", "call", t0, 5*time.Second)
 		if err != nil || h.Wait != want {
 			t.Fatalf("held call %d behind a claim of 2: %v, wait %v, want %v", i, err, h.Wait, want)
 		}

@@ -147,6 +147,8 @@ type Principal struct {
 	// personal access token and an agent lent by a person's sign-in. UseDue tells whether a use would be recorded now.
 	CountsFor FamilyID `json:"-"`
 	UseDue    bool     `json:"-"`
+	// AccessEnds is when Access ends if nothing more happens (05 The clock), zero for never and for a web session.
+	AccessEnds time.Time `json:"-"`
 	// ManagedEpoch counts the stops of the workspace and its managing app when the principal was checked (Standing.Epoch).
 	// What waits keeps it, and is refused once it has grown.
 	ManagedEpoch int64 `json:"-"`
@@ -355,6 +357,12 @@ type OpRef struct {
 	// them reaches it. Empty when one op (or none) classified the request.
 	Candidates []string `json:"candidates,omitempty"`
 }
+
+// Keys beside the op ids (which have a dot) in a connection's op categories (catalog.OpCategories, policy.OpIndex).
+const (
+	OpsExplicit = "explicit"    // lists the explicit ops, which no category's allow reaches
+	OpsAsPerson = "send_as_you" // there when the connection speaks as a person (ConnectionRef.AsPerson)
+)
 
 // Known reports whether an op, a pattern or a pinned document classified the request (31: op.known).
 func (o OpRef) Known() bool { return o.ClassifiedBy != manifest.ByDefault }

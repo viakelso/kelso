@@ -554,6 +554,10 @@ func TestCheckLineageScopes(t *testing.T) {
 	if p, err := e.svc.CheckLineage(e.ctx, e.wsp, cp.Family, narrow); err != nil || !slices.Equal(p.Scopes, []string{core.ScopeOpsWrite}) {
 		t.Fatalf("the caller has %v: %v", p.Scopes, err)
 	}
+	narrow.Op = read.Op // what the family may do doesn't help a token that may not
+	if _, err := e.svc.CheckLineage(e.ctx, e.wsp, cp.Family, narrow); code(err) != problem.InsufficientScope {
+		t.Fatalf("a read with a token for writing alone: %v", err)
+	}
 	if err := e.svc.NarrowFamily(e.ctx, e.wsp, dp.Family, tokens.ConstraintRequest{}, []string{"ops:read"}); err != nil {
 		t.Fatal(err)
 	}
@@ -590,13 +594,13 @@ func TestBearerFamiliesIdleSooner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.clock.Advance(25 * time.Hour)
+	e.pass(25 * time.Hour)
 	if _, err := e.svc.Token(e.ctx, e.wsp, e.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantRefreshToken, ClientID: "legacy-mcp", RefreshToken: r.RefreshToken})); oauthCode(err) != "invalid_grant" {
 		t.Fatalf("bearer refresh after a day: %v", err)
 	}
 	k := tokenstest.NewEd25519()
 	dev := e.login(e.owner, k, "ops:read")
-	e.clock.Advance(25 * time.Hour)
+	e.pass(25 * time.Hour)
 	if _, err := e.svc.Token(e.ctx, e.wsp, e.tokenReq(k, core.TokenRequest{GrantType: tokens.GrantRefreshToken, ClientID: "kelso-cli", RefreshToken: dev.RefreshToken})); err != nil {
 		t.Fatalf("DPoP refresh after a day: %v", err)
 	}

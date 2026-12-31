@@ -465,7 +465,7 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 	budget := decisionBudget
 	var matched []*compiledRule
 	consider := func(r *compiledRule) {
-		if !r.structural(&d) {
+		if !r.structural(&d) || dc.Listing && r.forInput() {
 			return
 		}
 		note := ""
@@ -634,7 +634,8 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 	}
 
 	// 6. Taint gate (taintgate.go).
-	outcome = taintGate(&d, norm, taint, p.perms.steering(d.Connection.Label), outcome, dec, &x.Explanation)
+	outcome, gateAsks := taintGate(&d, norm, taint, p.perms.steering(d.Connection.Label), outcome, dec, &x.Explanation)
+	appr.spec.Reviewers = appr.spec.Reviewers && !gateAsks
 	if !side.covered {
 		outcome = filesGate(p, &d, outcome, dec, &x.Explanation) // files.go: types, max_bytes and binary before any byte
 	}

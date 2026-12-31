@@ -279,6 +279,7 @@ func (inv *invocation) savePermissions(ctx context.Context, s *session, change f
 	if pv.Widening {
 		inv.note("This loosens what agents may do: %s", strings.Join(pv.WideningReasons, "; "))
 	}
+	keepsNote(inv, pv.KeepsSettings)
 	if inv.flag("dry_run") {
 		if inv.mode == output.JSON {
 			return nil, inv.print(pv, nil)
