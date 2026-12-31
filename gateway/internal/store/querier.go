@@ -850,6 +850,10 @@ type Querier interface {
 	KeptRecipients(ctx context.Context, workspaceID string, root string, connectionID string) ([]string, error)
 	// The call that renewed an item. Then a closed workspace takes the item the call made, whose id is new (kelso_fence_kept).
 	KeptRenewed(ctx context.Context, arg KeptRenewedParams) error
+	// KeptDelete for an item that a caller's call took away at the service, or found gone there. One that a renewal has claimed
+	// (KeptClaim moved its next_try) stays: the renewal may have made a copy, and this record is the only trace of it. The
+	// renewal, or the keeper's next look, finds the copy or nothing. A given-up item is renewed no more.
+	KeptTaken(ctx context.Context, arg KeptTakenParams) (int64, error)
 	// Some of the people who are to hear of a given-up item could not be told: again at next_try, without those in told.
 	KeptTold(ctx context.Context, arg KeptToldParams) error
 	// How many items of a connection the service holds, and when the first of them acts by itself.

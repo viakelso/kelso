@@ -21,6 +21,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/pkg/clock"
 )
 
@@ -29,6 +30,7 @@ const renewOp = "slack.draft.renew"
 // dbWorld is a workspace in Postgres with a connection at a broker, for several keepers on the same items.
 type dbWorld struct {
 	t     *testing.T
+	db    *testkit.DB
 	st    *store.Store
 	s     keeper.Store
 	wsp   core.WorkspaceID
@@ -41,7 +43,8 @@ type dbWorld struct {
 func newDBWorld(t *testing.T) *dbWorld {
 	t.Helper()
 	ctx := t.Context()
-	st, err := store.Open(ctx, testkit.NewDB(t, migrations.FS).AppDSN, store.Options{})
+	db := testkit.NewDB(t, migrations.FS)
+	st, err := store.Open(ctx, db.AppDSN, store.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +54,7 @@ func newDBWorld(t *testing.T) *dbWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &dbWorld{t: t, st: st, s: keeper.Store{Tx: st.WithWorkspace}, wsp: core.WorkspaceID(res.WorkspaceID), owner: string(res.OwnerID),
+	w := &dbWorld{t: t, db: db, st: st, s: keeper.Store{Tx: st.WithWorkspace}, wsp: core.WorkspaceID(res.WorkspaceID), owner: string(res.OwnerID),
 		con: ids.New(ids.PrefixConnection), brk: ids.New(ids.PrefixBroker), clk: clock.NewFake(time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))}
 	group, now := ids.New(ids.PrefixBrokerGroup), w.clk.Now()
 	w.tx(func(q *store.Queries) error {
@@ -395,6 +398,61 @@ func TestLateAnswersInAClosedWorkspace(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, []string{"QCOPY", "QNEW"}) {
 		t.Fatalf("recorded %v", got)
+	}
+}
+
+// A person deletes a draft while a renewal is at work on it, and the workspace is closed. The record stays for the renewal: the
+// database takes the copy only for a record that is there, and nothing else would tell of a copy whose renewal was cut off.
+func TestADraftDeletedDuringItsRenewal(t *testing.T) {
+	w := newDBWorld(t)
+	ctx, con := t.Context(), core.ConnectionID(w.con)
+	taken := func(item string) {
+		w.tx(func(q *store.Queries) error { return w.s.Taken(ctx, q, w.wsp, con, renewOp, item, nil) })
+	}
+	claim := func(it store.KeptItem) {
+		if ok, err := w.s.Claim(ctx, w.wsp, it, w.clk.Now().Add(5*time.Minute)); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	w.keep("QDUE", w.clk.Now().Add(-time.Minute))
+	taken("QDUE") // due, and no renewal has it
+	if rows := w.rows(); len(rows) != 0 {
+		t.Fatalf("a deleted draft is still recorded: %+v", rows)
+	}
+	w.keep("QOLD", w.clk.Now().Add(-time.Minute))
+	due, err := w.s.Due(ctx, w.wsp, w.clk.Now(), 10)
+	if err != nil || len(due) != 1 {
+		t.Fatalf("due %v %v", due, err)
+	}
+	claim(due[0])
+	taken("QOLD")
+	if err := w.st.CloseWorkspace(ctx, w.wsp, 1, time.Hour, 0); err != nil {
+		t.Fatal(err)
+	}
+	taken("QOLD") // one that was under way
+	w.tx(func(q *store.Queries) error {
+		if err := w.s.Renewed(ctx, q, w.wsp, con, renewOp, "QOLD", "call_r"); err != nil {
+			return err
+		}
+		p := w.params("QCOPY", w.clk.Now().Add(100*24*time.Hour))
+		p.CallID = "call_r"
+		if err := w.s.Keep(ctx, q, p); err != nil {
+			return err
+		}
+		return w.s.Unkeep(ctx, q, w.wsp, con, renewOp, "QOLD", nil)
+	})
+	rows := w.rows()
+	if len(rows) != 1 || rows[0].Item != "QCOPY" {
+		t.Fatalf("recorded %+v", rows)
+	}
+	// One that was given up is renewed no more, so its record goes.
+	claim(rows[0])
+	if err := storetest.TryAdmin(t, w.db, `UPDATE kept_items SET left_code = 'transient' WHERE item = 'QCOPY'`); err != nil {
+		t.Fatal(err)
+	}
+	taken("QCOPY")
+	if rows := w.rows(); len(rows) != 0 {
+		t.Fatalf("a given-up draft that was deleted is still recorded: %+v", rows)
 	}
 }
 
