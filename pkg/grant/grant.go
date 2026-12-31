@@ -481,7 +481,7 @@ func ValidateReceipt(r Receipt) error {
 	if r.V == ReceiptV4 {
 		return validateReceiptV4(r)
 	}
-	if r.C != nil || r.File || r.Empty {
+	if r.C != nil || r.File || r.Empty || r.Consumer != "" {
 		return errors.New("grant: receipt with a later version's fields")
 	}
 	if r.V == ReceiptV3 {

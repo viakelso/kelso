@@ -183,6 +183,11 @@ This will be the first public release. **There is no upgrade path from an instal
   hosts and evidence. This prepares deleting the second without the first; nothing deletes it alone yet. Exports,
   `/v1/audit/entries` and the admin page show both. Entries from before stay as they are. An older `kelso` can't verify new
   entries, so update the CLI together with the gateway.
+- A broker's receipt holds no plain hashes of a request and its answer any more, nor the account's id or the hosts of a file:
+  one salted commitment stands for them, and the gateway keeps what it stands for in the entry's `content`. The receipt also
+  names for whom the call ran, and `kelso audit reconcile` reports an entry that says something else (`consumer_mismatch`).
+  There is nothing to set: brokers begin once both sides are updated. A broker's log alone no longer shows which account was
+  used or where a file came from. An older `kelso` skips the new receipts with an alert.
 - A hash-chained audit log with signed checkpoints, which the CLI and the web admin verify, and signed receipts from
   each broker. The content of entries is removed after 400 days; what the log proves stays.
   **This starts with the update:** content that is older then is dropped within the first day and never comes back. To keep
@@ -248,10 +253,7 @@ This will be the first public release. **There is no upgrade path from an instal
 - A CLI for people and agents, with profiles, a folder map and `kelso init`, and an MCP server that can serve several
   profiles. `kelso init` and `kelso folder add` say what agents in the folder get. When a child profile is removed, its
   folder uses no wider profile in its place until you confirm it with `kelso folder confirm`.
-- A public REST API and a Go SDK. `kelso mcp` uses only an exchanged token, and now also renews the sign-in once a
-  week, so that the other commands go on working; other long-lived clients can ask the SDK for it (`Client.KeepLogin`). If
-  the gateway's answer to that is lost, the refresh token isn't sent again, because that could end the exchanged token too.
-  The SDK reports `ErrLoginLost`, and the CLI asks to sign in again.
+- A public REST API and a Go SDK.
 - The contract of managed workspaces, for a product that runs a workspace for each of its customers, is in the OpenAPI
   document. No gateway serves it yet: these operations answer 501 `not_implemented`. A fake gateway and a suite
   (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps

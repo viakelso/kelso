@@ -60,6 +60,8 @@ type Gateway struct {
 	CertLife time.Duration
 	// FileProtocol is the Welcome.file_protocol the gateway announces (default 0, a gateway before file support).
 	FileProtocol uint32
+	// ReceiptVersion is the Welcome.receipt_version the gateway announces (default 0, a gateway before receipts with an opening).
+	ReceiptVersion uint32
 	// OAuthCallback is the Welcome.oauth_callback the gateway announces (default none, a gateway before it).
 	OAuthCallback string
 	// Approvers is the dCBOR approver-set RegisterResult carries (26 Pinned approvers), ApproverOffer the one Welcome
@@ -396,7 +398,7 @@ func (s *service) Connect(ctx context.Context, stream *connect.BidiStream[broker
 		return connect.NewError(connect.CodePermissionDenied, errors.New("hello"))
 	}
 	if err := stream.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Welcome{Welcome: &brokerv1.Welcome{
-		Selected: 1, ServerTimeUnixMs: time.Now().UnixMilli(), FileProtocol: s.g.FileProtocol,
+		Selected: 1, ServerTimeUnixMs: time.Now().UnixMilli(), FileProtocol: s.g.FileProtocol, ReceiptVersion: s.g.ReceiptVersion,
 		Approvers: s.g.offer(), OauthCallback: s.g.OAuthCallback, MaxResponseBody: s.g.MaxResponseBody,
 		MaxRequestBody:    cmp.Or(s.g.MaxRequestBody, tunnelwire.DefaultMaxRequest),
 		MaxRequestHeaders: cmp.Or(s.g.MaxRequestHeaders, tunnelwire.DefaultMaxHeaders)}}}); err != nil {

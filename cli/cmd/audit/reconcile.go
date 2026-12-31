@@ -289,7 +289,7 @@ func Reconcile(ctx context.Context, src Source, log Log, st *config.AuditState, 
 		}
 		h := sha256.Sum256(r.Signed)
 		receipts = append(receipts, tlog.BrokerReceipt{Grant: r.Gid, Call: r.Call, Hash: h[:], Outcome: r.Out,
-			V: r.V, Op: r.Op, Con: r.Con, St: r.St, C: r.C, File: r.File})
+			V: r.V, Op: r.Op, Con: r.Con, St: r.St, C: r.C, File: r.File, Consumer: r.Consumer})
 		at[string(r.Gid)] = r.At
 		ref[string(r.Gid)] = r.Ref
 	}

@@ -9,7 +9,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -199,7 +198,7 @@ func (a *Admin) heldVerb(ctx context.Context, ref, verb string, args mailwire.Ar
 	if err != nil {
 		return out, err
 	}
-	ex := execution{gid: g.Gid, call: g.Call, status: "unknown"}
+	ex := execution{gid: g.Gid, call: g.Call, consumer: g.Act.Consumer, status: "unknown"}
 	event := "connection.held_mail_read"
 	if audit != "" {
 		event = "connection.held_mail_" + audit[strings.IndexByte(audit, '.')+1:]
@@ -224,7 +223,7 @@ func (a *Admin) heldVerb(ctx context.Context, ref, verb string, args mailwire.Ar
 		err = kelso.New(problem.UnknownOutcome, "no result")
 		return out, err
 	}
-	ex.receipt = receiptHash(r.GetReceipt())
+	ex.answered(r)
 	switch r.GetStatus() {
 	case brokerv1.ExecResult_OK:
 		ex.status = "ok"
@@ -317,13 +316,4 @@ func decodeCTE(cte string, r io.Reader) io.Reader {
 		return quotedprintable.NewReader(r)
 	}
 	return r
-}
-
-// receiptHash is the SHA-256 of a signed receipt, nil for none.
-func receiptHash(rc []byte) []byte {
-	if len(rc) == 0 {
-		return nil
-	}
-	h := sha256.Sum256(rc)
-	return h[:]
 }

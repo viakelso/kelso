@@ -19,9 +19,16 @@ import (
 // paged polls that succeed, polls that fail after their first page, empty polls and failing polls, with the
 // gateway's side recorded as it audits them (a watch.batch entry per batch, a watch.polls entry per summary). The
 // broker's poll receipts, fed with those entries into tlog.ReconcilePolls with the CLI's rules, reconcile clean:
-// an honest system never shows poll_unlogged or summary_mismatch.
+// an honest system never shows poll_unlogged or summary_mismatch. A receipt of version 4 has no hash of the pages, so what
+// it says of them (empty) is held against the batches too.
 func TestHonestPollsReconcile(t *testing.T) {
+	t.Run("v2", func(t *testing.T) { honestPollsReconcile(t, grant.ReceiptV2) })
+	t.Run("v4", func(t *testing.T) { honestPollsReconcile(t, grant.ReceiptV4) })
+}
+
+func honestPollsReconcile(t *testing.T, version uint) {
 	h := newHarness(t)
+	h.rl.SetGatewayReads(uint32(version))
 	h.gw.mu.Lock()
 	h.gw.autoAck = true
 	h.gw.mu.Unlock()
@@ -86,10 +93,19 @@ func TestHonestPollsReconcile(t *testing.T) {
 			if r.Call != grant.ReceiptCallPoll {
 				return nil
 			}
+			if r.V != version {
+				t.Fatalf("a receipt of version %d", r.V)
+			}
+			sent := func(out string) bool {
+				if version == grant.ReceiptV4 {
+					return tlog.SentBatchV4(out, r.Empty)
+				}
+				return tlog.SentBatch(out, r.RespD)
+			}
 			hh := sha256.Sum256(e.Receipt)
 			p := tlog.PollReceipt{Pos: at, At: e.At, Poll: r.Gid, Source: r.Src, Con: r.Con, Signed: e.Receipt,
-				Hash: hh[:], SentBatch: tlog.SentBatch(r.Out, r.RespD)}
-			if r.Out != "ok" && tlog.SentBatch("ok", r.RespD) {
+				Hash: hh[:], SentBatch: sent(r.Out)}
+			if r.Out != "ok" && sent("ok") {
 				failedWithPages++
 			}
 			polls = append(polls, p)

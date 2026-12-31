@@ -69,6 +69,7 @@ func (r *Runtime) runMCP(ctx context.Context, call core.RunRequest) (core.RunRes
 		ToolDefinitionHash: mc.TDH, Egress: egress}, mc.AH)
 	grants, receipts := rc.executions()
 	res := core.RunResult{Grants: grants, Receipts: receipts, Broker: brk, Status: rc.status}
+	rc.addOpenings(&res)
 	if err != nil {
 		slot := m.MCPSignInSlot() // the server's own sign-in, where it has one: what fills the empty slot
 		if slot == "" {
@@ -168,7 +169,7 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte) ([]byte, error) {
 		return nil, kelso.New(problem.UnknownOutcome, "no result")
 	}
 	if len(r.GetReceipt()) > 0 {
-		c.receipt(r.GetReceipt(), gid, ah)
+		c.receipt(r, gid, ah)
 	}
 	switch r.GetStatus() {
 	case brokerv1.ExecResult_OK:
