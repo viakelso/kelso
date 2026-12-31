@@ -41,7 +41,13 @@ func TestEveryTableHasItsFence(t *testing.T) {
 	compareRemoval(t, removalStrings(t, db, fenced, db.Schema), tables, "%s has a fence, but isn't listed")
 	compareRemoval(t, removalStrings(t, db, fenced, db.IdentitySchema), identityFenced, "%s has a fence, but isn't listed")
 
-	compareRemoval(t, tables, slices.Concat(store.RemovalOrder, store.LogRemovalOrder), "%s is in no removal order: add it there and to kelso_remove_rows")
+	// What a migration says of a table that stays, and what is said here, are the same.
+	stays := removalStrings(t, db, `SELECT c.relname::text FROM pg_class c JOIN pg_trigger g ON g.tgrelid = c.oid
+		WHERE c.relnamespace = to_regnamespace($1) AND g.tgname = 'kelso_fence' AND obj_description(g.oid, 'pg_trigger') LIKE 'stays:%'`, db.Schema)
+	compareRemoval(t, stays, slices.DeleteFunc(slices.Collect(maps.Keys(staysThere)), func(tb string) bool { return tb == "workspace_fences" }),
+		"%s is marked with 'stays:', but not in staysThere")
+
+	compareRemoval(t, tables, slices.Concat(store.RemovalOrder, store.LogRemovalOrder), "%s is in no removal order: add it to store.RemovalOrder, after the tables that refer to it")
 }
 
 // asWorkspace runs statements in one transaction as the gateway's login does for the workspace.
@@ -171,6 +177,48 @@ func TestRemovalLeavesNothing(t *testing.T) {
 	// Late, and with every row gone.
 	if err := asWorkspace(ctx, db.App, a, fmt.Sprintf(`INSERT INTO workspaces (workspace_id, name, slug) VALUES ('%s', 'x', 'x')`, a)); !store.IsDeleting(err) {
 		t.Errorf("the workspace could be made again: %v", err)
+	}
+}
+
+// The function that removes rows is told of no table: one that a later migration adds goes too, in batches of any size
+// although its rows refer to each other. Rows that have to stay say so at their table.
+func TestRowsOfANewTableAreRemoved(t *testing.T) {
+	ctx := context.Background()
+	db, s := open(t, 4)
+	a, b := bootstrap(t, s, "a"), bootstrap(t, s, "b")
+	settle(t, db, a)
+	exec(t, db.Admin, `CREATE TABLE later (workspace_id text NOT NULL REFERENCES workspaces (workspace_id), id int NOT NULL, part int NOT NULL,
+		"After" int, after_part int, twin int, PRIMARY KEY (workspace_id, id), UNIQUE (workspace_id, part, id),
+		FOREIGN KEY (workspace_id, after_part, "After") REFERENCES later (workspace_id, part, id),
+		FOREIGN KEY (workspace_id, twin) REFERENCES later (workspace_id, id))`)
+	exec(t, db.Admin, `CREATE TABLE bare (workspace_id text NOT NULL)`)
+	exec(t, db.Admin, `SELECT kelso_workspace_table('later')`)
+	for _, tb := range []string{"later", "bare"} {
+		exec(t, db.Admin, `ALTER TABLE `+tb+` OWNER TO kelso_owner`)
+	}
+	// A chain by the first reference, another by the second, and a row that names itself.
+	for _, wsp := range []ids.WorkspaceID{a, b} {
+		must(t, asWorkspace(ctx, db.App, wsp, `INSERT INTO later SELECT current_setting('kelso.workspace'), i, 7,
+			CASE WHEN i BETWEEN 2 AND 5 THEN i - 1 END, CASE WHEN i BETWEEN 2 AND 5 THEN 7 END,
+			CASE WHEN i BETWEEN 7 AND 9 THEN i - 1 WHEN i = 10 THEN 10 END FROM generate_series(1, 10) i`))
+	}
+	_, err := s.RemoveWorkspaceRows(ctx, a, 1, "later", 1)
+	refusedWith(t, err, "isn't sealed")
+	sealed(t, s, a, 1)
+	_, err = s.RemoveWorkspaceRows(ctx, a, 1, "bare", 1)
+	refusedWith(t, err, "not a table of a workspace")
+
+	exec(t, db.Admin, `COMMENT ON TRIGGER kelso_fence ON later IS 'stays: the test says so'`)
+	_, err = s.RemoveWorkspaceRows(ctx, a, 1, "later", 1)
+	refusedWith(t, err, "stays: the test says so")
+	exec(t, db.Admin, `COMMENT ON TRIGGER kelso_fence ON later IS NULL`)
+	removeAll(t, s, a, 1, []string{"later"})
+	for wsp, want := range map[ids.WorkspaceID]int{a: 0, b: 10} {
+		var n int
+		must(t, db.Admin.QueryRow(ctx, `SELECT count(*) FROM later WHERE workspace_id = $1`, string(wsp)).Scan(&n))
+		if n != want {
+			t.Errorf("%d rows of %s, want %d", n, wsp, want)
+		}
 	}
 }
 
