@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/apitest"
 	"viakelso.com/kelso/gateway/internal/managed"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/pkg/grant"
@@ -359,5 +361,109 @@ func TestHalfRestoredDatabaseIsNotServed(t *testing.T) {
 	}
 	if !errors.Is(err, managed.ErrHistory) {
 		t.Fatalf("at the start: %v", err)
+	}
+}
+
+// Every order is signed by one signer, which asks before each: the judge of the call that runs, else whether the access lives.
+// What kelso does by itself with a kept item has no access that could end.
+func TestTheSignerAsksBeforeEachOrder(t *testing.T) {
+	home, _, _ := newSides(t)
+	wsp := home.cfg.Workspace
+	var lives error
+	asked := 0
+	signer := grantSigner{km: home.keys, home: wsp, lives: func(context.Context, core.Principal) error { asked++; return lives }}
+	s, err := signer.GrantSigner(t.Context(), wsp, core.Principal{Workspace: wsp, Family: "fam_x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended, denied := kelso.New(problem.Unauthenticated, "revoked"), kelso.New(problem.PolicyDenied, "")
+	judged := func(err error) context.Context {
+		return core.WithJudge(t.Context(), core.Judge{May: func(context.Context) error { return err }})
+	}
+	for _, c := range []struct {
+		name  string
+		ctx   context.Context
+		lives error
+		want  problem.Code
+		asked int
+	}{
+		{"it lives", t.Context(), nil, "", 1},
+		{"it ended", t.Context(), ended, problem.Unauthenticated, 1},
+		{"a call that is judged", judged(nil), ended, "", 0},
+		{"a call that is refused", judged(denied), nil, problem.PolicyDenied, 0},
+		{"a renewal of the keeper", core.WithRenewal(t.Context()), ended, "", 0},
+		{"the end of a kept item", core.WithEnding(t.Context()), ended, "", 0},
+	} {
+		asked, lives = 0, c.lives
+		if _, err := s.Sign(c.ctx, []byte("grant")); (err == nil) != (c.want == "") || err != nil && kelso.CodeOf(err) != c.want || asked != c.asked {
+			t.Errorf("%s: %v, asked %d times", c.name, err, asked)
+		}
+	}
+}
+
+// A running call is asked about its access, not about the session it began in: a renewal may have started the next one.
+func TestHowACallerStandsNow(t *testing.T) {
+	home, _, _ := newSides(t)
+	ctx, wsp := t.Context(), home.cfg.Workspace
+	fam, ses, client, now := ids.New(ids.PrefixFamily), ids.New(ids.PrefixSession), "cli", time.Now()
+	if err := home.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		root := string(home.ownerID)
+		if _, err := q.InsertWorkSession(ctx, store.InsertWorkSessionParams{WorkspaceID: string(wsp), ID: ses, RootPrincipalID: root,
+			CreatorFamilyID: &fam, Taint: string(core.TaintNone), ConfMax: "public", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+			return err
+		}
+		_, err := q.InsertTokenFamily(ctx, store.InsertTokenFamilyParams{WorkspaceID: string(wsp), ID: fam, PrincipalID: root,
+			RootPrincipalID: &root, Level: "standard", Scopes: []string{core.ScopeOpsRead}, Constraints: []byte(`{}`), Wsid: &ses,
+			ClientID: &client, ExpiresAt: now.Add(time.Hour)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c := callersNow{an: home.authn, tok: home.tokens}
+	d := core.Descriptor{Workspace: wsp, Op: &core.OpRef{ID: "github.issue.get", Version: 1, Kind: "read"}, Now: now,
+		Principal: core.Principal{Workspace: wsp, ID: core.PrincipalID(home.ownerID), Family: core.FamilyID(fam), Scopes: []string{core.ScopeOpsRead, core.ScopeOpsWrite}},
+		Session:   core.SessionRef{ID: core.SessionID(ids.New(ids.PrefixSession))}}
+	p, err := c.stands(ctx, d)
+	if err != nil || slices.Contains(p.Scopes, core.ScopeOpsWrite) {
+		t.Errorf("after a renewal: %v, with the scopes %v", err, p.Scopes)
+	}
+	if err := errors.Join(c.lives(ctx, d.Principal), c.lives(ctx, core.Principal{Workspace: wsp})); err != nil {
+		t.Errorf("a living access, and kelso's own work: %v", err)
+	}
+	if err := home.tokens.RevokeFamily(ctx, wsp, core.FamilyID(fam), "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.stands(ctx, d); kelso.CodeOf(err) != problem.Unauthenticated || kelso.CodeOf(c.lives(ctx, d.Principal)) != problem.Unauthenticated {
+		t.Errorf("a revoked access: %v", err)
+	}
+	web := core.Principal{Workspace: wsp, WebSession: ids.New(ids.PrefixWebSession)}
+	if _, err := c.stands(ctx, core.Descriptor{Workspace: wsp, Principal: web}); err == nil || c.lives(ctx, web) == nil {
+		t.Error("a web session that isn't there stands")
+	}
+}
+
+// A check that the database doesn't answer ends by itself: nobody waits for an approved call and could end it. Nothing is signed.
+func TestTheSignerDoesNotAskForever(t *testing.T) {
+	home, _, _ := newSides(t)
+	wsp := home.cfg.Workspace
+	signer := grantSigner{km: home.keys, home: wsp, wait: 50 * time.Millisecond}
+	s, err := signer.GrantSigner(t.Context(), wsp, core.Principal{Workspace: wsp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	judged := core.Judge{May: func(ctx context.Context) error {
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+			t.Error("still asking")
+		}
+		return kelso.New(problem.PolicyDenied, "") // as the policy that can't be read
+	}}
+	gone, leave := context.WithCancel(t.Context())
+	leave()
+	for name, ctx := range map[string]context.Context{"no answer": t.Context(), "the client has gone": gone} {
+		if sig, err := s.Sign(core.WithJudge(ctx, judged), []byte("grant")); sig != nil || kelso.CodeOf(err) != problem.Transient {
+			t.Errorf("%s: %v, signed: %v", name, err, sig != nil)
+		}
 	}
 }

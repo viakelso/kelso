@@ -34,7 +34,7 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 	a := cl.Approval
 	ctx = core.WithCall(ctx, a.Call) // the op runtime's declared reads carry the call id
 	r := &run{p: p, call: a.Call, pr: cl.Descriptor.Principal, input: cl.Input, approval: a.ID, desc: cl.Descriptor,
-		summary: a.Summary, decision: cl.Decision, decided: true}
+		summary: a.Summary, decision: cl.Decision, decided: true, again: cl.Again}
 	// The approval's end can be read before the result is stored, so until then it reads as executing (Results.Recording).
 	// The result is stored only by who ended the approval: beside another end it would contradict it.
 	var resp CallResponse

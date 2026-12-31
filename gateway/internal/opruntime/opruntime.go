@@ -185,8 +185,9 @@ func New(cfg Config) (*Runtime, error) {
 	return &Runtime{cfg: cfg, limits: newLimiter(cfg.ReadRate)}, nil
 }
 
-// usingSigner tells accessuse of every order that is signed. No broker runs anything without one, so no way to a service,
-// a later one neither, can do work that isn't counted as use of its caller's access.
+// usingSigner tells accessuse of every order that is signed, and the call that runs of one that isn't (core.Judge.Stopped). No
+// broker runs anything without one, so no way to a service, a later one neither, can do work that isn't counted as use of its
+// caller's access.
 type usingSigner struct{ of GrantSigner }
 
 func (s usingSigner) GrantSigner(ctx context.Context, wsp core.WorkspaceID, by core.Principal) (grant.Signer, error) {
@@ -203,8 +204,17 @@ func (s toldSigner) Sign(ctx context.Context, message []byte) ([]byte, error) {
 	sig, err := s.Signer.Sign(ctx, message)
 	if err == nil {
 		accessuse.Signed(ctx)
+	} else {
+		stopped(ctx, notSigned(err))
 	}
 	return sig, err
+}
+
+// stopped tells the call of ctx's run that the live check refused its next order. A key that can't be read isn't a refusal.
+func stopped(ctx context.Context, err *kelso.Error) {
+	if j := core.JudgeFrom(ctx); j != nil && j.Stopped != nil && err.Code != problem.Internal {
+		j.Stopped(err)
+	}
 }
 
 func (r *Runtime) entry(ctx context.Context, wsp core.WorkspaceID, def core.OpDef) (catalog.Connection, catalog.Entry, error) {
@@ -958,7 +968,8 @@ func (c *runCtx) send(p *kit.Prepared, target string, rh []byte, id string) (res
 	return resp, false, err
 }
 
-// useWait is how long counting a grant of an approved call may take. No client waits for such a call and could end it.
+// useWait is how long counting a grant of an approved call, or asking for the caller of a declared read, may take. No client
+// waits for an approved call and could end it.
 const useWait = 5 * time.Second
 
 // useGrant counts the next request of an approved call against its approval, before its grant is signed. When the database

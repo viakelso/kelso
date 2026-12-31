@@ -475,6 +475,9 @@ func TestEndKeptDraft(t *testing.T) {
 			w.p = w.with(func(c *pipeline.Config) {
 				c.Keeps = kept
 				c.Used = func(context.Context, core.Principal) { t.Error("kelso's own ending of a draft counts as use") }
+				c.Stands = func(context.Context, core.Descriptor) (core.Principal, error) {
+					return core.Principal{}, kelso.New(problem.Unauthenticated, "revoked") // kelso ends the draft all the same
+				}
 			})
 			ctx := context.Background()
 

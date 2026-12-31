@@ -355,6 +355,9 @@ type DecisionContext struct {
 	// Latest reads the active version from the database, the owners' entries and the way of confirming included, where a
 	// decision may otherwise come from a version some seconds old. For what goes on after its request was admitted.
 	Latest bool
+	// KeepTaint decides by the descriptor's taint, where the session's present one would raise it. For a running call: its
+	// input was fixed before, so what the session has read since can't have steered it.
+	KeepTaint bool
 	// Draft, when set, is a policy document evaluated instead of the stored versions (kelso policy test).
 	Draft json.RawMessage
 }
@@ -887,7 +890,13 @@ type Claimed struct {
 	// RH is the exact request the approver approved (HoldRequest.RH), for wire:single holds and raw requests: a raw
 	// request runs only if it is still that request.
 	RH []byte
+	// Again judges the running call as the claim did, by what holds then (WithJudge), on the connection that conn has for the
+	// caller of now, whom it returns. It changes nothing.
+	Again func(ctx context.Context, conn ConnectionNow) (Principal, error)
 }
+
+// ConnectionNow is the connection of a running call for d.Principal, or why they may not use it any more.
+type ConnectionNow func(ctx context.Context, d Descriptor) (ConnectionRef, error)
 
 // ExecutionResult records how an approved call ended.
 type ExecutionResult struct {

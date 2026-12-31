@@ -88,6 +88,31 @@ func IsRenewal(ctx context.Context) bool { v, _ := ctx.Value(renewalKey{}).(bool
 // endingKey marks the run that ends a kept item (pipeline.End).
 type endingKey struct{}
 
+// judgeKey carries the judge of a run (WithJudge).
+type judgeKey struct{}
+
+// Judge judges the call of a run again: as it was judged before it began, but by what holds now of the access, the policy and
+// the session (05 The live check).
+type Judge struct {
+	// May says why the call may not go on. Every signer asks it before each order of the run.
+	May func(ctx context.Context) error
+	// Caller is who makes the call, as they stand now: a read that the call declares is decided for them.
+	Caller func(ctx context.Context) (Principal, error)
+	// Stopped is told why an order of the run wasn't signed, whichever check refused it. Optional.
+	Stopped func(err error)
+}
+
+// WithJudge returns ctx for a run whose call j judges again.
+func WithJudge(ctx context.Context, j Judge) context.Context {
+	return context.WithValue(ctx, judgeKey{}, &j)
+}
+
+// JudgeFrom is the judge of ctx's run, nil when it has none.
+func JudgeFrom(ctx context.Context) *Judge {
+	j, _ := ctx.Value(judgeKey{}).(*Judge)
+	return j
+}
+
 // WithEnding returns ctx marked as the run that ends a kept item of a connection the gateway has stopped. Only
 // pipeline.End sets it: under it alone does an end op (a manifest keep's end) resolve, and only under it does anything
 // run on a connection that is disabled or removed at the gateway, or of an owner who has left.

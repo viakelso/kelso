@@ -221,12 +221,22 @@ func (s *Service) Claim(ctx context.Context, wsp core.WorkspaceID, id core.Appro
 		return core.Claimed{}, s.failClaim(ctx, rec, CodeSealedInput, finishedSummary+" does not open",
 			kelso.Wrap(problem.Conflict, err, CodeSealedInput))
 	}
-	d, dec, err := s.redecide(ctx, rec, held, now)
+	d, dec, err := s.redecide(ctx, rec, held, now, nil)
+	if no := (*runRefusal)(nil); errors.As(err, &no) {
+		return core.Claimed{}, s.failClaim(ctx, rec, no.code, no.summary, no.cause)
+	}
 	if err != nil {
 		return core.Claimed{}, err
 	}
+	again := func(ctx context.Context, conn core.ConnectionNow) (core.Principal, error) {
+		d, _, err := s.redecide(ctx, rec, held, s.now(), conn)
+		if no := (*runRefusal)(nil); errors.As(err, &no) {
+			err = no.cause
+		}
+		return d.Principal, err
+	}
 	return core.Claimed{Approval: rec.view(nil, true), Descriptor: d, Input: held.Input, Statement: live.Statement,
-		Decision: dec, RH: bytes.Clone(rec.row.Rh)}, nil
+		Decision: dec, RH: bytes.Clone(rec.row.Rh), Again: again}, nil
 }
 
 // noLease refuses a claim because this gateway doesn't hold its lease. Nothing changed, so it may be tried again.
@@ -236,13 +246,24 @@ func noLease(err error) *kelso.Error {
 	return e
 }
 
+// runRefusal is why a claimed approval may not run, or not go on: what the approval's end records, and what the caller is told.
+type runRefusal struct {
+	code, summary string
+	cause         error
+}
+
+func (r *runRefusal) Error() string { return r.cause.Error() }
+func (r *runRefusal) Unwrap() error { return r.cause }
+
+func refuseRun(code, summary string, cause error) error { return &runRefusal{code, summary, cause} }
+
 // redecide runs 08 rule 3 for a claimed approval and returns the descriptor and decision to execute under; a
 // refusal fails the approval. The requester is re-validated (its token family's lineage, or the web session of a
 // family-less user). The policy is evaluated as the database has it now: when it no longer asks, the call proceeds; when it still
 // asks, the recorded approvals must satisfy the current approver rule (spec, quorum, self and floor rules, with
 // each decider's current status and roles), and only then is the approval counted (DecisionContext.Approved). A
 // narrowed rule or a raised quorum therefore fails the approval instead of running it.
-func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, now time.Time) (core.Descriptor, core.Decision, error) {
+func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, now time.Time, running core.ConnectionNow) (core.Descriptor, core.Decision, error) {
 	wsp := rec.workspace()
 	d := held.descriptor()
 	bad := d.Workspace != wsp || d.Connection.ID != rec.connection() || opName(d) != rec.row.Op ||
@@ -252,23 +273,27 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 		bad = err != nil || !bytes.Equal(dh, rec.row.Dh)
 	}
 	if bad {
-		return d, core.Decision{}, s.failClaim(ctx, rec, CodeDescriptor, finishedSummary+" does not match the approval",
+		return d, core.Decision{}, refuseRun(CodeDescriptor, finishedSummary+" does not match the approval",
 			kelso.New(problem.Conflict, CodeDescriptor))
 	}
 	d.Now = now
 	d.Principal.Chain.Hash = rec.chain().Hash
 	if rec.row.FamilyID != "" {
-		p, err := s.cfg.Tokens.CheckLineage(ctx, wsp, core.FamilyID(rec.row.FamilyID), d)
+		asked := d
+		if running != nil {
+			asked.Session.ID = "" // a renewal may start the next session while the call runs
+		}
+		p, err := s.cfg.Tokens.CheckLineage(ctx, wsp, core.FamilyID(rec.row.FamilyID), asked)
 		if err != nil {
 			code := string(kelso.CodeOf(err))
-			return d, core.Decision{}, s.failClaim(ctx, rec, code, "re-decision: the requester is no longer valid ("+code+")", err)
+			return d, core.Decision{}, refuseRun(code, "re-decision: the requester is no longer valid ("+code+")", err)
 		}
 		if p.ManagedEpoch != rec.row.ManagedEpoch {
-			return d, core.Decision{}, s.failClaim(ctx, rec, CodeStopped, "re-decision: access was stopped after the request was held",
+			return d, core.Decision{}, refuseRun(CodeStopped, "re-decision: access was stopped after the request was held",
 				kelso.New(problem.Conflict, CodeStopped))
 		}
 		if !sameChain(p.Chain, rec.chain()) {
-			return d, core.Decision{}, s.failClaim(ctx, rec, CodeDescriptor, "re-decision: the requester's chain changed",
+			return d, core.Decision{}, refuseRun(CodeDescriptor, "re-decision: the requester's chain changed",
 				kelso.New(problem.Unauthenticated, "requester"))
 		}
 		p.Chain.Hash = rec.chain().Hash
@@ -277,14 +302,22 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 		roles, err := s.userRequester(ctx, rec, now)
 		if err != nil {
 			code := string(kelso.CodeOf(err))
-			return d, core.Decision{}, s.failClaim(ctx, rec, code, "re-decision: the requester is no longer valid ("+code+")", err)
+			return d, core.Decision{}, refuseRun(code, "re-decision: the requester is no longer valid ("+code+")", err)
 		}
 		d.Principal.Roles, d.Principal.WebSession = roles, rec.ctx.WebSession
+	}
+	if running != nil {
+		conn, err := running(ctx, d)
+		if err != nil {
+			code := string(kelso.CodeOf(err))
+			return d, core.Decision{}, refuseRun(code, "re-decision: the connection can't be used any more ("+code+")", err)
+		}
+		d.Connection = conn
 	}
 	if s.cfg.Taint != nil && d.Session.ID != "" {
 		t, err := s.cfg.Taint(ctx, wsp, d.Session.ID)
 		if err != nil {
-			return d, core.Decision{}, s.failClaim(ctx, rec, string(problem.Internal), "re-decision: session taint unavailable",
+			return d, core.Decision{}, refuseRun(string(problem.Internal), "re-decision: session taint unavailable",
 				internal("session taint", err))
 		}
 		d.Session.Taint = t
@@ -293,7 +326,7 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 		// A change under the two-person rule: the rule was set when it was held, not by the policy, so the recorded
 		// approvals must still meet it, with the requester's user never counted.
 		if rec.ctx.Rule == nil || !s.ruleOp(rec.row.Op) {
-			return d, core.Decision{}, s.failClaim(ctx, rec, CodeDescriptor, "re-decision: not a two-person change here",
+			return d, core.Decision{}, refuseRun(CodeDescriptor, "re-decision: not a two-person change here",
 				kelso.New(problem.Conflict, CodeDescriptor))
 		}
 		// The requester's user must still hold a role the rule names (an owner or admin): a change held by someone
@@ -304,12 +337,12 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 		}
 		if err := s.requesterHolds(ctx, rec, roles); err != nil {
 			code := string(kelso.CodeOf(err))
-			return d, core.Decision{}, s.failClaim(ctx, rec, code, "re-decision: the requester no longer holds a role the rule names", err)
+			return d, core.Decision{}, refuseRun(code, "re-decision: the requester no longer holds a role the rule names", err)
 		}
 		dec := core.Decision{Outcome: core.OutcomeAsk, Rules: append([]string{}, rec.row.Rules...), Floor: true, Approvers: *rec.ctx.Rule}
 		if err := s.approvalsHold(ctx, rec, dec); err != nil {
 			code := string(kelso.CodeOf(err))
-			return d, dec, s.failClaim(ctx, rec, code, "re-decision: the approvals no longer satisfy the two-person rule", err)
+			return d, dec, refuseRun(code, "re-decision: the approvals no longer satisfy the two-person rule", err)
 		}
 		dec.Outcome = core.OutcomeAllow
 		return d, dec, nil
@@ -318,13 +351,13 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 	if dec.Outcome == core.OutcomeAsk {
 		if err := s.approvalsHold(ctx, rec, dec); err != nil {
 			if kelso.CodeOf(err) != problem.PolicyDenied {
-				return d, dec, s.failClaim(ctx, rec, string(kelso.CodeOf(err)), "re-decision: approvers unavailable", err)
+				return d, dec, refuseRun(string(kelso.CodeOf(err)), "re-decision: approvers unavailable", err)
 			}
 			ke := kelso.New(problem.PolicyDenied, "the approval no longer satisfies the approver rule")
 			if len(dec.Rules) > 0 {
 				ke.Rule = dec.Rules[0]
 			}
-			return d, dec, s.failClaim(ctx, rec, string(problem.PolicyDenied),
+			return d, dec, refuseRun(string(problem.PolicyDenied),
 				"re-decision: the approvals no longer satisfy the approver rule ("+strings.Join(dec.Rules, ", ")+")", ke)
 		}
 		dec = s.cfg.Policy.Decide(ctx, d, core.DecisionContext{Approved: true, Latest: true})
@@ -332,7 +365,7 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 	if dec.Outcome != core.OutcomeAllow {
 		ke := core.Denial(dec)
 		ke.Detail = ""
-		return d, dec, s.failClaim(ctx, rec, string(ke.Code),
+		return d, dec, refuseRun(string(ke.Code),
 			"re-decision: "+string(dec.Outcome)+" ("+strings.Join(dec.Rules, ", ")+")", ke)
 	}
 	return d, dec, nil
