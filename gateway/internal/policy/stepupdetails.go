@@ -2,7 +2,6 @@ package policy
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"strconv"
 
@@ -84,7 +83,7 @@ func (s *Store) activeFor(ctx context.Context, wsp core.WorkspaceID, ifMatch str
 		if err != nil {
 			return err
 		}
-		if ifMatch != "" && (!found || subtle.ConstantTimeCompare([]byte(etag(act.Hash)), []byte(ifMatch)) != 1) {
+		if ifMatch != "" && !activeIs(act, found, ifMatch) {
 			return kelso.New(problem.Conflict, "If-Match does not match the active policy version")
 		}
 		if !found {
@@ -112,7 +111,9 @@ func (s *Store) PermissionsStepUpDetails(ctx context.Context, wsp core.Workspace
 		return nil, err
 	}
 	if prev == nil {
-		return nil, kelso.New(problem.NotFound, "no active policy")
+		if prev, err = cloneDocument(nil); err != nil {
+			return nil, err
+		}
 	}
 	next, _, _, err := s.withPermissions(wsp, prev, settings, ix)
 	if err != nil {

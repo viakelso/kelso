@@ -396,6 +396,24 @@ func OwnerTouchCovers(ctx context.Context, lines []string) bool {
 	return ok && (t.all || !slices.ContainsFunc(lines, func(l string) bool { return !slices.Contains(t.shown, l) }))
 }
 
+// PolicyExpected is the active policy version (its ETag) that a change of several steps builds on. A step that writes the
+// policy is refused while another version is active, and moves it to the version it wrote, both in the step's transaction:
+// reading the active version after a step instead would take one that somebody else activated meanwhile for the step's own.
+type PolicyExpected struct{ ETag string }
+
+type policyExpectedKey struct{}
+
+// WithPolicyExpected returns ctx, whose policy writes PolicyStore.RenameConnection makes over e only.
+func WithPolicyExpected(ctx context.Context, e *PolicyExpected) context.Context {
+	return context.WithValue(ctx, policyExpectedKey{}, e)
+}
+
+// PolicyExpectedFrom returns the PolicyExpected of ctx, nil when it has none.
+func PolicyExpectedFrom(ctx context.Context) *PolicyExpected {
+	e, _ := ctx.Value(policyExpectedKey{}).(*PolicyExpected)
+	return e
+}
+
 type stepUpKey struct{}
 
 // WithStepUp returns ctx marking its request as made with a fresh step-up (05 Step-up): a passkey assertion, or the

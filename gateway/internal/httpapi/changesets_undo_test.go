@@ -2,6 +2,8 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/httpapi"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+	"viakelso.com/kelso/gateway/internal/policy"
 	"viakelso.com/kelso/gateway/internal/twoperson"
 )
 
@@ -55,5 +58,192 @@ func TestChangeSetUndoWithHeldRollbackUndoesNothing(t *testing.T) {
 		if it.Status != "applied" {
 			t.Fatalf("item %d is %s after the refused undo", it.Index, it.Status)
 		}
+	}
+}
+
+// Undoing the set that wrote a workspace's first settings brings the defaults back, whichever way the set went: there is
+// no version before it to activate, and a set shown as undone while its settings hold would say the opposite of what
+// agents may do.
+func TestChangeSetUndoOfTheFirstSettingsBringsTheDefaultsBack(t *testing.T) {
+	for _, shortcut := range []string{"full-access", "read-only"} {
+		t.Run(shortcut, func(t *testing.T) {
+			var ps *policy.Store
+			c := newCSWorld(t, func(c *csWorld, cfg *httpapi.Config) {
+				ps = policy.NewStore(policy.StoreConfig{WithWorkspace: c.st.WithWorkspace, Clock: c.clock, Log: slog.New(slog.DiscardHandler)})
+				cfg.PolicyStore, cfg.ChangeSetPolicy, cfg.Permissions = ps, ps, ps
+			})
+			settings := func() (string, core.PermissionsView) {
+				v, err := ps.Permissions(context.Background(), c.wsp, nil, "en")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var four struct {
+					Read, Write, Outward string
+					HighRisk             string `json:"high_risk"`
+				}
+				if err := json.Unmarshal(v.Settings, &four); err != nil {
+					t.Fatal(err)
+				}
+				return strings.Join([]string{v.Shortcut, four.Read, four.Write, four.Outward, four.HighRisk}, " "), v
+			}
+			defaults, _ := settings()
+			v := c.proposed(c.agentP(c.agent), item("PUT", "/v1/admin/permissions", map[string]any{"shortcut": shortcut}))
+			if r := c.confirm(c.web(), v.Id, v.Digest, true); r.code != http.StatusOK {
+				t.Fatalf("confirm: %d %s", r.code, r.body)
+			}
+			if got, _ := settings(); !strings.HasPrefix(got, shortcut+" ") {
+				t.Fatalf("after the set: %s", got)
+			}
+			r := c.send(c.web(), http.MethodPost, "/v1/admin/change-sets/"+v.Id+"/undo", map[string]any{}, "Kelso-Step-Up", stepUpHeader())
+			if r.code != http.StatusOK {
+				t.Fatalf("undo: %d %s", r.code, r.body)
+			}
+			var un gen.ChangeSet
+			r.json(&un)
+			got, view := settings()
+			if got != defaults || view.Version == 0 || un.Status != "undone" || un.Items[0].Status != "undone" {
+				t.Fatalf("after the undo: settings %q (version %d), want %q; the set is %s, its item %s", got, view.Version, defaults, un.Status, un.Items[0].Status)
+			}
+		})
+	}
+}
+
+// meddledStore is the policy store with somebody else's change made just before it activates a version.
+type meddledStore struct {
+	*policy.Store
+	before func()
+}
+
+func (s *meddledStore) Activate(ctx context.Context, wsp core.WorkspaceID, version int, by core.PrincipalID, ifMatch string, stepUp bool) (core.PolicyVersion, error) {
+	if f := s.before; f != nil {
+		s.before = nil
+		f()
+	}
+	return s.Store.Activate(ctx, wsp, version, by, ifMatch, stepUp)
+}
+
+// An undo writes over the policy it was checked against and no other. Somebody who chooses read-only while the undo is
+// being confirmed, or while it runs, keeps that choice: taking the version that is active at the end for the undo's own
+// would bring looser settings back over it.
+func TestChangeSetUndoKeepsAChoiceMadeMeanwhile(t *testing.T) {
+	for _, tc := range []struct{ name, first, when string }{
+		{"first settings, during the touch", "", "touch"},
+		{"first settings, during the undo", "", "undo"},
+		{"an older version, during the touch", "approve-writes", "touch"},
+		{"an older version, during the undo", "approve-writes", "undo"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ps *meddledStore
+			c := newCSWorld(t, func(c *csWorld, cfg *httpapi.Config) {
+				ps = &meddledStore{Store: policy.NewStore(policy.StoreConfig{WithWorkspace: c.st.WithWorkspace, Clock: c.clock, Log: slog.New(slog.DiscardHandler)})}
+				cfg.PolicyStore, cfg.ChangeSetPolicy, cfg.Permissions = ps, ps.Store, ps.Store
+			})
+			ctx := context.Background()
+			now := func() core.PermissionsView {
+				v, err := ps.Permissions(ctx, c.wsp, nil, "en")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return v
+			}
+			choose := func(shortcut string) {
+				if _, err := ps.PutPermissions(ctx, c.wsp, c.owner, json.RawMessage(`{"shortcut":"`+shortcut+`"}`), nil, now().ETag, true, "en"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.first != "" {
+				choose(tc.first)
+			}
+			v := c.proposed(c.agentP(c.agent), item("PUT", "/v1/admin/permissions", map[string]any{"shortcut": "full-access"}))
+			if r := c.confirm(c.web(), v.Id, v.Digest, true); r.code != http.StatusOK || now().Shortcut != "full-access" {
+				t.Fatalf("confirm: %d %s; now %s", r.code, r.body, now().Shortcut)
+			}
+			if tc.when == "touch" {
+				c.authn.StepUp = func(core.Principal, [32]byte, core.StepUpAssertion) error {
+					choose("read-only")
+					return nil
+				}
+			} else {
+				ps.before = func() { choose("read-only") }
+			}
+			r := c.send(c.web(), http.MethodPost, "/v1/admin/change-sets/"+v.Id+"/undo", map[string]any{}, "Kelso-Step-Up", stepUpHeader())
+			var got gen.ChangeSet
+			c.send(c.web(), http.MethodGet, "/v1/admin/change-sets/"+v.Id, nil).json(&got)
+			if s := now().Shortcut; s != "read-only" || got.Status != "applied" || got.Items[0].Status != "applied" {
+				t.Fatalf("after the undo (%d): settings %s, the set is %s, its item %s", r.code, s, got.Status, got.Items[0].Status)
+			}
+			wantProblem(t, r, http.StatusConflict, problem.ChangeSetStale)
+		})
+	}
+}
+
+// A rename back writes a policy version of its own, and the rollback after it builds on that one. A change made between the
+// two isn't the undo's, not even one that activates an older version and so takes no new number.
+func TestChangeSetUndoKeepsAChoiceMadeAfterItsRename(t *testing.T) {
+	c, adm := newRenameWorld(t)
+	older := c.activate("connection: work\nmine: true").Version
+	c.activate("connection: work\nother: true")
+	v := c.proposed(c.agentP(c.agent), item("POST", "/v1/admin/policies", map[string]any{"source": "connection: work\nmore: true"}),
+		item("POST", "/v1/admin/connections/"+adm.id+"/rename", map[string]any{"label": "home"}))
+	if r := c.confirm(c.web(), v.Id, v.Digest, true); r.code != http.StatusOK {
+		t.Fatalf("confirm: %d %s", r.code, r.body)
+	}
+	adm.renamed = func() {
+		if _, err := c.pstore.Activate(context.Background(), c.wsp, older, c.owner, "", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := c.send(c.web(), http.MethodPost, "/v1/admin/change-sets/"+v.Id+"/undo", map[string]any{}, "Kelso-Step-Up", stepUpHeader())
+	wantProblem(t, r, http.StatusConflict, problem.ChangeSetStale)
+	var got gen.ChangeSet
+	c.send(c.web(), http.MethodGet, "/v1/admin/change-sets/"+v.Id, nil).json(&got)
+	if c.activeVersion() != older || adm.label != "work" || got.Items[0].Status != "applied" || got.Items[1].Status != "undone" {
+		t.Fatalf("active %d, want %d; label %s; items %s, %s", c.activeVersion(), older, adm.label, got.Items[0].Status, got.Items[1].Status)
+	}
+}
+
+// The policy is rolled back after the undo's other steps. A change made during the touch stops the undo before any of them,
+// and one made while they run stays: read again just before the rollback, it would pass for the version to roll back from.
+func TestChangeSetUndoStopsBeforeAChangedPolicy(t *testing.T) {
+	for _, when := range []string{"touch", "undo"} {
+		t.Run(when, func(t *testing.T) {
+			c, adm := newRenameWorld(t)
+			v := c.proposed(c.agentP(c.agent), item("POST", "/v1/admin/policies", map[string]any{"source": "connection: work\nmore: true"}),
+				item("POST", "/v1/admin/connections", map[string]any{"connector": "github", "label": "new", "broker_group": "grp_x"}))
+			if r := c.confirm(c.web(), v.Id, v.Digest, true); r.code != http.StatusOK {
+				t.Fatalf("confirm: %d %s", r.code, r.body)
+			}
+			theirs := 0
+			change := func() { theirs = c.activate("connection: work\ntheirs: true").Version }
+			disabled := 1
+			if when == "touch" {
+				disabled = 0
+				c.authn.StepUp = func(core.Principal, [32]byte, core.StepUpAssertion) error { change(); return nil }
+			} else {
+				adm.onDisable = change
+			}
+			r := c.send(c.web(), http.MethodPost, "/v1/admin/change-sets/"+v.Id+"/undo", map[string]any{}, "Kelso-Step-Up", stepUpHeader())
+			if theirs == 0 || c.activeVersion() != theirs || adm.disabled != disabled {
+				t.Fatalf("undo: %d %s; active %d, want %d; disabled %d connections, want %d", r.code, r.body, c.activeVersion(), theirs, adm.disabled, disabled)
+			}
+			wantProblem(t, r, http.StatusConflict, problem.ChangeSetStale)
+		})
+	}
+}
+
+// A gateway that can't write the defaults back refuses the undo, and the set stays applied.
+func TestChangeSetUndoOfTheFirstPolicyWithoutDefaultsIsRefused(t *testing.T) {
+	c := newCSWorld(t)
+	v := c.proposed(c.agentP(c.agent), item("POST", "/v1/admin/policies", map[string]any{"source": "rules: []\nmore: true"}))
+	if r := c.confirm(c.web(), v.Id, v.Digest, true); r.code != http.StatusOK {
+		t.Fatalf("confirm: %d %s", r.code, r.body)
+	}
+	active := c.activeVersion()
+	r := c.send(c.web(), http.MethodPost, "/v1/admin/change-sets/"+v.Id+"/undo", map[string]any{}, "Kelso-Step-Up", stepUpHeader())
+	wantProblem(t, r, http.StatusConflict, problem.Conflict)
+	var got gen.ChangeSet
+	c.send(c.web(), http.MethodGet, "/v1/admin/change-sets/"+v.Id, nil).json(&got)
+	if active == 0 || c.activeVersion() != active || got.Items[0].Status != "applied" {
+		t.Fatalf("after the refused undo: active %d (was %d), item %s", c.activeVersion(), active, got.Items[0].Status)
 	}
 }
