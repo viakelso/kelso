@@ -469,6 +469,8 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		fs.BoolVar(&in.Rejoin, "rejoin", false, "enrol an already joined broker again (after its certificate expired)")
 		fs.BoolVar(&in.RegisterOnly, "register-only", false, "register, print the broker id and SAS as one line of JSON and end, without "+
 			"waiting for the approval; the same join run again completes it once the broker is approved")
+		fs.BoolVar(&in.AllowChanges, "allow-changes", false, "connections added over the gateway from now on may also change things, upload files, send "+
+			"requests kelso doesn't recognise and use the services' own tools (default: read only; the settings on this host change it later)")
 		if _, err := parse(fs, rest, false); err != nil {
 			return err
 		}

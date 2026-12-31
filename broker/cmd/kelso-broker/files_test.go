@@ -290,6 +290,60 @@ func TestJoinCapFilesAfterWelcome(t *testing.T) {
 	}
 }
 
+// join --allow-changes opens uploads too, at the first Welcome: file fields can't be written before. That holds for a
+// host whose cap has some already, and not for a cap that its operator has changed since the join.
+func TestJoinAllowChangesOpensUploads(t *testing.T) {
+	h := joinedFilesHost(t, grant.FileProtocol)
+	capOnceRunning := func(t *testing.T) (c brokerlocal.Ceiling) { // the end of t stops the broker
+		h.t = t
+		a := h.runFiles(grant.FileProtocol)
+		waitFor(t, "the join's choice to be settled", func() bool {
+			cfg, err := loadConfig(h.dir)
+			return err == nil && !cfg.FilesCapPending && cfg.AllowChangesCap == ""
+		})
+		st, err := a.state.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.CreationCap
+	}
+	open := func(c brokerlocal.Ceiling) bool {
+		return c.Access == brokerlocal.AccessReadWrite && c.Raw == brokerlocal.TierAllow && c.MCP == brokerlocal.TierAllow &&
+			c.Files == brokerlocal.TierAllow && c.MaxFileBytes != nil && *c.MaxFileBytes == 25<<20
+	}
+	const narrow = `{"creation_cap":{"access":"read","ops":["*"],"raw":"deny","mcp":"deny","files":"read","max_file_bytes":26214400,` +
+		`"rate":{"rps":5,"burst":20,"concurrency":4}},"max_inflight":7}`
+	for _, step := range []struct {
+		name string
+		do   func()
+		open bool
+	}{
+		{"never joined with it", func() {}, false},
+		{"joined again with it", func() { h.rejoin("--allow-changes") }, true},
+		{"narrowed", func() { h.ok(narrow, "settings", "apply") }, false},
+		{"joined with it, then narrowed", func() {
+			h.rejoin("--allow-changes")
+			h.ok(strings.Replace(narrow, `"rps":5`, `"rps":4`, 1), "settings", "apply")
+		}, false},
+		{"joined with it, then without", func() { h.rejoin("--allow-changes"); h.rejoin() }, true},
+	} {
+		h.t = t
+		step.do()
+		t.Run(step.name, func(t *testing.T) {
+			if c := capOnceRunning(t); open(c) != step.open {
+				t.Fatalf("the cap: %+v", c)
+			}
+		})
+	}
+	first := newHost(t)
+	first.gw.FileProtocol = grant.FileProtocol
+	first.join("--allow-changes")
+	h = first
+	if c := capOnceRunning(t); !open(c) {
+		t.Fatalf("the cap after a first join: %+v", c)
+	}
+}
+
 // Behind a gateway before file support the cap keeps no file fields, the config keeps them pending, and a local change
 // that would put file fields in a record is refused, saying to upgrade the gateway first.
 func TestFilesBehindPreFilesGateway(t *testing.T) {

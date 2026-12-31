@@ -135,6 +135,46 @@ func TestRawRequestsFlow(t *testing.T) {
 	}
 }
 
+// TestNewConnectionsMayChangeThings: on a host that allowed it at the join, a connection added in the admin page can
+// write, take a raw request and use the service's own tools, with nothing more to do on the host. The permission
+// settings still hold the write for an approval. A read-only connection asks for none of it.
+func TestNewConnectionsMayChangeThings(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.initGateway()
+	w.startGateway()
+	b := newBrowser(t, w)
+	b.enrol(w.enrol)
+	b.signIn()
+	w.owner = b
+	h := w.joinBroker(b, "broker-a", "--allow-changes")
+	gh := w.createAtGateway(b, "github", "github", "approve-writes")
+	if c := gh.StoredCeiling; c.Access != "read_write" || c.Raw != "allow" || c.MCP != "allow" {
+		t.Fatalf("the new connection's ceiling: %+v", c)
+	}
+	if c := w.createAtGateway(b, "slack", "slack", "read-only").StoredCeiling; c.Access != "read" || c.Raw != "deny" || c.MCP != "deny" {
+		t.Fatalf("the read-only connection's ceiling: %+v", c)
+	}
+	w.sealCredential(b, gh.ID, h.sas, fakes.GitHubToken)
+	cli := w.newCLI("cli")
+	cli.login(b, "--scope", "ops:read ops:write catalog:read approvals:wait http:raw")
+	ag, _ := cli.newAgent("agent", "--connections", "github", "--ttl", "1h", "--resource", "api",
+		"--scope", "approvals:wait http:raw")
+	issues := "/repos/" + fakes.GitHubOrg + "/" + fakes.GitHubRepo + "/issues"
+	writes := w.countRequests(fakes.HostGitHubAPI, "POST", issues)
+	r := callWith(w, ag.c, "POST", "/v1/connections/github/http",
+		map[string]any{"method": "POST", "path": issues, "body": map[string]any{"title": "Raw write"}}, nil)
+	if r.status != http.StatusAccepted || w.countRequests(fakes.HostGitHubAPI, "POST", issues) != writes {
+		t.Fatalf("raw write: %d %s, want it held", r.status, r.body)
+	}
+	var held heldCall
+	r.decode(t, &held)
+	b.approve(held.Approval.ID, "http.raw")
+	if st := status(ag.wait(held.Approval.ID)); st != "executed" || w.countRequests(fakes.HostGitHubAPI, "POST", issues) != writes+1 {
+		t.Fatalf("the approved raw write: %s", st)
+	}
+}
+
 // TestRawTiersSlackGoogle runs the raw tiers of an RPC-style API and of a service on two hosts on the real gateway
 // and broker against the fakes: Slack's read methods run over POST as the manifest's read patterns, a GET of a
 // write method is an unknown write and never sent; Google's raw paths name their API, and a Gmail read and a

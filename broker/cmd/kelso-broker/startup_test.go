@@ -174,5 +174,5 @@ func initStoreAgain(h *host) error {
 	if err != nil {
 		return err
 	}
-	return initStore(context.Background(), h.dir, cfg, id, h.opts.log, nil, nil)
+	return initStore(context.Background(), h.dir, cfg, id, h.opts.log, nil, nil, false)
 }

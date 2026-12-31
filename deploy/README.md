@@ -437,6 +437,12 @@ trusted by the broker through the identity-signed TLS binding (`kelso-broker joi
 the CA trusted before passkeys work ([Trusting the local CA](#trusting-the-local-ca)). With `--ca-file`, the broker
 is joined with that CA (in compose, copied to `secrets/ca.pem` and mounted into the broker's container).
 
+The installer asks once whether connections added in the browser may also change things. Yes lets new connections write,
+upload files, send requests kelso doesn't recognise and use the services' own tools; your permission settings still
+decide, but a gateway that is broken into is no longer held to reading on them. Without a yes typed at the terminal, so also with
+`--answers-from-stdin`, they are read-only. On another host, `kelso-broker join --allow-changes` is that yes. Later,
+`kelso-broker settings apply` changes the limit for new connections, and `kelso-broker ceiling apply` one connection.
+
 Prompts read the terminal, so `curl … | sh` works; `--answers-from-stdin` reads them from standard input instead,
 which can't be combined with `curl … | sh` (there standard input is the script). The script is one function called
 on its last line, so a download cut short runs nothing, and no command it runs reads the piped script.

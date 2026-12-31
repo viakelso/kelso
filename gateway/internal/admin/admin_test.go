@@ -602,11 +602,12 @@ func TestCreateConnectionIsClippedAndRecorded(t *testing.T) {
 	w := newWorld(t)
 	c := w.create("work", gen.ShortcutTrustedWrites, nil)
 	if c.Status != gen.ConnectionStatusActive || c.Origin != gen.ConnectionOriginTunnel || c.StoredCeiling == nil ||
-		c.StoredCeiling.Access != gen.CeilingAccessRead || c.RequestedCeiling.Access != gen.CeilingAccessReadWrite {
+		c.StoredCeiling.Access != gen.CeilingAccessRead || c.RequestedCeiling.Access != gen.CeilingAccessReadWrite ||
+		c.RequestedCeiling.Raw != gen.CeilingRawAllow || c.RequestedCeiling.Mcp != gen.CeilingMcpAllow {
 		t.Fatalf("%+v", c)
 	}
 	rec := w.broker.records[c.Id]
-	if rec.Ceiling.Access != brokerlocal.AccessRead || len(rec.Fence["default"]) != 2 || rec.Scope != "shared" {
+	if rec.Ceiling.Access != brokerlocal.AccessRead || rec.Ceiling.Raw != brokerlocal.TierDeny || rec.Ceiling.MCP != brokerlocal.TierDeny || len(rec.Fence["default"]) != 2 || rec.Scope != "shared" {
 		t.Fatalf("record %+v", rec)
 	}
 	// The catalog sees it, with the broker that holds it.
