@@ -3,6 +3,7 @@ package tunnelhub_test
 import (
 	"crypto/tls"
 	"errors"
+	"io"
 	"testing"
 	"time"
 
@@ -54,6 +55,29 @@ func groupOf(t *testing.T, config []byte) string {
 		t.Fatal(err)
 	}
 	return c.Group
+}
+
+// The hub refuses a certificate without waiting for the Hello. The refusal has its reason also when it comes first, and the
+// Hello can't be written any more.
+func TestTheRefusalOfACertificateComesBeforeTheHello(t *testing.T) {
+	w, clock, _ := newPauseWorld(t)
+	b := newBroker(t)
+	w.join(b)
+	clock.Advance(62 * time.Hour)
+
+	s := w.client(b.tlsCert()).Connect(w.ctx)
+	defer func() { _ = s.CloseRequest(); _ = s.CloseResponse() }()
+	if err := s.Send(nil); err != nil { // opens the stream, without a Hello
+		t.Fatal(err)
+	}
+	hello := &brokerv1.Hello{BrokerId: string(b.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, Run: "start", MaxInflight: 8}
+	eventually(t, 10*time.Second, func() bool {
+		return errors.Is(s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: hello}}), io.EOF)
+	})
+	sayHello(t, s, hello)
+	if f, err := receive(t, s, "the refusal"); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Errorf("%v %v, want the refusal of the certificate", f, err)
+	}
 }
 
 // A broker that was off for longer than its certificate lives comes back by itself: the expired certificate gets it a new
