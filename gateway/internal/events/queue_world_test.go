@@ -54,17 +54,24 @@ type world struct {
 	admin   core.Principal // the owner's admin client (admin:connections)
 }
 
-// denyPolicy is a DeliveryPolicy that denies the listed sources.
+// denyPolicy is a DeliveryPolicy that refuses the sources in deny, and holds back those in hold.
 type denyPolicy struct {
 	mu   sync.Mutex
 	deny map[core.SourceID]bool
+	hold map[core.SourceID]bool
 	err  error
 }
 
-func (d *denyPolicy) Deliverable(_ context.Context, _ core.Principal, _ core.SubscriptionID, src core.SourceID) (bool, error) {
+func (d *denyPolicy) Deliverable(_ context.Context, _ core.Principal, _ core.SubscriptionID, src core.SourceID) (events.Verdict, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return !d.deny[src], d.err
+	switch {
+	case d.deny[src]:
+		return events.Refuse, d.err
+	case d.hold[src]:
+		return events.Hold, d.err
+	}
+	return events.Allow, d.err
 }
 
 func (d *denyPolicy) set(src core.SourceID, deny bool) {

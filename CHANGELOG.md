@@ -259,6 +259,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - A watch follows what its sign-in may do now: narrowed rights, an owner who sets their connection to "never", and a changed
   way of confirming pause it within about 15 seconds, not only a changed policy. When its sign-in ends, another one of the
   same person and client that reads the subscription takes the watch over instead of leaving it paused.
+  Closing the work session of an agent stops its watches too. Events that wait while the policy pauses a watch are kept, and
+  come when it goes on.
 - A watch lives as long as its subscription: deleting a subscription, revoking or disabling an app and removing a user
   delete the watches too, so none stays behind and counts against the limits.
 - A sign-in, a connected app and an agent's own login end after 30 days without use, and no longer after 30 days without a

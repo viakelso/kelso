@@ -94,15 +94,20 @@ A watch is created through the API (`POST /v1/watches`) by an app acting for a u
   of a renewal doesn't count), narrowing it so it no longer carries `events:watch`,
   disabling the connection or removing the owner's membership pauses it, within one enforcement interval (15 s by
   default): these changes don't call the watch service; the gateway's per-workspace enforcement run finds them.
-  Each round also asks the [live check](05-identity-and-tokens.md#the-live-check) what the access of the watch may do now.
+  So does closing the work session of an agent with a login of its own, which stops the agent for good; a session that only
+  ran out pauses nothing. Each round also asks the [live check](05-identity-and-tokens.md#the-live-check) what the access of the watch may do now.
   If that or [the policy's version](05-identity-and-tokens.md#the-policys-version) changed, the watch is evaluated again,
   and one that may no longer run pauses with the reason `policy`. When its access ends, the living one of the same owner
   that read the subscription last takes the watch over, under its own rights; one without `events:watch` doesn't count.
-  Without such a one the watch is paused (`revoked`) until one reads. A handover sends no event: it is only in the audit log
+  Without such a one the watch is paused (`revoked`) until one reads. One that the policy had paused before is handed over
+  too, and stays paused if the policy refuses the new owner as well. A handover sends no event: it is only in the audit log
   (`watch.updated` with the reason `access_ended`).
-  While the policy has paused every watch that a subscription has on a source, what they found before isn't handed out
-  either, whatever the reader itself may do. A reader with only `events:read` gets what a watch that may run finds. A watch
-  paused as `revoked` holds nothing back: there the reader's own rights decide.
+  What a pause does to the events that already wait:
+  - `policy` holds them back: they stay in the queue until their normal end of life, whatever the reader itself may do, and
+    come after the watch goes on, behind what is queued by then. A reader isn't stuck behind them, and an ack doesn't take them.
+  - Every other pause (`revoked`, also after a close; `user`, `connection`, a stop) holds nothing back: the reader's own
+    rights decide. A reader with only `events:read` gets what a watch that may run found.
+  - They go when no watch of the subscription is left on their source, or without the app's consent for the connection.
   Where the subscription goes too (an app revoked or disabled, a user removed), its watches are deleted with it.
   Until then the source may poll and enqueue, but the queued events can only be read with a live token of the same
   owner. In team mode a watch on a personal connection can only belong to the connection's owner
@@ -1322,8 +1327,10 @@ It is not built yet: apps pull, which also works on a private network.
 ### Who sees what
 
 - A subscriber receives an event only if its principal may run the source's read op on that connection with that
-  target, at delivery time (policy decision cached per policy version). An event for a target its policy denies is
-  dropped from its queue and counted in the audit, not delivered.
+  target, at delivery time (policy decision cached per policy version). An event for a target its policy denies
+  now is held back, not delivered: it stays queued until its normal end of life, for when the policy allows it or another
+  access of the same owner reads. One whose watch is deleted, or that the consent no longer covers, is dropped and counted in
+  the audit.
 - Thin events are a special case: an admin can create a subscription with `content: none`, which
   delivers ids, types and subjects only, and lets the receiver fetch details with its own token. In a thin event
   `subject` holds the type, the service's id and the item's version only, without a URL or title, since those can

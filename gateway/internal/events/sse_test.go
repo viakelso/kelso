@@ -262,9 +262,9 @@ func TestStreamAsksForItsAccessAgain(t *testing.T) {
 // and is reading the queue.
 type endingPolicy struct{ end func() }
 
-func (p endingPolicy) Deliverable(context.Context, core.Principal, core.SubscriptionID, core.SourceID) (bool, error) {
+func (p endingPolicy) Deliverable(context.Context, core.Principal, core.SubscriptionID, core.SourceID) (events.Verdict, error) {
 	p.end()
-	return true, nil
+	return events.Allow, nil
 }
 
 // Access that ends while a stream reads the queue lets none of what it read out.
@@ -399,7 +399,7 @@ type slowPolicy struct {
 	asked, release chan struct{}
 }
 
-func (p *slowPolicy) Deliverable(ctx context.Context, pr core.Principal, sub core.SubscriptionID, src core.SourceID) (bool, error) {
+func (p *slowPolicy) Deliverable(ctx context.Context, pr core.Principal, sub core.SubscriptionID, src core.SourceID) (events.Verdict, error) {
 	if src == p.slow {
 		p.once.Do(func() {
 			close(p.asked)
@@ -871,12 +871,12 @@ type lateSource struct {
 	by   time.Duration
 }
 
-func (p *lateSource) Deliverable(ctx context.Context, pr core.Principal, sub core.SubscriptionID, src core.SourceID) (bool, error) {
+func (p *lateSource) Deliverable(ctx context.Context, pr core.Principal, sub core.SubscriptionID, src core.SourceID) (events.Verdict, error) {
 	if src == p.late {
 		select {
 		case <-time.After(p.by):
 		case <-ctx.Done(): // as a lookup at a service ends with its caller
-			return false, ctx.Err()
+			return events.Hold, ctx.Err()
 		}
 	}
 	return p.denyPolicy.Deliverable(ctx, pr, sub, src)

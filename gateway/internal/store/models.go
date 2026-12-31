@@ -765,6 +765,7 @@ type EventQueue struct {
 	CreatedAt       time.Time
 	ExpiresAt       time.Time
 	VisibilityScope *string
+	Held            bool
 }
 
 type FileHandle struct {

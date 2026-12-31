@@ -635,10 +635,11 @@ type Querier interface {
 	// Drops the body and salt of one sequenced entry, and with them its content (the trigger audit_entries_guard); the commitment, leaf and chain stay (12 Erasure).
 	EraseAuditEntry(ctx context.Context, arg EraseAuditEntryParams) (int64, error)
 	// Cumulative ack: every event up to @pos goes, except those scoped to a scope the acking reader lacks (@scopes):
-	// they stay queued for a reader that holds it.
+	// they stay queued for a reader that holds it. So does one that is held back, unless a reader had it before.
 	EventAck(ctx context.Context, workspaceID string, subscriptionID string, pos int64, scopes []string) (int64, error)
 	EventCountAfter(ctx context.Context, arg EventCountAfterParams) (int32, error)
 	EventDeletePositions(ctx context.Context, workspaceID string, subscriptionID string, positions []int64) error
+	EventDropHeld(ctx context.Context, workspaceID string, subscriptionID string, sources []string) error
 	// Deletes the subscription's @n oldest events and says what was lost (for the gap event). A gap event no reader has
 	// been given comes back with its id and sealed body, so the new gap carries what it reported.
 	EventDropOldest(ctx context.Context, workspaceID string, subscriptionID string, n int32) ([]EventDropOldestRow, error)
@@ -657,19 +658,28 @@ type Querier interface {
 	// since it was read, nor one that other readers got the last of its @max deliveries of. None once a newer stream replaced
 	// @epoch (0: no stream). The subscription's row comes first, as everywhere, so two readers don't deadlock.
 	EventHandOut(ctx context.Context, arg EventHandOutParams) ([]int64, error)
+	// The sources of a subscription's events that are held back.
+	EventHeldSources(ctx context.Context, workspaceID string, subscriptionID string) ([]EventHeldSourcesRow, error)
+	EventHold(ctx context.Context, workspaceID string, subscriptionID string, positions []int64) error
 	EventInsert(ctx context.Context, arg EventInsertParams) error
 	// The subscription with the most queued bytes (the workspace cap drops its oldest events first).
 	EventLargestBacklog(ctx context.Context, workspaceID string) ([]EventLargestBacklogRow, error)
 	// Up to @lim deliverable events after position @after, oldest first, cut where the plaintext bytes before an event
 	// reach @max_bytes (so the first event always comes, however large). @system_only skips source events (no delivery
 	// policy is wired: they stay queued, and don't hold back the system events behind them). Events scoped to a scope
-	// the reader lacks (@scopes) are skipped and stay queued for a reader that holds it.
+	// the reader lacks (@scopes) are skipped and stay queued for a reader that holds it, and so are those that the policy holds back.
 	EventPage(ctx context.Context, arg EventPageParams) ([]EventPageRow, error)
 	// The subscription's newest subscription.gap event that no reader has been given yet (an overflow merges into it).
 	EventPendingGap(ctx context.Context, workspaceID string, subscriptionID string) (EventPendingGapRow, error)
+	// The events of these sources that were held back go to the end of the queue, in their order, from the given position on
+	// (SubReserve), where every reader comes to them.
+	EventRelease(ctx context.Context, first int64, workspaceID string, subscriptionID string, sources []string) error
 	// Events queued on one subscription and their plaintext bytes (the per-subscription caps).
 	EventStats(ctx context.Context, workspaceID string, subscriptionID string) (EventStatsRow, error)
 	EventWorkspaceBytes(ctx context.Context, workspaceID string) (int64, error)
+	// The waiting events of a watch that goes on with another source, since its old one went while it was paused. Not while
+	// another watch of the subscription has the old one.
+	EventsToNewSource(ctx context.Context, sourceID string, workspaceID string, subscriptionID string, was string) error
 	// Records a renewal: what was exchanged, lent or isn't bound to a key ends without one (kelso_family_end).
 	FamilyRenewed(ctx context.Context, workspaceID string, iD string) error
 	// What a handle's approval says now (25 Approvals): its status, descriptor hash and bind, and its newest consumed
@@ -1152,8 +1162,8 @@ type Querier interface {
 	// nothing, so it touches one row per ref only when the write landed.
 	RecordReadTaints(ctx context.Context, arg RecordReadTaintsParams) (int64, error)
 	// RecordAccessUse for every access that a round of its watches uses now. A watch whose source no broker works on does
-	// nothing, and that of an agent lent by a sign-in counts for nobody (counts_for). A row that somebody holds is left to the
-	// next round: waiting for each could take longer than the round has.
+	// nothing, nor does that of a login that was stopped, and that of an agent lent by a sign-in counts for nobody (counts_for).
+	// A row that somebody holds is left to the next round: waiting for each could take longer than the round has.
 	RecordUseByWatches(ctx context.Context, workspaceID string) error
 	// A new code replaces every unused code of the same user.
 	RetireEnrolCodes(ctx context.Context, now time.Time, workspaceID string, userID string) (int64, error)
@@ -1368,6 +1378,8 @@ type Querier interface {
 	SubStreamEpoch(ctx context.Context, workspaceID string, iD string) ([]int64, error)
 	// NULL arguments keep the current value.
 	SubUpdate(ctx context.Context, arg SubUpdateParams) (int64, error)
+	// Wakes whoever waits on a subscription, with the commit, as a new event does.
+	SubWake(ctx context.Context, workspaceID string, iD string) error
 	// The subscriptions that added a system event type; the caller filters them by the event's audience.
 	SubsForSystemType(ctx context.Context, workspaceID string, type_ string) ([]SubsForSystemTypeRow, error)
 	SweepReadTaints(ctx context.Context, workspaceID string, now time.Time) (int64, error)
@@ -1524,8 +1536,8 @@ type Querier interface {
 	// The hash of the workspace's active policy version.
 	WatchActivePolicyHash(ctx context.Context, workspaceID string) ([][]byte, error)
 	// The connection, kind and JSON arguments of a source, read from any of its watches (a source's watches share one
-	// canonical argument set: the source key is its hash), for the delivery-time policy check of the event queue; and whether
-	// the policy has paused every watch that a subscription has on it.
+	// canonical argument set: the source key is its hash), for the delivery-time policy check of the event queue; whether a
+	// subscription has a watch on it at all, and whether the policy has paused every one it has.
 	WatchArgsOfSource(ctx context.Context, workspaceID string, sourceID string, subscriptionID string) ([]WatchArgsOfSourceRow, error)
 	WatchBatchGet(ctx context.Context, workspaceID string, sourceID string, epoch int64, seq int64) ([]WatchBatch, error)
 	WatchBatchInsert(ctx context.Context, arg WatchBatchInsertParams) error
@@ -1602,8 +1614,8 @@ type Querier interface {
 	// family no longer carries the events:watch scope (narrowed).
 	WatchesOfLostStanding(ctx context.Context, workspaceID string) ([]string, error)
 	WatchesOfOwner(ctx context.Context, workspaceID string, principal json.RawMessage) ([]string, error)
-	// Active watches whose owner's token family (principal.family) is revoked, gone, or past its absolute end
-	// (not_after: the family can never be used again). One that ended alone, for lack of a renewal, doesn't count: the access
+	// Active watches whose owner's token family (principal.family) is revoked, gone, stopped by the close of its work session, or past
+	// its absolute end (not_after): it can never be used again. One that ended alone, for lack of a renewal, doesn't count: the access
 	// goes on. An access that ends by the clock is revoked with all its families (ListEndedAccesses). The end is a time of the
 	// database's clock.
 	WatchesOfRevokedFamilies(ctx context.Context, workspaceID string) ([]string, error)
@@ -1614,7 +1626,7 @@ type Querier interface {
 	// Active watches whose connection is disabled or removed.
 	WatchesOnInactiveConnections(ctx context.Context, workspaceID string) ([]string, error)
 	// Watches whose owner's token family is over (WatchesOfRevokedFamilies) and whose subscription another living one read last:
-	// the active ones, and those that were paused for that.
+	// the active ones, and those paused for that or by the policy, which may say yes to the other.
 	WatchesToHandOver(ctx context.Context, workspaceID string) ([]WatchesToHandOverRow, error)
 	WithheldDelete(ctx context.Context, workspaceID string, iD string) (int64, error)
 	// One withheld item with the owner of its subscription (event items), locked for the rest of the transaction.

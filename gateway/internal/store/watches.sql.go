@@ -807,6 +807,8 @@ func (q *Queries) WatchActivePolicyHash(ctx context.Context, workspaceID string)
 
 const watchArgsOfSource = `-- name: WatchArgsOfSource :many
 SELECT connection_id, kind, args,
+       EXISTS (SELECT 1 FROM watches o WHERE o.workspace_id = $1 AND o.source_id = $2
+               AND o.subscription_id = $3) AS watched,
        coalesce((SELECT bool_and(o.status = 'paused' AND o.paused_reason = 'policy') FROM watches o WHERE o.workspace_id = $1
                  AND o.source_id = $2 AND o.subscription_id = $3), false)::boolean AS held
 FROM watches WHERE workspace_id = $1 AND source_id = $2
@@ -817,12 +819,13 @@ type WatchArgsOfSourceRow struct {
 	ConnectionID string
 	Kind         string
 	Args         json.RawMessage
+	Watched      bool
 	Held         bool
 }
 
 // The connection, kind and JSON arguments of a source, read from any of its watches (a source's watches share one
-// canonical argument set: the source key is its hash), for the delivery-time policy check of the event queue; and whether
-// the policy has paused every watch that a subscription has on it.
+// canonical argument set: the source key is its hash), for the delivery-time policy check of the event queue; whether a
+// subscription has a watch on it at all, and whether the policy has paused every one it has.
 func (q *Queries) WatchArgsOfSource(ctx context.Context, workspaceID string, sourceID string, subscriptionID string) ([]WatchArgsOfSourceRow, error) {
 	rows, err := q.db.Query(ctx, watchArgsOfSource, workspaceID, sourceID, subscriptionID)
 	if err != nil {
@@ -836,6 +839,7 @@ func (q *Queries) WatchArgsOfSource(ctx context.Context, workspaceID string, sou
 			&i.ConnectionID,
 			&i.Kind,
 			&i.Args,
+			&i.Watched,
 			&i.Held,
 		); err != nil {
 			return nil, err
@@ -1152,7 +1156,7 @@ const watchHandOver = `-- name: WatchHandOver :execrows
 UPDATE watches SET principal = $1, policy_version = NULL, updated_at = $2,
                    paused_reason = CASE WHEN status = 'paused' THEN 'policy' END
 WHERE workspace_id = $3 AND id = $4 AND principal = $5::jsonb AND managed_epoch = $6
-  AND (status = 'active' OR paused_reason = 'revoked')
+  AND (status = 'active' OR paused_reason IN ('revoked', 'policy'))
 `
 
 type WatchHandOverParams struct {
@@ -1975,12 +1979,13 @@ const watchesOfRevokedFamilies = `-- name: WatchesOfRevokedFamilies :many
 SELECT w.id FROM watches w
 WHERE w.workspace_id = $1 AND w.status = 'active' AND coalesce(w.principal->>'family', '') <> ''
   AND NOT EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
-                  AND f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > clock_timestamp()))
+                  AND f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > clock_timestamp())
+                  AND NOT kelso_session_closed(f.workspace_id, f.wsid))
 ORDER BY w.id LIMIT 5000
 `
 
-// Active watches whose owner's token family (principal.family) is revoked, gone, or past its absolute end
-// (not_after: the family can never be used again). One that ended alone, for lack of a renewal, doesn't count: the access
+// Active watches whose owner's token family (principal.family) is revoked, gone, stopped by the close of its work session, or past
+// its absolute end (not_after): it can never be used again. One that ended alone, for lack of a renewal, doesn't count: the access
 // goes on. An access that ends by the clock is revoked with all its families (ListEndedAccesses). The end is a time of the
 // database's clock.
 func (q *Queries) WatchesOfRevokedFamilies(ctx context.Context, workspaceID string) ([]string, error) {
@@ -2111,10 +2116,12 @@ SELECT w.id, w.principal, s.read_by::text AS family FROM watches w
 JOIN subscriptions s ON s.workspace_id = w.workspace_id AND s.id = w.subscription_id
 JOIN token_families n ON n.workspace_id = s.workspace_id AND n.id = s.read_by
 JOIN workspaces l ON l.workspace_id = n.workspace_id
-WHERE w.workspace_id = $1 AND (w.status = 'active' OR w.paused_reason = 'revoked')
+WHERE w.workspace_id = $1 AND (w.status = 'active' OR w.paused_reason IN ('revoked', 'policy'))
   AND coalesce(w.principal->>'family', '') <> '' AND n.revoked_at IS NULL AND kelso_family_end(n, l) > clock_timestamp()
+  AND NOT kelso_session_closed(n.workspace_id, n.wsid)
   AND NOT EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
-                  AND f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > clock_timestamp()))
+                  AND f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > clock_timestamp())
+                  AND NOT kelso_session_closed(f.workspace_id, f.wsid))
 ORDER BY w.id LIMIT 5000
 `
 
@@ -2125,7 +2132,7 @@ type WatchesToHandOverRow struct {
 }
 
 // Watches whose owner's token family is over (WatchesOfRevokedFamilies) and whose subscription another living one read last:
-// the active ones, and those that were paused for that.
+// the active ones, and those paused for that or by the policy, which may say yes to the other.
 func (q *Queries) WatchesToHandOver(ctx context.Context, workspaceID string) ([]WatchesToHandOverRow, error) {
 	rows, err := q.db.Query(ctx, watchesToHandOver, workspaceID)
 	if err != nil {

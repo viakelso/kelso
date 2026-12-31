@@ -17,6 +17,24 @@ ALTER TABLE token_families FORCE ROW LEVEL SECURITY;
 ALTER TABLE workspaces FORCE ROW LEVEL SECURITY;
 ALTER TABLE subscriptions FORCE ROW LEVEL SECURITY;
 
+-- event_queue.held: a reader came to the event, and the policy says no for now (23 Who sees what). Reads and acks pass it over;
+-- when it may go it gets a new position at the end, since a reader's cursor may be past its old one.
+ALTER TABLE event_queue ADD COLUMN held boolean NOT NULL DEFAULT false;
+CREATE INDEX event_queue_held ON event_queue (workspace_id, subscription_id, source_id) WHERE held;
+
+-- Whether somebody closed a work session, or one that it went on in: whoever works in it is stopped for good. One that only ran
+-- out isn't closed.
+CREATE FUNCTION kelso_session_closed(wsp text, session text) RETURNS boolean LANGUAGE sql STABLE AS $$
+  WITH RECURSIVE s AS (
+    SELECT closed_at, continued_by FROM work_sessions WHERE workspace_id = wsp AND id = session
+    UNION ALL
+    SELECT w.closed_at, w.continued_by FROM s JOIN work_sessions w ON w.workspace_id = wsp AND w.id = s.continued_by
+  )
+  SELECT EXISTS (SELECT 1 FROM s WHERE closed_at IS NOT NULL)
+$$;
+REVOKE ALL ON FUNCTION kelso_session_closed(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION kelso_session_closed(text, text) TO kelso_app;
+
 -- +goose Down
 -- Forward-only: migrations are never rolled back in production.
 SELECT 1;

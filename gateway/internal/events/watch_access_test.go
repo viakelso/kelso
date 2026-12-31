@@ -8,8 +8,10 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 )
 
 func (w *world) revoke(p core.Principal) {
@@ -21,14 +23,49 @@ func (w *world) revoke(p core.Principal) {
 	})
 }
 
+// inSession puts p's token family into a work session, and returns what closes it.
+func (w *world) inSession(p core.Principal) (id core.SessionID, closeIt func()) {
+	w.t.Helper()
+	id = core.SessionID(ids.New(ids.PrefixSession))
+	fam := string(p.Family)
+	w.q(func(q *store.Queries) error {
+		_, err := q.InsertWorkSession(w.ctx, store.InsertWorkSessionParams{WorkspaceID: string(w.wsp), ID: string(id),
+			RootPrincipalID: string(p.Root()), CreatorFamilyID: &fam, Taint: string(core.TaintNone), ConfMax: "public",
+			CreatedAt: w.clock.Now(), ExpiresAt: w.clock.Now().Add(24 * time.Hour)})
+		return err
+	})
+	storetest.SetFamilySession(w.t, w.db, fam, string(id))
+	return id, func() {
+		w.t.Helper()
+		now := w.clock.Now()
+		w.q(func(q *store.Queries) error {
+			_, err := q.CloseWorkSession(w.ctx, &now, string(w.wsp), string(id))
+			return err
+		})
+	}
+}
+
+// closeSession stops p for good, as a person does who closes its work session.
+func (w *world) closeSession(p core.Principal) {
+	w.t.Helper()
+	_, closeIt := w.inSession(p)
+	closeIt()
+}
+
 // A subscription belongs to a person and a client, and several accesses may use it: two machines with the CLI, two servers of
 // an app. When the access of a watch ends, the one that read the subscription last takes it over, under its own rights. Without
 // such a one it waits for it.
 func TestAnEndedAccessHandsItsWatchesOver(t *testing.T) {
 	const mayNot = "read-only-elsewhere"
+	refuse := func(w *world, p core.Principal) {
+		p.Roles = []string{mayNot}
+		w.holders[p.Family] = p
+	}
 	for name, c := range map[string]struct {
 		reads  func(w *world, second, stranger core.Principal, sub core.SubscriptionID) // before the first ends
 		change func(w *world, second core.Principal)                                    // before it ends too
+		before func(w *world, first core.Principal)                                     // the policy pauses the watch first
+		end    func(w *world, first core.Principal)                                     // how the first ends; nil: it is revoked
 		later  bool                                                                     // the second reads only afterwards
 		status core.WatchStatus
 		reason core.WatchPauseReason
@@ -44,10 +81,15 @@ func TestAnEndedAccessHandsItsWatchesOver(t *testing.T) {
 				w.holders[second.Family] = second
 			}},
 		"the policy refuses the second": {reads: (*world).secondReads, status: core.WatchPaused, reason: core.PausePolicy,
-			change: func(w *world, second core.Principal) {
-				second.Roles = []string{mayNot}
-				w.holders[second.Family] = second
-			}},
+			change: refuse},
+		"paused by the policy before": {reads: (*world).secondReads, before: refuse, status: core.WatchActive},
+		"paused by the policy before, which refuses the second too": {reads: (*world).secondReads, before: refuse, change: refuse,
+			status: core.WatchPaused, reason: core.PausePolicy},
+		"somebody closes its session": {reads: (*world).secondReads, end: (*world).closeSession, status: core.WatchActive},
+		"somebody closes its session, and nobody else reads": {end: (*world).closeSession, status: core.WatchPaused,
+			reason: core.PauseRevoked},
+		"the session of the second is closed": {reads: (*world).secondReads, change: (*world).closeSession,
+			status: core.WatchPaused, reason: core.PauseRevoked},
 		"a watch from before a stop": {reads: (*world).secondReads, status: core.WatchPaused, reason: core.PauseRevoked,
 			change: func(w *world, _ core.Principal) { w.stops++ }},
 	} {
@@ -72,10 +114,20 @@ func TestAnEndedAccessHandsItsWatchesOver(t *testing.T) {
 				c.reads(w, second, other, sub)
 			}
 			w.round()
+			if c.before != nil {
+				c.before(w, first)
+				w.round()
+				if st, r := w.status(first, wt.ID); st != core.WatchPaused || r != core.PausePolicy {
+					t.Fatalf("under the policy: %s %s", st, r)
+				}
+			}
 			if c.change != nil {
 				c.change(w, second)
 			}
-			w.revoke(first)
+			if c.end == nil {
+				c.end = (*world).revoke
+			}
+			c.end(w, first)
 			w.round()
 			if c.later {
 				if st, r := w.status(second, wt.ID); st != core.WatchPaused || r != core.PauseRevoked {
@@ -91,6 +143,9 @@ func TestAnEndedAccessHandsItsWatchesOver(t *testing.T) {
 				if st, _ := w.status(other, kept.ID); st != core.WatchActive {
 					t.Error("another watch of the same person, on the same source, stopped too")
 				}
+			}
+			if got := w.watchFamily(wt.ID); c.reason == core.PauseRevoked && got != first.Family {
+				t.Errorf("nobody could take the watch, and it belongs to %s", got)
 			}
 			if c.status != core.WatchActive {
 				return
@@ -108,6 +163,128 @@ func TestAnEndedAccessHandsItsWatchesOver(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A work session that only ran out stops nobody: its login goes on in another one, and so does the watch.
+func TestAWatchOutlivesItsWorkSession(t *testing.T) {
+	w := newWorld(t)
+	w.activate(1)
+	first, second := w.user(w.owner, ""), w.user(w.owner, "")
+	w.family(&first, first.Scopes...)
+	w.family(&second, second.Scopes...)
+	session, _ := w.inSession(first)
+	sub := w.subscription(first, "full")
+	wt := w.mustCreate(first, sub, project42, "issue.updated")
+	w.readRaw(second, sub)
+	storetest.EndSessionAt(t, w.db, string(session), w.clock.Now().Add(-time.Hour))
+	w.round()
+	if st, r := w.status(first, wt.ID); st != core.WatchActive || w.watchFamily(wt.ID) != first.Family {
+		t.Errorf("%s %s, of %s", st, r, w.watchFamily(wt.ID))
+	}
+}
+
+// Between the handover of a watch and its evaluation a reader may come. What waits isn't its to lose.
+func TestAReadDuringAHandoverLosesNothing(t *testing.T) {
+	w := newWorld(t)
+	w.activate(1)
+	first, second := w.user(w.owner, ""), w.user(w.owner, "")
+	w.family(&first, first.Scopes...)
+	w.family(&second, second.Scopes...)
+	sub := w.subscription(first, "full")
+	wt := w.mustCreate(first, sub, project42, "issue.updated")
+	w.found(first, wt.ID, 1)
+	w.revoke(first)
+	w.round()
+	if n := w.updates(second, sub); n != 1 { // under its own rights: nobody pauses the watch but the end of its access
+		t.Fatalf("paused with its access: %d events", n)
+	}
+	if err := w.watches.handOver(w.ctx, w.wsp); err != nil {
+		t.Fatal(err)
+	}
+	if st, r := w.status(second, wt.ID); st != core.WatchPaused || r != core.PausePolicy {
+		t.Fatalf("before the evaluation: %s %s", st, r)
+	}
+	if n := w.updates(second, sub); n != 0 {
+		t.Errorf("before the evaluation: %d events", n)
+	}
+	w.round()
+	if st, _ := w.status(second, wt.ID); st != core.WatchActive {
+		t.Fatal("the watch doesn't go on")
+	}
+	if n := w.updates(second, sub); n != 1 {
+		t.Errorf("after it: %d events", n)
+	}
+}
+
+// A reader that waits gets what was held back when the watch goes on, not at its next look, also without asking for
+// watch.resumed.
+func TestAResumedWatchWakesItsReader(t *testing.T) {
+	w := newWorld(t)
+	w.activate(1)
+	p := w.user(w.owner, "", "member")
+	w.family(&p, p.Scopes...)
+	made, err := w.sink.Create(w.ctx, p, core.SubscriptionRequest{Content: "full"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt := w.mustCreate(p, made.ID, project42, "issue.updated")
+	w.found(p, wt.ID, 1)
+	may := w.holders[p.Family]
+	lost := may
+	lost.Scopes = []string{core.ScopeEventsRead}
+	w.holders[p.Family] = lost
+	w.round()
+	if n := w.updates(p, made.ID); n != 0 {
+		t.Fatalf("while it is paused: %d events", n)
+	}
+	ctx, stop := context.WithCancel(w.ctx)
+	ran := make(chan struct{})
+	go func() { defer close(ran); _ = w.sink.Run(ctx) }()
+	defer func() { stop(); <-ran }()
+	type answer struct {
+		n   int
+		err error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		pg, err := w.sink.Read(w.ctx, p, made.ID, "", 10, 12*time.Second) // it looks once more when that is over
+		got <- answer{len(pg.Events), err}
+	}()
+	time.Sleep(300 * time.Millisecond) // the reader waits
+	w.holders[p.Family] = may
+	w.round()
+	if st, _ := w.status(p, wt.ID); st != core.WatchActive {
+		t.Fatal("the watch doesn't go on")
+	}
+	resumed := time.Now()
+	if a := <-got; a.err != nil || a.n != 1 || time.Since(resumed) > 5*time.Second {
+		t.Errorf("the reader got %d events after %v, %v", a.n, time.Since(resumed), a.err)
+	}
+}
+
+// found lets the source of a watch find event n of the world.
+func (w *world) found(p core.Principal, id core.WatchID, n uint64) {
+	w.t.Helper()
+	w.sync()
+	now, err := w.watches.Get(w.ctx, p, id)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if _, err := w.intake.Batch(w.ctx, w.wsp, w.tunnel.Broker, batch(now.Source, 1, n, false,
+		page(issue(int(n), "2026-12-06T08:00:00Z", "", nil)))); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// updates counts the issue.updated events that p reads.
+func (w *world) updates(p core.Principal, sub core.SubscriptionID) (n int) {
+	w.t.Helper()
+	for _, e := range w.readRaw(p, sub) {
+		if e["type"] == "issue.updated" {
+			n++
+		}
+	}
+	return n
 }
 
 // The reader that counts is one that could take the watch: another machine of the same person that may only read events doesn't
@@ -194,7 +371,8 @@ func TestAWatchWithoutAnAccessPauses(t *testing.T) {
 	}
 }
 
-// Who lost the right to own watches gets nothing more from one, though every person may read events. A machine that may only
+// Who lost the right to own watches gets nothing more from one, though every person may read events. It is kept for when the
+// watch goes on. A machine that may only
 // read events gets those of a watch that may run, and also of one whose access has ended.
 func TestWhatAPausedWatchFoundBeforeIsHeldBack(t *testing.T) {
 	w := newWorld(t)
@@ -205,30 +383,8 @@ func TestWhatAPausedWatchFoundBeforeIsHeldBack(t *testing.T) {
 	w.family(&reader, reader.Scopes...)
 	sub := w.subscription(p, "full")
 	wt := w.mustCreate(p, sub, project42, "issue.updated")
-	seq := uint64(0)
-	finds := func() {
-		t.Helper()
-		seq++
-		w.sync()
-		now, err := w.watches.Get(w.ctx, p, wt.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := w.intake.Batch(w.ctx, w.wsp, w.tunnel.Broker, batch(now.Source, 1, seq, false,
-			page(issue(int(seq), "2026-12-06T08:00:00Z", "", nil)))); err != nil {
-			t.Fatal(err)
-		}
-	}
-	got := func() (n int) {
-		t.Helper()
-		for _, e := range w.readRaw(reader, sub) {
-			if e["type"] == "issue.updated" {
-				n++
-			}
-		}
-		return n
-	}
-	finds()
+	got := func() int { t.Helper(); return w.updates(reader, sub) }
+	w.found(p, wt.ID, 1)
 	if n := got(); n != 1 {
 		t.Fatalf("while it runs: %d events", n)
 	}
@@ -247,7 +403,9 @@ func TestWhatAPausedWatchFoundBeforeIsHeldBack(t *testing.T) {
 	if st, _ := w.status(p, wt.ID); st != core.WatchActive {
 		t.Error("the role is back, and the watch isn't")
 	}
-	finds()
+	if n := got(); n != 1 {
+		t.Errorf("after the policy let it go on: %d events, want the one from before", n)
+	}
 	w.revoke(p)
 	w.round()
 	if st, r := w.status(p, wt.ID); st != core.WatchPaused || r != core.PauseRevoked {

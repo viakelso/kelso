@@ -1187,6 +1187,18 @@ func (s *Watches) resume(ctx context.Context, q *store.Queries, wsp core.Workspa
 		WorkspaceID: string(wsp), ID: row.ID}); err != nil {
 		return err
 	}
+	// Its old source may have gone while it was paused. What that found and still waits is the watch's all the same.
+	if _, err := q.SubGetForUpdate(ctx, string(wsp), row.SubscriptionID); err != nil {
+		return err
+	}
+	if string(src.ID) != row.SourceID {
+		if err := q.EventsToNewSource(ctx, string(src.ID), string(wsp), row.SubscriptionID, row.SourceID); err != nil {
+			return err
+		}
+	}
+	if err := q.SubWake(ctx, string(wsp), row.SubscriptionID); err != nil {
+		return err
+	}
 	return s.audit(ctx, q, wsp, core.EventWatchResumed, now, map[string]any{"watch": row.ID,
 		"connection": row.ConnectionID, "watch_kind": row.Kind, "source": string(src.ID), "chain": row.Chain,
 		"client": row.Client, "decision": decisionFields(pl.decision)})

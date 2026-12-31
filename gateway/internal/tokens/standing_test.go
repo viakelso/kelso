@@ -3,22 +3,25 @@ package tokens_test
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
 )
 
-// A watch goes on when the work session of its agent has ended, with the rights that its access has now, and not after that
+// A watch goes on when the work session of its agent has run out, with the rights that its access has now, and not after that
 // access is over.
 func TestStanding(t *testing.T) {
 	e := setup(t)
 	dev, _, p := e.device(allScope)
 	a, ak := e.agent(p, "worker")
 	agent := e.mustVerify(e.mustExchange(dev.AccessToken, a, ak, exch{scope: "ops:read ops:write", session: "new"}).AccessToken, ak)
-	if err := e.svc.CloseSession(e.ctx, e.web(e.owner), agent.Session); err != nil {
-		t.Fatal(err)
+	storetest.EndSessionAt(t, e.db, string(agent.Session), e.clock.Now().Add(-time.Hour))
+	if _, err := e.svc.Current(e.ctx, agent); code(err) != problem.Unauthenticated {
+		t.Fatalf("the session hasn't run out: %v", err)
 	}
 	if err := e.svc.NarrowFamily(e.ctx, e.wsp, agent.Family, tokens.ConstraintRequest{}, []string{core.ScopeOpsRead}); err != nil {
 		t.Fatal(err)
@@ -49,5 +52,38 @@ func TestStanding(t *testing.T) {
 	}
 	if _, err := e.svc.Standing(e.ctx, e.wsp, agent.Family); code(err) != problem.Unauthenticated {
 		t.Errorf("below an ended access: %v", err)
+	}
+}
+
+// Closing its work session stops an agent for good, and its watches too: they do nothing more and are no use of its access, or
+// one that somebody stopped would never end for lack of use. That holds for a session that went on in another one.
+func TestAStoppedAgentHasNoStandingWork(t *testing.T) {
+	e := setup(t)
+	storetest.WatchSources(t, e.db, string(e.wsp), string(e.owner))
+	l, k := e.ownAgent(30 * sessionIdle)
+	tok := e.mustRefreshAt(k, l.RefreshTokens["/v1"])
+	first := e.mustVerify(tok.AccessToken, k).Session
+	storetest.EndSessionAt(t, e.db, string(first), e.clock.Now().Add(time.Minute))
+	tok = e.mustRefreshAt(k, tok.RefreshToken)
+	agent := e.mustVerify(tok.AccessToken, k)
+	if agent.Session == first {
+		t.Fatal("the session didn't go on in another one")
+	}
+	storetest.AddWatch(t, e.db, string(e.wsp), string(e.owner), string(agent.Family), "src_a", false)
+	if _, err := e.svc.Standing(e.ctx, e.wsp, agent.Family); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.CloseSession(e.ctx, e.web(e.owner), first); err != nil {
+		t.Fatal(err)
+	}
+	e.usedBefore(agent.Access, 5*day, daySec)
+	if err := e.svc.RecordUses(e.ctx, e.wsp); err != nil {
+		t.Fatal(err)
+	}
+	if ago, _ := e.lastUse(agent.Access); ago < 5*day {
+		t.Error("the watch of a stopped agent counts as use")
+	}
+	if _, err := e.svc.Standing(e.ctx, e.wsp, agent.Family); code(err) != problem.Unauthenticated {
+		t.Errorf("the standing work of a stopped agent: %v", err)
 	}
 }

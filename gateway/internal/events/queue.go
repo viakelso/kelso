@@ -106,12 +106,22 @@ type QueueKeys interface {
 	Current(ctx context.Context, wsp core.WorkspaceID, p keywrap.Purpose) (keys.Key, error)
 }
 
+// Verdict is what becomes of an event at delivery.
+type Verdict int
+
+// Verdicts. The zero value gives nothing out and loses nothing.
+const (
+	Hold   Verdict = iota // the policy says no for now: it stays queued, and goes to a reader that may have it later
+	Allow                 // it goes to the reader
+	Refuse                // no watch of the subscription is left on its source, or the consent for it is gone: it is dropped
+)
+
 // DeliveryPolicy answers, at delivery time, whether a principal may receive a subscription's events of a source: whether the
 // subscription's watches on it may run, and the principal may run the source's read op on the source's connection with its
 // target (23 Who sees what). It is provided with the watches, which build the read op's descriptor; it may cache per policy
 // version. An error fails the read (nothing is delivered and nothing is dropped).
 type DeliveryPolicy interface {
-	Deliverable(ctx context.Context, p core.Principal, sub core.SubscriptionID, src core.SourceID) (bool, error)
+	Deliverable(ctx context.Context, p core.Principal, sub core.SubscriptionID, src core.SourceID) (Verdict, error)
 }
 
 // QueueLimits overrides the defaults above; zero fields keep them. SubscriptionsPerOwner and SubscriptionsPerWorkspace

@@ -96,27 +96,30 @@ WHERE w.workspace_id = @workspace_id AND w.status = 'active' AND c.status IN ('d
 ORDER BY w.id LIMIT 5000;
 
 -- name: WatchesOfRevokedFamilies :many
--- Active watches whose owner's token family (principal.family) is revoked, gone, or past its absolute end
--- (not_after: the family can never be used again). One that ended alone, for lack of a renewal, doesn't count: the access
+-- Active watches whose owner's token family (principal.family) is revoked, gone, stopped by the close of its work session, or past
+-- its absolute end (not_after): it can never be used again. One that ended alone, for lack of a renewal, doesn't count: the access
 -- goes on. An access that ends by the clock is revoked with all its families (ListEndedAccesses). The end is a time of the
 -- database's clock.
 SELECT w.id FROM watches w
 WHERE w.workspace_id = @workspace_id AND w.status = 'active' AND coalesce(w.principal->>'family', '') <> ''
   AND NOT EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
-                  AND f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > clock_timestamp()))
+                  AND f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > clock_timestamp())
+                  AND NOT kelso_session_closed(f.workspace_id, f.wsid))
 ORDER BY w.id LIMIT 5000;
 
 -- name: WatchesToHandOver :many
 -- Watches whose owner's token family is over (WatchesOfRevokedFamilies) and whose subscription another living one read last:
--- the active ones, and those that were paused for that.
+-- the active ones, and those paused for that or by the policy, which may say yes to the other.
 SELECT w.id, w.principal, s.read_by::text AS family FROM watches w
 JOIN subscriptions s ON s.workspace_id = w.workspace_id AND s.id = w.subscription_id
 JOIN token_families n ON n.workspace_id = s.workspace_id AND n.id = s.read_by
 JOIN workspaces l ON l.workspace_id = n.workspace_id
-WHERE w.workspace_id = @workspace_id AND (w.status = 'active' OR w.paused_reason = 'revoked')
+WHERE w.workspace_id = @workspace_id AND (w.status = 'active' OR w.paused_reason IN ('revoked', 'policy'))
   AND coalesce(w.principal->>'family', '') <> '' AND n.revoked_at IS NULL AND kelso_family_end(n, l) > clock_timestamp()
+  AND NOT kelso_session_closed(n.workspace_id, n.wsid)
   AND NOT EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
-                  AND f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > clock_timestamp()))
+                  AND f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > clock_timestamp())
+                  AND NOT kelso_session_closed(f.workspace_id, f.wsid))
 ORDER BY w.id LIMIT 5000;
 
 -- name: WatchHandOver :execrows
@@ -125,7 +128,7 @@ ORDER BY w.id LIMIT 5000;
 UPDATE watches SET principal = @principal, policy_version = NULL, updated_at = @now,
                    paused_reason = CASE WHEN status = 'paused' THEN 'policy' END
 WHERE workspace_id = @workspace_id AND id = @id AND principal = @was::jsonb AND managed_epoch = @managed_epoch
-  AND (status = 'active' OR paused_reason = 'revoked');
+  AND (status = 'active' OR paused_reason IN ('revoked', 'policy'));
 
 -- name: WatchOwners :many
 -- The owners, each once, whose watches are active or paused by policy.
@@ -384,9 +387,11 @@ ORDER BY accepted_at DESC LIMIT 1;
 
 -- name: WatchArgsOfSource :many
 -- The connection, kind and JSON arguments of a source, read from any of its watches (a source's watches share one
--- canonical argument set: the source key is its hash), for the delivery-time policy check of the event queue; and whether
--- the policy has paused every watch that a subscription has on it.
+-- canonical argument set: the source key is its hash), for the delivery-time policy check of the event queue; whether a
+-- subscription has a watch on it at all, and whether the policy has paused every one it has.
 SELECT connection_id, kind, args,
+       EXISTS (SELECT 1 FROM watches o WHERE o.workspace_id = @workspace_id AND o.source_id = @source_id
+               AND o.subscription_id = @subscription_id) AS watched,
        coalesce((SELECT bool_and(o.status = 'paused' AND o.paused_reason = 'policy') FROM watches o WHERE o.workspace_id = @workspace_id
                  AND o.source_id = @source_id AND o.subscription_id = @subscription_id), false)::boolean AS held
 FROM watches WHERE workspace_id = @workspace_id AND source_id = @source_id

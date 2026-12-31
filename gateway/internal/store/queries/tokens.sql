@@ -73,8 +73,8 @@ WHERE f.workspace_id = @workspace_id AND f.id = @id AND f.revoked_at IS NULL AND
 
 -- name: RecordUseByWatches :exec
 -- RecordAccessUse for every access that a round of its watches uses now. A watch whose source no broker works on does
--- nothing, and that of an agent lent by a sign-in counts for nobody (counts_for). A row that somebody holds is left to the
--- next round: waiting for each could take longer than the round has.
+-- nothing, nor does that of a login that was stopped, and that of an agent lent by a sign-in counts for nobody (counts_for).
+-- A row that somebody holds is left to the next round: waiting for each could take longer than the round has.
 UPDATE token_families t SET last_used_at = clock_timestamp(), use_lag_s = kelso_use_lag(t, l)
 FROM workspaces l
 WHERE t.workspace_id = @workspace_id AND l.workspace_id = t.workspace_id AND t.id IN (
@@ -88,6 +88,7 @@ WHERE t.workspace_id = @workspace_id AND l.workspace_id = t.workspace_id AND t.i
       JOIN sources s ON s.workspace_id = w.workspace_id AND s.id = w.source_id
       JOIN token_families f ON f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
       WHERE w.workspace_id = @workspace_id AND w.status = 'active' AND f.revoked_at IS NULL
+        AND NOT kelso_session_closed(f.workspace_id, f.wsid)
         AND s.status IN ('active', 'degraded') AND s.exp > clock_timestamp())
   FOR NO KEY UPDATE OF a SKIP LOCKED);
 
@@ -413,15 +414,9 @@ LIMIT 2000;
 -- name: ListStoppedFamilies :many
 -- The unrevoked families rooted at a user whose work session was closed, or one that it went on in: they can't be used or
 -- renewed any more.
-WITH RECURSIVE s AS (
-  SELECT f.id AS family_id, ws.closed_at, ws.continued_by
-  FROM token_families f JOIN work_sessions ws ON ws.workspace_id = f.workspace_id AND ws.id = f.wsid
-  WHERE f.workspace_id = @workspace_id AND f.root_principal_id = @root_principal_id AND f.revoked_at IS NULL
-  UNION ALL
-  SELECT s.family_id, ws.closed_at, ws.continued_by
-  FROM s JOIN work_sessions ws ON ws.workspace_id = @workspace_id AND ws.id = s.continued_by
-)
-SELECT DISTINCT family_id FROM s WHERE closed_at IS NOT NULL;
+SELECT id FROM token_families
+WHERE workspace_id = @workspace_id AND root_principal_id = @root_principal_id AND revoked_at IS NULL
+  AND kelso_session_closed(workspace_id, wsid);
 
 -- name: GetDeviceAuthorizationByDevice :one
 -- The device authorization a device signed in with (its client and the address it asked from).
