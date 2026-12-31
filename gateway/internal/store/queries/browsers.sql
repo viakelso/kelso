@@ -241,6 +241,14 @@ SELECT browsers_unknown FROM connections WHERE workspace_id = @workspace_id AND 
 -- name: BrowsersUnknownSet :execrows
 UPDATE connections SET browsers_unknown = @n WHERE workspace_id = @workspace_id AND id = @id AND browsers_unknown = @was;
 
+-- name: BrowserRunsLeft :many
+-- What keeps the workspace from being sealed (kelso_seal_browsers), with the names that a person knows.
+SELECT r.id, r.state, r.sent_at, c.label AS provider, coalesce(p.label, '')::text AS profile, coalesce(r.external_id, '')::text AS browser
+FROM browser_runs r JOIN connections c ON c.workspace_id = r.workspace_id AND c.id = r.provider_id
+LEFT JOIN connections p ON p.workspace_id = r.workspace_id AND p.id = r.connection_id
+WHERE r.workspace_id = @workspace_id
+  AND kelso_browser_open(r.state, r.freed_by, r.gone_by, r.over_at, @now::timestamptz) ORDER BY r.sent_at, r.id;
+
 -- name: BrowsersHoldStop :one
 -- KeptHoldsStop for browsers alone.
 SELECT EXISTS (SELECT 1 FROM connections c WHERE c.workspace_id = @workspace_id AND c.id = @connection_id

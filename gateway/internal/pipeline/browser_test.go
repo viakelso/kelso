@@ -221,8 +221,14 @@ func TestBrowserOpsAreNobodys(t *testing.T) {
 	if l, err := w.cat.Ops(ctx, pr); err != nil || len(l) != 0 {
 		t.Errorf("%d ops are listed: %v", len(l), err)
 	}
-	if c, err := w.cat.OpCategories(ctx, w.wsp); err != nil || len(c["work-github"]) != 0 {
-		t.Errorf("settings are offered for %v: %v", c, err)
+	c, err := w.cat.OpCategories(ctx, w.wsp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for op, more := range c["work-github"] { // OpsExplicit is a list of ops and no op
+		if op != core.OpsExplicit || len(more) != 0 {
+			t.Errorf("settings are offered for %s %v", op, more)
+		}
 	}
 	roles := []string{manifest.BrowserAccount, manifest.BrowserStart, manifest.BrowserFind, manifest.BrowserStatus, manifest.BrowserEnd, manifest.BrowserAddress}
 	for _, role := range roles {

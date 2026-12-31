@@ -277,6 +277,8 @@ type Querier interface {
 	BrowserRunSet(ctx context.Context, arg BrowserRunSetParams) error
 	// Takes what is due, for as long as this gateway may work on it. If it stops, the next one takes it after that.
 	BrowserRunsClaim(ctx context.Context, until time.Time, workspaceID string, now time.Time, most int32) ([]BrowserRun, error)
+	// What keeps the workspace from being sealed (kelso_seal_browsers), with the names that a person knows.
+	BrowserRunsLeft(ctx context.Context, workspaceID string, now time.Time) ([]BrowserRunsLeftRow, error)
 	// The approval that a session waits for.
 	BrowserSessionAsked(ctx context.Context, approvalID string, workspaceID string, iD string) error
 	// The reason it was ending for stays.

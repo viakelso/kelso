@@ -94,6 +94,9 @@ func (s *Service) runOf(r *store.BrowserRun) Run {
 
 // begin has the browser of the current session started once this transaction has committed.
 func (p *profile) begin() {
+	if p.closed {
+		return // Round ends the session
+	}
 	s, con := p.s, p.row.ConnectionID
 	store.AfterCommit(p.ctx, func(ctx context.Context) {
 		ctx = context.WithoutCancel(ctx)

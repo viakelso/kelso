@@ -1033,6 +1033,51 @@ func (q *Queries) BrowserRunsClaim(ctx context.Context, until time.Time, workspa
 	return items, nil
 }
 
+const browserRunsLeft = `-- name: BrowserRunsLeft :many
+SELECT r.id, r.state, r.sent_at, c.label AS provider, coalesce(p.label, '')::text AS profile, coalesce(r.external_id, '')::text AS browser
+FROM browser_runs r JOIN connections c ON c.workspace_id = r.workspace_id AND c.id = r.provider_id
+LEFT JOIN connections p ON p.workspace_id = r.workspace_id AND p.id = r.connection_id
+WHERE r.workspace_id = $1
+  AND kelso_browser_open(r.state, r.freed_by, r.gone_by, r.over_at, $2::timestamptz) ORDER BY r.sent_at, r.id
+`
+
+type BrowserRunsLeftRow struct {
+	ID       string
+	State    string
+	SentAt   time.Time
+	Provider string
+	Profile  string
+	Browser  string
+}
+
+// What keeps the workspace from being sealed (kelso_seal_browsers), with the names that a person knows.
+func (q *Queries) BrowserRunsLeft(ctx context.Context, workspaceID string, now time.Time) ([]BrowserRunsLeftRow, error) {
+	rows, err := q.db.Query(ctx, browserRunsLeft, workspaceID, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserRunsLeftRow{}
+	for rows.Next() {
+		var i BrowserRunsLeftRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.State,
+			&i.SentAt,
+			&i.Provider,
+			&i.Profile,
+			&i.Browser,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const browserSessionAsked = `-- name: BrowserSessionAsked :exec
 UPDATE browser_sessions SET approval_id = $1::text
 WHERE workspace_id = $2 AND id = $3 AND state = 'asked' AND approval_id IS NULL

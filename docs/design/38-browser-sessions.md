@@ -378,8 +378,11 @@ is, and the page of the provider's connection says when there is none.
 **When the workspace is deleted** ([11](11-data-model-and-keys.md#deletion-and-crypto-shredding)), closing it ends every
 browser and starts none, also not for a session that was queued before. The workspace is sealed only when no browser runs
 or may still run, because nothing could end one afterwards. An unclear start counts until the profile is freed by itself,
-also when a person freed it earlier, and without the provider's guarantee until somebody says that its browser is gone. Nobody of the workspace may be left to say more, so an operator can say of a certain
-browser, once, that it is gone; the audit log has it as their word. If the provider lists that browser later, it is ended after
+also when a person freed it earlier, and without the provider's guarantee until somebody says that its browser is gone. Nobody
+of the workspace may be left to say more, so an operator can say of a certain browser, once, that it is gone; the audit log has
+it as their word. On the gateway's host, `kelso-gateway admin browser-gone --workspace <workspace>` lists the browsers that a
+deletion waits for, and `--run <run>` says that one is gone. **Without this command browsers may not be switched on:** a
+provider that never answers would keep a workspace from ever being deleted. If the provider lists that browser later, it is ended after
 all. The provider's connection and its key are removed after the browsers, not before.
 
 ### The grants that end and find sessions

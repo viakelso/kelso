@@ -76,6 +76,8 @@ commands:
                     retire-key
   admin broker-pools  the processes that hold the stores of many workspaces: token, list, approve, revoke
   admin access-limits  when an access ends by itself: show the limits, or apply stricter ones that wait (show|apply)
+  admin browser-gone  list the browsers at providers that a workspace's deletion waits for, or say that one is gone
+                    (--workspace W; --run RUN)
   admin audit-outbox  list the audit entries not yet in their workspace's log (--deliver; --drop ID --yes)
   admin audit-export  write the audit log up to its latest checkpoint for offline verification (--out FILE|-;
                     --from SEQ): kelso audit verify-approval --export FILE
@@ -139,6 +141,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 		if len(args) > 1 && args[1] == "apps" {
 			return cmdApps(ctx, args[2:], os.Stdin, stdout, stderr)
+		}
+		if len(args) > 1 && args[1] == "browser-gone" {
+			return cmdBrowserGone(ctx, args[2:], stdout, stderr)
 		}
 		if len(args) > 1 && args[1] == "managing-apps" {
 			return cmdManagingApps(ctx, args[2:], stdout, stderr)
