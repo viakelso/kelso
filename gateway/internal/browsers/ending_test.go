@@ -230,7 +230,7 @@ func TestForgottenBrowser(t *testing.T) {
 	w, f, con := provided(t)
 	w.open(w.agent(w.owner.ID))
 	forgotten := f.runs[0].ID
-	f.runs = append(f.runs, Browser{ID: "foreign", Namespace: "kelso-other", Run: "x", Profile: "external"},
+	f.runs = append(f.runs, Browser{ID: "foreign", Namespace: "kelso-other", Run: ids.New(ids.PrefixBrowserRun), Profile: "external"},
 		Browser{ID: "lost", Namespace: namespaceOf(w.wsp), Run: ids.New(ids.PrefixBrowserRun), Profile: "removed"})
 	w.restored()
 
