@@ -90,6 +90,20 @@ func (q *Queries) DisableWorkspaceKey(ctx context.Context, workspaceID string, i
 	return result.RowsAffected(), nil
 }
 
+const endWorkspaceKeys = `-- name: EndWorkspaceKeys :one
+SELECT kelso_end_keys(f.workspace_id, f.generation, $1::boolean)::bigint FROM workspace_fences f
+WHERE f.workspace_id = $2 AND f.state = 'sealed'
+`
+
+// The records of a sealed workspace's keys, which only this function still changes (migration 0020). No row when the
+// workspace isn't sealed.
+func (q *Queries) EndWorkspaceKeys(ctx context.Context, destroy bool, workspaceID string) (int64, error) {
+	row := q.db.QueryRow(ctx, endWorkspaceKeys, destroy, workspaceID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const getActiveWorkspaceKey = `-- name: GetActiveWorkspaceKey :one
 SELECT workspace_id, id, purpose, key_ref, version, status, wrapped_private_key, public_key, created_at, not_before, retire_after FROM workspace_keys WHERE workspace_id = $1 AND purpose = $2 AND status = 'active'
 `

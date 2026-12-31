@@ -35,6 +35,20 @@ func (q *Queries) DisableKeyMaterial(ctx context.Context, workspaceID string) (i
 	return result.RowsAffected(), nil
 }
 
+const endKeyMaterial = `-- name: EndKeyMaterial :one
+SELECT kelso_end_key_material(f.workspace_id, f.generation, $1::boolean)::bigint FROM workspace_fences f
+WHERE f.workspace_id = $2 AND f.state = 'sealed'
+`
+
+// The same for a sealed workspace, whose rows only this function still changes (migration 0020): disabled, or destroyed. No
+// row when the workspace isn't sealed.
+func (q *Queries) EndKeyMaterial(ctx context.Context, destroy bool, workspaceID string) (int64, error) {
+	row := q.db.QueryRow(ctx, endKeyMaterial, destroy, workspaceID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const getKeyMaterial = `-- name: GetKeyMaterial :one
 SELECT workspace_id, purpose, version, key_id, alg, wrapped, root_ref, state, created_at FROM workspace_key_material WHERE workspace_id = $1 AND purpose = $2 AND version = $3
 `

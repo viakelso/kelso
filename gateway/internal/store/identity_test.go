@@ -81,8 +81,14 @@ func TestIdentityGrantReflection(t *testing.T) {
 		wsSch, db.IdentityRole); n != 0 {
 		t.Errorf("the identity role may run %d SECURITY DEFINER functions of the workspace schema", n)
 	}
+	// The record of a deletion changes only through its functions, or a late write could lift the mark that refuses it.
+	if n := count("record of a deletion", `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = $1 AND c.relname = 'workspace_removals' AND has_table_privilege($2, c.oid, 'SELECT')
+		  AND NOT has_table_privilege($2, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')`, idSch, db.IdentityRole); n != 1 {
+		t.Error("the identity role can write workspace_removals, or not read it")
+	}
 	if n := count("identity DML", `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = $1 AND c.relkind = 'r'
+		WHERE n.nspname = $1 AND c.relkind = 'r' AND c.relname <> 'workspace_removals'
 		  AND NOT (has_table_privilege($2, c.oid, 'SELECT') AND has_table_privilege($2, c.oid, 'INSERT')
 		       AND has_table_privilege($2, c.oid, 'UPDATE') AND has_table_privilege($2, c.oid, 'DELETE'))`,
 		idSch, db.IdentityRole); n != 0 {

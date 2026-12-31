@@ -64,3 +64,9 @@ RETURNING *;
 -- Crypto-shredding (11 Deletion): every key of the workspace becomes unusable at once.
 UPDATE workspace_keys SET status = 'disabled'
 WHERE workspace_id = @workspace_id AND status IN ('next', 'active', 'retiring');
+
+-- name: EndWorkspaceKeys :one
+-- The records of a sealed workspace's keys, which only this function still changes (migration 0020). No row when the
+-- workspace isn't sealed.
+SELECT kelso_end_keys(f.workspace_id, f.generation, @destroy::boolean)::bigint FROM workspace_fences f
+WHERE f.workspace_id = @workspace_id AND f.state = 'sealed';

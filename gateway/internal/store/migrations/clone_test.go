@@ -2,10 +2,12 @@ package migrations_test
 
 import (
 	"context"
+	"io/fs"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/jackc/pgx/v5"
 
@@ -64,21 +66,51 @@ func catalog(t *testing.T, db *testkit.DB) []string {
 // Almost every database test runs on a copy (testkit.NewDB), so a copy that had lost a grant, a policy or forced
 // row-level security, or kept a wider one, would let the whole suite pass on a schema no install has.
 func TestCloneEqualsMigratedSchema(t *testing.T) {
-	migrated, cloned := catalog(t, testkit.NewMigratedDB(t, migrations.FS)), catalog(t, testkit.NewDB(t, migrations.FS))
-	if len(migrated) < 500 {
-		t.Fatalf("the catalog query found only %d facts", len(migrated))
+	sameCatalog(t, "migrated", testkit.NewMigratedDB(t, migrations.FS), "cloned", testkit.NewDB(t, migrations.FS))
+}
+
+// The records of calls and the marks of a deletion come out the same in either order. Otherwise an install that had one
+// before the other could keep records without the fence, and nothing else would show it.
+func TestCallRecordsAndRemovalInEitherOrder(t *testing.T) {
+	names, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, l := range migrated {
-		if !slices.Contains(cloned, l) {
-			t.Errorf("only migrated: %s", l)
+	const calls = "0018_call_starts.sql"
+	later := fstest.MapFS{}
+	for _, name := range names {
+		b, err := fs.ReadFile(migrations.FS, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == calls {
+			name = "9999_call_starts.sql"
+		}
+		later[name] = &fstest.MapFile{Data: b}
+	}
+	if later["9999_call_starts.sql"] == nil || later["0020_workspace_removal.sql"] == nil {
+		t.Fatal("one of the two migrations is missing")
+	}
+	sameCatalog(t, "in order", testkit.NewMigratedDB(t, migrations.FS), "calls last", testkit.NewMigratedDB(t, later))
+}
+
+func sameCatalog(t *testing.T, nameA string, dbA *testkit.DB, nameB string, dbB *testkit.DB) {
+	t.Helper()
+	a, b := catalog(t, dbA), catalog(t, dbB)
+	if len(a) < 500 {
+		t.Fatalf("the catalog query found only %d facts", len(a))
+	}
+	for _, l := range a {
+		if !slices.Contains(b, l) {
+			t.Errorf("only %s: %s", nameA, l)
 		}
 	}
-	for _, l := range cloned {
-		if !slices.Contains(migrated, l) {
-			t.Errorf("only cloned: %s", l)
+	for _, l := range b {
+		if !slices.Contains(a, l) {
+			t.Errorf("only %s: %s", nameB, l)
 		}
 	}
-	if len(migrated) != len(cloned) {
-		t.Errorf("%d facts migrated, %d cloned", len(migrated), len(cloned))
+	if len(a) != len(b) {
+		t.Errorf("%d facts %s, %d %s", len(a), nameA, len(b), nameB)
 	}
 }

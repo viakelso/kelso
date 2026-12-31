@@ -38,3 +38,9 @@ UPDATE workspace_key_material SET state = 'disabled' WHERE workspace_id = @works
 -- Crypto-shredding: the wrapped secrets go, for good.
 UPDATE workspace_key_material SET state = 'destroyed', wrapped = NULL WHERE workspace_id = @workspace_id;
 
+
+-- name: EndKeyMaterial :one
+-- The same for a sealed workspace, whose rows only this function still changes (migration 0020): disabled, or destroyed. No
+-- row when the workspace isn't sealed.
+SELECT kelso_end_key_material(f.workspace_id, f.generation, @destroy::boolean)::bigint FROM workspace_fences f
+WHERE f.workspace_id = @workspace_id AND f.state = 'sealed';
