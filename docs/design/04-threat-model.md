@@ -365,14 +365,17 @@ Planned ([38](38-browser-sessions.md), [ADR-0062](../adr/0062-browser-sessions.m
 profile can do everything the accounts signed in there can do, and the rules for single operations don't apply. kelso
 decides who opens it, for how long, and ends it. A page can steer the agent, and kelso doesn't see the page.
 
-- **A compromised gateway can** open every profile of its browser hosts. No ceiling limits that, only what a host sets
-  itself: private addresses, sessions at once, file size.
-- **A compromised browser host can** use every sign-in on it, see what people type there and report what isn't true.
-  **It can't** act as a broker, reach a credential in the broker or call kelso as somebody.
-- **A stolen session token** is the agent until control of the profile changes. It is a bearer token, since browser
+- **A compromised gateway can** open every profile that the broker's ceiling allows, and use the addresses of running
+  sessions, which pass through it. It can't get the provider's key.
+- **The provider can** see and use everything in the profiles it keeps, and what people type there.
+- **A stolen session address** is the agent until the session ends at the provider. It is a bearer secret, since browser
   tools have no DPoP.
-- **Ending access** stops the browser once the host confirms it, or when its lease runs out, at most two minutes later,
-  also if the host's daemon has crashed. Scripts in a page can read what a person types after taking over.
+- **Ending access** stops kelso from handing out anything more and asks the provider to end the session. An agent that is
+  connected directly keeps the browser until the provider has done so. If kelso or the provider is down, only the
+  provider's own time limit ends it, where there is one.
+- **A start whose answer was lost** can be carried out after its profile was given to somebody else. Then two browsers run in one
+  profile until the late one is found and ended, and newer sign-ins can be replaced
+  ([38](38-browser-sessions.md#when-an-unclear-start-frees-the-profile)).
 
 [38](38-browser-sessions.md#threats) has the full table.
 
@@ -523,4 +526,4 @@ minimal broker dependency set, `govulncheck` in CI, a security review in every p
 | A hosting operator could swap broker images | low-medium; release transparency, later attestation; run your own broker | [this document](#hosting-operator) |
 | Self-hosted gateway operator (admin with host access) can read personal-connection content in transit and act on it within the ceiling | accepted; stated in [14](14-team-mode.md); owner evidence for writes comes later | [14](14-team-mode.md) |
 | In the `upstream` confirmation mode, whoever controls the OIDC provider or a user's provider credentials confirms as that user | accepted by an explicit admin setting; `passkey` mode is the default; `amr`/`acr` requirements narrow it | [ADR-0027](../adr/0027-confirmations-without-passkeys.md) |
-| An agent in a signed-in browser goes around the rules for single operations, and its host keeps the sign-ins unencrypted by kelso (planned) | **high**; test accounts only in the first version, opening asks, allowed hosts, short leases | [38](38-browser-sessions.md#what-kelso-guarantees-and-what-it-doesnt) |
+| An agent in a signed-in browser goes around the rules for single operations, and the provider sees everything in it (planned) | **high**; who may open a profile, approval where it is on, time limits, accounts with few rights | [38](38-browser-sessions.md#what-kelso-guarantees-and-what-it-doesnt) |
