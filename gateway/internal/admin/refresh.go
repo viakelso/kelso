@@ -104,10 +104,11 @@ func (a *Admin) planRefresh(c store.Connection) (refreshPlan, error) {
 	// matters, and a refresh would only note the version.
 	pl.upToDate = len(pl.added) == 0 && len(pl.removed) == 0 && len(pl.slotsNew) == 0 && len(pl.slotsGone) == 0 &&
 		(c.ConnectorVersion == "" || c.ConnectorVersion == m.Version)
+	// What signing in again asks for: the scopes of the kind the connection has, which it keeps, else of the first.
+	present, _ := a.signedIn(c, brokerlocal.SlotDefault)
 	for _, v := range offeredVariants(m, prev.Config) {
-		if v.OAuth != nil && len(v.OAuth.Scopes) > 0 {
-			pl.scopes = slices.Clone(v.OAuth.Scopes)
-			break
+		if v.OAuth != nil && len(v.OAuth.Scopes) > 0 && (pl.scopes == nil || v.ID == present.Variant) {
+			pl.scopes = manifest.RequestedScopes(v.OAuth.Scopes)
 		}
 	}
 	// A known earlier version may have asked for fewer scopes; an unrecorded one under the current record is taken

@@ -15,6 +15,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/changeset"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -115,6 +116,10 @@ type renameAdmin struct {
 	scope   string                  // the default scope of a new connection; "" is shared
 	created []*gen.ConnectionCreate // what the create got
 	carried []string                // and the scope its context carried
+	renamed func()                  // runs after a rename was made
+
+	disabled  int
+	onDisable func() // runs after a connection was disabled
 }
 
 func (a *renameAdmin) NewConnectionScope(context.Context, core.Principal) (string, error) {
@@ -144,12 +149,30 @@ func (a *renameAdmin) GetConnection(_ context.Context, req gen.GetConnectionRequ
 	return gen.GetConnection200JSONResponse{Body: a.view()}, nil
 }
 
-func (a *renameAdmin) RenameConnection(_ context.Context, req gen.RenameConnectionRequestObject) (gen.RenameConnectionResponseObject, error) {
+func (a *renameAdmin) DisableConnection(context.Context, gen.DisableConnectionRequestObject) (gen.DisableConnectionResponseObject, error) {
+	a.disabled++
+	if a.onDisable != nil {
+		a.onDisable()
+	}
+	return gen.DisableConnection200JSONResponse(a.view()), nil
+}
+
+func (a *renameAdmin) RenameConnection(ctx context.Context, req gen.RenameConnectionRequestObject) (gen.RenameConnectionResponseObject, error) {
 	if req.Connection != a.id && req.Connection != a.label {
 		return nil, errors.New("no such connection")
 	}
+	e := core.PolicyExpectedFrom(ctx) // as policy.Store keeps it
+	if act, _ := a.c.pstore.Active(ctx, a.c.wsp); e != nil && act.ETag != e.ETag {
+		return nil, kelso.New(problem.Conflict, "If-Match does not match the active policy version")
+	}
 	a.label = req.Body.Label
-	a.c.activate("connection: " + a.label)
+	v := a.c.activate("connection: " + a.label)
+	if e != nil {
+		e.ETag = v.ETag
+	}
+	if a.renamed != nil {
+		a.renamed()
+	}
 	return gen.RenameConnection200JSONResponse(a.view()), nil
 }
 

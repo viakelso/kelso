@@ -58,8 +58,12 @@ type Gateway struct {
 	GrantKey        cose.Ed25519Signer
 	// CertLife is the life of issued broker certificates (default 24 h).
 	CertLife time.Duration
+	// Group is the group a join puts the broker in (default the constant).
+	Group string
 	// FileProtocol is the Welcome.file_protocol the gateway announces (default 0, a gateway before file support).
 	FileProtocol uint32
+	// ReceiptVersion is the Welcome.receipt_version the gateway announces (default 0, a gateway before receipts with an opening).
+	ReceiptVersion uint32
 	// OAuthCallback is the Welcome.oauth_callback the gateway announces (default none, a gateway before it).
 	OAuthCallback string
 	// Approvers is the dCBOR approver-set RegisterResult carries (26 Pinned approvers), ApproverOffer the one Welcome
@@ -86,6 +90,7 @@ type Gateway struct {
 	pending     int               // Register calls still answered PENDING
 	registered  map[string][]byte // join token -> the identity key it is bound to
 	tokenOf     map[string]string // identity key -> the join token id it registered with
+	joined      map[string]bool   // the identity keys whose join was approved
 	revoked     map[string]bool   // broker ids an admin revoked
 	registers   int
 	renewals    int
@@ -97,8 +102,8 @@ type Gateway struct {
 // Start runs a test gateway until the test ends.
 func Start(t testing.TB) *Gateway {
 	t.Helper()
-	g := &Gateway{CertLife: 24 * time.Hour, sessions: make(chan *Session, 16), registered: map[string][]byte{},
-		tokenOf: map[string]string{}, revoked: map[string]bool{}, serial: 1}
+	g := &Gateway{CertLife: 24 * time.Hour, Group: Group, sessions: make(chan *Session, 16), registered: map[string][]byte{},
+		tokenOf: map[string]string{}, joined: map[string]bool{}, revoked: map[string]bool{}, serial: 1}
 	_, g.idKey, _ = ed25519.GenerateKey(rand.Reader)
 	g.GID = gatewayid.GID(g.idKey.Public().(ed25519.PublicKey))
 	_, g.caKey, _ = ed25519.GenerateKey(rand.Reader)
@@ -131,9 +136,14 @@ func Start(t testing.TB) *Gateway {
 	mux.Handle(path, peerCert(h))
 	g.srv = httptest.NewUnstartedServer(mux)
 	g.srv.EnableHTTP2 = true
-	pool := x509.NewCertPool()
-	pool.AddCert(g.ca)
-	g.srv.TLS = &tls.Config{ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: pool, MinVersion: tls.VersionTLS13}
+	// As the real gateway: an expired certificate passes the handshake, and renews itself but opens no session.
+	g.srv.TLS = &tls.Config{ClientAuth: tls.RequestClientCert, MinVersion: tls.VersionTLS13,
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
+				return nil
+			}
+			return cs.PeerCertificates[0].CheckSignatureFrom(g.ca)
+		}}
 	g.srv.StartTLS()
 	t.Cleanup(g.Close)
 	g.URL = g.srv.URL
@@ -215,6 +225,13 @@ func (g *Gateway) SetPending(n int) {
 func (g *Gateway) Revoke(brokerID string) {
 	g.mu.Lock()
 	g.revoked[brokerID] = true
+	g.mu.Unlock()
+}
+
+// Spend uses a join token up: the join that bound it is over.
+func (g *Gateway) Spend(token string) {
+	g.mu.Lock()
+	g.registered[token] = nil
 	g.mu.Unlock()
 }
 
@@ -307,8 +324,8 @@ type peerKey struct{}
 // peerCert puts the verified client certificate in the request context.
 func peerCert(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 {
-			r = r.WithContext(context.WithValue(r.Context(), peerKey{}, r.TLS.VerifiedChains[0][0]))
+		if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+			r = r.WithContext(context.WithValue(r.Context(), peerKey{}, r.TLS.PeerCertificates[0]))
 		}
 		h.ServeHTTP(w, r)
 	})
@@ -341,7 +358,8 @@ func (s *service) Register(_ context.Context, req *connect.Request[brokerv1.Regi
 		g.mu.Unlock()
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("join token bound to another key"))
 	}
-	if prev, ok := g.tokenOf[string(m.GetIdentityPub())]; ok && prev != tokenID {
+	// A waiting broker stays with its token; an active one joins again with a new one.
+	if prev, ok := g.tokenOf[string(m.GetIdentityPub())]; ok && prev != tokenID && !g.joined[string(m.GetIdentityPub())] {
 		g.mu.Unlock()
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("join token refused"))
 	}
@@ -350,6 +368,8 @@ func (s *service) Register(_ context.Context, req *connect.Request[brokerv1.Regi
 	pending := g.pending > 0
 	if pending {
 		g.pending--
+	} else {
+		g.joined[string(m.GetIdentityPub())] = true
 	}
 	g.mu.Unlock()
 	code, _ := sas.Derive(m.GetIdentityPub(), m.GetSealingPub(), g.GID, tokenID)
@@ -362,7 +382,7 @@ func (s *service) Register(_ context.Context, req *connect.Request[brokerv1.Regi
 	if err != nil || issued != brk {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("csr"))
 	}
-	gc, _ := dcbor.Marshal(map[string]any{"v": 1, "group": Group})
+	gc, _ := dcbor.Marshal(map[string]any{"v": 1, "group": g.Group})
 	return connect.NewResponse(&brokerv1.RegisterResult{BrokerId: brk, Certificate: der, TrustBundle: g.TrustBundle,
 		GroupConfig: gc, Status: brokerv1.RegisterResult_STATUS_ACTIVE, Sas: code, Approvers: g.Approvers}), nil
 }
@@ -371,6 +391,12 @@ func (s *service) RenewCertificate(ctx context.Context, req *connect.Request[bro
 	p := peer(ctx)
 	if p == nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("no client certificate"))
+	}
+	s.g.mu.Lock()
+	revoked := s.g.revoked[p.Subject.CommonName]
+	s.g.mu.Unlock()
+	if revoked {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("broker revoked"))
 	}
 	der, brk, err := s.g.issue(req.Msg.GetCsr())
 	if err != nil || brk != p.Subject.CommonName {
@@ -384,8 +410,8 @@ func (s *service) RenewCertificate(ctx context.Context, req *connect.Request[bro
 
 func (s *service) Connect(ctx context.Context, stream *connect.BidiStream[brokerv1.BrokerFrame, brokerv1.GatewayFrame]) error {
 	p := peer(ctx)
-	if p == nil {
-		return connect.NewError(connect.CodeUnauthenticated, errors.New("no client certificate"))
+	if p == nil || time.Now().After(p.NotAfter) {
+		return connect.NewError(connect.CodeUnauthenticated, errors.New("client certificate not valid"))
 	}
 	f, err := stream.Receive()
 	if err != nil {
@@ -396,7 +422,7 @@ func (s *service) Connect(ctx context.Context, stream *connect.BidiStream[broker
 		return connect.NewError(connect.CodePermissionDenied, errors.New("hello"))
 	}
 	if err := stream.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Welcome{Welcome: &brokerv1.Welcome{
-		Selected: 1, ServerTimeUnixMs: time.Now().UnixMilli(), FileProtocol: s.g.FileProtocol,
+		Selected: 1, ServerTimeUnixMs: time.Now().UnixMilli(), FileProtocol: s.g.FileProtocol, ReceiptVersion: s.g.ReceiptVersion,
 		Approvers: s.g.offer(), OauthCallback: s.g.OAuthCallback, MaxResponseBody: s.g.MaxResponseBody,
 		MaxRequestBody:    cmp.Or(s.g.MaxRequestBody, tunnelwire.DefaultMaxRequest),
 		MaxRequestHeaders: cmp.Or(s.g.MaxRequestHeaders, tunnelwire.DefaultMaxHeaders)}}}); err != nil {

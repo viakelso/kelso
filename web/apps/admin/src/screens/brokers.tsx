@@ -383,7 +383,7 @@ export function BrokerDetail({ id }: { id: string }) {
   const groups = useLoad(() => api.listBrokerGroups(), [api]);
   const stepUp = useStepUp();
   const revoke = useAction(async () => {
-    await api.revokeBroker(id, stepUp({ title: "Revoke a broker", lines: [{ label: "Broker", value: b ? brokerName(b) : id }, { label: "Effect", value: "its tunnel closes; it must join again with a new token" }] }));
+    await api.revokeBroker(id, stepUp({ title: "Revoke a broker", lines: [{ label: "Broker", value: b ? brokerName(b) : id }, { label: "Effect", value: "its tunnel closes for good; the accounts it holds must be connected again at another broker" }] }));
     broker.reload();
   });
   if (broker.loading && !b) return <Loading what="the broker" />;
@@ -432,7 +432,7 @@ export function BrokerDetail({ id }: { id: string }) {
         <Card>
           <CardHeader>
             <CardTitle>Revoke</CardTitle>
-            <CardDescription>Closes the broker's tunnel. It has to join again with a new token.</CardDescription>
+            <CardDescription>Closes the broker's tunnel for good, for example after its disk was lost. The accounts it holds have to be connected again at another broker.</CardDescription>
           </CardHeader>
           <CardContent>
             <ErrorAlert error={revoke.error} />

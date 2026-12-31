@@ -103,9 +103,6 @@ func from(err error, method string) *Error {
 		return e
 	case errors.Is(err, kelso.ErrSessionEnded): // before ErrSignedOut, which it is too
 		return New(string(problem.SessionEnded), ExitDenied, "the work session of this login has ended", hintFor(string(problem.SessionEnded)))
-	case errors.Is(err, kelso.ErrLoginLost): // before ErrSignedOut, which it is too
-		return New(string(problem.ReauthRequired), ExitDenied, "this sign-in couldn't be renewed; only `kelso mcp` goes on",
-			"run `kelso login`")
 	case errors.Is(err, kelso.ErrSignedOut):
 		return New("unauthenticated", ExitDenied, "not signed in", "run `kelso login`")
 	case errors.Is(err, kelso.ErrDeviceDenied):

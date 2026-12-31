@@ -8,10 +8,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/audit"
@@ -29,6 +31,7 @@ import (
 	"viakelso.com/kelso/pkg/manifest"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/pkg/tlog"
 )
 
 // Limits of the OAuth flow the gateway routes.
@@ -67,16 +70,26 @@ func actorOf(p core.Principal) (actor, error) {
 // logged, Reconciliation): its id, the hash of the broker's receipt, and the outcome. A zero execution: no grant
 // was sent.
 type execution struct {
-	gid     []byte
-	call    string // the grant's call id, which the broker's receipt carries
-	receipt []byte // SHA-256 of the signed receipt; nil when none came back
-	status  string // ok | refused | failed | unknown
-	refusal string // the broker's refusal code
-	run     int64  // core.ExecResult.Run of the answer
+	gid      []byte
+	call     string // the grant's call id, which the broker's receipt carries
+	receipt  []byte // SHA-256 of the signed receipt; nil when none came back
+	openings []tlog.Opening
+	consumer string // for whom the grant was signed
+	status   string // ok | refused | failed | unknown
+	refusal  string // the broker's refusal code
+	run      int64  // core.ExecResult.Run of the answer
 	// The account's id before and after, when the action moved the pin to the connector's stable id: the same account.
 	accountWas, accountNow string
 	// As accountWas and accountNow, for the id that rules name the account by, which a sign-in changed.
 	actsAsWas, actsAsNow string
+}
+
+// answered records the answer's receipt, if it has one.
+func (e *execution) answered(a audit.SignedAnswer) {
+	if len(a.GetReceipt()) > 0 {
+		h := sha256.Sum256(a.GetReceipt())
+		e.receipt, e.openings = h[:], audit.Openings(a)
+	}
 }
 
 // fields adds the execution to an audit entry, as the call pipeline records one.
@@ -89,6 +102,7 @@ func (e execution) fields(f map[string]any) {
 	if e.receipt != nil {
 		f["receipt"] = hex.EncodeToString(e.receipt)
 	}
+	audit.AddExecution(f, e.consumer, e.openings)
 	f["result"] = map[string]any{"status": e.status}
 	if e.refusal != "" {
 		f["refusal"] = map[string]any{"broker": e.refusal}
@@ -117,7 +131,7 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 		return nil, ex, err
 	}
 	gid, now := g.Gid, a.cfg.Clock.Now()
-	ex.gid, ex.call, ex.status = gid, g.Call, "unknown"
+	ex.gid, ex.call, ex.consumer, ex.status = gid, g.Call, g.Act.Consumer, "unknown"
 	ctx, cancel := context.WithTimeout(ctx, tmo)
 	defer cancel()
 	// The broker's deadline is the wait the gateway keeps: Check now's own is shorter when --check-timeout is.
@@ -136,10 +150,7 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 	}
 	r := res.Result
 	ex.run = res.Run
-	if rc := r.GetReceipt(); len(rc) > 0 {
-		h := sha256.Sum256(rc)
-		ex.receipt = h[:]
-	}
+	ex.answered(r)
 	switch r.GetStatus() {
 	case brokerv1.ExecResult_OK:
 		ex.status = "ok"
@@ -348,10 +359,18 @@ func (a *Admin) PutConnectionCredential(ctx context.Context, req gen.PutConnecti
 	return gen.PutConnectionCredential200JSONResponse(metadata(body.Slot, r)), nil
 }
 
-// explainSealed adds to a seal_mismatch refusal what happened and what the person does about it.
+// explainSealed adds to a seal_mismatch or entry_used refusal what happened and what the person does about it.
 func explainSealed(err error) error {
 	var ke *kelso.Error
-	if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != grant.RefusalSealMismatch {
+	if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused {
+		return err
+	}
+	if ke.Refusal == grant.RefusalEntryUsed {
+		return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Err: err, Detail: "It was not used: this entry was sent " +
+			"before, or the connection got a newer one meanwhile. Check the connection, then enter the credential again if you " +
+			"still want this one."}
+	}
+	if ke.Refusal != grant.RefusalSealMismatch {
 		return err
 	}
 	return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Err: err, Detail: "The connection's server or its broker's key " +
@@ -877,10 +896,18 @@ func (a *Admin) BeginConnectionOAuth(ctx context.Context, req gen.BeginConnectio
 	r, ex, err := a.credential(ctx, who, core.BrokerID(b.ID), c.ID,
 		grant.Action{K: grant.ActionCredential, Op: "oauth.begin", Slot: slot},
 		&brokerv1.CredentialAction{Op: "oauth.begin", Slot: slot, Scopes: scopes, Variant: variant})
+	ran := variant
+	if v := r.GetVariant(); len(v) <= 64 && variantID.MatchString(v) {
+		ran = v
+	}
 	// Which variant began matters for audit: a user-token flow acts as a person and reads their direct messages.
 	a.auditCredentialWith(ctx, p.ID, c, "connection.oauth_begun", slot, ex, err,
-		map[string]any{"variant": variant, "scopes": scopes})
+		map[string]any{"variant": ran, "scopes": scopes})
 	if err != nil {
+		if kinds := a.unknownKind(c, slot); ex.refusal == grant.RefusalRequestMismatch && variant == "" && len(scopes) == 0 && len(kinds) > 1 {
+			return nil, kelso.New(problem.InvalidInput, "variant: which kind of sign-in this connection has now isn't known; name the one "+
+				"to sign in with: "+strings.Join(kinds, ", "))
+		}
 		return nil, err
 	}
 	state := r.GetState()
@@ -921,7 +948,41 @@ func (a *Admin) BeginConnectionOAuth(ctx context.Context, req gen.BeginConnectio
 	if s := r.GetClientId(); s != "" {
 		out.ClientId = ptr(s)
 	}
+	if ran != "" {
+		out.Variant = ptr(ran)
+	}
+	// The scopes kept are the default slot's.
+	if _, again := a.signedIn(c, slot); again && slot == brokerlocal.SlotDefault && missingScopes(r.GetScopes(), c.CredentialScopes) {
+		out.AsksMore = ptr(true)
+	}
 	return out, nil
+}
+
+// variantID is the form of a manifest's variant id: a broker's other text isn't passed on.
+var variantID = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// signedIn returns the connection's own sign-in in slot as its broker reports it, and whether there is one.
+func (a *Admin) signedIn(c store.Connection, slot string) (tunnelhub.CredentialSlot, bool) {
+	if c.BrokerID == nil {
+		return tunnelhub.CredentialSlot{}, false
+	}
+	m, _ := a.cfg.Hub.Management(a.cfg.Workspace, core.BrokerID(*c.BrokerID))
+	for _, s := range m.Credentials[c.ID] {
+		if s.Slot == slot && s.Kind == "oauth2" {
+			return s, true
+		}
+	}
+	return tunnelhub.CredentialSlot{}, false
+}
+
+// unknownKind returns the connector's OAuth variants when slot holds a sign-in whose own the broker doesn't know.
+func (a *Admin) unknownKind(c store.Connection, slot string) []string {
+	s, ok := a.signedIn(c, slot)
+	m, known := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor))
+	if !ok || !known || s.Variant != "" || slot == m.MCPSignInSlot() {
+		return nil
+	}
+	return m.OAuthKinds()
 }
 
 // checkedScopes are the scopes a sign-in's grant is checked against for scopes_missing: those the broker asked for

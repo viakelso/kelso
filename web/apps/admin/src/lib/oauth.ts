@@ -8,6 +8,22 @@ import type { Lang } from "./permissions";
 
 export const oauthChannel = "kelso-oauth";
 
+/**
+ * askedScopes is what a sign-in asks the service for, read from the address the browser is about to open: the scopes of
+ * Slack's user token are in a parameter of their own, Linear separates its scopes with commas, and Google's are
+ * addresses, whose last part is the name people know.
+ */
+export function askedScopes(authorize: URL): string[] {
+  const names = ["scope", "user_scope"].flatMap((p) => (authorize.searchParams.get(p) ?? "").split(/[ ,]+/)).filter(Boolean);
+  return [...new Set(names.map(shortScope))];
+}
+
+function shortScope(s: string): string {
+  if (!s.startsWith("https://") || !URL.canParse(s)) return s;
+  const u = new URL(s);
+  return u.pathname.split("/").filter(Boolean).at(-1) ?? u.host;
+}
+
 export type OAuthResult = "connected" | "denied" | "refused" | "error";
 
 export interface OAuthOutcome {
@@ -136,8 +152,11 @@ export interface Pending {
   checked: string | null;
   /** the gateway's id for the sign-in (beginConnectionOAuth's flow), whose outcome getConnectionOAuthFlow reports */
   flow?: string;
+  /** the kind of sign-in that runs, so that "Try again" runs the same one */
+  variant?: string;
 }
 
+const variantPattern = /^[a-z][a-z0-9_]{0,63}$/;
 const flowPattern = /^oaf_[A-Za-z0-9_-]{22}$/;
 
 /**
@@ -172,6 +191,7 @@ export function pendingFor(connection: string, now = Date.now()): Pending | null
       at: v.at,
       checked: typeof v.checked === "string" ? v.checked : null,
       ...(typeof v.flow === "string" && flowPattern.test(v.flow) ? { flow: v.flow } : {}),
+      ...(typeof v.variant === "string" && variantPattern.test(v.variant) ? { variant: v.variant } : {}),
     };
   } catch {
     return null;

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -156,12 +157,18 @@ func TestCreateRefusals(t *testing.T) {
 // putOverTunnel sends a CREDENTIAL proposal and then the put grant naming it.
 func (e *env) putOverTunnel(con, secret string) (*brokerv1.CredentialResult, error) {
 	e.t.Helper()
+	return e.putSigned(con, secret, "")
+}
+
+// putSigned is putOverTunnel with the consumer the gateway signed.
+func (e *env) putSigned(con, secret, consumer string) (*brokerv1.CredentialResult, error) {
+	e.t.Helper()
 	id := changeID()
 	if o := e.st.Apply(context.Background(), &brokerv1.ChangeProposal{ChangeId: id, Kind: state.KindCredential,
 		ConnectionId: con, Slot: "default", Sealed: e.seal(con, "default", secret)}); o != nil {
 		e.t.Fatalf("credential proposal refused at once: %s", o.GetCode())
 	}
-	g := grant.Grant{Con: con, Act: grant.Action{K: grant.ActionCredential, Op: state.OpPut, Slot: "default", Change: id}}
+	g := grant.Grant{Con: con, Act: grant.Action{K: grant.ActionCredential, Op: state.OpPut, Slot: "default", Change: id, Consumer: consumer}}
 	return e.st.ExecCredential(context.Background(), g, &brokerv1.CredentialAction{Op: state.OpPut, Slot: "default", ChangeId: id})
 }
 
@@ -289,6 +296,14 @@ func TestAccountPinAndProbe(t *testing.T) {
 	// The probe fails: account_probe_failed, old credential stays.
 	if _, err := e.putOverTunnel(conA, bad); grant.RefusalCode(err) != grant.RefusalAccountProbeFailed {
 		t.Fatalf("probe failure: %v", err)
+	}
+	// An account id that no receipt can name is no answer to who it is: pinned, it would cost each call its account.
+	for i, id := range []string{strings.Repeat("9", grant.MaxAccountID+1), "10\n01"} {
+		tok := canary.GitHubPAT(fmt.Sprintf("pin-odd-%d", i))
+		e.prober.set(tok, id)
+		if _, err := e.putOverTunnel(conA, tok); grant.RefusalCode(err) != grant.RefusalAccountProbeFailed {
+			t.Fatalf("account id %.8q: %v", id, err)
+		}
 	}
 	// The probe couldn't reach the server: endpoint_unreachable, its reason naming the endpoint, both over
 	// the tunnel (the grant error's reason becomes the result's refusal_detail) and on the host; the old credential

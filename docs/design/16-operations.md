@@ -165,12 +165,13 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
 - **Rollback:** binaries can roll back one minor within the expand phase, except over the release above. Data-format
   changes that can't be rolled back (e.g. a re-seal) are announced in release notes, with a backup first ([Backup and
   restore](#backup-and-restore)). **A broker** that goes back to a release from before it recorded [whose app made a
-  credential](40-oauth-app-use.md#the-app-on-a-credential) can't use the credentials that were signed in or renewed
-  with that record: it refuses them as unreadable and sends nothing. Sign in again there, or return to the newer
-  release, which reads them again. Pasted tokens and OAuth app secrets aren't affected. A broker that has stored [an
-  app's own source](23-events-and-watches.md#source-records) doesn't start with a release that doesn't know such
-  sources: it takes the record for a damaged one. Return to the newer release. `install.sh` refuses a release
-  older than the installed one unless `--allow-downgrade` is given.
+  credential](40-oauth-app-use.md#the-app-on-a-credential) and which kind of sign-in it is can't use the credentials that
+  were signed in or renewed with that record: it refuses them as unreadable and sends nothing. Return to the newer
+  release, which reads them again, or delete each one there (`kelso-broker credential delete`) and then sign in again:
+  the older release doesn't replace what it can't read. Pasted tokens and OAuth app secrets aren't affected. A broker
+  that has stored [an app's own source](23-events-and-watches.md#source-records) doesn't start with a release that
+  doesn't know such sources: it takes the record for a damaged one. Return to the newer release. `install.sh` refuses a
+  release older than the installed one unless `--allow-downgrade` is given.
 - **[Products on a host that serves several](40-oauth-app-use.md#the-hosts-list):** `kelso-broker host-list apply` says
   which apps belong to which product, on each broker of the host. A product's `id` never changes, its `name` may.
   `"hosted": true` in it says that the broker [serves other people's
@@ -495,6 +496,23 @@ limits are fixed; together they stay below the smallest default connection pool 
 - The turns need the client's own address. Behind a TCP proxy that sends no PROXY header
   ([03](03-deployment-and-topology.md)), or behind one NAT, all clients are one network, and one machine is enough for
   such a flood.
+
+### After a long pause
+
+Kelso may be switched off for as long as you like, the whole installation or a broker on another host alone. What
+expires meanwhile, and what brings it back:
+
+| What | Lives for | Afterwards |
+|---|---|---|
+| A broker's certificate | 24 hours | [renews itself](06-broker-protocol-and-grants.md#registration) when the broker is back |
+| The grant key, with which the gateway signs what a broker may do | 30 days, then 7 more beside its successor | if gateway and broker were off together: changes at the start, and the broker follows by itself. A broker that was away **alone** for more than 37 days can miss a change; it then connects but refuses every call (`unknown_kid`). Run a new join command from the admin on its host with `--rejoin` added: it keeps its connections and credentials. Don't revoke it |
+| The gateway's identity binding | 7 days | signed again before the gateway serves |
+| The gateway's own TLS certificate | your certificate's life; 397 days for one the installer made | nothing renews it while kelso is off. Renew yours, or run the installer again ([deploy/README.md](../../deploy/README.md)). A broker that joined with `--binding-only` connects also with an expired one, browsers don't |
+| The workspace's broker CA | 10 years | every broker joins again; no command replaces the CA yet |
+| Accesses to kelso: sign-ins in the browser and the CLI, connected apps, agents' own logins | hours to [30 days without use](../adr/0066-every-access-has-a-life-of-its-own.md), if nothing else was chosen | sign in or connect again; passkeys don't expire |
+| Open approvals, proposed change sets, invitations and join tokens | minutes to 7 days | make them again |
+| Watches | a day without their broker | the gateway sets them up again when the broker is back |
+| A sign-in at a service | as the service says; some end one that isn't used for months | the connection asks for a new sign-in |
 
 ### Fair parts of several workspaces
 

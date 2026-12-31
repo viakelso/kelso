@@ -177,6 +177,8 @@ const notable: Record<string, string> = {
   "broker.approved": "Broker approved",
   "broker.revoked": "Broker revoked",
   "broker.store_restored": "Broker came back with an older store",
+  "broker.renewed_after_expiry": "Broker came back after its certificate had expired",
+  "broker.rejoined": "Broker joined again with a new token",
   "broker.settings_narrowed": "Broker settings narrowed",
 };
 
@@ -337,17 +339,19 @@ export interface SetupExtra {
   recoveryKey?: boolean;
   /** How many CLIs, agents and apps are signed in or registered. */
   clients?: number;
+  /** Whether somebody chose what agents may do: the workspace has a policy version. */
+  chosen?: boolean;
 }
 
 /**
  * setupSteps is the first run as the home shows it, until it is behind the owner: the recovery key saved, a broker
- * approved, a connection on it, a credential given to one, what agents may do looked at, and a first agent, CLI or
- * app signed in. A broker that registered and waits for its code to be compared is "waiting".
+ * approved, what agents may do chosen, a connection on it, a credential given to one, and a first agent, CLI or
+ * app signed in. The choice comes before the connection, which would complete it on the way past. A broker that
+ * registered and waits for its code to be compared is "waiting".
  * A credential counts once one is in a slot, whether or not it was checked or still works: a rejected or unchecked
  * one is a problem the verdict and Health report, not a step of the first run (an install whose only token expired
- * is not set up again). The permissions step has no state of its own on the gateway (every workspace has the default
- * shortcut from the start): it counts as done once a connection is active, when the shortcut starts to matter, and
- * its page is one link away all along. Each step links to where it is done; the credential, to the first connection
+ * is not set up again). The permissions step is done once somebody chose, or once a connection is active, when the
+ * default shortcut that every workspace has from the start begins to matter. Each step links to where it is done; the credential, to the first connection
  * without one.
  */
 export function setupSteps(bs: BrokerSummary, reports: readonly Report[], extra: SetupExtra = {}): Setup {
@@ -360,7 +364,7 @@ export function setupSteps(bs: BrokerSummary, reports: readonly Report[], extra:
   const core = [broker, connection, credential];
   const steps: SetupStep[] = [];
   if (extra.recoveryKey !== undefined) steps.push({ id: "recovery", state: extra.recoveryKey ? "done" : "todo", to: "/account#recovery-key" });
-  steps.push(...core, { id: "permissions", state: live.length ? "done" : "todo", to: "/settings/permissions" });
+  steps.push(broker, { id: "permissions", state: live.length || extra.chosen ? "done" : "todo", to: "/settings/permissions" }, connection, credential);
   if (extra.clients !== undefined) steps.push({ id: "agent", state: extra.clients ? "done" : "todo", to: "/connect" });
   return { steps, done: steps.every((s) => s.state === "done"), core: core.every((s) => s.state === "done") };
 }

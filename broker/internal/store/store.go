@@ -193,6 +193,11 @@ func (s *Store) init(ctx context.Context, create bool) error {
 				return err
 			}
 		}
+		if !s.managed { // a pool's store takes no sealed entries
+			if _, err := tx.CreateBucketIfNotExists(bucketEntries); err != nil {
+				return err
+			}
+		}
 		meta := tx.Bucket(bucketMeta)
 		want := []byte{FormatVersion}
 		if s.managed {

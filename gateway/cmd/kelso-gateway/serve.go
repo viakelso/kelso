@@ -571,14 +571,18 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	covers := contentcfg.Covers(reg)
 	pstore.UseCovers(covers)
 	engine := policy.NewEngine(pstore, policy.WithTargetCanon(targets), policy.WithCovers(covers))
-	hub, err := tunnelhub.New(tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Data: km, Grant: km,
-		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log,
+	hcfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Data: km, Grant: km,
+		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log, Audit: alog,
 		Intake: intake, Sources: g.sources, OAuthCallback: cfg.Origin + httpapi.OAuthCallbackPath,
 		MaxResponse: f.maxResponseMiB << 20, MaxRequest: f.limits.brokerRequestMiB << 20, MaxHeaders: f.limits.headerKiB << 10,
 		SendTimeout: f.tunnelSendTimeout, Presence: func(wsp core.WorkspaceID) {
 			g.jobs.Wake(statesJob, wsp)
 			g.jobs.Wake(keptJob, wsp) // what waited for the broker to end it
-		}})
+		}}
+	if err := e2eHubOptions(&hcfg, log); err != nil {
+		return err
+	}
+	hub, err := tunnelhub.New(hcfg)
 	if err != nil {
 		return err
 	}

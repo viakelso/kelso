@@ -494,7 +494,7 @@ func (c *runCtx) Upload(req *kit.Request, body kit.UploadBody) (answer *kit.Resp
 	c.unexecuted(false, res.Result, gid, rh)
 	if r := res.Result; r != nil && r.GetStatus() == brokerv1.ExecResult_FAILED && r.GetRefusal() == grant.RefusalUploadMismatch {
 		if len(r.GetReceipt()) > 0 {
-			c.receipt(r.GetReceipt(), gid, rh)
+			c.receipt(r, gid, rh)
 		}
 		return nil, &kelso.Error{Code: problem.FileChanged, Detail: "the staged bytes did not match the approved file; nothing was completed",
 			Refusal: grant.RefusalUploadMismatch}

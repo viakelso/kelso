@@ -576,8 +576,9 @@ func (s *FileStream) Finish(ctx context.Context) *brokerv1.ExecTrailer {
 		}
 		frame := &brokerv1.ExecResult{Status: tr.Status, Refusal: tr.Refusal}
 		ck := s.ck
-		tr.Receipt = s.e.signFile(ctx, frame, &ck, s.t0, fileSigned{status: s.status, sum: tr.BodySha256,
+		s.e.signFile(ctx, frame, &ck, s.t0, fileSigned{status: s.status, sum: tr.BodySha256,
 			scrub: s.scrub + s.scan.Hits(), hosts: s.hosts, acct: s.acct})
+		tr.Receipt, tr.ReceiptOpening = frame.GetReceipt(), frame.GetReceiptOpening()
 		s.trailer = tr
 	})
 	return s.trailer
@@ -606,9 +607,9 @@ type fileSigned struct {
 	acct   string
 }
 
-// signFile is step 13 for a file step: a receipt v3 with the hosts of every hop, appended to the receipt log and
-// set on frame. It returns the signed receipt (nil if the log could not be written; reconciliation shows the gap).
-func (e *Executor) signFile(ctx context.Context, frame *brokerv1.ExecResult, ck *checked, t0 time.Time, f fileSigned) []byte {
+// signFile is step 13 for a file step: a receipt with the hosts of every hop, appended to the receipt log and set on frame.
+// If the log could not be written, frame has none; reconciliation shows the gap.
+func (e *Executor) signFile(ctx context.Context, frame *brokerv1.ExecResult, ck *checked, t0 time.Time, f fileSigned) {
 	g := ck.g
 	out := receiptOutOK
 	switch frame.GetStatus() {
@@ -630,11 +631,9 @@ func (e *Executor) signFile(ctx context.Context, frame *brokerv1.ExecResult, ck 
 	}
 	r := grant.Receipt{Gid: g.Gid, Call: g.Call, RH: actionHash(g), St: f.status, Out: out, Ref: frame.GetRefusal(),
 		Acct: acct, RespD: respd, T0: ms(t0), T1: ms(e.c.Now()), Scrub: uint(max(f.scrub, 0)), Op: g.Act.Op, Con: g.Con,
-		Hosts: f.hosts}
-	signed, _, err := e.c.Receipts.AppendFile(context.WithoutCancel(ctx), r)
-	if err != nil {
-		return nil
+		Hosts: f.hosts, Consumer: g.Act.Consumer}
+	signed, opening, err := e.c.Receipts.AppendFile(context.WithoutCancel(ctx), r)
+	if err == nil {
+		frame.Receipt, frame.ReceiptOpening = signed, openingFrame(opening)
 	}
-	frame.Receipt = signed
-	return signed
 }

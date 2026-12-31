@@ -115,10 +115,14 @@ calendar alone. B can't read mail with it, and can't send raw requests or use MC
   field, which is free for unbound uses. The decision sees the state and refuses this consumer on this connection,
   unbound uses included. The state is kept with the connection, not with the credential: it outlives a replaced
   credential. Only a new consent of the same consumer ends it.
-- **A newly pasted token is a new consent of the workspace,** if somebody pastes it who may manage the connection. So a
-  connector that takes only pasted tokens recovers. It ends the withdrawal of the workspace's entry, not that of a
-  product. The token that was there before never does, and neither does the same token pasted again. The broker's store
-  does this from [step 3](#order-of-work) on.
+- **A newly pasted token is a new consent of the workspace,** if somebody pastes it who may manage the connection. So
+  a connector that takes only pasted tokens recovers. It ends the withdrawal of the workspace's entry, not that of a
+  product that is a guest there. **In a managed workspace it is the consent of the product that manages it,** the only
+  consumer there, and ends that product's withdrawal as a new sign-in does. If the host's list doesn't say which
+  product that is when the token comes, it ends nobody's. **The act counts, not the token:** the same one pasted again
+  is a new consent too. No consent is a token that an app's request entered, one that was being checked when the
+  withdrawal came, or an [old entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change) that the
+  gateway sends again. *Built.*
 - **A restore needs the withdrawal again.** The state lies in the broker's store, and an old copy of that file doesn't
   have it. So a withdrawal names the generation up to which it holds, and can be repeated: the restored store then
   refuses that consent and gives none of those generations again. Who remembers it outside the store and repeats it
@@ -126,16 +130,22 @@ calendar alone. B can't read mail with it, and can't send raw requests or use MC
 - **A managed workspace has one entry,** for its product.
 - A slot with a credential of its own has a list of its own.
 
-**A pasted token** brings no consent for a product. The paste is the workspace's entry, and whoever asks for the
-decision passes it as one. For a [bound use](#permitted-use) it counts only with an own app, verified or stated by an
-owner.
+**A pasted token** brings no consent for a product that is a guest in the workspace. The paste is the workspace's
+consent, or in a managed one its product's, to **everything the token can do there,** so nothing is refused because its
+scopes aren't known. The decision takes it from the token itself, and only the withdrawal of whoever's consent it is
+stands against it. For a [bound use](#permitted-use) it counts only with an own app, verified
+or stated by an owner.
 
 A credential whose list is empty, such as one from before this field, allows nothing for a [bound use](#permitted-use).
-For every other use nothing changes.
+For every other use nothing changes. **Only the workspace can sign in again on it,** as on a pasted token: a product's
+sign-in would take it from everybody who uses it. Once the workspace withdrew, a product may. *Built.* No app could
+begin a sign-in before this rule, so no credential lost the workspace that way. A managed workspace has one consumer and
+needs no such rule.
 
 **A credential with entries for products only is theirs alone,** unbound uses and raw requests included. The person
-agreed to that product and to nobody else, and changes it by agreeing for another. A withdrawal doesn't open it
-either. An entry that was withdrawn from an earlier credential says nothing about whom the present one is for.
+agreed to that product and to nobody else, and [later](#another-consumer-later) can agree for another too. A
+withdrawal doesn't open it either. An entry that was withdrawn from an earlier credential says nothing about whom the
+present one is for.
 
 ### The credential before it
 
@@ -155,11 +165,12 @@ renewals. So this design relies on neither answer:
 ## The consumer
 
 The gateway derives the consumer from its own records and signs it into every grant. *Built:* it names kelso itself, a
-person's programs, or the app by its id. The receipt doesn't repeat it yet: that comes with receipt version 4. An
-app's watch has a source of its own that names the app; one that names nobody is that of the workspace's people and
-their programs. The broker finds the app's product in the host's list, so far only when a sign-in begins. A grant
-names nobody when the gateway doesn't know for whom it is. A broker that doesn't announce that it takes the field
-everywhere (`consumer_protocol` 2) gets grants without it and records no consent.
+person's programs, or the app by its id. The [receipt](12-audit-log.md#the-receipt) and the log's entry repeat it, and
+reconciliation compares the two. An app's watch has a source of its own that names the app; one that names nobody is
+that of the workspace's people and their programs. The receipt of a poll names nobody: its source does. The broker finds
+the app's product in the host's list, so far only when a sign-in begins. A grant names nobody when the gateway doesn't
+know for whom it is. A broker that doesn't announce that it takes the field everywhere (`consumer_protocol` 2) gets
+grants without it and records no consent.
 
 | Record | Consumer |
 |---|---|
@@ -633,11 +644,17 @@ For the first version:
    with the step that reads them.
 2. The decision and the mode (*both built*, nothing asks them yet), and the consumer in every grant and source
    (*built*).
-3. The check at the broker. It isn't turned on for any service before a withdrawal is remembered outside the broker's
-   store (step 5): otherwise a restore would permit again what was withdrawn. Nor before an operator can see the
-   entries on the broker's host and withdraw them: a gateway that was compromised may have had wrong ones recorded.
-   Kept items from before name nobody and need a plan by then, because an unknown consumer is refused. The simplest:
-   the renewal of an item that was already accepted goes on.
+3. The check at the broker. *Built* so far is what it asks with: the consents of a credential, the workspace's for a
+   pasted token, and who may sign in on one without any. It isn't turned on for any service before a withdrawal is
+   remembered outside the broker's store (step 5): otherwise a restore would permit again what was withdrawn. Nor
+   before an operator can see the entries on the broker's host and withdraw them: a gateway that was compromised may
+   have had wrong ones recorded. Nor before a [sealed
+   entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change) carries a number of the broker, so that
+   one the gateway held back is no consent after a withdrawal. Kept items from before name nobody and need a plan by
+   then, because an unknown consumer is refused. The simplest: the renewal of an item that was already accepted goes
+   on. Two more things are needed before that: a token that an app's request entered must not count as the workspace's
+   consent, which today only its record leaves out and not the decision; and old rows of sealed entries need an end
+   that lets none of them be used again, because a gateway can add rows without limit.
 4. The check before content is handed out, `abilities` and the reasons. The owner's statement.
 5. Erasing, by the design for it; then the four acts and ending an authorization.
 6. Slack's signed events. Google's revoking.
@@ -652,9 +669,9 @@ Tests that decide:
   that isn't bound, by an operation and by a raw request, and also after an owner stated that the app is their own.
 - A's consent is withdrawn on a standalone install: A is refused there too, and everybody else goes on.
 - A's consent is withdrawn: an unbound request of A is refused too, also after the credential was replaced, after a
-  token was pasted and after a restore. If A is the workspace, a new token that is pasted by somebody who may manage
-  the connection ends the withdrawal; the same one again doesn't. A connection whose list was always empty still works
-  for unbound uses.
+  token was pasted and after a restore. If A is the workspace, a token that is pasted by somebody who may manage the
+  connection ends the withdrawal, also the same one; an old sealed entry doesn't. A connection whose list was always
+  empty still works for unbound uses.
 - A replaced credential is never revoked.
 - An agent made from a CLI sign-in is a person's program, also after several exchanges and with another client id in the
   request.

@@ -66,7 +66,7 @@ func (p *pollRun) doMail(ctx context.Context, r pollspec.Request, slot string) (
 		}
 	}
 	if p.lim != nil {
-		release, err := p.lim.Acquire(p.rec.ID, p.rec.Ceiling.Rate)
+		release, err := p.lim.AcquirePoll(p.rec.ID, p.src, p.rec.Ceiling.Rate)
 		if err != nil {
 			return pollspec.Response{}, unsent(grant.RefusalRateLimited)
 		}

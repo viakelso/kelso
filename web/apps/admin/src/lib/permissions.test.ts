@@ -104,6 +104,7 @@ describe("what changes", () => {
       { label: "Will run without asking", value: "Comment on issues (work-github)" },
       { label: "Send as you", value: "Ask me → Allowed" }, // full access means full (30 Send as you)
       { label: "Full access", value: t.fullAccess },
+      { label: "Still stopped", value: `${t.fullAccessStill} ${t.fullAccessHeld}` },
       { label: "After the change", value: "Agents can do anything." },
     ]);
   });

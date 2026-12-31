@@ -12,10 +12,19 @@ import (
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
-// An app's own family outlives its work session (05 Work sessions, ADR-0063): when the session has ended by time, or is
-// about to, a renewal starts another one of the same grant, tainted as the old one, and the old one names it in
-// continued_by. Nobody else's session goes on: an agent that got a new one by waiting could launder its taint, and a
-// person starts those.
+// An app's own family and an agent's own access outlive their work session (05 Work sessions, ADR-0063, ADR-0066): when
+// the session has ended by time, or is about to, a renewal starts another one of the same grant, tainted as the old one,
+// and the old one names it in continued_by. Nobody else's session goes on, and nobody gets a clean one by waiting: that
+// would launder taint, so a person starts those.
+
+// outlivesSession reports whether the lineage is one whose sessions follow each other.
+func outlivesSession(l *lineage) bool { return appOwn(l) || agentOwn(l) }
+
+// agentOwn reports whether the lineage is an agent's own access: a person authorized the agent itself, so the root family is
+// the agent's too. An agent lent by a device, an app or another agent hangs on theirs.
+func agentOwn(l *lineage) bool {
+	return l.leafKind() == ids.KindAgent && l.fams[len(l.fams)-1].PrincipalID == l.leaf().PrincipalID
+}
 
 // currentSession returns the session that id goes on in: itself, or the last of the sessions that continued it.
 func currentSession(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, id string) (store.WorkSession, error) {
@@ -34,14 +43,14 @@ func currentSession(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, 
 	}
 }
 
-// enterSession reads the lineage's work session (nil without one). An app's own lineage gets the session its own goes on
-// in, and the lineage acts in that one from here on: a second family of the app may still name the old session.
+// enterSession reads the lineage's work session (nil without one). A lineage that outlives its session gets the one it
+// goes on in, and acts in that one from here on: a second family of the same access may still name the old session.
 func (s *Service) enterSession(ctx context.Context, q *store.Queries, l *lineage) (*store.WorkSession, error) {
 	if l.leaf().Wsid == nil {
 		return nil, nil
 	}
 	id := *l.leaf().Wsid
-	if appOwn(l) {
+	if outlivesSession(l) {
 		ws, err := currentSession(ctx, q, l.wsp, id)
 		if err != nil {
 			return nil, err
@@ -79,10 +88,10 @@ func (s *Service) lasts(ws store.WorkSession, ttl time.Duration) bool {
 	return !end.Before(s.now().Add(ttl))
 }
 
-// goesOn reports whether a renewal by the lineage continues ws once it ended by time: the lineage is an app's own, and
-// its grant started the session. A closed session never goes on, nor one the person started for the app to join.
+// goesOn reports whether a renewal by the lineage continues ws once it ended by time: the lineage outlives its sessions,
+// and its grant started this one. A closed session never goes on, nor one the person started for the holder to join.
 func (l *lineage) goesOn(ws store.WorkSession) bool {
-	return appOwn(l) && ws.ClosedAt == nil && ws.RootPrincipalID == string(l.root) &&
+	return outlivesSession(l) && ws.ClosedAt == nil && ws.RootPrincipalID == string(l.root) &&
 		ws.CreatorFamilyID != nil && slices.Contains(l.familyIDs(), *ws.CreatorFamilyID)
 }
 
@@ -116,7 +125,7 @@ func (s *Service) checkExchangeSession(ctx context.Context, l *lineage, ws *stor
 // the one it has, the one another renewal of the same grant just started, or a new one. The caller has passed every
 // check of the client, the key and the grant, and holds the family's row: revocation locks families before sessions.
 func (s *Service) renewSession(ctx context.Context, q *store.Queries, l *lineage, stored string, ttl time.Duration) error {
-	if stored == "" || !appOwn(l) {
+	if stored == "" || !outlivesSession(l) {
 		return nil
 	}
 	ws, err := currentSession(ctx, q, l.wsp, stored)

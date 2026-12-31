@@ -15,6 +15,7 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
+	"viakelso.com/kelso/pkg/tlog"
 	"viakelso.com/kelso/screen"
 )
 
@@ -443,7 +444,8 @@ type PolicyStore interface {
 	// refused (conflict) while any rule's condition (when) may read connection.label. within runs in the same
 	// transaction (the connection row's rename), so the connection never runs under a label its policy doesn't
 	// know. Called by the connection rename, which carries its own step-up; the policy is unchanged when nothing
-	// names the old label, and within still runs.
+	// names the old label, and within still runs. A PolicyExpected in ctx binds the rename to that active version (conflict
+	// otherwise) and is moved to the one the rename leaves.
 	RenameConnection(ctx context.Context, wsp WorkspaceID, from, to string, by PrincipalID,
 		within func(q *store.Queries, v PolicyVersion) error) (PolicyVersion, error)
 }
@@ -1256,8 +1258,10 @@ type RunResult struct {
 	// the router before sending, or by the broker with a proved refusal that sends nothing. False when that isn't
 	// certain. The op's declared reads don't count.
 	NothingSent bool
-	Grants      [][]byte // gids, one per request
-	Receipts    [][]byte // receipt hashes, one per grant in Grants' order: nil for a request whose receipt never came
+	Grants      [][]byte       // gids, one per request
+	Receipts    [][]byte       // receipt hashes, one per grant in Grants' order: nil for a request whose receipt never came
+	Openings    []tlog.Opening // what the commitments of Receipts stand for (12 The receipt)
+	Consumer    string         // for whom the grants were signed (GrantConsumer)
 	Broker      BrokerID
 	Status      int // last upstream status
 	// Answered says the server answered the last mail verb sent (the broker executed it; Status is its SMTP code,

@@ -47,6 +47,7 @@ type world struct {
 	t     *testing.T
 	ctx   context.Context
 	db    *testkit.DB
+	kw    *fakes.KeyWrapper
 	st    *store.Store
 	idn   *store.Identity
 	wsp   core.WorkspaceID
@@ -87,13 +88,14 @@ func newWorldBodies(t *testing.T, limits reqbody.Limits, opts ...func(*tunnelhub
 		t.Fatal(err)
 	}
 	t.Cleanup(idn.Close)
-	km := keys.New(st, fakes.NewKeyWrapper())
+	kw := fakes.NewKeyWrapper()
+	km := keys.New(st, kw)
 	res, err := st.Bootstrap(ctx, store.BootstrapParams{WorkspaceName: "Test", OwnerHandle: "owner", Provision: km.Provision})
 	if err != nil {
 		t.Fatal(err)
 	}
 	gid := sha256.Sum256([]byte("gateway identity"))
-	w := &world{t: t, ctx: ctx, db: db, st: st, wsp: res.WorkspaceID, owner: core.PrincipalID(res.OwnerID), gid: gid[:], km: km, idn: idn}
+	w := &world{t: t, ctx: ctx, db: db, st: st, wsp: res.WorkspaceID, owner: core.PrincipalID(res.OwnerID), gid: gid[:], km: km, kw: kw, idn: idn}
 	w.bodies = bodies
 	w.start(opts...)
 	w.addGroup()
@@ -375,6 +377,7 @@ func (w *world) sessionWith(b *fakeBroker, watchProtocol uint32) *connect.BidiSt
 		f.GetWelcome().GetFileProtocol() != grant.FileProtocol || // this gateway decodes records with file fields
 		f.GetWelcome().GetOauthCallback() != testOAuthCallback || // the redirect URI the broker's sign-ins name
 		!f.GetWelcome().GetMcpResultBody() || // large MCP answers may follow in ExecBody frames
+		f.GetWelcome().GetReceiptVersion() != grant.ReceiptV4 || // receipts may come without open hashes, with their opening
 		f.GetWelcome().GetMaxResponseBody() != w.hub.MaxResponse() { // the one response size, told to the broker
 		w.t.Fatalf("welcome %v %v", f, err)
 	}

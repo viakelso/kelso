@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
@@ -28,9 +27,6 @@ const (
 	OpDestroy       = "destroy" // only in a broker pool's store
 )
 
-// MaxAccountIDLen bounds an account id from a probe.
-const MaxAccountIDLen = 512
-
 // Commit is a credential to store after the identity probe (06 Account pin and the account index).
 type Commit struct {
 	Connection string
@@ -40,6 +36,7 @@ type Commit struct {
 	ExpiresAt  time.Time
 	Scopes     []string
 	ClientID   string // slot "app": the OAuth client id
+	Variant    string // a sign-in: the manifest's OAuth variant to record for it
 	Source     string // SourceTunnel or SourceLocal
 	ChangeID   string // tunnel: the change id (put/rotate) or "" (OAuth)
 	// Expect, when set, is the version the caller read (an OAuth refresh: the credential it refreshed). The commit
@@ -65,6 +62,12 @@ type Commit struct {
 	// Consent is what the person agreed to at this sign-in, nil when its consumer isn't known: consumer, scopes and
 	// generation. The commit adds app, account and time.
 	Consent *store.Consent
+	// PastedBy is whose request entered the token, as the gateway signed it (grant.Action.Consumer).
+	PastedBy string
+	pastedAs store.Consumer // whose consent the token is (pasteConsent), with its number
+	pasted   uint64         // 0 for none
+	entry    *store.EntryID // the sealed entry it came as over the tunnel
+	number   uint64         // store.Entry.Number
 }
 
 // SameDestination reports whether a and b send a credential to the same places. The file hosts need no look: they follow
@@ -159,6 +162,11 @@ func (s *State) commit(ctx context.Context, c Commit) (Committed, error) {
 			return Committed{}, refuse(grant.RefusalStoreUnavailable, "")
 		}
 	}
+	if c.Kind == store.KindToken {
+		if err := s.pasteConsent(&c); err != nil {
+			return Committed{}, err
+		}
+	}
 	if c.Expect == nil {
 		c.Expect = &version
 	} else if *c.Expect != version {
@@ -212,7 +220,7 @@ func (s *State) commit(ctx context.Context, c Commit) (Committed, error) {
 	if err != nil {
 		return Committed{}, probeRefusal(err)
 	}
-	if acct.ID == "" || len(acct.ID) > MaxAccountIDLen || strings.ContainsRune(acct.ID, 0) {
+	if !grant.AccountIDOK(acct.ID) {
 		return Committed{}, refuse(brokerlocal.CodeAccountProbeFailed, "")
 	}
 	return s.store(ctx, rec, c, acct)
@@ -290,7 +298,7 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 		}
 	}
 	revision, err := s.st.SealAndPut(ctx, store.Credential{Connection: rec.ID, Slot: c.Slot, Kind: c.Kind, Secret: store.NewSecret(c.Secret),
-		ExpiresAt: c.ExpiresAt, Scopes: c.Scopes, ClientID: c.ClientID, Local: c.Source == SourceLocal,
+		ExpiresAt: c.ExpiresAt, Scopes: c.Scopes, ClientID: c.ClientID, Variant: c.Variant, Local: c.Source == SourceLocal,
 		Servers: rec.Servers(c.Slot, s.files(rec)), Generation: c.Generation, App: c.App, Consents: consents}, expect, func(tx *store.Tx, put func() error) error {
 		record, was, actsAsWas = nil, "", "" // it may run again
 		cur, ok, err := tx.Record(rec.ID)
@@ -314,7 +322,7 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 			return versionConflict()
 		}
 		if c.Consumer != (store.Consumer{}) {
-			if err := replaced.admit(tx, rec.ID, c.Slot, c.Consumer); err != nil {
+			if err := s.admit(tx, replaced, rec.ID, c.Slot, c.Consumer); err != nil {
 				return err
 			}
 		}
@@ -405,7 +413,14 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 				}
 			}
 		}
-		if err := put(); err != nil {
+		stored := put
+		if c.entry != nil {
+			stored = func() error { return tx.StoreEntry(rec.ID, c.Slot, *c.entry, put) }
+		}
+		if err := stored(); err != nil {
+			if errors.Is(err, store.ErrEntryUsed) {
+				return refuse(brokerlocal.CodeEntryUsed, "")
+			}
 			if errors.Is(err, store.ErrVersionConflict) {
 				return versionConflict()
 			}
@@ -413,6 +428,11 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 				return retiredSignIn()
 			}
 			return err
+		}
+		if c.pasted != 0 {
+			if err := tx.NoteConsent(rec.ID, c.Slot, c.pastedAs, c.pasted); err != nil {
+				return err
+			}
 		}
 		outcome := brokerlocal.OutcomeApplied
 		if c.Source == SourceLocal {
@@ -544,7 +564,7 @@ func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.C
 			return nil, &grant.Error{Code: grant.RefusalSealMismatch}
 		}
 		c := Commit{Connection: g.Con, Slot: slot, Kind: store.KindToken, Source: SourceTunnel, ChangeID: a.GetChangeId(),
-			Destination: s.Destination(pc.rec)}
+			Destination: s.Destination(pc.rec), PastedBy: g.Act.Consumer}
 		if s.sealing == nil {
 			s.reportCredential(c, Committed{}, refuse(brokerlocal.CodeSealMismatch, ""))
 			return nil, &grant.Error{Code: grant.RefusalSealMismatch}
@@ -563,9 +583,39 @@ func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.C
 			}
 			secret, c.Kind, c.ClientID = a.Secret, store.KindApp, a.ClientID
 		}
+		id := store.NewEntryID(pc.sealed)
+		entry, err := s.st.TakeEntry(g.Con, slot, a.GetChangeId(), id)
+		if err != nil {
+			clear(secret)
+			code := grant.RefusalStoreUnavailable
+			if errors.Is(err, store.ErrEntryUsed) {
+				code = brokerlocal.CodeEntryUsed
+			}
+			err = refuse(code, "")
+			s.reportCredential(c, Committed{}, err)
+			return nil, credentialRefusal(err)
+		}
+		if entry.Stored {
+			clear(secret)
+			res, err := s.storedBefore(ctx, g.Con, slot)
+			if err != nil {
+				return nil, credentialRefusal(err)
+			}
+			return s.Result(g.Con, res), nil
+		}
+		c.entry, c.number = &id, entry.Number
 		c.Secret = secret
 		res, err := s.commit(ctx, c)
 		clear(secret)
+		if err != nil {
+			// The same change can run twice at once, when it is repeated before its answer came. If the other one has stored it,
+			// that is this one's answer too.
+			if e, eerr := s.st.TakeEntry(g.Con, slot, a.GetChangeId(), id); eerr == nil && e.Stored {
+				if res, err = s.storedBefore(ctx, g.Con, slot); err == nil {
+					return s.Result(g.Con, res), nil
+				}
+			}
+		}
 		if errors.Is(err, errDestination) {
 			// The connection moved while the change was held: to the person who typed the credential that is the same as
 			// a move before it arrived.
@@ -585,6 +635,36 @@ func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.C
 	default:
 		return nil, &grant.Error{Code: grant.RefusalLocalOnly, Reason: "credential op not allowed over the tunnel"}
 	}
+}
+
+// storedBefore is the answer to a change that is repeated after its credential was stored: that credential, as a check sees it.
+// A check that fails now doesn't undo it, so then the answer is what the store knows.
+func (s *State) storedBefore(ctx context.Context, con, slot string) (Committed, error) {
+	if slot != brokerlocal.SlotApp {
+		if res, err := s.Check(ctx, con, slot); err == nil {
+			return res, nil
+		}
+	}
+	var res Committed
+	err := s.st.View(func(tx *store.Tx) error {
+		rec, _, err := tx.Record(con)
+		if err != nil {
+			return err
+		}
+		m, ok, err := tx.CredentialMeta(con, slot)
+		if err == nil && !ok {
+			err = store.ErrNotFound
+		}
+		res = Committed{Version: m.Version, Revision: m.Revision, Scopes: m.Scopes, Expires: m.ExpiresAt, ClientID: m.ClientID}
+		if slot == brokerlocal.SlotDefault {
+			res.Account.ID = rec.Account
+		}
+		return err
+	})
+	if err != nil {
+		return Committed{}, refuse(grant.RefusalStoreUnavailable, "")
+	}
+	return res, nil
 }
 
 // unseal opens a blob sealed for slot of rec, at the destination rec has.

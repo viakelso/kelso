@@ -123,6 +123,8 @@ const en = {
       "broker.approved": "Broker approved",
       "broker.revoked": "Broker revoked",
       "broker.store_restored": "Broker came back with an older store",
+      "broker.renewed_after_expiry": "Broker came back after its certificate had expired",
+      "broker.rejoined": "Broker joined again with a new token",
       "broker.settings_narrowed": "Broker settings narrowed",
     } as Record<string, string>,
   },
