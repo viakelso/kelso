@@ -37,7 +37,8 @@ func (r *Runtime) IntakeAuthorPush(ctx context.Context, wsp core.WorkspaceID, sr
 		return false, kelso.New(problem.Internal, "intake permission lookup without a source")
 	}
 	root := core.PrincipalID(src.Root)
-	p := core.Principal{Workspace: wsp, ID: root, Kind: root.Kind(), Chain: core.Chain{IDs: []core.PrincipalID{root}}}
+	p := core.Principal{Workspace: wsp, ID: root, Kind: root.Kind(), Chain: core.Chain{IDs: []core.PrincipalID{root}},
+		ManagedEpoch: src.ManagedEpoch}
 	return r.authorPush(ctx, p, &src, con, opID, version, container, author)
 }
 

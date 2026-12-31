@@ -122,6 +122,12 @@ SELECT w.id FROM watches w JOIN sources s ON s.workspace_id = w.workspace_id AND
 WHERE w.workspace_id = @workspace_id AND w.status = 'active' AND s.status = 'failing' AND s.failing_since < @before::timestamptz
 ORDER BY w.id LIMIT 5000;
 
+-- name: WatchesFromBeforeAStop :many
+-- Active watches made or last resumed under an older number of stops than @epoch.
+SELECT id FROM watches
+WHERE workspace_id = @workspace_id AND status = 'active' AND managed_epoch < @epoch
+ORDER BY id LIMIT 5000;
+
 -- name: WatchesDeleteForSubscription :many
 -- Deletes the watches feeding a subscription about to be deleted, paused ones too, and returns them with their sources,
 -- so the sources can be released (its foreign key would delete them, but release and audit nothing).

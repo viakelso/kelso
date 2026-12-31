@@ -51,7 +51,13 @@ type refusal struct {
 	err   error
 }
 
-func (s signer) GrantSigner(context.Context, core.WorkspaceID, core.Principal) (grant.Signer, error) {
+// signsFor is who the runtime asked a signer for.
+var signsFor []core.Principal
+
+func (s signer) GrantSigner(_ context.Context, _ core.WorkspaceID, by core.Principal) (grant.Signer, error) {
+	if refusing != nil {
+		signsFor = append(signsFor, by)
+	}
 	return s, nil
 }
 

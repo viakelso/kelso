@@ -1482,6 +1482,8 @@ type Querier interface {
 	// Active watches and, with @resume, those paused by policy since the last stop (@epoch) that were last evaluated under another policy version than @hash
 	// (NULL: no active policy), by id, after a cursor. The stored version, not a scan position, says what is left.
 	WatchesForReevaluation(ctx context.Context, arg WatchesForReevaluationParams) ([]Watch, error)
+	// Active watches made or last resumed under an older number of stops than @epoch.
+	WatchesFromBeforeAStop(ctx context.Context, workspaceID string, epoch int64) ([]string, error)
 	// The active watches of a chain; an empty client matches every client of the root, no connections every connection.
 	WatchesOfChain(ctx context.Context, workspaceID string, rootPrincipalID string, client string, connections []string) ([]Watch, error)
 	// Active watches whose owner no longer stands: the root user is gone or not active, or the owner's (live) token

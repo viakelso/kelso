@@ -24,6 +24,9 @@ type Standing struct {
 	App AppID // the managing app; "" for none
 	// Refusal is why nothing may be used now, by the app's stop or the workspace's state, or check_unavailable.
 	Refusal *kelso.Error
+	// ComesBack is false while the workspace is being created and once it is removed for good, whatever
+	// Refusal names first.
+	ComesBack bool
 	// Epoch counts the stops of the app and of the workspace. What waits carries the one it began under.
 	Epoch int64
 	// Narrowings counts the changes that took something out of the app's ceiling.
@@ -38,18 +41,8 @@ func CheckUnavailable(err error) *kelso.Error {
 	return &kelso.Error{Code: problem.CheckUnavailable, RetryAfter: CheckRetryAfter, Err: err}
 }
 
-// Rests reports a refusal of the live check that lasts for a while: the app is stopped, or the workspace is suspended or can
-// still be restored. Nothing is gone, and kelso can tell. Only a renewal of an item kelso keeps goes on then
-// (37 Background work while suspended).
-func Rests(refusal *kelso.Error) bool {
-	switch refusal.Code {
-	case problem.AppStopped, problem.WorkspaceSuspended:
-		return true
-	case problem.WorkspaceDeleting:
-		return !refusal.Final
-	}
-	return false
-}
+// StoppedSince is the detail of a conflict: the app or the workspace was stopped after the work began, and may be used again.
+const StoppedSince = "stopped_since"
 
 // ManagedSide is what the workspace's side says, read with the token's families.
 type ManagedSide struct {
@@ -60,15 +53,38 @@ type ManagedSide struct {
 	NoToken bool   // kelso's own work: there is no key and no user to ask about
 }
 
+// agrees reports that both sides name the same app and are of the same history.
+func (s Standing) agrees(w ManagedSide) bool {
+	return s.App != "" && s.App == w.App && s.History != "" && s.History == w.History
+}
+
+// ordinary reports that no app runs the workspace, by both sides.
+func (s Standing) ordinary(w ManagedSide) bool { return s.App == "" && s.Refusal == nil && w.App == "" }
+
+// CheckRenewal is Check for renewing an item kelso keeps at a service: it goes on while the workspace rests, since a scheduled
+// draft that isn't moved on posts by itself (37 Background work while suspended). It doesn't go by the refusal that Check would
+// show, because that one names a stop before it says that the sides disagree or that the workspace is gone.
+func (s Standing) CheckRenewal(w ManagedSide) *kelso.Error {
+	switch {
+	case s.ordinary(w):
+		return nil
+	case !s.agrees(w): // also when a side couldn't be read
+		return CheckUnavailable(nil)
+	case s.Refusal == nil || s.ComesBack:
+		return nil
+	}
+	return s.Refusal
+}
+
 // Check joins both sides (37 The order of the checks). revoked: the key the token depends on is retired. A refusal is told
 // only to a caller that proved the token is theirs.
 func (s Standing) Check(w ManagedSide) (revoked bool, refusal *kelso.Error) {
-	if s.App == "" && s.Refusal == nil && w.App == "" {
+	if s.ordinary(w) {
 		return false, nil
 	}
 	// A row lost on one side makes no ordinary workspace of a managed one, and after a restore of one side alone nothing it
 	// says of the other holds.
-	agree := s.App != "" && s.App == w.App && s.History != "" && s.History == w.History
+	agree := s.agrees(w)
 	switch {
 	case !agree && s.Refusal != nil && s.Refusal.Code == problem.AppStopped: // a stop that was read holds all the same
 		return false, s.Refusal

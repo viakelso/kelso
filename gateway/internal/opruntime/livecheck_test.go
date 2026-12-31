@@ -1,20 +1,27 @@
 package opruntime_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 
+	"viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/google"
 	mailc "viakelso.com/kelso/connectors/mail"
+	"viakelso.com/kelso/connectors/slack"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // TestLiveCheckRefusesAGrant: the live check is asked for each grant, so it can stop a run between two of them. Its
 // refusal keeps its code on every way to a service, also where op code or Describe makes something else of a failed
-// read, and nothing more is sent. A write that began before says that it broke off.
+// read, and nothing more is sent. A write that began before says that it broke off. The check gets the caller on each way:
+// their access and the number of stops it carries are what it compares.
 func TestLiveCheckRefusesAGrant(t *testing.T) {
 	type ran struct {
 		err       error
@@ -71,11 +78,41 @@ func TestLiveCheckRefusesAGrant(t *testing.T) {
 			res, err := e.runApproved(t, "mail.message.send", sendInput)
 			return ran{err, res.BrokenOff, len(e.router.Requests)}
 		}, false},
+		"raw request": {0, func(t *testing.T) ran {
+			e := newEnv(t)
+			_, err := e.rt.Run(t.Context(), core.RunRequest{Call: "call_1", DH: [32]byte{1},
+				Decision: core.Decision{Outcome: core.OutcomeAllow, Rules: []string{"r"}},
+				Descriptor: core.Descriptor{Workspace: "wsp_t", Principal: principal, Tier: core.TierHTTP,
+					Connection: core.ConnectionRef{ID: "con_gh", Label: "gh", Connector: "github", Scope: "shared"},
+					Op:         &core.OpRef{ID: "github.http.read", Version: 1, Kind: "read"}},
+				Raw: &core.RawRequest{Method: "GET", URL: "https://api.github.com/user", RH: make([]byte, 32), GrantOp: "http.raw", GrantKind: "read"}})
+			return ran{err: err, sent: len(e.router.Requests)}
+		}, false},
+		"tool of an MCP server": {0, func(t *testing.T) ran {
+			e := newEnv(t)
+			_, err := e.rt.Run(t.Context(), core.RunRequest{Call: "call_1", DH: [32]byte{1},
+				Decision: core.Decision{Outcome: core.OutcomeAllow, Rules: []string{"r"}},
+				Descriptor: core.Descriptor{Workspace: "wsp_t", Principal: principal, Tier: core.TierMCP,
+					Connection: core.ConnectionRef{ID: "con_gh", Label: "gh", Connector: "github", Scope: "shared"},
+					Op:         &core.OpRef{ID: "github.mcp.write", Version: 1, Kind: "write"},
+					MCP:        &core.MCPRef{Server: "github", Tool: "create_issue", Class: "write"}},
+				MCP: &core.MCPCall{Tool: "create_issue", Arguments: json.RawMessage(`{}`), TDH: make([]byte, 32), AH: make([]byte, 32)}})
+			return ran{err: err, sent: len(e.router.Requests)}
+		}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			refusing = &refusal{after: c.after, err: kelso.New(problem.AppStopped, "")}
+			signsFor = nil
 			t.Cleanup(func() { refusing = nil })
 			got := c.run(t)
+			if len(signsFor) == 0 {
+				t.Error("no signer was asked for")
+			}
+			for _, by := range signsFor {
+				if by.Scopes = principal.Scopes; !reflect.DeepEqual(by, principal) { // the ways need different scopes
+					t.Errorf("signed for %+v, not for the caller", by)
+				}
+			}
 			var ke *kelso.Error
 			if !errors.As(got.err, &ke) || ke.Code != problem.AppStopped ||
 				got.brokenOff != c.brokenOff || got.sent != c.after {
@@ -90,5 +127,61 @@ func TestLiveCheckRefusesAGrant(t *testing.T) {
 	_, err := newEnv(t).run(t, "github.repo.get", `{"owner":"acme","name":"api"}`)
 	if ke := (*kelso.Error)(nil); !errors.As(err, &ke) || ke.Code != problem.Internal {
 		t.Errorf("a signer fault: %v", err)
+	}
+}
+
+// A write whose answer never came stays an unknown outcome when the live check refuses the read that would clear it up: whoever
+// reads "stopped" or "try again" would make a second draft after the start.
+func TestALostWriteStaysUnknown(t *testing.T) {
+	mf, err := manifests.Get("slack", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Decode(mf.JSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const answered = `{"ok":false,"error":"internal_error"}`
+	for name, refused := range map[string]*kelso.Error{
+		"stopped":             kelso.New(problem.AppStopped, ""),
+		"stopped and started": kelso.New(problem.Conflict, core.StoppedSince),
+		"nobody can say":      core.CheckUnavailable(nil),
+	} {
+		for _, lost := range []bool{true, false} {
+			t.Run(name, func(t *testing.T) {
+				e := newCapEnv(t, slack.Connector(), m, func(_, path string) string {
+					if !strings.HasSuffix(path, "/chat.scheduleMessage") {
+						t.Errorf("sent %s", path)
+					}
+					return answered
+				})
+				if answer := e.router.Func; lost {
+					e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+						_, _ = answer(req)
+						return core.ExecResult{}, context.DeadlineExceeded
+					}
+				}
+				refusing = &refusal{after: 1, err: refused}
+				t.Cleanup(func() { refusing = nil })
+				def, op, err := e.cat.Resolve(t.Context(), principal, e.conn, "slack.draft.create", 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				in := json.RawMessage(`{"channel":"C0KELSOGEN","text":"hi"}`)
+				d, _, err := e.rt.Describe(t.Context(), principal, def, op, in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res, err := e.rt.Run(t.Context(), core.RunRequest{Call: "call_1", Descriptor: d, Def: def, Op: op, Input: in, DH: [32]byte{1},
+					Decision: core.Decision{Outcome: core.OutcomeAllow, Rules: []string{"r"}}})
+				if len(res.Grants) != 1 {
+					t.Fatalf("%d grants, %v", len(res.Grants), err)
+				}
+				var ke *kelso.Error
+				if !errors.As(err, &ke) || (ke.Code == problem.UnknownOutcome) != lost || lost && ke.RetryAfter != 0 || res.BrokenOff == lost {
+					t.Fatalf("answer lost %v: %v, broken off %v", lost, err, res.BrokenOff)
+				}
+			})
+		}
 	}
 }

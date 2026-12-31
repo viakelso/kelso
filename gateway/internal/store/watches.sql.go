@@ -1691,6 +1691,33 @@ func (q *Queries) WatchesForReevaluation(ctx context.Context, arg WatchesForReev
 	return items, nil
 }
 
+const watchesFromBeforeAStop = `-- name: WatchesFromBeforeAStop :many
+SELECT id FROM watches
+WHERE workspace_id = $1 AND status = 'active' AND managed_epoch < $2
+ORDER BY id LIMIT 5000
+`
+
+// Active watches made or last resumed under an older number of stops than @epoch.
+func (q *Queries) WatchesFromBeforeAStop(ctx context.Context, workspaceID string, epoch int64) ([]string, error) {
+	rows, err := q.db.Query(ctx, watchesFromBeforeAStop, workspaceID, epoch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const watchesOfChain = `-- name: WatchesOfChain :many
 SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch FROM watches
 WHERE workspace_id = $1 AND root_principal_id = $2 AND ($3::text = '' OR client = $3::text)

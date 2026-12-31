@@ -2,11 +2,18 @@ package events
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/pipeline"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
 )
 
 // What the broker still sends while the workspace may not be used is taken from it and queued for nobody. When kelso can't
@@ -53,6 +60,185 @@ func TestStopWhileABatchIsScreened(t *testing.T) {
 	}
 }
 
+// A stop, a start and a resume of the same watch while a batch is screened: the watch goes on, but what was screened before the
+// stop isn't delivered under the resume. Its subscription is told of a gap, once also when the broker sends the batch again.
+func TestResumeWhileABatchIsScreened(t *testing.T) {
+	f := newFed(t)
+	now := f.p
+	var held int64
+	f.mayUse = func(context.Context, core.WorkspaceID) (bool, error) { return true, nil }
+	rec := &sourceScreener{Screener: f.intake.cfg.Screen}
+	f.intake.cfg.Screen = screenerFunc(func(ctx context.Context, pr core.Principal, session core.SessionRef, def core.OpDef,
+		items json.RawMessage, opts pipeline.ScreenOpts) (pipeline.Screened, error) {
+		if f.stops == held { // once: stopped, started and resumed
+			f.stops++
+			now.ManagedEpoch = f.stops
+			if _, err := f.watches.Resume(f.ctx, now, f.wt.ID); err != nil {
+				t.Error(err)
+			}
+		}
+		return rec.ScreenItems(ctx, pr, session, def, items, opts)
+	})
+	b := batch(f.wt.Source, 1, 1, false, page(issue(1, "2026-12-06T09:01:00Z", "", nil)))
+	f.send(b)
+	f.send(b)
+	kinds := func() (out []string) {
+		for _, e := range f.readRaw(now, f.sub) {
+			if kind, _ := e["type"].(string); strings.HasPrefix(kind, "issue.") || kind == TypeGap {
+				out = append(out, kind)
+			}
+		}
+		return out
+	}
+	if got := kinds(); !slices.Equal(got, []string{TypeGap}) {
+		t.Fatalf("queued %v", got)
+	}
+	// The look-up of an author's rights carries the number the batch began under, not the new one.
+	if len(rec.srcs) == 0 || rec.srcs[0].ManagedEpoch != held {
+		t.Fatalf("screened for %+v", rec.srcs)
+	}
+	f.send(batch(f.wt.Source, 1, 2, false, page(issue(2, "2026-12-06T09:02:00Z", "", nil))))
+	if got := kinds(); !slices.Contains(got, "issue.updated") {
+		t.Fatalf("the next batch: %v", got)
+	}
+	if n := len(rec.srcs); rec.srcs[n-1].ManagedEpoch != f.stops {
+		t.Fatalf("the next batch was screened for %+v", rec.srcs[n-1])
+	}
+}
+
+// A batch that came during a stop and is done after the start and a resume wasn't screened for that watch: a gap too.
+func TestResumeWhileABatchOfAStopIsTaken(t *testing.T) {
+	f := newFed(t)
+	f.stops++
+	now, asked := f.p, 0
+	now.ManagedEpoch = f.stops
+	f.mayUse = func(context.Context, core.WorkspaceID) (bool, error) {
+		if asked++; asked == 1 {
+			return false, nil
+		}
+		return true, nil
+	}
+	if _, err := f.watches.Resume(f.ctx, now, f.wt.ID); err != nil {
+		t.Fatal(err)
+	}
+	asked = 0
+	f.send(batch(f.wt.Source, 1, 1, false, page(issue(1, "2026-12-06T09:01:00Z", "", nil))))
+	var got []string
+	for _, e := range f.readRaw(now, f.sub) {
+		kind, _ := e["type"].(string)
+		got = append(got, kind)
+	}
+	if !slices.Contains(got, TypeGap) || slices.Contains(got, "issue.updated") {
+		t.Fatalf("queued %v", got)
+	}
+}
+
+// screenerFunc is a Screener of one function.
+type screenerFunc func(ctx context.Context, pr core.Principal, session core.SessionRef, def core.OpDef, items json.RawMessage,
+	opts pipeline.ScreenOpts) (pipeline.Screened, error)
+
+func (f screenerFunc) ScreenItems(ctx context.Context, pr core.Principal, session core.SessionRef, def core.OpDef,
+	items json.RawMessage, opts pipeline.ScreenOpts) (pipeline.Screened, error) {
+	return f(ctx, pr, session, def, items, opts)
+}
+
+// A watch from before a stop is paused in the next round, though neither the policy nor anything else of it changed: its
+// owner is told, it shows, and it lets go of its source. The evaluation of a new policy doesn't get to blame the policy. One
+// that nobody can judge stays as it is until somebody can.
+func TestWatchesFromBeforeAStopArePaused(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	w.activate(1)
+	w.denyUnder()
+	old, resumed := w.mustCreate(p, sub, project42, "issue.updated"), w.mustCreate(p, sub, map[string]any{"project": 7}, "issue.updated")
+	w.sync()
+	w.stops++
+	now := p
+	now.ManagedEpoch = w.stops
+	if _, err := w.watches.Resume(w.ctx, now, resumed.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.denyUnder(w.activate(2))
+	w.mayUse = func(context.Context, core.WorkspaceID) (bool, error) { return false, errors.New("no answer") }
+	if _, err := w.watches.Enforce(w.ctx, w.wsp); err == nil {
+		t.Error("a check that couldn't be made is nobody's news")
+	}
+	if st, _ := w.status(now, old.ID); st != core.WatchActive {
+		t.Fatalf("paused without an answer: %s", st)
+	}
+	w.mayUse = func(context.Context, core.WorkspaceID) (bool, error) { return false, nil } // already while the stop lasts
+	w.round()
+	if st, why := w.status(now, old.ID); st != core.WatchPaused || why != core.PauseStopped {
+		t.Fatalf("%s %s", st, why)
+	}
+	if st, why := w.status(now, resumed.ID); why == core.PauseStopped {
+		t.Fatalf("the resumed one: %s %s", st, why)
+	}
+	if src := w.source(old.Source); src.Status != "removed" {
+		t.Fatalf("its source is %s", src.Status)
+	}
+	told := false
+	for _, e := range w.readRaw(now, sub) {
+		b, _ := json.Marshal(e)
+		told = told || e["type"] == "watch.paused" && strings.Contains(string(b), string(old.ID)) && strings.Contains(string(b), `"stopped"`)
+	}
+	if !told {
+		t.Error("nobody was told")
+	}
+}
+
+// The principal of a watch outside a request carries the number of stops of its row, and its source is proposed to a broker
+// only for a watch from after the last stop.
+func TestOldWatchesProposeNoSource(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	w.stops = 3
+	p.ManagedEpoch = 3
+	wt := w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")
+	w.q(func(q *store.Queries) error {
+		rows, err := q.WatchGet(w.ctx, string(w.wsp), string(wt.ID))
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("%d rows, %v", len(rows), err)
+		}
+		if by, err := ownerPrincipal(rows[0]); err != nil || by.ManagedEpoch != 3 {
+			t.Errorf("acts under %d: %v", by.ManagedEpoch, err)
+		}
+		return nil
+	})
+	w.sources.Wait()
+	w.stops = 4
+	w.q(func(q *store.Queries) error { // the brokers are to be told of it again
+		return q.SourceSetCadence(w.ctx, store.SourceSetCadenceParams{CapS: 60, MinS: 30, MaxS: 55, Now: w.clock.Now(),
+			WorkspaceID: string(w.wsp), ID: string(wt.Source)})
+	})
+	before := len(w.tunnel.proposals())
+	if _, err := w.sources.Sync(w.ctx, w.wsp); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(w.tunnel.proposals()) - before; n != 0 {
+		t.Fatalf("%d proposals for a watch from before the stop", n)
+	}
+	w.stops = 3
+	if _, err := w.sources.Sync(w.ctx, w.wsp); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(w.tunnel.proposals()) - before; n != 1 {
+		t.Fatalf("%d proposals for a watch from after it", n)
+	}
+}
+
+// A live check that can't be made while a watch is evaluated says nothing about the policy: the watch stays, and is evaluated
+// again.
+func TestUnavailableCheckIsNoRefusalOfAWatch(t *testing.T) {
+	for code, internal := range map[problem.Code]bool{problem.CheckUnavailable: true, problem.Internal: true,
+		problem.AppStopped: false, problem.NotFound: false} {
+		if err := internalOnly(kelso.New(code, "")); (err != nil) != internal {
+			t.Errorf("%s: %v", code, err)
+		}
+	}
+}
+
 // After a stop and a start a watch from before gets nothing and holds no source, also when both lay between two rounds,
 // until somebody resumes it. Neither a change of the watch nor a new policy takes it up again.
 func TestWatchesFromBeforeAStop(t *testing.T) {
@@ -94,7 +280,15 @@ func TestWatchesFromBeforeAStop(t *testing.T) {
 	asked := func() int {
 		w.tunnel.mu.Lock()
 		defer w.tunnel.mu.Unlock()
-		return len(w.tunnel.Proposals) + len(w.tunnel.Renewals)
+		n := len(w.tunnel.Renewals)
+		for _, c := range w.tunnel.Proposals {
+			if rec, err := brokerlocal.DecodeSource(c.GetObject()); err != nil {
+				t.Error(err)
+			} else if !rec.Removal() {
+				n++
+			}
+		}
+		return n
 	}
 	if got := send(); len(got) != 0 {
 		t.Fatalf("queued after the start: %v", got)
@@ -114,6 +308,9 @@ func TestWatchesFromBeforeAStop(t *testing.T) {
 	}
 	if st, _ := w.status(now, paused.ID); st != core.WatchPaused {
 		t.Fatalf("a policy took up a watch from before the stop: %s", st)
+	}
+	if st, why := w.status(now, active.ID); st != core.WatchPaused || why != core.PauseStopped {
+		t.Fatalf("the active one: %s %s", st, why)
 	}
 	if n := asked(); n != before {
 		t.Fatalf("%d messages about sources nobody resumed", n-before)

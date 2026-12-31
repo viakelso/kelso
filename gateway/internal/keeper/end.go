@@ -138,9 +138,9 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 	if err != nil {
 		return out, err
 	}
-	// Without MayUse nothing is asked of a service: the items wait, and what can't be ended anyway is still given up, so that
+	// Without InUse nothing is asked of a service: the items wait, and what can't be ended anyway is still given up, so that
 	// the broker needn't wait for it.
-	may, err := k.cfg.MayUse.Allows(ctx, wsp)
+	epoch, may, err := k.cfg.InUse.Now(ctx, wsp)
 	if err != nil {
 		k.cfg.Log.Warn("keeper: whether the workspace may be used", "err", err.Error())
 	}
@@ -211,7 +211,9 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 			}
 			it.NextTry = until
 			tried++
-			res, err := k.endOne(run, pipeline.Renewal{Principal: keeperPrincipal(wsp, it), Connection: con, Op: it.Op,
+			by := keeperPrincipal(wsp, it)
+			by.ManagedEpoch = epoch
+			res, err := k.endOne(run, pipeline.Renewal{Principal: by, Connection: con, Op: it.Op,
 				Item: it.Item, Input: it.Input, Chain: it.Chain, Family: it.FamilyID})
 			switch {
 			case err == nil && res.Released != "":
@@ -329,6 +331,12 @@ func endFailure(err error, timedOut bool) (code string, again, every bool) {
 		}
 	}
 	switch c {
+	case problem.AppStopped, problem.WorkspaceSuspended, problem.WorkspaceDeleting, problem.CheckUnavailable:
+		return string(c), true, true // it waits until the workspace may be used again
+	case problem.Conflict:
+		if ke != nil && ke.Detail == core.StoppedSince {
+			return string(c), true, true
+		}
 	case problem.BrokerUnavailable, problem.BrokerStoreUnavailable, problem.RateLimited, problem.LimitExceeded:
 		return string(c), true, true
 	case problem.Transient, problem.UpstreamError, problem.UnknownOutcome, problem.Internal:
@@ -389,7 +397,7 @@ func endedFields(con core.ConnectionID, ended int, given []Given) map[string]any
 // each of them, and drops those they all have heard of; the others are tried again later. While the workspace may not be used
 // they wait.
 func (k *Keeper) tellGiven(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) error {
-	if may, err := k.cfg.MayUse.Allows(ctx, wsp); !may {
+	if _, may, err := k.cfg.InUse.Now(ctx, wsp); !may {
 		return err
 	}
 	rows, err := k.cfg.Items.Of(ctx, wsp, []core.ConnectionID{con})

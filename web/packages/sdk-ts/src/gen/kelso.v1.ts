@@ -6616,10 +6616,10 @@ export interface components {
             /** @enum {string} */
             status: "active" | "paused";
             /**
-             * @description Why it is paused (a code, never values).
+             * @description Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
              * @enum {string}
              */
-            paused_reason?: "user" | "policy" | "revoked" | "connection" | "membership" | "source_failing" | "consent";
+            paused_reason?: "user" | "policy" | "revoked" | "connection" | "membership" | "source_failing" | "consent" | "stopped";
             /** @enum {string} */
             source_status?: "active" | "degraded" | "failing" | "pending";
             /** @description The effective latency cap of the watch. */

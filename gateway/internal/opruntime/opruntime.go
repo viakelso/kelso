@@ -404,9 +404,12 @@ func (r *Runtime) run(ctx context.Context, call core.RunRequest) (core.RunResult
 	if err != nil {
 		var failed error
 		if f := rc.rd.failure(); f != nil && f.final != nil {
-			failed = f.final // whatever op code made of the refused read: broker_upgrade_needed, policy_denied
+			failed = rc.afterLoss(f.final, err) // whatever op code made of the refused read: broker_upgrade_needed, policy_denied
 		} else {
 			failed = rc.unconfirmed(ErrorFor(rc.uploadRefusal(err)))
+			if rc.liveRefused() {
+				failed = rc.afterLoss(failed, err)
+			}
 		}
 		if !kit.IsNotDone(err) {
 			res.BrokenOff, failed = rc.brokenOff(failed), rc.withoutWait(failed)
@@ -551,6 +554,8 @@ type runCtx struct {
 	wrote      bool                  // the service answered a write of the run's own and didn't refuse it (brokenOff)
 	earlier    bool                  // the last answer came after one that set wrote (withoutWait)
 	stopped    bool                  // after that, a request of the run's own failed without the service's answer (brokenOff)
+	lost       bool                  // nobody knows what a request of the run's own did: its answer never came (afterLoss)
+	unsigned   bool                  // the live check refused a grant for a request of the run's own (afterLoss)
 }
 
 // requestCap is the most requests this run may send (kit.RequestCap): MaxRequests, or an upload's declared writes
@@ -1081,7 +1086,13 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 	}
 	signed, err := grant.Sign(c, c.signer, g)
 	if err != nil {
-		return nil, nil, notSigned(err)
+		ke := notSigned(err)
+		if ke.Code != problem.Internal {
+			c.mu.Lock()
+			c.unsigned = true
+			c.mu.Unlock()
+		}
+		return nil, nil, ke
 	}
 	c.openGrant(1)
 	return signed, gid, nil

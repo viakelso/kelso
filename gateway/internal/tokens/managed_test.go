@@ -28,6 +28,7 @@ type managedEnv struct {
 	reg     *managed.Registry
 	live    *managed.Standings
 	gap     *between // runs something while a grant has no transaction open
+	mid     *halfway
 	app     core.AppID
 	history string
 	user    ids.UserID
@@ -40,6 +41,21 @@ type managedEnv struct {
 	ap      core.Principal
 }
 
+// halfway runs then once after the identity side of a live check was read, before the workspace's.
+type halfway struct {
+	core.ManagedStandings
+	then func()
+}
+
+func (h *halfway) Standing(ctx context.Context, wsp core.WorkspaceID) core.Standing {
+	st := h.ManagedStandings.Standing(ctx, wsp)
+	if then := h.then; then != nil {
+		h.then = nil
+		then()
+	}
+	return st
+}
+
 func setupManaged(t *testing.T, mod ...func(*tokens.Config)) *managedEnv {
 	t.Helper()
 	m := &managedEnv{gap: &between{}}
@@ -50,7 +66,8 @@ func setupManaged(t *testing.T, mod ...func(*tokens.Config)) *managedEnv {
 			t.Fatal(err)
 		}
 		m.gap.Identity = d.Locators.(*store.Identity)
-		m.live, d.Managed, d.Locators = s, s, m.gap
+		m.mid = &halfway{ManagedStandings: s}
+		m.live, d.Managed, d.Locators = s, m.mid, m.gap
 	}, mod...)
 	var err error
 	if m.reg, err = managed.New(managed.Config{Identity: m.idn, Home: core.WorkspaceID(ids.New(ids.PrefixWorkspace)),
@@ -280,7 +297,7 @@ func TestStopAndStartOfAManagingApp(t *testing.T) {
 		t.Fatalf("a stream begun after the start: %v", err)
 	}
 	// A run that began before the stop signs nothing more, one begun after the start does.
-	if err := m.svc.MaySign(m.ctx, m.p); code(err) != problem.Conflict || !strings.Contains(err.Error(), tokens.CodeStopped) {
+	if err := m.svc.MaySign(m.ctx, m.p); code(err) != problem.Conflict || !strings.Contains(err.Error(), core.StoppedSince) {
 		t.Fatalf("a run from before the stop, after the start: %v", err)
 	}
 	if err := m.svc.MaySign(m.ctx, now); err != nil {
@@ -298,46 +315,104 @@ func TestStopAndStartOfAManagingApp(t *testing.T) {
 	}
 }
 
-// A renewal of a scheduled draft is signed while the workspace rests, whoever asked for the draft, and not where it ends for
-// good or nobody can tell. The exception is the renewal's alone.
-func TestRenewalsAreSignedWhileAWorkspaceRests(t *testing.T) {
+// A signature whose check has begun when a stop commits counts as made before it, also when the start follows at once. The next
+// one of the same run is refused. Work of kelso's own has no token, and the number of stops it began under holds for it too.
+func TestAStopWithinOneCheck(t *testing.T) {
+	m := setupManaged(t)
+	own := core.Principal{Workspace: m.wsp, ID: core.PrincipalID(m.user), Chain: core.Chain{IDs: []core.PrincipalID{core.PrincipalID(m.user)}},
+		ManagedEpoch: m.p.ManagedEpoch}
+	for name, p := range map[string]core.Principal{"a token's": m.p, "kelso's own": own} {
+		p.ManagedEpoch = m.live.Standing(m.ctx, m.wsp).Epoch
+		m.mid.then = func() {
+			if _, err := m.reg.Stop(m.ctx, m.app); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.reg.Start(m.ctx, m.app); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := m.svc.MaySign(m.ctx, p); err != nil {
+			t.Errorf("%s run, the signature in progress: %v", name, err)
+		}
+		if err := m.svc.MaySign(m.ctx, p); code(err) != problem.Conflict || !strings.Contains(err.Error(), core.StoppedSince) {
+			t.Errorf("%s run, the next signature: %v", name, err)
+		}
+	}
+}
+
+// A renewal of a scheduled draft goes on while the workspace rests, whoever asked for the draft, and not where it ends for good
+// or the two sides disagree. A stop hides neither: the keeper and the signer go by the same rule in every combination, and the
+// exception is the renewal's alone.
+func TestRenewalsWhileAWorkspaceRests(t *testing.T) {
 	m := setupManaged(t)
 	renewal := core.WithRenewal(m.ctx)
-	for _, c := range []struct {
-		name, set string
-		want      problem.Code
-	}{
-		{"suspended by the app", `suspended_by_app = true`, ""},
-		{"suspended by the operator", `suspended_by_operator = true`, ""},
-		{"deleting", `state = 'deleting', deleted_by = 'by_app', restorable_until = '2200-01-01'`, ""},
-		{"deleting for good", `state = 'deleting', deleted_by = 'by_app', restorable_until = '2000-01-01'`, problem.WorkspaceDeleting},
-		{"deleted", `state = 'deleted', deleted_by = 'by_app', external_id = NULL`, problem.WorkspaceDeleted},
-		{"creating", `state = 'creating'`, problem.WorkspaceCreating},
-	} {
-		storetest.SetManaged(t, m.db, string(m.wsp), c.set)
-		if err := m.svc.MaySign(renewal, m.p); code(err) != c.want {
-			t.Errorf("%s: %v", c.name, err)
+	set := func(s string) func() func() {
+		return func() func() {
+			storetest.SetManaged(t, m.db, string(m.wsp), s)
+			return func() {
+				storetest.SetManaged(t, m.db, string(m.wsp), `state = 'active', external_id = 'customer', deleted_by = NULL, restorable_until = NULL,
+					suspended_by_app = false, suspended_by_operator = false`)
+			}
 		}
-		if err := m.svc.MaySign(m.ctx, m.p); err == nil {
-			t.Errorf("%s: a call was signed", c.name)
+	}
+	lose := func(identity bool) func() func() {
+		return func() func() { return storetest.LoseManager(t, m.db, string(m.wsp), identity) }
+	}
+	restore := func(sides ...bool) func() func() {
+		return func() func() {
+			for _, identity := range sides {
+				storetest.SetHistory(t, m.db, identity, "hst_other")
+			}
+			return func() {
+				for _, identity := range sides {
+					storetest.SetHistory(t, m.db, identity, m.history)
+				}
+			}
 		}
-		storetest.SetManaged(t, m.db, string(m.wsp), `state = 'active', external_id = 'customer', deleted_by = NULL, restorable_until = NULL,
-			suspended_by_app = false, suspended_by_operator = false`)
 	}
-	undo := storetest.LoseManager(t, m.db, string(m.wsp), false)
-	if err := m.svc.MaySign(renewal, m.p); code(err) != problem.CheckUnavailable {
-		t.Errorf("one side lost it: %v", err)
+	const goesOn, ends = true, false
+	for _, stopped := range []bool{false, true} {
+		if stopped {
+			if _, err := m.reg.Stop(m.ctx, m.app); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, c := range []struct {
+			name  string
+			begin func() (undo func())
+			want  bool
+		}{
+			{"in use", func() func() { return func() {} }, goesOn},
+			{"suspended by the app", set(`suspended_by_app = true`), goesOn},
+			{"suspended by the operator", set(`suspended_by_operator = true`), goesOn},
+			{"deleting", set(`state = 'deleting', deleted_by = 'by_app', restorable_until = '2200-01-01'`), goesOn},
+			{"deleting for good", set(`state = 'deleting', deleted_by = 'by_app', restorable_until = '2000-01-01'`), ends},
+			{"deleting without grace", set(`state = 'deleting', deleted_by = 'by_app'`), ends},
+			{"deleted", set(`state = 'deleted', deleted_by = 'by_app', external_id = NULL`), ends},
+			{"creating", set(`state = 'creating'`), ends},
+			{"unknown to the workspace", lose(false), ends},
+			{"unknown to the identity side", lose(true), ends},
+			{"the workspace side restored", restore(false), ends},
+			{"the identity side restored", restore(true), ends},
+			{"both restored under the gateway", restore(false, true), ends},
+			{"the person disabled", func() func() { m.status("disabled"); return func() { m.status("active") } }, goesOn},
+		} {
+			undo := c.begin()
+			err := m.svc.MaySign(renewal, m.p)
+			if keeps, _ := m.live.MayKeep(m.ctx, m.wsp); keeps != c.want || (err == nil) != c.want {
+				t.Errorf("stopped %v, %s: the keeper renews %v, the signer says %v; want %v", stopped, c.name, keeps, err, c.want)
+			}
+			if err := m.svc.MaySign(m.ctx, m.p); err == nil && (stopped || c.name != "in use") {
+				t.Errorf("stopped %v, %s: a call was signed", stopped, c.name)
+			}
+			undo()
+		}
 	}
-	undo()
-	m.status("disabled")
 	if _, err := m.reg.RetireKey(m.ctx, m.app, "act-1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.reg.Stop(m.ctx, m.app); err != nil {
-		t.Fatal(err)
-	}
 	if err := m.svc.MaySign(renewal, m.p); err != nil {
-		t.Errorf("stopped, the key retired, the person disabled: %v", err)
+		t.Errorf("stopped, the key retired: %v", err)
 	}
 	if _, err := m.reg.Start(m.ctx, m.app); err != nil {
 		t.Fatal(err)

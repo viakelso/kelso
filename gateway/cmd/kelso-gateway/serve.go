@@ -785,7 +785,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	screenReads, g.calls = pl, pl
 	if g.keeper, err = keeper.New(keeper.Config{Items: keeper.Store{Tx: st.WithWorkspace}, Renewer: pl,
-		Lineage: g.tokens, Notifier: g.notify, Clock: clock, Log: log, MayUse: g.mayUse, MayKeep: g.live.MayKeep,
+		Lineage: g.tokens, Notifier: g.notify, Clock: clock, Log: log, InUse: inUse, MayKeep: g.live.MayKeep,
 		Reachable: func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) keeper.Reach {
 			if _, err := hub.Pick(ctx, wsp, con); err == nil {
 				return keeper.Here

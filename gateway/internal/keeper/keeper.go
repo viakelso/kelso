@@ -129,8 +129,10 @@ type Config struct {
 	Clock    core.Clock   // default: the system clock
 	Log      *slog.Logger // optional
 	Batch    int          // items a pass takes at most; 0: DefaultBatch
-	MayUse   core.MayUse  // whether the services may be asked and people told; brokers are told of stops whatever it says
-	// MayKeep says whether items are renewed. It holds longer than MayUse: a draft that is no longer moved on posts by itself.
+	// InUse says whether the services may be asked and people told, and the number of stops the deletions begin under. Brokers
+	// are told of stops whatever it says.
+	InUse core.InUse
+	// MayKeep says whether items are renewed. It holds longer than InUse: a draft that is no longer moved on posts by itself.
 	MayKeep core.MayUse
 	// Reachable, optional, says whether the broker holding a connection is there to end its items.
 	Reachable func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) Reach
@@ -153,8 +155,8 @@ type Keeper struct {
 
 // New checks cfg and returns a Keeper.
 func New(cfg Config) (*Keeper, error) {
-	if cfg.Items == nil || cfg.Renewer == nil || cfg.Lineage == nil || cfg.MayUse == nil || cfg.MayKeep == nil {
-		return nil, errors.New("keeper: Items, Renewer, Lineage, MayUse and MayKeep are required")
+	if cfg.Items == nil || cfg.Renewer == nil || cfg.Lineage == nil || cfg.InUse == nil || cfg.MayKeep == nil {
+		return nil, errors.New("keeper: Items, Renewer, Lineage, InUse and MayKeep are required")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
@@ -176,7 +178,7 @@ func (k *Keeper) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	if keep, err := k.cfg.MayKeep.Allows(ctx, wsp); !keep {
 		return 0, err
 	}
-	inUse, err := k.cfg.MayUse.Allows(ctx, wsp)
+	_, inUse, err := k.cfg.InUse.Now(ctx, wsp)
 	if err != nil {
 		return 0, err
 	}
@@ -204,17 +206,27 @@ func (k *Keeper) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 }
 
 // renew runs one renewal and records its outcome; true when it renewed the item. In a workspace that isn't in use nobody is
-// told of a failure, and nobody there could act on it: the host's log says until when the item can still be moved on.
+// told of a failure or a release, and nobody there could act on it: the host's log says when the item acts.
 func (k *Keeper) renew(ctx context.Context, wsp core.WorkspaceID, it store.KeptItem, inUse bool) bool {
 	rn := pipeline.Renewal{Principal: k.principal(ctx, wsp, it), Connection: core.ConnectionID(it.ConnectionID),
 		Op: it.Op, Item: it.Item, Input: it.Input, Chain: it.Chain, Family: it.FamilyID}
 	rctx, cancel := context.WithTimeout(ctx, renewWithin)
 	res, err := k.cfg.Renewer.Renew(rctx, rn)
 	cancel()
+	actsAt := "unknown"
+	if it.ActsAt != nil {
+		actsAt = it.ActsAt.UTC().Format(time.RFC3339)
+	}
 	switch {
 	case err == nil && res.Released != "":
 		// The service says it is no longer kelso's to keep (a draft rescheduled to post sooner): the pipeline
 		// dropped it; its owner is told once, as it now ends by itself at its own time.
+		if !inUse {
+			// acts_at is what kelso recorded: it was moved to an earlier time.
+			k.cfg.Log.Warn("keeper: kept item released, and nobody was told", "workspace", string(wsp), "in_use", inUse,
+				"connection", it.ConnectionID, "op", it.Op, "item", it.Item, "acts_at", actsAt)
+			return false
+		}
 		k.cfg.Log.Info("keeper: kept item released", "connection", it.ConnectionID, "op", it.Op, "item", it.Item)
 		k.notify(ctx, wsp, it, core.KeepNotice{Connection: core.ConnectionID(it.ConnectionID), Op: it.Op, Item: it.Item,
 			Since: it.RenewAt, Released: true})
@@ -238,10 +250,7 @@ func (k *Keeper) renew(ctx context.Context, wsp core.WorkspaceID, it store.KeptI
 		k.notify(ctx, wsp, it, core.KeepNotice{Connection: core.ConnectionID(it.ConnectionID), Op: it.Op, Item: it.Item,
 			Since: it.RenewAt, Code: code, Attempts: int(it.Attempts) + 1})
 	}
-	level, actsAt := slog.LevelWarn, "unknown"
-	if it.ActsAt != nil {
-		actsAt = it.ActsAt.UTC().Format(time.RFC3339)
-	}
+	level := slog.LevelWarn
 	if !inUse {
 		level = slog.LevelError
 	}

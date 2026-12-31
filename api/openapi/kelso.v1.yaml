@@ -9613,8 +9613,10 @@ components:
         status: { type: string, enum: [active, paused] }
         paused_reason:
           type: string
-          description: Why it is paused (a code, never values).
-          enum: [user, policy, revoked, connection, membership, source_failing, consent]
+          description: >-
+            Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended
+            since the watch was made or last resumed; it goes on only when it is resumed.
+          enum: [user, policy, revoked, connection, membership, source_failing, consent, stopped]
         source_status: { type: string, enum: [active, degraded, failing, pending] }
         cap_s: { type: integer, description: The effective latency cap of the watch. }
         max_latency_s:
