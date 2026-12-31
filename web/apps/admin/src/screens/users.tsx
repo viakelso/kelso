@@ -229,9 +229,9 @@ function TwoPerson() {
   const s = useLoad(() => api.getTeamSettings(), [api]);
   const [held, setHeld] = useState<Approval | undefined>();
   const on = s.data?.two_person === "on";
-  const change = useAction(async () => {
+  const undecided = s.data?.two_person_undecided === true;
+  const change = useAction(async (next: "on" | "off") => {
     setHeld(undefined);
-    const next = on ? "off" : "on";
     // Turning the rule on narrows and needs no step-up; turning it off widens.
     const r = await api.putTeamSettings({ two_person: next }, next === "off" ? stepUp({ title: "Change the team settings", lines: [{ label: "Two-person rule", value: "off" }] }) : undefined);
     const h = heldOf(r);
@@ -244,14 +244,14 @@ function TwoPerson() {
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="flex min-w-0 flex-col gap-1">
             <CardTitle className="flex items-center gap-2">
-              Two-person rule {s.data ? <Badge variant={on ? "secondary" : "warning"}>{on ? "On" : "Off"}</Badge> : null}
+              Two-person rule {s.data ? <Badge variant={on ? "secondary" : "outline"}>{undecided ? "Not decided" : on ? "On" : "Off"}</Badge> : null}
             </CardTitle>
             <CardDescription>
-              While it is on, a change that gives more power waits for a second owner or admin: making someone an admin or an owner, a looser policy or permission setting, raising an approval limit, or turning the rule off. On by default once the workspace has two owners or admins.
+              While it is on, a change that gives more power waits for a second owner or admin: making someone an admin or an owner, a looser policy or permission setting, raising an approval limit, or turning the rule off. It holds only if somebody turns it on.
             </CardDescription>
           </div>
-          {s.data ? (
-            <Button variant="outline" size="sm" disabled={change.busy} onClick={() => void change.run()}>
+          {s.data && !undecided ? (
+            <Button variant="outline" size="sm" disabled={change.busy} onClick={() => void change.run(on ? "off" : "on")}>
               {on ? "Turn off…" : "Turn on"}
             </Button>
           ) : null}
@@ -260,6 +260,19 @@ function TwoPerson() {
       {s.loading && !s.data ? (
         <CardContent>
           <Loading what="the team settings" />
+        </CardContent>
+      ) : null}
+      {undecided ? (
+        <CardContent className="flex flex-col gap-3" data-testid="two-person-question">
+          <p className="text-sm">This workspace now has more than one owner or admin. Should a change that gives more power wait until another of them agrees? Until somebody decides, each can make it alone.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" disabled={change.busy} onClick={() => void change.run("on")}>
+              Yes, ask another one
+            </Button>
+            <Button variant="outline" size="sm" disabled={change.busy} onClick={() => void change.run("off")}>
+              No, each decides alone…
+            </Button>
+          </div>
         </CardContent>
       ) : null}
       {held || change.error || s.error ? (

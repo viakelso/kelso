@@ -601,7 +601,7 @@ func (g *Gateway) PutTeamSettings(_ context.Context, req gen.PutTeamSettingsRequ
 		return gen.PutTeamSettings202JSONResponse(g.heldApproval("kelso.settings.team@1", "Change the team settings")), nil
 	}
 	if req.Body.TwoPerson != nil {
-		g.Team.Team.TwoPerson = req.Body.TwoPerson
+		g.Team.Team.TwoPerson, g.Team.Team.TwoPersonUndecided = req.Body.TwoPerson, nil
 	} else {
 		g.Team.Team.InviteTtl = req.Body.InviteTtl
 	}

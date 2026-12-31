@@ -8904,11 +8904,14 @@ type TeamSettings struct {
 	// InviteTtlDefault The invite lifetime when the workspace sets none, in seconds (7 days).
 	InviteTtlDefault *int `json:"invite_ttl_default,omitempty"`
 
-	// TwoPerson Widening changes need a second owner or admin; on by default once the workspace has two admins.
+	// TwoPerson Widening changes need a second owner or admin. Off until somebody turns it on.
 	TwoPerson *TeamSettingsTwoPerson `json:"two_person,omitempty"`
+
+	// TwoPersonUndecided True while the workspace has two owners or admins and nobody has chosen whether two_person holds: it is off, and the admin asks. Setting two_person, to either value, answers it.
+	TwoPersonUndecided *bool `json:"two_person_undecided,omitempty"`
 }
 
-// TeamSettingsTwoPerson Widening changes need a second owner or admin; on by default once the workspace has two admins.
+// TeamSettingsTwoPerson Widening changes need a second owner or admin. Off until somebody turns it on.
 type TeamSettingsTwoPerson string
 
 // TeamUser defines model for TeamUser.

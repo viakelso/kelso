@@ -10260,7 +10260,13 @@ components:
         two_person:
           type: string
           enum: ["on", "off"]
-          description: Widening changes need a second owner or admin; on by default once the workspace has two admins.
+          description: Widening changes need a second owner or admin. Off until somebody turns it on.
+        two_person_undecided:
+          type: boolean
+          readOnly: true
+          description: >-
+            True while the workspace has two owners or admins and nobody has chosen whether two_person holds: it is off,
+            and the admin asks. Setting two_person, to either value, answers it.
         invite_ttl:
           type: integer
           format: int32

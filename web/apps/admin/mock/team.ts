@@ -85,7 +85,7 @@ export class TeamWorld {
   members = new Map<string, S["ConnectionMembers"]>();
   policies = new Map<string, { entry: S["PersonalPolicy"]; version: number }>();
   offers = new Set<string>();
-  /** The two-person rule as stored; unset means on from two active owners or admins. */
+  /** The two-person rule as stored; unset means off, and undecided from two active owners or admins. */
   twoPerson: "on" | "off" | undefined;
   /** The workspace's invite lifetime in seconds, undefined for the default. */
   inviteTtl: number | undefined;
@@ -111,7 +111,7 @@ export class TeamWorld {
     this.members = new Map();
     this.policies = new Map([[bobMailID, { entry: { shortcut: "approve-writes", rules: [] }, version: 1 }]]);
     this.offers = new Set();
-    this.twoPerson = undefined;
+    this.twoPerson = "on";
     this.inviteTtl = undefined;
     this.idpRequired = false;
     this.registering = new Map();
@@ -126,10 +126,14 @@ export class TeamWorld {
     return s;
   }
 
-  /** holds: the two-person rule holds (explicitly on, or unset with two active owners or admins). */
+  /** holds: the two-person rule holds (somebody turned it on). */
   holds(): boolean {
-    if (this.twoPerson) return this.twoPerson === "on";
-    return [...this.users.values()].filter((u) => u.status === "active" && u.roles.some((r) => managers.has(r))).length >= 2;
+    return this.twoPerson === "on";
+  }
+
+  /** undecided: there are two active owners or admins and nobody has chosen whether the rule holds. */
+  undecided(): boolean {
+    return !this.twoPerson && [...this.users.values()].filter((u) => u.status === "active" && u.roles.some((r) => managers.has(r))).length >= 2;
   }
 
   scopes(user: string): string[] {
@@ -276,7 +280,7 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
 
   // The team settings: the two-person rule and the invite lifetime. A PUT changes one; turning the rule off or
   // lengthening the lifetime widens (step-up), and is held while the rule holds.
-  const settings = (): S["TeamSettings"] => ({ two_person: tw.holds() ? "on" : "off", invite_ttl: tw.inviteTtl ?? defaultInviteTtl, invite_ttl_default: defaultInviteTtl });
+  const settings = (): S["TeamSettings"] => ({ two_person: tw.holds() ? "on" : "off", two_person_undecided: tw.undecided(), invite_ttl: tw.inviteTtl ?? defaultInviteTtl, invite_ttl_default: defaultInviteTtl });
   route("GET", "/v1/admin/settings/team", {}, (c) => (manager(c), settings()));
   route("PUT", "/v1/admin/settings/team", {}, async (c) => {
     const v = manager(c);
@@ -477,10 +481,10 @@ export function endDrafts(cs: S["Connection"][], tried = false): S["ConnectionDr
 
 /** teamControl is the tests' /__mock/team: who the sessions are, the personal connection, the team approvals and
  * data rules, the two-person rule, the provider requirement, and a fresh invite (its token in the answer). */
-export function teamControl(tw: TeamWorld, d: TeamDeps, b: { viewer?: "owner" | "member"; personal?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off"; idpRequired?: boolean; invite?: string }) {
+export function teamControl(tw: TeamWorld, d: TeamDeps, b: { viewer?: "owner" | "member"; personal?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; invite?: string }) {
   const now = Date.now();
   if (b.viewer) for (const s of d.sessions.values()) s.user = b.viewer === "member" ? bobID : ownerID;
-  if (b.twoPerson) tw.twoPerson = b.twoPerson;
+  if (b.twoPerson) tw.twoPerson = b.twoPerson === "undecided" ? undefined : b.twoPerson;
   if (b.idpRequired !== undefined) tw.idpRequired = b.idpRequired;
   if (b.personal) {
     const gmail = [...d.connections.values()].find((c) => c.connector === "google");
