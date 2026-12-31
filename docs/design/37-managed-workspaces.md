@@ -1348,7 +1348,7 @@ the other way round:
 | In the pool's folder | What it is |
 |---|---|
 | `broker.json`, `identity.json`, `certificate.der`, `trust-bundle` | the pool's registration at the gateway |
-| `pool.db` | the register: the apps and limits the host set, and every enrolment |
+| `pool.db` | the register: the apps and limits the host set, [its list of products](40-oauth-app-use.md#the-hosts-list), and every enrolment |
 | `keyring` | the keys of all stores |
 | `limits.db` | the [limits of accounts](#the-account-keeps-its-limit) |
 | `stores/<workspace>/` | a store with its own identity, certificate and settings |

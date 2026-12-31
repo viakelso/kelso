@@ -313,6 +313,10 @@ func (h *poolHost) openStore(ctx context.Context, o *pool.Opened) (pool.Runner, 
 	if gid, err := now.gid(); err == nil && now.GatewayIdentity != cfg.GatewayIdentity { // re-pinned meanwhile
 		a.repin(gid)
 	}
+	// Only now, so that a change of the list either finds this store in h.apps or is noted here.
+	if err := a.state.NoteHostList(); err != nil {
+		a.log.Error("change log: the host's list", "err", err)
+	}
 	return poolStore{a}, nil
 }
 
@@ -371,6 +375,8 @@ var poolHandlers = map[string]poolHandler{
 	"pool.managing-app":      {run: poolManagingApp},
 	"pool.ordinary":          {run: poolOrdinary},
 	"pool.limits":            {run: poolLimits},
+	"pool.host-list.show":    {run: poolHostListShow},
+	"pool.host-list.apply":   {run: poolHostListApply},
 	"pool.accept":            {run: poolAccept, daemon: true},
 	"pool.adopt":             {run: poolAdopt, daemon: true},
 	"pool.reset":             {run: poolReset, daemon: true},
@@ -640,6 +646,7 @@ One process that holds the stores of many workspaces. Its folder is its own: a b
   status                                     the pool, its limits and its stores, and what is wrong with them
   managing-app allow APP | refuse APP        let the workspaces of a managing app have stores here, or no new ones
   ordinary allow | refuse                    the same for workspaces that no app manages
+  host-list show | apply [--file FILE]       which apps belong to which product, for all stores (JSON on stdin by default)
   limits show | set                          the most stores, enrolments under way, and disk space that stays free
   store accept WORKSPACE                     go on with a store whose file and keys come from different backups
   store adopt WORKSPACE                      take in a store that the pool's register, from an older backup,
@@ -660,7 +667,7 @@ func poolCommand(ctx context.Context, dir string, args []string, e *env) error {
 		return usagef("pool: missing subcommand\n\n%s", poolUsage)
 	}
 	name, rest := args[0], args[1:]
-	if slices.Contains([]string{"managing-app", "ordinary", "limits", "store"}, name) {
+	if slices.Contains([]string{"managing-app", "ordinary", "host-list", "limits", "store"}, name) {
 		if len(rest) == 0 {
 			return usagef("pool %s: missing subcommand\n\n%s", name, poolUsage)
 		}
@@ -716,6 +723,21 @@ func poolCommand(ctx context.Context, dir string, args []string, e *env) error {
 			return err
 		}
 		return call("pool.ordinary", ordinaryArgs{Allow: name == "ordinary allow"})
+	case "host-list show":
+		if _, err := parse(fs, rest, false); err != nil {
+			return err
+		}
+		return call("pool.host-list.show", struct{}{})
+	case "host-list apply":
+		var in hostListJSON
+		file := fs.String("file", "", "the whole list as JSON, as pool host-list show prints it (default stdin)")
+		if _, err := parse(fs, rest, false); err != nil {
+			return err
+		}
+		if err := readJSONInput(*file, e, &in); err != nil {
+			return err
+		}
+		return call("pool.host-list.apply", in)
 	case "limits set":
 		var in limitsArgs
 		stores, pending := fs.Uint("stores", 0, "the most stores that aren't removed"), fs.Uint("pending", 0, "the most enrolments under way at once")

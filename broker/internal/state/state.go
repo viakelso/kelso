@@ -197,6 +197,8 @@ type Config struct {
 	// Limits holds the account limits of the pool's host and the key of all account limits. A broker pool's store needs
 	// it; an ordinary store has no account limits.
 	Limits *store.Limits
+	// HostList reads the list of the pool's host, which counts instead of the store's own. Only for a broker pool's store.
+	HostList func() (brokerlocal.HostList, error)
 }
 
 // State is the broker-local state. It is safe for concurrent use; changes are serialised.
@@ -210,8 +212,9 @@ type State struct {
 	now       func() time.Time
 	chain     *store.Chain
 	sources   SourceStore
-	run       string        // Run
-	limits    *store.Limits // nil: an ordinary store
+	run       string                               // Run
+	limits    *store.Limits                        // nil: an ordinary store
+	poolList  func() (brokerlocal.HostList, error) // Config.HostList
 
 	mu         sync.Mutex // serialises changes (but no network call) and guards the fields below
 	pending    map[string]pendingCredential
@@ -280,6 +283,9 @@ func New(_ context.Context, c Config) (*State, error) {
 	if c.Store.Managed() != (c.Limits != nil) {
 		return nil, errors.New("state: a broker pool's store, and only that, needs the pool's account limits")
 	}
+	if c.HostList != nil && !c.Store.Managed() {
+		return nil, errors.New("state: only a broker pool's store goes by the list of the pool's host")
+	}
 	if c.Now == nil {
 		c.Now = time.Now
 	}
@@ -288,7 +294,7 @@ func New(_ context.Context, c Config) (*State, error) {
 		return nil, err
 	}
 	s := &State{st: c.Store, ms: c.Manifests, workspace: c.Workspace, broker: c.BrokerID, sealing: c.Sealing,
-		prober: c.Prober, now: c.Now, chain: chain, sources: c.Sources, limits: c.Limits, run: rand.Text(), pending: map[string]pendingCredential{},
+		prober: c.Prober, now: c.Now, chain: chain, sources: c.Sources, limits: c.Limits, poolList: c.HostList, run: rand.Text(), pending: map[string]pendingCredential{},
 		numbers: map[string]entryNumber{}, numbersMax: numbersInAll,
 		uses:    map[string]store.Credential{},
 		refSeen: map[string]time.Time{}, refBucket: bucket{rate: RefusalLogRate, burst: RefusalLogBurst}}

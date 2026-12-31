@@ -17,6 +17,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant/dcbor"
 )
 
@@ -87,6 +88,7 @@ var (
 	keyPool     = []byte("pool")
 	keyLimits   = []byte("limits")
 	keyOrdinary = []byte("ordinary")
+	keyHostList = []byte("host_list") // dCBOR host-list, as a broker keeps its own (api/cddl/broker-local.cddl)
 )
 
 var (
@@ -182,6 +184,43 @@ func (r *Register) AllowOrdinary(allow bool) error {
 		}
 		return tx.Bucket(bucketMeta).Delete(keyOrdinary)
 	})
+}
+
+// HostList returns the list of the pool's host, by which all its stores go (docs/design/40, The host's list). It is always a hosted
+// one, with no product as long as none is set.
+func (r *Register) HostList() (l brokerlocal.HostList, err error) {
+	err = r.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketMeta).Get(keyHostList)
+		if b == nil {
+			l = brokerlocal.HostList{V: brokerlocal.Version, Hosted: true}
+			return nil
+		}
+		l, err = brokerlocal.DecodeHostList(b)
+		return err
+	})
+	if err != nil {
+		return brokerlocal.HostList{}, fmt.Errorf("pool: the host's list: %w", err)
+	}
+	return l, nil
+}
+
+// SetHostList replaces the host's list, one that can't be read too, and says whether that changed it.
+func (r *Register) SetHostList(l brokerlocal.HostList) (changed bool, err error) {
+	l.V, l.Hosted = brokerlocal.Version, true
+	next, err := brokerlocal.MarshalHostList(l)
+	if err != nil {
+		return false, err
+	}
+	err = r.update(func(tx *bolt.Tx) error {
+		m := tx.Bucket(bucketMeta)
+		old := m.Get(keyHostList)
+		if bytes.Equal(old, next) || old == nil && len(l.Products) == 0 {
+			return nil
+		}
+		changed = true
+		return m.Put(keyHostList, next)
+	})
+	return changed && err == nil, err
 }
 
 // SetLimits replaces the host's limits. What is enrolled stays.

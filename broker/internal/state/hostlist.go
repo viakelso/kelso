@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"slices"
 
 	"viakelso.com/kelso/broker/internal/store"
@@ -15,8 +16,21 @@ import (
 // metaHostList is the store meta key of the host's list (dCBOR host-list).
 const metaHostList = "host_list"
 
-// HostList returns the host's list, an empty one when none is set.
+// metaHostListNoted is the store meta key of the digest of the pool's list that the change log has last (NoteHostList).
+const metaHostListNoted = "host_list_noted"
+
+// ErrPoolsList is returned for a list that is set in a pool's store: the pool has one for all of them.
+var ErrPoolsList = errors.New("a store goes by the list of its pool: use kelso-broker pool host-list apply in the pool's folder")
+
+// HostList returns the host's list, an empty one when none is set. A pool's store reads the pool's.
 func (s *State) HostList() (brokerlocal.HostList, error) {
+	if s.poolList != nil {
+		l, err := s.poolList()
+		if err != nil {
+			return brokerlocal.HostList{}, refuse(grant.RefusalStoreUnavailable, "the pool's host list")
+		}
+		return l, nil
+	}
 	var b []byte
 	if err := s.st.View(func(tx *store.Tx) error { b = tx.Meta(metaHostList); return nil }); err != nil {
 		return brokerlocal.HostList{}, refuse(grant.RefusalStoreUnavailable, "")
@@ -113,6 +127,9 @@ func (s *State) LostApps(ctx context.Context, l brokerlocal.HostList) (lost []Lo
 // changed; a change is logged as kind "settings", id "host-list". A credential's consents stay as they are: they name a
 // product, not its apps (LostApps).
 func (s *State) SetHostList(l brokerlocal.HostList) (bool, error) {
+	if s.poolList != nil {
+		return false, ErrPoolsList
+	}
 	l.V = brokerlocal.Version
 	next, err := brokerlocal.MarshalHostList(l)
 	if err != nil {
@@ -140,4 +157,53 @@ func (s *State) SetHostList(l brokerlocal.HostList) (bool, error) {
 			ID: brokerlocal.HostListID, PrevDigest: pd[:], NewDigest: nd[:], Outcome: brokerlocal.OutcomeAppliedLocally})
 	})
 	return changed, err
+}
+
+// NoteHostList writes a change of the pool's list into this store's change log, as SetHostList does for a broker's own. The list
+// counts without it; a store that wasn't in use when the list changed notes it when it is opened.
+func (s *State) NoteHostList() error {
+	if s.poolList == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, err := s.HostList()
+	if err != nil {
+		return err
+	}
+	next, err := hostListDigest(l)
+	if err != nil {
+		return err
+	}
+	none, err := hostListDigest(brokerlocal.HostList{V: brokerlocal.Version, Hosted: true})
+	if err != nil {
+		return err
+	}
+	noted := func(tx *store.Tx) []byte {
+		if d := tx.Meta(metaHostListNoted); d != nil {
+			return d
+		}
+		return none
+	}
+	same := false
+	if err := s.st.View(func(tx *store.Tx) error { same = bytes.Equal(noted(tx), next); return nil }); err != nil || same {
+		return err
+	}
+	return s.update(func(tx *store.Tx) error {
+		old := bytes.Clone(noted(tx))
+		if err := tx.PutMeta(metaHostListNoted, next); err != nil {
+			return err
+		}
+		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceLocal, Kind: brokerlocal.KindSettings,
+			ID: brokerlocal.HostListID, PrevDigest: old, NewDigest: next, Outcome: brokerlocal.OutcomeAppliedLocally})
+	})
+}
+
+func hostListDigest(l brokerlocal.HostList) ([]byte, error) {
+	b, err := brokerlocal.MarshalHostList(l)
+	if err != nil {
+		return nil, err
+	}
+	d := sha256.Sum256(b)
+	return d[:], nil
 }

@@ -180,7 +180,7 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   doesn't know such sources: it takes the record for a damaged one. Return to the newer release. `install.sh` refuses a
   release older than the installed one unless `--allow-downgrade` is given.
 - **[Products on a host that serves several](40-oauth-app-use.md#the-hosts-list):** `kelso-broker host-list apply` says
-  which apps belong to which product, on each broker of the host. A product's `id` never changes, its `name` may.
+  which apps belong to which product, on each broker of the host, and `kelso-broker pool host-list apply` for all stores of a pool. A product's `id` never changes, its `name` may.
   `"hosted": true` in it says that the broker [serves other people's
   workspaces](40-oauth-app-use.md#standalone-or-hosted). A list without it makes the broker standalone, and the
   command says so.

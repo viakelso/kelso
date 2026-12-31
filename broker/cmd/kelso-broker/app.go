@@ -226,10 +226,11 @@ func (a *app) wire(ctx context.Context) error {
 	}
 	a.srcs = watch.NewSources(ms, a.opts.watchClock)
 	var limits *store.Limits
+	var list func() (brokerlocal.HostList, error)
 	if a.in != nil {
-		limits = a.in.host.limits
+		limits, list = a.in.host.limits, a.in.host.reg.HostList
 	}
-	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
+	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, HostList: list, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
 		Sealing: a.id.Sealing, Prober: mail.Prober{Mail: mt, Next: out}, Signer: a.id.Signer(), Sources: a.srcs})
 	if err != nil {
 		return err
