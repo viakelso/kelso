@@ -1468,11 +1468,11 @@ rate tokens instead of refusing it, and a grant it refused without running doesn
 - **Which refusals sent nothing.** `reached_service: no` ([13](13-public-api-and-integrations.md)) needs more codes than a
   returned grant, and the same proof. For any action the broker gives these only before it connects: `rate_limited`,
   `endpoint_unreachable`, `grant_invalid`, `unknown_kid`, `wrong_audience`, `grant_expired`, `connection_unknown`,
-  `store_unavailable`, `ceiling_denied`, `local_only`, `request_mismatch`, `xfer_mismatch`, `change_required`,
+  `ceiling_denied`, `local_only`, `request_mismatch`, `xfer_mismatch`, `change_required`,
   `state_mismatch`, `evidence_unsupported` and `sender_not_allowed`. For a request over HTTP or a mail verb also
-  `fence_violation`, `ssrf_blocked`, `credential_missing`, `credential_moved`, `oauth_refresh_rejected`,
-  `oauth_client_rejected` and `conflict`; in a session with an MCP server these can follow its first request. Every other
-  refusal may have come after a request, and leaves it unknown. A code belongs here only while no path of the broker gives
+  `fence_violation`, `ssrf_blocked`, `credential_missing`, `credential_moved`, `use_not_permitted`, `store_unavailable`,
+  `oauth_refresh_rejected`, `oauth_client_rejected` and `conflict`; in a session with an MCP server these can follow its
+  first request. Every other refusal may have come after a request, and leaves it unknown. A code belongs here only while no path of the broker gives
   it after sending: an error of an HTTP call that has sent a request is never signed as one of these refusals. A tool call that
   writes at a remote MCP server is an unknown outcome after any answer but the tool's own, a 401 included. One
   exception: the owner's decision on held mail, which reads the mailbox and then may not be stored (`store_unavailable`); it
@@ -1480,15 +1480,20 @@ rate tokens instead of refusing it, and a grant it refused without running doesn
   leaves it unknown too. The broker signs none for steps 1 to 4 (`grant_invalid`, `unknown_kid`, `wrong_audience`,
   `grant_expired`), and for steps 5 and 6 only within its budget. None of this changes how many grants an approval has left.
 
-### Planned: the app and the consumer
+### The app and the consumer
 
-[40](40-oauth-app-use.md) (proposed) adds a check after step 8, once the slot and the route are known: whether the app
-that made this slot's credential may be used by the consumer the grant names, and whether the person consented to that
-consumer. Later the limit that a ceiling sets belongs to the account, so that [several connections to one
+After step 8, once the slot and the route are known, the broker asks whether the consumer the grant names may use this
+slot's credential ([40](40-oauth-app-use.md#where-it-is-decided)). It asks with the credential that is about to be sent,
+so again after a renewal, and also for a file host's link and an upload that carry no credential. A poll and a stream ask
+for the consumers of their sources. If the answer is no, nothing is sent: `use_not_permitted`, and `refusal_detail` is
+the reason. Two things refuse today: a withdrawn consent, and on a hosted install a credential that somebody made for
+another consumer. If the host's list can't be read and the use would be refused, the answer is `store_unavailable`.
+An account check, a renewal and a revocation don't ask.
+
+**Planned:** whether the app that made the credential may be used for this at all, for the services that tie a use to it.
+Later the limit that a ceiling sets belongs to the account, so that [several connections to one
 account](40-oauth-app-use.md#several-authorizations-for-one-account-later) are possible and none gets round it. Until
-then the broker refuses a second one as today. It needs new fields in grants, source records and credentials, and the
-mode (standalone or hosted) in the handshake, all behind a protocol number. A standalone broker keeps the order above
-unchanged.
+then the broker refuses a second one as today. The first service that is bound comes with a protocol number of its own.
 
 ## Outbound
 

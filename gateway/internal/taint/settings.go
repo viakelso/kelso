@@ -3,6 +3,7 @@ package taint
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -168,13 +169,18 @@ func (s *Settings) TaintOn(con screen.Connection) bool {
 	return true
 }
 
+// connectionNames are the names by which a trust section or a mode may refer to con, the one that decides first.
+func connectionNames(con screen.Connection) []string {
+	return slices.DeleteFunc([]string{con.ID, con.Label}, func(n string) bool { return n == "" })
+}
+
 // Trust returns the trust matcher of a connection: its own section, else its connector's, else nil (nobody).
 func (s *Settings) Trust(con screen.Connection) *trust.Matcher {
 	if s == nil {
 		return nil
 	}
-	for _, k := range []string{con.ID, con.Label} {
-		if m, ok := s.connections[k]; ok && k != "" {
+	for _, k := range connectionNames(con) {
+		if m, ok := s.connections[k]; ok {
 			return m
 		}
 	}
@@ -187,8 +193,8 @@ func (s *Settings) KnownHosts(con screen.Connection) []string {
 	if s == nil {
 		return nil
 	}
-	for _, k := range []string{con.ID, con.Label} {
-		if h, ok := s.hosts["connection:"+k]; ok && k != "" {
+	for _, k := range connectionNames(con) {
+		if h, ok := s.hosts["connection:"+k]; ok {
 			return h
 		}
 	}
@@ -196,8 +202,8 @@ func (s *Settings) KnownHosts(con screen.Connection) []string {
 }
 
 func (s *Settings) modeSpec(con screen.Connection) (compiledMode, bool) {
-	for _, k := range []string{con.ID, con.Label} {
-		if cm, ok := s.modes[k]; ok && k != "" {
+	for _, k := range connectionNames(con) {
+		if cm, ok := s.modes[k]; ok {
 			return cm, true
 		}
 	}

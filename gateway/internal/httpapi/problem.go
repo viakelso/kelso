@@ -31,6 +31,7 @@ func problemOf(err error) gen.Problem {
 	if code != problem.Internal {
 		p.Detail = nonEmpty(ke.Detail)
 		p.Refusal = nonEmpty(ke.Refusal)
+		p.Reason = nonEmpty(ke.Reason)
 	}
 	if d := ke.DecidedBy(); d != nil {
 		p.DecidedBy = &gen.DecidedBy{Layer: string(d.Layer), Rule: nonEmpty(d.Rule), ChangedBy: d.ChangedBy}

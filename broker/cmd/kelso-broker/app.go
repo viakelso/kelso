@@ -241,6 +241,8 @@ func (a *app) wire(ctx context.Context) error {
 		return err
 	}
 	out.SetRefresher(om)
+	out.SetPermits(s)
+	mt.SetPermit(s.Permit)
 	s.SetRenewer(om.Prepare) // a check probes the renewed OAuth credential, as a call uses it
 	tb, err := s.TrustBundle()
 	if err != nil {

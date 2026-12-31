@@ -515,7 +515,7 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 	for _, r := range p.workspace {
 		consider(r)
 	}
-	cc := p.conns[d.Connection.Label]
+	cc := p.conns[entryKey(d.Connection)]
 	if cc != nil {
 		for _, r := range cc.rules {
 			consider(r)
@@ -613,7 +613,7 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 		// it with a pattern makes it known, and then its category decides.
 		switch {
 		case !norm.unmatchedRaw || !norm.write:
-		case p.perms.unknown(d.Connection.Label) != UnknownAllow:
+		case p.perms.unknown(entryKey(d.Connection)) != UnknownAllow:
 			raise(core.OutcomeAsk, "floor.unknown_write", "a change kelso doesn't recognise needs a person's approval")
 		case d.MCP != nil && d.MCP.Unpinned: // whether its definition counts is what tool_definitions says
 			raise(core.OutcomeAsk, "floor.unknown_write", "nobody reviewed and pinned this tool's definition, so it needs a person's "+
@@ -659,7 +659,7 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 	}
 
 	// 6. Taint gate (taintgate.go).
-	steering := p.perms.steering(d.Connection.Label)
+	steering := p.perms.steering(entryKey(d.Connection))
 	if c := d.Principal.Ceiling; c != nil { // the operator's to say, not the product's
 		steering = SteeringAsk
 		if c.SteeringOff {

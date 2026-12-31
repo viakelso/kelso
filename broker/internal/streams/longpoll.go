@@ -156,7 +156,7 @@ func (r *runner) hold(ctx context.Context, st stream, account, bot, connector st
 	timeout := time.Duration(min(max(st.spec.TimeoutS, 1), 60)) * time.Second
 	t0 := now
 	r.h.reg.beginHold(connector, bot)
-	resp, err := r.h.c.Outbound.Hold(ctx, verify.Call{Record: conn, Manifest: m, Slot: st.slot, Method: st.spec.Connect.Method,
+	resp, err := r.h.c.Outbound.Hold(ctx, verify.Call{Record: conn, Manifest: m, Slot: st.slot, For: r.consumers(), Method: st.spec.Connect.Method,
 		URL: u.String(), Header: http.Header{}, MaxResponseBytes: watchwire.MaxPageBytes}, timeout)
 	interfered := r.h.reg.endHold(connector, bot)
 	if err != nil {
@@ -373,7 +373,7 @@ func (r *runner) deliverUpdates(ctx context.Context, st stream, conn brokerlocal
 	var owed map[int][]string
 	if len(cands) > 0 {
 		var waiting bool
-		if waiting, owed = r.awaitsSource(conn, srcs, cands, candDocs); waiting {
+		if waiting, owed = r.awaitsSource(ctx, conn, srcs, cands, candDocs); waiting {
 			return "", false, true
 		}
 	}
@@ -459,10 +459,10 @@ func (r *runner) deliverUpdates(ctx context.Context, st stream, conn brokerlocal
 // for the source (replay.go), and owed names, per update, the stored sources it matched: should it be dropped from
 // the kept updates before they are taken up, each of them reports a gap in its first batch, so the
 // loss is not silent.
-func (r *runner) awaitsSource(conn brokerlocal.ConnectionRecord, srcs []source, updates []map[string]string, docs []any) (waiting bool, owed map[int][]string) {
+func (r *runner) awaitsSource(ctx context.Context, conn brokerlocal.ConnectionRecord, srcs []source, updates []map[string]string, docs []any) (waiting bool, owed map[int][]string) {
 	now := r.h.c.Clock.Now()
 	past := !r.pendingSince.IsZero() && now.Sub(r.pendingSince) > PendingWindow
-	want, _ := r.h.desired()
+	want, _ := r.h.desired(ctx)
 	var fresh []source
 	for _, rec := range want[r.key] {
 		if slices.ContainsFunc(srcs, func(s source) bool { return s.rec.ID == rec.ID }) {

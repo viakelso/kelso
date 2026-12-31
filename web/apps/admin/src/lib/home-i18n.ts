@@ -82,6 +82,7 @@ const en = {
       poll_interval: "polling less often than asked",
       unauthorized: "the service refused the credential",
       ceiling_denied: "the connection's ceiling refuses its polls",
+      use_not_permitted: "the connection's account may not be used for it",
     } as Record<string, string>,
     paused: {
       user: "paused by its owner",

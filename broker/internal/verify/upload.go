@@ -269,20 +269,7 @@ func (e *Executor) executeUpload(ctx context.Context, req *brokerv1.ExecRequest,
 		e.signFile(ctx, frame, ck, t0, fileSigned{hosts: hosts, acct: acct})
 		return Result{Frame: frame}
 	case err != nil:
-		var oe *OutboundError
-		code, sent := grant.RefusalUpstreamError, true
-		if errors.As(err, &oe) {
-			code, sent = oe.Code, oe.Sent
-		}
-		switch {
-		case !sent && (code == grant.RefusalFenceViolation || code == grant.RefusalSSRFBlocked):
-			frame.Status, frame.Refusal = brokerv1.ExecResult_REFUSED, code
-		case sent && verified:
-			// The whole body left: the service may have stored the file.
-			frame.Status, frame.Refusal = brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalUpstreamError
-		default:
-			frame.Status, frame.Refusal = brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError
-		}
+		uploadFailure(frame, err, verified)
 		e.signFile(ctx, frame, ck, t0, fileSigned{hosts: hosts, acct: acct})
 		return Result{Frame: frame}
 	}
@@ -326,4 +313,23 @@ func (e *Executor) executeUpload(ctx context.Context, req *brokerv1.ExecRequest,
 	sum := sha256.Sum256(out)
 	e.signFile(ctx, frame, ck, t0, fileSigned{status: status, sum: sum[:], scrub: max(scrub, 0), hosts: hosts, acct: acct})
 	return Result{Frame: frame, Body: out}
+}
+
+// uploadFailure is the result of an upload whose request failed with err: a refusal when nothing was sent and the code says why
+// (fileFailure). Verified says that the whole body left, so that the service may have stored the file.
+func uploadFailure(frame *brokerv1.ExecResult, err error, verified bool) {
+	var oe *OutboundError
+	code, sent := grant.RefusalUpstreamError, true
+	if errors.As(err, &oe) {
+		code, sent = oe.Code, oe.Sent
+	}
+	status, why := fileFailure(code, sent)
+	switch {
+	case !sent && status == brokerv1.ExecResult_REFUSED:
+		frame.Status, frame.Refusal, frame.RefusalDetail = status, why, oe.refusalDetail()
+	case sent && verified:
+		frame.Status, frame.Refusal = brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalUpstreamError
+	default:
+		frame.Status, frame.Refusal = brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError
+	}
 }

@@ -47,6 +47,8 @@ type IntakeSource struct {
 	ID     SourceID
 	Root   UserID
 	Broker BrokerID
+	// Consumer is whom the source is for (Principal.ActsFor).
+	Consumer string
 	// Begun has the numbers of the live check when the batch came.
 	Begun Begun
 }

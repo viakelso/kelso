@@ -65,7 +65,7 @@ func opCategoriesOf(cons []core.PermissionConnection) OpIndex {
 		for _, d := range c.Ops {
 			m[d.Op.ID] = OpCategories{Own: d.Op.Categories()}
 		}
-		out[c.Connection.Label] = m
+		out[entryKey(c.Connection)] = m
 	}
 	return out
 }
@@ -397,7 +397,7 @@ func confirmByMap(cb *ConfirmBy) map[string][]string {
 func consByLabel(cons []core.PermissionConnection) map[string]core.PermissionConnection {
 	out := map[string]core.PermissionConnection{}
 	for _, c := range cons {
-		out[c.Connection.Label] = c
+		out[entryKey(c.Connection)] = c
 	}
 	return out
 }
@@ -476,9 +476,7 @@ func permissionsPreview(prev, doc *Document, p *Policy, cons []core.PermissionCo
 			sp.Categories = append(sp.Categories, categoryEntry(locale, c, eff.Get(c)))
 		}
 		if known {
-			ref := con.Connection
-			ref.Label = label
-			for _, a := range connectionActions(p, ref, con.Ops, locale) {
+			for _, a := range connectionActions(p, con.Connection, con.Ops, locale) {
 				i := idx[a.Categories[len(a.Categories)-1]] // listed under its strictest category, which decides
 				sp.Categories[i].Actions = append(sp.Categories[i].Actions, a)
 			}

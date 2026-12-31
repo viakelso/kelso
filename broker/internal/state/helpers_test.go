@@ -100,6 +100,7 @@ type env struct {
 	t       testing.TB
 	st      *state.State
 	store   *store.Store
+	noList  bool // the host's list can't be read
 	prober  *fakeProber
 	sealing *ecdh.PrivateKey
 	clock   *testkit.Clock

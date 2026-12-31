@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -136,7 +137,10 @@ const (
 
 // Transport runs mail verbs and the mail probe. It is safe for concurrent use.
 type Transport struct {
-	c     Config
+	c Config
+	// permits decides whether a credential may be used (SetPermit).
+	permits atomic.Pointer[Permit]
+
 	mu    sync.Mutex
 	pools map[string]*pool // by connection and slot
 }
@@ -368,9 +372,16 @@ func tlsError(err error) error {
 	return fail(RefusalTLSRequired, false, "TLS handshake failed")
 }
 
-// credential reads the slot's password and the login. The secret is the password: an account password, an app
+// Permit decides whether a credential may be used by any of whom, for an operation with these scopes (state.State.Permit).
+type Permit func(c store.Credential, whom, scopes []string) error
+
+// SetPermit installs who decides about the use of credentials: the state is built after the transport, which it probes with.
+// Without one every verb is refused; a probe needs none.
+func (t *Transport) SetPermit(p Permit) { t.permits.Store(&p) }
+
+// credential reads the slot's password and the login, for a use by any of whom (grant.Action.Consumer). The secret is the password: an account password, an app
 // password or a Bridge password (32 Credentials and sign-in).
-func (t *Transport) credential(ctx context.Context, m *manifest.Manifest, rec brokerlocal.ConnectionRecord, slot string) (string, store.Credential, error) {
+func (t *Transport) credential(ctx context.Context, m *manifest.Manifest, rec brokerlocal.ConnectionRecord, slot string, whom []string) (string, store.Credential, error) {
 	login, ok := manifest.ConfigValue(*m, rec.Config, mailwire.ConfigLogin)
 	if !ok {
 		return "", store.Credential{}, fail(grant.RefusalCredentialMissing, false, "no login")
@@ -389,6 +400,14 @@ func (t *Transport) credential(ctx context.Context, m *manifest.Manifest, rec br
 	if err := state.CheckServers(*m, rec, cred.Meta()); err != nil {
 		cred.Secret.Clear()
 		return "", store.Credential{}, movedPassword(err)
+	}
+	err = errors.New("mail: nobody decides about the use of credentials")
+	if p := t.permits.Load(); p != nil {
+		err = (*p)(cred, whom, nil)
+	}
+	if err != nil {
+		cred.Secret.Clear()
+		return "", store.Credential{}, verify.NotPermitted(err)
 	}
 	return login, cred, nil
 }
@@ -547,8 +566,8 @@ func maxSessions(m *manifest.Manifest, rec brokerlocal.ConnectionRecord) int {
 
 // poolOf reads the slot's credential and returns the pool of sessions opened with it, the login and the credential.
 func (t *Transport) poolOf(ctx context.Context, m *manifest.Manifest, rec brokerlocal.ConnectionRecord, slot string,
-	ep endpoint) (*pool, string, store.Credential, error) {
-	login, cred, err := t.credential(ctx, m, rec, slot)
+	ep endpoint, whom []string) (*pool, string, store.Credential, error) {
+	login, cred, err := t.credential(ctx, m, rec, slot, whom)
 	if err != nil {
 		return nil, "", store.Credential{}, err
 	}
@@ -561,8 +580,8 @@ func (t *Transport) poolOf(ctx context.Context, m *manifest.Manifest, rec broker
 // acquire takes a session of the pool for the connection and slot, opening one while fewer than max_sessions
 // are open; release must be called with whether the session is still good.
 func (t *Transport) acquire(ctx context.Context, m *manifest.Manifest, rec brokerlocal.ConnectionRecord, slot string,
-	ep endpoint) (*session, func(good bool), [][]byte, error) {
-	p, login, cred, err := t.poolOf(ctx, m, rec, slot, ep)
+	ep endpoint, whom []string) (*session, func(good bool), [][]byte, error) {
+	p, login, cred, err := t.poolOf(ctx, m, rec, slot, ep, whom)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -649,7 +668,7 @@ func (t *Transport) Exec(ctx context.Context, c verify.MailCall) (*verify.MailRe
 	if mailwire.IsSMTP(c.Verb) {
 		return t.submit(ctx, c, ep)
 	}
-	s, release, injected, err := t.acquire(ctx, &c.Manifest.Manifest, c.Record, c.Slot, ep)
+	s, release, injected, err := t.acquire(ctx, &c.Manifest.Manifest, c.Record, c.Slot, ep, []string{c.Grant.Act.Consumer})
 	if err != nil {
 		return &verify.MailResponse{Injected: injected}, err
 	}

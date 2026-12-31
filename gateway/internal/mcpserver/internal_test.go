@@ -239,6 +239,11 @@ func TestEveryCodeHasALine(t *testing.T) {
 	if !strings.Contains(sf, "(missing_scope (needed: reactions:read))") {
 		t.Errorf("source_forbidden line %q, want the service's code", sf)
 	}
+	// An agent is told not to repeat what isn't permitted, and what to tell the user.
+	np := problemOf(&kelso.Error{Code: problem.UseNotPermitted, Detail: "who can change it", Refusal: "use_not_permitted", Reason: "app_not_verified"})
+	if l := line(np); !strings.Contains(l, "(who can change it). Don't retry; tell the user.") || deref(np.Reason) != "app_not_verified" {
+		t.Errorf("use_not_permitted: %q, reason %q", l, deref(np.Reason))
+	}
 	// Once the service may have the request, no code's text just invites another try.
 	for _, code := range []problem.Code{problem.Internal, problem.Transient, problem.RateLimited, problem.BrokerUnavailable} {
 		p := problemOf(&kelso.Error{Code: code, RetryAfter: 2 * time.Second, Reached: kelso.ReachedUnknown})

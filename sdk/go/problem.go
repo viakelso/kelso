@@ -25,6 +25,8 @@ type Problem struct {
 	Call     string `json:"call,omitempty"`
 	Approval string `json:"approval,omitempty"`
 	Refusal  string `json:"refusal,omitempty"`
+	// Reason says why the connection's credential may not be used (use_not_permitted). Values may be added.
+	Reason string `json:"reason,omitempty"`
 	// DecidedBy is the limit that refused the request, nil when it wasn't one or the gateway didn't say.
 	DecidedBy *DecidedBy `json:"decided_by,omitempty"`
 	// ReachedService says whether a request of the refused call may have reached the service: "no" (certainly not)

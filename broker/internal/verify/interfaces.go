@@ -40,10 +40,12 @@ type Call struct {
 	Manifest *state.Manifest
 	Route    *manifest.RouteMatch // the matched route of a typed op; nil for raw requests
 	Slot     string
-	Method   string
-	URL      string // normalised, exactly as hashed into rh
-	Header   http.Header
-	Body     []byte
+	// For is whom a request without a grant serves: the consumers of its sources (brokerlocal.SourceRecord.Consumer).
+	For    []string
+	Method string
+	URL    string // normalised, exactly as hashed into rh
+	Header http.Header
+	Body   []byte
 	// Write is the class the broker checked. After a write was sent, a lost answer is UNKNOWN_OUTCOME.
 	Write bool
 	// MaxResponseBytes caps the body the outbound reads (the smaller of the grant's lim.maxb, the manifest's
@@ -60,6 +62,17 @@ type Call struct {
 	Inject       *manifest.HeaderAuth
 	Variants     []string
 	KeepResponse []string
+}
+
+// Asks is whom the request is for and the scopes its operation needs, for state.Permit.
+func (c Call) Asks() (whom, scopes []string) {
+	if c.Route != nil {
+		scopes = c.Route.Op.Scopes
+	}
+	if len(c.For) > 0 {
+		return c.For, scopes
+	}
+	return []string{c.Grant.Act.Consumer}, scopes
 }
 
 // Response is what the service answered, before step 12.
@@ -87,7 +100,7 @@ type OutboundError struct {
 	Repeated bool
 	Err      error // the cause; never carries the credential or the request body
 	// Detail is the refusal_detail of an endpoint_unreachable refusal (the endpoint as the fence names it and how the
-	// connect failed) or a credential_moved one (the servers): built by the broker from its records and its own dial,
+	// connect failed), a credential_moved one (the servers) or a use_not_permitted one (the reason): built by the broker from its records and its own dial,
 	// never from a server's answer or the credential. Empty otherwise.
 	Detail string
 }
@@ -98,6 +111,18 @@ func (e *OutboundError) refusalDetail() string {
 		return ""
 	}
 	return grant.RefusalDetail(e.Code, e.Detail)
+}
+
+// NotPermitted is the refusal of a request that state.Permit refused. Another error refuses the
+// request too, and that the store or the host's list can't be read keeps its code: only the operator can help.
+func NotPermitted(err error) *OutboundError {
+	switch code := state.Code(err); code {
+	case grant.RefusalUseNotPermitted:
+		return &OutboundError{Code: code, Err: err, Detail: state.ReasonOf(err)}
+	case grant.RefusalStoreUnavailable:
+		return &OutboundError{Code: code, Err: err}
+	}
+	return &OutboundError{Code: grant.RefusalUpstreamError, Err: err}
 }
 
 func (e *OutboundError) Error() string {

@@ -149,7 +149,7 @@ func (t *Transport) submitStream(ctx context.Context, c verify.MailCall, ep endp
 		}
 		return &verify.MailResponse{}, fail(code, false, "submission refused: "+rule)
 	}
-	login, cred, err := t.credential(ctx, m, c.Record, c.Slot)
+	login, cred, err := t.credential(ctx, m, c.Record, c.Slot, []string{c.Grant.Act.Consumer})
 	if err != nil {
 		return &verify.MailResponse{}, err
 	}
