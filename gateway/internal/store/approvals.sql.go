@@ -1254,6 +1254,46 @@ func (q *Queries) ApprovalUserState(ctx context.Context, workspaceID string, use
 	return items, nil
 }
 
+const approvalsFromBefore = `-- name: ApprovalsFromBefore :many
+SELECT id, managed_epoch < $1::bigint AS stopped FROM approvals
+WHERE workspace_id = $2 AND status IN ('pending', 'approved')
+  AND (managed_epoch < $1 OR managed_narrowings < $3::bigint)
+ORDER BY expires_at
+LIMIT $4
+`
+
+type ApprovalsFromBeforeRow struct {
+	ID      string
+	Stopped bool
+}
+
+// Open approvals asked for before the app's or the workspace's last stop, or before something was last taken out of the
+// app's ceiling (37 The ceiling and the stop).
+func (q *Queries) ApprovalsFromBefore(ctx context.Context, stops int64, workspaceID string, narrowings int64, lim int32) ([]ApprovalsFromBeforeRow, error) {
+	rows, err := q.db.Query(ctx, approvalsFromBefore,
+		stops,
+		workspaceID,
+		narrowings,
+		lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ApprovalsFromBeforeRow{}
+	for rows.Next() {
+		var i ApprovalsFromBeforeRow
+		if err := rows.Scan(&i.ID, &i.Stopped); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const teamInviteTTLSet = `-- name: TeamInviteTTLSet :execrows
 UPDATE workspaces SET invite_ttl_s = $1::integer WHERE workspace_id = $2
 `

@@ -179,6 +179,8 @@ type Config struct {
 	// Lease is this gateway process's (store.Lease). Required: an execution another gateway can't see the owner of is
 	// taken for left over (Recover).
 	Lease Lease
+	// InUse gives the numbers of stops and of narrowings of the app that manages a workspace, for Sweep. nil: no app does.
+	InUse core.InUse
 }
 
 // Lease shows that this gateway process runs, and which others do. *store.Lease implements it.

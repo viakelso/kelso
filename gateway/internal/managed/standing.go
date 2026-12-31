@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -28,6 +29,9 @@ type Standings struct {
 	home    core.WorkspaceID
 	history string
 	clock   core.Clock
+
+	mu      sync.Mutex
+	changes map[core.WorkspaceID][2]int64 // as Changed last saw them
 }
 
 // NewStandings reads the database's history, on both sides, and remembers it. It fails with ErrHistory when they differ.
@@ -44,7 +48,42 @@ func NewStandings(ctx context.Context, st *store.Store, idn *store.Identity, hom
 		return nil, ErrHistory
 	}
 	s.history = a
-	return s, nil
+	s.changes, err = s.lastChanges(ctx)
+	return s, err
+}
+
+// Changed returns the workspaces among all whose state or whose app was changed since the last call, or since s was made: a
+// stop, a suspension, another ceiling, and their end.
+func (s *Standings) Changed(ctx context.Context, all []core.WorkspaceID) ([]core.WorkspaceID, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now, err := s.lastChanges(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []core.WorkspaceID
+	for _, wsp := range all {
+		if at, ok := now[wsp]; ok && at != s.changes[wsp] {
+			out = append(out, wsp)
+		}
+	}
+	s.changes = now
+	return out, nil
+}
+
+func (s *Standings) lastChanges(ctx context.Context) (map[core.WorkspaceID][2]int64, error) {
+	out := map[core.WorkspaceID][2]int64{}
+	err := s.idn.WithIdentity(ctx, func(q *identitydb.Queries) error {
+		rows, err := q.ManagedChanges(ctx)
+		for _, r := range rows {
+			out[core.WorkspaceID(r.WorkspaceID)] = [2]int64{r.WorkspaceChanged.UnixMicro(), r.AppChanged.UnixMicro()}
+		}
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("managed: changes: %w", err)
+	}
+	return out, nil
 }
 
 func (s *Standings) histories(ctx context.Context) (workspace, identity string, err error) {

@@ -102,6 +102,15 @@ WHERE workspace_id = @workspace_id AND status IN ('pending', 'approved') AND exp
 ORDER BY expires_at
 LIMIT @lim;
 
+-- name: ApprovalsFromBefore :many
+-- Open approvals asked for before the app's or the workspace's last stop, or before something was last taken out of the
+-- app's ceiling (37 The ceiling and the stop).
+SELECT id, managed_epoch < @stops::bigint AS stopped FROM approvals
+WHERE workspace_id = @workspace_id AND status IN ('pending', 'approved')
+  AND (managed_epoch < @stops OR managed_narrowings < @narrowings::bigint)
+ORDER BY expires_at
+LIMIT @lim;
+
 -- name: ApprovalLockHolder :many
 -- An approval of the connection holding one of the lock keys (context.locks, manifest locks) while it is approved
 -- and not expired, or executing.

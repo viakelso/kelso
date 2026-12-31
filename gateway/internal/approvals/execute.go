@@ -104,9 +104,59 @@ func (s *Service) expireIfDue(ctx context.Context, wsp core.WorkspaceID, id core
 	return err
 }
 
-// Sweep expires every open approval past its expiry and drops spent approval challenges. A gateway runs it every
-// minute; readers also expire what they touch. It returns how many approvals expired.
+// Sweep expires every open approval past its expiry, cancels those from before a stop, and drops spent approval challenges.
+// A gateway runs it every minute; readers also expire what they touch. It returns how many approvals ended.
 func (s *Service) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
+	expired, err := s.sweepExpired(ctx, wsp)
+	cancelled, cerr := s.cancelOutdated(ctx, wsp)
+	return expired + cancelled, errors.Join(err, cerr)
+}
+
+// cancelOutdated cancels the open approvals, given or not, that can't run any more because access was stopped or the app's
+// ceiling lowered since (outdated), so that nobody is asked for them and the app hears of it. The numbers are read first and
+// hold also while the workspace may not be used: what is asked for meanwhile carries later ones and stays.
+func (s *Service) cancelOutdated(ctx context.Context, wsp core.WorkspaceID) (int, error) {
+	if s.cfg.InUse == nil {
+		return 0, nil
+	}
+	now, _, err := s.cfg.InUse.Now(ctx, wsp)
+	if err != nil || now == (core.Begun{}) {
+		return 0, err
+	}
+	total := 0
+	for {
+		var rows []store.ApprovalsFromBeforeRow
+		if err := s.tx(ctx, wsp, func(q *store.Queries) (err error) {
+			rows, err = q.ApprovalsFromBefore(ctx, now.Stops, string(wsp), now.Narrowings, sweepBatch)
+			return err
+		}); err != nil {
+			return total, internal("outdated", err)
+		}
+		var errs []error
+		for _, r := range rows {
+			code, what := CodeNarrowed, reasonNarrowed
+			if r.Stopped {
+				code, what = CodeStopped, reasonStopped
+			}
+			switch err := s.cancelIn(ctx, wsp, core.ApprovalID(r.ID), "system", "", code, what, core.ApprovalPending, core.ApprovalApproved); {
+			case err == nil:
+				total++
+			case kelso.CodeOf(err) != problem.ApprovalClosed: // else it ended or runs meanwhile
+				errs = append(errs, err)
+			}
+		}
+		if len(rows) < sweepBatch || len(errs) > 0 {
+			return total, errors.Join(errs...)
+		}
+	}
+}
+
+const (
+	reasonStopped  = "access was stopped"
+	reasonNarrowed = "the operator's limit for the app was lowered"
+)
+
+func (s *Service) sweepExpired(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	total := 0
 	for {
 		var due []string
@@ -388,9 +438,9 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 func (r record) outdated(now core.Principal) (code, what string) {
 	switch {
 	case now.ManagedEpoch != r.row.ManagedEpoch:
-		return CodeStopped, "access was stopped"
+		return CodeStopped, reasonStopped
 	case now.ManagedNarrowings != r.row.ManagedNarrowings:
-		return CodeNarrowed, "the operator's limit for the app was lowered"
+		return CodeNarrowed, reasonNarrowed
 	}
 	return "", ""
 }

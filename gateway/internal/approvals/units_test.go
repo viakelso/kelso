@@ -386,7 +386,8 @@ func TestStateMachine(t *testing.T) {
 		{core.ApprovalPending, core.ApprovalApproved}: true, {core.ApprovalPending, core.ApprovalDenied}: true,
 		{core.ApprovalPending, core.ApprovalExpired}: true, {core.ApprovalPending, core.ApprovalCancelled}: true,
 		{core.ApprovalApproved, core.ApprovalExecuting}: true, {core.ApprovalApproved, core.ApprovalFailed}: true,
-		{core.ApprovalApproved, core.ApprovalExpired}: true, {core.ApprovalExecuting, core.ApprovalExecuted}: true,
+		{core.ApprovalApproved, core.ApprovalCancelled}: true,
+		{core.ApprovalApproved, core.ApprovalExpired}:   true, {core.ApprovalExecuting, core.ApprovalExecuted}: true,
 		{core.ApprovalExecuting, core.ApprovalFailed}: true, {core.ApprovalExecuting, core.ApprovalUnknown}: true,
 	}
 	for _, a := range all {

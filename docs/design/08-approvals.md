@@ -40,10 +40,11 @@ stateDiagram-v2
   pending --> approved: quorum of valid approvals
   pending --> denied: any valid deny
   pending --> expired: expires_at (default 24 h)
-  pending --> cancelled: requester cancels / chain revoked / policy no longer asks
+  pending --> cancelled: requester cancels / chain revoked / policy no longer asks / access stopped or ceiling lowered
   approved --> executing: re-decision passes
   approved --> failed: re-decision refuses (policy changed, token revoked, broker refused)
   approved --> expired: not executed before expires_at
+  approved --> cancelled: access stopped or ceiling lowered
   executing --> executed: broker OK
   executing --> failed: broker refused / upstream error (definite)
   executing --> unknown: timeout or crash after send (at_most_once ops)

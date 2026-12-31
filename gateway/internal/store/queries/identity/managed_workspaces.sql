@@ -38,6 +38,12 @@ LEFT JOIN workspace_removals d ON d.workspace_id = asked.id;
 -- The database's history by this side.
 SELECT kelso_history()::text AS history;
 
+-- name: ManagedChanges :many
+-- When each managed workspace and its app were last changed.
+SELECT w.workspace_id, w.changed_at AS workspace_changed, a.changed_at AS app_changed
+FROM managed_workspaces w JOIN managing_apps a ON a.id = w.app_id
+WHERE w.state <> 'deleted';
+
 -- name: ManagedWorkspacesOf :many
 -- An app's workspaces that still have rows, by id, after a cursor.
 SELECT workspace_id FROM managed_workspaces
