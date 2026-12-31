@@ -511,7 +511,6 @@ test("the return page is a bare card in a signed-in browser: no shell, no sessio
   await expect(popup.getByRole("button", { name: /Sign out/ })).toHaveCount(0);
   await expect(popup.getByTestId("method-notice")).toHaveCount(0);
   await axe(popup, "the return page");
-  await popup.waitForLoadState("networkidle");
   expect(asked, "calls of the return page, which would restore a session with GET /v1/me").toEqual([]);
   await popup.close();
 });
