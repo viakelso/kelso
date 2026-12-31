@@ -50,7 +50,7 @@ func TestInstallComposeWithDocker(t *testing.T) {
 // the fake identity provider, with its CA and the client secret file mounted into the gateway's container. The
 // provider runs in a container on the install's network as "idp" (conformance/cmd/kelso-fake-oidc), so the gateway
 // reaches it with no traffic from a container to the host, and the test's browsers reach it on a loopback port. The
-// owner links their identity with the enrol code and approves the broker by a fresh sign-in at the provider; no
+// owner links their identity with the enrol code and the installer then approves the broker it started; no
 // passkey anywhere. The re-run with the same options confirms the provider's hosts again. Its origin is a name,
 // not localhost, so the broker runs on the edge network, without a way to Postgres, and reaches the gateway by that name
 // as it would through DNS: a container on the edge network carries it and forwards to the gateway.
@@ -224,7 +224,7 @@ func installComposeWithDocker(t *testing.T, upstream bool) {
 	w.owner = b
 
 	// The broker joins from its container with the token init minted (untyped), trusting the self-signed gateway
-	// through the TLS binding alone; the SAS it prints is compared before the owner approves it.
+	// through the TLS binding alone; the installer approves it once the owner has a way in.
 	w.waitOutput(inst, regexp.MustCompile(`Join token (join_[a-z0-9]+) \(single use\), used now\.`), 60*time.Second)
 	out := inst.Out.String()
 	if strings.Contains(out, "kelso-recovery") || strings.Contains(out, "kelso_join_") {
@@ -237,7 +237,7 @@ func installComposeWithDocker(t *testing.T, upstream bool) {
 	}
 	tok := joinToken{ID: jc[1], GatewayIdentity: base64.RawURLEncoding.EncodeToString(gid)}
 	h := &brokerHost{w: w}
-	w.approveJoin(b, h, tok, inst)
+	w.installerApproves(b, h, tok, inst)
 	waitFor(t, "the broker to connect", 2*time.Minute, func() bool { return w.brokerConnected(b, h.id) })
 	w.waitOutput(inst, regexp.MustCompile(`(Connector \(github)`), 2*time.Minute)
 	_, _ = io.WriteString(answer, "\n") // no connection now

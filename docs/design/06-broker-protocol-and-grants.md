@@ -184,6 +184,11 @@ sequenceDiagram
   saw it, when it started waiting, its group), never the typed code back. The address is the TCP peer of the first
   registration: behind a NAT, a load balancer or Docker's proxy it is that hop's, so it is a hint, and the code
   decides.
+- **The broker the installer starts** is approved on the gateway's host, by `kelso-gateway admin approve-broker
+  --broker … --sas …`, with the id and SAS that this broker itself printed there ([16](16-operations.md#install)). It is
+  the same check: the named broker, still waiting, its SAS, its group's assurance, an audit entry (`via: host`), and
+  only the `default` group. The command never lists or picks a waiting broker, so one that joined with a stolen token
+  still waits for an admin.
 - **Join tokens** are single-use, valid ≤ 1 h, scoped to one workspace and one broker group, and carry the expected
   trust-bundle hash. The broker therefore does not trust on first use: it knows which gateway keys to expect before
   it connects. `--token` puts the token in the process list and the shell history; prefer a file only the joining user

@@ -569,7 +569,17 @@ case "$*" in
 	stdin
 	tf=$(printf '%s\n' "$*" | sed -n 's/.* -v \([^ ]*\):\/run\/secrets\/join_token:ro .*/\1/p')
 	printf 'JOIN TOKEN %s\n' "$(cat "$tf")" >>"$log.token"
-	printf 'Broker:  brk_fake\nSAS:     apple-banana-cherry\n'
+	case "$*" in
+	*' --register-only') echo '{"broker":"brk_fake","sas":"AAAAA-BBBBB-CCCCC-DDDDD","status":"pending"}' ;;
+	*) echo 'Joined workspace wsp_fake, group bgr_fake.' ;;
+	esac
+	exit 0 ;;
+*' run --rm -T gateway admin enrol-code --check')
+	# The owner enrols after the installer asked once.
+	[ -f "$log.enrolled" ] || { : >"$log.enrolled"; exit 1; }
+	exit 0 ;;
+*' run --rm -T gateway admin approve-broker --broker brk_fake --sas AAAAA-BBBBB-CCCCC-DDDDD')
+	[ -f "$log.enrolled" ] || { echo "fake docker: approved before the owner enrolled" >&2; exit 1; }
 	exit 0 ;;
 *' up -d gateway') exit 0 ;;
 *' up -d broker') : >"$log.asked"; exit 0 ;;
@@ -651,8 +661,14 @@ func TestInstallerComposeFlow(t *testing.T) {
 			}
 		}
 		waited(calls)
-		// The token init minted reached the broker as a file mounted for the join, removed afterwards.
-		if tb, _ := os.ReadFile(log + ".token"); string(tb) != "JOIN TOKEN kjt_abc.def\n" {
+		// The broker registered, the installer waited for the owner's enrolment (the first check fails), approved that
+		// broker with its own SAS, and only then the join went on.
+		if order := regexp.MustCompile(`(?s)broker join [^\n]* --register-only\n.*enrol-code --check\n.*enrol-code --check\n` +
+			`.*admin approve-broker --broker brk_fake --sas AAAAA-BBBBB-CCCCC-DDDDD\n.*broker join [^\n]* /run/secrets/kelso_ca\n.*up -d broker\n`); !order.MatchString(calls) {
+			t.Fatalf("the installer didn't register, wait, approve its broker and join, in this order:\n%s", calls)
+		}
+		// The token init minted reached the broker as a file mounted for each run of the join, removed afterwards.
+		if tb, _ := os.ReadFile(log + ".token"); string(tb) != strings.Repeat("JOIN TOKEN kjt_abc.def\n", 2) {
 			t.Fatalf("the broker got the join token %q", tb)
 		}
 		if _, err := os.Stat(filepath.Join(dir, "secrets", "join_token")); err == nil {
@@ -813,7 +829,7 @@ func TestInstallerComposeFlow(t *testing.T) {
 		if calls := readLog(t, log); !strings.Contains(calls, "run --rm -T gateway admin join-token") {
 			t.Fatalf("no admin join-token:\n%s", calls)
 		}
-		if tb, _ := os.ReadFile(log + ".token"); string(tb) != "JOIN TOKEN kjt_from.admin\n" {
+		if tb, _ := os.ReadFile(log + ".token"); string(tb) != strings.Repeat("JOIN TOKEN kjt_from.admin\n", 2) {
 			t.Fatalf("the broker got the join token %q", tb)
 		}
 	})
@@ -1022,7 +1038,7 @@ func unitService(t *testing.T, path string) (string, string) {
 // TestInstallBinaryMode covers the installer for one person: the one-line installer in binary mode, as root, on a
 // clean host (a verified release, an existing Postgres with an empty schema the installer migrates, no certificate
 // given so a self-signed one is made). The services get their own system users and systemd units; the owner's
-// passkey is enrolled, the broker joins with --binding-only and the SAS compared in the admin page, GitHub is
+// passkey is enrolled, the broker joins with --binding-only and is approved by the installer, GitHub is
 // created on the host with OAuth against the fake, with a read_write ceiling, adopted in the browser and called
 // from the CLI. A second run upgrades in place; an older release is refused.
 func TestInstallBinaryMode(t *testing.T) {
@@ -1108,8 +1124,8 @@ func TestInstallBinaryMode(t *testing.T) {
 	w.owner = b
 
 	// 3-5. init minted the first join token (16 Install, steps 3-4) and no recovery key (ADR-0045); the installer
-	// joins the broker with the token, untyped and unprinted (only its id), and the SAS the host shows is compared in
-	// the admin page before approving.
+	// joins the broker with the token, untyped and unprinted (only its id), and approves exactly this broker itself once
+	// the owner has enrolled, so that the broker pins the owner's passkey.
 	w.waitOutput(inst, regexp.MustCompile(`Join token (join_[a-z0-9]+) \(single use\), used now\.`), 30*time.Second)
 	initOut := inst.Out.String()
 	if strings.Contains(initOut, "kelso-recovery") || strings.Contains(initOut, "kelso_join_") {
@@ -1122,7 +1138,8 @@ func TestInstallBinaryMode(t *testing.T) {
 	}
 	tok := joinToken{ID: jc[1], GatewayIdentity: base64.RawURLEncoding.EncodeToString(gid)}
 	h := &brokerHost{w: w, dir: filepath.Join(dir, "broker")}
-	w.approveJoin(b, h, tok, inst)
+	w.installerApproves(b, h, tok, inst)
+	w.waitOutput(inst, regexp.MustCompile(`(Pinned )`), 5*time.Second)
 	w.waitOutput(inst, regexp.MustCompile(`(fake systemctl: restart kelso-broker)`), 30*time.Second)
 	h.run = w.start("kelso-broker (installed unit)", h.env(), nil, "sh", "-c", brRun)
 	waitFor(t, "the broker to connect", 30*time.Second, func() bool { return w.brokerConnected(b, h.id) })

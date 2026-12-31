@@ -452,6 +452,8 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		var allow multi
 		fs.Var(&allow, "allow-private-host", "a service host that may resolve to a private address (repeatable)")
 		fs.BoolVar(&in.Rejoin, "rejoin", false, "enrol an already joined broker again (after its certificate expired)")
+		fs.BoolVar(&in.RegisterOnly, "register-only", false, "register, print the broker id and SAS as one line of JSON and end, without "+
+			"waiting for the approval; the same join run again completes it once the broker is approved")
 		if _, err := parse(fs, rest, false); err != nil {
 			return err
 		}

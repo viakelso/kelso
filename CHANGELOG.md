@@ -172,6 +172,8 @@ This will be the first public release. **There is no upgrade path from an instal
   older gateway takes kelso's own writes at Notion for somebody else's, and compares the rules for a Google account with
   the id instead of the address. Don't go back to an older broker after that: it would refuse every check and sign-in of
   the connection (`account_mismatch`), though calls go on.
+- The installer approves the broker it started on the same host, once the owner has enrolled. There is no code to type
+  for it any more; a broker on another host is still approved in the admin page with the code its join printed.
 - Install with Docker Compose or as binaries with systemd; limits, retention, request and response sizes are settings.
 - A Postgres on another host must present a verified certificate (`sslmode=verify-full`), unless
   `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS=true` says the network is private.

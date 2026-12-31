@@ -31,12 +31,40 @@ type joinArgs struct {
 	CAFile          string
 	AllowPrivate    []string
 	Rejoin          bool
+	// RegisterOnly ends the join once the gateway holds this broker as waiting; a later join with the same arguments
+	// resumes it. See registration for what it prints.
+	RegisterOnly bool
 }
+
+// registration is what join --register-only prints, as one line of JSON: the broker as the gateway knows it now.
+type registration struct {
+	Broker string `json:"broker"`
+	SAS    string `json:"sas"`
+	Status string `json:"status"` // "pending", or "joined" when it was approved already
+}
+
+// errRegistered ends a join --register-only whose broker waits for approval.
+var errRegistered = errors.New("registered; waiting for approval")
 
 // join enrols this host with a gateway (06 Registration). It prints the broker id and the short authentication
 // string before it registers, so the operator can compare them with the admin page while the broker waits for
 // approval. Nothing is written to broker.json until the gateway approved the broker and the trust bundle matched.
 func join(ctx context.Context, dir string, in joinArgs, opts options, stdout io.Writer) error {
+	reg := registration{Status: "joined"}
+	if !in.RegisterOnly {
+		return enrol(ctx, dir, in, opts, stdout, &reg)
+	}
+	switch err := enrol(ctx, dir, in, opts, io.Discard, &reg); {
+	case errors.Is(err, errRegistered):
+		reg.Status = "pending"
+	case err != nil:
+		return err
+	}
+	return json.NewEncoder(stdout).Encode(reg)
+}
+
+// enrol is join; it notes in reg the broker id and the short authentication string it registered with.
+func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io.Writer, reg *registration) error {
 	if in.Gateway == "" || in.Token == "" || in.GatewayIdentity == "" || in.TrustBundleHash == "" {
 		return errors.New("join needs --gateway, --token (or KELSO_JOIN_TOKEN or KELSO_JOIN_TOKEN_FILE), --gateway-identity and --trust-bundle-hash")
 	}
@@ -86,6 +114,7 @@ func join(ctx context.Context, dir string, in joinArgs, opts options, stdout io.
 		if err != nil {
 			return nil, err
 		}
+		reg.Broker, reg.SAS = id.BrokerID(), code
 		_, _ = fmt.Fprintf(stdout, "Broker:  %s\nSAS:     %s\nGateway: %s (%s)\n\n", id.BrokerID(), code, origin,
 			gatewayid.Fingerprint(gid))
 		_, _ = fmt.Fprintln(stdout, "To approve this broker, sign in to the admin, open Brokers and type the SAS above into the card of the\n"+
@@ -94,11 +123,19 @@ func join(ctx context.Context, dir string, in joinArgs, opts options, stdout io.
 		if err != nil {
 			return nil, err
 		}
+		ctx, registered := context.WithCancelCause(ctx)
+		defer registered(nil)
 		j := &tunnel.Join{Gateway: gw, ID: id, Token: p.Token, TrustBundleHash: hash, Version: version,
 			HostClaims: hostClaims(), Poll: opts.joinPoll, Pending: func() {
 				_, _ = fmt.Fprintln(stdout, "Waiting for an admin to approve this broker…")
+				if in.RegisterOnly {
+					registered(errRegistered)
+				}
 			}}
 		res, err := j.Run(ctx)
+		if err != nil && errors.Is(context.Cause(ctx), errRegistered) {
+			return nil, errRegistered
+		}
 		if err == nil {
 			cfg.JoinTokenID, cfg.TrustBundleHash = p.TokenID, p.TrustBundleHash
 		}

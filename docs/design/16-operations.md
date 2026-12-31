@@ -43,9 +43,13 @@ The script is short and readable, and is published with its own signature. It:
    enrol code and mints the first join token for the `default` broker group (1 hour). It makes **no recovery key**:
    install output ends up in logs, so the key is handed over in the web admin instead (step 5).
 4. Runs `kelso-broker join` against the local gateway with a join token minted by `init` (handed over as a file,
-   never on a command line; `kelso-gateway admin join-token` mints another on the host), and shows the short
-   authentication string next to the one the gateway reports. The owner approves the broker in the admin page
-   once their passkey is enrolled; the join, and with it the installer, waits until then.
+   never on a command line; `kelso-gateway admin join-token` mints another on the host). The broker registers
+   (`--register-only`) and gives the installer its id and short authentication string (SAS). Once the owner has a way
+   in (a passkey, or a link at the identity provider), the installer approves this broker with
+   `kelso-gateway admin approve-broker`, and the join completes. It waits for the owner because the broker pins the
+   owners' passkeys when it joins ([26](26-owner-confirmed-connections.md#3-pinned-approvers)). Nobody types a code:
+   the installer started this broker and has its SAS first hand, and host access is the root of trust already. Every
+   other broker is approved in the admin page.
 5. Prints the URL to finish setup in the browser: enrol a passkey. Right after enrolment the owner's Home leads to
    **Account, Recovery key**: the page generates the recovery key (X25519) in the browser with WebCrypto, shows it
    once with Copy and Download (a file that says what the key is and how to restore with it), and only after "I
