@@ -327,6 +327,7 @@ type run struct {
 	start     *callstart.Record                                                 // set once the call runs, if Config.Starts is
 	again     func(context.Context, core.ConnectionNow) (core.Principal, error) // judges an approved call again (core.Claimed.Again)
 	taken     bool                                                              // another gateway took the call for lost and has recorded its end
+	browser   *core.BrowserCall                                                 // the gateway's own call at a browser provider (browser.go)
 }
 
 // end runs fn, which appends the entry of the call's end, and in the same transaction what ends with the call; resp and
@@ -928,9 +929,12 @@ func (p *Pipeline) connectionNow(ctx context.Context, d core.Descriptor) (core.C
 // judged is ctx for the run of the call, whose every order is signed only if the call would still be allowed. What kelso does by
 // itself with a kept item isn't judged: it follows what was recorded before. Nor is a listing of tools, one order right after
 // its own decision: a tool call makes it for an agent that may not list, and an administrator needs no ops:read for it.
+// A call at a browser provider has the judge its caller gave it, or none (browser.go judgedByCaller).
 func (r *run) judged(ctx context.Context) context.Context {
 	caller, may := func(ctx context.Context) (core.Principal, error) { return r.p.cfg.Stands(ctx, r.desc) }, r.judge
 	switch {
+	case r.browser != nil:
+		return r.judgedByCaller(ctx)
 	case r.renewal != nil || r.p.cfg.Stands == nil || r.desc.Tier == core.TierMCP && r.shape != nil:
 		return ctx
 	case r.again != nil:
@@ -1010,6 +1014,9 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 	out := res.Output
 	if len(out) == 0 {
 		out = json.RawMessage("null")
+	}
+	if r.browser != nil {
+		return r.browserDone(ctx, out, res, start)
 	}
 	if r.shape != nil {
 		if out, err = r.shape(out); err != nil {
@@ -1204,6 +1211,9 @@ func (r *run) entry(kind core.AuditKind, event string) core.AuditEntry {
 		if r.ending {
 			f["renewal"] = map[string]any{"creator_chain": rn.Chain, "ended": true}
 		}
+	}
+	if r.browser != nil {
+		r.browserFields(f)
 	}
 	if fd := r.desc.File; fd != nil && fd.Direction == core.FileUpload && fd.Stage != nil {
 		// UP (25 Audit): the staged file by stage, hash and size; the name is on its file.staged entry. An upload

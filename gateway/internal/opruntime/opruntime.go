@@ -1222,6 +1222,12 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 		return nil, nil, kelso.Wrap(problem.Internal, err, "gid")
 	}
 	now := c.rt.cfg.Clock.Now()
+	end := now.Add(GrantLifetime)
+	if until := c.call.Until; !until.IsZero() && until.Before(end) {
+		if end = until; end.Unix() <= now.Unix() {
+			return nil, nil, kelso.New(problem.Transient, "too late to send the request")
+		}
+	}
 	effects := make([]grant.Effect, 0, len(d.Op.Effects))
 	for _, e := range d.Op.Effects {
 		effects = append(effects, grant.Effect(e))
@@ -1230,7 +1236,7 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 	pv := c.call.Decision.PolicyVersion
 	g := grant.Grant{
 		V: grant.Version, Iss: c.rt.cfg.Issuer, Aud: string(c.broker), Wsp: string(d.Workspace), Gid: gid,
-		Iat: uint64(now.Unix()), Exp: uint64(now.Add(GrantLifetime).Unix()), //nolint:gosec // times after 1970
+		Iat: uint64(now.Unix()), Exp: uint64(end.Unix()), //nolint:gosec // times after 1970
 		Call: string(c.call.Call), Con: string(d.Connection.ID),
 		Act: grant.Action{K: grant.ActionHTTP, Op: d.Op.ID + "@" + strconv.Itoa(d.Op.Version), Slot: slot, RH: rh,
 			DH: append([]byte(nil), c.call.DH[:]...)},

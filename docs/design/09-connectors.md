@@ -312,6 +312,11 @@ runs no connector code, so a watch kind is data only:
   or `raw.rate_cost` where no op route matches. Lint refuses a cost the group's burst never holds, and one above 1 on a
   watch's op, because polls are admitted by their number of requests.
 
+`browsers: true` marks a service that runs browsers for the gateway ([38](38-browser-sessions.md#the-adapter)). Such a
+connector has exactly six ops, `<connector>.profile.get` and `<connector>.session.` with `start`, `list`, `get`, `end` and
+`address`, and no raw, GraphQL or MCP tier and no events. Only the gateway itself calls them. Changing the mark needs a new
+major.
+
 The connector's Go code (gateway side) adds `Normalize`, which turns a batch's pages into events, and `Canonicalize`
 for the arguments. `Canonicalize` can't call the service (the gateway holds no credential): it sorts and normalises,
 and a watch kind's arguments are ids, which its argument schema documents. The manifest lint (`manifest.Lint`)

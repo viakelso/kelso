@@ -1207,11 +1207,11 @@ func (q *Queries) BrowserRunConnection(ctx context.Context, workspaceID string, 
 }
 
 const browserRunGone = `-- name: BrowserRunGone :execrows
-UPDATE browser_runs r SET gone_by = $1::text WHERE r.workspace_id = $2 AND r.id = $3
+UPDATE browser_runs r SET gone_by = coalesce(r.gone_by, $1::text) WHERE r.workspace_id = $2 AND r.id = $3
   AND EXISTS (SELECT 1 FROM workspace_fences f WHERE f.workspace_id = r.workspace_id AND f.state = 'closed')
 `
 
-// Somebody's word that a browser is gone, which counts only in a workspace that is being deleted.
+// Somebody's word that a browser is gone, which counts only in a workspace that is being deleted. The first word stands.
 func (q *Queries) BrowserRunGone(ctx context.Context, goneBy string, workspaceID string, iD string) (int64, error) {
 	result, err := q.db.Exec(ctx, browserRunGone, goneBy, workspaceID, iD)
 	if err != nil {
@@ -1430,6 +1430,21 @@ func (q *Queries) BrowserRunLock(ctx context.Context, workspaceID string, iD str
 	return items, nil
 }
 
+const browserRunNeverCame = `-- name: BrowserRunNeverCame :execrows
+UPDATE browser_runs SET gone_by = $1::text WHERE workspace_id = $2 AND id = $3
+  AND state = 'freed' AND freed_by IS NOT NULL AND over_at IS NULL AND gone_by IS NULL
+`
+
+// A person's word that nothing came of a start that they freed the profile from. Only where the provider guarantees nothing:
+// elsewhere it is over by itself, and until then a removed connection still needs its credential for it.
+func (q *Queries) BrowserRunNeverCame(ctx context.Context, goneBy string, workspaceID string, iD string) (int64, error) {
+	result, err := q.db.Exec(ctx, browserRunNeverCame, goneBy, workspaceID, iD)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const browserRunReleased = `-- name: BrowserRunReleased :many
 SELECT workspace_id, id, provider_id, connection_id, session_id, number, root, external_id, state, holds, limit_s, sent_at, started_at, searched_at, ended_at, end_reason, freed_by, tries, next_try, gone_by, over_at, uncertain_since FROM browser_runs WHERE workspace_id = $1 AND connection_id = $2::text
   AND freed_by IS NOT NULL AND (state = 'ended' OR kelso_browser_open(state, freed_by, gone_by, over_at, $3::timestamptz))
@@ -1572,6 +1587,51 @@ func (q *Queries) BrowserRunsClaim(ctx context.Context, until time.Time, workspa
 			&i.GoneBy,
 			&i.OverAt,
 			&i.UncertainSince,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const browserRunsLeft = `-- name: BrowserRunsLeft :many
+SELECT r.id, r.state, r.sent_at, c.label AS provider, coalesce(p.label, '')::text AS profile, coalesce(r.external_id, '')::text AS browser
+FROM browser_runs r JOIN connections c ON c.workspace_id = r.workspace_id AND c.id = r.provider_id
+LEFT JOIN connections p ON p.workspace_id = r.workspace_id AND p.id = r.connection_id
+WHERE r.workspace_id = $1
+  AND kelso_browser_open(r.state, r.freed_by, r.gone_by, r.over_at, $2::timestamptz) ORDER BY r.sent_at, r.id
+`
+
+type BrowserRunsLeftRow struct {
+	ID       string
+	State    string
+	SentAt   time.Time
+	Provider string
+	Profile  string
+	Browser  string
+}
+
+// What keeps the workspace from being sealed (kelso_seal_browsers), with the names that a person knows.
+func (q *Queries) BrowserRunsLeft(ctx context.Context, workspaceID string, now time.Time) ([]BrowserRunsLeftRow, error) {
+	rows, err := q.db.Query(ctx, browserRunsLeft, workspaceID, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserRunsLeftRow{}
+	for rows.Next() {
+		var i BrowserRunsLeftRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.State,
+			&i.SentAt,
+			&i.Provider,
+			&i.Profile,
+			&i.Browser,
 		); err != nil {
 			return nil, err
 		}

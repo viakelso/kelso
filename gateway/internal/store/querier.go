@@ -283,7 +283,7 @@ type Querier interface {
 	// The connections that can have browsers: also one that was disabled or removed, while a browser runs there or may still come.
 	BrowserProviders(ctx context.Context, workspaceID string, connectors []string, now time.Time) ([]string, error)
 	BrowserRunConnection(ctx context.Context, workspaceID string, iD string) ([]*string, error)
-	// Somebody's word that a browser is gone, which counts only in a workspace that is being deleted.
+	// Somebody's word that a browser is gone, which counts only in a workspace that is being deleted. The first word stands.
 	BrowserRunGone(ctx context.Context, goneBy string, workspaceID string, iD string) (int64, error)
 	// The browser that keeps a profile from everybody else.
 	BrowserRunHolding(ctx context.Context, workspaceID string, connectionID string) ([]BrowserRun, error)
@@ -295,6 +295,9 @@ type Querier interface {
 	// for one that can't be used.
 	BrowserRunKnown(ctx context.Context, workspaceID string, iD string, externalID string, providerID string) ([]BrowserRun, error)
 	BrowserRunLock(ctx context.Context, workspaceID string, iD string) ([]BrowserRun, error)
+	// A person's word that nothing came of a start that they freed the profile from. Only where the provider guarantees nothing:
+	// elsewhere it is over by itself, and until then a removed connection still needs its credential for it.
+	BrowserRunNeverCame(ctx context.Context, goneBy string, workspaceID string, iD string) (int64, error)
 	// The browsers that a person freed the profile from, and that aren't settled yet, or may still come: as long as the seal counts them
 	// (kelso_browser_open), and those that aren't saved yet.
 	BrowserRunReleased(ctx context.Context, workspaceID string, connectionID string, now time.Time) ([]BrowserRun, error)
@@ -302,6 +305,8 @@ type Querier interface {
 	BrowserRunSet(ctx context.Context, arg BrowserRunSetParams) error
 	// Takes what is due, for as long as this gateway may work on it. If it stops, the next one takes it after that.
 	BrowserRunsClaim(ctx context.Context, until time.Time, workspaceID string, now time.Time, most int32) ([]BrowserRun, error)
+	// What keeps the workspace from being sealed (kelso_seal_browsers), with the names that a person knows.
+	BrowserRunsLeft(ctx context.Context, workspaceID string, now time.Time) ([]BrowserRunsLeftRow, error)
 	// The approval that a session waits for.
 	BrowserSessionAsked(ctx context.Context, approvalID string, workspaceID string, iD string) error
 	// The reason it was ending for stays.

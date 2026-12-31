@@ -216,6 +216,25 @@ func (s *Service) saidEnded(ctx context.Context, q *store.Queries, p *profile, r
 	return s.isSaved(ctx, q, p, r)
 }
 
+// SayNeverCame is a person's word that nothing came of a start without a provider's guarantee that the profile was freed from,
+// after a look at the provider's own page. Whoever serves it asks for a fresh confirmation of this run. It frees nothing. It is the
+// same word as SayGone, so a deletion of the workspace doesn't wait for this start either. If the browser turns up, it is ended.
+func (s *Service) SayNeverCame(ctx context.Context, by core.Principal, ref, run string) error {
+	return s.managed(ctx, by, ref, func(p *profile) error {
+		r, err := p.run(run)
+		if err != nil || r.GoneBy != nil {
+			return err
+		}
+		if n, err := p.q.BrowserRunNeverCame(p.ctx, string(by.ID), r.WorkspaceID, r.ID); err != nil {
+			return err
+		} else if n != 1 {
+			return kelso.New(problem.Conflict, "only for a released start that nobody can tell the end of")
+		}
+		return p.s.audit(p.ctx, p.q, core.AuditConfig, EventSaidEnded, map[string]any{"connection": p.row.ConnectionID, "run": r.ID,
+			"session": deref(r.SessionID), "actor": string(by.ID)})
+	})
+}
+
 // SayGone is an operator's word that a browser is gone or will never come, for a workspace that is being deleted: its seal waits
 // for each one, and nobody of the workspace may be left to say it. by names the operator.
 func (s *Service) SayGone(ctx context.Context, run, by string) error {
@@ -229,6 +248,9 @@ func (s *Service) SayGone(ctx context.Context, run, by string) error {
 				return err
 			} else if n != 1 {
 				return kelso.New(problem.Conflict, "the workspace isn't being deleted")
+			}
+			if r.GoneBy != nil { // said before, and no browser turned up since: that would have taken the word back
+				return nil
 			}
 			r.GoneBy = &by
 			switch r.State {
@@ -288,7 +310,7 @@ func (s *Service) Address(ctx context.Context, by core.Principal, id string) (st
 	}
 	call, cancel := context.WithTimeout(ctx, callTime)
 	defer cancel()
-	address, err := at.Address(call, s.runOf(run))
+	address, err := at.Address(s.judged(call, run), s.runOf(run))
 	if err != nil || address == "" {
 		return "", kelso.New(problem.Transient, "the provider gave no address; ask again") // its error could quote one
 	}
