@@ -33,16 +33,19 @@ browser, both on Linux and arm64.
    only dials out, and agents and people reach it through the gateway. What each provider can do is stated ability by
    ability.
 3. **Provider, profile, session, access and lease are five things.** The profile is what people name, share and allow.
-4. **The provider is a connection,** and its key stays at the broker. A profile is a connection too, and names its provider.
-   Agents never get the provider or its operations.
+4. **A provider at a service is a connection,** and its key stays at the broker. kelso's own worker isn't: it is
+   enrolled like a broker, with a certificate of its own, and the broker holds nothing for it. A profile is a connection
+   too, and names its provider. Agents never get the provider or its operations.
 5. **Opening is an operation the gateway runs itself.** Whether it asks is a setting, and "Full access" includes it from the first
    version on.
 6. **An agent connects directly where the provider's address is good for one session only,** and through a relay of kelso
    everywhere else. The direct address passes through the gateway, which is a stated exception to what a gateway may see.
-7. **A session has ended when the provider says so,** and no other session gets the profile before that and before the profile is
-   saved. A lease that has run out only starts the ending. **A start is sent once and never again,** at every provider.
-   **One exception to one browser at a time:** after a start without a clear answer the profile is free again by itself when
-   the start's time limit and one hour have passed. Whoever prefers can have it wait for a person.
+7. **A session has ended when the provider says so,** and no other session gets the profile before that and before the
+   profile is saved. A lease that has run out only starts the ending. **A start is sent once and never again,** at every
+   provider. **One exception to one browser at a time:** after a start without a clear answer the profile is free again
+   by itself once the provider itself guarantees that no browser of that start can run any more; no time of kelso's own
+   frees it. Whoever prefers can have it wait for a person. These rules on time don't apply to kelso's own worker: only
+   the worker's confirmation that the old browser is gone frees a profile there.
 8. **The gateway ends sessions on the authority of the session's own record,** with an ordinary grant for one fixed request.
    This authority covers ending and reading the status, nothing else. **Searching for forgotten browsers has its own, narrower
    one:** it only reads, and finds only the namespace of its own workspace, which is computed and so survives a restore.
@@ -59,9 +62,10 @@ browser, both on Linux and arm64.
 - A provider sees every page, cookie and password in its browsers. Choosing one means trusting it.
 - With the direct way kelso can't cut a connection itself. An agent whose access has ended keeps the browser until the provider
   has ended it, and a person has it alone only after the agent's session has ended.
-- A profile can stay blocked for as long as a provider doesn't answer. A person can free it on their own word. After a start without
-  a clear answer it is freed by itself after a while. If that start is still carried out later, two browsers run in one profile
-  until the late one is found and ended, and the one that saves last can replace newer sign-ins. Nobody can bring those back.
+- A profile can stay blocked for as long as a provider doesn't answer. A person can free it on their own word, except on
+  kelso's own worker, where that would give nobody a browser. At a cloud provider, after a start without a clear answer
+  it is freed by itself after a while. If that start is still carried out later, two browsers run in one profile until
+  the late one is found and ended, and the one that saves last can replace newer sign-ins. Nobody can bring those back.
 - The first version serves one workspace of a gateway and profiles that were signed in at the provider.
 - Without an absolute time limit at the provider, a browser runs on when kelso is down.
 - A compromised gateway can open profiles within the broker's ceiling and can use the addresses that pass through it.

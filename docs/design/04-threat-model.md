@@ -411,10 +411,11 @@ With "Full access" nobody is asked before an agent opens one ([38](38-browser-se
 - **Ending access** stops kelso from handing out anything more and asks the provider to end the session. An agent that is
   connected directly keeps the browser until the provider has done so. If kelso or the provider is down, only the
   provider's own time limit ends it, where there is one.
-- **With kelso's own worker** ([38, annex](38-browser-host.md)), the gateway carries the agent's CDP messages, the pictures
-  of the screen and what a person types, as streams in the worker's outbound connection. It doesn't parse, store or log
-  them, but a compromised gateway can read and change them, typed passwords included. The worker's own limits (sites,
-  private addresses, sessions at once) still hold against it.
+- **With kelso's own worker** ([38, annex](38-browser-host.md)), the gateway carries the agent's CDP messages, the
+  pictures of the screen and what a person types, as streams in the worker's outbound connection. It doesn't parse,
+  store or log them, but a compromised gateway can read and change them, typed passwords included. The worker's own
+  limits (private addresses, sessions at once, memory and processes) still hold against it; the sites a profile allows
+  don't, because the gateway names them.
 - **A compromised worker** has every profile on it, what people type into it, and the machine's Docker, which on Linux with
   rootful Docker is root. It can invent events and claim that a browser has ended. Its certificate opens nothing at a broker,
   another worker or as a person, and a stream names a session, never an address.

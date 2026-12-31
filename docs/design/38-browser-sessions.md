@@ -19,7 +19,7 @@ browser with the tools it already has (Playwright, Puppeteer, Playwright MCP).
 | **Profile** | one saved browser with its cookies and sign-ins. It may hold as many sites as you like | a connection of the connector `browser` that names its provider and the provider's id for it |
 | **Browser session** | one use of a profile, from start to end. Not the same as a [work session](05-identity-and-tokens.md#work-sessions) | a row of its own, with the provider's id for the session |
 | **Access** | who may open which profile, and whether that asks | the rules and grants every connection has |
-| **Lease** | until when the present holder may go on | an end time with the profile: in the first version the session's end, later moved by a sign of life |
+| **Lease** | until when the present holder may go on | an end time with the profile. At a cloud provider in its first version the session's end, later moved by a sign of life; kelso's own worker renews it with the gateway ([annex](38-browser-host.md#leases)) |
 | **CDP** | Chrome DevTools Protocol, the language browser tools speak | |
 
 ## Providers and what they can do
@@ -79,6 +79,7 @@ So kelso prefers a connector wherever one exists, and a browser is for the rest.
 flowchart LR
   A["Agent's browser tool"] -- "open, sign of life, close" --> GW["kelso-gateway"]
   P["Person"] -- "approve, sign in, end" --> GW
+  WK["kelso's own worker"] -- "dials out: wanted state, leases, streams" --> GW
   GW -- "grants for single requests" --> B["kelso-broker, holds the provider's key"]
   B -- "start, status, end" --> PR["Provider"]
   A -- "direct: CDP" --> PR
@@ -93,8 +94,9 @@ flowchart LR
   runs no code of the adapter.
 - The **provider** runs the browser and keeps the profile.
 
-**kelso's own worker** has no broker in between and no key: it dials out to the gateway itself, and the gateway talks to it
-over that connection ([annex](38-browser-host.md#between-the-gateway-and-the-browser-host)).
+**kelso's own worker** has no broker in between, and the broker holds no provider key for it; the worker has only the
+key of its own certificate. It dials out to the gateway itself, and the gateway talks to it over that connection
+([annex](38-browser-host.md#between-the-gateway-and-the-browser-host)).
 
 A workspace brings its **own account** at a provider. An account shared by several workspaces is not supported: its key
 would reach the profiles of all of them.
@@ -332,9 +334,10 @@ starts any browser there, and every hour. Each one that isn't in its records, or
   policy, under a lock on the profile. A policy that now says deny ends the session. One that now says ask doesn't, because
   it is about opening. If the gateway can't tell, for example because its database is away, it changes nothing and asks
   again.
-- **In the first version there is no sign of life.** The lease runs until the session's end, and the agent closes the session
-  when it is done. When the session starts, the provider gets a hard time limit: the session's length and the ten minutes in
-  which it may lie ready. An agent that dies keeps the profile until its time is up, 30 minutes if it named no length.
+- **At a cloud provider, in its first version, there is no sign of life.** The lease runs until the session's end, and
+  the agent closes the session when it is done. When the session starts, the provider gets a hard time limit: the
+  session's length and the ten minutes in which it may lie ready. An agent that dies keeps the profile until its time is
+  up, 30 minutes if it named no length.
 - **Later a sign of life moves the lease.** `kelso browser open` sends one for as long as it runs, and any request of the
   agent about its session is one. It says that the agent is there, not that it does something in the browser.
 
@@ -358,9 +361,10 @@ and the next session waits.
 - **A person can say that it has ended,** after looking at the provider's own page: the profile's owner, or an admin for a
   shared one, with a step-up, after a warning. The audit log has it as that person's word.
 - **kelso's own worker** confirms the end itself, in the same connection that carries everything else. Its lease ends
-  access when it runs out, and isn't counted as an end: the profile is shown as uncertain until the worker confirms, also
-  much later. A profile there lives on that worker's disk, so nobody else could start it anyway; while the worker is away the
-  page says so instead of offering to release it ([annex](38-browser-host.md#ending)).
+  access when it runs out, and isn't counted as an end: the profile is shown as uncertain until the worker confirms,
+  also much later. No time frees it, and the rules on time in this section don't apply to it. A profile there lives on
+  that worker's disk, so nobody else could start it anyway; while the worker is away the page says so instead of
+  offering to release it ([annex](38-browser-host.md#ending)).
 - **Ended isn't saved.** A provider writes the profile back after the browser is gone. A session that starts too early
   gets old sign-ins, or loses new ones. So the next one waits until `status` says that the profile can be used again.
   Where the provider reports that, the adapter asks. Where it only documents a time, as Browserbase does with "a few
