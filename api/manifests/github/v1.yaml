@@ -46,6 +46,8 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
+#   1.18.0 github.issue.update covers closing, reopening, label and assignee ops for the calls that set those fields,
+#          and github.pull.approve covers github.pull.review.create for the calls with a text (09 covers_when).
 #   1.17.0 Lists of issues and pull requests, github.issue.parent.get and github.pull.closing_issue.list cover the plain
 #          read of one, and so do github.search.issues and github.notification.list (09 covers). The changes to an
 #          issue say that they answer with it (09 answers_with).
@@ -69,7 +71,7 @@
 #   1.4.0  Rate groups of calls: every op names the group it draws from. The gateway and the broker upgrade together.
 #   1.2.0  Writes resolve the repository's numeric id (Renames, above).
 id: github
-version: 1.17.0
+version: 1.18.0
 contract: 1
 title: GitHub
 
@@ -575,6 +577,13 @@ ops:
       op: github.issue.get
       keep: [issue.id, issue.repo, issue.number, issue.kind, issue.state, issue.state_reason, issue.updated_at,
         issue.closed_at, issue.url, changed, not_applied]
+    covers_when:
+      - { op: github.issue.close, input: fields.state, not: [open] }
+      - { op: github.issue.reopen, input: fields.state, not: [closed] }
+      - { op: github.issue.label.add, input: fields.labels }
+      - { op: github.issue.label.remove, input: fields.labels }
+      - { op: github.issue.assignee.add, input: fields.assignees }
+      - { op: github.issue.assignee.remove, input: fields.assignees }
     reads: [github.repo.get, github.issue.get, github.milestone.get, github.assignee.get]
     routes: [{ method: PATCH, path: "/repos/{owner}/{name}/issues/{number}" }]
     content:
@@ -808,6 +817,7 @@ ops:
     idempotency: at_most_once
     typed_only: true
     bind: [owner, name, number, commit_id]
+    covers_when: [{ op: github.pull.review.create, input: body, not: [""] }]
     reads: [github.pull.get, github.repo.get]
     routes: [{ method: POST, path: "/repos/{owner}/{name}/pulls/{number}/reviews" }]
     content:

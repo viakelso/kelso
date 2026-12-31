@@ -500,7 +500,10 @@ func connectionActions(p *Policy, con core.ConnectionRef, ops []core.OpDef, loca
 		}
 		set, _ := p.coverage(con, op, coverOwn).setByName(op.ID)
 		for _, c := range p.covers.Covered(op.ID) { // decided as what it covers too (Evaluate)
-			desc := core.Descriptor{Connection: con, Tier: core.TierOp, Action: core.ActionCall, Op: &c}
+			if len(c.when) > 0 {
+				continue // only some calls reach it: the coverage below says conditional
+			}
+			desc := core.Descriptor{Connection: con, Tier: core.TierOp, Action: core.ActionCall, Op: &c.OpRef}
 			norm, ok := normaliseDescriptor(&desc)
 			if !ok {
 				continue

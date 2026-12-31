@@ -203,15 +203,16 @@ func (s *StaticSource) PolicyByHash(_ context.Context, _ core.WorkspaceID, h [32
 //
 // The descriptor's values never appear in reasons.
 //
-// A call is decided as its op and as every op that op covers (WithCovers), and a raw request whose route several ops
-// share, with nothing in it to pick one (core.OpRef.Candidates), as each of them and what they cover. The strictest
-// decision stands: a rule or a per-action override on any of the ops reaches the call. An op somebody set by name keeps
-// that against a mere category of what it covers (decideSide.namedOnly). When the strictest is ask, every
-// op that asks is joined in as asking rules are (intersectApprovers): the approver sets intersect, the largest quorum,
-// the shortest expiry, a person with a passkey or one touch when any asks for it; sets that intersect to nobody deny.
+// A call is decided as its op and as every op that op covers (WithCovers; one covered only for some calls, when this
+// call uses that part of the input), and a raw request whose route several ops share, with nothing in it to pick one
+// (core.OpRef.Candidates), as each of them and what they cover. The strictest decision stands: a rule or a per-action
+// override on any of the ops reaches the call. An op somebody set by name keeps that against a mere category of what it
+// covers (decideSide.namedOnly). When the strictest is ask, every op that asks is joined in as asking rules are
+// (intersectApprovers): the approver sets intersect, the largest quorum, the shortest expiry, a person with a passkey
+// or one touch when any asks for it; sets that intersect to nobody deny.
 // Decision.DecidedAs names the covered ops whose rules are part of the answer.
 func Evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext) core.Explanation {
-	as, ok := p.decideAs(d.Op)
+	as, ok := p.decideAs(&d, dc)
 	if !ok {
 		// A candidate that can't be read is an op the request might be and the policy can't decide as: deny.
 		return hardDescriptor(p, "a candidate op of the request's route can't be read")
@@ -286,8 +287,9 @@ type decidedOp struct {
 }
 
 // decideAs lists the ops a call of op is decided as: the op itself, or each candidate of a raw request's route, then
-// what they cover. ok is false when a candidate can't be read.
-func (p *Policy) decideAs(op *core.OpRef) (as []decidedOp, ok bool) {
+// what they cover and the call reaches (coveredOp.reachedBy). ok is false when a candidate can't be read.
+func (p *Policy) decideAs(d *core.Descriptor, dc core.DecisionContext) (as []decidedOp, ok bool) {
+	op := d.Op
 	if op == nil {
 		return nil, true
 	}
@@ -306,11 +308,14 @@ func (p *Policy) decideAs(op *core.OpRef) (as []decidedOp, ok bool) {
 	}
 	for _, own := range slices.Clone(as) {
 		for _, c := range p.covers.Covered(own.op.ID) {
+			if dc.Listing && len(c.when) > 0 || !c.reachedBy(d) {
+				continue
+			}
 			if slices.ContainsFunc(as, func(a decidedOp) bool { return a.op.ID == c.ID && a.op.Version == c.Version }) {
 				continue
 			}
 			c.ClassifiedBy = op.ClassifiedBy
-			as = append(as, decidedOp{op: c, coveredBy: own.op.ID})
+			as = append(as, decidedOp{op: c.OpRef, coveredBy: own.op.ID})
 		}
 	}
 	return as, true
@@ -398,7 +403,7 @@ func joinAsk(x *core.Explanation, o core.Explanation) {
 func (p *Policy) setBesides(as []decidedOp, set map[string]bool, id string) bool {
 	for _, a := range as {
 		if a.coveredBy == "" && !set[a.op.ID] &&
-			slices.ContainsFunc(p.covers.Covered(a.op.ID), func(o core.OpRef) bool { return o.ID == id }) {
+			slices.ContainsFunc(p.covers.Covered(a.op.ID), func(o coveredOp) bool { return o.ID == id }) {
 			return false
 		}
 	}

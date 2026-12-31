@@ -731,6 +731,11 @@ func CheckConnector(c Connector, m manifest.Manifest) []string {
 					out = append(out, key+": bind field "+b+" is not an input field tagged target")
 				}
 			}
+			for _, c := range mo.CoversWhen {
+				if why := model.coversInput(c); why != "" {
+					out = append(out, key+": covers_when "+c.Op+": input "+c.Input+" "+why)
+				}
+			}
 			for _, r := range mo.Resolve {
 				// A resolved file route parameter is found by the metadata step from bound values on every
 				// run; as an input field the caller would choose it, and the approval binds it nowhere.
@@ -757,6 +762,40 @@ func hasField(n *node, path string) bool {
 		n = n.byName[name].t
 	}
 	return true
+}
+
+// coversInput says why c names no part of the input object n a call may leave out or fill in; empty when it does. The
+// names inside a map are the service's and can't be checked here: the connector's own test proves them.
+func (n *node) coversInput(c manifest.CoversWhen) string {
+	var leaf *field
+	for _, name := range strings.Split(c.Input, ".") {
+		switch n.kind {
+		case kObject:
+			f := n.byName[name]
+			switch {
+			case f == nil:
+				return "is not an input field"
+			case f.tags.aliasOf != "":
+				return "is another name of " + f.tags.aliasOf + ": name that"
+			case f.tags.sensitive:
+				return "is sensitive, so the policy doesn't see its value"
+			}
+			leaf, n = f, f.t
+		case kMap:
+			leaf, n = nil, n.elem
+		default:
+			return "is not an input field"
+		}
+	}
+	for _, v := range c.Not {
+		switch {
+		case n.kind != kString && n.kind != kAny:
+			return "is not a text, so not can't name its values"
+		case leaf != nil && n.kind == kString && leaf.checkConstraints("input", v) != nil:
+			return "never has the value " + strconv.Quote(v) + " in not"
+		}
+	}
+	return ""
 }
 
 // checkTrust checks a connector's AuthorTrust against its manifest: its read op is a read op of the manifest, and

@@ -172,7 +172,7 @@ func (s *Server) GetCatalog(ctx context.Context, _ gen.GetCatalogRequestObject) 
 		dec := s.cfg.Policy.Decide(ctx, core.Descriptor{Workspace: p.Workspace, Connection: d.Connection, Tier: core.TierOp,
 			Action: core.ActionCall, Op: &opRef, Args: map[string]any{}, Targets: map[string][]string{}, Principal: p,
 			Session: core.SessionRef{ID: p.Session, Taint: core.TaintNone}, Now: s.now()},
-			core.DecisionContext{DryRun: true})
+			core.DecisionContext{DryRun: true, Listing: true})
 		outcome := gen.CatalogOpConnectionsOutcomeDeny
 		switch dec.Outcome {
 		case core.OutcomeAllow:

@@ -270,6 +270,19 @@ stays a person's to decide even when only a rule on the read it covers asks.
   op's route, and for tools, the rules and categories for reads in general decide.
 - **The outcome is the service's.** What is left out never changes it: a failure stays a failure, an unknown outcome
   stays unknown, and nothing is filled in.
+- **Covered for some calls.** A field update closes an issue only when it sets the state. The manifest says so with
+  `covers_when` ([09](09-connectors.md#operation-definition)): `github.issue.update` covers `github.issue.close` when
+  its input has `fields.state` with a value other than `open`. With a `deny` of `github.issue.close`, an update of the
+  title goes through and one that sets `state: closed` is refused.
+  - A call uses the part when the field is there, also as `null` or an empty list, unless its value is one the manifest
+    excludes. Where several conditions name the same op, any of them is enough. The arguments are those the op's own
+    code validated; an unknown one is refused before.
+  - **When it is unclear, the rule holds**: a raw request, a value of another type or one the manifest doesn't name, a
+    field name that differs only in case, a held call whose arguments are no longer there. Text of only spaces is text.
+    Through several steps, the call's input settles the first; a later step that depends on an input counts as taken.
+  - A held call is decided again on its stored arguments. Before a call there are none: the catalog shows the op as it
+    is for a call without the part, coverage says `conditional` and gives the rule the condition `args`. Data rules
+    don't follow these covers, and only writes have them.
 - **What decided** is named: `decided_as` on the decision, the explanation and the audit entry lists the covered ops
   whose rules are part of the answer, a refusal's `detail` says "decided as", and an approval names them to the person
   who decides.
@@ -285,8 +298,8 @@ stays a person's to decide even when only a rule on the read it covers asks.
   one limited to `github.pull.list` can't call `github.issue.list`.
 - **Which manifest.** The gateway decides, with the manifests it ships. A broker reads no `covers`, so one with an
   older manifest changes nothing. The manifest check refuses an unknown name (`op_covers_unknown`) and a circle
-  (`op_covers_circle`); if one got through, the unknown name would still close the op for a rule on it, and the circle
-  would end where it closes.
+  (`op_covers_circle`), in `covers` and in `covers_when`; if one got through, the unknown name would still close the op
+  for a rule on it, and the circle would end where it closes.
 
 ### `ask_judge`
 

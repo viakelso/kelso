@@ -707,6 +707,28 @@ func (l *linter) ops() {
 		}
 		l.opAnswersWith(p, op)
 		l.opRawAnswersWith(p, op)
+		for _, c := range op.CoversWhen {
+			switch {
+			case !ids[c.Op] || c.Op == op.ID:
+				l.add(p+".covers_when", "op_covers_unknown", "covers_when %q names no other op of this connector", c.Op)
+			case coversReach(l.m.Ops, c.Op, op.ID):
+				l.add(p+".covers_when", "op_covers_circle", "covers_when %q, which covers this op", c.Op)
+			case slices.Contains(op.Covers, c.Op):
+				l.add(p+".covers_when", "op_covers_when_always", "%q is in covers too, which holds for every call", c.Op)
+			}
+			if !coversInputRE.MatchString(c.Input) {
+				l.add(p+".covers_when", "op_covers_when_input", "input is the path of an input field, as in fields.state")
+			}
+			for i, v := range c.Not {
+				if slices.Contains(c.Not[:i], v) {
+					l.add(p+".covers_when", "op_covers_when_not", "not lists distinct values")
+				}
+			}
+		}
+		if len(op.CoversWhen) > 0 && op.Kind != KindWrite {
+			// Data rules follow covers alone, so what a read shows must not depend on its input.
+			l.add(p+".covers_when", "op_covers_when_read", "only a write has covers_when; a read names what it shows in covers")
+		}
 		if op.ReplacedBy != "" && (!ids[op.ReplacedBy] || op.ReplacedBy == op.ID) {
 			l.add(p+".replaced_by", "op_replaced_by_unknown", "replaced_by %q names no other op", op.ReplacedBy)
 		}
@@ -923,7 +945,7 @@ func coversReach(ops []Op, from, to string) bool {
 			if op.ID != todo[0] {
 				continue
 			}
-			for _, c := range op.Covers {
+			for _, c := range op.reaches() {
 				if c == to {
 					return true
 				}
@@ -935,4 +957,16 @@ func coversReach(ops []Op, from, to string) bool {
 		}
 	}
 	return false
+}
+
+// coversInputRE is the path of an input field in covers_when.
+var coversInputRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}(\.[A-Za-z][A-Za-z0-9_]{0,63}){0,3}$`)
+
+// reaches lists the ops o covers, for every call or for some.
+func (o *Op) reaches() []string {
+	out := slices.Clone(o.Covers)
+	for _, c := range o.CoversWhen {
+		out = append(out, c.Op)
+	}
+	return out
 }
