@@ -5872,9 +5872,8 @@ paths:
               schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
         default: { $ref: "#/components/responses/Problem" }
     delete:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: deleteManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -5922,9 +5921,8 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     post:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: suspendManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -5944,9 +5942,8 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     post:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: resumeManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -5966,9 +5963,8 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     post:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: restoreManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]

@@ -48,6 +48,7 @@ DecideAuthorization -
 DecideDeviceAuthorization -
 DeleteAgent -
 DeleteIdentityProvider admin:users
+DeleteManagedWorkspace workspaces:manage
 DeleteNotificationSettings -
 DeleteSubscription events:read admin:connections
 DeleteWatch events:watch admin:connections events:read
@@ -171,6 +172,8 @@ RemoveUser admin:users
 RenameBroker admin:brokers
 RenameConnection admin:connections admin:personal_connections
 RequestContentRelease content:release
+RestoreManagedWorkspace workspaces:manage
+ResumeManagedWorkspace workspaces:manage
 ResumeWatch events:watch
 RetireManagingAppKey workspaces:manage
 RevokeBroker admin:brokers
@@ -187,6 +190,7 @@ StartRemoteSignIn -
 StateDeviceWithoutAgent -
 StepUpOptions -
 StreamSubscription events:read
+SuspendManagedWorkspace workspaces:manage
 TestNotification -
 TestPolicy admin:policy
 UndoChangeSet -

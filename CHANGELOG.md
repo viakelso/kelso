@@ -446,9 +446,9 @@ This will be the first public release. **There is no upgrade path from an instal
   to write; aliases, `me` and `bot` stay as they are.
 - A public REST API and a Go SDK.
 - The contract of managed workspaces, for a product that runs a workspace for each of its customers, is in the OpenAPI
-  document. A gateway serves only its first part: an app's own token and its keys, and creating, reading and listing its
-  workspaces and setting their policy. The other operations answer 501 `not_implemented`. A fake gateway and a suite
-  (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
+  document. A gateway serves only its first part: an app's own token and its keys, and creating, reading, listing,
+  suspending, deleting and restoring its workspaces and setting their policy. The other operations answer 501
+  `not_implemented`. A fake gateway and a suite (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
   the apps that may run such workspaces, with their keys and what they are allowed. The gateway already checks an app's
   stop and keys at every request of a workspace it runs. Such a workspace can't be used yet: it stays `creating`.
 

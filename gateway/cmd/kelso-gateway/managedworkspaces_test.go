@@ -7,11 +7,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	contract "viakelso.com/kelso/conformance/managed"
 	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/jobs"
+	"viakelso.com/kelso/gateway/internal/managed"
+	"viakelso.com/kelso/gateway/internal/removal"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 )
 
 func (p *product) send(token, method, path, body string) answer {
@@ -148,5 +152,121 @@ func TestManagedWorkspaceIsMade(t *testing.T) {
 	}
 	if found, err := job.Find(t.Context(), nil); err != nil || len(found) != 0 {
 		t.Errorf("still found: %v %v", found, err)
+	}
+}
+
+// An app suspends, deletes and restores its workspace through the API, with the real deletion behind it. It takes back only
+// what it did itself, and of a deleted workspace the proof is left, without the app's own name for the customer.
+func TestManagedWorkspaceIsDeleted(t *testing.T) {
+	const path = "/v1/managed-workspaces"
+	home, other, _ := newSides(t)
+	p, fix := newProduct(t, home), team.New(t, home.db)
+	doc, err := contract.LoadContract()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsp, app, tok := string(other.cfg.Workspace), string(p.app.ID), p.token("m1")
+	storetest.Manage(t, home.db, wsp, app)
+	type workspace struct {
+		External    string    `json:"external_id"`
+		State       string    `json:"state"`
+		SuspendedBy string    `json:"suspended_by"`
+		DeletedBy   string    `json:"deleted_by"`
+		Restorable  time.Time `json:"restorable_until"`
+		RowsRemoved time.Time `json:"rows_removed_at"`
+	}
+	order := func(method, sub string, code int) (w workspace) {
+		t.Helper()
+		a := p.send(tok, method, path+"/"+wsp+sub, "")
+		if err := json.Unmarshal(a.body, &w); err != nil || a.code != code {
+			t.Fatalf("%s %s: %d %s", method, sub, a.code, a.body)
+		}
+		return w
+	}
+	refused := func(method, sub string, code int, problem, detail string) {
+		t.Helper()
+		a := p.send(tok, method, path+"/"+wsp+sub, "")
+		a.is(t, method+" "+sub, code, problem)
+		if err := doc.Managed("refusal", a.body); err != nil || !strings.Contains(string(a.body), `"`+detail+`"`) {
+			t.Errorf("%s %s: %s, want %q: %v", method, sub, a.body, detail, err)
+		}
+	}
+	mayUse := func(want bool) {
+		t.Helper()
+		if may, err := home.live.MayUse(t.Context(), other.cfg.Workspace); err != nil || may != want {
+			t.Errorf("may be used: %v %v, want %v", may, err, want)
+		}
+	}
+	const post, del = http.MethodPost, http.MethodDelete
+
+	mayUse(true)
+	if w := order(post, "/suspend", http.StatusOK); w.State != "suspended" || w.SuspendedBy != "by_app" {
+		t.Errorf("suspended: %+v", w)
+	}
+	mayUse(false)
+	if w := order(post, "/resume", http.StatusOK); w.State != "active" || w.SuspendedBy != "" {
+		t.Errorf("resumed: %+v", w)
+	}
+	mayUse(true)
+
+	refused(del, "?grace=none", http.StatusForbidden, "ceiling_denied", "grace")
+	p.send(tok, del, path+"/"+wsp+"?grace=some", "").is(t, "another grace", http.StatusBadRequest, "invalid_input")
+	mayUse(true)
+	first := order(del, "", http.StatusAccepted)
+	if left := time.Until(first.Restorable); first.State != "deleting" || first.DeletedBy != "by_app" || first.External == "" || left < 167*time.Hour || left > 168*time.Hour {
+		t.Errorf("in deletion: %+v", first)
+	}
+	mayUse(false)
+	if n := fix.Count(`SELECT count(*) FROM token_families WHERE workspace_id = $1 AND revoked_at IS NULL`, wsp); n != 0 {
+		t.Errorf("%d tokens still live", n)
+	}
+	if again := order(del, "", http.StatusAccepted); !again.Restorable.Equal(first.Restorable) {
+		t.Errorf("a repeat gives a new grace period: %+v", again)
+	}
+	refused(post, "/suspend", http.StatusForbidden, "workspace_deleting", "by_app")
+	for range 2 {
+		if w := order(post, "/restore", http.StatusOK); w.State != "active" || w.DeletedBy != "" || !w.Restorable.IsZero() {
+			t.Errorf("restored: %+v", w)
+		}
+	}
+	mayUse(true)
+
+	// The operator orders it too: only they bring it back, and they alone end its time.
+	fix.Exec(`UPDATE `+fix.Ident("managing_apps")+` SET without_grace = true WHERE id = $1`, app)
+	order(del, "", http.StatusAccepted)
+	if err := home.removal.Begin(t.Context(), removal.Order{Workspace: other.cfg.Workspace, By: "operator"}); err != nil {
+		t.Fatal(err)
+	}
+	refused(post, "/restore", http.StatusForbidden, "workspace_deleting", "by_operator")
+	refused(del, "?grace=none", http.StatusForbidden, "workspace_deleting", "by_operator")
+	if w := order(del, "", http.StatusAccepted); w.DeletedBy != "by_operator" || w.Restorable.IsZero() {
+		t.Errorf("a repeat after the operator's order: %+v", w)
+	}
+	if err := home.removal.Restore(t.Context(), other.cfg.Workspace, "operator"); err != nil {
+		t.Fatal(err)
+	}
+	if w := order(del, "?grace=none", http.StatusAccepted); w.State != "deleting" || !w.Restorable.IsZero() {
+		t.Errorf("without grace: %+v", w)
+	}
+	refused(post, "/restore", http.StatusForbidden, "workspace_deleting", "by_app")
+
+	// Nothing here can confirm what brokers have, so the end of the deletion is written by hand.
+	fix.Exec(`UPDATE `+fix.Ident("workspace_removals")+` SET state = 'sealed', sealed_at = now(), rows_removed_at = now() WHERE workspace_id = $1`, wsp)
+	if w := order(del, "", http.StatusAccepted); w.State != "deleting" {
+		t.Errorf("while its rows are being removed: %+v", w)
+	}
+	storetest.SetManaged(t, home.db, wsp, "state = 'deleted', external_id = NULL, restorable_until = NULL")
+	for _, w := range []workspace{order(del, "", http.StatusOK), order(http.MethodGet, "", http.StatusOK)} {
+		if w.State != "deleted" || w.External != "" || w.DeletedBy != "by_app" || w.RowsRemoved.IsZero() {
+			t.Errorf("the proof: %+v", w)
+		}
+	}
+	refused(post, "/restore", http.StatusForbidden, "workspace_deleted", "history")
+
+	for event, want := range map[string]int{managed.EventSuspended: 1, managed.EventResumed: 1, managed.EventDeletionOrdered: 3, managed.EventRestoreOrdered: 1} {
+		if n := fix.Count(`SELECT count(*) FROM `+fix.Ident("audit_outbox")+` WHERE entry->>'event' = $1 AND entry->'fields'->>'app' = $2
+			AND entry->'fields'->>'workspace' = $3 AND entry->'fields'->>'with_kid' = 'm1'`, event, app, wsp); n != want {
+			t.Errorf("%s: %d entries of the app's key, want %d", event, n, want)
+		}
 	}
 }
