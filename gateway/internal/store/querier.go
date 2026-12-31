@@ -262,7 +262,7 @@ type Querier interface {
 	// The connections that can have browsers: also one that was disabled or removed, while a browser runs there or may still come.
 	BrowserProviders(ctx context.Context, workspaceID string, connectors []string, now time.Time) ([]string, error)
 	BrowserRunConnection(ctx context.Context, workspaceID string, iD string) ([]*string, error)
-	// Somebody's word that a browser is gone, which counts only in a workspace that is being deleted.
+	// Somebody's word that a browser is gone, which counts only in a workspace that is being deleted. The first word stands.
 	BrowserRunGone(ctx context.Context, goneBy string, workspaceID string, iD string) (int64, error)
 	// The browser that keeps a profile from everybody else.
 	BrowserRunHolding(ctx context.Context, workspaceID string, connectionID string) ([]BrowserRun, error)

@@ -657,11 +657,11 @@ func (q *Queries) BrowserRunConnection(ctx context.Context, workspaceID string, 
 }
 
 const browserRunGone = `-- name: BrowserRunGone :execrows
-UPDATE browser_runs r SET gone_by = $1::text WHERE r.workspace_id = $2 AND r.id = $3
+UPDATE browser_runs r SET gone_by = coalesce(r.gone_by, $1::text) WHERE r.workspace_id = $2 AND r.id = $3
   AND EXISTS (SELECT 1 FROM workspace_fences f WHERE f.workspace_id = r.workspace_id AND f.state = 'closed')
 `
 
-// Somebody's word that a browser is gone, which counts only in a workspace that is being deleted.
+// Somebody's word that a browser is gone, which counts only in a workspace that is being deleted. The first word stands.
 func (q *Queries) BrowserRunGone(ctx context.Context, goneBy string, workspaceID string, iD string) (int64, error) {
 	result, err := q.db.Exec(ctx, browserRunGone, goneBy, workspaceID, iD)
 	if err != nil {

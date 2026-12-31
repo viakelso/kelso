@@ -249,6 +249,9 @@ func (s *Service) SayGone(ctx context.Context, run, by string) error {
 			} else if n != 1 {
 				return kelso.New(problem.Conflict, "the workspace isn't being deleted")
 			}
+			if r.GoneBy != nil { // said before, and no browser turned up since: that would have taken the word back
+				return nil
+			}
 			r.GoneBy = &by
 			switch r.State {
 			case runRunning, runEnding, runEnded:

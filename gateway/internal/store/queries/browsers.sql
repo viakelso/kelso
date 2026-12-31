@@ -186,8 +186,8 @@ UPDATE browser_runs SET external_id = sqlc.narg(external_id), state = @state, ho
 WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: BrowserRunGone :execrows
--- Somebody's word that a browser is gone, which counts only in a workspace that is being deleted.
-UPDATE browser_runs r SET gone_by = @gone_by::text WHERE r.workspace_id = @workspace_id AND r.id = @id
+-- Somebody's word that a browser is gone, which counts only in a workspace that is being deleted. The first word stands.
+UPDATE browser_runs r SET gone_by = coalesce(r.gone_by, @gone_by::text) WHERE r.workspace_id = @workspace_id AND r.id = @id
   AND EXISTS (SELECT 1 FROM workspace_fences f WHERE f.workspace_id = r.workspace_id AND f.state = 'closed');
 
 -- name: BrowserRunNeverCame :execrows

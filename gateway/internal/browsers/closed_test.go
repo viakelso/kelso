@@ -102,6 +102,13 @@ func TestGoneInAClosedWorkspace(t *testing.T) {
 				if !slices.ContainsFunc(said, func(f map[string]any) bool { return f["run"] == run && f["actor"] == "operator" }) {
 					t.Errorf("the log has %v", said)
 				}
+				// The same command again, after a lost answer, is no second word.
+				if err := w.s().SayGone(w.ctx, run, "operator"); err != nil {
+					t.Error(err)
+				}
+				if n := len(w.said(EventSaidEnded)) + len(w.said(EventProfileFreed)); n != len(said) {
+					t.Errorf("%d entries, %d after the first word", n, len(said))
+				}
 			}
 			say()
 			first := f.asked[0]
@@ -133,6 +140,12 @@ func TestGoneOnceAfterARestore(t *testing.T) {
 	w.unsealed(run)
 	if err := w.s().SayGone(w.ctx, run, "operator"); err != nil {
 		t.Fatal(err)
+	}
+	if err := w.s().SayGone(w.ctx, run, "operator"); err != nil {
+		t.Errorf("the same command again: %v", err)
+	}
+	if said := w.said(EventSaidEnded); len(said) != 1 {
+		t.Errorf("the log has %v", said)
 	}
 	w.has(con, "saved")
 	w.seals()
