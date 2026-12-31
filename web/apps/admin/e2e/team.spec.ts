@@ -70,7 +70,7 @@ test("inviting somebody says that they can't use the connections there are, whil
 
 test("a member who can't open the permission settings reads what a new connection follows", async ({ signedIn: page }) => {
   await team(page, { viewer: "member" });
-  await go(page, "/connections/new");
+  await page.goto("/connections/new"); // a load, so that the page has the member's rights
   await page.getByLabel("Service").selectOption("github");
   await expect(page.getByTestId("workspace-explainer")).toContainText("The workspace's permissions now: Balanced");
   await expect(page.getByTestId("preset-as-workspace").getByRole("link")).toHaveCount(0);
