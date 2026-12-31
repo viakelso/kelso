@@ -736,7 +736,7 @@ func (r *runner) emit(ctx context.Context, s source, acct string, status int, pa
 			r.markGap(s.rec.ID)
 			return nil, err
 		}
-		r.h.setDropped(s.rec.ID)
+		r.h.setDropped(r.key, s.rec.ID)
 		if r.h.reasonsStuck()[s.rec.ID] == "" {
 			r.h.poke() // it is told why, or leaves the stream
 		}
@@ -748,11 +748,15 @@ func (r *runner) emit(ctx context.Context, s source, acct string, status int, pa
 		return nil, err
 	}
 	gap := r.takeGap(s.rec.ID)
-	gap = r.h.takeDropped(s.rec.ID) || gap
+	dropped := r.h.hasDropped(s.rec.ID)
+	gap = dropped || gap
 	t, err := r.h.c.Emitter.Emit(ctx, s.rec.ID, watch.Batch{Pages: pages, Gap: gap, Receipt: signed, Streamed: true})
 	if err != nil {
 		r.markGap(s.rec.ID)
 		return nil, err
+	}
+	if dropped {
+		r.h.reportedDropped(s.rec.ID, t)
 	}
 	return t, nil
 }
