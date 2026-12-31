@@ -6,7 +6,7 @@ const set = "chs_proposedproposedproposedpr";
 
 test("the review page shows kelso's diff apart from the agent's words, and one touch applies the set", async ({ signedIn: page, mockLog }) => {
   await go(page, "/change-sets");
-  await expect(page.getByTestId("change-set")).toHaveCount(3);
+  await expect(page.getByTestId("change-set")).toHaveCount(4);
   await axe(page, "change sets");
   await page.getByRole("region", { name: "Waiting for you" }).getByRole("link", { name: "Review" }).first().click();
   await expect(page.getByRole("heading", { name: "Review changes" })).toBeVisible();
@@ -107,6 +107,28 @@ test("Undo all of an ended setup mode with a change whose log was never finished
   await expect(page.getByRole("status").filter({ hasText: "Undone." })).toHaveCount(0);
   await expect(page.getByRole("status").filter({ hasText: "Undo all undid what it could" })).toBeVisible();
   await expect(unfinished).toContainText("check it and undo it by hand");
+});
+
+test("Undo all names what others changed in the policy during setup mode, and undoes it only when asked for that too", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/change-sets/chs_othersothersothersothersot");
+  await page.getByTestId("undo-set").click();
+  const dialog = page.getByRole("dialog", { name: "Undo these changes?" });
+  const others = dialog.getByTestId("changes-by-others");
+  await expect(others).toContainText("it would undo these changes too");
+  await expect(others).toContainText(/Ann: policy version 6, .*\d/);
+  await expect(others).toContainText("outward: ask");
+  await expect(others).not.toContainText("permissions:");
+  await axe(page, "undo of a setup mode with changes of others");
+  await dialog.getByRole("button", { name: "Leave everything as it is" }).click();
+  await expect(page.getByTestId("change-set-status")).toHaveText("setup mode ended");
+  await page.getByTestId("undo-set").click();
+  await page.getByRole("button", { name: "Undo these too, with passkey" }).click();
+  await confirmStepUp(page, "Undo these changes");
+  await expect(page.getByTestId("change-set-status")).toHaveText("undone");
+  const { log, stepUps } = await mockLog();
+  const sent = log.filter((x) => x.method === "POST" && x.path.endsWith("/undo"));
+  expect(sent.map((x) => JSON.parse(x.requestBody))).toEqual([{ undo_others: true }]);
+  expect(stepUps.at(-1)?.summary).toContain("Also undoes: Ann: policy version 6");
 });
 
 test("unticking a change narrows the set, and the touch confirms the narrowed one", async ({ signedIn: page, mockLog }) => {

@@ -24,8 +24,8 @@ import (
 const ReplayedHeader = "Idempotent-Replayed"
 
 // replayMeta is an outcome's metadata as idempotency_keys.response keeps it: the call id with the decision of an
-// executed call, or the problem of a failed one: its code, call and approval ids, the deciding rule id and the
-// broker refusal code, or the id of a created watch or subscription. Never the op's output, nor a problem's detail (which could echo a value of the request or
+// executed call, or the problem of a failed one: its code, call and approval ids, the deciding rule id, the
+// broker refusal code and the reason, or the id of a created watch or subscription. Never the op's output, nor a problem's detail (which could echo a value of the request or
 // the service).
 type replayMeta struct {
 	Call     string            `json:"call,omitempty"`
@@ -36,6 +36,7 @@ type replayMeta struct {
 	Rule     string            `json:"rule,omitempty"`
 	Layer    string            `json:"layer,omitempty"` // of the first answer's decided_by
 	Refusal  string            `json:"refusal,omitempty"`
+	Reason   string            `json:"reason,omitempty"`
 	Reached  string            `json:"reached,omitempty"` // kelso.Reached; a record without it is unknown
 
 	Watch        string `json:"watch,omitempty"`
@@ -330,7 +331,7 @@ func outcomeOf(res gen.CallOpResponseObject, err error) (idempotency.Outcome, bo
 			layer = string(d.Layer)
 		}
 		meta, _ := json.Marshal(replayMeta{Code: string(e.Code), Call: e.Call, Approval: e.Approval, Rule: e.Rule,
-			Layer: layer, Refusal: e.Refusal, Reached: string(e.ReachedService())})
+			Layer: layer, Refusal: e.Refusal, Reason: e.Reason, Reached: string(e.ReachedService())})
 		return idempotency.Outcome{Status: status, Ref: firstNonEmpty(e.Call, e.Approval), Meta: meta}, true
 	}
 	switch r := res.(type) {
@@ -375,7 +376,7 @@ func (s *Server) replay(ctx context.Context, p core.Principal, o idempotency.Out
 		code = problem.Internal
 	}
 	e := kelso.New(code, replayedDetail)
-	e.Call, e.Approval, e.Rule, e.Refusal = m.Call, m.Approval, m.Rule, m.Refusal
+	e.Call, e.Approval, e.Rule, e.Refusal, e.Reason = m.Call, m.Approval, m.Rule, m.Refusal, m.Reason
 	if m.Layer != "" { // named without its rule, as the replay's detail doesn't repeat it either
 		e.Layer, e.Rule = kelso.Layer(m.Layer), ""
 	}

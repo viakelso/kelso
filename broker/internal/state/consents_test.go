@@ -96,6 +96,12 @@ func (e *env) mayUse(st *store.Store, when string, want map[string]bool, scopes 
 	}
 	for who, may := range want {
 		got, err := e.st.MayUse(c, who, scopes)
+		if e.noList {
+			if state.Code(err) == grant.RefusalStoreUnavailable != !may || may && got != appuse.Permitted {
+				e.t.Errorf("%s: %q without a list: %q, %v, want %v", when, who, got, err, may)
+			}
+			continue
+		}
 		if err != nil || (got == appuse.Permitted) != may {
 			e.t.Errorf("%s: %q may use it: %q, %v, want %v", when, who, got, err, may)
 		}
@@ -203,7 +209,20 @@ func TestMayUseStandalone(t *testing.T) {
 	if err := e.store.Update(func(tx *store.Tx) error { return tx.PutMeta("host_list", []byte{0xa1, 0x61, 0x76, 0x02}) }); err != nil {
 		t.Fatal(err)
 	}
+	e.noList = true
 	e.mayUse(e.store, "without a list", map[string]bool{grant.ConsumerKelso: true, "app_1": false}) // it may be the one that withdrew
+	c, err := e.store.Credential(context.Background(), conA, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, whom := range [][]string{{"app_1", grant.ConsumerPrograms}, {grant.ConsumerPrograms, "app_1"}} {
+		if err := e.st.Permit(c, whom, nil); err != nil {
+			t.Errorf("one request for %q, without a list: %v", whom, err)
+		}
+	}
+	if err := e.st.Permit(c, []string{"app_1", "app_2"}, nil); state.Code(err) != grant.RefusalStoreUnavailable {
+		t.Errorf("one request for two that can't be told, without a list: %v", err)
+	}
 	e.signedIn(e.store, nil, nil, store.Consumer{Kind: store.ConsumerProduct, ID: "notes"})
 	e.mayUse(e.store, "a product's, without a list", map[string]bool{grant.ConsumerKelso: false})
 }
@@ -240,6 +259,8 @@ func TestMayUseInAManagedWorkspace(t *testing.T) {
 		},
 	} {
 		change()
+		_, err := e.st.HostList()
+		e.noList = err != nil
 		e.mayUse(st, "withdrawn, "+when, nobody)
 		e.paste(tokenB)
 		e.mayUse(st, "pasted when "+when, nobody)
@@ -247,6 +268,7 @@ func TestMayUseInAManagedWorkspace(t *testing.T) {
 			t.Fatal(err)
 		}
 		list(named)
+		e.noList = false
 		e.mayUse(st, "pasted when "+when+", which it does again", nobody)
 	}
 }

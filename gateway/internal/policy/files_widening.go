@@ -1,6 +1,10 @@
 package policy
 
-import "slices"
+import (
+	"slices"
+
+	"viakelso.com/kelso/gateway/internal/core"
+)
 
 // filesWideningReasons is the structured diff of the files sections (25 Policy: changing files.types, max_bytes or
 // binary toward more is a widening). It compares the rules in force, so moving a value between the workspace-wide
@@ -34,6 +38,7 @@ func filesWideningReasons(prev, next *Document) []string {
 	seen := map[string]bool{}
 	for _, l := range ls {
 		for _, id := range is {
+			con := core.ConnectionRef{ID: core.ConnectionID(id), Label: l}
 			where := "files"
 			if l != "" {
 				where = "connections." + l + ".files"
@@ -41,7 +46,7 @@ func filesWideningReasons(prev, next *Document) []string {
 			if id != "" && id != l {
 				where += " (connection " + id + ")"
 			}
-			for _, why := range fileRulesWiden(fileRules(prev, l, id), fileRules(next, l, id)) {
+			for _, why := range fileRulesWiden(fileRules(prev, con), fileRules(next, con)) {
 				if r := where + ": " + why; !seen[r] {
 					seen[r] = true
 					out = append(out, r)

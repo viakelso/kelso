@@ -193,18 +193,18 @@ func checkPins(path string, pins map[string]string) error {
 	return nil
 }
 
-// AnyToolDefinition reports whether a tool of connection label runs on the definition its server has now, pinned or not
+// AnyToolDefinition reports whether a tool of a connection runs on the definition its server has now, pinned or not
 // (tool_definitions: any).
-func (p *Policy) AnyToolDefinition(label string) bool {
-	return p.perms != nil && p.perms.toolDefinitions(label) == ToolDefinitionsAny
+func (p *Policy) AnyToolDefinition(con core.ConnectionRef) bool {
+	return p.perms != nil && p.perms.toolDefinitions(entryKey(con)) == ToolDefinitionsAny
 }
 
-// Pins returns the vendor MCP tools pinned for connection label: tool name to the reviewed definition hash.
-func (p *Policy) Pins(label string) map[string][]byte {
+// Pins returns the vendor MCP tools pinned for a connection: tool name to the reviewed definition hash.
+func (p *Policy) Pins(con core.ConnectionRef) map[string][]byte {
 	if p.perms == nil {
 		return nil
 	}
-	s, ok := p.perms.Services[label]
+	s, ok := p.perms.Services[entryKey(con)]
 	if !ok || len(s.Tools) == 0 {
 		return nil
 	}
@@ -227,12 +227,12 @@ func readByDefault(m manifest.PatternMatch) bool {
 	return m.GraphQL != nil && m.GraphQL.Type == manifest.GraphQLQuery
 }
 
-// Patterns returns the owner's patterns of connection label, in order.
-func (p *Policy) Patterns(label string) []manifest.Pattern {
+// Patterns returns the owner's patterns of a connection, in order.
+func (p *Policy) Patterns(con core.ConnectionRef) []manifest.Pattern {
 	if p.perms == nil {
 		return nil
 	}
-	s, ok := p.perms.Services[label]
+	s, ok := p.perms.Services[entryKey(con)]
 	if !ok {
 		return nil
 	}
@@ -294,7 +294,7 @@ func (r *Rule) allowsUnknown() bool {
 func (p *Policy) mayBeStricter(d *core.Descriptor, matched []*compiledRule) bool {
 	owners := func(r *Rule) bool { return strings.HasPrefix(r.ID, ownerPrefix) }
 	rules := p.workspace
-	if cc := p.conns[d.Connection.Label]; cc != nil {
+	if cc := p.conns[entryKey(d.Connection)]; cc != nil {
 		rules = slices.Concat(rules, cc.rules)
 	}
 	allowed := func(own bool) bool {
@@ -303,7 +303,7 @@ func (p *Policy) mayBeStricter(d *core.Descriptor, matched []*compiledRule) bool
 				(own || !slices.ContainsFunc(rules, func(k *compiledRule) bool { return k.src.setsAside(r.src) }))
 		})
 	}
-	if !allowed(false) && slices.ContainsFunc(slices.Collect(maps.Values(p.perms.Services[d.Connection.Label].Ops)), OpPermission.strict) {
+	if !allowed(false) && slices.ContainsFunc(slices.Collect(maps.Values(p.perms.Services[entryKey(d.Connection)].Ops)), OpPermission.strict) {
 		return true
 	}
 	return slices.ContainsFunc(rules, func(r *compiledRule) bool {
@@ -316,7 +316,7 @@ func (o OpPermission) strict() bool { return o.Permission != core.OutcomeAllow }
 // unknownRule is the decision of the unknown-requests setting on an unknown request: nil when the setting admits
 // it (its categories then decide, and below allow the floor makes an unknown write ask), else a deny naming the setting.
 func (p *Policy) unknownRule(d *core.Descriptor, norm normalised) *compiledRule {
-	label := d.Connection.Label
+	label := entryKey(d.Connection)
 	v := UnknownDeny
 	id := "permissions.unknown"
 	if p.perms != nil {

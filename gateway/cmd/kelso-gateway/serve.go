@@ -43,6 +43,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/apps"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/authn"
+	"viakelso.com/kelso/gateway/internal/brokerpools"
 	"viakelso.com/kelso/gateway/internal/browsers"
 	"viakelso.com/kelso/gateway/internal/callstart"
 	"viakelso.com/kelso/gateway/internal/catalog"
@@ -575,7 +576,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	covers := contentcfg.Covers(reg)
 	pstore.UseCovers(covers)
 	engine := policy.NewEngine(pstore, policy.WithTargetCanon(targets), policy.WithCovers(covers))
-	hcfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Data: km, Grant: km,
+	hcfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Pools: brokerpools.New(g.idn), Data: km, Grant: km,
 		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log, Audit: alog,
 		Intake: intake, Sources: g.sources, OAuthCallback: cfg.Origin + httpapi.OAuthCallbackPath,
 		MaxResponse: f.maxResponseMiB << 20, MaxRequest: f.limits.brokerRequestMiB << 20, MaxHeaders: f.limits.headerKiB << 10,

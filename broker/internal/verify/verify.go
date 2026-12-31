@@ -83,7 +83,10 @@ type Config struct {
 	// (manifest.CallRateGroup); a raw request that matches none takes one of the raw tier's group
 	// (manifest.RawRateGroup) and raw GraphQL one of the GraphQL tier's (manifest.GraphQLRateGroup). It is charged
 	// once steps 7–9 passed, or refused at step 6 with rate_limited and the wait (ExecResult.retry_after_ms).
-	Groups      *ceiling.Groups
+	Groups *ceiling.Groups
+	// ShareKey, when set, is told of each connection before its request takes from a rate group, so that it draws on the
+	// budget it shares with others (watch.PollScheduler.ShareKey).
+	ShareKey    func(ctx context.Context, con string)
 	Outbound    Outbound
 	Scanner     Scanner
 	Credentials Credentials // usually the State, wrapped by the OAuth package
@@ -405,6 +408,9 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 	// is a rate refusal of step 6 (refusal receipts within the budget).
 	var gh ceiling.Hold
 	if e.c.Groups != nil && ck.group != "" {
+		if e.c.ShareKey != nil {
+			e.c.ShareKey(ctx, rec.ID)
+		}
 		if rm := ck.m.Manifest.ForConnection(rec.Ceiling.Rate); ck.background {
 			if err = e.c.Groups.Background(rec.ID, rm, ck.group, e.c.Now()); err != nil {
 				refund()
@@ -934,7 +940,8 @@ func (e *Executor) executeHTTP(ctx context.Context, hr *brokerv1.HttpRequest, bo
 		switch {
 		case !sent && (code == grant.RefusalFenceViolation || code == grant.RefusalSSRFBlocked || code == grant.RefusalConflict ||
 			code == grant.RefusalOAuthRefreshRejected || code == grant.RefusalOAuthClientRejected ||
-			code == grant.RefusalCredentialMissing || code == grant.RefusalCredentialMoved):
+			code == grant.RefusalCredentialMissing || code == grant.RefusalCredentialMoved || code == grant.RefusalUseNotPermitted ||
+			code == grant.RefusalStoreUnavailable):
 			// Only while nothing was sent: the gateway tells the caller so for these codes (06 Which refusals sent nothing).
 			// Where the service refused to renew the OAuth credential, or the slot holds none for this server, only a new
 			// sign-in or credential fixes it, so the gateway's health says so.

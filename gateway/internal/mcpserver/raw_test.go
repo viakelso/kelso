@@ -31,7 +31,7 @@ func TestRawTools(t *testing.T) {
 			t.Fatalf("%s listed without its scope", tl.Name)
 		}
 	}
-	cs = w.client(w.principal(core.ScopeOpsRead, core.ScopeHTTPRaw, core.ScopeGraphQLRaw), mcpserver.Revision, nil)
+	cs = w.client(w.principal(core.ScopeOpsWrite, core.ScopeHTTPRaw, core.ScopeGraphQLRaw), mcpserver.Revision, nil)
 	tools, err = cs.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatal(err)

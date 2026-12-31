@@ -817,19 +817,19 @@ func (e ChangeSetKind) Valid() bool {
 
 // Defines values for ChangeSetDiffLinesOp.
 const (
-	Empty ChangeSetDiffLinesOp = " "
-	Minus ChangeSetDiffLinesOp = "-"
-	Plus  ChangeSetDiffLinesOp = "+"
+	ChangeSetDiffLinesOpEmpty ChangeSetDiffLinesOp = " "
+	ChangeSetDiffLinesOpMinus ChangeSetDiffLinesOp = "-"
+	ChangeSetDiffLinesOpPlus  ChangeSetDiffLinesOp = "+"
 )
 
 // Valid indicates whether the value is a known member of the ChangeSetDiffLinesOp enum.
 func (e ChangeSetDiffLinesOp) Valid() bool {
 	switch e {
-	case Empty:
+	case ChangeSetDiffLinesOpEmpty:
 		return true
-	case Minus:
+	case ChangeSetDiffLinesOpMinus:
 		return true
-	case Plus:
+	case ChangeSetDiffLinesOpPlus:
 		return true
 	default:
 		return false
@@ -965,6 +965,27 @@ func (e ChangeSetItemInputMethod) Valid() bool {
 	case ChangeSetItemInputMethodPOST:
 		return true
 	case ChangeSetItemInputMethodPUT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ChangeSetPolicyChangeLinesOp.
+const (
+	ChangeSetPolicyChangeLinesOpEmpty ChangeSetPolicyChangeLinesOp = " "
+	ChangeSetPolicyChangeLinesOpMinus ChangeSetPolicyChangeLinesOp = "-"
+	ChangeSetPolicyChangeLinesOpPlus  ChangeSetPolicyChangeLinesOp = "+"
+)
+
+// Valid indicates whether the value is a known member of the ChangeSetPolicyChangeLinesOp enum.
+func (e ChangeSetPolicyChangeLinesOp) Valid() bool {
+	switch e {
+	case ChangeSetPolicyChangeLinesOpEmpty:
+		return true
+	case ChangeSetPolicyChangeLinesOpMinus:
+		return true
+	case ChangeSetPolicyChangeLinesOpPlus:
 		return true
 	default:
 		return false
@@ -2163,6 +2184,7 @@ const (
 	ErrorCodeUpstreamError              ErrorCode = "upstream_error"
 	ErrorCodeUpstreamHostsChanged       ErrorCode = "upstream_hosts_changed"
 	ErrorCodeUpstreamUnavailable        ErrorCode = "upstream_unavailable"
+	ErrorCodeUseNotPermitted            ErrorCode = "use_not_permitted"
 	ErrorCodeUserDisabled               ErrorCode = "user_disabled"
 	ErrorCodeUserUnknown                ErrorCode = "user_unknown"
 	ErrorCodeWatchKindUnknown           ErrorCode = "watch_kind_unknown"
@@ -2363,6 +2385,8 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeUpstreamHostsChanged:
 		return true
 	case ErrorCodeUpstreamUnavailable:
+		return true
+	case ErrorCodeUseNotPermitted:
 		return true
 	case ErrorCodeUserDisabled:
 		return true
@@ -4478,6 +4502,21 @@ func (e StreamSubscriptionParamsAck) Valid() bool {
 	}
 }
 
+// AccessEnd When an access ends if nothing more happens.
+type AccessEnd struct {
+	// EndsAt Absent when it doesn't end by itself.
+	EndsAt *Time `json:"ends_at,omitempty"`
+
+	// Soon ends_at is near: a week away, or less for an access that lasts less than four.
+	Soon bool `json:"soon"`
+
+	// UnlessUsed Each use moves ends_at. If false it is a chosen end or a maximum.
+	UnlessUsed bool `json:"unless_used"`
+
+	// UntilEnded The user keeps it until they end it.
+	UntilEnded bool `json:"until_ended"`
+}
+
 // Account The person's account (29 Account). It carries no verified address yet.
 type Account struct {
 	DisplayName string `json:"display_name"`
@@ -4516,7 +4555,9 @@ type AgentLogin struct {
 
 	// Connections Absent - every connection the user can use.
 	Connections *[]string `json:"connections,omitempty"`
-	ExpiresAt   Time      `json:"expires_at"`
+
+	// ExpiresAt The chosen end; absent when none was.
+	ExpiresAt *Time `json:"expires_at,omitempty"`
 
 	// RefreshTokens The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
 	RefreshTokens map[string]string `json:"refresh_tokens"`
@@ -4524,6 +4565,9 @@ type AgentLogin struct {
 
 	// Session The work session the families share.
 	Session *string `json:"session,omitempty"`
+
+	// UntilEnded The user keeps it until they end it: they asked for it, or they keep another login of this agent already and chose no end for this one.
+	UntilEnded bool `json:"until_ended"`
 }
 
 // AgentPage defines model for AgentPage.
@@ -5285,11 +5329,15 @@ type CallResult struct {
 
 	// Status tool_error - a vendor MCP tool call (design 31) that ran and that the server answered as failed (its
 	// result says isError, or a JSON-RPC error): data is that answer, screened like any; the call is no success.
+	// With data.input_required the tool didn't finish: the server asked the questions named there, whose text is
+	// the service's, and kelso sent no answer.
 	Status CallResultStatus `json:"status"`
 }
 
 // CallResultStatus tool_error - a vendor MCP tool call (design 31) that ran and that the server answered as failed (its
 // result says isError, or a JSON-RPC error): data is that answer, screened like any; the call is no success.
+// With data.input_required the tool didn't finish: the server asked the questions named there, whose text is
+// the service's, and kelso sent no answer.
 type CallResultStatus string
 
 // Catalog defines model for Catalog.
@@ -5380,9 +5428,12 @@ type ChangeSet struct {
 	Loosens   bool                `json:"loosens"`
 
 	// Notes The proposer's words.
-	Notes      *string        `json:"notes,omitempty"`
-	ProposedBy ChangeSetActor `json:"proposed_by"`
-	SetupMode  *string        `json:"setup_mode,omitempty"`
+	Notes *string `json:"notes,omitempty"`
+
+	// PolicyChangesByOthers Policy versions that others made active while the setup mode was open and that its undo would undo too, in their order; absent without any.
+	PolicyChangesByOthers *[]ChangeSetPolicyChange `json:"policy_changes_by_others,omitempty"`
+	ProposedBy            ChangeSetActor           `json:"proposed_by"`
+	SetupMode             *string                  `json:"setup_mode,omitempty"`
 
 	// Status A proposal is proposed, then confirmed while its items are applied, then applied (or failed at an item);
 	// or denied, expired, or superseded by a narrowed set. A set still confirmed ten minutes after its confirmation
@@ -5527,6 +5578,28 @@ type ChangeSetNarrow struct {
 	Keep []int `json:"keep"`
 }
 
+// ChangeSetPolicyChange defines model for ChangeSetPolicyChange.
+type ChangeSetPolicyChange struct {
+	At Time   `json:"at"`
+	By string `json:"by"`
+
+	// Lines What it changed in the policy, line by line; only for an admin, and only in the answer for one set.
+	Lines *[]struct {
+		Op   ChangeSetPolicyChangeLinesOp `json:"op"`
+		Text string                       `json:"text"`
+	} `json:"lines,omitempty"`
+
+	// Name The name of the person, when by is one of the workspace.
+	Name *string `json:"name,omitempty"`
+
+	// PreviousVersion The version active before it; absent when there was none.
+	PreviousVersion *int `json:"previous_version,omitempty"`
+	Version         int  `json:"version"`
+}
+
+// ChangeSetPolicyChangeLinesOp defines model for ChangeSetPolicyChange.Lines.Op.
+type ChangeSetPolicyChangeLinesOp string
+
 // ChangeSetProposal defines model for ChangeSetProposal.
 type ChangeSetProposal struct {
 	// Base The active policy version's ETag the items build on.
@@ -5550,6 +5623,9 @@ type ChangeSetStatus string
 // ChangeSetUndo defines model for ChangeSetUndo.
 type ChangeSetUndo struct {
 	Items *[]int `json:"items,omitempty"`
+
+	// UndoOthers Undo the policy changes in policy_changes_by_others too. Without it an undo that would is refused.
+	UndoOthers *bool `json:"undo_others,omitempty"`
 }
 
 // Checkpoint defines model for Checkpoint.
@@ -5930,7 +6006,9 @@ type ConnectedAccount struct {
 
 // ConnectedApp defines model for ConnectedApp.
 type ConnectedApp struct {
-	App string `json:"app"`
+	// Access The app's access; absent when none lives, so that the app has to be connected again.
+	Access *AccessEnd `json:"access,omitempty"`
+	App    string     `json:"app"`
 
 	// Connections Connection ids the app may use - the ones the user left ticked or added, and those that joined by a rule.
 	Connections []string `json:"connections"`
@@ -6311,7 +6389,7 @@ type ConnectionHealthReportList struct {
 type ConnectionHealthWatches struct {
 	Active int `json:"active"`
 
-	// BudgetSharedConnections How many connections, this one included, share its poll budget (the connections of one service app, as its broker learned from the app's stream); absent when it has a budget of its own.
+	// BudgetSharedConnections How many connections, this one included, share its poll budget (the connections of one account or app that the service counts one limit for); absent when it has a budget of its own.
 	BudgetSharedConnections *int  `json:"budget_shared_connections,omitempty"`
 	FailingSince            *Time `json:"failing_since,omitempty"`
 
@@ -8429,6 +8507,9 @@ type Problem struct {
 	// ReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
 	ReachedService *ProblemReachedService `json:"reached_service,omitempty"`
 
+	// Reason use_not_permitted: why the connection's credential may not be used (40 Where it is decided): not_authorized_for_consumer, scopes_not_agreed, shared_app_outside_product, app_of_another_product, app_not_verified, own_app_not_stated or app_not_authorized. The detail says who can change it. Absent when the gateway doesn't know the reason. Values may be added.
+	Reason *string `json:"reason,omitempty"`
+
 	// Refusal The broker refusal code
 	Refusal *string `json:"refusal,omitempty"`
 
@@ -8795,7 +8876,9 @@ type SignedApprovalDecisions = bool
 
 // SignedInDevice defines model for SignedInDevice.
 type SignedInDevice struct {
-	ClientId *string `json:"client_id,omitempty"`
+	// Access The access it holds itself; absent when it was only lent one, which ends with the lender's.
+	Access   *AccessEnd `json:"access,omitempty"`
+	ClientId *string    `json:"client_id,omitempty"`
 
 	// ClientName The registered client's display name. Display-escaped.
 	ClientName *string `json:"client_name,omitempty"`
@@ -9251,7 +9334,7 @@ type Watch struct {
 	App  *string     `json:"app,omitempty"`
 	Args *JSONObject `json:"args,omitempty"`
 
-	// BudgetSharedConnections How many connections, this one included, share the poll budget the watch's source draws on (the connections of one service app: Slack limits each app and workspace); absent when the connection has a budget of its own. Their sources are admitted and polled against one budget.
+	// BudgetSharedConnections How many connections, this one included, share the poll budget the watch's source draws on (the connections of one account or app that the service counts one limit for); absent when the connection has a budget of its own. Their sources are admitted and polled against one budget.
 	BudgetSharedConnections *int `json:"budget_shared_connections,omitempty"`
 
 	// Cadence The poll cadence of the watch's source, while it is active.
@@ -9544,6 +9627,9 @@ type DPoPHeader = string
 
 // FileHandlePath defines model for FileHandlePath.
 type FileHandlePath = string
+
+// HolderPath defines model for HolderPath.
+type HolderPath = string
 
 // IdempotencyKey defines model for IdempotencyKey.
 type IdempotencyKey = string
@@ -10082,8 +10168,11 @@ type CreateAgentLoginJSONBody struct {
 	Resources *[]CreateAgentLoginJSONBodyResources `json:"resources,omitempty"`
 	Scopes    *[]string                            `json:"scopes,omitempty"`
 
-	// Ttl Go duration, 1m to 720h: the login ends then, used or not. Its work sessions follow each other until then, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list.
-	Ttl string `json:"ttl"`
+	// Ttl Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list.
+	Ttl *string `json:"ttl,omitempty"`
+
+	// UntilEnded Keep the login until the user ends it, and the other logins of this agent. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit.
+	UntilEnded *bool `json:"until_ended,omitempty"`
 }
 
 // CreateAgentLoginParams defines parameters for CreateAgentLogin.
@@ -10353,6 +10442,12 @@ type DecideDeviceAuthorizationJSONBodyVerdict string
 // GetIdempotencyKeyParams defines parameters for GetIdempotencyKey.
 type GetIdempotencyKeyParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// KeepAccessUntilEndedParams defines parameters for KeepAccessUntilEnded.
+type KeepAccessUntilEndedParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
 // AddMyAppConnectionParams defines parameters for AddMyAppConnection.

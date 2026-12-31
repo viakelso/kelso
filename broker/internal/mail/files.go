@@ -32,7 +32,7 @@ func (t *Transport) Part(ctx context.Context, c verify.MailCall) (*verify.MailPa
 	if err != nil {
 		return nil, err
 	}
-	s, release, injected, err := t.acquire(ctx, &c.Manifest.Manifest, c.Record, c.Slot, ep)
+	s, release, injected, err := t.acquire(ctx, &c.Manifest.Manifest, c.Record, c.Slot, ep, []string{c.Grant.Act.Consumer})
 	if err != nil {
 		return &verify.MailPart{Injected: injected}, err
 	}
@@ -210,7 +210,7 @@ func (t *Transport) Send(ctx context.Context, c verify.MailCall, rest io.Reader,
 	if mailwire.IsSMTP(c.Verb) {
 		return t.submitStream(ctx, c, ep, rest, size)
 	}
-	s, release, injected, err := t.acquire(ctx, &c.Manifest.Manifest, c.Record, c.Slot, ep)
+	s, release, injected, err := t.acquire(ctx, &c.Manifest.Manifest, c.Record, c.Slot, ep, []string{c.Grant.Act.Consumer})
 	if err != nil {
 		return &verify.MailResponse{Injected: injected}, err
 	}

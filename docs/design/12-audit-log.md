@@ -649,7 +649,7 @@ the two lists that exist: what others see of an entry on a [personal connection]
 | Part of the log | Members that stay |
 |---|---|
 | Every entry | version, kind, event, time, workspace, connection id, connector, for whom it ran ([consumer](40-oauth-app-use.md#the-consumer)) |
-| Who | ids of the chain's root and leaf and its hash; session, client id, the id of an [app](35-client-approvals.md#audit) |
+| Who | ids of the chain's root and leaf and its hash; session, client id, the ids of an [app](35-client-approvals.md#audit) and of a [broker pool](37-managed-workspaces.md#pool-and-gateway) |
 | Call, refusal, declared read | call, op, tier, broker, approval id, the ids of grants, the hashes of signed receipts; status, outcome, `http`, `answered`, `last`; the refusal codes, the gateway's and the broker's |
 | Decision | its outcome; for an approval also who decided and with which passkey (`credential_id`) |
 | File step | direction, side, what bound its link, `unfinished` |
@@ -685,7 +685,8 @@ has one commitment instead:
 - **The gateway checks the opening** against `c`, and `rh` against the grant as today, and stores it in the content of
   the call's entry. The hash of the signed receipt covers `c`, so it is the same after a deletion.
 - **An account's id has at most 512 bytes and no control characters** in an opening. The broker pins no other either, so no
-  accepted account costs a call its receipt.
+  accepted account costs a call its receipt. An id pinned before this rule that breaks it is left out of the opening.
+  Nothing marks that: the opening then reads like one of a connection without a known account.
 - **An opening that doesn't open its receipt isn't stored,** and the gateway reports it. Reconciliation then finds
   `content_missing`.
 - **The receipt names the consumer** in the open, as the grant does (`csm`): kelso itself, the workspace's programs or

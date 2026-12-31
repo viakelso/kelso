@@ -533,7 +533,9 @@ type ClientInterface interface {
 	// policy goes back to the version active before the set (change_set_stale when someone changed it since).
 	// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 	// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-	// recorded as made is undone too. Items whose undo is manual are listed and left as they are.
+	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
+	// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
+	// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -547,7 +549,9 @@ type ClientInterface interface {
 	// policy goes back to the version active before the set (change_set_stale when someone changed it since).
 	// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 	// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-	// recorded as made is undone too. Items whose undo is manual are listed and left as they are.
+	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
+	// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
+	// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1518,7 +1522,7 @@ type ClientInterface interface {
 	// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
 	// gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 	// user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
-	// may give an agent) and the connection constraint asked for, ending ttl after now at the latest. The answer
+	// may give an agent) and the connection constraint asked for, and the end asked for. The answer
 	// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
 	// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
 	//
@@ -1533,7 +1537,7 @@ type ClientInterface interface {
 	// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
 	// gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 	// user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
-	// may give an agent) and the connection constraint asked for, ending ttl after now at the latest. The answer
+	// may give an agent) and the connection constraint asked for, and the end asked for. The answer
 	// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
 	// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
 	//
@@ -2079,7 +2083,8 @@ type ClientInterface interface {
 	// broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
 	// and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
 	// write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-	// among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+	// among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+	// document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
 	// is a RawHTTPResponse.
 	//
 	// Takes any type of body and a specified content type.
@@ -2097,7 +2102,8 @@ type ClientInterface interface {
 	// broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
 	// and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
 	// write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-	// among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+	// among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+	// document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
 	// is a RawHTTPResponse.
 	//
 	// Takes a body of the `application/json` content type.
@@ -2113,8 +2119,8 @@ type ClientInterface interface {
 	// classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
 	// a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
 	// CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-	// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-	// broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+	// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+	// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
 	// The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
 	// connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
 	// Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
@@ -2133,8 +2139,8 @@ type ClientInterface interface {
 	// classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
 	// a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
 	// CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-	// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-	// broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+	// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+	// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
 	// The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
 	// connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
 	// Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
@@ -2454,6 +2460,33 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/me (the `GetMe` operationId).
 	GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// KeepAccess Keep an access that would soon end for lack of use; it counts as used now.
+	//
+	// An access is what the user gave: to a device by signing in, to an app by connecting it, to an agent by authorizing it.
+	// It ends when it isn't used for a while (30 days, unless whoever runs kelso set another limit). A use or this call
+	// starts that time again. Only the user themselves may: a web session, or the top level of one of their devices
+	// (kelso login --admin), and never the agent or the app. All accesses of the holder are kept. Unknown, ended and
+	// lent ones are not_found.
+	//
+	// Corresponds with POST /v1/me/accesses/{holder}/keep (the `KeepAccess` operationId).
+	KeepAccess(ctx context.Context, holder HolderPath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// KeepAccessWhileUsed Let an access end again when it isn't used.
+	//
+	// Takes back keepAccessUntilEnded. The time without use starts now.
+	//
+	// Corresponds with DELETE /v1/me/accesses/{holder}/until_ended (the `KeepAccessWhileUsed` operationId).
+	KeepAccessWhileUsed(ctx context.Context, holder HolderPath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// KeepAccessUntilEnded Keep an access until the user ends it, used or not.
+	//
+	// As keepAccess, and from now on lack of use doesn't end it. For an agent that works rarely. A chosen end stays, and so
+	// does a maximum of whoever runs kelso. A later login of the same agent or app is kept as well, unless an end is chosen
+	// for it; a device that signs in again is a new one.
+	//
+	// Corresponds with PUT /v1/me/accesses/{holder}/until_ended (the `KeepAccessUntilEnded` operationId).
+	KeepAccessUntilEnded(ctx context.Context, holder HolderPath, params *KeepAccessUntilEndedParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListMyApps Apps the caller has connected (consented to).
 	//
@@ -3891,7 +3924,9 @@ func (c *Client) NarrowChangeSet(ctx context.Context, id string, body NarrowChan
 // policy goes back to the version active before the set (change_set_stale when someone changed it since).
 // Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 // stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-// recorded as made is undone too. Items whose undo is manual are listed and left as they are.
+// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
+// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
+// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3915,7 +3950,9 @@ func (c *Client) UndoChangeSetWithBody(ctx context.Context, id string, params *U
 // policy goes back to the version active before the set (change_set_stale when someone changed it since).
 // Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 // stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-// recorded as made is undone too. Items whose undo is manual are listed and left as they are.
+// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
+// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
+// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -5886,7 +5923,7 @@ func (c *Client) DeleteAgent(ctx context.Context, agent string, reqEditors ...Re
 // itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
 // gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 // user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
-// may give an agent) and the connection constraint asked for, ending ttl after now at the latest. The answer
+// may give an agent) and the connection constraint asked for, and the end asked for. The answer
 // carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
 // import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
 //
@@ -5911,7 +5948,7 @@ func (c *Client) CreateAgentLoginWithBody(ctx context.Context, agent string, par
 // itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
 // gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 // user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
-// may give an agent) and the connection constraint asked for, ending ttl after now at the latest. The answer
+// may give an agent) and the connection constraint asked for, and the end asked for. The answer
 // carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
 // import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
 //
@@ -7037,7 +7074,8 @@ func (c *Client) GetConnection(ctx context.Context, connection ConnectionPath, r
 // broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
 // and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
 // write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-// among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+// among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+// document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
 // is a RawHTTPResponse.
 //
 // Takes any type of body and a specified content type.
@@ -7065,7 +7103,8 @@ func (c *Client) CallGraphQLWithBody(ctx context.Context, connection ConnectionP
 // broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
 // and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
 // write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-// among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+// among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+// document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
 // is a RawHTTPResponse.
 //
 // Takes a body of the `application/json` content type.
@@ -7091,8 +7130,8 @@ func (c *Client) CallGraphQL(ctx context.Context, connection ConnectionPath, par
 // classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
 // a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
 // CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-// broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
 // The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
 // connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
 // Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
@@ -7121,8 +7160,8 @@ func (c *Client) CallHTTPWithBody(ctx context.Context, connection ConnectionPath
 // classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
 // a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
 // CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-// broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
 // The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
 // connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
 // Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
@@ -7713,6 +7752,63 @@ func (c *Client) InviteRegisterOptions(ctx context.Context, body InviteRegisterO
 // Corresponds with GET /v1/me (the `GetMe` operationId).
 func (c *Client) GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetMeRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// KeepAccess Keep an access that would soon end for lack of use; it counts as used now.
+//
+// An access is what the user gave: to a device by signing in, to an app by connecting it, to an agent by authorizing it.
+// It ends when it isn't used for a while (30 days, unless whoever runs kelso set another limit). A use or this call
+// starts that time again. Only the user themselves may: a web session, or the top level of one of their devices
+// (kelso login --admin), and never the agent or the app. All accesses of the holder are kept. Unknown, ended and
+// lent ones are not_found.
+//
+// Corresponds with POST /v1/me/accesses/{holder}/keep (the `KeepAccess` operationId).
+func (c *Client) KeepAccess(ctx context.Context, holder HolderPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewKeepAccessRequest(c.Server, holder)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// KeepAccessWhileUsed Let an access end again when it isn't used.
+//
+// Takes back keepAccessUntilEnded. The time without use starts now.
+//
+// Corresponds with DELETE /v1/me/accesses/{holder}/until_ended (the `KeepAccessWhileUsed` operationId).
+func (c *Client) KeepAccessWhileUsed(ctx context.Context, holder HolderPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewKeepAccessWhileUsedRequest(c.Server, holder)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// KeepAccessUntilEnded Keep an access until the user ends it, used or not.
+//
+// As keepAccess, and from now on lack of use doesn't end it. For an agent that works rarely. A chosen end stays, and so
+// does a maximum of whoever runs kelso. A later login of the same agent or app is kept as well, unless an end is chosen
+// for it; a device that signs in again is a new one.
+//
+// Corresponds with PUT /v1/me/accesses/{holder}/until_ended (the `KeepAccessUntilEnded` operationId).
+func (c *Client) KeepAccessUntilEnded(ctx context.Context, holder HolderPath, params *KeepAccessUntilEndedParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewKeepAccessUntilEndedRequest(c.Server, holder, params)
 	if err != nil {
 		return nil, err
 	}
@@ -16908,6 +17004,123 @@ func NewGetMeRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewKeepAccessRequest constructs an http.Request for the KeepAccess method
+func NewKeepAccessRequest(server string, holder HolderPath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "holder", holder, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/accesses/" + pathParam0 + "/keep"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewKeepAccessWhileUsedRequest constructs an http.Request for the KeepAccessWhileUsed method
+func NewKeepAccessWhileUsedRequest(server string, holder HolderPath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "holder", holder, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/accesses/" + pathParam0 + "/until_ended"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewKeepAccessUntilEndedRequest constructs an http.Request for the KeepAccessUntilEnded method
+func NewKeepAccessUntilEndedRequest(server string, holder HolderPath, params *KeepAccessUntilEndedParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "holder", holder, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/accesses/" + pathParam0 + "/until_ended"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListMyAppsRequest constructs an http.Request for the ListMyApps method
 func NewListMyAppsRequest(server string) (*http.Request, error) {
 	var err error
@@ -19517,7 +19730,9 @@ type ClientWithResponsesInterface interface {
 	// policy goes back to the version active before the set (change_set_stale when someone changed it since).
 	// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 	// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-	// recorded as made is undone too. Items whose undo is manual are listed and left as they are.
+	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
+	// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
+	// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -19531,7 +19746,9 @@ type ClientWithResponsesInterface interface {
 	// policy goes back to the version active before the set (change_set_stale when someone changed it since).
 	// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 	// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-	// recorded as made is undone too. Items whose undo is manual are listed and left as they are.
+	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
+	// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
+	// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -20568,7 +20785,7 @@ type ClientWithResponsesInterface interface {
 	// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
 	// gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 	// user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
-	// may give an agent) and the connection constraint asked for, ending ttl after now at the latest. The answer
+	// may give an agent) and the connection constraint asked for, and the end asked for. The answer
 	// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
 	// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
 	//
@@ -20583,7 +20800,7 @@ type ClientWithResponsesInterface interface {
 	// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
 	// gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 	// user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
-	// may give an agent) and the connection constraint asked for, ending ttl after now at the latest. The answer
+	// may give an agent) and the connection constraint asked for, and the end asked for. The answer
 	// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
 	// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
 	//
@@ -21171,7 +21388,8 @@ type ClientWithResponsesInterface interface {
 	// broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
 	// and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
 	// write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-	// among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+	// among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+	// document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
 	// is a RawHTTPResponse.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -21189,7 +21407,8 @@ type ClientWithResponsesInterface interface {
 	// broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
 	// and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
 	// write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-	// among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+	// among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+	// document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
 	// is a RawHTTPResponse.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -21205,8 +21424,8 @@ type ClientWithResponsesInterface interface {
 	// classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
 	// a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
 	// CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-	// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-	// broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+	// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+	// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
 	// The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
 	// connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
 	// Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
@@ -21225,8 +21444,8 @@ type ClientWithResponsesInterface interface {
 	// classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
 	// a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
 	// CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-	// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-	// broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+	// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+	// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
 	// The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
 	// connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
 	// Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
@@ -21564,6 +21783,39 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/me (the `GetMe` operationId).
 	GetMeWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMeResponse, error)
+
+	// KeepAccessWithResponse Keep an access that would soon end for lack of use; it counts as used now.
+	//
+	// An access is what the user gave: to a device by signing in, to an app by connecting it, to an agent by authorizing it.
+	// It ends when it isn't used for a while (30 days, unless whoever runs kelso set another limit). A use or this call
+	// starts that time again. Only the user themselves may: a web session, or the top level of one of their devices
+	// (kelso login --admin), and never the agent or the app. All accesses of the holder are kept. Unknown, ended and
+	// lent ones are not_found.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/me/accesses/{holder}/keep (the `KeepAccess` operationId).
+	KeepAccessWithResponse(ctx context.Context, holder HolderPath, reqEditors ...RequestEditorFn) (*KeepAccessResponse, error)
+
+	// KeepAccessWhileUsedWithResponse Let an access end again when it isn't used.
+	//
+	// Takes back keepAccessUntilEnded. The time without use starts now.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/me/accesses/{holder}/until_ended (the `KeepAccessWhileUsed` operationId).
+	KeepAccessWhileUsedWithResponse(ctx context.Context, holder HolderPath, reqEditors ...RequestEditorFn) (*KeepAccessWhileUsedResponse, error)
+
+	// KeepAccessUntilEndedWithResponse Keep an access until the user ends it, used or not.
+	//
+	// As keepAccess, and from now on lack of use doesn't end it. For an agent that works rarely. A chosen end stays, and so
+	// does a maximum of whoever runs kelso. A later login of the same agent or app is kept as well, unless an end is chosen
+	// for it; a device that signs in again is a new one.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/me/accesses/{holder}/until_ended (the `KeepAccessUntilEnded` operationId).
+	KeepAccessUntilEndedWithResponse(ctx context.Context, holder HolderPath, params *KeepAccessUntilEndedParams, reqEditors ...RequestEditorFn) (*KeepAccessUntilEndedResponse, error)
 
 	// ListMyAppsWithResponse Apps the caller has connected (consented to).
 	//
@@ -30079,6 +30331,150 @@ func (r GetMeResponse) ContentType() string {
 	return ""
 }
 
+type KeepAccessResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessEnd
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r KeepAccessResponse) GetJSON200() *AccessEnd {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r KeepAccessResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r KeepAccessResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r KeepAccessResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r KeepAccessResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r KeepAccessResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type KeepAccessWhileUsedResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessEnd
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r KeepAccessWhileUsedResponse) GetJSON200() *AccessEnd {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r KeepAccessWhileUsedResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r KeepAccessWhileUsedResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r KeepAccessWhileUsedResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r KeepAccessWhileUsedResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r KeepAccessWhileUsedResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type KeepAccessUntilEndedResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessEnd
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r KeepAccessUntilEndedResponse) GetJSON200() *AccessEnd {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r KeepAccessUntilEndedResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r KeepAccessUntilEndedResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r KeepAccessUntilEndedResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r KeepAccessUntilEndedResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r KeepAccessUntilEndedResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListMyAppsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -32999,7 +33395,9 @@ func (c *ClientWithResponses) NarrowChangeSetWithResponse(ctx context.Context, i
 // policy goes back to the version active before the set (change_set_stale when someone changed it since).
 // Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 // stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-// recorded as made is undone too. Items whose undo is manual are listed and left as they are.
+// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
+// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
+// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -33019,7 +33417,9 @@ func (c *ClientWithResponses) UndoChangeSetWithBodyWithResponse(ctx context.Cont
 // policy goes back to the version active before the set (change_set_stale when someone changed it since).
 // Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 // stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-// recorded as made is undone too. Items whose undo is manual are listed and left as they are.
+// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
+// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
+// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -34656,7 +35056,7 @@ func (c *ClientWithResponses) DeleteAgentWithResponse(ctx context.Context, agent
 // itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
 // gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 // user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
-// may give an agent) and the connection constraint asked for, ending ttl after now at the latest. The answer
+// may give an agent) and the connection constraint asked for, and the end asked for. The answer
 // carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
 // import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
 //
@@ -34677,7 +35077,7 @@ func (c *ClientWithResponses) CreateAgentLoginWithBodyWithResponse(ctx context.C
 // itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
 // gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 // user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
-// may give an agent) and the connection constraint asked for, ending ttl after now at the latest. The answer
+// may give an agent) and the connection constraint asked for, and the end asked for. The answer
 // carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
 // import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
 //
@@ -35613,7 +36013,8 @@ func (c *ClientWithResponses) GetConnectionWithResponse(ctx context.Context, con
 // broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
 // and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
 // write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-// among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+// among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+// document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
 // is a RawHTTPResponse.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -35637,7 +36038,8 @@ func (c *ClientWithResponses) CallGraphQLWithBodyWithResponse(ctx context.Contex
 // broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
 // and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
 // write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-// among the first-party ones). Needs the scope graphql:raw. The responses are those of an op call; `data`
+// among the first-party ones). Needs the scope graphql:raw, and ops:write for a
+// document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
 // is a RawHTTPResponse.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -35659,8 +36061,8 @@ func (c *ClientWithResponses) CallGraphQLWithResponse(ctx context.Context, conne
 // classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
 // a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
 // CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-// broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
 // The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
 // connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
 // Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
@@ -35685,8 +36087,8 @@ func (c *ClientWithResponses) CallHTTPWithBodyWithResponse(ctx context.Context, 
 // classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
 // a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
 // CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw; the
-// broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
+// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
+// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
 // The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
 // connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
 // Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
@@ -36191,6 +36593,57 @@ func (c *ClientWithResponses) GetMeWithResponse(ctx context.Context, reqEditors 
 		return nil, err
 	}
 	return ParseGetMeResponse(rsp)
+}
+
+// KeepAccessWithResponse Keep an access that would soon end for lack of use; it counts as used now.
+//
+// An access is what the user gave: to a device by signing in, to an app by connecting it, to an agent by authorizing it.
+// It ends when it isn't used for a while (30 days, unless whoever runs kelso set another limit). A use or this call
+// starts that time again. Only the user themselves may: a web session, or the top level of one of their devices
+// (kelso login --admin), and never the agent or the app. All accesses of the holder are kept. Unknown, ended and
+// lent ones are not_found.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/me/accesses/{holder}/keep (the `KeepAccess` operationId).
+func (c *ClientWithResponses) KeepAccessWithResponse(ctx context.Context, holder HolderPath, reqEditors ...RequestEditorFn) (*KeepAccessResponse, error) {
+	rsp, err := c.KeepAccess(ctx, holder, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseKeepAccessResponse(rsp)
+}
+
+// KeepAccessWhileUsedWithResponse Let an access end again when it isn't used.
+//
+// Takes back keepAccessUntilEnded. The time without use starts now.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/me/accesses/{holder}/until_ended (the `KeepAccessWhileUsed` operationId).
+func (c *ClientWithResponses) KeepAccessWhileUsedWithResponse(ctx context.Context, holder HolderPath, reqEditors ...RequestEditorFn) (*KeepAccessWhileUsedResponse, error) {
+	rsp, err := c.KeepAccessWhileUsed(ctx, holder, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseKeepAccessWhileUsedResponse(rsp)
+}
+
+// KeepAccessUntilEndedWithResponse Keep an access until the user ends it, used or not.
+//
+// As keepAccess, and from now on lack of use doesn't end it. For an agent that works rarely. A chosen end stays, and so
+// does a maximum of whoever runs kelso. A later login of the same agent or app is kept as well, unless an end is chosen
+// for it; a device that signs in again is a new one.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/me/accesses/{holder}/until_ended (the `KeepAccessUntilEnded` operationId).
+func (c *ClientWithResponses) KeepAccessUntilEndedWithResponse(ctx context.Context, holder HolderPath, params *KeepAccessUntilEndedParams, reqEditors ...RequestEditorFn) (*KeepAccessUntilEndedResponse, error) {
+	rsp, err := c.KeepAccessUntilEnded(ctx, holder, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseKeepAccessUntilEndedResponse(rsp)
 }
 
 // ListMyAppsWithResponse Apps the caller has connected (consented to).
@@ -42779,6 +43232,105 @@ func ParseGetMeResponse(rsp *http.Response) (*GetMeResponse, error) {
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Me
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseKeepAccessResponse parses an HTTP response from a KeepAccessWithResponse call
+func ParseKeepAccessResponse(rsp *http.Response) (*KeepAccessResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &KeepAccessResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessEnd
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseKeepAccessWhileUsedResponse parses an HTTP response from a KeepAccessWhileUsedWithResponse call
+func ParseKeepAccessWhileUsedResponse(rsp *http.Response) (*KeepAccessWhileUsedResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &KeepAccessWhileUsedResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessEnd
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseKeepAccessUntilEndedResponse parses an HTTP response from a KeepAccessUntilEndedWithResponse call
+func ParseKeepAccessUntilEndedResponse(rsp *http.Response) (*KeepAccessUntilEndedResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &KeepAccessUntilEndedResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessEnd
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

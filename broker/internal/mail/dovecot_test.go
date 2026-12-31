@@ -208,6 +208,7 @@ func dovecotEnv(t *testing.T, d dovecot, starttls bool) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tr.SetPermit(anybody)
 	t.Cleanup(tr.Close)
 	return &env{t: t, tr: tr, m: &state.Manifest{Manifest: mailManifest()}, rec: rec}
 }

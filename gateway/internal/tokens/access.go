@@ -268,8 +268,9 @@ var (
 	errExpired      = kelso.New(problem.Unauthenticated, "expired")
 	// errInactive and errAccessExpired are always lateRefusals: only a new authorization by the person helps.
 	errInactive = kelso.New(problem.AuthorizationInactive,
-		"nobody used this access for as long as this kelso allows; "+wayBack+". Who runs kelso sets that "+
-			"time with KELSO_ACCESS_IDLE_DEFAULT and KELSO_ACCESS_IDLE_MAX, and sees it with kelso-gateway admin access-limits show")
+		"nobody used this access for as long as this kelso allows; "+wayBack+". Keep the new one with kelso devices keep "+
+			"--until-ended if it is used rarely. Who runs kelso sets that time with KELSO_ACCESS_IDLE_DEFAULT and "+
+			"KELSO_ACCESS_IDLE_MAX, and sees it with kelso-gateway admin access-limits show")
 	errAccessExpired = kelso.New(problem.AuthorizationExpired,
 		"this access has reached the end chosen for it, or the greatest age that this kelso allows; "+wayBack+
 			". Who runs kelso sets that age with KELSO_ACCESS_AGE_MAX")
@@ -658,8 +659,8 @@ func dpopKelsoErr(err error) error {
 }
 
 // scopeFor is the scope a descriptor's action needs (05 Scopes): ops:read for read ops, ops:write for every other op
-// (an unknown kind counts as a write), and the raw doors' own scopes, whatever op class a raw request has. MCP tool
-// calls are left to the caller.
+// (an unknown kind counts as a write), and the raw doors' own scopes; a raw request that isn't a read needs ops:write
+// beside them (rawWrites). MCP tool calls are left to the caller.
 func scopeFor(d core.Descriptor) string {
 	switch {
 	case d.Tier == core.TierHTTP:
@@ -676,6 +677,12 @@ func scopeFor(d core.Descriptor) string {
 		return core.ScopeGraphQLRaw
 	}
 	return ""
+}
+
+// rawWrites reports whether d is a raw request that isn't recognised as a read.
+func rawWrites(d core.Descriptor) bool {
+	raw := d.Tier == core.TierHTTP || d.Tier == core.TierGraphQL || d.Op == nil && (d.HTTP != nil || d.GraphQL != nil)
+	return raw && (d.Op == nil || d.Op.Kind != "read")
 }
 
 // CheckLineage implements core.TokenService: at approval execution (08 rule 3) the family and every ancestor must
@@ -714,6 +721,9 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 		// The family may have been narrowed since the request: its scopes must still cover the action.
 		if sc := scopeFor(d); sc != "" && !slices.Contains(p.Scopes, sc) {
 			return core.MissingScope(p, sc)
+		}
+		if rawWrites(d) && !slices.Contains(p.Scopes, core.ScopeOpsWrite) {
+			return core.RawNeedsWrite(p)
 		}
 		// What was asked for in a session is not carried out in the one it went on in: the person decided on a request of
 		// the old one, and what it had read (its pseudonyms, its withheld items) is not there any more.

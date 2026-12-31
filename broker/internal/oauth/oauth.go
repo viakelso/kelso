@@ -489,7 +489,7 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 	defer clear(secret)
 	scopes := is.shownScopes(mf.Manifest, false, nil, is.grantedOr(p.scopes))
 	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: con, Slot: slot, Kind: store.KindOAuth2,
-		App: &is.app, Consumer: p.consumer, Consent: p.agreed(is.app, scopes),
+		App: &is.app, Consumer: p.consumer, Consent: p.agreed(is.app, scopes, ownScopes(mf.Manifest, nil)),
 		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Variant: p.kind, Source: p.source,
 		Destination: m.c.State.Destination(p.rec), Generation: p.generation})
 	if err != nil {
@@ -536,13 +536,29 @@ func exchangeRefusal(err error) string {
 }
 
 // agreed is the consent that a sign-in made with app ends with, nil when nobody knows for whom it was. granted is what the
-// credential got. Complete refused an app that isn't the one the person was asked about; one that changed since then gets none.
-func (p pendingAuth) agreed(app store.App, granted []string) *store.Consent {
+// credential got, and mine is ownScopes. Complete refused an app that isn't the one the person was asked about; one that changed since then gets none.
+func (p pendingAuth) agreed(app store.App, granted []string, mine func(string) bool) *store.Consent {
 	if !p.consumer.Known() || p.clientID != app.Client {
 		return nil
 	}
-	scopes := manifest.AskedOf(p.scopes, granted)
+	scopes := manifest.AgreedOf(p.scopes, granted, mine)
 	return &store.Consent{Consumer: p.consumer, Scopes: scopes, NoScopes: brokerlocal.NoScopes(scopes), Generation: p.consent}
+}
+
+// ownScopes says of a scope that nobody asked for whether it is this sign-in's all the same. A service may remember what was
+// granted to an app for a person, by whatever connection: that of another consumer must not come to this one. cl is the client
+// of an MCP server's own sign-in, else nil.
+//   - Nobody else signed in with a client that was registered for this sign-in.
+//   - At an app that sign-ins share, nobody can have agreed through kelso to a scope that the manifest doesn't name, unless
+//     the connector's MCP server uses that app too: a sign-in there may ask for any scope that the server lists.
+//   - What others asked an MCP server for with the shared app isn't known.
+func ownScopes(m manifest.Manifest, cl *Client) func(scope string) bool {
+	return func(scope string) bool {
+		if cl != nil {
+			return !cl.App
+		}
+		return !m.KnowsScope(scope) && (m.MCP == nil || m.MCP.Client != manifest.MCPClientApp)
+	}
 }
 
 // commitRefusal is the refusal of a sign-in that state refused. Of the reasons only the one for another consumer is passed

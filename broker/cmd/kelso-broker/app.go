@@ -19,6 +19,7 @@ import (
 	"viakelso.com/kelso/broker/internal/oauth"
 	"viakelso.com/kelso/broker/internal/outbound"
 	"viakelso.com/kelso/broker/internal/pool"
+	"viakelso.com/kelso/broker/internal/ratekey"
 	"viakelso.com/kelso/broker/internal/receipts"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
@@ -241,6 +242,8 @@ func (a *app) wire(ctx context.Context) error {
 		return err
 	}
 	out.SetRefresher(om)
+	out.SetPermits(s)
+	mt.SetPermit(s.Permit)
 	s.SetRenewer(om.Prepare) // a check probes the renewed OAuth credential, as a call uses it
 	tb, err := s.TrustBundle()
 	if err != nil {
@@ -282,7 +285,7 @@ func (a *app) wire(ctx context.Context) error {
 	a.groups = ceiling.NewGroups()
 	a.guard = streams.NewGuard(out)
 	ex, err := verify.New(verify.Config{BrokerID: cfg.BrokerID, Workspace: cfg.Workspace, Boot: a.boot, Keys: keys, State: s,
-		Limiter: a.lim, Groups: a.groups, Outbound: a.guard, Mail: mt,
+		Limiter: a.lim, Groups: a.groups, ShareKey: a.shareKey, Outbound: a.guard, Mail: mt,
 		Scanner: leakscan.Scanner{}, Credentials: om, Receipts: rl, Log: a.log})
 	if err != nil {
 		return err
@@ -384,6 +387,16 @@ func (a *app) close() {
 	_ = a.st.Close()
 }
 
+// shareKey lets a connection's calls draw on the budget it shares (watch.PollScheduler.ShareKey).
+func (a *app) shareKey(ctx context.Context, con string) {
+	a.mu.Lock()
+	sch := a.sch
+	a.mu.Unlock()
+	if sch != nil {
+		sch.ShareKey(ctx, con)
+	}
+}
+
 // notify tells the running tunnel that local state changed.
 func (a *app) notify() {
 	a.mu.Lock()
@@ -406,7 +419,7 @@ func (a *app) run(ctx context.Context) error {
 	}
 	sch, err := watch.NewScheduler(watch.Config{State: a.state, Sources: a.srcs, Outbound: a.out, Mail: a.mail,
 		Clock:   a.opts.watchClock, // kelso_e2e watch clock (nil: real)
-		Scanner: leakscan.Scanner{}, Receipts: a.rl, Log: a.log, Limiter: a.lim, Groups: a.groups})
+		Scanner: leakscan.Scanner{}, Receipts: a.rl, Log: a.log, Limiter: a.lim, Groups: a.groups, Keys: ratekey.New(a.state)})
 	if err != nil {
 		return err
 	}

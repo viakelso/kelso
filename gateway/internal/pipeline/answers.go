@@ -163,7 +163,7 @@ func (l *leftOut) rawOutcome(doc map[string]any) map[string]any {
 	return kept
 }
 
-// toolOutcome keeps of a remote tool's answer whether it is an error, and the error's code.
+// toolOutcome keeps of a remote tool's answer whether it is an error or a question, and the error's code.
 func (l *leftOut) toolOutcome(doc map[string]any) map[string]any {
 	kept := map[string]any{}
 	if res, ok := doc["result"].(map[string]any); ok {
@@ -186,6 +186,10 @@ func (l *leftOut) toolOutcome(doc map[string]any) map[string]any {
 	} else if e, has := doc["error"]; has && e != nil {
 		kept["error"] = map[string]any{}
 		l.paths = append(l.paths, "error.message")
+	}
+	if _, asked := doc["input_required"].(map[string]any); asked {
+		kept["input_required"] = map[string]any{}
+		l.paths = append(l.paths, "input_required.questions")
 	}
 	if len(kept) == 0 {
 		l.paths = []string{""}

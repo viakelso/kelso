@@ -119,7 +119,7 @@ func TestCheckSniffed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return p.FileRulesFor("c", "")
+		return p.FileRulesFor(core.ConnectionRef{Label: "c"})
 	}
 	def := doc("")
 	exe := append([]byte("MZ\x90\x00"), make([]byte, 60)...)

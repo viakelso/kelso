@@ -27,11 +27,14 @@ const (
 	Permitted Reason = ""
 
 	NotAuthorizedForConsumer Reason = "not_authorized_for_consumer" // the person didn't agree to this consumer or use
-	SharedAppOutsideProduct  Reason = "shared_app_outside_product"  // the host hasn't permitted this use of the shared app
-	AppOfAnotherProduct      Reason = "app_of_another_product"
-	AppNotVerified           Reason = "app_not_verified"   // nobody knows the app, and no owner stated that it is their own
-	OwnAppNotStated          Reason = "own_app_not_stated" // a history needs the owner's statement (39)
-	AppNotAuthorized         Reason = "app_not_authorized" // the host hasn't turned histories on for the app (39)
+	// ScopesNotAgreed: the service gave the credential more than its person agreed to for this consumer, and the use needs that or
+	// doesn't say what it needs. Signing in again brings the same.
+	ScopesNotAgreed         Reason = "scopes_not_agreed"
+	SharedAppOutsideProduct Reason = "shared_app_outside_product" // the host hasn't permitted this use of the shared app
+	AppOfAnotherProduct     Reason = "app_of_another_product"
+	AppNotVerified          Reason = "app_not_verified"   // nobody knows the app, and no owner stated that it is their own
+	OwnAppNotStated         Reason = "own_app_not_stated" // a history needs the owner's statement (39)
+	AppNotAuthorized        Reason = "app_not_authorized" // the host hasn't turned histories on for the app (39)
 )
 
 // Kinds of a Consumer.
@@ -203,8 +206,13 @@ func (c Credential) others() bool {
 func (c Credential) entriesPermit(who Consumer, use Use, bound bool, host Host) Reason {
 	if who == (Consumer{}) {
 		// It can be any of them, so it gets no more than each has.
-		if bound || c.others() || slices.ContainsFunc(c.Entries, func(e Entry) bool { return !c.covers(e, use) }) {
+		if bound || c.others() {
 			return NotAuthorizedForConsumer
+		}
+		for _, e := range c.Entries {
+			if r := c.covers(e, use); r != Permitted {
+				return r
+			}
 		}
 		return Permitted
 	}
@@ -231,25 +239,32 @@ func (c Credential) entriesPermit(who Consumer, use Use, bound bool, host Host) 
 			return Permitted
 		}
 	}
-	if e == nil || !c.covers(*e, use) {
+	if e == nil {
 		return NotAuthorizedForConsumer
 	}
-	return Permitted
+	return c.covers(*e, use)
 }
 
-// covers reports whether use stays within e. If the credential holds more than e, only an operation that says what it needs
-// can be told.
-func (c Credential) covers(e Entry, use Use) bool {
+// covers says whether use stays within e. The workspace's entry covers all that the credential can do, as for a pasted token:
+// the connection is the workspace's, so there is nobody to protect from it. If the credential holds more than another entry,
+// only an operation that says what it needs can be told.
+func (c Credential) covers(e Entry, use Use) Reason {
 	if e.Withdrawn {
-		return false
+		return NotAuthorizedForConsumer
 	}
-	if c.Scopes == nil && e.Scopes == nil || c.Pasted && e.Consumer.Kind == Workspace {
-		return true
+	if c.Scopes == nil && e.Scopes == nil || e.Consumer.Kind == Workspace {
+		return Permitted
 	}
 	holds := func(alternatives ...string) bool {
 		return e.Scopes != nil && len(alternatives) > 0 && manifest.Op{Scopes: alternatives}.HeldBy(e.Scopes)
 	}
-	return c.Scopes != nil && holds(strings.ReplaceAll(strings.Join(c.Scopes, " "), ",", " ")) || holds(use.Scopes...)
+	switch {
+	case c.Scopes != nil && holds(strings.ReplaceAll(strings.Join(c.Scopes, " "), ",", " ")), holds(use.Scopes...):
+		return Permitted
+	case c.Scopes != nil && e.Scopes != nil && (manifest.Op{Scopes: use.Scopes}).HeldBy(c.Scopes):
+		return ScopesNotAgreed
+	}
+	return NotAuthorizedForConsumer
 }
 
 // Whose an app is, as far as the host's list tells.

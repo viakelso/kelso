@@ -191,7 +191,7 @@ func TestHealthReport(t *testing.T) {
 				t.Fatalf("state %s issues %v, want %s %v", r.State, got, tc.state, tc.want)
 			}
 			if tc.name == "sources the shared app budget slows" &&
-				(!strings.Contains(r.Issues[0].Summary, "with 2 other connections of the same app") ||
+				(!strings.Contains(r.Issues[0].Summary, "with 2 other connections of the same account or app") ||
 					r.Watches.BudgetSharedConnections == nil || *r.Watches.BudgetSharedConnections != 3) {
 				t.Errorf("the shared budget isn't explained: %q, %v", r.Issues[0].Summary, r.Watches.BudgetSharedConnections)
 			}

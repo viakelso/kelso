@@ -18,6 +18,7 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/leakscan"
 	"viakelso.com/kelso/broker/internal/outbound"
+	"viakelso.com/kelso/broker/internal/ratekey"
 	"viakelso.com/kelso/broker/internal/receipts"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
@@ -149,20 +150,22 @@ func (prober) Probe(_ context.Context, r state.ProbeRequest) (state.Account, err
 // harness is a broker without a tunnel: the real store, state, outbound, receipt log, scheduler and stream host,
 // against the conformance fakes on loopback, on the fakes' clock.
 type harness struct {
-	t      testing.TB
-	env    *fakes.Env
-	gw     *gateway
-	st     *store.Store
-	state  *state.State
-	srcs   *watch.Sources
-	sch    *watch.PollScheduler
-	host   *streams.Host
-	out    *outbound.Outbound
-	guard  *streams.Guard
-	rl     *receipts.Log
-	idPub  ed25519.PublicKey
-	cancel context.CancelFunc
-	done   chan struct{}
+	t     testing.TB
+	env   *fakes.Env
+	gw    *gateway
+	st    *store.Store
+	state *state.State
+	srcs  *watch.Sources
+	sch   *watch.PollScheduler
+	host  *streams.Host
+	out   *outbound.Outbound
+	guard *streams.Guard
+	rl    *receipts.Log
+	idPub ed25519.PublicKey
+	// consumer is whom the next sources are for.
+	consumer string
+	cancel   context.CancelFunc
+	done     chan struct{}
 }
 
 func newHarness(t testing.TB) *harness {
@@ -212,11 +215,12 @@ func newHarness(t testing.TB) *harness {
 		Prober: prober{}, Signer: signer, Now: env.Clock.Now, Sources: h.srcs}); err != nil {
 		t.Fatal(err)
 	}
+	h.out.SetPermits(h.state)
 	if h.rl, err = receipts.New(h.st, signer, receipts.Options{Now: env.Clock.Now}); err != nil {
 		t.Fatal(err)
 	}
 	if h.sch, err = watch.NewScheduler(watch.Config{State: h.state, Sources: h.srcs, Outbound: h.out,
-		Scanner: leakscan.Scanner{}, Receipts: h.rl, Clock: env.Clock, Rand: func() float64 { return 0.5 }}); err != nil {
+		Scanner: leakscan.Scanner{}, Receipts: h.rl, Clock: env.Clock, Keys: ratekey.New(h.state), Rand: func() float64 { return 0.5 }}); err != nil {
 		t.Fatal(err)
 	}
 	h.guard = streams.NewGuard(h.out)
@@ -308,7 +312,7 @@ func (h *harness) sourceAt(con, kind string, args map[string]any, root string, c
 	// max_s 30 is what a gateway on the manifests before the headroom change proposes (slack and mattermost now
 	// say 24): the broker still applies it (watch Sources.check).
 	rec := brokerlocal.SourceRecord{V: 1, ID: fmt.Sprintf("src_%026d", srcSeq), Con: con, Kind: kind, Args: b,
-		Cadence: brokerlocal.Cadence{MinS: 10, MaxS: 30}, CapS: 30, Root: root,
+		Cadence: brokerlocal.Cadence{MinS: 10, MaxS: 30}, CapS: 30, Root: root, Consumer: h.consumer,
 		Exp: uint64(h.env.Clock.Now().Unix()) + brokerlocal.MaxSourceLifetime}
 	if strings.HasPrefix(kind, "telegram.update.") { // the per-chat kind and the account-wide membership kind
 		rec.Cadence = brokerlocal.Cadence{MinS: 1, MaxS: 25}

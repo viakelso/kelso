@@ -3,6 +3,8 @@ package brokerlocal
 import (
 	"crypto/sha256"
 	"strings"
+
+	"viakelso.com/kelso/pkg/grant"
 )
 
 // This file is a public contract (docs/design/36-contracts.md): the source record of
@@ -43,6 +45,14 @@ type SourceRecord struct {
 	// Consumer is the id of the app whose watches it feeds, "" for those of the workspace's people and their programs (40 The
 	// consumer). Sent only to brokers whose Hello.consumer_protocol is grant.ConsumerProtocol.
 	Consumer string `cbor:"csm,omitempty"`
+}
+
+// For is whom the source's requests and events are for, as a grant names them (grant.Action.Consumer).
+func (s SourceRecord) For() string {
+	if s.Consumer == "" {
+		return grant.ConsumerPrograms
+	}
+	return s.Consumer
 }
 
 // Cadence bounds a source's poll interval: MinS ≤ interval ≤ MaxS ≤ CapS.

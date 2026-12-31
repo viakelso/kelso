@@ -23,6 +23,7 @@ const en = {
     connectedAt: (rel: string) => `connected ${rel}`,
     revoke: "Revoke",
     revokeLabel: (name: string) => `Revoke ${name}`,
+    ended: "It has no access now. Connect it again from the app.",
     mayUse: "May use",
     connections: "Connections",
     noConnections: "no connections",

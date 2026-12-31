@@ -38,6 +38,9 @@ export const routes = {
   testNotification: ["POST", "/v1/me/notifications/test"],
   stageNotificationDestination: ["POST", "/v1/me/notifications/destinations"],
   revokeSignedInDevice: ["POST", "/v1/me/devices/{principal}/revoke"],
+  keepAccess: ["POST", "/v1/me/accesses/{holder}/keep"],
+  keepAccessUntilEnded: ["PUT", "/v1/me/accesses/{holder}/until_ended"],
+  keepAccessWhileUsed: ["DELETE", "/v1/me/accesses/{holder}/until_ended"],
   createAgent: ["POST", "/v1/agents"],
   createAgentLogin: ["POST", "/v1/agents/{agent}/login"],
   deleteAgent: ["DELETE", "/v1/agents/{agent}"],
@@ -310,9 +313,15 @@ export class Api {
   /** testNotification sends a test notification now (at most one per 10 seconds). */
   testNotification = () => this.data<undefined>("testNotification");
   revokeSignedInDevice = (principal: string) => this.data<undefined>("revokeSignedInDevice", { params: { principal } });
+  /** keepAccess counts the access of a device, agent or app as used now, so that lack of use ends it later. */
+  keepAccess = (holder: string) => this.data<Schemas["AccessEnd"]>("keepAccess", { params: { holder } });
+  /** keepAccessUntilEnded keeps it, used or not, until the caller ends it (step-up); a chosen end and a maximum stay. */
+  keepAccessUntilEnded = (holder: string, stepUp: StepUpSigner) => this.data<Schemas["AccessEnd"]>("keepAccessUntilEnded", { params: { holder }, stepUp });
+  /** keepAccessWhileUsed takes that back: the time without use starts now. */
+  keepAccessWhileUsed = (holder: string) => this.data<Schemas["AccessEnd"]>("keepAccessWhileUsed", { params: { holder } });
   /** createAgent registers an agent under the caller with the thumbprint of its DPoP key. */
   createAgent = (name: string, jkt: string, idempotencyKey: string) => this.data<Schemas["Agent"]>("createAgent", { body: { name, jkt }, idempotencyKey });
-  createAgentLogin = (agent: string, b: { ttl: string; connections?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }, stepUp: StepUpSigner) =>
+  createAgentLogin = (agent: string, b: { ttl?: string; until_ended?: boolean; connections?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }, stepUp: StepUpSigner) =>
     this.data<Schemas["AgentLogin"]>("createAgentLogin", { params: { agent }, body: j(b), stepUp });
   deleteAgent = (agent: string) => this.data<undefined>("deleteAgent", { params: { agent } });
   listCLIDownloads = () => this.data<Schemas["CLIDownloadList"]>("listCLIDownloads");
@@ -483,9 +492,10 @@ export class Api {
   denyChangeSet = (id: string) => this.data<Schemas["ChangeSet"]>("denyChangeSet", { params: { id } });
   /** narrowChangeSet keeps some items of a proposed set as a new set to confirm (the old one is superseded). */
   narrowChangeSet = (id: string, keep: number[]) => this.data<Schemas["ChangeSet"]>("narrowChangeSet", { params: { id }, body: { keep } });
-  /** undoChangeSet undoes an applied set, or an ended setup mode's changes (all items, or only items). */
-  undoChangeSet = (id: string, stepUp: StepUpSigner, items?: number[]) =>
-    this.data<Schemas["ChangeSet"]>("undoChangeSet", { params: { id }, body: items ? { items } : {}, stepUp });
+  /** undoChangeSet undoes an applied set, or an ended setup mode's changes (all items, or only items); undoOthers undoes the
+   * policy changes that others made during the mode too, without which such an undo is refused. */
+  undoChangeSet = (id: string, stepUp: StepUpSigner, { items, undoOthers }: { items?: number[]; undoOthers?: boolean } = {}) =>
+    this.data<Schemas["ChangeSet"]>("undoChangeSet", { params: { id }, body: { ...(items ? { items } : {}), ...(undoOthers ? { undo_others: true } : {}) }, stepUp });
   getSetupMode = () => this.data<Schemas["SetupModeState"]>("getSetupMode");
   /** openSetupMode opens setup mode for one of the person's agents (web session only, with a step-up). */
   openSetupMode = (agent: string, minutes: 15 | 30 | 60, stepUp: StepUpSigner) =>

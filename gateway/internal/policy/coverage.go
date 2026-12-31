@@ -183,7 +183,7 @@ func (p *Policy) coverage(con core.ConnectionRef, op core.OpRef, side coverSide)
 	d := core.Descriptor{Connection: con, Tier: core.TierOp, Action: core.ActionCall, Op: &op}
 	out.OpCoverage = core.OpCoverage{Op: op.ID, Status: core.CoverageNeedsRule, Rules: []core.RuleCoverage{}}
 	norm, ok := normaliseDescriptor(&d)
-	cc := p.conns[con.Label]
+	cc := p.conns[entryKey(con)]
 	switch {
 	case !ok:
 		out.Status, out.Reason = core.CoverageRefused, "the call can't be described"

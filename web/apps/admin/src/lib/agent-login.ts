@@ -33,7 +33,7 @@ export interface LoginFile {
   session?: string;
   scopes: string[];
   connections?: string[];
-  expires_at: string;
+  expires_at?: string;
 }
 
 /** loginFile is the JSON `kelso agent import` reads. */
@@ -48,7 +48,7 @@ export function loginFile(gateway: string, identity: string | undefined, key: Ag
     ...(l.session ? { session: l.session } : {}),
     scopes: l.scopes,
     ...(l.connections ? { connections: l.connections } : {}),
-    expires_at: l.expires_at,
+    ...(l.expires_at ? { expires_at: l.expires_at } : {}),
   };
 }
 

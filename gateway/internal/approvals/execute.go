@@ -287,7 +287,11 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 		p, err := s.cfg.Tokens.CheckLineage(ctx, wsp, core.FamilyID(rec.row.FamilyID), asked)
 		if err != nil {
 			code := string(kelso.CodeOf(err))
-			return d, core.Decision{}, refuseRun(code, "re-decision: the requester is no longer valid ("+code+")", err)
+			why := "the requester is no longer valid (" + code + ")"
+			if ke := (*kelso.Error)(nil); code == string(problem.InsufficientScope) && errors.As(err, &ke) {
+				why = "the requester's login lacks a right: " + ke.Detail // names the right only, never the request
+			}
+			return d, core.Decision{}, refuseRun(code, "re-decision: "+why, err)
 		}
 		if code, what := rec.outdated(p); code != "" {
 			return d, core.Decision{}, refuseRun(code, "re-decision: "+what+" after the request was held",

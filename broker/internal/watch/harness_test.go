@@ -412,6 +412,7 @@ func (prober) Probe(context.Context, state.ProbeRequest) (state.Account, error) 
 // harness is a broker without a tunnel: the real store, state, outbound, leak scan and receipt log, with the
 // sample service on loopback, a fake clock, and a scheduler driven by the test.
 type harness struct {
+	keys     watch.RateKeys
 	t        testing.TB
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -577,6 +578,7 @@ func (h *harness) open() {
 		Prober: prober{}, Signer: h.signer, Now: h.clk.Now, Sources: h.srcs}); err != nil {
 		h.t.Fatal(err)
 	}
+	h.out.SetPermits(h.state)
 	if h.rl, err = receipts.New(st, h.signer, receipts.Options{Now: h.clk.Now}); err != nil {
 		h.t.Fatal(err)
 	}
@@ -629,7 +631,7 @@ func (h *harness) failReceipts(n int) (left func() int) {
 func (h *harness) start() {
 	h.t.Helper()
 	cfg := watch.Config{State: h.state, Sources: h.srcs, Outbound: h.out, Scanner: leakscan.Scanner{}, Receipts: &h.receipts,
-		Clock: h.clk, Rand: h.rnd, MaxConcurrent: h.maxPolls}
+		Clock: h.clk, Rand: h.rnd, MaxConcurrent: h.maxPolls, Keys: h.keys}
 	if h.lim != nil {
 		cfg.Limiter = h.lim
 	}

@@ -25,6 +25,9 @@ Primary sources the design relies on. Status notes are as of 2026-12.
 
 - Specification 2026-07-28, authorization: <https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization>
 - Changelog 2026-07-28 (protocol sessions and the initialize handshake removed; capabilities in `_meta`; tasks as an extension): <https://modelcontextprotocol.io/specification/2026-07-28/changelog>
+- Specification 2026-07-28, [versions](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning),
+  [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) and
+  [multi round-trip requests](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr)
 - Release announcement: <https://blog.modelcontextprotocol.io/posts/2026-07-28/>
 - Earlier revision: <https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization>
 

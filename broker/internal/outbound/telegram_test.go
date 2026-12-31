@@ -98,6 +98,7 @@ func TestTelegramPathInjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	o.SetPermits(anybody{})
 	t.Cleanup(o.CloseIdle)
 	m := telegramManifest(t)
 	rec := telegramRecord(fakes.HostTelegram)
@@ -172,6 +173,7 @@ func TestTelegramPathTokenMustBeOneSafeSegment(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		o.SetPermits(anybody{})
 		c := callFor(telegramRecord(fakes.HostTelegram), m, httpReq{method: http.MethodGet, url: "https://api.telegram.org/getMe"})
 		_, err = o.Do(context.Background(), c)
 		if code(err) != grant.RefusalUpstreamError || sent(err) {
@@ -209,6 +211,7 @@ func TestTelegramPathPrefixChecked(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		o.SetPermits(anybody{})
 		c := callFor(telegramRecord(fakes.HostTelegram), m, httpReq{method: http.MethodGet, url: "https://api.telegram.org/getMe"})
 		_, err = o.Do(context.Background(), c)
 		if code(err) != grant.RefusalUpstreamError || sent(err) || len(env.Requests(fakes.HostTelegram)) != 0 {
@@ -259,6 +262,7 @@ func TestTelegramPathNoRedirects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	o.SetPermits(anybody{})
 	t.Cleanup(o.CloseIdle)
 	m := telegramManifest(t)
 	c := callFor(telegramRecord("example.com"), m, httpReq{method: http.MethodGet, url: "https://example.com/getMe"})
@@ -283,6 +287,7 @@ func TestTelegramPathPrefixIsFirstSegment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	o.SetPermits(anybody{})
 	t.Cleanup(o.CloseIdle)
 	m := telegramManifest(t)
 	c := callFor(telegramRecord(fakes.HostTelegram), m, httpReq{method: http.MethodGet,

@@ -302,6 +302,9 @@ const (
 	// RefusalEntryUsed refuses a sealed credential that came before, with another change or before the slot got a newer one.
 	// Entering it again seals it anew.
 	RefusalEntryUsed = "entry_used"
+	// RefusalUseNotPermitted refuses, before anything is sent, a use of a connection that whoever it is for may not make of its
+	// credential (docs/design/40). Its detail is the reason (pkg/appuse).
+	RefusalUseNotPermitted = "use_not_permitted"
 )
 
 // MaxRefusalDetail is the longest refusal_detail a gateway shows.
@@ -313,7 +316,7 @@ const MaxRefusalDetail = 300
 // for any other refusal or detail.
 func RefusalDetail(refusal, detail string) string {
 	switch refusal {
-	case RefusalEndpointUnreachable, RefusalCredentialMoved, RefusalCeilingDenied:
+	case RefusalEndpointUnreachable, RefusalCredentialMoved, RefusalCeilingDenied, RefusalUseNotPermitted:
 	default:
 		return ""
 	}

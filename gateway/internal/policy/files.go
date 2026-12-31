@@ -224,23 +224,23 @@ func (r FileRules) AllowList() []string {
 	return out
 }
 
-// FileRulesFor returns the files rules in force on a connection by label (or id): the connection's section over
+// FileRulesFor returns the files rules in force on a connection: the connection's section over
 // the workspace-wide one, field by field, over the defaults. binary defaults to ask on a connection with a lock
 // (masking.locks, the never-pass classes of mail) and to allow elsewhere.
-func (p *Policy) FileRulesFor(label string, id core.ConnectionID) FileRules {
+func (p *Policy) FileRulesFor(con core.ConnectionRef) FileRules {
 	var doc *Document
 	if p != nil {
 		doc = p.doc
 	}
-	return fileRules(doc, label, string(id))
+	return fileRules(doc, con)
 }
 
-func fileRules(doc *Document, label, id string) FileRules {
+func fileRules(doc *Document, con core.ConnectionRef) FileRules {
 	r := FileRules{allow: map[string]bool{}}
 	var layers []*Files
 	if doc != nil {
 		layers = append(layers, doc.Files)
-		if cp, ok := doc.Connections[label]; ok {
+		if cp, ok := doc.Connections[entryKey(con)]; ok {
 			layers = append(layers, cp.Files)
 		}
 	}
@@ -266,7 +266,7 @@ func fileRules(doc *Document, label, id string) FileRules {
 		r.Binary = BinaryAllow
 		if doc != nil && doc.Masking != nil {
 			for _, l := range doc.Masking.Locks {
-				if len(l.NeverPass) > 0 && (l.Connection == label || id != "" && l.Connection == id) {
+				if len(l.NeverPass) > 0 && namesConnection(l.Connection, con) {
 					r.Binary = BinaryAsk
 				}
 			}
@@ -357,7 +357,7 @@ func filesGate(p *Policy, d *core.Descriptor, outcome core.Outcome, dec *core.De
 		outcome == core.OutcomeDeny {
 		return outcome
 	}
-	r := p.FileRulesFor(d.Connection.Label, d.Connection.ID)
+	r := p.FileRulesFor(d.Connection)
 	deny := func(code problem.Code, rule, why string) core.Outcome {
 		x.Floor = append(x.Floor, why)
 		dec.Relaxed = false
@@ -406,7 +406,7 @@ const (
 // settings isn't supported.
 func uploadGate(p *Policy, d *core.Descriptor, outcome core.Outcome, dec *core.Decision, x *core.Explanation) core.Outcome {
 	f := d.File
-	r := p.FileRulesFor(d.Connection.Label, d.Connection.ID)
+	r := p.FileRulesFor(d.Connection)
 	deny := func(code problem.Code, rule, why string) core.Outcome {
 		x.Floor = append(x.Floor, why)
 		dec.Relaxed = false
@@ -472,7 +472,7 @@ func (e *Engine) FileRules(ctx context.Context, wsp core.WorkspaceID, con core.C
 	if err != nil {
 		return FileRules{}, err
 	}
-	return p.FileRulesFor(con.Label, con.ID), nil
+	return p.FileRulesFor(con), nil
 }
 
 // Pins returns the vendor MCP tools the owner pinned for a connection under the workspace's active policy (31
@@ -482,7 +482,7 @@ func (e *Engine) Pins(ctx context.Context, wsp core.WorkspaceID, con core.Connec
 	if err != nil {
 		return nil, false, err
 	}
-	return p.Pins(con.Label), p.AnyToolDefinition(con.Label), nil
+	return p.Pins(con), p.AnyToolDefinition(con), nil
 }
 
 // Patterns returns the owner's request patterns for a connection's service under the workspace's active policy (31
@@ -492,5 +492,5 @@ func (e *Engine) Patterns(ctx context.Context, wsp core.WorkspaceID, con core.Co
 	if err != nil {
 		return nil, err
 	}
-	return p.Patterns(con.Label), nil
+	return p.Patterns(con), nil
 }

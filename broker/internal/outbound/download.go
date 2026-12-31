@@ -154,6 +154,11 @@ func (d *download) request(ctx context.Context, method string, t netguard.Target
 	req.Header.Set("Accept-Encoding", "identity")
 	req.Header.Set("User-Agent", d.o.c.userAgent())
 	if !service || d.left {
+		if hop == 0 {
+			if err := d.o.permitSlot(ctx, d.c.Call); err != nil {
+				return nil, err
+			}
+		}
 		d.left = true
 		return req, nil
 	}

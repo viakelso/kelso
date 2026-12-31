@@ -44,6 +44,7 @@ type Error struct {
 	Detail   string `json:"detail,omitempty"`
 	Approval string `json:"approval,omitempty"`
 	Refusal  string `json:"refusal,omitempty"`
+	Reason   string `json:"reason,omitempty"` // the problem's reason
 	// DecidedBy is the problem's decided_by.
 	DecidedBy *kelso.DecidedBy `json:"decided_by,omitempty"`
 	// ReachedService is the problem's reached_service: "no", "unknown", or "" when the gateway didn't say.
@@ -208,7 +209,7 @@ func FromProblem(p *kelso.Problem) *Error {
 	}
 	return &Error{
 		Code: p.Code, Exit: exit, Message: msg, Hint: hint, Status: p.Status, Detail: p.Detail,
-		Approval: p.Approval, Refusal: p.Refusal, DecidedBy: p.DecidedBy, ReachedService: p.ReachedService, RetryAfter: p.RetryAfter, FitCapS: p.FitCapS, Setting: p.Setting, Limit: p.Limit, Errors: p.Errors,
+		Approval: p.Approval, Refusal: p.Refusal, Reason: p.Reason, DecidedBy: p.DecidedBy, ReachedService: p.ReachedService, RetryAfter: p.RetryAfter, FitCapS: p.FitCapS, Setting: p.Setting, Limit: p.Limit, Errors: p.Errors,
 		Choices: p.Choices, Next: p.Next,
 	}
 }
@@ -242,12 +243,12 @@ func quoteWord(s string) string {
 }
 
 // pollBudgetHint says how a watch the poll budget refused can fit: at the looser latency the gateway offers
-// (--max-latency), or with fewer watches on the connection, or on every connection of the app when they share one
-// budget.
+// (--max-latency), or with fewer watches on the connection, or on every connection of the account or app when they
+// share one budget.
 func pollBudgetHint(detail string, fit *int) string {
 	where := "the connection's watches"
 	if detail == "poll_budget_shared" {
-		where = "the watches of the connections that share the app's poll budget (`kelso connections status`)"
+		where = "the watches of the connections of the same account or app, which share one poll budget (`kelso connections status`)"
 	}
 	if fit != nil && *fit > 0 {
 		return fmt.Sprintf("it fits with `--max-latency %d` (events up to %d s late), or after removing some of %s",

@@ -70,15 +70,16 @@ const en = {
     rate_limit: "the service's rate limit is reached",
     backoff: "backing off after errors",
     poll_budget: "the connection's poll budget is used up",
-    poll_budget_shared: "the poll budget this connection shares with the other connections of its app is used up",
+    poll_budget_shared: "the poll budget this connection shares with other connections of the same account or app is used up",
     poll_late: "its polls start late or take too long, because other polls or unconfirmed events hold them up",
     unauthorized: "the service refused the credential",
     forbidden: "the service refused access",
     status: "the service answered with an error",
     invalid_response: "the service's answer was not usable",
-    store_unavailable: "the broker's store is unavailable",
+    store_unavailable: "the broker can't read its store or its list of products: whoever runs kelso has to look at the broker's host",
     connection_unknown: "the broker doesn't know the connection",
     ceiling_denied: "the connection's ceiling refuses the poll",
+    use_not_permitted: "the connection's account may not be used for this watch: nobody agreed to it, they withdrew it, or the watch may need more than was agreed to",
     route_mismatch: "the poll doesn't match the connector's routes",
     fence_violation: "the poll left the connection's allowed hosts",
     expired: "the source lapsed without renewal",
@@ -91,7 +92,7 @@ const en = {
   degradedDetail: (why: string | undefined, late: [string, string] | undefined, shared: number | undefined) =>
     `Events are late: ${why ?? "the source is held back"}.` +
     (late ? ` Events arrive within about ${late[0]}, over the ${late[1]} cap.` : "") +
-    (shared ? ` ${shared} connections of one app share its poll budget: accept a looser latency on some of their watches, or remove some.` : ""),
+    (shared ? ` ${shared} connections of the same account or app share one poll budget: accept a looser latency on some of their watches, or remove some.` : ""),
   streamDownDetail: (why: string) => `Events are being lost: ${why}. The broker reconnects on its own; the app is told with a gap event.`,
   streamSharedDetail: (why: string) => `Some events don't arrive: ${why}. Watch from that connection instead.`,
   duration: (s: number) => (s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`),

@@ -26,7 +26,7 @@ func (q *Queries) ChangeSetExpire(ctx context.Context, workspaceID string, now t
 }
 
 const changeSetGet = `-- name: ChangeSetGet :one
-SELECT workspace_id, id, kind, status, title, notes, proposer_id, proposer_root, proposer_name, base, digest, summary, loosens, follow_ups, policy_before, policy_after, created_at, expires_at, decided_by, decided_at, superseded_by, setup_mode_id FROM change_sets WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, kind, status, title, notes, proposer_id, proposer_root, proposer_name, base, digest, summary, loosens, follow_ups, policy_before, policy_after, created_at, expires_at, decided_by, decided_at, superseded_by, setup_mode_id, policy_log FROM change_sets WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) ChangeSetGet(ctx context.Context, workspaceID string, iD string) (ChangeSet, error) {
@@ -55,12 +55,13 @@ func (q *Queries) ChangeSetGet(ctx context.Context, workspaceID string, iD strin
 		&i.DecidedAt,
 		&i.SupersededBy,
 		&i.SetupModeID,
+		&i.PolicyLog,
 	)
 	return i, err
 }
 
 const changeSetGetForUpdate = `-- name: ChangeSetGetForUpdate :one
-SELECT workspace_id, id, kind, status, title, notes, proposer_id, proposer_root, proposer_name, base, digest, summary, loosens, follow_ups, policy_before, policy_after, created_at, expires_at, decided_by, decided_at, superseded_by, setup_mode_id FROM change_sets WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT workspace_id, id, kind, status, title, notes, proposer_id, proposer_root, proposer_name, base, digest, summary, loosens, follow_ups, policy_before, policy_after, created_at, expires_at, decided_by, decided_at, superseded_by, setup_mode_id, policy_log FROM change_sets WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 func (q *Queries) ChangeSetGetForUpdate(ctx context.Context, workspaceID string, iD string) (ChangeSet, error) {
@@ -89,6 +90,7 @@ func (q *Queries) ChangeSetGetForUpdate(ctx context.Context, workspaceID string,
 		&i.DecidedAt,
 		&i.SupersededBy,
 		&i.SetupModeID,
+		&i.PolicyLog,
 	)
 	return i, err
 }
@@ -305,7 +307,7 @@ func (q *Queries) ChangeSetItemsUnfinished(ctx context.Context, problem string, 
 }
 
 const changeSetList = `-- name: ChangeSetList :many
-SELECT workspace_id, id, kind, status, title, notes, proposer_id, proposer_root, proposer_name, base, digest, summary, loosens, follow_ups, policy_before, policy_after, created_at, expires_at, decided_by, decided_at, superseded_by, setup_mode_id FROM change_sets
+SELECT workspace_id, id, kind, status, title, notes, proposer_id, proposer_root, proposer_name, base, digest, summary, loosens, follow_ups, policy_before, policy_after, created_at, expires_at, decided_by, decided_at, superseded_by, setup_mode_id, policy_log FROM change_sets
 WHERE workspace_id = $1
   AND ($2::text = '' OR proposer_root = $2::text)
   AND ($3::text = '' OR proposer_id = $3::text)
@@ -367,6 +369,7 @@ func (q *Queries) ChangeSetList(ctx context.Context, arg ChangeSetListParams) ([
 			&i.DecidedAt,
 			&i.SupersededBy,
 			&i.SetupModeID,
+			&i.PolicyLog,
 		); err != nil {
 			return nil, err
 		}
@@ -467,7 +470,7 @@ func (q *Queries) ChangeSetSetStatus(ctx context.Context, arg ChangeSetSetStatus
 }
 
 const changeSetsInterrupted = `-- name: ChangeSetsInterrupted :many
-SELECT workspace_id, id, kind, status, title, notes, proposer_id, proposer_root, proposer_name, base, digest, summary, loosens, follow_ups, policy_before, policy_after, created_at, expires_at, decided_by, decided_at, superseded_by, setup_mode_id FROM change_sets
+SELECT workspace_id, id, kind, status, title, notes, proposer_id, proposer_root, proposer_name, base, digest, summary, loosens, follow_ups, policy_before, policy_after, created_at, expires_at, decided_by, decided_at, superseded_by, setup_mode_id, policy_log FROM change_sets
 WHERE workspace_id = $1 AND status = 'confirmed' AND decided_at <= $2::timestamptz
 ORDER BY created_at
 FOR UPDATE
@@ -506,6 +509,7 @@ func (q *Queries) ChangeSetsInterrupted(ctx context.Context, workspaceID string,
 			&i.DecidedAt,
 			&i.SupersededBy,
 			&i.SetupModeID,
+			&i.PolicyLog,
 		); err != nil {
 			return nil, err
 		}
@@ -617,6 +621,38 @@ func (q *Queries) SetupModeInsert(ctx context.Context, arg SetupModeInsertParams
 		arg.ChangeSetID,
 		arg.OpenedAt,
 		arg.ExpiresAt,
+	)
+	return err
+}
+
+const setupModeLogPolicy = `-- name: SetupModeLogPolicy :exec
+UPDATE change_sets s SET policy_log = s.policy_log || jsonb_build_array(jsonb_build_object(
+  'version', $1::integer, 'previous', $2::integer, 'by', $3::text,
+  'name', coalesce((SELECT coalesce(nullif(u.display_name, ''), u.handle) FROM users u
+    WHERE u.workspace_id = s.workspace_id AND u.id = $3::text), ''),
+  'at', $4::timestamptz, 'own', s.setup_mode_id = $5::text))
+WHERE s.workspace_id = $6 AND s.kind = 'setup_mode' AND s.status = 'open'
+`
+
+type SetupModeLogPolicyParams struct {
+	Version     int32
+	Previous    int32
+	By          string
+	At          time.Time
+	Mode        string
+	WorkspaceID string
+}
+
+// Logs that a policy version became active in the set of the open setup mode, if there is one. @mode is the mode the
+// activation runs in, ” for none.
+func (q *Queries) SetupModeLogPolicy(ctx context.Context, arg SetupModeLogPolicyParams) error {
+	_, err := q.db.Exec(ctx, setupModeLogPolicy,
+		arg.Version,
+		arg.Previous,
+		arg.By,
+		arg.At,
+		arg.Mode,
+		arg.WorkspaceID,
 	)
 	return err
 }
