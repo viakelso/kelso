@@ -58,12 +58,12 @@ func (l *Log) SealedContentDeleted(ctx context.Context, home, wsp core.Workspace
 			// The row's filters read a copy of the entry, so what counts is read from the committed one.
 			var e struct {
 				Event     string   `json:"event"`
-				Tenant    string   `json:"tenant"`
+				Home      string   `json:"tenant"`
 				Workspace string   `json:"workspace"`
 				Seqs      []uint64 `json:"seqs"`
 			}
 			if tlog.CheckRecord(rec) != nil || json.Unmarshal(rec.Entry, &e) != nil ||
-				e.Event != EventSealedContentDeleted || e.Tenant != string(home) || e.Workspace != string(wsp) {
+				e.Event != EventSealedContentDeleted || e.Home != string(home) || e.Workspace != string(wsp) {
 				continue
 			}
 			for _, s := range e.Seqs {
