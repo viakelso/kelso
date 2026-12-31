@@ -21,6 +21,7 @@ import (
 	"viakelso.com/kelso/api/gen/kelso/browserhost/v1/browserhostv1connect"
 	"viakelso.com/kelso/browser/internal/backend"
 	"viakelso.com/kelso/browser/internal/cdp"
+	"viakelso.com/kelso/browser/internal/deadline"
 	"viakelso.com/kelso/browser/internal/journal"
 	"viakelso.com/kelso/browser/internal/memory"
 	"viakelso.com/kelso/conformance/browserhost"
@@ -81,7 +82,7 @@ func (m *machine) Start(_ context.Context, s backend.Spec) (backend.Browser, err
 	if s.Until == 0 {
 		m.Error("a start without a lease")
 	}
-	if left := s.Until - m.now(); left > browserhost.Lease {
+	if left := s.Until - m.now(); left > deadline.Max {
 		m.Errorf("a start with a lease of %v", left)
 	}
 	if err := m.fail; err != nil {
@@ -766,7 +767,7 @@ func TestQuestionsWithoutAnswers(t *testing.T) {
 		if i == 4 {
 			w.tell(&v1.GatewayFrame{Frame: &v1.GatewayFrame_Renewed{Renewed: &v1.RenewResult{RequestId: first}}})
 		}
-		if i%3 == 2 {
+		if i%2 == 1 { // one in two gets lost
 			w.tell(yes(q))
 		}
 		if n := asked(w.h); n > window {
@@ -1033,4 +1034,51 @@ func TestCloseHasAnEnd(t *testing.T) {
 		t.Errorf("closed: %v", err)
 	}
 	step <- struct{}{}
+}
+
+// renewEvery is how often the host asks with the default lease.
+const renewEvery = deadline.Default / 3
+
+// The gateway's Settings set the lease: the host asks after a third of it, or of a shorter grant, and takes no longer
+// one. Settings that can't be kept end the connection.
+func TestSettings(t *testing.T) {
+	settings := func(lease time.Duration, l *v1.Limits) *v1.GatewayFrame {
+		s := &v1.Settings{Limits: l}
+		if lease != 0 {
+			s.Lease = durationpb.New(lease)
+		}
+		return &v1.GatewayFrame{Frame: &v1.GatewayFrame_Settings{Settings: s}}
+	}
+	w := newWire(t, nil)
+	for _, bad := range []*v1.GatewayFrame{
+		settings(30*time.Second, nil), settings(11*time.Minute, nil),
+		{Frame: &v1.GatewayFrame_Settings{Settings: &v1.Settings{Lease: &durationpb.Duration{Seconds: 60, Nanos: -1}}}},
+		settings(0, &v1.Limits{Streams: 300}), settings(0, &v1.Limits{Streams: 256, StreamWindow: 16 << 20}),
+	} {
+		if err := w.h.handle(w.c, bad); err == nil {
+			t.Errorf("%v is taken", bad)
+		}
+	}
+	w.tell(settings(6*time.Minute, &v1.Limits{Streams: 8}))
+	w.tell(want("p", 1, "a"))
+	q := w.question()
+	w.tell(&v1.GatewayFrame{Frame: &v1.GatewayFrame_Renewed{Renewed: &v1.RenewResult{RequestId: q, Lease: durationpb.New(6 * time.Minute)}}})
+	w.reached("p", 1, 0)
+	w.clock.Advance(2*time.Minute - time.Second)
+	w.h.Tick()
+	if len(w.c.out) != 0 {
+		t.Fatalf("asked before a third of the lease: %v", <-w.c.out)
+	}
+	w.clock.Advance(time.Second)
+	w.h.Tick()
+	q = w.question()
+	w.tell(&v1.GatewayFrame{Frame: &v1.GatewayFrame_Renewed{Renewed: &v1.RenewResult{RequestId: q, Lease: durationpb.New(time.Minute)}}})
+	w.clock.Advance(20 * time.Second) // a third of the shorter grant
+	w.h.Tick()
+	q = w.question()
+	w.tell(&v1.GatewayFrame{Frame: &v1.GatewayFrame_Renewed{Renewed: &v1.RenewResult{RequestId: q, Lease: durationpb.New(7 * time.Minute)}}})
+	w.reached("p", 1, v1.Failure_FAILURE_GONE) // longer than the lease of the Settings
+	if h := w.h; h.streamLimit() != 8 {
+		t.Errorf("the gateway's stream limit isn't kept: %d", h.streamLimit())
+	}
 }

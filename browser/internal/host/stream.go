@@ -25,8 +25,6 @@ const (
 	piece = 1 << 20
 	// cdpStreams is how many CDP streams one session may have at once.
 	cdpStreams = 2
-	// defaultStreams is the limit of streams on a connection when neither side names one.
-	defaultStreams = 32
 	// closing is how long a stream that ends tries to say why. Ending never waits longer: Closed is sent only if there
 	// is room for it.
 	closing = time.Second
@@ -99,7 +97,7 @@ func (h *Host) open(c *conn, o *v1.Open) {
 
 // streamLimit is the smaller of this worker's limit and the gateway's. The caller holds h.mu.
 func (h *Host) streamLimit() int {
-	n := defaultStreams
+	n := DefaultStreams
 	for _, l := range []*v1.Limits{h.cfg.Limits, h.limits} {
 		if s := int(l.GetStreams()); s > 0 && s < n {
 			n = s

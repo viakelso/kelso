@@ -17,8 +17,13 @@ import (
 	"time"
 )
 
-// Max is the longest lease. An answer that reaches further ahead is a fault and ends the lease.
-const Max = 2 * time.Minute
+// The bounds of a lease (38 Leases). The gateway names one within them in its Settings, Default if it names none. Max is
+// the longest: an answer that reaches further ahead is a fault and ends the lease.
+const (
+	Min     = time.Minute
+	Default = 2 * time.Minute
+	Max     = 10 * time.Minute
+)
 
 // tick bounds how late an expired deadline is noticed when the machine slept, because Go's timers stand still then.
 // Held notices it at once.
