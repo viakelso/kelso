@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 )
 
 // said counts the audit entries of an event.
@@ -92,6 +94,54 @@ func TestRunningBrowserIsChecked(t *testing.T) {
 			w.isOver(id, stateEnded, reason)
 			if len(f.ended) != 1 {
 				t.Errorf("ended %q", f.ended)
+			}
+		})
+	}
+}
+
+// What ends an access while a start or an address is under way still stops it: the signer asks right before the request leaves.
+func TestNothingIsSentForALostSession(t *testing.T) {
+	for reason, end := range map[string]func(w *world, by core.Principal, con, id string){
+		"access_ended": func(w *world, _ core.Principal, _, _ string) { w.exec("UPDATE token_families SET revoked_at = now()") },
+		"profile_off": func(w *world, _ core.Principal, con, _ string) {
+			w.exec("UPDATE connections SET status = 'disabled' WHERE id = '%s'", con)
+		},
+		"policy": func(w *world, _ core.Principal, _, _ string) {
+			w.rules(`{version: 1, connections: {shop: {}}, permissions: {shortcut: read-only}}`)
+		},
+		"closed": func(w *world, by core.Principal, _, id string) {
+			if err := w.s().Close(w.ctx, by, id); err != nil {
+				w.Error(err)
+			}
+		},
+	} {
+		lose := func(w *world, f *pretend, by core.Principal, con string) func() {
+			return func() {
+				f.before = nil
+				end(w, by, con, w.one("SELECT id FROM browser_sessions"))
+			}
+		}
+		t.Run(reason+", a start", func(t *testing.T) {
+			w, f, con := provided(t)
+			by := w.agent(w.owner.ID)
+			f.before = lose(w, f, by, con)
+			id := w.open(by)
+			w.round(2 * notSentPause)
+			w.isOver(id, stateEnded, reason)
+			if f.sent() != 0 {
+				t.Errorf("%d starts were sent", f.sent())
+			}
+		})
+		t.Run(reason+", an address", func(t *testing.T) {
+			w, f, con := provided(t)
+			by := w.agent(w.owner.ID)
+			id := w.open(by)
+			f.before = lose(w, f, by, con)
+			if address, err := w.s().Address(w.ctx, by, id); kelso.CodeOf(err) != problem.Transient || address != "" {
+				t.Errorf("an address: %v", err)
+			}
+			if n := len(w.said(EventAddressGiven)); n != 0 {
+				t.Errorf("%d addresses given", n)
 			}
 		})
 	}

@@ -121,11 +121,16 @@ down with the adapter; a general description of abilities comes when a second pr
 **An adapter is used only after a trial with a real account** has shown that the address is good for this one session and
 that an end cuts connections that are already open. If either isn't so, the provider needs the relay.
 
-- **The provider's operations belong to the gateway alone.** Its manifest marks them so. They are in nobody's catalog, no
-  principal can call them, no setting allows them, and raw requests on such a connection are refused. Otherwise an
-  agent could end other sessions or fetch an address past the queue. The mark doesn't exist yet.
+- **The provider's operations belong to the gateway alone.** Its manifest says so with `browsers: true`
+  ([09](09-connectors.md#manifest)). They are in nobody's catalog, no principal can call them, no setting allows them, and
+  raw requests on such a connection are refused. Otherwise an agent could end other sessions or fetch an address past the
+  queue.
+- **A start counts as not made** only if its request certainly never left, or the provider said a clear no. A conflict isn't
+  one: something runs there, and it may be the browser that was asked for.
+- **A start is signed for the first 30 seconds after its attempt was stored,** and not at all later. A machine that was
+  suspended in between can't send it when it wakes, when somebody else may have the profile.
 - **Answers are cut down.** Providers send the address along with a status too. The adapter takes the fields it needs, and
-  nothing else of the answer reaches a log, an audit entry or an error.
+  nothing else of the answer reaches a log, an audit entry or an error. The gateway alone reads it, so it isn't screened.
 
 ## Two ways to connect
 
@@ -418,15 +423,21 @@ lost. It is an ordinary grant too, for one read, and narrower than ending:
 | What follows | the session is stored first: with its attempt if that is known, otherwise with the provider connection alone. Only then may it be used for its attempt or marked `ending`, and only the authority above ends it |
 | What it can never do | start, end, hand out an address, or make or delete a profile |
 
-The chain and the audit entry are as for ending, with `authorized_by: browser_search`. Its person is
-found as for a session whose person isn't known.
+A start, an address and the question for a profile's account are made on the access of whoever asks, so their entries
+say `authorized_by: browser_opener`. The chain and the audit entry of a search are as for ending, with `authorized_by:
+browser_search`. Its person is found as for a session whose person isn't known.
+
+**Right before a start or an address is signed,** the gateway asks once more whether the session may still have its
+browser, as [before each order of a call](05-identity-and-tokens.md#the-live-check): its access, the policy, the
+profile, and that nobody closed it. A start that is refused then was never sent. An end, a status and a search aren't
+asked about, so that nothing can keep a browser from ending.
 
 **What this doesn't protect against** is a compromised gateway: it signs every grant and could sign one that starts a
 session. There only the broker's ceiling helps. An operator can leave starting out of it and keep ending.
 
 **A ceiling can also stand in the way.** Ending is a write, so a ceiling with `access: read`, without this operation or
 without that person refuses it. Therefore the gateway starts no session on a connection whose reported ceiling doesn't admit
-ending, reading the status and the search. If it is narrowed later, the session stays `ending`, as above.
+ending, reading the status and the search, and none where the broker hasn't reported one. If it is narrowed later, the session stays `ending`, as above.
 
 **Pausing or removing a provider's connection** takes its key away from the gateway too, and with it the way to end
 anything. So it goes in this order: nothing new starts, all its sessions end, and once that is confirmed the connection is

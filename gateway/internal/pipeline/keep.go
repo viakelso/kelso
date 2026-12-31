@@ -148,32 +148,45 @@ func (r *run) renew1to5(ctx context.Context, rn Renewal) error {
 	if op == nil || r.ending && def.Ends != rn.Op || !r.ending && (def.Keep == nil || def.Keep.Renew != def.Op.ID) {
 		return kelso.New(problem.NotFound, "renew op")
 	}
+	if err := r.describeOwn(ctx, def, op); err != nil {
+		return err
+	}
+	r.enter(StepOutbound)
+	if p.cfg.Outbound != nil {
+		if err := p.cfg.Outbound.CheckOutbound(ctx, r.desc, r.input); err != nil {
+			return err
+		}
+	}
+	r.decideOwn(KeeperRule)
+	return r.checkLocks(ctx, r.desc)
+}
+
+// describeOwn is step 3 of a call the gateway makes by itself.
+func (r *run) describeOwn(ctx context.Context, def core.OpDef, op kit.AnyOp) (err error) {
 	r.def, r.op = def, op
 	if r.input, err = CanonicalInput(op, r.input); err != nil {
 		return err
 	}
 	r.enter(StepDescribe)
-	desc, summary, err := p.cfg.Runtime.Describe(ctx, r.pr, def, op, r.input)
+	desc, summary, err := r.p.cfg.Runtime.Describe(ctx, r.pr, def, op, r.input)
 	if err != nil {
 		return err
 	}
-	desc.Now = p.cfg.Clock.Now()
+	desc.Now = r.p.cfg.Clock.Now()
 	r.desc, r.summary = desc, SafeSummary(summary, targetIDs(desc.Targets)...)
 	dh, err := dhOf(r.pr.Workspace, def, r.input)
 	if err != nil {
 		return hashRefusal("body", err)
 	}
 	r.dh = [32]byte(dh)
-	r.enter(StepOutbound)
-	if p.cfg.Outbound != nil {
-		if err := p.cfg.Outbound.CheckOutbound(ctx, desc, r.input); err != nil {
-			return err
-		}
-	}
+	return nil
+}
+
+// decideOwn allows a call the gateway makes by itself, by a rule of its own instead of the policy.
+func (r *run) decideOwn(rule string) {
 	r.enter(StepDecide)
-	r.decision = core.Decision{Outcome: core.OutcomeAllow, Rules: []string{KeeperRule}}
+	r.decision = core.Decision{Outcome: core.OutcomeAllow, Rules: []string{rule}}
 	r.decided = true
-	return r.checkLocks(ctx, desc)
 }
 
 // recordKeeps runs in the transaction of a successful call's audit entry: the item an unkeep op's input names is

@@ -57,6 +57,8 @@ type Manifest struct {
 	// Defaults are what a new connection of this connector starts with in the workspace's policy (defaults.go).
 	Defaults *Defaults `json:"defaults,omitempty"`
 	Ops      []Op      `json:"ops"`
+	// Browsers marks a service that runs browsers for the gateway (browsers.go).
+	Browsers bool `json:"browsers,omitempty"`
 	// Watches are the connector's watch kinds by name ("gitlab.issue.changed"): declarative poll specs the broker
 	// runs (09 Watch specs, 23 Poll specs). See watch.go.
 	Watches    map[string]WatchSpec       `json:"watches,omitempty"`

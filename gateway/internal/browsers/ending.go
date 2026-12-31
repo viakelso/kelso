@@ -288,7 +288,7 @@ func (s *Service) Address(ctx context.Context, by core.Principal, id string) (st
 	}
 	call, cancel := context.WithTimeout(ctx, callTime)
 	defer cancel()
-	address, err := at.Address(call, s.runOf(run))
+	address, err := at.Address(s.judged(call, run), s.runOf(run))
 	if err != nil || address == "" {
 		return "", kelso.New(problem.Transient, "the provider gave no address; ask again") // its error could quote one
 	}

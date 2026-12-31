@@ -65,9 +65,27 @@ func (s *Service) setRun(ctx context.Context, q *store.Queries, r *store.Browser
 		UncertainSince: r.UncertainSince, WorkspaceID: r.WorkspaceID, ID: r.ID})
 }
 
+// judged has the gateway's signer ask, right before a run's request leaves, whether its session may still have the browser
+// (05 The live check). A start that it refuses was never sent; the next attempt then ends the session, and says why.
+func (s *Service) judged(ctx context.Context, run *store.BrowserRun) context.Context {
+	state := run.State
+	return core.WithJudge(ctx, core.Judge{May: func(ctx context.Context) error {
+		return s.changeRun(ctx, run.ID, func(p *profile, r *store.BrowserRun) error {
+			if r.State != state || p.cur == nil || p.cur.ID != deref(r.SessionID) || p.cur.State == stateEnding {
+				return kelso.New(problem.Transient, "the browser session is over")
+			}
+			lost, err := p.lost(p.cur)
+			if err == nil && lost != "" {
+				err = kelso.New(problem.Transient, "the browser session ends: "+lost)
+			}
+			return err
+		})
+	}})
+}
+
 func (s *Service) runOf(r *store.BrowserRun) Run {
 	out := Run{Workspace: s.cfg.Workspace, Provider: core.ConnectionID(r.ProviderID), Namespace: namespaceOf(s.cfg.Workspace), ID: r.ID,
-		Root: core.PrincipalID(r.Root), Session: deref(r.SessionID), External: deref(r.ExternalID)}
+		Root: core.PrincipalID(r.Root), Session: deref(r.SessionID), External: deref(r.ExternalID), Reason: deref(r.EndReason), Sent: r.SentAt}
 	if r.EndedAt != nil {
 		out.Ended = *r.EndedAt
 	}
@@ -108,7 +126,7 @@ func (s *Service) start(ctx context.Context, con string) error {
 	b, err := Browser{}, ErrNotSent
 	// Go's timers stand still while the machine is suspended, so the time of day has to agree.
 	if call.Err() == nil && s.now().Sub(run.SentAt) < callTime {
-		b, err = at.Start(call, s.runOf(run), ask)
+		b, err = at.Start(s.judged(call, run), s.runOf(run), ask)
 	}
 	if err != nil {
 		s.cfg.Log.WarnContext(ctx, "browser start", "run", run.ID, "err", err.Error())

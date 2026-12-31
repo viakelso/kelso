@@ -206,7 +206,8 @@ renewals. So this design relies on neither answer:
 The gateway derives the consumer from its own records and signs it into every grant. *Built:* it names kelso itself, a
 person's programs, or the app by its id. The [receipt](12-audit-log.md#the-receipt) and the log's entry repeat it, and
 reconciliation compares the two. An app's watch has a source of its own that names the app; one that names nobody is
-that of the workspace's people and their programs. The receipt of a poll names nobody: its source does. The broker finds
+that of the workspace's people and their programs. The receipt of a poll names nobody: its source does. The calls
+at a browser provider ([38](38-browser-sessions.md)) name nobody yet. The broker finds
 the app's product in the host's list, so far only when a sign-in begins. A grant names nobody when the gateway doesn't
 know for whom it is. A broker that doesn't announce that it takes the field everywhere (`consumer_protocol` 2) gets
 grants without it and records no consent.
