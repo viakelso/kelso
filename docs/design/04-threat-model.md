@@ -241,10 +241,10 @@ on this connection until the credential is deleted or replaced by a pasted token
 an entry: it begins a sign-in without saying for whom, as an older gateway does, and has a person finish it. **What it
 had recorded stays** after the gateway is clean again. So before entries permit anything, an operator must be able to
 see and withdraw them ([40](40-oauth-app-use.md#order-of-work)). In a managed workspace the broker ignores what the
-gateway signs. Every other grant names somebody too, and its receipt repeats it. The broker decides nothing by it yet,
-and it proves only what the gateway said: a compromised one can name anybody. The list itself can only be changed on
-the host. So can whether the broker [serves other people's workspaces](40-oauth-app-use.md#standalone-or-hosted): a
-gateway only learns it, and can't loosen the broker's rules.
+gateway signs. Every other grant can name somebody too: only what the gateway said, and a compromised one can name
+anybody. The broker decides nothing by it yet. The list itself can only be changed on the host. So can whether the
+broker [serves other people's workspaces](40-oauth-app-use.md#standalone-or-hosted): a gateway only learns it, and
+can't loosen the broker's rules.
 
 Also planned: while an authorization can't be ended at the service, the broker keeps its credential sealed for [up to
 7 days](40-oauth-app-use.md#revoking-at-the-service). No grant can use it. Whoever takes over the broker or its keys

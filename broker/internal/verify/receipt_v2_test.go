@@ -7,8 +7,9 @@ import (
 	"viakelso.com/kelso/pkg/grant"
 )
 
-// Step 13 signs receipt v2: the receipt names the grant's op, connection and consumer, executed or refused, so
-// reconcile can compare them with the gateway's entry.
+// Step 13 signs receipt v2: the receipt names the grant's op and connection, executed or refused, so
+// reconcile can compare them with the gateway's entry. A grant that says for whom it is has the same receipt: a
+// reader refuses a field that its version doesn't have.
 func TestReceiptNamesOpAndConnection(t *testing.T) {
 	h := newHarness(t)
 	r := issueGet()
@@ -17,7 +18,7 @@ func TestReceiptNamesOpAndConnection(t *testing.T) {
 	res := h.execHTTP(h.sign(h.gk, g), r)
 	expectStatus(t, res, brokerv1.ExecResult_OK, "")
 	rc, err := grant.VerifyReceipt(res.Frame.GetReceipt(), h.idPub)
-	if err != nil || rc.V != grant.ReceiptV2 || rc.Op != "github.issue.get@1" || rc.Con != h.con || rc.Src != "" || rc.Consumer != "app_01" {
+	if err != nil || rc.V != grant.ReceiptV2 || rc.Op != "github.issue.get@1" || rc.Con != h.con || rc.Src != "" {
 		t.Fatalf("receipt %+v %v", rc, err)
 	}
 
@@ -30,8 +31,7 @@ func TestReceiptNamesOpAndConnection(t *testing.T) {
 		t.Fatal("no receipt for a refusal after step 2")
 	}
 	rc, err = grant.VerifyReceipt(res.Frame.GetReceipt(), h.idPub)
-	if err != nil || rc.V != grant.ReceiptV2 || rc.Op != "github.issue.comment.create@1" || rc.Con != h.con || rc.Out != "refused" ||
-		rc.Consumer != grant.ConsumerPrograms {
+	if err != nil || rc.V != grant.ReceiptV2 || rc.Op != "github.issue.comment.create@1" || rc.Con != h.con || rc.Out != "refused" {
 		t.Fatalf("refusal receipt %+v %v", rc, err)
 	}
 }

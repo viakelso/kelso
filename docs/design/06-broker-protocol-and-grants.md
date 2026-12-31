@@ -1474,8 +1474,7 @@ From R2 the broker signs receipt `v: 2`: version 1 plus `op` and `con`, the op (
 calls: `http`, `graphql`, `mcp`, which the CDDL comment lists without `mcp`; the action for credential grants) and
 connection the grant was for, and for a poll of a source its `src` ([23](23-events-and-watches.md),
 `api/cddl/receipt.cddl`), so reconciliation catches an entry that describes an execution as another op or
-connection. Verifiers accept both versions. A receipt of any version repeats the grant's `csm`, except on a poll. It says
-for whom the gateway said the call was, not what the broker found.
+connection. Verifiers accept both versions.
 
 Signed with the broker's identity key. The broker appends receipts to its own hash-chained log
 ([12](12-audit-log.md#broker-receipt-log)). The gateway stores the receipt hash in its audit entry. Reconciliation

@@ -630,7 +630,7 @@ func (e *Executor) signFile(ctx context.Context, frame *brokerv1.ExecResult, ck 
 	}
 	r := grant.Receipt{Gid: g.Gid, Call: g.Call, RH: actionHash(g), St: f.status, Out: out, Ref: frame.GetRefusal(),
 		Acct: acct, RespD: respd, T0: ms(t0), T1: ms(e.c.Now()), Scrub: uint(max(f.scrub, 0)), Op: g.Act.Op, Con: g.Con,
-		Hosts: f.hosts, Consumer: g.Act.Consumer}
+		Hosts: f.hosts}
 	signed, _, err := e.c.Receipts.AppendFile(context.WithoutCancel(ctx), r)
 	if err != nil {
 		return nil

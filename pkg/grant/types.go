@@ -221,8 +221,6 @@ type Receipt struct {
 	File bool `cbor:"file,omitempty"`
 	// Empty says that a poll returned no pages. v4 only, on a poll's receipt.
 	Empty bool `cbor:"empty,omitempty"`
-	// Consumer is the grant's (Action.Consumer): what the gateway said, not what the broker found. Any version.
-	Consumer string `cbor:"csm,omitempty"`
 }
 
 // Receipt versions, and the Call value of a poll's receipt (api/cddl/receipt.cddl).

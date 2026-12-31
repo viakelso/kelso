@@ -510,8 +510,6 @@ func ValidateReceipt(r Receipt) error {
 		return errors.New("grant: ok receipt with a refusal code")
 	case r.T1 < r.T0:
 		return errors.New("grant: receipt ends before it starts")
-	case r.Consumer != "" && (r.Src != "" || !validConsumer(r.Consumer)):
-		return errors.New("grant: receipt with a consumer that a grant can't name")
 	}
 	return nil
 }

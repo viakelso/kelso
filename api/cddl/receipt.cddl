@@ -13,7 +13,6 @@ receipt-common = (
   out: "ok" / "refused" / "failed" / "unknown",
   ? ref: tstr,                     ; refusal code
   ? aid: tstr,                     ; approval id, when the call was approved
-  ? csm: tstr,                     ; the grant's csm: for whom the gateway said it was, never on a poll
   ? acct: tstr,                    ; service account id used, where known
   respd: bstr .size 32,            ; SHA-256 of the response body as returned to the gateway
   t0: uint, t1: uint,              ; ms timestamps
@@ -62,7 +61,6 @@ receipt-v4 = {
   out: "ok" / "refused" / "failed" / "unknown",
   ? ref: tstr,
   ? aid: tstr,
-  ? csm: tstr,
   t0: uint, t1: uint,
   scrub: uint,
   op: tstr,

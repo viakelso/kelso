@@ -489,7 +489,7 @@ func (w *fworld) expect(o outcome, st brokerv1.ExecResult_Status, code string) {
 	}
 }
 
-// receiptOf verifies the outcome's receipt v3, which names the grant's consumer.
+// receiptOf verifies the outcome's receipt v3.
 func (w *fworld) receiptOf(o outcome) grant.Receipt {
 	w.t.Helper()
 	r, err := grant.VerifyReceipt(o.receipt(), w.brokerPK)
@@ -498,9 +498,6 @@ func (w *fworld) receiptOf(o outcome) grant.Receipt {
 	}
 	if r.V != grant.ReceiptV3 || len(r.Hosts) == 0 {
 		w.t.Fatalf("not a v3 receipt with hosts: v%d %v", r.V, r.Hosts)
-	}
-	if r.Consumer != "app_01" {
-		w.t.Fatalf("the receipt is for %q", r.Consumer)
 	}
 	return r
 }
