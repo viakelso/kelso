@@ -83,16 +83,18 @@ type Entry struct {
 	Consumer  Consumer // a workspace or a product
 	Scopes    []string // nil when not known, as in Credential
 	Withdrawn bool     // and nothing since was a new consent
-	Earlier   bool     // of a credential before this one: it says that its consumer withdrew, not for whom this one is
+	Earlier   bool     // not one of this credential's own: it says that its consumer withdrew, not for whom this one is
 }
 
 // Credential is what the broker recorded of one.
 type Credential struct {
 	App     App      // without a Service, or without both names, it isn't known
 	Scopes  []string // nil when not known, empty when it has none
-	Entries []Entry  // a token that was entered has one of the workspace, by whoever entered it
-	Pasted  bool     // somebody entered it: no sign-in made it
-	Stated  bool     // an owner stated for it that the app is their own. That is nobody's consent
+	Entries []Entry
+	// Pasted says that somebody entered it: no sign-in made it. That is the workspace's consent to all that it can do, unless
+	// an entry says that the workspace withdrew.
+	Pasted bool
+	Stated bool // an owner stated for it that the app is their own. That is nobody's consent
 }
 
 // Use is what is to be done. What is left out makes the answer stricter, except History.
@@ -141,12 +143,12 @@ func Decide(c Credential, who Consumer, use Use, host Host, mode Mode) Reason {
 			return r
 		}
 	}
+	// A withdrawal is meant in either mode, and whatever else the list says: a later consent ends it before it gets here.
+	if slices.ContainsFunc(c.Entries, func(e Entry) bool { return e.Withdrawn && (who == Consumer{} || e.Consumer.includes(who)) }) {
+		return NotAuthorizedForConsumer
+	}
 	if mode == Standalone {
-		// Who runs kelso for themself decides about their own apps and needs no consents, but a withdrawal is meant.
-		if slices.ContainsFunc(c.Entries, func(e Entry) bool { return e.Withdrawn && (who == Consumer{} || e.Consumer.includes(who)) }) {
-			return NotAuthorizedForConsumer
-		}
-		return Permitted
+		return Permitted // who runs kelso for themself decides about their own apps and needs no consents
 	}
 	return c.entriesPermit(who, use, bound, host)
 }
@@ -241,7 +243,7 @@ func (c Credential) covers(e Entry, use Use) bool {
 	if e.Withdrawn {
 		return false
 	}
-	if c.Scopes == nil && e.Scopes == nil {
+	if c.Scopes == nil && e.Scopes == nil || c.Pasted && e.Consumer.Kind == Workspace {
 		return true
 	}
 	holds := func(alternatives ...string) bool {
