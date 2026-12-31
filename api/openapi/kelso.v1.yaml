@@ -923,6 +923,31 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AccessEnd" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/me/accesses/{holder}/chosen_end:
+    delete:
+      tags: [auth]
+      operationId: removeChosenEnd
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: Take the chosen end off an agent's login.
+      description: |
+        For a login of the user's own agent that was made with a chosen end (access.chosen). It then lasts as one that was made
+        without an end - until it isn't used for a while, or until the user ends it if they keep the agent. A limit of whoever
+        runs kelso still ends it. What the agent lent for a shorter time keeps its end. 404 when no end was chosen.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso devices keep (with --without-end)
+      x-kelso-step-up:
+        summary: "Take the chosen end off the login of {holder}"
+      parameters:
+        - $ref: "#/components/parameters/HolderPath"
+        - $ref: "#/components/parameters/StepUpHeader"
+      responses:
+        "200":
+          description: When it ends now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessEnd" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/me/notifications:
     get:
       tags: [auth]
@@ -7243,6 +7268,7 @@ components:
         unless_used: { type: boolean, description: Each use moves ends_at. If false it is a chosen end or a maximum. }
         soon: { type: boolean, description: "ends_at is near: a week away, or less for an access that lasts less than four. Never for a chosen end of less than a day." }
         until_ended: { type: boolean, description: The user keeps it until they end it. }
+        chosen: { type: boolean, description: "The user chose an end for this login of an agent, and can take it off (removeChosenEnd). Absent when false." }
     SignedInDevice:
       type: object
       required: [id, kind, name, created_at, level, scopes]

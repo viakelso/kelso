@@ -155,6 +155,7 @@ PutTeamSettings admin:users
 RefreshConnection admin:connections admin:personal_connections
 RegisterApp admin:apps
 ReleaseHeldMail admin:connections admin:personal_connections
+RemoveChosenEnd -
 RemoveConnection admin:connections admin:personal_connections
 RemoveMyAppConnection -
 RemoveMyAppRule -

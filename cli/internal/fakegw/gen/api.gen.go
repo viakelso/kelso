@@ -4586,6 +4586,9 @@ func (e StreamSubscriptionParamsAck) Valid() bool {
 
 // AccessEnd When an access ends if nothing more happens.
 type AccessEnd struct {
+	// Chosen The user chose an end for this login of an agent, and can take it off (removeChosenEnd). Absent when false.
+	Chosen *bool `json:"chosen,omitempty"`
+
 	// EndsAt Absent when it doesn't end by itself.
 	EndsAt *Time `json:"ends_at,omitempty"`
 
@@ -10727,6 +10730,12 @@ type GetIdempotencyKeyParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
 }
 
+// RemoveChosenEndParams defines parameters for RemoveChosenEnd.
+type RemoveChosenEndParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // KeepAccessUntilEndedParams defines parameters for KeepAccessUntilEnded.
 type KeepAccessUntilEndedParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
@@ -12227,6 +12236,9 @@ type ServerInterface interface {
 	// GetMe The calling principal, its workspace, roles, level and scopes.
 	// (GET /v1/me)
 	GetMe(w http.ResponseWriter, r *http.Request)
+	// RemoveChosenEnd Take the chosen end off an agent's login.
+	// (DELETE /v1/me/accesses/{holder}/chosen_end)
+	RemoveChosenEnd(w http.ResponseWriter, r *http.Request, holder HolderPath, params RemoveChosenEndParams)
 	// SeeEndedAccess The user has seen that an access ended, so GET /v1/me doesn't name it any more.
 	// (POST /v1/me/accesses/{holder}/end_seen)
 	SeeEndedAccess(w http.ResponseWriter, r *http.Request, holder HolderPath)
@@ -18461,6 +18473,56 @@ func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request)
 	handler.ServeHTTP(w, r)
 }
 
+// RemoveChosenEnd operation middleware
+func (siw *ServerInterfaceWrapper) RemoveChosenEnd(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "holder" -------------
+	var holder HolderPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "holder", r.PathValue("holder"), &holder, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "holder", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveChosenEndParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveChosenEnd(w, r, holder, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SeeEndedAccess operation middleware
 func (siw *ServerInterfaceWrapper) SeeEndedAccess(w http.ResponseWriter, r *http.Request) {
 
@@ -20374,6 +20436,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/accesses/{holder}/end_seen", wrapper.SeeEndedAccess)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/accesses/{holder}/until_ended", wrapper.KeepAccessWhileUsed)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/accesses/{holder}/until_ended", wrapper.KeepAccessUntilEnded)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/accesses/{holder}/chosen_end", wrapper.RemoveChosenEnd)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/notifications", wrapper.DeleteNotificationSettings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/me/notifications", wrapper.GetNotificationSettings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/notifications", wrapper.PutNotificationSettings)
@@ -27474,6 +27537,46 @@ func (response GetMedefaultApplicationProblemPlusJSONResponse) VisitGetMeRespons
 	return err
 }
 
+type RemoveChosenEndRequestObject struct {
+	Holder HolderPath `json:"holder"`
+	Params RemoveChosenEndParams
+}
+
+type RemoveChosenEndResponseObject interface {
+	VisitRemoveChosenEndResponse(w http.ResponseWriter) error
+}
+
+type RemoveChosenEnd200JSONResponse AccessEnd
+
+func (response RemoveChosenEnd200JSONResponse) VisitRemoveChosenEndResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveChosenEnddefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RemoveChosenEnddefaultApplicationProblemPlusJSONResponse) VisitRemoveChosenEndResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SeeEndedAccessRequestObject struct {
 	Holder HolderPath `json:"holder"`
 }
@@ -29981,6 +30084,9 @@ type StrictServerInterface interface {
 	// GetMe The calling principal, its workspace, roles, level and scopes.
 	// (GET /v1/me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
+	// RemoveChosenEnd Take the chosen end off an agent's login.
+	// (DELETE /v1/me/accesses/{holder}/chosen_end)
+	RemoveChosenEnd(ctx context.Context, request RemoveChosenEndRequestObject) (RemoveChosenEndResponseObject, error)
 	// SeeEndedAccess The user has seen that an access ended, so GET /v1/me doesn't name it any more.
 	// (POST /v1/me/accesses/{holder}/end_seen)
 	SeeEndedAccess(ctx context.Context, request SeeEndedAccessRequestObject) (SeeEndedAccessResponseObject, error)
@@ -34933,6 +35039,33 @@ func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetMeResponseObject); ok {
 		if err := validResponse.VisitGetMeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveChosenEnd operation middleware
+func (sh *strictHandler) RemoveChosenEnd(w http.ResponseWriter, r *http.Request, holder HolderPath, params RemoveChosenEndParams) {
+	var request RemoveChosenEndRequestObject
+
+	request.Holder = holder
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemoveChosenEnd(ctx, request.(RemoveChosenEndRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveChosenEnd")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveChosenEndResponseObject); ok {
+		if err := validResponse.VisitRemoveChosenEndResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -189,6 +189,35 @@ func HoldFamilyUsed(t testing.TB, db *testkit.DB, access string) (release, waite
 	}, func() { t.Helper(); waitForLock(t, db) }
 }
 
+// HoldEndTakenOff takes the chosen end off an access and what hangs on it, in a transaction that release commits. waited is that of
+// HoldFamily.
+func HoldEndTakenOff(t testing.TB, db *testkit.DB, access string) (release, waited func()) {
+	t.Helper()
+	tx, err := db.Admin.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err := tx.Exec(t.Context(), `UPDATE token_families SET not_after = NULL WHERE counts_for = $1`, access); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}, func() { waitForLock(t, db) }
+}
+
+// LocatorEnd is when the locator of a refresh token goes, nil for never.
+func LocatorEnd(t testing.TB, db *testkit.DB, id string) (at *time.Time) {
+	t.Helper()
+	if err := db.Admin.QueryRow(t.Context(), `SELECT expires_at FROM `+db.IdentitySchema+`.credential_locators
+		WHERE kind = 'refresh_token' AND public_id = $1`, id).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
 // WatchSources makes a connection with three sources: src_a works, src_failing doesn't, and src_over has run out.
 func WatchSources(t testing.TB, db *testkit.DB, wsp, owner string) {
 	t.Helper()

@@ -802,7 +802,9 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
 - **Before the end** the person gets a notice, seven days ahead or a quarter of the limit if that is less, once for each
   time without use: on the page, in the CLI and, if they set one up, through [their own
   channel](../adr/0054-approval-notifications.md), where one message a day covers all that
-  end soon and comes at least once for each end. The CLI says it on a terminal with any command, at most once a day
+  end soon and comes at least once for each end. An end that gets later by no more than two hours counts as the one that
+  the person was told of, since it moves with the clock until a time in which kelso was off is counted; one that comes
+  earlier is told again. The CLI says it on a terminal with any command, at most once a day
   for each access, names the nearest three, and says how many more there are. It looks at most every 5 minutes, and an hour after a look that failed: a look
   that found nothing doesn't hold back the notice of an access that ends within hours. For an end that no use moves, the
   notice says how to give the access again, and that whoever runs kelso sets the longest time. An end that the person
@@ -812,6 +814,10 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
   login: each `kelso login` makes a new device, which is kept only if its person says so again.
   Only the person can do either, never the app, and never the agent for itself. The notice ships in the same release
   as the end.
+- **The person can take a chosen end off** an agent's login, with the confirmation that making a login without an end takes:
+  a new login would give the same agent the same. It then ends by lack of use, or not even so if the agent is kept, and
+  still at every maximum of whoever runs kelso. What the agent lent for a shorter time keeps its end. A device's or an
+  app's end can't be taken off this way.
 - **After an end that came by itself** the person learns what ended and why: on the home page until they dismiss it, and
   once from each of their devices with a CLI. An ended device or agent is no longer in the lists, so without this it would
   vanish without a word. It names nothing whose holder has a newer access, no end chosen for less than a day, and nothing

@@ -163,9 +163,11 @@ func TestKeepAccessRoutes(t *testing.T) {
 	path := "/v1/me/accesses/" + app
 	user := w.principal(core.ScopeOpsRead)
 
-	if r := w.send(user, http.MethodPut, path+"/until_ended", nil); r.code != http.StatusUnauthorized ||
-		r.problem()["code"] != string(problem.StepUpRequired) || len(k.asked) != 0 {
-		t.Fatalf("without a step-up: %d %s, asked %v", r.code, r.body, k.asked)
+	for method, what := range map[string]string{http.MethodPut: "/until_ended", http.MethodDelete: "/chosen_end"} {
+		if r := w.send(user, method, path+what, nil); r.code != http.StatusUnauthorized ||
+			r.problem()["code"] != string(problem.StepUpRequired) || len(k.asked) != 0 {
+			t.Fatalf("%s without a step-up: %d %s, asked %v", what, r.code, r.body, k.asked)
+		}
 	}
 	for _, c := range []struct {
 		method, path string
@@ -174,6 +176,7 @@ func TestKeepAccessRoutes(t *testing.T) {
 		{http.MethodPost, "/keep", nil},
 		{http.MethodPut, "/until_ended", []string{"Kelso-Step-Up", stepUpHeader()}},
 		{http.MethodDelete, "/until_ended", nil},
+		{http.MethodDelete, "/chosen_end", []string{"Kelso-Step-Up", stepUpHeader()}},
 	} {
 		r := w.send(user, c.method, path+c.path, nil, c.headers...)
 		var got struct {
@@ -186,7 +189,7 @@ func TestKeepAccessRoutes(t *testing.T) {
 			t.Fatalf("%s %s: %d %s", c.method, c.path, r.code, r.body)
 		}
 	}
-	if want := []core.Keep{core.KeepNow, core.KeepUntilEnded, core.KeepByDefault}; !slices.Equal(k.asked, want) {
+	if want := []core.Keep{core.KeepNow, core.KeepUntilEnded, core.KeepByDefault, core.KeepWithoutChosenEnd}; !slices.Equal(k.asked, want) {
 		t.Fatalf("asked %v, want %v", k.asked, want)
 	}
 

@@ -708,8 +708,9 @@ type Querier interface {
 	// The waiting events of a watch that goes on with another source, since its old one went while it was paused. Not while
 	// another watch of the subscription has the old one.
 	EventsToNewSource(ctx context.Context, sourceID string, workspaceID string, subscriptionID string, was string) error
-	// Records a renewal: what was exchanged, lent or isn't bound to a key ends without one (kelso_family_end).
-	FamilyRenewed(ctx context.Context, workspaceID string, iD string) error
+	// Records a renewal: what was exchanged, lent or isn't bound to a key ends without one (kelso_family_end). It returns the end that
+	// was chosen for the family, as it is under the lock.
+	FamilyRenewed(ctx context.Context, workspaceID string, iD string) (*time.Time, error)
 	FenceClosedAt(ctx context.Context, workspaceID string, generation int64) (bool, error)
 	// What the beginning of a workspace's deletion ends on the workspace side (11 Deletion and crypto-shredding). Each can be
 	// repeated.
@@ -924,6 +925,9 @@ type Querier interface {
 	// The keysets a broker that has seq missed, in the order it can accept them. One request brings a part of a very long chain.
 	KeysetsAfter(ctx context.Context, workspaceID string, seq int64) ([][]byte, error)
 	LatestKeyMaterial(ctx context.Context, workspaceID string, purpose string) (WorkspaceKeyMaterial, error)
+	// Takes the end that a person chose off these accesses, and off what was exchanged from them or lent for as long as they last. What
+	// was lent for less keeps its own.
+	LiftChosenEnd(ctx context.Context, workspaceID string, ids []string) (int64, error)
 	// Whether the default limit without use ends these accesses, with what was exchanged from them or lent.
 	LiftIdleLimit(ctx context.Context, lifted bool, workspaceID string, ids []string) error
 	// Those that an app registered for one person.
@@ -986,6 +990,8 @@ type Querier interface {
 	// A family and its descendants, by id.
 	ListTokenFamilyTree(ctx context.Context, workspaceID string, after string, lim int32, iD string) ([]ListTokenFamilyTreeRow, error)
 	ListUnsequencedAuditEntries(ctx context.Context, workspaceID string, maxRows int32) ([]ListUnsequencedAuditEntriesRow, error)
+	// The refresh tokens that a user's accesses of a holder go on with, and what was exchanged from them or lent.
+	ListUnusedRefreshTokens(ctx context.Context, workspaceID string, rootPrincipalID *string, holder string) ([]string, error)
 	// The connections a user can use, of refs (ids or labels) or, with NULL, all of them, in label order. By the rule of
 	// MemberVisibility: a personal one is its active owner's, and a shared one that lists members is theirs, by user or by a
 	// role held workspace-wide. A disabled one too, since it may be enabled again, and a removed one with @removed.

@@ -44,10 +44,11 @@ func init() {
 		name:    "devices keep",
 		summary: "Keep a CLI, an agent or an app signed in that would soon end for lack of use (needs kelso login --admin)",
 		examples: []string{"kelso devices keep agt_…", "kelso devices keep agt_… --until-ended",
-			"kelso devices keep app_… --while-used --json"},
+			"kelso devices keep agt_… --without-end", "kelso devices keep app_… --while-used --json"},
 		spec: argv.Spec{Args: []argv.Arg{{Name: "holder", Required: true}}, Flags: []argv.Flag{
 			{Name: "until-ended", Kind: argv.Bool, Help: "until you end it, used or not: for an agent that works rarely; takes a confirmation"},
 			{Name: "while-used", Kind: argv.Bool, Help: "take --until-ended back: it ends again when it isn't used"},
+			{Name: "without-end", Kind: argv.Bool, Help: "take the chosen end off an agent's login; takes a confirmation"},
 		}},
 		run: runDevicesKeep,
 	})
@@ -110,9 +111,9 @@ func runDevicesWithoutAgent(ctx context.Context, inv *invocation) error {
 }
 
 func runDevicesKeep(ctx context.Context, inv *invocation) error {
-	untilEnded, whileUsed := inv.flag("until_ended"), inv.flag("while_used")
-	if untilEnded && whileUsed {
-		return clierr.Usage("--until-ended and --while-used are opposites; give one of them")
+	untilEnded, whileUsed, withoutEnd := inv.flag("until_ended"), inv.flag("while_used"), inv.flag("without_end")
+	if untilEnded && whileUsed || withoutEnd && (untilEnded || whileUsed) {
+		return clierr.Usage("give one of --until-ended, --while-used and --without-end")
 	}
 	s, err := inv.open()
 	if err != nil {
@@ -128,6 +129,17 @@ func runDevicesKeep(ctx context.Context, inv *invocation) error {
 			return err
 		}
 		r, err := s.admin().KeepAccessUntilEndedWithResponse(ctx, id, &api.KeepAccessUntilEndedParams{KelsoStepUp: &hdr})
+		if err := check(r, err, http.StatusOK); err != nil {
+			return err
+		}
+		end = r.JSON200
+	case withoutEnd:
+		hdr, err := inv.stepUp(ctx, s, http.MethodDelete, "/v1/me/accesses/{holder}/chosen_end", map[string]string{"holder": id}, nil,
+			"Take the chosen end off the login of "+id)
+		if err != nil {
+			return err
+		}
+		r, err := s.admin().RemoveChosenEndWithResponse(ctx, id, &api.RemoveChosenEndParams{KelsoStepUp: &hdr})
 		if err := check(r, err, http.StatusOK); err != nil {
 			return err
 		}

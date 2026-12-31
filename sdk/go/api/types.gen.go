@@ -4579,6 +4579,9 @@ func (e StreamSubscriptionParamsAck) Valid() bool {
 
 // AccessEnd When an access ends if nothing more happens.
 type AccessEnd struct {
+	// Chosen The user chose an end for this login of an agent, and can take it off (removeChosenEnd). Absent when false.
+	Chosen *bool `json:"chosen,omitempty"`
+
 	// EndsAt Absent when it doesn't end by itself.
 	EndsAt *Time `json:"ends_at,omitempty"`
 
@@ -10718,6 +10721,12 @@ type DecideDeviceAuthorizationJSONBodyVerdict string
 // GetIdempotencyKeyParams defines parameters for GetIdempotencyKey.
 type GetIdempotencyKeyParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// RemoveChosenEndParams defines parameters for RemoveChosenEnd.
+type RemoveChosenEndParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
 // KeepAccessUntilEndedParams defines parameters for KeepAccessUntilEnded.

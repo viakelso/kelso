@@ -80,6 +80,18 @@ func TestDevicesKeep(t *testing.T) {
 	if r := h.run("devices", "keep", lent); r.code == 0 {
 		t.Fatal("kept an agent that is only lent")
 	}
+	if r := h.run("devices", "keep", agt, "--without-end"); r.code == 0 {
+		t.Fatal("took an end off that nobody chose")
+	}
+	yes := true
+	h.g.SignedIn[0].Access = &gen.AccessEnd{EndsAt: &soon, Chosen: &yes}
+	if r := h.run("devices", "keep", agt, "--until-ended", "--without-end"); r.code != 2 || h.g.SignedIn[0].Access.Chosen == nil {
+		t.Fatalf("two wishes at once: %d %s", r.code, r.err)
+	}
+	if r := h.run("devices", "keep", agt, "--without-end"); r.code != 0 || !strings.Contains(r.err, "unless it is used before") ||
+		h.g.SignedIn[0].Access.Chosen != nil {
+		t.Fatalf("without the end: %d %s", r.code, r.err)
+	}
 }
 
 // A person at a terminal hears once a day which access ends soon, and how to keep it or what to do after a fixed end. A script
