@@ -89,7 +89,8 @@ can take over from a person only if they are one of them. A person opens a profi
 
 1. The gateway gives control to that person's viewer, with a higher [number](#wanted-state). It cuts the agent's streams
    and forgets the agent's token. The worker closes every stream of the earlier number and drops what it had not passed on.
-2. The person can type once the worker has reached the new number. Every other viewer stays a viewer.
+2. The person can type once the worker has reached the new number. Every other viewer stays a viewer. The viewers, the
+   person included, get new streams for the new number and go on watching ([Streams](#streams)).
 3. On handing back, the same happens to the person, and the clipboard is emptied. The agent fetches a **new** token.
 
 **The agent's time stands still while a person has control.** This is a setting, on by default. The longest session
@@ -143,11 +144,11 @@ sleeps and a cold start have been tried.
 A lease is the answer to a renewal: "go on for 2 minutes". Two minutes is the default; the gateway's operator can choose
 between 1 and 10 minutes, and the gateway names it in its answer to `Hello`. The worker refuses a longer answer. It is a
 duration, so the clocks needn't agree. The worker counts from the moment it **asked**, on a clock that also runs while
-the machine sleeps, so that a late answer never makes it longer. It asks after a third of the lease. There is no first
-lease without asking: a browser gets no way out before the first answer. If none comes within one lease, the session
-ends and the gateway hears that it didn't start. The worker keeps a question for one lease, because after that no answer
-could give any time, so at most three or four per browser. The present code has the default fixed: 2 minutes, asked
-every 30 seconds.
+the machine sleeps, so that a late answer never makes it longer. It asks after a third of the lease, or of the last
+grant if that was shorter. There is no first lease without asking: a browser gets no way out before the first answer. If
+none comes within one lease, the session ends and the gateway hears that it didn't start. The worker keeps a question
+for one lease, because after that no answer could give any time, so at most three or four per browser. The present code
+has the default fixed: 2 minutes, asked every 30 seconds.
 
 **The lease doesn't depend on `kelso-browserd` staying alive.** The deadline is handed to two processes that run without
 it:
@@ -288,8 +289,14 @@ own, `Carry`, that the worker opens when the gateway asks for one.
 **A stream belongs to its `Connect`.** One `Attach` for each `Open`. The gateway refuses an `Attach` whose link isn't
 that of the worker's present `Connect`, whose id it didn't open there, that came already, or that comes after the `Open`
 was refused or given up: it gives up after 15 seconds. So it doesn't matter which connection of the worker carries the
-stream. A viewer id that is registered for this profile and number gets the new stream under the lease it has, and its
-older stream closes. One that was registered elsewhere, or has ended, is refused: an ended viewer stays ended.
+stream.
+
+**A viewer belongs to a profile and a session; a stream, and each question about the viewer's lease, to a number.** The
+first `Open` of a viewer id registers it for the profile and the session at the `Open`'s number. A viewer that is
+registered and alive gets a new stream with a later `Open`: after a higher `Want` of the same session was reached, as
+when control moves, its lease goes on and the worker asks about it for the new number; its older stream closes. So a
+person who watches keeps watching when they take over. A stream or an answer for an older number stays invalid. A viewer
+id that was registered for another profile or session, or has ended, is refused: an ended viewer stays ended.
 
 | Kind | Worker → gateway | Gateway → worker |
 |---|---|---|
@@ -317,14 +324,16 @@ the worker connect anywhere.
   | Unread bytes per stream | 1 MiB | 64 KiB to 16 MiB |
   | Reserve for the control stream | 1 MiB | 64 KiB to 16 MiB |
 
-  Each side names its own in `Hello` and in the answer to it, and the smaller of each counts for both. Each receiver
-  gives a stream the window of the second number, and the connection streams × unread + reserve, in both directions. A
-  side doesn't start with a setting outside the bounds, and ends a connection whose other side names one. The gateway
-  opens no stream beyond the limit, and the worker refuses one. `Closed` is sent only if there is room for it: ending a
-  stream never waits. This doesn't make one TCP connection faster, nor does it shorten what a lost packet delays. The
-  planned test fills every permitted stream in both directions, stops reading for a minute, and checks that renewals, a
-  `Want` and the end of a `Connect` still arrive in time. If the HTTP/2 library doesn't keep to this, the streams move
-  to a second connection of their own, bound by the link as above.
+  Together, streams × unread + reserve is at most 2^31 − 1 bytes, the largest window HTTP/2 allows, counted in 64 bits
+  after the defaults are filled in: with both at 16 MiB, at most 126 streams fit. Each side names its own in `Hello` and
+  in the answer to it, and the smaller of each counts for both, also for this sum. Each receiver gives a stream the
+  window of the second number, and the connection streams × unread + reserve, in both directions. A side doesn't start
+  with its own limits outside these bounds, and ends a connection whose other side names such limits, with an error that
+  says which. The gateway opens no stream beyond the limit, and the worker refuses one. `Closed` is sent only if there
+  is room for it: ending a stream never waits. This doesn't make one TCP connection faster, nor does it shorten what a
+  lost packet delays. The planned test fills every permitted stream in both directions, stops reading for a minute, and
+  checks that renewals, a `Want` and the end of a `Connect` still arrive in time. If the HTTP/2 library doesn't keep to
+  this, the streams move to a second connection of their own, bound by the link as above.
 - **Limits** of the worker's owner: CDP streams per session (2), viewers per profile (3), pictures a second (5), the
   size and quality of a picture; the gateway's operator sets a ceiling for pictures a second (10 by default). A picture
   comes once a second or less when nothing moves. CDP commands are bounded, the browser's answers are passed on in
@@ -412,10 +421,10 @@ The walls are the container and the egress proxy.
 
 ### The container
 
-One container per running profile: no capability it doesn't need, no privilege gain, limits for memory, processes and CPU,
-a root file system it can't write to, no published port, no container socket. Of the worker it has only its profile, a
-volume that no other container gets, the folder with the sockets below, and its transfer folder. The egress proxy runs in
-a container of its own with the same limits, but smaller ones.
+One container per running profile: no capability it doesn't need, no privilege gain, limits for memory, processes and
+CPU, a root file system it can't write to, no published port, no container socket. Of the machine it has only its
+profile, a volume that no other container gets, the folder with the sockets below, and its transfer folder. The egress
+proxy runs in a container of its own with the same limits, but smaller ones.
 
 **Chromium's own sandbox** keeps a page that breaks into Chromium away from the rest of the browser: from its cookies, the
 other tabs and the network. It is made of user namespaces, which Docker's default seccomp profile refuses. So kelso ships
@@ -472,7 +481,7 @@ knows the profile's allowed hosts:
 - Private addresses are refused. Only the worker's own configuration can allow one, by name; the gateway can't.
   Link-local and cloud metadata addresses, the networks of the worker's containers and the addresses
   `kelso-browserd` gives as the worker's own are always refused.
-- It speaks SOCKS5, which names a worker and a port for every kind of connection, so the proxy has no HTTP to interpret.
+- It speaks SOCKS5, which names a host and a port for every kind of connection, so the proxy has no HTTP to interpret.
 - Before every piece of data it passes on, it asks the clock whether the lease still runs. What it hasn't sent when the
   lease ends is thrown away.
 - WebRTC in the page can't go around the proxy, because there is no route.
