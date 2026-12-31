@@ -2,8 +2,10 @@ package events
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,7 +221,7 @@ func TestAResetPausesWatchesForThePerson(t *testing.T) {
 			w.readRaw(second, sub)
 			w.round()
 			w.round()
-			if st, r := w.status(second, wt.ID); st != core.WatchPaused || c.before == nil && r != core.PauseReset {
+			if st, r := w.status(second, wt.ID); st != core.WatchPaused || r != core.PauseReset {
 				t.Errorf("the watch: %s %s", st, r)
 			}
 			if got := w.watchFamily(wt.ID); got != first.Family {
@@ -345,6 +347,80 @@ func (w *world) resetIn(q *store.Queries, p core.Principal) error {
 		return err
 	}
 	return q.WatchesOfAgentBeforeReset(w.ctx, now, string(w.wsp), string(p.ID))
+}
+
+// The agent's person lets such a watch go on in their web session, for the access that has the new key now, once there is one. Nobody
+// else does, and nothing else becomes possible to a session that holds no events:watch.
+func TestThePersonLetsAWatchGoOnAfterAReset(t *testing.T) {
+	w := newWorld(t)
+	w.activate(1)
+	agent := w.user(w.owner, "")
+	w.family(&agent, agent.Scopes...)
+	sub := w.subscription(agent, "full")
+	wt := w.mustCreate(agent, sub, project42, "issue.updated")
+	web := func(u core.UserID, scopes ...string) core.Principal {
+		p := w.user(u, "")
+		p.ClientID, p.WebSession, p.Scopes = "", "web_test", append([]string{core.ScopeEventsRead}, scopes...)
+		return p
+	}
+	refused := func(when string, p core.Principal, want problem.Code) {
+		t.Helper()
+		if _, err := w.watches.Resume(w.ctx, p, wt.ID); kelso.CodeOf(err) != want {
+			t.Errorf("%s: %v, want %s", when, err, want)
+		}
+		if len(w.audited(core.EventWatchResumed)) != 0 {
+			t.Fatalf("%s: resumed", when)
+		}
+	}
+	w.pauseWatch(agent, wt.ID)
+	refused("no reset", web(w.owner), problem.InsufficientScope)
+
+	w.reset(agent)
+	now, reason := w.clock.Now(), "credentials_reset"
+	w.round()
+	refused("no login of its own", web(w.owner), problem.Conflict)
+	next := agent
+	login := func() {
+		t.Helper()
+		id, root := ids.New(ids.PrefixFamily), string(w.owner)
+		w.q(func(q *store.Queries) error {
+			_, err := q.InsertTokenFamily(w.ctx, store.InsertTokenFamilyParams{WorkspaceID: string(w.wsp), ID: id, PrincipalID: root,
+				RootPrincipalID: &root, Level: "standard", Scopes: next.Scopes, Constraints: json.RawMessage(`{}`), Refreshable: true})
+			return err
+		})
+		next.Family = core.FamilyID(id)
+		w.holders[next.Family] = next
+	}
+	login()
+	w.q(func(q *store.Queries) error {
+		if _, err := q.FollowFamily(w.ctx, ids.New(ids.PrefixFamily), nil, string(w.wsp), string(next.Family)); err != nil {
+			return err
+		}
+		_, err := q.RevokeTokenFamilyTree(w.ctx, &now, &reason, string(w.wsp), string(next.Family))
+		return err
+	})
+	refused("it waits for its key", web(w.owner), problem.Conflict)
+	if _, err := w.watches.Resume(w.ctx, web(w.owner), wt.ID); err == nil || !strings.Contains(err.Error(), "enter its code") {
+		t.Errorf("the person isn't told what is missing: %v", err)
+	}
+	login()
+	refused("somebody else", web(w.newUser()), problem.NotFound)
+	refused("an admin", web(w.newUser(), core.ScopeAdminConnections, core.ScopeEventsWatch), problem.NotFound)
+	refused("the agent", next, problem.Conflict)
+
+	if got, err := w.watches.Resume(w.ctx, web(w.owner), wt.ID); err != nil || got.Status != core.WatchActive {
+		t.Fatalf("the person: %+v %v", got, err)
+	}
+	w.round()
+	if st, r := w.status(next, wt.ID); st != core.WatchActive {
+		t.Errorf("after a round: %s %s", st, r)
+	}
+	if got := w.watchFamily(wt.ID); got != next.Family {
+		t.Errorf("it belongs to %s, want %s", got, next.Family)
+	}
+	if es := w.audited(core.EventWatchResumed); len(es) != 1 || es[0].Fields["by"] != string(w.owner) {
+		t.Errorf("audited %+v", es)
+	}
 }
 
 func (w *world) pauseWatch(p core.Principal, id core.WatchID) {

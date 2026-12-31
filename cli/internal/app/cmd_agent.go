@@ -596,16 +596,8 @@ func runAgentImport(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return clierr.Usage("the login file's key is not a P-256 key")
 	}
-	toks := &kelso.Tokens{Session: f.Session}
-	switch {
-	case f.RefreshTokens[kelso.ResourceAPI] != "":
-		toks.Refresh = f.RefreshTokens[kelso.ResourceAPI]
-		if rt := f.RefreshTokens[kelso.ResourceMCP]; rt != "" {
-			toks.Exchanged = map[string]string{kelso.ResourceMCP: rt}
-		}
-	case f.RefreshTokens[kelso.ResourceMCP] != "":
-		toks.Refresh = f.RefreshTokens[kelso.ResourceMCP]
-	default:
+	toks, err := loginTokens(f.RefreshTokens, f.Session)
+	if err != nil {
 		return clierr.Usage("the login file holds no refresh token")
 	}
 	if !f.ExpiresAt.IsZero() && !inv.env.Now().Before(f.ExpiresAt) {

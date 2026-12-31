@@ -9,6 +9,7 @@ import { useState } from "react";
 
 import { soonFirst } from "../lib/access-end-i18n";
 import { agentOrigin } from "../lib/devices";
+import { newKeyText } from "../lib/new-key-i18n";
 import { Link, p, useRouter } from "../lib/router";
 import { scopeInfo, scopeTitle } from "../lib/scopes";
 import { useSession } from "../lib/session";
@@ -17,6 +18,7 @@ import { useAction, useLoad } from "../lib/use-async";
 import { AccessEnd } from "./access-end";
 import { Bundles } from "./bundles";
 import { normaliseCode } from "./device";
+import { NewKey } from "./new-key";
 import { WithoutAgent } from "./without-agent";
 
 type Item = Schemas["SignedInDevice"];
@@ -222,6 +224,7 @@ function Entry({ d, onRevoke, onKept, agents, origin }: { d: Item; onRevoke: () 
             <CardTitle className="flex flex-wrap items-center gap-2 text-base">
               <PlainText escaped={d.name || (d.kind === "agent" ? "agent" : "device")} max={64} />
               {d.stopped ? <Badge variant="warning">stopped</Badge> : null}
+              {d.awaits_key ? <Badge variant="warning">{newKeyText.en.waiting}</Badge> : null}
               {d.level !== "standard" ? <Badge variant="warning">{d.level}</Badge> : null}
             </CardTitle>
             <CardDescription className="flex flex-wrap gap-x-2">
@@ -230,9 +233,12 @@ function Entry({ d, onRevoke, onKept, agents, origin }: { d: Item; onRevoke: () 
               {d.kind === "agent" && origin ? <PlainText escaped={origin} max={96} /> : null}
             </CardDescription>
           </div>
-          <Button size="sm" variant="outline" onClick={onRevoke} aria-label={`${d.kind === "agent" ? "Remove" : "Sign out"} ${d.name}`}>
-            {d.kind === "agent" ? "Remove" : "Sign out"}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {d.kind === "agent" && d.access && !d.stopped ? <NewKey agent={d.id} name={d.name || d.id} waits={d.awaits_key ?? false} onDone={onKept} /> : null}
+            <Button size="sm" variant="outline" onClick={onRevoke} aria-label={`${d.kind === "agent" ? "Remove" : "Sign out"} ${d.name}`}>
+              {d.kind === "agent" ? "Remove" : "Sign out"}
+            </Button>
+          </div>
         </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 text-sm">

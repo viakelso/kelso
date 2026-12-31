@@ -9496,6 +9496,9 @@ type SignedInDevice struct {
 	// AppName Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped.
 	AppName *string `json:"app_name,omitempty"`
 
+	// AwaitsKey Agents: true when it was reset and its machine hasn't entered the code yet: nothing of it works until then. Another reset gives another code.
+	AwaitsKey *bool `json:"awaits_key,omitempty"`
+
 	// Bundles Agents: the access bundles it was authorized from, as far as the page or the command line said so.
 	Bundles  *[]NamedRef `json:"bundles,omitempty"`
 	ClientId *string     `json:"client_id,omitempty"`

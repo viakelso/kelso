@@ -3320,7 +3320,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/watches/{watch}/pause (the `PauseWatch` operationId).
 	PauseWatch(ctx context.Context, watch WatchPath, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ResumeWatch Resume a paused watch (policy is evaluated again; only allow resumes).
+	// ResumeWatch Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
 	//
 	// Corresponds with POST /v1/watches/{watch}/resume (the `ResumeWatch` operationId).
 	ResumeWatch(ctx context.Context, watch WatchPath, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -9928,7 +9928,7 @@ func (c *Client) PauseWatch(ctx context.Context, watch WatchPath, reqEditors ...
 	return c.Client.Do(req)
 }
 
-// ResumeWatch Resume a paused watch (policy is evaluated again; only allow resumes).
+// ResumeWatch Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
 //
 // Corresponds with POST /v1/watches/{watch}/resume (the `ResumeWatch` operationId).
 func (c *Client) ResumeWatch(ctx context.Context, watch WatchPath, reqEditors ...RequestEditorFn) (*http.Response, error) {

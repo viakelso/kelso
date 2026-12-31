@@ -244,6 +244,7 @@ func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootR
 	for _, row := range fams {
 		f, exp := row.TokenFamily, endOf(row.EndsAt, nil)
 		v.Stopped = v.Stopped && slices.Contains(stopped, f.ID)
+		v.AwaitsKey = v.AwaitsKey || f.AwaitsKey
 		for _, sc := range f.Scopes {
 			scopes[sc] = true
 		}

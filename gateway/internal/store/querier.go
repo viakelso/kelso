@@ -1824,8 +1824,8 @@ type Querier interface {
 	// the start: a weaker lock made stronger by the enqueue would deadlock two sources that feed one subscription.
 	WatchSubscriptionsLock(ctx context.Context, workspaceID string, ids []string) ([]WatchSubscriptionsLockRow, error)
 	// A watch's events, subscription, source, cap and accepted latency after an update, with the principal and decision
-	// it was evaluated under. None from before a reset, which may have come since the caller looked. @anew says that it gets
-	// something else from now on, so WatchesTakeUp sets its time again.
+	// it was evaluated under. One from before a reset, which may have come since the caller looked, only @by_its_person, for whom it
+	// isn't one any more. @anew says that it gets something else from now on, so WatchesTakeUp sets its time again.
 	WatchUpdate(ctx context.Context, arg WatchUpdateParams) (int64, error)
 	// Deletes the watches feeding a subscription about to be deleted, paused ones too, and returns them with their sources,
 	// so the sources can be released (its foreign key would delete them, but release and audit nothing).
@@ -1857,6 +1857,9 @@ type Querier interface {
 	WatchesOnFailingSources(ctx context.Context, workspaceID string, before time.Time) ([]string, error)
 	// Active watches whose connection is disabled or removed.
 	WatchesOnInactiveConnections(ctx context.Context, workspaceID string) ([]string, error)
+	// Paused watches from before a reset that it didn't mark, since a request that made or paused one was under way, take it as their
+	// reason, whatever it was: only the person lets them go on.
+	WatchesPausedBeforeAReset(ctx context.Context, workspaceID string) error
 	// Active watches get what their sources find from @now on: the ids are WatchesToTakeUp's, @now is read after them.
 	// updated_at stays, for whoever is changing the watch.
 	WatchesTakeUp(ctx context.Context, now time.Time, workspaceID string, ids []string) error
