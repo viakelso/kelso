@@ -55,6 +55,9 @@ func (b *board) Remove(id string) {
 	b.posts = slices.DeleteFunc(b.posts, func(p post) bool { return p.ID == id || p.Parent == id })
 }
 
+// Versions: a post has none.
+func (b *board) Versions() map[string]LongReadVersion { return nil }
+
 func (b *board) serve(req *http.Request) (*http.Response, error) {
 	q := req.URL.Query()
 	parent := strings.TrimSuffix(strings.TrimPrefix(req.URL.Path, "/v1/posts/"), "/replies")
@@ -287,6 +290,36 @@ func TestLongRead(t *testing.T) {
 		t.Fatal(problems)
 	}
 	RunLongRead(t, lr)
+}
+
+// versioned is a board whose posts have a version.
+type versioned struct {
+	board
+	versions map[string]LongReadVersion
+}
+
+func (v *versioned) Versions() map[string]LongReadVersion { return v.versions }
+
+// An item that came, but not as it was after its last change, is a loss too, unless the change is newer than the read.
+func TestLongReadSuiteLooksForTheLastChange(t *testing.T) {
+	at := longReadEpoch.Add(time.Minute)
+	for name, c := range map[string]struct {
+		changed time.Time
+		given   string
+		found   bool
+	}{
+		"the last version":  {at, "2", false},
+		"the one before it": {at, "1", true},
+		"a later change":    {at.Add(time.Hour), "1", false},
+	} {
+		v := &versioned{versions: map[string]LongReadVersion{"p1": {Version: "2", At: c.changed}}}
+		r := &longReadRun{lr: boardRead(""), svc: v, items: []LongReadItem{{ID: "p1", At: longReadEpoch}}}
+		out := longread.Output{Items: []longread.Item{{ID: "p1", Version: c.given}}}
+		out.Since, out.CoveredUntil = longReadEpoch, at.Add(time.Minute)
+		if r.missing(r.items, []longread.Output{out}); (len(r.problems) > 0) != c.found {
+			t.Errorf("%s: %v", name, r.problems)
+		}
+	}
 }
 
 // The suite finds the mistakes a long read is likely to have. Without this a check that never fails would pass for one.

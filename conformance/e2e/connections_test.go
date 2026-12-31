@@ -181,7 +181,7 @@ func (w *world) sealCredential(b *browser, con, brokerSAS, secret string) (accou
 // sealed together (an app-credential) to the broker's key. It returns the client id the broker stored.
 func (w *world) sealApp(b *browser, con, brokerSAS, clientID, secret string) string {
 	w.t.Helper()
-	md := w.sealTo(b, con, brokerSAS, "app", func(t *seal.Target) ([]byte, error) { return seal.Default.SealApp(t, clientID, []byte(secret)) }, secret)
+	md := w.sealTo(b, con, brokerSAS, "app", func(t *seal.Target) ([]byte, error) { return seal.Default.SealApp(t, "app", clientID, []byte(secret)) }, secret)
 	return md.ClientID
 }
 

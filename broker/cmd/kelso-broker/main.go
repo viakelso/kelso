@@ -146,7 +146,7 @@ commands:
   manage           show | set MODE | reset   (how much the gateway may manage: remote, confirmed, local; set only here)
   lock             set CONNECTION | clear CONNECTION   (a maximum ceiling the gateway can't exceed; set only here)
   limit            reset ACCOUNT | reset --all   (replace an account's limits that can't be read; in a broker pool)
-  pool             hold the stores of many workspaces in one process (kelso-broker pool, without more, lists its commands)
+  pool             setup | run | status | managing-app | ordinary | limits | store | repin   (the stores of many workspaces in one process)
   resolve HOST     print the addresses HOST resolves to, as the broker's own dial does (no state needed)
   version          print the release, the source commit and the protocols it speaks (no state needed)
 
@@ -388,7 +388,7 @@ func readSecret(e *env, label string, ask func() string) ([]byte, error) {
 // secretLabel names what the prompt reads for a slot.
 func secretLabel(slot string) string {
 	switch slot {
-	case brokerlocal.SlotApp:
+	case brokerlocal.SlotApp, brokerlocal.SlotMCPApp:
 		return "Client secret"
 	case brokerlocal.SlotDefault:
 		return "Token"
@@ -752,9 +752,9 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		fs.StringVar(&in.Connection, "connection", "", "connection id")
 		fs.StringVar(&in.Slot, "slot", "default", "credential slot")
 		fs.StringVar(&in.Kind, "kind", "", "token (default) or app")
-		fs.StringVar(&in.ClientID, "client-id", "", "OAuth app client id (slot app)")
+		fs.StringVar(&in.ClientID, "client-id", "", "OAuth app client id (slot app or mcp_app)")
 		fs.StringVar(&scopes, "scopes", "", "scopes the token carries, comma separated")
-		fs.StringVar(&in.AppFrom, "app-from", "", "share the OAuth app of this connection (slot app; no secret is read)")
+		fs.StringVar(&in.AppFrom, "app-from", "", "share the OAuth app of this connection (slot app or mcp_app; no secret is read)")
 		if _, err := parse(fs, rest, false); err != nil {
 			return err
 		}

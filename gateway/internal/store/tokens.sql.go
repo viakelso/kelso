@@ -11,11 +11,41 @@ import (
 	"time"
 )
 
+const accessChosenEnd = `-- name: AccessChosenEnd :one
+SELECT not_after FROM token_families WHERE workspace_id = $1 AND id = $2 FOR SHARE
+`
+
+// The end that was chosen for an access. Until the transaction ends nobody takes it off.
+func (q *Queries) AccessChosenEnd(ctx context.Context, workspaceID string, iD string) (*time.Time, error) {
+	row := q.db.QueryRow(ctx, accessChosenEnd, workspaceID, iD)
+	var not_after *time.Time
+	err := row.Scan(&not_after)
+	return not_after, err
+}
+
+const agentToOwner = `-- name: AgentToOwner :execrows
+UPDATE agents SET parent_id = owner_user_id
+WHERE workspace_id = $1 AND id = $2 AND parent_id = $3 AND status = 'active'
+`
+
+// The agent gets an access of its own: from now on it belongs to its person, and not to the device that registered it.
+func (q *Queries) AgentToOwner(ctx context.Context, workspaceID string, iD string, parentID string) (int64, error) {
+	result, err := q.db.Exec(ctx, agentToOwner, workspaceID, iD, parentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const allowForPause = `-- name: AllowForPause :execrows
 UPDATE token_families f SET use_lag_s = least(157680000, f.use_lag_s + extract(epoch FROM kelso_pause(f, w)))::integer
 FROM workspaces w
-WHERE w.workspace_id = $1 AND f.workspace_id = w.workspace_id AND f.counts_for = f.id AND f.revoked_at IS NULL
-  AND kelso_pause(f, w) > interval '0'
+WHERE w.workspace_id = $1 AND f.workspace_id = w.workspace_id AND f.id IN (
+  SELECT a.id FROM token_families a
+  JOIN workspaces aw ON aw.workspace_id = a.workspace_id
+  WHERE a.workspace_id = $1 AND a.counts_for = a.id AND a.revoked_at IS NULL AND kelso_pause(a, aw) > interval '0'
+  ORDER BY a.depth, a.id
+  FOR NO KEY UPDATE OF a)
 `
 
 // Adds the time in which kelso was off, if it was longer than a day, to the lag of the last use of each access: nobody could use it
@@ -737,6 +767,24 @@ func (q *Queries) GetWorkSession(ctx context.Context, workspaceID string, iD str
 	return i, err
 }
 
+const hasOwnAgentNamed = `-- name: HasOwnAgentNamed :one
+SELECT EXISTS (SELECT 1 FROM agents
+WHERE workspace_id = $1 AND parent_id = $2 AND app_id IS NULL AND name = $3 AND id <> $4 AND status = 'active')
+`
+
+// Whether a person has another active agent of that name that belongs to them.
+func (q *Queries) HasOwnAgentNamed(ctx context.Context, workspaceID string, ownerUserID string, name string, iD string) (bool, error) {
+	row := q.db.QueryRow(ctx, hasOwnAgentNamed,
+		workspaceID,
+		ownerUserID,
+		name,
+		iD,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertAgent = `-- name: InsertAgent :one
 INSERT INTO agents (workspace_id, id, parent_id, app_id, owner_user_id, name, jkt)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -1129,10 +1177,14 @@ func (q *Queries) InsertWorkSession(ctx context.Context, arg InsertWorkSessionPa
 }
 
 const liftChosenEnd = `-- name: LiftChosenEnd :execrows
-UPDATE token_families f SET not_after = NULL
-FROM token_families a
-WHERE a.workspace_id = $1 AND a.id = ANY($2::text[]) AND f.workspace_id = a.workspace_id AND f.counts_for = a.id
-  AND f.not_after = a.not_after AND f.refreshable AND f.revoked_at IS NULL
+UPDATE token_families tf SET not_after = NULL
+WHERE tf.workspace_id = $1 AND tf.id IN (
+  SELECT f.id FROM token_families f
+  JOIN token_families a ON a.workspace_id = f.workspace_id AND a.id = f.counts_for
+  WHERE a.workspace_id = $1 AND a.id = ANY($2::text[])
+    AND f.not_after = a.not_after AND f.refreshable AND f.revoked_at IS NULL
+  ORDER BY f.depth, f.id
+  FOR NO KEY UPDATE OF f)
 `
 
 // Takes the end that a person chose off these accesses, and off what was exchanged from them or lent for as long as they last. What
@@ -1146,8 +1198,12 @@ func (q *Queries) LiftChosenEnd(ctx context.Context, workspaceID string, ids []s
 }
 
 const liftIdleLimit = `-- name: LiftIdleLimit :exec
-UPDATE token_families SET idle_lifted = $1
-WHERE workspace_id = $2 AND counts_for = ANY($3::text[]) AND revoked_at IS NULL
+UPDATE token_families tf SET idle_lifted = $1
+WHERE tf.workspace_id = $2 AND tf.id IN (
+  SELECT f.id FROM token_families f
+  WHERE f.workspace_id = $2 AND f.counts_for = ANY($3::text[]) AND f.revoked_at IS NULL
+  ORDER BY f.depth, f.id
+  FOR NO KEY UPDATE)
 `
 
 // Whether the default limit without use ends these accesses, with what was exchanged from them or lent.
@@ -1267,6 +1323,61 @@ func (q *Queries) ListAgentsByParent(ctx context.Context, workspaceID string, pa
 		parentID,
 		after,
 		lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Agent{}
+	for rows.Next() {
+		var i Agent
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.ParentID,
+			&i.OwnerUserID,
+			&i.Name,
+			&i.Jkt,
+			&i.Status,
+			&i.CreatedAt,
+			&i.LastSeenAt,
+			&i.LastSeenAddress,
+			&i.AppID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentsForDevice = `-- name: ListAgentsForDevice :many
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id FROM agents
+WHERE workspace_id = $1 AND (parent_id = $2 OR parent_id = owner_user_id AND app_id IS NULL)
+  AND owner_user_id = $3 AND status = 'active' AND id > $4
+ORDER BY id
+LIMIT $5
+`
+
+type ListAgentsForDeviceParams struct {
+	WorkspaceID string
+	Device      string
+	OwnerUserID string
+	After       string
+	Lim         int32
+}
+
+// Those that a device registered, and those with an access of their own, which belong to its person. None of an app.
+func (q *Queries) ListAgentsForDevice(ctx context.Context, arg ListAgentsForDeviceParams) ([]Agent, error) {
+	rows, err := q.db.Query(ctx, listAgentsForDevice,
+		arg.WorkspaceID,
+		arg.Device,
+		arg.OwnerUserID,
+		arg.After,
+		arg.Lim,
 	)
 	if err != nil {
 		return nil, err
@@ -2052,7 +2163,7 @@ const lockPrincipalFamilies = `-- name: LockPrincipalFamilies :many
 SELECT f.id, (kelso_family_end(f, w) > clock_timestamp())::boolean AS live FROM token_families f
 JOIN workspaces w ON w.workspace_id = f.workspace_id
 WHERE f.workspace_id = $1 AND f.principal_id = $2 AND f.revoked_at IS NULL
-ORDER BY f.id
+ORDER BY f.depth, f.id
 FOR UPDATE OF f
 `
 
@@ -2063,7 +2174,7 @@ type LockPrincipalFamiliesRow struct {
 
 // A principal's unrevoked families, locked, as committed: a refresh in flight is waited for and its renewal read.
 // Families before the principal's row, the order a refresh takes them in (renewed, then touch), so the two can't
-// deadlock; by id, so two sweeps take them in one order.
+// deadlock; in the order of RevokeTokenFamilyTree.
 func (q *Queries) LockPrincipalFamilies(ctx context.Context, workspaceID string, principalID string) ([]LockPrincipalFamiliesRow, error) {
 	rows, err := q.db.Query(ctx, lockPrincipalFamilies, workspaceID, principalID)
 	if err != nil {
@@ -2311,9 +2422,14 @@ WITH RECURSIVE tree AS (
   FROM token_families f
   JOIN tree t ON f.parent_family_id = t.id
   WHERE f.workspace_id = $3 AND t.hop < 16
+), locked AS (
+  SELECT tf.id FROM token_families tf
+  WHERE tf.workspace_id = $3 AND tf.id IN (SELECT tree.id FROM tree) AND tf.revoked_at IS NULL
+  ORDER BY tf.depth, tf.id
+  FOR NO KEY UPDATE
 )
 UPDATE token_families tf SET revoked_at = $1, revoked_reason = $2
-WHERE tf.workspace_id = $3 AND tf.id IN (SELECT tree.id FROM tree) AND tf.revoked_at IS NULL
+WHERE tf.workspace_id = $3 AND tf.id IN (SELECT locked.id FROM locked)
 RETURNING tf.id
 `
 
@@ -2351,13 +2467,20 @@ WITH RECURSIVE tree AS (
   FROM token_families f
   JOIN tree t ON f.parent_family_id = t.id
   WHERE f.workspace_id = $3 AND t.hop < 16
+), locked AS (
+  SELECT tf.id FROM token_families tf
+  WHERE tf.workspace_id = $3 AND tf.id IN (SELECT tree.id FROM tree) AND tf.revoked_at IS NULL
+  ORDER BY tf.depth, tf.id
+  FOR NO KEY UPDATE
 )
 UPDATE token_families tf SET revoked_at = $1, revoked_reason = $2
-WHERE tf.workspace_id = $3 AND tf.id IN (SELECT tree.id FROM tree) AND tf.revoked_at IS NULL
+WHERE tf.workspace_id = $3 AND tf.id IN (SELECT locked.id FROM locked)
 RETURNING tf.id
 `
 
 // Revokes a family and every descendant that isn't revoked yet (05 Act chains, rule 3) and returns their ids.
+// Whatever locks or changes several families takes them by depth and then id, so parents before children: two that meet would else
+// wait for each other, Postgres would end one, and a stop that is ended leaves the access alive.
 func (q *Queries) RevokeTokenFamilyTree(ctx context.Context, revokedAt *time.Time, reason *string, workspaceID string, iD string) ([]string, error) {
 	rows, err := q.db.Query(ctx, revokeTokenFamilyTree,
 		revokedAt,

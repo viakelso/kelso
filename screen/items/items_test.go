@@ -116,6 +116,32 @@ func TestClassifyAuthMail(t *testing.T) {
 	}
 }
 
+// TestMailWithoutHeaders: where nothing is known of a mail's automation, a code or a reset subject is enough, and the result
+// says that this is why. A newsletter's link is not, and what classifies with headers classifies as before.
+func TestMailWithoutHeaders(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		m            Mail
+		want, unsure bool
+		what         string
+	}{
+		{"a code", Mail{Sender: "a@b.example", Subject: "Hi", HasOTP: true}, true, true, "sign-in code"},
+		{"a reset", Mail{Sender: "team@b.example", Subject: "Reset your password"}, true, true, "sign-in link"},
+		{"a reset known without headers", Mail{Sender: "noreply@b.example", Subject: "Reset your password"}, true, false, "sign-in link"},
+		{"a sign-in link", Mail{Sender: "a@b.example", Subject: "Hi", HasAuthLink: true, HasSignInLink: true}, true, false, "sign-in link"},
+		{"a newsletter", Mail{Sender: "news@b.example", Subject: "5 tips", HasAuthLink: true}, false, false, "sign-in link"},
+		{"a plain mail", Mail{Sender: "bob@b.example", Subject: "Lunch"}, false, false, "security mail"},
+	} {
+		if r := ClassifyAuthMail(c.m, nil); r.AuthMail != (c.want && !c.unsure) || r.Unsure {
+			t.Errorf("%s, headers read: %+v", c.name, r)
+		}
+		c.m.NoHeaders = true
+		if r := ClassifyAuthMail(c.m, nil); r.AuthMail != c.want || r.Unsure != c.unsure || r.What != c.what {
+			t.Errorf("%s: %+v", c.name, r)
+		}
+	}
+}
+
 func TestNoReply(t *testing.T) {
 	for addr, want := range map[string]bool{"no-reply@x": true, "noreply@x": true, "do_not_reply@x": true, "security@x": true,
 		"accounts@x": true, "bob@x": false, "noreplyer@x": false, "x": false} {

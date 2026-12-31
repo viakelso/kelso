@@ -80,8 +80,11 @@ func (t *Turn[S]) Do(req *kit.Request, out any) error {
 	if err != nil {
 		return err
 	}
-	return kit.Decode(t.ctx, resp, out)
+	return t.Decode(resp, out)
 }
+
+// Decode reads an answer of DoRaw into out.
+func (t *Turn[S]) Decode(resp *kit.Response, out any) error { return kit.Decode(t.ctx, resp, out) }
 
 // Fetch asks for a list of at most most items. ask sends the request (Do) for size items; when the answer is too large
 // for the connection's response limit, Fetch asks for half as many, down to one. It returns the size that fitted.

@@ -87,8 +87,15 @@ func TestIdentityGrantReflection(t *testing.T) {
 		  AND NOT has_table_privilege($2, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')`, idSch, db.IdentityRole); n != 1 {
 		t.Error("the identity role can write workspace_removals, or not read it")
 	}
+	// A key's role is claimed once and stays, or a key that was a browser host's could become a broker's.
+	if n := count("key roles", `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = $1 AND c.relname = 'key_roles' AND has_table_privilege($2, c.oid, 'SELECT')
+		  AND has_table_privilege($2, c.oid, 'INSERT')
+		  AND NOT has_table_privilege($2, c.oid, 'UPDATE, DELETE, TRUNCATE')`, idSch, db.IdentityRole); n != 1 {
+		t.Error("the identity role can change or delete a key's role, or not claim one")
+	}
 	if n := count("identity DML", `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = $1 AND c.relkind = 'r' AND c.relname <> 'workspace_removals'
+		WHERE n.nspname = $1 AND c.relkind = 'r' AND c.relname NOT IN ('workspace_removals', 'key_roles')
 		  AND NOT (has_table_privilege($2, c.oid, 'SELECT') AND has_table_privilege($2, c.oid, 'INSERT')
 		       AND has_table_privilege($2, c.oid, 'UPDATE') AND has_table_privilege($2, c.oid, 'DELETE'))`,
 		idSch, db.IdentityRole); n != 0 {

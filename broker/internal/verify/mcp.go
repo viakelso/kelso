@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
@@ -149,11 +151,14 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		}
 	}()
 	var status uint
-	writeSent := false // a request that may write reached the service
+	writeSent := false        // a request that may write reached the service
+	var limited time.Duration // the server's last answer was 429: how long to wait
 	acct := ck.rec.Account
 	// The slot the session's requests use: the server's sign-in slot while it holds a credential, else the slot the
 	// server takes (the connection's own credential, of a variant the server accepts). Decided by the first request,
-	// which fails before anything is sent when its slot is empty; the session keeps it.
+	// which fails before anything is sent when its slot is empty. Later requests never change to the
+	// other sign-in, for they would run as another client: if the credential goes meanwhile, they fail. That fails the
+	// action too, unless only the end of the session is left.
 	slot, variants := ck.slot, srv.Variants
 	if ck.signIn != "" {
 		slot, variants = ck.signIn, nil
@@ -162,6 +167,7 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	if ck.tool != nil {
 		scopes = ck.tool.op.Scopes
 	}
+	first := true
 	transport := func(ctx context.Context, r mcpclient.Request) (*mcpclient.Response, error) {
 		method := http.MethodPost
 		if r.Method != "" {
@@ -171,14 +177,15 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 			return e.c.Outbound.Do(ctx, Call{Grant: ck.g, Record: ck.rec, Manifest: ck.m, Scopes: scopes, Slot: slot,
 				Method: method, URL: srv.URL, Header: r.Header, Body: r.Body, Write: r.Write,
 				MaxResponseBytes: maxb, Protocol: true, Inject: srv.Header, Variants: variants,
-				KeepResponse: mcpclient.ResponseHeaders})
+				KeepResponse: append([]string{"Retry-After"}, mcpclient.ResponseHeaders...)})
 		}
 		resp, err := do()
 		var empty *OutboundError
-		if err != nil && slot != ck.slot && errors.As(err, &empty) && empty.Code == grant.RefusalCredentialMissing && !empty.Sent {
+		if first && err != nil && slot != ck.slot && errors.As(err, &empty) && empty.Code == grant.RefusalCredentialMissing && !empty.Sent {
 			slot, variants = ck.slot, srv.Variants // the sign-in slot is empty: the connection's own credential
 			resp, err = do()
 		}
+		first = false
 		if r.Write {
 			var oe *OutboundError
 			// Any answer counts, a 401 too: nothing says that a server checks the sign-in before it runs the tool.
@@ -188,7 +195,10 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 			injected = append(injected, resp.Injected...)
 			resp.Injected = nil
 			if method == http.MethodPost { // the session's end doesn't change the action's status
-				status = uint(max(resp.Status, 0))
+				status, limited = uint(max(resp.Status, 0)), 0
+				if resp.Status == http.StatusTooManyRequests {
+					limited = retryAfter(resp.Header, e.c.Now())
+				}
 			}
 			if resp.Account != "" {
 				acct = resp.Account
@@ -236,7 +246,7 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 			!sent && code != grant.RefusalUpstreamError:
 			frame.Status, frame.Refusal, frame.RefusalDetail = brokerv1.ExecResult_REFUSED, code, detail
 		default:
-			frame.Status, frame.Refusal = brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError
+			frame.Status, frame.Refusal, frame.RetryAfterMs = brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError, retryAfterMs(limited)
 		}
 		e.sign(ctx, frame, ck, t0, status, nil, 0, acct)
 		return Result{Frame: frame}
@@ -246,6 +256,19 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	frame.Status, frame.Mcp = brokerv1.ExecResult_OK, &brokerv1.McpResult{Result: out}
 	e.sign(ctx, frame, ck, t0, status, out, uint(max(scrub, 0)), acct)
 	return Result{Frame: frame}
+}
+
+// retryAfter is how long a 429 asks to wait (Retry-After, in seconds or as a time), at least a second and at most a day; a
+// minute when it doesn't say.
+func retryAfter(h http.Header, now time.Time) time.Duration {
+	v := strings.TrimSpace(h.Get("Retry-After"))
+	wait := time.Minute
+	if n, err := strconv.ParseUint(v, 10, 31); err == nil || errors.Is(err, strconv.ErrRange) { // out of range is the largest number
+		wait = time.Duration(n) * time.Second
+	} else if at, err := http.ParseTime(v); err == nil {
+		wait = at.Sub(now)
+	}
+	return min(max(wait, time.Second), 24*time.Hour)
 }
 
 // runRemoteMCP opens a session and lists the tools ({"tools": […]}) or calls one ({"result": …} or {"error": …})

@@ -660,7 +660,7 @@ export function ConnectionDetail({ id }: { id: string }) {
       {c.stored_ceiling && (c.status === "active" || c.status === "disabled") ? <AgentsMayDo c={c} /> : null}
       {c.status === "active" && !c.deleted_at_broker && hostKeepsCredential(c) ? <Locked c={c} /> : null}
       {c.status === "active" && !c.deleted_at_broker && !hostKeepsCredential(c) ? <Credential c={c} onDone={conn.reload} signIn={signIn} reconnect={connState(c) === "reconnect"} /> : null}
-      {c.status === "active" && !c.deleted_at_broker && !hostKeepsCredential(c) ? <MCPSignIn c={c} signIn={signIn} /> : null}
+      {c.status === "active" && !c.deleted_at_broker && !hostKeepsCredential(c) ? <MCPSignIn c={c} signIn={signIn} onDone={conn.reload} /> : null}
       {c.status === "active" && c.stored_ceiling && c.stored_ceiling.mcp !== "deny" ? <VendorTools c={c} lang={lang} /> : null}
       {c.status !== "removed" ? <ConnectionWatches c={c} /> : null}
       {c.status === "active" && holdsMail(c) ? <HeldMail c={c} /> : null}
@@ -1375,21 +1375,22 @@ function ServerList({ servers }: { servers: string[] }) {
 }
 
 /**
- * AppCredentialForm sets the connection's OAuth app (slot app): the client id and secret are sealed together in this
+ * AppCredentialForm sets an OAuth app of the connection (slot app, or mcp_app for its MCP servers' own sign-in): the client id and secret are sealed together in this
  * browser to the broker key (hpke.sealAppCredential), with a passkey step-up, like a pasted token. The broker host's
  * command is the stricter way and stays next to it, with the trade-off in one line (06 OAuth apps).
  */
-function AppCredentialForm({ c, onDone }: { c: Connection; onDone: () => void }) {
+function AppCredentialForm({ c, slot = "app", onDone }: { c: Connection; slot?: string; onDone: () => void }) {
   const { api } = useSession();
   const stepUp = useStepUp();
   const secret = useRef<SecretFieldHandle>(null);
   const [clientId, setClientId] = useState("");
   const [filled, setFilled] = useState(false);
   const [stored, setStored] = useState<string | null>(null);
-  const replace = c.app_client_id !== undefined;
+  const uses = slot === "app" ? c.app_client_id : undefined; // the gateway knows only that one's id
+  const replace = uses !== undefined || !!c.credentials?.some((x) => x.slot === slot);
   const { t: all } = useText();
   const t = all.app;
-  const sealing = useSealing(c, "app");
+  const sealing = useSealing(c, slot);
   const put = useAction(async () => {
     if (!sealing.data) return;
     const bytes = secret.current?.take();
@@ -1397,11 +1398,11 @@ function AppCredentialForm({ c, onDone }: { c: Connection; onDone: () => void })
     let md: Schemas["CredentialMetadata"];
     try {
       md = await putSealed(api, sealing.data, {
-        slot: "app",
+        slot,
         op: replace ? "rotate" : "put",
         bytes,
         changed: all.sealedFor.changed,
-        seal: ({ target, pk }, number) => hpke.sealAppCredential(pk, number, target.workspace, target.broker, target.connection, target.destination, clientId, bytes),
+        seal: ({ target, pk }, number) => hpke.sealAppCredential(pk, number, target.workspace, target.broker, target.connection, slot, target.destination, clientId, bytes),
         confirm: (again) =>
           stepUp({
             title: replace ? t.stepUpReplace : t.stepUpSet,
@@ -1419,22 +1420,22 @@ function AppCredentialForm({ c, onDone }: { c: Connection; onDone: () => void })
   return (
     <form
       className="flex flex-col gap-3 rounded-md border p-3"
-      data-testid="app-credential"
+      data-testid={slot === "app" ? "app-credential" : "mcp-app-credential"}
       onSubmit={(e) => {
         e.preventDefault();
         void put.run();
       }}
     >
-      {c.app_client_id ? (
+      {uses ? (
         <p className="text-sm">
-          {t.uses} <Code>{c.app_client_id}</Code>
+          {t.uses} <Code>{uses}</Code>
           {t.usesAfter}
         </p>
       ) : null}
-      <Field label={all.fields.clientId} htmlFor="app-client-id">
-        <Input id="app-client-id" value={clientId} onChange={(e) => setClientId(e.target.value.trim())} pattern="[!-~]{1,256}" required autoComplete="off" autoCapitalize="off" spellCheck={false} className="font-mono" />
+      <Field label={all.fields.clientId} htmlFor={`${slot}-client-id`}>
+        <Input id={`${slot}-client-id`} value={clientId} onChange={(e) => setClientId(e.target.value.trim())} pattern="[!-~]{1,256}" required autoComplete="off" autoCapitalize="off" spellCheck={false} className="font-mono" />
       </Field>
-      <SealedSecret sealing={sealing} slot="app" ref={secret} name="client-secret" label={t.secret} hint={t.secretHint} onFilledChange={setFilled} />
+      <SealedSecret sealing={sealing} slot={slot} ref={secret} name="client-secret" label={t.secret} hint={t.secretHint} onFilledChange={setFilled} />
       <p className="text-sm text-muted-foreground">{t.tradeOff}</p>
       <ErrorAlert error={put.error} />
       {stored ? (
@@ -1480,7 +1481,7 @@ export function hostKeepsCredential(c: Pick<Connection, "lock" | "management_mod
 /** Locked explains a connection whose credential the broker host keeps: a full lock, or a local broker's first
  * credential. The gateway may still narrow or disable it. */
 function Locked({ c }: { c: Connection }) {
-  const slots = (c.credential_slots ?? ["default"]).filter((x) => x !== "app");
+  const slots = (c.credential_slots ?? ["default"]).filter((x) => !hpke.isAppSlot(x));
   const full = !!c.lock?.full;
   const t = useText().t.lock;
   return (
@@ -1503,9 +1504,9 @@ function Locked({ c }: { c: Connection }) {
   );
 }
 
-/** appCredentialCommand is the broker host's command for the OAuth app's client secret: slot app, kind app, and the client id. */
-export function appCredentialCommand(c: Pick<Connection, "local_credential_command">): string | undefined {
-  const cmd = credentialCommand(c, "app");
+/** appCredentialCommand is the broker host's command for an OAuth app's client secret: its slot, kind app, and the client id. */
+export function appCredentialCommand(c: Pick<Connection, "local_credential_command">, slot = "app"): string | undefined {
+  const cmd = credentialCommand(c, slot);
   return cmd ? `${cmd} --kind app --client-id CLIENT_ID` : undefined;
 }
 
@@ -1776,25 +1777,33 @@ export function mcpSlotLine(c: Pick<Connection, "credentials">, slot: string, la
  * MCPSignIn fills the sign-in slot of a connector's MCP server (Notion's server takes only its own tokens; Atlassian's
  * takes its own sign-in beside the connection's API token) by signing in to that server: the broker finds its
  * authorization server, registers with it and signs in with PKCE. The token stays at the broker like every credential;
- * a token pasted in the credential card fills the same slot. The card says what fills the slot now.
+ * a token pasted in the credential card fills the same slot. The card says what fills the slot now. Where the sign-in has an
+ * OAuth app of its own (slot mcp_app), the card takes that too.
  */
-function MCPSignIn({ c, signIn }: { c: Connection; signIn: SignIn }) {
+function MCPSignIn({ c, signIn, onDone }: { c: Connection; signIn: SignIn; onDone: () => void }) {
   const { t: all, lang } = useText();
   const t = all.credential;
   const slot = c.mcp_sign_in_slot;
   if (!slot) return null;
   const status = mcpSlotLine(c, slot, lang);
+  const ownApp = !!c.credential_slots?.includes("mcp_app");
   return (
     <Card aria-labelledby="mcp-sign-in-h" data-testid="mcp-sign-in">
       <CardHeader>
         <CardTitle id="mcp-sign-in-h">{t.mcpSignInTitle}</CardTitle>
-        <CardDescription>{t.mcpSignInBody(serviceName(c.connector), slot)}</CardDescription>
+        <CardDescription>{ownApp ? t.mcpOwnAppBody(serviceName(c.connector)) : t.mcpSignInBody(serviceName(c.connector), slot)}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {status ? (
           <p className="text-sm" data-testid="mcp-slot-status">
             {status}
           </p>
+        ) : null}
+        {ownApp ? (
+          <>
+            <AppCredentialForm c={c} slot="mcp_app" onDone={onDone} />
+            <Command label={t.appHost} command={appCredentialCommand(c, "mcp_app")} />
+          </>
         ) : null}
         <div>
           <Button variant="outline" onClick={() => void signIn.begin.run(undefined, slot)} disabled={signIn.begin.busy}>
@@ -1846,7 +1855,7 @@ function Credential({ c, onDone, signIn, reconnect }: { c: Connection; onDone: (
   const origin = useGatewayOrigin();
   const secret = useRef<SecretFieldHandle>(null);
   // The connector's slots for a pasted token: the manifest's, without app (the OAuth app secret is host-only).
-  const tokenSlots = (c.credential_slots ?? []).filter((x) => x !== "app");
+  const tokenSlots = (c.credential_slots ?? []).filter((x) => !hpke.isAppSlot(x));
   const hasApp = c.credential_slots === undefined || c.credential_slots.includes("app");
   const [slot, setSlot] = useState(tokenSlots[0] ?? "default");
   const [filled, setFilled] = useState(false);
@@ -1858,7 +1867,7 @@ function Credential({ c, onDone, signIn, reconnect }: { c: Connection; onDone: (
   const [replacing, setReplacing] = useState<boolean | null>(null);
   const sealing = useSealing(c, slot);
   const put = useAction(async () => {
-    if (slot === "app") throw new Error(t.appSlot);
+    if (hpke.isAppSlot(slot)) throw new Error(t.appSlot);
     if (!sealing.data) return;
     const bytes = secret.current?.take();
     if (!bytes) throw new Error(t.enterToken);

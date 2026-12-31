@@ -530,6 +530,9 @@ func (r *Resolver) buildView(ctx context.Context, in resolve.Inputs, f *File, p 
 				if err != nil {
 					return fmt.Errorf("focus account %s: %w", a, err)
 				}
+				if err := keptRef("focus account", out.Accounts.Aliases, a, id); err != nil {
+					return err
+				}
 				v.Accounts = append(v.Accounts, id)
 			}
 		}
@@ -571,6 +574,11 @@ func (r *Resolver) buildView(ctx context.Context, in resolve.Inputs, f *File, p 
 				return re
 			}
 			return err
+		}
+		if d.from != view.SourceEnv {
+			if err := keptRef(string(d.from)+" default account", out.Accounts.Aliases, svc+"@"+strings.TrimPrefix(d.ref, svc+"@"), id); err != nil {
+				return err
+			}
 		}
 		if v.Defaults == nil {
 			v.Defaults = map[string]string{}
@@ -724,6 +732,24 @@ func (r *Resolver) anyServiceRef(ctx context.Context, aliases map[string]map[str
 		return "", rerr(problem.AccountUnknown, ref+" names no account of this profile")
 	}
 	return "", rerr(problem.AccountAmbiguous, ref+" names more than one account; prefix the service (github@"+ref+") or use the connection id")
+}
+
+// keptRef refuses a connection's name in config.toml: a name can pass to another connection, and the file would then send
+// calls to that one. What a person's own file says for good is an alias, an id, or a kind (me, bot). id is what ref names now.
+func keptRef(what string, aliases map[string]map[string]string, ref, id string) error {
+	svc, name, prefixed := strings.Cut(ref, "@")
+	if !prefixed {
+		name = ref
+	}
+	if _, ok := resolve.ReservedKind(name); ok || name == id {
+		return nil
+	}
+	for s, m := range aliases {
+		if _, ok := m[name]; ok && (!prefixed || s == svc) {
+			return nil
+		}
+	}
+	return rerr(problem.InvalidInput, "the "+what+" "+ref+" in config.toml is a connection's name, which can pass to another connection; write its id "+id+" or an alias of yours")
 }
 
 // localRef resolves a reference without the connection list: an alias or a connection id.

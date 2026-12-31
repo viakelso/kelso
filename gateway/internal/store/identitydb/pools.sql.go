@@ -10,6 +10,47 @@ import (
 	"time"
 )
 
+const formerPoolStore = `-- name: FormerPoolStore :many
+SELECT enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at FROM former_pool_stores WHERE enrolment_id = $1 OR broker_id = $2
+`
+
+func (q *Queries) FormerPoolStore(ctx context.Context, enrolmentID string, brokerID string) ([]FormerPoolStore, error) {
+	rows, err := q.db.Query(ctx, formerPoolStore, enrolmentID, brokerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FormerPoolStore{}
+	for rows.Next() {
+		var i FormerPoolStore
+		if err := rows.Scan(
+			&i.EnrolmentID,
+			&i.WorkspaceID,
+			&i.PoolID,
+			&i.AppID,
+			&i.BrokerID,
+			&i.State,
+			&i.ReplacedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const formerPoolStoreGone = `-- name: FormerPoolStoreGone :exec
+UPDATE former_pool_stores SET state = 'removed' WHERE enrolment_id = $1 AND state <> 'removed'
+`
+
+func (q *Queries) FormerPoolStoreGone(ctx context.Context, enrolmentID string) error {
+	_, err := q.db.Exec(ctx, formerPoolStoreGone, enrolmentID)
+	return err
+}
+
 const poolApprove = `-- name: PoolApprove :execrows
 UPDATE broker_pools SET status = 'active' WHERE id = $1::text AND status = 'pending'
 `
@@ -305,7 +346,7 @@ func (q *Queries) PoolRevoke(ctx context.Context, id string) (int64, error) {
 }
 
 const poolStoreAdmission = `-- name: PoolStoreAdmission :many
-SELECT s.state, s.broker_id, p.status AS pool_status, p.epoch FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
+SELECT s.state, s.broker_id, p.status AS pool_status, p.epoch, p.run FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
 WHERE s.workspace_id = $1
 `
 
@@ -314,6 +355,7 @@ type PoolStoreAdmissionRow struct {
 	BrokerID   *string
 	PoolStatus string
 	Epoch      int64
+	Run        string
 }
 
 // What a store's tunnel is admitted by on this side.
@@ -331,6 +373,7 @@ func (q *Queries) PoolStoreAdmission(ctx context.Context, workspaceID string) ([
 			&i.BrokerID,
 			&i.PoolStatus,
 			&i.Epoch,
+			&i.Run,
 		); err != nil {
 			return nil, err
 		}
@@ -367,8 +410,18 @@ func (q *Queries) PoolStoreBind(ctx context.Context, arg PoolStoreBindParams) er
 	return err
 }
 
+const poolStoreForget = `-- name: PoolStoreForget :exec
+DELETE FROM pool_stores WHERE workspace_id = $1
+`
+
+// The next one is inserted: in a closed workspace only an insert is refused.
+func (q *Queries) PoolStoreForget(ctx context.Context, workspaceID string) error {
+	_, err := q.db.Exec(ctx, poolStoreForget, workspaceID)
+	return err
+}
+
 const poolStoreGet = `-- name: PoolStoreGet :many
-SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at FROM pool_stores WHERE workspace_id = $1
+SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows, gone_epoch, gone_at, missing_epoch, missing_at, settled_at FROM pool_stores WHERE workspace_id = $1
 `
 
 func (q *Queries) PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolStore, error) {
@@ -390,6 +443,12 @@ func (q *Queries) PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolS
 			&i.SealingPub,
 			&i.CreatedAt,
 			&i.ChangedAt,
+			&i.Follows,
+			&i.GoneEpoch,
+			&i.GoneAt,
+			&i.MissingEpoch,
+			&i.MissingAt,
+			&i.SettledAt,
 		); err != nil {
 			return nil, err
 		}
@@ -401,8 +460,33 @@ func (q *Queries) PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolS
 	return items, nil
 }
 
+const poolStoreGone = `-- name: PoolStoreGone :exec
+UPDATE pool_stores SET state = 'removed', missing_epoch = NULL, missing_at = NULL, gone_epoch = $1::bigint,
+                       gone_at = CASE WHEN gone_epoch = $1::bigint THEN gone_at ELSE $2::timestamptz END,
+                       changed_at = CASE WHEN state = 'removed' THEN changed_at ELSE $2::timestamptz END
+WHERE workspace_id = $3
+`
+
+// The pool said it at this epoch. Said again there, it keeps its time.
+func (q *Queries) PoolStoreGone(ctx context.Context, epoch int64, now time.Time, workspaceID string) error {
+	_, err := q.db.Exec(ctx, poolStoreGone, epoch, now, workspaceID)
+	return err
+}
+
+const poolStoreKeepFormer = `-- name: PoolStoreKeepFormer :exec
+INSERT INTO former_pool_stores (enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at)
+SELECT s.enrolment_id, s.workspace_id, s.pool_id, s.app_id, s.broker_id, s.state, $1::timestamptz FROM pool_stores s
+WHERE s.workspace_id = $2 AND s.enrolment_id IS NOT NULL
+`
+
+// Before PoolStoreForget. A store that was never offered leaves nothing.
+func (q *Queries) PoolStoreKeepFormer(ctx context.Context, now time.Time, workspaceID string) error {
+	_, err := q.db.Exec(ctx, poolStoreKeepFormer, now, workspaceID)
+	return err
+}
+
 const poolStoreLock = `-- name: PoolStoreLock :many
-SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at FROM pool_stores WHERE workspace_id = $1 FOR UPDATE
+SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows, gone_epoch, gone_at, missing_epoch, missing_at, settled_at FROM pool_stores WHERE workspace_id = $1 FOR UPDATE
 `
 
 func (q *Queries) PoolStoreLock(ctx context.Context, workspaceID string) ([]PoolStore, error) {
@@ -424,6 +508,12 @@ func (q *Queries) PoolStoreLock(ctx context.Context, workspaceID string) ([]Pool
 			&i.SealingPub,
 			&i.CreatedAt,
 			&i.ChangedAt,
+			&i.Follows,
+			&i.GoneEpoch,
+			&i.GoneAt,
+			&i.MissingEpoch,
+			&i.MissingAt,
+			&i.SettledAt,
 		); err != nil {
 			return nil, err
 		}
@@ -433,6 +523,39 @@ func (q *Queries) PoolStoreLock(ctx context.Context, workspaceID string) ([]Pool
 		return nil, err
 	}
 	return items, nil
+}
+
+const poolStoreMissing = `-- name: PoolStoreMissing :exec
+UPDATE pool_stores SET missing_epoch = $1::bigint, missing_at = CASE WHEN missing_epoch = $1::bigint THEN missing_at ELSE $2::timestamptz END
+WHERE workspace_id = $3 AND state = 'removing'
+`
+
+// Said again at the same epoch, it keeps its time.
+func (q *Queries) PoolStoreMissing(ctx context.Context, epoch int64, now time.Time, workspaceID string) error {
+	_, err := q.db.Exec(ctx, poolStoreMissing, epoch, now, workspaceID)
+	return err
+}
+
+const poolStoreRemoveAgain = `-- name: PoolStoreRemoveAgain :exec
+UPDATE pool_stores SET state = 'removing', missing_epoch = NULL, missing_at = NULL, gone_epoch = NULL, gone_at = NULL, settled_at = NULL,
+                       changed_at = CASE WHEN state = 'removing' THEN changed_at ELSE $1::timestamptz END
+WHERE workspace_id = $2 AND state IN ('removing', 'removed') AND enrolment_id IS NOT NULL
+`
+
+// A store that is there after all, or that the pool hasn't called gone at its present connection.
+func (q *Queries) PoolStoreRemoveAgain(ctx context.Context, now time.Time, workspaceID string) error {
+	_, err := q.db.Exec(ctx, poolStoreRemoveAgain, now, workspaceID)
+	return err
+}
+
+const poolStoreSettle = `-- name: PoolStoreSettle :exec
+UPDATE pool_stores SET state = 'removed', missing_epoch = NULL, missing_at = NULL, settled_at = $1::timestamptz, changed_at = $1::timestamptz
+WHERE workspace_id = $2 AND state = 'removing'
+`
+
+func (q *Queries) PoolStoreSettle(ctx context.Context, now time.Time, workspaceID string) error {
+	_, err := q.db.Exec(ctx, poolStoreSettle, now, workspaceID)
+	return err
 }
 
 const poolStoreState = `-- name: PoolStoreState :exec
@@ -445,8 +568,9 @@ func (q *Queries) PoolStoreState(ctx context.Context, state string, now time.Tim
 }
 
 const poolStoreWant = `-- name: PoolStoreWant :exec
-INSERT INTO pool_stores (workspace_id, pool_id, app_id, state, created_at, changed_at)
-VALUES ($1, $2, $3, 'wanted', $4, $4)
+INSERT INTO pool_stores (workspace_id, pool_id, app_id, state, follows, created_at, changed_at)
+SELECT $1, $2, $3, 'wanted', (SELECT f.enrolment_id FROM former_pool_stores f
+  WHERE f.workspace_id = $1 AND f.pool_id = $2 ORDER BY f.replaced_at DESC LIMIT 1), $4, $4
 ON CONFLICT (workspace_id) DO NOTHING
 `
 
@@ -461,7 +585,7 @@ func (q *Queries) PoolStoreWant(ctx context.Context, workspaceID string, poolID 
 }
 
 const poolStoresOpen = `-- name: PoolStoresOpen :many
-SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at FROM pool_stores WHERE pool_id = $1 AND state IN ('wanted', 'removing') ORDER BY created_at, workspace_id
+SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows, gone_epoch, gone_at, missing_epoch, missing_at, settled_at FROM pool_stores WHERE pool_id = $1 AND state IN ('wanted', 'removing') ORDER BY created_at, workspace_id
 `
 
 // What the pool is still to be asked for.
@@ -484,6 +608,62 @@ func (q *Queries) PoolStoresOpen(ctx context.Context, poolID string) ([]PoolStor
 			&i.SealingPub,
 			&i.CreatedAt,
 			&i.ChangedAt,
+			&i.Follows,
+			&i.GoneEpoch,
+			&i.GoneAt,
+			&i.MissingEpoch,
+			&i.MissingAt,
+			&i.SettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const poolStoresWaiting = `-- name: PoolStoresWaiting :many
+SELECT s.workspace_id, s.pool_id, s.app_id, s.state, s.enrolment_id, s.broker_id, s.sealing_pub, s.created_at, s.changed_at, s.follows, s.gone_epoch, s.gone_at, s.missing_epoch, s.missing_at, s.settled_at, p.status AS pool_status, p.epoch AS pool_epoch FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
+WHERE s.state IN ('wanted', 'removing') ORDER BY s.changed_at, s.workspace_id
+`
+
+type PoolStoresWaitingRow struct {
+	PoolStore  PoolStore
+	PoolStatus string
+	PoolEpoch  int64
+}
+
+// The stores that their pool still has to make or remove.
+func (q *Queries) PoolStoresWaiting(ctx context.Context) ([]PoolStoresWaitingRow, error) {
+	rows, err := q.db.Query(ctx, poolStoresWaiting)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PoolStoresWaitingRow{}
+	for rows.Next() {
+		var i PoolStoresWaitingRow
+		if err := rows.Scan(
+			&i.PoolStore.WorkspaceID,
+			&i.PoolStore.PoolID,
+			&i.PoolStore.AppID,
+			&i.PoolStore.State,
+			&i.PoolStore.EnrolmentID,
+			&i.PoolStore.BrokerID,
+			&i.PoolStore.SealingPub,
+			&i.PoolStore.CreatedAt,
+			&i.PoolStore.ChangedAt,
+			&i.PoolStore.Follows,
+			&i.PoolStore.GoneEpoch,
+			&i.PoolStore.GoneAt,
+			&i.PoolStore.MissingEpoch,
+			&i.PoolStore.MissingAt,
+			&i.PoolStore.SettledAt,
+			&i.PoolStatus,
+			&i.PoolEpoch,
 		); err != nil {
 			return nil, err
 		}

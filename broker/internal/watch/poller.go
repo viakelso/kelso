@@ -116,7 +116,7 @@ func (p *pollRun) Do(ctx context.Context, r pollspec.Request) (pollspec.Response
 	// Step 8: a slot of the record, a route of the kind's read op (under the base the request names), a read. A
 	// fan-out's recency request (each.first) is a route of its own read op instead, which the ceiling must allow
 	// for the source's root as it allows the kind's.
-	if slot == brokerlocal.SlotApp || !slices.Contains(p.rec.Slots, slot) {
+	if brokerlocal.IsAppSlot(slot) || !slices.Contains(p.rec.Slots, slot) {
 		return pollspec.Response{}, unsent(grant.RefusalRouteMismatch)
 	}
 	op, g := p.spec.Op, p.g

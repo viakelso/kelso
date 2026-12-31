@@ -122,7 +122,7 @@ type MembershipListIn struct {
 type MembershipChanges struct {
 	Items []MembershipChange `json:"items"`
 	// Truncated: as Updates'.
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // MembershipList peeks at the bot's pending membership changes in every chat, oldest first, without confirming

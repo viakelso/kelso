@@ -82,6 +82,8 @@ type Querier interface {
 	// now(): a clock that was ahead can have left a since that is still to come.
 	ForgetReachable(ctx context.Context) (int64, error)
 	ForgetUnreachable(ctx context.Context, accountID string) error
+	FormerPoolStore(ctx context.Context, enrolmentID string, brokerID string) ([]FormerPoolStore, error)
+	FormerPoolStoreGone(ctx context.Context, enrolmentID string) error
 	GetAccount(ctx context.Context, id string) (Account, error)
 	GetAccountPasskey(ctx context.Context, id string) (AccountPasskey, error)
 	// A credential id names one passkey on the instance for good, removed or not.
@@ -105,6 +107,8 @@ type Querier interface {
 	GetManagingApp(ctx context.Context, id string) (ManagingApp, error)
 	// Every change of an app or its keys holds this row, so two at once can't add a third key or both see the old ceiling.
 	GetManagingAppForUpdate(ctx context.Context, id string) (ManagingApp, error)
+	// What the live check for the management routes needs, of one moment. No row: the app has no such working manage key.
+	GetManagingAppStanding(ctx context.Context, kid string, iD string) (GetManagingAppStandingRow, error)
 	// A session by id with its grant for the workspace, whatever their state (callers check revoked_at, ended_at and the
 	// expiries), the provenance of the passkey that admitted it (NULL without one) and the account's status.
 	GetSessionByID(ctx context.Context, workspaceID string, iD string) (GetSessionByIDRow, error)
@@ -131,6 +135,9 @@ type Querier interface {
 	KeepCredentialLocator(ctx context.Context, kind string, publicID string) error
 	// Whoever is counted already keeps the place for another hour. 0: not counted within the hour.
 	KeepManagingAppPlace(ctx context.Context, arg KeepManagingAppPlaceParams) (int64, error)
+	// What a key is: a browser host's, or a broker's or pool's (38 Enrolment). A claim is made once and never changes.
+	KeyRoleClaim(ctx context.Context, keyID string, role string, recordID string, now time.Time) error
+	KeyRoleOf(ctx context.Context, keyID string) ([]KeyRoleOfRow, error)
 	// Every active passkey of the account, whatever it reaches: a registration excludes them all (credential ids are
 	// unique per instance).
 	ListAccountPasskeys(ctx context.Context, accountID string) ([]AccountPasskey, error)
@@ -199,12 +206,25 @@ type Querier interface {
 	// What a store's tunnel is admitted by on this side.
 	PoolStoreAdmission(ctx context.Context, workspaceID string) ([]PoolStoreAdmissionRow, error)
 	PoolStoreBind(ctx context.Context, arg PoolStoreBindParams) error
+	// The next one is inserted: in a closed workspace only an insert is refused.
+	PoolStoreForget(ctx context.Context, workspaceID string) error
 	PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolStore, error)
+	// The pool said it at this epoch. Said again there, it keeps its time.
+	PoolStoreGone(ctx context.Context, epoch int64, now time.Time, workspaceID string) error
+	// Before PoolStoreForget. A store that was never offered leaves nothing.
+	PoolStoreKeepFormer(ctx context.Context, now time.Time, workspaceID string) error
 	PoolStoreLock(ctx context.Context, workspaceID string) ([]PoolStore, error)
+	// Said again at the same epoch, it keeps its time.
+	PoolStoreMissing(ctx context.Context, epoch int64, now time.Time, workspaceID string) error
+	// A store that is there after all, or that the pool hasn't called gone at its present connection.
+	PoolStoreRemoveAgain(ctx context.Context, now time.Time, workspaceID string) error
+	PoolStoreSettle(ctx context.Context, now time.Time, workspaceID string) error
 	PoolStoreState(ctx context.Context, state string, now time.Time, workspaceID string) error
 	PoolStoreWant(ctx context.Context, workspaceID string, poolID string, appID string, now time.Time) error
 	// What the pool is still to be asked for.
 	PoolStoresOpen(ctx context.Context, poolID string) ([]PoolStore, error)
+	// The stores that their pool still has to make or remove.
+	PoolStoresWaiting(ctx context.Context) ([]PoolStoresWaitingRow, error)
 	PoolTokenUsed(ctx context.Context, now time.Time, joinTokenID string) error
 	PoolWithdraw(ctx context.Context, joinTokenID string) error
 	// The caller holds the app's row.

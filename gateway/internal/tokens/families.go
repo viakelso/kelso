@@ -77,6 +77,20 @@ func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refresh
 	if scopes == nil {
 		scopes = []string{}
 	}
+	if f.parent != nil {
+		// What hangs on an access takes its chosen end over. Whoever takes that end off holds the same lock, so the new family is
+		// either among those that lose it, or never gets it.
+		access := f.parent.fams[len(f.parent.fams)-1]
+		if access.NotAfter != nil {
+			end, err := q.AccessChosenEnd(ctx, string(f.wsp), access.ID)
+			if err != nil {
+				return minted{}, kelso.Wrap(problem.Internal, err, "")
+			}
+			if end == nil || !end.Equal(*access.NotAfter) {
+				return minted{}, errEndMoved
+			}
+		}
+	}
 	kept := f.kept
 	if !kept && f.parent == nil && f.refreshable && f.notAfter == nil {
 		holder := cmp.Or(string(f.app), string(f.principal))
@@ -249,11 +263,17 @@ func (s *Service) withLiveRefreshIDs(ctx context.Context, wsp ids.WorkspaceID,
 
 func (s *Service) refreshRounds(ctx context.Context, wsp ids.WorkspaceID, before func(), fn func(q *store.Queries, r *refreshIDs) error) error {
 	r := &refreshIDs{}
+	deadlocks := 0
 	for {
 		r.next = 0
 		before()
 		err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error { return fn(q, r) })
 		if errors.Is(err, errEndMoved) {
+			continue
+		}
+		// The round that a deadlock ended may be the one that ends the access of a stolen token.
+		if store.IsDeadlock(err) && deadlocks < store.DeadlockTries-1 {
+			deadlocks++
 			continue
 		}
 		if !errors.Is(err, errNoRefreshID) {
@@ -344,6 +364,9 @@ func (s *Service) finish(ctx context.Context, m minted, issuedType string) (core
 func (s *Service) Token(ctx context.Context, home core.WorkspaceID, req core.TokenRequest) (core.TokenResult, error) {
 	if ids.Check(ids.PrefixWorkspace, string(home)) != nil {
 		return core.TokenResult{}, oauthInternal(errors.New("tokens: malformed workspace"))
+	}
+	if req.GrantType == GrantClientCredentials && s.managing != nil {
+		return s.grantManaging(ctx, home, req)
 	}
 	wsp, err := s.grantWorkspace(ctx, home, req)
 	if err != nil {
@@ -787,7 +810,7 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 			return res, nil
 		}
 		// Not a retry the grace covers: reuse, as without it.
-		if err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		if err := s.stop(ctx, wsp, func(q *store.Queries) error {
 			revoked, err := s.revokeTree(ctx, q, wsp, family, "refresh token reuse")
 			if err != nil {
 				return err

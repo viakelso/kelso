@@ -242,7 +242,7 @@ func (t *Tx) retireUpTo(con, slot string, upTo uint64) (orderSeen, error) {
 		return orderNew, ErrNoOrders
 	}
 	given := t.number(keyGiven)
-	if con == "" || slot == "" || slot == brokerlocal.SlotApp || strings.ContainsRune(con+slot, 0) || upTo == 0 || upTo > MaxGeneration || upTo > given+maxAhead {
+	if con == "" || slot == "" || brokerlocal.IsAppSlot(slot) || strings.ContainsRune(con+slot, 0) || upTo == 0 || upTo > MaxGeneration || upTo > given+maxAhead {
 		return orderNew, fmt.Errorf("%w: connection, slot or generation", ErrInvalid)
 	}
 	if upTo > given { // an older copy of this store gave them: they mustn't be given again

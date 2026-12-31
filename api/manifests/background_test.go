@@ -12,7 +12,7 @@ import (
 
 // backgroundOps lists every op marked background ("<connector> <op>@<version>"). List an op here in the change that adds
 // it, never one that a release already has: a broker that doesn't know the mark runs it without the limits of design 39.
-var backgroundOps = []string{}
+var backgroundOps = []string{"github github.repo.activity.list@1"}
 
 // No op gets the mark unnoticed.
 func TestBackgroundOpsAreListed(t *testing.T) {

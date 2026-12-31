@@ -15,6 +15,7 @@ import (
 	"viakelso.com/kelso/api/gen/kelso/browserhost/v1/browserhostv1connect"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/reqbody"
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
@@ -174,6 +175,19 @@ func (s *Service) push(ctx context.Context, host, con string) {
 	s.line(host).send(&v1.GatewayFrame{Frame: &v1.GatewayFrame_Want{Want: want}})
 }
 
+// RenewCertificate renews the certificate of the host at the other end.
+func (ls linkService) RenewCertificate(ctx context.Context, req *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResult], error) {
+	if ls.s.cfg.Renew == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("no certificates here"))
+	}
+	return ls.s.cfg.Renew(ctx, req)
+}
+
+// Cut ends the connection of a host, if it has one here: after it was paused or withdrawn, so that it is let in no more.
+func (s *Service) Cut(host string) {
+	s.line(host).cut()
+}
+
 // cut ends the connection there is. The host connects again.
 func (l *line) cut() {
 	l.mu.Lock()
@@ -211,11 +225,16 @@ func (ls linkService) Connect(ctx context.Context, st *stream) error {
 	}
 	host, err := s.cfg.Host(ctx)
 	if err != nil {
+		var ce *connect.Error
+		if errors.As(err, &ce) { // a withdrawn host hears so, and stops asking
+			return ce
+		}
 		return connect.NewError(connect.CodeUnauthenticated, errors.New("no browser host"))
 	}
 	if err := s.admitted(ctx, host); err != nil {
 		return err
 	}
+	reqbody.Stream(ctx) // an active host with its certificate: from here on the connection has no end
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	l, c := s.line(host), &conn{out: make(chan *v1.GatewayFrame, maxOutgoing), end: cancel}

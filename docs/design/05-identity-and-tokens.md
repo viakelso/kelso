@@ -54,9 +54,9 @@ certain or what somebody stated, and **what it doesn't know counts as an agent's
 - **kelso can't check it.** If an app says "no agent" and gives what it reads to a model, or if an agent runs commands with a
   device that its person stated to be without one, kelso doesn't notice. The pages say so where the statement is made.
 
-`GET /v1/me` says the use of the caller. **Not built yet:** nothing is decided by the use so far. What a service demands for
-which use, and the refusal of a call without a permitted way, come next, and so does the use in the log entry of each call. An app
-that manages workspaces ([37](37-managed-workspaces.md)) can't carry the statement yet, so its calls count as an agent's.
+`GET /v1/me` says the use of the caller, and the log entry of each call has it. What a service demands for which use, and what
+kelso then does, is in [09 A provider's rule](09-connectors.md#a-providers-rule). **Not built yet:** an app that manages
+workspaces ([37](37-managed-workspaces.md)) can't carry the statement, so its calls count as an agent's.
 
 ## Human authentication
 
@@ -75,7 +75,7 @@ that manages workspaces ([37](37-managed-workspaces.md)) can't carry the stateme
   the gateway.
 - **Step-up**: any change that widens access needs a fresh assertion bound to the exact request. The challenge is
   `HMAC(session, SHA-256(JCS({method, route, params, body-without-secrets, expected_version, workspace})), nonce,
-  exp=120s)`, single-use. The body is the full body as sent, except that a write-only value (a provider's client
+  exp=120s)`, single-use (10 minutes when the CLI asks for [an agent's login](#an-agents-own-access)). The body is the full body as sent, except that a write-only value (a provider's client
   secret) is replaced by its digest, `"sha256:" + base64url(SHA-256(JCS(value)))`: the challenge stores and the
   hand-off shows that form, never the secret ([36 Step-up request hash](36-contracts.md#step-up-request-hash)). What
   needs step-up: secrets entered, any widening of policy, fence or tokens, broker joins, accepting tier-2 tools,
@@ -311,7 +311,8 @@ size cap, no redirects to other hosts.
 JWT access tokens per RFC 9068 (`typ: at+jwt`), signed with EdDSA (Ed25519) or ES256, lifetime 5–15 min (default
 10). They are self-contained, so a separate resource server (a future monitor) can verify them offline. The gateway
 additionally reads the token's family chain from the database on every call and caches no revocation state, so
-revocation is immediate at the gateway.
+revocation is immediate at the gateway. The token of a managing app is of another type (`kelso-app+jwt`), has no family and
+opens only the management routes ([37](37-managed-workspaces.md#acting-for-a-user)).
 
 ```json
 {
@@ -428,7 +429,7 @@ checks state with one needs `ops:read` and token constraints that allow the read
 them (as above) or a glob that covers it; without it the write is refused `target_unresolved`, naming the lookup and
 "the token's constraints" (or "the token's scopes (ops:read)").
 
-The CLI wraps this: `kelso agent token review-bot --connections github-org --ops github.issue.list --ttl 1h --out DIR`
+The CLI wraps this: `kelso agent token review-bot --lent --connections github-org --ops github.issue.list --ttl 1h --out DIR`
 writes the agent's key and tokens to a config directory of its own (`KELSO_CONFIG_DIR=DIR kelso mcp` runs as the agent).
 It creates the session and joins it as above. The agent gets a **fresh session of its own**, at taint `none`; it never
 inherits the device's session (a device login normally has none), so what the user's own CLI read doesn't taint the
@@ -442,7 +443,7 @@ and joining its work session lineage ([24](24-agent-interface.md#soft-and-hard-l
 
 **Agent identity.** The agent principal is created by the minting client, never by the agent itself:
 
-1. `kelso agent token` (or an SDK on the user's device) generates the agent's DPoP key pair, in the OS keychain or
+1. `kelso agent token --lent` (or an SDK on the user's device) generates the agent's DPoP key pair, in the OS keychain or
    TPM where possible, otherwise in a 0600 file handed to the agent process.
 2. It registers the agent with `POST /v1/agents {name, jkt}` under the device's token. That creates the `agt_…`
    record with `parent = device`, owned by the device's root user.
@@ -457,14 +458,17 @@ and joining its work session lineage ([24](24-agent-interface.md#soft-and-hard-l
    its device's token can't mint itself a family narrowed only from the device's rights. A subject without `cnf`
    (a bearer client) has no key to prove; there the proof is by the agent's key.
 
-**Agent logins from the web admin.** A user without a CLI at hand gives an agent a login from the web admin
-([22](22-user-interfaces.md#screens), Connect a CLI or agent). The page generates the agent's P-256 key, registers
-the agent with `POST /v1/agents {name, jkt}` under the web session (`parent` = the user), and asks
-`POST /v1/agents/{agent}/login {ttl, connections, scopes, resources}` with a passkey step-up over that request. The
+**An agent's own login.** A user gives an agent [an access of its own](#an-agents-own-access) from the web admin
+([22](22-user-interfaces.md#screens), Connect a CLI or agent) or with `kelso agent token`. The page or the CLI generates the agent's
+P-256 key, registers the agent with `POST /v1/agents {name, jkt}`, and asks
+`POST /v1/agents/{agent}/login {ttl, until_ended, connections, ops, scopes, resources}` with a step-up over that request. Only who
+registered the agent can ask, and gives it no more than they hold: the CLI's own sign-in suffices, `kelso login --admin` isn't needed.
+From then on the agent's `parent` is the user, also when a CLI registered it. What the CLI's user confirms, perhaps on a phone away
+from the machine, names the agent, the machine whose sign-in asks, the connections and the end. The
 gateway mints, for that agent only, a refreshable family for `/v1` (a new work session) and a child family for `/mcp`,
 both bound to the agent's key, rooted at the user (chain user → agent), at the standard level, with the scopes asked
 for (default `ops:read ops:write catalog:read approvals:wait`) within the user's roles and never an `admin:*` or
-deciding scope, ending `ttl` (1 minute to 30 days) after issue. Its timed-out work sessions follow each other until then ([below](#an-apps-session-goes-on)); closing one stops the agent for good. The answer carries the
+deciding scope, ending `ttl` (1 minute to 30 days) after issue if one was asked for. Its timed-out work sessions follow each other until then ([below](#an-apps-session-goes-on)); closing one stops the agent for good. The answer carries the
 refresh tokens once; the page puts them and the key into one file for `kelso agent import` and keeps nothing. The key is
 extractable only because
 it must leave the browser in that file: the same trust as `kelso agent token` writing a 0600 file for the agent.
@@ -634,9 +638,16 @@ the person and not a device, so signing out the device or signing in again doesn
 
 - **The confirmation is not a preference.** Without it, whoever has a stolen sign-in could make an access that outlives
   it.
+- **The confirmation says what the login really gives:** the agent, the machine, what it may do, the connections and the end,
+  and the operations, addresses and interfaces where they are limited. What the request leaves out comes from the sign-in
+  that asks. If any of it changes before the confirmation is used, kelso makes no login and the person confirms again.
 - **Lending is chosen on purpose,** for short jobs: `kelso agent token --lent`, for 8 hours by default as today. Without
-  the option the command asks for the confirmation, and `--ttl` is the chosen end of the agent's own access. Where
-  nobody can give one, it fails and names both ways, so no agent is lent by accident and then stops after hours. An
+  the option the command asks for the confirmation, and `--ttl` is the chosen end of the agent's own access. It prints the
+  link on standard error and waits for as long as the confirmation lives, also without a terminal, since an agent may run
+  it for a person who can open the link elsewhere. This confirmation lives for 10 minutes instead of 2, because the link is
+  often passed on to somebody who isn't watching; at an identity provider it lives for 5, the most that
+  [ADR-0027](../adr/0027-confirmations-without-passkeys.md) allows. If nobody confirms, the command removes the agent it
+  registered, fails and names both ways, so no agent is lent by accident and then stops after hours. An
   app's agents are always lent. A lent agent ends with the access it hangs on, and its session keeps its limits.
 - A [child profile](24-agent-interface.md#soft-and-hard-limits-per-folder) can be either. `kelso profile init` offers
   its own access first too, and with it the child needs no person each week.
@@ -780,6 +791,8 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
 - **A use is written only while the access lives,** on its locked row, so a use and an end at the same time have one
   order. A change of limits has an order too, against every access it judges: a use is either recorded before it, under
   the old limits, and seen by it, or after it, under the new ones.
+- **A stop holds against any change at the same time.** Whatever stops an access or changes its end locks the access first, and
+  then what hangs on it. If the database still ends a stop in favour of something else, the stop is tried again.
 - **The stored limits hold, for all gateways.** A gateway that starts with another value than the one last asked for
   stores it as the new wish and says so in its log. Each use is recorded under the stored limits, read in the same
   transaction, so two gateways can't judge one access differently.
@@ -1089,7 +1102,9 @@ Done once, in the migration, and not again at a later start:
   all. So does disabling the person in kelso. A provider that doesn't answer ends nothing. A watch that delivers and
   never renews.
 - **Agent's own access:** refused without a confirmation, also with a stolen sign-in; `--ttl` without `--lent` sets its
-  end; the command without a terminal and without `--lent` lends nothing.
+  end; the command without a terminal and without `--lent` lends nothing. The confirmation shows the rights and the limits
+  that the request leaves out; when they change before it is used, no login is made. An output that fails after the login is
+  saved removes nothing.
 - **Update:** a consent with nothing living; a living exchanged token under a dead first one; a second start; a limit of
   1 day, of which nothing ends in the 7 days; a chosen end within them.
 

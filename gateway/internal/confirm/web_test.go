@@ -2,10 +2,14 @@ package confirm_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"testing"
 	"time"
 
+	"viakelso.com/kelso/gateway/internal/authn"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/webauthn/webauthntest"
 )
 
 // What the web admin reads to confirm in either method. An approval statement names its challenge's method and whether
@@ -40,6 +44,28 @@ func TestUpstreamHandOffWithoutPasskey(t *testing.T) {
 	}
 	if _, want := w.stepUpRequest("a"); h.RequestHash != want {
 		t.Fatal("the hand-off names another request")
+	}
+}
+
+// The confirmation of an agent's login from the CLI lives for 10 minutes, but at the provider never longer than any other there.
+func TestAnAgentLoginIsConfirmedWithinTheProvidersBound(t *testing.T) {
+	for m, want := range map[core.ConfirmMethod]time.Duration{core.ConfirmPasskey: 10 * time.Minute, core.ConfirmUpstream: 5 * time.Minute} {
+		w := newWorld(t, opts{})
+		if m == core.ConfirmUpstream {
+			w = upstreamWorld(t, opts{})
+		} else {
+			w.enrolPasskey(w.ownerID, webauthntest.New(origin, rpID, webauthntest.ES256))
+		}
+		req, _ := w.stepUpRequest("a")
+		req.Route, req.Params, req.Body = "/v1/agents/{agent}/login", map[string]string{"agent": ids.New(ids.PrefixAgent)}, json.RawMessage(`{}`)
+		h, err := authn.StepUpRequestHash(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch, err := w.conf.CreateStepUp(w.ctx, w.cliOf(w.ownerID), req, h)
+		if err != nil || ch.Method != m || !ch.ExpiresAt.Equal(w.clock.Now().Add(want)) {
+			t.Errorf("%s: %s, ends at %s, now is %s: %v", m, ch.Method, ch.ExpiresAt, w.clock.Now(), err)
+		}
 	}
 }
 

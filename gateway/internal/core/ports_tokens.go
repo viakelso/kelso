@@ -176,6 +176,7 @@ type TokenResult struct {
 	Session         SessionID
 	AccessEnds      time.Time // when the access ends if nothing more happens; zero for never
 	DPoPNonce       string
+	History         string // only to a managing app: the database's history the answer was read from (37)
 }
 
 // AuthorizeRequest is the authorization request (GET /oauth2/authorize).
@@ -428,7 +429,8 @@ type DeviceAdmin interface {
 	Ended(ctx context.Context, p Principal) ([]EndedAccess, error)
 	// EndSeen says that the user has seen that the accesses of a holder ended.
 	EndSeen(ctx context.Context, p Principal, holder string) error
-	// CreateAgentLogin mints login families for an agent the user registered from the web session.
+	// CreateAgentLogin mints login families for an agent that p registered: the user's web session, or a signed-in CLI of theirs.
+	// The agent then belongs to the user.
 	CreateAgentLogin(ctx context.Context, p Principal, agent AgentID, req AgentLoginRequest) (AgentLogin, error)
 }
 
@@ -485,6 +487,7 @@ type AgentLoginRequest struct {
 	Connections []string      // ids or labels; nil: every connection the user can use
 	TTL         time.Duration // 0: no chosen end
 	UntilEnded  bool          // as KeepUntilEnded
+	Ops         []string      // globs of the ops the agent may call; nil: all
 	Scopes      []string      // nil: the default agent scopes within the user's roles
 	Resources   []string      // "api", "mcp"; nil: both
 	StepUp      *StepUpAssertion

@@ -211,8 +211,14 @@ For a [broker pool](37-managed-workspaces.md#broker-pool), into which no gateway
 
 - **If its disk is lost, so are the credentials.** The people concerned connect their accounts again, in stores made anew
   on the operator's order. The gateway keeps which sign-ins were destroyed, so no number comes back.
+- **A warning that a pool has not confirmed that it destroyed credentials** names the workspace and how many. The orders are an hour
+  old or more, and the credentials may still be readable in the pool. Look at `kelso-broker pool status` on its host.
+- **A store that its pool doesn't have.** The gateway ordered it removed, and the pool has no record of it: its files are older than the
+  store, or were replaced. `kelso-gateway admin broker-pools stores` shows it. Look first for a newer copy of the pool's files.
+  If there is none, `kelso-gateway admin broker-pools settle --workspace ID --yes` takes this one store for gone. The pool and its
+  other stores go on.
 - **Never run a copy of the whole pool.** It has the same identity. The gateway then admits only the one that connected
-  last. But the copy has the credentials too and can use them at the services. Revoke
+  last, ends the tunnels of the other within minutes, and counts nothing that the other says it destroyed. But the copy has the credentials too and can use them at the services. Revoke
   the pool then (`kelso-gateway admin broker-pools revoke`), and have the accounts connected again.
 
 Also planned: after a restore, the [marks of ended authorizations](40-oauth-app-use.md#when-an-authorization-ends) are
@@ -519,7 +525,7 @@ expires meanwhile, and what brings it back:
 | What | Lives for | Afterwards |
 |---|---|---|
 | The certificate of a broker, of a [broker pool](37-managed-workspaces.md#pool-and-gateway) and of its stores | 24 hours | [renews itself](06-broker-protocol-and-grants.md#registration) when the broker is back |
-| The grant key, with which the gateway signs what a broker may do | 30 days, then 7 more beside its successor | changes on time, or at the start after a pause, and [the broker follows every change](06-broker-protocol-and-grants.md#gateway-keys) by itself, also when it was away alone. Only if a key was revoked meanwhile, or changed under a gateway from before this rule, does it connect but refuse every call (`unknown_kid`). Then stop the broker and run a new join command from the admin on its host with `--rejoin` added: it keeps its connections and credentials. Don't revoke it. A pool's store has [no such way back yet](37-managed-workspaces.md#pool-and-gateway) |
+| The grant key, with which the gateway signs what a broker may do | 30 days, then 7 more beside its successor | changes on time, or at the start after a pause, and [the broker follows every change](06-broker-protocol-and-grants.md#gateway-keys) by itself, also when it was away alone. Only if a key was revoked meanwhile, or changed under a gateway from before this rule, does it connect but refuse every call (`unknown_kid`). Then stop the broker and run a new join command from the admin on its host with `--rejoin` added: it keeps its connections and credentials. Don't revoke it. For the stores of a pool, run `kelso-broker pool repin --grant-keys` on the pool's host instead |
 | The gateway's identity binding | 7 days | signed again before the gateway serves |
 | The gateway's own TLS certificate | your certificate's life; 397 days for one the installer made | nothing renews it while kelso is off. Renew yours, or run the installer again ([deploy/README.md](../../deploy/README.md)). A broker that joined with `--binding-only` connects also with an expired one, browsers don't |
 | The workspace's broker CA | 10 years | every broker joins again, stopped; no command replaces the CA yet |

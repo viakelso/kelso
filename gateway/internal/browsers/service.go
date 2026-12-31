@@ -5,8 +5,9 @@
 // database before anybody hears of it. So two gateways, a restart or a lost message can't give a profile to two sessions.
 //
 // Not here yet: no provider has an adapter, and nothing calls Round, Address, SayEnded or Restored.
-// Hosts can't enrol, so nothing serves Connect; people can't watch or take over, so a viewer's renewal is
-// always refused; and revoking access ends a session at its next renewal, not at once.
+// Hosts enrol with the hub (tunnelhub/hosts.go) and Connect serves them, but no person can make a host's token yet.
+// People can't watch or take over, so a viewer's renewal is always refused; and revoking access ends a session at its
+// next renewal, not at once.
 package browsers
 
 import (
@@ -16,6 +17,9 @@ import (
 	"sync"
 	"time"
 
+	"connectrpc.com/connect"
+
+	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -104,6 +108,8 @@ type Config struct {
 	// Host is the browser host at the other end of a connection, from its certificate and never from what it says. Without
 	// it no host is let in.
 	Host func(ctx context.Context) (string, error)
+	// Renew renews the certificate of the host at the other end, which it checks itself. Nil: nobody renews.
+	Renew func(context.Context, *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResult], error)
 }
 
 // Service implements core.InternalOp for kelso.browser.open@1 and the gateway's side of the link to browser hosts.

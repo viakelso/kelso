@@ -22,7 +22,7 @@ type members map[string]any
 // stays is the table of 12 What stays. A member may be added; one that is removed was already written in the clear.
 var stays = members{
 	// Every entry, with the members Append writes itself (reserved).
-	"connection": isID, "connector": isWord, "consumer": isWord,
+	"connection": isID, "connector": isWord, "consumer": isWord, "use": isWord, "way": isWord,
 	// Who.
 	"chain":   members{"root": isID, "leaf": isID, "hash": isHex},
 	"access":  isID,

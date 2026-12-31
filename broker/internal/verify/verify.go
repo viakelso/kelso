@@ -571,7 +571,7 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 			return mismatch
 		}
 		slot := slotOf(hr.GetCredentialSlot())
-		if slot != slotOf(g.Act.Slot) || slot == brokerlocal.SlotApp || !slices.Contains(ck.rec.Slots, slot) {
+		if slot != slotOf(g.Act.Slot) || brokerlocal.IsAppSlot(slot) || !slices.Contains(ck.rec.Slots, slot) {
 			return mismatch
 		}
 		upload := g.Act.Xfer == grant.XferUpload // upload.go: the body streams; rh covers the upload digest
@@ -621,7 +621,7 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 		// The OAuth app's client secret is used by the broker only, for the code exchange and refresh, never as a
 		// bearer credential: over the tunnel it can be set (put, rotate, sealed to this broker) but no action reads,
 		// probes or signs in with it (06 OAuth apps).
-		if slot == brokerlocal.SlotApp && c.GetOp() != state.OpPut && c.GetOp() != state.OpRotate {
+		if brokerlocal.IsAppSlot(slot) && c.GetOp() != state.OpPut && c.GetOp() != state.OpRotate {
 			return refusedCode(7, grant.RefusalLocalOnly)
 		}
 		// A connection the local operator made wider than the creation cap gets its first account locally: over the
@@ -684,11 +684,35 @@ func (e *Executor) widerThanCap(ck *checked) bool {
 	return brokerlocal.WiderThanCap(st.CreationCap, ck.rec.Ceiling, most) // file fields count only when files are on
 }
 
+// providerRule refuses a request on a way that a rule of the service keeps such calls off (09 A provider's rule), by the
+// broker's own manifest and clock. A grant that says nothing of its use counts as an agent's. An action on a stored credential
+// is no request of a caller to the service: a rule never keeps one from being destroyed.
+func (e *Executor) providerRule(ck *checked) *refusal {
+	way := manifest.WayAPI
+	switch ck.g.Act.K {
+	case grant.ActionHTTP, grant.ActionMail:
+	case grant.ActionMCP:
+		way = manifest.WayTool
+	default:
+		return nil
+	}
+	if ck.m == nil {
+		return nil
+	}
+	if err := state.ProviderRule(ck.m.Manifest, ck.g.Act.Use, way, e.c.Now()); err != nil {
+		return &refusal{step: 8, code: state.Code(err), detail: state.ReasonOf(err)}
+	}
+	return nil
+}
+
 // matchRoute is step 8 for http actions: the manifest, not the gateway, says which route this is and how it is
 // classified. A raw request may not carry a "_method" override (09 Raw HTTP) or a compressed body the broker can't
 // look into: some stacks take "_method" as the real method, so a request classified as a read could run a write.
 func (e *Executor) matchRoute(req *brokerv1.ExecRequest, body []byte, ck *checked) *refusal {
 	hr := req.GetHttp()
+	if r := e.providerRule(ck); r != nil {
+		return r
+	}
 	if req.GetMail() != nil {
 		return e.matchMailRoute(body, ck) // mail.go
 	}
@@ -749,8 +773,8 @@ func (e *Executor) matchRoute(req *brokerv1.ExecRequest, body []byte, ck *checke
 		}
 		// A raw request on an op's route runs only where the ceiling's ops cover one of the ops it matches, as the
 		// typed op would: ops ["atlassian.jira.*"] keeps Confluence's op routes closed on the raw tier too.
-		// A request no op route matches is the raw tier's alone.
-		if class.By == manifest.ByOp && !slices.ContainsFunc(class.Ops, func(op string) bool {
+		// A route that names the reads it returns needs all of those. A request no op route matches is the raw tier's alone.
+		if class.By == manifest.ByOp && !class.RawAllowed(func(op string) bool {
 			return brokerlocal.OpsAllow(ck.rec.Ceiling.Ops, op)
 		}) {
 			return refusedCode(8, grant.RefusalCeilingDenied)
@@ -965,7 +989,7 @@ func (e *Executor) executeHTTP(ctx context.Context, hr *brokerv1.HttpRequest, bo
 		case !sent && (code == grant.RefusalFenceViolation || code == grant.RefusalSSRFBlocked || code == grant.RefusalConflict ||
 			code == grant.RefusalOAuthRefreshRejected || code == grant.RefusalOAuthClientRejected ||
 			code == grant.RefusalCredentialMissing || code == grant.RefusalCredentialMoved || code == grant.RefusalUseNotPermitted ||
-			code == grant.RefusalStoreUnavailable):
+			code == grant.RefusalProviderRule || code == grant.RefusalStoreUnavailable):
 			// Only while nothing was sent: the gateway tells the caller so for these codes (06 Which refusals sent nothing).
 			// Where the service refused to renew the OAuth credential, or the slot holds none for this server, only a new
 			// sign-in or credential fixes it, so the gateway's health says so.

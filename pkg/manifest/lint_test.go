@@ -125,6 +125,12 @@ func TestLintRules(t *testing.T) {
 		{"rate_share", func(m *Manifest) { m.RateShare, m.RateGroups = &RateShare{By: RateShareAccount}, nil }},
 		{"op_background_write", func(m *Manifest) { op(m, "github.issue.comment.create").Background = true }},
 		{"op_long_read", func(m *Manifest) { op(m, "github.issue.get").LongRead = true }},
+		{"op_raw_reads", func(m *Manifest) { longList(m, nil) }},
+		{"op_raw_reads", func(m *Manifest) { longList(m, []string{"github.issue.comment.create"}) }}, // not covered
+		{"op_raw_reads", func(m *Manifest) {
+			longList(m, []string{"github.issue.get"}).Covers = []string{"github.issue.get", "github.issue.list"}
+		}}, // one that no route returns
+		{"op_raw_reads", func(m *Manifest) { op(m, "github.issue.get").Routes[0].RawReads = []string{"github.repo.get"} }}, // no long read
 		{"op_long_read_account", func(m *Manifest) {
 			o := op(m, "github.issue.get")
 			o.Background, o.LongRead, m.Account = true, true, nil
@@ -423,6 +429,27 @@ func TestPathAuthPredicates(t *testing.T) {
 	for _, bad := range []string{"", "a/b", "a?b", "a#b", "%2e", ".", "..", "a b", "a\n", "ä", "a.b", "a\x00"} {
 		if PathSecretOK([]byte(bad)) {
 			t.Errorf("secret %q accepted", bad)
+		}
+	}
+}
+
+// longList makes github.repo.get a long read that covers github.issue.get, with rawReads on its routes.
+func longList(m *Manifest, rawReads []string) *Op {
+	o := &m.Ops[slices.IndexFunc(m.Ops, func(o Op) bool { return o.ID == "github.repo.get" })]
+	o.Background, o.LongRead, o.Covers = true, true, []string{"github.issue.get"}
+	for i := range o.Routes {
+		o.Routes[i].RawReads = rawReads
+	}
+	return o
+}
+
+// A long read whose routes name what they return passes.
+func TestLintRawReads(t *testing.T) {
+	m := load(t, "github")
+	longList(&m, []string{"github.issue.get"})
+	for _, f := range Lint(m) {
+		if f.Code == "op_raw_reads" {
+			t.Errorf("%+v", f)
 		}
 	}
 }

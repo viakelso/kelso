@@ -21,6 +21,28 @@ var latinLookalike = map[rune]rune{
 	'օ': 'o', 'ս': 'u', 'ց': 'g', 'հ': 'h', 'ո': 'n', 'ա': 'w',
 }
 
+// The letters of latinLookalike all lie in [lookalikeMin, lookalikeMax]; lookalike is the map as a table over them
+// (0: none), since every word of a text in such a script is checked.
+const (
+	lookalikeMin = 0x0370
+	lookalikeMax = 0x058f
+)
+
+var lookalike = func() (t [lookalikeMax - lookalikeMin + 1]byte) {
+	for r, l := range latinLookalike {
+		t[r-lookalikeMin] = byte(l)
+	}
+	return t
+}()
+
+func lookalikeOf(r rune) (byte, bool) {
+	if r < lookalikeMin || r > lookalikeMax {
+		return 0, false
+	}
+	l := lookalike[r-lookalikeMin]
+	return l, l != 0
+}
+
 // Lookalike returns the Latin letter r imitates, if any.
 func Lookalike(r rune) (rune, bool) {
 	l, ok := latinLookalike[r]
@@ -51,7 +73,7 @@ func foldMixed(m *mapped, f *Flags) *mapped {
 			}
 			if r < 0x80 && unicode.IsLetter(r) {
 				latin = true
-			} else if _, ok := latinLookalike[r]; ok {
+			} else if _, ok := lookalikeOf(r); ok {
 				look = true
 			}
 			j += s
@@ -64,8 +86,8 @@ func foldMixed(m *mapped, f *Flags) *mapped {
 		f.MixedScript++
 		for k := i; k < j; {
 			r, s := utf8.DecodeRune(b[k:])
-			if l, ok := latinLookalike[r]; ok {
-				out.emit([]byte(string(l)), m, k, k+s)
+			if l, ok := lookalikeOf(r); ok {
+				out.emit([]byte{l}, m, k, k+s)
 			} else {
 				out.copyRange(m, k, k+s)
 			}
@@ -80,8 +102,12 @@ func wordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 func hasLookalike(b []byte) bool {
 	for i := 0; i < len(b); {
+		if b[i] < utf8.RuneSelf {
+			i++
+			continue
+		}
 		r, s := utf8.DecodeRune(b[i:])
-		if _, ok := latinLookalike[r]; ok {
+		if _, ok := lookalikeOf(r); ok {
 			return true
 		}
 		i += s

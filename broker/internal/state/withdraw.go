@@ -79,7 +79,7 @@ func slotsOf(tx *store.Tx, r brokerlocal.ConnectionRecord) []string {
 		out = append(out, m.Slot)
 	}
 	slices.Sort(out)
-	return slices.DeleteFunc(slices.Compact(out), func(slot string) bool { return slot == brokerlocal.SlotApp })
+	return slices.DeleteFunc(slices.Compact(out), brokerlocal.IsAppSlot)
 }
 
 // Withdrawal is what WithdrawConsent did.

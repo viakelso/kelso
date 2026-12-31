@@ -36,6 +36,7 @@ func TestIdempotencyOutcome(t *testing.T) {
 		{"broker unavailable after a request was sent", &kelso.Error{Code: problem.BrokerUnavailable, Call: "call_1",
 			Sent: true}, true},
 		{"unknown outcome", &kelso.Error{Code: problem.UnknownOutcome, Call: "call_1"}, true},
+		{"a result that can't be rendered", unrendered("call_1", errors.New("boom")), true},
 		{"an approval's call", &kelso.Error{Code: problem.ApprovalClosed, Approval: "apr_1"}, true},
 	} {
 		o, keep := outcomeOf(nil, c.err)

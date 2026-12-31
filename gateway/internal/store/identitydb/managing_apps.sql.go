@@ -86,6 +86,25 @@ func (q *Queries) GetManagingAppForUpdate(ctx context.Context, id string) (Manag
 	return i, err
 }
 
+const getManagingAppStanding = `-- name: GetManagingAppStanding :one
+SELECT a.status, kelso_history()::text AS history FROM managing_apps a
+JOIN managing_app_keys k ON k.app_id = a.id AND k.kid = $1 AND k.key_set = 'manage' AND k.retired_at IS NULL
+WHERE a.id = $2
+`
+
+type GetManagingAppStandingRow struct {
+	Status  string
+	History string
+}
+
+// What the live check for the management routes needs, of one moment. No row: the app has no such working manage key.
+func (q *Queries) GetManagingAppStanding(ctx context.Context, kid string, iD string) (GetManagingAppStandingRow, error) {
+	row := q.db.QueryRow(ctx, getManagingAppStanding, kid, iD)
+	var i GetManagingAppStandingRow
+	err := row.Scan(&i.Status, &i.History)
+	return i, err
+}
+
 const insertManagingApp = `-- name: InsertManagingApp :exec
 
 INSERT INTO managing_apps (id, name, status, automation, mint_taint_floor, steering, scopes, connectors, operations,

@@ -223,12 +223,12 @@ func (m *Manager) begin(ctx context.Context, con, slot string, scopes []string, 
 		return Begun{}, refusal(grant.RefusalFenceViolation, "this connection's fence has no such sign-in: it is for another "+
 			"host, or the connection needs a refresh")
 	}
-	clientID, ok, err := m.appClientID(rec)
+	clientID, ok, err := m.appClientID(rec, slot)
 	if err != nil {
 		return Begun{}, err
 	}
 	if !ok {
-		return Begun{}, refusal(grant.RefusalChangeRequired, "no OAuth app in the app slot; set it on the broker host")
+		return Begun{}, refusal(grant.RefusalChangeRequired, "no OAuth app in the "+rec.AppSlot(slot)+" slot; set it on the broker host")
 	}
 	if len(scopes) == 0 {
 		scopes = slices.Clone(o.Scopes)
@@ -242,7 +242,7 @@ func (m *Manager) begin(ctx context.Context, con, slot string, scopes []string, 
 	if err != nil {
 		return Begun{}, refusal(grant.RefusalRequestMismatch, "manifest authorize url")
 	}
-	st := m.c.BrokerID + "." + con + "." + random(16)
+	st := m.c.BrokerID + "." + con + "." + stateSlot(slot) + random(16)
 	verifier := random(32)
 	sum := sha256.Sum256([]byte(verifier))
 	q, err := url.ParseQuery(au.RawQuery)
@@ -425,7 +425,7 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 		return state.Committed{}, refusal(grantCode(err), "")
 	}
 	if p.client == nil || p.client.App {
-		if id, ok, err := m.appClientID(p.rec); err == nil && ok && id != p.clientID {
+		if id, ok, err := m.appClientID(p.rec, slot); err == nil && ok && id != p.clientID {
 			// The person was asked about another client, and the code is that one's.
 			return state.Committed{}, refusal(grant.RefusalRequestMismatch, "the connection's OAuth app changed since the sign-in began: start again")
 		}
@@ -454,7 +454,7 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 	if !state.SameDestination(p.rec, rec) {
 		return state.Committed{}, refusal(grant.RefusalRequestMismatch, "the connection changed since the sign-in began: start again")
 	}
-	a, err := m.app(ctx, rec)
+	a, err := m.app(ctx, rec, slot)
 	if err != nil {
 		return state.Committed{}, err
 	}
@@ -607,12 +607,12 @@ func (m *Manager) lookup(con, slot string) (brokerlocal.ConnectionRecord, *state
 	return rec, mf, o, nil
 }
 
-// appClientID returns the client id of the connection's app slot, without opening the secret. It refuses an app whose
+// appClientID returns the client id for a sign-in into slot, without opening the secret. It refuses an app whose
 // secret the exchange couldn't use (app), before the person is sent anywhere.
-func (m *Manager) appClientID(rec brokerlocal.ConnectionRecord) (string, bool, error) {
+func (m *Manager) appClientID(rec brokerlocal.ConnectionRecord, slot string) (string, bool, error) {
 	var app store.CredentialMeta
 	_ = m.c.State.Store().View(func(tx *store.Tx) error {
-		if meta, ok, err := tx.CredentialMeta(rec.ID, brokerlocal.SlotApp); err == nil && ok && meta.Kind == store.KindApp {
+		if meta, ok, err := tx.CredentialMeta(rec.ID, rec.AppSlot(slot)); err == nil && ok && meta.Kind == store.KindApp {
 			app = meta
 		}
 		return nil
@@ -631,17 +631,17 @@ func appServers(rec brokerlocal.ConnectionRecord, app store.CredentialMeta) erro
 	return nil
 }
 
-// app opens the connection's app credential. Only a confidential client (with a secret) is accepted.
-func (m *Manager) app(ctx context.Context, rec brokerlocal.ConnectionRecord) (app, error) {
-	c, err := m.c.State.Store().Credential(ctx, rec.ID, brokerlocal.SlotApp)
+// app opens the app credential for the sign-in in slot. Only a confidential client (with a secret) is accepted.
+func (m *Manager) app(ctx context.Context, rec brokerlocal.ConnectionRecord, slot string) (app, error) {
+	c, err := m.c.State.Store().Credential(ctx, rec.ID, rec.AppSlot(slot))
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return app{}, refusal(grant.RefusalChangeRequired, "no OAuth app in the app slot")
+		return app{}, refusal(grant.RefusalChangeRequired, "no OAuth app in the "+rec.AppSlot(slot)+" slot")
 	case err != nil:
 		return app{}, refusal(grant.RefusalStoreUnavailable, "")
 	case c.Kind != store.KindApp || c.ClientID == "" || c.Secret.Empty():
 		c.Secret.Clear()
-		return app{}, refusal(grant.RefusalChangeRequired, "the app slot holds no confidential client")
+		return app{}, refusal(grant.RefusalChangeRequired, "the "+rec.AppSlot(slot)+" slot holds no confidential client")
 	}
 	if err := appServers(rec, c.Meta()); err != nil {
 		c.Secret.Clear()

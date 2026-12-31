@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
@@ -169,7 +170,7 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte, op, id string) (out []b
 			c.addGrant(gid)
 			return nil, false, kelso.Wrap(problem.UnknownOutcome, err, "broker timeout")
 		}
-		c.unexecuted(true, nil, nil, nil)
+		c.unexecuted(true, nil, gid, nil)
 		return nil, true, err
 	}
 	c.addGrant(gid)
@@ -186,7 +187,7 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte, op, id string) (out []b
 	case brokerv1.ExecResult_REFUSED:
 		return nil, false, mcpRefusal(r)
 	case brokerv1.ExecResult_FAILED:
-		return nil, false, &kelso.Error{Code: problem.Transient, Detail: "broker: request failed", Refusal: r.GetRefusal()}
+		return nil, false, requestFailed(r)
 	default:
 		return nil, false, &kelso.Error{Code: problem.UnknownOutcome, Detail: "broker", Refusal: r.GetRefusal()}
 	}
@@ -195,6 +196,16 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte, op, id string) (out []b
 		return nil, false, kelso.New(problem.UnknownOutcome, "no mcp result")
 	}
 	return m.GetResult(), false, nil
+}
+
+// requestFailed is the error of a request that failed at the service: its limit when the broker says how long to wait, which
+// is an MCP server's 429 (an API's reaches op code as an answer).
+func requestFailed(r *brokerv1.ExecResult) error {
+	if ms := r.GetRetryAfterMs(); ms > 0 {
+		return &kelso.Error{Code: problem.RateLimited, Detail: "the service's MCP server takes no more requests for now", Refusal: r.GetRefusal(),
+			RetryAfter: time.Duration(ms) * time.Millisecond}
+	}
+	return &kelso.Error{Code: problem.Transient, Detail: "broker: request failed", Refusal: r.GetRefusal()}
 }
 
 // mcpRefusal is refusalOf for a session with an MCP server: a credential_moved can come after its first request, so its text

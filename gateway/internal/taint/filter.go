@@ -223,8 +223,8 @@ func (f *Filter) rand() io.Reader {
 	return rand.Reader
 }
 
-// items returns the item references of a result, at the JSON pointer of each item. An item without a usable id, whose
-// id screening changed, or whose identity is scoped by an argument the call's partitions don't name, gets none:
+// items returns the item references of a result, at the JSON pointer of each item. An item without a usable id or type,
+// whose id or type screening changed, or whose identity is scoped by an argument the call's partitions don't name, gets none:
 // nothing can name it in kelso_taint_from, which fails safe. An item's version comes with it when the op declares one and screening
 // left it as the service gave it: a version a data rule touched isn't repeated outside the item.
 func (f *Filter) items(ctx context.Context, wsp core.WorkspaceID, conn screen.Connection, op screen.Op, root any,
@@ -247,6 +247,10 @@ func (f *Filter) items(ctx context.Context, wsp core.WorkspaceID, conn screen.Co
 	if err != nil || len(shown) != len(itemIDs) {
 		return nil
 	}
+	types, ok := itemTypes(id, output, screened)
+	if !ok {
+		return nil
+	}
 	versions := itemVersions(id, output, screened)
 	_, isList := pointerValue(root, id.List).([]any)
 	var refs []screen.ItemRef
@@ -254,7 +258,13 @@ func (f *Filter) items(ctx context.Context, wsp core.WorkspaceID, conn screen.Co
 		if raw == "" || shown[i] != raw {
 			continue
 		}
-		ref, err := eventref.ItemRef(eventref.Item{Connection: conn.ID, Type: id.Type, ID: manifest.ItemKey(scope, raw)})
+		typ := id.Type
+		if types != nil {
+			if typ = types[i]; typ == "" {
+				continue
+			}
+		}
+		ref, err := eventref.ItemRef(eventref.Item{Connection: conn.ID, Type: typ, ID: manifest.ItemKey(scope, raw)})
 		if err != nil {
 			continue
 		}
@@ -269,6 +279,29 @@ func (f *Filter) items(ctx context.Context, wsp core.WorkspaceID, conn screen.Co
 		refs = append(refs, it)
 	}
 	return refs
+}
+
+// itemTypes returns the types of an output's items for an op whose items name their own, "" for one without a usable type
+// or whose type the screened output doesn't show unchanged; nil when all have the op's.
+func itemTypes(id *manifest.ItemIdentity, output, screened []byte) ([]string, bool) {
+	if id.TypeAt == "" {
+		return nil, true
+	}
+	types, err := manifest.ItemIDs(output, id.List, id.TypeAt)
+	if err != nil {
+		return nil, false
+	}
+	shown, err := manifest.ItemIDs(screened, id.List, id.TypeAt)
+	if err != nil || len(shown) != len(types) {
+		return nil, false
+	}
+	for i, t := range types {
+		if t != shown[i] {
+			t = ""
+		}
+		types[i] = id.TypeOf(t)
+	}
+	return types, true
 }
 
 // itemVersions returns the versions of an output's items, "" for one without a version or whose version the

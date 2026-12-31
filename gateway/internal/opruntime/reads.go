@@ -888,7 +888,9 @@ func (rd *reader) send(ctx context.Context, ro manifest.Op, p *kit.Prepared, tar
 		Chain: chain,
 		Dec:   grant.Decision{Out: string(core.OutcomeAllow), PV: make([]byte, 32), Rules: []string{"kelso.read." + rd.purpose}},
 	}
-	g.Act.Consumer = core.GrantConsumer(cfg.Router, rd.p, wsp, brk)
+	if err := rd.rt.name(&g.Act, rd.m, rd.p, wsp, brk); err != nil {
+		return fail(err)
+	}
 	signed, err := grant.Sign(ctx, signer, g)
 	if err != nil {
 		return nil, rd.notSigned(ro, err)
@@ -942,7 +944,7 @@ func (rd *reader) send(ctx context.Context, ro manifest.Op, p *kit.Prepared, tar
 				err = readRouteRefused(manifest.OpRef(ro), rd.m, res.Manifests)
 			}
 		case brokerv1.ExecResult_FAILED:
-			out.status, err = "failed", &kelso.Error{Code: problem.Transient, Detail: "broker: request failed", Refusal: r.GetRefusal()}
+			out.status, err = "failed", requestFailed(r)
 		default:
 			out.status, err = "unknown", &kelso.Error{Code: problem.UnknownOutcome, Detail: "broker", Refusal: r.GetRefusal()}
 		}

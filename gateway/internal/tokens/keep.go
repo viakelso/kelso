@@ -40,6 +40,9 @@ func (s *Service) KeepAccess(ctx context.Context, p core.Principal, holder strin
 			end = ends[holder]
 			return err
 		})
+		if store.IsDeadlock(err) {
+			continue
+		}
 		var behind *locatorsBehind
 		if !errors.As(err, &behind) {
 			return end, asKelso(err)
@@ -247,6 +250,8 @@ func (s *Service) NearEnds(ctx context.Context, wsp ids.WorkspaceID, user core.U
 
 // ToldEnds records that the person was told of ends (notify.Accesses).
 func (s *Service) ToldEnds(ctx context.Context, wsp ids.WorkspaceID, ends []core.NearEnd) error {
+	// In the order in which whatever else changes several accesses locks them (RevokeTokenFamilyTree).
+	ends = slices.SortedFunc(slices.Values(ends), func(a, b core.NearEnd) int { return cmp.Compare(a.Family, b.Family) })
 	return asKelso(s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		for _, e := range ends {
 			if err := q.ToldAccessEnd(ctx, e.End.At.Unix(), string(wsp), string(e.Family)); err != nil {

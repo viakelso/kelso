@@ -78,6 +78,7 @@ func (s *Server) idempotent(ctx context.Context, p core.Principal, key string, r
 		return nil, err
 	}
 	keys, scope := s.cfg.Idempotency, idempotency.Scope(p)
+	info(ctx).handed = true
 	prior, err := keys.Begin(ctx, p.Workspace, scope, key, h)
 	if err != nil {
 		// The key may belong to a request that is running or was sent: this one ran nothing, but no can't be said of

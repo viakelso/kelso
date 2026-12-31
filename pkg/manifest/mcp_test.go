@@ -196,6 +196,49 @@ func TestMCPSlotsAndPins(t *testing.T) {
 	}
 }
 
+// TestLintMCPOwnClient: a sign-in with a client of its own is shared by all servers, has the slots for its client and its
+// credential, and is refused where nothing could check whose it is.
+func TestLintMCPOwnClient(t *testing.T) {
+	const probe = "https://api.github.com/user"
+	own := func(m *Manifest) {
+		one := m.MCP[0]
+		one.ID, one.Client = "mail", MCPClientOwn
+		two := one
+		two.ID = "files"
+		m.MCP, m.Patterns = MCPServers{one, two}, nil
+		m.Account.Probe, m.Account.Alt = Probe{Method: "GET", URL: probe}, nil
+		m.Fence["mcp"] = []string{one.URL, probe}
+	}
+	m := withMCP(t)
+	own(&m)
+	if fs := Lint(m); len(fs) != 0 {
+		t.Fatalf("clean: %v", fs)
+	}
+	if s := Slots(m); !slices.Contains(s, "mcp") || !slices.Contains(s, "mcp_app") {
+		t.Errorf("slots %v", s)
+	}
+	if !PinChecked(m, "mcp") || PinChecked(m, "mcp_app") {
+		t.Error("the account of the sign-in is checked, and the client has none")
+	}
+	for name, mod := range map[string]func(*Manifest){
+		"only one server says so":     func(m *Manifest) { m.MCP[1].Client = "" },
+		"no slot for the sign-in":     func(m *Manifest) { delete(m.Fence, "mcp") },
+		"a slot of the server's own":  func(m *Manifest) { m.MCP[0].Slot = "mcp" },
+		"scopes of the server":        func(m *Manifest) { m.MCP[0].Scopes = []string{"read"} },
+		"the probe outside its fence": func(m *Manifest) { m.Fence["mcp"] = m.Fence["mcp"][:1] },
+		"a probe by path":             func(m *Manifest) { m.Account.Probe = Probe{Method: "GET", Path: "/user"} },
+		"no probe":                    func(m *Manifest) { m.Account = nil },
+		"a fence for the client":      func(m *Manifest) { m.Fence["mcp_app"] = []string{probe} },
+	} {
+		m := withMCP(t)
+		own(&m)
+		mod(&m)
+		if fs := Lint(m); len(fs) == 0 {
+			t.Errorf("%s: no finding", name)
+		}
+	}
+}
+
 // TestLintMCPSignInClient: a server whose authorization server registers no clients signs in with the connection's
 // app client (mcp.client app), asks for the manifest's scopes by default (mcp.scopes), and may speak as a person
 // whatever the connection's account is (mcp.actor person). Each needs the sign-in slot, and app needs an OAuth

@@ -111,6 +111,8 @@ WHERE workspace_id = @workspace_id AND id = @id AND revoked_at IS NULL;
 
 -- name: RevokeTokenFamilyTree :many
 -- Revokes a family and every descendant that isn't revoked yet (05 Act chains, rule 3) and returns their ids.
+-- Whatever locks or changes several families takes them by depth and then id, so parents before children: two that meet would else
+-- wait for each other, Postgres would end one, and a stop that is ended leaves the access alive.
 WITH RECURSIVE tree AS (
   SELECT f.id, 0 AS hop FROM token_families f WHERE f.workspace_id = @workspace_id AND f.id = @id
   UNION ALL
@@ -118,9 +120,14 @@ WITH RECURSIVE tree AS (
   FROM token_families f
   JOIN tree t ON f.parent_family_id = t.id
   WHERE f.workspace_id = @workspace_id AND t.hop < 16
+), locked AS (
+  SELECT tf.id FROM token_families tf
+  WHERE tf.workspace_id = @workspace_id AND tf.id IN (SELECT tree.id FROM tree) AND tf.revoked_at IS NULL
+  ORDER BY tf.depth, tf.id
+  FOR NO KEY UPDATE
 )
 UPDATE token_families tf SET revoked_at = @revoked_at, revoked_reason = @reason
-WHERE tf.workspace_id = @workspace_id AND tf.id IN (SELECT tree.id FROM tree) AND tf.revoked_at IS NULL
+WHERE tf.workspace_id = @workspace_id AND tf.id IN (SELECT locked.id FROM locked)
 RETURNING tf.id;
 
 -- name: RevokePrincipalFamilyTrees :many
@@ -132,9 +139,14 @@ WITH RECURSIVE tree AS (
   FROM token_families f
   JOIN tree t ON f.parent_family_id = t.id
   WHERE f.workspace_id = @workspace_id AND t.hop < 16
+), locked AS (
+  SELECT tf.id FROM token_families tf
+  WHERE tf.workspace_id = @workspace_id AND tf.id IN (SELECT tree.id FROM tree) AND tf.revoked_at IS NULL
+  ORDER BY tf.depth, tf.id
+  FOR NO KEY UPDATE
 )
 UPDATE token_families tf SET revoked_at = @revoked_at, revoked_reason = @reason
-WHERE tf.workspace_id = @workspace_id AND tf.id IN (SELECT tree.id FROM tree) AND tf.revoked_at IS NULL
+WHERE tf.workspace_id = @workspace_id AND tf.id IN (SELECT locked.id FROM locked)
 RETURNING tf.id;
 
 -- name: ListTokenFamiliesByRoot :many
@@ -242,6 +254,24 @@ SELECT * FROM agents
 WHERE workspace_id = @workspace_id AND parent_id = @parent_id AND status = 'active' AND id > @after
 ORDER BY id
 LIMIT @lim;
+
+-- name: ListAgentsForDevice :many
+-- Those that a device registered, and those with an access of their own, which belong to its person. None of an app.
+SELECT * FROM agents
+WHERE workspace_id = @workspace_id AND (parent_id = @device OR parent_id = owner_user_id AND app_id IS NULL)
+  AND owner_user_id = @owner_user_id AND status = 'active' AND id > @after
+ORDER BY id
+LIMIT @lim;
+
+-- name: AgentToOwner :execrows
+-- The agent gets an access of its own: from now on it belongs to its person, and not to the device that registered it.
+UPDATE agents SET parent_id = owner_user_id
+WHERE workspace_id = @workspace_id AND id = @id AND parent_id = @parent_id AND status = 'active';
+
+-- name: HasOwnAgentNamed :one
+-- Whether a person has another active agent of that name that belongs to them.
+SELECT EXISTS (SELECT 1 FROM agents
+WHERE workspace_id = @workspace_id AND parent_id = @owner_user_id AND app_id IS NULL AND name = @name AND id <> @id AND status = 'active');
 
 -- name: ListAgentsByApp :many
 -- Those that an app registered for one person.
@@ -467,11 +497,11 @@ LIMIT @lim;
 -- name: LockPrincipalFamilies :many
 -- A principal's unrevoked families, locked, as committed: a refresh in flight is waited for and its renewal read.
 -- Families before the principal's row, the order a refresh takes them in (renewed, then touch), so the two can't
--- deadlock; by id, so two sweeps take them in one order.
+-- deadlock; in the order of RevokeTokenFamilyTree.
 SELECT f.id, (kelso_family_end(f, w) > clock_timestamp())::boolean AS live FROM token_families f
 JOIN workspaces w ON w.workspace_id = f.workspace_id
 WHERE f.workspace_id = @workspace_id AND f.principal_id = @principal_id AND f.revoked_at IS NULL
-ORDER BY f.id
+ORDER BY f.depth, f.id
 FOR UPDATE OF f;
 
 -- name: ListEndedAccesses :many
@@ -504,8 +534,12 @@ FOR NO KEY UPDATE OF w;
 -- anew. The sum ends at five years, so that the end can't overflow. Only RecordAlive may follow: until then kelso_pause adds it too.
 UPDATE token_families f SET use_lag_s = least(157680000, f.use_lag_s + extract(epoch FROM kelso_pause(f, w)))::integer
 FROM workspaces w
-WHERE w.workspace_id = @workspace_id AND f.workspace_id = w.workspace_id AND f.counts_for = f.id AND f.revoked_at IS NULL
-  AND kelso_pause(f, w) > interval '0';
+WHERE w.workspace_id = @workspace_id AND f.workspace_id = w.workspace_id AND f.id IN (
+  SELECT a.id FROM token_families a
+  JOIN workspaces aw ON aw.workspace_id = a.workspace_id
+  WHERE a.workspace_id = @workspace_id AND a.counts_for = a.id AND a.revoked_at IS NULL AND kelso_pause(a, aw) > interval '0'
+  ORDER BY a.depth, a.id
+  FOR NO KEY UPDATE OF a);
 
 -- name: LockAlive :exec
 SELECT 1 FROM workspaces WHERE workspace_id = @workspace_id FOR NO KEY UPDATE;
@@ -590,16 +624,28 @@ FOR NO KEY UPDATE OF f;
 
 -- name: LiftIdleLimit :exec
 -- Whether the default limit without use ends these accesses, with what was exchanged from them or lent.
-UPDATE token_families SET idle_lifted = @lifted
-WHERE workspace_id = @workspace_id AND counts_for = ANY(@ids::text[]) AND revoked_at IS NULL;
+UPDATE token_families tf SET idle_lifted = @lifted
+WHERE tf.workspace_id = @workspace_id AND tf.id IN (
+  SELECT f.id FROM token_families f
+  WHERE f.workspace_id = @workspace_id AND f.counts_for = ANY(@ids::text[]) AND f.revoked_at IS NULL
+  ORDER BY f.depth, f.id
+  FOR NO KEY UPDATE);
 
 -- name: LiftChosenEnd :execrows
 -- Takes the end that a person chose off these accesses, and off what was exchanged from them or lent for as long as they last. What
 -- was lent for less keeps its own.
-UPDATE token_families f SET not_after = NULL
-FROM token_families a
-WHERE a.workspace_id = @workspace_id AND a.id = ANY(@ids::text[]) AND f.workspace_id = a.workspace_id AND f.counts_for = a.id
-  AND f.not_after = a.not_after AND f.refreshable AND f.revoked_at IS NULL;
+UPDATE token_families tf SET not_after = NULL
+WHERE tf.workspace_id = @workspace_id AND tf.id IN (
+  SELECT f.id FROM token_families f
+  JOIN token_families a ON a.workspace_id = f.workspace_id AND a.id = f.counts_for
+  WHERE a.workspace_id = @workspace_id AND a.id = ANY(@ids::text[])
+    AND f.not_after = a.not_after AND f.refreshable AND f.revoked_at IS NULL
+  ORDER BY f.depth, f.id
+  FOR NO KEY UPDATE OF f);
+
+-- name: AccessChosenEnd :one
+-- The end that was chosen for an access. Until the transaction ends nobody takes it off.
+SELECT not_after FROM token_families WHERE workspace_id = @workspace_id AND id = @id FOR SHARE;
 
 -- name: ListUnusedRefreshTokens :many
 -- The refresh tokens that a user's accesses of a holder go on with, and what was exchanged from them or lent.

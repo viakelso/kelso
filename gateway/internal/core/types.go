@@ -193,8 +193,8 @@ type Use string
 
 // Uses. What kelso doesn't know is an agent's.
 const (
-	UseAgent        Use = "agent"
-	UseWithoutAgent Use = "without_agent"
+	UseAgent        Use = grant.UseAgent
+	UseWithoutAgent Use = grant.UseWithoutAgent
 )
 
 // Use is the use of p's calls. A person's approval doesn't change it.
@@ -662,6 +662,19 @@ func WithPrincipal(ctx context.Context, p Principal) context.Context {
 func PrincipalFrom(ctx context.Context) (Principal, bool) {
 	p, ok := ctx.Value(principalKey).(Principal)
 	return p, ok
+}
+
+type managingCallerKey struct{}
+
+// WithManagingCaller returns ctx carrying the managing app that calls. It carries no principal.
+func WithManagingCaller(ctx context.Context, c ManagingCaller) context.Context {
+	return context.WithValue(ctx, managingCallerKey{}, c)
+}
+
+// ManagingCallerFrom returns the managing app attached by WithManagingCaller.
+func ManagingCallerFrom(ctx context.Context) (ManagingCaller, bool) {
+	c, ok := ctx.Value(managingCallerKey{}).(ManagingCaller)
+	return c, ok
 }
 
 // RecoveryKey is the gateway's recovery key as the API shows it (ADR-0045): whether its public half is set, its

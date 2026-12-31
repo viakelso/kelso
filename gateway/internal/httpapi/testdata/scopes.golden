@@ -122,6 +122,7 @@ ListIdentities -
 ListIdentityProviders admin:users
 ListInvites admin:users
 ListMCPTools -
+ListManagingAppKeys workspaces:manage
 ListMyApps -
 ListPasskeys -
 ListPolicyVersions admin:policy
@@ -165,6 +166,7 @@ RenameBroker admin:brokers
 RenameConnection admin:connections admin:personal_connections
 RequestContentRelease content:release
 ResumeWatch events:watch
+RetireManagingAppKey workspaces:manage
 RevokeBroker admin:brokers
 RevokeInvite admin:users
 RevokeMyApp -

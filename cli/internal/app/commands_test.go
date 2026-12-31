@@ -663,6 +663,19 @@ func TestCredentialPutSealsToThePinnedBroker(t *testing.T) {
 	if a, err := brokerlocal.DecodeAppCredential(pt); err != nil || a.ClientID != "Iv1.cli" || string(a.Secret) != appSecret {
 		t.Fatalf("app credential: %+v %v", a, err)
 	}
+	// The client of the MCP servers' own sign-in is sealed for its own slot: the broker opens it nowhere else.
+	if r := h.runIn(appSecret, "connections", "credential", "github-org", "--slot", "mcp_app", "--client-id", "Iv1.mcp"); r.code != 0 {
+		t.Fatalf("mcp_app put: %d %s", r.code, r.err)
+	}
+	blob, _ = base64.RawURLEncoding.DecodeString(h.g.Puts[3].Sealed)
+	number, _ = base64.RawURLEncoding.DecodeString(h.g.Puts[3].Number)
+	pt, err = hpke.OpenEntry(b.sealing, number, b.target.Workspace, b.target.Broker, conID, "mcp_app", sealDestination, blob)
+	if err != nil {
+		t.Fatalf("mcp_app blob: %v", err)
+	}
+	if a, err := brokerlocal.DecodeAppCredential(pt); err != nil || a.ClientID != "Iv1.mcp" {
+		t.Fatalf("mcp_app credential: %+v %v", a.ClientID, err)
+	}
 	// The broker's own identity key signs a new sealing key the gateway substituted: the signature is valid, the id
 	// is the same, but the pin refuses it.
 	other, _ := hpke.GenerateKey()
@@ -670,7 +683,7 @@ func TestCredentialPutSealsToThePinnedBroker(t *testing.T) {
 	if r := h.runIn(canary.New("x"), "connections", "credential", "github-org"); r.code != 4 || r.errJSON(t)["code"] != "broker_mismatch" {
 		t.Fatalf("re-signed sealing key: %d %s", r.code, r.err)
 	}
-	if len(h.g.Puts) != 3 {
+	if len(h.g.Puts) != 4 {
 		t.Fatal("sent to a substituted sealing key")
 	}
 }

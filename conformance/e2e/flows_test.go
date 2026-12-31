@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/conformance/fakes"
+	kelso "viakelso.com/kelso/sdk/go"
 )
 
 // TestCoreFlow runs the core path for one person against the real binaries: install, enrol a
@@ -188,7 +189,7 @@ func TestCoreFlow(t *testing.T) {
 		t.Fatalf("re-activating the narrower version %d asked for a passkey:\n%s", narrowed, out)
 	}
 
-	step("agent from the CLI: kelso agent token registers an agent with its own key and a one-hour token for GitHub and Gmail")
+	step("agent from the CLI: kelso agent token --lent registers an agent with its own key and a one-hour token for GitHub and Gmail")
 	ag, _ := cli.newAgent("e2e-agent", "--connections", "github,gmail", "--ttl", "1h", "--resource", "api")
 	w.checkOneHourFamily(b, ag.id)
 	if r := ag.op("slack", "slack.channel.list", nil); r.status < 400 {
@@ -197,6 +198,23 @@ func TestCoreFlow(t *testing.T) {
 	if r := ag.op("github", "github.issue.list", map[string]any{"owner": "kelso-test", "name": "private"}); r.status < 400 {
 		t.Fatalf("a third repository answered %d %s", r.status, r.body)
 	}
+
+	step("agent from the CLI with a login of its own: the person confirms it once, and it isn't lent from the CLI's")
+	ownDir := filepath.Join(w.dir, "agent-own")
+	made, confirmed := cli.runWithStepUp(b, "agent", "token", "e2e-own", "--connections", "github", "--ttl", "48h", "--resource", "api",
+		"--out", ownDir, "--no-browser")
+	if !confirmed {
+		t.Fatalf("a login of its own without a confirmation:\n%s", made)
+	}
+	key, toks := w.readAgentDir(ownDir)
+	own := &agent{w: w, c: w.sdkClientOn(key, kelso.NewMemoryTokenStore(toks))}
+	if r := own.op("github", "github.issue.list", map[string]any{"owner": "kelso-test", "name": "widgets"}); r.status != http.StatusOK {
+		t.Fatalf("the agent with a login of its own: %d %s", r.status, r.body)
+	}
+	if r := own.op("slack", "slack.channel.list", nil); r.status < 400 {
+		t.Fatalf("its login is limited to github, slack answered %d %s", r.status, r.body)
+	}
+	cli.must("", "agent", "remove", "e2e-own")
 
 	step("reads with content filtering: auth mail and OTPs withheld with markers (the google connector's field map)")
 	w.checkGmailFiltered(ag)

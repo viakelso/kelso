@@ -60,6 +60,7 @@ type harness struct {
 	stdinTTY   bool
 	readSecret func(context.Context, string) ([]byte, error) // the terminal's hidden input, when stdinTTY
 	browse     func(u string)                                // the browser: called with every URL the CLI opens
+	stdout     io.Writer                                     // when set, replaces the buffer that a result comes from
 	stdin      io.Reader                                     // when set, replaces runIn's stdin (a terminal the test types into while the command runs)
 	// client, when set, replaces the fake's CA-trusting client (a CLI that doesn't trust the gateway's CA).
 	client *http.Client
@@ -108,6 +109,10 @@ func (h *harness) runIn(stdin string, args ...string) result {
 	var mu sync.Mutex
 	var opened []string
 	env := h.env()
+	var stdout io.Writer = &out
+	if h.stdout != nil {
+		stdout = h.stdout
+	}
 	var in io.Reader = strings.NewReader(stdin)
 	if h.stdin != nil {
 		in = h.stdin
@@ -117,7 +122,7 @@ func (h *harness) runIn(stdin string, args ...string) result {
 		sleep, now = h.clock.Sleep, h.clock.Now
 	}
 	code := Run(context.Background(), Env{
-		Args: args, Stdin: in, Stdout: &out, Stderr: &errb,
+		Args: args, Stdin: in, Stdout: stdout, Stderr: &errb,
 		StdoutTTY: h.tty, StdinTTY: h.stdinTTY, ReadSecret: h.readSecret,
 		Getenv:     func(k string) string { return env[k] },
 		HTTPClient: h.httpClient(),

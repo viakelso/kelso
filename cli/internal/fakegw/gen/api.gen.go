@@ -2185,6 +2185,7 @@ const (
 	ErrorCodePolicyDenied               ErrorCode = "policy_denied"
 	ErrorCodeProfileAmbiguous           ErrorCode = "profile_ambiguous"
 	ErrorCodeProfileNotAllowed          ErrorCode = "profile_not_allowed"
+	ErrorCodeProviderRule               ErrorCode = "provider_rule"
 	ErrorCodeProviderSecretMissing      ErrorCode = "provider_secret_missing"
 	ErrorCodeRateLimited                ErrorCode = "rate_limited"
 	ErrorCodeReauthRequired             ErrorCode = "reauth_required"
@@ -2363,6 +2364,8 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeProfileAmbiguous:
 		return true
 	case ErrorCodeProfileNotAllowed:
+		return true
+	case ErrorCodeProviderRule:
 		return true
 	case ErrorCodeProviderSecretMissing:
 		return true
@@ -6167,7 +6170,7 @@ type Connection struct {
 	ConnectorVersion *string            `json:"connector_version,omitempty"`
 	CreatedAt        Time               `json:"created_at"`
 
-	// CredentialSlots The connector's credential slots (default for most connectors; app for an OAuth app's client secret, which is set only on the broker host). Absent when the gateway doesn't know the connector's manifest.
+	// CredentialSlots The connector's credential slots (default for most connectors; app for an OAuth app's client secret; mcp_app for that of a second OAuth app, which only the sign-in to the connector's MCP servers uses). Absent when the gateway doesn't know the connector's manifest.
 	CredentialSlots *[]string `json:"credential_slots,omitempty"`
 
 	// Credentials What fills each of the connection's credential slots, as its broker last reported (metadata only, never a secret): a slot not listed is empty. Absent while the broker isn't connected or reports none.
@@ -6213,7 +6216,7 @@ type Connection struct {
 	// ManagementMode How much of the broker the gateway may manage, as the connected broker reports it (set only on its host: kelso-broker manage set; docs/design/27-platforms-and-tenancy.md, docs/adr/0039-broker-management-modes.md). remote: the gateway creates connections and sets credentials; confirmed: every connection it creates needs an owner's passkey confirmation; local: it may only narrow, disable and re-authorise the account a connection already pins. A mode this gateway doesn't know is shown as local. Absent while the broker isn't connected.
 	ManagementMode *BrokerManagementMode `json:"management_mode,omitempty"`
 
-	// McpSignInSlot The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"), and the connection has that slot: signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. Absent otherwise.
+	// McpSignInSlot The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"), and the connection has that slot: signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. With a slot mcp_app beside it, the sign-in is one of the connector's own (variant), made with the OAuth app in that slot and with the connection's account. Absent otherwise.
 	McpSignInSlot *string `json:"mcp_sign_in_slot,omitempty"`
 
 	// NoAccess On GET and list - the caller sees this connection as an owner, admin or auditor and can't use it: it is another person's, or shared with members who don't include them. Absent otherwise.
@@ -8729,7 +8732,7 @@ type Problem struct {
 	// Next CLI-side: the exact commands that would fix or continue the call, each an argv array. Built only from the caller's own arguments and kelso-generated references, never from service text, and never naming a wider profile than the one in use. The gateway never sends it.
 	Next *[][]string `json:"next,omitempty"`
 
-	// ReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
+	// ReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, one refused before its Idempotency-Key was looked at or for its DPoP proof, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
 	ReachedService *ProblemReachedService `json:"reached_service,omitempty"`
 
 	// Reason use_not_permitted: why the connection's credential may not be used (40 Where it is decided): not_authorized_for_consumer, scopes_not_agreed, shared_app_outside_product, app_of_another_product, app_not_verified, own_app_not_stated or app_not_authorized. The detail says who can change it. Absent when the gateway doesn't know the reason. Values may be added.
@@ -8750,7 +8753,7 @@ type Problem struct {
 	Type string `json:"type"`
 }
 
-// ProblemReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
+// ProblemReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, one refused before its Idempotency-Key was looked at or for its DPoP proof, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
 type ProblemReachedService string
 
 // Proof defines model for Proof.
@@ -10450,6 +10453,9 @@ type CreateAgentLoginJSONBody struct {
 	// Connections The connections the agent may use, at least one and at most 64, by id or label. Each has to be one the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every connection the user can use.
 	Connections *[]string `json:"connections,omitempty"`
 
+	// Ops The ops the agent may call, by id or glob (github.issue.*). Absent - all that its scopes allow.
+	Ops *[]string `json:"ops,omitempty"`
+
 	// Resources Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both.
 	Resources *[]CreateAgentLoginJSONBodyResources `json:"resources,omitempty"`
 	Scopes    *[]string                            `json:"scopes,omitempty"`
@@ -11882,7 +11888,7 @@ type ServerInterface interface {
 	// CheckConnection Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
 	// (POST /v1/admin/connections/{connection}/check)
 	CheckConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath)
-	// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+	// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 	// (POST /v1/admin/connections/{connection}/credentials)
 	PutConnectionCredential(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params PutConnectionCredentialParams)
 	// DisableConnection Disable a connection (narrowing; sent to the broker). Re-enabling is local at the broker.
@@ -12056,7 +12062,7 @@ type ServerInterface interface {
 	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	// (DELETE /v1/agents/{agent})
 	DeleteAgent(w http.ResponseWriter, r *http.Request, agent string)
-	// CreateAgentLogin Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	// (POST /v1/agents/{agent}/login)
 	CreateAgentLogin(w http.ResponseWriter, r *http.Request, agent string, params CreateAgentLoginParams)
 	// ListApprovals Approvals the caller may see (requested by its chain, or decidable by it).
@@ -12233,6 +12239,12 @@ type ServerInterface interface {
 	// InviteRegisterOptions Start creating an account by invite with its first passkey.
 	// (POST /v1/invites/register/options)
 	InviteRegisterOptions(w http.ResponseWriter, r *http.Request)
+	// ListManagingAppKeys The app's own keys, both sets.
+	// (GET /v1/managing-app/keys)
+	ListManagingAppKeys(w http.ResponseWriter, r *http.Request)
+	// RetireManagingAppKey Retire one of the app's keys for good; only the operator adds keys.
+	// (DELETE /v1/managing-app/keys/{kid})
+	RetireManagingAppKey(w http.ResponseWriter, r *http.Request, kid string)
 	// GetMe The calling principal, its workspace, roles, level and scopes.
 	// (GET /v1/me)
 	GetMe(w http.ResponseWriter, r *http.Request)
@@ -18459,6 +18471,46 @@ func (siw *ServerInterfaceWrapper) InviteRegisterOptions(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// ListManagingAppKeys operation middleware
+func (siw *ServerInterfaceWrapper) ListManagingAppKeys(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListManagingAppKeys(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RetireManagingAppKey operation middleware
+func (siw *ServerInterfaceWrapper) RetireManagingAppKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "kid" -------------
+	var kid string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "kid", r.PathValue("kid"), &kid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RetireManagingAppKey(w, r, kid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetMe operation middleware
 func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request) {
 
@@ -20616,6 +20668,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/connections/{connection}/policy", wrapper.GetPersonalPolicy)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/connections/{connection}/policy", wrapper.PutPersonalPolicy)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/connections/{connection}/policy/follow", wrapper.FollowWorkspacePolicy)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managing-app/keys", wrapper.ListManagingAppKeys)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/managing-app/keys/{kid}", wrapper.RetireManagingAppKey)
 
 	return m
 }
@@ -27499,6 +27553,85 @@ func (response InviteRegisterOptionsdefaultApplicationProblemPlusJSONResponse) V
 	return err
 }
 
+type ListManagingAppKeysRequestObject struct {
+}
+
+type ListManagingAppKeysResponseObject interface {
+	VisitListManagingAppKeysResponse(w http.ResponseWriter) error
+}
+
+type ListManagingAppKeys200JSONResponse struct {
+	Items []ManagingAppKey `json:"items"`
+}
+
+func (response ListManagingAppKeys200JSONResponse) VisitListManagingAppKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListManagingAppKeysdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListManagingAppKeysdefaultApplicationProblemPlusJSONResponse) VisitListManagingAppKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetireManagingAppKeyRequestObject struct {
+	Kid string `json:"kid"`
+}
+
+type RetireManagingAppKeyResponseObject interface {
+	VisitRetireManagingAppKeyResponse(w http.ResponseWriter) error
+}
+
+type RetireManagingAppKey200JSONResponse ManagingAppKey
+
+func (response RetireManagingAppKey200JSONResponse) VisitRetireManagingAppKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetireManagingAppKeydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RetireManagingAppKeydefaultApplicationProblemPlusJSONResponse) VisitRetireManagingAppKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetMeRequestObject struct {
 }
 
@@ -29730,7 +29863,7 @@ type StrictServerInterface interface {
 	// CheckConnection Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
 	// (POST /v1/admin/connections/{connection}/check)
 	CheckConnection(ctx context.Context, request CheckConnectionRequestObject) (CheckConnectionResponseObject, error)
-	// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+	// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 	// (POST /v1/admin/connections/{connection}/credentials)
 	PutConnectionCredential(ctx context.Context, request PutConnectionCredentialRequestObject) (PutConnectionCredentialResponseObject, error)
 	// DisableConnection Disable a connection (narrowing; sent to the broker). Re-enabling is local at the broker.
@@ -29904,7 +30037,7 @@ type StrictServerInterface interface {
 	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	// (DELETE /v1/agents/{agent})
 	DeleteAgent(ctx context.Context, request DeleteAgentRequestObject) (DeleteAgentResponseObject, error)
-	// CreateAgentLogin Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	// (POST /v1/agents/{agent}/login)
 	CreateAgentLogin(ctx context.Context, request CreateAgentLoginRequestObject) (CreateAgentLoginResponseObject, error)
 	// ListApprovals Approvals the caller may see (requested by its chain, or decidable by it).
@@ -30081,6 +30214,12 @@ type StrictServerInterface interface {
 	// InviteRegisterOptions Start creating an account by invite with its first passkey.
 	// (POST /v1/invites/register/options)
 	InviteRegisterOptions(ctx context.Context, request InviteRegisterOptionsRequestObject) (InviteRegisterOptionsResponseObject, error)
+	// ListManagingAppKeys The app's own keys, both sets.
+	// (GET /v1/managing-app/keys)
+	ListManagingAppKeys(ctx context.Context, request ListManagingAppKeysRequestObject) (ListManagingAppKeysResponseObject, error)
+	// RetireManagingAppKey Retire one of the app's keys for good; only the operator adds keys.
+	// (DELETE /v1/managing-app/keys/{kid})
+	RetireManagingAppKey(ctx context.Context, request RetireManagingAppKeyRequestObject) (RetireManagingAppKeyResponseObject, error)
 	// GetMe The calling principal, its workspace, roles, level and scopes.
 	// (GET /v1/me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
@@ -35015,6 +35154,56 @@ func (sh *strictHandler) InviteRegisterOptions(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(InviteRegisterOptionsResponseObject); ok {
 		if err := validResponse.VisitInviteRegisterOptionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListManagingAppKeys operation middleware
+func (sh *strictHandler) ListManagingAppKeys(w http.ResponseWriter, r *http.Request) {
+	var request ListManagingAppKeysRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListManagingAppKeys(ctx, request.(ListManagingAppKeysRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListManagingAppKeys")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListManagingAppKeysResponseObject); ok {
+		if err := validResponse.VisitListManagingAppKeysResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RetireManagingAppKey operation middleware
+func (sh *strictHandler) RetireManagingAppKey(w http.ResponseWriter, r *http.Request, kid string) {
+	var request RetireManagingAppKeyRequestObject
+
+	request.Kid = kid
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RetireManagingAppKey(ctx, request.(RetireManagingAppKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RetireManagingAppKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RetireManagingAppKeyResponseObject); ok {
+		if err := validResponse.VisitRetireManagingAppKeyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

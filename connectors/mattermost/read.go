@@ -135,7 +135,7 @@ type Post struct {
 	// Files are the post's attachments as references to mattermost.file.download with the post's channel. An id that is
 	// not a Mattermost id projects none, and truncated names files.
 	Files     []kit.FileRef `json:"files,omitempty"`
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 func projectUser(u mmUser) User {
@@ -481,7 +481,7 @@ type ThreadGetIn struct {
 type Thread struct {
 	RootID    string        `json:"root_id"`
 	Items     []Post        `json:"items"`
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // ThreadGet reads the thread a post belongs to: the root post and every reply, oldest first. Any post of the

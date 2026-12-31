@@ -814,6 +814,9 @@
                       "headers": {
                         "type": "string"
                       },
+                      "no_headers": {
+                        "type": "string"
+                      },
                       "keep": {
                         "type": "array",
                         "items": {
@@ -1217,6 +1220,22 @@
         "additionalProperties": false
       }
     },
+    "provider_rules": {
+      "type": "array",
+      "description": "the service's own rules about which callers may take which way: for calls of use, from a date on, only way is left",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["use", "way", "from", "provider", "url"],
+        "properties": {
+          "use": { "type": "string", "enum": ["agent"] },
+          "way": { "type": "string", "enum": ["tool"] },
+          "from": { "type": "string", "format": "date-time" },
+          "provider": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "url": { "type": "string", "pattern": "^https://" }
+        }
+      }
+    },
     "rate_share": {
       "type": "object",
       "description": "who shares the service's rate limits; absent: every connection has its own",
@@ -1549,6 +1568,13 @@
                   "type": "integer",
                   "minimum": 1,
                   "description": "how much a raw request on this route takes, where one can ask for more than the op does"
+                },
+                "raw_reads": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "on each route of a long read: the reads whose content a request there returns. The policy decides a raw request on it as those, not as the long read."
                 },
                 "verb": {
                   "type": "string",
@@ -1990,6 +2016,11 @@
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
               },
+              "type_at": {
+                "type": "string",
+                "description": "JSON pointer to an item's own type, relative to an item, for an op whose items are of several types",
+                "pattern": "^(/([^/~]|~[01])+)+$"
+              },
               "list": {
                 "type": "string",
                 "pattern": "^(/([^/~]|~[01])*)*$"
@@ -2097,6 +2128,9 @@
                     "type": "string"
                   },
                   "headers": {
+                    "type": "string"
+                  },
+                  "no_headers": {
                     "type": "string"
                   },
                   "keep": {
@@ -3011,9 +3045,10 @@
         "client": {
           "type": "string",
           "enum": [
-            "app"
+            "app",
+            "own"
           ],
-          "description": "the server's sign-in uses the connection's app client instead of registering one (no dynamic client registration)"
+          "description": "app: the server's sign-in uses the connection's app client instead of registering one (no dynamic client registration); own: it is one of the connector's OAuth variants with a second client, in the slot mcp_app"
         },
         "scopes": {
           "type": "array",

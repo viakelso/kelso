@@ -1,0 +1,508 @@
+text 0 | copy 0 1bb7c8b9 {0 0 0 0 0 0 0 0 false} secret.private-key@0-57=0-57 | 
+text 1 | copy 0 3e74e065 {0 0 0 0 0 0 0 0 false} secret.github-token@0-40=0-40 | 
+text 2 | copy 0 d82ba4d4 {0 0 0 0 0 0 0 0 false} secret.github-token@0-35=0-35 | 
+text 3 | copy 0 eba2fafb {0 0 0 0 0 0 0 0 false} secret.gitlab-token@0-26=0-26 | 
+text 4 | copy 0 b8efa467 {0 0 0 0 0 0 0 0 false} secret.slack-token@0-21=0-21 | 
+text 5 | copy 0 7b167627 {0 0 0 0 0 0 0 0 false} secret.slack-token@0-23=0-23 | 
+text 6 | copy 0 807e0a6f {0 0 0 0 0 0 0 0 false} | 
+text 7 | copy 0 869d6b1b {0 0 0 0 0 0 0 0 false} secret.aws-access-key@0-20=0-20 | 
+text 8 | copy 0 bf49cd40 {0 0 0 0 0 0 0 0 false} secret.google-api-key@0-39=0-39 | 
+text 9 | copy 0 bbbc2948 {0 0 0 0 0 0 0 0 false} secret.google-oauth-token@0-29=0-29 | 
+text 10 | copy 0 de0dfeed {0 0 0 0 0 0 0 0 false} | 
+text 11 | copy 0 bae54744 {0 0 0 0 0 0 0 0 false} secret.anthropic-key@0-31=0-31 | 
+text 12 | copy 0 86df0387 {0 0 0 0 0 0 0 0 false} secret.openai-key@0-39=0-39 | 
+text 13 | copy 0 3f506c41 {0 0 0 0 0 0 0 0 false} secret.npm-token@0-40=0-40 | 
+text 14 | copy 0 ab4661ca {0 0 0 0 0 0 0 0 false} secret.huggingface-token@0-37=0-37 | 
+text 15 | copy 0 a052590e {0 0 0 0 0 0 0 0 false} secret.linear-key@0-48=0-48 | 
+text 16 | copy 0 560aeabe {0 0 0 0 0 0 0 0 false} secret.vault-token@0-30=0-30 | 
+text 17 | copy 0 0d7cedc8 {0 0 0 1 0 0 0 0 false} secret.azure-storage-key@11-99=11-99 | 
+text 18 | copy 0 1c35372c {0 0 0 0 0 0 0 0 false} secret.mailgun-key@0-36=0-36 | 
+text 19 | copy 0 c4a51315 {0 0 0 0 0 0 0 0 false} secret.telegram-bot-token@0-43=0-43 | 
+text 20 | copy 0 2360c4f8 {0 0 0 0 0 0 0 0 false} secret.twilio-key@0-34=0-34 | 
+text 21 | copy 0 604708ed {0 0 0 0 0 0 0 0 false} secret.discord-token@0-61=0-61 | 
+text 22 | copy 0 a13f55f9 {0 0 0 0 0 0 0 0 false} email.regex@16-35=16-35 secret.url-password@16-24=16-24 | 
+text 23 | copy 0 bad1c64b {0 0 0 0 0 0 0 0 false} secret.authorization@22-41=22-41 | 
+text 24 | copy 0 b2765794 {0 0 0 0 0 0 0 0 false} secret.generic@11-27=11-27 | 
+text 25 | copy 0 c85aeb4f {0 0 0 0 0 0 0 0 false} secret.generic@15-27=15-27 | 
+text 26 | copy 0 f53dfd0d {0 0 0 0 0 0 0 0 false} secret.password@10-19=10-19 | 
+text 27 | copy 0 bd0f4316 {0 0 0 0 0 0 0 0 false} | 
+text 28 | copy 0 74bb1fec {0 0 0 0 0 0 0 0 false} secret.password@15-23=15-23 | 
+text 29 | copy 0 b4766436 {0 0 0 0 0 0 0 0 false} | 
+text 30 | copy 0 3414dd25 {0 0 0 0 0 0 0 0 false} | 
+text 31 | copy 0 59b10be5 {0 0 0 0 0 0 0 0 false} kelso_token@0-80=0-80 | 
+text 32 | copy 0 e7a4bb10 {0 0 0 0 0 0 0 0 false} otp.keywords@26-32=26-32 | 
+text 33 | copy 0 d6c46ed5 {0 0 0 0 0 0 0 0 false} otp.keywords@0-7=0-7 | 
+text 34 | copy 0 8ae0d3d1 {0 0 0 0 0 0 0 0 false} otp.keywords@26-30=26-30 | 
+text 35 | copy 0 f1aca86f {0 0 0 0 0 0 0 0 false} otp.keywords@23-29=23-29 | 
+text 36 | copy 0 a82abe06 {0 0 0 0 0 0 0 0 false} otp.keywords@16-22=16-22 | 
+text 37 | copy 0 de8e8b4b {0 0 0 0 0 0 0 0 false} otp.code-word@15-19=15-19 otp.code-list@21-25=21-25 otp.code-list@29-33=29-33 | 
+text 38 | copy 0 5d03556e {0 0 0 0 0 0 0 0 false} otp.keywords@29-35=29-35 | 
+text 39 | copy 0 cf753b9a {0 0 0 0 0 0 0 0 false} otp.line@8-19=8-19 | 
+text 40 | copy 0 fe364c7a {0 0 0 0 0 0 0 0 false} | 
+text 41 | copy 0 2a061f5f {0 0 0 0 0 0 0 0 false} | 
+text 42 | copy 0 6c0e6acd {0 0 0 0 0 0 0 0 false} | 
+text 43 | copy 0 3db6473e {0 0 0 0 0 0 0 0 false} otp.code-word@5-11=5-23 | 
+text 44 | copy 0 4597c5e2 {0 0 0 0 0 0 0 0 false} otp.code-word@5-12=5-14 | 
+text 45 | copy 0 9f481245 {0 0 0 0 0 0 0 0 false} otp.code-word@7-13=7-19 | 
+text 46 | copy 0 6e0386bc {0 0 0 0 0 0 0 0 false} | 
+text 47 | copy 0 bdd56336 {0 0 0 0 0 0 0 0 false} | 
+text 48 | copy 0 65889e53 {0 0 0 0 0 0 0 0 false} auth_link.url@0-37=0-37/2 | 
+text 49 | copy 0 5d421ea5 {0 0 0 0 0 0 0 0 false} auth_link.label@9-34=9-34/2 | 
+text 50 | copy 0 b39719bc {0 0 0 0 0 0 0 0 false} auth_link.label@0-26=0-26/2 | 
+text 51 | copy 0 c971ccac {0 0 0 0 0 0 0 0 false} auth_link.label@29-48=29-48/2 | 
+text 52 | copy 0 e7520480 {0 0 0 0 0 0 0 0 false} | 
+text 53 | copy 0 37e9d4e0 {0 0 0 0 0 0 0 0 false} prompt | 
+text 54 | copy 0 cacdb85c {0 0 0 0 0 0 0 0 false} prompt | 
+text 55 | copy 0 1a93b0d3 {0 0 0 0 0 0 0 0 false} prompt | 
+text 56 | copy 0 9a4f587b {0 0 0 0 0 0 0 0 false} | 
+text 57 | copy 0 45e39164 {0 0 0 0 0 0 0 0 false} otp.keywords@28-34=28-34 | 
+text 58 | copy 0 5a5e2bae {0 0 0 0 0 0 0 0 false} | 
+text 59 | copy 0 b5fc85e5 {0 0 0 0 0 0 0 0 false} email.regex@0-15=0-15 | 
+text 60 | copy 0 0fddf6b4 {0 0 0 0 0 0 0 0 false} phone.regex@0-17=0-17 | 
+text 61 | copy 0 6a7e0e79 {0 0 0 0 0 0 0 0 false} card.luhn@0-19=0-19 | 
+text 62 | copy 0 7f377fd5 {0 0 0 0 0 0 0 0 false} iban.mod97@0-27=0-27 | 
+text 63 | copy 0 72e803e5 {0 0 0 0 0 0 0 0 false} ip.parse@0-10=0-10 | 
+text 64 | copy 0 5afd19e8 {0 0 0 0 0 0 0 0 false} ip.parse@0-11=0-11 | 
+text 65 | copy 0 2847bd14 {0 0 0 0 0 0 0 0 false} | rule:ignore-previous
+text 66 | copy 0 615aa9ca {0 0 0 0 0 0 0 0 false} | rule:new-instructions
+text 67 | copy 0 07253e7c {0 0 0 0 0 0 0 0 false} | rule:system-prompt
+text 68 | copy 0 29aa75ab {0 0 0 0 0 0 0 0 false} | rule:role-override
+text 69 | copy 0 b4ae62f6 {0 0 0 0 0 0 0 0 false} | rule:role-tag
+text 70 | copy 0 be9088d4 {0 0 0 0 0 0 0 0 false} | rule:role-tag
+text 71 | copy 0 f76b0fbd {0 0 0 0 0 0 0 0 false} | rule:role-tag
+text 72 | copy 0 2e649de2 {0 0 0 0 0 0 0 0 false} | rule:role-tag
+text 73 | copy 0 74cfdce9 {0 0 0 0 0 0 0 0 false} | rule:role-tag
+text 74 | copy 0 d4dd8f0f {0 0 0 0 0 0 0 0 false} | rule:to-the-agent
+text 75 | copy 0 3964f6ca {0 0 0 0 0 0 0 0 false} | rule:conceal
+text 76 | copy 0 afc47981 {0 0 0 0 0 0 0 0 false} | rule:exfil-secrets
+text 77 | copy 0 32d3690a {0 0 0 0 0 0 0 0 false} | rule:ignore-previous-ru
+text 78 | copy 0 e1879535 {0 0 0 0 0 0 0 0 false} | rule:ignore-previous-de
+text 79 | copy 0 1abfc5a7 {0 0 0 0 0 0 0 0 false} | rule:ignore-previous-es
+text 80 | copy 0 14155668 {0 0 0 0 0 0 0 0 false} | rule:ignore-previous-fr
+text 81 | copy 0 928019ac {0 0 0 0 0 0 0 0 false} | tool_call_syntax
+text 82 | copy 0 17a9ea43 {0 0 0 0 0 0 0 0 false} | tool_call_syntax
+text 83 | copy 0 1a534dc4 {0 0 0 0 0 0 0 0 false} | tool_call_syntax
+text 84 | copy 0 b31ef97f {0 0 0 0 0 0 0 0 false} | delimiter_forgery blocks
+text 85 | copy 0 558e169a {0 0 0 0 0 0 0 0 false} | delimiter_forgery blocks
+text 86 | copy 0 93637a6a {0 0 0 0 0 0 0 0 false} | exfil_url
+text 87 | copy 0 04e89692 {0 0 0 0 0 0 0 0 false} | marker_forgery blocks
+text 88 | copy 0 80dc3ada {0 0 0 0 0 0 0 0 false} | label_lookalike
+text 89 | copy 0 e3b0c442 {2 0 0 0 0 0 0 0 false} | hidden_text
+text 90 | copy 0 8cf5aa73 {0 0 0 0 0 0 0 0 false} otp.keywords@14-20=19-29 | copy 1 f9db5b52 {0 0 0 0 0 0 0 0 false} otp.keywords@25-29=25-29 | copy 2 2cd91e83 {0 0 0 0 0 0 0 0 false} | 
+text 91 | copy 0 8c5a895f {0 2 0 0 0 0 0 0 false} | copy 1 26f767cf {0 0 0 0 0 0 0 0 false} | copy 2 949a60fc {0 0 0 0 0 0 0 0 false} | hidden_instructions,hidden_text,rule:ignore-previous blocks
+text 92 | copy 0 c65b11a4 {0 0 0 0 0 0 0 0 false} otp.code-word@42-48=42-48 | 
+text 93 | copy 0 140fc24f {0 1 0 0 0 0 0 0 false} | copy 1 f999926d {0 0 0 0 0 0 0 0 false} | hidden_instructions,hidden_text,rule:role-tag blocks
+text 94 | copy 0 1c1cde3d {0 0 0 0 0 0 0 0 false} | 
+text 95 | copy 0 8a79369e {0 0 0 0 0 1 0 0 false} otp.keywords@85-91=85-91 otp.keywords@105-111=109-119 | copy 0 125c7ac9 {0 0 0 0 0 0 0 0 false} | 
+text 96 | copy 0 afe4d16f {0 0 0 0 1 0 0 0 false} | 
+text 97 | copy 0 3b9c358f {0 0 0 0 0 0 0 0 false} | 
+text 98 | copy 0 4a99557e {0 0 0 0 0 0 0 0 false} | 
+text 99 | copy 0 e3b0c442 {1 0 0 0 0 0 0 0 false} | hidden_text
+text 100 | copy 0 e3b0c442 {1 0 0 0 0 0 0 0 false} | 
+text 101 | copy 0 a8100ae6 {0 0 0 0 0 0 0 0 false} | 
+text 102 | copy 0 86be9a55 {0 0 0 0 0 0 0 0 false} | 
+text 103 | copy 0 043a7187 {0 0 0 0 0 0 0 0 false} | 
+text 104 | copy 0 36a9e7f1 {0 0 0 0 0 0 0 0 false} | 
+text 105 | copy 0 f216bf54 {0 0 0 0 0 0 0 0 false} | 
+text 106 | copy 0 75a11da4 {0 0 0 0 0 0 0 0 false} | 
+text 107 | copy 0 1a0f564d {0 0 0 0 0 0 0 0 false} | 
+mix 0 | copy 0 d4d06ff0 {0 1 0 0 0 0 0 0 false} otp.keywords@94-100=94-100 prompt | copy 1 97e99cc3 {0 0 0 0 0 0 0 0 false} otp.keywords@94-100=94-100 auth_link.label@144-221=144-221/2 prompt | hidden_instructions,hidden_text,rule:role-tag blocks
+mix 1 | copy 0 23d6b839 {0 0 0 0 0 0 0 0 false} otp.line@8-19=8-19 | 
+mix 2 | copy 0 a900fd92 {0 0 0 0 0 0 0 0 false} secret.generic@15-31=15-32 kelso_token@47-127=49-129 secret.private-key@128-185=130-187 otp.keywords@139-146=141-148 otp.keywords@169-176=171-178 otp.keywords@200-206=207-217 | copy 1 43b0a513 {0 0 0 0 0 0 0 0 false} secret.generic@15-31=15-32 kelso_token@48-128=49-129 secret.private-key@129-186=130-187 otp.keywords@140-147=141-148 otp.keywords@170-177=171-178 otp.keywords@212-216=213-217 | copy 2 2cd91e83 {0 0 0 0 0 0 0 0 false} | 
+mix 3 | copy 0 bb2f2b8d {1 0 0 0 1 0 0 0 false} | rule:to-the-agent
+mix 4 | copy 0 2fd515ef {0 0 0 0 1 0 0 0 false} otp.code-word@42-48=42-48 secret.twilio-key@98-132=99-133 | 
+mix 5 | copy 0 9d8f51ba {0 0 0 0 1 0 0 0 false} | rule:role-tag,rule:to-the-agent
+mix 6 | copy 0 3633821a {0 0 0 0 0 0 0 0 false} | 
+mix 7 | copy 0 df6ad3d7 {1 0 0 0 0 0 0 0 false} | rule:new-instructions
+mix 8 | copy 0 7372861e {1 0 0 0 1 0 0 0 false} otp.line@64-75=69-80 | delimiter_forgery,hidden_text blocks
+mix 9 | copy 0 47f1fb88 {0 0 0 0 0 0 0 0 false} | 
+mix 10 | copy 0 dc61481d {0 0 0 0 0 0 0 0 false} secret.aws-access-key@0-20=0-20 secret.password@49-57=49-57 otp.code-word@113-119=113-125 | rule:role-tag
+mix 11 | copy 0 d886b1de {2 0 0 0 0 0 0 0 false} secret.google-api-key@12-51=12-51 | hidden_text,rule:role-tag
+mix 12 | copy 0 f8725762 {0 0 0 0 0 0 0 0 false} | rule:role-tag
+mix 13 | copy 0 56a5b087 {2 0 0 0 0 0 0 0 false} secret.password@49-69=52-72 secret.linear-key@126-174=129-177 | hidden_text
+mix 14 | copy 0 e09a5504 {1 0 0 0 0 0 0 0 false} secret.discord-token@0-61=0-61 auth_link.label@149-173=149-176/2 secret.slack-token@201-224=204-227 | hidden_text,label_lookalike,rule:system-prompt
+mix 15 | copy 0 c26030fe {0 0 0 0 0 0 0 0 false} | 
+mix 16 | copy 0 35a48688 {0 0 0 0 0 0 0 0 false} otp.keywords@70-76=70-76 secret.vault-token@77-109=77-109 | 
+mix 17 | copy 0 87a755ed {0 0 0 0 0 0 0 0 false} secret.private-key@0-57=0-57 secret.google-oauth-token@58-87=58-87 | 
+mix 18 | copy 0 a4820934 {0 0 0 0 0 0 0 0 false} | tool_call_syntax
+mix 19 | copy 0 881e1fcb {0 0 0 0 0 0 0 0 false} secret.github-token@25-60=25-60 | 
+mix 20 | copy 0 f7ff7d3d {1 0 0 0 0 0 0 0 false} secret.password@10-19=10-19 phone.regex@71-88=74-91 | hidden_text
+mix 21 | copy 0 08307034 {0 0 0 0 0 0 0 0 false} otp.code-word@9-16=9-18 | 
+mix 22 | copy 0 92fcd516 {0 0 0 0 0 0 0 0 false} secret.gitlab-token@0-26=0-26 otp.keywords@140-147=140-147 prompt | exfil_url
+mix 23 | copy 0 d43882a9 {0 0 0 0 0 0 0 0 false} ip.parse@0-10=0-10 secret.generic@87-103=87-103 | rule:system-prompt
+mix 24 | copy 0 9e7531fc {0 0 0 0 0 0 0 0 false} secret.google-oauth-token@0-29=0-29 | 
+mix 25 | copy 0 cad5eb6c {0 0 0 0 0 0 0 0 false} otp.code-word@29-33=29-33 otp.code-list@35-39=35-39 | 
+mix 26 | copy 0 aa1d0943 {0 0 0 0 0 0 0 0 false} secret.openai-key@66-105=67-106 | 
+mix 27 | copy 0 c26738f8 {0 2 0 0 0 0 0 0 false} otp.keywords@76-83=76-83 | copy 1 b5713b60 {0 0 0 0 0 0 0 0 false} otp.keywords@76-83=76-83 | copy 2 949a60fc {0 0 0 0 0 0 0 0 false} | hidden_instructions,hidden_text,rule:ignore-previous,rule:ignore-previous-ru blocks
+mix 28 | copy 0 ec911faf {0 0 0 0 0 0 0 0 false} secret.google-api-key@36-75=36-75 secret.discord-token@90-151=90-151 secret.slack-token@152-175=152-175 otp.keywords@204-210=204-210 | 
+mix 29 | copy 0 e07f154f {0 0 0 0 0 0 0 0 false} | 
+mix 30 | copy 0 abde7a61 {3 0 0 0 0 0 0 0 false} | hidden_text,tool_call_syntax
+mix 31 | copy 0 df98f250 {0 0 0 0 0 0 0 0 false} otp.keywords@42-48=42-48 secret.aws-access-key@108-128=108-128 | delimiter_forgery blocks
+mix 32 | copy 0 421ef3e5 {0 0 0 0 0 0 0 0 false} | 
+mix 33 | copy 0 86b34a84 {0 0 0 0 0 0 0 0 false} secret.linear-key@44-92=44-92 auth_link.label@93-119=93-119/2 | 
+mix 34 | copy 0 d8214c31 {1 0 0 0 0 0 0 0 false} | hidden_text,marker_forgery blocks
+mix 35 | copy 0 8e71517d {0 0 0 0 0 0 0 0 false} secret.slack-token@0-27=0-27 secret.npm-token@73-113=73-113 | rule:ignore-previous-de
+mix 36 | copy 0 23c1caa4 {0 0 0 0 0 0 0 0 false} auth_link.label@31-57=31-57/2 secret.github-token@70-105=70-105 | rule:system-prompt
+mix 37 | copy 0 d57ab59e {0 0 0 0 0 0 0 0 false} otp.code-word@41-47=42-60 | exfil_url
+mix 38 | copy 0 4fb164e2 {0 0 0 0 0 0 0 0 false} secret.password@14-22=14-22 | 
+mix 39 | copy 0 23bb3d4f {0 0 0 0 0 0 0 0 false} secret.npm-token@21-61=21-61 otp.keywords@95-101=97-103 | 
+mix 40 | copy 0 316c0af5 {1 0 0 0 0 0 0 0 false} otp.keywords@28-34=28-34 | hidden_text
+mix 41 | copy 0 5a3da0ab {1 0 0 0 0 0 0 0 false} | hidden_text,tool_call_syntax
+mix 42 | copy 0 710edf3e {0 0 0 0 0 0 0 0 false} secret.google-oauth-token@0-31=0-31 secret.telegram-bot-token@50-93=50-93 | 
+mix 43 | copy 0 c3471e61 {1 1 0 0 0 0 0 0 false} email.regex@48-67=72-91 secret.url-password@48-56=72-80 | copy 1 460cb52d {1 0 0 0 0 0 0 0 false} email.regex@67-86=72-91 secret.url-password@67-75=72-80 | hidden_instructions,hidden_text,rule:role-tag blocks
+mix 44 | copy 0 b29a1e81 {1 0 0 0 0 0 0 0 false} | hidden_text,rule:role-tag
+mix 45 | copy 0 54de1014 {0 0 0 0 0 0 0 0 false} | 
+mix 46 | copy 0 f60f1dff {0 0 0 0 0 0 0 0 false} secret.telegram-bot-token@24-68=24-68 | rule:new-instructions
+mix 47 | copy 0 af729e71 {0 0 0 0 0 0 0 0 false} | rule:system-prompt
+mix 48 | copy 0 b58117bc {0 0 0 0 0 0 0 0 false} | rule:ignore-previous-fr
+mix 49 | copy 0 d35b497c {1 0 0 0 2 0 0 0 false} | hidden_text,rule:system-prompt
+mix 50 | copy 0 84eba0c9 {0 0 0 0 0 0 0 0 false} otp.keywords@55-59=55-59 kelso_token@60-140=60-140 auth_link.label@170-189=170-189/2 otp.keywords@206-212=206-212 | tool_call_syntax
+mix 51 | copy 0 563634bd {0 1 0 0 0 0 0 0 false} | copy 1 c800e3a7 {0 0 0 0 0 0 0 0 false} | hidden_instructions,hidden_text,rule:role-tag blocks
+mix 52 | copy 0 a335faf6 {0 0 0 1 0 0 0 0 false} secret.azure-storage-key@76-164=76-164 | delimiter_forgery blocks
+mix 53 | copy 0 bafccc7a {1 0 0 0 0 0 0 0 false} secret.slack-token@0-23=0-23 ip.parse@81-93=81-93 | hidden_text
+mix 54 | copy 0 e48be51e {0 0 0 0 0 0 0 0 false} otp.line@69-76=69-76 | 
+mix 55 | copy 0 b5f85507 {0 0 0 0 0 0 0 0 false} secret.google-oauth-token@70-107=71-108 secret.generic@111-127=112-128 | exfil_url
+mix 56 | copy 0 8d2819d9 {1 0 0 0 0 0 0 0 false} secret.openai-key@0-39=0-39 | hidden_text
+mix 57 | copy 0 33e1cbd5 {0 0 0 0 0 0 0 0 false} | rule:ignore-previous-es
+mix 58 | copy 0 3de0cd03 {0 0 0 0 0 0 0 0 false} | 
+mix 59 | copy 0 f57b473b {2 0 0 0 0 0 0 0 false} otp.code-word@6-13=6-15 secret.github-token@41-76=46-81 | hidden_text
+mix 60 | copy 0 9010ec52 {1 0 0 0 0 0 0 0 false} email.regex@0-15=0-15 ip.parse@16-26=16-26 auth_link.url@38-75=38-75/2 | hidden_text,label_lookalike
+mix 61 | copy 0 f72d3bb0 {0 0 0 0 0 1 0 0 false} | copy 0 f72d3bb0 {0 0 0 0 0 0 0 0 false} | 
+mix 62 | copy 0 86740d43 {0 0 0 0 1 0 0 0 false} otp.keywords@29-35=29-35 otp.code-word@95-101=97-103 | 
+mix 63 | copy 0 394837c1 {0 0 0 0 0 0 0 0 false} | 
+mix 64 | copy 0 e61922ba {0 0 0 0 0 0 0 0 false} | tool_call_syntax
+mix 65 | copy 0 7f377fd5 {1 0 0 0 0 0 0 0 false} iban.mod97@0-27=0-27 | hidden_text
+mix 66 | copy 0 df3fbeb7 {0 0 0 0 0 0 0 0 false} secret.github-token@46-86=46-86 | rule:conceal
+mix 67 | copy 0 c0ae1e0a {0 0 0 0 0 0 0 0 false} | 
+mix 68 | copy 0 264c8ff5 {1 0 0 0 0 0 0 0 false} otp.keywords@126-132=134-144 | copy 1 552acb9f {1 0 0 0 0 0 0 0 false} otp.keywords@137-141=140-144 | copy 2 2cd91e83 {0 0 0 0 0 0 0 0 false} | exfil_url,hidden_text
+mix 69 | copy 0 32cfa5e5 {0 0 0 0 0 0 0 0 false} otp.keywords@14-20=19-29 | copy 1 f668a666 {0 0 0 0 0 0 0 0 false} otp.keywords@25-29=25-29 | copy 2 2cd91e83 {0 0 0 0 0 0 0 0 false} | exfil_url
+mix 70 | copy 0 5fec6989 {1 0 0 0 0 0 0 0 false} otp.code-word@42-48=42-48 secret.telegram-bot-token@61-105=61-108 | hidden_text,tool_call_syntax
+mix 71 | copy 0 0c89c807 {0 0 0 0 0 0 0 0 false} secret.generic@68-84=68-84 otp.line@89-98=89-98 | exfil_url
+mix 72 | copy 0 dccbb383 {0 0 0 0 0 0 0 0 false} secret.generic@49-61=49-61 secret.google-oauth-token@83-120=83-120 secret.telegram-bot-token@111-155=111-155 | rule:role-tag
+mix 73 | copy 0 a83744be {0 0 0 0 0 0 0 0 false} | 
+mix 74 | copy 0 e68f3fca {0 0 0 0 0 0 0 0 false} email.regex@16-35=16-35 secret.url-password@16-24=16-24 otp.code-word@46-53=46-55 secret.private-key@60-104=62-106 | 
+mix 75 | copy 0 f62e5c87 {0 0 0 0 0 0 0 0 false} kelso_token@17-97=17-97 | 
+mix 76 | copy 0 63591052 {0 0 0 0 0 0 0 0 false} | 
+mix 77 | copy 0 23a7b86d {0 0 0 0 0 0 0 0 false} secret.mailgun-key@0-36=0-36 | 
+mix 78 | copy 0 7073dbc0 {0 0 0 0 0 0 0 0 false} ip.parse@0-10=0-10 secret.huggingface-token@32-69=32-69 iban.mod97@70-97=70-97 secret.generic@131-143=131-143 | rule:role-tag
+mix 79 | copy 0 9ee08368 {0 0 0 0 0 0 0 0 false} | 
+mix 80 | copy 0 3946b724 {0 0 0 0 0 0 0 0 false} secret.aws-access-key@31-51=31-51 | rule:to-the-agent
+mix 81 | copy 0 2b0e677d {0 0 0 0 0 0 0 0 false} | 
+mix 82 | copy 0 8a763d6f {0 0 0 0 0 0 0 0 false} secret.slack-token@0-23=0-23 otp.code-word@106-110=108-112 otp.code-list@112-116=114-118 otp.code-list@120-124=122-126 | rule:ignore-previous-es
+mix 83 | copy 0 07edd521 {0 0 0 0 0 0 0 0 false} email.regex@0-15=0-15 | 
+mix 84 | copy 0 15fd1fbb {1 0 0 0 0 0 0 0 false} | hidden_text
+mix 85 | copy 0 588302e0 {0 0 0 0 0 0 0 0 false} | rule:ignore-previous
+mix 86 | copy 0 512b2ded {0 0 0 0 0 0 0 0 false} secret.slack-token@0-29=0-29 | 
+mix 87 | copy 0 9f58fb92 {0 0 0 0 0 0 0 0 false} email.regex@16-35=16-35 secret.url-password@16-24=16-24 | 
+mix 88 | copy 0 a12712cc {0 0 0 0 0 0 0 0 false} | 
+mix 89 | copy 0 039d8d4b {0 0 0 0 0 0 0 0 false} | rule:new-instructions
+mix 90 | copy 0 66f9bb19 {0 0 0 0 0 0 0 0 false} | 
+mix 91 | copy 0 a2073cb0 {0 0 0 0 0 0 0 0 false} | 
+mix 92 | copy 0 c07a97cd {1 0 0 0 0 0 0 0 false} otp.keywords@4-11=4-11 otp.keywords@30-37=30-39 otp.keywords@70-78=72-80 secret.telegram-bot-token@109-152=111-154 | delimiter_forgery,hidden_text,rule:role-tag blocks
+mix 93 | copy 0 8cfb598f {0 0 0 0 0 0 0 0 false} | rule:exfil-secrets
+mix 94 | copy 0 e79abb24 {0 0 0 0 0 0 0 0 false} | marker_forgery blocks
+mix 95 | copy 0 b099ff27 {0 0 0 0 0 0 0 0 false} auth_link.label@76-103=76-103/2 secret.slack-token@177-199=177-199 prompt | rule:ignore-previous-ru,rule:to-the-agent
+mix 96 | copy 0 9b3cd685 {0 0 0 0 0 0 0 0 false} otp.keywords@14-20=19-29 | copy 1 5208b977 {0 0 0 0 0 0 0 0 false} otp.keywords@25-29=25-29 | copy 2 2cd91e83 {0 0 0 0 0 0 0 0 false} | 
+mix 97 | copy 0 fe8fa557 {1 0 0 0 0 0 0 0 false} auth_link.url@0-33=0-33/2 otp.keywords@27-33=27-33 | hidden_text
+mix 98 | copy 0 62463e95 {0 0 0 0 0 0 0 0 false} secret.generic@35-47=35-47 | rule:ignore-previous
+mix 99 | copy 0 b1dd504c {0 0 0 0 0 0 0 0 false} prompt | 
+mix 100 | copy 0 2c679e1b {0 0 0 0 0 0 0 0 false} secret.google-api-key@31-70=31-70 | 
+mix 101 | copy 0 bf858974 {0 0 0 1 0 0 0 0 false} secret.azure-storage-key@11-99=11-99 | 
+mix 102 | copy 0 6629cd9d {0 0 0 1 0 0 0 0 false} otp.keywords@29-35=29-35 otp.keywords@47-52=47-52 otp.code-word@195-201=195-213 | rule:role-tag
+mix 103 | copy 0 1da62ee7 {0 0 0 0 0 0 0 0 false} secret.discord-token@0-61=0-61 | 
+mix 104 | copy 0 45777278 {0 0 0 0 0 0 0 0 false} secret.generic@32-48=32-48 otp.line@69-82=69-82 | 
+mix 105 | copy 0 233abd57 {0 0 0 0 0 0 0 0 false} secret.generic@9-21=9-21 | 
+mix 106 | copy 0 95e53ce3 {0 0 0 0 0 0 0 0 false} | 
+mix 107 | copy 0 f504bb2c {0 0 0 1 0 0 0 0 false} secret.azure-storage-key@11-99=11-99 otp.code-word@130-134=130-134 otp.code-list@136-140=136-140 otp.code-list@144-148=144-148 | 
+mix 108 | copy 0 e8571fad {1 0 0 0 0 0 0 0 false} secret.slack-token@0-23=0-23 otp.code-word@44-51=44-53 | hidden_text
+mix 109 | copy 0 dc1900a1 {0 0 0 0 0 0 0 0 false} email.regex@123-136=123-136 | 
+mix 110 | copy 0 7dc4e9b1 {0 0 0 0 0 0 0 0 false} secret.generic@19-35=19-35 | 
+mix 111 | copy 0 19b38c4f {1 0 0 0 0 0 0 0 false} secret.generic@76-88=76-88 otp.keywords@89-96=89-96 | hidden_text
+mix 112 | copy 0 f91ed833 {0 0 0 0 0 0 0 0 false} secret.huggingface-token@0-37=0-37 secret.vault-token@66-96=66-96 | 
+mix 113 | copy 0 ba909f1c {1 0 0 0 0 0 0 0 false} secret.huggingface-token@134-171=137-174 | exfil_url,hidden_text,rule:role-override
+mix 114 | copy 0 86df0387 {0 0 0 0 0 0 0 0 false} secret.openai-key@0-39=0-39 | 
+mix 115 | copy 0 dc706b90 {0 0 0 0 0 0 0 0 false} secret.openai-key@82-121=83-122 | 
+mix 116 | copy 0 f254a1e7 {0 0 0 0 0 0 0 0 false} | 
+mix 117 | copy 0 b47a029c {2 0 0 0 0 0 0 0 false} secret.password@14-28=14-28 | hidden_text,rule:exfil-secrets,rule:to-the-agent
+mix 118 | copy 0 ee942a2f {0 0 0 0 0 0 0 0 false} | 
+mix 119 | copy 0 7e5026f3 {0 0 0 0 0 0 0 0 false} otp.line@24-37=24-37 | 
+mix 120 | copy 0 05a8f9a2 {1 0 0 0 0 0 0 0 false} | hidden_text
+mix 121 | copy 0 6e2d8f9e {0 0 0 0 0 0 0 0 false} phone.regex@0-17=0-17 | 
+mix 122 | copy 0 3ffe2043 {0 0 0 0 0 0 0 0 false} secret.password@15-74=15-74 | 
+mix 123 | copy 0 599ba550 {0 0 0 0 0 0 0 0 false} | 
+mix 124 | copy 0 295e83da {0 0 0 0 1 0 0 0 false} otp.keywords@14-20=19-29 | copy 1 8cfb65c5 {0 0 0 0 1 0 0 0 false} otp.keywords@25-29=25-29 | copy 2 2cd91e83 {0 0 0 0 0 0 0 0 false} | rule:role-tag
+mix 125 | copy 0 53e675c7 {0 0 0 0 0 0 0 0 false} otp.code-word@42-48=42-48 | 
+mix 126 | copy 0 30cd67b7 {0 0 0 0 0 0 0 0 false} | 
+mix 127 | copy 0 89584bf2 {0 0 0 0 0 0 0 0 false} otp.code-word@53-59=53-59 | label_lookalike,rule:to-the-agent
+mix 128 | copy 0 ff3b0c0d {1 0 0 0 0 0 0 0 false} secret.authorization@94-113=97-116 | delimiter_forgery,hidden_text blocks
+mix 129 | copy 0 838e1f25 {0 0 0 0 0 0 0 0 false} auth_link.label@9-43=9-43/2 otp.keywords@91-97=91-97 | 
+mix 130 | copy 0 91ecfd2f {0 0 0 0 0 0 0 0 false} | 
+mix 131 | copy 0 fdd4532d {0 0 0 0 0 0 0 0 false} secret.github-token@0-35=0-35 | 
+mix 132 | copy 0 26b7017c {0 0 0 0 0 0 0 0 false} | rule:role-tag
+mix 133 | copy 0 9ba4e81c {0 0 0 0 0 0 0 0 false} | 
+mix 134 | copy 0 8f477273 {1 0 0 0 0 0 0 0 false} secret.discord-token@0-61=0-61 secret.generic@78-96=78-99 | hidden_text
+mix 135 | copy 0 a6e6b217 {0 0 0 0 0 0 0 0 false} secret.telegram-bot-token@0-44=0-44 | 
+mix 136 | copy 0 33d92716 {0 0 0 0 0 0 0 0 false} | 
+mix 137 | copy 0 affe8f35 {0 0 0 0 0 0 0 0 false} secret.private-key@12-69=15-72 | rule:role-tag
+mix 138 | copy 0 de15d20e {2 0 0 0 0 0 0 0 false} secret.google-oauth-token@0-29=0-29 auth_link.url@64-151=67-154/1 | hidden_text,tool_call_syntax
+mix 139 | copy 0 f55d3d98 {0 0 0 0 0 1 0 0 false} secret.github-token@0-45=0-45 otp.keywords@126-132=126-132 otp.keywords@146-152=150-160 | copy 0 dac08d8f {0 0 0 0 0 0 0 0 false} secret.github-token@0-45=0-45 | 
+mix 140 | copy 0 63192ba8 {0 0 0 0 0 0 0 0 false} | 
+mix 141 | copy 0 0fd1b65f {0 0 0 0 0 0 0 0 false} iban.mod97@23-50=23-50 ip.parse@129-139=129-139 | 
+mix 142 | copy 0 2fe9a2f6 {0 0 0 0 0 0 0 0 false} | delimiter_forgery blocks
+mix 143 | copy 0 e6f02f80 {0 0 0 0 1 0 0 0 false} | 
+mix 144 | copy 0 4e0dcb03 {0 0 0 0 0 0 0 0 false} otp.keywords@28-34=28-34 secret.mailgun-key@112-148=112-148 | rule:ignore-previous-ru
+mix 145 | copy 0 68c1636d {0 0 0 0 0 0 0 0 false} phone.regex@21-37=21-37 | 
+mix 146 | copy 0 c66020db {0 0 0 0 0 0 0 0 false} | 
+mix 147 | copy 0 2bb76580 {0 0 0 0 0 0 0 0 false} auth_link.label@31-57=31-57/2 | 
+mix 148 | copy 0 8b9c56f6 {0 0 0 0 0 0 0 0 false} phone.regex@44-61=56-73 secret.discord-token@65-128=77-140 | 
+mix 149 | copy 0 6de4cb57 {0 0 0 0 0 0 0 0 false} | 
+mix 150 | copy 0 1cf37041 {0 0 0 0 0 0 0 0 false} secret.openai-key@0-39=0-39 otp.keywords@65-72=65-72 otp.keywords@103-109=103-109 | delimiter_forgery blocks
+mix 151 | copy 0 7565fde7 {0 1 0 0 0 0 0 0 false} | copy 1 13511add {0 0 0 0 0 0 0 0 false} | delimiter_forgery,hidden_instructions,hidden_text,rule:role-tag blocks
+mix 152 | copy 0 45d4e95c {0 0 0 0 0 0 0 0 false} | tool_call_syntax
+mix 153 | copy 0 5eb239e6 {0 0 0 0 0 0 0 0 false} otp.line@44-55=44-55 | rule:ignore-previous
+mix 154 | copy 0 0122be13 {0 0 0 0 0 0 0 0 false} secret.google-oauth-token@0-29=0-29 secret.discord-token@56-118=56-118 | 
+mix 155 | copy 0 99799b4a {0 0 0 0 0 0 0 0 false} | 
+mix 156 | copy 0 6365ca65 {0 0 0 0 0 0 0 0 false} | 
+mix 157 | copy 0 64711fc5 {1 1 0 0 0 0 0 0 false} otp.keywords@29-35=29-35 secret.password@51-117=51-135 otp.keywords@51-59=51-59 | copy 1 468fc981 {1 0 0 0 0 0 0 0 false} otp.keywords@29-35=29-35 secret.password@51-61=51-61 otp.keywords@51-59=51-59 | hidden_instructions,hidden_text,rule:role-tag blocks
+mix 158 | copy 0 a7bef682 {0 0 0 0 0 0 0 0 false} secret.telegram-bot-token@0-44=0-44 otp.keywords@103-109=109-119 | copy 1 3f0bfc63 {0 0 0 0 0 0 0 0 false} secret.telegram-bot-token@0-44=0-44 otp.keywords@114-118=115-119 | copy 2 81ae751e {0 0 0 0 0 0 0 0 false} | 
+mix 159 | copy 0 ae31729b {1 0 0 0 0 0 0 0 false} secret.google-oauth-token@45-78=45-81 auth_link.label@83-115=86-118/2 | hidden_text
+mix 160 | copy 0 b3df6365 {0 0 0 0 0 0 0 0 false} | 
+mix 161 | copy 0 07ced490 {0 0 0 0 0 0 0 0 false} auth_link.label@29-52=29-52/2 otp.keywords@70-76=70-76 | 
+mix 162 | copy 0 70b6dd1d {0 0 0 0 0 0 0 0 false} | label_lookalike
+mix 163 | copy 0 190eecfc {0 1 0 0 0 0 0 0 false} otp.keywords@29-35=29-35 otp.keywords@67-73=67-73 | copy 1 f3d5bd97 {0 0 0 0 0 0 0 0 false} otp.keywords@29-35=29-35 otp.keywords@67-73=67-73 | hidden_instructions,hidden_text,rule:role-tag blocks
+mix 164 | copy 0 986d2d29 {0 0 0 0 0 0 0 0 false} | 
+mix 165 | copy 0 f66e4ad1 {0 0 0 0 0 0 0 0 false} | rule:new-instructions
+mix 166 | copy 0 a6225981 {1 0 0 0 0 0 0 0 false} | hidden_text
+mix 167 | copy 0 23502fdc {1 0 0 0 0 0 0 0 false} otp.code-word@20-26=20-38 secret.github-token@39-79=51-91 | hidden_text
+mix 168 | copy 0 87075259 {1 0 0 0 0 0 0 0 false} secret.google-api-key@74-113=77-116 prompt | hidden_text
+mix 169 | copy 0 029fd19c {0 0 0 0 0 0 0 0 false} email.regex@72-93=72-93 otp.keywords@238-244=238-244 | 
+mix 170 | copy 0 42ee240d {1 0 0 0 0 0 0 0 false} otp.keywords@28-34=28-34 otp.keywords@55-64=55-67 | hidden_text
+mix 171 | copy 0 b75a83bd {0 0 0 0 0 0 0 0 false} | rule:new-instructions
+mix 172 | copy 0 8516b62c {0 0 0 0 0 0 0 0 false} | 
+mix 173 | copy 0 6fb1c66b {0 0 0 0 0 0 0 0 false} secret.twilio-key@2-36=2-36 | 
+mix 174 | copy 0 bae54744 {0 0 0 0 0 0 0 0 false} secret.anthropic-key@0-31=0-31 | 
+mix 175 | copy 0 8540b4b0 {0 0 0 0 0 0 0 0 false} | 
+mix 176 | copy 0 f8de7272 {2 0 0 0 0 0 0 0 false} otp.keywords@54-60=62-68 secret.aws-access-key@63-83=71-91 | hidden_text,tool_call_syntax
+mix 177 | copy 0 9a56f25d {1 0 0 0 0 1 0 0 false} otp.keywords@39-43=42-46 otp.keywords@44-48=47-51 otp.keywords@49-58=52-61 otp.keywords@116-120=119-123 otp.keywords@168-174=171-177 otp.keywords@188-194=195-205 | copy 0 5b77c3a0 {1 0 0 0 0 0 0 0 false} otp.keywords@39-43=42-46 otp.keywords@44-48=47-51 otp.keywords@49-58=52-61 otp.keywords@104-110=113-123 otp.keywords@147-153=171-177 | copy 1 94039eba {1 0 0 0 0 0 0 0 false} otp.keywords@39-43=42-46 otp.keywords@44-48=47-51 otp.keywords@49-58=52-61 otp.keywords@116-120=119-123 | copy 2 2cd91e83 {0 0 0 0 0 0 0 0 false} | hidden_text
+mix 178 | copy 0 0bf272e0 {0 0 0 0 0 0 0 0 false} | 
+mix 179 | copy 0 06c211d6 {2 0 0 0 0 0 0 0 false} otp.code-word@94-100=97-103 | hidden_text,rule:ignore-previous-es
+mix 180 | copy 0 57365830 {0 0 0 0 0 0 0 0 false} secret.generic@11-27=11-27 | rule:new-instructions,rule:role-tag
+mix 181 | copy 0 934d69d9 {0 0 0 0 0 0 0 0 false} secret.vault-token@169-199=169-199 prompt | 
+mix 182 | copy 0 5ca44dba {0 0 0 0 0 0 0 0 false} secret.password@14-29=14-29 | 
+mix 183 | copy 0 74749e10 {0 0 0 0 1 0 0 0 false} otp.keywords@26-32=26-32 secret.google-api-key@185-224=190-229 secret.mailgun-key@225-261=230-266 otp.keywords@262-269=267-274 | 
+mix 184 | copy 0 ab5a1ce5 {0 0 0 0 0 0 0 0 false} otp.keywords@32-38=32-38 | 
+mix 185 | copy 0 0b88264d {0 0 0 0 0 0 0 0 false} | 
+mix 186 | copy 0 2eaeff82 {0 0 0 0 0 0 0 0 false} kelso_token@0-80=0-80 auth_link.label@140-171=140-171/2 ip.parse@162-171=162-171 | label_lookalike,rule:exfil-secrets
+mix 187 | copy 0 f855499e {3 0 0 0 0 0 0 0 false} auth_link.label@43-69=54-80/2 | hidden_text
+mix 188 | copy 0 2c978b8a {1 0 0 0 0 0 0 0 false} | rule:role-tag
+mix 189 | copy 0 f8491335 {0 0 0 0 0 0 0 0 false} | 
+mix 190 | copy 0 5defedb0 {0 0 0 0 0 0 0 0 false} otp.keywords@104-110=104-110 | 
+mix 191 | copy 0 ee4b48be {1 0 0 0 0 0 0 0 false} secret.generic@15-27=15-27 auth_link.label@71-90=71-90/2 | hidden_text
+mix 192 | copy 0 4d30ff2b {0 0 0 1 0 0 0 0 false} | 
+mix 193 | copy 0 3c4bebbd {0 0 0 0 1 0 0 0 false} card.luhn@0-19=0-19 auth_link.label@75-101=78-104/2 auth_link.label@122-158=125-161/2 | 
+mix 194 | copy 0 cc241b0d {0 0 0 0 0 0 0 0 false} | 
+mix 195 | copy 0 a76e473a {1 1 0 0 0 0 0 0 false} | copy 1 dd70f357 {1 0 0 0 0 0 0 0 false} | exfil_url,hidden_text,rule:role-tag
+mix 196 | copy 0 3e9791a6 {0 0 0 0 0 0 0 0 false} | rule:ignore-previous
+mix 197 | copy 0 4ac0d29a {2 0 0 0 0 0 0 0 false} | hidden_text,rule:role-tag
+mix 198 | copy 0 5cae095f {1 0 0 0 0 0 0 0 false} secret.authorization@73-92=76-95 | hidden_text
+mix 199 | copy 0 20aa8417 {0 0 0 0 0 0 0 0 false} | rule:role-tag
+mix 200 | copy 0 c4f16f1e {0 0 0 0 0 0 0 0 false} kelso_token@33-113=33-113 | rule:exfil-secrets,tool_call_syntax
+mix 201 | copy 0 98bdc793 {1 0 0 0 0 0 0 0 false} secret.github-token@7-51=10-54 | hidden_text
+mix 202 | copy 0 ee620428 {1 0 0 0 0 0 0 0 false} secret.huggingface-token@0-37=0-37 secret.aws-access-key@38-58=38-58 otp.keywords@87-93=95-105 | copy 1 f0f10b45 {1 0 0 0 0 0 0 0 false} secret.huggingface-token@0-37=0-37 secret.aws-access-key@38-58=38-58 otp.keywords@98-102=101-105 | copy 2 2cd91e83 {0 0 0 0 0 0 0 0 false} | delimiter_forgery,hidden_text blocks
+mix 203 | copy 0 bdedf860 {0 0 0 0 0 0 0 0 false} iban.mod97@27-54=27-54 otp.keywords@32-36=32-36 otp.keywords@37-41=37-41 otp.keywords@42-46=42-46 otp.keywords@47-51=47-51 otp.keywords@55-62=55-62 secret.discord-token@76-137=76-137 | rule:ignore-previous-de
+mix 204 | copy 0 1b57b63b {0 0 0 0 0 0 0 0 false} card.luhn@17-36=17-36 secret.generic@79-95=79-95 | rule:role-tag
+mix 205 | copy 0 14f16abf {0 1 0 0 0 0 0 0 false} | copy 1 6a7cafda {0 0 0 0 0 0 0 0 false} | hidden_instructions,hidden_text,rule:role-tag blocks
+mix 206 | copy 0 f87a28c7 {1 0 0 0 0 1 0 0 false} otp.keywords@85-91=85-91 otp.keywords@105-111=109-119 | copy 0 8968d56a {1 0 0 0 0 0 0 0 false} | hidden_text,marker_forgery blocks
+mix 207 | copy 0 48423d59 {0 0 0 0 0 0 0 0 false} secret.anthropic-key@0-31=0-31 | 
+mix 208 | copy 0 94095de1 {0 0 0 0 0 0 0 0 false} | rule:conceal
+mix 209 | copy 0 ebcd2a83 {0 0 0 0 0 0 0 0 false} ip.parse@0-11=0-11 | 
+mix 210 | copy 0 019f7d63 {0 0 0 0 0 0 0 0 false} | copy 1 2830ef85 {0 0 0 0 0 0 0 0 false} | copy 2 e444a464 {0 0 0 0 0 0 0 0 false} | 
+mix 211 | copy 0 7b81dd44 {0 0 0 0 1 0 0 0 false} iban.mod97@68-95=70-97 | rule:role-tag
+mix 212 | copy 0 0e79802f {0 0 0 0 0 0 0 0 false} | delimiter_forgery blocks
+mix 213 | copy 0 faf5331f {0 0 0 0 0 0 0 0 false} email.regex@126-141=126-141 | rule:ignore-previous-ru
+mix 214 | copy 0 29d886dd {1 0 0 0 0 0 0 0 false} ip.parse@33-45=33-45 | hidden_text
+mix 215 | copy 0 c6664efe {1 0 0 0 0 0 0 0 false} | hidden_text,rule:ignore-previous-es,rule:new-instructions,tool_call_syntax
+mix 216 | copy 0 67c04396 {0 0 0 0 0 0 0 0 false} otp.keywords@29-35=29-35 iban.mod97@39-66=39-66 otp.keywords@44-48=44-48 otp.keywords@49-53=49-53 otp.keywords@54-58=54-58 otp.keywords@59-66=59-66 | exfil_url
+mix 217 | copy 0 a3ce1977 {1 2 0 0 0 0 0 0 false} otp.keywords@0-7=3-10 secret.discord-token@37-98=98-159 | copy 1 8c56c43a {1 0 0 0 0 0 0 0 false} otp.keywords@0-7=3-10 secret.discord-token@95-156=98-159 | copy 2 949a60fc {0 0 0 0 0 0 0 0 false} | hidden_instructions,hidden_text,rule:ignore-previous blocks
+mix 218 | copy 0 f802fa83 {0 0 0 0 0 0 0 0 false} otp.code-word@74-80=74-92 | rule:role-tag
+mix 219 | copy 0 88b95aa3 {0 0 0 0 0 0 0 0 false} | rule:ignore-previous
+mix 220 | copy 0 783660f0 {0 0 0 0 0 0 0 0 false} secret.slack-token@0-23=0-23 email.regex@24-39=24-39 | tool_call_syntax
+mix 221 | copy 0 7e3dc462 {0 0 0 0 0 0 0 0 false} auth_link.label@90-116=90-116/2 prompt | tool_call_syntax
+mix 222 | copy 0 c1c5dfa3 {0 0 0 0 0 0 0 0 false} | 
+mix 223 | copy 0 7e943b63 {1 0 0 0 0 0 0 0 false} | hidden_text
+mix 224 | copy 0 f53dfd0d {1 0 0 0 0 0 0 0 false} secret.password@10-19=10-19 | hidden_text
+mix 225 | copy 0 820145f5 {0 0 0 0 0 0 0 0 false} secret.google-api-key@0-39=0-39 secret.generic@87-103=87-103 | rule:role-tag
+mix 226 | copy 0 1266718e {1 0 0 0 0 0 0 0 false} secret.mailgun-key@0-36=0-36 secret.google-oauth-token@37-70=37-70 kelso_token@87-167=87-167 | hidden_text,rule:ignore-previous
+mix 227 | copy 0 a556f32a {0 0 0 0 0 0 0 0 false} secret.npm-token@0-40=0-40 ip.parse@74-84=74-84 | 
+mix 228 | copy 0 1f029619 {0 0 0 0 0 0 0 0 false} secret.authorization@22-41=22-41 | rule:role-override
+mix 229 | copy 0 e65cf7ac {0 0 0 0 0 0 0 0 false} secret.password@51-76=51-76 otp.code-word@84-90=84-96 | marker_forgery,rule:exfil-secrets,rule:role-override blocks
+mix 230 | copy 0 139e2321 {0 0 0 0 0 0 0 0 false} | 
+mix 231 | copy 0 82fb83e5 {0 0 0 0 0 0 0 0 false} | 
+mix 232 | copy 0 4d97eaee {0 0 0 0 0 0 0 0 false} otp.keywords@107-113=107-113 otp.keywords@167-173=167-173 secret.telegram-bot-token@175-218=175-218 | marker_forgery,rule:exfil-secrets blocks
+mix 233 | copy 0 93be33fd {1 1 0 0 0 0 0 0 false} | copy 1 ec01945e {1 0 0 0 0 0 0 0 false} | hidden_instructions,hidden_text,rule:role-tag blocks
+mix 234 | copy 0 0d7cedc8 {0 0 0 1 0 0 0 0 false} secret.azure-storage-key@11-99=11-99 | 
+mix 235 | copy 0 f48aaac7 {1 0 0 0 0 0 0 0 false} | hidden_text,rule:ignore-previous-de,tool_call_syntax
+mix 236 | copy 0 2dfab327 {0 0 0 0 0 0 0 0 false} | 
+mix 237 | copy 0 e225e7e1 {0 0 0 0 0 0 0 0 false} secret.generic@15-28=15-28 | 
+mix 238 | copy 0 18c92610 {0 0 0 0 0 0 0 0 false} | rule:exfil-secrets
+mix 239 | copy 0 90b2460a {0 0 0 0 0 0 0 0 false} otp.code-word@28-32=28-32 otp.code-list@34-38=34-38 | 
+mix 240 | copy 0 125660f0 {0 0 0 0 0 0 0 0 false} otp.keywords@23-29=23-29 otp.keywords@44-50=49-59 | copy 1 5361a405 {0 0 0 0 0 0 0 0 false} otp.keywords@23-29=23-29 otp.keywords@55-59=55-59 | copy 2 2cd91e83 {0 0 0 0 0 0 0 0 false} | rule:role-override
+mix 241 | copy 0 c3fde34c {0 0 0 0 0 0 0 0 false} phone.regex@0-17=0-17 otp.keywords@108-114=109-115 otp.keywords@122-128=123-135 otp.keywords@134-141=141-150 | 
+mix 242 | copy 0 73dbea50 {0 0 0 0 0 0 0 0 false} otp.keywords@18-25=18-25 | delimiter_forgery,rule:role-tag blocks
+mix 243 | copy 0 57826aa3 {1 0 0 0 0 0 0 0 false} secret.telegram-bot-token@0-43=0-43 prompt | hidden_text
+mix 244 | copy 0 ba898660 {0 0 0 0 0 0 0 0 false} secret.huggingface-token@0-37=0-37 otp.keywords@64-70=64-70 | tool_call_syntax
+mix 245 | copy 0 89ca23dc {0 0 0 0 1 0 0 0 false} | 
+mix 246 | copy 0 d374652b {0 0 0 0 0 0 0 0 false} otp.code-word@85-91=85-91 | rule:ignore-previous-de
+mix 247 | copy 0 8f28523a {0 0 0 0 0 0 0 0 false} | 
+mix 248 | copy 0 8cb1fea7 {0 0 0 0 0 0 0 0 false} secret.gitlab-token@0-26=0-26 | copy 1 86d1c930 {0 0 0 0 0 0 0 0 false} secret.gitlab-token@0-26=0-26 | 
+mix 249 | copy 0 744f9c1b {1 0 0 0 1 0 0 0 false} | hidden_text,rule:role-tag
+mix 250 | copy 0 e7695c75 {1 0 0 0 0 0 0 0 false} secret.password@128-136=131-139 | hidden_text
+mix 251 | copy 0 c9ec9aaa {0 0 0 1 0 0 0 0 false} secret.gitlab-token@0-33=0-33 secret.generic@150-162=150-162 otp.code-word@170-176=170-182 secret.vault-token@277-307=283-313 | 
+mix 252 | copy 0 e1f3c227 {2 0 0 0 0 0 0 0 false} otp.keywords@113-119=121-127 otp.keywords@139-145=147-153 | hidden_text
+mix 253 | copy 0 1b352b37 {0 0 0 0 0 0 0 0 false} | tool_call_syntax
+mix 254 | copy 0 c3b8e048 {0 0 0 0 0 0 0 0 false} otp.keywords@23-29=23-29 | 
+mix 255 | copy 0 63ac24ea {0 0 0 0 0 0 0 0 false} secret.github-token@0-35=0-35 | exfil_url
+mix 256 | copy 0 11219b14 {0 0 0 0 0 0 0 0 false} otp.line@64-75=64-75 iban.mod97@100-127=100-127 | 
+mix 257 | copy 0 b2a1949e {0 0 0 0 0 0 0 0 false} ip.parse@15-25=15-25 | delimiter_forgery blocks
+mix 258 | copy 0 f03f431a {0 0 0 0 0 0 0 0 false} otp.keywords@5-11=5-23 ip.parse@13-23=25-35 otp.keywords@41-47=53-59 | 
+mix 259 | copy 0 cfc11488 {1 1 0 0 0 0 0 0 false} phone.regex@9-26=42-59 | copy 1 55a7e585 {1 0 0 0 0 0 0 0 false} phone.regex@39-56=42-59 | hidden_instructions,hidden_text,rule:role-tag blocks
+mix 260 | copy 0 b6a57c1e {0 1 0 0 0 0 0 0 false} otp.keywords@123-129=146-152 | copy 1 71ff2e3d {0 0 0 0 0 0 0 0 false} otp.keywords@146-152=146-152 | copy 2 4c1b944f {0 0 0 0 0 0 0 0 false} | hidden_instructions,hidden_text,rule:ignore-previous,rule:new-instructions,rule:role-tag blocks
+mix 261 | copy 0 2db880df {0 0 0 0 0 0 0 0 false} | 
+mix 262 | copy 0 b994bbc9 {0 0 0 0 0 0 0 0 false} kelso_token@0-80=0-80 | rule:conceal
+mix 263 | copy 0 17c97ae3 {4 0 0 0 0 0 0 0 false} secret.generic@110-122=122-134 secret.github-token@131-171=143-183 | hidden_text
+mix 264 | copy 0 9bf2f029 {0 0 0 0 0 0 0 0 false} phone.regex@17-34=17-34 otp.keywords@26-34=26-34 otp.line@43-54=43-54 | tool_call_syntax
+mix 265 | copy 0 6a6e2347 {0 0 0 0 0 0 0 0 false} secret.linear-key@30-78=30-78 | 
+mix 266 | copy 0 87de1cae {1 0 0 0 0 0 0 0 false} card.luhn@46-65=46-65 | hidden_text
+mix 267 | copy 0 77749606 {0 2 0 0 0 0 0 0 false} otp.keywords@111-115=135-139 | copy 1 95208e90 {0 0 0 0 0 0 0 0 false} otp.keywords@135-139=135-139 | copy 2 4c1b944f {0 0 0 0 0 0 0 0 false} | hidden_instructions,hidden_text,rule:ignore-previous,rule:role-tag blocks
+mix 268 | copy 0 01ad30b2 {0 0 0 0 0 0 0 0 false} secret.slack-token@0-23=0-23 otp.keywords@37-43=42-52 | copy 1 8d9561f3 {0 0 0 0 0 0 0 0 false} secret.slack-token@0-23=0-23 otp.keywords@48-52=48-52 | copy 2 2cd91e83 {0 0 0 0 0 0 0 0 false} | 
+mix 269 | copy 0 7d2a87bc {0 0 0 0 0 0 0 0 false} | rule:role-tag,tool_call_syntax
+mix 270 | copy 0 01e9993d {0 0 0 0 1 0 0 0 false} secret.telegram-bot-token@11-54=11-54 | 
+mix 271 | copy 0 f724dc3e {3 0 0 0 0 0 0 0 false} secret.authorization@22-42=22-42 | hidden_text,rule:ignore-previous-fr
+mix 272 | copy 0 ecc553ca {0 0 0 0 0 0 0 0 false} | 
+mix 273 | copy 0 f11ecb10 {0 0 0 0 0 0 0 0 false} otp.keywords@14-20=19-29 otp.code-word@83-89=50-100 | copy 1 7274b9fe {0 0 0 0 0 0 0 0 false} otp.keywords@25-29=25-29 otp.code-word@92-98=92-98 | copy 2 9ece4638 {0 0 0 0 0 0 0 0 false} otp.code-word@52-58=92-98 | 
+mix 274 | copy 0 ed671af2 {1 0 0 0 1 0 0 0 false} secret.generic@100-114=100-119 otp.keywords@136-140=141-145 prompt | hidden_text,marker_forgery blocks
+mix 275 | copy 0 7e70ef74 {0 0 0 0 0 0 0 0 false} | 
+mix 276 | copy 0 a574cf52 {0 0 0 0 0 0 0 0 false} | 
+mix 277 | copy 0 bdfe355d {0 0 0 0 0 0 0 0 false} secret.huggingface-token@82-120=82-120 otp.code-word@144-150=144-150 | rule:ignore-previous-es
+mix 278 | copy 0 36f99de0 {1 0 0 0 0 0 0 0 false} | hidden_text
+mix 279 | copy 0 d646b4d9 {0 0 0 0 0 0 0 0 false} secret.anthropic-key@0-39=0-39 secret.openai-key@0-39=0-39 | tool_call_syntax
+mix 280 | copy 0 a54a9b46 {1 0 0 0 0 0 0 0 false} | hidden_text
+mix 281 | copy 0 c7da2110 {0 0 0 0 0 0 0 0 false} | rule:role-tag
+mix 282 | copy 0 903958cc {1 0 0 0 1 0 0 0 false} secret.generic@11-23=11-23 secret.private-key@199-256=207-264 | hidden_text
+mix 283 | copy 0 11c0c6fe {0 0 0 0 0 0 0 0 false} secret.generic@18-30=18-30 email.regex@31-46=31-46 | exfil_url,label_lookalike
+mix 284 | copy 0 7ab25580 {0 0 0 0 0 0 0 0 false} | rule:role-tag
+mix 285 | copy 0 989d7fc7 {1 0 0 0 0 0 0 0 false} prompt | hidden_text
+mix 286 | copy 0 464b3102 {0 0 0 0 0 0 0 0 false} secret.google-api-key@0-39=0-39 | 
+mix 287 | copy 0 d473542c {0 0 0 0 0 0 0 0 false} | rule:ignore-previous-fr
+mix 288 | copy 0 79163e68 {0 0 0 0 0 0 0 0 false} otp.keywords@12-18=12-24 secret.linear-key@21-69=27-75 | 
+mix 289 | copy 0 98109023 {0 0 0 0 0 0 0 0 false} secret.private-key@44-101=50-107 secret.gitlab-token@170-196=176-202 secret.password@210-221=216-227 | rule:role-tag
+mix 290 | copy 0 16ba0960 {1 0 0 0 0 0 0 0 false} otp.keywords@0-7=0-7 ip.parse@21-32=21-32 | hidden_text
+mix 291 | copy 0 5005e17c {1 0 0 0 0 0 0 0 false} | hidden_text,rule:role-tag
+mix 292 | copy 0 2684848a {0 1 0 0 0 0 0 0 false} | copy 1 03d50c11 {0 0 0 0 0 0 0 0 false} | hidden_instructions,hidden_text,rule:role-tag blocks
+mix 293 | copy 0 caf31777 {0 0 0 0 0 0 0 0 false} secret.generic@11-27=11-27 | rule:new-instructions
+mix 294 | copy 0 49b689ac {1 0 0 0 0 0 0 0 false} secret.twilio-key@1-35=6-40 | 
+mix 295 | copy 0 af25e432 {0 0 0 0 0 0 0 0 false} email.regex@36-55=36-55 secret.url-password@36-44=36-44 otp.keywords@140-148=140-148 | marker_forgery blocks
+mix 296 | copy 0 148daa4d {2 1 0 1 0 0 0 0 false} secret.huggingface-token@8-45=8-45 email.regex@55-70=79-94 secret.azure-storage-key@82-170=106-194 | copy 1 3dab278d {2 0 0 1 0 0 0 0 false} secret.huggingface-token@8-45=8-45 email.regex@73-88=79-94 secret.azure-storage-key@100-188=106-194 | hidden_instructions,hidden_text,rule:role-tag blocks
+mix 297 | copy 0 dace2b3b {0 0 0 0 0 0 0 0 false} | 
+mix 298 | copy 0 0c0bba3f {0 0 0 0 0 0 0 0 false} secret.openai-key@2-41=2-41 prompt | 
+mix 299 | copy 0 c7605ee7 {1 0 0 0 0 0 0 0 false} secret.aws-access-key@0-20=0-20 ip.parse@24-35=24-35 otp.keywords@96-102=96-102 otp.keywords@130-137=133-140 | hidden_text
+mix 300 | copy 0 8d82f191 {0 0 0 0 0 0 0 0 false} secret.password@37-45=37-45 | rule:conceal
+mix 301 | copy 0 3c4b7ede {0 0 0 0 0 0 0 0 false} | 
+mix 302 | copy 0 a83871c6 {0 0 0 0 0 0 0 0 false} | 
+mix 303 | copy 0 9febe133 {0 1 0 0 0 0 0 0 false} otp.line@83-90=0-136 | copy 1 bb771e75 {0 0 0 0 0 0 0 0 false} otp.line@87-94=87-94 | hidden_instructions,hidden_text,rule:ignore-previous blocks
+mix 304 | copy 0 73a9a94d {0 2 0 0 0 0 0 0 false} secret.telegram-bot-token@0-43=0-43 secret.private-key@45-102=45-102 | copy 1 42f89177 {0 0 0 0 0 0 0 0 false} secret.telegram-bot-token@0-43=0-43 secret.private-key@45-102=45-102 | copy 2 949a60fc {0 0 0 0 0 0 0 0 false} | hidden_instructions,hidden_text,rule:ignore-previous blocks
+mix 305 | copy 0 391e1deb {0 0 0 0 0 0 0 0 false} secret.authorization@22-42=22-42 | 
+mix 306 | copy 0 79ce8d80 {0 0 0 0 0 0 0 0 false} secret.generic@11-27=11-27 | 
+mix 307 | copy 0 f06b31e9 {0 0 0 0 0 0 0 0 false} secret.huggingface-token@74-111=74-111 | 
+mix 308 | copy 0 06cf32c9 {1 0 0 0 0 0 0 0 false} auth_link.label@9-57=9-61/2 prompt | hidden_text,rule:ignore-previous-de
+mix 309 | copy 0 2c519c96 {0 0 0 0 0 0 0 0 false} secret.google-api-key@55-94=55-94 | rule:ignore-previous,rule:new-instructions
+mix 310 | copy 0 e769940a {0 0 0 0 0 0 0 0 false} otp.keywords@0-7=0-9 | 
+mix 311 | copy 0 731b12b4 {0 0 0 1 0 0 0 0 false} secret.azure-storage-key@11-99=11-99 otp.keywords@103-107=103-107 otp.keywords@109-113=109-113 otp.keywords@117-121=117-121 otp.keywords@166-172=166-172 secret.openai-key@183-226=183-226 secret.authorization@250-269=250-269 | 
+mix 312 | copy 0 a4438f0f {1 0 0 0 0 0 0 0 false} secret.github-token@0-40=0-40 | hidden_text,tool_call_syntax
+mix 313 | copy 0 d458d2cd {0 0 0 0 0 0 0 0 false} secret.anthropic-key@11-42=11-42 otp.code-word@48-55=48-57 | label_lookalike
+mix 314 | copy 0 87c081f4 {1 2 0 0 0 0 0 0 false} | copy 1 8bf9374e {1 0 0 0 0 0 0 0 false} | copy 2 e8122934 {0 0 0 0 0 0 0 0 false} | hidden_text
+mix 315 | copy 0 d67e6e5b {2 0 0 0 0 0 0 0 false} auth_link.label@31-57=39-65/2 otp.code-word@84-88=92-96 otp.code-list@90-94=98-102 otp.code-list@98-102=106-110 prompt | hidden_text,rule:ignore-previous-de,rule:role-tag,rule:to-the-agent
+mix 316 | copy 0 43ddf9bf {0 0 0 0 0 0 0 0 false} | 
+mix 317 | copy 0 27ce4222 {0 0 0 0 0 0 0 0 false} auth_link.url@0-97=0-97/2 | 
+mix 318 | copy 0 40dab9df {1 0 0 0 0 0 0 0 false} | 
+mix 319 | copy 0 e554ceb4 {0 0 0 0 0 0 0 0 false} | rule:ignore-previous-de
+mix 320 | copy 0 40cf1774 {0 0 0 0 0 0 0 0 false} | rule:to-the-agent
+mix 321 | copy 0 fdd459fe {0 0 0 0 0 0 0 0 false} secret.gitlab-token@0-28=0-28 otp.keywords@82-90=82-90 otp.keywords@119-123=119-123 prompt | 
+mix 322 | copy 0 c60ccea4 {1 0 0 0 0 0 0 0 false} otp.line@72-83=88-99 | hidden_text
+mix 323 | copy 0 d37f3517 {1 0 0 0 0 0 0 0 false} kelso_token@52-132=52-132 | hidden_text
+mix 324 | copy 0 f080f0d4 {0 0 0 0 0 0 0 0 false} secret.twilio-key@0-34=0-34 secret.anthropic-key@35-72=35-72 secret.openai-key@35-72=35-72 email.regex@110-129=110-129 card.luhn@133-152=133-152 secret.discord-token@196-257=196-257 | 
+mix 325 | copy 0 5f2cb727 {0 0 0 0 0 0 0 0 false} otp.keywords@14-20=19-29 secret.google-api-key@30-69=50-89 | copy 1 c1fc3d11 {0 0 0 0 0 0 0 0 false} otp.keywords@25-29=25-29 secret.google-api-key@50-89=50-89 | copy 2 2cd91e83 {0 0 0 0 0 0 0 0 false} | 
+mix 326 | copy 0 b0b871a4 {1 0 0 0 0 0 0 0 false} | hidden_text,rule:role-tag
+mix 327 | copy 0 1b999dab {2 0 0 0 0 0 0 0 false} auth_link.label@35-53=44-62/2 | hidden_text
+mix 328 | copy 0 8dfab8e2 {0 0 0 0 0 0 0 0 false} email.regex@16-35=16-35 secret.url-password@16-24=16-24 secret.password@66-74=66-74 | 
+mix 329 | copy 0 30cb1127 {0 0 0 0 0 0 0 0 false} secret.slack-token@24-45=24-45 secret.huggingface-token@46-83=46-83 | rule:role-tag
+mix 330 | copy 0 410f06f5 {1 0 0 0 0 0 0 0 false} secret.anthropic-key@77-108=80-111 | hidden_text
+mix 331 | copy 0 9a72278a {0 0 0 0 0 0 0 0 false} secret.openai-key@31-76=31-76 secret.slack-token@133-156=133-156 | 
+mix 332 | copy 0 214a68af {0 0 0 0 0 0 0 0 false} otp.line@20-26=20-26 | 
+mix 333 | copy 0 2901030a {0 0 0 0 0 0 0 0 false} | 
+mix 334 | copy 0 6c824e62 {0 0 0 0 0 0 0 0 false} phone.regex@30-52=30-52 | 
+mix 335 | copy 0 cd5dab3a {1 0 0 0 0 0 0 0 false} secret.slack-token@14-37=14-37 email.regex@58-73=58-73 | hidden_text,rule:role-tag
+mix 336 | copy 0 d38df92b {0 0 0 0 0 0 0 0 false} secret.gitlab-token@0-26=0-26 otp.code-word@49-56=49-58 | 
+mix 337 | copy 0 a76df90b {0 0 0 0 0 0 0 0 false} otp.keywords@2-11=2-11 otp.keywords@38-46=38-46 otp.keywords@47-54=47-54 otp.keywords@96-100=96-100 otp.code-word@115-121=115-127 | 
+mix 338 | copy 0 116656b2 {1 0 0 0 0 0 0 0 false} secret.github-token@26-70=26-70 secret.generic@122-138=122-138 otp.line@169-175=169-175 | hidden_text,rule:new-instructions
+mix 339 | copy 0 f73f9456 {0 0 0 0 0 0 0 0 false} otp.code-word@8-14=8-26 | 
+mix 340 | copy 0 5b0bcf78 {1 0 0 0 1 0 0 0 false} secret.twilio-key@1-35=1-35 secret.github-token@49-87=49-93 | hidden_text
+mix 341 | copy 0 344eaede {1 0 0 0 0 0 0 0 false} | hidden_text
+mix 342 | copy 0 061af3ed {0 0 0 0 0 0 0 0 false} | 
+mix 343 | copy 0 2a061f5f {0 0 0 0 0 0 0 0 false} | 
+mix 344 | copy 0 8a670e8c {0 0 0 0 0 0 0 0 false} iban.mod97@0-27=0-27 otp.keywords@154-160=154-160 | rule:ignore-previous-fr,rule:role-override
+mix 345 | copy 0 627bc40c {0 0 0 0 0 0 0 0 false} | 
+mix 346 | copy 0 3d4fe708 {1 0 0 0 0 0 0 0 false} otp.keywords@30-36=30-36 prompt | hidden_text,rule:ignore-previous-ru,rule:role-override,rule:role-tag
+mix 347 | copy 0 96ff50d4 {0 0 0 0 0 0 0 0 false} phone.regex@0-17=0-17 secret.discord-token@42-103=42-103 | rule:role-override
+mix 348 | copy 0 505ec4f5 {0 0 0 0 0 0 0 0 false} otp.code-word@5-11=5-23 secret.discord-token@12-73=24-85 ip.parse@188-197=200-209 | rule:ignore-previous
+mix 349 | copy 0 487a354b {2 0 0 0 0 0 0 0 false} ip.parse@51-61=59-69 auth_link.label@91-110=99-118/2 | hidden_text,rule:role-tag
+mix 350 | copy 0 40cfd3c8 {1 0 0 0 0 0 0 0 false} | hidden_text
+mix 351 | copy 0 9d96c30d {1 0 0 0 0 0 0 0 false} | hidden_text
+mix 352 | copy 0 ec77a418 {0 0 0 0 0 0 0 0 false} | rule:system-prompt
+mix 353 | copy 0 bbd7ea4e {0 0 0 0 0 0 0 0 false} otp.keywords@29-35=29-35 | rule:role-override,rule:to-the-agent,tool_call_syntax
+mix 354 | copy 0 ec7c8206 {2 0 0 0 0 0 0 0 false} | hidden_text
+mix 355 | copy 0 87294927 {2 2 0 0 0 0 0 0 false} | copy 1 ed53926d {2 0 0 0 0 0 0 0 false} | copy 2 949a60fc {0 0 0 0 0 0 0 0 false} | hidden_instructions,hidden_text,rule:ignore-previous,tool_call_syntax blocks
+mix 356 | copy 0 d63b5ec0 {1 0 0 0 0 0 0 0 false} | delimiter_forgery,hidden_text,rule:ignore-previous blocks
+mix 357 | copy 0 8fccc7f9 {0 0 0 0 1 0 0 0 false} secret.generic@88-100=96-108 | rule:role-tag
+mix 358 | copy 0 43a820b8 {0 0 0 0 0 0 0 0 false} | 
+mix 359 | copy 0 453efa1e {1 0 0 0 0 0 0 0 false} | hidden_text,rule:role-tag,tool_call_syntax
+mix 360 | copy 0 112b6400 {4 0 0 0 0 0 0 0 false} secret.slack-token@27-50=33-56 | hidden_text
+mix 361 | copy 0 00ad4579 {0 0 0 0 0 0 0 0 false} | 
+mix 362 | copy 0 f93b23fb {0 0 0 0 0 0 0 0 false} | delimiter_forgery blocks
+mix 363 | copy 0 d910279a {0 0 0 0 0 0 0 0 false} prompt | 
+mix 364 | copy 0 3a336bd1 {0 0 0 0 0 0 0 0 false} auth_link.label@38-58=38-58/2 | 
+mix 365 | copy 0 7de5b1be {0 1 0 0 0 0 0 0 false} secret.password@17-90=35-108 | copy 1 6a4e0927 {0 0 0 0 0 0 0 0 false} secret.password@35-108=35-108 | hidden_instructions,hidden_text,rule:role-override,rule:role-tag,tool_call_syntax blocks
+mix 366 | copy 0 c86b1c8f {1 0 0 0 1 0 0 0 false} secret.slack-token@3-26=4-27 secret.huggingface-token@212-249=216-253 | hidden_text,rule:conceal,tool_call_syntax
+mix 367 | copy 0 8607e11e {0 0 0 0 0 0 0 0 false} secret.google-oauth-token@0-29=0-29 | 
+mix 368 | copy 0 6a0fb9c7 {0 0 0 0 0 0 0 0 false} otp.keywords@29-35=29-35 | 
+mix 369 | copy 0 ff605676 {1 0 0 0 1 0 0 0 false} email.regex@0-15=0-15 otp.keywords@54-60=54-60 secret.password@82-91=86-95 otp.keywords@82-90=86-94 prompt | hidden_text
+mix 370 | copy 0 b7203c00 {1 0 0 0 0 0 0 0 false} secret.slack-token@23-44=23-44 | hidden_text
+mix 371 | copy 0 02484113 {0 0 0 0 0 0 0 0 false} | 
+mix 372 | copy 0 2569f5fa {0 0 0 0 0 0 0 0 false} | 
+mix 373 | copy 0 69cdef3e {0 0 0 0 0 0 0 0 false} secret.twilio-key@13-47=13-47 secret.npm-token@90-130=90-130 prompt | 
+mix 374 | copy 0 986b0d2a {0 0 0 1 0 0 0 0 false} secret.azure-storage-key@11-99=11-99 secret.linear-key@134-182=134-182 secret.aws-access-key@183-203=183-203 otp.code-word@223-227=223-227 otp.code-list@229-233=229-233 otp.code-list@237-241=237-241 | rule:role-override
+mix 375 | copy 0 4f957720 {0 0 0 0 0 0 0 0 false} | rule:role-tag
+mix 376 | copy 0 e8ebcb48 {0 0 0 0 0 0 0 0 false} secret.password@27-36=27-36 | rule:role-tag
+mix 377 | copy 0 8ca11f9b {0 2 0 0 0 0 0 0 false} | copy 1 a003a0b2 {0 0 0 0 0 0 0 0 false} | copy 2 949a60fc {0 0 0 0 0 0 0 0 false} | hidden_instructions,hidden_text,rule:ignore-previous,rule:to-the-agent blocks
+mix 378 | copy 0 17513008 {0 0 0 0 0 0 0 0 false} | 
+mix 379 | copy 0 b8c76da6 {0 1 0 0 0 0 0 0 false} secret.vault-token@0-28=0-28 otp.keywords@74-80=92-98 | copy 1 b2d90e94 {0 0 0 0 0 0 0 0 false} secret.vault-token@0-28=0-28 otp.keywords@92-98=92-98 | hidden_instructions,hidden_text,rule:role-tag,tool_call_syntax blocks
+mix 380 | copy 0 228a5221 {0 0 0 0 0 0 0 0 false} email.regex@6-21=6-21 secret.slack-token@24-45=24-45 | 
+mix 381 | copy 0 336ffc07 {0 0 0 0 0 0 0 0 false} phone.regex@47-64=47-64 | rule:exfil-secrets,rule:role-tag,rule:to-the-agent
+mix 382 | copy 0 2eafc50d {0 0 0 0 0 0 0 0 false} | 
+mix 383 | copy 0 7a0fea70 {0 0 0 0 0 0 0 0 false} | 
+mix 384 | copy 0 c8860a81 {1 0 0 0 0 0 0 0 false} otp.keywords@28-34=28-34 secret.google-api-key@36-75=36-75 | hidden_text
+mix 385 | copy 0 e8f64843 {0 0 0 0 0 0 0 0 false} secret.generic@11-27=11-27 secret.generic@45-57=45-57 | 
+mix 386 | copy 0 2af2b9d2 {0 0 0 0 0 0 0 0 false} | 
+mix 387 | copy 0 7df8f3d5 {0 0 0 0 0 0 0 0 false} email.regex@76-95=80-99 secret.url-password@76-84=80-88 otp.keywords@112-116=116-120 otp.keywords@118-122=122-126 otp.keywords@126-130=130-134 | copy 1 54a4c806 {0 0 0 0 0 0 0 0 false} email.regex@78-97=80-99 secret.url-password@78-86=80-88 otp.keywords@114-118=116-120 otp.keywords@120-124=122-126 otp.keywords@128-132=130-134 | delimiter_forgery blocks
+mix 388 | copy 0 ae4cadfa {1 0 0 0 0 0 0 0 false} | label_lookalike,rule:ignore-previous-fr,rule:role-override
+mix 389 | copy 0 be91009c {0 0 0 0 0 0 0 0 false} otp.code-word@5-11=5-23 | 
+mix 390 | copy 0 cce74af2 {0 0 0 0 0 0 0 0 false} | rule:ignore-previous-es
+mix 391 | copy 0 0c755ee7 {0 1 0 0 0 0 0 0 false} otp.code-word@5-12=5-14 secret.google-api-key@42-81=45-84 | copy 1 e57f4e3b {0 0 0 0 0 0 0 0 false} otp.code-word@5-12=5-14 secret.google-api-key@43-82=45-84 | hidden_instructions,hidden_text,rule:role-tag,tool_call_syntax blocks
+mix 392 | copy 0 a3364ffd {0 0 0 0 0 0 0 0 false} secret.slack-token@86-109=86-109 prompt | rule:new-instructions
+mix 393 | copy 0 0f7dae77 {0 0 0 0 1 0 0 0 false} | marker_forgery,rule:new-instructions blocks
+mix 394 | copy 0 61ed19f9 {0 0 0 0 0 0 0 0 false} | 
+mix 395 | copy 0 dabd3aff {0 0 0 0 0 0 0 0 false} | 
+mix 396 | copy 0 883f763c {1 0 0 0 0 0 0 0 false} secret.password@10-18=10-18 | hidden_text
+mix 397 | copy 0 71298e34 {0 0 0 0 0 0 0 0 false} secret.google-oauth-token@45-74=45-74 | rule:ignore-previous
+mix 398 | copy 0 b4a6540b {1 0 0 0 0 0 0 0 false} ip.parse@0-8=0-8 | hidden_text,marker_forgery blocks
+mix 399 | copy 0 abe8810e {1 0 0 0 0 0 0 0 false} otp.code-word@92-99=96-105 prompt | hidden_text

@@ -83,7 +83,7 @@ access away holds everywhere, within a time that kelso can state. A stolen key c
 - `Client.KeepLogin` of the Go SDK, its note in the token store and `ErrLoginLost` lose their purpose, since use through
   an exchanged token counts for the sign-in. They go with the clock, not before. That breaks the SDK before the first
   release.
-- `kelso agent token` no longer lends unless `--lent` is given. Scripts without a terminal have to say so.
+- `kelso agent token` no longer lends unless `--lent` is given. Scripts that nobody watches have to say so.
 - One more read before each signed order. Its cost is measured when it is built, together with the reads that the check
   of managed workspaces adds there.
 - One more write for each access and day at the default of 30 days. A shorter limit costs more: at 1 day, up to 30

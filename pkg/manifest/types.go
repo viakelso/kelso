@@ -51,9 +51,11 @@ type Manifest struct {
 	RateGroups map[string]RateGroup `json:"rate_groups,omitempty"`
 	// RateShare (rategroups.go) says which connections share the service's limits; absent: each has its own.
 	RateShare *RateShare `json:"rate_share,omitempty"`
-	Headers   *Headers   `json:"headers,omitempty"`
-	Limits    *Limits    `json:"limits,omitempty"`
-	Files     *Files     `json:"files,omitempty"` // file hosts and download limits (files.go)
+	// ProviderRules (provider_rules.go) are the service's own rules about which callers may take which way.
+	ProviderRules []ProviderRule `json:"provider_rules,omitempty"`
+	Headers       *Headers       `json:"headers,omitempty"`
+	Limits        *Limits        `json:"limits,omitempty"`
+	Files         *Files         `json:"files,omitempty"` // file hosts and download limits (files.go)
 	// Defaults are what a new connection of this connector starts with in the workspace's policy (defaults.go).
 	Defaults *Defaults `json:"defaults,omitempty"`
 	Ops      []Op      `json:"ops"`
@@ -699,6 +701,9 @@ type Route struct {
 	// one can ask for more than the op does (Gmail's threads.get with whole messages); 0 means the same as the op.
 	RateCost    int `json:"rate_cost,omitempty"`
 	RawRateCost int `json:"raw_rate_cost,omitempty"`
+	// RawReads names, on each route of a long read, the reads whose content a request there returns. A raw request on it
+	// counts as all of those (Router.rawRefs), not as the long read, which returns more.
+	RawReads []string `json:"raw_reads,omitempty"`
 	// Verb (ADR-0060, additive) makes the route a mail verb of pkg/mailwire instead of an HTTP request: a route has
 	// either a verb or a method and a path. A manifest's routes are all verbs or none.
 	Verb string `json:"verb,omitempty"`
@@ -804,12 +809,15 @@ type ConfMap struct {
 
 // ItemMap groups fields of one message so item classes (auth_mail) can act on the whole item.
 type ItemMap struct {
-	Path    string            `json:"path"`              // the item root, e.g. "messages[*]" or "" for the whole output
-	Sender  string            `json:"sender,omitempty"`  // relative path of the sender address
-	Subject string            `json:"subject,omitempty"` // relative path of the subject
-	Headers string            `json:"headers,omitempty"` // relative path of a [{name, value}] header list
-	Keep    []string          `json:"keep,omitempty"`    // relative paths kept when the item is dropped (from, date, labels)
-	Fields  map[string]string `json:"fields,omitempty"`  // other named relative paths (snippet, body, links)
+	Path    string `json:"path"`              // the item root, e.g. "messages[*]" or "" for the whole output
+	Sender  string `json:"sender,omitempty"`  // relative path of the sender address
+	Subject string `json:"subject,omitempty"` // relative path of the subject
+	Headers string `json:"headers,omitempty"` // relative path of a [{name, value}] header list
+	// NoHeaders is the relative path of a boolean that is false when the message was read with its headers. With anything
+	// else there a message with a code or a password reset counts as an automated one.
+	NoHeaders string            `json:"no_headers,omitempty"`
+	Keep      []string          `json:"keep,omitempty"`   // relative paths kept when the item is dropped (from, date, labels)
+	Fields    map[string]string `json:"fields,omitempty"` // other named relative paths (snippet, body, links)
 }
 
 // AnswersWith says that a write's answer shows the item the read op Op shows. The write isn't decided as that read. When

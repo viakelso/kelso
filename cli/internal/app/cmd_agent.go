@@ -24,20 +24,19 @@ import (
 	"viakelso.com/kelso/sdk/go/dpop"
 )
 
-// Agents from the terminal (05 Delegation): `kelso agent token` registers an agent under this CLI's device, gives
-// it its own DPoP key and exchanges this login for a narrowed token family bound to that key, written as a separate
-// kelso config directory. The agent runs `kelso mcp` or `kelso call` with KELSO_CONFIG_DIR set to it. The directory
-// holds only the agent's own key and tokens; keeping this login's tokens and key away from the agent is up to where
-// it runs: an agent running as the same OS user can read this CLI's config directory too, so run it as another user
-// or in a sandbox when that matters.
+// Agents from the terminal (05 Agent identity): `kelso agent token` registers an agent with a DPoP key of its own and gives it a
+// login of its own, which the person confirms once in a browser. It outlives this CLI's sign-in. With --lent the agent gets a part of
+// this sign-in instead (05 Delegation), which needs no confirmation and ends with it. Either is written as a separate kelso config
+// directory. The agent runs `kelso mcp` or `kelso call` with KELSO_CONFIG_DIR set to it. The directory holds only the agent's own key
+// and tokens; keeping this login's tokens and key away from the agent is up to where it runs: an agent running as the same OS user can
+// read this CLI's config directory too, so run it as another user or in a sandbox when that matters.
 //
-// The defaults are narrow on purpose: --connections is required (`all` only when asked for by name) and the family
-// ends after agentTTL unless --ttl says otherwise.
+// --connections is required (`all` only when asked for by name).
 
 // agentScope is what an agent gets unless --scope narrows it: ops, the catalog and waiting on its approvals.
 const agentScope = "ops:read ops:write catalog:read approvals:wait"
 
-// agentTTL is how long an agent's token family lives without --ttl: the gateway ends it then, whatever its use.
+// agentTTL is how long a lent login lives without --ttl: the gateway ends it then, whatever its use.
 const agentTTL = 8 * time.Hour
 
 var agentColumns = []output.Column{
@@ -47,18 +46,23 @@ var agentColumns = []output.Column{
 func init() {
 	register(&command{
 		name:    "agent token",
-		summary: "Register an agent with its own key and write a narrowed, expiring login for it to a config directory",
+		summary: "Set up an agent with its own key and a login of its own, which you confirm once in the browser",
 		examples: []string{
-			"kelso agent token my-agent --connections github --ttl 1h --out ~/.config/kelso-agent",
+			"kelso agent token my-agent --connections github --out ~/.config/kelso-agent",
 			"KELSO_CONFIG_DIR=~/.config/kelso-agent kelso mcp",
-			"kelso agent token triage --connections github,gmail --ops github.issue.list,google.message.list --ttl 8h --out ./agent",
+			"kelso agent token triage --connections github,gmail --ops github.issue.list,google.message.list --ttl 48h --out ./agent",
+			"kelso agent token job --connections github --lent --ttl 1h --out ./job",
 		},
 		spec: argv.Spec{Args: []argv.Arg{{Name: "name", Required: true}}, Flags: []argv.Flag{
 			{Name: "out", Kind: argv.String, Required: true, Help: "the agent's new config directory (created 0700; must not hold a login)"},
-			{Name: "connections", Kind: argv.String, Required: true, Help: "comma-separated connection labels the agent may use, or `all` for every connection you can use"},
+			{Name: "connections", Kind: argv.String, Help: "comma-separated connection labels the agent may use, or `all` for every connection you can use (required)"},
 			{Name: "ops", Kind: argv.String, Help: "comma-separated op ids the agent may call (default: all); ops that look up state read through other ops, which must be listed too (GitHub writes need github.repo.get)"},
-			{Name: "ttl", Kind: argv.String, Help: "how long the agent's token family lives, a Go duration (default 8h; at most 168h and your own login's); " +
-				"its work session also ends after 24h without use (the gateway's default idle limit), and the agent's tokens with it"},
+			{Name: "ttl", Kind: argv.String, Help: "end the login after this time, used or not: a Go duration, 1m to 720h (default: it goes on until you end it, " +
+				"or the agent hasn't worked for 30 days or the time that whoever runs kelso has set); with --lent at most 168h, default 8h"},
+			{Name: "until-ended", Kind: argv.Bool, Help: "keep the login until you end it, also if the agent doesn't work for a long time"},
+			{Name: "lent", Kind: argv.Bool, Help: "lend the agent a part of your own sign-in instead: no confirmation, for scripts that nobody watches; " +
+				"it ends with your sign-in, after 24h without use (the gateway's default) and after --ttl"},
+			noBrowser,
 			{Name: "scope", Kind: argv.String, Help: `space-separated scopes (default "` + agentScope + `")`},
 			{Name: "resource", Kind: argv.String, Values: []string{"both", "api", "mcp"}, Help: `families to issue: /v1 for kelso call, /mcp for kelso mcp (default "both")`},
 		}},
@@ -66,7 +70,7 @@ func init() {
 	})
 	register(&command{
 		name:     "agent list",
-		summary:  "List the agents registered under your devices",
+		summary:  "List your agents: those with a login of their own, and those this CLI lent one",
 		examples: []string{"kelso agent list", "kelso agent list --json"},
 		run:      runAgentList,
 	})
@@ -110,22 +114,47 @@ func splitList(v string) []string {
 	return out
 }
 
-// maxAgentTTL is the longest --ttl: the agent works in a work session of the same lifetime, and POST /v1/sessions
+// maxAgentTTL is the longest --ttl of a lent login: the agent works in a work session of the same lifetime, and POST /v1/sessions
 // creates none longer than 7 days (the gateway's SessionMax default).
 const maxAgentTTL = 168 * time.Hour
 
-// agentConstraints is the kelso_constraints JSON of the flags and the family's lifetime.
-func agentConstraints(inv *invocation) (json.RawMessage, time.Duration, error) {
-	c := map[string]any{}
+// agentConnections are the connections of --connections, nil for all.
+func agentConnections(inv *invocation) ([]string, error) {
 	conns := splitList(inv.str("connections"))
 	switch {
 	case len(conns) == 0:
-		return nil, 0, clierr.Usage("--connections names the connections the agent may use (or `all`)")
+		return nil, clierr.New("usage", clierr.ExitUsage, "--connections is missing: it names the connections that the agent may use, or `all`",
+			"for every connection you can use, now and later: "+withAllConnections(inv.env.Args))
 	case len(conns) == 1 && conns[0] == "all":
-		// every connection the login can use: no connection constraint
+		return nil, nil
 	case slices.Contains(conns, "all"):
-		return nil, 0, clierr.Usage("--connections all stands alone")
-	default:
+		return nil, clierr.Usage("--connections all stands alone")
+	}
+	return conns, nil
+}
+
+// withAllConnections is the command of args once more, with every connection.
+func withAllConnections(args []string) string {
+	out := []string{"kelso"}
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--connections": // given, but empty
+			i++
+		case strings.HasPrefix(args[i], "--connections="):
+		default:
+			out = append(out, args[i])
+			if args[i] == "token" && i > 0 && args[i-1] == "agent" {
+				out = append(out, "--connections", "all")
+			}
+		}
+	}
+	return clierr.ShellQuote(out)
+}
+
+// agentConstraints is the kelso_constraints JSON of a lent login's flags, and its lifetime.
+func agentConstraints(inv *invocation, conns []string) (json.RawMessage, time.Duration, error) {
+	c := map[string]any{}
+	if conns != nil {
 		c["connections"] = conns
 	}
 	if v := splitList(inv.str("ops")); len(v) > 0 {
@@ -138,7 +167,7 @@ func agentConstraints(inv *invocation) (json.RawMessage, time.Duration, error) {
 			return nil, 0, clierr.Usage("--ttl takes a duration like 1h")
 		}
 		if d > maxAgentTTL {
-			return nil, 0, clierr.Usage("--ttl is at most 168h: the agent's work session, which its tokens need, lasts at most 7 days")
+			return nil, 0, clierr.Usage("--ttl is at most 168h with --lent: the agent's work session, which its tokens need, lasts at most 7 days")
 		}
 		ttl, v = d, f
 	}
@@ -148,22 +177,27 @@ func agentConstraints(inv *invocation) (json.RawMessage, time.Duration, error) {
 }
 
 func runAgentToken(ctx context.Context, inv *invocation) error {
-	cons, ttl, err := agentConstraints(inv)
+	conns, err := agentConnections(inv)
 	if err != nil {
 		return err
 	}
-	scope := agentScope
-	if v := strings.Join(strings.Fields(inv.str("scope")), " "); v != "" {
-		scope = v
+	lent := inv.flag("lent")
+	switch {
+	case lent && inv.flag("until_ended"):
+		return clierr.Usage("--until-ended is for a login of the agent's own; what is lent ends with your sign-in")
+	case inv.str("ttl") != "" && inv.flag("until_ended"):
+		return clierr.Usage("--ttl and --until-ended exclude each other")
 	}
-	var resources []string
-	switch inv.str("resource") {
-	case "api":
-		resources = []string{kelso.ResourceAPI}
-	case "mcp":
-		resources = []string{kelso.ResourceMCP}
-	default:
-		resources = []string{kelso.ResourceAPI, kelso.ResourceMCP}
+	var cons json.RawMessage
+	var ttl time.Duration
+	if lent {
+		if cons, ttl, err = agentConstraints(inv, conns); err != nil {
+			return err
+		}
+	} else if f := inv.str("ttl"); f != "" {
+		if d, err := time.ParseDuration(f); err != nil || d <= 0 {
+			return clierr.Usage("--ttl takes a duration like 48h")
+		}
 	}
 	dir, err := filepath.Abs(inv.str("out"))
 	if err != nil {
@@ -199,20 +233,164 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	if err := check(ar, err, http.StatusCreated); err != nil {
 		return err
 	}
-	agent := ar.JSON201
-	start := inv.env.Now()
-	// Anything failing from here leaves a registered agent: remove it (revoking any family already issued), and say
-	// how if that fails too.
-	fail := func(e error) error {
-		dr, derr := s.api().DeleteAgentWithResponse(ctx, agent.Id)
-		if derr = check(dr, derr, http.StatusNoContent); derr != nil {
-			inv.note("Agent %s was registered but not set up; remove it with `kelso agent remove %s` (%v).", agent.Id, agent.Id, derr)
-		} else {
-			inv.note("Agent %s was registered but not set up; it is removed again.", agent.Id)
-		}
-		return e
+	n := newAgent{Agent: *ar.JSON201, s: s, key: key, out: out, ks: ks}
+	var res map[string]any
+	if lent {
+		res, err = inv.lendAgent(ctx, n, cons, ttl)
+	} else {
+		res, err = inv.agentOwnLogin(ctx, n, conns)
 	}
+	if err == nil {
+		// The agent's login is saved and works: from here nothing takes it back.
+		if err := inv.print(res, nil); err != nil {
+			return clierr.New("output", clierr.ExitOther, "agent "+n.Id+" is set up and can sign in, but the result could not be written: "+output.Clean(err.Error()),
+				"its login is in "+output.Clean(n.out.Dir)+"; don't run the command again")
+		}
+		return nil
+	}
+	// Anything failing leaves a registered agent: remove it (revoking any family already issued), and say how if that fails too.
+	// Also when the command was interrupted.
+	ctx, cancel := cleanup(ctx)
+	defer cancel()
+	dr, derr := s.api().DeleteAgentWithResponse(ctx, n.Id)
+	if derr = check(dr, derr, http.StatusNoContent); derr != nil {
+		inv.note("Agent %s was registered but not set up; remove it with `kelso agent remove %s` (%v).", n.Id, n.Id, derr)
+	} else {
+		inv.note("Agent %s was registered but not set up; it is removed again.", n.Id)
+	}
+	return err
+}
 
+// newAgent is an agent that was registered and gets a login.
+type newAgent struct {
+	api.Agent
+	s   *session
+	key *dpop.Key
+	out config.Store
+	ks  config.Keystore
+}
+
+// cleanup is the context of what takes a failed setup back.
+func cleanup(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+}
+
+func agentResources(inv *invocation) []string {
+	switch inv.str("resource") {
+	case "api":
+		return []string{kelso.ResourceAPI}
+	case "mcp":
+		return []string{kelso.ResourceMCP}
+	}
+	return []string{kelso.ResourceAPI, kelso.ResourceMCP}
+}
+
+// save writes the agent's configuration and key.
+func (n newAgent) save() error {
+	c := n.s.cfg
+	if err := n.out.Save(&config.Config{Gateway: c.Gateway, GatewayIdentity: c.GatewayIdentity, TLSBindingOnly: c.TLSBindingOnly,
+		ClientID: c.ClientID, Pins: c.Pins, AuditOrigin: c.AuditOrigin, AuditKeys: c.AuditKeys}); err != nil {
+		return configError(err)
+	}
+	if err := n.ks.Save(n.key); err != nil {
+		return clierr.New("config", clierr.ExitOther, "cannot store the agent's key: "+output.Clean(err.Error()), "")
+	}
+	return nil
+}
+
+func (n newAgent) saveTokens(ctx context.Context, toks *kelso.Tokens) error {
+	err := n.out.Tokens().Update(ctx, func(*kelso.Tokens) (*kelso.Tokens, error) { return toks, nil })
+	if errors.Is(err, fs.ErrPermission) || errors.Is(err, config.ErrPermissions) {
+		return configError(err)
+	}
+	return err
+}
+
+// agentOwnLogin gives the agent a login of its own, which the person confirms, and returns what to print. An error means that the
+// agent has none.
+func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, conns []string) (map[string]any, error) {
+	// Before the person is asked, so that a directory that can't be written doesn't cost them a confirmation.
+	if err := n.save(); err != nil {
+		return nil, err
+	}
+	resources := agentResources(inv)
+	var body api.CreateAgentLoginJSONRequestBody
+	if conns != nil {
+		body.Connections = &conns
+	}
+	if v := splitList(inv.str("ops")); len(v) > 0 {
+		body.Ops = &v
+	}
+	if v := strings.Fields(inv.str("scope")); len(v) > 0 {
+		body.Scopes = &v
+	}
+	if v := inv.str("resource"); v == "api" || v == "mcp" {
+		body.Resources = &[]api.CreateAgentLoginJSONBodyResources{api.CreateAgentLoginJSONBodyResources(v)}
+	}
+	if v := inv.str("ttl"); v != "" {
+		body.Ttl = &v
+	}
+	kept := inv.flag("until_ended")
+	if kept {
+		body.UntilEnded = &kept
+	}
+	hdr, err := inv.confirmAs(ctx, n.s, asSelf(n.s), http.MethodPost, "/v1/agents/{agent}/login", map[string]string{"agent": n.Id}, body, "",
+		"a login of its own for the agent "+n.Name)
+	var ce *clierr.Error
+	if errors.As(err, &ce) && ce.Code == "step_up_required" {
+		return nil, clierr.New(ce.Code, ce.Exit, "nobody confirmed the agent's login in time",
+			"run the command again and open the link in a browser, on any device; or add --lent, which needs no confirmation and ends with your own sign-in")
+	}
+	if err != nil {
+		return nil, err
+	}
+	r, err := n.s.api().CreateAgentLoginWithResponse(ctx, n.Id, &api.CreateAgentLoginParams{KelsoStepUp: &hdr}, body)
+	if err := check(r, err, http.StatusCreated); err != nil {
+		return nil, err
+	}
+	l := r.JSON201
+	toks := &kelso.Tokens{Session: deref(l.Session), Refresh: l.RefreshTokens[resources[0]]}
+	if len(resources) > 1 {
+		toks.Exchanged = map[string]string{resources[1]: l.RefreshTokens[resources[1]]}
+	}
+	if err := n.saveTokens(ctx, toks); err != nil {
+		return nil, err
+	}
+	dir := output.Clean(n.out.Dir)
+	inv.note("Agent %s (%s) can sign in from %s; its tokens are bound to its own key (%s).", n.Id, output.Clean(n.Name), dir, n.ks.Name())
+	switch {
+	case l.ExpiresAt != nil:
+		inv.note("Its login ends at %s, used or not.", l.ExpiresAt.UTC().Format(time.RFC3339))
+	case l.UntilEnded:
+		inv.note("Its login goes on until you end it.")
+	default:
+		inv.note("Its login goes on until you end it, or the agent hasn't worked for 30 days or the time that whoever runs kelso has set.")
+	}
+	inv.note("It doesn't depend on your own sign-in. Run the agent with KELSO_CONFIG_DIR=%s, e.g. `kelso mcp` or `kelso call …`; end it with `kelso agent remove %s`.",
+		dir, n.Id)
+	res := map[string]any{"agent": l.Agent, "config_dir": n.out.Dir, "scope": strings.Join(l.Scopes, " "), "resources": resources,
+		"lent": false, "until_ended": l.UntilEnded, "session": deref(l.Session)}
+	if l.Connections != nil {
+		res["connections"] = *l.Connections
+	}
+	if body.Ops != nil {
+		res["ops"] = *body.Ops
+	}
+	if l.ExpiresAt != nil {
+		res["expires_at"] = l.ExpiresAt.UTC()
+	}
+	return res, nil
+}
+
+// lendAgent gives the agent a part of this CLI's own login (05 Delegation), and returns what to print. An error means that the agent
+// has none.
+func (inv *invocation) lendAgent(ctx context.Context, n newAgent, cons json.RawMessage, ttl time.Duration) (map[string]any, error) {
+	s, resources := n.s, agentResources(inv)
+	scope := agentScope
+	if v := strings.Join(strings.Fields(inv.str("scope")), " "); v != "" {
+		scope = v
+	}
+	start := inv.env.Now()
 	// The agent's families work in one new work session (05 Work sessions: only a user or device starts one). The
 	// device creates it, so both families (one per resource) are in its lineage and may join it. Without a session
 	// the agent's reads raise no taint, and reading a subscription's events is refused (insufficient_scope session).
@@ -220,25 +398,26 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	sttl := ttl.String()
 	sr, err := s.api().CreateSessionWithResponse(ctx, &api.CreateSessionParams{}, api.CreateSessionJSONRequestBody{Ttl: &sttl})
 	if err := check(sr, err, http.StatusCreated); err != nil {
-		return fail(err)
+		return nil, err
 	}
 	session, sessionEnd := sr.JSON201.Id, sr.JSON201.ExpiresAt
 	// From here a failure also closes the new session, so nothing is left open for a family that never came.
-	failRegistered := fail
-	fail = func(e error) error {
+	fail := func(e error) error {
+		ctx, cancel := cleanup(ctx)
+		defer cancel()
 		cr, cerr := s.api().CloseSessionWithResponse(ctx, session)
 		if cerr = check(cr, cerr, http.StatusNoContent); cerr != nil {
 			inv.note("The agent's work session %s is still open; it ends by itself at %s (%v).", session,
 				sessionEnd.UTC().Format(time.RFC3339), cerr)
 		}
-		return failRegistered(e)
+		return e
 	}
 	toks := &kelso.Tokens{Access: map[string]kelso.AccessToken{}}
 	for i, res := range resources {
-		t, err := s.client.ExchangeForAgent(ctx, kelso.AgentExchange{Agent: agent.Id, AgentKey: key, Resource: res, Scope: scope,
+		t, err := s.client.ExchangeForAgent(ctx, kelso.AgentExchange{Agent: n.Id, AgentKey: n.key, Resource: res, Scope: scope,
 			Constraints: cons, Session: session})
 		if err != nil {
-			return fail(clierr.New("exchange_failed", clierr.ExitOther, "the token exchange for the agent failed: "+output.Clean(err.Error()),
+			return nil, fail(clierr.New("exchange_failed", clierr.ExitOther, "the token exchange for the agent failed: "+output.Clean(err.Error()),
 				"check --connections, --ops, --scope and --ttl against your own login"))
 		}
 		toks.Access[res] = t.Access[res]
@@ -249,20 +428,11 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 			toks.Exchanged = map[string]string{res: t.Refresh}
 		}
 	}
-
-	cfg := &config.Config{Gateway: s.cfg.Gateway, GatewayIdentity: s.cfg.GatewayIdentity, TLSBindingOnly: s.cfg.TLSBindingOnly,
-		ClientID: s.cfg.ClientID, Pins: s.cfg.Pins, AuditOrigin: s.cfg.AuditOrigin, AuditKeys: s.cfg.AuditKeys}
-	if err := out.Save(cfg); err != nil {
-		return fail(configError(err))
+	if err := n.save(); err != nil {
+		return nil, fail(err)
 	}
-	if err := ks.Save(key); err != nil {
-		return fail(clierr.New("config", clierr.ExitOther, "cannot store the agent's key: "+output.Clean(err.Error()), ""))
-	}
-	if err := out.Tokens().Update(ctx, func(*kelso.Tokens) (*kelso.Tokens, error) { return toks, nil }); err != nil {
-		if errors.Is(err, fs.ErrPermission) || errors.Is(err, config.ErrPermissions) {
-			return fail(configError(err))
-		}
-		return fail(err)
+	if err := n.saveTokens(ctx, toks); err != nil {
+		return nil, fail(err)
 	}
 
 	// The family's ceiling: the gateway ends it ttl after the exchange (or earlier, with the parent login), and the
@@ -272,11 +442,12 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 		expires = sessionEnd
 	}
 	expires = expires.UTC().Truncate(time.Second)
-	inv.note("Agent %s (%s) can sign in from %s; its tokens are bound to its own key (%s).", agent.Id, output.Clean(agent.Name), output.Clean(dir), ks.Name())
-	inv.note("Its tokens end at %s at the latest, or after 24h without use (its work session's idle limit, the gateway's default). Run it with KELSO_CONFIG_DIR=%s, e.g. `kelso mcp` or `kelso call …`; remove it with `kelso agent remove %s`.",
-		expires.Format(time.RFC3339), output.Clean(dir), agent.Id)
-	return inv.print(map[string]any{"agent": agent, "config_dir": dir, "scope": scope, "constraints": cons,
-		"resources": resources, "expires_at": expires, "session": session}, nil)
+	dir := output.Clean(n.out.Dir)
+	inv.note("Agent %s (%s) can sign in from %s; its tokens are bound to its own key (%s).", n.Id, output.Clean(n.Name), dir, n.ks.Name())
+	inv.note("It works with a part of your own sign-in, and stops when that ends, at %s at the latest, or after 24h without use (its work session's idle limit, the gateway's default). Run it with KELSO_CONFIG_DIR=%s, e.g. `kelso mcp` or `kelso call …`; remove it with `kelso agent remove %s`.",
+		expires.Format(time.RFC3339), dir, n.Id)
+	return map[string]any{"agent": n.Agent, "config_dir": n.out.Dir, "scope": scope, "constraints": cons,
+		"resources": resources, "expires_at": expires, "session": session, "lent": true}, nil
 }
 
 // agentsNamed lists the agents registered under the caller for idByName.

@@ -30,7 +30,7 @@ type Label struct {
 // Labels is google.label.list's output.
 type Labels struct {
 	Items     []Label       `json:"items" doc:"The mailbox's labels, system labels first, then by name."`
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 type gmailLabels struct {
@@ -104,7 +104,7 @@ type LabelsUpdated struct {
 	ID        string        `json:"id"`
 	ThreadID  string        `json:"thread_id"`
 	Labels    []string      `json:"labels"`
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // refusedLabels can't be added here: trash and spam move mail towards deletion or out of sight and need ops of

@@ -17,7 +17,7 @@ const (
 	grantManage   = "client_credentials"
 	assertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 	scopeManage   = "workspaces:manage"
-	allowance     = 5 // seconds, for every signature
+	allowance     = 5 // seconds, but for the end of a client authentication, which the server needn't accept late
 	tokenLife     = 5 * time.Minute
 )
 
@@ -34,16 +34,17 @@ func (a *app) key(kid any) (managed.JWK, string, bool) {
 	return managed.JWK{}, "", false
 }
 
-// client authenticates the app (private_key_jwt) and returns the kid and set of the key it used.
-func (g *Gateway) client(f url.Values) (a *app, kid, set string, _ *refusal) {
+// client authenticates the app (private_key_jwt) and returns the kid and set of the key it used, and the jti, which isn't
+// used up yet.
+func (g *Gateway) client(f url.Values) (a *app, kid, set, jti string, _ *refusal) {
 	bad := no(problem.InvalidClient, "")
 	j, err := managed.ParseJWS(f.Get("client_assertion"))
 	if err != nil || f.Get("client_assertion_type") != assertionType {
-		return nil, "", "", bad
+		return nil, "", "", "", bad
 	}
 	id := j.Text("iss")
 	if a = g.app(id); a == nil || j.Text("sub") != id || (f.Has("client_id") && f.Get("client_id") != id) {
-		return nil, "", "", bad
+		return nil, "", "", "", bad
 	}
 	k, set, works := a.key(j.Header["kid"])
 	real := g.real().Unix()
@@ -52,14 +53,12 @@ func (g *Gateway) client(f url.Values) (a *app, kid, set string, _ *refusal) {
 		!works && g.has("retired key"),
 		g.has("client signature") && !j.Verified(k),
 		g.has("client audience") && j.Claims["aud"] != g.origin,
-		j.Seconds("exp") <= real-allowance, j.Seconds("exp") > real+300+allowance, j.Text("jti") == "":
-		return nil, "", "", bad
-	case set == "act" && g.has("one act key") && a.signedApart(k, f.Get("assertion")): // before anything is used up
-		return nil, "", "", no(problem.KeysDiffer, "")
-	case !g.spend("client", id, j.Text("jti"), g.has("client replay")):
-		return nil, "", "", bad
+		j.Seconds("exp") <= real, j.Seconds("exp") > real+300+allowance, j.Text("jti") == "":
+		return nil, "", "", "", bad
+	case set == "act" && g.has("one act key") && a.signedApart(k, f.Get("assertion")):
+		return nil, "", "", "", no(problem.KeysDiffer, "")
 	}
-	return a, k.Kid, set, nil
+	return a, k.Kid, set, j.Text("jti"), nil
 }
 
 // signedApart says whether the assertion is signed with another working act key than the client authentication. One with
@@ -75,13 +74,14 @@ func (a *app) signedApart(client managed.JWK, assertion string) bool {
 
 // spend marks a jti as used. It reports false when it was, if that counts. Each kind of signature has its own record.
 func (g *Gateway) spend(kind, who, jti string, counts bool) bool {
-	k := kind + " " + who + " " + jti
-	if g.s.Used[k] && counts {
+	if g.used(kind, who, jti) && counts {
 		return false
 	}
-	g.s.Used[k] = true
+	g.s.Used[kind+" "+who+" "+jti] = true
 	return true
 }
+
+func (g *Gateway) used(kind, who, jti string) bool { return g.s.Used[kind+" "+who+" "+jti] }
 
 // proof checks a DPoP proof and returns the thumbprint of its key.
 func (g *Gateway) proof(r *http.Request, access string) (string, *refusal) {
@@ -119,10 +119,10 @@ type tokenRequest struct {
 	assertion *managed.JWS // nil for a management token
 }
 
-// admit checks what a token request carries, and spends its signatures. Nothing it refuses depends on the state of the
+// admit checks what a token request carries, and then uses up its signatures. Nothing it refuses depends on the state of the
 // app, the workspace or the user.
 func (g *Gateway) admit(r *http.Request, f url.Values, e *managed.Entry) (*tokenRequest, *refusal) {
-	a, kid, set, bad := g.client(f)
+	a, kid, set, jti, bad := g.client(f)
 	if bad != nil {
 		return nil, bad
 	}
@@ -148,6 +148,9 @@ func (g *Gateway) admit(r *http.Request, f url.Values, e *managed.Entry) (*token
 		if f.Get("scope") != scopeManage {
 			return nil, invalid("invalid_scope")
 		}
+		if !g.spend("client", a.ClientID, jti, g.has("client replay")) {
+			return nil, no(problem.InvalidClient, "")
+		}
 		q.t.Scopes = []string{scopeManage}
 		return q, nil
 	}
@@ -158,6 +161,13 @@ func (g *Gateway) admit(r *http.Request, f url.Values, e *managed.Entry) (*token
 	if detail != "" {
 		return nil, no(problem.AssertionInvalid, detail)
 	}
+	switch { // both signatures are used up, or none
+	case g.used("client", a.ClientID, jti) && g.has("client replay"):
+		return nil, no(problem.InvalidClient, "")
+	case !g.spend("assertion", a.ClientID, j.Text("jti"), g.has("assertion replay")):
+		return nil, no(problem.AssertionInvalid, "jti")
+	}
+	g.spend("client", a.ClientID, jti, false)
 	e.User, e.Workspace = j.Text("sub"), j.Text("wsp")
 	q.assertion, q.t.Scopes = j, strings.Fields(j.Text("scope"))
 	return q, nil
@@ -201,7 +211,7 @@ func (g *Gateway) issue(q *tokenRequest) (map[string]any, *refusal) {
 		"scope": strings.Join(t.Scopes, " "), "history": g.s.History}, nil
 }
 
-// assertion checks profile v1 and names the wrong part, "" for none (37 Acting for a user).
+// assertion checks profile v1, except whether it was used before, and names the wrong part, "" for none (37 Acting for a user).
 func (g *Gateway) assertion(a *app, s string) (*managed.JWS, string) {
 	j, err := managed.ParseJWS(s)
 	if err != nil {
@@ -245,7 +255,7 @@ func (g *Gateway) assertion(a *app, s string) (*managed.JWS, string) {
 		return nil, "iat"
 	case exp <= iat || (g.has("assertion lifetime") && exp > iat+300) || (clock && exp <= real-allowance):
 		return nil, "exp"
-	case !jtiForm.MatchString(j.Text("jti")), !g.spend("assertion", a.ClientID, j.Text("jti"), g.has("assertion replay")):
+	case !jtiForm.MatchString(j.Text("jti")):
 		return nil, "jti"
 	}
 	return j, ""

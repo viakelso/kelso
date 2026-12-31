@@ -18,6 +18,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/keeper"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
 )
 
 // The jobs something other than an audit entry wakes, by name.
@@ -28,6 +29,7 @@ const (
 	statesJob   = "connection states"
 	eventsJob   = "event queues"
 	keptJob     = "kept items"
+	ordersJob   = "orders to destroy"
 	deletionJob = "workspace deletion"
 	watchJob    = "watches"
 	accountsJob = "unreachable accounts"
@@ -131,10 +133,16 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 		// until it confirms.
 		remote(local(keptJob, sweep, dues{"kept_items.next_try": 0, "connections.updated_at": keeper.OwedAfter, "browser_runs.over_at": 0},
 			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.keeper.Sweep(ctx, wsp); return err })),
-		local("OAuth flows", sweep, dues{"oauth_flows.expires_at": admin.OAuthStateTTL},
+		remote(jobs.Job{Name: ordersJob, Active: true, Delay: sweep, Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+			if left, err := g.admin.SendOrders(ctx, wsp); err != nil || !left {
+				return 0, err
+			}
+			return sweep, nil
+		}}),
+		local("OAuth flows", sweep, dues{"oauth_flows.expires_at": admin.OAuthStateTTL, "sign_ins_under_way.begun_at": tunnelhub.SignInTime},
 			func(ctx context.Context, wsp core.WorkspaceID) error {
 				_, err := g.admin.SweepOAuthFlows(ctx, wsp)
-				return err
+				return errors.Join(err, g.hub.GiveUpSignIns(ctx, wsp))
 			}),
 		local(statesJob, sweep, dues{"connection_activity.rate_limited_until": 0},
 			func(ctx context.Context, wsp core.WorkspaceID) error {

@@ -27,6 +27,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/notify/notifytest"
 	"viakelso.com/kelso/gateway/internal/removal"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
 	"viakelso.com/kelso/pkg/grant"
 )
 
@@ -98,6 +99,12 @@ var allWork = []work{
 	{job: "OAuth flows", seed: `INSERT INTO oauth_flows (workspace_id, flow_id, principal_id, connection_id, state_hash, expires_at, created_at)
 			VALUES ('@w', 'oaf_a', '@u', 'con_live', '\x00', '@end', now())`,
 		left: `SELECT count(*) FROM oauth_flows WHERE workspace_id = $1`, due: "oauth_flows.expires_at", rule: admin.OAuthStateTTL},
+	{job: "OAuth flows", seed: `INSERT INTO brokers (workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, sas, join_token_id)
+			VALUES ('@w', 'brk_s', 'bgr_a', '\x01', '\x02', '\x03', 'active', 's', 'enr_a');
+			INSERT INTO store_standings (workspace_id, broker_id, ordinary) VALUES ('@w', 'brk_s', false);
+			INSERT INTO sign_in_places (workspace_id, connection_id, slot) VALUES ('@w', 'con_live', 'default');
+			INSERT INTO sign_ins_under_way (workspace_id, id, connection_id, slot, ordered, begun_at) VALUES ('@w', 'a', 'con_live', 'default', 0, '@end')`,
+		left: `SELECT count(*) FROM sign_ins_under_way WHERE workspace_id = $1`, due: "sign_ins_under_way.begun_at", rule: tunnelhub.SignInTime},
 	{job: statesJob, // the broker of the connection is not there
 		left: `SELECT count(*) FROM connections WHERE workspace_id = $1 AND id = 'con_live' AND app_state = 'ok'`},
 	{job: "keys", seed: `INSERT INTO workspace_keys (workspace_id, id, purpose, key_ref, version, status, public_key, retire_after)
@@ -154,7 +161,7 @@ func TestEveryJobServesEveryWorkspace(t *testing.T) {
 			}
 			all := home.backgroundJobs(home.audit)
 			for _, j := range all {
-				if !slices.Contains([]string{logJob, notifyJob, deletionJob, accountsJob}, j.Name) && !slices.ContainsFunc(todo, func(w work) bool { return w.job == j.Name }) {
+				if !slices.Contains([]string{logJob, notifyJob, ordersJob, deletionJob, accountsJob}, j.Name) && !slices.ContainsFunc(todo, func(w work) bool { return w.job == j.Name }) {
 					t.Errorf("nothing is tried of the job %q", j.Name) // those have tests of their own
 				}
 			}
@@ -227,6 +234,29 @@ func TestEveryJobSaysWhetherItIsUse(t *testing.T) {
 			t.Errorf("%q is in accessuse.Jobs and is no job", name)
 		}
 	}
+}
+
+// An order to destroy a credential makes its job due again until the store has confirmed it, also when the store is away. Else
+// nothing would send it once the store is back.
+func TestAnOpenOrderIsDue(t *testing.T) {
+	home, other, _ := newSides(t)
+	fix, wsp := team.New(t, home.db), string(other.cfg.Workspace)
+	all := home.backgroundJobs(home.audit)
+	orders := all[slices.IndexFunc(all, func(j jobs.Job) bool { return j.Name == ordersJob })]
+	due := func(what string, want time.Duration) {
+		t.Helper()
+		if next, err := orders.Run(t.Context(), other.cfg.Workspace); err != nil || next != want {
+			t.Errorf("%s: next round in %s, %v, want %s", what, next, err, want)
+		}
+	}
+	due("no store", 0)
+	fix.Exec(`INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, 'bgr_a', 'a')`, wsp)
+	fix.Exec(`INSERT INTO brokers (workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, sas, join_token_id)
+		VALUES ($1, 'brk_a', 'bgr_a', '\x01', '\x02', '\x03', 'active', 's', 'enr_a')`, wsp)
+	fix.Exec(`INSERT INTO store_standings (workspace_id, broker_id, ordinary) VALUES ($1, 'brk_a', false)`, wsp)
+	due("no order", 0)
+	fix.Exec(`INSERT INTO credential_orders (workspace_id, connection_id, slot, up_to, changed_at) VALUES ($1, 'con_a', 'default', 3, now())`, wsp)
+	due("an open order", time.Minute)
 }
 
 // A stop that a broker hasn't confirmed makes the job due by itself: a minute after the stop, and again and again until it

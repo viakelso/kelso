@@ -651,10 +651,14 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	confirmer.c = conf
+	managing, err := managed.New(managed.Config{Identity: g.idn, Home: cfg.Workspace, Connectors: connectorIDs(srcs), Clock: clock, Log: log})
+	if err != nil {
+		return err
+	}
 	tok, err := tokens.New(tokens.Config{Issuer: cfg.Origin, Clients: clients, TopMaxTTL: f.adminSessionMax,
 		DeviceRequests: f.limits.deviceRequests, AccessTTL: f.accessTTL},
 		tokens.Deps{Store: st, Keys: km, Clock: clock, Audit: alog, StepUp: stepUp,
-			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Managed: g.live, Locators: g.idn, Log: log})
+			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Managed: g.live, ManagingApps: managing, Locators: g.idn, Log: log})
 	if err != nil {
 		return err
 	}
@@ -670,7 +674,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	dpop := httpapi.NonceSignal(tok.ProofVerifier(cfg.Workspace), func(err error) bool { return errors.Is(err, tokens.ErrDPoPNonce) })
 	an, err := authn.New(authn.Config{Workspace: cfg.Workspace, Store: st, Identity: g.idn, Log: log, Audit: alog, Keys: km, DPoP: dpop,
 		AllowUnboundSessions: f.unboundSessions, IdleTimeout: f.sessionIdle, AbsoluteTimeout: f.sessionLifetime, Clock: clock, TopClients: tokens.TopLevelClients(clients),
-		StepUpDetails: upstreamStepUpDetails(up, stepUpDetails(policyStepUpDetails(pstore, sets, appReg, func() *admin.Admin { return g.admin }), func() *notify.Service { return g.notify })),
+		StepUpDetails: upstreamStepUpDetails(up, stepUpDetails(policyStepUpDetails(pstore, sets, appReg, tok, func() *admin.Admin { return g.admin }), func() *notify.Service { return g.notify })),
 		Upstream:      up, Confirmer: conf, RegistrationGate: conf})
 	if err != nil {
 		return err
@@ -785,9 +789,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	previews.src = g.content
-	// Browser sessions (38). No host can enrol yet, so there is nothing to open.
+	// Browser sessions (38). Hosts enrol with the hub and are let in by their certificates.
 	if g.browsers, err = browsers.New(browsers.Config{Workspace: cfg.Workspace, Tx: st.WithWorkspace, Tokens: tok, Members: members,
-		Policy: tg.Policy(engine), Policies: pstore, Approvals: apr, Taints: g.taint, Audit: alog, Clock: clock, Log: log}); err != nil {
+		Policy: tg.Policy(engine), Policies: pstore, Approvals: apr, Taints: g.taint, Audit: alog, Clock: clock, Log: log,
+		Host: g.hub.HostIn(cfg.Workspace), Renew: g.hub.RenewHost}); err != nil {
 		return err
 	}
 	limitsOp := &laterOp{} // the workspace settings run a held raise of the approval limits; set once they exist
@@ -929,6 +934,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access, Used: tok.Used,
+		Managing: tok, ManagingApps: managing,
 		Upstream: up, UpstreamSignIn: an,
 		Confirmations: conf, UpstreamConfirm: conf.Complete,
 		ConfirmSettings:  conf,
@@ -989,9 +995,11 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	mux := routes.New()
+	linkPath, link := g.browsers.Handler()                  // where brokers connect, browser hosts do
 	mux.Handle(downloads.Prefix, openapi.WorkspaceAny, cli) // public release binaries
 	if g.tunnelOrigin == "" {
 		hub.Mount(mux)
+		hub.MountLink(mux, linkPath, link)
 	} else {
 		// The tunnel has its own listener and origin: brokers verify discovery and the TLS binding for the origin they
 		// dial, over the same end-to-end TLS, so that listener serves both.
@@ -1007,6 +1015,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		g.tunnelIdentity = tid
 		tmux := routes.New()
 		hub.Mount(tmux)
+		hub.MountLink(tmux, linkPath, link)
 		tmux.Handle("GET /.well-known/kelso", openapi.WorkspaceHome, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			d, err := tdisc.Discovery(r.Context(), cfg.Workspace)
 			if err != nil {
@@ -1543,6 +1552,9 @@ func (s grantSigner) GrantSigner(ctx context.Context, wsp core.WorkspaceID, by c
 		return nil, errors.New("a grant for another workspace than its principal's")
 	}
 	may := func(ctx context.Context) error {
+		if core.IsDestroying(ctx) {
+			return nil
+		}
 		if wsp != s.home {
 			if err := s.may(ctx, by); err != nil {
 				return err
@@ -1747,13 +1759,18 @@ func floorRoutes(ps *policy.Store) confirm.FloorRoutes {
 	}
 }
 
+// agentLogins says what an agent's login gives (tokens.Service).
+type agentLogins interface {
+	AgentLoginStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, req core.AgentLoginRequest) ([]string, error)
+}
+
 // policyStepUpDetails gives the step-up screen everything a change of what agents may do loosens, in full: for the
 // permission settings, for activating a policy version (05 Step-up, 30 Rules 6) and for an owner's entry of their
 // personal connection; and, for a connection created, adopted or refreshed, where each credential goes and who may use
 // it, the apps it joins by a grant rule, and, for an app's consent widened by one connection or rule, what the app
 // gains. Only a caller who may change the policy (or refresh the connection) gets them; the route itself refuses anyone
 // else. adm is read late: the admin service is made after authn.
-func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Registry, adm func() *admin.Admin) func(context.Context, core.Principal, core.StepUpRequest) ([]string, error) {
+func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Registry, logins agentLogins, adm func() *admin.Admin) func(context.Context, core.Principal, core.StepUpRequest) ([]string, error) {
 	return func(ctx context.Context, p core.Principal, req core.StepUpRequest) ([]string, error) {
 		ifMatch := ""
 		if req.ExpectedVersion != nil {
@@ -1793,6 +1810,12 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 				return nil, err
 			}
 			return reg.ChangeStepUpDetails(ctx, p, core.AppID(req.Params["app"]), patch)
+		case "POST /v1/agents/{agent}/login":
+			lr, err := httpapi.AgentLoginRequestOf(req.Body)
+			if err != nil {
+				return nil, err
+			}
+			return logins.AgentLoginStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]), lr)
 		case "PUT /v1/connections/{connection}/policy":
 			// The owner's widening of their personal connection: why it widens, as the store judges it.
 			return ps.PersonalStepUpDetails(ctx, p, core.ConnectionID(req.Params["connection"]), req.Body, ifMatch)

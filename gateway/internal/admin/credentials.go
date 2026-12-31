@@ -118,6 +118,38 @@ func (e execution) fields(f map[string]any) {
 
 func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, con string, act grant.Action,
 	ca *brokerv1.CredentialAction) (*brokerv1.CredentialResult, execution, error) {
+	wsp := a.cfg.Workspace
+	begins := act.Op == "put" || act.Op == "rotate" || act.Op == "oauth.begin"
+	var began *core.SignInStart
+	if begins {
+		start, err := a.cfg.Hub.SignInBegins(ctx, wsp, brk, con, act.Slot)
+		if err != nil {
+			return nil, execution{}, err
+		}
+		began = &start
+	}
+	r, ex, err := a.credentialIn(ctx, wsp, who, brk, con, act, ca)
+	if err != nil && begins && (ex.gid == nil || ex.status == "refused" || kelso.CodeOf(err) == problem.BrokerUnavailable) { // it wasn't sent, or not taken
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), credentialTmo)
+		defer cancel()
+		if serr := a.cfg.Hub.SignInRefused(sctx, wsp, brk, con, act.Slot, *began); serr != nil {
+			a.cfg.Log.Warn("a refused sign-in still counts as under way", "workspace", string(wsp), "connection", con, "err", serr)
+		}
+	}
+	if err == nil && (begins || act.Op == "oauth.complete") {
+		// Also when the caller has gone: the broker has the sign-in.
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), credentialTmo)
+		defer cancel()
+		if err := a.cfg.Hub.SignInNumbered(sctx, wsp, brk, con, act.Slot, began, r.GetGeneration()); err != nil {
+			return nil, ex, err
+		}
+	}
+	return r, ex, err
+}
+
+// credentialIn is credential in any workspace, for an action that is no sign-in.
+func (a *Admin) credentialIn(ctx context.Context, wsp core.WorkspaceID, who actor, brk core.BrokerID, con string, act grant.Action,
+	ca *brokerv1.CredentialAction) (*brokerv1.CredentialResult, execution, error) {
 	var ex execution
 	// The wait, and the broker's deadline: credentialTmo, or the gateway's --check-timeout when that is longer, so an
 	// owner who raised it for a slow server's probe (32 Settings) gets the probe's answer on a change too.
@@ -126,7 +158,7 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 	// without it a probe the owner gave longer would end at the broker's 30 s and read as account_probe_failed.
 	// --check-timeout is at most grant.MaxTimeoutMillis, which bounds this too.
 	tmoMs := uint64(min(tmo.Milliseconds(), grant.MaxTimeoutMillis)) //nolint:gosec // G115: from 30 s to MaxTimeoutMillis
-	g, signed, err := a.signGrant(ctx, who, brk, con, act,
+	g, signed, err := a.signGrant(ctx, wsp, who, brk, con, act,
 		grant.Class{Kind: "write", Eff: []grant.Effect{grant.EffectSecurity}}, tmoMs)
 	if err != nil {
 		return nil, ex, err
@@ -140,7 +172,7 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 	if dl, ok := ctx.Deadline(); ok {
 		deadline = now.Add(time.Until(dl))
 	}
-	res, err := a.cfg.Hub.Execute(ctx, core.ExecRequest{Workspace: a.cfg.Workspace, Broker: brk, Exec: &brokerv1.ExecRequest{
+	res, err := a.cfg.Hub.Execute(ctx, core.ExecRequest{Workspace: wsp, Broker: brk, Exec: &brokerv1.ExecRequest{
 		ExecId: ids.New(ids.PrefixExec), Grant: signed, DeadlineUnixMs: deadline.UnixMilli(),
 		Action: &brokerv1.ExecRequest_Credential{Credential: ca}}})
 	if err != nil {
@@ -191,6 +223,8 @@ func firstAccountOnHost(con, op, slot string) string {
 	switch {
 	case slot == brokerlocal.SlotApp:
 		host = set + " --client-id CLIENT_ID, then kelso-broker oauth start --connection " + con
+	case slot == brokerlocal.SlotMCPApp:
+		host = set + " --client-id CLIENT_ID, then kelso-broker oauth start --connection " + con + " --slot " + brokerlocal.SlotMCP
 	case op == "oauth.begin":
 		host = "kelso-broker oauth start --connection " + con
 		if slot != brokerlocal.SlotDefault {
@@ -203,9 +237,9 @@ func firstAccountOnHost(con, op, slot string) string {
 
 // signGrant signs a grant for an admin action of who at the broker holding con: the policy's active version, a new
 // grant and call id, the opruntime's lifetime and the wait tmoMs.
-func (a *Admin) signGrant(ctx context.Context, who actor, brk core.BrokerID, con string, act grant.Action,
+func (a *Admin) signGrant(ctx context.Context, wsp core.WorkspaceID, who actor, brk core.BrokerID, con string, act grant.Action,
 	cls grant.Class, tmoMs uint64) (grant.Grant, []byte, error) {
-	signer, err := a.cfg.Grants.GrantSigner(ctx, a.cfg.Workspace, core.Principal{Workspace: a.cfg.Workspace})
+	signer, err := a.cfg.Grants.GrantSigner(ctx, wsp, core.Principal{Workspace: wsp})
 	if err != nil {
 		return grant.Grant{}, nil, internal(err)
 	}
@@ -214,17 +248,17 @@ func (a *Admin) signGrant(ctx context.Context, who actor, brk core.BrokerID, con
 		return grant.Grant{}, nil, internal(err)
 	}
 	pv := make([]byte, 32)
-	if v, err := a.cfg.Policy.Active(ctx, a.cfg.Workspace); err == nil {
+	if v, err := a.cfg.Policy.Active(ctx, wsp); err == nil {
 		pv = v.Hash[:]
 	}
 	gid := make([]byte, 16)
 	if _, err := rand.Read(gid); err != nil {
 		return grant.Grant{}, nil, internal(err)
 	}
-	act.Consumer = core.GrantConsumer(a.cfg.Hub, who.p, a.cfg.Workspace, brk)
+	act.Consumer, act.Use = core.GrantCaller(a.cfg.Hub, who.p, wsp, brk)
 	now := a.cfg.Clock.Now()
 	g := grant.Grant{
-		V: grant.Version, Iss: a.cfg.Origin, Aud: string(brk), Wsp: string(a.cfg.Workspace), Gid: gid,
+		V: grant.Version, Iss: a.cfg.Origin, Aud: string(brk), Wsp: string(wsp), Gid: gid,
 		Iat: uint64(now.Unix()), Exp: uint64(now.Add(opruntime.GrantLifetime).Unix()), //nolint:gosec // times after 1970
 		Call: ids.New(ids.PrefixCall), Con: con, Act: act, Cls: cls,
 		Chain: grant.Chain{Root: who.chain[0], Leaf: who.chain[len(who.chain)-1], H: ch},
@@ -313,7 +347,7 @@ func (a *Admin) managedHere(brk core.BrokerID, c store.Connection, slot string) 
 	}
 	if mf, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor)); !ok || !manifest.PinChecked(*mf, slot) {
 		cmd := "kelso-broker credential set --connection " + c.ID + " --slot " + slot
-		if slot == brokerlocal.SlotApp {
+		if brokerlocal.IsAppSlot(slot) {
 			cmd += " --kind app --client-id <client id>"
 		}
 		return modeLocal("this broker's host sets the " + slot + " credential, which names no account: " + cmd)
@@ -385,10 +419,11 @@ func (a *Admin) PutConnectionCredential(ctx context.Context, req gen.PutConnecti
 	if err != nil {
 		return nil, a.explainPinned(ctx, p, c, explainSealed(err))
 	}
-	if body.Slot == brokerlocal.SlotApp {
+	switch {
+	case body.Slot == brokerlocal.SlotApp:
 		a.recordAppClient(ctx, c.ID, r.GetClientId())
-	} else {
-		a.recordAccount(ctx, p.ID, c.ID, c.RecordDigest, ex.run, r)
+	case !brokerlocal.IsAppSlot(body.Slot):
+		a.recordSignIn(ctx, p.ID, c.ID, c, body.Slot, ex.run, r)
 		a.recordCredential(ctx, c.ID, body.Slot, credentialPasted, ex.run, r)
 		a.forgetSlotCheck(c.ID, body.Slot)
 	}
@@ -433,7 +468,7 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 	if req.Body != nil && req.Body.Slot != nil {
 		slot = *req.Body.Slot
 	}
-	if !validSlot(slot) || slot == brokerlocal.SlotApp {
+	if !validSlot(slot) || brokerlocal.IsAppSlot(slot) {
 		return nil, kelso.New(problem.InvalidInput, "slot: the app slot holds the OAuth app's secret, which is never probed")
 	}
 	if slots := a.credentialSlots(c); slots != nil && !slices.Contains(slots, slot) {
@@ -553,7 +588,10 @@ func (a *Admin) slotApart(c store.Connection, slot string) (apart bool, works ge
 	if _, socket := manifest.SocketSlot(*m, slot); socket {
 		return true, gen.ConnectionSlotCheckStateAccepted, true
 	}
-	return slot == a.ownMCPSlot(c), gen.ConnectionSlotCheckStateStored, false
+	if works = gen.ConnectionSlotCheckStateStored; manifest.PinChecked(*m, slot) {
+		works, calls = gen.ConnectionSlotCheckStateAccepted, true
+	}
+	return slot == a.ownMCPSlot(c), works, calls
 }
 
 func slotKey(con, slot string) string { return con + "/" + slot }
@@ -796,6 +834,16 @@ func (a *Admin) pinnedHint(ctx context.Context, p core.Principal, c store.Connec
 	return strings.Join(parts, ". ") + "."
 }
 
+// recordSignIn is recordAccount for a new credential in slot. One in a slot apart says nothing about the health of the
+// connection's own, so once the connection has its account there is nothing to store. before is connection con from before
+// the action, empty when it couldn't be read.
+func (a *Admin) recordSignIn(ctx context.Context, by core.PrincipalID, con string, before store.Connection, slot string, run int64,
+	r *brokerv1.CredentialResult) {
+	if apart, _, _ := a.slotApart(before, slot); !apart || before.AccountID == nil {
+		a.recordAccount(ctx, by, con, before.RecordDigest, run, r)
+	}
+}
+
 // recordAccount stores the account a credential action pinned, so the connection shows it (and the catalog serves
 // it) before the broker's next report carries the record. The credential is in place either way: a failure here is
 // logged, not returned.
@@ -1023,7 +1071,7 @@ func (a *Admin) signedIn(c store.Connection, slot string) (tunnelhub.CredentialS
 func (a *Admin) unknownKind(c store.Connection, slot string) []string {
 	s, ok := a.signedIn(c, slot)
 	m, known := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor))
-	if !ok || !known || s.Variant != "" || slot == m.MCPSignInSlot() {
+	if !ok || !known || s.Variant != "" || slot == m.MCPTokenSlot() {
 		return nil
 	}
 	return m.OAuthKinds()
@@ -1034,7 +1082,7 @@ func (a *Admin) unknownKind(c store.Connection, slot string) []string {
 // lists when the caller names none. A server lists scopes its consent may not grant (one per product, of which the
 // account has some), so only the scopes the caller named are checked there.
 func (a *Admin) checkedScopes(c store.Connection, slot string, requested, asked []string) []string {
-	if m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor)); ok && slot == m.MCPSignInSlot() {
+	if m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor)); ok && slot == m.MCPTokenSlot() {
 		return requested
 	}
 	return asked
@@ -1176,7 +1224,7 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 		done(httpapi.OAuthError, string(kelso.CodeOf(err)))
 		return nil, err
 	}
-	a.recordAccount(ctx, f.who.id, f.con, before.RecordDigest, ex.run, r)
+	a.recordSignIn(ctx, f.who.id, f.con, before, f.slot, ex.run, r)
 	a.recordCredential(ctx, f.con, f.slot, credentialOAuth, ex.run, r)
 	a.forgetSlotCheck(f.con, f.slot)
 	if missingScopes(f.scopes, brokerlocal.ScopesOf(r.GetScopes(), r.GetNoScopes())) {

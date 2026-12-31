@@ -247,6 +247,12 @@ func (stubProber) Probe(context.Context, state.ProbeRequest) (state.Account, err
 
 func newFWorld(t *testing.T) *fworld {
 	t.Helper()
+	return newFWorldClock(t, nil)
+}
+
+// newFWorldClock is newFWorld with the outbound's clock now (nil: the real one).
+func newFWorldClock(t *testing.T, now func() time.Time) *fworld {
+	t.Helper()
 	ctx := context.Background()
 	env := fakes.Start(t)
 	s := &svc{handlers: map[string]http.HandlerFunc{}}
@@ -303,7 +309,7 @@ func newFWorld(t *testing.T) *fworld {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	out, err := outbound.New(outbound.Config{Dialer: d, RootCAs: env.CA.Pool, UserAgent: "kelso-broker/test"}, st)
+	out, err := outbound.New(outbound.Config{Dialer: d, RootCAs: env.CA.Pool, UserAgent: "kelso-broker/test", Now: now}, st)
 	if err != nil {
 		t.Fatal(err)
 	}

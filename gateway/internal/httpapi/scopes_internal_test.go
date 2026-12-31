@@ -30,6 +30,12 @@ func TestScopesFromTheDocument(t *testing.T) {
 		if _, ok := handlers.MethodByName(op); !ok {
 			t.Errorf("%s: x-kelso-scopes on an operation the server doesn't have", op)
 		}
+		if forManagingApps(scopes) {
+			if len(scopes) != 1 {
+				t.Errorf("%s: %v: a management route takes no other scope", op, scopes)
+			}
+			continue
+		}
 		for _, s := range scopes {
 			if !slices.Contains(tokens.AllScopes, s) {
 				t.Errorf("%s: x-kelso-scopes names %q, which the token service doesn't issue", op, s)

@@ -163,7 +163,7 @@ type Host struct {
 	mu    sync.Mutex
 	all   []brokerlocal.SourceRecord
 	runs  map[streamKey]*runner
-	stuck map[string]string // hosted sources reported failing, and why (ReasonStreamUnavailable, use_not_permitted)
+	stuck map[string]string // hosted sources reported failing, and why (ReasonStreamUnavailable, use_not_permitted, provider_rule)
 	// dropped holds the sources that lost a batch because their consumer may not use the connection. It is here because the
 	// stream may end before they get another one, which reports the gap; a long-poll stream also stores it (resumePoint.Owed).
 	dropped map[string]lost
@@ -270,8 +270,12 @@ type stream struct {
 }
 
 // permit refuses what a stream brings a source whose consumer may not use the connection: neither the credential in the
-// stream's slot nor the connection's own, which reads what the stream only announces.
+// stream's slot nor the connection's own, which reads what the stream only announces. A rule of the service that keeps such reads off
+// its API refuses it too: nobody stated for what use a source is, so it counts as an agent's.
 func (h *Host) permit(ctx context.Context, rec brokerlocal.SourceRecord, m *state.Manifest, op, slot string) error {
+	if err := state.ProviderRule(m.Manifest, "", manifest.WayAPI, h.c.Clock.Now()); err != nil {
+		return err
+	}
 	var scopes []string
 	if o, ok := m.Router.Op(op); ok {
 		scopes = o.Scopes
@@ -282,6 +286,12 @@ func (h *Host) permit(ctx context.Context, rec brokerlocal.SourceRecord, m *stat
 		}
 	}
 	return nil
+}
+
+// refusesSource reports whether a refusal with code is about the source, which then gets nothing and is told why, and not a
+// failure to ask.
+func refusesSource(code string) bool {
+	return code == grant.RefusalUseNotPermitted || code == grant.RefusalProviderRule
 }
 
 // desired returns the streams the live sources need, with their sources, and why live hosted sources (read by a stream
@@ -317,11 +327,11 @@ func (h *Host) desired(ctx context.Context) (map[streamKey][]brokerlocal.SourceR
 			continue
 		}
 		k := streamKey{con: rec.Con, stream: st.Kind}
-		if err := h.permit(ctx, rec, m, spec.Op, slotOf(st)); state.Code(err) == grant.RefusalUseNotPermitted {
+		if err := h.permit(ctx, rec, m, spec.Op, slotOf(st)); refusesSource(state.Code(err)) {
 			if !watch.Hosted(m.Manifest, spec) {
 				continue // polled at its cadence, where the poll's own credential decides
 			}
-			stuck[rec.ID] = grant.RefusalUseNotPermitted
+			stuck[rec.ID] = state.Code(err)
 		} else {
 			permitted[k] = true
 		}
