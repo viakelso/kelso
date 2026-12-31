@@ -19,8 +19,9 @@
 // # Entries
 //
 // An entry is a JSON object: the members v, kind, event, time and workspace, then the caller's Fields (12 Entry
-// shape). Fields hold ids, summaries and hashes, never content bodies; the canonical entry is capped at
-// tlog.MaxEntryBytes. Values of type [Sensitive] are replaced by "‹redacted:len›" before hashing, so a secret never
+// shape). Fields hold ids, summaries and hashes, never what a service was sent or answered. Append splits them into the
+// part that stays and the content, which that part commits to (stays, in parts.go); [Body] joins them again. The first
+// is capped at tlog.MaxEntryBytes, the content at tlog.MaxContentBytes. Values of type [Sensitive] are replaced by "‹redacted:len›" before hashing, so a secret never
 // reaches the database, the commitment or an export. Query text goes through [Log.KeyedHash].
 //
 // Members other packages rely on (the evidence and reconciliation queries read them):

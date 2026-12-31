@@ -455,7 +455,11 @@ func (s *State) BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core
 	if err != nil || rec.ID != con {
 		return core.RecordFollowUp{}, errors.New("routing: a broker answered with an undecodable record or another connection's")
 	}
-	return stored(func() (core.RecordFollowUp, error) { return s.brokerRecord(ctx, wsp, brk, con, rec, object, at) })
+	todo, err := stored(func() (core.RecordFollowUp, error) { return s.brokerRecord(ctx, wsp, brk, con, rec, object, at) })
+	if store.IsDeleting(err) { // no new connection until the workspace is restored; the broker's next session asks again
+		err = fmt.Errorf("%w: %w", core.ErrRecordRefused, err)
+	}
+	return todo, err
 }
 
 func (s *State) brokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, rec brokerlocal.ConnectionRecord,

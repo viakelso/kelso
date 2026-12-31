@@ -80,12 +80,13 @@ func apiCeiling(raw json.RawMessage) *gen.Ceiling {
 }
 
 // presetCeiling is what a new connection asks for when the admin gives no ceiling: what its permission shortcut can
-// use, read and write unless it is read-only (none: the workspace's settings, which may allow writes). The broker
-// clips it to its creation cap.
+// use, which is everything unless it is read-only (none: the workspace's settings, which may allow writes, requests
+// kelso doesn't recognise and the service's own tools). The broker clips it to its creation cap, read-only unless its
+// host raised it.
 func presetCeiling(shortcut string) brokerlocal.Ceiling {
 	c := brokerlocal.DefaultCreationCap()
 	if shortcut != "read-only" {
-		c.Access = brokerlocal.AccessReadWrite
+		c.Access, c.Raw, c.MCP = brokerlocal.AccessReadWrite, brokerlocal.TierAllow, brokerlocal.TierAllow
 	}
 	return c
 }
@@ -554,6 +555,9 @@ func (a *Admin) ListConnections(ctx context.Context, req gen.ListConnectionsRequ
 	if err := a.withOwnerNames(ctx, out.Items); err != nil {
 		return nil, err
 	}
+	if err := a.withKeptSettings(ctx, out.Items); err != nil {
+		return nil, err
+	}
 	if err := a.withPersonShared(ctx, rows, out.Items); err != nil {
 		return nil, err
 	}
@@ -598,6 +602,27 @@ func (a *Admin) withOwnerNames(ctx context.Context, items []gen.Connection) erro
 		}
 	}
 	return nil
+}
+
+// withKeptSettings fills since when each personal connection keeps the settings it had (keeps_settings_since).
+func (a *Admin) withKeptSettings(ctx context.Context, items []gen.Connection) error {
+	if !slices.ContainsFunc(items, func(c gen.Connection) bool { return c.Scope == "personal" }) {
+		return nil
+	}
+	return a.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.PersonalPolicyKeptSince(ctx, string(a.cfg.Workspace))
+		if err != nil {
+			return internal(err)
+		}
+		for _, r := range rows {
+			for i := range items {
+				if items[i].Id == r.ConnectionID && items[i].Scope == "personal" {
+					items[i].KeepsSettingsSince = ptr(r.Since.UTC())
+				}
+			}
+		}
+		return nil
+	})
 }
 
 func compare(a, b string) int {
@@ -647,6 +672,9 @@ func (a *Admin) GetConnection(ctx context.Context, req gen.GetConnectionRequestO
 		return nil, err
 	}
 	if err := a.withOwnerNames(ctx, views); err != nil {
+		return nil, err
+	}
+	if err := a.withKeptSettings(ctx, views); err != nil {
 		return nil, err
 	}
 	view = views[0]

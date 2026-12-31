@@ -175,7 +175,7 @@ func (e *Executor) matchMailRoute(body []byte, ck *checked) *refusal {
 		}
 	}
 	ck.write = write
-	ck.group = ck.m.Manifest.CallRateGroup(op, rt)
+	ck.group, ck.background = ck.m.Manifest.CallRateGroup(op, rt), op.Background
 	return nil
 }
 

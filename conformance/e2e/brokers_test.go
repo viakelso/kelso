@@ -88,16 +88,16 @@ func (w *world) newJoinToken(b *browser) joinToken {
 }
 
 // joinBroker enrols a new broker host: a join token from the admin, `kelso-broker join` (which prints the SAS and
-// waits), the admin compares the SAS and approves, then `kelso-broker run`.
-func (w *world) joinBroker(b *browser, name string) *brokerHost {
+// waits), the admin compares the SAS and approves, then `kelso-broker run`. flags are more flags of the join.
+func (w *world) joinBroker(b *browser, name string, flags ...string) *brokerHost {
 	w.t.Helper()
 	h := &brokerHost{w: w, dir: filepath.Join(w.dir, name)}
 	if err := os.MkdirAll(h.dir, 0o700); err != nil {
 		w.t.Fatal(err)
 	}
 	tok := w.newJoinToken(b)
-	join := w.start("kelso-broker join ("+name+")", h.env(), nil, bins.broker, "join", "--gateway", tok.GatewayURL,
-		"--token", tok.Token, "--gateway-identity", w.gid, "--trust-bundle-hash", tok.TrustBundleHash)
+	join := w.start("kelso-broker join ("+name+")", h.env(), nil, bins.broker, append([]string{"join", "--gateway", tok.GatewayURL,
+		"--token", tok.Token, "--gateway-identity", w.gid, "--trust-bundle-hash", tok.TrustBundleHash}, flags...)...)
 	w.approveJoin(b, h, tok, join)
 	<-join.Done
 	if join.Err != nil {

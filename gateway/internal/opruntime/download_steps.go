@@ -272,6 +272,7 @@ func (c *runCtx) signFile(gid []byte, slot string, rh []byte, xfer string, maxb,
 	if action != nil {
 		action(&g.Act)
 	}
+	g.Act.Consumer = core.GrantConsumer(c.rt.cfg.Router, d.Principal, d.Workspace, c.broker)
 	signed, err := grant.Sign(c, c.signer, g)
 	if err != nil {
 		return nil, notSigned(err)

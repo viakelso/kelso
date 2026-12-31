@@ -174,6 +174,16 @@ func (s *Service) sameStatement(ctx context.Context, p core.Principal, ch store.
 	return derived, nil
 }
 
+// stepUpConnection adds the connection a confirmed or denied request is about, if any, to its entry's fields f, by which the
+// connection's entries are found.
+func stepUpConnection(f map[string]any, ch store.ConfirmChallenge) map[string]any {
+	var bound core.StepUpRequest
+	if json.Unmarshal(ch.BoundRequest, &bound) == nil && bound.Params["connection"] != "" {
+		f["connection"] = bound.Params["connection"]
+	}
+	return f
+}
+
 // StepUpOptions implements core.PasskeyService.
 func (s *Service) StepUpOptions(ctx context.Context, p core.Principal, req core.StepUpRequest, requestHash [32]byte) (core.WebAuthnOptions, error) {
 	if p.Workspace != s.cfg.Workspace {
@@ -365,13 +375,13 @@ func (s *Service) VerifyStepUp(ctx context.Context, p core.Principal, requestHas
 			return err
 		}
 		return s.tx(ctx, func(q *store.Queries) error {
-			return s.audit(ctx, q, core.AuditAdmin, EventStepUp, map[string]any{
+			return s.audit(ctx, q, core.AuditAdmin, EventStepUp, stepUpConnection(map[string]any{
 				"user": string(d.rec.User), "principal": string(p.ID), "binder": bind, "method": string(core.ConfirmPasskey),
 				"passkey": d.row.ID, "summary": deref(ch.Summary),
 				"request_hash": b64(requestHash[:]), "challenge_id": ch.ID, "expires_at": ch.ExpiresAt,
 				"credential_id": b64(sa.CredentialID), "authenticator_data": b64(sa.AuthenticatorData),
 				"client_data_json": b64(sa.ClientDataJSON), "signature": b64(sa.Signature),
-			})
+			}, ch))
 		})
 	}()
 	if err != nil {
@@ -572,11 +582,11 @@ func (s *Service) DenyStepUpHandOff(ctx context.Context, p core.Principal, chall
 			return internal("deny hand-off", err)
 		}
 		by := requester(ch)
-		return s.audit(ctx, q, core.AuditAdmin, EventStepUpDenied, map[string]any{
+		return s.audit(ctx, q, core.AuditAdmin, EventStepUpDenied, stepUpConnection(map[string]any{
 			"user": string(p.Root()), "session": p.WebSession, "challenge_id": ch.ID, "method": ch.Method, "summary": deref(ch.Summary),
 			"request_hash": b64(ch.BoundHash), "requested_by": string(by.Principal), "via": by.Via,
 			"remote_addr": c.RemoteAddr, "user_agent": c.UserAgent,
-		})
+		}, ch))
 	})
 }
 

@@ -130,25 +130,24 @@ func (c *Catalog) UseMembership(m core.Membership) { c.members = m }
 func (c *Catalog) UseRawOff(connectors []string) { c.rawOff = connectors }
 
 // visible reports whether p may see connection conn at all (status aside). The membership port can only narrow it; its
-// error hides the connection (fail closed).
-func (c *Catalog) visible(ctx context.Context, p core.Principal, conn Connection) bool {
+// error is no answer: a list leaves the connection out, and a call for it fails with the error and not as if it were gone.
+func (c *Catalog) visible(ctx context.Context, p core.Principal, conn Connection) (bool, error) {
 	if conn.Ref.ID != "" && core.IsEnding(ctx) {
-		return true // the gateway ends what it keeps there, whoever may still see the connection
+		return true, nil // the gateway ends what it keeps there, whoever may still see the connection
 	}
 	if conn.Ref.ID == "" || conn.Status == StatusRemoved {
-		return false
+		return false, nil
 	}
 	if conn.Ref.Scope == "personal" && (conn.Ref.Owner == "" || core.PrincipalID(conn.Ref.Owner) != p.Root()) {
-		return false
+		return false, nil
 	}
 	if !tokens.ConnectionAllowed(p.Constraints, conn.Ref.ID, conn.Ref.Label) {
-		return false
+		return false, nil
 	}
 	if c.members != nil {
-		ok, err := c.members.Visible(ctx, p, conn.Ref.ID)
-		return err == nil && ok
+		return c.members.Visible(ctx, p, conn.Ref.ID)
 	}
-	return true
+	return true, nil
 }
 
 // Connection implements core.Catalog: a visible connection by id or label (any status but removed).
@@ -202,7 +201,10 @@ func (c *Catalog) connection(ctx context.Context, p core.Principal, con string) 
 		}
 		return Connection{}, err
 	}
-	if !c.visible(ctx, p, conn) {
+	switch ok, err := c.visible(ctx, p, conn); {
+	case err != nil:
+		return Connection{}, err
+	case !ok:
 		return Connection{}, kelso.New(problem.NotFound, "connection")
 	}
 	return c.withKind(conn), nil
@@ -273,7 +275,10 @@ func (c *Catalog) Ops(ctx context.Context, p core.Principal) ([]core.OpDef, erro
 	}
 	var out []core.OpDef
 	for _, conn := range all {
-		if conn.Status != StatusActive || !c.visible(ctx, p, conn) {
+		if conn.Status != StatusActive {
+			continue
+		}
+		if ok, err := c.visible(ctx, p, conn); err != nil || !ok {
 			continue
 		}
 		entry, ok := c.reg.lookup(conn.Ref.Connector, conn.Major)
@@ -348,6 +353,7 @@ func (c *Catalog) FieldMap(ctx context.Context, wsp core.WorkspaceID, def core.O
 // OpCategories lists, for every connection of the workspace whatever its state or who may see it, the categories of
 // the newest version of each op of its connector's major (30 Categories), by label and op id, as the permission
 // settings list them. The policy store judges per-action overrides against it (policy.OpIndex).
+// Two more keys, core.OpsExplicit and core.OpsAsPerson, say what the categories don't.
 func (c *Catalog) OpCategories(ctx context.Context, wsp core.WorkspaceID) (map[string]map[string][]string, error) {
 	all, err := c.conns.List(ctx, wsp)
 	if err != nil {
@@ -359,9 +365,15 @@ func (c *Catalog) OpCategories(ctx context.Context, wsp core.WorkspaceID) (map[s
 		if !ok {
 			continue
 		}
-		ops := map[string][]string{}
+		ops := map[string][]string{core.OpsExplicit: nil}
 		for _, op := range entry.ops { // by id and version: the newest version of each op is the last
 			ops[op.def.Op.ID] = op.def.Op.Categories()
+			if op.def.Op.Explicit {
+				ops[core.OpsExplicit] = append(ops[core.OpsExplicit], op.def.Op.ID)
+			}
+		}
+		if c.refOf(conn).AsPerson {
+			ops[core.OpsAsPerson] = nil
 		}
 		out[conn.Ref.Label] = ops
 	}

@@ -81,8 +81,17 @@ func TestTheSealWaitsForEveryCall(t *testing.T) {
 					t.Errorf("%d entries, %d records", n, w.rows())
 				}
 				// Nothing is sent for a sealed workspace.
-				if err := a.Open(w.call("call_late")).Grant(w.ctx, "brk_a", []byte("late")); err == nil || !strings.Contains(err.Error(), "KW001") || w.rows() != 0 {
+				late := a.Open(w.call("call_late"))
+				if err := late.Grant(w.ctx, "brk_a", []byte("late")); err == nil || !strings.Contains(err.Error(), "KW001") || w.rows() != 0 {
 					t.Errorf("a call after the seal: %v, %d records", err, w.rows())
+				}
+				// Nor is it tried again for as long as the gateway runs.
+				late.Close()
+				if n, err := a.Recover(w.ctx, w.wsp); err != nil || n != 0 {
+					t.Errorf("recovered %d: %v", n, err)
+				}
+				if left, err := a.LeftOver(w.ctx, []core.WorkspaceID{w.wsp}); err != nil || len(left) != 0 {
+					t.Errorf("a refused call is left over in %v: %v", left, err)
 				}
 				if _, err := w.st.RemoveWorkspaceRows(w.ctx, w.wsp, 1, "call_starts", 1); err != nil {
 					t.Error(err)

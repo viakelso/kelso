@@ -11,7 +11,7 @@ import (
 
 // Building the file entries of a download (25 Audit and receipts). kinds_files.go defines the kinds and the file
 // object; this file fills them from what the gateway knows of a transfer, and adds the execution fields (broker, grant,
-// receipt, result) that reconciliation reads (pkg/tlog ParseCallEntry and ParseFileObject): every file step's grant is
+// receipt, result) that reconciliation reads (pkg/tlog ParseCallEntry and Record.FileObject): every file step's grant is
 // logged on exactly one entry that also carries the file object, so a receipt v3 is compared with the hosts and the
 // source digest the gateway logged.
 

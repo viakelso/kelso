@@ -592,6 +592,8 @@ type Op struct {
 	Routes      []Route  `json:"routes"`
 	Bind        []string `json:"bind,omitempty"`   // target fields signed into approval statements
 	Covers      []string `json:"covers,omitempty"` // other op ids this op also reaches
+	// CoversWhen are the ops it reaches only when a call uses a part of its input.
+	CoversWhen []CoversWhen `json:"covers_when,omitempty"`
 	// AnswersWith marks a write whose answer shows an item a read op shows.
 	AnswersWith *AnswersWith `json:"answers_with,omitempty"`
 	// RawAnswersWith is a read op whose item the service's own answer on the op's routes can show, while the op's output
@@ -645,6 +647,9 @@ type Op struct {
 	// budget polls of the same group share (23 Cadence, budgets and backoff). A route may name its own; an op of a
 	// manifest with a single rate group draws from that one unless it says otherwise.
 	RateGroup string `json:"rate_group,omitempty"`
+	// Background marks a read whose calls are background work (39 Budget): at the broker they take at most half of their
+	// rate group, and only what other calls and polls leave.
+	Background bool `json:"background,omitempty"`
 }
 
 // Route is one HTTP request shape an op may send.
@@ -796,4 +801,16 @@ type AnswersWith struct {
 	// Keep are the paths of the fields that say what was changed and that it was, without the item's content: its ids,
 	// state, times and link. Names are joined by dots (issue.id); a path keeps all that lies below it.
 	Keep []string `json:"keep"`
+}
+
+// CoversWhen names an op of the same connector that an op covers only for the calls that use the input field Input: a
+// field update covers closing the item only when it sets the state. Several entries may name the same op; any of them
+// is enough.
+type CoversWhen struct {
+	Op string `json:"op"`
+	// Input is the path of one input field, its names joined by dots (fields.state). A call uses it when the field is
+	// there, whatever it holds: null and an empty list clear what was there.
+	Input string `json:"input"`
+	// Not lists the texts with which the field doesn't reach the op. Any other value does.
+	Not []string `json:"not,omitempty"`
 }

@@ -674,7 +674,8 @@ func scopeFor(d core.Descriptor) string {
 // CheckLineage implements core.TokenService: at approval execution (08 rule 3) the family and every ancestor must
 // still be valid, the session it was asked for in (d.Session, when named) must still be the family's, and the stored
 // request must still be inside the family's current effective constraints. It
-// returns the requester with the session's current taint (read by the caller through the descriptor).
+// returns the requester with the session's current taint (read by the caller through the descriptor), and never with a scope
+// that d.Principal, when it names any, didn't have: the token of the request may have been narrower than its family.
 func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family core.FamilyID, d core.Descriptor) (core.Principal, error) {
 	var p core.Principal
 	st := s.standing(ctx, wsp)
@@ -699,6 +700,9 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 			}
 		case d.Op != nil && !OpAllowed(p.Constraints, d.Op.ID, d.Op.Version):
 			return outsideAuthorization("constraints: op")
+		}
+		if asked := d.Principal.Scopes; len(asked) > 0 {
+			p.Scopes = intersectScopes(p.Scopes, asked)
 		}
 		// The family may have been narrowed since the request: its scopes must still cover the action.
 		if sc := scopeFor(d); sc != "" && !slices.Contains(p.Scopes, sc) {

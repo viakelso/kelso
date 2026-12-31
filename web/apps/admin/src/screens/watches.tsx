@@ -64,6 +64,7 @@ export function sourceState(
       return { label: t.sourceLabel.degraded, tone: "warning", detail: t.degradedDetail(why, late, shared) };
     }
     case "pending":
+      if (w.source_reason === "broker_outdated") return { label: t.sourceLabel.pending, tone: "warning", detail: t.outdatedDetail };
       return { label: t.sourceLabel.pending, tone: "outline", detail: t.pendingDetail };
     default:
       return undefined;

@@ -27,6 +27,7 @@ type Certificates struct {
 	id   *Identity
 	save func(der []byte) error
 	now  func() time.Time
+	pool bool
 
 	mu       sync.Mutex
 	cur      *tls.Certificate
@@ -49,6 +50,38 @@ func NewCertificates(id *Identity, der, brokerCA []byte, save func([]byte) error
 		return nil, err
 	}
 	return &Certificates{id: id, brokerCA: brokerCA, save: save, now: now, cur: c}, nil
+}
+
+// ForPool makes c a broker pool's: it is renewed at the service Pool, the only one that takes it.
+func (c *Certificates) ForPool() *Certificates {
+	c.pool = true
+	return c
+}
+
+// Accept takes a certificate that the gateway sent without being asked, as RenewCertificate's answer.
+func (c *Certificates) Accept(der []byte) error {
+	next, err := c.id.TLSCertificate(der)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	ca := c.brokerCA
+	c.mu.Unlock()
+	if err := checkIssuer(der, ca, c.now()); err != nil {
+		return err
+	}
+	if !next.Leaf.NotAfter.After(c.NotAfter()) {
+		return errors.New("tunnel: the renewed certificate does not expire later than the current one")
+	}
+	if c.save != nil {
+		if err := c.save(der); err != nil {
+			return err
+		}
+	}
+	c.mu.Lock()
+	c.cur = next
+	c.mu.Unlock()
+	return nil
 }
 
 // SetBrokerCA replaces the broker CA renewals are checked against (after a local trust bundle repin).
@@ -92,32 +125,15 @@ func (c *Certificates) Renew(ctx context.Context, gw *Gateway) error {
 	if err != nil {
 		return err
 	}
-	client := brokerv1connect.NewTunnelClient(conn.Client(), conn.Origin(), connect.WithGRPC())
-	resp, err := client.RenewCertificate(ctx, connect.NewRequest(&brokerv1.RenewCertificateRequest{Csr: csr}))
+	req := connect.NewRequest(&brokerv1.RenewCertificateRequest{Csr: csr})
+	var resp *connect.Response[brokerv1.RenewCertificateResult]
+	if c.pool {
+		resp, err = brokerv1connect.NewPoolClient(conn.Client(), conn.Origin(), connect.WithGRPC()).RenewCertificate(ctx, req)
+	} else {
+		resp, err = brokerv1connect.NewTunnelClient(conn.Client(), conn.Origin(), connect.WithGRPC()).RenewCertificate(ctx, req)
+	}
 	if err != nil {
 		return fmt.Errorf("tunnel: renew certificate: %w", err)
 	}
-	der := resp.Msg.GetCertificate()
-	next, err := c.id.TLSCertificate(der)
-	if err != nil {
-		return err
-	}
-	c.mu.Lock()
-	ca := c.brokerCA
-	c.mu.Unlock()
-	if err := checkIssuer(der, ca, c.now()); err != nil {
-		return err
-	}
-	if !next.Leaf.NotAfter.After(c.NotAfter()) {
-		return errors.New("tunnel: the renewed certificate does not expire later than the current one")
-	}
-	if c.save != nil {
-		if err := c.save(der); err != nil {
-			return err
-		}
-	}
-	c.mu.Lock()
-	c.cur = next
-	c.mu.Unlock()
-	return nil
+	return c.Accept(resp.Msg.GetCertificate())
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -13,8 +14,9 @@ import (
 
 // TestRulesFollowCovers: through the real gateway, over REST and MCP, a rule that denies an operation also refuses one
 // that covers it, for a write (nothing reaches the service) and a read; the refusal names the operation whose rule
-// decided, and so does the approval of a call that such a rule holds, to the person who decides it. It catches a gateway
-// whose policies are compiled without the covers of its connectors.
+// decided, and so does the approval of a call that such a rule holds, to the person who decides it. A write that covers
+// it for some calls is refused for those alone. It catches a gateway whose policies are compiled without the covers of
+// its connectors.
 //
 // A write that answers with an item nobody may read runs, and its answer says what was done, what it leaves out and by
 // which rule, the same over both.
@@ -52,6 +54,8 @@ func TestRulesFollowCovers(t *testing.T) {
 		"match": map[string]any{"op": map[string]any{"id": []string{"slack.message.list"}}}})
 	cli.addRule(nil, map[string]any{"id": "no-old-question", "outcome": "deny", "when": fmt.Sprintf("has(args.number) && args.number == %d", fakes.GitHubIssueClosed),
 		"match": map[string]any{"op": map[string]any{"id": []string{"github.issue.get"}}}})
+	cli.addRule(nil, map[string]any{"id": "no-close", "outcome": "deny", "when": fmt.Sprintf("!has(args.number) || args.number != %d", fakes.GitHubIssueClosed),
+		"match": map[string]any{"op": map[string]any{"id": []string{"github.issue.close"}}}})
 	ag, _ := cli.newAgent("rest", "--connections", "slack,github", "--ttl", "1h", "--resource", "api")
 	_, dir := cli.newAgent("mcp", "--connections", "slack,github", "--ttl", "1h", "--resource", "mcp")
 	mc := w.mcp(dir)
@@ -122,5 +126,38 @@ func TestRulesFollowCovers(t *testing.T) {
 		params: map[string]string{"approval": held.Approval.ID}}).decode(t, &shown)
 	if !slices.Contains(shown.Rules, "ask-messages") || !slices.Equal(shown.DecidedAs, []string{"slack.message.list"}) {
 		t.Errorf("the approval names %v as %v, want ask-messages as slack.message.list", shown.Rules, shown.DecidedAs)
+	}
+
+	// A field update is refused as a close only when it sets the state; one of the title reaches GitHub. Another agent
+	// reads the item's version, so that nothing the callers read is part of the decision.
+	reader, _ := cli.newAgent("reader", "--connections", "github", "--ttl", "1h", "--resource", "api")
+	issue := fmt.Sprintf("/repos/kelso-test/widgets/issues/%d", fakes.GitHubIssuePlain)
+	update := func(fields map[string]any) map[string]any {
+		r := reader.op("github", "github.issue.get", map[string]any{"owner": "kelso-test", "name": "widgets", "number": fakes.GitHubIssuePlain, "fields": "full"})
+		m := regexp.MustCompile(`"updated_at":\s*"([^"]+)"`).FindSubmatch(r.body)
+		if r.status != http.StatusOK || m == nil {
+			t.Fatalf("read the issue: %d %s", r.status, r.body)
+		}
+		return map[string]any{"owner": "kelso-test", "name": "widgets", "number": fakes.GitHubIssuePlain, "if_updated_at": string(m[1]), "fields": fields}
+	}
+	const refused = "no-close, decided as github.issue.close"
+	byUpdate := map[string]any{"title": "Closed by an update", "state": "closed"}
+	if r := ag.op("github", "github.issue.update", update(byUpdate)); r.status != http.StatusForbidden || !strings.Contains(string(r.body), refused) {
+		t.Errorf("REST update that closes: %d %s", r.status, r.body)
+	}
+	if m := mc.op("github.issue.update", "write", "github", update(byUpdate)); !m.isError || !strings.Contains(string(m.raw), refused) {
+		t.Errorf("MCP update that closes: error %v %s", m.isError, m.raw)
+	}
+	if n := w.countRequests(fakes.HostGitHubAPI, http.MethodPatch, issue); n != 0 {
+		t.Errorf("%d refused updates reached GitHub", n)
+	}
+	if r := ag.op("github", "github.issue.update", update(map[string]any{"title": "Named over REST"})); r.status != http.StatusOK {
+		t.Errorf("REST update of the title: %d %s", r.status, r.body)
+	}
+	if m := mc.op("github.issue.update", "write", "github", update(map[string]any{"title": "Named over MCP"})); m.isError {
+		t.Errorf("MCP update of the title: %s", m.raw)
+	}
+	if n := w.countRequests(fakes.HostGitHubAPI, http.MethodPatch, issue); n != 2 {
+		t.Errorf("%d updates of the title reached GitHub, want 2", n)
 	}
 }

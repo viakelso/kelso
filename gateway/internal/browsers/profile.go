@@ -22,9 +22,11 @@ type profile struct {
 	q   *store.Queries
 	now time.Time
 
-	row    store.BrowserProfile
-	con    store.Connection
-	hostOK bool
+	row store.BrowserProfile
+	con store.Connection
+	// holderOK: its browser host or provider is on. providerOwner is whose the provider is, "" for a shared one.
+	holderOK      bool
+	providerOwner string
 	// hostConnection is the number of the host's newest connection, to whichever gateway.
 	hostConnection int64
 	cur            *store.BrowserSession // the session that has the profile
@@ -55,8 +57,8 @@ func (s *Service) changeIn(ctx context.Context, q *store.Queries, con string, fn
 	if len(cons) != 1 || cons[0].Connection.ID != con {
 		return notFound("browser profile")
 	}
-	p.con, p.hostOK = cons[0].Connection, cons[0].HostStatus == "active"
-	p.hostConnection = cons[0].HostConnection
+	p.con, p.holderOK = cons[0].Connection, cons[0].HolderStatus == "active"
+	p.hostConnection, p.providerOwner = cons[0].HostConnection, deref(cons[0].ProviderOwner)
 	if id := deref(p.row.SessionID); id != "" {
 		if p.cur, err = p.session(id); err != nil {
 			return err
@@ -131,6 +133,11 @@ func runningOf(row store.BrowserProfile) (*v1.Running, error) {
 
 // next gives the free profile to the first in the queue who may still have it. It reports whether there is one.
 func (p *profile) next() (bool, error) {
+	if p.atProvider() {
+		if held, err := p.holding(); err != nil || held != nil {
+			return false, err // by a browser without a session that anybody remembers
+		}
+	}
 	queue, err := p.q.BrowserSessionsQueued(p.ctx, p.row.WorkspaceID, p.row.ConnectionID)
 	if err != nil {
 		return false, err
@@ -145,6 +152,11 @@ func (p *profile) next() (bool, error) {
 		}
 		if lost == "" {
 			p.cur, p.row.SessionID = b, &b.ID
+			if p.atProvider() {
+				p.dirty = true
+				p.begin()
+				return true, nil
+			}
 			return true, p.want("")
 		}
 		if err := p.ended(b, lost); err != nil {
@@ -170,6 +182,9 @@ func (p *profile) end(b *store.BrowserSession, reason string) error {
 		return err
 	}
 	p.cur.State = stateEnding
+	if p.atProvider() {
+		return p.endBrowser(reason)
+	}
 	if p.row.LeaseEnd == nil {
 		p.lease(p.now.Add(Lease))
 	}
@@ -227,31 +242,38 @@ func (p *profile) ended(b *store.BrowserSession, reason string) error {
 // It asks inside the transaction that holds the profile's lock, so it sees every revocation that has committed by then,
 // also one from while this renewal waited for the lock.
 func (p *profile) lost(b *store.BrowserSession) (string, error) {
+	_, lost, err := p.allowed(b)
+	return lost, err
+}
+
+// allowed is lost, with who has the session.
+func (p *profile) allowed(b *store.BrowserSession) (who core.Principal, lost string, err error) {
 	switch {
 	case p.con.Status != "active":
-		return "profile_off", nil
-	case !p.hostOK:
-		return "host_off", nil
+		return who, "profile_off", nil
+	case !p.holderOK && p.atProvider():
+		return who, "provider_off", nil
+	case !p.holderOK:
+		return who, "host_off", nil
 	}
 	d := p.s.descriptor(p.con, b.Purpose, b.StartUrl, int(b.LengthS))
-	who, err := p.s.cfg.Tokens.CheckLineage(p.ctx, p.s.cfg.Workspace, core.FamilyID(b.FamilyID), d)
-	if err != nil {
+	if who, err = p.s.cfg.Tokens.CheckLineage(p.ctx, p.s.cfg.Workspace, core.FamilyID(b.FamilyID), d); err != nil {
 		if c := kelso.CodeOf(err); c == problem.Internal || c == problem.Transient {
-			return "", err
+			return who, "", err
 		}
-		return "access_ended", nil
+		return who, "access_ended", nil
 	}
 	if string(who.Session) != b.WorkSessionID {
-		return "access_ended", nil
+		return who, "access_ended", nil
 	}
 	x, err := p.s.decide(p.ctx, who, d, true)
 	if err != nil {
-		return "", err
+		return who, "", err
 	}
 	if x.Outcome == core.OutcomeDeny {
-		return "policy", nil // an ask is about opening
+		return who, "policy", nil // an ask is about opening
 	}
-	return "", nil
+	return who, "", nil
 }
 
 // descriptor is the opening of a profile as policy sees it, without who asks.

@@ -24,7 +24,7 @@ import { BackLink, Command, Empty, ErrorAlert, Loading, newKey, Page, PageLang, 
 import { useAction, useLoad } from "../lib/use-async";
 import { isWizard } from "../lib/oauth-wizard";
 import { OAuthAppWizard, ServiceLink } from "./oauth-wizard";
-import { PersonalMetadata } from "./connection-policy";
+import { KeptNotice, PersonalMetadata } from "./connection-policy";
 import { AppAccess, AppLinkNotice, appLink, appLinkQuery, useAppLink } from "./app-access";
 import { isManager } from "./users";
 import { DraftsEnded, DraftsWaiting } from "./drafts";
@@ -124,6 +124,11 @@ export function Connections() {
                   {c.account_admin ? (
                     <span className="text-xs text-muted-foreground" data-testid="admin-token-badge">
                       <Badge variant="warning">{connPageText[lang].adminToken.badge}</Badge> {connPageText[lang].adminToken.line}
+                    </span>
+                  ) : null}
+                  {c.keeps_settings_since ? (
+                    <span className="text-xs text-muted-foreground" data-testid="keeps-settings-badge">
+                      <Badge variant="outline">{connPageText[lang].kept.badge}</Badge> {connPageText[lang].kept.line}
                     </span>
                   ) : null}
                   {c.status === "active" ? (
@@ -554,6 +559,7 @@ export function ConnectionDetail({ id }: { id: string }) {
       <ErrorAlert error={conn.error} />
       <AppAccess c={c} query={loc.query} lang={lang} />
       <AdminTokenWarning c={c} lang={lang} />
+      {c.scope === "personal" ? <KeptNotice c={c} lang={lang} onFollowed={conn.reload} /> : null}
       <PersonSharedWarning c={c} lang={lang} onChanged={() => conn.reload({ background: true })} />
       <AtAGlance c={c} credentialHere={c.status === "active" && !hostKeepsCredential(c)} />
       <Card>

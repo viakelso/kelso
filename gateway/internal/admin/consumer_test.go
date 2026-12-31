@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"viakelso.com/kelso/gateway/internal/admin"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
@@ -11,8 +12,8 @@ import (
 	"viakelso.com/kelso/pkg/grant"
 )
 
-// The grant of a sign-in names who begins it, by the session or token alone. A broker that doesn't announce the field gets
-// none, because it would refuse the grant, and the sign-in works.
+// The grants of a sign-in and of a check name who asks, by the session or token alone. A broker that would refuse a grant for
+// the field gets none, and both work.
 func TestSignInNamesItsConsumer(t *testing.T) {
 	w := newWorld(t)
 	con := w.create("work", gen.ShortcutReadOnly, nil)
@@ -35,21 +36,28 @@ func TestSignInNamesItsConsumer(t *testing.T) {
 		as       func(*core.Principal)
 		want     string
 	}{
-		{"kelso's own page", 1, func(p *core.Principal) { p.WebSession = "ses" }, grant.ConsumerKelso},
-		{"a token", 1, func(p *core.Principal) { p.Family = "fam" }, grant.ConsumerPrograms},
-		{"a token under another's client id", 1, func(p *core.Principal) { p.Family, p.ClientID = "fam", app }, grant.ConsumerPrograms},
-		{"an app's token", 1, func(p *core.Principal) { p.Family, p.App = "fam", app }, app},
-		{"in somebody's name", 1, func(*core.Principal) {}, ""},
-		{"an older broker", 0, func(p *core.Principal) { p.WebSession = "ses" }, ""},
+		{"kelso's own page", grant.ConsumerProtocol, func(p *core.Principal) { p.WebSession = "ses" }, grant.ConsumerKelso},
+		{"a token", grant.ConsumerProtocol, func(p *core.Principal) { p.Family = "fam" }, grant.ConsumerPrograms},
+		{"a token under another's client id", grant.ConsumerProtocol, func(p *core.Principal) { p.Family, p.ClientID = "fam", app }, grant.ConsumerPrograms},
+		{"an app's token", grant.ConsumerProtocol, func(p *core.Principal) { p.Family, p.App = "fam", app }, app},
+		{"in somebody's name", grant.ConsumerProtocol, func(*core.Principal) {}, ""},
+		{"an older broker", grant.ConsumerProtocol - 1, func(p *core.Principal) { p.WebSession = "ses" }, ""},
 	} {
 		p := owner
 		tc.as(&p)
 		w.broker.consumers = tc.protocol
-		if _, err := w.admin.BeginConnectionOAuth(core.WithPrincipal(w.ctx, p), gen.BeginConnectionOAuthRequestObject{Connection: "work"}); err != nil {
+		ctx := core.WithPrincipal(w.ctx, p)
+		w.clock.Advance(admin.CheckInterval) // a check right after another asks nobody
+		if _, err := w.admin.BeginConnectionOAuth(ctx, gen.BeginConnectionOAuthRequestObject{Connection: "work"}); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		if got := w.broker.grants[len(w.broker.grants)-1].Act; got.Op != "oauth.begin" || got.Consumer != tc.want {
-			t.Errorf("%s: %s signed for %q, want %q", tc.name, got.Op, got.Consumer, tc.want)
+		if _, err := w.admin.CheckConnection(ctx, gen.CheckConnectionRequestObject{Connection: "work"}); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		for i, op := range []string{"oauth.begin", "check"} {
+			if got := w.broker.grants[len(w.broker.grants)-2+i].Act; got.Op != op || got.Consumer != tc.want {
+				t.Errorf("%s: %s signed for %q, want %s for %q", tc.name, got.Op, got.Consumer, op, tc.want)
+			}
 		}
 	}
 }

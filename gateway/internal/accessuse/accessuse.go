@@ -69,7 +69,7 @@ var Routes = kinds(map[Kind][]string{
 		RevokeMyApp AddMyAppConnection RemoveMyAppConnection AddMyAppRule RemoveMyAppRule CreateStage UnlinkIdentity
 		LeaveWorkspace CreateIdentityProvider UpdateIdentityProvider DeleteIdentityProvider PutConfirmationSettings
 		PutTeamSettings ConfirmWithPasskey CreateUser UpdateUser RemoveUser GrantUserRole RevokeUserRole CreateInvite
-		RevokeInvite PutConnectionMembers PutPersonalPolicy`},
+		RevokeInvite PutConnectionMembers PutPersonalPolicy FollowWorkspacePolicy`},
 
 	Told: {
 		// A call counts when kelso signs its first order to a broker (WhenSigned), and when the result of an earlier one is
@@ -103,7 +103,7 @@ var Jobs = map[string]Kind{
 	"audit log": Never, "sources": Never, "notifications": Never, "interrupted calls": Never, "approvals": Never,
 	"event queues": Never, "idempotency keys": Never, "withheld values": Never, "files": Never, "signed-out devices": Never,
 	"kept items": Never, "OAuth flows": Never, "connection states": Never, "keys": Never, "audit retention": Never,
-	"memberships": Never, "read taints": Never, "watch batches": Never, "delivery markers": Never,
+	"memberships": Never, "read taints": Never, "watch batches": Never, "delivery markers": Never, "workspace deletion": Never,
 }
 
 func kinds(m map[Kind][]string) map[string]Kind {

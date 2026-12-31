@@ -272,6 +272,9 @@ runs no connector code, so a watch kind is data only:
 - per rate group: its rate, the assumption behind it (the documented limit for the app type a self-hoster
   registers), the poll share, and `sources_at_cap`, which the conformance kit checks against the caps
   ([23](23-events-and-watches.md#latency-classes-and-caps));
+- `background: true` on a read whose calls take at most half of their rate group, and only what other calls and polls
+  leave ([39](39-long-reads.md#budget)). Lint refuses it on a write, on a route without a rate group, and in a group
+  too small to ever have room;
 - per op (and optionally per route, for a service whose limits are per method) its `rate_group`: the group its
   calls draw from, the budget polls of that group share ([23](23-events-and-watches.md#cadence-budgets-and-backoff)).
   A manifest with one rate group binds every op to it by default; lint refuses a name `rate_groups` doesn't declare.
@@ -350,11 +353,20 @@ type CommentCreateIn struct {
   does what the covered write does, or shows the covered read's content (its title or text) because that is what it is
   for. The title of an item is content, so an inbox that shows the titles of issues covers their read; the names of
   places and people (repositories, projects, teams, spaces, channels, users) are not. A list that shows only such
-  names, or ids or states of what the read shows in full, and an op that does so only with some inputs declare nothing.
+  names, or ids or states of what the read shows in full, and a read that does so only with some inputs declare
+  nothing. A write that does so only with some inputs says `covers_when`.
+  A write that changes an item and answers with it, or shows it to the approver, doesn't cover its read; one that passes
+  the item's text on, as forwarding a message does, does. `google.calendar.event.update` does so only when it sets the
+  attendees, since somebody new among them gets the event.
   Each op of each connector has a line in the table of `gateway/internal/policy/cover_table_test.go`, with its covers or
   the reason why it has none. The test finds a new op without a line, and an op that returns every field of a read
   without covering it. It can't tell two ops that show the same under other field names, or that send to the same place,
   nor whether a reason is right: the author compares those, and the review checks it.
+- **`covers_when`**: what a write reaches only with a part of its input, as in
+  `{ op: github.issue.close, input: fields.state, not: [open] }`. `input` is the path of an input field; `not` lists the
+  texts with which it doesn't reach the op, and without `not` the field's presence is enough. The connector check
+  refuses a path the op's input doesn't have and a text it never takes. Below a free map (Jira's `fields`) the names are
+  the service's, and the connector's tests prove them.
 - **`answers_with`**: a write whose answer shows the item it changed names the read that shows it, and in `keep` the
   fields that stay when the policy doesn't allow that read, as in
   `{ op: github.issue.get, keep: [id, number, state, url] }`. The write isn't decided as the read

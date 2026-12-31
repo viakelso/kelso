@@ -307,6 +307,7 @@ func (rd *reader) readMail(ctx context.Context, ro manifest.Op, req *kit.MailReq
 		Chain: chain,
 		Dec:   grant.Decision{Out: string(core.OutcomeAllow), PV: make([]byte, 32), Rules: []string{"kelso.read." + rd.purpose}},
 	}
+	g.Act.Consumer = core.GrantConsumer(cfg.Router, rd.p, wsp, brk)
 	signed, err := grant.Sign(ctx, signer, g)
 	if err != nil {
 		return nil, rd.notSigned(ro, err)

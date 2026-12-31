@@ -563,7 +563,7 @@ func (s *Watches) Create(ctx context.Context, p core.Principal, req core.WatchRe
 		if err != nil {
 			return err
 		}
-		src, err := s.source(ctx, q, p.Workspace, pl, core.UserID(p.Root()), "")
+		src, err := s.source(ctx, q, p, pl, "")
 		if err != nil {
 			return err
 		}
@@ -616,15 +616,16 @@ func (s *Watches) recheck(ctx context.Context, wsp core.WorkspaceID, id core.Wat
 	}
 }
 
-// source ensures the source of a plan for root, checks the watches-per-source limit (self, the watch being
+// source ensures the source of a plan for its owner p, checks the watches-per-source limit (self, the watch being
 // changed, doesn't count twice) and returns it.
-func (s *Watches) source(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, pl plan, root core.UserID, self core.WatchID) (core.Source, error) {
+func (s *Watches) source(ctx context.Context, q *store.Queries, p core.Principal, pl plan, self core.WatchID) (core.Source, error) {
+	wsp := p.Workspace
 	minS, maxS, err := cadence(pl.kind, pl.capS)
 	if err != nil {
 		return core.Source{}, err
 	}
 	src, err := s.cfg.Sources.Ensure(ctx, q, wsp, core.SourceRequest{Connection: pl.con.ID, Kind: pl.kind.Name,
-		Args: pl.argsCBOR, Root: root, CapS: pl.capS, MinS: minS, MaxS: maxS})
+		Args: pl.argsCBOR, Root: core.UserID(p.Root()), Consumer: core.AppID(p.App), CapS: pl.capS, MinS: minS, MaxS: maxS})
 	if err != nil {
 		return core.Source{}, err
 	}
@@ -971,7 +972,7 @@ func (s *Watches) Update(ctx context.Context, p core.Principal, id core.WatchID,
 		}
 		srcID, decision, version := row.SourceID, row.PolicyDecision, row.PolicyVersion
 		if row.Status == string(core.WatchActive) && active {
-			src, err := s.source(ctx, q, p.Workspace, pl, core.UserID(row.RootPrincipalID), id)
+			src, err := s.source(ctx, q, p, pl, id)
 			if err != nil {
 				return err
 			}
@@ -1128,7 +1129,7 @@ func (s *Watches) Resume(ctx context.Context, p core.Principal, id core.WatchID)
 
 // resume makes a paused watch active again on the source of its key, in q's transaction.
 func (s *Watches) resume(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, row store.Watch, p core.Principal, pl plan) error {
-	src, err := s.source(ctx, q, wsp, pl, core.UserID(row.RootPrincipalID), core.WatchID(row.ID))
+	src, err := s.source(ctx, q, p, pl, core.WatchID(row.ID))
 	if err != nil {
 		return err
 	}

@@ -642,9 +642,6 @@
       "bind": [
         "id"
       ],
-      "covers": [
-        "google.message.get"
-      ],
       "effects": [],
       "flow": [],
       "id": "google.message.labels.update",
@@ -875,8 +872,11 @@
         "calendar",
         "attendees"
       ],
-      "covers": [
-        "google.calendar.event.get"
+      "covers_when": [
+        {
+          "input": "attendees",
+          "op": "google.calendar.event.get"
+        }
       ],
       "effects": [
         "outward"
@@ -919,9 +919,6 @@
       "bind": [
         "calendar"
       ],
-      "covers": [
-        "google.calendar.event.get"
-      ],
       "effects": [
         "outward"
       ],
@@ -953,9 +950,6 @@
       "bind": [
         "id"
       ],
-      "covers": [
-        "google.message.get"
-      ],
       "effects": [],
       "flow": [],
       "id": "google.message.trash",
@@ -981,9 +975,6 @@
     {
       "bind": [
         "id"
-      ],
-      "covers": [
-        "google.message.get"
       ],
       "effects": [],
       "flow": [],
@@ -1249,10 +1240,6 @@
         "cc",
         "bcc"
       ],
-      "covers": [
-        "google.draft.get",
-        "google.draft.raw.get"
-      ],
       "effects": [],
       "flow": [],
       "id": "google.draft.update",
@@ -1285,9 +1272,6 @@
     {
       "bind": [
         "id"
-      ],
-      "covers": [
-        "google.draft.get"
       ],
       "effects": [
         "destructive",
@@ -1370,9 +1354,6 @@
       "bind": [
         "calendar",
         "attendees"
-      ],
-      "covers": [
-        "google.calendar.event.get"
       ],
       "effects": [
         "outward",
@@ -1799,7 +1780,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.19.0",
+  "version": "1.20.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {

@@ -1,0 +1,124 @@
+package ceiling_test
+
+import (
+	"testing"
+	"time"
+
+	"viakelso.com/kelso/broker/internal/ceiling"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+// background makes background calls until one is refused, and returns how many ran and the wait of the refusal.
+func background(t *testing.T, g *ceiling.Groups, con string, m *manifest.Manifest, now time.Time) (int, time.Duration) {
+	t.Helper()
+	for n := range 1000 {
+		if err := g.Background(con, m, "core", now); err != nil {
+			if grant.RefusalCode(err) != grant.RefusalRateLimited || ceiling.RetryAfter(err) <= 0 {
+				t.Fatalf("background call %d: %v, wait %v", n, err, ceiling.RetryAfter(err))
+			}
+			return n, ceiling.RetryAfter(err)
+		}
+	}
+	t.Fatal("background calls are never refused")
+	return 0, 0
+}
+
+// Background calls take half of a group's rate at most, however long they go on, and calls still have the other half.
+func TestBackgroundTakesHalf(t *testing.T) {
+	g, m := ceiling.NewGroups(), groupManifest()
+	if n, wait := background(t, g, "con_a", m, t0); n != 5 || wait != 2*time.Second {
+		t.Fatalf("%d of a burst of 10, then a wait of %v", n, wait)
+	}
+	for i := range 5 {
+		if err := g.Call("con_a", m, "core", t0); err != nil {
+			t.Fatalf("call %d after them: %v", i, err)
+		}
+	}
+	g, back, calls := ceiling.NewGroups(), 0, 0
+	for s := range 1000 {
+		now := t0.Add(time.Duration(s) * time.Second)
+		n, _ := background(t, g, "con_a", m, now)
+		back += n
+		if s%2 == 1 {
+			if err := g.Call("con_a", m, "core", now); err != nil {
+				t.Fatalf("second %d: a call at half the rate: %v", s, err)
+			}
+			calls++
+		}
+	}
+	if back < 495 || back > 505 || calls != 500 {
+		t.Fatalf("%d background calls and %d calls in 1000 s at one a second", back, calls)
+	}
+}
+
+// Calls at the full rate leave background work nothing: it never makes one wait.
+func TestBackgroundYieldsToCalls(t *testing.T) {
+	g, m := ceiling.NewGroups(), groupManifest()
+	for range 10 {
+		_ = g.Call("con_a", m, "core", t0)
+	}
+	for s := 1; s < 100; s++ {
+		now := t0.Add(time.Duration(s) * time.Second)
+		if n, _ := background(t, g, "con_a", m, now); n != 0 {
+			t.Fatalf("second %d: %d background calls beside calls at the full rate", s, n)
+		}
+		if err := g.Call("con_a", m, "core", now); err != nil {
+			t.Fatalf("second %d: %v", s, err)
+		}
+	}
+}
+
+// A poll that found no room gets it before background work does, so its source isn't pushed to its cap.
+func TestBackgroundYieldsToPolls(t *testing.T) {
+	g, m := ceiling.NewGroups(), groupManifest()
+	background(t, g, "con_a", m, t0)
+	ok, wait := g.Poll("con_a", m, "core", 4, false, t0)
+	if ok || wait != 4*time.Second {
+		t.Fatalf("a poll after background work: %v %v", ok, wait)
+	}
+	for s := 1; s < 4; s++ {
+		if n, _ := background(t, g, "con_a", m, t0.Add(time.Duration(s)*time.Second)); n != 0 {
+			t.Fatalf("second %d: background work took what a poll waits for", s)
+		}
+	}
+	if ok, _ := g.Poll("con_a", m, "core", 4, false, t0.Add(4*time.Second)); !ok {
+		t.Fatal("the poll had to wait longer than it was told")
+	}
+	// A poll that never comes back holds background work up only for a while.
+	if ok, _ := g.Poll("con_a", m, "core", 5, false, t0.Add(4*time.Second)); ok {
+		t.Fatal("a poll below the reserve")
+	}
+	if n, _ := background(t, g, "con_a", m, t0.Add(time.Minute)); n != 5 {
+		t.Fatalf("%d background calls after the poll's claim lapsed", n)
+	}
+}
+
+// Connections that share a budget share its half, and one that joins brings what it took.
+func TestBackgroundIsSharedToo(t *testing.T) {
+	g, m := ceiling.NewGroups(), groupManifest()
+	background(t, g, "con_a", m, t0)
+	g.Share("con_a", "app")
+	g.Share("con_b", "app")
+	if n, _ := background(t, g, "con_b", m, t0); n != 0 {
+		t.Fatalf("con_b got %d of the half con_a used", n)
+	}
+	g = ceiling.NewGroups()
+	g.Share("con_a", "app")
+	if err := g.Call("con_a", m, "core", t0); err != nil { // the shared budget exists
+		t.Fatal(err)
+	}
+	background(t, g, "con_b", m, t0)
+	g.Share("con_b", "app")
+	now := t0.Add(6 * time.Second) // full again but for the half that was used
+	if n, _ := background(t, g, "con_a", m, now); n != 3 {
+		t.Fatalf("%d background calls 6 s after con_b used the half", n)
+	}
+}
+
+// Without a declared group a background call is charged nothing, as any call is (the manifest lint refuses such an op).
+func TestBackgroundWithoutAGroup(t *testing.T) {
+	if err := ceiling.NewGroups().Background("con_a", groupManifest(), "other", t0); err != nil {
+		t.Fatal(err)
+	}
+}

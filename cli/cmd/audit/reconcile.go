@@ -342,10 +342,8 @@ func Reconcile(ctx context.Context, src Source, log Log, st *config.AuditState, 
 		if e.Broker != opts.Broker || (e.Grant == "" && len(e.Grants) == 0) {
 			continue
 		}
-		if body, err := r.Body(); err == nil { // the log verified, so the parts agree
-			if fo, ok := tlog.ParseFileObject(body); ok {
-				files[r.Seq] = &fo
-			}
+		if fo, ok := r.FileObject(); ok { // the log verified, so the parts agree
+			files[r.Seq] = &fo
 		}
 		if r.Content != nil {
 			os, err := tlog.ParseOpenings(r.Content)

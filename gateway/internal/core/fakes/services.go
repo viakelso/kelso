@@ -127,7 +127,8 @@ type TokenService struct {
 	mu      sync.Mutex
 	Tokens  map[string]core.Principal
 	Revoked map[core.FamilyID]bool
-	Epoch   int64 // Principal.ManagedEpoch as CheckLineage answers it
+	Epoch   int64          // Principal.ManagedEpoch as CheckLineage answers it
+	Session core.SessionID // if set, CheckLineage refuses what was asked for in another one
 }
 
 // Issue registers a token for a principal.
@@ -161,6 +162,9 @@ func (t *TokenService) CheckLineage(_ context.Context, _ core.WorkspaceID, fam c
 	defer t.mu.Unlock()
 	if t.Revoked[fam] {
 		return core.Principal{}, kelso.New(problem.Unauthenticated, "family revoked")
+	}
+	if t.Session != "" && d.Session.ID != "" && d.Session.ID != t.Session {
+		return core.Principal{}, kelso.New(problem.Unauthenticated, "session ended")
 	}
 	d.Principal.ManagedEpoch = t.Epoch
 	return d.Principal, nil
@@ -715,6 +719,8 @@ type BrokerRouter struct {
 	Func     func(req core.ExecRequest) (core.ExecResult, error)
 	Requests []core.ExecRequest
 	held     int
+	// Consumers is what ConsumerProtocol answers.
+	Consumers uint32
 }
 
 // Held returns how many answers belong to requests that have not been answered yet, as the hub counts their memory: each
@@ -755,6 +761,9 @@ func (b *BrokerRouter) Execute(ctx context.Context, req core.ExecRequest) (core.
 		Body: []byte("{}"),
 	}, nil
 }
+
+// ConsumerProtocol implements core.BrokerRouter.
+func (b *BrokerRouter) ConsumerProtocol(core.WorkspaceID, core.BrokerID) uint32 { return b.Consumers }
 
 // Propose implements core.BrokerRouter: every proposal is applied.
 func (b *BrokerRouter) Propose(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, p *brokerv1.ChangeProposal) (core.ChangeOutcome, error) {

@@ -21,7 +21,10 @@ var _ core.PolicyEngine = Engine{}
 
 // Decide implements core.PolicyEngine.
 func (e Engine) Decide(ctx context.Context, d core.Descriptor, dc core.DecisionContext) core.Decision {
-	return e.Inner.Decide(ctx, withTaint(ctx, e.Taints, d), dc)
+	if !dc.KeepTaint {
+		d = withTaint(ctx, e.Taints, d)
+	}
+	return e.Inner.Decide(ctx, d, dc)
 }
 
 // Explain implements core.PolicyEngine.

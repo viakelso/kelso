@@ -335,6 +335,9 @@ start the gateway by hand before that. If nothing was migrated yet, the installe
 backup from before the upgrade, and run the older release's installer with `--allow-downgrade`. What happened since, such as
 sign-ins, approvals and audit entries, is lost with that.
 
+A release from before audit entries had two parts shows and exports only the first part of the entries written since, without
+summaries and evidence, and `kelso audit verify` may then report the log.
+
 ### The release that records whose app signed in
 
 From this release on, the broker records with a credential which OAuth app made it and for whom the person agreed. An
@@ -435,6 +438,12 @@ approved in the admin page (Brokers), by typing the SAS its join printed. A gate
 trusted by the broker through the identity-signed TLS binding (`kelso-broker join --binding-only`); browsers need
 the CA trusted before passkeys work ([Trusting the local CA](#trusting-the-local-ca)). With `--ca-file`, the broker
 is joined with that CA (in compose, copied to `secrets/ca.pem` and mounted into the broker's container).
+
+The installer asks once whether connections added in the browser may also change things. Yes lets new connections write,
+upload files, send requests kelso doesn't recognise and use the services' own tools; your permission settings still
+decide, but a gateway that is broken into is no longer held to reading on them. Without a yes typed at the terminal, so also with
+`--answers-from-stdin`, they are read-only. On another host, `kelso-broker join --allow-changes` is that yes. Later,
+`kelso-broker settings apply` changes the limit for new connections, and `kelso-broker ceiling apply` one connection.
 
 Prompts read the terminal, so `curl … | sh` works; `--answers-from-stdin` reads them from standard input instead,
 which can't be combined with `curl … | sh` (there standard input is the script). The script is one function called

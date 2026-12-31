@@ -222,18 +222,38 @@ type Querier interface {
 	BrowserHostGet(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
 	BrowserHostLock(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
 	BrowserHostSetEvents(ctx context.Context, eventsStored int64, workspaceID string, iD string) error
-	// The profile's connection and its host's status.
+	BrowserProfileActivate(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
+	// The profile's connection, and the status of its browser host or provider.
 	BrowserProfileConnection(ctx context.Context, workspaceID string, ref string) ([]BrowserProfileConnectionRow, error)
 	BrowserProfileGet(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
 	BrowserProfileInsert(ctx context.Context, workspaceID string, connectionID string, hosts []string, maxFileBytes int64) error
+	BrowserProfileInsertAtProvider(ctx context.Context, arg BrowserProfileInsertAtProviderParams) error
 	// Browser sessions (gateway/internal/browsers; docs/design/38-browser-sessions.md). Whoever changes a profile's session or
 	// wanted state holds the lock of BrowserProfileLock, so everything about one profile happens one after the other.
 	BrowserProfileLock(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
+	// 1 while a profile's owner hasn't left the workspace, 0 afterwards.
+	BrowserProfileOwnerThere(ctx context.Context, workspaceID string, iD string) (int64, error)
+	// Lets the provider's profile be connected again, unless a browser may still be able to write it.
+	BrowserProfileRelease(ctx context.Context, now time.Time, workspaceID string, connectionID string) error
 	// The wanted state with its number, the session that has the profile and its lease, in one step.
 	BrowserProfileSet(ctx context.Context, arg BrowserProfileSetParams) error
 	// Profiles whose lease has run out, or with a session that has waited too long.
 	BrowserProfilesDue(ctx context.Context, workspaceID string, now time.Time, queuedBefore time.Time) ([]string, error)
+	// Connections to a provider's profile that were removed, or whose creation broke off, but that still keep it from being
+	// connected again. The provider keeps the sign-ins, so a personal one comes back to its same owner alone.
+	BrowserProfilesLeft(ctx context.Context, arg BrowserProfilesLeftParams) ([]string, error)
 	BrowserProfilesOfHost(ctx context.Context, workspaceID string, hostID string) ([]string, error)
+	// Profiles whose turn it is for a session that no browser has been asked for, or for which nothing was started.
+	BrowserProfilesToStart(ctx context.Context, workspaceID string, since time.Time) ([]string, error)
+	BrowserRunConnection(ctx context.Context, workspaceID string, iD string) ([]*string, error)
+	// The browser that has a profile, or may have it.
+	BrowserRunHolding(ctx context.Context, workspaceID string, connectionID string) ([]BrowserRun, error)
+	// Browsers at a provider (browser_runs). Whoever changes one that has a profile holds the profile's lock first.
+	BrowserRunInsert(ctx context.Context, arg BrowserRunInsertParams) error
+	BrowserRunLock(ctx context.Context, workspaceID string, iD string) ([]BrowserRun, error)
+	BrowserRunSet(ctx context.Context, arg BrowserRunSetParams) error
+	// Takes what is due, for as long as this gateway may work on it. If it stops, the next one takes it after that.
+	BrowserRunsClaim(ctx context.Context, until time.Time, workspaceID string, now time.Time, most int32) ([]BrowserRun, error)
 	// The approval that a session waits for.
 	BrowserSessionAsked(ctx context.Context, approvalID string, workspaceID string, iD string) error
 	// The reason it was ending for stays.
@@ -252,6 +272,8 @@ type Querier interface {
 	BrowserSessionsQueued(ctx context.Context, workspaceID string, connectionID string) ([]BrowserSession, error)
 	// How many in the queue are of the person who is at the root of a token family, with any of their agents.
 	BrowserSessionsQueuedBy(ctx context.Context, workspaceID string, connectionID string, familyID string) (int64, error)
+	// What an unclear start does to the profile: its own choice, else the workspace's.
+	BrowserUnclearStart(ctx context.Context, workspaceID string, connectionID string) (string, error)
 	// Adds a grant before its request leaves. No row: the call was taken for lost, or its gateway's lease is over.
 	CallStartAppend(ctx context.Context, nextGrant []byte, workspaceID string, iD string, executor string) (int64, error)
 	// The first statement of the transaction that records the call's end: who deletes the row owns the end.
@@ -271,6 +293,8 @@ type Querier interface {
 	CallStartList(ctx context.Context, workspaceID string, after string, lim int32) ([]CallStartListRow, error)
 	// How long any statement of this transaction waits for a lock.
 	CallStartLockWait(ctx context.Context, wait string, workspaceID string) error
+	// The recorded call that has run longest, and how many there are.
+	CallStartOldest(ctx context.Context, workspaceID string) ([]CallStartOldestRow, error)
 	// Takes a call whose gateway is gone, to end it as unknown: the lease is checked again here, for the gateway may have
 	// renewed it meanwhile. A record that somebody holds is passed over: its call may be ending, and one whose gateway lost its
 	// network stays held until the database notices.
@@ -601,7 +625,7 @@ type Querier interface {
 	// workspace isn't sealed.
 	EndWorkspaceKeys(ctx context.Context, destroy bool, workspaceID string) (int64, error)
 	EnsureAuditHead(ctx context.Context, workspaceID string, genesis []byte) error
-	// Drops the body and salt of one sequenced entry; the commitment, leaf and chain stay (12 Erasure).
+	// Drops the body and salt of one sequenced entry, and with them its content (the trigger audit_entries_guard); the commitment, leaf and chain stay (12 Erasure).
 	EraseAuditEntry(ctx context.Context, arg EraseAuditEntryParams) (int64, error)
 	// Cumulative ack: every event up to @pos goes, except those scoped to a scope the acking reader lacks (@scopes):
 	// they stay queued for a reader that holds it.
@@ -737,7 +761,8 @@ type Querier interface {
 	// columns (0001_init.sql), in the transitions the audit_entries_guard trigger allows.
 	// created_at is the insert time (clock_timestamp), not the transaction start, so the sequencer's order follows the
 	// order entries were written in, also within one transaction.
-	// body is the canonical entry (the committed bytes); entry is its jsonb copy for the filters.
+	// body is the canonical entry (the committed bytes); entry is its jsonb copy for the filters. content is the canonical
+	// second part, which body commits to with content_salt: no filter can look into it.
 	InsertAuditEntry(ctx context.Context, arg InsertAuditEntryParams) error
 	// Joined through the head row so the statement names the workspace (there is no VALUES form for arrays).
 	InsertAuditTreeHashes(ctx context.Context, idxs []int64, hashes [][]byte, workspaceID string) error
@@ -829,6 +854,8 @@ type Querier interface {
 	// is personal and its owner is active, else the workspace's active owners and admins. Somebody who has left can do
 	// nothing about it, so they are never the answer.
 	KeptRecipients(ctx context.Context, workspaceID string, root string, connectionID string) ([]string, error)
+	// The call that renewed an item. Then a closed workspace takes the item the call made, whose id is new (kelso_fence_kept).
+	KeptRenewed(ctx context.Context, arg KeptRenewedParams) error
 	// Some of the people who are to hear of a given-up item could not be told: again at next_try, without those in told.
 	KeptTold(ctx context.Context, arg KeptToldParams) error
 	// How many items of a connection the service holds, and when the first of them acts by itself.
@@ -858,6 +885,8 @@ type Querier interface {
 	ListBrokerCallAuditEntries(ctx context.Context, workspaceID string, broker string, afterSeq *int64, maxRows int32) ([]AuditEntry, error)
 	// Accesses that are over and not marked yet. A top-level session has an end of its own and needs no mark.
 	ListEndedAccesses(ctx context.Context, workspaceID string, after string, lim int32) ([]string, error)
+	// By them the identity side finds the workspace's passkey ceremonies when it is deleted.
+	ListInviteAndEnrolCodeIDs(ctx context.Context, workspaceID string) ([]string, error)
 	ListKeyMaterial(ctx context.Context, workspaceID string) ([]WorkspaceKeyMaterial, error)
 	// Active devices that held no live token family of their own as the statement began, from a device id on: their sign-in
 	// lapsed (idle expiry or ceiling) or was revoked before a holder's revocation signed the device out. These are
@@ -1037,9 +1066,13 @@ type Querier interface {
 	// @workspace_id.
 	// The workspace's personal connections that have an owner and aren't removed, each with its owner's entry if it has
 	// one: what the effective policy and the personal-widening check read. A pending one counts: nothing may widen it
-	// between its creation's check and its first call.
+	// between its creation's check and its first call. Every row has the active version too ('' for none), and without such
+	// a connection there is one row with an empty id: read apart, a version from before a change and an entry from after it
+	// could together let through what neither did.
 	PersonalPolicyConnections(ctx context.Context, workspaceID string) ([]PersonalPolicyConnectionsRow, error)
 	PersonalPolicyEntry(ctx context.Context, workspaceID string, connectionID string) ([]ConnectionPolicy, error)
+	// Since when each connection of the workspace that keeps settings has kept them (gateway/internal/policy/kept.go).
+	PersonalPolicyKeptSince(ctx context.Context, workspaceID string) ([]PersonalPolicyKeptSinceRow, error)
 	// Declares the user this transaction writes an owner's entry for: the table's trigger refuses an entry whose updated_by
 	// isn't this actor.
 	PersonalPolicySetActor(ctx context.Context, actor string, workspaceID string) error
@@ -1068,7 +1101,7 @@ type Querier interface {
 	// Forgets the workspace's actor tokens that expired before @before, a time of the database's clock. Rows another
 	// exchange is deleting are skipped, so exchanges never wait for each other here.
 	PruneActorJTIs(ctx context.Context, workspaceID string, before time.Time) error
-	// Drops bodies and salts of the oldest lim sequenced entries older than the retention cut-off, up to max_seq (entries a
+	// Drops bodies and salts, and with them the contents (the trigger audit_entries_guard), of the oldest lim sequenced entries older than the retention cut-off, up to max_seq (entries a
 	// signed checkpoint covers). What a younger decision may rest on stays: every passkey.registered entry, since nothing in
 	// the log says when its passkey was last used, and an app.keys_seen entry until a later one of the same app was written
 	// before keys_before (35 Audit). Nothing goes when only a few records of earlier prunings would: each pruning writes
@@ -1185,12 +1218,15 @@ type Querier interface {
 	// The workspace's open mode (at most one).
 	SetupModeOpen(ctx context.Context, workspaceID string) (SetupMode, error)
 	SetupModeOpenForUpdate(ctx context.Context, workspaceID string) (SetupMode, error)
+	// The broker can't take the source before its update. One that no broker polls yet says so and doesn't count as failing, so
+	// its watches aren't paused.
+	SourceAwaits(ctx context.Context, now time.Time, workspaceID string, iD string, was time.Time) error
 	// The live sources of a rate group's poll budget with what admission weighs (kind, group, requests per poll, cap,
 	// max_s): the connection's own, and, when it shares a service app's budget (share, connection_budget_shares), those
 	// of every connection with the same share. Sources of other groups count too when their kind is one of also_kinds:
 	// kinds whose fan-out's recency request is charged to this group (manifest.FirstRateGroup).
 	SourceBudgetOfGroup(ctx context.Context, arg SourceBudgetOfGroupParams) ([]SourceBudgetOfGroupRow, error)
-	// The live source of a key, locked: watches of one root with equal canonical arguments share it.
+	// The live source of a key, locked: watches of one root and consumer with equal canonical arguments share it.
 	SourceByKey(ctx context.Context, arg SourceByKeyParams) ([]Source, error)
 	SourceCountConnection(ctx context.Context, workspaceID string, connectionID string) (int64, error)
 	SourceGet(ctx context.Context, workspaceID string, iD string) ([]Source, error)
@@ -1218,14 +1254,19 @@ type Querier interface {
 	// A broker applied a proposal: who holds the source, its exp, and the status it has now. A row changed since it was
 	// read (updated_at, sync or status moved) keeps its sync, so a newer change is proposed again.
 	SourceSynced(ctx context.Context, arg SourceSyncedParams) error
-	// A broker connected: sources on the connections whose record it holds that no broker has yet are proposed again.
+	// Whether the broker still has an app's source without its name: to it that is the same source as the people's own (@id).
+	SourceUnnamedAtBroker(ctx context.Context, workspaceID string, iD string, brokerID *string, now time.Time) (bool, error)
+	// A broker connected: sources on the connections whose record it holds that no broker has yet, or that waited for its
+	// update, are proposed again.
 	SourcesOfBrokerConnections(ctx context.Context, now time.Time, workspaceID string, brokerID *string) error
-	// Sources a broker refused before @before are proposed again (the ceiling or the broker may have changed).
+	// Sources that a broker refused before @before, or that waited for its update since then, are proposed again: the ceiling
+	// or the broker may have changed.
 	SourcesRetryFailing(ctx context.Context, now time.Time, workspaceID string, before time.Time) (int64, error)
-	// Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew.
+	// Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew. An
+	// app's may still wait to be proposed with its name, until its broker is updated.
 	SourcesToRenew(ctx context.Context, workspaceID string, brokerID string, before time.Time, epoch int64) ([]Source, error)
 	// Sources the brokers still have to be told about: the removed ones and, with @propose, the others that have a watch since the
-	// last stop (@epoch).
+	// last stop (@epoch). The removals go first, so that no broker that is away keeps one from going out.
 	SourcesToSync(ctx context.Context, workspaceID string, propose bool, epoch int64, lim int32) ([]Source, error)
 	// Records an actor token's jti; no row means it was used before. Two exchanges with one token at the same time take
 	// turns on the row, and the second is refused once the first commits. It returns the database's time, read once the row

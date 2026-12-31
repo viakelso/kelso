@@ -28,6 +28,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/store/migrations"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/watchwire"
@@ -163,6 +164,7 @@ type testTunnel struct {
 	Unavailable bool
 	Status      string
 	Code        string
+	Old         bool          // it doesn't know a source's consumer
 	Behind      time.Duration // the broker's clock is behind: it clips a source's lifetime by that much
 	Proposals   []*brokerv1.ChangeProposal
 	Renewals    []*brokerv1.SourceRenew
@@ -191,6 +193,16 @@ func (t *testTunnel) Propose(_ context.Context, _ core.WorkspaceID, _ core.Broke
 		return core.ChangeOutcome{ChangeOutcome: &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: "clipped", Object: obj, Kind: p.GetKind()}}, err
 	}
 	return core.ChangeOutcome{ChangeOutcome: &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: st, Code: t.Code, Kind: p.GetKind()}}, nil
+}
+
+// ConsumerProtocol is a present broker's unless Old is set.
+func (t *testTunnel) ConsumerProtocol(core.WorkspaceID, core.BrokerID) uint32 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.Old {
+		return grant.ConsumerProtocol - 1
+	}
+	return grant.ConsumerProtocol
 }
 
 func (t *testTunnel) RenewSource(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, r *brokerv1.SourceRenew) error {

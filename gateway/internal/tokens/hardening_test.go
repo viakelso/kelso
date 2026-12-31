@@ -549,6 +549,15 @@ func TestCheckLineageScopes(t *testing.T) {
 	if _, err := e.svc.CheckLineage(e.ctx, e.wsp, cp.Family, write); err != nil {
 		t.Fatal(err)
 	}
+	narrow := write
+	narrow.Principal.Scopes = []string{core.ScopeOpsWrite, core.ScopeAuditRead} // a token refreshed for writing alone
+	if p, err := e.svc.CheckLineage(e.ctx, e.wsp, cp.Family, narrow); err != nil || !slices.Equal(p.Scopes, []string{core.ScopeOpsWrite}) {
+		t.Fatalf("the caller has %v: %v", p.Scopes, err)
+	}
+	narrow.Op = read.Op // what the family may do doesn't help a token that may not
+	if _, err := e.svc.CheckLineage(e.ctx, e.wsp, cp.Family, narrow); code(err) != problem.InsufficientScope {
+		t.Fatalf("a read with a token for writing alone: %v", err)
+	}
 	if err := e.svc.NarrowFamily(e.ctx, e.wsp, dp.Family, tokens.ConstraintRequest{}, []string{"ops:read"}); err != nil {
 		t.Fatal(err)
 	}

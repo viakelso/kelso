@@ -1030,6 +1030,15 @@
           "channel": "channel"
         }
       },
+      "covers_when": [
+        {
+          "input": "comment",
+          "not": [
+            ""
+          ],
+          "op": "slack.message.post"
+        }
+      ],
       "effects": [
         "outward"
       ],
@@ -1076,6 +1085,15 @@
           "channel": "channel"
         }
       },
+      "covers_when": [
+        {
+          "input": "comment",
+          "not": [
+            ""
+          ],
+          "op": "slack.message.post"
+        }
+      ],
       "effects": [
         "outward"
       ],
@@ -2225,7 +2243,7 @@
     }
   ],
   "title": "Slack",
-  "version": "1.31.0",
+  "version": "1.32.0",
   "watches": {
     "slack.dm.message.created": {
       "cadence": {

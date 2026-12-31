@@ -80,7 +80,7 @@ func TestApproveBrokerApprovesOnlyTheNamedOne(t *testing.T) {
 	if _, err := try(own, "stone-river-cloud"); err == nil {
 		t.Fatal("an approved broker with a wrong SAS")
 	}
-	if n := fx.Count(`SELECT count(*) FROM audit_entries WHERE entry->>'event' = 'broker.approved' AND entry::text LIKE '%"via": "host"%'`); n != 1 {
+	if n := fx.Count(`SELECT count(*) FROM audit_entries WHERE entry->>'event' = 'broker.approved' AND convert_from(content, 'UTF8')::jsonb->>'via' = 'host'`); n != 1 {
 		t.Fatalf("%d audit entries of the approval, want 1", n)
 	}
 }

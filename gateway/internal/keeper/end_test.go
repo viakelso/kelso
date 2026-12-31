@@ -38,6 +38,7 @@ type endWorld struct {
 	here     keeper.Reach // while neither away nor gone
 	audited  []map[string]any
 	may      bool             // the workspace may be used
+	deleting bool             // it is being deleted: it may not be used, and its items may be ended
 	stops    int64            // of the workspace so far
 	fail     map[string]error // by item; not_found from the connector counts as executed
 }
@@ -65,6 +66,7 @@ func (w *endWorld) restart(t *testing.T) {
 	var err error
 	w.k, err = keeper.New(keeper.Config{Items: w.s, Renewer: w.r, Lineage: lineage{}, Notifier: w.n, Clock: w.clk,
 		InUse: func(context.Context, core.WorkspaceID) (int64, bool, error) { return w.stops, w.may, nil }, MayKeep: core.AlwaysUsable,
+		MayEnd: func(context.Context, core.WorkspaceID) (int64, bool, error) { return w.stops, w.may || w.deleting, nil },
 		Reachable: func(context.Context, core.WorkspaceID, core.ConnectionID) keeper.Reach {
 			switch {
 			case w.gone:
@@ -629,6 +631,25 @@ func TestEndOfASuspendedWorkspace(t *testing.T) {
 	w.sweep(t)
 	if len(w.audited) != 1 || len(w.n.got) != 1 || len(w.s.rows) != 0 {
 		t.Fatalf("afterwards: %d entries, notices %v, %d rows", len(w.audited), w.n.got, len(w.s.rows))
+	}
+}
+
+// A workspace is suspended and then deleted. Its drafts are ended all the same, before the credential goes. Nobody is told of
+// one that can't be: the log and the audit entry name it.
+func TestEndOfADeletedWorkspace(t *testing.T) {
+	w := newEndWorld(t, "Q1", "QSTUCK")
+	w.may, w.fail["QSTUCK"] = false, kelso.New(problem.SourceForbidden, "")
+	if res := w.end(t, limits); len(w.r.ended) != 0 || len(res.Left) != 2 {
+		t.Fatalf("suspended: asked for %v, left %s", w.r.ended, left(res))
+	}
+	w.deleting = true
+	w.clk.Advance(time.Minute)
+	w.sweep(t)
+	if !slices.Contains(w.r.ended, "Q1") || len(w.s.rows) != 1 || !slices.Equal(w.finished, []core.ConnectionID{"con_a"}) {
+		t.Fatalf("deleting: ended %v, %d rows, broker told %v", w.r.ended, len(w.s.rows), w.finished)
+	}
+	if len(w.audited) != 1 || w.audited[0]["left"] != 1 || len(w.n.got) != 0 {
+		t.Fatalf("entries %v, notices %v", w.audited, w.n.got)
 	}
 }
 

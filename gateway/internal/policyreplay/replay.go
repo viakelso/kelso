@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/policy"
 )
@@ -53,7 +54,7 @@ func (s Source) Recent(ctx context.Context, wsp core.WorkspaceID, since time.Tim
 			if rec.Kind != core.AuditCall && rec.Kind != core.AuditRefusal || len(rec.Entry) == 0 {
 				continue
 			}
-			call, d, ok := s.descriptor(ctx, wsp, rec.Entry)
+			call, d, ok := s.descriptor(ctx, wsp, audit.Body(rec))
 			if !ok {
 				continue
 			}

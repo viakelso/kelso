@@ -5,7 +5,7 @@
 // exact settings and the version they replace, one that only tightens saves at once.
 
 import type { ApiError, Schemas } from "@kelso/sdk-ts";
-import { Alert, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, cn, SegmentedControl, Spinner, StepUpCancelled, Switch, useStepUp } from "@kelso/ui";
+import { Alert, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, cn, PlainText, SegmentedControl, Spinner, StepUpCancelled, Switch, useStepUp } from "@kelso/ui";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 
 import {
@@ -136,7 +136,7 @@ export function Permissions() {
     setSaving(true);
     setSaveError(undefined);
     const body = normalise(draft);
-    const signer = () => stepUp({ title: t.stepUpTitle, words: t.stepUp, locale: lang, lines: stepUpLines(t, names, base, body, changes, after.data!.summary) });
+    const signer = () => stepUp({ title: t.stepUpTitle, words: t.stepUp, locale: lang, lines: [...stepUpLines(t, names, base, body, changes, after.data!.summary), ...(after.data!.keeps_settings?.length ? [{ label: t.keepsLabel, value: t.keeps(after.data!.keeps_settings) }] : [])] });
     try {
       let r;
       try {
@@ -249,7 +249,7 @@ export function Permissions() {
         </CardContent>
       </Card>
 
-      {dirty ? <WhatChanges t={t} names={names} before={base} after={draft} changes={changes} pending={after.pending || before.pending} widening={after.data?.widening} /> : null}
+      {dirty ? <WhatChanges t={t} names={names} before={base} after={draft} changes={changes} pending={after.pending || before.pending} widening={after.data?.widening} keeps={after.data?.keeps_settings ?? []} /> : null}
 
       <details className="group rounded-xl border bg-card" open={focus !== undefined || undefined}>
         <summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl px-4 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
@@ -379,7 +379,7 @@ function CategoryRow({ t, category, entry, value, onChange, disabled }: { t: Tex
   );
 }
 
-function WhatChanges({ t, names, before, after, changes, pending, widening }: { t: Text; names: Record<string, string>; before: Settings; after: Settings; changes: ActionChange[]; pending: boolean; widening: boolean | undefined }) {
+function WhatChanges({ t, names, before, after, changes, pending, widening, keeps }: { t: Text; names: Record<string, string>; before: Settings; after: Settings; changes: ActionChange[]; pending: boolean; widening: boolean | undefined; keeps: string[] }) {
   const cats = categoryChanges(before, after);
   const others = settingChanges(t, before, after);
   const [expanded, setExpanded] = useState(false);
@@ -438,6 +438,11 @@ function WhatChanges({ t, names, before, after, changes, pending, widening }: { 
         <p className="text-sm text-muted-foreground">{t.nothingChanges}</p>
       )}
       {widening !== undefined && !pending ? <p className="text-sm font-medium">{widening ? t.loosens : t.tightens}</p> : null}
+      {keeps.length && !pending ? (
+        <p className="text-sm" data-testid="keeps-settings">
+          <PlainText text={t.keeps(keeps)} max={1000} />
+        </p>
+      ) : null}
     </section>
   );
 }

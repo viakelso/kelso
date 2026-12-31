@@ -89,6 +89,7 @@ func (s *Standings) Standing(ctx context.Context, wsp core.WorkspaceID) core.Sta
 	}
 	out := core.Standing{App: core.AppID(r.AppID), Epoch: r.Epoch, Narrowings: r.Narrowings, ActKids: r.ActKids, History: r.History}
 	out.ComesBack = r.History == s.history && (r.State == "active" || r.State == "deleting" && !s.forGood(r))
+	out.Deleting = r.History == s.history && r.State == "deleting"
 	switch {
 	case r.AppID == "":
 		return core.Standing{}
@@ -137,6 +138,12 @@ func (s *Standings) InUse(ctx context.Context, wsp core.WorkspaceID) (epoch int6
 		_, refusal := st.Check(w)
 		return refusal
 	})
+	return epoch, err == nil && refusal == nil, err
+}
+
+// MayEnd implements core.InUse for ending what kelso keeps at a service, which goes on while the workspace is being deleted.
+func (s *Standings) MayEnd(ctx context.Context, wsp core.WorkspaceID) (epoch int64, may bool, err error) {
+	epoch, refusal, err := s.own(ctx, wsp, core.Standing.CheckEnding)
 	return epoch, err == nil && refusal == nil, err
 }
 

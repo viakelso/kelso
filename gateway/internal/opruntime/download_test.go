@@ -1325,7 +1325,7 @@ func TestDownloadInlineReconciles(t *testing.T) {
 					t.Fatalf("%s does not parse", en.Event)
 				}
 				calls = append(calls, execs...)
-				if fo, ok := tlog.ParseFileObject(body); ok {
+				if fo, ok := (tlog.Record{Entry: body}).FileObject(); ok {
 					for _, x := range execs {
 						fileCalls = append(fileCalls, tlog.FileCall{Seq: x.Seq, Grant: x.Grant, File: &fo})
 					}

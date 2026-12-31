@@ -97,3 +97,12 @@ func StallTable(t testing.TB, db *testkit.DB, table string) (resume func()) {
 	}
 	return resume
 }
+
+// LoseCheckpoints removes every stored checkpoint, as if none had been stored after it was signed.
+func LoseCheckpoints(t testing.TB, db *testkit.DB) {
+	t.Helper()
+	adminTx(t, db, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `ALTER TABLE audit_checkpoints DISABLE TRIGGER USER; DELETE FROM audit_checkpoints; ALTER TABLE audit_checkpoints ENABLE TRIGGER USER`)
+		return err
+	})
+}

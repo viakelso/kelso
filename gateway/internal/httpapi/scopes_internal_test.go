@@ -46,10 +46,11 @@ func TestScopesFromTheDocument(t *testing.T) {
 	}
 	// A few the API description promises.
 	for op, want := range map[string][]string{
-		"ListUsers":         {core.ScopeAdminUsers},
-		"EraseAuditEntry":   {core.ScopeAdminAudit},
-		"DecideApproval":    {core.ScopeApprovalsDecide},
-		"PutPersonalPolicy": {core.ScopeAdminConnections, core.ScopeAdminPersonalConnections},
+		"ListUsers":             {core.ScopeAdminUsers},
+		"EraseAuditEntry":       {core.ScopeAdminAudit},
+		"DecideApproval":        {core.ScopeApprovalsDecide},
+		"FollowWorkspacePolicy": {core.ScopeAdminConnections, core.ScopeAdminPersonalConnections},
+		"PutPersonalPolicy":     {core.ScopeAdminConnections, core.ScopeAdminPersonalConnections},
 	} {
 		if !slices.Equal(scopeOf[op], want) {
 			t.Errorf("%s: scopes %v, want %v", op, scopeOf[op], want)

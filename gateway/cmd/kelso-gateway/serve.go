@@ -70,6 +70,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/policy"
 	"viakelso.com/kelso/gateway/internal/policyreplay"
 	"viakelso.com/kelso/gateway/internal/proxyproto"
+	"viakelso.com/kelso/gateway/internal/removal"
 	"viakelso.com/kelso/gateway/internal/reqbody"
 	"viakelso.com/kelso/gateway/internal/routes"
 	"viakelso.com/kelso/gateway/internal/routing"
@@ -317,11 +318,12 @@ type gateway struct {
 	bound    system.BoundKeys
 	hub      *tunnelhub.Hub
 	audit    *audit.Log
-	keepDays int            // how long the log keeps the content of its entries, 0 for ever
-	jobs     *jobs.Runner   // the background work of every workspace
-	inUse    core.InUse     // whether background work may use a workspace, and the number of its stops
-	keys     *keys.Manager  // ExpireRetired in the sweep
-	rewrap   *rewrap.Runner // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
+	keepDays int              // how long the log keeps the content of its entries, 0 for ever
+	jobs     *jobs.Runner     // the background work of every workspace
+	removal  *removal.Remover // the deletions of workspaces
+	inUse    core.InUse       // whether background work may use a workspace, and the number of its stops
+	keys     *keys.Manager    // ExpireRetired in the sweep
+	rewrap   *rewrap.Runner   // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
 	clock    core.Clock
 	approve  *approvals.Service
 	notify   *notify.Service // approval notifications (ADR-0054)
@@ -506,6 +508,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	g.audit = alog
+	if g.removal, err = removal.New(removal.Config{Home: cfg.Workspace, Store: st, Identity: g.idn, Audit: alog, Pins: pins, Keys: km,
+		Log: log}); err != nil {
+		return err
+	}
 	if g.jobs, err = jobs.New(jobs.Config{Home: cfg.Workspace, Directory: g.idn, Exists: st.WorkspaceExists, Log: log},
 		g.backgroundJobs(alog)...); err != nil {
 		return err
@@ -652,7 +658,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	g.events.SetAccess(access)
 	g.events.SetUsed(tok.Used)
 	hub.SetApprovers(an.Approvers) // 26 Pinned approvers: RegisterResult and Welcome carry the owners' passkeys
-	signer := grantSigner{km: km, home: cfg.Workspace, may: tok.MaySign}
+	callers := callersNow{an: an, tok: tok}
+	signer := grantSigner{km: km, home: cfg.Workspace, may: tok.MaySign, lives: callers.lives}
 	previews := &laterPreviews{} // the content release renders its previews; set below
 	g.lease = g.idn.NewLease()
 	results := pipeline.NewResults(clock, resultsTTL, 10000)
@@ -768,6 +775,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Taints: g.taint, Delimiter: tg.Delimiter(),
 		Withheld: g.content, InternalOps: tp.With(conf.With(mergeOps(g.content.Ops(), g.browsers.Ops(), up.Ops(), core.InternalOps{core.OpSettingsLimits: limitsOp}))),
 		FieldMaps: cat, Audit: alog, Tx: st.WithWorkspace, Clock: clock, Results: results,
+		Stands:         callers.stands,
 		Outbound:       pipeline.SecretCheck{}, // kelso's own tokens never leave
 		FilterConfig:   contentcfg.New(contentcfg.Config{Policies: pstore, Connections: conns}),
 		Writes:         marks,
@@ -786,7 +794,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	screenReads, g.calls = pl, pl
 	if g.keeper, err = keeper.New(keeper.Config{Items: keeper.Store{Tx: st.WithWorkspace}, Renewer: pl,
-		Lineage: g.tokens, Notifier: g.notify, Clock: clock, Log: log, InUse: inUse, MayKeep: g.live.MayKeep,
+		Lineage: g.tokens, Notifier: g.notify, Clock: clock, Log: log, InUse: inUse, MayEnd: g.live.MayEnd, MayKeep: g.live.MayKeep,
 		Reachable: func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) keeper.Reach {
 			if _, err := hub.Pick(ctx, wsp, con); err == nil {
 				return keeper.Here
@@ -1439,39 +1447,93 @@ func (r *stepUpRef) VerifyStepUp(ctx context.Context, p core.Principal, h [32]by
 	return r.s.VerifyStepUp(ctx, p, h, a)
 }
 
-// grantSigner signs grants with the workspace's active grant key; the key id is the one the keyset publishes. No app runs
-// the home workspace, so nothing is checked there.
-type grantSigner struct {
-	km   *keys.Manager
-	home core.WorkspaceID
-	may  func(ctx context.Context, by core.Principal) error // tokens.Service.MaySign
+// callersNow says how the caller of work that outlives its request stands now: a web session, or the access of a token.
+type callersNow struct {
+	an interface {
+		Current(ctx context.Context, p core.Principal) (core.Principal, error)
+	}
+	tok *tokens.Service
 }
+
+// stands is pipeline.Config.Stands.
+func (c callersNow) stands(ctx context.Context, d core.Descriptor) (core.Principal, error) {
+	switch p := d.Principal; {
+	case p.WebSession != "":
+		return c.an.Current(ctx, p)
+	case p.Family != "":
+		d.Session.ID = "" // a renewal may start the next session while the call runs; one that is over stops it
+		return c.tok.CheckLineage(ctx, p.Workspace, p.Family, d)
+	default: // kelso's own work
+		return p, nil
+	}
+}
+
+func (c callersNow) lives(ctx context.Context, p core.Principal) (err error) {
+	switch {
+	case p.WebSession != "":
+		_, err = c.an.Current(ctx, p)
+	case p.Family != "":
+		err = c.tok.Lives(ctx, p)
+	}
+	return err
+}
+
+// grantSigner signs grants with the workspace's active grant key; the key id is the one the keyset publishes. Every order for a
+// broker gets its signer here, so this is the one place that asks before each of them whether it may still go out (05 The
+// live check): the call that runs judges itself (core.WithJudge); for a read without one, before a call is judged or for a
+// file link, the access must live. What kelso does by itself with a kept item has no access.
+type grantSigner struct {
+	km    *keys.Manager
+	home  core.WorkspaceID
+	may   func(ctx context.Context, by core.Principal) error // tokens.Service.MaySign; no app runs the home workspace
+	lives func(ctx context.Context, by core.Principal) error
+	wait  time.Duration // how long asking may take; 0: signWait
+}
+
+// signWait is how long the signer may ask. An approved call has no client that could end it.
+const signWait = 5 * time.Second
 
 func (s grantSigner) GrantSigner(ctx context.Context, wsp core.WorkspaceID, by core.Principal) (grant.Signer, error) {
 	if by.Workspace != wsp {
 		return nil, errors.New("a grant for another workspace than its principal's")
 	}
-	may := func(context.Context) error { return nil }
-	if wsp != s.home {
-		may = func(ctx context.Context) error { return s.may(ctx, by) }
+	may := func(ctx context.Context) error {
+		if wsp != s.home {
+			if err := s.may(ctx, by); err != nil {
+				return err
+			}
+		}
+		if j := core.JudgeFrom(ctx); j != nil {
+			return j.May(ctx)
+		}
+		if s.lives == nil || core.IsRenewal(ctx) || core.IsEnding(ctx) {
+			return nil
+		}
+		return s.lives(ctx, by)
 	}
 	k, err := s.km.Current(ctx, wsp, keywrap.PurposeGrantSign)
 	if err != nil {
 		return nil, err
 	}
-	return versionSigner{km: s.km, wsp: wsp, k: k, may: may}, nil
+	return versionSigner{km: s.km, wsp: wsp, k: k, may: may, wait: cmp.Or(s.wait, signWait)}, nil
 }
 
 type versionSigner struct {
-	km  *keys.Manager
-	wsp core.WorkspaceID
-	k   keys.Key
-	may func(context.Context) error
+	km   *keys.Manager
+	wsp  core.WorkspaceID
+	k    keys.Key
+	may  func(context.Context) error
+	wait time.Duration
 }
 
 func (s versionSigner) KeyID() string { return s.k.ID }
 func (s versionSigner) Sign(ctx context.Context, m []byte) ([]byte, error) {
-	if err := s.may(ctx); err != nil {
+	asking, done := context.WithTimeout(ctx, s.wait)
+	defer done()
+	if err := s.may(asking); err != nil {
+		if asking.Err() != nil { // whatever it says then: a policy that can't be read denies
+			return nil, kelso.Wrap(problem.Transient, err, "kelso couldn't check in time whether the call is still allowed, so the request wasn't sent")
+		}
 		return nil, err
 	}
 	sig, _, err := s.km.SignWith(ctx, s.wsp, keywrap.PurposeGrantSign, s.k.Version, m)
@@ -1689,6 +1751,9 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 		case "PUT /v1/connections/{connection}/policy":
 			// The owner's widening of their personal connection: why it widens, as the store judges it.
 			return ps.PersonalStepUpDetails(ctx, p, core.ConnectionID(req.Params["connection"]), req.Body, ifMatch)
+		case "POST /v1/connections/{connection}/policy/follow":
+			// What the connection may do again once it follows the workspace.
+			return ps.FollowStepUpDetails(ctx, p, core.ConnectionID(req.Params["connection"]))
 		case "POST /v1/admin/connections", "POST /v1/admin/connections/{connection}/adopt",
 			"POST /v1/admin/connections/{connection}/refresh":
 			// Where each credential goes (the fence a create derives, an adopted record's, every change of a

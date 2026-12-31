@@ -1,6 +1,6 @@
 # ADR-0067: Keep an audit entry's content apart from its evidence
 
-- Status: proposed; the readers are built
+- Status: proposed; the readers and the entry in two parts are built
 - Date: 2026-12-31
 - Deciders: owner, maintainers
 - Related: [12 Audit log](../design/12-audit-log.md#deleting-content-while-the-evidence-stays) (the design), [40 Whose

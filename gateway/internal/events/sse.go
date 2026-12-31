@@ -171,10 +171,14 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 
 // first hands out the first event of the buffer, and only then counts it: what stays in the buffer when the stream ends was
 // not delivered. It asks the database, which also says whether the stream is still the subscription's. Not ok: another
-// reader acked the event or got its last delivery, so the queue has to be read again.
+// reader acked the event or got its last delivery, or the buffer got too old meanwhile, so the queue has to be read again.
 func (e *eventStream) first(ctx context.Context) (d core.Delivery, ok bool, err error) {
 	it := e.buf[0]
 	out, err := e.s.handOut(ctx, e.rd.p.Workspace, e.id, []item{it}, e.epoch, e.bufAt, e.rd)
+	if errors.Is(err, errOutdated) {
+		e.few = true
+		return core.Delivery{}, false, nil
+	}
 	if err != nil {
 		return core.Delivery{}, false, err
 	}

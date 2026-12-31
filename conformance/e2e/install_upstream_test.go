@@ -469,7 +469,7 @@ func (w *world) verifyUpstreamDecisionOffline(b *browser, apr string, export fun
 			continue
 		}
 		listed++
-		if !r.Redacted || len(r.Salt) != 0 || tlog.EntryField(r.Entry, "evidence") != "" {
+		if !r.Redacted || len(r.Salt) != 0 || tlog.EntryField(r.Entry, "evidence") != "" || tlog.EntryField(r.Content, "evidence") != "" {
 			t.Errorf("the audit list shows the evidence of a decision confirmed at the provider (entry %d)", r.Seq)
 		}
 	}

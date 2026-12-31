@@ -34,7 +34,7 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 	a := cl.Approval
 	ctx = core.WithCall(ctx, a.Call) // the op runtime's declared reads carry the call id
 	r := &run{p: p, call: a.Call, pr: cl.Descriptor.Principal, input: cl.Input, approval: a.ID, desc: cl.Descriptor,
-		summary: a.Summary, decision: cl.Decision, decided: true}
+		summary: a.Summary, decision: cl.Decision, decided: true, again: cl.Again}
 	// The approval's end can be read before the result is stored, so until then it reads as executing (Results.Recording).
 	// The result is stored only by who ended the approval: beside another end it would contradict it.
 	var resp CallResponse
@@ -75,7 +75,8 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 		if after == nil {
 			return
 		}
-		p.cfg.Results.put(wsp, id, resp, err, r.isRead())
+		p.cfg.Results.put(wsp, id, resultEntry{resp: resp, err: err, read: r.isRead(), desc: r.desc, shown: r.shown,
+			failed: r.hidErrors, size: int64(len(r.input))})
 		after(ctx)
 	}
 	fail := func(code problem.Code, err error) (CallResponse, error) {
@@ -268,7 +269,9 @@ func (r *run) dhFor(def core.OpDef, input json.RawMessage) []byte {
 type Results struct {
 	// taints raises a reader's session when the result reaches another work session than the call's (Look); the
 	// pipeline sets it from Config.Taints.
-	taints  core.TaintTracker
+	taints core.TaintTracker
+	// may refuses p what a kept call answered, if p would no longer get it (Look); the pipeline sets it.
+	may     func(ctx context.Context, p core.Principal, made bool, e resultEntry) error
 	mu      sync.Mutex
 	ttl     time.Duration
 	max     int
@@ -290,8 +293,13 @@ type resultEntry struct {
 	resp CallResponse
 	err  error
 	read bool // the call was a read (Look)
-	at   time.Time
-	size int64
+	desc core.Descriptor
+	// shown are the reads that filled the answer beside the call itself (run.answerReads), and failed says that the service
+	// reported errors in what was left out of it.
+	shown  []core.OpRef
+	failed bool
+	at     time.Time
+	size   int64
 	// refused: not the result, but why it can't be read now.
 	refused bool
 }
@@ -345,7 +353,8 @@ func (s *Results) Recording(wsp core.WorkspaceID, id core.ApprovalID) bool {
 	return ok
 }
 
-func (s *Results) put(wsp core.WorkspaceID, id core.ApprovalID, resp CallResponse, err error, read bool) {
+// put keeps e, whose size is that of what it has beside the response.
+func (s *Results) put(wsp core.WorkspaceID, id core.ApprovalID, e resultEntry) {
 	if s == nil {
 		return
 	}
@@ -367,10 +376,11 @@ func (s *Results) put(wsp core.WorkspaceID, id core.ApprovalID, resp CallRespons
 		}
 		s.dropOldest(most)
 	}
-	e := &resultEntry{resp: resp, err: err, read: read, at: now, size: resultSize(resp)}
+	e.at = now
+	e.size += resultSize(e.resp)
 	for !s.held.Take(wsp, e.size, s.size) && s.dropOldest(wsp) { // one that holds nothing has room
 	}
-	s.entries[key] = e
+	s.entries[key] = &e
 	delete(s.recording, key) // in one step, so that nobody hears of the end and not of its result
 }
 
@@ -491,6 +501,9 @@ func sameStage(now, approved *core.StageFacts) bool {
 // has that session's taint raised to the result's first, as any content read does; if that fails, the result is not handed
 // out: a read's reader gets internal, a write's unknown_outcome, since the write ran. An internal op's value (a released
 // value) is only for the session the release raised, and once: before it is handed out it must be used up (Use).
+//
+// What the call answered is handed out only while the reader may have it (05 The live check). Else a read's reader is
+// refused, and a write's hears how it ended, without what the service answered.
 func (s *Results) Look(ctx context.Context, wsp core.WorkspaceID, p core.Principal, a core.Approval) (Result, bool) {
 	if s == nil {
 		return Result{}, false
@@ -503,6 +516,14 @@ func (s *Results) Look(ctx context.Context, wsp core.WorkspaceID, p core.Princip
 	if !ok {
 		return Result{}, false
 	}
+	if !internal && !e.refused && e.err == nil && s.may != nil {
+		if err := s.may(ctx, p, a.MadeBy(p), e); err != nil {
+			if e.read || !refusal(err) {
+				return Result{Err: keptBack(err)}, true
+			}
+			return Result{Response: e.withoutContent(err)}, true
+		}
+	}
 	if !internal && s.taints != nil && p.Session != a.Session && e.resp.Screening != nil {
 		sc := *e.resp.Screening // Observe records on the screening it is given; the kept result stays as it was
 		if _, err := s.taints.Observe(ctx, p, p.Session, &sc); err != nil {
@@ -514,6 +535,66 @@ func (s *Results) Look(ctx context.Context, wsp core.WorkspaceID, p core.Princip
 		}
 	}
 	return Result{Response: e.resp, Err: e.err, Once: internal && !e.refused}, true
+}
+
+// refusal reports whether err says that something isn't allowed, and not that it couldn't be found out.
+func refusal(err error) bool {
+	switch kelso.CodeOf(err) {
+	case problem.Transient, problem.RateLimited, problem.CheckUnavailable, problem.Internal:
+		return false
+	}
+	return true
+}
+
+// keptBack is err as the answer of a call that ran: it must not read as if the call hadn't.
+func keptBack(err error) error {
+	ke := &kelso.Error{Code: problem.Internal, Err: err}
+	if was := (*kelso.Error)(nil); errors.As(err, &was) {
+		c := *was
+		ke = &c
+	}
+	ke.Sent, ke.Reached = true, kelso.ReachedUnknown
+	ke.Detail = "the call ran, but its result can't be handed out now; wait for the approval again, don't repeat the call"
+	if refusal(err) {
+		ke.Detail = "the call ran, but its result may no longer be read"
+	}
+	return ke
+}
+
+// mayHave refuses by the content of the kept call e if they would no longer get it: they must still see the connection, the
+// access that reads must cover the call now, and the policy must still allow it on that connection as it is now, with the
+// approval it had. A person who reads on their own device what their agent's call brought (made is false) reads their own
+// content: the agent's access isn't asked, which may be over. The reads that filled its answer must be allowed outright, as when it ran: nobody approved them. What the
+// session has read since doesn't count: that includes this very result.
+func (p *Pipeline) mayHave(ctx context.Context, by core.Principal, made bool, e resultEntry) error {
+	d := e.desc
+	conn, err := p.cfg.Catalog.Connection(ctx, by, string(d.Connection.ID))
+	if err != nil {
+		return err
+	}
+	d.Connection, d.Now = conn, p.cfg.Clock.Now()
+	now := by
+	if p.cfg.Stands != nil {
+		asked := d
+		asked.Principal = by
+		if now, err = p.cfg.Stands(ctx, asked); err != nil {
+			return err
+		}
+	}
+	if made {
+		d.Principal = now
+	} else { // still the agent's call to the policy's rules, within the limits of who reads
+		d.Principal.Roles, d.Principal.Constraints = now.Roles, now.Constraints
+	}
+	if dec := p.cfg.Policy.Decide(ctx, d, core.DecisionContext{Approved: true, Latest: true, KeepTaint: true}); dec.Outcome != core.OutcomeAllow {
+		return core.Denial(dec)
+	}
+	for _, read := range e.shown {
+		if dec := p.cfg.Policy.Decide(ctx, asRead(d, read), core.DecisionContext{Latest: true, KeepTaint: true}); dec.Outcome != core.OutcomeAllow {
+			return core.Denial(dec)
+		}
+	}
+	return nil
 }
 
 // Use uses up the result of approval id, and reports whether it was still there: of two who looked at it, one may hand it out.

@@ -786,8 +786,19 @@
           "issue.labels[*].name"
         ]
       },
-      "covers": [
-        "linear.issue.get"
+      "covers_when": [
+        {
+          "input": "fields.stateId",
+          "op": "linear.issue.state.update"
+        },
+        {
+          "input": "fields.assigneeId",
+          "op": "linear.issue.assignee.update"
+        },
+        {
+          "input": "fields.labelIds",
+          "op": "linear.issue.labels.update"
+        }
       ],
       "effects": [
         "outward"
@@ -847,9 +858,6 @@
           "labels[*].name"
         ]
       },
-      "covers": [
-        "linear.issue.get"
-      ],
       "effects": [],
       "id": "linear.issue.state.update",
       "idempotency": "natural",
@@ -899,9 +907,6 @@
           "labels[*].name"
         ]
       },
-      "covers": [
-        "linear.issue.get"
-      ],
       "effects": [],
       "id": "linear.issue.assignee.update",
       "idempotency": "natural",
@@ -950,9 +955,6 @@
           "labels[*].name"
         ]
       },
-      "covers": [
-        "linear.issue.get"
-      ],
       "effects": [],
       "id": "linear.issue.labels.update",
       "idempotency": "natural",
@@ -1104,6 +1106,15 @@
           "comment.body"
         ]
       },
+      "covers_when": [
+        {
+          "input": "comment",
+          "not": [
+            ""
+          ],
+          "op": "linear.comment.create"
+        }
+      ],
       "effects": [
         "outward"
       ],
@@ -1322,7 +1333,7 @@
     }
   },
   "title": "Linear",
-  "version": "1.17.0",
+  "version": "1.19.0",
   "watches": {
     "linear.comment.created": {
       "cadence": {

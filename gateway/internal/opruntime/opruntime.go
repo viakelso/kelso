@@ -185,8 +185,9 @@ func New(cfg Config) (*Runtime, error) {
 	return &Runtime{cfg: cfg, limits: newLimiter(cfg.ReadRate)}, nil
 }
 
-// usingSigner tells accessuse of every order that is signed. No broker runs anything without one, so no way to a service,
-// a later one neither, can do work that isn't counted as use of its caller's access.
+// usingSigner tells accessuse of every order that is signed, and the call that runs of one that isn't (core.Judge.Stopped). No
+// broker runs anything without one, so no way to a service, a later one neither, can do work that isn't counted as use of its
+// caller's access.
 type usingSigner struct{ of GrantSigner }
 
 func (s usingSigner) GrantSigner(ctx context.Context, wsp core.WorkspaceID, by core.Principal) (grant.Signer, error) {
@@ -203,8 +204,17 @@ func (s toldSigner) Sign(ctx context.Context, message []byte) ([]byte, error) {
 	sig, err := s.Signer.Sign(ctx, message)
 	if err == nil {
 		accessuse.Signed(ctx)
+	} else {
+		stopped(ctx, notSigned(err))
 	}
 	return sig, err
+}
+
+// stopped tells the call of ctx's run that the live check refused its next order. A key that can't be read isn't a refusal.
+func stopped(ctx context.Context, err *kelso.Error) {
+	if j := core.JudgeFrom(ctx); j != nil && j.Stopped != nil && err.Code != problem.Internal {
+		j.Stopped(err)
+	}
 }
 
 func (r *Runtime) entry(ctx context.Context, wsp core.WorkspaceID, def core.OpDef) (catalog.Connection, catalog.Entry, error) {
@@ -577,6 +587,7 @@ type runCtx struct {
 	paced      time.Duration         // How long the run waited for the ceiling's pace (pace)
 	wrote      bool                  // the service answered a write of the run's own and didn't refuse it (brokenOff)
 	earlier    bool                  // the last answer came after one that set wrote (withoutWait)
+	startBy    time.Time             // no request waits for the pace past it, zero for no such bound (StartBy)
 	stopped    bool                  // after that, a request of the run's own failed without the service's answer (brokenOff)
 	lost       bool                  // nobody knows what a request of the run's own did: its answer never came (afterLoss)
 	unsigned   bool                  // the live check refused a grant for a request of the run's own (afterLoss)
@@ -592,6 +603,7 @@ var (
 	_ kit.Ctx          = (*runCtx)(nil)
 	_ kit.CursorSealer = (*runCtx)(nil)
 	_ kit.Clock        = (*runCtx)(nil)
+	_ kit.StartLimiter = (*runCtx)(nil)
 	_ kit.Tentativer   = (*runCtx)(nil)
 )
 
@@ -668,7 +680,7 @@ func (c *runCtx) sendPaced(p *kit.Prepared, target string, rh []byte, n int) (*k
 		resp, notSent, err := c.send(p, target, rh, id)
 		wait, again := c.pace(err, attempt, notSent, &waited, id)
 		if !again {
-			return resp, err
+			return resp, marked(err)
 		}
 		t := time.NewTimer(wait)
 		select {
@@ -678,6 +690,34 @@ func (c *runCtx) sendPaced(p *kit.Prepared, target string, rh []byte, n int) (*k
 		case <-t.C:
 		}
 	}
+}
+
+// StartBy implements kit.StartLimiter.
+func (c *runCtx) StartBy(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.startBy = t
+}
+
+// marked adds the kit's mark to an error op code can go on after with less: an answer over the response limit, and a
+// request the ceiling had no room for, which was not sent.
+func marked(err error) error {
+	var ke *kelso.Error
+	if !errors.As(err, &ke) {
+		return err
+	}
+	var mark error
+	switch {
+	case ke.Refusal == grant.RefusalResponseTooLarge:
+		mark = kit.ErrResponseTooLarge
+	case ke.Code == problem.RateLimited:
+		mark = kit.ErrRateBudget
+	default:
+		return err
+	}
+	out := *ke
+	out.Err = errors.Join(ke.Err, mark)
+	return &out
 }
 
 // Pacing. An op run of many requests (google.message.search reads every message it lists: up to MaxRequests) can outrun
@@ -864,7 +904,7 @@ func (c *runCtx) pace(err error, attempt int, notSent bool, waited *time.Duratio
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.paced+wait > maxPaceTotal {
+	if c.paced+wait > maxPaceTotal || !c.startBy.IsZero() && time.Now().Add(wait).After(c.startBy) {
 		return 0, false
 	}
 	c.paced += wait
@@ -928,7 +968,8 @@ func (c *runCtx) send(p *kit.Prepared, target string, rh []byte, id string) (res
 	return resp, false, err
 }
 
-// useWait is how long counting a grant of an approved call may take. No client waits for such a call and could end it.
+// useWait is how long counting a grant of an approved call, or asking for the caller of a declared read, may take. No client
+// waits for an approved call and could end it.
 const useWait = 5 * time.Second
 
 // useGrant counts the next request of an approved call against its approval, before its grant is signed. When the database
@@ -1108,6 +1149,7 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 	if mod != nil {
 		mod(&g.Act)
 	}
+	g.Act.Consumer = core.GrantConsumer(c.rt.cfg.Router, d.Principal, d.Workspace, c.broker) // after mod, which may replace the action
 	signed, err := grant.Sign(c, c.signer, g)
 	if err != nil {
 		ke := notSigned(err)

@@ -48,7 +48,7 @@ func TestApprovalEvidence(t *testing.T) {
 		t.Fatalf("%+v", d)
 	}
 	pk := got.Passkeys[0]
-	if pk.Seq != 1 || tlog.EntryField(pk.Entry, "user") != "usr_alice" || tlog.EntryField(pk.Entry, "rp_id") != "kelso.test" {
+	if pk.Seq != 1 || tlog.EntryField(pk.Content, "user") != "usr_alice" || tlog.EntryField(pk.Content, "rp_id") != "kelso.test" {
 		t.Fatalf("passkey entry %s", pk.Entry)
 	}
 	// The bundle checks on its own: the decision's entry (body and salt) is the leaf its proof proves, with the
@@ -74,7 +74,7 @@ func TestApprovalEvidence(t *testing.T) {
 	}
 	// The statement the decision names is the one in the proven body, where only the evidence holds it.
 	var body struct{ Statement, Evidence []byte }
-	if err := json.Unmarshal(d.Entry.Entry, &body); err != nil || body.Statement != nil || !bytes.Equal(body.Evidence, ev) {
+	if err := json.Unmarshal(d.Entry.Content, &body); err != nil || body.Statement != nil || !bytes.Equal(body.Evidence, ev) {
 		t.Fatalf("the evidence isn't in the proven entry, or the statement is there twice: %v", err)
 	}
 	// A statement paired with another entry's proof doesn't check.
@@ -102,7 +102,7 @@ func passkeyEvidence(t *testing.T, st, cred []byte) []byte {
 	return b
 }
 
-// A decision is logged with its evidence whole or not at all: up to the size of an entry nothing in it is cut, and over
+// A decision is logged with its evidence whole or not at all: up to the size of a content nothing in it is cut, and over
 // it Append fails, so that the decision's transaction does. Any other entry is cut far below that size.
 func TestDecisionEvidenceIsNeverCut(t *testing.T) {
 	ctx := context.Background()
@@ -113,11 +113,11 @@ func TestDecisionEvidenceIsNeverCut(t *testing.T) {
 			return e.log.Append(ctx, q, audit.ApprovalDecided(e.wsp, apr, "usr_alice", "approve", st, ev, []byte{1}, e.clock.Now(), nil))
 		})
 	}
-	apr, ev, err := decide(bytes.Repeat([]byte{7}, 47<<10))
+	apr, ev, err := decide(bytes.Repeat([]byte{7}, 95<<10))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := decide(bytes.Repeat([]byte{7}, 49<<10)); !errors.Is(err, tlog.ErrEntryTooLarge) {
+	if _, _, err := decide(bytes.Repeat([]byte{7}, 97<<10)); !errors.Is(err, tlog.ErrEntryTooLarge) {
 		t.Fatalf("an entry over the limit: %v", err)
 	}
 	e.append(t, core.AuditEntry{Workspace: e.wsp, Kind: core.AuditCall, Event: "call.completed",
@@ -128,7 +128,7 @@ func TestDecisionEvidenceIsNeverCut(t *testing.T) {
 		t.Fatalf("the evidence isn't whole: %v", err)
 	}
 	pg, err := e.log.List(ctx, e.wsp, core.AuditQuery{Limit: 10})
-	if err != nil || len(pg.Items) != 2 || !strings.Contains(string(pg.Items[0].Entry)+string(pg.Items[1].Entry), "‹truncated:") {
+	if err != nil || len(pg.Items) != 2 || !strings.Contains(string(pg.Items[0].Content)+string(pg.Items[1].Content), "‹truncated:") {
 		t.Fatalf("%d entries, or the call's wasn't cut: %v", len(pg.Items), err)
 	}
 }

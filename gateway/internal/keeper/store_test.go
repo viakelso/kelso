@@ -66,7 +66,7 @@ func TestStore(t *testing.T) {
 		for i, c := range cons {
 			if err := s.Keep(ctx, q, store.KeptPutParams{WorkspaceID: string(w), ConnectionID: c, Op: "slack.draft.renew",
 				Item: "Q1", Input: json.RawMessage(`{"channel":"C1","id":"Q1"}`), RenewAt: now.Add(time.Duration(i) * time.Minute),
-				CallID: "call_1", Chain: []string{string(res.OwnerID), "agt_1"}, FamilyID: &fam, Now: now}); err != nil {
+				CallID: "call_1", Chain: []string{string(res.OwnerID), "agt_1"}, FamilyID: &fam, Consumer: "app_1", Now: now}); err != nil {
 				return err
 			}
 		}
@@ -77,7 +77,7 @@ func TestStore(t *testing.T) {
 		t.Fatalf("before its time: %v %v", due, err)
 	}
 	due, err = s.Due(ctx, w, now.Add(time.Minute), 10)
-	if err != nil || len(due) != 2 || due[0].ConnectionID != cons[0] || *due[0].FamilyID != "fam_1" ||
+	if err != nil || len(due) != 2 || due[0].ConnectionID != cons[0] || *due[0].FamilyID != "fam_1" || due[0].Consumer != "app_1" ||
 		len(due[0].Chain) != 2 || !due[0].RenewAt.Equal(now) {
 		t.Fatalf("due %+v %v", due, err)
 	}

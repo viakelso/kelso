@@ -30,9 +30,9 @@ type fakePermissions struct {
 	baseNow func() json.RawMessage
 	// held, when set, holds a stepped-up change for it (the two-person rule).
 	held *core.Approval
-	// personal, when set, refuses a change without the request's own step-up in its context (core.WithStepUp) with
-	// personal_connection, as policy.Store refuses a widening of the owner's personal connection without it.
-	personal bool
+	ctx  context.Context // the last change's
+	// personal are the lines a preview has of the personal connections it would widen (PersonalReasons).
+	personal []string
 }
 
 func (f *fakePermissions) view() core.PermissionsView {
@@ -55,10 +55,7 @@ func (f *fakePermissions) Permissions(_ context.Context, _ core.WorkspaceID, con
 func (f *fakePermissions) PutPermissions(ctx context.Context, _ core.WorkspaceID, _ core.PrincipalID, settings json.RawMessage,
 	cons []core.PermissionConnection, ifMatch string, stepUp bool, locale string) (core.PermissionsView, error) {
 	f.settings, f.cons, f.ifMatch, f.stepUp, f.locale = settings, cons, ifMatch, stepUp, locale
-	f.steppedCtx = core.SteppedUp(ctx)
-	if f.personal && !f.steppedCtx {
-		return core.PermissionsView{}, kelso.New(problem.PersonalConnection, "the owner's widening needs their own step-up")
-	}
+	f.ctx, f.steppedCtx = ctx, core.SteppedUp(ctx)
 	if !stepUp {
 		return core.PermissionsView{}, kelso.New(problem.StepUpRequired, "loosening")
 	}
@@ -71,7 +68,7 @@ func (f *fakePermissions) PutPermissions(ctx context.Context, _ core.WorkspaceID
 func (f *fakePermissions) PreviewPermissions(_ context.Context, _ core.WorkspaceID, settings json.RawMessage,
 	cons []core.PermissionConnection, locale string) (core.PermissionsPreview, error) {
 	f.settings, f.cons, f.locale = settings, cons, locale
-	return core.PermissionsPreview{Summary: "s", Shortcut: "full-access", Widening: true, WideningReasons: []string{"r"},
+	return core.PermissionsPreview{Summary: "s", Shortcut: "full-access", Widening: true, WideningReasons: []string{"r"}, PersonalReasons: f.personal,
 		Settings: settings, Categories: []core.PermissionCategory{}, Services: append([]core.PermissionServicePreview{}, f.services...)}, nil
 }
 

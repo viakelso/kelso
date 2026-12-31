@@ -16,7 +16,7 @@ import (
 
 var auditColumns = []output.Column{
 	{Header: "SEQ", Path: "seq"}, {Header: "TIME", Path: "time"}, {Header: "KIND", Path: "kind"},
-	{Header: "EVENT", Path: "entry.event"}, {Header: "OP", Path: "entry.op"}, {Header: "SUMMARY", Path: "entry.summary"},
+	{Header: "EVENT", Path: "entry.event"}, {Header: "OP", Path: "entry.op"}, {Header: "SUMMARY", Path: "content.summary", Else: "entry.summary"}, // an entry from before the split has no content
 	{Header: "STATE", Path: "state"},
 }
 

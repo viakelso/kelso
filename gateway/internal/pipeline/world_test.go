@@ -31,11 +31,20 @@ import (
 type testSigner struct {
 	kid    string
 	priv   ed25519.PrivateKey
-	broken *atomic.Bool // set: the key can't be read any more
+	broken *atomic.Bool                 // set: the key can't be read any more
+	stop   *atomic.Pointer[kelso.Error] // set: what the gateway's signer refuses with before it asks the judge
 }
 
 func (s testSigner) KeyID() string { return s.kid }
-func (s testSigner) Sign(_ context.Context, m []byte) ([]byte, error) {
+func (s testSigner) Sign(ctx context.Context, m []byte) ([]byte, error) {
+	if no := s.stop.Load(); no != nil {
+		return nil, no
+	}
+	if j := core.JudgeFrom(ctx); j != nil { // as the gateway's signer
+		if err := j.May(ctx); err != nil {
+			return nil, err
+		}
+	}
 	if s.broken.Load() {
 		return nil, errors.New("the grant key can't be read")
 	}
@@ -96,6 +105,8 @@ func (a approvalsLikeAP) Claim(ctx context.Context, wsp core.WorkspaceID, id cor
 	c, err := a.ApprovalService.Claim(ctx, wsp, id)
 	if err == nil {
 		c.Decision = core.Decision{Outcome: core.OutcomeAllow, Rules: []string{"fake-writes-ask"}}
+		by := c.Descriptor.Principal
+		c.Again = func(context.Context, core.ConnectionNow) (core.Principal, error) { return by, nil }
 		if editClaim != nil {
 			editClaim(&c)
 		}
@@ -116,6 +127,7 @@ type world struct {
 	wsp       core.WorkspaceID
 	user      core.PrincipalID
 	conn      catalog.Connection
+	conns     staticConns // what the catalog reads: conns.list[0] is conn as it is now
 	pub       ed25519.PublicKey
 	signer    testSigner
 	router    *fakes.BrokerRouter
@@ -189,7 +201,7 @@ func newWorldReg(t *testing.T, connector string, conn func(*catalog.Connection),
 	}
 	w := &world{
 		t: t, wsp: core.WorkspaceID(ids.New(ids.PrefixWorkspace)), user: core.PrincipalID(ids.New(ids.PrefixUser)),
-		pub: pub, signer: testSigner{kid: "key_test", priv: priv, broken: &atomic.Bool{}},
+		pub: pub, signer: testSigner{kid: "key_test", priv: priv, broken: &atomic.Bool{}, stop: &atomic.Pointer[kelso.Error]{}},
 		router:   &fakes.BrokerRouter{Broker: core.BrokerID(ids.New(ids.PrefixBroker))},
 		policy:   &fakes.PolicyEngine{},
 		audit:    &fakes.AuditLog{},
@@ -214,7 +226,7 @@ func newWorldReg(t *testing.T, connector string, conn func(*catalog.Connection),
 		conn(&w.conn)
 	}
 	conns := staticConns{list: []catalog.Connection{w.conn}}
-	w.cat = catalog.New(reg, conns, nil)
+	w.conns, w.cat = conns, catalog.New(reg, conns, nil)
 	w.rt, err = opruntime.New(opruntime.Config{Registry: reg, Connections: conns, Router: w.repos,
 		Signer: signerSource{w.signer}, Approvals: w.approvals, Cursors: cursorKey{make([]byte, 32)},
 		Issuer: "https://gw.test",

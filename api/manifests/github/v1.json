@@ -921,6 +921,38 @@
           "repo": "issue.repo"
         }
       },
+      "covers_when": [
+        {
+          "input": "fields.state",
+          "not": [
+            "open"
+          ],
+          "op": "github.issue.close"
+        },
+        {
+          "input": "fields.state",
+          "not": [
+            "closed"
+          ],
+          "op": "github.issue.reopen"
+        },
+        {
+          "input": "fields.labels",
+          "op": "github.issue.label.add"
+        },
+        {
+          "input": "fields.labels",
+          "op": "github.issue.label.remove"
+        },
+        {
+          "input": "fields.assignees",
+          "op": "github.issue.assignee.add"
+        },
+        {
+          "input": "fields.assignees",
+          "op": "github.issue.assignee.remove"
+        }
+      ],
       "effects": [
         "outward"
       ],
@@ -1189,9 +1221,6 @@
         "sha",
         "merge_method"
       ],
-      "covers": [
-        "github.pull.get"
-      ],
       "effects": [
         "outward",
         "irreversible"
@@ -1368,6 +1397,15 @@
           "repo": "repo"
         }
       },
+      "covers_when": [
+        {
+          "input": "body",
+          "not": [
+            ""
+          ],
+          "op": "github.pull.review.create"
+        }
+      ],
       "effects": [
         "outward",
         "security"
@@ -1759,7 +1797,7 @@
     "rate_group": "core"
   },
   "title": "GitHub",
-  "version": "1.17.0",
+  "version": "1.19.0",
   "watches": {
     "github.issue.changed": {
       "cadence": {

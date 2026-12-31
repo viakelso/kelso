@@ -26,13 +26,12 @@ import (
 // coverRow is what is decided for one op: the ops it covers, and why an op that looks alike is not among them.
 type coverRow struct {
 	op       string // without the connector's name, as in covers
-	covers   string
+	covers   string // with ? when only some calls do (covers_when)
 	separate string
 }
 
 const (
 	ownWords  = "returns only what the call itself wrote"
-	someCalls = "does the same as another op only in some calls, and covers holds for every call"
 	anyFolder = "reads messages of any folder or label; the drafts have reads of their own"
 	itsItem   = "answers with the item it changed" // the manifest's answers_with
 	noText    = "changes the item and answers without its text"
@@ -66,7 +65,7 @@ var coverTable = map[string][]coverRow{
 		{"jira.issue.transition", "", ""},
 		{"jira.issue.assign", "", ""},
 		{"jira.issue.labels.update", "", ""},
-		{"jira.issue.update", "", someCalls},
+		{"jira.issue.update", "jira.issue.labels.update? jira.issue.assign?", ""},
 		{"confluence.space.list", "", namesOnly},
 		{"confluence.space.get", "", ""},
 		{"confluence.page.get", "", ""},
@@ -103,18 +102,18 @@ var coverTable = map[string][]coverRow{
 		{"assignee.get", "", ""},
 		{"issue.close", "", itsItem},
 		{"issue.reopen", "", itsItem},
-		{"issue.update", "", itsItem},
+		{"issue.update", "issue.close? issue.reopen? issue.label.add? issue.label.remove? issue.assignee.add? issue.assignee.remove?", itsItem},
 		{"issue.label.add", "", "of the issue only its labels"},
 		{"issue.label.remove", "", "of the issue only its labels"},
 		{"issue.assignee.add", "", itsItem},
 		{"issue.assignee.remove", "", itsItem},
 		{"issue.reaction.create", "", ""},
 		{"issue.comment.reaction.create", "", ""},
-		{"pull.merge", "pull.get", ""},
+		{"pull.merge", "", noText},
 		{"search.issues", "issue.get", ""},
 		{"pull.checks.get", "", "the single checks; a pull request read shows their counts"},
 		{"pull.review.create", "", ownWords},
-		{"pull.approve", "", "a verdict; it has a text only when one is given"},
+		{"pull.approve", "pull.review.create?", ownWords},
 		{"release.asset.get", "", "a file's name and size"},
 		{"release.asset.download", "", "a file's bytes"},
 		{"file.get", "", "a file's name and size"},
@@ -133,7 +132,7 @@ var coverTable = map[string][]coverRow{
 		{"issue.create", "", ownWords},
 		{"issue.close", "", itsItem},
 		{"issue.reopen", "", itsItem},
-		{"issue.update", "", itsItem},
+		{"issue.update", "issue.close? issue.reopen? issue.labels.update? issue.assignees.update?", itsItem},
 		{"issue.labels.update", "", itsItem},
 		{"issue.assignees.update", "", itsItem},
 		{"issue.react", "", ""},
@@ -152,7 +151,7 @@ var coverTable = map[string][]coverRow{
 		{"mr.approvals.get", "", "who approved, which no merge request read shows"},
 		{"mr.approve", "", ""},
 		{"mr.unapprove", "", ""},
-		{"mr.merge", "", noText + "; github.pull.merge has a cover for the same call and keeps it, which is the stricter"},
+		{"mr.merge", "", noText},
 		{"todo.list", "issue.get mr.get issue.note.list mr.note.list", ""},
 		{"todo.done", "", itsItem},
 		{"mr.pipeline.list", "", "pipelines; a merge request read shows only the last one"},
@@ -164,7 +163,7 @@ var coverTable = map[string][]coverRow{
 		{"upload.download", "", "a file's bytes"},
 		{"file.get", "", "a file's name and size"},
 		{"file.download", "", "a file's bytes"},
-		{"upload.create", "", "adds a note only when told where"},
+		{"upload.create", "issue.note.create? mr.note.create?", ownWords},
 		{"file.put", "", ownWords},
 	},
 	"google": {
@@ -175,26 +174,26 @@ var coverTable = map[string][]coverRow{
 		{"message.send", "", ""},
 		{"thread.get", "message.get", ""},
 		{"label.list", "", ""},
-		{"message.labels.update", "message.get", ""},
+		{"message.labels.update", "", noText},
 		{"history.list", "", "ids only"},
 		{"calendar.list", "", "names of calendars"},
 		{"calendar.event.list", "calendar.event.get", ""},
 		{"calendar.event.get", "", ""},
 		{"calendar.event.create", "", ownWords},
-		{"calendar.event.update", "calendar.event.get", itsItem},
-		{"calendar.event.respond", "calendar.event.get", itsItem},
-		{"message.trash", "message.get", ""},
-		{"message.untrash", "message.get", ""},
+		{"calendar.event.update", "calendar.event.get?", itsItem + "; an invitation passes it on"},
+		{"calendar.event.respond", "", itsItem},
+		{"message.trash", "", noText},
+		{"message.untrash", "", noText},
 		{"draft.list", "draft.get", ""},
 		{"draft.get", "", ""},
 		{"draft.raw.get", "draft.get", ""},
 		{"draft.create", "", "saves a draft, sends nothing"},
 		{"message.attach.send", "message.send", ""},
 		{"draft.attach.create", "", "saves a draft, sends nothing"},
-		{"draft.update", "draft.get draft.raw.get", ""},
-		{"draft.delete", "draft.get", ""},
+		{"draft.update", "", noText},
+		{"draft.delete", "", noText},
 		{"draft.send", "draft.get draft.raw.get message.send", ""},
-		{"calendar.event.delete", "calendar.event.get", ""},
+		{"calendar.event.delete", "", noText},
 	},
 	"linear": {
 		{"team.list", "", namesOnly},
@@ -212,14 +211,14 @@ var coverTable = map[string][]coverRow{
 		{"notification.list", "issue.get comment.get", ""},
 		{"issue.create", "", ownWords},
 		{"comment.create", "", ownWords},
-		{"issue.update", "issue.get", itsItem},
-		{"issue.state.update", "issue.get", itsItem},
-		{"issue.assignee.update", "issue.get", itsItem},
-		{"issue.labels.update", "issue.get", itsItem},
+		{"issue.update", "issue.state.update? issue.assignee.update? issue.labels.update?", itsItem},
+		{"issue.state.update", "", itsItem},
+		{"issue.assignee.update", "", itsItem},
+		{"issue.labels.update", "", itsItem},
 		{"reaction.create", "", ""},
 		{"issue.uploads", "", "links to an issue's files"},
 		{"upload.download", "", "a file's bytes"},
-		{"file.upload", "", "adds a comment only when one is given"},
+		{"file.upload", "comment.create?", ownWords},
 	},
 	"mail": {
 		{"folder.list", "", ""},
@@ -231,19 +230,19 @@ var coverTable = map[string][]coverRow{
 		{"draft.list", "draft.get", "reads the drafts folder only"},
 		{"draft.get", "", "reads the drafts folder only"},
 		{"draft.raw.get", "draft.get", ""},
-		{"message.flags.update", "message.get", ""},
-		{"message.move", "message.get", ""},
-		{"message.trash", "message.get", ""},
-		{"message.untrash", "message.get", ""},
+		{"message.flags.update", "", noText},
+		{"message.move", "", noText},
+		{"message.trash", "", noText},
+		{"message.untrash", "", noText},
 		{"draft.create", "", "saves a draft, sends nothing"},
-		{"draft.update", "draft.get", ""},
-		{"draft.delete", "draft.get", ""},
+		{"draft.update", "", noText},
+		{"draft.delete", "", noText},
 		{"message.send", "", ""},
 		{"draft.send", "draft.get draft.raw.get message.send", ""},
 		{"attachment.download", "", "a file's bytes"},
 		{"message.attach.send", "message.send", ""},
 		{"draft.attach.create", "", "saves a draft, sends nothing"},
-		{"draft.attach.update", "draft.get", ""},
+		{"draft.attach.update", "", noText},
 		{"message.forward", "message.get message.send", ""},
 	},
 	"mattermost": {
@@ -306,8 +305,8 @@ var coverTable = map[string][]coverRow{
 		{"thread.get", "message.list", ""},
 		{"file.info", "", "a file's name and size"},
 		{"file.download", "", "a file's bytes"},
-		{"file.upload", "", "always shares a file, but posts a message only with a comment"},
-		{"files.upload", "", "always shares files, but posts a message only with a comment"},
+		{"file.upload", "message.post?", ""},
+		{"files.upload", "message.post?", ""},
 		{"draft.create", "", "keeps a draft; draft.send posts it"},
 		{"draft.list", "draft.get", ""},
 		{"draft.get", "", "a message not sent yet"},
@@ -366,7 +365,14 @@ func TestCoverTable(t *testing.T) {
 			for _, c := range strings.Fields(r.covers) {
 				want = append(want, m.ID+"."+c)
 			}
-			if got := slices.Sorted(slices.Values(op.Covers)); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+			got := slices.Clone(op.Covers)
+			for _, w := range op.CoversWhen {
+				if !slices.Contains(got, w.Op+"?") { // several inputs may reach one op
+					got = append(got, w.Op+"?")
+				}
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, slices.Sorted(slices.Values(want))) {
 				t.Errorf("%s covers %v, the table says %v", op.ID, got, want)
 			}
 			if (op.AnswersWith != nil) != strings.HasPrefix(r.separate, itsItem) {

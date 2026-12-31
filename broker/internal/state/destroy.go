@@ -50,6 +50,35 @@ func (s *State) destroyRetired(ctx context.Context) {
 	}
 }
 
+// CaughtUp writes down what the store did before it could be used (store.CatchUp), as destroy does for an order that comes to one
+// in use. After a failure or a crash the next call makes up for it.
+func (s *State) CaughtUp() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var orders []store.Order
+	if err := s.st.View(func(tx *store.Tx) (err error) { orders, err = tx.Unwritten(); return err }); err != nil || len(orders) == 0 {
+		return err
+	}
+	return s.update(func(tx *store.Tx) error {
+		for _, o := range orders {
+			var d []byte
+			if rec, ok, err := tx.Record(o.Connection); err != nil {
+				return err
+			} else if ok {
+				d = recordDigest(rec)
+			}
+			if err := s.dropCopies(tx, o.Connection); err != nil {
+				return err
+			}
+			if err := s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceTunnel, Kind: brokerlocal.KindCredential, ID: o.Connection,
+				Op: OpDestroy, Generation: o.UpTo, PrevDigest: d, NewDigest: d, Outcome: brokerlocal.OutcomeApplied}); err != nil {
+				return err
+			}
+		}
+		return tx.Written(orders)
+	})
+}
+
 // destroy carries out "destroy up to a generation" (37 Destroying a credential). A nil error confirms it. After any other
 // answer the sign-ins are retired as far as the store could write that, and the order has to come again. The account pin
 // and the connection stay. A connection or slot that the store doesn't know has nothing left to destroy; its number is

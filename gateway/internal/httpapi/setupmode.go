@@ -111,6 +111,8 @@ func (s *Server) runInSetupMode(ctx context.Context, m *changeset.Mode, agent co
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "setup mode: the change can't be logged in its set, so it isn't made")
 	}
+	// The touch that opened the mode covers what its log lists, for the opener's own personal connections too.
+	ctx = core.WithOwnerTouch(ctx, diff.Reasons)
 	resp, err := f(ctx, w, r, req)
 	if err != nil {
 		logCtx, cancel := audit.Outlive(ctx)

@@ -184,7 +184,8 @@ its own value follows the workspace's. The settings page shows **Per service** w
 from the workspace's. When it is off for a call's connection the gate raises nothing, its opaque-write refusal
 included: what the permission settings, the floor and rules say decides, and the explanation says the gate was off.
 A highly tainted session's asks still can't be approved in a group. When it is ask, a high-risk call the gate makes
-ask is still decided by a person ([Permission settings](#permission-settings)).
+ask is still decided by a person ([Permission settings](#permission-settings)). A person confirms every ask of the
+protection, also where a setting or a rule asks as well and lets a reviewer agent confirm.
 
 The page describes it honestly, next to the control: "Partial protection. kelso asks before an agent that read other
 people's text through kelso sends or publishes something. It can't see what agents read elsewhere (a web page, a
@@ -348,7 +349,9 @@ proposing grants nothing) sends a list of admin requests as one proposal:
   ([above](#kelso-changes-from-the-cli)). The owner can also deny it, or untick items, which makes a new set to
   confirm. In a team, the confirmer must hold the admin rights every item needs (the owner's for owner-only items),
   and a second admin's approval is still needed where the two-person rule asks for one
-  ([27](27-platforms-and-tenancy.md#admin-step-up-lifetime)), as for the same changes made by hand.
+  ([27](27-platforms-and-tenancy.md#admin-step-up-lifetime)), as for the same changes made by hand. The one touch
+  counts for the confirmer's own personal connections that the set lists as loosened; those of others keep their
+  settings ([14](14-team-mode.md#kept-settings)).
 - On confirmation the gateway applies the set in order, policy and settings in one transaction, and stops at the
   first item that fails, reporting which. Once the set is claimed it is applied to its end even if the confirmer's
   connection drops, within the apply timeout (`--change-set-apply-timeout`). A set still confirmed past that timeout
@@ -383,7 +386,8 @@ admin API, without proposing:
 - Opened only by a passkey touch in the browser, so an agent on the same machine can't open it through the CLI.
 - From the CLI, the mode's agent runs the admin commands it would run without the mode, minus the passkey step:
   `GET /v1/admin/setup-mode` tells it the mode covers it (`covers_you`), so it asks for no hand-off and sends the
-  change, loosening ones included, since the touch that opened the mode is their step-up. The reads those commands
+  change, loosening ones included, since the touch that opened the mode is their step-up, for the opener's own
+  personal connections too ([14](14-team-mode.md#kept-settings)). The reads those commands
   check a change with run as the person too, each named in the gateway's log with the mode and the agent, and aren't
   logged in the mode's set since they change nothing: the policy's versions (`GET /v1/admin/policies`, `…/active`,
   `…/{version}`), its check with fixtures, coverage and draft rule (`POST /v1/admin/policies/check`, `…/coverage`,

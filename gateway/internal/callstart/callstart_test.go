@@ -186,9 +186,18 @@ func (w *world) rows() int { return w.fix.Count(`SELECT count(*) FROM call_start
 // entries returns the log's entries of a call.
 func (w *world) entries(call core.CallID) (out []map[string]any) {
 	w.t.Helper()
-	raw := w.fix.Scalar(`SELECT coalesce(jsonb_agg(entry), '[]')::text FROM audit_entries WHERE entry->>'call' = $1`, string(call)).(string)
-	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+	raw := w.fix.Scalar(`SELECT coalesce(jsonb_agg(jsonb_build_object('Entry', entry, 'Content', convert_from(content, 'UTF8')::jsonb)), '[]')::text
+		FROM audit_entries WHERE entry->>'call' = $1`, string(call)).(string)
+	var recs []core.AuditRecord
+	if err := json.Unmarshal([]byte(raw), &recs); err != nil {
 		w.t.Fatal(err)
+	}
+	for _, r := range recs {
+		var e map[string]any
+		if err := json.Unmarshal(audit.Body(r), &e); err != nil {
+			w.t.Fatal(err)
+		}
+		out = append(out, e)
 	}
 	return out
 }
@@ -265,7 +274,7 @@ func TestLostCall(t *testing.T) {
 		t.Fatalf("%d entries", len(got))
 	}
 	e := got[0]
-	for _, k := range []string{"time", "started", "chain", "v"} {
+	for _, k := range []string{"time", "started", "chain", "v", "content_commit"} {
 		if e[k] == nil {
 			t.Errorf("no %s", k)
 		}

@@ -98,3 +98,9 @@ SELECT kelso_history()::text AS history,
 
 -- name: InsertWorkspaceManager :exec
 INSERT INTO workspace_manager (workspace_id, app_id) VALUES (@workspace_id, @app_id);
+
+-- name: ListInviteAndEnrolCodeIDs :many
+-- By them the identity side finds the workspace's passkey ceremonies when it is deleted.
+SELECT i.id FROM invites i WHERE i.workspace_id = @workspace_id
+UNION ALL
+SELECT e.id FROM enrol_codes e WHERE e.workspace_id = @workspace_id;

@@ -196,7 +196,8 @@ Unchanged from [14](14-team-mode.md#shared-and-personal-connections), with the m
 
 - usable only by act chains rooted at the owning membership: the owner's devices, agents and the apps the owner
   consented to; nobody else, whatever their role, and never from another workspace, even by the same account;
-- admins can disable or delete them, never use them, read their content or widen their policy
+- admins can disable or delete them, never use them, read their content or widen their policy: loosening the workspace
+  leaves their permission settings as they are
   ([privacy rule](14-team-mode.md#personal-connection-privacy));
 - leaving disables them at the broker with a narrowing change; rejoining doesn't revive them.
 
