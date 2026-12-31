@@ -4,9 +4,10 @@
 // the real kelso-browserd have passed every case of conformance/browserhost. The gateway implements it; nothing serves or
 // calls it.
 //
-// Spec: docs/design/38-browser-sessions.md (Between the gateway and the browser host, Leases, Viewers).
+// Spec: docs/design/38-browser-host.md (Between the gateway and the browser host, Streams, Leases, Viewers).
 //
-// Invariant: no message carries what a page shows, what is typed into it, a command of the agent, or profile data.
+// Invariant: no message on Connect carries what a page shows, what is typed into it, a command of the agent, or profile
+// data. Those travel only on Carry, each in a stream that belongs to one session, one number and, for a picture, one viewer.
 
 syntax = "proto3";
 
@@ -25,6 +26,15 @@ service Link {
   // A network can drop a connection without a word. So the host's HTTP client sends pings, at least every 15 seconds, and
   // the host ends a connection on which none of its questions about leases got an answer for 90 seconds.
   rpc Connect(stream HostFrame) returns (stream GatewayFrame);
+
+  // Carry is one stream that the gateway asked for with Open. The worker opens it on the same HTTP/2 connection as its
+  // Connect, with Attach as the first frame, and only if the profile is at the number of the Open and, for CDP, the agent
+  // has control, or, for a picture, the viewer has a lease. It ends when either side ends it, when the number rises, when the
+  // viewer is ended, and when the Connect it belongs to ends. Nothing on it is ever sent again on another stream.
+  //
+  // Control never waits for it: the worker allows a fixed number of Carry streams per connection, each with a fixed amount
+  // unread, and both sides give the connection a flow-control window larger than all of them together.
+  rpc Carry(stream CarryUp) returns (stream CarryDown);
 }
 
 message HostFrame {
@@ -35,6 +45,7 @@ message HostFrame {
     TokenResult token = 4;
     ViewResult view = 5;
     Events events = 6;
+    Refused refused = 7;
   }
 }
 
@@ -46,6 +57,7 @@ message GatewayFrame {
     ViewRequest view = 4;
     EndView end_view = 5;
     EventsStored events_stored = 6;
+    Open open = 7;
   }
 }
 
@@ -155,6 +167,9 @@ message RenewResult {
 // ---------------------------------------------------------------------------------------------------------------
 
 // TokenRequest asks for a new token for the agent in control. It replaces the one before.
+//
+// Deprecated: the worker no longer listens, so it hands out no token. The gateway checks its own and sends Open. Nothing
+// new uses it, and it goes when the gateway no longer does.
 message TokenRequest {
   // Rises with every TokenRequest and ViewRequest on a connection. The host ignores one that doesn't, because a repeated
   // request would replace the token the agent was just given.
@@ -173,6 +188,8 @@ message TokenResult {
 
 // ViewRequest asks for a link for a new viewer. The gateway has checked who that is; whoever opens the link is that
 // viewer.
+//
+// Deprecated: as TokenRequest. A viewer's picture is a VIEW stream.
 message ViewRequest {
   uint64 request_id = 1; // see TokenRequest
   string viewer_id = 2;
@@ -188,7 +205,7 @@ message ViewResult {
   }
 }
 
-// EndView ends one viewer with its picture, sound and input. An ended viewer never comes back.
+// EndView ends one viewer with its streams, picture and input. An ended viewer never comes back.
 message EndView {
   string viewer_id = 1;
 }
@@ -278,4 +295,136 @@ message ProfileState {
   // that the gateway never heard had started, if this profile is at the number that asks for its browser: the host started
   // it, or tried to, and lost it before it could say so. The Want that comes again would only repeat the old answer.
   string session_id = 3;
+  // Whether a browser of this profile may still be there. Only NONE and a Reached free a profile at the gateway.
+  Presence presence = 4;
+}
+
+enum Presence {
+  // From a worker that doesn't say: counts as UNSURE.
+  PRESENCE_UNSPECIFIED = 0;
+  // Docker has said that no container of this profile is left. Never said from what the worker only remembers.
+  PRESENCE_NONE = 1;
+  // The browser of session_id runs.
+  PRESENCE_RUNNING = 2;
+  // The worker can't tell, for example because Docker doesn't answer. session_id names the session it may belong to.
+  PRESENCE_UNSURE = 3;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Streams
+// ---------------------------------------------------------------------------------------------------------------
+
+// Open asks the worker for a stream. The gateway has checked the agent's session token, or the person's sign-in, role and
+// viewer lease. The worker answers with a Carry that names stream_id, or with Refused.
+message Open {
+  // New for every Open on this Connect, and rising. The worker ignores one it has seen.
+  uint64 stream_id = 1;
+  Held profile = 2;
+  Kind kind = 3;
+  // For KIND_VIEW: who watches. Empty otherwise.
+  string viewer_id = 4;
+  // For KIND_VIEW: pictures a second the gateway asks for at first, within the worker's own limit. 0: the worker's default.
+  uint32 rate = 5;
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_CDP = 1;
+    KIND_VIEW = 2;
+  }
+}
+
+// Refused answers an Open that the worker didn't follow, on Connect.
+message Refused {
+  uint64 stream_id = 1;
+  Closed.Reason reason = 2;
+}
+
+// CarryUp is what the worker sends on Carry.
+message CarryUp {
+  oneof frame {
+    Attach attach = 1; // the first frame, and only the first
+    Piece cdp = 2; // a piece of one of the browser's messages
+    Picture picture = 3;
+    Closed closed = 4; // the last frame
+  }
+}
+
+// CarryDown is what the gateway sends on Carry.
+message CarryDown {
+  oneof frame {
+    Piece cdp = 1; // a piece of one of the agent's messages, at most 16 MiB in all
+    Input input = 2;
+    Pace pace = 3;
+    Closed closed = 4; // the last frame
+  }
+}
+
+// Attach names the stream that the Carry is for.
+message Attach {
+  uint64 stream_id = 1;
+}
+
+// Piece is a part of one WebSocket message: at most 1 MiB, and more until its last part.
+message Piece {
+  bytes data = 1;
+  bool more = 2;
+}
+
+// Picture is one picture of the screen. The worker sends at most the rate it was given, and one a second or less when
+// nothing on the screen moves.
+message Picture {
+  bytes jpeg = 1; // at most 1 MiB
+  uint32 width = 2;
+  uint32 height = 3;
+  // Rises by one per picture of this stream.
+  uint64 counter = 4;
+}
+
+// Input is what one viewer does. The worker passes it to the browser only while that viewer has control at the stream's
+// number, and drops it otherwise.
+message Input {
+  oneof event {
+    Key key = 1;
+    Pointer pointer = 2;
+    Wheel wheel = 3;
+  }
+
+  message Key {
+    uint32 keysym = 1; // X11
+    bool down = 2;
+  }
+
+  message Pointer {
+    // In the picture's pixels.
+    uint32 x = 1;
+    uint32 y = 2;
+    // 0: a move only. Otherwise 1 left, 2 middle, 3 right.
+    uint32 button = 3;
+    bool down = 4;
+  }
+
+  message Wheel {
+    int32 dx = 1;
+    int32 dy = 2;
+  }
+}
+
+// Pace is the rate of pictures that the viewer's connection takes now, within the worker's limit.
+message Pace {
+  uint32 rate = 1;
+}
+
+// Closed ends a stream, with why.
+message Closed {
+  Reason reason = 1;
+
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_ENDED = 1; // the session ended, or the agent or viewer went
+    REASON_NUMBER = 2; // the number rose, or the profile isn't at the number of the Open
+    REASON_VIEWER = 3; // the viewer was ended, or has no lease
+    REASON_CONTROL = 4; // CDP without the agent in control
+    REASON_LIMIT = 5; // too many streams, or a message too large
+    REASON_FAULT = 6; // anything else
+  }
 }
