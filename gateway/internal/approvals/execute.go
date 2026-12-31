@@ -504,17 +504,24 @@ func (s *Service) failClaim(ctx context.Context, rec record, code, summary strin
 func (s *Service) Finish(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, r core.ExecutionResult) error {
 	var after func(context.Context)
 	var closed error // there is nothing to end, so no entry is lost
-	err := audit.Ran(ctx, wsp, core.AuditApproval, func(ctx context.Context) error {
-		return s.tx(ctx, wsp, func(q *store.Queries) (err error) {
-			after, closed, err = s.finishIn(ctx, q, wsp, id, r)
-			return err
-		})
+	err := audit.Ran(ctx, wsp, core.AuditApproval, func(ctx context.Context) (err error) {
+		after, closed, err = s.finishNow(ctx, wsp, id, r)
+		return err
 	})
 	if err = cmp.Or(err, closed); err != nil {
 		return err
 	}
 	after(ctx)
 	return nil
+}
+
+// finishNow is finishIn in a transaction of its own, for as long as ctx lives.
+func (s *Service) finishNow(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, r core.ExecutionResult) (after func(context.Context), closed, err error) {
+	err = s.tx(ctx, wsp, func(q *store.Queries) (err error) {
+		after, closed, err = s.finishIn(ctx, q, wsp, id, r)
+		return err
+	})
+	return after, closed, err
 }
 
 // FinishIn implements core.ApprovalService: Finish in the transaction that records the call's end.
@@ -651,18 +658,22 @@ func (s *Service) ReturnGrant(ctx context.Context, wsp core.WorkspaceID, id core
 	})
 }
 
+// recoverWait is how long ending one approval may keep the others waiting.
+const recoverWait = 5 * time.Second
+
 // Recover turns the workspace's approvals whose gateway ended while executing them into unknown (08 rule 1: never
 // re-run), and returns how many. An execution belongs to a gateway that is gone when that holds no lease any more, or
-// when the row names none. If the gateway goes on after all, its Finish is refused.
+// when the row names none. If the gateway goes on after all, its Finish is refused. One that fails doesn't stop the others.
 func (s *Service) Recover(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	total, after := 0, ""
+	var failed error
 	for {
 		var open []store.ApprovalExecutingRow
 		if err := s.tx(ctx, wsp, func(q *store.Queries) (err error) {
 			open, err = q.ApprovalExecuting(ctx, string(wsp), after, sweepBatch)
 			return err
 		}); err != nil || len(open) == 0 {
-			return total, err
+			return total, cmp.Or(err, failed)
 		}
 		live, err := s.cfg.Lease.Live(ctx) // after the executions were read (store.Lease)
 		if err != nil {
@@ -673,14 +684,18 @@ func (s *Service) Recover(ctx context.Context, wsp core.WorkspaceID) (int, error
 			if !leftOver(a.Executor, live) {
 				continue
 			}
-			err := s.Finish(ctx, wsp, core.ApprovalID(a.ID), core.ExecutionResult{
+			fctx, cancel := context.WithTimeout(ctx, recoverWait)
+			// Not Finish, which goes on after its caller's time to save the entry: here the next round tries again.
+			tell, closed, err := s.finishNow(fctx, wsp, core.ApprovalID(a.ID), core.ExecutionResult{
 				Status: core.ApprovalUnknown, Code: CodeRestarted, Summary: "the gateway ended during execution",
 			})
+			cancel()
 			switch {
-			case err == nil:
+			case err != nil:
+				failed = cmp.Or(failed, err)
+			case closed == nil: // otherwise it ended meanwhile
 				total++
-			case kelso.CodeOf(err) != problem.ApprovalClosed: // closed: it ended meanwhile
-				return total, err
+				tell(ctx)
 			}
 		}
 	}

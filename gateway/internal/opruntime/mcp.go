@@ -132,10 +132,8 @@ func (r *Runtime) checkMCPBinaries(ctx context.Context, d core.Descriptor, out [
 // sendMCP signs a grant for one mcp action and sends it; a refusal or failure becomes the caller's error.
 func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte) ([]byte, error) {
 	wsp := c.call.Descriptor.Workspace
-	if c.call.Approval != "" {
-		if err := c.rt.cfg.Approvals.UseGrant(c, wsp, c.call.Approval); err != nil {
-			return nil, err
-		}
+	if err := c.useGrant(); err != nil {
+		return nil, err
 	}
 	signed, gid, err := c.signAction("", nil, func(act *grant.Action) {
 		*act = grant.Action{K: grant.ActionMCP, Srv: a.GetServer(), Tool: a.GetTool(),
@@ -151,6 +149,9 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte) ([]byte, error) {
 		DeadlineUnixMs: now.Add(c.rt.cfg.Timeout + hold).UnixMilli(), Action: &brokerv1.ExecRequest_Mcp{Mcp: a}}
 	ctx, cancel := context.WithTimeout(c, c.rt.cfg.Timeout+hold)
 	defer cancel()
+	if err := c.start(gid); err != nil {
+		return nil, err
+	}
 	res, err := c.rt.cfg.Router.Execute(ctx, core.ExecRequest{Workspace: wsp, Broker: c.broker, Exec: ex})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {

@@ -193,10 +193,8 @@ func (c *runCtx) MailUpload(req *kit.MailRequest, body kit.UploadBody) (answer *
 			return nil, err
 		}
 	}
-	if c.call.Approval != "" {
-		if err := c.rt.cfg.Approvals.UseGrant(c, wsp, c.call.Approval); err != nil {
-			return nil, err
-		}
+	if err := c.useGrant(); err != nil {
+		return nil, err
 	}
 	signed, gid, err := c.signAction(p.Slot, rh, func(a *grant.Action) {
 		a.K, a.Verb, a.Xfer, a.Up = grant.ActionMail, p.Verb, grant.XferUpload, &up
@@ -228,6 +226,9 @@ func (c *runCtx) MailUpload(req *kit.MailRequest, body kit.UploadBody) (answer *
 	}
 	ctx, cancel := context.WithTimeout(c, UploadTimeout+hold)
 	defer cancel()
+	if err := c.start(gid); err != nil {
+		return nil, err
+	}
 	res, err := u.Router.ExecuteUpload(ctx, core.ExecRequest{Workspace: wsp, Broker: c.broker, Exec: ex},
 		io.MultiReader(readers...))
 	if err != nil {

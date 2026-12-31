@@ -107,10 +107,12 @@ ORDER BY created_at
 LIMIT 1;
 
 -- name: ApprovalExecuting :many
--- Approvals that execute, with who executes them, by id after @after.
-SELECT id, executor FROM approvals
-WHERE workspace_id = @workspace_id AND status = 'executing' AND id > @after
-ORDER BY id LIMIT @lim;
+-- Approvals that execute, with who executes them, by id after @after. One whose call is recorded (call_starts) ends with
+-- the call. One that somebody holds is passed over: it may be ending.
+SELECT a.id, a.executor FROM approvals a
+WHERE a.workspace_id = @workspace_id AND a.status = 'executing' AND a.id > @after
+  AND NOT EXISTS (SELECT 1 FROM call_starts s WHERE s.workspace_id = a.workspace_id AND s.approval_id = a.id)
+ORDER BY a.id LIMIT @lim FOR UPDATE OF a SKIP LOCKED;
 
 -- name: ApprovalInsertStatement :exec
 INSERT INTO approval_statements (workspace_id, approval_id, nonce, statement, batch_index, broker_id, iat, exp, n,

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -64,6 +65,10 @@ var allWork = []work{
 			summary, policy_version, approvers, expires_at, status) VALUES ('@w', '` + ids.New(ids.PrefixApproval) + `', 'call_a', '@u', '@u', '{@u}', '\x00', 'fam_a', 'con_live', 'x.y@1', 'op', '\x00',
 			's', '\x00', '{}', '@end', 'executing')`,
 		left: `SELECT count(*) FROM approvals WHERE workspace_id = $1 AND status = 'executing'`},
+	{job: leftJob, seed: `INSERT INTO call_starts (workspace_id, id, executor, kind, call_id, connection_id, connector, broker_id, chain, op, tier, outcome,
+			rules, grants, started_at) VALUES ('@w', '` + ids.New(ids.PrefixAuditEntry) + `', 'gone', 'call', 'call_a', 'con_live', 'x', 'brk_a', '{@u}', 'x.y@1',
+			'op', 'allow', '{}', '{"\\x00"}', now())`,
+		left: `SELECT count(*) FROM call_starts WHERE workspace_id = $1`},
 	{job: eventsJob, seed: `INSERT INTO event_dead_letters (workspace_id, subscription_id, event_id, type, deliveries, expires_at)
 			VALUES ('@w', 'sub_a', 'evt_a', 't', 1, '@end')`,
 		left: `SELECT count(*) FROM event_dead_letters WHERE workspace_id = $1`, due: "event_dead_letters.expires_at"},
@@ -305,6 +310,28 @@ func until(t *testing.T, what string, ok func() bool) {
 	}
 }
 
+// Calls that take all the time they get leave the approvals of the same round enough of it.
+func TestRecoveredApprovalsHaveTimeOfTheirOwn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute) // a round of the job
+		defer cancel()
+		ran := false
+		err := recoverBoth(ctx, func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}, func(ctx context.Context) error {
+			ran = true
+			if end, _ := ctx.Deadline(); time.Until(end) < 20*time.Second {
+				t.Errorf("the approvals have %s", time.Until(end))
+			}
+			return nil
+		})
+		if err == nil || !ran {
+			t.Errorf("the approvals' turn came: %t, %v", ran, err)
+		}
+	})
+}
+
 // Two gateways on one database: the one that goes on ends what the other left executing, but only once that one is gone,
 // and without a restart when it doesn't succeed at once.
 func TestExecutionsOfAnotherGateway(t *testing.T) {
@@ -326,6 +353,9 @@ func TestExecutionsOfAnotherGateway(t *testing.T) {
 	finish := func(id string) error {
 		return gone.approve.Finish(ctx, wsp, core.ApprovalID(id), core.ExecutionResult{Status: core.ApprovalExecuted})
 	}
+	if !survivor.calls.Records() {
+		t.Error("the gateway doesn't record its calls")
+	}
 	live, dead, stuck := ids.New(ids.PrefixApproval), ids.New(ids.PrefixApproval), ids.New(ids.PrefixApproval)
 	executing(live)
 	r := survivor.survivor(leftJob, wsp) // it starts while the other one executes
@@ -341,6 +371,10 @@ func TestExecutionsOfAnotherGateway(t *testing.T) {
 	if err := finish(dead); kelso.CodeOf(err) != problem.ApprovalClosed || status(dead) != string(core.ApprovalUnknown) {
 		t.Fatalf("a late result: %v, now %s", err, status(dead))
 	}
+	fix.Exec(`INSERT INTO call_starts (workspace_id, id, executor, kind, call_id, connection_id, connector, broker_id, chain, op, tier, outcome, rules, grants, started_at)
+		VALUES ($1, $2, 'gone', 'call', 'call_b', 'con_a', 'x', 'brk_a', ARRAY[$3], 'x.y@1', 'op', 'allow', '{}', '{x}', now())`,
+		string(wsp), ids.New(ids.PrefixAuditEntry), string(gone.ownerID))
+	until(t, "the end of a call without an approval", func() bool { return fix.Count(`SELECT count(*) FROM call_starts`) == 0 })
 
 	fix.Exec(`REVOKE UPDATE ON approvals FROM kelso_app`)
 	executing(stuck)

@@ -21,8 +21,8 @@ import (
 // to do.
 var rowsOnly = strings.Fields(`agent_actor_jtis agents app_consents approval_decisions approval_statements approvals apps
 	audit_cosignatures audit_entries audit_heads audit_outbox_delivered authorization_codes broker_groups
-	broker_join_tokens broker_keysets broker_runs change_set_items change_sets confirm_challenges connection_activity
-	connection_budget_shares connection_members connection_policies content_releases content_session_events
+	broker_join_tokens broker_keysets broker_runs call_starts change_set_items change_sets confirm_challenges
+	connection_activity connection_budget_shares connection_members connection_policies content_releases content_session_events
 	device_authorizations devices enrol_codes event_dead_letters event_queue file_handles file_stage_chunks file_stages
 	gateway_instances idempotency_keys identity_providers invites key_rewrap_jobs notify_settings notify_staged
 	oauth_client_jtis oauth_clients oauth_flows oidc_links owner_offers passkey_enrolments pats policy_active

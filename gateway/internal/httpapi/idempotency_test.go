@@ -16,8 +16,10 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/connectors/github"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/callstart"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -40,6 +42,8 @@ type idemWorld struct {
 	approval approvalNow
 	watches  *flakyWatches
 	subs     *fakes.Subscriptions
+	fix      *team.T
+	second   *callstart.Records // another gateway's on the database
 }
 
 // approvalNow is the approval service with the outcome a test gives every approval.
@@ -95,11 +99,29 @@ func newIdemWorldOps(t *testing.T, retention time.Duration, ops ...kit.AnyOp) *i
 	if w.keys, err = idempotency.New(st.WithWorkspace, w.idem, retention); err != nil {
 		t.Fatal(err)
 	}
-	w.world = newWorldOps(t, ops, func(cfg *httpapi.Config) {
+	idn, err := store.OpenIdentity(ctx, db.IdentityDSN, db.IdentitySchema, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(idn.Close)
+	w.world = newWorldPipeline(t, ops, func(c *pipeline.Config) {
+		gateway := func() *callstart.Records {
+			l := idn.NewLease()
+			if _, err := l.Hold(ctx); err != nil {
+				t.Fatal(err)
+			}
+			r, err := callstart.New(callstart.Config{Store: st, Lease: l, Audit: c.Audit, Approvals: c.Approvals, Keys: w.keys})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return r
+		}
+		c.Starts, w.second = gateway(), gateway()
+	}, func(cfg *httpapi.Config) {
 		w.approval.ApprovalService = cfg.Approvals
 		cfg.Idempotency, cfg.Approvals, cfg.Watches, cfg.Subscriptions = w.keys, &w.approval, w.watches, w.subs
 	})
-	w.tx = st.WithWorkspace
+	w.tx, w.fix = st.WithWorkspace, team.New(t, db)
 	seed := "-- +goose Up\nINSERT INTO workspaces (workspace_id, name, slug) VALUES ('" + string(w.wsp) +
 		"', 'Test', 'test');\n"
 	if err := testkit.Seed(ctx, db.Admin, fstest.MapFS{"seed.sql": {Data: []byte(seed)}}); err != nil {
@@ -1028,5 +1050,37 @@ func TestIdempotencyKeyIsNotFreedTwice(t *testing.T) {
 	close(answer)
 	if r := <-second; r.code != http.StatusOK || w.sends.Load() != 1 {
 		t.Fatalf("the retry: %d %s, sent %d times", r.code, r.body, w.sends.Load())
+	}
+}
+
+// Another gateway ended a write that was taken for lost. Its caller hears unknown_outcome, and so does a retry with the
+// same key, with the call's id: the write isn't sent again.
+func TestIdempotencyKeyOfALostCall(t *testing.T) {
+	w := newIdemWorld(t)
+	me := w.principal()
+	w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		w.sends.Add(1)
+		w.fix.Exec(`UPDATE ` + w.fix.Ident("gateway_leases") + ` SET until = clock_timestamp()`)
+		if n, err := w.second.Recover(t.Context(), w.wsp); err != nil || n != 1 {
+			t.Errorf("the other gateway ended %d calls: %v", n, err)
+		}
+		// The first gateway may never come back to say so itself.
+		if r := w.send(me, http.MethodGet, "/v1/idempotency-key", nil, "Idempotency-Key", "k1"); !strings.Contains(string(r.body), `"unknown_outcome"`) {
+			t.Errorf("lookup before the first gateway is back: %d %s", r.code, r.body)
+		}
+		return okComment(req)
+	}
+	first := w.send(me, http.MethodPost, commentPath, comment("LGTM"), "Idempotency-Key", "k1")
+	retry := w.send(me, http.MethodPost, commentPath, comment("LGTM"), "Idempotency-Key", "k1")
+	for name, r := range map[string]resp{"the caller": first, "a retry": retry} {
+		if p := r.problem(); p["code"] != string(problem.UnknownOutcome) || p["reached_service"] != "unknown" || p["call"] == nil || p["call"] != first.problem()["call"] {
+			t.Errorf("%s: %d %s", name, r.code, r.body)
+		}
+	}
+	if retry.h.Get(httpapi.ReplayedHeader) != "true" || w.sends.Load() != 1 {
+		t.Errorf("replayed %q, sent %d times", retry.h.Get(httpapi.ReplayedHeader), w.sends.Load())
+	}
+	if r := w.send(me, http.MethodGet, "/v1/idempotency-key", nil, "Idempotency-Key", "k1"); !strings.Contains(string(r.body), `"unknown_outcome"`) {
+		t.Errorf("lookup: %d %s", r.code, r.body)
 	}
 }

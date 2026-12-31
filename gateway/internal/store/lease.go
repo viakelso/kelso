@@ -29,6 +29,9 @@ type Lease struct {
 // name and a process id come again after a container restarts.
 func (i *Identity) NewLease() *Lease { return &Lease{idn: i, instance: rand.Text()} }
 
+// ID returns the instance id, without renewing the lease.
+func (l *Lease) ID() string { return l.instance }
+
 // Hold renews the lease, by the database's clock, and returns the instance id. Whoever records the id as the owner of
 // something calls it first, and checks in the recording statement that the lease still lives (kelso_lease_live): the
 // process may stop or wait in between for longer than the lease lasts.

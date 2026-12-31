@@ -48,8 +48,37 @@ func (q *Queries) IdempotencyFinish(ctx context.Context, arg IdempotencyFinishPa
 	return result.RowsAffected(), nil
 }
 
+const idempotencyFinishCall = `-- name: IdempotencyFinishCall :execrows
+UPDATE idempotency_keys
+SET response_status = $1::integer, response_ref = $2::text, response = $3, expires_at = $4::timestamptz
+WHERE workspace_id = $5 AND call_id = $2::text AND response_status IS NULL
+`
+
+type IdempotencyFinishCallParams struct {
+	ResponseStatus int32
+	CallID         string
+	Response       json.RawMessage
+	ExpiresAt      time.Time
+	WorkspaceID    string
+}
+
+// Records the outcome of a call whose gateway is gone, on the key it ran for, if that isn't finished.
+func (q *Queries) IdempotencyFinishCall(ctx context.Context, arg IdempotencyFinishCallParams) (int64, error) {
+	result, err := q.db.Exec(ctx, idempotencyFinishCall,
+		arg.ResponseStatus,
+		arg.CallID,
+		arg.Response,
+		arg.ExpiresAt,
+		arg.WorkspaceID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const idempotencyGet = `-- name: IdempotencyGet :one
-SELECT workspace_id, principal_id, key, request_hash, response_status, response_hash, response_ref, expires_at, created_at, response FROM idempotency_keys
+SELECT workspace_id, principal_id, key, request_hash, response_status, response_hash, response_ref, expires_at, created_at, response, call_id FROM idempotency_keys
 WHERE workspace_id = $1 AND principal_id = $2 AND key = $3
 `
 
@@ -67,6 +96,7 @@ func (q *Queries) IdempotencyGet(ctx context.Context, workspaceID string, princi
 		&i.ExpiresAt,
 		&i.CreatedAt,
 		&i.Response,
+		&i.CallID,
 	)
 	return i, err
 }
@@ -138,14 +168,16 @@ const idempotencySettle = `-- name: IdempotencySettle :execrows
 UPDATE idempotency_keys k SET expires_at = $1::timestamptz
 WHERE k.workspace_id = $2 AND k.expires_at IS NULL
   AND (k.response_status IS NULL AND k.created_at <= $3::timestamptz
-         AND NOT (k.principal_id || E'\n' || k.key = ANY($4::text[]))
+         AND NOT (k.principal_id || E'\n' || k.key = ANY($4::text[])) AND NOT kelso_call_recorded(k.workspace_id, k.call_id)
     OR k.response_status = 202 AND NOT EXISTS (
          SELECT 1 FROM approvals a WHERE a.workspace_id = k.workspace_id AND a.id = k.response_ref
            AND a.status IN ('pending', 'approved', 'executing')))
 `
 
 // Starts the retention of keys whose outcome became final without IdempotencyFinish: a held call whose approval
-// ended, and a request that never finished and isn't running (running holds principal_id, a line feed and the key).
+// ended, and a request that never finished and isn't running (running holds principal_id, a line feed and the key). A key
+// whose call is recorded waits for the call's end, whichever gateway asks. As only a key with an expiry is ever deleted for
+// its age, this is the one place that has to know.
 func (q *Queries) IdempotencySettle(ctx context.Context, expiresAt time.Time, workspaceID string, lostBefore time.Time, running []string) (int64, error) {
 	result, err := q.db.Exec(ctx, idempotencySettle,
 		expiresAt,

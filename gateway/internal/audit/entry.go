@@ -137,8 +137,14 @@ func prepare(e core.AuditEntry, now time.Time) (prepared, error) {
 	if err != nil {
 		return p, fmt.Errorf("%w: %w", ErrBadEntry, err)
 	}
+	id := e.ID
+	if id == "" {
+		id = ids.New(ids.PrefixAuditEntry)
+	} else if ids.Check(ids.PrefixAuditEntry, id) != nil {
+		return p, fmt.Errorf("%w: id", ErrBadEntry)
+	}
 	return prepared{
-		id: ids.New(ids.PrefixAuditEntry), kind: string(e.Kind), entry: canon, index: index, salt: salt,
+		id: id, kind: string(e.Kind), entry: canon, index: index, salt: salt,
 		commit: commit, leaf: tlog.Leaf(commit),
 	}, nil
 }

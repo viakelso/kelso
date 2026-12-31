@@ -76,11 +76,16 @@ func (e *mailEnv) refusal(req core.ExecRequest, code, detail string, signed bool
 // statement plays an approval's consumed statement: at most n grants counted (UseGrant), less those given back
 // (ReturnGrant).
 type statement struct {
+	asked, silent int // the request the database is silent at, from 1
 	core.ApprovalService
 	n, used, returned int
 }
 
-func (s *statement) UseGrant(context.Context, core.WorkspaceID, core.ApprovalID) error {
+func (s *statement) UseGrant(ctx context.Context, _ core.WorkspaceID, _ core.ApprovalID) error {
+	if s.asked++; s.asked == s.silent {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if s.used-s.returned >= s.n {
 		return kelso.New(problem.ApprovalClosed, "grants used up or statement expired")
 	}

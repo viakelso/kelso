@@ -528,8 +528,6 @@ func (r *run) listMCP(ctx context.Context, req MCPListRequest, forCall bool) (MC
 // mcpFields are a tool call's audit fields: the class, the tool, its definition hash and the arguments hash, never
 // the arguments.
 func (r *run) mcpFields(f map[string]any) {
-	f["tier"] = string(core.TierMCP)
-	f["op"] = manifest.ToolOp // what audit reconciliation reads as the receipt's tier (pkg/tlog EntryOp)
 	if o := r.desc.Op; o != nil {
 		c := map[string]any{"by": o.ClassifiedBy, "kind": o.Kind, "risk": o.Risk, "effects": nonNil(o.Effects)}
 		if o.ClassifiedBy != manifest.ByDefault {

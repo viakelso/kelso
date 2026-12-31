@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/admin"
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/audit"
+	"viakelso.com/kelso/gateway/internal/callstart"
 	"viakelso.com/kelso/gateway/internal/content"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/events"
@@ -22,7 +24,7 @@ import (
 const (
 	logJob    = "audit log"
 	notifyJob = "notifications"
-	leftJob   = "interrupted approvals"
+	leftJob   = "interrupted calls"
 	statesJob = "connection states"
 	eventsJob = "event queues"
 	keptJob   = "kept items"
@@ -80,9 +82,17 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 			Find: func(ctx context.Context, all []core.WorkspaceID) ([]core.WorkspaceID, error) {
 				return g.notify.Waiting(ctx, all)
 			}},
-		{Name: leftJob, Run: g.recoverRound, FindEvery: searchEvery,
+		// A call that can't be ended fails its round each time, so the pause stays short for the others.
+		{Name: leftJob, Run: g.recoverRound, FindEvery: searchEvery, MaxPause: searchEvery,
 			Find: func(ctx context.Context, all []core.WorkspaceID) ([]core.WorkspaceID, error) {
-				return g.approve.LeftOver(ctx, all)
+				calls, err := g.starts.LeftOver(ctx, all)
+				held, aerr := g.approve.LeftOver(ctx, all)
+				for _, wsp := range held {
+					if !slices.Contains(calls, wsp) {
+						calls = append(calls, wsp)
+					}
+				}
+				return calls, errors.Join(err, aerr)
 			}},
 		local("approvals", sweep, dues{"approvals.expires_at": 0, "confirm_challenges.expires_at": approvals.ChallengeGrace},
 			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.approve.Sweep(ctx, wsp); return err }),
@@ -215,13 +225,29 @@ func (g *gateway) notifyRound(ctx context.Context, wsp core.WorkspaceID) (time.D
 	return due, err
 }
 
-// recoverRound ends the approvals of the workspace that a gateway left executing when it ended.
+// recoverRound ends the calls of the workspace that a gateway left running when it ended, with what belongs to them, and the
+// approvals it left executing whose call had sent nothing.
 func (g *gateway) recoverRound(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
-	n, err := g.approve.Recover(ctx, wsp)
-	if n > 0 {
-		g.log.Warn("approvals left executing are now unknown", "workspace", string(wsp), "count", n)
-	}
-	return 0, err
+	return 0, recoverBoth(ctx, func(ctx context.Context) error {
+		n, err := g.starts.Recover(ctx, wsp)
+		if n > 0 {
+			g.log.Warn("interrupted calls are now unknown", "workspace", string(wsp), "count", n)
+		}
+		return err
+	}, func(ctx context.Context) error {
+		n, err := g.approve.Recover(ctx, wsp)
+		if n > 0 {
+			g.log.Warn("approvals left executing are now unknown", "workspace", string(wsp), "count", n)
+		}
+		return err
+	})
+}
+
+// recoverBoth gives the calls part of a round, whatever keeps them, so that the approvals always have the rest.
+func recoverBoth(ctx context.Context, calls, approvals func(context.Context) error) error {
+	part, cancel := context.WithTimeout(ctx, callstart.DefaultRound+2*callstart.DefaultWait)
+	defer cancel()
+	return errors.Join(calls(part), approvals(ctx))
 }
 
 // signOutDevices signs out the devices whose sign-in lapsed or was revoked, so their stored status matches Devices.

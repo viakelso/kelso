@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/pkg/grant"
 )
 
 // Building the file entries of a download (25 Audit and receipts). kinds_files.go defines the kinds and the file
@@ -60,15 +61,32 @@ func FileObject(ctx context.Context, namer FileNamer, wsp core.WorkspaceID, f Fi
 	return out
 }
 
+// ChainField is a call entry's chain: who asked, through whom, and the hash that the call's grants carry.
+func ChainField(c core.Chain) map[string]any {
+	idsOut := chainIDs(c)
+	m := map[string]any{"root": string(c.Root()), "leaf": string(c.Leaf()), "ids": idsOut}
+	if len(idsOut) > 0 {
+		if h, err := grant.ChainHash(idsOut...); err == nil {
+			m["hash"] = hex.EncodeToString(h)
+		}
+	}
+	return m
+}
+
+func chainIDs(c core.Chain) []string {
+	out := make([]string, len(c.IDs))
+	for i, id := range c.IDs {
+		out[i] = string(id)
+	}
+	return out
+}
+
 // WithCaller adds who fetched and on which connection and op (12 Entry shape) to a file entry.
 func WithCaller(e core.AuditEntry, p core.Principal, con core.ConnectionID, op string) core.AuditEntry {
 	if e.Fields == nil {
 		e.Fields = map[string]any{}
 	}
-	idsOut := make([]string, len(p.Chain.IDs))
-	for i, id := range p.Chain.IDs {
-		idsOut[i] = string(id)
-	}
+	idsOut := chainIDs(p.Chain)
 	e.Fields["chain"] = map[string]any{"root": string(p.Chain.Root()), "leaf": string(p.Chain.Leaf()), "ids": idsOut}
 	if p.Session != "" {
 		e.Fields["session"] = string(p.Session)

@@ -206,6 +206,12 @@ func newWorld(t *testing.T, opts ...option) *world { t.Helper(); return newWorld
 // newWorldOps is newWorld with GitHub ops replaced by stand-ins (githubRegistry).
 func newWorldOps(t *testing.T, ops []kit.AnyOp, opts ...option) *world {
 	t.Helper()
+	return newWorldPipeline(t, ops, func(*pipeline.Config) {}, opts...)
+}
+
+// newWorldPipeline is newWorldOps with the pipeline altered by alter.
+func newWorldPipeline(t *testing.T, ops []kit.AnyOp, alter func(*pipeline.Config), opts ...option) *world {
+	t.Helper()
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -245,7 +251,7 @@ func newWorldOps(t *testing.T, ops []kit.AnyOp, opts ...option) *world {
 		t.Fatal(err)
 	}
 	results := pipeline.NewResults(w.clock, 0, 0)
-	p, err = pipeline.New(pipeline.Config{Catalog: cat, Runtime: rt, Planner: rt, Policy: w.policy,
+	pcfg := pipeline.Config{Catalog: cat, Runtime: rt, Planner: rt, Policy: w.policy,
 		Approvals: w.approvals, Filter: &fakes.ContentFilter{}, FieldMaps: cat, Audit: w.audit, Results: results,
 		RawConnections: cat, RawClassifier: rt,
 		Outbound: pipeline.SecretCheck{},
@@ -254,7 +260,9 @@ func newWorldOps(t *testing.T, ops []kit.AnyOp, opts ...option) *world {
 				return w.tx(ctx, wsp, fn)
 			}
 			return fn(nil)
-		}})
+		}}
+	alter(&pcfg)
+	p, err = pipeline.New(pcfg)
 	if err != nil {
 		t.Fatal(err)
 	}
