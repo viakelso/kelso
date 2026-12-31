@@ -133,6 +133,8 @@ This will be the first public release. **There is no upgrade path from an instal
   others join; name the scope `shared` to share it. Page, CLI and API have the same default. The forms say what the
   workspace's permissions let agents do now. **If your app creates connections and relies on them being shared, send
   `scope: shared`.**
+- What agents may do can be chosen before the first connection, on the page, with `kelso permissions set` and through the
+  API. Connections added later follow it.
 - **Look at your policies:** a rule for an operation now also applies to the operations that cover it, as the design
   says. The same holds for data rules and for the settings of single actions. An action you set by name, by its own
   setting or an allow rule with its exact id, keeps that against the mere category of an operation it covers, as with

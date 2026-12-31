@@ -188,3 +188,21 @@ func TestPermissionsSetPrintsEveryLooseningReason(t *testing.T) {
 		}
 	}
 }
+
+// What agents may do can be chosen before the first connection: looser than the defaults with a passkey, tighter
+// without one.
+func TestPermissionsSetBeforeTheFirstConnection(t *testing.T) {
+	for shortcut, touches := range map[string]int{"full-access": 1, "read-only": 0} {
+		h := newHarness(t)
+		h.loginAdmin()
+		h.g.StepUpAfter = 1
+		h.g.Perms.Fresh = true
+		if r := h.run("permissions", "show"); r.code != 0 || r.json(t)["version"] != float64(0) || r.json(t)["shortcut"] != "trusted-writes" {
+			t.Fatalf("show: %d %s %s", r.code, r.out, r.err)
+		}
+		r := h.run("permissions", "set", "--shortcut", shortcut)
+		if r.code != 0 || r.json(t)["version"] != float64(1) || r.json(t)["shortcut"] != shortcut || len(h.g.StepUpRequests) != touches {
+			t.Errorf("%s: %d %s %s, %d step-ups", shortcut, r.code, r.out, r.err, len(h.g.StepUpRequests))
+		}
+	}
+}

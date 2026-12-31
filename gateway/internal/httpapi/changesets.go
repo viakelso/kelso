@@ -215,10 +215,10 @@ func (s *Server) ProposeChangeSet(ctx context.Context, _ gen.ProposeChangeSetReq
 	}
 	base := active
 	if b.Base != nil {
-		if *b.Base != active {
+		// The settings' ETag names no version as "none", the policy's as nothing: the same base.
+		if *b.Base != active && (active != "" || *b.Base != core.NoPolicyETag) {
 			return nil, kelso.New(problem.ChangeSetStale, "base is not the active policy version")
 		}
-		base = *b.Base
 	}
 	pr := changeset.Proposal{Title: b.Title, Notes: b.Notes, Base: base}
 	prev := ""  // the kind of the set's earlier item that sets the policy, if any
@@ -1064,7 +1064,9 @@ func (s *Server) applyItem(ctx context.Context, p core.Principal, it changeset.I
 	}
 	ifMatch := ""
 	if e.IfMatch {
-		ifMatch = expect
+		if ifMatch = expect; ifMatch == "" && e.Kind == changeset.KindPermissions {
+			ifMatch = core.NoPolicyETag // the settings were shown against the defaults: they apply only while those hold
+		}
 	}
 	prior := ""
 	if e.Undo == changeset.UndoRenameBack {

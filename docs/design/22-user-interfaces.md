@@ -179,6 +179,8 @@ What agents may do                                              Shortcuts: [Read
   connector list, which a member may read too), and mark *Balanced* as the default among the shortcuts they offer. A
   chip is checked when the four rows match it; otherwise a *Custom* label shows. Choosing a chip moves the controls and
   the summary but saves nothing.
+- **Before the first connection** the page shows the defaults and saves what is chosen, so that a workspace can be
+  read only, or fully open, before an account is connected. Every connection added later follows it.
 - **Saving.** Changes are a draft until **Save**. A tightening saves at once. A loosening opens the passkey dialog,
   which lists the changes category by category ("Risky actions: Ask me → Allowed") and the summary sentence after
   them; *Full access* shows its warning there ([30](30-agent-permissions.md#shortcuts)). From a CLI with a

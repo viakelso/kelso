@@ -126,15 +126,19 @@ test("the protection against steering: on saves at once, off again takes a passk
   await expect(page.getByText("Saved as policy version 6.")).toBeVisible();
 });
 
-test("before the first connection (no policy yet) the page shows the defaults, read-only, with a way to add one", async ({ signedIn: page }) => {
-  // The gateway answers version 0 without an ETag until the first connection writes the first policy version.
+test("before the first connection (no policy yet) the page shows the defaults, and what is chosen is saved", async ({ signedIn: page }) => {
+  // The gateway answers version 0 with the ETag "none" until the first version, and takes that one back.
+  let real = "";
+  const sent: (string | undefined)[] = [];
   await page.route((u) => u.pathname === "/v1/admin/permissions", async (r) => {
-    if (r.request().method() !== "GET") return r.fallback();
+    if (r.request().method() === "PUT") {
+      sent.push(r.request().headers()["if-match"]);
+      return r.continue({ headers: { ...r.request().headers(), "if-match": real } });
+    }
     const res = await r.fetch();
+    real = res.headers()["etag"] ?? "";
     const body = { ...(await res.json()), version: 0, services: [], rules: [] };
-    const headers = { ...res.headers() };
-    delete headers["etag"];
-    await r.fulfill({ status: 200, headers, body: JSON.stringify(body) });
+    await r.fulfill({ status: 200, headers: { ...res.headers(), etag: '"none"' }, body: JSON.stringify(body) });
   });
   await open(page);
   await expect(page.getByTestId("permissions-no-policy")).toContainText("These are the defaults.");
@@ -142,10 +146,12 @@ test("before the first connection (no policy yet) the page shows the defaults, r
   await expect(page).toHaveURL(/\/connections\/new$/);
   await page.goBack();
   await expect(page.getByTestId("permissions-no-policy")).toBeVisible();
-  await expect(page.getByRole("radio", { name: /Balanced/ })).toBeDisabled();
-  await expect(row(page, "Write").getByRole("radio", { name: /^Forbid/ })).toBeDisabled();
-  await expect(page.getByTestId("save-bar")).toHaveCount(0);
   await axe(page, "permissions, no policy yet");
+  await page.getByRole("radio", { name: /Read only/ }).click();
+  await page.getByTestId("save-bar").getByRole("button", { name: /^Save/ }).click();
+  await expect(page.getByText(/^Saved as policy version/)).toBeVisible();
+  await expect(page.getByTestId("permissions-no-policy")).toHaveCount(0);
+  expect(sent).toEqual(['"none"']);
 });
 
 test("keyboard: the segmented controls move with the arrow keys", async ({ signedIn: page }) => {

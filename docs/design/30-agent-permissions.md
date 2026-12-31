@@ -528,7 +528,7 @@ kelso was pre-release when the permissions replaced the presets, so there is **n
 | Route | Does |
 |---|---|
 | `GET /v1/admin/permissions` | the workspace's permission settings, resolved per connection, with the shortcut they match and the rules that combine with them |
-| `PUT /v1/admin/permissions` | replaces them as a new policy version; a loosening answers `step_up_required` with a confirmation bound to the version's digest; a tightening activates at once |
+| `PUT /v1/admin/permissions` | replaces them as a new policy version (the first one too, before there is any connection: `If-Match: "none"`); a loosening, at first of the defaults, answers `step_up_required` with a confirmation bound to the version's digest; a tightening activates at once |
 | `POST /v1/admin/permissions/preview` | the summary sentence and, per category, the connected services' actions in it, for a draft |
 | `POST /v1/admin/change-sets`, `GET /v1/admin/change-sets[/{id}]` | an agent with `admin:propose` proposes a change set; the gateway validates it and stores its diff; the owner lists and reads them |
 | `POST /v1/admin/change-sets/{id}/confirm`, `…/deny` | confirms the whole set with one touch bound to its digest (`step_up_required` first), or denies it |

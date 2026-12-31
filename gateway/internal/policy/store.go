@@ -335,6 +335,14 @@ func (s *Store) view(row store.PolicyVersion, active *store.PolicyVersion, ix Op
 
 func etag(h []byte) string { return `"` + hex.EncodeToString(h) + `"` }
 
+// activeIs reports whether ifMatch names the active version row, or says that there is none while none was found.
+func activeIs(row store.PolicyVersion, found bool, ifMatch string) bool {
+	if !found {
+		return ifMatch == core.NoPolicyETag
+	}
+	return subtle.ConstantTimeCompare([]byte(etag(row.Hash)), []byte(ifMatch)) == 1
+}
+
 // List implements core.PolicyStore.
 func (s *Store) List(ctx context.Context, wsp core.WorkspaceID, limit int, cursor string) (core.PolicyVersionPage, error) {
 	limit = min(max(limit, 1), 100)
@@ -501,18 +509,21 @@ func (s *Store) insert(ctx context.Context, wsp core.WorkspaceID, author core.Pr
 // one with a connection's label renamed, which neither widens nor narrows (it is stored and activated as not
 // widening, whatever the label-keyed diff would say).
 // ifMatch, when not empty, must equal the active version's ETag (conflict otherwise), checked under the lock.
+// fromDefaults builds a first version on the defaults, and judges what it widens against them: the settings a
+// workspace without a version shows. Without it a first version is built on nothing and counts as a widening.
 // ensured is the label of the personal connection EnsureConnection gives its entry, which its own check covers.
 // gateBase, when it returns a document, is what the activation gate judges the new one against in place of the active
 // one (a new connection: the document with it under the workspace's permission settings, which the gate doesn't count
 // as a widening); the stored widening flag and the audit still compare with the active version. probe ends a change
 // the gate would hold with errGateHolds, storing and holding nothing.
 type insertOpts struct {
-	within   func(q *store.Queries, v core.PolicyVersion) error
-	relabel  bool
-	ifMatch  string
-	ensured  string
-	gateBase func() *Document
-	probe    bool
+	within       func(q *store.Queries, v core.PolicyVersion) error
+	relabel      bool
+	ifMatch      string
+	fromDefaults bool
+	ensured      string
+	gateBase     func() *Document
+	probe        bool
 }
 
 // errGateHolds ends a probing insert (insertOpts.probe) that the activation gate would hold.
@@ -543,10 +554,7 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 		if err != nil {
 			return err
 		}
-		if o.ifMatch != "" && !found {
-			return kelso.New(problem.NotFound, "no active policy: the settings can change once the first connection exists")
-		}
-		if o.ifMatch != "" && subtle.ConstantTimeCompare([]byte(etag(act.Hash)), []byte(o.ifMatch)) != 1 {
+		if o.ifMatch != "" && !activeIs(act, found, o.ifMatch) {
 			return kelso.New(problem.Conflict, "If-Match does not match the active policy version")
 		}
 		var ap *store.PolicyVersion
@@ -558,6 +566,10 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 				return err
 			}
 			prev = pp.Document()
+		} else if o.fromDefaults {
+			if prev, err = cloneDocument(nil); err != nil {
+				return err
+			}
 		}
 		doc, p, source, skip, err := build(prev)
 		if err != nil {

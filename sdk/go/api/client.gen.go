@@ -1107,8 +1107,8 @@ type ClientInterface interface {
 	// per-action overrides), each connection's resolved permissions and the shortcut they match ("custom" when
 	// none), and the policy's own rules, which combine with the settings (the most restrictive outcome wins).
 	// The ETag is the active policy version's: send it as If-Match with PUT. Before the first version (a fresh
-	// install: the first connection writes it) the answer is version 0 without an ETag, with the default settings
-	// that version will start with; PUT answers not_found until then.
+	// install) the answer is version 0 with the default settings and the ETag "none" (with its quotes): PUT with it
+	// writes the first version, before there is any connection. The first connection writes it otherwise.
 	//
 	// Corresponds with GET /v1/admin/permissions (the `GetPermissions` operationId).
 	GetPermissions(ctx context.Context, params *GetPermissionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1116,7 +1116,8 @@ type ClientInterface interface {
 	// PutPermissionsWithBody Replace the permission settings as a new active policy version; a loosening needs step-up, a tightening applies at once.
 	//
 	// The body replaces the policy's permissions section; the rest of the active version is kept. If-Match (the
-	// ETag of GET) is required: conflict when the active version changed since. Moving any permission or
+	// ETag of GET) is required: conflict when the active version changed since. For the first version, a loosening is
+	// one of the defaults. Moving any permission or
 	// override toward allow, adding a reviewer to who confirms, allowing risky requests in a group, or giving a
 	// connection its own looser entry is a loosening (design 30 Rules 6): it answers step_up_required, naming
 	// what loosens, until the request is sent again with a Kelso-Step-Up passkey assertion bound to exactly this
@@ -1133,7 +1134,8 @@ type ClientInterface interface {
 	// PutPermissions Replace the permission settings as a new active policy version; a loosening needs step-up, a tightening applies at once.
 	//
 	// The body replaces the policy's permissions section; the rest of the active version is kept. If-Match (the
-	// ETag of GET) is required: conflict when the active version changed since. Moving any permission or
+	// ETag of GET) is required: conflict when the active version changed since. For the first version, a loosening is
+	// one of the defaults. Moving any permission or
 	// override toward allow, adding a reviewer to who confirms, allowing risky requests in a group, or giving a
 	// connection its own looser entry is a loosening (design 30 Rules 6): it answers step_up_required, naming
 	// what loosens, until the request is sent again with a Kelso-Step-Up passkey assertion bound to exactly this
@@ -4989,8 +4991,8 @@ func (c *Client) RevokeInvite(ctx context.Context, invite string, reqEditors ...
 // per-action overrides), each connection's resolved permissions and the shortcut they match ("custom" when
 // none), and the policy's own rules, which combine with the settings (the most restrictive outcome wins).
 // The ETag is the active policy version's: send it as If-Match with PUT. Before the first version (a fresh
-// install: the first connection writes it) the answer is version 0 without an ETag, with the default settings
-// that version will start with; PUT answers not_found until then.
+// install) the answer is version 0 with the default settings and the ETag "none" (with its quotes): PUT with it
+// writes the first version, before there is any connection. The first connection writes it otherwise.
 //
 // Corresponds with GET /v1/admin/permissions (the `GetPermissions` operationId).
 func (c *Client) GetPermissions(ctx context.Context, params *GetPermissionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -5008,7 +5010,8 @@ func (c *Client) GetPermissions(ctx context.Context, params *GetPermissionsParam
 // PutPermissionsWithBody Replace the permission settings as a new active policy version; a loosening needs step-up, a tightening applies at once.
 //
 // The body replaces the policy's permissions section; the rest of the active version is kept. If-Match (the
-// ETag of GET) is required: conflict when the active version changed since. Moving any permission or
+// ETag of GET) is required: conflict when the active version changed since. For the first version, a loosening is
+// one of the defaults. Moving any permission or
 // override toward allow, adding a reviewer to who confirms, allowing risky requests in a group, or giving a
 // connection its own looser entry is a loosening (design 30 Rules 6): it answers step_up_required, naming
 // what loosens, until the request is sent again with a Kelso-Step-Up passkey assertion bound to exactly this
@@ -5035,7 +5038,8 @@ func (c *Client) PutPermissionsWithBody(ctx context.Context, params *PutPermissi
 // PutPermissions Replace the permission settings as a new active policy version; a loosening needs step-up, a tightening applies at once.
 //
 // The body replaces the policy's permissions section; the rest of the active version is kept. If-Match (the
-// ETag of GET) is required: conflict when the active version changed since. Moving any permission or
+// ETag of GET) is required: conflict when the active version changed since. For the first version, a loosening is
+// one of the defaults. Moving any permission or
 // override toward allow, adding a reviewer to who confirms, allowing risky requests in a group, or giving a
 // connection its own looser entry is a loosening (design 30 Rules 6): it answers step_up_required, naming
 // what loosens, until the request is sent again with a Kelso-Step-Up passkey assertion bound to exactly this
@@ -20109,8 +20113,8 @@ type ClientWithResponsesInterface interface {
 	// per-action overrides), each connection's resolved permissions and the shortcut they match ("custom" when
 	// none), and the policy's own rules, which combine with the settings (the most restrictive outcome wins).
 	// The ETag is the active policy version's: send it as If-Match with PUT. Before the first version (a fresh
-	// install: the first connection writes it) the answer is version 0 without an ETag, with the default settings
-	// that version will start with; PUT answers not_found until then.
+	// install) the answer is version 0 with the default settings and the ETag "none" (with its quotes): PUT with it
+	// writes the first version, before there is any connection. The first connection writes it otherwise.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -20120,7 +20124,8 @@ type ClientWithResponsesInterface interface {
 	// PutPermissionsWithBodyWithResponse Replace the permission settings as a new active policy version; a loosening needs step-up, a tightening applies at once.
 	//
 	// The body replaces the policy's permissions section; the rest of the active version is kept. If-Match (the
-	// ETag of GET) is required: conflict when the active version changed since. Moving any permission or
+	// ETag of GET) is required: conflict when the active version changed since. For the first version, a loosening is
+	// one of the defaults. Moving any permission or
 	// override toward allow, adding a reviewer to who confirms, allowing risky requests in a group, or giving a
 	// connection its own looser entry is a loosening (design 30 Rules 6): it answers step_up_required, naming
 	// what loosens, until the request is sent again with a Kelso-Step-Up passkey assertion bound to exactly this
@@ -20137,7 +20142,8 @@ type ClientWithResponsesInterface interface {
 	// PutPermissionsWithResponse Replace the permission settings as a new active policy version; a loosening needs step-up, a tightening applies at once.
 	//
 	// The body replaces the policy's permissions section; the rest of the active version is kept. If-Match (the
-	// ETag of GET) is required: conflict when the active version changed since. Moving any permission or
+	// ETag of GET) is required: conflict when the active version changed since. For the first version, a loosening is
+	// one of the defaults. Moving any permission or
 	// override toward allow, adding a reviewer to who confirms, allowing risky requests in a group, or giving a
 	// connection its own looser entry is a loosening (design 30 Rules 6): it answers step_up_required, naming
 	// what loosens, until the request is sent again with a Kelso-Step-Up passkey assertion bound to exactly this
@@ -33893,8 +33899,8 @@ func (c *ClientWithResponses) RevokeInviteWithResponse(ctx context.Context, invi
 // per-action overrides), each connection's resolved permissions and the shortcut they match ("custom" when
 // none), and the policy's own rules, which combine with the settings (the most restrictive outcome wins).
 // The ETag is the active policy version's: send it as If-Match with PUT. Before the first version (a fresh
-// install: the first connection writes it) the answer is version 0 without an ETag, with the default settings
-// that version will start with; PUT answers not_found until then.
+// install) the answer is version 0 with the default settings and the ETag "none" (with its quotes): PUT with it
+// writes the first version, before there is any connection. The first connection writes it otherwise.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -33910,7 +33916,8 @@ func (c *ClientWithResponses) GetPermissionsWithResponse(ctx context.Context, pa
 // PutPermissionsWithBodyWithResponse Replace the permission settings as a new active policy version; a loosening needs step-up, a tightening applies at once.
 //
 // The body replaces the policy's permissions section; the rest of the active version is kept. If-Match (the
-// ETag of GET) is required: conflict when the active version changed since. Moving any permission or
+// ETag of GET) is required: conflict when the active version changed since. For the first version, a loosening is
+// one of the defaults. Moving any permission or
 // override toward allow, adding a reviewer to who confirms, allowing risky requests in a group, or giving a
 // connection its own looser entry is a loosening (design 30 Rules 6): it answers step_up_required, naming
 // what loosens, until the request is sent again with a Kelso-Step-Up passkey assertion bound to exactly this
@@ -33933,7 +33940,8 @@ func (c *ClientWithResponses) PutPermissionsWithBodyWithResponse(ctx context.Con
 // PutPermissionsWithResponse Replace the permission settings as a new active policy version; a loosening needs step-up, a tightening applies at once.
 //
 // The body replaces the policy's permissions section; the rest of the active version is kept. If-Match (the
-// ETag of GET) is required: conflict when the active version changed since. Moving any permission or
+// ETag of GET) is required: conflict when the active version changed since. For the first version, a loosening is
+// one of the defaults. Moving any permission or
 // override toward allow, adding a reviewer to who confirms, allowing risky requests in a group, or giving a
 // connection its own looser entry is a loosening (design 30 Rules 6): it answers step_up_required, naming
 // what loosens, until the request is sent again with a Kelso-Step-Up passkey assertion bound to exactly this

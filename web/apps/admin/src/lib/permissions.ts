@@ -404,7 +404,7 @@ export const text = {
     saving: "Saving…",
     saved: (v: number) => `Saved as policy version ${v}.`,
     readOnly: "You can see these settings; changing them needs the Change policy permission.",
-    noPolicy: "These are the defaults. Your first connection starts the policy with them; after that you can change them here.",
+    noPolicy: "These are the defaults. What you choose here holds for every connection you add, unless you give one settings of its own.",
     addConnection: "Add a connection",
     stepUpTitle: "Change what agents may do",
     summaryLabel: "After the change",

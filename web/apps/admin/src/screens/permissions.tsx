@@ -116,10 +116,10 @@ export function Permissions() {
   if (loadError && !loaded) return <Page title={t.title}><ErrorAlert error={loadError} /></Page>;
   if (!loaded || !draft || !base) return <Loading what={t.loading} lang={lang} />;
   const { view, etag } = loaded;
-  // Version 0: no policy yet (a fresh install). The view shows the defaults the first connection's version starts
-  // with; there is nothing to change until that version exists.
+  // Version 0: no policy yet (a fresh install). The view shows the defaults; what is saved here is the first version,
+  // which every connection added later starts from.
   const noPolicy = view.version === 0;
-  const canEdit = mayEdit && !noPolicy;
+  const canEdit = mayEdit;
 
   const prev = after.data ?? before.data;
   const names: Record<string, string> = Object.fromEntries((prev?.categories ?? []).map((c) => [c.category, c.name]));
@@ -173,9 +173,8 @@ export function Permissions() {
             </Link>
           ) : null}
         </Alert>
-      ) : !canEdit ? (
-        <Alert>{t.readOnly}</Alert>
       ) : null}
+      {!canEdit ? <Alert>{t.readOnly}</Alert> : null}
 
       {/* The summary sentence, live. On a phone, where the header scrolls away, it sticks to the top while the rows scroll. */}
       <div className="sticky top-0 z-30 -mx-3 bg-background/95 px-3 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:static sm:mx-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
