@@ -1,8 +1,11 @@
 package github_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"slices"
 	"strconv"
 	"testing"
@@ -56,6 +59,15 @@ func (a *activityFake) Write(parent string, at time.Time, size int) conformance.
 
 func (a *activityFake) Edit(id string, at time.Time) { a.repo.Edit(fakeID(id), at) }
 
+func (a *activityFake) Versions() map[string]conformance.LongReadVersion {
+	out := map[string]conformance.LongReadVersion{}
+	for id, v := range a.repo.Changed() {
+		at, _ := time.Parse(time.RFC3339, v)
+		out[strconv.FormatInt(id, 10)] = conformance.LongReadVersion{Version: v, At: at}
+	}
+	return out
+}
+
 func (a *activityFake) Remove(id string) {
 	a.repo.Remove(fakeID(id))
 	for _, b := range a.below[fakeID(id)] {
@@ -74,16 +86,19 @@ func TestLongRead(t *testing.T) {
 	for name, c := range map[string]struct {
 		kinds []string
 		other bool // since leaves out its own second, and items of one second come in the opposite order
+		page  int  // GitHub gives no more items in one answer, whatever it is asked for
 	}{
 		"pull requests":      {kinds: mixed[:1]},
 		"every kind":         {kinds: mixed},
 		"other ways to list": {kinds: mixed, other: true},
+		"short pages":        {kinds: mixed, page: 30},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			env := fakes.Start(t)
 			env.GitHub.SetSinceExclusive(c.other)
 			env.GitHub.SetNewestFirst(c.other)
+			env.GitHub.SetIssuePage(c.page)
 			conformance.RunLongRead(t, conformance.LongRead{
 				Manifest: loadManifest(t), Op: github.ProvenRepoActivityList,
 				Place: map[string]any{"owner": fakes.GitHubOrg, "name": activityRepo},
@@ -110,6 +125,28 @@ type activityReads struct {
 	env  *fakes.Env
 	repo *fakes.GitHubActivity
 	now  time.Time
+	// before is called before each request, answer with each answer's body.
+	before func()
+	answer func([]byte) []byte
+}
+
+func (r *activityReads) RoundTrip(req *http.Request) (*http.Response, error) {
+	if r.before != nil {
+		r.before()
+	}
+	resp, err := r.env.Client().Transport.RoundTrip(req)
+	if err != nil || r.answer == nil {
+		return resp, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	body = r.answer(body)
+	resp.Body, resp.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+	resp.Header.Del("Content-Length")
+	return resp, nil
 }
 
 func readActivity(t *testing.T, op kit.AnyOp) *activityReads {
@@ -119,13 +156,23 @@ func readActivity(t *testing.T, op kit.AnyOp) *activityReads {
 		now: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)}
 }
 
+// limitAnswers makes answers over n bytes too large to read.
+func (r *activityReads) limitAnswers(n int64) {
+	limits := manifest.Limits{}
+	if r.m.Limits != nil {
+		limits = *r.m.Limits
+	}
+	limits.MaxResponseBytes = n
+	r.m.Limits = &limits
+}
+
 func (r *activityReads) page(since time.Time, cursor string, limit int) longread.Output {
 	r.t.Helper()
 	in, _ := json.Marshal(map[string]any{"owner": fakes.GitHubOrg, "name": activityRepo, "since": since.Format(time.RFC3339),
 		"limit": limit, "cursor": cursor})
 	i := slices.IndexFunc(r.m.Ops, func(o manifest.Op) bool { return o.ID == r.op.Definition().ID })
 	ctx := conformance.NewCtx(context.Background(), r.m, r.m.Ops[i], kit.Connection{ID: "con_x"},
-		&conformance.Backend{Client: r.env.Client(), Credential: fakes.GitHubToken}, r.now)
+		&conformance.Backend{Client: &http.Client{Transport: r}, Credential: fakes.GitHubToken}, r.now)
 	v, err := r.op.Invoke(ctx, in)
 	if err != nil {
 		r.t.Fatal(err)
@@ -327,5 +374,147 @@ func TestActivityCoversNoMoreThanItSaw(t *testing.T) {
 	r.now = r.now.Add(time.Hour)
 	if _, last := r.rest(since, first.Next, 1, nil); len(first.Items) != 1 || !last.CoveredUntil.Equal(want) {
 		t.Errorf("%d items, covered until %s, want %s", len(first.Items), last.CoveredUntil, want)
+	}
+}
+
+// An issue without a time of its last change is counted as withheld wherever it stands in the answer, the first one too.
+func TestActivityCountsAnItemWithoutATime(t *testing.T) {
+	for at := range 3 {
+		r := readActivity(t, github.ProvenRepoActivityList)
+		since := r.now.Add(-time.Hour)
+		ids := make([]int64, 3)
+		for i := range ids {
+			ids[i] = r.repo.Write(fakes.GitHubWriteIssue, 0, since.Add(time.Duration(i+1)*time.Minute), 10)
+		}
+		r.answer = func(body []byte) []byte {
+			var list []map[string]any
+			if json.Unmarshal(body, &list) != nil {
+				return body
+			}
+			for _, is := range list {
+				if id, ok := is["id"].(float64); ok && int64(id) == ids[at] {
+					delete(is, "updated_at")
+				}
+			}
+			out, err := json.Marshal(list)
+			if err != nil {
+				t.Error(err)
+			}
+			return out
+		}
+		items, last := r.rest(since, "", 100, nil)
+		if len(items) != 2 || given(items, ids[at]) != 0 || last.Omitted != 1 || last.Complete || !last.Incomplete.Has(kit.IncompleteWithheld) {
+			t.Errorf("number %d without a time: %d items, %+v", at, len(items), last.PageState)
+		}
+	}
+}
+
+// Behind an item too large to read the list is gone through by number. When that item changes, everything moves up, and the
+// one behind it may be missed. Then the answer names a time from which a new read finds it.
+func TestActivitySignsWhatAWalkMayMiss(t *testing.T) {
+	for _, c := range []struct{ first, last bool }{{true, true}, {false, true}, {true, false}, {false, false}} {
+		missed := 0
+		for change := 1; change <= 60; change++ {
+			r := readActivity(t, github.ProvenRepoActivityList)
+			r.limitAnswers(64 << 10)
+			since := r.now.Add(-time.Hour)
+			if c.first { // something before the large item
+				r.repo.Write(fakes.GitHubWriteIssue, 0, since, 10)
+			}
+			huge := r.repo.Write(fakes.GitHubWriteIssue, 0, since.Add(5*time.Second), 100<<10)
+			next, nextAt := r.repo.Write(fakes.GitHubWriteIssue, 0, since.Add(10*time.Second), 10), since.Add(10*time.Second)
+			if c.last { // something behind the one that may be missed
+				r.repo.Write(fakes.GitHubWriteIssue, 0, since.Add(20*time.Second), 10)
+			}
+			n := 0
+			r.before = func() {
+				if n++; n == change {
+					r.repo.Edit(huge, r.now.Add(-10*time.Minute))
+				}
+			}
+			items, last := r.rest(since, "", 1, nil)
+			if given(items, next) > 0 {
+				continue
+			}
+			missed++
+			if g := gapOf(last, longread.GapSameSecond); g == nil || g.Time.After(nextAt) {
+				t.Errorf("%+v, a change before request %d: the issue behind is missing, the sign is %+v", c, change, g)
+			}
+		}
+		if missed == 0 {
+			t.Errorf("%+v: no change made the read miss anything, so this shows nothing", c)
+		}
+	}
+}
+
+// GitHub may give fewer items than asked for, with more behind them. Going through a second or a pull request's reviews by
+// number then counts what came, also where some answers have to be smaller still, before or after the first short one.
+func TestActivityReadsShortPages(t *testing.T) {
+	for _, large := range []int{0, 40, 125} {
+		readShortPages(t, large)
+	}
+}
+
+// readShortPages reads a second of issues, of which five from number large on are large, and a pull request's reviews.
+func readShortPages(t *testing.T, large int) {
+	t.Helper()
+	r := readActivity(t, github.ProvenRepoActivityList)
+	r.env.GitHub.SetIssuePage(30)
+	r.limitAnswers(64 << 10)
+	at := r.now.Add(-time.Hour)
+	var ids []int64
+	for i := range 130 {
+		size := 10
+		if i >= large && i < large+5 {
+			size = 15 << 10
+		}
+		ids = append(ids, r.repo.Write(fakes.GitHubWriteIssue, 0, at, size))
+	}
+	pull := r.repo.Write(fakes.GitHubWritePull, 0, at.Add(time.Minute), 10)
+	for range 130 {
+		ids = append(ids, r.repo.Write(fakes.GitHubWriteReview, pull, at.Add(time.Minute), 10))
+	}
+	for _, limit := range []int{7, 20, 100} {
+		items, last := r.rest(at, "", limit, nil)
+		for _, id := range append(slices.Clone(ids), pull) {
+			if given(items, id) != 1 {
+				t.Errorf("large from %d, %d a page: item %d came %d times", large, limit, id, given(items, id))
+			}
+		}
+		if g := gapOf(last, longread.GapReviews); g != nil {
+			t.Errorf("large from %d, %d a page: %+v", large, limit, g)
+		}
+	}
+}
+
+// Items that GitHub counts on a page and doesn't show don't stop a read either.
+func TestActivityReadsPagesWithHoles(t *testing.T) {
+	r := readActivity(t, github.ProvenRepoActivityList)
+	at := r.now.Add(-time.Hour)
+	var ids []int64
+	for range 250 {
+		ids = append(ids, r.repo.Write(fakes.GitHubWriteIssue, 0, at, 10))
+	}
+	hidden := map[int64]bool{}
+	for i := 3; i < len(ids); i += 11 {
+		hidden[ids[i]] = true
+	}
+	r.answer = func(body []byte) []byte {
+		var list []map[string]any
+		if json.Unmarshal(body, &list) != nil {
+			return body
+		}
+		list = slices.DeleteFunc(list, func(is map[string]any) bool { id, _ := is["id"].(float64); return hidden[int64(id)] })
+		out, err := json.Marshal(list)
+		if err != nil {
+			t.Error(err)
+		}
+		return out
+	}
+	items, _ := r.rest(at, "", 100, nil)
+	for _, id := range ids {
+		if !hidden[id] && given(items, id) == 0 {
+			t.Errorf("item %d is missing", id)
+		}
 	}
 }

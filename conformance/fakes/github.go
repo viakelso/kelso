@@ -37,7 +37,7 @@ type GitHub struct {
 	repos    map[string]*ghRepoState
 	nextID   int64
 	requests int
-	// issuePage caps the issue list's pages (SetIssuePage); 0 is GitHub's 100.
+	// issuePage caps the pages of the lists SetIssuePage names; 0 is GitHub's 100.
 	issuePage int
 	// sinceExclusive (SetSinceExclusive, github_activity.go) leaves out of a list's since the items of that second.
 	sinceExclusive bool
@@ -243,8 +243,9 @@ func (g *GitHub) AddRepo(name string) {
 	}
 }
 
-// SetIssuePage caps the issue list's pages at n issues whatever per_page asks (0: GitHub's 100), so a backlog
-// takes many pages: a test's poll storm then spends many requests on few issues (and few events).
+// SetIssuePage caps the pages of the issue list, a repository's comments and a pull request's reviews at n items whatever
+// per_page asks (0: GitHub's 100), so a backlog takes many pages: a test's poll storm then spends many requests on few
+// issues (and few events).
 func (g *GitHub) SetIssuePage(n int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -923,7 +924,7 @@ func (g *GitHub) notify(rs *ghRepoState, is *GHIssue, actor, text, reviewRequest
 
 func (g *GitHub) listReviews(c *ghCall) {
 	if p := g.findPull(c); p != nil {
-		ghList(c, page(c, append([]GHReview{}, c.repo.reviews[p.Number]...)))
+		ghList(c, pageUpTo(c, append([]GHReview{}, c.repo.reviews[p.Number]...), cmp.Or(g.issuePage, 100)))
 	}
 }
 

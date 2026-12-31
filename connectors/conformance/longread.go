@@ -47,6 +47,15 @@ type LongReadService interface {
 	Edit(id string, at time.Time)
 	// Remove deletes an item and everything below it.
 	Remove(id string)
+	// Versions returns, by id, the version that the op would give each item now, and when that one was made. It leaves out
+	// items without versions.
+	Versions() map[string]LongReadVersion
+}
+
+// LongReadVersion is a version of an item and the time of the change that made it.
+type LongReadVersion struct {
+	Version string
+	At      time.Time
 }
 
 // LongReadItem is an item of the fake: ID and Parent are ids as the op gives them.
@@ -125,6 +134,7 @@ type longReadRun struct {
 	now      time.Time
 	items    []LongReadItem // what is there now
 	problems []string
+	huge     []string // the ids of items too large to read
 
 	// before is called before each request of a page with its number; an answer it returns takes the service's place.
 	before func(n int) *http.Response
@@ -278,7 +288,7 @@ func (r *longReadRun) checkPage(before []longread.Output, out longread.Output, l
 }
 
 // missing reports the items that were there the whole time, were written within the read, and are neither on a page
-// nor excused by a sign.
+// nor excused by a sign, and those whose last change within the read is neither.
 func (r *longReadRun) missing(there []LongReadItem, pages []longread.Output) {
 	if len(pages) == 0 {
 		return
@@ -290,12 +300,27 @@ func (r *longReadRun) missing(there []LongReadItem, pages []longread.Output) {
 		}
 	}
 	since, last := pages[0].Since, pages[len(pages)-1]
+	excused := func(it LongReadItem) bool {
+		return slices.Contains(r.huge, it.ID) || r.lr.Excused != nil && r.lr.Excused(since, last.NotCovered, it)
+	}
+	versions := r.svc.Versions()
+	for _, it := range r.items {
+		v, ok := versions[it.ID]
+		if !ok || v.At.Before(since) || v.At.After(last.CoveredUntil) || excused(it) {
+			continue
+		}
+		if !slices.ContainsFunc(pages, func(p longread.Output) bool {
+			return slices.ContainsFunc(p.Items, func(g longread.Item) bool { return g.ID == it.ID && g.Version == v.Version })
+		}) {
+			r.fail("%s (below %q) changed at %s, and neither that version nor a sign was given", it.ID, it.Parent, v.At.Format(time.RFC3339))
+		}
+	}
 	for _, it := range there {
 		if it.At.Before(since) || it.At.After(last.CoveredUntil) || given[it.ID] ||
 			!slices.ContainsFunc(r.items, func(o LongReadItem) bool { return o.ID == it.ID }) {
 			continue
 		}
-		if r.lr.Excused == nil || !r.lr.Excused(since, last.NotCovered, it) {
+		if !excused(it) {
 			r.fail("%s (below %q, written %s) is missing, and no sign says so", it.ID, it.Parent, it.At.Format(time.RFC3339))
 		}
 	}
@@ -459,26 +484,25 @@ func (lr LongRead) checkTooLarge() []string {
 	limits.MaxResponseBytes = 64 << 10
 	lr.Manifest.Limits = &limits
 	r := lr.start()
-	var huge []string
 	for i := range 30 {
 		top := r.write(LongReadItem{}, 3000)
 		if i == 12 {
-			huge = append(huge, r.write(LongReadItem{}, 100<<10).ID, r.write(top, 100<<10).ID)
+			r.huge = append(r.huge, r.write(LongReadItem{}, 100<<10).ID, r.write(top, 100<<10).ID)
 		}
 		if i == 14 {
-			huge = append(huge, r.write(LongReadItem{}, 100<<10).ID, r.write(LongReadItem{}, 100<<10).ID)
+			r.huge = append(r.huge, r.write(LongReadItem{}, 100<<10).ID, r.write(LongReadItem{}, 100<<10).ID)
 		}
 		r.write(top, 10)
 	}
 	r.now = r.now.Add(10 * time.Minute)
 	pages := r.follow(with(lr.Place, "since", longReadEpoch.Format(time.RFC3339)), 20)
-	r.missing(slices.DeleteFunc(slices.Clone(r.items), func(it LongReadItem) bool { return slices.Contains(huge, it.ID) }), pages)
+	r.missing(r.items, pages)
 	omitted := 0
 	for _, p := range pages {
 		omitted += p.Omitted
 	}
-	if omitted != len(huge) {
-		r.fail("%d items are too large, the pages count %d", len(huge), omitted)
+	if omitted != len(r.huge) {
+		r.fail("%d items are too large, the pages count %d", len(r.huge), omitted)
 	}
 	if len(pages) > 0 {
 		last := pages[len(pages)-1]

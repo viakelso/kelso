@@ -71,7 +71,11 @@
             "commit_comments",
             "discussions",
             "releases",
-            "files"
+            "files",
+            "labels",
+            "assignees",
+            "state_events",
+            "reactions"
           ],
           "what": "other_content"
         },
@@ -129,7 +133,11 @@
             "commit_comments",
             "discussions",
             "releases",
-            "files"
+            "files",
+            "labels",
+            "assignees",
+            "state_events",
+            "reactions"
           ],
           "what": "other_content"
         },

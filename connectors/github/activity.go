@@ -47,7 +47,8 @@ func activityReader(repo RepoRef, unproven []longread.Gap) longread.Reader[activ
 		Op: repoActivityID, Place: longread.Place{Type: ItemRepo, ID: repo.full()},
 		Always: func(longread.Window) []longread.Gap {
 			return append([]longread.Gap{{What: longread.GapDeletions}, {What: longread.GapReviewChanges},
-				{What: longread.GapOtherContent, Kinds: []string{"commits", "commit_comments", "discussions", "releases", "files"}}},
+				{What: longread.GapOtherContent, Kinds: []string{"commits", "commit_comments", "discussions", "releases", "files",
+					"labels", "assignees", "state_events", "reactions"}}},
 				unproven...)
 		},
 		Begin: func(w longread.Window) (activityAt, error) {
@@ -86,6 +87,7 @@ type listAt struct {
 	// Off is how many of its items since one second before At are done.
 	Walk bool `json:"w,omitempty"`
 	Off  int  `json:"o,omitempty"`
+	Per  int  `json:"p,omitempty"` // on a walk: the size of GitHub's pages, where it gives fewer than asked for
 	// An item too large to read has no time, so a later request may meet it again. Big is how many of them are done
 	// before the first item of At; Last and Second count, on a walk, those since the last readable item and since the last
 	// one before At.
@@ -241,7 +243,7 @@ func (a *activity) look(i int, l listAt) (*look, error) {
 		return a.walk(i, l)
 	}
 	out := &look{horizon: a.t.Horizon(), tail: l}
-	list, more, err := a.fetch(i, l, 0)
+	list, more, err := a.fetch(i, &l)
 	if errors.Is(err, longread.ErrItemTooLarge) {
 		l.Walk = true
 		return a.walk(i, l)
@@ -283,10 +285,11 @@ func (a *activity) look(i int, l listAt) (*look, error) {
 	return out, nil
 }
 
-// walk goes through the second l.At by number, in GitHub's order.
+// walk goes through the second l.At by number, in GitHub's order. An item before the position that changes meanwhile moves
+// the others up, so what stands behind l.At where the walk ends may follow one that nobody saw.
 func (a *activity) walk(i int, l listAt) (*look, error) {
 	out := &look{horizon: a.t.Horizon()}
-	list, more, err := a.fetch(i, l, l.Off)
+	list, more, err := a.fetch(i, &l)
 	if errors.Is(err, longread.ErrItemTooLarge) {
 		next, met := l.tooLarge()
 		if out.tail = next; !met {
@@ -299,6 +302,7 @@ func (a *activity) walk(i int, l listAt) (*look, error) {
 	}
 	for _, c := range list {
 		if c.at.After(l.At) {
+			a.t.Sign(longread.Gap{What: longread.GapSameSecond, Time: l.At})
 			out.tail = l.after(c.at)
 			return out, nil
 		}
@@ -314,6 +318,9 @@ func (a *activity) walk(i int, l listAt) (*look, error) {
 			out.changes = append(out.changes, c)
 		}
 	}
+	if !more {
+		a.t.Sign(longread.Gap{What: longread.GapSameSecond, Time: l.At})
+	}
 	out.tail, out.done = l, !more
 	return out, nil
 }
@@ -328,34 +335,62 @@ func cmpID(a, b int64) int {
 	return 0
 }
 
-// fetch asks list i for its items since one second before l.At, but for the first off of them. more says that others
-// follow; then there is at least one.
-func (a *activity) fetch(i int, l listAt, off int) (list []change, more bool, err error) {
+// fetch asks list i for its items since one second before l.At, on a walk but for the first l.Off of them. more says that
+// others follow; then there is at least one.
+func (a *activity) fetch(i int, l *listAt) (list []change, more bool, err error) {
 	since := l.At.Add(-time.Second).UTC().Format(time.RFC3339)
-	_, err = a.t.Fetch(maxPage, func(size int) error {
-		opts := []kit.RequestOption{a.repo.path(), kit.Query("sort", "updated"), kit.Query("direction", "asc"),
-			kit.Query("since", since), kit.Query("per_page", size)}
-		if i == 0 {
-			opts = append(opts, kit.Query("state", "all"))
+	for {
+		off, came := 0, 0
+		if l.Walk {
+			off = l.Off
 		}
-		if page := off/size + 1; page > 1 {
-			opts = append(opts, kit.Query("page", page))
+		size, err := a.t.Fetch(pageSize(l.Per), func(size int) error {
+			opts := []kit.RequestOption{a.repo.path(), kit.Query("sort", "updated"), kit.Query("direction", "asc"),
+				kit.Query("since", since), kit.Query("per_page", size)}
+			if i == 0 {
+				opts = append(opts, kit.Query("state", "all"))
+			}
+			if page := off/size + 1; page > 1 {
+				opts = append(opts, kit.Query("page", page))
+			}
+			var err error
+			list, more, err = a.ask(i, size, l.At, opts)
+			came = len(list)
+			list = list[min(off%size, came):]
+			return err
+		})
+		switch {
+		case err != nil || !more:
+			return list, more, err
+		case came == 0:
+			return nil, false, errEmptyPage
+		case l.Per == 0 && came < size:
+			l.Per = came // page numbers count such pages
+			if off >= min(size, came) {
+				continue // so this wasn't the page with the position
+			}
 		}
-		var err error
-		list, more, err = a.ask(i, size, opts)
-		list = list[min(off%size, len(list)):]
-		return err
-	})
-	if err == nil && more && len(list) == 0 {
-		return nil, false, &kit.Error{Class: kit.ErrTransient, Message: "GitHub gave an empty page in the middle of a list"}
+		if len(list) > 0 {
+			return list, more, nil
+		}
+		l.Off = (off/size + 1) * size // the rest of this page isn't shown
 	}
-	return list, more, err
 }
 
 // maxPage is GitHub's largest page.
 const maxPage = 100
 
-func (a *activity) ask(i, size int, opts []kit.RequestOption) ([]change, bool, error) {
+// pageSize is the size to ask for, where per is what GitHub gave instead of more, 0 for none.
+func pageSize(per int) int {
+	if per > 0 {
+		return per
+	}
+	return maxPage
+}
+
+var errEmptyPage = &kit.Error{Class: kit.ErrTransient, Message: "GitHub gave an empty page in the middle of a list"}
+
+func (a *activity) ask(i, size int, from time.Time, opts []kit.RequestOption) ([]change, bool, error) {
 	var issues []ghIssue
 	var comments []ghActivityComment
 	out := any(&comments)
@@ -373,7 +408,7 @@ func (a *activity) ask(i, size int, opts []kit.RequestOption) ([]change, bool, e
 	for _, c := range comments {
 		list = append(list, c.change(i))
 	}
-	var before time.Time
+	before := from // of the first one the position's, or it would count as read before
 	for j := range list {
 		c := &list[j]
 		if c.at.IsZero() || c.id <= 0 { // withheld when it is given, behind the items of the second it stands in
@@ -447,6 +482,7 @@ type pullAt struct {
 	Number int    `json:"n"`
 	ID     string `json:"i"` // the pull request's, as the page gave it
 	Seen   int    `json:"s,omitempty"`
+	Per    int    `json:"p,omitempty"` // the size of GitHub's pages, where it gives fewer than asked for
 	Last   int64  `json:"l,omitempty"` // the id of review number Seen, 0 when that one couldn't be read
 	Again  bool   `json:"a,omitempty"` // the reviews shifted once, and are looked through from the start
 }
@@ -464,8 +500,10 @@ func (a *activity) reviews() error {
 		var list []ghReview
 		var first int // the number of reviews before the answer
 		var more bool
-		_, err := t.Fetch(maxPage, func(size int) (err error) {
-			page, per := reviewPage(p.Seen, size)
+		var per int
+		_, err := t.Fetch(pageSize(p.Per), func(size int) (err error) {
+			var page int
+			page, per = reviewPage(p.Seen, size)
 			first, list = (page-1)*per, nil
 			more, err = a.get("/repos/{owner}/{name}/pulls/{number}/reviews", per, &list, func() int { return len(list) },
 				a.repo.path(p.Number), kit.Query("per_page", per), kit.Query("page", page))
@@ -484,6 +522,13 @@ func (a *activity) reviews() error {
 			return nil
 		case err != nil:
 			return err
+		}
+		if more && p.Per == 0 && len(list) > 0 && len(list) < per {
+			p.Per = len(list) // page numbers count such pages
+			if p.Seen >= min(per, len(list)) {
+				t.Move(s, p.ID)
+				continue // so this wasn't the page with the position
+			}
 		}
 		from := p.Seen - first
 		if p.Seen > 0 {
@@ -505,8 +550,13 @@ func (a *activity) reviews() error {
 		p.Seen = first + from
 		rest := list[from:]
 		if len(rest) == 0 {
-			if more {
-				return &kit.Error{Class: kit.ErrTransient, Message: "GitHub gave an empty page in the middle of a list"}
+			if more && len(list) == 0 {
+				return errEmptyPage
+			}
+			if more { // the rest of this page isn't shown
+				p.Seen, p.Last, s.Pull = first+per, 0, p
+				t.Move(s, p.ID)
+				continue
 			}
 			s.Pull = nil
 			t.Move(s, "")
@@ -541,7 +591,7 @@ func (r ghReview) item(p *pullAt, at time.Time) longread.Item {
 }
 
 // reviewPage returns the page and its size, at most most, that has review number seen in it and the most new ones behind
-// it. A size of 1 has no room for both: it is the page of the next review.
+// it. Where no size has room for both, it is the page of the next review.
 func reviewPage(seen, most int) (page, per int) {
 	if seen == 0 || most == 1 {
 		return seen + 1, max(1, most)
@@ -551,6 +601,9 @@ func reviewPage(seen, most int) (page, per int) {
 		if n := (seen-1)/size + 1; n*size-seen > gain {
 			gain, page, per = n*size-seen, n, size
 		}
+	}
+	if gain <= 0 {
+		return seen + 1, 1
 	}
 	return page, per
 }

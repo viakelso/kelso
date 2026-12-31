@@ -1,6 +1,7 @@
 package fakes
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"slices"
@@ -70,7 +71,7 @@ func ghChanged[T any](g *GitHub, c *ghCall, all []T, created, updated func(T) st
 		slices.Reverse(out)
 	}
 	if ghSort(c, out, created, updated) {
-		ghList(c, page(c, out))
+		ghList(c, pageUpTo(c, out, cmp.Or(g.issuePage, 100)))
 	}
 }
 
@@ -228,6 +229,23 @@ func (a *GitHubActivity) Edit(id int64, at time.Time) {
 			c.Body, c.UpdatedAt = c.Body+" (edited)", now
 		}
 	}
+}
+
+// Changed returns the time of the last change of every item that shows one, by its id: of all but the reviews.
+func (a *GitHubActivity) Changed() map[int64]string {
+	a.g.mu.Lock()
+	defer a.g.mu.Unlock()
+	out := map[int64]string{}
+	for _, is := range a.rs.issues {
+		out[is.ID] = is.UpdatedAt
+		for _, c := range a.rs.comments[is.Number] {
+			out[c.ID] = c.UpdatedAt
+		}
+	}
+	for _, c := range a.rs.reviewComments {
+		out[c.ID] = c.UpdatedAt
+	}
+	return out
 }
 
 // Remove deletes an item, an issue or pull request with everything below it. It moves no time.

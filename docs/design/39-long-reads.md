@@ -122,8 +122,10 @@ So a deletion can't shift the rest, and a read can go on after a week.
   comments, and review comments. The operation reads them side by side, each with a position of its own, and gives out
   items up to the time that all three have reached. For more it asks again **from one second before the last time
   read**, not for the second page: an item changed meanwhile moves to the end, and with page numbers another would slip
-  past unseen. Only when these two seconds hold more items than one answer does it need page numbers, and then it says
-  `same_second`.
+  past unseen. Only when these two seconds hold more items than one answer, or one too large
+  to read, does it need page numbers. An item before the position that changes then moves the others up, so the read
+  says `same_second`, with the last time before that. Where GitHub gives fewer items than asked for, page numbers go by
+  the number that came.
 - **GitHub reads to the end,** also what changes meanwhile. A fixed end would lose something: a pull request changed
   after that end leaves the stretch, and its earlier reviews with it. `covered_until` is two minutes before the last
   look at the list that was finished first. If the read gives an item newer than that, it covers no more than it did
@@ -230,11 +232,11 @@ doesn't make a read incomplete.
 | Threads older than `threads_from` | `not_covered: threads_before`, with the time |
 | Deleted items | `not_covered: deletions` |
 | Slack: edits of messages written before `since`, or made after their page was read | `not_covered: edits` |
-| What the operation doesn't read at all. Slack: files, canvases, reactions. GitHub: commits and their comments, discussions, releases, files | `not_covered: other_content`, with the `kinds` |
+| What the operation doesn't read at all. Slack: files, canvases, reactions. GitHub: commits and their comments, discussions, releases, files, reactions, and changes of labels, assignees and state as events | `not_covered: other_content`, with the `kinds` |
 | GitHub: changes to earlier reviews | `not_covered: review_changes` |
 | GitHub: a pull request whose reviews [shifted twice](#going-through-a-pull-requests-reviews) while they were read | `not_covered: reviews`, with the pull request, unless the next row applies |
 | GitHub: every answer, until it is [checked](#to-check-first) that the list of reviews has a lasting order and that a review changes its pull request's time | `not_covered: reviews`, without a pull request |
-| GitHub: more changes around one second than one answer holds | `not_covered: same_second`, with the time |
+| GitHub: more changes around one second than one answer holds, or an item too large to read, so that the read goes on [by page number](#position) | `not_covered: same_second`, with the time from which something may be missing: a new read with `since` set to it finds that |
 | An item too large to read | `incomplete: withheld` and `not_covered: too_large`, with the time of the item before it |
 | Slack: a retention rule | `not_covered: retention`, with the days where Slack names the channel's own rule. Slack doesn't say that messages have expired |
 
@@ -249,9 +251,9 @@ is never an empty page. GitHub answers the same for a repository that is gone an
 - **A long read covers the reads whose content it returns.** For Slack these are `slack.message.list` and
   `slack.thread.get`; for GitHub the lists of issues, pull requests, comments and reviews. A rule that forbids one of
   them forbids the long read, one that asks makes it ask, and a long read can be forbidden alone. It names the same
-  targets as they do, so a rule for one channel or repository holds too. A raw request on one of its routes may be a
-  part of it, so a rule that forbids the long read or a read it covers [holds for that request as
-  well](07-policy-model.md#covered-ops).
+  targets as they do, so a rule for one channel or repository holds too. A raw request on one of its routes counts as
+  the [reads that this route returns](07-policy-model.md#covered-ops), not as the long read. **So a rule that forbids only
+  the long read doesn't forbid its content:** who may read the lists, or send raw requests for them, still can.
 - **This is a condition of the first operation that can be called.** Its tests set each covered read to `deny` and to
   `ask` while the long read itself is allowed, over the API and MCP, and check that no request is sent and nothing of
   the content comes out, under `ask` until a person has approved.
@@ -529,6 +531,7 @@ One **conformance test** holds for all (`conformance.RunLongRead`). A fake servi
 between any two requests, and the test checks that:
 
 - every item that existed throughout the read is in it, or the sign for that case is there; a repeat is recognisable;
+- an item that changed within the read is in it as it was after its last change, or a sign for that case is there;
 - items of the same time are all read, at the top and in a thread, also when a page ends between them;
 - a page keeps its bounds with thousands of small threads or reviews, and a cut thread goes on without a hole;
 - every page moves on, also through 2 000 reviews older than `since`, and through an item too large to read; the same
