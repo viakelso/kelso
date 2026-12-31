@@ -34,6 +34,8 @@ type WireConfig struct {
 	// Rules is the policy engine's files section: with it the file step caps every transfer at files.max_bytes and an
 	// inline delivery passes the allowlist after the sniff (RuntimePolicy).
 	Rules FileRulesSource
+	// Issuer is the gateway's own (DelivererConfig.Issuer).
+	Issuer string
 	// OnStaged and OnStageDeleted record file.staged and file.stage_deleted; both may be nil.
 	OnStaged       func(ctx context.Context, p core.Principal, f core.StageFacts)
 	OnStageDeleted func(ctx context.Context, wsp core.WorkspaceID, id core.StageID, why core.StageDeleteReason)
@@ -84,7 +86,7 @@ func Wire(cfg WireConfig) (*Wired, error) {
 		}),
 		Sniffer: cfg.Sniffer, Budget: b, Namer: cfg.Namer}
 	if cfg.Rules != nil { // files.max_bytes and the inline allowlist in the file step
-		rt.Policy = RuntimePolicy{Rules: cfg.Rules}
+		rt.Policy = RuntimePolicy{Rules: cfg.Rules, Issuer: cfg.Issuer}
 	}
 	st, err := NewStages(StagesConfig{Tx: cfg.Tx, Keys: cfg.Keys, Wrapper: cfg.Wrapper, Budget: b, Clock: cfg.Clock,
 		OnDelete: cfg.OnStageDeleted})

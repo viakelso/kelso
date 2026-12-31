@@ -476,6 +476,7 @@ func (s *Server) ListConnectors(ctx context.Context, req gen.ListConnectorsReque
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}
 	wp.Shortcut, wp.Marked, wp.Unknown, wp.ToolDefinitions = v.Shortcut, gen.MarkedActions(v.Marked), gen.UnknownRequests(v.Unknown), gen.ToolDefinitions(v.ToolDefinitions)
+	wp.Sensitive = gen.SensitiveText(v.Sensitive)
 	list.WorkspacePermissions = &wp
 	return list, nil
 }

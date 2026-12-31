@@ -63,7 +63,7 @@ permissions:
   confirm_by: {write: [person]}
   services:
     gh: {read: allow, write: ask, outward: ask, high_risk: ask, confirm_by: {write: [reviewer, person], outward: [person, reviewer]},
-      marked: own_choice, unknown: deny, tool_definitions: pinned}
+      marked: own_choice, unknown: deny, tool_definitions: pinned, sensitive: hold}
 `))
 	if err != nil {
 		t.Fatal(err)

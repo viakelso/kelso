@@ -121,10 +121,11 @@ masking:
     - { connection: <label>, scope: { mailbox: "*" }, never_pass: [otp, auth_link, auth_mail] }
 ```
 
-Under it, sign-in codes, sign-in and reset links and whole sign-in mails never reach an agent, whatever other rule
-would keep them; what the filter can't read there (an attachment's bytes, a message read without its sender or
+Under it, sign-in codes, sign-in and reset links and whole sign-in mails that kelso recognises don't reach an agent,
+whatever other rule would keep them; what the filter can't read there (an attachment's bytes, a message read without its sender or
 subject) is withheld too (`[kelso:withheld unreadable]`, `[kelso:withheld unclassified]`). It is an ordinary entry:
 `kelso policy show` and the admin's policy page show it, and you may remove it (a loosening, confirmed with a passkey).
+Letting such text through (*Sign-in codes, links and keys*, part of *Full access*) removes it as well.
 A connection added before this release gets the line once, when the upgraded gateway first starts.
 
 ## The Google Cloud project and its consent screen

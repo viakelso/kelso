@@ -266,6 +266,9 @@ func (a *analysis) prepare() error {
 	defs := a.f.Defaults
 	if defs == nil {
 		defs = DefaultRules()
+		if a.conn.Sensitive == screen.SensitiveMark {
+			defs = markRules()
+		}
 	}
 	var errs []error
 	all := make([]screen.DataRule, 0, len(defs)+len(a.conn.Rules))
@@ -274,7 +277,7 @@ func (a *analysis) prepare() error {
 		all = append(all, d)
 	}
 	all = append(all, a.conn.Rules...)
-	kinds := map[string]bool{}
+	kinds := map[string]bool{screen.KindKelsoToken: true} // locked everywhere (locked)
 	for i, d := range all {
 		r, err := compile(d, i)
 		if err != nil {
@@ -595,12 +598,12 @@ func (a *analysis) detect() {
 		}
 		kinds := a.kinds
 		if !fl.free && !named && !a.fm.AllStrings {
-			// Every other string of secret length still gets the secret detector: a token in an id-like or
+			// Every other string of secret length still gets the detectors for secrets: a token in an id-like or
 			// short field is as live as one in a body.
-			if len(fl.text) < MinSecretBytes || !slices.Contains(a.kinds, screen.KindSecret) {
+			if len(fl.text) < MinSecretBytes {
 				continue
 			}
-			kinds = []string{screen.KindSecret}
+			kinds = slices.DeleteFunc(slices.Clone(kinds), func(k string) bool { return k != screen.KindSecret && k != screen.KindKelsoToken })
 		}
 		if a.ctx.Err() != nil || len(fl.text) > a.maxField() {
 			fl.unscreened = true
@@ -625,7 +628,7 @@ func (a *analysis) detectCopy(fl *field, nt normalize.Copy, kinds []string) bool
 	if len(kinds) == 0 && nt.Part != normalize.Whole {
 		return true
 	}
-	spans, err := detectors.DetectContext(a.ctx, nt.S, kinds)
+	spans, err := detectors.DetectContext(a.ctx, nt.S, kinds, a.conn.Issuer)
 	if err != nil {
 		return false
 	}
@@ -666,7 +669,7 @@ func (a *analysis) detectCopy(fl *field, nt normalize.Copy, kinds []string) bool
 
 // partKinds are the kinds detected in a part of an HTML document that isn't its text.
 var partKinds = map[normalize.Part][]string{
-	normalize.Markup: {screen.KindSecret},
+	normalize.Markup: {screen.KindSecret, screen.KindKelsoToken},
 	normalize.Tags:   {screen.KindOTP, screen.KindAuthLink},
 }
 
@@ -1016,8 +1019,11 @@ func (a *analysis) classify() {
 	}
 }
 
-// locked reports whether a lock of this connection covers class in scope.
+// locked reports whether a lock of this connection covers class in scope. Kelso's own tokens are locked on every one.
 func (a *analysis) locked(class string, scope map[string][]string) bool {
+	if class == screen.KindKelsoToken {
+		return true
+	}
 	for _, l := range a.locks {
 		if slices.Contains(l.NeverPass, class) && lockScope(l.Scope, scope) {
 			return true

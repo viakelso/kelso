@@ -176,6 +176,12 @@ This will be the first public release. **There is no upgrade path from an instal
   **If you keep a policy as text with `shortcut: full-access`,** it gets the wider meaning the next time you save it: the
   confirmation lists what loosens. `--shortcut approve-writes` and the others set `unknown` back to `deny` unless you give
   `--unknown` too.
+- **You decide about codes and keys.** A fourth setting, `sensitive`, says what becomes of sign-in codes, sign-in links and
+  keys that kelso recognises in what a service returns: held back as before (`hold`), or let through to the agent and marked
+  (`mark`), in files too. *Full access* sets it; the log and the previews never show the text. Existing connections stay as
+  they are until somebody saves *Full access* again or sets the value. kelso marks what it recognises and can miss some, and
+  whoever tricks such an agent can use a code. The stored credentials and kelso's own tokens never pass where kelso
+  recognises them, whatever is set; it can't look into archives, unknown encodings or parts beyond the limit.
 - A new connection follows the workspace's permissions unless you pick a shortcut for it; the page used to preselect
   *Balanced*, whatever the workspace said. While you are the workspace's only member it is personal, and stays yours when
   others join; name the scope `shared` to share it. Page, CLI and API have the same default. The forms say what the

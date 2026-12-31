@@ -672,13 +672,13 @@ func TestPersonalEntryEffective(t *testing.T) {
 	}
 	strict, full := shortcutReach(""), shortcutReach(ShortcutFullAccess)
 	reach(strict)
-	v, _, err := e.s.SetPersonalPolicy(ctx, e.bobP(), e.mine, []byte(`{"shortcut": "full-access", "marked": "follow", "unknown": "allow", "tool_definitions": "any"}`), "", stepped(&n))
+	v, _, err := e.s.SetPersonalPolicy(ctx, e.bobP(), e.mine, []byte(`{"shortcut": "full-access", "marked": "follow", "unknown": "allow", "tool_definitions": "any", "sensitive": "mark"}`), "", stepped(&n))
 	if err != nil || v.Reach != full {
 		t.Fatalf("the answer to the change says %+v, %v", v.Reach, err)
 	}
 	reach(full)
 	e.activate(t, strings.Replace(personalBase, "shortcut: approve-writes", "shortcut: approve-writes, services: { mine: { tool_definitions: pinned } }", 1), false)
-	reach(core.PermissionReach{Marked: MarkedFollow, Unknown: UnknownAllow, ToolDefinitions: ToolDefinitionsPinned})
+	reach(core.PermissionReach{Marked: MarkedFollow, Unknown: UnknownAllow, ToolDefinitions: ToolDefinitionsPinned, Sensitive: SensitiveMark})
 	if got := write("team", e.team, "shared"); got != core.OutcomeAsk {
 		t.Fatalf("B's entry reaches no other connection: %s", got)
 	}

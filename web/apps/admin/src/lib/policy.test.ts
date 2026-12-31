@@ -144,7 +144,7 @@ describe("docLocks", () => {
     const doc = { masking: { locks: [{ connection: "google-2", never_pass: ["auth_link", "auth_mail", "otp"], scope: { mailbox: "*" } }] } };
     const locks = docLocks(doc);
     expect(locks).toEqual([{ connection: "google-2", neverPass: ["auth_link", "auth_mail", "otp"], scope: { mailbox: "*" } }]);
-    expect(lockText(locks[0]!)).toBe("sign-in links, sign-in mail and one-time codes never reach agents (mailbox: every mailbox)");
+    expect(lockText(locks[0]!)).toBe("sign-in links, sign-in mail and one-time codes that kelso recognises are held back (mailbox: every mailbox)");
     expect(docLocks({})).toEqual([]);
     expect(docLocks({ masking: { locks: "x" } })).toEqual([]);
   });

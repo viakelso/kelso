@@ -27,14 +27,15 @@ type TxRunner func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Q
 // Store is the database-backed core.PolicyStore and the engine's Source. It caches compiled policies: versions by
 // workspace and hash (they are immutable), the active policy per workspace until Invalidate or MaxAge.
 type Store struct {
-	tx     TxRunner
-	clock  core.Clock
-	audit  core.AuditLog // optional: config entries for created and activated versions
-	replay ReplaySource  // optional: recent decisions for Test
-	opts   []Option      // compile options (target canonicalisers)
-	log    *slog.Logger
-	opCats OpCategoriesFunc    // optional: the ops' categories now, for judging overrides (UseOpCategories)
-	gate   core.ActivationGate // optional (StoreConfig.Gate)
+	tx       TxRunner
+	clock    core.Clock
+	audit    core.AuditLog     // optional: config entries for created and activated versions
+	replay   ReplaySource      // optional: recent decisions for Test
+	opts     []Option          // compile options (target canonicalisers)
+	ownLocks map[string][]Lock // the locks each connector suggests (UseConnectorLocks)
+	log      *slog.Logger
+	opCats   OpCategoriesFunc    // optional: the ops' categories now, for judging overrides (UseOpCategories)
+	gate     core.ActivationGate // optional (StoreConfig.Gate)
 
 	// MaxAge bounds how long a cached active policy is used without asking the database again. Gateways also call
 	// Invalidate on the kelso_policy NOTIFY channel; MaxAge covers a missed notification. Default 5 s.
@@ -1039,8 +1040,9 @@ func ensureDoc(prev *Document, con core.ConnectionRef, shortcut string, locks []
 	// removable like any other (a loosening), never applied from anywhere else. They are written for the new
 	// connection even when the document already has its entry (written ahead of it), unless the document already
 	// holds each of them: a label is taken once (a removed or former label stays reserved), so the only lock this
-	// can bring back is one never written for this connection.
-	changed := addLocks(doc, key, locks)
+	// can bring back is one never written for this connection. A shared connection that lets sensitive text through gets
+	// none (followSensitive); a personal one always does, as its owner decides (setAsideLocks).
+	changed := false
 	if _, ok := doc.Connections[key]; !ok {
 		doc.Connections[key], changed = ConnectionPolicy{}, true
 	} else if con.Scope != scopePersonal {
@@ -1056,7 +1058,19 @@ func ensureDoc(prev *Document, con core.ConnectionRef, shortcut string, locks []
 		}
 		doc.Permissions.Services[key], changed = ServicePermissions{Shortcut: shortcut}, true
 	}
+	if con.Scope == scopePersonal || !letsThrough(doc, key) {
+		changed = addLocks(doc, key, locks) || changed
+	}
 	return doc, changed, nil
+}
+
+// letsThrough reports whether the connection with entry key lets sensitive text through in a document whose service entry may still be a
+// shortcut's word.
+func letsThrough(doc *Document, key string) bool {
+	if svc := servicesEntry(doc, key); svc != nil && svc.Shortcut != "" && svc.Sensitive == "" {
+		return shortcutReach(svc.Shortcut).Sensitive == SensitiveMark
+	}
+	return documentPermissions(doc).sensitive(key) == SensitiveMark
 }
 
 // regenerated is doc as a generated version: its canonical JSON (valid YAML) is the source. The rules are the

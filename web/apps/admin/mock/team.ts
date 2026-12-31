@@ -465,7 +465,7 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     return p;
   };
   const policyView = (p: { entry: S["PersonalPolicy"]; version: number }, x?: S["Connection"]) =>
-    new Response(JSON.stringify({ ...p.entry, reach: { marked: p.entry.marked ?? "own_choice", unknown: p.entry.unknown ?? "deny", tool_definitions: tw.pinned ? "pinned" : (p.entry.tool_definitions ?? "pinned") }, ...(x && (x.keeps_settings_since || tw.loosened.has(x.id)) ? { kept: { since: x.keeps_settings_since ?? iso(Date.now()), kept: x.keeps_settings_since ? keptNotice.kept : [], loosened: tw.loosened.has(x.id) ? keptNotice.loosened : [] } } : {}), etag: `"${p.version}"` }), { status: 200, headers: { "Content-Type": "application/json", ETag: `"${p.version}"` } });
+    new Response(JSON.stringify({ ...p.entry, reach: { marked: p.entry.marked ?? "own_choice", unknown: p.entry.unknown ?? "deny", tool_definitions: tw.pinned ? "pinned" : (p.entry.tool_definitions ?? "pinned"), sensitive: p.entry.sensitive ?? "hold" }, ...(x && (x.keeps_settings_since || tw.loosened.has(x.id)) ? { kept: { since: x.keeps_settings_since ?? iso(Date.now()), kept: x.keeps_settings_since ? keptNotice.kept : [], loosened: tw.loosened.has(x.id) ? keptNotice.loosened : [] } } : {}), etag: `"${p.version}"` }), { status: 200, headers: { "Content-Type": "application/json", ETag: `"${p.version}"` } });
   route("GET", "/v1/connections/{connection}/policy", {}, (c) => policyView(personal(c), conn(c)));
   route("POST", "/v1/connections/{connection}/policy/follow", {}, async (c) => {
     const p = personal(c);
@@ -484,7 +484,7 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     if (b.shortcut !== undefined && !(b.shortcut in shortcutRank)) throw invalid("shortcut");
     const was = p.entry.shortcut;
     const widens = was === undefined || b.shortcut === undefined ? was !== b.shortcut : shortcutRank[b.shortcut]! > shortcutRank[was]!;
-    const reach = (e: S["PersonalPolicy"]) => ({ ...(e.marked ? { marked: e.marked } : {}), ...(e.unknown ? { unknown: e.unknown } : {}), ...(e.tool_definitions ? { tool_definitions: e.tool_definitions } : {}) });
+    const reach = (e: S["PersonalPolicy"]) => ({ ...(e.marked ? { marked: e.marked } : {}), ...(e.unknown ? { unknown: e.unknown } : {}), ...(e.tool_definitions ? { tool_definitions: e.tool_definitions } : {}), ...(e.sensitive ? { sensitive: e.sensitive } : {}) });
     if (b.shortcut === undefined && Object.keys(reach(b)).length) throw invalid("shortcut");
     const wider = b.shortcut === "full-access" && JSON.stringify(reach(b)) !== JSON.stringify(reach(p.entry));
     const rulesChanged = JSON.stringify(b.rules ?? []) !== JSON.stringify(p.entry.rules ?? []);

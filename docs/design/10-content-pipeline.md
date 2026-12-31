@@ -221,6 +221,37 @@ end of a field as a snippet cuts it. Sender, date and labels are kept. The agent
 `[kelso:removed auth-mail: sign-in code from accounts.example.com]`. Search ops on such connections still list those
 items, as markers, and `raw`/attachment ops on them are refused (`withheld_by_filter`).
 
+### Sensitive text
+
+kelso must not keep people from their own data for good. So what becomes of the text the four built-in rules find
+(one-time codes, sign-in links, sign-in mail and secrets such as keys and passwords) is a setting, `sensitive`, for the
+workspace and for one connection ([30](30-agent-permissions.md#how-far-allow-reaches)):
+
+| Value | In the answer | In the log, in previews and in notifications |
+|---|---|---|
+| `hold` (default) | taken out, with a marker | taken out |
+| `mark` | left in place; `screening` names each finding with the action `flag` | taken out; the mark stays |
+
+- `mark` is for whoever trusts the agent with it: **whoever tricks this agent can use such a code.** *Full access* sets
+  it; every other shortcut sets `hold`.
+- **kelso marks what it recognises; it can miss some.** Neither value is a promise that an answer holds no code or key.
+- Under `mark` the attachment of a sign-in mail and a file with a code are delivered too, and the answer says so
+  ([25](25-files.md#text-like-files-go-through-the-pipeline)).
+- A person who approves something with such text in it doesn't see the text. The preview of a content release says that
+  something is hidden there and that the agent will get it.
+- The setting changes the built-in rules only. A data rule or a lock that a person wrote holds under `mark` as well, and
+  the settings page, the API and the CLI name the connections where one does. Text held back because it looks like an
+  attack, and the masking of personal data, are not part of it.
+- **Kelso's own secrets are something else, and no setting reaches them.** The broker takes a connection's credential out
+  of every answer before the gateway sees it ([06](06-broker-protocol-and-grants.md)). Kelso's own refresh, access, join
+  and invitation tokens are removed wherever they are found (`[kelso:removed kelso-token]`), in files too. The opaque ones
+  are known by their whole form, so text that only names the format stays. An access token is a JWT and is known by its
+  issuer, this gateway, read without checking the signature; another issuer's JWT is a key like any other. Where the
+  gateway's issuer isn't known, every JWT of type `at+jwt`, or with a header that can't be read, counts as kelso's.
+  Whatever kelso recognises never passes; it can't look into archives, unknown encodings or parts beyond the limit.
+- **Limits from outside stay limits.** Where a provider's terms forbid passing something on, or the operator of a broker
+  holds back codes on a connection for incoming mail ([32](32-mail.md)), the setting doesn't lift it.
+
 ### Data rules
 
 ```yaml
@@ -253,7 +284,7 @@ and so is a scope whose partition no op the rule applies to declares, since it w
 
 Resolution per finding: the most restrictive action wins, `drop` > `withhold` > `hash` > `pseudonymize` > `mask` >
 `flag`. `keep` applies only from a rule with a narrower match. Only admin-written rules may `keep` a secret or
-an OTP; presets can't. The log is never more revealing than the response.
+an OTP; presets can't, but for the setting for [sensitive text](#sensitive-text). The log is never more revealing than the response.
 
 A `keep` has nothing of its own to put in a span. A keep matched by a detector acts on its finding. A keep matched by
 anything else (value, path, scope or sender) acts on the whole field it matches: there it cancels the less specific
@@ -267,7 +298,7 @@ locks:
   - { connection: work-mail, scope: { mailbox: "*" }, never_pass: [otp, auth_link, auth_mail] }
 ```
 
-Inside a locked scope, no `keep`, `flag` or `mask` rule applies to those classes: OTPs and auth links are dropped,
+Inside a locked scope, no `keep`, `flag` or `mask` rule and no `sensitive: mark` applies to those classes: OTPs and auth links are dropped,
 and auth mail is dropped as a whole item. A restricting rule whose unit is wider than the locked span still applies:
 a mask, hash, pseudonymize, withhold or drop of the field or the item that holds the value drops that field or item,
 so a lock never shows more than the rules without it would. Removing a lock is a policy widening (step-up). Locks
@@ -276,6 +307,14 @@ come only from the policy document: none is added behind it. A connector may sug
 when it is added, shown in the admin and `kelso policy show`, and removed like any other. The Google connector
 suggests `{ scope: { mailbox: "*" }, never_pass: [otp, auth_link, auth_mail] }`, so a new Gmail connection starts
 with every mailbox locked. A default added to a connector later doesn't reach connections that exist already.
+
+A suggested lock follows the [setting for sensitive text](#sensitive-text), or the setting would do nothing on the
+connections it matters for. Setting a shared connection to `mark` removes the lock that equals its connector's
+suggestion from the document, and setting it back to `hold` writes it again; a new shared connection that lets such text
+through starts without it. The text alone doesn't show whether a person put that lock there on purpose, so the
+confirmation names it before it goes. On a personal connection the document keeps the lock, and it is set aside while its
+owner's entry says `mark`; an admin who wants to rule that out sets `sensitive: hold` for the connection. Any other lock
+holds under both values.
 
 **Value rules** match a field's value, for example `{ path: "payload.headers[name=From].value", value: { glob:
 "*@accounts.example.com" }, action: drop, unit: item }`. They run on the projected output before detectors, and

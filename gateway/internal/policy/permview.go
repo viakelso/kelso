@@ -88,9 +88,9 @@ func fillOverrideCategories(p *Permissions, cats OpIndex) {
 }
 
 // withPermissions returns the active document with its permissions section replaced by settings, written out.
-// ix is the ops' categories now (opIndex with the caller's connections).
+// ix is the ops' categories now (opIndex with the caller's connections), own the connectors' own locks (ownLocksOf).
 func (s *Store) withPermissions(wsp core.WorkspaceID, prev *Document, settings json.RawMessage,
-	ix OpIndex) (*Document, *Policy, []byte, error) {
+	ix OpIndex, own []connectorLocks) (*Document, *Policy, []byte, error) {
 	perms, err := decodePermissions(settings)
 	if err != nil {
 		return nil, nil, nil, err
@@ -104,6 +104,12 @@ func (s *Store) withPermissions(wsp core.WorkspaceID, prev *Document, settings j
 	ndoc, p, src, err := regenerate(doc, s.loading(wsp, 0)...)
 	if err != nil {
 		return nil, nil, nil, invalid(err)
+	}
+	if prev != nil && len(own) > 0 { // by the settings written out, so that a shortcut's word counts
+		followSensitive(prev, ndoc, own)
+		if ndoc, p, src, err = regenerate(ndoc, s.loading(wsp, 0)...); err != nil {
+			return nil, nil, nil, invalid(err)
+		}
 	}
 	return ndoc, p, src, nil
 }
@@ -222,6 +228,10 @@ func (s *Store) PutPermissions(ctx context.Context, wsp core.WorkspaceID, by cor
 		return core.PermissionsView{}, err
 	}
 	ix = ix.with(s.withCovered(opCategoriesOf(cons)))
+	own, err := s.ownLocksOf(ctx, wsp)
+	if err != nil {
+		return core.PermissionsView{}, err
+	}
 	var ndoc *Document
 	var reasons []string
 	var changed bool
@@ -239,7 +249,7 @@ func (s *Store) PutPermissions(ctx context.Context, wsp core.WorkspaceID, by cor
 			})
 		},
 	}, func(prev *Document) (*Document, *Policy, string, bool, error) {
-		d, p, src, err := s.withPermissions(wsp, prev, settings, ix)
+		d, p, src, err := s.withPermissions(wsp, prev, settings, ix, own)
 		if err != nil {
 			return nil, nil, "", false, err
 		}
@@ -282,11 +292,15 @@ func (s *Store) PreviewPermissions(ctx context.Context, wsp core.WorkspaceID, se
 		return core.PermissionsPreview{}, err
 	}
 	ix = ix.with(s.withCovered(opCategoriesOf(cons)))
+	own, err := s.ownLocksOf(ctx, wsp)
+	if err != nil {
+		return core.PermissionsPreview{}, err
+	}
 	_, prev, err := s.activeState(ctx, wsp)
 	if err != nil {
 		return core.PermissionsPreview{}, err
 	}
-	doc, p, _, err := s.withPermissions(wsp, prev, settings, ix)
+	doc, p, _, err := s.withPermissions(wsp, prev, settings, ix, own)
 	if err != nil {
 		return core.PermissionsPreview{}, err
 	}
@@ -328,6 +342,7 @@ func permissionsView(v core.PolicyVersion, doc *Document, cons []core.Permission
 		if c, ok := byLabel[label]; ok {
 			ps.ConnectionID, ps.Connector = string(c.Connection.ID), c.Connection.Connector
 		}
+		ps.SensitiveHeldByRule = heldByRule(doc, core.ConnectionRef{ID: core.ConnectionID(ps.ConnectionID), Label: label})
 		var eff CategoryPermissions
 		for _, c := range manifest.Categories {
 			*eff.ptr(c) = perms.effective(label, c)

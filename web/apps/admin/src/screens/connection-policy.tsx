@@ -191,7 +191,7 @@ function PolicyForm({ id, label, saved, etag }: { id: string; label: string; sav
   const further = now && next !== "full-access" ? reachFields.filter((f) => now[f] !== strictReach[f]) : [];
   const save = useAction(async (rest: boolean) => {
     setDone(false);
-    const kept = { marked: base.entry.marked, unknown: base.entry.unknown, tool_definitions: base.entry.tool_definitions };
+    const kept = { marked: base.entry.marked, unknown: base.entry.unknown, tool_definitions: base.entry.tool_definitions, sensitive: base.entry.sensitive };
     const reach = !next ? {} : next === base.entry.shortcut && !rest ? kept : next === "full-access" ? fullReach : strictReach;
     const body: Policy = { ...(next ? { shortcut: next } : {}), ...reach, rules: base.entry.rules ?? [] };
     const signer = () => stepUp({ title: `Change your permissions for ${label}`, lines: [{ label: "What agents may do", value: `${name(base.entry.shortcut)} → ${name(next)}` }, ...(next === "full-access" ? reachFields.map((f) => ({ label: t.reach[f].name, value: t.reachValue[body[f] ?? strictReach[f]] })) : [])] });
@@ -248,6 +248,7 @@ function PolicyForm({ id, label, saved, etag }: { id: string; label: string; sav
           ) : null}
           {capped.length ? <p className="text-sm text-muted-foreground" data-testid="held-back-here">{t.heldBackHere(capped)}</p> : null}
           {next && further.length ? <p className="text-sm text-muted-foreground" data-testid="reaches-further">{t.reachesFurther(t.shortcut[next], further)}</p> : null}
+          {base.entry.sensitive_held_by_rule ? <p className="text-sm text-muted-foreground" data-testid="held-by-rule">{t.sensitiveByRule("")}</p> : null}
           <div className="flex flex-col gap-1.5">
             <h3 className="text-sm font-medium">Your rules for this connection</h3>
             {rules.length ? (

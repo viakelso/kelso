@@ -32,6 +32,9 @@ const riskNote = "Approving gives this value to the agent that asked, once. Its 
 // it can't be screened.
 const goneNote = "The value can't be shown: it is gone or couldn't be screened."
 
+// hiddenNote is what a release preview adds when the agent gets more than it shows.
+const hiddenNote = "Something here looks like a sign-in code, a sign-in link or a key. It is hidden from you, and the agent gets it."
+
 // screenProfile is how a value is screened: for whom (the requester, or the approver viewing the preview) and
 // with which of the connection's rules (as the request saw them).
 type screenProfile struct {
@@ -91,7 +94,8 @@ func lifted(conn screen.Connection) screen.Connection {
 
 // stricter combines the configuration a request recorded with the connection's current one, so tightening a rule
 // while a release is pending applies to it and loosening one doesn't (re-checked at release and at every preview):
-// the restricting rules and the locks of both, the keeps only where both have them, enforce when either does.
+// the restricting rules and the locks of both, the keeps only where both have them, enforce when either does, and
+// sensitive text let through only when both do.
 func stricter(then, now screen.Connection) screen.Connection {
 	key := func(r screen.DataRule) string { b, _ := json.Marshal(r); return string(b) }
 	inThen, inNow := map[string]bool{}, map[string]bool{}
@@ -116,6 +120,9 @@ func stricter(then, now screen.Connection) screen.Connection {
 	out.Senders = append(slices.Clone(now.Senders), then.Senders...)
 	if then.Mode == "enforce" {
 		out.Mode = "enforce"
+	}
+	if then.Sensitive != now.Sensitive {
+		out.Sensitive = "" // held back by either
 	}
 	return out
 }
@@ -220,7 +227,8 @@ func storedPreview() kit.Preview { return kit.Preview{RiskNotes: []string{riskNo
 // ViewPreview implements approvals.PreviewSource: what a decider of a release sees (08 Withheld-content release),
 // rendered when they look. The value is opened from its sealed row and screened in its reading context for the
 // viewer, by their own profile (kind, roles, app) and the stricter of the rules the request recorded and the current
-// ones, with only the decision to withhold lifted: what the agent will get, as that approver may see it. Once the value is gone (released, denied, expired
+// ones, with only the decision to withhold lifted: what the agent will get, as that approver may see it. Sensitive text
+// that the connection lets through is left out and named. Once the value is gone (released, denied, expired
 // or shredded) nothing is shown.
 func (s *Service) ViewPreview(ctx context.Context, viewer core.Principal, a core.Approval) (kit.Preview, bool) {
 	if a.Op != OpName {
@@ -259,7 +267,19 @@ func (s *Service) ViewPreview(ctx context.Context, viewer core.Principal, a core
 	if err != nil {
 		return gone, true
 	}
-	return kit.Preview{Text: clip(displayText(v), MaxPreviewRunes), RiskNotes: []string{riskNote}}, true
+	notes := []string{riskNote}
+	if sp.conn.Sensitive != "" {
+		// A code or a key isn't shown to those who approve: they are told that it is there.
+		sp.conn.Sensitive = ""
+		held, err := s.screenValue(ctx, sp, path, pt)
+		if err != nil {
+			return gone, true
+		}
+		if !bytes.Equal(held, v) {
+			v, notes = held, append(notes, hiddenNote)
+		}
+	}
+	return kit.Preview{Text: clip(displayText(v), MaxPreviewRunes), RiskNotes: notes}, true
 }
 
 // displayText is a screened value as text: a JSON string unquoted, any other JSON value as its JSON text.

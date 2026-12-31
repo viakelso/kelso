@@ -42,12 +42,15 @@ type Config struct {
 	// restricting rule naming a mailbox fails the call closed (it would otherwise silently not apply), and a keep
 	// naming one doesn't apply.
 	Connections catalog.Connections
+	// Issuer is the gateway's own (screen.Connection.Issuer).
+	Issuer string
 }
 
 // FilterConfig implements core.FilterConfig.
 type FilterConfig struct {
 	policies Source
 	conns    catalog.Connections
+	issuer   string
 
 	mu    sync.Mutex
 	cache map[cacheKey]compiled
@@ -65,6 +68,7 @@ type cacheKey struct {
 	id        core.ConnectionID
 	label     string
 	connector string
+	sensitive bool // a personal connection's follows its owner's entry, which leaves the hash as it is
 }
 
 type compiled struct {
@@ -78,7 +82,7 @@ type compiled struct {
 
 // New returns a FilterConfig. Without Policies, For fails every call (closed).
 func New(c Config) *FilterConfig {
-	return &FilterConfig{policies: c.Policies, conns: c.Connections, cache: map[cacheKey]compiled{}}
+	return &FilterConfig{policies: c.Policies, conns: c.Connections, issuer: c.Issuer, cache: map[cacheKey]compiled{}}
 }
 
 var errNoSource = errors.New("contentcfg: no policy source")
@@ -117,7 +121,7 @@ func (f *FilterConfig) For(ctx context.Context, wsp core.WorkspaceID, con core.C
 }
 
 func (f *FilterConfig) compiled(wsp core.WorkspaceID, p *policy.Policy, con core.ConnectionRef) compiled {
-	k := cacheKey{wsp: wsp, hash: p.Hash(), id: con.ID, label: con.Label, connector: con.Connector}
+	k := cacheKey{wsp: wsp, hash: p.Hash(), id: con.ID, label: con.Label, connector: con.Connector, sensitive: p.LetsSensitiveThrough(con)}
 	f.mu.Lock()
 	c, ok := f.cache[k]
 	f.mu.Unlock()
@@ -125,6 +129,7 @@ func (f *FilterConfig) compiled(wsp core.WorkspaceID, p *policy.Policy, con core
 		return c
 	}
 	c.conn, c.configured = p.FilterConnection(con)
+	c.conn.Issuer = f.issuer
 	c.needMailbox, c.mustKnowMailbox = needsMailbox(c.conn)
 	f.mu.Lock()
 	if len(f.cache) >= maxCached {
@@ -163,6 +168,21 @@ func FieldMaps(reg *catalog.Registry) *policy.FieldMapIndex {
 // Covers indexes which ops each op of the registry covers, for the policy's decisions (policy.WithCovers).
 func Covers(reg *catalog.Registry) *policy.CoverIndex {
 	return policy.NewCoverIndex(registered(reg)...)
+}
+
+// Locks are the locks each connector of the registry suggests (manifest defaults.locks), by connector, for
+// policy.Store.UseConnectorLocks.
+func Locks(reg *catalog.Registry) map[string][]core.DefaultLock {
+	out := map[string][]core.DefaultLock{}
+	for _, m := range registered(reg) {
+		if m.Defaults == nil {
+			continue
+		}
+		for _, l := range m.Defaults.Locks {
+			out[m.ID] = append(out[m.ID], core.DefaultLock{Scope: l.Scope, NeverPass: l.NeverPass})
+		}
+	}
+	return out
 }
 
 func registered(reg *catalog.Registry) []*manifest.Manifest {

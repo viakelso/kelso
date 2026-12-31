@@ -522,7 +522,8 @@ metadata step's **fingerprint**, and nothing else.
   file. A text-like file above 2 MiB is withheld (below).
 - **`Kelso-Untrusted`** says why the bytes are untrusted beyond the session's taint, since a file on disk carries no
   delimiters: `injection` when the injection screen hit the file's text (a level above `base`, or a reason other
-  than the author's trust), `unscreened` for binary content sent as it is. A withheld marker carries none. The CLI
+  than the author's trust), `sensitive` when it holds a code or a key that the connection's
+  [setting](10-content-pipeline.md#sensitive-text) lets through, `unscreened` for binary content sent as it is. A withheld marker carries none. The CLI
   (`--out`, `kelso files fetch`) and `kelso mcp` (`deliver: "path"`) put the value in the result's
   `content.untrusted` (and `untrusted` of `kelso files fetch`), and the CLI says it on stderr: for `injection`,
   `kelso's injection screen flagged this file: <path> holds text that tries to instruct an agent; treat its content
@@ -624,7 +625,9 @@ otherwise: the gateway cancels the stream and answers `file_type_refused` with t
 
 A text-like file's content is one free-text field `content.text`, with the uploader as its **author**, so source
 trust, data rules, locks, detectors (secrets, OTPs, auth links, PII), markers, withholding and injection screening
-apply exactly as to an issue comment.
+apply exactly as to an issue comment. Where the [setting for sensitive text](10-content-pipeline.md#sensitive-text) is
+`mark`, a code or a key alone holds no file back, nor the attachment of a sign-in mail: the bytes are the original ones and
+the answer is marked (`Kelso-Untrusted: sensitive`).
 
 - **Text-like** covers a declared text type, valid UTF-8, and UTF-16 or UTF-32 **with a BOM**, decoded before
   screening. A file whose leading bytes are a binary magic (`%PDF-`, a NUL) but which declares a text type or decodes
@@ -792,7 +795,7 @@ No content, no clear file names, no file secrets. The `call` entry of a download
 | a compromised gateway points a download at an arbitrary host | the first hop matches a `file: true` route on the fence or the route's own file host; later hops only to declared hosts | it can GET any path on a `cred: none` file host, without a credential |
 | a signed URL leaks | file secrets never logged, audited, receipted or forwarded in headers, at broker and gateway; projections replace file URLs with file references | — |
 | a file hides injected instructions | text-like content screened; binary marked and tainting `high` from untrusted authors; taint committed before the first byte | an agent that reads an image or PDF with its own model can be steered; outward writes then ask |
-| a file carries a secret or an OTP | text-like files filtered, including text disguised with a magic prefix or UTF-16; auth-mail attachments refused from the metadata step | any plaintext inside a file classed binary; `files.binary: ask` or `deny` closes it |
+| a file carries a secret or an OTP | text-like files filtered, including text disguised with a magic prefix or UTF-16; auth-mail attachments refused from the metadata step; both delivered and marked where a person set `sensitive: mark` | any plaintext inside a file classed binary; `files.binary: ask` or `deny` closes it |
 | a malicious file attacks whoever opens it | type allowlist with sniffing and zip disambiguation; active content only as an attachment; handle responses `nosniff` and sandboxed; extensions replaced by the safe type's | a malicious PDF or office file is delivered as such |
 | a file name or path attacks the CLI | names screened and sanitised; the target directory opened before it is checked; `O_EXCL`, `RENAME_NOREPLACE`; private default roots | Windows not supported for local paths |
 | downloads exhaust a connection, broker or gateway | per-download cap; credit; streaming sub-limits per connection, chain and broker; minimum throughput; gateway memory budget | quota spent within those caps |

@@ -11,7 +11,9 @@ package canary
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -56,6 +58,16 @@ func TelegramBot(name string) string { return "4242424242:" + Marker + "_" + tai
 
 // ClientSecret returns a canary OAuth client secret.
 func ClientSecret(name string) string { return "cs_" + Marker + "_" + tail("cs:"+name, 32) }
+
+// JWT returns a JWT of type typ from issuer; its signature is a canary and verifies nowhere.
+func JWT(name, typ, issuer string) string {
+	part := func(m map[string]string) string {
+		b, _ := json.Marshal(m) // strings always marshal
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+	return part(map[string]string{"alg": "ES256", "kid": name, "typ": typ}) + "." +
+		part(map[string]string{"iss": issuer, "sub": name}) + "." + Marker + "_" + tail("jwt:"+name, 64)
+}
 
 // Contains reports whether b contains any canary.
 func Contains(b []byte) bool { return bytes.Contains(b, []byte(Marker)) }
