@@ -1,7 +1,9 @@
 package store_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"os"
@@ -19,6 +21,8 @@ import (
 const (
 	row1 = con1 + "\x00default"
 	row2 = con2 + "\x00default"
+	// the row of product's withdrawn consent
+	rowW = row1 + "\x00" + store.ConsumerProduct + "\x00product-a"
 )
 
 type change = func(*bolt.Tx) error
@@ -58,8 +62,8 @@ func field(bucket, key, name string, v any) change {
 	}
 }
 
-// used returns a store where con1 holds sign-in 3 after sign-in 1 was destroyed, con2 holds sign-in 2, and a key change was
-// interrupted after the backend made the new key.
+// used returns a store where con1 holds sign-in 3 after sign-in 1 was destroyed and a product's consent was withdrawn, con2
+// holds sign-in 2, and a key change was interrupted after the backend made the new key.
 func used(t *testing.T) (*store.Store, *faultyKeys, string, store.Enrolment) {
 	t.Helper()
 	s, kw, dir, e := enrolled(t)
@@ -77,6 +81,7 @@ func used(t *testing.T) (*store.Store, *faultyKeys, string, store.Enrolment) {
 		t.Fatal(err)
 	}
 	kw.afterRotate = false
+	withdraw(t, s, product, 2)
 	return s, kw, dir, e
 }
 
@@ -136,6 +141,13 @@ func TestDamagedStoreStaysHeld(t *testing.T) {
 		{"retirement beyond the highest number", field("generations", row1, "retired", 9), true},
 		{"sign-in in use is retired", field("generations", row1, "retired", 4), true},
 
+		{"no withdrawn consent", remove("consents", rowW), false},
+		{"short withdrawn consent", shorten("consents", rowW), true},
+		{"withdrawn up to a lower number", field("consents", rowW, "withdrawn", 1), false},
+		{"withdrawn up to nothing", field("consents", rowW, "withdrawn", 0), true},
+		{"withdrawn beyond the highest number", field("consents", rowW, "withdrawn", 9), true},
+		{"a consent beyond the highest number", field("consents", rowW, "newest", 9), true},
+
 		{"short credential", shorten("credentials", row1), true},
 		{"credential without a number", field("credentials", row1, "gen", 0), true},
 		{"credential of an earlier sign-in", field("credentials", row1, "gen", 1), true},
@@ -152,7 +164,7 @@ func TestDamagedStoreStaysHeld(t *testing.T) {
 		{"short workspace", shorten("meta", "workspace"), true},
 		{"no group", remove("meta", "group"), true},
 	}
-	for _, b := range []string{"meta", "generations", "credentials", "records", "ids"} {
+	for _, b := range []string{"meta", "generations", "credentials", "records", "ids", "consents"} {
 		cases = append(cases, damage{"no bucket " + b, func(tx *bolt.Tx) error { return tx.DeleteBucket([]byte(b)) }, false})
 	}
 	for _, c := range cases {
@@ -1153,5 +1165,56 @@ func TestOrdersForUnknownConnectionsDifferByTheirNumber(t *testing.T) {
 	catchUp(t, s, 2, upTo(con3, 2))
 	if got := versions(kw, e); len(got) != 1 || got[0] == before[0] {
 		t.Fatalf("keys %v, before %v, want a new one", got, before)
+	}
+}
+
+// A pool's store from before there were consents has no bucket for them, and one whose only withdrawal went with its connection
+// has no row. Neither is damaged.
+func TestStoreWithoutWithdrawalsOpens(t *testing.T) {
+	for name, prepare := range map[string]func(*store.Store) error{
+		"from before consents": func(s *store.Store) error {
+			return s.Damage(false, func(tx *bolt.Tx) error { return tx.DeleteBucket([]byte("consents")) })
+		},
+		"connection deleted": func(s *store.Store) error {
+			const con3 = "con_cccccccccccccccccccccccccc"
+			return errors.Join(
+				s.Update(func(tx *store.Tx) error { return tx.PutRecord(record(con3)) }),
+				s.Update(func(tx *store.Tx) error { return tx.WithdrawConsent(con3, "default", product, 2) }),
+				s.Update(func(tx *store.Tx) error { return tx.DeleteRecord(con3) }))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, kw, dir, e := enrolled(t)
+			if err := prepare(s); err != nil {
+				t.Fatal(err)
+			}
+			_ = s.Close()
+			s = mustHeld(t, dir, kw, e)
+			catchUp(t, s, 2)
+			opens(t, s, con1, "secret of "+con1)
+			generation(t, s)
+		})
+	}
+}
+
+// The checksum of a store without withdrawals is the one from before they counted: four numbers of zero, the mark of a new
+// store, and nothing for each of the four values it doesn't have. Another one would hold every store made before.
+func TestChecksumWithoutWithdrawalsIsTheOldOne(t *testing.T) {
+	dir := t.TempDir()
+	s := mustHeld(t, dir, keyring(t, dir), enrolment())
+	var old []byte
+	for range 4 {
+		old = append(binary.BigEndian.AppendUint64(old, 9), make([]byte, 8)...)
+	}
+	old = append(binary.BigEndian.AppendUint64(old, 2), 1)
+	old = append(old, make([]byte, 4*8)...)
+	want := sha256.Sum256(old)
+	if err := s.Damage(false, func(tx *bolt.Tx) error {
+		if got := tx.Bucket([]byte("meta")).Get([]byte("sum")); !bytes.Equal(got, want[:]) {
+			t.Errorf("checksum %x, want %x", got, want)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

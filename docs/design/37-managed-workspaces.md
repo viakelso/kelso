@@ -1184,12 +1184,13 @@ credentials that were destroyed since.
   than the store's. A store in use that finds this out is held again.
 - **A missing or empty file isn't made anew.** Creating a store is a step of its own, at its enrolment. A new file whose
   key space already has a key waits for the host.
-- **A damaged file stays held.** A new file writes down that it has no key and that its numbers are zero, so nothing counts
-  as new or as zero because it is missing. Before the store says what it retired, and before any key changes, its numbers,
-  key reference, open key change, slots and credentials must be there, have their form and agree. The host reads the reason.
-  A store in use looks at the same things before every key change, and at the checksum over its numbers, keys and slots
-  before every write, so that no write makes damage look right. If something doesn't fit, it is held, unless that is only a
-  credential's row: then no key changes until an order covers it or the host has removed it.
+- **A damaged file stays held.** A new file writes down that it has no key and that its numbers are zero, so nothing
+  counts as new or as zero because it is missing. Before the store says what it retired, and before any key changes,
+  its numbers, key reference, open key change, slots, withdrawn consents and credentials must be there, have their
+  form and agree. The host reads the reason. A store in use looks at the same things before every key change, and at
+  the checksum over its numbers, keys, slots and withdrawn consents before every write, so that no write makes damage
+  look right. If something doesn't fit, it is held, unless that is only a credential's row: then no key changes until
+  an order covers it or the host has removed it.
 - **After an older file went on, the newer one is lost at the next key change.** An older file whose key the newer one still
   has is explained, so it goes on by itself, and every destruction, replaced sign-in or deletion there ends the newer file.
   So a newer file that was set aside is never put back once the older one was in use.
