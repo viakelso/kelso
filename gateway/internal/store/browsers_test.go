@@ -260,8 +260,9 @@ func TestBrowsersGoWithTheirWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.must(`INSERT INTO browser_runs (workspace_id, id, provider_id, connection_id, root, state, holds, sent_at)
-		VALUES ($1, 'brr_1', $2, $3, $4, 'sending', true, now())`, w.wsp, w.shared, profile, w.owner)
+	// Somebody said that it is gone, or the seal would wait for it.
+	w.must(`INSERT INTO browser_runs (workspace_id, id, provider_id, connection_id, root, state, holds, sent_at, gone_by)
+		VALUES ($1, 'brr_1', $2, $3, $4, 'sending', true, now(), $4)`, w.wsp, w.shared, profile, w.owner)
 	st, err := store.Open(t.Context(), w.db.AppDSN, store.Options{MaxConns: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -277,5 +278,46 @@ func TestBrowsersGoWithTheirWorkspace(t *testing.T) {
 	}
 	if left != 0 {
 		t.Errorf("%d connections and runs stayed", left)
+	}
+}
+
+// What keeps a workspace from being sealed: every browser that runs or may still run, unless somebody has said that it is gone.
+func TestSealWaitsForBrowsers(t *testing.T) {
+	w := newBrowserWorld(t)
+	profile, err := w.profile("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		state, external, freedBy, gone string
+		limit                          int // hours; 0 for none
+		waits                          bool
+	}{
+		"being sent":                       {state: "sending", limit: 1, waits: true},
+		"unclear":                          {state: "unclear", limit: 1, waits: true},
+		"running":                          {state: "running", external: "x", limit: 1, waits: true},
+		"ending":                           {state: "ending", external: "x", limit: 1, waits: true},
+		"refused":                          {state: "refused"},
+		"ended":                            {state: "ended", external: "x"},
+		"saved":                            {state: "saved", external: "x"},
+		"freed by itself":                  {state: "freed", limit: 1},
+		"freed by a person, its time runs": {state: "freed", freedBy: "p", limit: 5, waits: true},
+		"freed by a person long ago":       {state: "freed", freedBy: "p", limit: 1},
+		"freed by a person, without limit": {state: "freed", freedBy: "p", waits: true},
+		"somebody said it is gone":         {state: "ending", external: "x", gone: "operator"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w.must(`DELETE FROM browser_runs`)
+			w.must(`DELETE FROM workspace_fences`)
+			w.must(`INSERT INTO browser_runs (workspace_id, id, provider_id, connection_id, root, state, holds, sent_at, limit_s, external_id, freed_by, gone_by)
+				VALUES ($1, 'brr_1', $2, $3, $4, $5, false, now() - interval '3 hours', nullif($6::int, 0) * 3600, nullif($7, ''), nullif($8, ''), nullif($9, ''))`,
+				w.wsp, w.shared, profile, w.owner, c.state, c.limit, c.external, c.freedBy, c.gone)
+			w.must(`INSERT INTO workspace_fences (workspace_id, generation, state, closed_at, rows_after, log_after)
+				VALUES ($1, 1, 'closed', now(), now(), now())`, w.wsp)
+			err := w.exec(`UPDATE workspace_fences SET state = 'sealed', sealed_at = now()`)
+			if c.waits != (err != nil && strings.Contains(err.Error(), "the browser brr_1 runs or may still run")) || !c.waits && err != nil {
+				t.Errorf("waits %v: %v", c.waits, err)
+			}
+		})
 	}
 }

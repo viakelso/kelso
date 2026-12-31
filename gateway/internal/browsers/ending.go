@@ -173,24 +173,69 @@ func (s *Service) SayEnded(ctx context.Context, by core.Principal, ref string) e
 		if r == nil || r.State != runRunning && r.State != runEnding && r.State != runEnded {
 			return kelso.New(problem.Conflict, "the profile has no browser that is known to have started")
 		}
-		if err := p.s.audit(p.ctx, p.q, core.AuditConfig, EventSaidEnded, map[string]any{"connection": p.row.ConnectionID, "run": r.ID,
-			"session": deref(r.SessionID), "actor": string(by.ID)}); err != nil {
+		return p.s.saidEnded(p.ctx, p.q, p, r, string(by.ID))
+	})
+}
+
+func (s *Service) saidEnded(ctx context.Context, q *store.Queries, p *profile, r *store.BrowserRun, by string) error {
+	if err := s.audit(ctx, q, core.AuditConfig, EventSaidEnded, map[string]any{"connection": deref(r.ConnectionID), "run": r.ID,
+		"session": deref(r.SessionID), "actor": by}); err != nil {
+		return err
+	}
+	if r.State == runRunning && p != nil && p.cur != nil {
+		if err := q.BrowserSessionEnding(ctx, "said_ended", p.cur.WorkspaceID, p.cur.ID); err != nil {
 			return err
 		}
-		if r.State == runRunning && p.cur != nil {
-			if err := p.q.BrowserSessionEnding(p.ctx, "said_ended", p.cur.WorkspaceID, p.cur.ID); err != nil {
-				return err
-			}
-			p.cur.State = stateEnding
+		p.cur.State = stateEnding
+	}
+	if r.State != runEnded {
+		r.State, r.EndedAt = runEnded, new(s.now())
+		if err := s.setRun(ctx, q, r); err != nil {
+			return err
 		}
-		if r.State != runEnded {
-			r.State, r.EndedAt = runEnded, &p.now
-			if err := p.s.setRun(p.ctx, p.q, r); err != nil {
-				return err
-			}
+	}
+	return s.isSaved(ctx, q, p, r)
+}
+
+// SayGone is an operator's word that a browser is gone or will never come, for a workspace that is being deleted: its seal waits
+// for each one, and nobody of the workspace may be left to say it. by names the operator.
+func (s *Service) SayGone(ctx context.Context, run, by string) error {
+	return s.tx(ctx, func(q *store.Queries) error {
+		r, err := s.runWith(ctx, q, run)
+		if err != nil {
+			return err
 		}
-		return p.s.isSaved(p.ctx, p.q, p, r)
+		return s.anyRunIn(ctx, q, r, func(ctx context.Context, q *store.Queries, p *profile, r *store.BrowserRun) error {
+			if n, err := q.BrowserRunGone(ctx, by, r.WorkspaceID, r.ID); err != nil {
+				return err
+			} else if n != 1 {
+				return kelso.New(problem.Conflict, "the workspace isn't being deleted")
+			}
+			switch r.State {
+			case runRunning, runEnding, runEnded:
+				return s.saidEnded(ctx, q, p, r, by)
+			case runUnclear:
+				if p != nil {
+					return p.free(r, core.PrincipalID(by))
+				}
+			case runFreed:
+				return s.audit(ctx, q, core.AuditConfig, EventSaidEnded, map[string]any{"connection": deref(r.ConnectionID), "run": r.ID,
+					"session": deref(r.SessionID), "actor": by})
+			}
+			return kelso.New(problem.Conflict, "nothing is open about this browser, or its start is still being sent")
+		})
 	})
+}
+
+func (s *Service) runWith(ctx context.Context, q *store.Queries, id string) (*store.BrowserRun, error) {
+	cons, err := q.BrowserRunConnection(ctx, string(s.cfg.Workspace), id)
+	if err != nil {
+		return nil, err
+	}
+	if len(cons) != 1 {
+		return nil, notFound("browser run")
+	}
+	return &store.BrowserRun{WorkspaceID: string(s.cfg.Workspace), ID: id, ConnectionID: cons[0]}, nil
 }
 
 // Address asks the provider where the session's agent connects. The same address comes again each time, because an answer can

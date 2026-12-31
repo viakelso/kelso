@@ -116,9 +116,12 @@ func TestRemovalIsTheSameInEitherOrder(t *testing.T) {
 		if !known && replacesRemoval.Match(b) {
 			t.Errorf("%s changes kelso_remove_rows, which finds new tables and references by itself: leave it out (11 Deletion)", name)
 		}
-		if !known && name > "0020" && name < removalFromCatalog {
+		if !known && name > "0020" {
+			if name < removalFromCatalog {
+				late++
+			}
+			// Also those after it, which can build on one that comes late.
 			name = "9" + name[1:]
-			late++
 		}
 		updated[name] = &fstest.MapFile{Data: b}
 	}

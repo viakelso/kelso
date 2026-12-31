@@ -401,6 +401,7 @@ type BrowserRun struct {
 	FreedBy      *string
 	Tries        int32
 	NextTry      *time.Time
+	GoneBy       *string
 }
 
 type BrowserSession struct {

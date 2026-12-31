@@ -224,7 +224,7 @@ type Querier interface {
 	BrowserHostSetEvents(ctx context.Context, eventsStored int64, workspaceID string, iD string) error
 	BrowserProfileActivate(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
 	BrowserProfileAtProvider(ctx context.Context, workspaceID string, providerID string, providerProfile string) ([]string, error)
-	// The profile's connection, and the status of its browser host or provider.
+	// The profile's connection, the status of its browser host or provider, and whether the workspace is being deleted.
 	BrowserProfileConnection(ctx context.Context, workspaceID string, ref string) ([]BrowserProfileConnectionRow, error)
 	BrowserProfileGet(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
 	BrowserProfileInsert(ctx context.Context, workspaceID string, connectionID string, hosts []string, maxFileBytes int64) error
@@ -253,6 +253,8 @@ type Querier interface {
 	// The connections that can have browsers.
 	BrowserProviders(ctx context.Context, workspaceID string, connectors []string) ([]string, error)
 	BrowserRunConnection(ctx context.Context, workspaceID string, iD string) ([]*string, error)
+	// Somebody's word that a browser is gone, which counts only in a workspace that is being deleted.
+	BrowserRunGone(ctx context.Context, goneBy string, workspaceID string, iD string) (int64, error)
 	// The browser that has a profile, or may have it.
 	BrowserRunHolding(ctx context.Context, workspaceID string, connectionID string) ([]BrowserRun, error)
 	// Browsers at a provider (browser_runs). Whoever changes one that has a profile holds the profile's lock first.
@@ -260,6 +262,7 @@ type Querier interface {
 	// The run of a browser that a provider lists: by the provider's id for it, or by the mark of a start whose browser isn't known.
 	BrowserRunKnown(ctx context.Context, workspaceID string, providerID string, externalID string, iD string) ([]BrowserRun, error)
 	BrowserRunLock(ctx context.Context, workspaceID string, iD string) ([]BrowserRun, error)
+	// Whoever said that the browser is gone was wrong if it has to be ended after that.
 	BrowserRunSet(ctx context.Context, arg BrowserRunSetParams) error
 	// Takes what is due, for as long as this gateway may work on it. If it stops, the next one takes it after that.
 	BrowserRunsClaim(ctx context.Context, until time.Time, workspaceID string, now time.Time, most int32) ([]BrowserRun, error)

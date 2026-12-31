@@ -347,6 +347,13 @@ gateways may both ask for the same end, which does no harm.
 If kelso itself is down, only the provider's own limit ends a session. So the adapter always sets the hardest limit there
 is, and the page of the provider's connection says when there is none.
 
+**When the workspace is deleted** ([11](11-data-model-and-keys.md#deletion-and-crypto-shredding)), closing it ends every
+browser and starts none, also not for a session that was queued before. The workspace is sealed only when no browser runs
+or may still run, because nothing could end one afterwards. An unclear start counts until the profile is freed by itself,
+also when a person freed it earlier. Nobody of the workspace may be left to say more, so an operator can say of a certain
+browser that it is gone; the audit log has it as their word. If the provider lists that browser later, it is ended after
+all. The provider's connection and its key are removed after the browsers, not before.
+
 ### The grants that end and find sessions
 
 A session must be able to end when its agent is gone, its token revoked, or its approval used up. **This needs no new kind

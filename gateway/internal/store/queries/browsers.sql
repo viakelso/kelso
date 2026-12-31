@@ -44,9 +44,10 @@ UPDATE browser_profiles SET number = @number, want = sqlc.narg(want), session_id
 WHERE workspace_id = @workspace_id AND connection_id = @connection_id;
 
 -- name: BrowserProfileConnection :many
--- The profile's connection, and the status of its browser host or provider.
+-- The profile's connection, the status of its browser host or provider, and whether the workspace is being deleted.
 SELECT sqlc.embed(c), coalesce(h.status, v.status, '')::text AS holder_status, coalesce(h.connection, 0)::bigint AS host_connection,
-       v.owner_user_id AS provider_owner
+       v.owner_user_id AS provider_owner,
+       EXISTS (SELECT 1 FROM workspace_fences f WHERE f.workspace_id = c.workspace_id AND f.state <> 'open')::boolean AS closed
 FROM connections c
 LEFT JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
 LEFT JOIN connections v ON v.workspace_id = c.workspace_id AND v.id = c.browser_provider_id
@@ -164,10 +165,17 @@ SELECT * FROM browser_runs WHERE workspace_id = @workspace_id AND id = @id FOR U
 SELECT * FROM browser_runs WHERE workspace_id = @workspace_id AND connection_id = @connection_id::text AND holds FOR UPDATE;
 
 -- name: BrowserRunSet :exec
+-- Whoever said that the browser is gone was wrong if it has to be ended after that.
 UPDATE browser_runs SET external_id = sqlc.narg(external_id), state = @state, holds = @holds, started_at = sqlc.narg(started_at),
                         searched_at = sqlc.narg(searched_at), ended_at = sqlc.narg(ended_at), end_reason = sqlc.narg(end_reason),
-                        freed_by = sqlc.narg(freed_by), tries = @tries, next_try = sqlc.narg(next_try)
+                        freed_by = sqlc.narg(freed_by), tries = @tries, next_try = sqlc.narg(next_try),
+                        gone_by = CASE WHEN @state = 'ending' THEN NULL ELSE gone_by END
 WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: BrowserRunGone :execrows
+-- Somebody's word that a browser is gone, which counts only in a workspace that is being deleted.
+UPDATE browser_runs r SET gone_by = @gone_by::text WHERE r.workspace_id = @workspace_id AND r.id = @id
+  AND EXISTS (SELECT 1 FROM workspace_fences f WHERE f.workspace_id = r.workspace_id AND f.state = 'closed');
 
 -- name: BrowserRunsClaim :many
 -- Takes what is due, for as long as this gateway may work on it. If it stops, the next one takes it after that.

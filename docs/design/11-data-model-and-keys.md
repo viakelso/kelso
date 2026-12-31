@@ -312,7 +312,8 @@ can't, so a pool's store doesn't open with it.
     row-level security, so its triggers check each row and refuse to move one to another workspace.
   - Only functions of the schema's owner set a mark, end the keys after the seal (`keys.Manager.Shred`, then `Destroy`) and
     remove rows. They check for themselves what has to come first: the grace period, the confirmation of brokers and browser
-    hosts, the end of every recorded call ([12](12-audit-log.md#before-a-call)), a log that is signed to its end. They take
+    hosts, the end of every recorded call ([12](12-audit-log.md#before-a-call)) and of every browser at a provider
+    ([38](38-browser-sessions.md#ending)), a log that is signed to its end. They take
     only a workspace's tables, a limited number of rows at a time, and the install's own workspace never. The audit log
     stays 7 days at least after the deletion began, whoever asks, because it holds the traces of who did it.
   - **A new table** needs no change of `kelso_remove_rows`. It takes every table with the trigger that checks the mark, which
