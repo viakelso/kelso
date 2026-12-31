@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/confirm"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/httpapi"
@@ -23,6 +25,7 @@ type keeper struct {
 	ends  map[string]core.AccessEnd
 	ended []core.EndedAccess
 	seen  []string
+	own   *core.AccessEnd
 	fail  error
 }
 
@@ -33,6 +36,10 @@ func (k *keeper) KeepAccess(_ context.Context, _ core.Principal, holder string, 
 
 func (k *keeper) AccessEnds(context.Context, ids.WorkspaceID, core.UserID) (map[string]core.AccessEnd, error) {
 	return k.ends, nil
+}
+
+func (k *keeper) OwnAccess(context.Context, core.Principal) (*core.AccessEnd, error) {
+	return k.own, k.fail
 }
 
 func (k *keeper) Ended(context.Context, core.Principal) ([]core.EndedAccess, error) {
@@ -75,6 +82,47 @@ func TestMeNamesTheAccessesThatEndSoon(t *testing.T) {
 	k.ends, k.fail = nil, errors.New("no database")
 	if me := get(); me["ending_soon"] != nil || me["principal"] == nil {
 		t.Fatalf("without an answer: %v", me)
+	}
+}
+
+// An app learns when its own access ends and where its person can keep it, with their name, and nothing of what they are here: not
+// their roles, nor how they confirm. The person still does.
+func TestWhatAnAppLearnsAboutItself(t *testing.T) {
+	at := time.Now().Add(48 * time.Hour).UTC().Truncate(time.Second)
+	k := &keeper{own: &core.AccessEnd{At: &at, Soon: true}}
+	w, _ := appsWorld(t, func(c *httpapi.Config) {
+		c.Devices = k
+		c.ConfirmSettings = &fakeConfirmSettings{cur: confirm.Settings{Method: core.ConfirmPerPerson}, needed: true}
+	})
+	me := func(app string, kind core.PrincipalKind) map[string]any {
+		t.Helper()
+		p := w.principal(core.ScopeOpsRead)
+		p.Roles, p.App, p.Kind = []string{"owner"}, app, kind
+		var me map[string]any
+		if r := w.send(p, http.MethodGet, "/v1/me", nil); r.code != http.StatusOK || json.Unmarshal(r.body, &me) != nil {
+			t.Fatalf("%d %s", r.code, r.body)
+		}
+		return me
+	}
+	app := me("app_x", ids.KindUser)
+	if a, _ := app["access"].(map[string]any); a["ends_at"] != at.Format(time.RFC3339) || a["soon"] != true || !strings.HasSuffix(fmt.Sprint(app["access_page"]), "/apps") {
+		t.Errorf("an app's own access: %v, %v", app["access"], app["access_page"])
+	}
+	if r, _ := app["roles"].([]any); r == nil || len(r) != 0 || app["confirmation_method"] != nil || app["passkey_needed"] != nil {
+		t.Errorf("an app learns %v", app)
+	}
+	if app["principal"] == nil || app["workspace"] == nil {
+		t.Errorf("an app doesn't learn whose it is: %v", app)
+	}
+	if u := me("", ids.KindUser); fmt.Sprint(u["roles"]) != "[owner]" || u["confirmation_method"] != "passkey" || u["passkey_needed"] != true {
+		t.Errorf("the person themselves: %v", u)
+	}
+	if a := me("", ids.KindAgent); !strings.HasSuffix(fmt.Sprint(a["access_page"]), "/devices") {
+		t.Errorf("an agent's page: %v", a["access_page"])
+	}
+	k.own = nil
+	if lent := me("app_x", ids.KindUser); lent["access"] != nil || lent["access_page"] != nil {
+		t.Errorf("without an access of its own: %v", lent)
 	}
 }
 

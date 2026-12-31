@@ -242,3 +242,10 @@ func AskAccessLimits(t testing.TB, db *testkit.DB, idle int) {
 	t.Helper()
 	exec(t, db, `UPDATE workspaces SET access_limits_asked = jsonb_build_object('idle_default_s', $1::int, 'idle_max_s', 0, 'age_max_s', 0)`, idle)
 }
+
+// CrowdAccesses gives the person of an access n more like it, which come before it in every list.
+func CrowdAccesses(t testing.TB, db *testkit.DB, access string, n int) {
+	t.Helper()
+	exec(t, db, `INSERT INTO token_families SELECT (jsonb_populate_record(f, jsonb_build_object('id', 'fam_' || lpad(g::text, 26, '0')))).*
+		FROM token_families f, generate_series(1, $2::int) g WHERE f.id = $1`, access, n)
+}

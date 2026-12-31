@@ -737,6 +737,7 @@ kept short.
 | Denied by policy | exit 4, `policy_denied` with the rule id; `next` is empty: retrying won't help, ask the user | `isError: true`, one line |
 | Values removed or withheld | the data contains markers; stderr once per call: `2 values withheld by kelso (w_9f2k, w_3m1a): don't guess them. To ask your user: kelso content release w_9f2k` | the screening note once in the server instructions; the `screening` block in `structuredContent` |
 | Session tainted, write now needs approval | the approval line names the reason (`untrusted content read in this session`) | same, in the text |
+| Its own access ends soon, used or not ([05](05-identity-and-tokens.md#the-clock)) | stderr, once a day: when, and what the person can do | the same as a last text and as `notice` in `structuredContent`, once a day |
 | Dry run | `--dry-run` prints the decision, approver spec and account, exit 0 | `_meta` dry run (R1) |
 
 Approvals are never answered by the agent's own host prompt (elicitation): the approver is often not the person

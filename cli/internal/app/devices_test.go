@@ -324,6 +324,53 @@ func TestAgentImport(t *testing.T) {
 	}
 }
 
+// An agent, whose commands have no terminal, hears once a day that its own access ends and what its person can do, beside a result
+// that stays as it was. It isn't told of an end that its work moves, and it doesn't ask with each command.
+func TestAnAgentHearsThatItsAccessEnds(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	at := time.Now().Add(48 * time.Hour)
+	h.g.AgentAccess = &gen.AccessEnd{EndsAt: &at, Soon: true, UnlessUsed: true}
+	list := func() result {
+		t.Helper()
+		r := h.run("agent", "list", "--json")
+		if r.code != 0 || !json.Valid([]byte(r.out)) {
+			t.Fatalf("%d %s\n%s", r.code, r.err, r.out)
+		}
+		return r
+	}
+	state := func(looked, told time.Duration) {
+		t.Helper()
+		at := func(ago time.Duration) string { return time.Now().Add(-ago).UTC().Format(time.RFC3339) }
+		if err := os.WriteFile(filepath.Join(h.dir, config.NoticeFile),
+			fmt.Appendf(nil, `{"looked":%q,"own_looked":%q,"own_told":%q}`, at(0), at(looked), at(told)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state(2*time.Hour, 48*time.Hour)
+	if r := list(); strings.Contains(r.err, "Notice") || h.g.Looks != 1 {
+		t.Fatalf("an end that use moves: %s after %d looks", r.err, h.g.Looks)
+	}
+	h.g.AgentAccess.UnlessUsed = false
+	if r := list(); strings.Contains(r.err, "Notice") || h.g.Looks != 1 {
+		t.Fatalf("it asks with each command: %s after %d looks", r.err, h.g.Looks)
+	}
+	state(2*time.Hour, 48*time.Hour)
+	if r := list(); !strings.Contains(r.err, "this access to kelso ends at") || !strings.Contains(r.err, h.g.URL()+"/connect") {
+		t.Fatalf("near its end: %s", r.err)
+	}
+	state(2*time.Hour, 23*time.Hour)
+	if r := list(); strings.Contains(r.err, "Notice") || h.g.Looks != 2 {
+		t.Fatalf("again on the same day: %s after %d looks", r.err, h.g.Looks)
+	}
+	h.g.AgentAccess = nil
+	state(2*time.Hour, 48*time.Hour)
+	h.g.SignedIn = []gen.SignedInDevice{{Id: "agt_cccccccccccccccccccccccccc", Name: "quarterly", Access: &gen.AccessEnd{EndsAt: &at, Soon: true}}}
+	if r := list(); strings.Contains(r.err, "Notice") {
+		t.Fatalf("a person's script: %s", r.err)
+	}
+}
+
 // TestAgentImportWarnsOfAReadableFile: the login file holds a key and tokens, so one that other users of the host
 // can read is imported with a warning.
 func TestAgentImportWarnsOfAReadableFile(t *testing.T) {

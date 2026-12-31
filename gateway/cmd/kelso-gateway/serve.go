@@ -977,7 +977,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	// The MCP endpoint (13 MCP surface). Its public origin is the token service's issuer: the DPoP htu, the /mcp
 	// audience and the resource_metadata URL in its challenges all derive from the same origin, or every token would
 	// be refused and clients pointed at the wrong metadata.
-	g.mcp, err = mcpserver.New(mcpserver.Config{Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Tokens: tok, Used: tok.Used, Nonces: tok,
+	g.mcp, err = mcpserver.New(mcpserver.Config{Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Tokens: tok, Used: tok.Used, OwnAccess: tok.OwnAccess, Nonces: tok,
 		Catalog: cat, Pipeline: pl, Approvals: apr, Results: results, Sessions: tok, TrustedProxies: proxies,
 		Accounts: accounts, Identities: identities,
 		Refusals: refusals, Version: version, Clock: clock, Log: log, Files: fetcher, Bodies: bodies,

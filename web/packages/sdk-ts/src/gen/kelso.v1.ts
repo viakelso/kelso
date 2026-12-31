@@ -4613,6 +4613,7 @@ export interface components {
             display_name?: string;
             level: components["schemas"]["Level"];
             scopes: string[];
+            /** @description The user's roles. Always empty for an app and its agents, which don't learn them. */
             roles: string[];
             chain?: string[];
             use: components["schemas"]["Use"];
@@ -4622,6 +4623,13 @@ export interface components {
             session_expires_at?: components["schemas"]["Time"];
             /** @description When the access that the token belongs to ends if nothing more happens. Use moves it; a renewal and this request don't. Absent when it never ends, and for a web session. */
             authorization_expires_at?: components["schemas"]["Time"];
+            /** @description When the caller's own access ends, as the lists of devices and connected apps say it: warn the person when soon is true. Absent for a web session, a token without renewal, and an agent that works with the access of somebody else. */
+            access?: components["schemas"]["AccessEnd"];
+            /**
+             * Format: uri
+             * @description Where the person can keep that access, or let it stay until they end it, with access. The holder can only lead them there: it can't keep the access itself.
+             */
+            access_page?: string;
             /** @description The caller's accesses whose end is near: their devices, agents and apps, the nearest end first. Only for the person themselves (a web session or one of their devices), never for an agent or an app. Absent when there is none. */
             ending_soon?: components["schemas"]["EndingAccess"][];
             /** @description The caller's accesses that ended by themselves and that they haven't seen as ended (seeEndedAccess), the latest first. Only for the person themselves, as ending_soon. Not for an end chosen for less than a day, nor when the holder has a newer access. Absent when there is none. */
@@ -4640,7 +4648,7 @@ export interface components {
              * @description How the caller confirms step-ups and approvals here (ADR-0027 §1): the workspace's method, or under
              *     per_person the caller's default (their passkey when they have one, otherwise at the provider when its
              *     settings can take confirmations, otherwise a passkey). A page says "confirm with your passkey" or "confirm at your identity provider"
-             *     before it asks. Absent when the gateway has no confirmation settings.
+             *     before it asks. Absent when the gateway has no confirmation settings, and for an app and its agents.
              */
             confirmation_method?: components["schemas"]["ConfirmMethod"];
             /**

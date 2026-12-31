@@ -532,6 +532,19 @@ WHERE f.workspace_id = @workspace_id AND f.root_principal_id = @root_principal_i
 ORDER BY f.id
 LIMIT 2000;
 
+-- name: GetLivingAccess :one
+-- One of them by its id, if this holder has it itself: ListLivingAccesses is cut, and long for one row.
+SELECT f.id, f.principal_id, coalesce(f.app_id, '')::text AS app_id, f.idle_lifted,
+       coalesce(extract(epoch FROM nullif(kelso_family_end(f, w, true), 'infinity')), 0)::bigint AS ends_at,
+       coalesce(extract(epoch FROM kelso_fixed_end(f, w)), 0)::bigint AS fixed_end,
+       coalesce(kelso_idle_s(f, w), 0)::bigint AS idle_s, coalesce(extract(epoch FROM f.told_end), 0)::bigint AS told_end,
+       extract(epoch FROM f.created_at)::bigint AS given_at, extract(epoch FROM clock_timestamp())::bigint AS now
+FROM token_families f
+JOIN workspaces w ON w.workspace_id = f.workspace_id
+WHERE f.workspace_id = @workspace_id AND f.id = @id AND f.root_principal_id = @root_principal_id AND f.principal_id = @principal_id
+  AND coalesce(f.app_id, '') = @app_id::text AND f.parent_family_id IS NULL AND f.refreshable
+  AND f.revoked_at IS NULL AND kelso_family_end(f, w, true) > clock_timestamp();
+
 -- name: ToldAccessEnd :exec
 -- The person was told that this access ends then (seconds since 1970).
 UPDATE token_families SET told_end = to_timestamp(@ends_at::bigint) WHERE workspace_id = @workspace_id AND id = @id;

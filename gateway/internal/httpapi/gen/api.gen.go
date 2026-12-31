@@ -7911,6 +7911,12 @@ type MarkedActions string
 
 // Me defines model for Me.
 type Me struct {
+	// Access When the caller's own access ends, as the lists of devices and connected apps say it: warn the person when soon is true. Absent for a web session, a token without renewal, and an agent that works with the access of somebody else.
+	Access *AccessEnd `json:"access,omitempty"`
+
+	// AccessPage Where the person can keep that access, or let it stay until they end it, with access. The holder can only lead them there: it can't keep the access itself.
+	AccessPage *string `json:"access_page,omitempty"`
+
 	// Account The person's account (29 Account). It carries no verified address yet.
 	Account *Account `json:"account,omitempty"`
 
@@ -7921,7 +7927,7 @@ type Me struct {
 	// ConfirmationMethod How the caller confirms step-ups and approvals here (ADR-0027 §1): the workspace's method, or under
 	// per_person the caller's default (their passkey when they have one, otherwise at the provider when its
 	// settings can take confirmations, otherwise a passkey). A page says "confirm with your passkey" or "confirm at your identity provider"
-	// before it asks. Absent when the gateway has no confirmation settings.
+	// before it asks. Absent when the gateway has no confirmation settings, and for an app and its agents.
 	ConfirmationMethod *ConfirmMethod `json:"confirmation_method,omitempty"`
 
 	// ConfirmationMethodChangedAt When the confirmation method last changed; absent while it never did. Every user sees a notice for 7 days
@@ -7940,11 +7946,13 @@ type Me struct {
 
 	// PasskeyNeeded The caller confirms with a passkey and has none yet (ADR-0027 §1): the web admin asks them to add one
 	// right after they sign in, with an enrol code (a sign-in alone never adds a passkey). Absent when false.
-	PasskeyNeeded *bool    `json:"passkey_needed,omitempty"`
-	Principal     string   `json:"principal"`
-	Roles         []string `json:"roles"`
-	Scopes        []string `json:"scopes"`
-	Session       *string  `json:"session,omitempty"`
+	PasskeyNeeded *bool  `json:"passkey_needed,omitempty"`
+	Principal     string `json:"principal"`
+
+	// Roles The user's roles. Always empty for an app and its agents, which don't learn them.
+	Roles   []string `json:"roles"`
+	Scopes  []string `json:"scopes"`
+	Session *string  `json:"session,omitempty"`
 
 	// SessionExpiresAt A web session's absolute expiry, or when a top-level session (kelso login --admin) ends, the length chosen at its consent; absent for other tokens.
 	SessionExpiresAt *Time `json:"session_expires_at,omitempty"`

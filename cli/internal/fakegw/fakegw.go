@@ -61,6 +61,9 @@ type Gateway struct {
 	SignedIn []gen.SignedInDevice
 	// Ended is what GetMe names as ended.
 	Ended *[]gen.EndedAccess
+	// AgentAccess makes GetMe answer as an agent with this access, and Looks counts how often.
+	AgentAccess *gen.AccessEnd
+	Looks       int
 
 	// Notify is the caller's notification settings (notify.go); NotifyStaged are the staged destinations not yet
 	// used, NotifyPuts the PUT bodies received, and NotifyTests counts test notifications.
@@ -819,6 +822,11 @@ func (g *Gateway) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetM
 			Scopes: []string{"ops:read", "ops:write", "admin:policy", "admin:connections", "admin:brokers", "approvals:decide"},
 			Roles:  []string{"owner"},
 		}, nil
+	}
+	if g.AgentAccess != nil {
+		g.Looks++
+		return gen.GetMe200JSONResponse{Workspace: Workspace, Principal: "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa", Kind: gen.MeKindAgent,
+			Level: gen.Standard, Scopes: []string{"ops:read"}, Roles: []string{"owner"}, Access: g.AgentAccess}, nil
 	}
 	return gen.GetMe200JSONResponse{
 		Workspace: Workspace, Principal: "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa", Kind: gen.MeKindDevice,

@@ -406,6 +406,11 @@ contract:
 
 - `GET /v1/me` and the token answer say in `authorization_expires_at` when the access ends if nothing more happens. Each
   use moves it, at most about once a day; asking for it is no use.
+- `GET /v1/me` also has `access`, as the lists of devices and connected apps show it. When its `soon` is true, tell the person
+  and lead them to `access_page`: there they keep the access, or let it stay until they end it. An app can't do that itself.
+  An end with `unless_used: false` can't be moved: the person connects the app again.
+- An app learns whose access it has from `GET /v1/me` (`principal`, `workspace`, `handle`, `display_name`), and nothing of what the person is there: `roles` is
+  always empty for it, and how they confirm is left out.
 - Whoever runs kelso can set another time than 30 days, or that an access never ends without use, a maximum, and a greatest
   age ([05](05-identity-and-tokens.md#the-clock)). So don't count the days yourself: read `authorization_expires_at`.
 - *Proposed, not built ([ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)):* the person can keep an access until

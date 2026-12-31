@@ -349,6 +349,11 @@ This will be the first public release. **There is no upgrade path from an instal
   which may come twice with the same `webhook-id`.
 - What ended by itself is named with the reason and the way to give it again: on the home page until dismissed, and once by the
   CLI (`ended` in `GET /v1/me`, for the person only). Accesses that ended before the update aren't named.
+- An agent hears once a day that its own access ends soon at a chosen or a longest time, to pass it on: in an answer of `/mcp`
+  (`notice`) and from the CLI. `GET /v1/me` tells an app or an agent when its access ends (`access`) and where the person can
+  keep it (`access_page`).
+- `GET /v1/me` no longer tells an app the roles of its user, nor how they confirm: `roles` is empty, and
+  `confirmation_method`, `confirmation_method_changed_at` and `passkey_needed` are absent.
 - When an app's work session ends, after a day without use or after 7 days, the next
   renewal starts another one with the same taint. The same holds for an agent with a login from the web admin (`kelso agent
   import`), which now works on until it ends as the others do or at the end chosen for it. A login that had stopped earlier than that, because its
