@@ -1013,7 +1013,7 @@ export interface paths {
         };
         /**
          * Visible connections.
-         * @description The connections the caller can see. For a registered app's token, only the connections its user left ticked on the app's consent page (none without a consent); GET /v1/connections/{connection} answers not_found for the others. Each item carries its state (Connection.state), which tells a client app whether the connection works, lost access at the service, needs a new sign-in, has no account connected, is unavailable for now, or was removed. Removed connections are listed only with include_removed (or status=removed), so an app can tell a removed connection from one it simply hasn't read yet; connection.state.changed (13 Events) announces each change.
+         * @description The connections the caller can see: those their person may use (a shared one that lists members is only theirs), for an auditor also every shared one, and for an owner or admin all of them, with no_access on those they can't use themselves. An app, and an agent without admin:propose, sees only those its person may use. GET /v1/connections/{connection} answers not_found for one the caller can't see. For a registered app's token, only the connections its user left ticked on the app's consent page (none without a consent). Each item carries its state (Connection.state), which tells a client app whether the connection works, lost access at the service, needs a new sign-in, has no account connected, is unavailable for now, or was removed. Removed connections are listed only with include_removed (or status=removed), so an app can tell a removed connection from one it simply hasn't read yet; connection.state.changed (13 Events) announces each change.
          */
         get: operations["listConnections"];
         put?: never;
@@ -5115,6 +5115,8 @@ export interface components {
             account_admin?: boolean;
             /** @description Chat actors: the connection is shared and its account is a person (a user token) while the workspace doesn't allow shared person accounts (WorkspaceSettings.shared_person_accounts): its calls and watch deliveries are refused with person_token_shared until it is made the person's own connection, its token is replaced by a bot's, or the setting allows it. Absent otherwise. */
             person_token_shared?: boolean;
+            /** @description On GET and list - the caller sees this connection as an owner, admin or auditor and can't use it: it is another person's, or shared with members who don't include them. Absent otherwise. */
+            no_access?: boolean;
             app_client_id?: string;
             preset_hint?: string;
             local_enable_command?: string;

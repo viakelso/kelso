@@ -143,7 +143,7 @@ func (s *Server) runInSetupMode(ctx context.Context, m *changeset.Mode, agent co
 		logCtx, cancel := audit.Outlive(ctx)
 		defer cancel()
 		if err := s.cfg.ChangeSets.SetItem(logCtx, s.cfg.Workspace, m.ChangeSet, idx, changeset.ItemResult{Status: changeset.ItemFailed,
-			Problem: string(problem.Conflict), Detail: "held for approval " + ap + ": a second owner or admin decides it, and it is made " +
+			Problem: string(problem.Conflict), Detail: changeset.HeldPrefix + ap + ": a second owner or admin decides it, and it is made " +
 				"once approved, outside setup mode; Undo all doesn't cover it"}); err != nil {
 			return nil, kelso.Wrap(problem.Internal, err, "setup mode: the change is held for approval "+ap+", but the set couldn't record it")
 		}

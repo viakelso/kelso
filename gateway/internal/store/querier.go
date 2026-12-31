@@ -983,8 +983,8 @@ type Querier interface {
 	ListUnsequencedAuditEntries(ctx context.Context, workspaceID string, maxRows int32) ([]ListUnsequencedAuditEntriesRow, error)
 	// The connections a user can use, of refs (ids or labels) or, with NULL, all of them, in label order. By the rule of
 	// MemberVisibility: a personal one is its active owner's, and a shared one that lists members is theirs, by user or by a
-	// role held workspace-wide. A disabled one too, since it may be enabled again.
-	ListUsableConnections(ctx context.Context, workspaceID string, refs []string, userID string) ([]ListUsableConnectionsRow, error)
+	// role held workspace-wide. A disabled one too, since it may be enabled again, and a removed one with @removed.
+	ListUsableConnections(ctx context.Context, workspaceID string, removed bool, refs []string, userID string) ([]ListUsableConnectionsRow, error)
 	// The active agents owned by a user, newest first.
 	ListUserAgents(ctx context.Context, workspaceID string, ownerUserID string) ([]Agent, error)
 	// ---------------------------------------------------------------------------------------------------------------

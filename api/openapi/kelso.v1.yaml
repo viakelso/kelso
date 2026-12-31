@@ -1432,12 +1432,14 @@ paths:
       tags: [connections]
       operationId: listConnections
       x-kelso-workspace: home
-      x-kelso-scopes: [catalog:read, ops:read]
+      x-kelso-scopes: [catalog:read, ops:read, audit:read]
       summary: Visible connections.
       description: >-
-        The connections the caller can see. For a registered app's token, only the connections its user left ticked
-        on the app's consent page (none without a consent); GET /v1/connections/{connection} answers not_found for
-        the others. Each item carries its state (Connection.state), which tells a client app whether the
+        The connections the caller can see: those their person may use (a shared one that lists members is only
+        theirs), for an auditor also every shared one, and for an owner or admin all of them, with no_access on those
+        they can't use themselves. An app, and an agent without admin:propose, sees only those its person may use. GET
+        /v1/connections/{connection} answers not_found for one the caller can't see. For a registered app's token, only the connections its user left ticked
+        on the app's consent page (none without a consent). Each item carries its state (Connection.state), which tells a client app whether the
         connection works, lost access at the service, needs a new sign-in, has no account connected, is unavailable
         for now, or was removed. Removed connections are listed only with include_removed (or status=removed), so
         an app can tell a removed connection from one it simply hasn't read yet; connection.state.changed
@@ -1468,7 +1470,7 @@ paths:
       tags: [connections]
       operationId: getConnection
       x-kelso-workspace: home
-      x-kelso-scopes: [catalog:read, ops:read]
+      x-kelso-scopes: [catalog:read, ops:read, audit:read]
       summary: One visible connection, by id or label; a removed one too (read only, with its local_delete_command).
       x-kelso-stability: beta
       x-kelso-cli: kelso connections show
@@ -2553,6 +2555,7 @@ paths:
       x-kelso-step-up:
         summary: "Undo change set {id}"
         fields: [items, undo_others]
+        numbered: [items]
       x-kelso-cli: kelso admin change-sets undo
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
@@ -7689,6 +7692,11 @@ components:
             doesn't allow shared person accounts (WorkspaceSettings.shared_person_accounts): its calls and watch
             deliveries are refused with person_token_shared until it is made the person's own connection, its token is
             replaced by a bot's, or the setting allows it. Absent otherwise.
+        no_access:
+          type: boolean
+          description: >-
+            On GET and list - the caller sees this connection as an owner, admin or auditor and can't use it: it is another
+            person's, or shared with members who don't include them. Absent otherwise.
         app_client_id: { type: string }
         preset_hint: { type: string }
         local_enable_command: { type: string }

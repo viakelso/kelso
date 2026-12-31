@@ -478,7 +478,7 @@ These need the owner's own touch on their own page. Everything else on the
 may be proposed and confirmed with one touch, or applied in setup mode: the owner's touch over the diff, or over the
 mode, is the person deciding. **The two-person rule holds in setup mode too**: a change that needs a second owner or admin
 is held for them, and the rest goes on. The mode's log shows it as not applied, with the approval. Once approved it is made
-outside the mode, so Undo all doesn't cover it.
+outside the mode, so Undo all doesn't cover it, and a set with such a change is never shown as undone.
 
 ## Approving in bulk
 

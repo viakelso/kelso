@@ -36,6 +36,9 @@ const (
 type stepUpRoute struct {
 	Summary string   `yaml:"summary"`
 	Fields  []string `yaml:"fields"`
+	// Numbered names the fields that list positions from 0. A person reads those lists numbered from 1, so the details show
+	// that number too: without it the numbers to confirm wouldn't be the ones the person chose.
+	Numbered []string `yaml:"numbered"`
 	// Opaque names the top-level body properties that carry protocol values (a digest, a challenge, a sealed blob):
 	// the statement names them rather than spelling them out (opaqueShown); the hash binds them whole. Unlike a
 	// write-only value they aren't secret: the request as sent carries them.
@@ -96,6 +99,11 @@ func parseStepUpRoutes(spec []byte) (map[string]stepUpRoute, error) {
 					if overlaps(strings.Split(f, "."), p) {
 						return nil, fmt.Errorf("authn: openapi: %s: x-kelso-step-up shows the write-only field %s", key, f)
 					}
+				}
+			}
+			for _, n := range r.Numbered {
+				if !slices.Contains(r.Fields, n) {
+					return nil, fmt.Errorf("authn: openapi: %s: x-kelso-step-up numbered %s isn't a summary field", key, n)
 				}
 			}
 			// An opaque value is one the route takes, and isn't shown in the summary.
@@ -228,7 +236,12 @@ func describe(req core.StepUpRequest) (string, []string, error) {
 				}
 				shown = append(shown, f+": "+strconv.Itoa(len(items))+", listed below")
 				for _, it := range items {
-					lines = append(lines, f+": "+plainJSON(it))
+					s := plainJSON(it)
+					var pos int
+					if slices.Contains(r.Numbered, f) && json.Unmarshal(it, &pos) == nil {
+						s = fmt.Sprintf("number %d (%s in the request, which counts from 0)", pos+1, s)
+					}
+					lines = append(lines, f+": "+s)
 				}
 				continue
 			}

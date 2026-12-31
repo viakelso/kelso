@@ -204,7 +204,7 @@ func TestUsableConnectionsAreTheVisibleOnes(t *testing.T) {
 	for _, u := range []core.UserID{e.owner, bob, carol, dave, left, core.UserID(ids.New(ids.PrefixUser))} {
 		var rows []store.ListUsableConnectionsRow
 		if err := e.st.WithWorkspace(ctx, e.wsp, func(q *store.Queries) (err error) {
-			rows, err = q.ListUsableConnections(ctx, string(e.wsp), nil, string(u))
+			rows, err = q.ListUsableConnections(ctx, string(e.wsp), false, nil, string(u))
 			return err
 		}); err != nil {
 			t.Fatal(err)

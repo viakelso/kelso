@@ -445,3 +445,27 @@ test("who may use a shared connection: narrowing needs no step-up, widening does
     { everyone: false, users: ["usr_dddddddddddddddddddddddddd", ada] },
   ]);
 });
+
+test("a connection shared with others is marked for an owner, not offered to their agents, and hidden from a member", async ({ signedIn: page }) => {
+  await team(page, { onlyBobs: github });
+  await go(page, "/connections");
+  await expect(page.getByTestId(`connection-${github}`).getByTestId("no-access-badge")).toHaveText("Not yours to use");
+  await expect(page.getByTestId("no-access-badge")).toHaveCount(1);
+  await go(page, `/connections/${github}`);
+  await expect(page.getByTestId("no-access")).toContainText("You and your agents can't use it");
+  await axe(page, "a connection the viewer can't use");
+  await go(page, "/connect");
+  await expect(page.getByLabel("Agent name")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "team-slack", exact: true })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "work-github", exact: true })).toHaveCount(0);
+  // Bob, who is on its list, sees it without the mark; with nobody but the owner on it, he doesn't see it.
+  await team(page, { viewer: "member" });
+  await go(page, "/connections");
+  await expect(page.getByTestId(`connection-${github}`)).toBeVisible();
+  await expect(page.getByTestId("no-access-badge")).toHaveCount(0);
+  await team(page, { onlyOwners: github });
+  await go(page, "/devices");
+  await go(page, "/connections");
+  await expect(page.getByTestId("connection-con_slackslackslackslackslack")).toBeVisible();
+  await expect(page.getByTestId(`connection-${github}`)).toHaveCount(0);
+});

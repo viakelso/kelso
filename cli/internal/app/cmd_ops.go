@@ -221,7 +221,7 @@ func (inv *invocation) catalogCache(res *resolve.Resolved) *catalogcache.Cache {
 			if err := check(r, err, http.StatusOK); err != nil {
 				return nil, err
 			}
-			return r.JSON200.Items, nil
+			return slices.DeleteFunc(r.JSON200.Items, func(c api.Connection) bool { return c.NoAccess != nil && *c.NoAccess }), nil
 		},
 	}
 	return inv.cache

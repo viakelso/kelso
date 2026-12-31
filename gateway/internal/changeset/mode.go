@@ -444,6 +444,10 @@ func (s *Service) FinishModeItem(ctx context.Context, wsp core.WorkspaceID, m Mo
 const UnfinishedLog = "this change may have been made, but its log wasn't completed, so Undo all doesn't cover it: " +
 	"check it and undo it by hand"
 
+// HeldPrefix begins the problem detail of a change that the two-person rule held; the approval's id follows. Approved, it is
+// made outside the set, which doesn't learn of it.
+const HeldPrefix = "held for approval "
+
 // DropModeItem removes a logged change that failed: it made nothing.
 func (s *Service) DropModeItem(ctx context.Context, wsp core.WorkspaceID, m Mode, idx int) error {
 	return s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
@@ -456,7 +460,8 @@ func (s *Service) DropModeItem(ctx context.Context, wsp core.WorkspaceID, m Mode
 
 // FinishUndo records Undo all's end: undone are the items it undid. The set is shown undone only when, with it locked,
 // no item is still applied (a manual undo, one not asked for, or a setup-mode change that finished after the undo
-// looked at the set), pending, or unfinished (UnfinishedLog: it may have been made, and the person undoes it by hand).
+// looked at the set), pending, unfinished (UnfinishedLog: it may have been made, and the person undoes it by hand), or held
+// (HeldPrefix: it may be approved and in force).
 func (s *Service) FinishUndo(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID, undone []int) error {
 	return s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		v, err := s.load(ctx, q, wsp, id, true)
@@ -465,7 +470,7 @@ func (s *Service) FinishUndo(ctx context.Context, wsp core.WorkspaceID, id strin
 		}
 		status := StatusUndone
 		for _, it := range v.Items {
-			if it.Status == ItemApplied || it.Status == ItemPending || it.ProblemDetail == UnfinishedLog {
+			if it.Status == ItemApplied || it.Status == ItemPending || it.ProblemDetail == UnfinishedLog || strings.HasPrefix(it.ProblemDetail, HeldPrefix) {
 				status = ""
 			}
 		}

@@ -335,6 +335,11 @@ This will be the first public release. **There is no upgrade path from an instal
   authorize it again.
 - An app's consent page offers only connections the person can use: a shared one with members is left out for everybody
   else.
+- **A shared connection with members is hidden from everybody else**, their agents and apps too: it isn't listed, and by
+  its id or name it answers `not_found`. Until now its name was shown, and only using it was refused. Owners and admins still
+  see every connection and auditors every shared one; those they can't use are marked (`no_access` in the API). Their
+  agents and apps find only what the person may use, except an agent that may propose changes. Somebody who is only an
+  auditor can now list connections (`audit:read`).
 - A person can keep a sign-in, a connected app or an agent that would end for lack of use: `kelso devices keep`, once or with
   `--until-ended`, for example for an agent that works rarely, or the same on the Devices and Apps pages. The lists of devices and
   connected apps say in `access` when each ends. Whoever keeps an agent or an app until they

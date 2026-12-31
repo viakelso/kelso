@@ -6202,9 +6202,12 @@ type Connection struct {
 	ManagementMode *BrokerManagementMode `json:"management_mode,omitempty"`
 
 	// McpSignInSlot The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"), and the connection has that slot: signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. Absent otherwise.
-	McpSignInSlot *string          `json:"mcp_sign_in_slot,omitempty"`
-	Origin        ConnectionOrigin `json:"origin"`
-	Owner         *string          `json:"owner,omitempty"`
+	McpSignInSlot *string `json:"mcp_sign_in_slot,omitempty"`
+
+	// NoAccess On GET and list - the caller sees this connection as an owner, admin or auditor and can't use it: it is another person's, or shared with members who don't include them. Absent otherwise.
+	NoAccess *bool            `json:"no_access,omitempty"`
+	Origin   ConnectionOrigin `json:"origin"`
+	Owner    *string          `json:"owner,omitempty"`
 
 	// OwnerName Chat actors, display-escaped - the owner's display name (or handle), on GET and list, so a viewer who isn't the owner reads whose account a person's connection acts as ("acts as Alex") instead of "you".
 	OwnerName *string `json:"owner_name,omitempty"`
