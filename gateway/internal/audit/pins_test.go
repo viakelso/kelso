@@ -347,9 +347,10 @@ func TestFinishMovesAnOlderPin(t *testing.T) {
 	if _, err := e.log.Sequence(ctx, e.wsp); err != nil {
 		t.Fatal(err)
 	}
+	signed := e.signAs(t, 5, tlog.Hash{7}) // opens a transaction of its own
 	if err := e.st.WithWorkspace(ctx, e.wsp, func(q *store.Queries) error {
 		_, err := q.InsertAuditCheckpoint(ctx, store.InsertAuditCheckpointParams{WorkspaceID: string(e.wsp), ID: ids.New(ids.PrefixCheckpoint),
-			TreeSize: 5, RootHash: make([]byte, 32), SignedNote: e.signAs(t, 5, tlog.Hash{7}), CreatedAt: time.Now()})
+			TreeSize: 5, RootHash: make([]byte, 32), SignedNote: signed, CreatedAt: time.Now()})
 		return err
 	}); err != nil {
 		t.Fatal(err)
