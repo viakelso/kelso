@@ -308,14 +308,17 @@ func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.Ca
 		}
 		defer release()
 	}
-	open := false
+	var open, result bool // of the preparation that went out, the last one
 	res, err := pipeline.AnswerWait(ctx, sess.s.cfg.Approvals, sess.s.cfg.Results, sess.p, id, timeout,
 		func(ctx context.Context, w pipeline.Waited) (*mcp.CallToolResult, error) {
-			open = !approvals.Terminal(w.Approval.Status)
+			open, result = !approvals.Terminal(w.Approval.Status), w.HasResult
 			return sess.as(w.Principal).waited(ctx, w), nil
 		})
 	if err != nil {
 		return sess.errorResult(ctx, err)
+	}
+	if result && sess.s.cfg.Used != nil {
+		sess.s.cfg.Used(ctx, sess.p)
 	}
 	if open && hold > 0 {
 		// Answered at once, a client that repeats the call would spin until the token is over. By the time it gets this

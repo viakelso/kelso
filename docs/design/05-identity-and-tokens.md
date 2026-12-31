@@ -675,7 +675,7 @@ Work counts for the access it was done under, once:
 
 **Not use:** a renewal, an exchange, a refused request, a read of events that is refused, a failed delivery, a failed or
 repeated decision, a change that changed nothing, a dry run, `GET /v1/me`, the state of connections, lists without such
-content, waiting for an approval, and an open MCP `subscriptions/listen` stream. Clients do these on a timer, with
+content, waiting for an approval that has no result yet, and an open MCP `subscriptions/listen` stream. Clients do these on a timer, with
 nothing behind them.
 
 One function records use. One table names every route and every background job and says whether it counts, and a test
@@ -683,10 +683,13 @@ fails for one that is missing.
 
 **Built:** all of this. Each token family names the access its work counts for, from when it is made, so a request needs
 no further look at the chain. The check of a request says whether a use is due, and only then is one written: about once
-a day for each access. A call counts when its first request may leave. An internal operation that a person has to approve
+a day for each access. A call counts when kelso signs its first order to a broker: nothing reaches a service without one, so
+no kind of call can be left out. An internal operation that a person has to approve
 counts when it runs, not when it is asked for. A setting that is saved again as it was isn't told apart from a change: a
 person does that, and no client on a timer. kelso delivers events only to readers so far, so no delivery counts yet. Until
-there are limits the lag is one day. **Not built yet:** the end itself, the limits and the notice.
+there are limits the lag is one day. A use whose record fails holds up no request: the gateway keeps it in memory and writes it with the next round of its
+background work. If the gateway ends before that, the use is lost. That matters only for an access that is used less often
+than its limit without use, about once in 30 days: every other one is used again in time. **Not built yet:** the end itself, the limits and the notice.
 
 ### The clock
 

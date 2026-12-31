@@ -61,19 +61,23 @@ WHERE workspace_id = @workspace_id AND id = @id AND revoked_at IS NULL
   AND (not_after IS NULL OR not_after > clock_timestamp())
   AND clock_timestamp() > last_used_at + make_interval(secs => least(use_lag_s, 86400));
 
--- name: AccessesOfActiveWatches :many
--- The accesses for which a round of their watches is a use to be recorded now. A watch whose source no broker works on
--- does nothing, and that of an agent lent by a sign-in counts for nobody (counts_for).
-SELECT DISTINCT a.id
-FROM watches w
-JOIN sources s ON s.workspace_id = w.workspace_id AND s.id = w.source_id
-JOIN token_families f ON f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
-JOIN token_families a ON a.workspace_id = f.workspace_id AND a.id = f.counts_for
-WHERE w.workspace_id = @workspace_id AND w.status = 'active'
-  AND s.status IN ('active', 'degraded') AND s.exp > clock_timestamp()
-  AND f.revoked_at IS NULL AND a.revoked_at IS NULL
-  AND clock_timestamp() > a.last_used_at + make_interval(secs => least(a.use_lag_s, 86400))
-ORDER BY a.id;
+-- name: RecordUseByWatches :exec
+-- RecordAccessUse for every access that a round of its watches uses now. A watch whose source no broker works on does
+-- nothing, and that of an agent lent by a sign-in counts for nobody (counts_for). A row that somebody holds is left to the
+-- next round: waiting for each could take longer than the round has.
+UPDATE token_families t SET last_used_at = clock_timestamp(), use_lag_s = 86400
+WHERE t.workspace_id = @workspace_id AND t.id IN (
+  SELECT a.id FROM token_families a
+  WHERE a.workspace_id = @workspace_id AND a.revoked_at IS NULL AND (a.not_after IS NULL OR a.not_after > clock_timestamp())
+    AND clock_timestamp() > a.last_used_at + make_interval(secs => least(a.use_lag_s, 86400))
+    AND a.id IN (
+      SELECT f.counts_for
+      FROM watches w
+      JOIN sources s ON s.workspace_id = w.workspace_id AND s.id = w.source_id
+      JOIN token_families f ON f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
+      WHERE w.workspace_id = @workspace_id AND w.status = 'active' AND f.revoked_at IS NULL
+        AND s.status IN ('active', 'degraded') AND s.exp > clock_timestamp())
+  FOR NO KEY UPDATE SKIP LOCKED);
 
 -- name: SlideTokenFamily :exec
 -- Moves the idle expiry of a family on refresh; the caller caps it at not_after.

@@ -9,6 +9,7 @@ package accessuse
 import (
 	"context"
 	"strings"
+	"sync"
 	"sync/atomic"
 )
 
@@ -34,7 +35,7 @@ var Routes = kinds(map[Kind][]string{
 		StepUpOptions GetStepUp GetStepUpHandOff CompleteStepUpHandOff DenyStepUpHandOff GetConnectionConfirmation
 		ListCLIDownloads GetMe ListPasskeys AddPasskeyOptions ListSignedInDevices GetNotificationSettings
 		GetDeviceAuthorization StartRemoteSignIn DescribeAuthorization ListTokenFamilies ListAgents GetSession
-		GetCatalog ListConnectors ListConnections GetConnection RequestContentRelease WaitApproval CheckApprovalReturn
+		GetCatalog ListConnectors ListConnections GetConnection RequestContentRelease CheckApprovalReturn
 		ListPolicyVersions CheckPolicy DraftPolicyRule PolicyCoverage GetActivePolicy GetPolicyVersion GetPermissions
 		PreviewPermissions ListChangeSets GetChangeSet GetSetupMode ExplainPolicy TestPolicy
 		PrepareConnectionConfirmation OpenConnectionConfirmationHandOff GetConnectionConfirmationHandOff
@@ -71,14 +72,14 @@ var Routes = kinds(map[Kind][]string{
 		RevokeInvite PutConnectionMembers PutPersonalPolicy`},
 
 	Told: {
-		// A call counts when its first request leaves (callstart.Config.Used), and when the result of an earlier one is
+		// A call counts when kelso signs its first order to a broker (WhenSigned), and when the result of an earlier one is
 		// handed out.
 		`CallOp CallHTTP CallGraphQL ListMCPTools CallMCPTool CallOpAny`,
 		// They answer without an error also when they changed nothing.
 		`RevokeTokenFamily CloseSession UpdateWatch PauseWatch ResumeWatch UpdateSubscription AckSubscription`,
-		// A list or a key may have nothing to hand out; a stream counts when it opens and at each check; a file, once its
+		// A wait hands out the result of a call or nothing, and a list or a key may have nothing either; a stream counts when it opens and at each check; a file, once its
 		// bytes are on their way.
-		`GetIdempotencyKey ListApprovals StreamSubscription FetchFile`,
+		`WaitApproval GetIdempotencyKey ListApprovals StreamSubscription FetchFile`,
 		// Not built yet (37). Some of them change nothing when repeated, so each has to say.
 		`
 		CreateManagedWorkspace UpdateManagedWorkspace DeleteManagedWorkspace SuspendManagedWorkspace
@@ -87,10 +88,11 @@ var Routes = kinds(map[Kind][]string{
 })
 
 // MCPTools has kelso's own tools at /mcp. Any other tool is an operation: a call, as on the API. Of the methods beside
-// tools/call only resources/read counts, once it hands out a file (mcpserver.Config.Used).
+// tools/call only resources/read counts, once it hands out a file. What isn't a call says so to mcpserver.Config.Used.
 var MCPTools = kinds(map[Kind][]string{
-	Never: {`kelso_ops_search kelso_op_describe kelso_approval_wait kelso_content_release kelso_session_info`},
-	Told:  {`kelso_op_read kelso_op_write kelso_op_critical kelso_http kelso_graphql kelso_mcp_tools kelso_mcp_call`},
+	Never: {`kelso_ops_search kelso_op_describe kelso_content_release kelso_session_info`},
+	Told: {`kelso_op_read kelso_op_write kelso_op_critical kelso_http kelso_graphql kelso_mcp_tools kelso_mcp_call
+		kelso_approval_wait`},
 })
 
 // Jobs has every background job, by its name.
@@ -120,6 +122,21 @@ func kinds(m map[Kind][]string) map[string]Kind {
 }
 
 type key struct{}
+
+type signedKey struct{}
+
+// WhenSigned has f told once, when the first order to a broker is signed under ctx (Signed).
+func WhenSigned(ctx context.Context, f func(context.Context)) context.Context {
+	var once sync.Once
+	return context.WithValue(ctx, signedKey{}, func(ctx context.Context) { once.Do(func() { f(ctx) }) })
+}
+
+// Signed says that an order to a broker was signed under ctx.
+func Signed(ctx context.Context) {
+	if f, ok := ctx.Value(signedKey{}).(func(context.Context)); ok {
+		f(ctx)
+	}
+}
 
 // With gives a request a mark that Count sets, and returns what tells whether it is set.
 func With(ctx context.Context) (context.Context, func() bool) {

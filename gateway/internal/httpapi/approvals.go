@@ -519,9 +519,17 @@ func (s *Server) WaitApproval(ctx context.Context, req gen.WaitApprovalRequestOb
 		timeout = min(time.Duration(*t)*time.Second, MaxWait)
 	}
 	id := core.ApprovalID(req.Approval)
-	out, err := pipeline.AnswerWait(ctx, s.cfg.Approvals, s.cfg.Results, p, id, timeout, s.waited)
+	var result bool // of the preparation that went out, the last one
+	out, err := pipeline.AnswerWait(ctx, s.cfg.Approvals, s.cfg.Results, p, id, timeout,
+		func(ctx context.Context, w pipeline.Waited) (gen.ApprovalWait, error) {
+			result = w.HasResult
+			return s.waited(ctx, w)
+		})
 	if err != nil {
 		return nil, err
+	}
+	if result {
+		accessuse.Count(ctx)
 	}
 	return gen.WaitApproval200JSONResponse(out), nil
 }

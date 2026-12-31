@@ -1,4 +1,7 @@
 -- +goose Up
+-- Both at once and in the order of a renewal: else one that runs now could end in a deadlock with this.
+LOCK TABLE refresh_tokens, token_families IN ACCESS EXCLUSIVE MODE;
+
 -- When an access was last used (05 The clock). An access is a root token family that can be renewed; every other family
 -- names the access that its work counts for.
 --   counts_for    the access whose last use the work done with this family moves (05 Whose use it is): the root itself, and

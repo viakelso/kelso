@@ -11,41 +11,6 @@ import (
 	"time"
 )
 
-const accessesOfActiveWatches = `-- name: AccessesOfActiveWatches :many
-SELECT DISTINCT a.id
-FROM watches w
-JOIN sources s ON s.workspace_id = w.workspace_id AND s.id = w.source_id
-JOIN token_families f ON f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
-JOIN token_families a ON a.workspace_id = f.workspace_id AND a.id = f.counts_for
-WHERE w.workspace_id = $1 AND w.status = 'active'
-  AND s.status IN ('active', 'degraded') AND s.exp > clock_timestamp()
-  AND f.revoked_at IS NULL AND a.revoked_at IS NULL
-  AND clock_timestamp() > a.last_used_at + make_interval(secs => least(a.use_lag_s, 86400))
-ORDER BY a.id
-`
-
-// The accesses for which a round of their watches is a use to be recorded now. A watch whose source no broker works on
-// does nothing, and that of an agent lent by a sign-in counts for nobody (counts_for).
-func (q *Queries) AccessesOfActiveWatches(ctx context.Context, workspaceID string) ([]string, error) {
-	rows, err := q.db.Query(ctx, accessesOfActiveWatches, workspaceID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const closeWorkSession = `-- name: CloseWorkSession :one
 UPDATE work_sessions SET closed_at = $1
 WHERE workspace_id = $2 AND id = $3 AND closed_at IS NULL
@@ -1719,6 +1684,30 @@ func (q *Queries) RecordAccessUse(ctx context.Context, workspaceID string, iD st
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const recordUseByWatches = `-- name: RecordUseByWatches :exec
+UPDATE token_families t SET last_used_at = clock_timestamp(), use_lag_s = 86400
+WHERE t.workspace_id = $1 AND t.id IN (
+  SELECT a.id FROM token_families a
+  WHERE a.workspace_id = $1 AND a.revoked_at IS NULL AND (a.not_after IS NULL OR a.not_after > clock_timestamp())
+    AND clock_timestamp() > a.last_used_at + make_interval(secs => least(a.use_lag_s, 86400))
+    AND a.id IN (
+      SELECT f.counts_for
+      FROM watches w
+      JOIN sources s ON s.workspace_id = w.workspace_id AND s.id = w.source_id
+      JOIN token_families f ON f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
+      WHERE w.workspace_id = $1 AND w.status = 'active' AND f.revoked_at IS NULL
+        AND s.status IN ('active', 'degraded') AND s.exp > clock_timestamp())
+  FOR NO KEY UPDATE SKIP LOCKED)
+`
+
+// RecordAccessUse for every access that a round of its watches uses now. A watch whose source no broker works on does
+// nothing, and that of an agent lent by a sign-in counts for nobody (counts_for). A row that somebody holds is left to the
+// next round: waiting for each could take longer than the round has.
+func (q *Queries) RecordUseByWatches(ctx context.Context, workspaceID string) error {
+	_, err := q.db.Exec(ctx, recordUseByWatches, workspaceID)
+	return err
 }
 
 const revokeAgent = `-- name: RevokeAgent :execrows

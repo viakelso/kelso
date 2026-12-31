@@ -37,6 +37,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/accessuse"
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/callstart"
@@ -153,8 +154,8 @@ type Config struct {
 	// InternalOps runs approved kelso.* ops inside the gateway (core.InternalOp); an approved kelso.* op without an
 	// entry fails closed.
 	InternalOps core.InternalOps
-	// Used is told when such an op ran, with who asked for it: it counts as use of their access (05 Whose use it is). Other
-	// calls count when their request leaves (callstart.Config.Used). Optional.
+	// Used is told of each call that counts as use of its caller's access (05 Whose use it is), with who asked: when its
+	// first order to a broker is signed, and when an internal op ran. Optional.
 	Used     func(ctx context.Context, p core.Principal)
 	Outbound OutboundChecker
 	Emitter  Emitter
@@ -820,6 +821,14 @@ func (r *run) filterConnection(ctx context.Context) (screen.Connection, error) {
 	return r.p.filterConnection(ctx, r.pr, r.def)
 }
 
+// using has the run counted as use of its caller's access when its first order is signed.
+func (r *run) using(ctx context.Context) context.Context {
+	if r.p.cfg.Used == nil {
+		return ctx
+	}
+	return accessuse.WhenSigned(ctx, func(ctx context.Context) { r.p.cfg.Used(ctx, r.pr) })
+}
+
 // execute runs steps 7 to 12 of an allowed call.
 func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, error) {
 	p := r.p
@@ -833,7 +842,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		rr.Retract = func() error { return r.retract(ctx) }
 	}
 	defer r.recordStart(&rr)()
-	res, err := p.cfg.Runtime.Run(ctx, rr)
+	res, err := p.cfg.Runtime.Run(r.using(ctx), rr)
 	res.File = auditedFile(res.File, "") // until the screening says what is delivered
 	if err != nil {
 		return CallResponse{}, r.refuseAfterSend(ctx, err, res)

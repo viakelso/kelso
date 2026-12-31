@@ -760,7 +760,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if g.idem, err = idempotency.New(st.WithWorkspace, clock, f.idempotencyRetention); err != nil {
 		return err
 	}
-	if g.starts, err = callstart.New(callstart.Config{Store: st, Lease: g.lease, Audit: alog, Approvals: apr, Keys: g.idem, Clock: clock, Log: log, Used: tok.Used}); err != nil {
+	if g.starts, err = callstart.New(callstart.Config{Store: st, Lease: g.lease, Audit: alog, Approvals: apr, Keys: g.idem, Clock: clock, Log: log}); err != nil {
 		return err
 	}
 	pl, err := pipeline.New(pipeline.Config{Catalog: cat, Used: tok.Used, Runtime: tg.Runtime(rt), Planner: rt, Policy: tg.Policy(engine), Approvals: apr,

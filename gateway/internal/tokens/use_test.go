@@ -1,41 +1,23 @@
 package tokens_test
 
 import (
-	"io/fs"
-	"strings"
 	"testing"
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/core"
-	"viakelso.com/kelso/gateway/internal/core/ids"
-	"viakelso.com/kelso/gateway/internal/store/migrations"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 )
-
-// exec runs a statement in the workspace's tables as the owner of the database.
-func (e *env) exec(sql string, args ...any) {
-	e.t.Helper()
-	if _, err := e.db.Admin.Exec(e.ctx, sql, args...); err != nil {
-		e.t.Fatal(err)
-	}
-}
 
 // usedBefore moves an access's last use that far back, recorded with a lag of so many seconds.
 func (e *env) usedBefore(access core.FamilyID, ago time.Duration, lag int) {
 	e.t.Helper()
-	e.exec(`UPDATE token_families SET last_used_at = clock_timestamp() - make_interval(secs => $2), use_lag_s = $3 WHERE id = $1`,
-		string(access), ago.Seconds(), lag)
+	storetest.SetLastUse(e.t, e.db, string(access), ago, lag)
 }
 
-// lastUse is how long ago the access was last used, and the lag it was recorded with.
 func (e *env) lastUse(access core.FamilyID) (ago time.Duration, lag int) {
 	e.t.Helper()
-	var s float64
-	if err := e.db.Admin.QueryRow(e.ctx, `SELECT extract(epoch FROM clock_timestamp() - last_used_at)::float8, use_lag_s
-		FROM token_families WHERE id = $1`, string(access)).Scan(&s, &lag); err != nil {
-		e.t.Fatal(err)
-	}
-	return time.Duration(s * float64(time.Second)), lag
+	return storetest.LastUse(e.t, e.db, string(access))
 }
 
 const (
@@ -69,11 +51,7 @@ func TestWhoseUse(t *testing.T) {
 
 	// An app's access is the same but for its app_id, and the family of its agent the same as a lent one but for its parent.
 	_, _, app := e.device(allScope)
-	e.exec(`UPDATE token_families SET app_id = 'app_x' WHERE id = $1`, string(app.Family))
-	apps := core.FamilyID(ids.New(ids.PrefixFamily))
-	e.exec(`INSERT INTO token_families (workspace_id, id, principal_id, parent_family_id, root_principal_id, level, depth, expires_at)
-		SELECT workspace_id, $1, principal_id, $2, root_principal_id, level, depth, expires_at FROM token_families WHERE id = $3`,
-		string(apps), string(app.Family), string(lent.Family))
+	apps := core.FamilyID(storetest.MakeFamilyOfApp(t, e.db, string(app.Family), string(lent.Family)))
 	want[app.Family], want[apps] = app.Family, app.Family
 
 	own, ok := e.agent(e.web(e.owner), "own-login")
@@ -99,12 +77,7 @@ func TestWhoseUse(t *testing.T) {
 	check := func(when string) {
 		t.Helper()
 		for fam, access := range want {
-			var got string
-			var used, root bool
-			if err := e.db.Admin.QueryRow(e.ctx, `SELECT coalesce(counts_for, ''), last_used_at IS NOT NULL, parent_family_id IS NULL
-				FROM token_families WHERE id = $1`, string(fam)).Scan(&got, &used, &root); err != nil {
-				t.Fatal(err)
-			}
+			got, used, root := storetest.CountsFor(t, e.db, string(fam))
 			if got != string(access) || used != (root && access != "") {
 				t.Errorf("%s: %s counts for %q, want %q; has a last use: %v", when, fam, got, access, used)
 			}
@@ -112,20 +85,7 @@ func TestWhoseUse(t *testing.T) {
 	}
 	check("made now")
 
-	src, err := fs.ReadFile(migrations.FS, "0027_access_last_use.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, fill, _ := strings.Cut(string(src), "-- The families from before")
-	fill, _, ok2 := strings.Cut(fill, "-- +goose Down")
-	if !ok2 {
-		t.Fatal("the migration has no part for the families from before")
-	}
-	e.exec(`UPDATE token_families SET counts_for = NULL, last_used_at = NULL, use_lag_s = NULL,
-		created_at = clock_timestamp() - interval '20 days'`)
-	e.exec(`UPDATE refresh_tokens SET created_at = clock_timestamp() - CASE family_id WHEN $1 THEN interval '3 days'
-		WHEN $2 THEN interval '1 day' ELSE interval '10 days' END`, string(mcp.Family), string(lent.Family))
-	e.exec("--" + fill)
+	storetest.UseFromBefore(t, e.db, map[string]time.Duration{string(mcp.Family): 3 * day, string(lent.Family): day})
 	check("made before")
 	// The newest renewal under the access, but none of the agent it lent.
 	if ago, lag := e.lastUse(p.Family); ago.Round(time.Hour) != 3*day || lag != daySec {
@@ -190,30 +150,11 @@ func TestAnEndedAccessRecordsNoUse(t *testing.T) {
 	_, _, p := e.device(allScope)
 	p.UseDue = true
 	e.usedBefore(p.Access, 5*day, daySec)
-	tx, err := e.db.Admin.Begin(e.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(e.ctx) }()
-	if _, err := tx.Exec(e.ctx, `UPDATE token_families SET revoked_at = now() WHERE id = $1`, string(p.Access)); err != nil {
-		t.Fatal(err)
-	}
+	release, waited := storetest.HoldFamily(t, e.db, string(p.Access))
 	done := make(chan struct{})
 	go func() { defer close(done); e.svc.Used(e.ctx, p) }()
-	for waits := false; !waits; time.Sleep(5 * time.Millisecond) {
-		select {
-		case <-done:
-			t.Fatal("a use didn't wait for the end")
-		default:
-		}
-		if err := e.db.Admin.QueryRow(e.ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waits); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tx.Commit(e.ctx); err != nil {
-		t.Fatal(err)
-	}
+	waited()
+	release(true)
 	<-done
 	if ago, _ := e.lastUse(p.Access); ago < 5*day {
 		t.Error("recorded after it was revoked")
@@ -222,7 +163,7 @@ func TestAnEndedAccessRecordsNoUse(t *testing.T) {
 	_, _, q := e.device(allScope)
 	q.UseDue = true
 	e.usedBefore(q.Access, 5*day, daySec)
-	e.exec(`UPDATE token_families SET not_after = clock_timestamp() - interval '1 second' WHERE id = $1`, string(q.Access))
+	storetest.EndFamilyAt(t, e.db, string(q.Access), -time.Second)
 	e.svc.Used(e.ctx, q)
 	if ago, _ := e.lastUse(q.Access); ago < 5*day {
 		t.Error("recorded after its chosen end")
@@ -242,28 +183,10 @@ func TestAWatchKeepsItsAccessInUse(t *testing.T) {
 	a, ak := e.agent(lp, "lent")
 	lent := e.mustVerify(e.mustExchange(lender.AccessToken, a, ak, exch{scope: "ops:read"}).AccessToken, ak)
 
-	e.exec(`INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, 'bgr_a', 'a')`, w)
-	e.exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin)
-		VALUES ($1, 'con_a', 'a', 'github', 1, 'bgr_a', 'active', 'tunnel')`, w)
-	e.exec(`INSERT INTO subscriptions (workspace_id, id, root_principal_id, client, key_wdek, key_kref) VALUES ($1, 'sub_a', $2, 'c', '\x00', 'k')`,
-		w, string(e.owner))
-	for id, s := range map[string]struct{ status, exp string }{"src_a": {"active", "1 hour"}, "src_failing": {"failing", "1 hour"},
-		"src_over": {"active", "-1 hour"}} {
-		e.exec(`INSERT INTO sources (workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status)
-			VALUES ($1, $2, 'con_a', 'k', '\x00', convert_to($2, 'UTF8'), $3, 60, 60, 60, clock_timestamp() + $4::text::interval, $5)`,
-			w, id, string(e.owner), s.exp, s.status)
-	}
+	storetest.WatchSources(t, e.db, w, string(e.owner))
 	watch := func(by core.Principal, source, status string) {
 		t.Helper()
-		var why *string
-		if status == "paused" {
-			s := "user"
-			why = &s
-		}
-		e.exec(`INSERT INTO watches (workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, cap_s,
-			owner_principal_id, chain, root_principal_id, client, principal, status, paused_reason)
-			VALUES ($1, $2, 'con_a', 'k', '{}', '{e}', 'sub_a', $3, 60, $4, ARRAY[$4], $4, 'c', jsonb_build_object('family', $5::text), $6, $7)`,
-			w, ids.New(ids.PrefixWatch), source, string(e.owner), string(by.Family), status, why)
+		storetest.AddWatch(t, e.db, w, string(e.owner), string(by.Family), source, status == "paused")
 	}
 	watch(p, "src_a", "active")
 	watch(same, "src_a", "active")
@@ -275,12 +198,59 @@ func TestAWatchKeepsItsAccessInUse(t *testing.T) {
 	for _, x := range all {
 		e.usedBefore(x.Access, 5*day, daySec)
 	}
-	if err := e.svc.UsedByWatches(e.ctx, e.wsp); err != nil {
+	if err := e.svc.RecordUses(e.ctx, e.wsp); err != nil {
 		t.Fatal(err)
 	}
 	for i, used := range []bool{true, true, false, false, false} {
 		if ago, _ := e.lastUse(all[i].Access); (ago < time.Hour) != used {
 			t.Errorf("access %d: last used %s ago, want used %v", i, ago, used)
 		}
+	}
+}
+
+// A use that couldn't be recorded is recorded by a later round: it may have been the access's last for long, and the access
+// would end too early. Nobody else's round takes it, and a row somebody holds doesn't stop those of the watches.
+func TestAMissedUseIsRecordedLater(t *testing.T) {
+	e := setup(t)
+	_, _, p := e.device(allScope)
+	_, _, held := e.device(allScope)
+	_, _, watching := e.device(allScope)
+	storetest.WatchSources(t, e.db, string(e.wsp), string(e.owner))
+	for _, x := range []core.Principal{p, held, watching} {
+		e.usedBefore(x.Access, 5*day, daySec)
+	}
+	for _, x := range []core.Principal{held, watching} {
+		storetest.AddWatch(t, e.db, string(e.wsp), string(e.owner), string(x.Family), "src_a", false)
+	}
+	p.UseDue = true
+	release, _ := storetest.HoldFamily(t, e.db, string(p.Access))
+	releaseHeld, _ := storetest.HoldFamily(t, e.db, string(held.Access))
+	e.svc.Used(e.ctx, p)
+	if ago, _ := e.lastUse(p.Access); ago < 5*day {
+		t.Fatal("recorded while its row was held")
+	}
+	if err := e.svc.RecordUses(e.ctx, e.wsp); err == nil {
+		t.Error("a round that couldn't record a missed use succeeded, so nothing repeats it")
+	}
+	if ago, _ := e.lastUse(watching.Access); ago > time.Hour {
+		t.Errorf("the round of a watch was not recorded beside a held one: %s ago", ago)
+	}
+	release(false)
+	releaseHeld(false)
+	if err := e.svc.RecordUses(e.ctx, e.wsp); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []core.Principal{p, held} {
+		if ago, _ := e.lastUse(x.Access); ago > time.Hour {
+			t.Errorf("last used %s ago", ago)
+		}
+	}
+	// Once recorded it is done with: another round must not make it use again.
+	e.usedBefore(p.Access, 5*day, daySec)
+	if err := e.svc.RecordUses(e.ctx, e.wsp); err != nil {
+		t.Fatal(err)
+	}
+	if ago, _ := e.lastUse(p.Access); ago < 5*day {
+		t.Error("a missed use was recorded twice")
 	}
 }

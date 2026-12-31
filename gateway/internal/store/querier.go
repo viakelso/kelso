@@ -11,9 +11,6 @@ import (
 )
 
 type Querier interface {
-	// The accesses for which a round of their watches is a use to be recorded now. A watch whose source no broker works on
-	// does nothing, and that of an agent lent by a sign-in counts for nobody (counts_for).
-	AccessesOfActiveWatches(ctx context.Context, workspaceID string) ([]string, error)
 	// next → active; the caller retires the old active key first in the same transaction (one active per purpose).
 	ActivateWorkspaceKey(ctx context.Context, notBefore time.Time, workspaceID string, iD string) (int64, error)
 	// The connections a user may let an app use: the workspace's active shared connections and the user's own personal
@@ -1087,6 +1084,10 @@ type Querier interface {
 	// names the workspace (there is no VALUES form for arrays); a workspace row the transaction can't see writes
 	// nothing, so it touches one row per ref only when the write landed.
 	RecordReadTaints(ctx context.Context, arg RecordReadTaintsParams) (int64, error)
+	// RecordAccessUse for every access that a round of its watches uses now. A watch whose source no broker works on does
+	// nothing, and that of an agent lent by a sign-in counts for nobody (counts_for). A row that somebody holds is left to the
+	// next round: waiting for each could take longer than the round has.
+	RecordUseByWatches(ctx context.Context, workspaceID string) error
 	// A new code replaces every unused code of the same user.
 	RetireEnrolCodes(ctx context.Context, now time.Time, workspaceID string, userID string) (int64, error)
 	// Active → retiring: still usable to unwrap and verify, never to wrap or sign. retire_after NULL means "until

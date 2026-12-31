@@ -73,7 +73,7 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 				if err != nil {
 					return 0, err
 				}
-				if err := g.tokens.UsedByWatches(ctx, wsp); err != nil {
+				if err := g.tokens.RecordUses(ctx, wsp); err != nil {
 					return 0, err
 				}
 				due, err := g.nextDue(ctx, wsp, dues{"sources.failing_since": events.SourceFailingGrace, "token_families.not_after": 0})
