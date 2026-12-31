@@ -227,10 +227,22 @@ type Querier interface {
 	BrokerStateDigest(ctx context.Context, stateDigest []byte, now time.Time, workspaceID string, iD string) error
 	// The browser host of any connection, null for one of a broker.
 	BrowserConnectionHost(ctx context.Context, workspaceID string, iD string) ([]*string, error)
+	// A person compared the code: a pending host becomes active.
+	BrowserHostApprove(ctx context.Context, by string, now time.Time, workspaceID string, iD string) ([]BrowserHost, error)
+	// The host whose present key this is. An older key of a host that came back finds nothing.
+	BrowserHostByKey(ctx context.Context, workspaceID string, keyID string) ([]BrowserHost, error)
+	BrowserHostByName(ctx context.Context, workspaceID string, name string) ([]BrowserHost, error)
+	BrowserHostCertificateIssued(ctx context.Context, certNotAfter time.Time, workspaceID string, iD string) error
 	BrowserHostConnected(ctx context.Context, workspaceID string, iD string) (int64, error)
 	BrowserHostGet(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
+	BrowserHostInsert(ctx context.Context, arg BrowserHostInsertParams) (BrowserHost, error)
+	BrowserHostList(ctx context.Context, workspaceID string) ([]BrowserHost, error)
 	BrowserHostLock(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
+	// Pausing and resuming change nothing but whether the host is let in.
+	BrowserHostPause(ctx context.Context, pause bool, workspaceID string, iD string) ([]BrowserHost, error)
 	BrowserHostSetEvents(ctx context.Context, eventsStored int64, workspaceID string, iD string) error
+	// Its certificates and renewals are refused from now on. Its row and its profiles stay.
+	BrowserHostWithdraw(ctx context.Context, by string, now time.Time, workspaceID string, iD string) ([]BrowserHost, error)
 	BrowserProfileActivate(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
 	BrowserProfileAtProvider(ctx context.Context, workspaceID string, providerID string, providerProfile string) ([]string, error)
 	// The profile's connection, the status of its browser host or provider, and whether the workspace is being deleted.
@@ -787,6 +799,8 @@ type Querier interface {
 	GetWorkSession(ctx context.Context, workspaceID string, iD string) (WorkSession, error)
 	GetWorkspace(ctx context.Context, workspaceID string) (Workspace, error)
 	GetWorkspaceKeyVersion(ctx context.Context, workspaceID string, purpose string, version int32) (WorkspaceKey, error)
+	// A join token for a browser host (38 Enrolment).
+	HostJoinTokenInsert(ctx context.Context, arg HostJoinTokenInsertParams) error
 	// Records the outcome of the request that reserved the key; only once, and only for that request. expires_at is NULL
 	// while the outcome isn't final (a held call).
 	IdempotencyFinish(ctx context.Context, arg IdempotencyFinishParams) (int64, error)

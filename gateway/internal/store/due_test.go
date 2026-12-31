@@ -19,7 +19,7 @@ var pastTimes = strings.Fields(`created_at updated_at accepted_at active_at adde
 	last_sign_in last_test_at last_used_at left_at notified_at opened_at passkey_at person_since pruned_at queued_at released_at removed_at renewed_at
 	retired_at revoked_at rewrapped_at searched_at seen_at sent_at sequenced_at shredded_at signed_in_at signin_required_at started_at turn_at uncertain_since
 	upstream_ok_at used_at verified_at without_agent_at at auth_time iat
-	credentials_destroyed_at final_at outside_at log_kept_at sealed_at keys_destroyed_at rows_removed_at log_removed_at`)
+	credentials_destroyed_at final_at outside_at log_kept_at sealed_at keys_destroyed_at rows_removed_at log_removed_at withdrawn_at`)
 
 // notDue are the columns with a time to come that make no background job due, with the reason. Whoever adds one says here
 // where it is refused when its time is over: no sweep may be what ends it.
@@ -34,7 +34,8 @@ var notDue = map[string]string{
 	"broker_pools.cert_not_after":               "identity side; the TLS handshake refuses it, and the pool's connection ends; the pool renews it itself",
 	"broker_pools.expires_at":                   "identity side; refused when a pool joins",
 	"brokers.cert_not_after":                    "the TLS handshake refuses it; the broker renews it itself",
-	"browser_profiles.lease_end":                "no browser host can enrol yet; whoever lets one makes browsers.Sweep a job",
+	"browser_hosts.cert_not_after":              "the TLS handshake refuses it; the browser host renews it itself",
+	"browser_profiles.lease_end":                "no person can enrol a browser host yet: tunnelhub.NewHostToken has no caller; whoever gives it one makes browsers.Sweep a job",
 	"browser_runs.next_try":                     "nothing starts a browser at a provider yet; whoever does adds the job",
 	"change_sets.expires_at":                    "refused when decided; marked at the next read of the list",
 	"confirm_challenges.upstream_exp":           "refused when confirmed; the row goes by its expires_at",

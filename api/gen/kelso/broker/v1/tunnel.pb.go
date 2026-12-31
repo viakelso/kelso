@@ -237,7 +237,12 @@ type RegisterRequest struct {
 	SealingPubSig []byte `protobuf:"bytes,8,opt,name=sealing_pub_sig,json=sealingPubSig,proto3" json:"sealing_pub_sig,omitempty"`
 	// A broker pool registers (pool.proto), which holds the credentials of many workspaces. The join token must have been made
 	// for a pool. A token made for a broker is refused with it, and one made for a pool without it.
-	Pool          bool `protobuf:"varint,9,opt,name=pool,proto3" json:"pool,omitempty"`
+	Pool bool `protobuf:"varint,9,opt,name=pool,proto3" json:"pool,omitempty"`
+	// A browser host registers (kelso.browserhost.v1, docs/design/38-browser-host.md Enrolment). The join token must have
+	// been made for a browser host; one made for a broker or a pool is refused with it, and one made for a host without it.
+	// A host sends no sealing key: sealing_pub and sealing_pub_sig stay empty. Its code is pkg/sas.DeriveHost. Its
+	// certificate opens kelso.browserhost.v1.Link only.
+	BrowserHost   bool `protobuf:"varint,10,opt,name=browser_host,json=browserHost,proto3" json:"browser_host,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -335,6 +340,13 @@ func (x *RegisterRequest) GetPool() bool {
 	return false
 }
 
+func (x *RegisterRequest) GetBrowserHost() bool {
+	if x != nil {
+		return x.BrowserHost
+	}
+	return false
+}
+
 type RegisterResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// "brk_…", derived from the identity key.
@@ -354,7 +366,9 @@ type RegisterResult struct {
 	Sas string `protobuf:"bytes,6,opt,name=sas,proto3" json:"sas,omitempty"`
 	// ACTIVE: the owners' passkeys, dCBOR approver-set (api/cddl/broker-local.cddl), which kelso-broker join pins
 	// (26 Owner-confirmed connections). Public keys only. Empty: nothing to pin.
-	Approvers     []byte `protobuf:"bytes,7,opt,name=approvers,proto3" json:"approvers,omitempty"`
+	Approvers []byte `protobuf:"bytes,7,opt,name=approvers,proto3" json:"approvers,omitempty"`
+	// For a browser host: the host's id in the workspace ("brh_…"). broker_id is then the name in its certificate.
+	BrowserHostId string `protobuf:"bytes,8,opt,name=browser_host_id,json=browserHostId,proto3" json:"browser_host_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -436,6 +450,13 @@ func (x *RegisterResult) GetApprovers() []byte {
 		return x.Approvers
 	}
 	return nil
+}
+
+func (x *RegisterResult) GetBrowserHostId() string {
+	if x != nil {
+		return x.BrowserHostId
+	}
+	return ""
 }
 
 type RenewCertificateRequest struct {
@@ -5069,7 +5090,7 @@ var File_kelso_broker_v1_tunnel_proto protoreflect.FileDescriptor
 
 const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\n" +
-	"\x1ckelso/broker/v1/tunnel.proto\x12\x0fkelso.broker.v1\"\x90\x03\n" +
+	"\x1ckelso/broker/v1/tunnel.proto\x12\x0fkelso.broker.v1\"\xb3\x03\n" +
 	"\x0fRegisterRequest\x12\x1d\n" +
 	"\n" +
 	"join_token\x18\x01 \x01(\tR\tjoinToken\x12!\n" +
@@ -5082,10 +5103,12 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\vhost_claims\x18\a \x03(\v20.kelso.broker.v1.RegisterRequest.HostClaimsEntryR\n" +
 	"hostClaims\x12&\n" +
 	"\x0fsealing_pub_sig\x18\b \x01(\fR\rsealingPubSig\x12\x12\n" +
-	"\x04pool\x18\t \x01(\bR\x04pool\x1a=\n" +
+	"\x04pool\x18\t \x01(\bR\x04pool\x12!\n" +
+	"\fbrowser_host\x18\n" +
+	" \x01(\bR\vbrowserHost\x1a=\n" +
 	"\x0fHostClaimsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xce\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xf6\x02\n" +
 	"\x0eRegisterResult\x12\x1b\n" +
 	"\tbroker_id\x18\x01 \x01(\tR\bbrokerId\x12 \n" +
 	"\vcertificate\x18\x02 \x01(\fR\vcertificate\x12!\n" +
@@ -5093,7 +5116,8 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\fgroup_config\x18\x04 \x01(\fR\vgroupConfig\x12>\n" +
 	"\x06status\x18\x05 \x01(\x0e2&.kelso.broker.v1.RegisterResult.StatusR\x06status\x12\x10\n" +
 	"\x03sas\x18\x06 \x01(\tR\x03sas\x12\x1c\n" +
-	"\tapprovers\x18\a \x01(\fR\tapprovers\"G\n" +
+	"\tapprovers\x18\a \x01(\fR\tapprovers\x12&\n" +
+	"\x0fbrowser_host_id\x18\b \x01(\tR\rbrowserHostId\"G\n" +
 	"\x06Status\x12\x16\n" +
 	"\x12STATUS_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eSTATUS_PENDING\x10\x01\x12\x11\n" +

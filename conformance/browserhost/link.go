@@ -173,6 +173,11 @@ func (*link) Carry(context.Context, *connect.BidiStream[v1.CarryUp, v1.CarryDown
 	return connect.NewError(connect.CodeUnimplemented, errors.New("no streams yet"))
 }
 
+// RenewCertificate refuses: no case renews a certificate.
+func (*link) RenewCertificate(context.Context, *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResult], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("no certificates"))
+}
+
 func newLink(t *testing.T, g Gateway) *link {
 	url, client := g.Address()
 	l := &link{gw: browserhostv1connect.NewLinkClient(client, url)}

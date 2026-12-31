@@ -83,6 +83,44 @@ SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND id = @id FOR 
 -- name: BrowserHostSetEvents :exec
 UPDATE browser_hosts SET events_stored = @events_stored WHERE workspace_id = @workspace_id AND id = @id;
 
+-- name: BrowserHostByKey :many
+-- The host whose present key this is. An older key of a host that came back finds nothing.
+SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND key_id = @key_id::text;
+
+-- name: BrowserHostByName :many
+SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND name = @name;
+
+-- name: BrowserHostList :many
+SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id ORDER BY name, id LIMIT 1000;
+
+-- name: BrowserHostInsert :one
+INSERT INTO browser_hosts (workspace_id, id, name, status, scope, owner_user_id, key_id, identity_pub, join_token_id, join_gid,
+                           sas, version, registered_from, approved_by, approved_at, created_at)
+VALUES (@workspace_id, @id, @name, @status, @scope, sqlc.narg(owner_user_id), @key_id, @identity_pub, @join_token_id,
+        @join_gid, @sas, @version, @registered_from, sqlc.narg(approved_by), sqlc.narg(approved_at), @now)
+RETURNING *;
+
+-- name: BrowserHostApprove :many
+-- A person compared the code: a pending host becomes active.
+UPDATE browser_hosts SET status = 'active', approved_by = @by::text, approved_at = @now::timestamptz
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending'
+RETURNING *;
+
+-- name: BrowserHostPause :many
+-- Pausing and resuming change nothing but whether the host is let in.
+UPDATE browser_hosts SET status = CASE WHEN @pause::boolean THEN 'paused' ELSE 'active' END
+WHERE workspace_id = @workspace_id AND id = @id AND status IN ('active', 'paused')
+RETURNING *;
+
+-- name: BrowserHostWithdraw :many
+-- Its certificates and renewals are refused from now on. Its row and its profiles stay.
+UPDATE browser_hosts SET status = 'removed', withdrawn_by = @by::text, withdrawn_at = @now::timestamptz
+WHERE workspace_id = @workspace_id AND id = @id AND status <> 'removed'
+RETURNING *;
+
+-- name: BrowserHostCertificateIssued :exec
+UPDATE browser_hosts SET cert_not_after = @cert_not_after::timestamptz WHERE workspace_id = @workspace_id AND id = @id;
+
 -- name: BrowserSessionInsert :exec
 INSERT INTO browser_sessions (workspace_id, id, connection_id, family_id, work_session_id, purpose, start_url, length_s, state,
                               created_at)

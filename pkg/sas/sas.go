@@ -63,6 +63,19 @@ func Derive(identityPub, sealingPub, gatewayIdentitySHA256 []byte, joinTokenID s
 	return derive(Tag, identityPub, sealingPub, gatewayIdentitySHA256, joinTokenID), nil
 }
 
+// HostTag separates the string of a browser host from a broker's: a browser host has no sealing key, and its string
+// never matches a broker's, even for the same identity key.
+const HostTag = "kelso-sas-browser-host-v1"
+
+// DeriveHost returns the short authentication string of a browser host (38 Enrolment): Derive under HostTag, with an
+// empty sealing key. A person compares it before approving a host that registered with a token to paste.
+func DeriveHost(identityPub, gatewayIdentitySHA256 []byte, joinTokenID string) (string, error) {
+	if len(identityPub) != 32 || len(gatewayIdentitySHA256) != 32 || joinTokenID == "" || len(joinTokenID) > 256 {
+		return "", ErrInput
+	}
+	return derive(HostTag, identityPub, nil, gatewayIdentitySHA256, joinTokenID), nil
+}
+
 // derive is Derive under any tag (the test derives the v1 form to show the two never collide).
 func derive(tag string, identityPub, sealingPub, gatewayIdentitySHA256 []byte, joinTokenID string) string {
 	h := sha256.New()
