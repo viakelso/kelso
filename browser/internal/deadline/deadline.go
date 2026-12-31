@@ -98,7 +98,8 @@ func Send(w io.Writer, until time.Duration) error {
 	return err
 }
 
-// Move prolongs the lease. An earlier time than the present one changes nothing.
+// Move prolongs the lease. An earlier time than the present one changes nothing. One further ahead than Max is
+// refused and never cut down: Follow then ends the lease, and kelso-browserd doesn't pass one on but ends the browser.
 func (d *Deadline) Move(until time.Duration) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()

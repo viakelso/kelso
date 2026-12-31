@@ -51,6 +51,9 @@ const (
 type LinkClient interface {
 	// Connect lasts as long as the host is connected. A new connection of a host ends its older one, and nothing that
 	// still arrives on the older one counts. Each side handles the frames of one connection in their order.
+	//
+	// A network can drop a connection without a word. So the host's HTTP client sends pings, at least every 15 seconds, and
+	// the host ends a connection on which none of its questions about leases got an answer for 90 seconds.
 	Connect(context.Context) *connect.BidiStreamForClient[v1.HostFrame, v1.GatewayFrame]
 }
 
@@ -88,6 +91,9 @@ func (c *linkClient) Connect(ctx context.Context) *connect.BidiStreamForClient[v
 type LinkHandler interface {
 	// Connect lasts as long as the host is connected. A new connection of a host ends its older one, and nothing that
 	// still arrives on the older one counts. Each side handles the frames of one connection in their order.
+	//
+	// A network can drop a connection without a word. So the host's HTTP client sends pings, at least every 15 seconds, and
+	// the host ends a connection on which none of its questions about leases got an answer for 90 seconds.
 	Connect(context.Context, *connect.BidiStream[v1.HostFrame, v1.GatewayFrame]) error
 }
 

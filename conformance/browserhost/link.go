@@ -82,6 +82,20 @@ func (l *lane[F]) next(w *world) {
 	}
 }
 
+// nextUnless lets one held frame through, waiting for it, unless it fits. It reports whether it did.
+func (l *lane[F]) nextUnless(w *world, fits func(*F) bool) bool {
+	w.Helper()
+	w.until("a frame is held", func() bool { l.mu.Lock(); defer l.mu.Unlock(); return len(l.held) > 0 })
+	l.mu.Lock()
+	first := l.held[0]
+	l.mu.Unlock()
+	if fits(first) {
+		return false
+	}
+	l.next(w)
+	return true
+}
+
 // free lets everything through again.
 func (l *lane[F]) free() {
 	l.mu.Lock()
