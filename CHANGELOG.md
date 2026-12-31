@@ -46,6 +46,9 @@ This will be the first public release. **There is no upgrade path from an instal
   their connection has then. A broker from before that can't read credentials stored by this version: after going back to
   one, delete and enter them again, or return to this version, which reads them again. What the older broker stored
   meanwhile is bound at the next start of this one.
+- The broker records which OAuth app made a credential, and for whom the person agreed to it. Nothing is refused
+  because of it yet. After going back to a broker from before that, sign in again for the connections that signed in
+  or renewed since, or return to this version. Pasted tokens aren't affected.
 - Files: downloads and staged uploads, with size limits and a check of what is sent against what was approved.
 - `github.file.get` gives a file's `sha` sealed, and `github.file.put` takes only that to replace a file; GitHub's own
   blob sha is a `conflict`. `gitlab.file.get`'s `blob_id` is sealed too. Each read gives another value: to see whether a

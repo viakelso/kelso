@@ -79,6 +79,28 @@ var identityScopes = map[string]string{
 // from a list of granted scopes says nothing.
 func IdentityScope(scope string) bool { _, ok := identityScopes[scope]; return ok }
 
+// AskedOf keeps the granted scopes that were asked for, also where the service grants an identity scope under its own name. An
+// entry of asked may be a comma-separated list. Without anything asked for by name, nil, all of granted was the answer.
+func AskedOf(asked, granted []string) []string {
+	if asked == nil || granted == nil {
+		return slices.Clone(granted)
+	}
+	names := scopeSet(asked)
+	notAsked := func(n string) bool {
+		if n == identityScopes["email"] && names["email"] || n == identityScopes["profile"] && names["profile"] {
+			return false
+		}
+		return !names[n]
+	}
+	out := []string{}
+	for _, g := range granted {
+		if !slices.ContainsFunc(strings.Split(g, ","), notAsked) {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
 // OtherScopes stands in a list of granted scopes for those that aren't named (ShownScopes).
 const OtherScopes = "others"
 

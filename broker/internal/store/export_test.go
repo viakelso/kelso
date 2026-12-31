@@ -5,6 +5,7 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
+	"viakelso.com/kelso/pkg/aead"
 	"viakelso.com/kelso/pkg/grant/dcbor"
 	"viakelso.com/kelso/pkg/keywrap"
 )
@@ -110,4 +111,31 @@ func (s *Store) Opens(ctx context.Context, con, slot string, raw []byte) (bool, 
 		return false, err
 	}
 	return s.unwraps(ctx, keywrap.WrappedKey{Ref: ref, Ciphertext: r.WDEK}, s.aad(con, slot, r.Kind, r.Version))
+}
+
+// OpenAsBefore opens a credential as a broker from before app and consents does (tests only).
+func (s *Store) OpenAsBefore(ctx context.Context, con, slot string) error {
+	r, err := s.row(con, slot)
+	if err != nil {
+		return err
+	}
+	ref, err := aead.ParseKeyRef(r.KRef)
+	if err != nil {
+		return err
+	}
+	pt, err := aead.Open(ctx, s.kw, aead.Sealed{Ciphertext: r.CT, Wrapped: keywrap.WrappedKey{Ref: ref, Ciphertext: r.WDEK}},
+		s.aad(r.Con, r.Slot, r.Kind, r.Version))
+	if err != nil {
+		return err
+	}
+	var before struct {
+		Secret   []byte   `cbor:"secret"`
+		Exp      int64    `cbor:"exp"`
+		Scopes   []string `cbor:"scopes"`
+		NoScopes bool     `cbor:"no_scopes,omitempty"`
+		ClientID string   `cbor:"client_id"`
+		Servers  []string `cbor:"servers,omitempty"`
+		Gen      uint64   `cbor:"gen,omitempty"`
+	}
+	return dcbor.Unmarshal(pt, &before)
 }

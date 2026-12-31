@@ -287,6 +287,7 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 	}
 	nc := store.Credential{Connection: con, Slot: slot, Kind: store.KindOAuth2, Secret: store.NewSecret(secret), ExpiresAt: is.expires,
 		Scopes: scopes, ClientID: cur.ClientID, Generation: cur.Generation}
+	nc.App, nc.Consents = renewedApp(cur, is.app)
 	got, err := st.CommitRenewed(ctx, nc, cur.Version, cur.Fingerprint)
 	switch {
 	case err == nil:
@@ -305,6 +306,22 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 		f.pending, f.pendingBase, f.pendingOf = &nc, cur.Version, cur.Fingerprint
 		return store.Credential{}, ErrCommit
 	}
+}
+
+// renewedApp returns the app and the consents of a renewed credential. The app is the one the renewal used, so a credential
+// from before this was recorded gets its app here. A renewal ends no consent, unless it shows another app than the one the
+// person agreed to.
+func renewedApp(cur store.Credential, used store.App) (*store.App, []store.Consent) {
+	if cur.App == nil || cur.App.Client != used.Client {
+		return &used, nil
+	}
+	if used.ID == "" {
+		used.ID = cur.App.ID
+	}
+	if cur.App.ID != "" && cur.App.ID != used.ID {
+		return &used, nil
+	}
+	return &used, cur.Consents
 }
 
 // renew posts the refresh: an MCP server's own sign-in with its own client at its own endpoint (mcp.go), any other

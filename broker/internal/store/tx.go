@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -100,7 +101,7 @@ func (t *Tx) DeleteRecord(id string) error {
 	if err := t.UnindexConnection(id); err != nil {
 		return err
 	}
-	if err := t.DeleteCredentials(id); err != nil {
+	if err := errors.Join(t.DeleteCredentials(id), t.deleteConsents(id)); err != nil {
 		return err
 	}
 	t.goes(id) // whoever keeps something of the connection hears of it, also when it had no credential
