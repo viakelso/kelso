@@ -42,6 +42,7 @@ var rowsAfter = map[string]string{
 	"brokers":                "the broker's store, its keys and its identity go first",
 	"browser_hosts":          "its profiles go first",
 	"browser_profiles":       "the profile on the host's disk goes first: without the row nobody knows it",
+	"browser_runs":           "the browser at the provider ends first",
 	"browser_sessions":       "the browser on the host ends first",
 	"connections":            "the broker has destroyed the credential first",
 	"credentials_sealed":     "a broker may still have to fetch or refuse it",
@@ -272,6 +273,7 @@ func TestNewReferencesAreNoticed(t *testing.T) {
 // selfReferences are the references of a table to itself, with the reason why no two rows can name each other, directly or
 // around a circle. Such rows could never go: kelso_remove_rows takes a row only after those that name it.
 var selfReferences = map[string]string{
+	"connections(workspace_id, browser_provider_id)": "only one level deep: a provider has a broker group, a browser profile has none, and a trigger lets only the former be named",
 	"token_families(workspace_id, parent_family_id)": "the parent is written when the family is made and never changed, so it is always the older one",
 	"work_sessions(workspace_id, continued_by)":      "written once, and only with a session made in the same transaction, so it is always the newer one",
 }

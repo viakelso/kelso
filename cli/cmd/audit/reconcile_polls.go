@@ -22,8 +22,12 @@ func isPoll(r brokerlog.Receipt) bool {
 
 func pollReceipt(r brokerlog.Receipt) tlog.PollReceipt {
 	h := sha256.Sum256(r.Signed)
+	sent := tlog.SentBatch(r.Out, r.RespD)
+	if r.V >= grant.ReceiptV4 {
+		sent = tlog.SentBatchV4(r.Out, r.Empty)
+	}
 	return tlog.PollReceipt{Pos: r.Seq, At: r.At, Poll: r.Gid, Source: r.Src, Con: r.Con, Signed: r.Signed, Hash: h[:],
-		SentBatch: tlog.SentBatch(r.Out, r.RespD)}
+		SentBatch: sent}
 }
 
 // pollWindow is what decides which poll receipts and entries are compared.

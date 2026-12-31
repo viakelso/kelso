@@ -7,7 +7,7 @@ after a deliberate format change (which is a protocol change: see docs/design/06
 
 | File | Owner | What |
 |---|---|---|
-| `grant.json` | `pkg/grant` | grants (COSE_Sign1, alg -19, one legacy -8 that must be accepted, one bad signature that must be refused), keyset, receipts, trust bundle and its hash, chain hash, request hash (`rh`, with the normalised URL and refusals), descriptor hash (`dh`, with the JCS form and refusals) |
+| `grant.json` | `pkg/grant` | grants (COSE_Sign1, alg -19, one legacy -8 that must be accepted, one bad signature that must be refused), keyset, receipts, trust bundle and its hash, chain hash, the openings of the v4 receipts with the commitment each gives (`receipt_openings`), request hash (`rh`, with the normalised URL and refusals), descriptor hash (`dh`, with the JCS form and refusals) |
 | `approval.json` | `pkg/evidence` | approval statement and batch (dCBOR), their challenges, a floor action's statement (`floor_statement`, with `floor: true`) and its challenge (`floor_challenge`), and WebAuthn evidence (Ed25519 and ES256 passkeys; `valid: false` items must be refused); `web/packages/sdk-ts` decodes the statements and recomputes the challenges |
 | `connection.json` | `pkg/brokerlocal` | owner confirmation of a connection: the connection statement (dCBOR, with the exact connection record), its challenge, an approver set and an Ed25519 assertion the broker accepts; the web admin decodes the statement, shows its host and fence, and recomputes the challenge |
 | `aead.json` | `pkg/aead` | AAD framing for gateway rows and broker credentials, and AES-256-GCM values that open under exactly that AAD |
@@ -19,6 +19,7 @@ after a deliberate format change (which is a protocol change: see docs/design/06
 | `stepup.json` | `sdk/go` | step-up `request_hash` (JCS form and hash); the gateway's step-up check must reproduce it |
 | `display.json` | `screen` | display escaping (`EscapeForDisplay` for preview bodies, `EscapeLine` for single-line fields) with the hidden and confusable counts, and the look-alike code points; the web admin escapes signed statement values with it |
 | `tlog.json` | `cli/cmd/audit` | audit log checkpoints (C2SP signed notes) opened under pinned keys and their windows, RFC 6962 consistency proofs, merging discovery's `public_keys.audit_log` into the pins (rotation checkpoints), and advancing the stored checkpoint (first, same, proven, rollback, fork); the web admin checks the log as the CLI does |
+| `entry-content.json` | `pkg/tlog` | audit entries of version 2: the first part with its commitment, the content with its JCS form and `content_commit` |
 | `event-ids.json` | `pkg/eventref` | stable event ids (`evt_`, over connection, item type, item id and version, no source), with each preimage |
 | `item-refs.json` | `pkg/eventref` | item references (`itm_`, without the version) that op results and events carry per item and `kelso_taint_from` names |
 | `receipt-v2.json` | `broker/internal/receipts` | receipts v1 and v2 (call, raw call, credential action, poll) and v2 shapes a verifier must refuse; the op a v2 receipt names for each grant action; a receipt log export holding both versions, which must verify, and a copy with one byte of an op changed, which must not |

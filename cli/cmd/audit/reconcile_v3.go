@@ -10,6 +10,7 @@ package audit
 import (
 	"cmp"
 	"crypto/ed25519"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -120,23 +121,25 @@ func noteSkipped(res *ReconcileResult, skipped []receiptSkip) {
 	res.Notes = append(res.Notes, fmt.Sprintf("%s: %d receipt(s) have a version this kelso doesn't know and were not compared, with their gateway entries: upgrade kelso and run again", tlog.FindingReceiptVersionUnknown, len(skipped)))
 }
 
-// noteUnfinished lists the upload steps of calls whose gateway ended before the call did: the reader sees each, as the
-// gateway's log describes none of them.
-func noteUnfinished(res *ReconcileResult, calls []tlog.GatewayCall, files map[uint64]*tlog.FileObject, rs []brokerlog.Receipt) {
-	res.FilesUnfinished = tlog.UnfinishedFiles(fileCalls(calls, files), fileReceipts(rs))
+// noteFiles lists the file steps that couldn't be compared, so that the reader sees each: those of calls whose gateway
+// ended before the call did, and those whose receipt the entry doesn't name.
+func noteFiles(res *ReconcileResult, calls []tlog.FileCall, rs []tlog.FileReceipt) {
+	res.FilesUnfinished = tlog.UnfinishedFiles(calls, rs)
 	if n := len(res.FilesUnfinished); n > 0 {
 		res.Notes = append(res.Notes, fmt.Sprintf("file_unfinished: the broker ran %d upload step(s) of calls whose gateway ended before the call did; the gateway has nothing to compare: see files_unfinished", n))
 	}
+	res.FilesNotCompared = tlog.UncomparedFiles(calls, rs)
+	if n := len(res.FilesNotCompared); n > 0 {
+		res.Notes = append(res.Notes, fmt.Sprintf("file_not_compared: %d file step(s) are logged without the broker's receipt, so their hosts and bytes were not compared: see files_not_compared", n))
+	}
 }
 
-// fileFindings adds the comparison of v3 receipts with the entries' file objects (tlog.ReconcileFiles) to the
-// findings, in the same order Reconcile uses.
-func fileFindings(f []tlog.Finding, calls []tlog.GatewayCall, files map[uint64]*tlog.FileObject, rs []brokerlog.Receipt) []tlog.Finding {
-	ff := tlog.ReconcileFiles(fileCalls(calls, files), fileReceipts(rs))
-	if len(ff) == 0 {
+// mergeFindings adds more to the findings, in the order Reconcile uses.
+func mergeFindings(f, more []tlog.Finding) []tlog.Finding {
+	if len(more) == 0 {
 		return f
 	}
-	f = append(f, ff...)
+	f = append(f, more...)
 	slices.SortStableFunc(f, func(a, b tlog.Finding) int {
 		if c := strings.Compare(a.Grant, b.Grant); c != 0 {
 			return c
@@ -167,12 +170,21 @@ func fileCalls(calls []tlog.GatewayCall, files map[uint64]*tlog.FileObject) []tl
 	return out
 }
 
-// fileReceipts returns the v3 receipts of an export.
-func fileReceipts(rs []brokerlog.Receipt) []tlog.FileReceipt {
+// fileReceipts returns the receipts of file steps: v3 ones as they are, v4 ones with what their opening says. One whose
+// opening is a finding already (bad) is left out.
+func fileReceipts(rs []brokerlog.Receipt, opened map[string]grant.ReceiptOpening, bad []tlog.Finding) []tlog.FileReceipt {
+	skip := map[string]bool{}
+	for _, f := range bad {
+		skip[f.Grant] = true
+	}
 	var out []tlog.FileReceipt
 	for _, r := range rs {
-		if r.V == grant.ReceiptV3 {
+		switch {
+		case r.V == grant.ReceiptV3:
 			out = append(out, tlog.FileReceipt{Grant: r.Gid, Hosts: r.Hosts, RespD: r.RespD, Outcome: r.Out})
+		case r.File && !skip[hex.EncodeToString(r.Gid)]:
+			o, ok := opened[string(r.Gid)]
+			out = append(out, tlog.FileReceipt{Grant: r.Gid, Hosts: o.Hosts, RespD: o.RespD, Outcome: r.Out, Unopened: !ok})
 		}
 	}
 	return out

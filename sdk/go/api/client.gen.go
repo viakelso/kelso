@@ -1653,7 +1653,7 @@ type ClientInterface interface {
 	// The statement is built as for kelso's page (06 Approval statement: broker now, iat now, exp at most 10
 	// minutes later and never past the approval's expiry, a fresh nonce) and stored; no WebAuthn challenge is made.
 	// The client signs SHA-256 of the statement bytes (statement_hash) into its decision. A request too large to be
-	// approved gets no statement (invalid_input); the client can still reject it, without st_hash.
+	// approved gets no statement (invalid_input, detail too_large); the client can still reject it, without st_hash.
 	//
 	// Corresponds with POST /v1/approvals/{approval}/client-statement (the `BuildClientApprovalStatement` operationId).
 	BuildClientApprovalStatement(ctx context.Context, approval ApprovalPath, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -6111,7 +6111,7 @@ func (c *Client) DecideApprovalByClient(ctx context.Context, approval ApprovalPa
 // The statement is built as for kelso's page (06 Approval statement: broker now, iat now, exp at most 10
 // minutes later and never past the approval's expiry, a fresh nonce) and stored; no WebAuthn challenge is made.
 // The client signs SHA-256 of the statement bytes (statement_hash) into its decision. A request too large to be
-// approved gets no statement (invalid_input); the client can still reject it, without st_hash.
+// approved gets no statement (invalid_input, detail too_large); the client can still reject it, without st_hash.
 //
 // Corresponds with POST /v1/approvals/{approval}/client-statement (the `BuildClientApprovalStatement` operationId).
 func (c *Client) BuildClientApprovalStatement(ctx context.Context, approval ApprovalPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -20610,7 +20610,7 @@ type ClientWithResponsesInterface interface {
 	// The statement is built as for kelso's page (06 Approval statement: broker now, iat now, exp at most 10
 	// minutes later and never past the approval's expiry, a fresh nonce) and stored; no WebAuthn challenge is made.
 	// The client signs SHA-256 of the statement bytes (statement_hash) into its decision. A request too large to be
-	// approved gets no statement (invalid_input); the client can still reject it, without st_hash.
+	// approved gets no statement (invalid_input, detail too_large); the client can still reject it, without st_hash.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -34690,7 +34690,7 @@ func (c *ClientWithResponses) DecideApprovalByClientWithResponse(ctx context.Con
 // The statement is built as for kelso's page (06 Approval statement: broker now, iat now, exp at most 10
 // minutes later and never past the approval's expiry, a fresh nonce) and stored; no WebAuthn challenge is made.
 // The client signs SHA-256 of the statement bytes (statement_hash) into its decision. A request too large to be
-// approved gets no statement (invalid_input); the client can still reject it, without st_hash.
+// approved gets no statement (invalid_input, detail too_large); the client can still reject it, without st_hash.
 //
 // Returns a wrapper object for the known response body format(s).
 //

@@ -1292,7 +1292,7 @@ export interface paths {
          *     The statement is built as for kelso's page (06 Approval statement: broker now, iat now, exp at most 10
          *     minutes later and never past the approval's expiry, a fresh nonce) and stored; no WebAuthn challenge is made.
          *     The client signs SHA-256 of the statement bytes (statement_hash) into its decision. A request too large to be
-         *     approved gets no statement (invalid_input); the client can still reject it, without st_hash.
+         *     approved gets no statement (invalid_input, detail too_large); the client can still reject it, without st_hash.
          */
         post: operations["buildClientApprovalStatement"];
         delete?: never;
