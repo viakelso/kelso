@@ -814,6 +814,9 @@
                       "headers": {
                         "type": "string"
                       },
+                      "no_headers": {
+                        "type": "string"
+                      },
                       "keep": {
                         "type": "array",
                         "items": {
@@ -2097,6 +2100,9 @@
                     "type": "string"
                   },
                   "headers": {
+                    "type": "string"
+                  },
+                  "no_headers": {
                     "type": "string"
                   },
                   "keep": {
