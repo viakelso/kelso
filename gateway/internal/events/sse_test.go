@@ -19,6 +19,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/events"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 )
 
 func next(t *testing.T, s core.EventStream, n int) []core.Delivery {
@@ -484,7 +485,7 @@ func TestAPreparationNobodyGotIsNoDelivery(t *testing.T) {
 	const recheck = 100 * time.Millisecond
 	for _, c := range []struct {
 		name         string
-		slowSource   bool // the policy takes long; else the last check of the access does, after the delivery was counted
+		slowSource   bool // the policy takes long; else the last check of the access does, once the events are read
 		deliveries   int  // 0: the usual limit
 		preparations int
 	}{
@@ -522,7 +523,7 @@ func TestAPreparationNobodyGotIsNoDelivery(t *testing.T) {
 			}
 			w.tx(func(q *store.Queries) error {
 				rows, err := q.SubGetForUpdate(w.ctx, string(w.wsp), string(sub.ID))
-				if err == nil && c.slowSource && rows[0].DeliveredThrough != 0 {
+				if err == nil && rows[0].DeliveredThrough != 0 {
 					t.Errorf("the queue counts %d as delivered", rows[0].DeliveredThrough)
 				}
 				return err
@@ -576,6 +577,236 @@ func TestAStreamThatEndsBeforeItsEventIsNoDelivery(t *testing.T) {
 		}
 		_ = s.Close()
 	}
+}
+
+// What a stream read ahead and didn't hand out before it ended was not delivered: however often that happens, the events
+// behind the first one don't end as dead letters unseen.
+func TestAStreamsBufferIsNoDelivery(t *testing.T) {
+	const recheck = 50 * time.Millisecond
+	t.Run("refused with events in the buffer", func(t *testing.T) {
+		var ended atomic.Bool
+		w := newWorld(t, func(cfg *events.QueueConfig) {
+			cfg.Recheck, cfg.AccessTimeout = recheck, 5*time.Second
+			cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
+				if ended.Load() {
+					return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+				}
+				return p, nil
+			}
+		})
+		sub := w.create(w.appX, core.SubscriptionRequest{})
+		first, second := w.event(newSource(), "1", "v1", "a", core.TaintNone), w.event(newSource(), "2", "v1", "a", core.TaintNone)
+		w.enqueue(sub.ID, first, second)
+		for i := range events.MaxDeliveries + 1 {
+			ended.Store(false)
+			s, err := w.q.Stream(w.ctx, w.appX, sub.ID, "", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := first
+			if i == events.MaxDeliveries { // the first one had all its deliveries
+				want = second
+			}
+			if got := deliveryIDs(t, next(t, s, 1)); !slices.Equal(got, fmtIDs(want)) {
+				t.Fatalf("stream %d got %v, want %v", i, got, fmtIDs(want))
+			}
+			ended.Store(true)
+			time.Sleep(recheck)
+			if d, err := s.Next(w.ctx); kelso.CodeOf(err) != problem.Unauthenticated {
+				t.Fatalf("stream %d after its access ended: %s %v", i, d.Event, err)
+			}
+			_ = s.Close()
+		}
+	})
+	t.Run("one event from each stream", func(t *testing.T) {
+		w := newWorld(t, nil)
+		sub := w.create(w.appX, core.SubscriptionRequest{})
+		var evs []core.QueuedEvent
+		for i := range events.MaxDeliveries + 10 {
+			evs = append(evs, w.event(newSource(), strconv.Itoa(i), "v1", "a", core.TaintNone))
+		}
+		w.enqueue(sub.ID, evs...)
+		var got []string
+		for range evs {
+			s, err := w.q.Stream(w.ctx, w.appX, sub.ID, "", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := next(t, s, 1)
+			got = append(got, deliveryIDs(t, d)...)
+			if err := s.Ack(w.ctx, d[0].Cursor); err != nil {
+				t.Fatal(err)
+			}
+			_ = s.Close()
+		}
+		if !slices.Equal(got, fmtIDs(evs...)) {
+			t.Fatalf("got %d of %d events", len(got), len(evs))
+		}
+	})
+}
+
+// One reader has only prepared an event when another asks for it: the other gets it, and nothing is lost. With one delivery
+// allowed the first reader then has nothing to answer, whether it still could or not.
+func TestTwoReadersPrepareTheLastDelivery(t *testing.T) {
+	const recheck = 2 * time.Second
+	for name, late := range map[string]bool{"the first is in time": false, "the first took too long": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var hold atomic.Bool
+			held, release := make(chan struct{}), make(chan struct{})
+			w := newWorld(t, func(cfg *events.QueueConfig) {
+				cfg.Recheck, cfg.AccessTimeout, cfg.Limits.MaxDeliveries = recheck, 20*time.Second, 1
+				cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
+					if hold.CompareAndSwap(true, false) {
+						close(held)
+						<-release
+					}
+					return p, nil
+				}
+			})
+			sub := w.create(w.appX, core.SubscriptionRequest{})
+			ev := w.event(newSource(), "1", "v1", "a", core.TaintNone)
+			w.enqueue(sub.ID, ev)
+			hold.Store(true)
+			type answer struct {
+				page core.EventPage
+				err  error
+			}
+			first := make(chan answer, 1)
+			go func() {
+				p, err := w.q.Read(w.ctx, w.appX, sub.ID, "", 10, time.Millisecond)
+				first <- answer{p, err}
+			}()
+			<-held
+			if got := pageIDs(t, w.read(w.appX, sub.ID, "", 10)); !slices.Equal(got, fmtIDs(ev)) {
+				t.Fatalf("the second reader got %v", got)
+			}
+			if late {
+				time.Sleep(recheck)
+			}
+			close(release)
+			if a := <-first; a.err != nil || len(a.page.Events) != 0 {
+				t.Fatalf("the first reader got %d events, %v", len(a.page.Events), a.err)
+			}
+		})
+	}
+}
+
+// failingRaise is a TaintTracker that can't raise a session while fail is set.
+type failingRaise struct {
+	core.TaintTracker
+	fail *atomic.Bool
+}
+
+func (f failingRaise) RaiseTo(ctx context.Context, wsp core.WorkspaceID, s core.SessionID, t core.Taint) error {
+	if f.fail.Load() {
+		return errors.New("no answer")
+	}
+	return f.TaintTracker.RaiseTo(ctx, wsp, s, t)
+}
+
+// If a delivery can't be counted, the event doesn't go out; if the reader's session can't be marked with what it read, the
+// event doesn't go out and isn't counted. Either way it comes once that works again.
+func TestAFailedHandOutDeliversNothing(t *testing.T) {
+	for name, fail := range map[string]func(w *world, raise *atomic.Bool) (restore func()){
+		"count":   func(w *world, _ *atomic.Bool) func() { return storetest.RefuseHandOut(w.t, w.db) },
+		"session": func(_ *world, raise *atomic.Bool) func() { raise.Store(true); return func() { raise.Store(false) } },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var noRaise atomic.Bool
+			w := newWorld(t, func(cfg *events.QueueConfig) {
+				cfg.Limits.MaxDeliveries = 1
+				cfg.Taints = failingRaise{TaintTracker: cfg.Taints, fail: &noRaise}
+			})
+			sub := w.create(w.appX, core.SubscriptionRequest{})
+			ev := w.event(newSource(), "1", "v1", "a", core.TaintHigh)
+			w.enqueue(sub.ID, ev)
+			restore := fail(w, &noRaise)
+			for range 3 {
+				if p, err := w.q.Read(w.ctx, w.appX, sub.ID, "", 10, 0); err == nil {
+					t.Fatalf("answered %d events", len(p.Events))
+				}
+				s, err := w.q.Stream(w.ctx, w.appX, sub.ID, "", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if d, err := s.Next(w.ctx); err == nil {
+					t.Fatalf("streamed %s", d.Event)
+				}
+				_ = s.Close()
+			}
+			restore()
+			if got := pageIDs(t, w.read(w.appX, sub.ID, "", 10)); !slices.Equal(got, fmtIDs(ev)) {
+				t.Fatalf("then %v", got)
+			}
+		})
+	}
+}
+
+// The last check of the access comes before the count, which may wait for its rows. A token that expires meanwhile gets
+// nothing and uses up nothing, also if the rows are free again soon after.
+func TestATokenThatExpiresBeforeTheCountGetsNothing(t *testing.T) {
+	const life = 2 * time.Second
+	for name, next := range map[string]func(w *world, p core.Principal, sub core.SubscriptionID) (int, error){
+		"long poll": func(w *world, p core.Principal, sub core.SubscriptionID) (int, error) {
+			page, err := w.q.Read(w.ctx, p, sub, "", 10, 30*time.Second)
+			return len(page.Events), err
+		},
+		"stream": func(w *world, p core.Principal, sub core.SubscriptionID) (int, error) {
+			s, err := w.q.Stream(w.ctx, p, sub, "", false)
+			if err != nil {
+				return 0, err
+			}
+			defer func() { _ = s.Close() }()
+			if _, err := s.Next(w.ctx); err != nil {
+				return 0, err
+			}
+			return 1, nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var w *world
+			var expires time.Time
+			prepared, freed := false, make(chan struct{})
+			w = newWorld(t, func(cfg *events.QueueConfig) {
+				cfg.Clock, cfg.Recheck, cfg.AccessTimeout, cfg.Limits.MaxDeliveries = core.SystemClock{}, 10*time.Minute, time.Minute, 1
+				raise := cfg.Taints
+				cfg.Taints = onRaise{raise, func() { prepared = true }}
+				cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
+					if prepared && p.TokenExpiresAt.Equal(expires) { // the last check before the count
+						resume := storetest.StallTable(t, w.db, "event_queue")
+						time.AfterFunc(time.Until(expires)+500*time.Millisecond, func() { resume(); close(freed) })
+						expires = time.Time{}
+					}
+					return p, nil
+				}
+			})
+			sub := w.create(w.appX, core.SubscriptionRequest{})
+			ev := w.event(newSource(), "1", "v1", "a", core.TaintHigh)
+			w.enqueue(sub.ID, ev)
+			p := w.appX
+			p.TokenExpiresAt = time.Now().Add(life)
+			expires = p.TokenExpiresAt
+			if n, err := next(w, p, sub.ID); n != 0 || kelso.CodeOf(err) != problem.Unauthenticated {
+				t.Errorf("%d events, %v", n, err)
+			}
+			<-freed
+			if got := pageIDs(t, w.read(w.appX, sub.ID, "", 10)); !slices.Equal(got, fmtIDs(ev)) {
+				t.Fatalf("a later reader got %v", got)
+			}
+		})
+	}
+}
+
+// onRaise calls raised after a reader's session was marked with what was prepared for it.
+type onRaise struct {
+	core.TaintTracker
+	raised func()
+}
+
+func (o onRaise) RaiseTo(ctx context.Context, wsp core.WorkspaceID, s core.SessionID, t core.Taint) error {
+	defer o.raised()
+	return o.TaintTracker.RaiseTo(ctx, wsp, s, t)
 }
 
 // lateSource is a DeliveryPolicy whose answer about one source always comes too late.

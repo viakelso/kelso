@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 )
 
@@ -129,4 +130,18 @@ func (d *DB) SeedSource(wsp ids.WorkspaceID, id, connection, kind, root string, 
 			string(wsp), id, connection, kind, root, exp)
 		return err
 	})
+}
+
+// RefuseHandOut makes the database refuse to count a delivery of a queued event, until restore.
+func RefuseHandOut(t testing.TB, db *testkit.DB) (restore func()) {
+	t.Helper()
+	run := func(sql string) {
+		t.Helper()
+		if _, err := db.Admin.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(`CREATE FUNCTION test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$`)
+	run(`CREATE TRIGGER test_refuse BEFORE UPDATE OF deliveries ON event_queue FOR EACH ROW EXECUTE FUNCTION test_refuse()`)
+	return func() { run(`DROP TRIGGER test_refuse ON event_queue`) }
 }

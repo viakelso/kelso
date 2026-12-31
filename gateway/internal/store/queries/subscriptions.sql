@@ -94,10 +94,6 @@ UPDATE subscriptions SET next_position = next_position + @n::bigint
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING (next_position - @n::bigint)::bigint AS first;
 
--- name: SubSetDelivered :exec
-UPDATE subscriptions SET delivered_through = GREATEST(delivered_through, @pos::bigint)
-WHERE workspace_id = @workspace_id AND id = @id;
-
 -- name: SubSetAcked :exec
 -- The caller checked @pos <= delivered_through under the row lock.
 UPDATE subscriptions SET acked_through = GREATEST(acked_through, @pos::bigint)
@@ -179,15 +175,20 @@ WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND po
   AND expires_at > @now AND (NOT @system_only::boolean OR source_id IS NULL)
   AND (visibility_scope IS NULL OR visibility_scope = ANY(@scopes::text[]));
 
--- name: EventMarkDelivered :exec
-UPDATE event_queue SET deliveries = deliveries + 1
-WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND position = ANY(@positions::bigint[]);
-
--- name: EventUnmarkDelivered :exec
--- Takes back one delivery each of events that no reader was given. Run under SubGetForUpdate.
-UPDATE event_queue SET deliveries = deliveries - 1
-WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND position = ANY(@positions::bigint[])
-  AND deliveries > 0;
+-- name: EventHandOut :many
+-- Counts a delivery of each of @positions (ascending) and returns those that may go out: not one that was acked or dropped
+-- since it was read, nor one that other readers got the last of its @max deliveries of. None once a newer stream replaced
+-- @epoch (0: no stream). The subscription's row comes first, as everywhere, so two readers don't deadlock.
+WITH s AS (
+  UPDATE subscriptions SET delivered_through = GREATEST(delivered_through, (@positions::bigint[])[cardinality(@positions::bigint[])])
+  WHERE workspace_id = @workspace_id AND id = @subscription_id AND (@epoch::bigint = 0 OR stream_epoch = @epoch::bigint)
+  RETURNING id
+)
+UPDATE event_queue q SET deliveries = q.deliveries + 1
+FROM s
+WHERE q.workspace_id = @workspace_id AND q.subscription_id = s.id AND q.position = ANY(@positions::bigint[])
+  AND q.deliveries < @max::integer
+RETURNING q.position;
 
 -- name: EventDeletePositions :exec
 DELETE FROM event_queue
