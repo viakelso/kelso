@@ -170,9 +170,9 @@ SELECT * FROM browser_runs WHERE workspace_id = @workspace_id AND connection_id 
   AND kelso_browser_keeps(holds, state, freed_by) ORDER BY holds DESC, id LIMIT 1 FOR UPDATE;
 
 -- name: BrowserRunReleased :many
--- A known browser whose profile a person freed, and that isn't settled yet. The oldest.
+-- The known browsers that a person freed the profile from, and that aren't settled yet.
 SELECT * FROM browser_runs WHERE workspace_id = @workspace_id AND connection_id = @connection_id::text
-  AND state IN ('ending', 'ended') AND freed_by IS NOT NULL ORDER BY sent_at, id LIMIT 1 FOR UPDATE;
+  AND state IN ('ending', 'ended') AND freed_by IS NOT NULL ORDER BY sent_at, id;
 
 -- name: BrowserRunSet :exec
 -- Whoever said that the browser is gone was wrong if it has to be ended after that.

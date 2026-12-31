@@ -268,7 +268,7 @@ type Querier interface {
 	// for one that can't be used.
 	BrowserRunKnown(ctx context.Context, workspaceID string, iD string, externalID string, providerID string) ([]BrowserRun, error)
 	BrowserRunLock(ctx context.Context, workspaceID string, iD string) ([]BrowserRun, error)
-	// A known browser whose profile a person freed, and that isn't settled yet. The oldest.
+	// The known browsers that a person freed the profile from, and that aren't settled yet.
 	BrowserRunReleased(ctx context.Context, workspaceID string, connectionID string) ([]BrowserRun, error)
 	// Whoever said that the browser is gone was wrong if it has to be ended after that.
 	BrowserRunSet(ctx context.Context, arg BrowserRunSetParams) error

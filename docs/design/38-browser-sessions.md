@@ -353,7 +353,8 @@ and the next session waits.
   limit of kelso never counts. Until then the profile is [uncertain](#when-an-unclear-start-frees-the-profile).
 - **A person can say that it has ended,** after looking at the provider's own page: the profile's owner, or an admin for a
   shared one, with a step-up. The audit log has it as that person's word. If the browser runs on after that, it is ended
-  again, and the log says so, since somebody else may have the profile by then.
+  again, and the log says so, since somebody else may have the profile by then. Their word, like a release, names the browser that
+  they were shown. If it comes late or twice, it never counts for the browser of the next session.
 - **Ended isn't saved.** A provider writes the profile back after the browser is gone. A session that starts too early
   gets old sign-ins, or loses new ones. So the next one waits until `status` says that the profile can be used again.
   Where the provider reports that, the adapter asks. Where it only documents a time, as Browserbase does with "a few

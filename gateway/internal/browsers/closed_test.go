@@ -84,7 +84,7 @@ func TestGoneInAClosedWorkspace(t *testing.T) {
 			run := w.one("SELECT id FROM browser_runs")
 			if freed {
 				f.start = func(Run) (bool, error) { return false, ErrRefused } // the next one, which follows at once
-				if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+				if err := w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 					t.Fatal(err)
 				}
 				w.s().starts.Wait()

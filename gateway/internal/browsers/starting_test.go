@@ -133,6 +133,17 @@ func (f *pretend) over(limit time.Duration) time.Duration {
 // askedLimit is the limit that the sessions of these tests ask for.
 const askedLimit = time.Hour + MaxUnused
 
+// shown is the browser that a page about the profile names: the one that has it, or else the last one.
+func (w *world) shown(profile string) string {
+	w.Helper()
+	got := storetest.Column(w.T, w.db, `SELECT r.id FROM browser_runs r JOIN connections c ON c.id = r.connection_id WHERE $1 IN (c.id, c.label)
+	  ORDER BY r.holds DESC, r.sent_at DESC LIMIT 1`, profile)
+	if len(got) == 0 {
+		return ""
+	}
+	return got[0]
+}
+
 // errLost is a start whose answer never came.
 var errLost = errors.New("no answer")
 
@@ -444,7 +455,7 @@ func TestUnclearStartFreesTheProfile(t *testing.T) {
 			if !c.frees {
 				w.has(con, "unclear held")
 				w.isOver(next, stateWaiting, "")
-				if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+				if err := w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 					t.Fatal(err)
 				}
 				w.s().starts.Wait()
@@ -470,25 +481,25 @@ func TestFree(t *testing.T) {
 	bob := w.owner
 	bob.ID = w.member("bob")
 	bob.Roles, bob.Chain = []string{store.RoleMember}, core.Chain{IDs: []core.PrincipalID{bob.ID}}
-	w.refused(w.s().Free(w.ctx, w.owner, "shop"), problem.Conflict)
+	w.refused(w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")), problem.NotFound) // there is no browser
 
 	f.start = func(Run) (bool, error) { return false, errLost }
 	agent := w.agent(w.owner.ID)
 	id := w.open(agent)
-	w.refused(w.s().Free(w.ctx, bob, "shop"), problem.PolicyDenied)
-	w.refused(w.s().Free(w.ctx, agent, "shop"), problem.PolicyDenied)
-	w.refused(w.s().Free(w.ctx, w.owner, "none"), problem.NotFound)
+	w.refused(w.s().Free(w.ctx, bob, "shop", w.shown("shop")), problem.PolicyDenied)
+	w.refused(w.s().Free(w.ctx, agent, "shop", w.shown("shop")), problem.PolicyDenied)
+	w.refused(w.s().Free(w.ctx, w.owner, "none", w.shown("none")), problem.NotFound)
 	w.has(con, "unclear held")
 
 	// The session that waits gets another start.
 	f.start = nil
-	if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+	if err := w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 		t.Fatal(err)
 	}
 	w.round(notSentPause)
 	w.has(con, "freed", "running held")
 	w.isOver(id, stateReady, "")
-	w.refused(w.s().Free(w.ctx, w.owner, "shop"), problem.Conflict) // that one certainly runs
+	w.refused(w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")), problem.Conflict) // that one certainly runs
 }
 
 // A provider that doesn't answer holds up neither the database nor another profile.
@@ -582,7 +593,7 @@ func TestAProfileWithABrowserIsNotGivenUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	release("0")
-	if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+	if err := w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 		t.Fatal(err)
 	}
 	release("1")
@@ -790,11 +801,11 @@ func TestFreeForSomebodyWhoLeft(t *testing.T) {
 			eve.ID, eve.Roles = w.member("eve"), []string{store.RoleMember}
 			eve.Chain = core.Chain{IDs: []core.PrincipalID{eve.ID}}
 			for who, p := range map[string]core.Principal{"a member": eve, "an admin's agent": w.agent(w.owner.ID)} {
-				if err := w.s().Free(w.ctx, p, string(con)); err == nil {
+				if err := w.s().Free(w.ctx, p, string(con), w.shown(string(con))); err == nil {
 					t.Errorf("%s freed it", who)
 				}
 			}
-			err = w.s().Free(w.ctx, w.owner, string(con))
+			err = w.s().Free(w.ctx, w.owner, string(con), w.shown(string(con)))
 			if !c.ok {
 				w.refused(err, problem.NotFound)
 				w.has(string(con), "unclear held")
@@ -826,7 +837,7 @@ func TestAnswerAfterTheProfileWasFreed(t *testing.T) {
 	w.has(con, "unclear held")
 	hangs := f.hangs
 	f.hangs = nil
-	if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+	if err := w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 		t.Fatal(err)
 	}
 	w.s().starts.Wait() // the session gets another one at once

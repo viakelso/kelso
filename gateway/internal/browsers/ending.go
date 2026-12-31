@@ -163,9 +163,6 @@ func (s *Service) isSaved(ctx context.Context, q *store.Queries, p *profile, r *
 	if held && deref(r.EndReason) == endRestored && (!p.closed || r.GoneBy == nil) {
 		return p.mayRun()
 	}
-	if other, err := p.holding(); err != nil || other != nil {
-		return err
-	}
 	return p.released()
 }
 
@@ -181,20 +178,19 @@ func (s *Service) runsAfterAll(ctx context.Context, q *store.Queries, p *profile
 	return s.setRun(ctx, q, r)
 }
 
-// SayEnded is a person's word that the browser of a profile has ended, after a look at the provider's own page. Whoever serves
-// it asks for a fresh touch first: if it isn't true, two browsers run in the profile. It is meant for the one that keeps the
-// profile without an answer, or else for one that the profile was freed from, or else for the one that runs.
-func (s *Service) SayEnded(ctx context.Context, by core.Principal, ref string) error {
-	return s.managed(ctx, by, ref, func(p *profile, r *store.BrowserRun) error {
-		if r == nil || r.State != runEnding && r.State != runEnded {
-			if old, err := p.q.BrowserRunReleased(p.ctx, p.row.WorkspaceID, p.row.ConnectionID); err != nil {
-				return err
-			} else if len(old) == 1 {
-				r = &old[0]
-			}
-		}
-		if r == nil || r.State != runRunning && r.State != runEnding && r.State != runEnded {
-			return kelso.New(problem.Conflict, "the profile has no browser that is known to have started")
+// SayEnded is a person's word that a browser of a profile has ended, after a look at the provider's own page. Whoever serves
+// it asks for a fresh touch first: if it isn't true, two browsers run in the profile. run is the one that they looked at. The word
+// counts for no other one, however late or often it comes.
+func (s *Service) SayEnded(ctx context.Context, by core.Principal, ref, run string) error {
+	return s.managed(ctx, by, ref, func(p *profile) error {
+		r, err := p.run(run)
+		switch {
+		case err != nil:
+			return err
+		case r.State == runSaved:
+			return nil
+		case r.State != runRunning && r.State != runEnding && r.State != runEnded:
+			return kelso.New(problem.Conflict, "nobody knows whether this browser ever started")
 		}
 		return p.s.saidEnded(p.ctx, p.q, p, r, string(by.ID))
 	})
@@ -205,7 +201,7 @@ func (s *Service) saidEnded(ctx context.Context, q *store.Queries, p *profile, r
 		"session": deref(r.SessionID), "actor": by}); err != nil {
 		return err
 	}
-	if r.State == runRunning && p != nil && p.cur != nil {
+	if r.State == runRunning && p != nil && p.cur != nil && p.cur.ID == deref(r.SessionID) {
 		if err := q.BrowserSessionEnding(ctx, "said_ended", p.cur.WorkspaceID, p.cur.ID); err != nil {
 			return err
 		}

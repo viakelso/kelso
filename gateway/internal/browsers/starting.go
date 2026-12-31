@@ -57,7 +57,7 @@ func (p *profile) holding() (*store.BrowserRun, error) {
 }
 
 func (s *Service) setRun(ctx context.Context, q *store.Queries, r *store.BrowserRun) error {
-	if r.Tries == 0 {
+	if r.Tries == 0 && r.FreedBy == nil {
 		r.UncertainSince = nil
 	}
 	return q.BrowserRunSet(ctx, store.BrowserRunSetParams{ExternalID: r.ExternalID, State: r.State, Holds: r.Holds, StartedAt: r.StartedAt,
@@ -285,8 +285,11 @@ func (p *profile) found(r *store.BrowserRun, b Browser) error {
 	return p.end(p.cur, "browser_failed") // another start would only do the same
 }
 
-// released goes on after the profile has no browser any more, and won't get the one that was asked for.
+// released goes on after a browser doesn't keep the profile any more, unless another one does.
 func (p *profile) released() error {
+	if other, err := p.holding(); err != nil || other != nil {
+		return err
+	}
 	switch {
 	case p.cur == nil:
 		_, err := p.next()
@@ -408,6 +411,9 @@ func pause(tries int32) time.Duration {
 // known may still run or save, its end is still asked for.
 func (p *profile) free(r *store.BrowserRun, by core.PrincipalID) error {
 	r.Holds, r.FreedBy = false, optional(string(by))
+	if r.UncertainSince == nil {
+		r.UncertainSince = &p.now
+	}
 	if r.State == runUnclear {
 		r.State, r.NextTry = runFreed, nil
 	}
@@ -429,21 +435,42 @@ const FreeRisk = "The old browser may still be running. If it is, two browsers w
 
 // Free gives a profile back at once although nobody can tell whether its last browser still runs or saves. Its owner can, or for
 // a shared one the workspace's owners and admins, who also can if a personal one was removed or its owner has left. Whoever
-// serves it shows FreeRisk first.
-func (s *Service) Free(ctx context.Context, by core.Principal, ref string) error {
-	return s.managed(ctx, by, ref, func(p *profile, r *store.BrowserRun) error {
-		if r == nil || r.State != runUnclear && r.State != runEnding && r.State != runEnded {
+// serves it shows FreeRisk first. run is the browser that they were shown (Uncertain): said twice, it changes nothing more, and
+// never the browser of the next session.
+func (s *Service) Free(ctx context.Context, by core.Principal, ref, run string) error {
+	return s.managed(ctx, by, ref, func(p *profile) error {
+		r, err := p.run(run)
+		switch {
+		case err != nil:
+			return err
+		case r.FreedBy != nil || r.State == runFreed || r.State == runRefused || r.State == runSaved:
+			return nil
+		case r.State != runUnclear && r.State != runEnding && r.State != runEnded:
 			return kelso.New(problem.Conflict, "the browser profile isn't waiting for a start or an end without an answer")
 		}
 		return p.free(r, by.ID)
 	})
 }
 
-// Uncertain is why a profile has been kept from everybody for a while: nobody can tell what its last browser does.
+// run is one browser of this profile, whether it keeps the profile or not.
+func (p *profile) run(id string) (*store.BrowserRun, error) {
+	rows, err := p.q.BrowserRunLock(p.ctx, p.row.WorkspaceID, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) != 1 || deref(rows[0].ConnectionID) != p.row.ConnectionID {
+		return nil, notFound("browser run")
+	}
+	return &rows[0], nil
+}
+
+// Uncertain is a browser of a profile of which nobody can tell what it does.
 type Uncertain struct {
-	Run    string
-	Since  time.Time
-	Reason string
+	Run string // what Free and SayEnded take
+	// Released says that a person has freed the profile from it. Otherwise it keeps the profile from everybody.
+	Released bool
+	Since    time.Time
+	Reason   string
 	// Until is when it ends by itself, nil if only the provider's word or a person ends it.
 	Until *time.Time
 }
@@ -454,7 +481,11 @@ func (p *profile) uncertain() (*Uncertain, error) {
 	if err != nil || r == nil || r.UncertainSince == nil || r.Tries < unconfirmedAfter {
 		return nil, err
 	}
-	u := &Uncertain{Run: r.ID, Since: *r.UncertainSince}
+	return p.describe(r)
+}
+
+func (p *profile) describe(r *store.BrowserRun) (*Uncertain, error) {
+	u := &Uncertain{Run: r.ID, Released: r.FreedBy != nil, Since: *r.UncertainSince}
 	switch r.State {
 	case runEnding:
 		u.Reason = "the provider hasn't confirmed that its last browser has ended"
@@ -489,17 +520,33 @@ func (p *profile) uncertainText() (string, error) {
 	return "the browser profile is uncertain since " + u.Since.Format(time.RFC3339) + ": " + u.Reason + "; " + who + " can release it", nil
 }
 
-// Uncertain tells whoever may free a profile why it is kept, nil if it isn't uncertain.
-func (s *Service) Uncertain(ctx context.Context, by core.Principal, ref string) (u *Uncertain, err error) {
-	err = s.managed(ctx, by, ref, func(p *profile, _ *store.BrowserRun) error {
-		u, err = p.uncertain()
-		return err
+// Uncertain tells whoever may free a profile why it is kept, and which browsers it was freed from that may still run or save.
+func (s *Service) Uncertain(ctx context.Context, by core.Principal, ref string) (out []Uncertain, err error) {
+	err = s.managed(ctx, by, ref, func(p *profile) error {
+		u, err := p.uncertain()
+		if err != nil {
+			return err
+		}
+		if u != nil {
+			out = append(out, *u)
+		}
+		released, err := p.q.BrowserRunReleased(p.ctx, p.row.WorkspaceID, p.row.ConnectionID)
+		if err != nil {
+			return err
+		}
+		for i := range released {
+			if u, err = p.describe(&released[i]); err != nil {
+				return err
+			}
+			out = append(out, *u)
+		}
+		return nil
 	})
-	return u, err
+	return out, err
 }
 
-// managed is change for a person who decides about the profile, with the run that keeps it.
-func (s *Service) managed(ctx context.Context, by core.Principal, ref string, fn func(p *profile, r *store.BrowserRun) error) error {
+// managed is change for a person who decides about the profile.
+func (s *Service) managed(ctx context.Context, by core.Principal, ref string, fn func(p *profile) error) error {
 	if err := s.here(by); err != nil {
 		return err
 	}
@@ -507,13 +554,7 @@ func (s *Service) managed(ctx context.Context, by core.Principal, ref string, fn
 	if err != nil {
 		return err
 	}
-	return s.change(ctx, row.Connection.ID, func(p *profile) error {
-		r, err := p.holding()
-		if err != nil {
-			return err
-		}
-		return fn(p, r)
-	})
+	return s.change(ctx, row.Connection.ID, fn)
 }
 
 // decidedBy finds a profile whose browser by may give up. A removed one, by its id, or one whose owner has left would otherwise stay

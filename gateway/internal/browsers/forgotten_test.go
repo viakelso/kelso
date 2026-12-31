@@ -91,7 +91,7 @@ func TestIDWithoutAMark(t *testing.T) {
 	w, f, _ := provided(t)
 	w.connect("elsewhere", "")
 	w.open(w.agent(w.owner.ID))
-	if err := w.s().SayEnded(w.ctx, w.owner, "shop"); err != nil {
+	if err := w.s().SayEnded(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 		t.Fatal(err)
 	}
 	b := f.runs[0]
@@ -159,7 +159,7 @@ func TestProviderThatNeverConfirms(t *testing.T) {
 			if err := w.s().Close(w.ctx, p, old); err != nil {
 				t.Fatal(err)
 			}
-			if u, err := w.s().Uncertain(w.ctx, w.owner, "shop"); err != nil || u != nil {
+			if u, err := w.s().Uncertain(w.ctx, w.owner, "shop"); err != nil || len(u) != 0 {
 				t.Errorf("uncertain at once: %+v, %v", u, err)
 			}
 			since := w.clock.Now().Add(time.Second)
@@ -177,10 +177,11 @@ func TestProviderThatNeverConfirms(t *testing.T) {
 			for range 5 {
 				w.round(longestPause)
 			}
-			u, err := w.s().Uncertain(w.ctx, w.owner, "shop")
-			if err != nil || u == nil || !strings.Contains(u.Reason, c.reason) || u.Until != nil {
-				t.Fatalf("the owner sees %+v, %v", u, err)
+			seen, err := w.s().Uncertain(w.ctx, w.owner, "shop")
+			if err != nil || len(seen) != 1 || !strings.Contains(seen[0].Reason, c.reason) || seen[0].Until != nil || seen[0].Released {
+				t.Fatalf("the owner sees %+v, %v", seen, err)
 			}
+			u := seen[0]
 			_, err = w.s().Uncertain(w.ctx, next, "shop")
 			w.refused(err, problem.PolicyDenied)
 			_, err = w.s().Request(w.ctx, next, request("shop"))
@@ -192,8 +193,8 @@ func TestProviderThatNeverConfirms(t *testing.T) {
 				t.Fatalf("%d starts", f.sent())
 			}
 
-			w.refused(w.s().Free(w.ctx, next, "shop"), problem.PolicyDenied)
-			if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+			w.refused(w.s().Free(w.ctx, next, "shop", u.Run), problem.PolicyDenied)
+			if err := w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 				t.Fatal(err)
 			}
 			if said := w.said(EventProfileFreed); len(said) != 1 || said[0]["actor"] != string(w.owner.ID) {
@@ -201,6 +202,10 @@ func TestProviderThatNeverConfirms(t *testing.T) {
 			}
 			id := w.open(next)
 			w.isOver(id, stateReady, "")
+			seen, err = w.s().Uncertain(w.ctx, w.owner, "shop")
+			if err != nil || len(seen) != 1 || seen[0].Run != u.Run || !seen[0].Released || seen[0].Reason != u.Reason || !seen[0].Since.Equal(u.Since) {
+				t.Errorf("after the release the owner sees %+v, %v", seen, err)
+			}
 			f.stuck, f.unsaid = nil, nil
 			w.round(longestPause)
 			w.round(firstLook)
@@ -227,10 +232,11 @@ func TestUncertainStart(t *testing.T) {
 			for range unconfirmedAfter {
 				w.round(longestPause)
 			}
-			u, err := w.s().Uncertain(w.ctx, w.owner, "shop")
-			if err != nil || u == nil || !strings.Contains(u.Reason, "no clear answer") {
-				t.Fatalf("%+v, %v", u, err)
+			seen, err := w.s().Uncertain(w.ctx, w.owner, "shop")
+			if err != nil || len(seen) != 1 || !strings.Contains(seen[0].Reason, "no clear answer") {
+				t.Fatalf("%+v, %v", seen, err)
 			}
+			u := seen[0]
 			if (u.Until != nil) != c.until || c.until && !u.Until.Equal(sent.Add(f.over(askedLimit))) {
 				t.Errorf("until %v", u.Until)
 			}
@@ -281,7 +287,7 @@ func TestBrowserRunsOnAfterItWasSaidToHaveEnded(t *testing.T) {
 	w, f, _ := provided(t)
 	w.open(w.agent(w.owner.ID))
 	run := w.one("SELECT id FROM browser_runs")
-	if err := w.s().SayEnded(w.ctx, w.owner, "shop"); err != nil {
+	if err := w.s().SayEnded(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 		t.Fatal(err)
 	}
 	w.open(w.agent(w.owner.ID))
@@ -388,13 +394,13 @@ func TestFreedProfileOfAKnownBrowserAtARemovedProvider(t *testing.T) {
 			}
 			w.round(0)
 			w.exec("UPDATE connections SET status = 'removed' WHERE label = 'acme'")
-			if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+			if err := w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 				t.Fatal(err)
 			}
 			w.round(1000 * time.Hour)
 			w.stillNeeded("true")
 			if c.says {
-				if err := w.s().SayEnded(w.ctx, w.owner, "shop"); err != nil {
+				if err := w.s().SayEnded(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 					t.Fatal(err)
 				}
 			} else {
@@ -404,28 +410,61 @@ func TestFreedProfileOfAKnownBrowserAtARemovedProvider(t *testing.T) {
 			}
 			w.has(con, "saved")
 			w.stillNeeded("false")
-			w.refused(w.s().SayEnded(w.ctx, w.owner, "shop"), problem.Conflict)
+			if err := w.s().SayEnded(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
+				t.Errorf("said of one that is settled: %v", err)
+			}
 		})
 	}
 }
 
-// A person says that the old browser has ended, and not the one of the session that has the profile by now.
-func TestSaidOfTheReleasedBrowser(t *testing.T) {
-	w, f, con := provided(t)
-	f.stuck, f.unsaid = errLost, errLost
-	p := w.agent(w.owner.ID)
-	if err := w.s().Close(w.ctx, p, w.open(p)); err != nil {
-		t.Fatal(err)
+// A person looked at the old browser and says that it has ended, or that the profile is to be freed from it. The word can come
+// twice, or when the next session has the profile or ends already. It never counts for the browser of that session.
+func TestWordNamesItsBrowser(t *testing.T) {
+	for name, ending := range map[string]bool{"the next one runs": false, "the next one ends": true} {
+		t.Run(name, func(t *testing.T) {
+			w, f, con := provided(t)
+			if _, err := w.at("other", "external-2"); err != nil {
+				t.Fatal(err)
+			}
+			f.stuck, f.unsaid = errLost, errLost
+			p := w.agent(w.owner.ID)
+			if err := w.s().Close(w.ctx, p, w.open(p)); err != nil {
+				t.Fatal(err)
+			}
+			old := w.shown("shop")
+			w.refused(w.s().SayEnded(w.ctx, w.owner, "other", old), problem.NotFound)
+			w.refused(w.s().Free(w.ctx, w.owner, "other", old), problem.NotFound)
+			free := func() {
+				t.Helper()
+				if err := w.s().Free(w.ctx, w.owner, "shop", old); err != nil {
+					t.Fatal(err)
+				}
+			}
+			free()
+			id := w.open(p)
+			held, state := "running held", stateReady
+			if ending {
+				if err := w.s().Close(w.ctx, p, id); err != nil {
+					t.Fatal(err)
+				}
+				held, state = "ending held", stateEnding
+			}
+			free()
+			w.has(con, "ending", held)
+			for range 2 {
+				if err := w.s().SayEnded(w.ctx, w.owner, "shop", old); err != nil {
+					t.Fatal(err)
+				}
+				w.has(con, "saved", held)
+				if got := w.row(id).State; got != state {
+					t.Errorf("the next session is %s", got)
+				}
+			}
+			if said, freed := len(w.said(EventSaidEnded)), len(w.said(EventProfileFreed)); said != 1 || freed != 1 {
+				t.Errorf("the log has %d and %d entries", said, freed)
+			}
+		})
 	}
-	if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
-		t.Fatal(err)
-	}
-	id := w.open(w.agent(w.owner.ID))
-	if err := w.s().SayEnded(w.ctx, w.owner, "shop"); err != nil {
-		t.Fatal(err)
-	}
-	w.has(con, "saved", "running held")
-	w.isOver(id, stateReady, "")
 }
 
 func (w *world) freedWhileOff(f *pretend, status string) string {
@@ -434,7 +473,7 @@ func (w *world) freedWhileOff(f *pretend, status string) string {
 	id := w.open(w.agent(w.owner.ID))
 	w.exec("UPDATE connections SET status = '%s' WHERE label = 'acme'", status)
 	w.stillNeeded("true")
-	if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+	if err := w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 		w.Fatal(err)
 	}
 	w.s().starts.Wait()

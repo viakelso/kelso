@@ -126,8 +126,8 @@ func TestEndWithoutAnAnswer(t *testing.T) {
 			}
 			w.isOver(id, stateEnding, "closed")
 
-			w.refused(w.s().SayEnded(w.ctx, p, "shop"), problem.PolicyDenied)
-			if err := w.s().SayEnded(w.ctx, w.owner, "shop"); err != nil {
+			w.refused(w.s().SayEnded(w.ctx, p, "shop", w.shown("shop")), problem.PolicyDenied)
+			if err := w.s().SayEnded(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 				t.Fatal(err)
 			}
 			w.has(con, "saved")
@@ -146,7 +146,7 @@ func TestLateStart(t *testing.T) {
 	f.start = func(Run) (bool, error) { return false, errLost }
 	w.open(w.agent(w.owner.ID))
 	f.start = nil
-	if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+	if err := w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 		t.Fatal(err)
 	}
 	w.s().starts.Wait()
@@ -254,7 +254,7 @@ func TestRestoreWithoutTheAttempt(t *testing.T) {
 			w.round(longestPause)
 			if !c.frees {
 				w.isOver(next, stateWaiting, "")
-				if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+				if err := w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 					t.Fatal(err)
 				}
 				w.s().starts.Wait()
@@ -316,7 +316,7 @@ func TestRestoreWithARunningBrowser(t *testing.T) {
 func TestEndedBrowserThatStillRuns(t *testing.T) {
 	w, f, con := provided(t)
 	w.open(w.agent(w.owner.ID))
-	if err := w.s().SayEnded(w.ctx, w.owner, "shop"); err != nil {
+	if err := w.s().SayEnded(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 		t.Fatal(err)
 	}
 	w.has(con, "saved")
