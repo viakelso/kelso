@@ -3,12 +3,10 @@ package browsers
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
-	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
 )
@@ -19,7 +17,7 @@ import (
 const (
 	// limitGrace is how long after a browser's own time limit it counts as ended without the provider's word.
 	limitGrace = 5 * time.Minute
-	// unconfirmedAfter is how many unanswered tries it takes until the profile's owner is told.
+	// unconfirmedAfter is how many unanswered tries it takes until the profile counts as uncertain.
 	unconfirmedAfter = 5
 )
 
@@ -115,10 +113,14 @@ func (s *Service) endRun(ctx context.Context, r *store.BrowserRun) error {
 
 // again tries later, and says so in the log once it has taken long.
 func (s *Service) again(ctx context.Context, q *store.Queries, r *store.BrowserRun) error {
+	now := s.now()
+	if r.UncertainSince == nil {
+		r.UncertainSince = &now
+	}
 	r.Tries++
-	r.NextTry = new(s.now().Add(pause(r.Tries)))
+	r.NextTry = new(now.Add(pause(r.Tries)))
 	if r.Tries == unconfirmedAfter {
-		if err := s.audit(ctx, q, core.AuditConfig, EventEndUnconfirmed, map[string]any{"connection": deref(r.ConnectionID), "provider": r.ProviderID,
+		if err := s.audit(ctx, q, core.AuditConfig, EventUncertain, map[string]any{"connection": deref(r.ConnectionID), "provider": r.ProviderID,
 			"run": r.ID, "session": deref(r.SessionID), "state": r.State}); err != nil {
 			return err
 		}
@@ -151,15 +153,18 @@ func (s *Service) saveRun(ctx context.Context, r *store.BrowserRun) error {
 }
 
 // isSaved gives the profile to the next session. After a restore it isn't free yet: another start may have been lost.
-// In a workspace that is being deleted, whoever said that the browser is gone has said so of that one too.
+// In a workspace that is being deleted an operator who said that the browser is gone has said so of that one too.
 func (s *Service) isSaved(ctx context.Context, q *store.Queries, p *profile, r *store.BrowserRun) error {
-	held := r.Holds
+	held, kept := r.Holds, r.FreedBy == nil
 	r.State, r.Holds, r.Tries, r.NextTry = runSaved, false, 0, nil
-	if err := s.setRun(ctx, q, r); err != nil || p == nil || !held {
+	if err := s.setRun(ctx, q, r); err != nil || p == nil || !kept {
 		return err
 	}
-	if deref(r.EndReason) == endRestored && (!p.closed || r.GoneBy == nil) {
+	if held && deref(r.EndReason) == endRestored && (!p.closed || r.GoneBy == nil) {
 		return p.mayRun()
+	}
+	if other, err := p.holding(); err != nil || other != nil {
+		return err
 	}
 	return p.released()
 }
@@ -177,12 +182,8 @@ func (s *Service) runsAfterAll(ctx context.Context, q *store.Queries, p *profile
 }
 
 // SayEnded is a person's word that the browser of a profile has ended, after a look at the provider's own page. Whoever serves
-// it asks for a fresh touch first: if it isn't true, two browsers run in the profile. ref is the profile, or the id of a browser,
-// which may have no profile that anybody knows, or have lost it.
+// it asks for a fresh touch first: if it isn't true, two browsers run in the profile.
 func (s *Service) SayEnded(ctx context.Context, by core.Principal, ref string) error {
-	if strings.HasPrefix(ref, string(ids.PrefixBrowserRun)) {
-		return s.sayRunEnded(ctx, by, ref)
-	}
 	return s.managed(ctx, by, ref, func(p *profile, r *store.BrowserRun) error {
 		if r == nil || r.State != runRunning && r.State != runEnding && r.State != runEnded {
 			return kelso.New(problem.Conflict, "the profile has no browser that is known to have started")
@@ -191,68 +192,11 @@ func (s *Service) SayEnded(ctx context.Context, by core.Principal, ref string) e
 	})
 }
 
-// sayRunEnded lets those decide who decide about the browser's profile, or about the provider if nobody knows the profile.
-func (s *Service) sayRunEnded(ctx context.Context, by core.Principal, id string) error {
-	if err := s.here(by); err != nil {
-		return err
-	}
-	var run *store.BrowserRun
-	may := false
-	if err := s.tx(ctx, func(q *store.Queries) (err error) {
-		if run, err = s.runWith(ctx, q, id); err != nil || run.ConnectionID != nil {
-			return err
-		}
-		rows, err := q.ConnectionGet(ctx, run.WorkspaceID, run.ProviderID)
-		if err != nil || len(rows) != 1 {
-			return err
-		}
-		if may = manages(by, rows[0]); !may && administers(by) {
-			may, err = s.abandoned(ctx, q, rows[0])
-		}
-		return err
-	}); err != nil {
-		return err
-	}
-	if run.ConnectionID != nil {
-		if _, err := s.decidedBy(ctx, by, *run.ConnectionID); err != nil {
-			return err
-		}
-	} else if !may {
-		return notFound("browser run")
-	}
-	return s.anyRun(ctx, run, func(ctx context.Context, q *store.Queries, p *profile, r *store.BrowserRun) error {
-		return s.gone(ctx, q, p, r, string(by.ID))
-	})
-}
-
-// gone takes somebody's word that a browser has ended or will never come.
-func (s *Service) gone(ctx context.Context, q *store.Queries, p *profile, r *store.BrowserRun, by string) error {
-	switch r.State {
-	case runRunning, runEnding, runEnded:
-		return s.saidEnded(ctx, q, p, r, by)
-	case runUnclear, runFreed:
-		if err := s.sayInLog(ctx, q, r, by); err != nil {
-			return err
-		}
-		r.GoneBy = &by
-		if r.State == runUnclear {
-			return s.giveBack(ctx, q, p, r, by)
-		}
-		return s.setRun(ctx, q, r)
-	}
-	return kelso.New(problem.Conflict, "nothing is open about this browser, or its start is still being sent")
-}
-
-func (s *Service) sayInLog(ctx context.Context, q *store.Queries, r *store.BrowserRun, by string) error {
-	return s.audit(ctx, q, core.AuditConfig, EventSaidEnded, map[string]any{"connection": deref(r.ConnectionID), "run": r.ID,
-		"session": deref(r.SessionID), "actor": by})
-}
-
 func (s *Service) saidEnded(ctx context.Context, q *store.Queries, p *profile, r *store.BrowserRun, by string) error {
-	if err := s.sayInLog(ctx, q, r, by); err != nil {
+	if err := s.audit(ctx, q, core.AuditConfig, EventSaidEnded, map[string]any{"connection": deref(r.ConnectionID), "run": r.ID,
+		"session": deref(r.SessionID), "actor": by}); err != nil {
 		return err
 	}
-	r.GoneBy = &by
 	if r.State == runRunning && p != nil && p.cur != nil {
 		if err := q.BrowserSessionEnding(ctx, "said_ended", p.cur.WorkspaceID, p.cur.ID); err != nil {
 			return err
@@ -282,20 +226,32 @@ func (s *Service) SayGone(ctx context.Context, run, by string) error {
 			} else if n != 1 {
 				return kelso.New(problem.Conflict, "the workspace isn't being deleted")
 			}
-			return s.gone(ctx, q, p, r, by)
+			r.GoneBy = &by
+			switch r.State {
+			case runRunning, runEnding, runEnded:
+				return s.saidEnded(ctx, q, p, r, by)
+			case runUnclear:
+				if p != nil {
+					return p.free(r, core.PrincipalID(by))
+				}
+			case runFreed:
+				return s.audit(ctx, q, core.AuditConfig, EventSaidEnded, map[string]any{"connection": deref(r.ConnectionID), "run": r.ID,
+					"session": deref(r.SessionID), "actor": by})
+			}
+			return kelso.New(problem.Conflict, "nothing is open about this browser, or its start is still being sent")
 		})
 	})
 }
 
 func (s *Service) runWith(ctx context.Context, q *store.Queries, id string) (*store.BrowserRun, error) {
-	rows, err := q.BrowserRunGet(ctx, string(s.cfg.Workspace), id)
+	cons, err := q.BrowserRunConnection(ctx, string(s.cfg.Workspace), id)
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) != 1 {
+	if len(cons) != 1 {
 		return nil, notFound("browser run")
 	}
-	return &rows[0], nil
+	return &store.BrowserRun{WorkspaceID: string(s.cfg.Workspace), ID: id, ConnectionID: cons[0]}, nil
 }
 
 // Address asks the provider where the session's agent connects. The same address comes again each time, because an answer can

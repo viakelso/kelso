@@ -28,8 +28,14 @@ type Provider interface {
 	End(ctx context.Context, r Run) error
 	// Address is where the agent's tool connects to. It is a secret: whoever has it is the agent.
 	Address(ctx context.Context, r Run) (string, error)
-	// Longest is the latest that the provider ends a browser by itself, 0 if it never does.
+	// KeepsMark says whether Find names the attempt that each browser was started for. Without that a lost browser can't be told
+	// from somebody else's, so none is searched for, and it can only be ended at the provider.
+	KeepsMark() bool
+	// Longest is the latest that the provider reliably ends a browser by itself, 0 if it doesn't.
 	Longest() time.Duration
+	// StartsWithin is the latest that the provider still begins a start after it was sent, 0 if nobody can rely on one. Only
+	// with this and Longest a start without an answer is ever certainly over.
+	StartsWithin() time.Duration
 }
 
 var (
@@ -71,7 +77,7 @@ type Start struct {
 
 // Browser is a running browser as the provider lists it.
 type Browser struct {
-	ID, Namespace, Run, Profile string
+	ID, Namespace, Run, Profile string // Run is the mark of the attempt
 	Started                     time.Time
 }
 

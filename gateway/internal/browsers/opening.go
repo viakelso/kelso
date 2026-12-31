@@ -274,6 +274,15 @@ func (s *Service) Request(ctx context.Context, p core.Principal, r OpenRequest) 
 	if con.Status != "active" || row.HolderStatus != "active" {
 		return Opened{}, kelso.New(problem.Conflict, "the browser profile is off")
 	}
+	if err := s.change(ctx, con.ID, func(p *profile) error {
+		text, err := p.uncertainText()
+		if err == nil && text != "" {
+			err = kelso.New(problem.Conflict, text)
+		}
+		return err
+	}); err != nil {
+		return Opened{}, err
+	}
 	b := store.BrowserSession{WorkspaceID: string(s.cfg.Workspace), ID: ids.New(ids.PrefixBrowserSession), ConnectionID: con.ID,
 		FamilyID: string(p.Family), WorkSessionID: string(p.Session), Purpose: r.Purpose, StartUrl: r.StartURL,
 		LengthS: int32(r.Length / time.Second), State: stateAsked} //nolint:gosec // at most MaxLength (check)
@@ -442,6 +451,8 @@ func (p *profile) open(b *store.BrowserSession, approval string, by core.Princip
 type Session struct {
 	ID, State string
 	EndReason string
+	// Uncertain is why it waits longer than for the sessions before it, and who can change that. Empty if nothing is wrong.
+	Uncertain string
 }
 
 // of is change for the session id of the one that opened it: the same token family and work session. To anybody else
@@ -483,6 +494,10 @@ func (s *Service) Get(ctx context.Context, p core.Principal, id string) (out Ses
 			}
 		}
 		out = Session{ID: b.ID, State: b.State, EndReason: deref(b.EndReason)}
+		if b.State == stateWaiting || b.State == stateEnding {
+			out.Uncertain, err = p.uncertainText()
+			return err
+		}
 		return nil
 	})
 	return out, err

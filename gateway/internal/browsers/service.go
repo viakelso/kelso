@@ -55,13 +55,17 @@ const (
 	EventAgentDisconnected = "browser.agent_disconnected"
 	EventFileMoved         = "browser.file_moved"
 	EventViewerGone        = "browser.viewer_gone"
-	// EventProfileFreed: the browser of a start without an answer may still turn up, and the profile was given back.
+	// EventProfileFreed: the profile was given back without the provider's word that no browser has it. With an actor a person
+	// did so, and an older browser may still run.
 	EventProfileFreed = "browser.profile_freed"
 	// EventLateBrowser: a browser turned up that nobody waited for, late or forgotten. If somebody else has the profile, sign-ins
 	// in it may be older than expected.
 	EventLateBrowser = "browser.late_browser"
-	// EventEndUnconfirmed: the provider hasn't confirmed an end for a while. The profile waits.
-	EventEndUnconfirmed = "browser.end_unconfirmed"
+	// EventUnknownBrowser: a provider lists browsers under this workspace's name that kelso can't tell to be its own, or can't
+	// end. They are left alone.
+	EventUnknownBrowser = "browser.unknown_browser"
+	// EventUncertain: for a while nobody could tell whether a browser runs, or whether its profile is saved. The profile waits.
+	EventUncertain = "browser.uncertain"
 	// EventSaidEnded: a person says that a browser has ended.
 	EventSaidEnded = "browser.said_ended"
 	// EventAddressGiven: the opener has fetched the browser's address.

@@ -223,8 +223,7 @@ type Querier interface {
 	BrowserHostLock(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
 	BrowserHostSetEvents(ctx context.Context, eventsStored int64, workspaceID string, iD string) error
 	BrowserProfileActivate(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
-	// The profile, through whichever connection to that account.
-	BrowserProfileAtProvider(ctx context.Context, workspaceID string, providerProfile string, providerID string) ([]string, error)
+	BrowserProfileAtProvider(ctx context.Context, workspaceID string, providerID string, providerProfile string) ([]string, error)
 	// The profile's connection, the status of its browser host or provider, and whether the workspace is being deleted.
 	BrowserProfileConnection(ctx context.Context, workspaceID string, ref string) ([]BrowserProfileConnectionRow, error)
 	BrowserProfileGet(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
@@ -254,24 +253,22 @@ type Querier interface {
 	// The connections that can have browsers: also one that was disabled or removed, while a browser runs there or may still come.
 	BrowserProviders(ctx context.Context, workspaceID string, connectors []string, now time.Time) ([]string, error)
 	BrowserRunConnection(ctx context.Context, workspaceID string, iD string) ([]*string, error)
-	BrowserRunGet(ctx context.Context, workspaceID string, iD string) ([]BrowserRun, error)
-	// An operator's word that a browser is gone, which counts only in a workspace that is being deleted.
+	// Somebody's word that a browser is gone, which counts only in a workspace that is being deleted.
 	BrowserRunGone(ctx context.Context, goneBy string, workspaceID string, iD string) (int64, error)
-	// The browser that has a profile, or may have it.
+	// The browser that keeps a profile from everybody else.
 	BrowserRunHolding(ctx context.Context, workspaceID string, connectionID string) ([]BrowserRun, error)
 	// Browsers at a provider (browser_runs). Whoever changes one that has a profile holds the profile's lock first.
-	// 0 for one that is stored already, by another gateway at the same moment for example.
+	// 0 for a browser that is stored already, by another gateway at the same moment for example.
 	BrowserRunInsert(ctx context.Context, arg BrowserRunInsertParams) (int64, error)
-	// The run of a browser that a provider lists: by the mark of its start, or by the provider's id for it, '' for one that can't be
-	// used. Several connections can open one account, and each lists the browsers of all. Two accounts may use the same id.
+	// The run of a browser that a provider lists: by the mark of its start, through whichever connection it is seen, or by the id that
+	// this connection got for it. Another connection can open another account, where the same id is something else. external_id is ''
+	// for one that can't be used.
 	BrowserRunKnown(ctx context.Context, workspaceID string, iD string, externalID string, providerID string) ([]BrowserRun, error)
 	BrowserRunLock(ctx context.Context, workspaceID string, iD string) ([]BrowserRun, error)
+	// Whoever said that the browser is gone was wrong if it has to be ended after that.
 	BrowserRunSet(ctx context.Context, arg BrowserRunSetParams) error
 	// Takes what is due, for as long as this gateway may work on it. If it stops, the next one takes it after that.
 	BrowserRunsClaim(ctx context.Context, until time.Time, workspaceID string, now time.Time, most int32) ([]BrowserRun, error)
-	// Browsers that aren't over and that may write a profile without holding it: a late one of its own, one that the provider lists
-	// with it, and one of which nobody knows the profile. Whoever says that one is gone lets the others go on.
-	BrowserRunsInTheWay(ctx context.Context, connectionID string, workspaceID string) ([]string, error)
 	// The approval that a session waits for.
 	BrowserSessionAsked(ctx context.Context, approvalID string, workspaceID string, iD string) error
 	// The reason it was ending for stays.
@@ -294,6 +291,8 @@ type Querier interface {
 	BrowserUnclearStart(ctx context.Context, workspaceID string, connectionID string) (string, error)
 	// KeptHoldsStop for browsers alone.
 	BrowsersHoldStop(ctx context.Context, workspaceID string, connectionID string) (bool, error)
+	BrowsersUnknown(ctx context.Context, workspaceID string, iD string) (int32, error)
+	BrowsersUnknownSet(ctx context.Context, n int32, workspaceID string, iD string, was int32) (int64, error)
 	// Adds a grant before its request leaves. No row: the call was taken for lost, or its gateway's lease is over.
 	CallStartAppend(ctx context.Context, nextGrant []byte, workspaceID string, iD string, executor string) (int64, error)
 	// The first statement of the transaction that records the call's end: who deletes the row owns the end.

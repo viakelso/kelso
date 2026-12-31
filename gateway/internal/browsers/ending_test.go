@@ -112,7 +112,7 @@ func TestEndWithoutAnAnswer(t *testing.T) {
 				w.round(longestPause)
 			}
 			w.has(con, "ending held")
-			if n := len(w.said(EventEndUnconfirmed)); n != 1 {
+			if n := len(w.said(EventUncertain)); n != 1 {
 				t.Errorf("told %d times", n)
 			}
 			w.round(20*time.Minute + limitGrace - time.Second)
@@ -126,7 +126,6 @@ func TestEndWithoutAnAnswer(t *testing.T) {
 			}
 			w.isOver(id, stateEnding, "closed")
 
-			w.refused(w.s().Free(w.ctx, w.owner, "shop"), problem.Conflict)
 			w.refused(w.s().SayEnded(w.ctx, p, "shop"), problem.PolicyDenied)
 			if err := w.s().SayEnded(w.ctx, w.owner, "shop"); err != nil {
 				t.Fatal(err)
@@ -211,22 +210,22 @@ func TestForgottenBrowser(t *testing.T) {
 }
 
 // After a restore that was announced, a start that the backup doesn't know may still be carried out. An empty list doesn't free
-// the profile, only time does, or a person.
+// the profile, only the provider's guarantee does, or a person.
 func TestRestoreWithoutTheAttempt(t *testing.T) {
 	const longest = 6 * time.Hour
 	for name, c := range map[string]struct {
-		choice  string
-		longest time.Duration
-		frees   bool
+		choice          string
+		longest, within time.Duration
+		frees           bool
 	}{
-		"by itself":                {"free", longest, true},
-		"waits":                    {"wait", longest, false},
-		"by itself, with no limit": {"free", 0, false},
-		"waits, with no limit":     {"wait", 0, false},
+		"by itself":                {"free", longest, time.Minute, true},
+		"waits":                    {"wait", longest, time.Minute, false},
+		"no limit":                 {"free", 0, time.Minute, false},
+		"it may start at any time": {"free", longest, 0, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, f, con := provided(t)
-			f.longest = c.longest
+			f.longest, f.within = c.longest, c.within
 			w.exec("UPDATE workspaces SET browser_unclear_start = '%s'", c.choice)
 			f.start = func(Run) (bool, error) { return false, errLost }
 			w.open(w.agent(w.owner.ID))
@@ -249,7 +248,7 @@ func TestRestoreWithoutTheAttempt(t *testing.T) {
 			}
 			w.isOver(waits, stateEnded, "waited_too_long")
 
-			w.round(longest + lateStart - 2*searchEvery - time.Second)
+			w.round(f.over(longest) - 2*searchEvery - time.Second)
 			next := w.open(w.agent(w.owner.ID))
 			w.isOver(next, stateWaiting, "")
 			w.round(longestPause)
@@ -268,21 +267,25 @@ func TestRestoreWithoutTheAttempt(t *testing.T) {
 	}
 }
 
-// The time of a lost start is over, but its browser still runs: nobody could ask the provider before.
-func TestRestoreFreesNothingThatRuns(t *testing.T) {
+// The provider said that no browser of a lost start can run any more, and one turns up all the same and never ends. Its mark says
+// that it is kelso's, so the profile waits for it.
+func TestLateBrowserAgainstTheProvidersWord(t *testing.T) {
 	w, f, con := provided(t)
 	w.restored()
 	if err := w.s().Restored(w.ctx); err != nil {
 		t.Fatal(err)
 	}
 	f.list = errLost
-	w.round(f.longest + lateStart + time.Second)
+	w.round(f.over(f.longest))
+	w.has(con, "freed")
 	f.list, f.stuck, f.unsaid = nil, errLost, errLost
-	f.runs = []Browser{{ID: "late", Namespace: namespaceOf(w.wsp), Run: ids.New(ids.PrefixBrowserRun), Profile: "external", Started: w.clock.Now()}}
-	w.round(longestPause)
-	w.round(longestPause)
-	if got := w.runs(con); !slices.Contains(got, "unclear held") {
-		t.Errorf("the runs are %q", got)
+	f.runs = []Browser{w.mine("late", ids.New(ids.PrefixBrowserRun), "external")}
+	id := w.open(w.agent(w.owner.ID))
+	w.isOver(id, stateWaiting, "")
+	w.round(searchEvery)
+	w.round(48 * time.Hour)
+	if f.sent() != 0 || len(f.ended) == 0 || !slices.Contains(w.runs(con), "ended held") {
+		t.Errorf("%d started, ended %q, the runs are %q", f.sent(), f.ended, w.runs(con))
 	}
 }
 

@@ -382,27 +382,28 @@ type BrowserProfile struct {
 }
 
 type BrowserRun struct {
-	WorkspaceID  string
-	ID           string
-	ProviderID   string
-	ConnectionID *string
-	SessionID    *string
-	Number       *int64
-	Root         string
-	ExternalID   *string
-	State        string
-	Holds        bool
-	LimitS       *int32
-	SentAt       time.Time
-	StartedAt    *time.Time
-	SearchedAt   *time.Time
-	EndedAt      *time.Time
-	EndReason    *string
-	FreedBy      *string
-	Tries        int32
-	NextTry      *time.Time
-	GoneBy       *string
-	ListedAs     *string
+	WorkspaceID    string
+	ID             string
+	ProviderID     string
+	ConnectionID   *string
+	SessionID      *string
+	Number         *int64
+	Root           string
+	ExternalID     *string
+	State          string
+	Holds          bool
+	LimitS         *int32
+	SentAt         time.Time
+	StartedAt      *time.Time
+	SearchedAt     *time.Time
+	EndedAt        *time.Time
+	EndReason      *string
+	FreedBy        *string
+	Tries          int32
+	NextTry        *time.Time
+	GoneBy         *string
+	OverAt         *time.Time
+	UncertainSince *time.Time
 }
 
 type BrowserSession struct {
@@ -586,6 +587,7 @@ type Connection struct {
 	ConfirmedRun      int64
 	ConfirmedRevision int64
 	BrowserProviderID *string
+	BrowsersUnknown   int32
 }
 
 type ConnectionActivity struct {

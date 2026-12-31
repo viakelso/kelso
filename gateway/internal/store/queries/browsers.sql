@@ -18,7 +18,8 @@ VALUES (@workspace_id, @connection_id, '{}', true, 0, @provider::text, @provider
 -- name: BrowserProfileRelease :exec
 -- Lets the provider's profile be connected again, unless a browser may still be able to write it.
 UPDATE browser_profiles b SET released_at = @now::timestamptz WHERE b.workspace_id = @workspace_id AND b.connection_id = @connection_id
-  AND NOT EXISTS (SELECT 1 FROM browser_runs r WHERE r.workspace_id = b.workspace_id AND r.connection_id = b.connection_id AND r.holds);
+  AND NOT EXISTS (SELECT 1 FROM browser_runs r WHERE r.workspace_id = b.workspace_id AND r.connection_id = b.connection_id
+    AND kelso_browser_keeps(r.holds, r.state, r.freed_by));
 
 -- name: BrowserProfilesLeft :many
 -- Connections to a provider's profile that were removed, or whose creation broke off, but that still keep it from being
@@ -149,45 +150,36 @@ DELETE FROM browser_sessions WHERE workspace_id = @workspace_id AND state = 'ask
 -- Browsers at a provider (browser_runs). Whoever changes one that has a profile holds the profile's lock first.
 
 -- name: BrowserRunInsert :execrows
--- 0 for one that is stored already, by another gateway at the same moment for example.
+-- 0 for a browser that is stored already, by another gateway at the same moment for example.
 INSERT INTO browser_runs (workspace_id, id, provider_id, connection_id, session_id, number, root, state, holds, limit_s, sent_at, next_try,
-                          external_id, started_at, end_reason)
+                          external_id, started_at, end_reason, over_at)
 VALUES (@workspace_id, @id, @provider_id, sqlc.narg(connection_id), sqlc.narg(session_id), sqlc.narg(number), @root, @state, @holds,
-        sqlc.narg(limit_s), @sent_at, @next_try::timestamptz, sqlc.narg(external_id), sqlc.narg(started_at), sqlc.narg(end_reason))
-ON CONFLICT DO NOTHING;
-
--- name: BrowserRunsInTheWay :many
--- Browsers that aren't over and that may write a profile without holding it: a late one of its own, one that the provider lists
--- with it, and one of which nobody knows the profile. Whoever says that one is gone lets the others go on.
-SELECT r.id FROM browser_runs r JOIN browser_profiles p ON p.workspace_id = r.workspace_id AND p.connection_id = @connection_id
-WHERE r.workspace_id = @workspace_id AND r.next_try IS NOT NULL AND r.state IN ('unclear', 'ending', 'ended') AND r.gone_by IS NULL
-  AND (r.connection_id = p.connection_id OR (r.connection_id IS NULL OR r.listed_as = p.provider_profile)
-       AND EXISTS (SELECT 1 FROM browser_profiles o JOIN connections c ON c.workspace_id = o.workspace_id AND c.id = o.connection_id
-                   WHERE o.workspace_id = r.workspace_id AND c.browser_provider_id = r.provider_id
-                     AND o.provider = p.provider AND o.provider_account = p.provider_account));
+        sqlc.narg(limit_s), @sent_at, @next_try::timestamptz, sqlc.narg(external_id), sqlc.narg(started_at), sqlc.narg(end_reason),
+        sqlc.narg(over_at))
+ON CONFLICT (workspace_id, provider_id, external_id) DO NOTHING;
 
 -- name: BrowserRunConnection :many
 SELECT connection_id FROM browser_runs WHERE workspace_id = @workspace_id AND id = @id;
-
--- name: BrowserRunGet :many
-SELECT * FROM browser_runs WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: BrowserRunLock :many
 SELECT * FROM browser_runs WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
 
 -- name: BrowserRunHolding :many
--- The browser that has a profile, or may have it.
-SELECT * FROM browser_runs WHERE workspace_id = @workspace_id AND connection_id = @connection_id::text AND holds FOR UPDATE;
+-- The browser that keeps a profile from everybody else.
+SELECT * FROM browser_runs WHERE workspace_id = @workspace_id AND connection_id = @connection_id::text
+  AND kelso_browser_keeps(holds, state, freed_by) ORDER BY holds DESC, id LIMIT 1 FOR UPDATE;
 
 -- name: BrowserRunSet :exec
+-- Whoever said that the browser is gone was wrong if it has to be ended after that.
 UPDATE browser_runs SET external_id = sqlc.narg(external_id), state = @state, holds = @holds, started_at = sqlc.narg(started_at),
                         searched_at = sqlc.narg(searched_at), ended_at = sqlc.narg(ended_at), end_reason = sqlc.narg(end_reason),
                         freed_by = sqlc.narg(freed_by), tries = @tries, next_try = sqlc.narg(next_try),
-                        gone_by = sqlc.narg(gone_by), listed_as = sqlc.narg(listed_as)
+                        uncertain_since = sqlc.narg(uncertain_since),
+                        gone_by = CASE WHEN @state = 'ending' THEN NULL ELSE gone_by END
 WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: BrowserRunGone :execrows
--- An operator's word that a browser is gone, which counts only in a workspace that is being deleted.
+-- Somebody's word that a browser is gone, which counts only in a workspace that is being deleted.
 UPDATE browser_runs r SET gone_by = @gone_by::text WHERE r.workspace_id = @workspace_id AND r.id = @id
   AND EXISTS (SELECT 1 FROM workspace_fences f WHERE f.workspace_id = r.workspace_id AND f.state = 'closed');
 
@@ -205,7 +197,7 @@ SELECT p.connection_id FROM browser_profiles p
 JOIN browser_sessions s ON s.workspace_id = p.workspace_id AND s.id = p.session_id AND s.state = 'waiting'
 WHERE p.workspace_id = @workspace_id AND p.provider IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM browser_runs r WHERE r.workspace_id = p.workspace_id AND r.connection_id = p.connection_id
-                  AND (r.holds OR r.sent_at > @since::timestamptz))
+                  AND (kelso_browser_keeps(r.holds, r.state, r.freed_by) OR r.sent_at > @since::timestamptz))
 ORDER BY p.connection_id;
 
 -- name: BrowserUnclearStart :one
@@ -214,24 +206,18 @@ SELECT coalesce(p.unclear_start, w.browser_unclear_start)::text FROM browser_pro
 WHERE p.workspace_id = @workspace_id AND p.connection_id = @connection_id;
 
 -- name: BrowserRunKnown :many
--- The run of a browser that a provider lists: by the mark of its start, or by the provider's id for it, '' for one that can't be
--- used. Several connections can open one account, and each lists the browsers of all. Two accounts may use the same id.
-SELECT r.* FROM browser_runs r WHERE r.workspace_id = @workspace_id
-  AND (r.id = @id AND r.state <> 'refused' AND (r.external_id IS NULL OR @external_id::text IN ('', r.external_id))
-       OR r.external_id = @external_id AND (r.provider_id = @provider_id OR EXISTS (
-         SELECT 1 FROM connections a JOIN browser_profiles x ON x.workspace_id = a.workspace_id AND x.connection_id = a.id
-         JOIN browser_profiles y ON y.workspace_id = x.workspace_id AND y.provider = x.provider AND y.provider_account = x.provider_account
-         JOIN connections b ON b.workspace_id = y.workspace_id AND b.id = y.connection_id
-         WHERE a.workspace_id = r.workspace_id AND a.browser_provider_id = @provider_id AND b.browser_provider_id = r.provider_id)))
-ORDER BY r.id = @id DESC, r.sent_at LIMIT 1;
+-- The run of a browser that a provider lists: by the mark of its start, through whichever connection it is seen, or by the id that
+-- this connection got for it. Another connection can open another account, where the same id is something else. external_id is ''
+-- for one that can't be used.
+SELECT * FROM browser_runs WHERE workspace_id = @workspace_id
+  AND (id = @id AND state <> 'refused' AND (external_id IS NULL OR @external_id::text IN ('', external_id))
+       OR provider_id = @provider_id AND external_id = @external_id)
+ORDER BY id = @id DESC LIMIT 1;
 
 -- name: BrowserProfileAtProvider :many
--- The profile, through whichever connection to that account.
-SELECT p.connection_id FROM browser_profiles p
-WHERE p.workspace_id = @workspace_id AND p.provider_profile = @provider_profile::text AND p.released_at IS NULL
-  AND EXISTS (SELECT 1 FROM browser_profiles o JOIN connections c ON c.workspace_id = o.workspace_id AND c.id = o.connection_id
-              WHERE o.workspace_id = p.workspace_id AND c.browser_provider_id = @provider_id::text
-                AND o.provider = p.provider AND o.provider_account = p.provider_account);
+SELECT p.connection_id FROM browser_profiles p JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id
+WHERE p.workspace_id = @workspace_id AND c.browser_provider_id = @provider_id::text AND p.provider_profile = @provider_profile::text
+  AND p.released_at IS NULL;
 
 -- name: BrowserProfilesAtProviders :many
 SELECT connection_id FROM browser_profiles WHERE workspace_id = @workspace_id AND provider IS NOT NULL AND released_at IS NULL ORDER BY connection_id;
@@ -241,6 +227,12 @@ SELECT connection_id FROM browser_profiles WHERE workspace_id = @workspace_id AN
 SELECT c.id FROM connections c WHERE c.workspace_id = @workspace_id AND c.connector = ANY (@connectors::text[])
   AND c.broker_group_id IS NOT NULL AND (c.status = 'active' OR kelso_browsers_left(c.workspace_id, c.id, @now::timestamptz))
 ORDER BY c.id;
+
+-- name: BrowsersUnknown :one
+SELECT browsers_unknown FROM connections WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: BrowsersUnknownSet :execrows
+UPDATE connections SET browsers_unknown = @n WHERE workspace_id = @workspace_id AND id = @id AND browsers_unknown = @was;
 
 -- name: BrowsersHoldStop :one
 -- KeptHoldsStop for browsers alone.

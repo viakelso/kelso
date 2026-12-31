@@ -2,10 +2,8 @@ package browsers
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"slices"
+	"strings"
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/core"
@@ -18,26 +16,14 @@ import (
 
 const searchEvery = time.Hour
 
-// Why a browser ends, or a profile waits, beside the reasons of a session.
-const (
-	endRestored = "gateway_restored" // the session ends for it too
-	// endOther: the provider lists the browser with another profile than the one it was started in, or with none.
-	endOther = "other_profile"
-	// endNoID: the provider lists the browser without a usable id, so nothing can end it from here.
-	endNoID = "unusable_id"
-	// endRanOn: the browser ran on after it was said to have ended.
-	endRanOn = "ran_on"
-)
+// endRestored is why a browser and its session end after a restore.
+const endRestored = "gateway_restored"
 
-// own leaves what this workspace started, whatever the provider was asked for.
-func (s *Service) own(list []Browser) (ours []Browser) {
-	for _, b := range list {
-		if b.Namespace == namespaceOf(s.cfg.Workspace) {
-			ours = append(ours, b)
-		}
-	}
-	return ours
-}
+// endOther is why a browser ends that the provider lists with another profile than the one it was started in, or with none.
+const endOther = "other_profile"
+
+// endRanOn is why a browser ends that ran on after its profile was given to the next session.
+const endRanOn = "ran_on"
 
 // searchedFor has the provider of a profile searched, unless this process has done so lately. Nothing is started before.
 func (s *Service) searchedFor(ctx context.Context, con string) error {
@@ -87,6 +73,9 @@ func (s *Service) search(ctx context.Context, provider string) error {
 	if err != nil {
 		return err
 	}
+	if !at.KeepsMark() {
+		return nil
+	}
 	var person string
 	if err := s.tx(ctx, func(q *store.Queries) (err error) {
 		person, err = q.BrowserProviderPerson(ctx, string(s.cfg.Workspace), provider)
@@ -101,11 +90,20 @@ func (s *Service) search(ctx context.Context, provider string) error {
 	if err != nil {
 		return err
 	}
-	var errs []error
-	for _, b := range s.own(list) {
-		errs = append(errs, s.listed(ctx, provider, person, b, begun))
+	unknown := int32(0)
+	for _, b := range list {
+		if b.Namespace != namespaceOf(s.cfg.Workspace) { // whatever the provider was asked for
+			continue
+		}
+		known, err := s.listed(ctx, provider, person, b, begun)
+		if err != nil {
+			return err
+		}
+		if !known {
+			unknown++
+		}
 	}
-	if err := errors.Join(errs...); err != nil {
+	if err := s.note(ctx, provider, unknown); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -114,36 +112,39 @@ func (s *Service) search(ctx context.Context, provider string) error {
 	return nil
 }
 
-// listed compares a browser that ran after begun with the records.
-func (s *Service) listed(ctx context.Context, provider, person string, b Browser, begun time.Time) error {
-	return s.tx(ctx, func(q *store.Queries) error {
-		id := b.ID
-		if !externalRe.MatchString(id) {
-			id = ""
-		}
-		known, err := q.BrowserRunKnown(ctx, string(s.cfg.Workspace), b.Run, id, provider)
+// listed compares a browser that ran after begun with the records. A browser is ended only if kelso can tell that it started it:
+// by the mark of the attempt, or by an id that this very connection got at a start. Everything else may be somebody else's or
+// another connection's. known is false for that, and for one that can't be ended because its id can't be used.
+func (s *Service) listed(ctx context.Context, provider, person string, b Browser, begun time.Time) (known bool, err error) {
+	id := b.ID
+	if !externalRe.MatchString(id) {
+		id = ""
+	}
+	marked := strings.HasPrefix(b.Run, string(ids.PrefixBrowserRun))
+	err = s.tx(ctx, func(q *store.Queries) error {
+		runs, err := q.BrowserRunKnown(ctx, string(s.cfg.Workspace), b.Run, id, provider)
 		if err != nil {
 			return err
 		}
-		if len(known) > 0 {
-			return s.anyRunIn(ctx, q, &known[0], func(ctx context.Context, q *store.Queries, p *profile, r *store.BrowserRun) error {
+		if id == "" { // a start of ours whose browser this is waits for its time
+			known = len(runs) > 0 && runs[0].ExternalID != nil
+			return nil
+		}
+		if known = len(runs) > 0 || marked; !known {
+			return nil
+		}
+		if len(runs) > 0 {
+			return s.anyRunIn(ctx, q, &runs[0], func(ctx context.Context, q *store.Queries, p *profile, r *store.BrowserRun) error {
 				switch {
-				case r.ExternalID == nil && p != nil && id == "":
-					if r.State == runFreed && r.FreedBy == nil { // it holds nothing any more, so another record has to
-						return s.forgotten(ctx, q, p, provider, person, b)
-					}
-					return p.unusable(r)
 				case r.ExternalID == nil && p != nil:
 					return p.found(r, b)
 				case (r.State == runEnded || r.State == runSaved) && r.EndedAt != nil && r.EndedAt.Before(begun):
 					return s.runsAfterAll(ctx, q, p, r)
-				case r.State == runRunning && p != nil && b.Profile != "" && b.Profile != deref(p.row.ProviderProfile):
-					return p.astray(r, b)
 				}
 				return nil
 			})
 		}
-		cons, err := q.BrowserProfileAtProvider(ctx, string(s.cfg.Workspace), b.Profile, provider)
+		cons, err := q.BrowserProfileAtProvider(ctx, string(s.cfg.Workspace), provider, b.Profile)
 		if err != nil {
 			return err
 		}
@@ -152,100 +153,42 @@ func (s *Service) listed(ctx context.Context, provider, person string, b Browser
 		}
 		return s.changeIn(ctx, q, cons[0], func(p *profile) error { return s.forgotten(p.ctx, p.q, p, provider, person, b) })
 	})
+	return known, err
 }
 
-// astray ends a running browser that turns out to be in another profile too.
-func (p *profile) astray(r *store.BrowserRun, b Browser) error {
-	r.State, r.EndReason, r.ListedAs, r.Tries, r.NextTry = runEnding, new(endOther), &b.Profile, 0, &p.now
-	if err := p.s.setRun(p.ctx, p.q, r); err != nil {
-		return err
-	}
-	if err := p.s.late(p.ctx, p.q, p, r); err != nil || p.cur == nil || p.cur.ID != deref(r.SessionID) {
-		return err
-	}
-	return p.end(p.cur, "browser_failed")
-}
-
-// unusable says once why the profile of a start stays taken: its browser is there, but can't be ended from here.
-func (p *profile) unusable(r *store.BrowserRun) error {
-	if deref(r.EndReason) == endNoID {
-		return nil
-	}
-	r.EndReason = new(endNoID)
-	if err := p.s.setRun(p.ctx, p.q, r); err != nil {
-		return err
-	}
-	return p.s.late(p.ctx, p.q, p, r)
-}
-
-// unusableID is the id of the record of a forgotten browser whose own id can't be used. It is computed, so that each search
-// finds the record again, with what a person has said about it.
-func unusableID(b Browser) string {
-	h := sha256.New()
-	for _, s := range []string{b.Run, b.Profile, b.ID} {
-		h.Write([]byte(hex.EncodeToString([]byte(s)) + "\n"))
-	}
-	return string(ids.PrefixBrowserRun) + hex.EncodeToString(h.Sum(nil)[:16])
-}
-
-// lookForUnusable gives a profile back when the provider no longer lists the browser that could only be watched.
-func (s *Service) lookForUnusable(ctx context.Context, r *store.BrowserRun) error {
-	at, err := s.adapter(ctx, r.ProviderID)
-	there := false
-	if err == nil {
-		call, cancel := context.WithTimeout(ctx, callTime)
-		defer cancel()
-		ask := s.runOf(r)
-		ask.ID = ""
-		var list []Browser
-		list, err = at.Find(call, ask)
-		there = slices.ContainsFunc(s.own(list), func(b Browser) bool { return unusableID(b) == r.ID })
-	}
-	return errors.Join(err, s.anyRun(ctx, r, func(ctx context.Context, q *store.Queries, p *profile, r *store.BrowserRun) error {
-		if r.State != runUnclear {
-			return nil
+// note keeps with the connection how many browsers a search couldn't tell to be kelso's, and has it in the log once.
+func (s *Service) note(ctx context.Context, provider string, unknown int32) error {
+	return s.tx(ctx, func(q *store.Queries) error {
+		was, err := q.BrowsersUnknown(ctx, string(s.cfg.Workspace), provider)
+		if err != nil || was == unknown {
+			return err
 		}
-		if err != nil || there {
-			r.Tries++
-			r.NextTry = new(s.now().Add(pause(r.Tries)))
-			return s.setRun(ctx, q, r)
+		if n, err := q.BrowsersUnknownSet(ctx, unknown, string(s.cfg.Workspace), provider, was); err != nil || n == 0 || unknown < was {
+			return err // 0: another gateway was faster
 		}
-		return s.giveBack(ctx, q, p, r, "")
-	}))
+		return s.audit(ctx, q, core.AuditConfig, EventUnknownBrowser, map[string]any{"provider": provider, "browsers": unknown})
+	})
 }
 
-// giveBack is free, also for a browser whose profile nobody knows.
-func (s *Service) giveBack(ctx context.Context, q *store.Queries, p *profile, r *store.BrowserRun, by string) error {
-	if p != nil {
-		return p.free(r, core.PrincipalID(by))
-	}
-	r.State, r.NextTry, r.FreedBy = runFreed, nil, optional(by)
-	return s.setRun(ctx, q, r)
-}
-
-// forgotten stores a browser that no record names, and has it ended. It holds its profile if nothing else does. Without a known
-// profile it may be in any, so none at that account gets another browser until it is gone (BrowserRunsInTheWay). One without a
-// usable id is only watched.
+// forgotten stores a browser that no record names, and has it ended. Its profile gets no other browser until it is.
 func (s *Service) forgotten(ctx context.Context, q *store.Queries, p *profile, provider, person string, b Browser) error {
 	now := s.now()
 	r := &store.BrowserRun{WorkspaceID: string(s.cfg.Workspace), ID: ids.New(ids.PrefixBrowserRun), ProviderID: provider, Root: person,
 		ExternalID: &b.ID, State: runEnding, SentAt: now, EndReason: new("forgotten")}
+	r.StartedAt = &now // at the latest
 	if !b.Started.IsZero() {
 		r.StartedAt = &b.Started
-	}
-	if !externalRe.MatchString(b.ID) {
-		r.ID, r.ExternalID, r.State, r.EndReason = unusableID(b), nil, runUnclear, new(endNoID)
 	}
 	if p != nil {
 		held, err := p.holding()
 		if err != nil {
 			return err
 		}
-		r.ConnectionID, r.Holds = &p.row.ConnectionID, held == nil
+		r.ConnectionID, r.Holds, r.LimitS = &p.row.ConnectionID, held == nil, limitOf(p.provider())
 	}
 	if n, err := q.BrowserRunInsert(ctx, store.BrowserRunInsertParams{WorkspaceID: r.WorkspaceID, ID: r.ID, ProviderID: r.ProviderID,
 		ConnectionID: r.ConnectionID, Root: r.Root, State: r.State, Holds: r.Holds, SentAt: r.SentAt, NextTry: now, ExternalID: r.ExternalID,
-		StartedAt: r.StartedAt, EndReason: r.EndReason}); err != nil || n == 0 {
+		StartedAt: r.StartedAt, LimitS: r.LimitS, EndReason: r.EndReason}); err != nil || n == 0 {
 		return err // 0: known already
 	}
 	return s.late(ctx, q, p, r)
@@ -259,8 +202,7 @@ func (s *Service) late(ctx context.Context, q *store.Queries, p *profile, r *sto
 }
 
 // Restored is called once after the database was restored from a backup, when every older gateway has stopped. Nobody knows which
-// starts were lost, so every profile counts as one with an unclear start from now on, for the longest time that its provider
-// has.
+// starts were lost, so every profile counts as one with an unclear start from now on.
 func (s *Service) Restored(ctx context.Context) error {
 	var cons []string
 	if err := s.tx(ctx, func(q *store.Queries) (err error) {
@@ -295,7 +237,7 @@ func (p *profile) restored() error {
 	if err != nil {
 		return err
 	}
-	if r == nil {
+	if r == nil || !r.Holds {
 		return p.mayRun()
 	}
 	switch r.State {
@@ -327,17 +269,17 @@ func (p *profile) mayRun() error {
 	}
 	in := store.BrowserRunInsertParams{WorkspaceID: p.row.WorkspaceID, ID: ids.New(ids.PrefixBrowserRun), ProviderID: provider,
 		ConnectionID: &p.row.ConnectionID, Root: person, State: runUnclear, Holds: true, SentAt: p.now, NextTry: p.now.Add(firstLook)}
-	if at := p.provider(); at != nil && at.Longest() > 0 {
-		in.LimitS = new(int32(at.Longest() / time.Second)) //nolint:gosec // a provider's limit is hours or days
+	if in.LimitS = limitOf(p.provider()); in.LimitS != nil {
+		in.OverAt = overAt(p.provider(), p.now, p.provider().Longest())
 	}
-	return p.insert(in)
+	_, err = p.q.BrowserRunInsert(p.ctx, in)
+	return err
 }
 
-// insert stores a start.
-func (p *profile) insert(in store.BrowserRunInsertParams) error {
-	n, err := p.q.BrowserRunInsert(p.ctx, in)
-	if err == nil && n != 1 {
-		err = errors.New("browsers: the start wasn't stored") // so it must not be sent
+// limitOf is the longest that a browser runs at a provider, nil without a limit that it keeps.
+func limitOf(at Provider) *int32 {
+	if at == nil || at.Longest() <= 0 {
+		return nil
 	}
-	return err
+	return new(int32(at.Longest() / time.Second)) //nolint:gosec // a provider's limit is hours or days
 }
