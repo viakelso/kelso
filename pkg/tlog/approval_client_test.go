@@ -95,10 +95,18 @@ func TestVerifyApprovalBundleClientDecision(t *testing.T) {
 	badThumb := keysSeen(app, key)
 	badThumb["keys"].([]map[string]any)[0]["jkt"] = other.jkt
 	misprinted := l.append(badThumb)
+	rejectNone := func(c map[string]any) { c["decision"] = "reject"; delete(c, "st_hash") }
+	denied := func(e map[string]any) { e["decision"], e["statement"] = "deny", nil }
+	noStatement := l.append(entry(key.sign(t, claims(), rejectNone), key, denied))
 	bad := map[string]tlog.Record{
-		"another key":         l.append(entry(other.sign(t, claims(), nil), key, nil)),
-		"key swapped":         l.append(entry(key.sign(t, claims(), nil), other, nil)),
-		"thumbprint of other": l.append(entry(key.sign(t, claims(), nil), key, func(e map[string]any) { e["client_key"].(map[string]any)["jkt"] = other.jkt })),
+		"an approve that signs no statement": l.append(entry(key.sign(t, claims(), func(c map[string]any) { delete(c, "st_hash") }), key,
+			func(e map[string]any) { e["statement"] = nil })),
+		"a reject that signs no statement, with one logged": l.append(entry(key.sign(t, claims(), rejectNone), key,
+			func(e map[string]any) { e["decision"] = "deny" })),
+		"a reject whose statement isn't logged": l.append(entry(key.sign(t, claims(), func(c map[string]any) { c["decision"] = "reject" }), key, denied)),
+		"another key":                           l.append(entry(other.sign(t, claims(), nil), key, nil)),
+		"key swapped":                           l.append(entry(key.sign(t, claims(), nil), other, nil)),
+		"thumbprint of other":                   l.append(entry(key.sign(t, claims(), nil), key, func(e map[string]any) { e["client_key"].(map[string]any)["jkt"] = other.jkt })),
 		"another statement": l.append(entry(key.sign(t, claims(), func(c map[string]any) {
 			h := sha256.Sum256([]byte("x"))
 			c["st_hash"] = base64.RawURLEncoding.EncodeToString(h[:])
@@ -131,6 +139,9 @@ func TestVerifyApprovalBundleClientDecision(t *testing.T) {
 	bundle := func(r tlog.Record) tlog.ApprovalBundle {
 		return tlog.ApprovalBundle{Approval: apr, Workspace: workspace, Checkpoint: cp,
 			Decisions: []tlog.IncludedRecord{{Record: r, Proof: prove(r)}}, AppKeys: appKeys}
+	}
+	if got, err := tlog.VerifyApprovalBundle(bundle(noStatement), keys); err != nil || got[0].Decision != "deny" || got[0].Client == nil {
+		t.Fatalf("a reject without a statement: %+v %v", got, err)
 	}
 	got, err := tlog.VerifyApprovalBundle(bundle(good), keys)
 	if err != nil || len(got) != 1 || got[0].Client == nil || got[0].App != app || got[0].Client.Thumbprint != key.jkt ||

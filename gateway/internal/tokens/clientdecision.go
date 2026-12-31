@@ -82,7 +82,7 @@ type decisionClaims struct {
 	Aud      json.RawMessage `json:"aud"`
 	Sub      string          `json:"sub"`
 	Aid      string          `json:"aid"`
-	StHash   string          `json:"st_hash"`
+	StHash   *string         `json:"st_hash"`
 	Decision string          `json:"decision"`
 	AMR      []string        `json:"amr"`
 	AuthTime *int64          `json:"auth_time"`
@@ -111,9 +111,16 @@ func ParseClientDecision(compact string) (*ClientDecision, error) {
 	if err := dec.Decode(&c); err != nil {
 		return nil, ErrDecisionClaims
 	}
-	st, err := b64.DecodeString(c.StHash)
+	var st []byte
+	if c.StHash != nil {
+		if st, err = b64.DecodeString(*c.StHash); err != nil || len(st) != sha256.Size {
+			return nil, ErrDecisionClaims
+		}
+	}
 	switch {
-	case !clientIdent(c.Iss) || c.Aud == nil || c.Sub == "" || c.Aid == "" || err != nil || len(st) != sha256.Size:
+	case !clientIdent(c.Iss) || c.Aud == nil || c.Sub == "" || c.Aid == "":
+		return nil, ErrDecisionClaims
+	case st == nil && c.Decision != ClientReject: // a reject may name no statement: kelso builds none for a request too large to approve
 		return nil, ErrDecisionClaims
 	case c.Decision != ClientApprove && c.Decision != ClientReject:
 		return nil, ErrDecisionClaims
@@ -198,7 +205,7 @@ func (d *ClientDecision) Subject() string { return d.claims.Sub }
 // Approval is the approval the decision names (aid).
 func (d *ClientDecision) Approval() string { return d.claims.Aid }
 
-// StatementHash is SHA-256 of the statement bytes the decision binds (st_hash, decoded).
+// StatementHash is SHA-256 of the statement bytes the decision binds (st_hash, decoded); nil for a reject without one.
 func (d *ClientDecision) StatementHash() []byte { return bytes.Clone(d.stHash) }
 
 // AMR is the step-up methods the client reported.

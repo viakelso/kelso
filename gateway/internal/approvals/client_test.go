@@ -350,6 +350,7 @@ func TestClientDeciderIsTheAppsTokenForAPerson(t *testing.T) {
 }
 
 // An app gets no statement of a request that the log couldn't hold with its decision, so the person isn't asked in vain.
+// And the app can still reject it, without the statement it doesn't get.
 func TestClientStatementTooLargeForTheLog(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -360,8 +361,56 @@ func TestClientStatementTooLargeForTheLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = w.svc.ClientStatement(w.ctx, c.token(w.ownerID, "owner"), a.ID)
+	p := c.token(w.ownerID, "owner")
+	_, err = w.svc.ClientStatement(w.ctx, p, a.ID)
 	wantCode(t, err, problem.InvalidInput)
+	noStatement := func(m map[string]any) { delete(m, "st_hash") }
+	st := core.ClientStatement{Approval: a.ID}
+	_, err = w.svc.ClientDecide(w.ctx, p, a.ID, c.sign(w.ownerID, st, "approve", noStatement))
+	wantCode(t, err, problem.ClientDecisionInvalid)
+	got, err := w.svc.ClientDecide(w.ctx, p, a.ID, c.sign(w.ownerID, st, "reject", noStatement))
+	if err != nil || got.Status != core.ApprovalDenied {
+		t.Fatalf("reject without a statement: %+v %v", got, err)
+	}
+	w.sealedGone(a.ID)
+}
+
+// A reject without a statement is checked as any other decision: the person must be allowed to decide, a rule may keep
+// the approval on kelso's page, and the decision counts once and only for its approval.
+func TestClientRejectWithoutAStatementRefused(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	c := newClientApp(w)
+	owner := c.token(w.ownerID, "owner")
+	reject := func(id core.ApprovalID, mod func(map[string]any)) string {
+		return c.sign(w.ownerID, core.ClientStatement{Approval: id}, "reject", func(m map[string]any) {
+			delete(m, "st_hash")
+			if mod != nil {
+				mod(m)
+			}
+		})
+	}
+	a, b := w.hold(c.ask("one")), w.hold(c.ask("two"))
+	_, err := w.svc.ClientDecide(w.ctx, owner, b.ID, reject(a.ID, nil))
+	wantCode(t, err, problem.ClientDecisionInvalid)
+	other := w.hold(w.comment("another requester"))
+	_, err = w.svc.ClientDecide(w.ctx, owner, other.ID, reject(other.ID, nil))
+	wantCode(t, err, problem.NotFound)
+	jti := func(m map[string]any) { m["jti"] = "once" }
+	if _, err := w.svc.ClientDecide(w.ctx, owner, a.ID, reject(a.ID, jti)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.svc.ClientDecide(w.ctx, owner, a.ID, reject(a.ID, nil))
+	wantCode(t, err, problem.ApprovalClosed)
+	_, err = w.svc.ClientDecide(w.ctx, owner, b.ID, reject(b.ID, jti))
+	if wantCode(t, err, problem.ClientDecisionInvalid); detailOf(err) != approvals.DetailReplayed {
+		t.Fatalf("a jti used twice: %v", err)
+	}
+	onPage := c.ask("page only")
+	onPage.spec = core.ApproverSpec{KelsoPageOnly: true}
+	page := w.hold(onPage)
+	_, err = w.svc.ClientDecide(w.ctx, owner, page.ID, reject(page.ID, nil))
+	wantCode(t, err, problem.ClientApprovalRefused)
 }
 
 // By default the setting alone decides: an approve whose step-up is ["none"] counts.
