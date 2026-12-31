@@ -433,6 +433,8 @@ type session struct {
 	// maxResponse is the gateway's response size (Welcome.max_response_body, tunnelwire.Announced).
 	maxResponse atomic.Uint64
 
+	reporting sync.Mutex // held by report, and taken before mu
+
 	mu      sync.Mutex
 	pending map[string]*assembly // exec id → request whose body is still arriving
 	running map[string]bool      // exec id → dispatched
@@ -697,8 +699,11 @@ func (s *session) welcome(ctx context.Context) error {
 	}
 }
 
-// report sends a StateReport; its outcomes are requeued if it can't be sent.
+// report sends a StateReport; its outcomes are requeued if it can't be sent. One at a time, from building to queueing: the
+// gateway takes the last report as the present state, so an older one mustn't overtake.
 func (s *session) report() {
+	s.reporting.Lock()
+	defer s.reporting.Unlock()
 	rep, err := s.cl.c.State.Report()
 	if err != nil {
 		s.cl.c.Log.Warn("tunnel: state report", "err", err)
