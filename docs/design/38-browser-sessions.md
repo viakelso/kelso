@@ -244,7 +244,7 @@ browser, beside the one that has the profile by now.
 
 | Setting, for a profile or the whole workspace | What happens |
 |---|---|
-| **By itself** (default) | the profile is free again when the time limit that the start asked for and one hour more have passed, and a search after that was complete and empty. A search that shows this browser with another profile or without a usable id has failed |
+| **By itself** (default) | the profile is free again when the time limit that the start asked for and one hour more have passed, and a search after that was complete and doesn't show this browser |
 | **Wait until I free it** | the profile stays taken until a person frees it |
 
 With both, a person can free it at once in kelso: the profile's owner, or an admin for a shared one. An owner or admin of the
@@ -296,6 +296,19 @@ starts any browser there, and every hour. Each one that isn't in its records, or
   before the provider was connected, and a restore that lost all ids of sessions and attempts still finds them.
 - **After such an older backup** the provider has to be connected again first. The search then runs before any profile of it
   can be opened.
+- **Several connections can open the same account,** and each search lists the browsers of all of them. So a browser is looked
+  up in the whole workspace, first by the mark of its attempt. The provider's own id counts only within one account.
+- **A browser that is listed with another profile** than the one it was started in, or with none, is never used. It is ended,
+  and until it is gone its own profile waits, and so does the one it is listed with.
+- **A forgotten browser of which nobody knows the profile** may be in any. It is ended, and until it is gone no profile at
+  that account gets a new one.
+- **Without a usable id** nothing can end a browser from here. It keeps only its profile waiting, or every one of the account
+  if nobody knows that, until the provider no longer lists it.
+- **Nobody is stuck for ever.** The audit log names each such browser and why the profile waits. Whoever decides about its
+  profile, or about the provider if nobody knows the profile, can say that it has ended. That lets new ones start, also
+  if the provider goes on listing it.
+- **Also for a connection that is disabled or removed** the search goes on while a browser runs there or a start may still be
+  carried out.
 - **An answer that isn't complete counts as none,** for example when a page of the list is missing. Whether the provider
   cuts long lists without saying so, the trial with a real account has to show.
 - **A copy of a kelso,** for example for testing, has the same namespace. It must not reach the same account or project at
@@ -333,7 +346,8 @@ and the next session waits.
   while the provider gives no clear answer: if it says that the browser runs, the browser runs. A lost answer or a time
   limit of kelso never counts.
 - **A person can say that it has ended,** after looking at the provider's own page: the profile's owner, or an admin for a
-  shared one, with a step-up. The audit log has it as that person's word.
+  shared one, with a step-up. The audit log has it as that person's word. If the browser runs on after that, it is ended
+  again, and the log says so, since somebody else may have the profile by then.
 - **Ended isn't saved.** A provider writes the profile back after the browser is gone. A session that starts too early
   gets old sign-ins, or loses new ones. So the next one waits until `status` says that the profile can be used again.
   Where the provider reports that, the adapter asks. Where it only documents a time, as Browserbase does with "a few
@@ -350,8 +364,8 @@ is, and the page of the provider's connection says when there is none.
 **When the workspace is deleted** ([11](11-data-model-and-keys.md#deletion-and-crypto-shredding)), closing it ends every
 browser and starts none, also not for a session that was queued before. The workspace is sealed only when no browser runs
 or may still run, because nothing could end one afterwards. An unclear start counts until the profile is freed by itself,
-also when a person freed it earlier. Nobody of the workspace may be left to say more, so an operator can say of a certain
-browser that it is gone; the audit log has it as their word. If the provider lists that browser later, it is ended after
+also when a person freed it earlier, unless somebody has said that it is gone. Nobody of the workspace may be left to say so,
+so an operator can say it of a certain browser, once; the audit log has it as their word. If the provider lists that browser later, it is ended after
 all. The provider's connection and its key are removed after the browsers, not before.
 
 ### The grants that end and find sessions
@@ -409,6 +423,11 @@ ending, reading the status and the search. If it is narrowed later, the session 
 anything. So it goes in this order: nothing new starts, all its sessions end, and once that is confirmed the connection is
 disabled. Its key and its broker stay until then, also when it is being removed. A person who doesn't want to wait can
 disable it at once. The page then names the sessions that may still run.
+
+**Built so far:** removing a connection, or its owner leaving, never waits in kelso. The broker is told only when no browser runs
+there or may still come, and every profile is saved. Until then the gateway uses the connection only to find and end browsers. If
+the provider has no time limit, a lost start keeps it so until somebody says that its browser is gone. Disabling a connection tells
+the broker at once, so what still runs there can only be ended after it is enabled again, or at the provider.
 
 ## Signing in, watching and taking over
 

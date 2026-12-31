@@ -109,12 +109,14 @@ WHERE workspace_id = @workspace_id AND connection_id = ANY(@connection_ids::text
 ORDER BY acts_at NULLS FIRST, connection_id, item;
 
 -- name: KeptHoldsStop :one
--- Whether the broker isn't to be told yet that the gateway stopped a connection: items are still to be ended with its
--- credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.
+-- Whether the broker isn't to be told yet that the gateway stopped a connection: items or browsers are still to be ended with
+-- its credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.
 SELECT EXISTS (SELECT 1 FROM connections c
-               JOIN kept_items k ON k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL
                WHERE c.workspace_id = @workspace_id AND c.id = @connection_id
-                 AND c.end_stop = c.stops AND c.stops_confirmed = c.stops - 1);
+                 AND c.end_stop = c.stops AND c.stops_confirmed = c.stops - 1
+                 AND (EXISTS (SELECT 1 FROM kept_items k
+                              WHERE k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL)
+                      OR kelso_browsers_left(c.workspace_id, c.id, now())));
 
 -- name: KeptWaiting :one
 -- How many items of a connection the service holds, and when the first of them acts by itself.

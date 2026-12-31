@@ -175,6 +175,49 @@ func TestRemovingWhileDraftsAreTried(t *testing.T) {
 	}
 }
 
+// Removing a provider's connection never waits. But its broker keeps the credential until no browser is left there, since nothing
+// else can end one. Whoever disables the connection doesn't wait for that.
+func TestRemovingAProviderWithABrowser(t *testing.T) {
+	for _, disable := range []bool{false, true} {
+		t.Run(map[bool]string{false: "the browser ends", true: "disabled after that"}[disable], func(t *testing.T) {
+			w := newWorld(t)
+			c := w.create("work", gen.ShortcutReadOnly, nil)
+			run := store.BrowserRun{WorkspaceID: string(w.wsp), ID: "brr_1", State: "ending", ExternalID: new("x")}
+			w.q(func(q *store.Queries) error {
+				_, err := q.BrowserRunInsert(w.ctx, store.BrowserRunInsertParams{WorkspaceID: run.WorkspaceID, ID: run.ID, ProviderID: c.Id,
+					Root: string(w.owner), State: run.State, ExternalID: run.ExternalID, SentAt: time.Now(), NextTry: time.Now()})
+				return err
+			})
+			becomes := func(state string) {
+				w.q(func(q *store.Queries) error {
+					return q.BrowserRunSet(w.ctx, store.BrowserRunSetParams{WorkspaceID: run.WorkspaceID, ID: run.ID, State: state, ExternalID: run.ExternalID})
+				})
+			}
+			if v := w.remove("work"); v.Status != gen.ConnectionStatusRemoved {
+				t.Fatalf("it is %s", v.Status)
+			}
+			if w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(c.Id)) || w.broker.records[c.Id].Status != brokerlocal.StatusActive {
+				t.Fatal("the broker was told while a browser still runs")
+			}
+			if disable {
+				if _, err := w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: c.Id}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				becomes("ended")
+				if w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(c.Id)) {
+					t.Fatal("the broker was told before the profile was saved")
+				}
+				becomes("saved")
+				w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(c.Id))
+			}
+			if got := w.broker.records[c.Id].Status; got != brokerlocal.StatusDisabled {
+				t.Fatalf("at the broker: %s", got)
+			}
+		})
+	}
+}
+
 // TellBroker never touches a connection that is in use.
 func TestTellBrokerLeavesAnActiveConnection(t *testing.T) {
 	w := newWorld(t)

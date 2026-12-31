@@ -260,9 +260,8 @@ func TestBrowsersGoWithTheirWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Somebody said that it is gone, or the seal would wait for it.
-	w.must(`INSERT INTO browser_runs (workspace_id, id, provider_id, connection_id, root, state, holds, sent_at, gone_by)
-		VALUES ($1, 'brr_1', $2, $3, $4, 'sending', true, now(), $4)`, w.wsp, w.shared, profile, w.owner)
+	w.must(`INSERT INTO browser_runs (workspace_id, id, provider_id, connection_id, root, state, holds, sent_at)
+		VALUES ($1, 'brr_1', $2, $3, $4, 'refused', false, now())`, w.wsp, w.shared, profile, w.owner)
 	st, err := store.Open(t.Context(), w.db.AppDSN, store.Options{MaxConns: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -304,7 +303,8 @@ func TestSealWaitsForBrowsers(t *testing.T) {
 		"freed by a person, its time runs": {state: "freed", freedBy: "p", limit: 5, waits: true},
 		"freed by a person long ago":       {state: "freed", freedBy: "p", limit: 1},
 		"freed by a person, without limit": {state: "freed", freedBy: "p", waits: true},
-		"somebody said it is gone":         {state: "ending", external: "x", gone: "operator"},
+		"somebody said it is gone":         {state: "freed", freedBy: "p", gone: "operator"},
+		"it was listed after that":         {state: "ending", external: "x", freedBy: "p", gone: "operator", waits: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w.must(`DELETE FROM browser_runs`)

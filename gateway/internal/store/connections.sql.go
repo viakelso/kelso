@@ -1504,8 +1504,9 @@ WHERE c.workspace_id = $1 AND c.status IN ('disabled', 'removed') AND c.stops_co
   AND NOT kelso_deleted_at_broker(c.absent_run, c.absent_revision, c.record_run, c.record_revision)
   AND c.updated_at <= $2 AND b.id = ANY($3::text[]) AND c.id > $4::text
   AND NOT (c.end_stop IS NOT NULL AND c.end_stop = c.stops AND c.stops_confirmed = c.stops - 1
-           AND EXISTS (SELECT 1 FROM kept_items k
-                       WHERE k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL))
+           AND (EXISTS (SELECT 1 FROM kept_items k
+                        WHERE k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL)
+                OR kelso_browsers_left(c.workspace_id, c.id, now())))
 ORDER BY c.id LIMIT $5
 `
 

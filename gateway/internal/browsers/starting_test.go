@@ -174,7 +174,7 @@ func (w *world) round(after time.Duration) {
 	if err := w.s().Sweep(w.ctx); err != nil {
 		w.Fatal(err)
 	}
-	if err := w.s().Round(w.ctx); err != nil && !errors.Is(err, errLost) && !errors.Is(err, errOdd) {
+	if err := w.s().Round(w.ctx); err != nil && !errors.Is(err, errLost) {
 		w.Fatal(err)
 	}
 	w.s().starts.Wait()
@@ -278,7 +278,6 @@ func TestStartWithoutAnAnswer(t *testing.T) {
 	for name, change := range map[string]func(*Browser){
 		"another kelso's":                  func(b *Browser) { b.Namespace = "kelso-other" },
 		"another start's":                  func(b *Browser) { b.Run = ids.New(ids.PrefixBrowserRun) },
-		"another profile's":                func(b *Browser) { b.Profile = "other" },
 		"one without an id":                func(b *Browser) { b.ID = "" },
 		"one whose id changes the address": func(b *Browser) { b.ID = "a/../b" },
 	} {
@@ -804,31 +803,24 @@ func TestAnswerAfterTheProfileWasFreed(t *testing.T) {
 	w.isOver(o.Session, stateReady, "")
 }
 
-// A search that shows a browser of this very start isn't empty, even if it can't be used as it is listed.
-func TestSearchThatCannotBeTrusted(t *testing.T) {
-	for name, change := range map[string]func(*Browser){
-		"no profile":      func(b *Browser) { b.Profile = "" },
-		"another profile": func(b *Browser) { b.Profile = "other" },
-		"no id":           func(b *Browser) { b.ID = "" },
-		"an odd id":       func(b *Browser) { b.ID = "a/../b" },
-	} {
-		t.Run(name, func(t *testing.T) {
+// The browser of an unclear start is there, but without a usable id: nothing can end it from here. Only its own profile waits,
+// the log says why, and a person can free it. Once it is gone, time does.
+func TestStartWhoseBrowserHasNoUsableID(t *testing.T) {
+	for _, id := range []string{"", "a/../b"} {
+		t.Run(id, func(t *testing.T) {
 			w, f, con := provided(t)
+			next := w.second()
 			f.start = func(Run) (bool, error) { return false, errLost }
 			w.open(w.agent(w.owner.ID))
 			r := f.asked[0]
-			b := Browser{ID: "late", Namespace: r.Namespace, Run: r.ID, Profile: "external"}
-			change(&b)
-			f.runs = []Browser{b}
+			f.start, f.runs = nil, []Browser{{ID: id, Namespace: r.Namespace, Run: r.ID, Profile: "external"}}
 			w.round(time.Hour + MaxUnused + lateStart + time.Second)
 			w.round(longestPause)
 			w.has(con, "unclear held")
-			if !strings.Contains(w.logs.String(), r.ID) {
-				t.Error("nothing in the log says why it stays held")
+			if late := w.said(EventLateBrowser); len(late) != 1 || late[0]["run"] != r.ID || late[0]["reason"] != endNoID {
+				t.Errorf("the log has %v", late)
 			}
-			if err := w.s().searchedFor(w.ctx, con); err == nil {
-				t.Error("the search counts as complete, and other profiles start after it")
-			}
+			w.isOver(next("other"), stateReady, "")
 			f.runs = nil
 			w.round(longestPause)
 			w.has(con, "freed")

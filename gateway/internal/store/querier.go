@@ -223,7 +223,8 @@ type Querier interface {
 	BrowserHostLock(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
 	BrowserHostSetEvents(ctx context.Context, eventsStored int64, workspaceID string, iD string) error
 	BrowserProfileActivate(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
-	BrowserProfileAtProvider(ctx context.Context, workspaceID string, providerID string, providerProfile string) ([]string, error)
+	// The profile, through whichever connection to that account.
+	BrowserProfileAtProvider(ctx context.Context, workspaceID string, providerProfile string, providerID string) ([]string, error)
 	// The profile's connection, the status of its browser host or provider, and whether the workspace is being deleted.
 	BrowserProfileConnection(ctx context.Context, workspaceID string, ref string) ([]BrowserProfileConnectionRow, error)
 	BrowserProfileGet(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
@@ -250,22 +251,27 @@ type Querier interface {
 	// On whose authority a browser is found and ended that no session names: whose the provider is, who adopted it, whoever had a
 	// browser there last, or an owner of the workspace.
 	BrowserProviderPerson(ctx context.Context, workspaceID string, iD string) (string, error)
-	// The connections that can have browsers.
-	BrowserProviders(ctx context.Context, workspaceID string, connectors []string) ([]string, error)
+	// The connections that can have browsers: also one that was disabled or removed, while a browser runs there or may still come.
+	BrowserProviders(ctx context.Context, workspaceID string, connectors []string, now time.Time) ([]string, error)
 	BrowserRunConnection(ctx context.Context, workspaceID string, iD string) ([]*string, error)
-	// Somebody's word that a browser is gone, which counts only in a workspace that is being deleted.
+	BrowserRunGet(ctx context.Context, workspaceID string, iD string) ([]BrowserRun, error)
+	// An operator's word that a browser is gone, which counts only in a workspace that is being deleted.
 	BrowserRunGone(ctx context.Context, goneBy string, workspaceID string, iD string) (int64, error)
 	// The browser that has a profile, or may have it.
 	BrowserRunHolding(ctx context.Context, workspaceID string, connectionID string) ([]BrowserRun, error)
 	// Browsers at a provider (browser_runs). Whoever changes one that has a profile holds the profile's lock first.
-	BrowserRunInsert(ctx context.Context, arg BrowserRunInsertParams) error
-	// The run of a browser that a provider lists: by the provider's id for it, or by the mark of a start whose browser isn't known.
-	BrowserRunKnown(ctx context.Context, workspaceID string, providerID string, externalID string, iD string) ([]BrowserRun, error)
+	// 0 for one that is stored already, by another gateway at the same moment for example.
+	BrowserRunInsert(ctx context.Context, arg BrowserRunInsertParams) (int64, error)
+	// The run of a browser that a provider lists: by the mark of its start, or by the provider's id for it, '' for one that can't be
+	// used. Several connections can open one account, and each lists the browsers of all. Two accounts may use the same id.
+	BrowserRunKnown(ctx context.Context, workspaceID string, iD string, externalID string, providerID string) ([]BrowserRun, error)
 	BrowserRunLock(ctx context.Context, workspaceID string, iD string) ([]BrowserRun, error)
-	// Whoever said that the browser is gone was wrong if it has to be ended after that.
 	BrowserRunSet(ctx context.Context, arg BrowserRunSetParams) error
 	// Takes what is due, for as long as this gateway may work on it. If it stops, the next one takes it after that.
 	BrowserRunsClaim(ctx context.Context, until time.Time, workspaceID string, now time.Time, most int32) ([]BrowserRun, error)
+	// Browsers that aren't over and that may write a profile without holding it: a late one of its own, one that the provider lists
+	// with it, and one of which nobody knows the profile. Whoever says that one is gone lets the others go on.
+	BrowserRunsInTheWay(ctx context.Context, connectionID string, workspaceID string) ([]string, error)
 	// The approval that a session waits for.
 	BrowserSessionAsked(ctx context.Context, approvalID string, workspaceID string, iD string) error
 	// The reason it was ending for stays.
@@ -286,6 +292,8 @@ type Querier interface {
 	BrowserSessionsQueuedBy(ctx context.Context, workspaceID string, connectionID string, familyID string) (int64, error)
 	// What an unclear start does to the profile: its own choice, else the workspace's.
 	BrowserUnclearStart(ctx context.Context, workspaceID string, connectionID string) (string, error)
+	// KeptHoldsStop for browsers alone.
+	BrowsersHoldStop(ctx context.Context, workspaceID string, connectionID string) (bool, error)
 	// Adds a grant before its request leaves. No row: the call was taken for lost, or its gateway's lease is over.
 	CallStartAppend(ctx context.Context, nextGrant []byte, workspaceID string, iD string, executor string) (int64, error)
 	// The first statement of the transaction that records the call's end: who deletes the row owns the end.
@@ -837,8 +845,8 @@ type Querier interface {
 	// Only while the item is still what the caller had in hand, one to renew or one to end: a renewal that fails after the
 	// item was marked must not put its ending off.
 	KeptFailed(ctx context.Context, arg KeptFailedParams) error
-	// Whether the broker isn't to be told yet that the gateway stopped a connection: items are still to be ended with its
-	// credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.
+	// Whether the broker isn't to be told yet that the gateway stopped a connection: items or browsers are still to be ended with
+	// its credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.
 	KeptHoldsStop(ctx context.Context, workspaceID string, connectionID string) (bool, error)
 	// Gives an item up: it is no longer to be ended, only to be told of (@until: by this run until then). Only if no one
 	// moved it since it was read (as KeptClaim), so one of several gateways records it. acts_at: NULL when it isn't known.

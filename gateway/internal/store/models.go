@@ -402,6 +402,7 @@ type BrowserRun struct {
 	Tries        int32
 	NextTry      *time.Time
 	GoneBy       *string
+	ListedAs     *string
 }
 
 type BrowserSession struct {

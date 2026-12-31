@@ -108,6 +108,7 @@ func settle(t *testing.T, db *testkit.DB, wsp ids.WorkspaceID) {
 	plain(t, db, `UPDATE approvals SET status = 'executed' WHERE workspace_id = $1 AND status = 'executing'`, string(wsp))
 	plain(t, db, `DELETE FROM call_starts WHERE workspace_id = $1`, string(wsp))
 	plain(t, db, `UPDATE notify_settings SET lease_until = NULL WHERE workspace_id = $1`, string(wsp))
+	plain(t, db, `UPDATE browser_runs SET state = 'refused', holds = false WHERE workspace_id = $1 AND state = 'sending'`, string(wsp))
 	plain(t, db, `DELETE FROM audit_entries WHERE workspace_id = $1 AND seq IS NULL`, string(wsp))
 	plain(t, db, `UPDATE audit_heads h SET tree_size = coalesce((SELECT max(tree_size) FROM audit_checkpoints c WHERE c.workspace_id = $1), 0)
 		WHERE workspace_id = $1`, string(wsp))

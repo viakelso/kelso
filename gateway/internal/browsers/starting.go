@@ -61,7 +61,8 @@ func (p *profile) holding() (*store.BrowserRun, error) {
 
 func (s *Service) setRun(ctx context.Context, q *store.Queries, r *store.BrowserRun) error {
 	return q.BrowserRunSet(ctx, store.BrowserRunSetParams{ExternalID: r.ExternalID, State: r.State, Holds: r.Holds, StartedAt: r.StartedAt,
-		SearchedAt: r.SearchedAt, EndedAt: r.EndedAt, EndReason: r.EndReason, FreedBy: r.FreedBy, Tries: r.Tries, NextTry: r.NextTry,
+		SearchedAt: r.SearchedAt, EndedAt: r.EndedAt, EndReason: r.EndReason, FreedBy: r.FreedBy, GoneBy: r.GoneBy, ListedAs: r.ListedAs,
+		Tries: r.Tries, NextTry: r.NextTry,
 		WorkspaceID: r.WorkspaceID, ID: r.ID})
 }
 
@@ -137,6 +138,9 @@ func (p *profile) attempt() (*store.BrowserRun, Start, error) {
 	if lost != "" {
 		return nil, Start{}, p.end(b, lost)
 	}
+	if others, err := p.q.BrowserRunsInTheWay(p.ctx, p.row.ConnectionID, b.WorkspaceID); err != nil || len(others) > 0 {
+		return nil, Start{}, err // Round asks again
+	}
 	ask := Start{Profile: deref(p.row.ProviderProfile), Limit: min(at.Longest(), time.Duration(b.LengthS)*time.Second+MaxUnused)}
 	root := string(who.Root())
 	if p.providerOwner != "" {
@@ -150,7 +154,7 @@ func (p *profile) attempt() (*store.BrowserRun, Start, error) {
 	if ask.Limit > 0 {
 		run.LimitS = new(int32(ask.Limit / time.Second)) //nolint:gosec // at most MaxLength and MaxUnused
 	}
-	return run, ask, p.q.BrowserRunInsert(p.ctx, store.BrowserRunInsertParams{WorkspaceID: run.WorkspaceID, ID: run.ID, ProviderID: run.ProviderID,
+	return run, ask, p.insert(store.BrowserRunInsertParams{WorkspaceID: run.WorkspaceID, ID: run.ID, ProviderID: run.ProviderID,
 		ConnectionID: run.ConnectionID, SessionID: run.SessionID, Number: run.Number, Root: run.Root, State: run.State, Holds: run.Holds,
 		LimitS: run.LimitS, SentAt: run.SentAt, NextTry: next})
 }
@@ -186,6 +190,9 @@ func (s *Service) changeRunIn(ctx context.Context, q *store.Queries, con, id str
 func (p *profile) answered(r *store.BrowserRun, b Browser, err error) error {
 	switch {
 	case externalRe.MatchString(b.ID): // also beside an error: there is one
+		if b.Profile == "" { // an answer needn't repeat it
+			b.Profile = deref(p.row.ProviderProfile)
+		}
 		return p.found(r, b)
 	case r.State != runSending && r.State != runUnclear:
 		return nil // settled since
@@ -227,8 +234,8 @@ func (p *profile) endBrowser(reason string) error {
 	return p.s.setRun(p.ctx, p.q, r)
 }
 
-// found is called when the browser of a start is there, at once or late. It is used if its session still waits for it, and
-// ended otherwise. After its profile was freed somebody else may have that, so it is only ended, without holding anything.
+// found is called when the browser of a start is there, at once or late. It is used if its session still waits for it and it is in
+// the right profile, and ended otherwise. After its profile was freed somebody else may have that, so it is only ended, without holding anything.
 func (p *profile) found(r *store.BrowserRun, b Browser) error {
 	freed := r.State == runFreed
 	if r.ExternalID != nil || r.State != runSending && r.State != runUnclear && !freed {
@@ -238,8 +245,9 @@ func (p *profile) found(r *store.BrowserRun, b Browser) error {
 	if started.IsZero() {
 		started = p.now
 	}
-	r.ExternalID, r.StartedAt, r.Tries = &b.ID, &started, 0
-	if !freed && p.cur != nil && p.cur.ID == deref(r.SessionID) && p.cur.State == stateWaiting {
+	r.ExternalID, r.StartedAt, r.Tries, r.EndReason = &b.ID, &started, 0, nil
+	other, waits := b.Profile != deref(p.row.ProviderProfile), !freed && p.cur != nil && p.cur.ID == deref(r.SessionID) && p.cur.State == stateWaiting
+	if waits && !other {
 		r.State, r.NextTry = runRunning, new(p.now.Add(checkTime))
 		if err := p.s.setRun(p.ctx, p.q, r); err != nil {
 			return err
@@ -256,12 +264,18 @@ func (p *profile) found(r *store.BrowserRun, b Browser) error {
 	}
 	r.State, r.NextTry = runEnding, &p.now
 	r.EndReason = new("not_wanted")
-	if !r.Holds {
+	if other {
+		r.EndReason, r.ListedAs = new(endOther), optional(b.Profile)
+	}
+	if !r.Holds || other {
 		if err := p.s.late(p.ctx, p.q, p, r); err != nil {
 			return err
 		}
 	}
-	return p.s.setRun(p.ctx, p.q, r)
+	if err := p.s.setRun(p.ctx, p.q, r); err != nil || !waits {
+		return err
+	}
+	return p.end(p.cur, "browser_failed") // another start would only do the same
 }
 
 // released goes on after the profile has no browser any more, and won't get the one that was asked for.
@@ -328,6 +342,9 @@ func (s *Service) work(ctx context.Context, r *store.BrowserRun) error {
 
 // look searches for the browser of a start that got no answer. Whoever sent it may have stopped before storing one.
 func (s *Service) look(ctx context.Context, r *store.BrowserRun) error {
+	if r.SessionID == nil && deref(r.EndReason) == endNoID {
+		return s.lookForUnusable(ctx, r)
+	}
 	var at Provider
 	var external string
 	if err := s.changeRun(ctx, r.ID, func(p *profile, r *store.BrowserRun) error {
@@ -348,15 +365,15 @@ func (s *Service) look(ctx context.Context, r *store.BrowserRun) error {
 		}
 		list, err = at.Find(call, ask)
 	}
-	ours, odd := s.own(list)
-	if r.SessionID != nil {
-		ours = slices.DeleteFunc(ours, func(b Browser) bool { return b.Run != r.ID })
-	}
-	mine := slices.IndexFunc(ours, func(b Browser) bool { return b.Profile == external })
-	if err == nil && mine < 0 {
-		if err = odd; slices.ContainsFunc(ours, func(b Browser) bool { return r.SessionID != nil || b.Profile == "" }) {
-			err = errOdd
+	ours := s.own(list)
+	mine := slices.IndexFunc(ours, func(b Browser) bool {
+		if r.SessionID != nil {
+			return b.Run == r.ID
 		}
+		return b.Profile == external || b.Profile == ""
+	})
+	if i := slices.IndexFunc(ours, func(b Browser) bool { return b.Run == r.ID && externalRe.MatchString(b.ID) }); i >= 0 {
+		mine = i // rather than one that can't be used
 	}
 	if err != nil {
 		s.cfg.Log.WarnContext(ctx, "browser search", "run", r.ID, "err", err.Error())
@@ -366,14 +383,19 @@ func (s *Service) look(ctx context.Context, r *store.BrowserRun) error {
 			return nil
 		}
 		if err == nil && mine >= 0 && r.SessionID != nil {
-			return p.found(r, ours[mine])
+			if externalRe.MatchString(ours[mine].ID) {
+				return p.found(r, ours[mine])
+			}
+			if err := p.unusable(r); err != nil {
+				return err
+			}
 		}
 		if r.State == runSending {
 			r.State = runUnclear
 		}
 		r.Tries++
 		r.NextTry = new(p.now.Add(pause(r.Tries)))
-		if err != nil || mine >= 0 { // after a restore: the search ends what is there first
+		if err != nil || mine >= 0 { // the search ends what is there first, if it can
 			return s.setRun(p.ctx, p.q, r)
 		}
 		r.SearchedAt = &begun
@@ -446,7 +468,7 @@ func (s *Service) managed(ctx context.Context, by core.Principal, ref string, fn
 // decidedBy finds a profile whose browser by may give up. A removed one, by its id, or one whose owner has left would otherwise stay
 // taken for ever. Freeing it gives no access to its sign-ins.
 func (s *Service) decidedBy(ctx context.Context, by core.Principal, ref string) (row store.BrowserProfileConnectionRow, err error) {
-	var left bool
+	var gone bool
 	if err := s.tx(ctx, func(q *store.Queries) error {
 		rows, err := q.BrowserProfileConnection(ctx, string(s.cfg.Workspace), ref)
 		if err != nil {
@@ -456,22 +478,27 @@ func (s *Service) decidedBy(ctx context.Context, by core.Principal, ref string) 
 			return notFound("browser profile")
 		}
 		row = rows[0]
-		if left = row.Connection.Status == "removed"; left || row.Connection.OwnerUserID == nil {
-			return nil
-		}
-		n, err := q.BrowserProfileOwnerThere(ctx, string(s.cfg.Workspace), *row.Connection.OwnerUserID)
-		left = n == 0
+		gone, err = s.abandoned(ctx, q, row.Connection)
 		return err
 	}); err != nil {
 		return row, err
 	}
-	if left && (administers(by) || manages(by, row.Connection)) {
+	if gone && (administers(by) || manages(by, row.Connection)) {
 		return row, nil
 	}
 	if row, err = s.profileFor(ctx, by, ref); err == nil && !manages(by, row.Connection) {
 		err = kelso.New(problem.PolicyDenied, "only the profile's owner can do this, or an owner or admin for a shared one")
 	}
 	return row, err
+}
+
+// abandoned reports whether con was removed or its owner has left.
+func (s *Service) abandoned(ctx context.Context, q *store.Queries, con store.Connection) (bool, error) {
+	if con.Status == "removed" || con.OwnerUserID == nil {
+		return con.Status == "removed", nil
+	}
+	n, err := q.BrowserProfileOwnerThere(ctx, string(s.cfg.Workspace), *con.OwnerUserID)
+	return n == 0, err
 }
 
 func person(p core.Principal) bool { return p.Root() == p.ID && p.ID.Kind() == ids.KindUser }

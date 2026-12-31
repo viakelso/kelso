@@ -276,13 +276,15 @@ func (q *Queries) KeptFailed(ctx context.Context, arg KeptFailedParams) error {
 
 const keptHoldsStop = `-- name: KeptHoldsStop :one
 SELECT EXISTS (SELECT 1 FROM connections c
-               JOIN kept_items k ON k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL
                WHERE c.workspace_id = $1 AND c.id = $2
-                 AND c.end_stop = c.stops AND c.stops_confirmed = c.stops - 1)
+                 AND c.end_stop = c.stops AND c.stops_confirmed = c.stops - 1
+                 AND (EXISTS (SELECT 1 FROM kept_items k
+                              WHERE k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL)
+                      OR kelso_browsers_left(c.workspace_id, c.id, now())))
 `
 
-// Whether the broker isn't to be told yet that the gateway stopped a connection: items are still to be ended with its
-// credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.
+// Whether the broker isn't to be told yet that the gateway stopped a connection: items or browsers are still to be ended with
+// its credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.
 func (q *Queries) KeptHoldsStop(ctx context.Context, workspaceID string, connectionID string) (bool, error) {
 	row := q.db.QueryRow(ctx, keptHoldsStop, workspaceID, connectionID)
 	var exists bool

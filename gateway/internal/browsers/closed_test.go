@@ -119,6 +119,25 @@ func TestGoneInAClosedWorkspace(t *testing.T) {
 	}
 }
 
+// After a restore a profile waits for starts that may have been lost, once its known browser is gone. When the workspace is being
+// deleted the operator's word counts for those too, or a second one would be needed.
+func TestGoneOnceAfterARestore(t *testing.T) {
+	w, f, con := provided(t)
+	f.longest, f.stuck, f.unsaid = 0, errLost, errLost
+	w.open(w.agent(w.owner.ID))
+	if err := w.s().Restored(w.ctx); err != nil {
+		t.Fatal(err)
+	}
+	run := w.one("SELECT id FROM browser_runs")
+	w.closes()
+	w.unsealed(run)
+	if err := w.s().SayGone(w.ctx, run, "operator"); err != nil {
+		t.Fatal(err)
+	}
+	w.has(con, "saved")
+	w.seals()
+}
+
 // Also when a gateway missed the closing, the database takes no start.
 func TestDatabaseRefusesAStartInAClosedWorkspace(t *testing.T) {
 	w, f, _ := provided(t)
@@ -127,9 +146,10 @@ func TestDatabaseRefusesAStartInAClosedWorkspace(t *testing.T) {
 	w.closes()
 	again := func(id, state string) error {
 		return w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
-			return q.BrowserRunInsert(w.ctx, store.BrowserRunInsertParams{WorkspaceID: string(w.wsp), ID: id,
+			_, err := q.BrowserRunInsert(w.ctx, store.BrowserRunInsertParams{WorkspaceID: string(w.wsp), ID: id,
 				ProviderID: w.one("SELECT provider_id FROM browser_runs LIMIT 1"), Root: string(w.owner.ID), State: state, ExternalID: &id,
 				SentAt: w.clock.Now(), NextTry: w.clock.Now()})
+			return err
 		})
 	}
 	if err := again("brr_a", "sending"); !store.IsDeleting(err) {
