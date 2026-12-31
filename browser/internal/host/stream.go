@@ -116,14 +116,18 @@ func (r *run) closeStreams(below uint64, why v1.Closed_Reason) {
 
 // carry is one CDP stream: it attaches, connects to the browser and relays until either side or ctx ends it.
 func (h *Host) carry(ctx context.Context, open carrier, st *stream, link []byte, b backend.Browser, record func(cdp.Record) error) {
-	rpc, cancel := context.WithCancel(context.WithoutCancel(ctx)) // outlives ctx for a moment, to say why
-	defer cancel()
+	// It outlives ctx for a moment, to say why: cancelling it at once would reset the stream before Closed goes out.
+	rpc, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(ctx, func() { time.AfterFunc(closing, cancel) })
 	defer stop()
 	s := open(rpc)
 	a := &carried{s: s}
 	why := v1.Closed_REASON_FAULT
 	defer func() {
+		var c closed
+		if errors.As(context.Cause(ctx), &c) { // also while it was still connecting to the browser
+			why = v1.Closed_Reason(c)
+		}
 		time.AfterFunc(closing, cancel)
 		a.close(why)
 		_ = s.CloseRequest()
@@ -138,10 +142,7 @@ func (h *Host) carry(ctx context.Context, open carrier, st *stream, link []byte,
 	}
 	defer func() { _ = browser.CloseNow() }()
 	err = cdp.Relay(ctx, a, browser, &cdp.Filter{}, record)
-	var c closed
 	switch {
-	case errors.As(context.Cause(ctx), &c):
-		why = v1.Closed_Reason(c)
 	case errors.Is(err, cdp.ErrAgent):
 		why = v1.Closed_REASON_ENDED
 	case errors.Is(err, cdp.ErrMessage), errors.Is(err, errTooLarge):

@@ -143,8 +143,8 @@ func TestCDPStream(t *testing.T) {
 
 	g.HandBack(session) // a higher number for the same session
 	for _, s := range []*browserhost.Stream{st, second} {
-		if _, err := s.Receive(); err == nil {
-			t.Error("a stream of the earlier number goes on")
+		if _, err := s.Receive(); err == nil || !strings.Contains(err.Error(), "NUMBER") {
+			t.Errorf("a stream of the earlier number ends with %v", err)
 		}
 	}
 	var again *browserhost.Stream
@@ -157,8 +157,8 @@ func TestCDPStream(t *testing.T) {
 		t.Fatalf("no stream at the new number: %v", err)
 	}
 	g.End(session)
-	if _, err := again.Receive(); err == nil {
-		t.Error("the stream outlives its session")
+	if _, err := again.Receive(); err == nil || !strings.Contains(err.Error(), "ENDED") {
+		t.Errorf("the stream at the session's end: %v", err)
 	}
 }
 
