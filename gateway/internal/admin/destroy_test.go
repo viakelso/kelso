@@ -21,10 +21,15 @@ import (
 	"viakelso.com/kelso/pkg/hpke"
 )
 
-// putCredential stores a credential in the default slot of a connection.
+// putCredential stores a credential in the default slot of a connection, with a number that it asks for first.
 func (w *world) putCredential(label string) error {
-	_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: label,
-		Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: string(w.broker.brk), Op: gen.Put, Slot: "default",
+	target, err := w.admin.GetSealTarget(w.as(), gen.GetSealTargetRequestObject{Connection: label})
+	if err != nil {
+		return err
+	}
+	tg := target.(gen.GetSealTarget200JSONResponse)
+	_, err = w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: label,
+		Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "default", Number: tg.Number,
 			Sealed: base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))}})
 	return err
 }
