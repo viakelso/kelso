@@ -478,7 +478,8 @@ knows the profile's allowed hosts:
 
 - A name allows ports 80 and 443. Another port has to be written out. `*.example.com` allows subdomains, not the name
   itself. `*` alone allows every public name on 80 and 443: "all public sites". Private and refused addresses stay refused
-  with it.
+  with it, also for a name the worker's configuration allows a private address: only a rule that names the host opens
+  that. An address written as one has to be listed.
 - The proxy resolves the name, checks **every** address with `pkg/netguard` and connects to the address it checked.
 - Private addresses are refused. Only the worker's own configuration can allow one, by name; the gateway can't.
   Link-local and cloud metadata addresses, the networks of the worker's containers and the addresses
