@@ -123,7 +123,8 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
 
 - **Versioning:** SemVer per release. Gateway, broker and screening service release together but are compatible
   across one minor version in each direction (N-1 ↔ N), so rolling upgrades and brokers on laptops upgraded later
-  both work ([17](17-engineering-standards.md#versioning)).
+  both work ([17](17-engineering-standards.md#versioning)). The one exception so far is the release that brings the
+  record of a call, below.
 - **Database migrations:** forward-only, expand/contract. Release N adds new columns or tables and writes both
   forms. Release N+1 drops the old ones. Migrations run as `kelso_owner` in one transaction under an advisory lock
   on the database, so two gateways never migrate it at once. `kelso_owner` is not a superuser and has no BYPASSRLS,
@@ -139,7 +140,18 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   The broker on the gateway's own host is upgraded together with the gateway, by the installer's re-run. Later,
   the gateway reports brokers outside the window as outdated and refuses tunnels from brokers two minors behind; R2
   doesn't check broker versions.
-- **Rollback:** binaries can roll back one minor within the expand phase. Data-format changes that can't be rolled
+- **No rolling upgrade to the release that brings the [record of a call](12-audit-log.md#before-a-call),** nor back over
+  it. An older gateway doesn't know these records: it neither ends them nor keeps the `Idempotency-Key` of a recorded call,
+  so a retry could repeat a write. Older and newer gateways therefore never run at the same time:
+  - *Upgrade:* stop every older gateway and let its running calls end, then start the first new one. The migrations may run
+    before that.
+  - *Going back:* stop every new gateway, and start an older one only when `call_starts` is empty. A gateway that ended its
+    calls leaves nothing there; after a crash or a kill, a new gateway has to run once more and end what is left.
+
+  `install.sh` replaces the gateway of its own host in this order: systemd and Compose stop the old one before they start
+  the new one. It doesn't do so with `--systemd none`, doesn't know gateways on other hosts, and doesn't look into
+  `call_starts` before it goes back ([steps](../../deploy/README.md#the-release-that-records-calls)).
+- **Rollback:** binaries can roll back one minor within the expand phase, except over the release above. Data-format changes that can't be rolled
   back (e.g. a re-seal) are announced in release notes, with a backup first ([Backup and restore](#backup-and-restore)).
   `install.sh` refuses a release older than the installed one unless `--allow-downgrade` is given.
 - **Origin and RP ID** are recorded once per install ([29](29-workspaces-and-teams.md#the-instance-record)); the

@@ -162,6 +162,11 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Operating it
 
+- Stop all gateways, and let their running calls end, before the first one that records its calls starts; do the same
+  before you go back to an older one. An older gateway doesn't know the records, so the two must not run at the same time,
+  and this one upgrade can't be a rolling one. The installer replaces the gateway of its host in this order by itself with
+  systemd and Compose. For `--systemd none`, several gateways and going back, see
+  [the steps](deploy/README.md#the-release-that-records-calls).
 - Upgrade all gateways before the first broker this time. Once a Notion or Google connection has its new account id, an
   older gateway takes kelso's own writes at Notion for somebody else's, and compares the rules for a Google account with
   the id instead of the address. Don't go back to an older broker after that: it would refuse every check and sign-in of

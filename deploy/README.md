@@ -314,6 +314,28 @@ time when the log is large.
 A release older than the installed one is refused unless `--allow-downgrade` is given: a validly signed old release
 can still undo security fixes.
 
+### The release that records calls
+
+From this release on, the gateway records each call in the database before it reaches a service (the table
+`call_starts`). An older gateway doesn't know these records, so an older and a newer one must never run at the same time,
+not even for a moment ([why](../docs/design/16-operations.md#upgrades)).
+
+**Upgrading.** With systemd or Compose, run the installer as always: it stops the old gateway before the new one starts.
+Do it yourself in two cases:
+
+- with `--systemd none`, stop the old gateway, and wait until its process has ended, before you start the new one;
+- if other gateways use the same database, stop all of them before you run the installer on the first host.
+
+**Going back to a release before it.** The installer doesn't check this, so do it before you run it with
+`--allow-downgrade`:
+
+1. Stop every gateway: `systemctl stop kelso-gateway` (`systemctl --user` for an install without root), or
+   `docker compose stop -t 60 gateway` in the install directory.
+2. Count the records that are left, as a database superuser; other roles always see 0. With Compose:
+   `docker compose exec postgres psql -U postgres -d kelso -tAc 'SELECT count(*) FROM call_starts'`.
+3. If it isn't 0, start the newer gateway again, wait a minute until it has ended those calls, and go back to step 1.
+4. At 0, run the older release's installer. Don't start a newer gateway beside it.
+
 Builds from source (`make dist`) are versioned `v0.0.0-dev.<UTC commit time>.g<commit>` (`.dirty` with uncommitted
 changes), so a later commit's build is an upgrade. Builds from before that format, `v0.0.0-dev.<commit>`, sort below
 every one of them.
