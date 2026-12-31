@@ -481,7 +481,7 @@ func TestFetchRedecides(t *testing.T) {
 			if w.Body.Len() != 0 || len(e.deliver.Steps()) != 0 {
 				t.Fatal("something was delivered")
 			}
-			if en := e.lastEvent(); en.Event != audit.EventFileRefused {
+			if en := e.lastEvent(); en.Event != audit.EventFileRefused || en.Fields["connection"] != "con_demo" {
 				t.Fatalf("entry %+v", en)
 			}
 		})

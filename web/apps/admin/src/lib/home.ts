@@ -198,11 +198,26 @@ export interface NotableEvent {
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 
+/** wholeEntry has the members of both parts of an entry as one object; an object that lies in both is merged. */
+export function wholeEntry(e: Pick<AuditEntry, "entry" | "content">): Record<string, unknown> | undefined {
+  if (!e.entry) return undefined;
+  const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+  const merge = (a: Record<string, unknown>, b: Record<string, unknown>): Record<string, unknown> => {
+    const out = { ...a };
+    for (const [k, v] of Object.entries(b)) {
+      const have = out[k];
+      out[k] = isObject(have) && isObject(v) ? merge(have, v) : v;
+    }
+    return out;
+  };
+  return merge(e.entry, e.content ?? {});
+}
+
 /** notableEvents picks the notable entries, newest first, at most n. */
 export function notableEvents(entries: readonly AuditEntry[], n = notableShown): NotableEvent[] {
   const out: NotableEvent[] = [];
   for (const e of entries) {
-    const x = e.entry as Record<string, unknown> | undefined;
+    const x = wholeEntry(e);
     const event = str(x?.event);
     if (!x || !event || !(event in notable)) continue;
     const version = typeof x.version === "number" ? `version ${x.version}` : undefined;

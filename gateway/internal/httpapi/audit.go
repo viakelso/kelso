@@ -26,7 +26,7 @@ func genProof(p core.AuditProof) gen.Proof {
 	return out
 }
 
-// genAuditEntry renders a record; the entry body is the committed JSON, as stored.
+// genAuditEntry renders a record; the entry and its content are the committed JSON, as stored.
 func genAuditEntry(r core.AuditRecord) (gen.AuditEntry, error) {
 	out := gen.AuditEntry{Seq: int(r.Seq), Kind: gen.AuditKind(r.Kind), Time: r.Time, Commit: b64s(r.Commit), //nolint:gosec // seq fits
 		Leaf: b64s(r.Leaf)}
@@ -51,6 +51,17 @@ func genAuditEntry(r core.AuditRecord) (gen.AuditEntry, error) {
 			return gen.AuditEntry{}, err
 		}
 		out.Entry = &e
+	}
+	if len(r.Content) > 0 {
+		c, err := jsonObject(r.Content)
+		if err != nil {
+			return gen.AuditEntry{}, err
+		}
+		out.Content = &c
+	}
+	if len(r.ContentSalt) > 0 {
+		s := b64s(r.ContentSalt)
+		out.ContentSalt = &s
 	}
 	if r.Inclusion != nil {
 		pr := genProof(*r.Inclusion)

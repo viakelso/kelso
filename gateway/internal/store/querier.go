@@ -597,7 +597,7 @@ type Querier interface {
 	// workspace isn't sealed.
 	EndWorkspaceKeys(ctx context.Context, destroy bool, workspaceID string) (int64, error)
 	EnsureAuditHead(ctx context.Context, workspaceID string, genesis []byte) error
-	// Drops the body and salt of one sequenced entry; the commitment, leaf and chain stay (12 Erasure).
+	// Drops the body and salt of one sequenced entry, and with them its content (the trigger audit_entries_guard); the commitment, leaf and chain stay (12 Erasure).
 	EraseAuditEntry(ctx context.Context, arg EraseAuditEntryParams) (int64, error)
 	// Cumulative ack: every event up to @pos goes, except those scoped to a scope the acking reader lacks (@scopes):
 	// they stay queued for a reader that holds it.
@@ -730,7 +730,8 @@ type Querier interface {
 	// columns (0001_init.sql), in the transitions the audit_entries_guard trigger allows.
 	// created_at is the insert time (clock_timestamp), not the transaction start, so the sequencer's order follows the
 	// order entries were written in, also within one transaction.
-	// body is the canonical entry (the committed bytes); entry is its jsonb copy for the filters.
+	// body is the canonical entry (the committed bytes); entry is its jsonb copy for the filters. content is the canonical
+	// second part, which body commits to with content_salt: no filter can look into it.
 	InsertAuditEntry(ctx context.Context, arg InsertAuditEntryParams) error
 	// Joined through the head row so the statement names the workspace (there is no VALUES form for arrays).
 	InsertAuditTreeHashes(ctx context.Context, idxs []int64, hashes [][]byte, workspaceID string) error
@@ -1057,7 +1058,7 @@ type Querier interface {
 	// Forgets the workspace's actor tokens that expired before @before, a time of the database's clock. Rows another
 	// exchange is deleting are skipped, so exchanges never wait for each other here.
 	PruneActorJTIs(ctx context.Context, workspaceID string, before time.Time) error
-	// Drops bodies and salts of the oldest lim sequenced entries older than the retention cut-off, up to max_seq (entries a
+	// Drops bodies and salts, and with them the contents (the trigger audit_entries_guard), of the oldest lim sequenced entries older than the retention cut-off, up to max_seq (entries a
 	// signed checkpoint covers). What a younger decision may rest on stays: every passkey.registered entry, since nothing in
 	// the log says when its passkey was last used, and an app.keys_seen entry until a later one of the same app was written
 	// before keys_before (35 Audit). Nothing goes when only a few records of earlier prunings would: each pruning writes

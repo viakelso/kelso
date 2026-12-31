@@ -59,7 +59,7 @@ func TestAuditViewKeepsTheNoteOfTheUnknown(t *testing.T) {
 		if err != nil || len(pg.Items) != 1 {
 			t.Fatalf("may decide %v: %+v, %v", decides, pg, err)
 		}
-		if b := pg.Items[0].Entry; !bytes.Contains(b, []byte(`"unknown":["session"]`)) || bytes.Contains(b, []byte("size")) {
+		if b := audit.Body(pg.Items[0]); !bytes.Contains(b, []byte(`"unknown":["session"]`)) || bytes.Contains(b, []byte("size")) {
 			t.Errorf("may decide %v: shown: %s", decides, b)
 		}
 	}
@@ -116,12 +116,12 @@ func TestApprovalEvidenceOfAPersonalConnection(t *testing.T) {
 		if len(d.Statement) != 0 || len(d.Evidence) != 0 || len(d.CredentialID) != 0 || len(got.Passkeys) != 0 || len(got.AppKeys) != 0 {
 			t.Errorf("%s: evidence: %+v", c.name, got)
 		}
-		if !d.Entry.Redacted || d.Entry.Salt != nil || !bytes.Equal(d.Entry.Commit, was.Entry.Commit) || !bytes.Equal(d.Entry.Leaf, was.Entry.Leaf) ||
+		if !d.Entry.Redacted || d.Entry.Salt != nil || d.Entry.ContentSalt != nil || !bytes.Equal(d.Entry.Commit, was.Entry.Commit) || !bytes.Equal(d.Entry.Leaf, was.Entry.Leaf) ||
 			d.Inclusion == nil {
 			t.Errorf("%s: not marked redacted, or not the log's place: %+v", c.name, d.Entry)
 		}
 		var m map[string]any
-		if err := json.Unmarshal(d.Entry.Entry, &m); err != nil {
+		if err := json.Unmarshal(audit.Body(d.Entry), &m); err != nil {
 			t.Fatal(err)
 		}
 		for _, k := range []string{"statement", "evidence", "credential_id", "decider"} {
@@ -199,23 +199,23 @@ func TestAuditViewDropsTheIDToken(t *testing.T) {
 	}
 	for i, c := range cases {
 		was, r := logged.Items[i], shown.Items[i]
-		if c.withheld && !carries(was.Entry) {
+		if c.withheld && !carries(audit.Body(was)) {
 			t.Fatalf("%s: the logged entry has no token to leave out", c.name)
 		}
-		if carries(r.Entry) {
+		if carries(audit.Body(r)) {
 			t.Errorf("%s: the shown entry carries the ID token", c.name)
 		}
 		if !c.withheld {
-			if r.Redacted || len(r.Salt) == 0 || !bytes.Equal(r.Entry, was.Entry) {
+			if r.Redacted || len(r.Salt) == 0 || !reflect.DeepEqual(r, was) {
 				t.Errorf("%s: changed: %+v", c.name, r)
 			}
 			continue
 		}
-		if !r.Redacted || r.Salt != nil || !bytes.Equal(r.Commit, was.Commit) || !bytes.Equal(r.Leaf, was.Leaf) {
+		if !r.Redacted || r.Salt != nil || r.ContentSalt != nil || !bytes.Equal(r.Commit, was.Commit) || !bytes.Equal(r.Leaf, was.Leaf) {
 			t.Errorf("%s: not marked redacted, or not the log's hashes: %+v", c.name, r)
 		}
-		if tlog.EntryField(r.Entry, "decider") != "usr_alice" || tlog.EntryField(r.Entry, "statement") != base64.StdEncoding.EncodeToString(st) {
-			t.Errorf("%s: more than the evidence is gone: %s", c.name, r.Entry)
+		if tlog.EntryField(r.Entry, "decider") != "usr_alice" || tlog.EntryField(r.Content, "statement") != base64.StdEncoding.EncodeToString(st) {
+			t.Errorf("%s: more than the evidence is gone: %s", c.name, audit.Body(r))
 		}
 	}
 }
@@ -265,24 +265,28 @@ func TestAuditViewOfAFileDigest(t *testing.T) {
 	} {
 		for _, event := range []string{"", audit.EventFileFetched} {
 			entry := []byte(`{"call":"call_1","event":"` + event + `","file":` + file.entry + `}`)
-			view := audit.Scoped(oneEntry{r: core.AuditRecord{Seq: 1, Entry: entry, Salt: []byte{1}}}, &fakes.Membership{}, nil)
-			for _, r := range readers {
+			for i := range 2 * len(readers) {
+				r, rec := readers[i/2], core.AuditRecord{Seq: 1, Entry: entry, Salt: []byte{1}}
+				if i%2 == 1 {
+					rec = audit.InTwoParts(rec)
+				}
+				view := audit.Scoped(oneEntry{r: rec}, &fakes.Membership{}, nil)
 				pg, err := view.List(core.WithPrincipal(context.Background(), r.p), "wsp_x", core.AuditQuery{})
 				if err != nil {
 					t.Fatal(err)
 				}
 				got := pg.Items[0]
 				if r.all || file.shown == "" {
-					if got.Redacted || !bytes.Equal(got.Entry, entry) || len(got.Salt) == 0 {
+					if !reflect.DeepEqual(got, rec) {
 						t.Errorf("%s, %s: %+v %s", r.name, file.name, got, got.Entry)
 					}
 					continue
 				}
 				var e struct{ File json.RawMessage }
-				if err := json.Unmarshal(got.Entry, &e); err != nil {
+				if err := json.Unmarshal(audit.Body(got), &e); err != nil {
 					t.Fatal(err)
 				}
-				if !got.Redacted || got.Salt != nil || string(e.File) != file.shown {
+				if !got.Redacted || got.Salt != nil || got.ContentSalt != nil || string(e.File) != file.shown {
 					t.Errorf("%s, %s: %+v %s", r.name, file.name, got, got.Entry)
 				}
 			}
@@ -377,10 +381,13 @@ func TestStatementIsForDeciders(t *testing.T) {
 			fields["statement"] = c.st
 		}
 		entry := encode(json.Marshal(fields))
-		rec := core.AuditRecord{Seq: 1, Entry: entry, Salt: []byte{1}, Commit: []byte{2}}
-		view := audit.Scoped(oneEntry{r: rec, ev: core.ApprovalDecisionEvidence{Seq: 1, Statement: c.st, Evidence: signed,
-			CredentialID: []byte{1}, Entry: rec}}, &fakes.Membership{}, mayDecide)
-		for _, r := range readers {
+		for i := range 2 * len(readers) {
+			r, rec := readers[i/2], core.AuditRecord{Seq: 1, Entry: entry, Salt: []byte{1}, Commit: []byte{2}}
+			if i%2 == 1 {
+				rec = audit.InTwoParts(rec)
+			}
+			view := audit.Scoped(oneEntry{r: rec, ev: core.ApprovalDecisionEvidence{Seq: 1, Statement: c.st, Evidence: signed,
+				CredentialID: []byte{1}, Entry: rec}}, &fakes.Membership{}, mayDecide)
 			ctx := core.WithPrincipal(context.Background(), r.p)
 			pg, err := view.List(ctx, "wsp_x", core.AuditQuery{})
 			if err != nil {
@@ -402,13 +409,13 @@ func TestStatementIsForDeciders(t *testing.T) {
 			}
 			for _, got := range []core.AuditRecord{pg.Items[0], d.Entry} {
 				var e map[string]any
-				if err := json.Unmarshal(got.Entry, &e); err != nil {
+				if err := json.Unmarshal(audit.Body(got), &e); err != nil {
 					t.Fatal(err)
 				}
 				if e["statement"] != nil || e["evidence"] != nil || e["client_decision"] != nil || e["decider"] != "usr_alice" {
 					t.Errorf("%s, %s: %s", r.name, c.name, got.Entry)
 				}
-				if !got.Redacted || got.Salt != nil || !bytes.Equal(got.Commit, rec.Commit) {
+				if !got.Redacted || got.Salt != nil || got.ContentSalt != nil || !bytes.Equal(got.Commit, rec.Commit) {
 					t.Errorf("%s, %s: not marked redacted: %+v", r.name, c.name, got)
 				}
 			}

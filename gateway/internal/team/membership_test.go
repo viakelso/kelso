@@ -103,7 +103,7 @@ func TestPersonalConnectionsStayTheOwners(t *testing.T) {
 					rt.Fatal(err)
 				}
 				var got map[string]any
-				_ = json.Unmarshal(pg.Items[0].Entry, &got)
+				_ = json.Unmarshal(audit.Body(pg.Items[0]), &got)
 				_, hasSummary := got["summary"]
 				if a == owner {
 					if !vis || cerr != nil || !hasSummary || got["redacted"] != nil || pg.Items[0].Redacted || pg.Items[0].Salt == nil {
@@ -111,7 +111,7 @@ func TestPersonalConnectionsStayTheOwners(t *testing.T) {
 					}
 					continue
 				}
-				if vis || cerr == nil || hasSummary || got["redacted"] != true || !pg.Items[0].Redacted || pg.Items[0].Salt != nil {
+				if vis || cerr == nil || hasSummary || got["redacted"] != true || !pg.Items[0].Redacted || pg.Items[0].Salt != nil || pg.Items[0].ContentSalt != nil {
 					rt.Fatalf("%s's chain (roles of the user) reached %s's personal connection: visible %v, catalog %v, entry %v",
 						a, owner, vis, cerr, got)
 				}

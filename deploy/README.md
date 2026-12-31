@@ -336,6 +336,9 @@ Do it yourself in two cases:
 3. If it isn't 0, start the newer gateway again, wait a minute until it has ended those calls, and go back to step 1.
 4. At 0, run the older release's installer. Don't start a newer gateway beside it.
 
+A release from before audit entries had two parts shows and exports only the first part of the entries written since, without
+summaries and evidence, and `kelso audit verify` may then report the log.
+
 ### The release that records whose app signed in
 
 From this release on, the broker records with a credential which OAuth app made it and for whom the person agreed. An

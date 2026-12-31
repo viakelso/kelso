@@ -4873,7 +4873,13 @@ type AuditEntry struct {
 	// Commit SHA-256, base64url without padding (43 characters).
 	Commit Hash `json:"commit"`
 
-	// Entry The logged body. Of what an app did for a user of a managed workspace it holds `acting_user` (ActingUser).
+	// Content The second part of the logged body: summaries, hosts, digests, configuration, evidence. A member that is an object can lie in both parts, any other member only in one. Absent for an entry of version 1, whose `entry` has everything, and when the body is pruned or erased.
+	Content *JSONObject `json:"content,omitempty"`
+
+	// ContentSalt The salt of `content_commit`, which is the SHA-256 of "kelso-entry-content-v1", this salt and the canonical JSON (RFC 8785) of `content`.
+	ContentSalt *Bytes `json:"content_salt,omitempty"`
+
+	// Entry The logged body: who did what, when, on which connection and with what outcome. An entry of version 2 (`v`) commits with `content_commit` to `content`, which has the rest. Of what an app did for a user of a managed workspace the two hold `acting_user` (ActingUser).
 	Entry     *JSONObject `json:"entry,omitempty"`
 	Inclusion *Proof      `json:"inclusion,omitempty"`
 	Kind      AuditKind   `json:"kind"`
@@ -4884,7 +4890,7 @@ type AuditEntry struct {
 	// Prev SHA-256, base64url without padding (43 characters).
 	Prev *Hash `json:"prev,omitempty"`
 
-	// Redacted True when `entry` is only what the caller may see of the logged body: the metadata of an entry on another member's personal connection, an approval decision without the evidence that holds the approver's ID token (GET /v1/audit/approvals/{approval} carries it for a person who may read it), or one without its statement, which only those who may decide the approval see (getApprovalEvidence). The salt is withheld then, so the body can't be checked against `commit`; `commit`, `leaf` and `prev` are the log's, and the entry's place in the log still verifies. Absent when the body is whole, pruned or erased.
+	// Redacted True when `entry` and `content` are only what the caller may see of the logged body: the metadata of an entry on another member's personal connection, an approval decision without the evidence that holds the approver's ID token (GET /v1/audit/approvals/{approval} carries it for a person who may read it), or one without its statement, which only those who may decide the approval see (getApprovalEvidence). The salts are withheld then, so the body can't be checked against `commit`; `commit`, `leaf` and `prev` are the log's, and the entry's place in the log still verifies. Absent when the body is whole, pruned or erased.
 	Redacted *bool `json:"redacted,omitempty"`
 
 	// Salt base64url without padding.

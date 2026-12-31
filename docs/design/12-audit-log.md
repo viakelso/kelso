@@ -28,12 +28,15 @@ app that reads its own entries is shown a file's digest only where it is of what
 
 ### Entry shape
 
+An entry has two parts. The first says who did what, when, on which connection and how it ended, and is what the log
+commits to. The second, its **content**, has everything else, and the first commits to it. So the content can be deleted
+one day while the log keeps verifying ([why, and what lies where](#deleting-content-while-the-evidence-stays)).
+
 ```json
 {
-  "v": 1,
-  "seq": 18234,
+  "v": 2,
   "time": "2026-12-05T10:41:07.123Z",
-  "kind": "call",
+  "kind": "call", "event": "call.completed",
   "tenant": "wsp_7x…",
   "chain": { "root": "usr_2k9…", "leaf": "agt_5q2…", "hash": "…" },
   "client_id": "https://client.example/metadata.json",
@@ -41,12 +44,21 @@ app that reads its own entries is shown a file's digest only where it is of what
   "call": "call_4d…",
   "connection": "con_…", "connector": "github@1.4.0",
   "tier": "op", "op": "github.issue.comment.create@1",
-  "summary": "Comment on acme/api#412: \"Thanks, the fix looks good to me and…\"",
-  "args_hash": "…",
-  "decision": { "outcome": "ask", "rules": ["other-writes-ask"], "policy": "…", "floor": false, "taint": "base" },
+  "decision": { "outcome": "ask" },
   "approval": "apr_…",
   "grant": "…", "broker": "brk_…", "receipt": "…",
-  "result": { "status": "ok", "http": 201, "bytes_out": 1832, "ms": 412 },
+  "result": { "status": "ok", "http": 201 },
+  "content_commit": "…"
+}
+```
+
+```json
+{
+  "chain": { "ids": ["usr_2k9…", "agt_5q2…"] },
+  "summary": "Comment on acme/api#412: \"Thanks, the fix looks good to me and…\"",
+  "args_hash": "…",
+  "decision": { "rules": ["other-writes-ask"], "policy": "…", "floor": false, "taint": "base" },
+  "result": { "bytes_out": 1832, "ms": 412 },
   "screening": { "fields": 1, "withheld": 0, "markers": 0, "pipeline": "…" }
 }
 ```
@@ -59,15 +71,18 @@ app that reads its own entries is shown a file's digest only where it is of what
   `summary_safe` when its values are not content (a Jira project key filter, a fixed status list), and an admin may
   opt a connection into logging query text, as an audit entry of its own. "No content bodies, ever" therefore holds
   for query text too.
-- **Size.** An entry holds at most 64 KiB of canonical JSON. Over 16 KiB the gateway replaces the largest values by
-  `‹truncated:len›`, so that an action that already happened is always logged. An approval's decision is the exception,
-  because its evidence proves something only while it is whole: it may use the 64 KiB, nothing in it is replaced, and a
+- **Size.** The first part holds at most 64 KiB of canonical JSON, the content 128 KiB. In a content over 16 KiB the gateway
+  replaces the largest values by `‹truncated:len›`, so that an action that already happened is always logged. A member
+  that lies in both parts is an object, and is cut inside: a text in its place would contradict the other part. The
+  [openings](#the-entry) of receipts are never cut and don't count for the 16 KiB. An approval's decision is the exception,
+  because its evidence proves something only while it is whole: it may use the 128 KiB, nothing in it is replaced, and a
   decision that doesn't fit is refused and not taken. Its statement is inside the evidence that signs it, and is a member
   of its own (`statement`) only in a client's decision, which has no such evidence. That leaves room for a
   [batch](08-approvals.md#approval-fatigue) of 20 with both evidences of a floor action.
-- **Entries from before this rule** can lack the evidence of a decision: when about 14 or more requests were approved with
-  one touch, or fewer large ones, `evidence` is a `‹truncated:len›` mark. The chain is valid, but `verify-approval` can't
-  prove these decisions, and nothing can repair the entries.
+- **Entries from before the split** (`v: 1`) have one part, which holds everything, and stay readable as they are.
+- **Entries from before the rule about decisions** can lack the evidence of a decision: when about 14 or more requests
+  were approved with one touch, or fewer large ones, `evidence` is a `‹truncated:len›` mark. The chain is valid, but
+  `verify-approval` can't prove these decisions, and nothing can repair the entries.
 
 ## Structure
 
@@ -132,7 +147,7 @@ flowchart LR
 
 ### Write path
 
-1. **Inside the caller's transaction**, the entry row is inserted with its content, salt and leaf hash, but without a
+1. **Inside the caller's transaction**, the entry row is inserted with both parts, their salts and the leaf hash, but without a
    sequence number. That makes the entry durable exactly when the state change is.
 2. **The sequencer** is part of the gateway's [background work](16-operations.md#background-work) and runs for a
    workspace when that has new entries. In one short transaction it assigns `seq` in insertion order, computes
@@ -252,12 +267,12 @@ about it has a metadata-only entry, no statement, evidence or credential, and no
 In each of these cases `verify-approval` reports `audit_withheld` (exit 4), not `audit_invalid`, and points to an export. When the
 gateway can't look up whose connection an entry is on, the request fails; it never marks such an entry redacted.
 
-Such an entry has `"redacted": true` and no salt, because the salt would let a reader test guesses of what is hidden.
-`kelso audit verify` still proves for it what it proves for any entry without a body: its commitment gives its leaf
-and the chain, and the recomputed root is the signed checkpoint's, so it can't have been changed, moved, dropped or
-swapped since it was signed. What it can't prove is that the shown metadata is what was committed. So a redacted entry
-isn't a problem, and isn't silently fine either: the report counts and lists it (`n_redacted`, `redacted`) and a note
-says so. The mark excuses only the unseen body:
+Such an entry has `"redacted": true` and neither salt, whichever part was changed, because the salt would let a reader
+test guesses of what is hidden. `kelso audit verify` still proves for it what it proves for any entry without a body:
+its commitment gives its leaf and the chain, and the recomputed root is the signed checkpoint's, so it can't have been
+changed, moved, dropped or swapped since it was signed. What it can't prove is that the shown metadata is what was
+committed. So a redacted entry isn't a problem, and isn't silently fine either: the report counts and lists it
+(`n_redacted`, `redacted`) and a note says so. The mark excuses only the unseen body:
 
 - a run that resumes after redacted entries keeps saying so: the state holds their number, the result reports it as
   `redacted_before`, and `kelso audit verify --full` lists them;
@@ -566,13 +581,14 @@ be erased.
 
 ## Deleting content while the evidence stays
 
-**Only the readers are built** ([ADR-0067](../adr/0067-log-content-apart-from-evidence.md)): `kelso audit`, the Go client
-and the packages behind them read both formats. No gateway writes the new entry yet, and no broker the new receipt. The
-rest of this document says what kelso does today; besides pruning, [Erasure](#erasure) is the only deletion it has.
+**The entry in two parts is built** ([ADR-0067](../adr/0067-log-content-apart-from-evidence.md)): the gateway writes every
+entry so, and `kelso audit`, the Go client and the packages behind them read both formats. No broker writes the new receipt
+yet, and nothing deletes a content alone; besides pruning, [Erasure](#erasure) is the only deletion there is, and both take
+the content with the entry.
 
 When an authorization ends, [what came from the service goes and operational data may
-stay](40-oauth-app-use.md#what-may-stay-afterwards). An entry is one body under one commitment, so today it can only go
-whole. This section decides **two formats, before the first stable release**: an entry in two parts, and a receipt
+stay](40-oauth-app-use.md#what-may-stay-afterwards). An entry of version 1 is one body under one commitment, so it can only
+go whole. This section decides **two formats, before the first stable release**: an entry in two parts, and a receipt
 without open hashes of content. An entry or a receipt can't be split after it was written. The deletion itself comes
 later; [what it has to fulfil](#what-the-deletion-has-to-fulfil) is listed, not promised.
 
@@ -600,6 +616,9 @@ An entry gets a second part, its **content**, stored beside the first. The first
 
 `content_commit = SHA-256("kelso-entry-content-v1" ‖ content_salt ‖ JCS(content))`
 
+- **Every entry of version 2 has a content,** an empty one if there is nothing to say. One without `content_commit` is
+  reported (`content_mismatch`).
+
 - `content_commit`, in lower-case hex, is a member of the first part (`v: 2`), which has the commitment, the chain, the tree and the
   checkpoints of today. `content_salt` is random, 16 bytes, and the content's own.
 - **The API and an export** give the second part beside the first, as `content` and `content_salt`.
@@ -609,9 +628,10 @@ An entry gets a second part, its **content**, stored beside the first. The first
   `salt`, `rh` and `respd` in lower-case hex, and where the receipt has them `acct` and `hosts`.
 - **Deleting** removes the content **and its salt** in one statement. Without the salt nobody can test a guess, not even
   a short one.
-- **What isn't listed below is content.** A member can be moved to what stays later, never back.
-- **Size.** Each part has a limit of its own. The content's fits the largest batch of approvals and the openings of all
-  requests a call may send. Openings and evidence are never cut; other members are, as today.
+- **What isn't listed below is content,** and so is a listed member whose value has another form, such as free text where
+  an id belongs. A member can be moved to what stays later, never back.
+- **Size.** Each part has a [limit of its own](#entry-shape). The content's fits the largest batch of approvals and the
+  openings of all requests a call may send.
 - The copy for the filters (`entry`, as `jsonb`) holds only the first part.
 
 ### What stays
@@ -623,9 +643,9 @@ the two lists that exist: what others see of an entry on a [personal connection]
 | Part of the log | Members that stay |
 |---|---|
 | Every entry | version, kind, event, time, workspace, connection id, connector |
-| Who | ids of the chain's root and leaf and its hash; session, client id |
-| Call, refusal, declared read | call, op, tier, broker, approval id, the ids of grants, the hashes of signed receipts; status, outcome, `http`, `answered`, `last`; refusal code |
-| Decision | its outcome; for an approval also who decided |
+| Who | ids of the chain's root and leaf and its hash; session, client id, the id of an [app](35-client-approvals.md#audit) |
+| Call, refusal, declared read | call, op, tier, broker, approval id, the ids of grants, the hashes of signed receipts; status, outcome, `http`, `answered`, `last`; the refusal codes, the gateway's and the broker's |
+| Decision | its outcome; for an approval also who decided and with which passkey (`credential_id`) |
 | File step | direction, side, what bound its link, `unfinished` |
 | Poll | source, count, range and hash of the receipts |
 | Record of a deletion | every member: up to which number, how many, which numbers, who or what caused it |
@@ -635,7 +655,10 @@ labels, accounts, configuration. In a ceiling the `file_hosts` and paths are con
 
 - **Hosts** can carry the name of a customer's own server, and what a broker has signed in the open stays for years. So
   they go into the content on both sides.
-- **An entry is found by its connection.** `step_up` and `file.refused` get the connection's id where there is one.
+- **An entry is found by its connection.** So `step_up` and its denial name the connection the request was about, if any.
+- **An app's id and a passkey's id** say nothing of content, and the log is searched for them: for the keys a decision is
+  checked against, and for what pruning has to keep.
+- **The broker's refusal code** decides which outcome [reconciliation](#reconciliation) expects in the receipt.
 - **Labels in policy entries** and in the path of a refused request stay: those entries belong to no connection. A rule,
   like a label, should not carry a customer's name.
 
@@ -679,10 +702,10 @@ lost, its opening is lost; the outcome stays.
 
 ### Versions together
 
-- **A broker writes `v: 4` only for a gateway that says it reads it,** and a gateway says so only while every running
-  gateway of the install does, as for [file steps](25-files.md#receipt-v3).
-- **An older gateway** beside a new one writes entries `v: 1`, and prunes without knowing the second part. So the trigger
-  that guards the entries removes content and its salt whenever the body goes.
+- **A broker writes `v: 4` only for a gateway that says it reads it.** The broker says in its hello that it can, and the
+  gateway it is connected to that it reads it. An older broker goes on with the receipt it knows. An update stops all
+  gateways of an install, so none asks what another one reads.
+- **Going back to an older release** can lose the contents: that release doesn't know them.
 - **An older `kelso` CLI** can't read a new export and skips receipts `v: 4` with an alert. The CLI is updated first.
 - Nothing stable has been released, so old logs aren't converted and the old format has no switch.
 

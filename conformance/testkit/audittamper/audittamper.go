@@ -111,10 +111,10 @@ DROP FUNCTION %[1]s.e2e_hide_batch(); DROP TABLE %[1]s.e2e_hide_batch`, db.Quote
 	return err
 }
 
-// EntriesContaining returns the audit entries whose JSON contains s, one per line, for a failure message.
+// EntriesContaining returns the audit entries whose JSON contains s in either part, one per line, for a failure message.
 func EntriesContaining(ctx context.Context, db *testkit.DB, s string) string {
-	rows, err := db.Admin.Query(ctx, fmt.Sprintf(`SELECT entry::text FROM %s.audit_entries
-WHERE entry::text LIKE '%%' || $1 || '%%'`, db.QuotedSchema()), s)
+	rows, err := db.Admin.Query(ctx, fmt.Sprintf(`SELECT e FROM (SELECT concat(entry::text, ' ', convert_from(content, 'UTF8')) AS e
+FROM %s.audit_entries) x WHERE strpos(e, $1) > 0`, db.QuotedSchema()), s)
 	if err != nil {
 		return err.Error()
 	}

@@ -44,6 +44,33 @@ import (
 // content, and showing them redacted would say something of the connection that isn't known, which
 // `kelso audit reconcile` reports as a gateway that contradicts itself (redacted_not_personal).
 
+// Every rule looks at both parts of an entry (12 The entry) and leaves out of both. What it changes is redacted as a whole:
+// a reader who had one part with its salt and not the other would see a log that lacks a content.
+
+// shownEntry is what a reader is shown of the two parts of an entry; content is nil for one from before the split.
+type shownEntry struct{ entry, content map[string]any }
+
+// parts decodes r's two parts. It is false when r has no entry or one that doesn't parse; a content that doesn't parse is
+// an error, since nothing would say what it shows.
+func parts(r core.AuditRecord) (shownEntry, bool, error) {
+	var s shownEntry
+	if len(r.Entry) == 0 || json.Unmarshal(r.Entry, &s.entry) != nil {
+		return s, false, nil
+	}
+	if len(r.Content) > 0 {
+		if err := json.Unmarshal(r.Content, &s.content); err != nil {
+			return s, false, errors.New("audit: an entry's content doesn't parse")
+		}
+	}
+	return s, true, nil
+}
+
+// each calls drop for both parts and reports whether one of them changed.
+func (s shownEntry) each(drop func(map[string]any) bool) bool {
+	a, b := drop(s.entry), drop(s.content)
+	return a || b
+}
+
 // metadataKeys are the members of an entry shown on another member's personal connection.
 var metadataKeys = map[string]bool{
 	"v": true, "kind": true, "event": true, "time": true, "workspace": true, "seq": true,
@@ -97,10 +124,13 @@ func (s scoped) ApprovalEvidence(ctx context.Context, wsp core.WorkspaceID, apr 
 	withheld := false
 	for i := range ev.Decisions {
 		d := &ev.Decisions[i]
-		var e map[string]any
-		if json.Unmarshal(d.Entry.Entry, &e) != nil {
+		e, ok, err := parts(d.Entry)
+		if err != nil {
+			return core.ApprovalEvidence{}, err
+		}
+		if !ok {
 			// Without its body nothing says whose connection the decision is about.
-			e = map[string]any{}
+			e = shownEntry{}
 		} else if other, err := s.othersPersonal(ctx, wsp, p, e, theirs); err != nil {
 			return core.ApprovalEvidence{}, err
 		} else if !other {
@@ -129,8 +159,11 @@ var errNoMembers = errors.New("audit: no membership to resolve connections with"
 
 // othersPersonal reports whether the entry e is on a personal connection of someone other than p. cache holds the
 // answers of one read, by connection.
-func (s scoped) othersPersonal(ctx context.Context, wsp core.WorkspaceID, p core.Principal, e map[string]any, cache map[string]bool) (bool, error) {
-	con, _ := e["connection"].(string)
+func (s scoped) othersPersonal(ctx context.Context, wsp core.WorkspaceID, p core.Principal, e shownEntry, cache map[string]bool) (bool, error) {
+	con, _ := e.entry["connection"].(string)
+	if con == "" {
+		con, _ = e.content["connection"].(string)
+	}
 	if con == "" {
 		return false, nil
 	}
@@ -151,14 +184,19 @@ func (s scoped) othersPersonal(ctx context.Context, wsp core.WorkspaceID, p core
 // hidesStatement reports whether p isn't shown the statement of the entry e: it binds a value only those who may decide
 // the approval see, or can't be read, and p neither reads the log itself nor may decide every such approval. cache holds
 // the answers of one read, by approval.
-func (s scoped) hidesStatement(ctx context.Context, p core.Principal, e map[string]any, cache map[core.ApprovalID]bool) (bool, error) {
+func (s scoped) hidesStatement(ctx context.Context, p core.Principal, e shownEntry, cache map[core.ApprovalID]bool) (bool, error) {
 	if readsLog(p) {
 		return false, nil
 	}
-	items, ok := statementItems(e)
+	items, ok := statementItems(e.entry)
 	if !ok {
 		return true, nil
 	}
+	more, ok := statementItems(e.content)
+	if !ok {
+		return true, nil
+	}
+	items = append(items, more...)
 	for _, st := range items {
 		if len(core.DeciderBinds(st.Op, st.Bind)) == 0 {
 			continue
@@ -179,7 +217,7 @@ func (s scoped) hidesStatement(ctx context.Context, p core.Principal, e map[stri
 	return false, nil
 }
 
-// statementItems decodes every statement an entry shows: the one it names and those its evidence holds. None is no
+// statementItems decodes every statement a part of an entry shows: the one it names and those its evidence holds. None is no
 // items; false when one can't be read.
 func statementItems(e map[string]any) ([]evidence.Statement, bool) {
 	var sts [][]byte
@@ -235,25 +273,27 @@ func itemsOf(b []byte) ([]evidence.Statement, bool) {
 
 // withoutStatement is e without its statement and what is signed over it: the evidence holds the statement's bytes, a
 // client's decision its hash.
-func withoutStatement(e map[string]any) map[string]any {
-	delete(e, "statement")
-	delete(e, "evidence")
-	delete(e, "client_decision")
+func withoutStatement(e shownEntry) shownEntry {
+	for _, part := range []map[string]any{e.entry, e.content} {
+		delete(part, "statement")
+		delete(part, "evidence")
+		delete(part, "client_decision")
+	}
 	return e
 }
 
 // view returns the record as p may see it.
 func (s scoped) view(ctx context.Context, wsp core.WorkspaceID, p core.Principal, r core.AuditRecord, cache map[string]bool,
 	decides map[core.ApprovalID]bool) (core.AuditRecord, error) {
-	if len(r.Entry) == 0 {
+	e, ok, err := parts(r)
+	if err != nil {
+		return core.AuditRecord{}, err
+	}
+	if !ok {
 		return r, nil
 	}
-	var e map[string]any
-	if json.Unmarshal(r.Entry, &e) != nil {
-		return r, nil
-	}
-	changed := dropUpstreamEvidence(e)
-	if !readsLog(p) && dropFileDigests(e) {
+	changed := e.each(dropUpstreamEvidence)
+	if !readsLog(p) && e.each(dropFileDigests) {
 		changed = true
 	}
 	other, err := s.othersPersonal(ctx, wsp, p, e, cache)
@@ -276,17 +316,25 @@ func (s scoped) view(ctx context.Context, wsp core.WorkspaceID, p core.Principal
 }
 
 // metadataOnly keeps the metadata of an entry, and of its decision only the outcome.
-func metadataOnly(e map[string]any) map[string]any {
-	out := map[string]any{"redacted": true}
-	for k, v := range e {
-		if metadataKeys[k] {
-			out[k] = v
+func metadataOnly(e shownEntry) shownEntry {
+	keep := func(part map[string]any) map[string]any {
+		out := map[string]any{}
+		for k, v := range part {
+			if metadataKeys[k] {
+				out[k] = v
+			}
 		}
+		if d, ok := part["decision"].(map[string]any); ok {
+			if o, ok := d["outcome"]; ok {
+				out["decision"] = map[string]any{"outcome": o}
+			}
+		}
+		return out
 	}
-	if d, ok := e["decision"].(map[string]any); ok {
-		if o, ok := d["outcome"]; ok {
-			out["decision"] = map[string]any{"outcome": o}
-		}
+	out := shownEntry{entry: keep(e.entry)}
+	out.entry["redacted"] = true
+	if c := keep(e.content); len(c) > 0 {
+		out.content = c
 	}
 	return out
 }
@@ -297,26 +345,31 @@ func WithoutIDTokens(ev core.ApprovalEvidence) core.ApprovalEvidence {
 	ev.Decisions = slices.Clone(ev.Decisions)
 	for i := range ev.Decisions {
 		d := &ev.Decisions[i]
-		var e map[string]any
-		if json.Unmarshal(d.Entry.Entry, &e) != nil {
+		e, ok, err := parts(d.Entry)
+		if !ok || err != nil {
 			// No body to show the evidence of, or one that can't be judged.
 			d.Evidence, d.Entry.Entry, d.Entry.Salt, d.Entry.Redacted = nil, nil, nil, true
+			d.Entry.Content, d.Entry.ContentSalt = nil, nil
 			continue
 		}
-		if dropUpstreamEvidence(e) {
+		if e.each(dropUpstreamEvidence) {
 			d.Evidence, d.Entry = nil, redacted(d.Entry, e)
 		}
 	}
 	return ev
 }
 
-// redacted is r shown as e, which leaves out some of its body.
-func redacted(r core.AuditRecord, e map[string]any) core.AuditRecord {
-	b, err := json.Marshal(e)
-	if err != nil {
-		b = nil
+// redacted is r shown as e, which leaves out some of its body: without either salt.
+func redacted(r core.AuditRecord, e shownEntry) core.AuditRecord {
+	encode := func(part map[string]any) json.RawMessage {
+		b, err := json.Marshal(part)
+		if err != nil || part == nil {
+			return nil
+		}
+		return b
 	}
-	r.Entry, r.Salt, r.Redacted = b, nil, true
+	r.Entry, r.Salt, r.Redacted = encode(e.entry), nil, true
+	r.Content, r.ContentSalt = encode(e.content), nil
 	return r
 }
 

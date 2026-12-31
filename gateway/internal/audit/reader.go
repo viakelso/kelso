@@ -49,6 +49,7 @@ func committed(r store.AuditEntry) []byte {
 func toRecord(r store.AuditEntry) core.AuditRecord {
 	rec := core.AuditRecord{
 		Kind: core.AuditKind(r.Kind), Time: r.CreatedAt.UTC(), Entry: committed(r), Salt: r.Salt,
+		Content: r.Content, ContentSalt: r.ContentSalt,
 		Commit: r.CommitHash, Leaf: r.LeafHash, Prev: r.PrevHash, State: string(tlog.StatePresent),
 	}
 	if r.Seq != nil && *r.Seq > 0 {
@@ -72,8 +73,19 @@ func toRecord(r store.AuditEntry) core.AuditRecord {
 func tlogRecord(r core.AuditRecord) tlog.Record {
 	return tlog.Record{
 		Seq: r.Seq, Kind: string(r.Kind), Time: r.Time, Entry: r.Entry, Salt: r.Salt,
+		Content: r.Content, ContentSalt: r.ContentSalt,
 		Commit: r.Commit, Leaf: r.Leaf, Prev: r.Prev, State: tlog.State(r.State),
 	}
+}
+
+// Body returns the members of both parts of a record as one object, as Append was given them; nil for a record without a
+// body, or whose parts contradict each other.
+func Body(r core.AuditRecord) json.RawMessage {
+	b, err := tlogRecord(r).Body()
+	if err != nil {
+		return nil
+	}
+	return b
 }
 
 // cutNote splits a signed note into its text and signature block.
@@ -142,7 +154,7 @@ func (l *Log) List(ctx context.Context, wsp core.WorkspaceID, q core.AuditQuery)
 	return page, err
 }
 
-// Erase implements core.AuditReader (12 Erasure): the body and salt go, the commitment stays, and an admin entry
+// Erase implements core.AuditReader (12 Erasure): the body and salt go, with the content and its salt, the commitment stays, and an admin entry
 // records the erased sequence number, the erasing principal and the reason, in the same transaction. Audit records
 // (audit.*: erasures, prunes) and the entries approval evidence rests on can't be erased: that would hide who
 // erased what, or make an approval unverifiable for good. Scope and step-up are the caller's. The record is
@@ -379,8 +391,7 @@ func (l *Log) ApprovalEvidence(ctx context.Context, wsp core.WorkspaceID, apr co
 		}
 		creds, apps := map[string]bool{}, map[string]bool{}
 		for _, r := range rows {
-			body := committed(r)
-			if body == nil || tlog.EntryField(body, "event") != EventApprovalDecided {
+			if tlog.EntryField(committed(r), "event") != EventApprovalDecided {
 				continue
 			}
 			var f struct {
@@ -390,7 +401,7 @@ func (l *Log) ApprovalEvidence(ctx context.Context, wsp core.WorkspaceID, apr co
 				Via          string `json:"via"`
 				App          string `json:"app"`
 			}
-			if err := json.Unmarshal(body, &f); err != nil {
+			if err := json.Unmarshal(Body(toRecord(r)), &f); err != nil {
 				continue
 			}
 			if len(f.Statement) == 0 {
