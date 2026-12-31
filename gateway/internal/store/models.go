@@ -363,14 +363,42 @@ type BrowserHost struct {
 }
 
 type BrowserProfile struct {
+	WorkspaceID     string
+	ConnectionID    string
+	Hosts           []string
+	MaxFileBytes    int64
+	Number          int64
+	Want            json.RawMessage
+	SessionID       *string
+	LeaseEnd        *time.Time
+	Provider        *string
+	ProviderAccount *string
+	ProviderProfile *string
+	EverySite       bool
+	UnclearStart    *string
+	ReleasedAt      *time.Time
+}
+
+type BrowserRun struct {
 	WorkspaceID  string
-	ConnectionID string
-	Hosts        []string
-	MaxFileBytes int64
-	Number       int64
-	Want         json.RawMessage
+	ID           string
+	ProviderID   string
+	ConnectionID *string
 	SessionID    *string
-	LeaseEnd     *time.Time
+	Number       *int64
+	Root         string
+	ExternalID   *string
+	State        string
+	Holds        bool
+	LimitS       *int32
+	SentAt       time.Time
+	StartedAt    *time.Time
+	SearchedAt   *time.Time
+	EndedAt      *time.Time
+	EndReason    *string
+	FreedBy      *string
+	Tries        int32
+	NextTry      *time.Time
 }
 
 type BrowserSession struct {
@@ -553,6 +581,7 @@ type Connection struct {
 	ConfirmedStop     int64
 	ConfirmedRun      int64
 	ConfirmedRevision int64
+	BrowserProviderID *string
 }
 
 type ConnectionActivity struct {
@@ -1407,6 +1436,7 @@ type Workspace struct {
 	Slug                         string
 	PendingApprovalsPerPrincipal *int32
 	JoinersPerApproval           *int32
+	BrowserUnclearStart          string
 }
 
 type WorkspaceDirectory struct {

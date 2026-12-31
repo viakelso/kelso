@@ -19,6 +19,17 @@ func SeedBrowserHost(t testing.TB, db *testkit.DB, wsp ids.WorkspaceID, name str
 	return id
 }
 
+// SeedProvidedProfile adds the connection of a shared browser profile at a provider, which is a connection too, and returns its id.
+func SeedProvidedProfile(t testing.TB, db *testkit.DB, wsp ids.WorkspaceID, provider string) string {
+	t.Helper()
+	id := ids.New(ids.PrefixConnection)
+	if _, err := db.Admin.Exec(t.Context(), `INSERT INTO connections (workspace_id, id, label, connector, connector_major, scope, status, origin, browser_provider_id)
+		VALUES ($1, $2, 'provided', 'browser', 1, 'shared', 'active', 'tunnel', $3)`, string(wsp), id, provider); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 // Rows is how many rows a table has, in all workspaces.
 func Rows(t testing.TB, db *testkit.DB, table string) (n int) {
 	t.Helper()

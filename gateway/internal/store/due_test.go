@@ -17,7 +17,7 @@ var pastTimes = strings.Fields(`created_at updated_at accepted_at active_at adde
 	finished_at first_seen_at granted_at handoff_at health_checked_at heartbeat_at held_at last_active_at last_auth_at
 	last_batch_at last_checked_at last_error_at last_gap_at last_ok_at last_polled_at last_seen last_seen_at last_sent_at
 	last_sign_in last_test_at last_used_at left_at notified_at opened_at passkey_at person_since pruned_at queued_at released_at removed_at renewed_at
-	retired_at revoked_at rewrapped_at seen_at sequenced_at shredded_at signed_in_at signin_required_at started_at turn_at
+	retired_at revoked_at rewrapped_at searched_at seen_at sent_at sequenced_at shredded_at signed_in_at signin_required_at started_at turn_at
 	upstream_ok_at used_at verified_at at auth_time iat
 	credentials_destroyed_at outside_at sealed_at keys_destroyed_at rows_removed_at log_removed_at`)
 
@@ -33,6 +33,7 @@ var notDue = map[string]string{
 	"broker_join_tokens.expires_at":             "refused when a broker joins",
 	"brokers.cert_not_after":                    "the TLS handshake refuses it; the broker renews it itself",
 	"browser_profiles.lease_end":                "no browser host can enrol yet; whoever lets one makes browsers.Sweep a job",
+	"browser_runs.next_try":                     "nothing starts a browser at a provider yet; whoever does adds the job",
 	"change_sets.expires_at":                    "refused when decided; marked at the next read of the list",
 	"confirm_challenges.upstream_exp":           "refused when confirmed; the row goes by its expires_at",
 	"connection_activity.credential_expires_at": "only shown; the service refuses it",

@@ -23,7 +23,7 @@ const RemovalBatch = 1000
 // audit log's time.
 var (
 	RemovalOrder = strings.Fields(`agent_actor_jtis app_consents approval_decisions approval_statements authorization_codes broker_cas
-		broker_join_tokens broker_keysets broker_runs broker_sessions browser_profiles call_starts change_set_items
+		broker_join_tokens broker_keysets broker_runs broker_sessions browser_profiles browser_runs call_starts change_set_items
 		confirm_challenges connection_activity connection_budget_shares connection_members connection_policies
 		content_releases content_session_events credentials_sealed device_authorizations devices enrol_codes
 		event_dead_letters event_queue file_handles file_stage_chunks gateway_instances idempotency_keys invites

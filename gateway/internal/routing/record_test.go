@@ -724,31 +724,41 @@ func (w *world) browserProfile() string {
 
 // A broker can't take a browser profile: whatever it reports about one changes nothing, and it can't bring one either.
 func TestABrokerReportsABrowserProfile(t *testing.T) {
-	w := newRecordWorld(t)
-	profile := w.browserProfile()
-	w.con = profile
-	before := w.row()
-	made := ids.New(ids.PrefixConnection)
-	browser := w.edited(func(r *brokerlocal.ConnectionRecord) { r.ID, r.Connector = made, core.ConnectorBrowser })
-	for name, r := range map[string]*brokerv1.StateReport{
-		"holds it":     holds(profile, record(t, profile)),
-		"applied":      change("applied", profile, record(t, profile)),
-		"made locally": change("applied_locally", profile, record(t, profile)),
-		"brings one":   change("applied_locally", made, browser),
+	for kind, add := range map[string]func(w *recordWorld) string{
+		"on a host":     func(w *recordWorld) string { return w.browserProfile() },
+		"at a provider": func(w *recordWorld) string { return storetest.SeedProvidedProfile(w.t, w.db, w.wsp, w.con) },
 	} {
-		if todo, err := sendReport(w.st, w.ctx, w.wsp, w.brk, 1, r); err == nil {
-			t.Errorf("%s: %+v", name, todo)
-		}
-		if after := w.row(); !reflect.DeepEqual(before, after) {
-			t.Errorf("%s: before %+v, after %+v", name, before, after)
-		}
+		t.Run(kind, func(t *testing.T) {
+			w := newRecordWorld(t)
+			profile := add(w)
+			w.con = profile
+			before := w.row()
+			made := ids.New(ids.PrefixConnection)
+			browser := w.edited(func(r *brokerlocal.ConnectionRecord) { r.ID, r.Connector = made, core.ConnectorBrowser })
+			for name, r := range map[string]*brokerv1.StateReport{
+				"holds it":     holds(profile, record(t, profile)),
+				"applied":      change("applied", profile, record(t, profile)),
+				"made locally": change("applied_locally", profile, record(t, profile)),
+				"brings one":   change("applied_locally", made, browser),
+			} {
+				todo, err := sendReport(w.st, w.ctx, w.wsp, w.brk, 1, r)
+				if err == nil {
+					t.Errorf("%s: %+v", name, todo)
+				} else if name != "brings one" && !strings.Contains(err.Error(), "isn't its own") {
+					t.Errorf("%s: refused only by the database: %v", name, err)
+				}
+				if after := w.row(); !reflect.DeepEqual(before, after) {
+					t.Errorf("%s: before %+v, after %+v", name, before, after)
+				}
+			}
+			w.q(func(q *store.Queries) error {
+				if rows, err := q.ConnectionGet(w.ctx, string(w.wsp), made); err != nil || len(rows) != 0 {
+					t.Errorf("a broker brought %+v, %v", rows, err)
+				}
+				return nil
+			})
+		})
 	}
-	w.q(func(q *store.Queries) error {
-		if rows, err := q.ConnectionGet(w.ctx, string(w.wsp), made); err != nil || len(rows) != 0 {
-			t.Errorf("a broker brought %+v, %v", rows, err)
-		}
-		return nil
-	})
 }
 
 // The outcome of a creation was lost: the record the gateway gets later is its first, and has an entry too.

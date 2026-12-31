@@ -94,7 +94,7 @@ never from the requester:
 - **Explicit ops** ([09](09-connectors.md#operation-definition)) are in their category, but a category's `allow`
   doesn't reach them ([07](07-policy-model.md#presets)): an explicit op runs only under a per-action override or a
   rule that allows it. `ask` and `deny` reach them. Opening a [browser profile](38-browser-sessions.md) asks where only
-  some of the categories are allowed, and doesn't with [`full-access`](#shortcuts).
+  some of the categories are allowed, unless risky actions are denied, and doesn't with [`full-access`](#shortcuts).
 - **Only manifest ops are reached by a category's `allow`**: a connection's ops, and raw requests matched to an op's
   route. An unmatched raw request (a read included) and a tier-2 tool call are reached by `ask` and `deny` but never
   by `allow`: like an explicit op, each runs only under a per-action override or a rule that allows it, so a category
