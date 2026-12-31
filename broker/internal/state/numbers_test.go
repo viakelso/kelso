@@ -196,7 +196,8 @@ func TestNumberEnds(t *testing.T) {
 	}
 }
 
-// What a slot is given at once is limited, but nothing that happens to one connection ends the numbers of another.
+// What a slot is given at once is limited, but nothing that happens to one slot ends the numbers of another, however many are
+// given out and used there.
 func TestNumbersOfOthersStay(t *testing.T) {
 	e := newEnv(t)
 	consentEnv(t, e, false)
@@ -208,6 +209,15 @@ func TestNumbersOfOthersStay(t *testing.T) {
 	}
 	if _, err := e.st.WithdrawConsent(context.Background(), conB, "default", store.Workspace, 0); err != nil {
 		t.Fatal(err)
+	}
+	app, err := brokerlocal.MarshalAppCredential(brokerlocal.AppCredential{ClientID: "one", Secret: []byte("s-one")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 1100 { // more than are kept in all
+		if _, err := e.sendEntry(changeID(), e.sealWith(e.number(conA, "app"), "app", string(app))); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := e.sendEntry(changeID(), mine[0]); err != nil {
 		t.Errorf("the first of two open pages: %v", err)

@@ -36,6 +36,11 @@ type entryNumber struct {
 	entry     store.EntryID
 }
 
+// ended also looks at the wall clock, because the monotonic one can stand still while the machine sleeps.
+func (n entryNumber) ended(now time.Time) bool {
+	return !now.Before(n.expires) || !now.Round(0).Before(n.expires.Round(0))
+}
+
 // EntryNumber gives out a number for an entry that comes over the tunnel into a slot. It refuses where such an entry would be
 // refused, so that the person hears of it before typing.
 func (s *State) EntryNumber(con, slot string) ([]byte, error) {
@@ -68,7 +73,7 @@ func (s *State) EntryNumber(con, slot string) ([]byte, error) {
 		return nil, refuse(grant.RefusalStoreUnavailable, "")
 	}
 	now := s.now()
-	maps.DeleteFunc(s.numbers, func(_ string, n entryNumber) bool { return !now.Before(n.expires) })
+	maps.DeleteFunc(s.numbers, func(_ string, n entryNumber) bool { return n.ended(now) })
 	s.makeRoom(numbersPerSlot, func(n entryNumber) bool { return n.change == "" && n.con == con && n.slot == slot })
 	s.makeRoom(numbersInAll, func(entryNumber) bool { return true })
 	number := make([]byte, hpke.NumberSize)
@@ -103,13 +108,15 @@ func (s *State) numbered(con, slot string, number []byte, change string, id stor
 		return nil
 	}
 	n, ok := s.numbers[string(number)]
-	ok = ok && n.con == con && n.slot == slot && s.now().Before(n.expires)
+	ok = ok && n.con == con && n.slot == slot && !n.ended(s.now())
 	return &store.Numbered{Open: ok && n.change == "", Was: n.was, LetIn: ok && n.change == change && n.entry == id}
 }
 
-// letIn ends an open number with the entry that came with it. Callers hold s.mu.
+// letIn ends an open number with the entry that came with it. An earlier entry of the slot is refused from now on, so its number
+// goes: one slot would otherwise fill the places of all. Callers hold s.mu.
 func (s *State) letIn(number []byte, change string, id store.EntryID) {
 	if n, ok := s.numbers[string(number)]; ok && n.change == "" {
+		maps.DeleteFunc(s.numbers, func(_ string, o entryNumber) bool { return o.change != "" && o.con == n.con && o.slot == n.slot })
 		n.change, n.entry, n.expires = change, id, s.now().Add(LetInTTL)
 		s.numbers[string(number)] = n
 	}
