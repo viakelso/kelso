@@ -130,7 +130,7 @@ func (l *Limiter) AcquireWithin(con string, r brokerlocal.Rate, call string, hol
 	return l.slot(cs), h, nil
 }
 
-// AcquirePoll is Acquire for a request of a poll of source src. While a refused one waits (PollDue), background requests
+// AcquirePoll is Acquire for a request of a poll of source src. When a refused one is about to ask again (PollDue), background requests
 // leave the only slot, or the only token, of the connection to it.
 func (l *Limiter) AcquirePoll(con, src string, r brokerlocal.Rate) (func(), error) {
 	release, _, err := l.AcquireWithin(con, r, src, 0)
@@ -142,8 +142,8 @@ func (l *Limiter) AcquirePoll(con, src string, r brokerlocal.Rate) (func(), erro
 	return release, nil
 }
 
-// PollDue says when the refused poll of source src asks again. It then waits until it is served, or until claimGrace after
-// that time. The zero time ends it: the source is gone.
+// PollDue says when the refused poll of source src asks again. It waits from claimGrace before that time until it is
+// served, or until claimGrace after it. The zero time ends it: the source is gone.
 func (l *Limiter) PollDue(con, src string, due time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -160,14 +160,17 @@ func (l *Limiter) PollDue(con, src string, due time.Time) {
 	}
 }
 
-// pollWait reports whether a refused poll waits, and how long until the last one that does is due.
+// pollWait reports whether a refused poll is due within claimGrace, and how long until the last such poll is. Before that
+// background requests may run: the waits of many sources together would keep them out for good.
 func (cs *connState) pollWait() (time.Duration, bool) {
 	maps.DeleteFunc(cs.polls, func(_ string, due time.Time) bool { return !cs.last.Before(due.Add(claimGrace)) })
-	var wait time.Duration
+	wait, waits := time.Duration(0), false
 	for _, due := range cs.polls {
-		wait = max(wait, due.Sub(cs.last))
+		if in := due.Sub(cs.last); in <= claimGrace {
+			wait, waits = max(wait, in), true
+		}
 	}
-	return wait, len(cs.polls) > 0
+	return wait, waits
 }
 
 // conn returns the state of con, refilled to now under r. Callers hold l.mu.
