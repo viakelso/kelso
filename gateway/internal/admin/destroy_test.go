@@ -71,7 +71,15 @@ func TestASignInHasItsPlaceAndNumber(t *testing.T) {
 	if url, err := w.beginOAuth("work"); kelso.CodeOf(err) != problem.Conflict {
 		t.Errorf("a sign-in that an order covers: %q %v", url, err)
 	}
-	w.broker.ordered, w.broker.noPlace = nil, kelso.New(problem.Conflict, "no place is left")
+	w.broker.signIns, w.broker.ordered = nil, nil
+	w.broker.beginRuns = ""
+	if url, err := w.beginOAuth("work"); kelso.CodeOf(err) != problem.BrokerRefused {
+		t.Errorf("a sign-in that the broker refuses: %q %v", url, err)
+	}
+	if got, want := w.broker.signIns, "refused "+con+" default of 1"; len(got) != 2 || got[1] != want {
+		t.Errorf("a refused sign-in: %q, want %q at the end", got, want)
+	}
+	w.broker.noPlace = kelso.New(problem.Conflict, "no place is left")
 	sent := len(w.broker.grants)
 	if err := w.putCredential("work"); kelso.CodeOf(err) != problem.Conflict {
 		t.Errorf("a credential without a place: %v", err)

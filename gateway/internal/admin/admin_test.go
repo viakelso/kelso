@@ -122,19 +122,26 @@ type fakeBroker struct {
 	refuses      map[string]string // a connection's order to destroy is refused with this
 }
 
-func (f *fakeBroker) SignInBegins(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con, slot string) (int64, error) {
+func (f *fakeBroker) SignInBegins(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con, slot string) (core.SignInStart, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.signIns = append(f.signIns, fmt.Sprintf("begins %s %s, sent %d", con, slot, len(f.grants)))
-	return int64(len(f.signIns)), f.noPlace
+	return core.SignInStart{Ordered: int64(len(f.signIns))}, f.noPlace
 }
 
-func (f *fakeBroker) SignInNumbered(ctx context.Context, _ core.WorkspaceID, _ core.BrokerID, con, slot string, began *int64, number uint64) error {
+func (f *fakeBroker) SignInRefused(ctx context.Context, _ core.WorkspaceID, _ core.BrokerID, con, slot string, began core.SignInStart) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.signIns = append(f.signIns, fmt.Sprintf("refused %s %s of %d", con, slot, began.Ordered))
+	return ctx.Err()
+}
+
+func (f *fakeBroker) SignInNumbered(ctx context.Context, _ core.WorkspaceID, _ core.BrokerID, con, slot string, began *core.SignInStart, number uint64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	of := ""
 	if began != nil {
-		of = fmt.Sprintf(" of %d", *began)
+		of = fmt.Sprintf(" of %d", began.Ordered)
 	}
 	f.signIns = append(f.signIns, fmt.Sprintf("numbered %s %s %d%s, sent %d", con, slot, number, of, len(f.grants)))
 	return errors.Join(ctx.Err(), f.ordered)

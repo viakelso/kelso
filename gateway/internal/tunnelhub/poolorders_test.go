@@ -155,13 +155,13 @@ func TestAnAnswerOverTheTunnelConfirmsOneOrder(t *testing.T) {
 	_ = c
 }
 
-func (p *poolWorld) begins(wsp core.WorkspaceID, brk core.BrokerID) *int64 {
+func (p *poolWorld) begins(wsp core.WorkspaceID, brk core.BrokerID) *core.SignInStart {
 	p.t.Helper()
-	ordered, err := p.hub.SignInBegins(p.ctx, wsp, brk, conA, "default")
+	began, err := p.hub.SignInBegins(p.ctx, wsp, brk, conA, "default")
 	if err != nil {
 		p.t.Fatal(err)
 	}
-	return &ordered
+	return &began
 }
 
 // signsIn is a whole sign-in that gets this number.
@@ -176,10 +176,10 @@ func (p *poolWorld) signsIn(wsp core.WorkspaceID, brk core.BrokerID, number uint
 func TestAnOrderCoversASignInUnderWay(t *testing.T) {
 	p := newPoolWorld(t, quick)
 	_, _, wsp, brk := p.inUse(true)
-	numbered := func(began *int64, n uint64) error {
+	numbered := func(began *core.SignInStart, n uint64) error {
 		return p.hub.SignInNumbered(p.ctx, wsp, brk, conA, "default", began, n)
 	}
-	if err := numbered(new(int64), 1); err == nil {
+	if err := numbered(&core.SignInStart{At: time.Now()}, 1); err == nil {
 		t.Error("a sign-in that never began has a number")
 	}
 	if err := numbered(p.begins(wsp, brk), 0); err == nil {
@@ -353,6 +353,139 @@ func TestAnOrderCoversWhatTheGatewayDidNotKnow(t *testing.T) {
 			t.Errorf("sign-in 8 came after the order and is ordered destroyed with it: up to %d", upTo)
 		}
 	})
+}
+
+// A sign-in that the gateway let in after an order isn't the order's, also while its number isn't known here. What nobody can explain is.
+func TestAnOrderLeavesTheSignInAfterIt(t *testing.T) {
+	inSlot8 := poolwire.List{Highest: 8, Retired: []poolwire.Retirement{{Connection: conA, Slot: "default", UpTo: 7}}}
+	type world struct {
+		*poolWorld
+		pool *fakeBroker
+		wsp  core.WorkspaceID
+		brk  core.BrokerID
+	}
+	// answers is the store's answer to the order: it holds this sign-in.
+	answers := func(w world, newer uint64) (noted bool) {
+		t.Helper()
+		of, err := w.hub.Orders(w.ctx, w.wsp)
+		if err != nil || len(of.Orders) != 1 {
+			t.Fatalf("%+v %v", of, err)
+		}
+		if noted, err = w.hub.OrderConfirmed(w.ctx, w.wsp, of, of.Orders[0], newer); err != nil {
+			t.Fatal(err)
+		}
+		return noted
+	}
+	reconnects := func(w world) { w.connectPool(w.pool).catchUpFrom(refOf(w.wsp, w.brk), inSlot8) }
+	replies := func(w world) {
+		if answers(w, 8) {
+			t.Error("the order counts as carried out, and nobody knows yet whose sign-in 8 is")
+		}
+	}
+	for name, sees := range map[string]func(world){"the pool connects again": reconnects, "the store answers the order late": replies} {
+		for _, confirmed := range []bool{false, true} {
+			setUp := func(t *testing.T) world {
+				w := world{poolWorld: newPoolWorld(t, quick)}
+				w.pool, _, w.wsp, w.brk = w.inUse(true)
+				w.signsIn(w.wsp, w.brk, 4)
+				w.order(w.wsp, conA)
+				if confirmed && !answers(w, 0) {
+					t.Fatal("the order isn't confirmed")
+				}
+				return w
+			}
+			numbered := func(w world, began *core.SignInStart, n uint64) error {
+				return w.hub.SignInNumbered(w.ctx, w.wsp, w.brk, conA, "default", began, n)
+			}
+			refused := func(w world, began *core.SignInStart) {
+				t.Helper()
+				if err := w.hub.SignInRefused(w.ctx, w.wsp, w.brk, conA, "default", *began); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stays := func(t *testing.T, w world) {
+				t.Helper()
+				if upTo, _ := w.upTo(w.wsp); upTo >= 8 {
+					t.Errorf("the order from before sign-in 8 is raised to %d", upTo)
+				}
+			}
+			covers := func(t *testing.T, w world) {
+				t.Helper()
+				sees(w)
+				if upTo, _ := w.upTo(w.wsp); upTo != 8 {
+					t.Errorf("ordered up to %d, and nobody can explain sign-in 8", upTo)
+				}
+			}
+			for what, run := range map[string]func(*testing.T, world){
+				"its number comes late": func(t *testing.T, w world) {
+					began := w.begins(w.wsp, w.brk)
+					sees(w)
+					stays(t, w)
+					if o := w.open(string(w.wsp)); len(o) != 1 && !confirmed {
+						t.Errorf("open: %+v, want the order", o)
+					}
+					if err := numbered(w, began, 8); err != nil {
+						t.Errorf("a sign-in after the order: %v", err)
+					}
+					if !answers(w, 8) {
+						t.Error("the order doesn't count, though sign-in 8 is known")
+					}
+					stays(t, w)
+				},
+				"another one was refused": func(t *testing.T, w world) {
+					first, second := w.begins(w.wsp, w.brk), w.begins(w.wsp, w.brk)
+					refused(w, second)
+					sees(w)
+					stays(t, w)
+					if err := numbered(w, first, 8); err != nil {
+						t.Errorf("a sign-in after the order: %v", err)
+					}
+				},
+				"it is refused, and the host set one": func(t *testing.T, w world) {
+					refused(w, w.begins(w.wsp, w.brk))
+					covers(t, w)
+				},
+				"another order comes": func(t *testing.T, w world) {
+					old := w.begins(w.wsp, w.brk)
+					w.order(w.wsp, conA)
+					covers(t, w)
+					began := w.begins(w.wsp, w.brk)
+					refused(w, old) // isn't counted any more, and mustn't take the new one's place
+					w.connectPool(w.pool).catchUpFrom(refOf(w.wsp, w.brk), poolwire.List{Highest: 9})
+					if err := numbered(w, began, 9); err != nil {
+						t.Errorf("a sign-in after the second order: %v", err)
+					}
+				},
+				"its gateway stops, and another one goes on": func(t *testing.T, w world) {
+					w.begins(w.wsp, w.brk)
+					other := *w.world
+					other.srv = nil
+					other.start(func(c *tunnelhub.Config) { c.Pools = brokerpools.New(w.idn); quick(c) })
+					there := w
+					there.poolWorld = &poolWorld{world: &other, pool: w.poolWorld.pool}
+					sees(there)
+					stays(t, w)
+					if err := storetest.TryAdmin(t, w.db, `UPDATE sign_in_places SET begun_at = begun_at - interval '5 minutes'`); err != nil {
+						t.Fatal(err)
+					}
+					covers(t, there)
+				},
+				"it is given up, and the next one is not": func(t *testing.T, w world) {
+					w.begins(w.wsp, w.brk)
+					if err := storetest.TryAdmin(t, w.db, `UPDATE sign_in_places SET begun_at = begun_at - interval '5 minutes'`); err != nil {
+						t.Fatal(err)
+					}
+					began := w.begins(w.wsp, w.brk)
+					sees(w)
+					stays(t, w)
+					refused(w, began) // the only one under way
+					covers(t, w)
+				},
+			} {
+				t.Run(fmt.Sprintf("%s, order confirmed %t: %s", name, confirmed, what), func(t *testing.T) { run(t, setUp(t)) })
+			}
+		}
+	}
 }
 
 // A store that has no place left takes no new sign-in. What it holds can still be ordered destroyed.

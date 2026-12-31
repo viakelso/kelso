@@ -1280,6 +1280,8 @@ type SignInPlace struct {
 	ConnectionID string
 	Slot         string
 	After        int64
+	UnderWay     int64
+	BegunAt      *time.Time
 }
 
 type Source struct {

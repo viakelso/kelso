@@ -14,13 +14,18 @@ ALTER TABLE credential_orders
 -- The slots in which a sign-in began. Each keeps the place for its order, so that whatever a store holds can be ordered
 -- destroyed. after is credential_orders.ordered when the gateway last numbered a sign-in there. While it is lower, everything
 -- that the store holds in the slot is from before the newest order, or came without the gateway.
+-- under_way counts the sign-ins that began after the newest order and that nobody has settled, and begun_at is when the last of them
+-- began. No order is raised over them before the longest time is over that one may take.
 CREATE TABLE sign_in_places (
-  workspace_id  text   NOT NULL,
-  connection_id text   NOT NULL,
-  slot          text   NOT NULL,
-  after         bigint NOT NULL DEFAULT 0 CHECK (after >= 0),
+  workspace_id  text        NOT NULL,
+  connection_id text        NOT NULL,
+  slot          text        NOT NULL,
+  after         bigint      NOT NULL DEFAULT 0 CHECK (after >= 0),
+  under_way     bigint      NOT NULL DEFAULT 0 CHECK (under_way >= 0),
+  begun_at      timestamptz,
   PRIMARY KEY (workspace_id, connection_id, slot),
-  FOREIGN KEY (workspace_id) REFERENCES store_standings (workspace_id)
+  FOREIGN KEY (workspace_id) REFERENCES store_standings (workspace_id),
+  CHECK (under_way = 0 OR begun_at IS NOT NULL)
 );
 SELECT kelso_workspace_table('sign_in_places');
 -- In a closed workspace no sign-in begins. Whoever begins one inserts the row anew: an update isn't refused.

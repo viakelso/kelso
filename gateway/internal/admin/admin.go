@@ -55,8 +55,10 @@ type Hub interface {
 	ConsumerProtocol(wsp core.WorkspaceID, brk core.BrokerID) uint32
 	// SignInBegins comes before a broker is sent a credential for a slot, or begins a sign-in there, and SignInNumbered before
 	// anybody hears of its answer (37 Destroying a credential).
-	SignInBegins(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con, slot string) (ordered int64, err error)
-	SignInNumbered(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con, slot string, began *int64, number uint64) error
+	SignInBegins(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con, slot string) (core.SignInStart, error)
+	SignInNumbered(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con, slot string, began *core.SignInStart, number uint64) error
+	// SignInRefused says of one that began that the broker has nothing of it.
+	SignInRefused(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con, slot string, began core.SignInStart) error
 	// Orders are the orders to destroy credentials in the workspace's store, and OrderConfirmed notes that it carried one out.
 	Orders(ctx context.Context, wsp core.WorkspaceID) (tunnelhub.StoreOrders, error)
 	OrderConfirmed(ctx context.Context, wsp core.WorkspaceID, of tunnelhub.StoreOrders, o tunnelhub.Order, newer uint64) (bool, error)

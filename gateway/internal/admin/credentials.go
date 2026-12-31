@@ -120,15 +120,22 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 	ca *brokerv1.CredentialAction) (*brokerv1.CredentialResult, execution, error) {
 	wsp := a.cfg.Workspace
 	begins := act.Op == "put" || act.Op == "rotate" || act.Op == "oauth.begin"
-	var began *int64
+	var began *core.SignInStart
 	if begins {
-		ordered, err := a.cfg.Hub.SignInBegins(ctx, wsp, brk, con, act.Slot)
+		start, err := a.cfg.Hub.SignInBegins(ctx, wsp, brk, con, act.Slot)
 		if err != nil {
 			return nil, execution{}, err
 		}
-		began = &ordered
+		began = &start
 	}
 	r, ex, err := a.credentialIn(ctx, wsp, who, brk, con, act, ca)
+	if err != nil && begins && (ex.gid == nil || ex.status == "refused" || kelso.CodeOf(err) == problem.BrokerUnavailable) { // it wasn't sent, or not taken
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), credentialTmo)
+		defer cancel()
+		if serr := a.cfg.Hub.SignInRefused(sctx, wsp, brk, con, act.Slot, *began); serr != nil {
+			a.cfg.Log.Warn("a refused sign-in still counts as under way", "workspace", string(wsp), "connection", con, "err", serr)
+		}
+	}
 	if err == nil && (begins || act.Op == "oauth.complete") {
 		// Also when the caller has gone: the broker has the sign-in.
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), credentialTmo)

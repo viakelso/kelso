@@ -37,17 +37,21 @@ WHERE credential_orders.up_to < EXCLUDED.up_to;
 
 -- name: CredentialOrdersRaise :execrows
 -- Raises what somebody ordered to up_to, in one slot or, without a connection, in all of them. A slot in which the gateway
--- numbered a sign-in since the order stays as it is: that one isn't ordered destroyed.
+-- numbered a sign-in since the order stays as it is: that one isn't ordered destroyed. So does one in which a sign-in is under way
+-- that began after @open_since and after the order: the number that the store reports may be its.
 UPDATE credential_orders o SET up_to = @up_to, changed_at = @now::timestamptz, confirmed_epoch = NULL, confirmed_at = NULL
 WHERE o.workspace_id = @workspace_id AND o.ordered > 0 AND o.up_to < @up_to
   AND (@connection_id::text = '' OR o.connection_id = @connection_id AND o.slot = @slot::text)
   AND NOT EXISTS (SELECT 1 FROM sign_in_places p WHERE p.workspace_id = o.workspace_id AND p.connection_id = o.connection_id
-    AND p.slot = o.slot AND p.after >= o.ordered);
+    AND p.slot = o.slot AND (p.after >= o.ordered OR p.under_way > 0 AND p.begun_at > @open_since::timestamptz));
 
 -- name: CredentialOrdersConfirm :exec
--- The store carried out every order of the workspace. The first confirmation of an epoch stays.
-UPDATE credential_orders SET confirmed_epoch = @epoch::bigint, confirmed_at = @now::timestamptz
-WHERE workspace_id = @workspace_id AND confirmed_epoch IS DISTINCT FROM @epoch::bigint;
+-- The store carried out every order of the workspace. The first confirmation of an epoch stays. Where a sign-in is under way
+-- (CredentialOrdersRaise), the order stays open: it is sent again until it is known whether what the slot holds is that sign-in's.
+UPDATE credential_orders o SET confirmed_epoch = @epoch::bigint, confirmed_at = @now::timestamptz
+WHERE o.workspace_id = @workspace_id AND o.confirmed_epoch IS DISTINCT FROM @epoch::bigint
+  AND NOT EXISTS (SELECT 1 FROM sign_in_places p WHERE p.workspace_id = o.workspace_id AND p.connection_id = o.connection_id
+    AND p.slot = o.slot AND p.after < o.ordered AND p.under_way > 0 AND p.begun_at > @open_since::timestamptz);
 
 -- name: CredentialOrderConfirm :execrows
 -- The store carried out one order that was sent to it. No row when a higher one came meanwhile.
@@ -55,16 +59,27 @@ UPDATE credential_orders SET confirmed_epoch = @epoch::bigint, confirmed_at = @n
 WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND slot = @slot AND up_to = @up_to;
 
 -- name: SignInPlaces :many
-SELECT connection_id, slot, after FROM sign_in_places WHERE workspace_id = @workspace_id;
+SELECT connection_id, slot, after, under_way, begun_at FROM sign_in_places WHERE workspace_id = @workspace_id;
 
 -- name: SignInPlaceDrop :exec
 DELETE FROM sign_in_places WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND slot = @slot;
 
 -- name: SignInPlaceAdd :exec
-INSERT INTO sign_in_places (workspace_id, connection_id, slot, after) VALUES (@workspace_id, @connection_id, @slot, @after);
+INSERT INTO sign_in_places (workspace_id, connection_id, slot, after, under_way, begun_at)
+VALUES (@workspace_id, @connection_id, @slot, @after, @under_way, @now::timestamptz);
 
 -- name: SignInPlaceNumbered :exec
 UPDATE sign_in_places SET after = @after WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND slot = @slot;
+
+-- name: SignInSettled :exec
+-- One that began after the slot's newest order isn't under way any more.
+UPDATE sign_in_places SET under_way = under_way - 1
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND slot = @slot AND under_way > 0;
+
+-- name: SignInsCovered :exec
+-- A new order covers the sign-ins that are under way in these slots.
+UPDATE sign_in_places SET under_way = 0 WHERE workspace_id = @workspace_id AND under_way > 0
+  AND (connection_id, slot) IN (SELECT unnest(@connection_ids::text[]), unnest(@slots::text[]));
 
 -- name: StoreReplace :exec
 -- The workspace's next store, which gives numbers of its own.

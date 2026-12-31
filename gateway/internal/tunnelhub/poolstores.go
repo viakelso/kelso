@@ -186,7 +186,7 @@ func (h *Hub) reported(ctx context.Context, wsp core.WorkspaceID, l poolwire.Lis
 			return err
 		}
 		if _, err := q.CredentialOrdersRaise(ctx, store.CredentialOrdersRaiseParams{UpTo: int64(l.Highest), Now: h.cfg.Clock.Now(), //nolint:gosec // G115: learnIn checked it
-			WorkspaceID: string(wsp)}); err != nil {
+			WorkspaceID: string(wsp), OpenSince: h.openSince()}); err != nil {
 			return err
 		}
 		_, out, err = known(ctx, q, wsp)
@@ -235,6 +235,11 @@ func (h *Hub) learnIn(ctx context.Context, q *store.Queries, wsp core.WorkspaceI
 	if len(put.Slots) > 0 {
 		if err := q.CredentialOrdersPut(ctx, put); err != nil {
 			return out, err
+		}
+		if times > 0 {
+			if err := q.SignInsCovered(ctx, string(wsp), put.ConnectionIds, put.Slots); err != nil {
+				return out, err
+			}
 		}
 	}
 	if out.Highest > have.Highest {
@@ -513,7 +518,7 @@ func (l *poolLink) caughtUp(ctx context.Context, ref *brokerv1.StoreRef, digest 
 				return errPermitStale
 			}
 		}
-		return q.CredentialOrdersConfirm(ctx, l.epoch, l.h.cfg.Clock.Now(), ref.GetWorkspace())
+		return q.CredentialOrdersConfirm(ctx, l.epoch, l.h.cfg.Clock.Now(), ref.GetWorkspace(), l.h.openSince())
 	})
 	switch {
 	case errors.Is(err, errPermitStale):

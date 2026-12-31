@@ -12,6 +12,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/poolwire"
 )
 
@@ -127,16 +128,25 @@ func (h *Hub) inStore(ctx context.Context, wsp core.WorkspaceID, brk core.Broker
 	}))
 }
 
+// signInTime is the longest that a sign-in is under way: the longest wait for a broker's answer, and two minutes for storing its
+// number and for the difference between the clocks of two gateways.
+const signInTime = grant.MaxTimeoutMillis*time.Millisecond + 2*time.Minute
+
+// openSince is when a sign-in that is still under way began at the earliest. One that nobody settled by then is given up: its gateway
+// was stopped, or its answer lost.
+func (h *Hub) openSince() time.Time { return h.cfg.Clock.Now().Add(-signInTime) }
+
 // SignInBegins is asked before a broker is sent a credential for a slot, or begins a sign-in there. For a pool's store it keeps the
 // place for the slot's order, and is an error if there is none left or the workspace is being deleted: then nothing may be sent.
-// ordered is for SignInNumbered.
-func (h *Hub) SignInBegins(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, connection, slot string) (ordered int64, err error) {
+// It counts as under way until SignInNumbered or SignInRefused gets what this returns.
+func (h *Hub) SignInBegins(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, connection, slot string) (began core.SignInStart, err error) {
 	if !brokerlocal.ValidConnectionID(connection) || !brokerlocal.ValidSlot(slot) || slot == brokerlocal.SlotApp {
-		return 0, nil // no sign-in is there, and no order can name it
+		return began, nil // no sign-in is there, and no order can name it
 	}
 	err = h.inStore(ctx, wsp, brk, func(q *store.Queries, have poolwire.List) error {
 		var err error
-		if _, ordered, err = orderOf(ctx, q, wsp, connection, slot); err != nil {
+		began.At = h.cfg.Clock.Now()
+		if _, began.Ordered, err = orderOf(ctx, q, wsp, connection, slot); err != nil {
 			return err
 		}
 		places, err := q.SignInPlaces(ctx, string(wsp))
@@ -149,15 +159,42 @@ func (h *Hub) SignInBegins(ctx context.Context, wsp core.WorkspaceID, brk core.B
 		} else {
 			places = append(places, place)
 		}
+		if place.BegunAt == nil || !place.BegunAt.After(h.openSince()) {
+			place.UnderWay = 0
+		}
 		if err := q.SignInPlaceDrop(ctx, string(wsp), connection, slot); err != nil {
 			return err
 		}
-		if err := q.SignInPlaceAdd(ctx, string(wsp), connection, slot, place.After); err != nil {
+		if err := q.SignInPlaceAdd(ctx, store.SignInPlaceAddParams{WorkspaceID: string(wsp), ConnectionID: connection, Slot: slot, After: place.After,
+			UnderWay: place.UnderWay + 1, Now: began.At}); err != nil {
 			return err
 		}
 		return room(have, places)
 	})
-	return ordered, err
+	return began, err
+}
+
+// SignInRefused notes that the store has nothing of a sign-in that began, and gets nothing of it any more. When that isn't known,
+// nobody says so, and the sign-in is given up with the time.
+func (h *Hub) SignInRefused(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, connection, slot string, began core.SignInStart) error {
+	if slot == brokerlocal.SlotApp {
+		return nil
+	}
+	return h.inStore(ctx, wsp, brk, func(q *store.Queries, _ poolwire.List) error {
+		_, ordered, err := orderOf(ctx, q, wsp, connection, slot)
+		if err != nil {
+			return err
+		}
+		return h.settled(ctx, q, wsp, connection, slot, began, ordered)
+	})
+}
+
+// settled takes a sign-in from those under way, if it is still counted there: an order since then, or its time, took it away.
+func (h *Hub) settled(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, connection, slot string, began core.SignInStart, ordered int64) error {
+	if ordered > began.Ordered || !began.At.After(h.openSince()) {
+		return nil
+	}
+	return q.SignInSettled(ctx, string(wsp), connection, slot)
 }
 
 func placeOf(places []store.SignInPlacesRow, connection, slot string) int {
@@ -177,7 +214,7 @@ func orderOf(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, connec
 // what SignInBegins returned for this very sign-in, nil when its number was stored before. If somebody ordered the slot destroyed
 // since then, the order covers this one too, and that is an error. So is a number that is retired already: the store hadn't heard
 // of that when it gave the number.
-func (h *Hub) SignInNumbered(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, connection, slot string, began *int64, number uint64) error {
+func (h *Hub) SignInNumbered(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, connection, slot string, began *core.SignInStart, number uint64) error {
 	if slot == brokerlocal.SlotApp {
 		return nil
 	}
@@ -197,7 +234,12 @@ func (h *Hub) SignInNumbered(ctx context.Context, wsp core.WorkspaceID, brk core
 		if err != nil {
 			return err
 		}
-		l, since := poolwire.List{Highest: number}, began != nil && ordered > *began
+		l, since := poolwire.List{Highest: number}, began != nil && ordered > began.Ordered
+		if began != nil {
+			if err := h.settled(ctx, q, wsp, connection, slot, *began, ordered); err != nil {
+				return err
+			}
+		}
 		if ended = since || number <= upTo; number > upTo && since {
 			l.Retired = []poolwire.Retirement{{Connection: connection, Slot: slot, UpTo: number}}
 		}
@@ -258,7 +300,7 @@ func (h *Hub) Orders(ctx context.Context, wsp core.WorkspaceID) (out StoreOrders
 // OrderConfirmed notes that the store carried out an order that it got over its tunnel. of is what Orders returned before the order
 // was sent. It reports false, and notes nothing, if the pool connected again since: the store may have come back from a backup in
 // between. So it does if the order has a higher number by now. newer is the number of a newer sign-in that the slot still holds, 0
-// for none: unless the gateway numbered one there since the order, that one is ordered destroyed too, and nothing is noted.
+// for none: unless the gateway numbered one there since the order, or one is under way, that one is ordered destroyed too, and nothing is noted.
 func (h *Hub) OrderConfirmed(ctx context.Context, wsp core.WorkspaceID, of StoreOrders, o Order, newer uint64) (noted bool, err error) {
 	if of.Epoch == 0 {
 		return false, nil
@@ -273,8 +315,20 @@ func (h *Hub) OrderConfirmed(ctx context.Context, wsp core.WorkspaceID, of Store
 				return err
 			}
 			if n, err := q.CredentialOrdersRaise(ctx, store.CredentialOrdersRaiseParams{UpTo: int64(newer), Now: h.cfg.Clock.Now(), //nolint:gosec // G115: learnIn checked it
-				WorkspaceID: string(wsp), ConnectionID: o.Connection, Slot: o.Slot}); err != nil || n > 0 {
+				WorkspaceID: string(wsp), ConnectionID: o.Connection, Slot: o.Slot, OpenSince: h.openSince()}); err != nil || n > 0 {
 				return err
+			}
+			// Not raised: a sign-in since the order. While it is under way, nobody knows yet whether the newer number is its.
+			_, ordered, err := orderOf(ctx, q, wsp, o.Connection, o.Slot)
+			if err != nil {
+				return err
+			}
+			places, err := q.SignInPlaces(ctx, string(wsp))
+			if err != nil {
+				return err
+			}
+			if i := placeOf(places, o.Connection, o.Slot); i >= 0 && places[i].After < ordered {
+				return nil
 			}
 		}
 		n, err := q.CredentialOrderConfirm(ctx, store.CredentialOrderConfirmParams{Epoch: of.Epoch, Now: h.cfg.Clock.Now(), WorkspaceID: string(wsp),

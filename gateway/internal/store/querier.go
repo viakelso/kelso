@@ -627,14 +627,16 @@ type Querier interface {
 	CredentialOrderConfirm(ctx context.Context, arg CredentialOrderConfirmParams) (int64, error)
 	CredentialOrderGet(ctx context.Context, workspaceID string, connectionID string, slot string) ([]CredentialOrderGetRow, error)
 	CredentialOrders(ctx context.Context, workspaceID string) ([]CredentialOrdersRow, error)
-	// The store carried out every order of the workspace. The first confirmation of an epoch stays.
-	CredentialOrdersConfirm(ctx context.Context, epoch int64, now time.Time, workspaceID string) error
+	// The store carried out every order of the workspace. The first confirmation of an epoch stays. Where a sign-in is under way
+	// (CredentialOrdersRaise), the order stays open: it is sent again until it is known whether what the slot holds is that sign-in's.
+	CredentialOrdersConfirm(ctx context.Context, epoch int64, now time.Time, workspaceID string, openSince time.Time) error
 	// With the store that they were for: the next one has none of its credentials.
 	CredentialOrdersForget(ctx context.Context, workspaceID string) error
 	// An order never gets lower, and a higher one isn't confirmed. times is 1 when somebody ordered this, else 0.
 	CredentialOrdersPut(ctx context.Context, arg CredentialOrdersPutParams) error
 	// Raises what somebody ordered to up_to, in one slot or, without a connection, in all of them. A slot in which the gateway
-	// numbered a sign-in since the order stays as it is: that one isn't ordered destroyed.
+	// numbered a sign-in since the order stays as it is: that one isn't ordered destroyed. So does one in which a sign-in is under way
+	// that began after @open_since and after the order: the number that the store reports may be its.
 	CredentialOrdersRaise(ctx context.Context, arg CredentialOrdersRaiseParams) (int64, error)
 	// The workspace set for this transaction by WithWorkspace ('' when unset). Owned by Block 0.
 	CurrentWorkspace(ctx context.Context) (string, error)
@@ -1347,11 +1349,15 @@ type Querier interface {
 	// The workspace's open mode (at most one).
 	SetupModeOpen(ctx context.Context, workspaceID string) (SetupMode, error)
 	SetupModeOpenForUpdate(ctx context.Context, workspaceID string) (SetupMode, error)
-	SignInPlaceAdd(ctx context.Context, workspaceID string, connectionID string, slot string, after int64) error
+	SignInPlaceAdd(ctx context.Context, arg SignInPlaceAddParams) error
 	SignInPlaceDrop(ctx context.Context, workspaceID string, connectionID string, slot string) error
 	SignInPlaceNumbered(ctx context.Context, after int64, workspaceID string, connectionID string, slot string) error
 	SignInPlaces(ctx context.Context, workspaceID string) ([]SignInPlacesRow, error)
 	SignInPlacesForget(ctx context.Context, workspaceID string) error
+	// One that began after the slot's newest order isn't under way any more.
+	SignInSettled(ctx context.Context, workspaceID string, connectionID string, slot string) error
+	// A new order covers the sign-ins that are under way in these slots.
+	SignInsCovered(ctx context.Context, workspaceID string, connectionIds []string, slots []string) error
 	// The broker can't take the source before its update. One that no broker polls yet says so and doesn't count as failing, so
 	// its watches aren't paused.
 	SourceAwaits(ctx context.Context, now time.Time, workspaceID string, iD string, was time.Time) error
