@@ -411,6 +411,15 @@ With "Full access" nobody is asked before an agent opens one ([38](38-browser-se
 - **Ending access** stops kelso from handing out anything more and asks the provider to end the session. An agent that is
   connected directly keeps the browser until the provider has done so. If kelso or the provider is down, only the
   provider's own time limit ends it, where there is one.
+- **With kelso's own worker** ([38, annex](38-browser-host.md)), the gateway carries the agent's CDP messages, the pictures
+  of the screen and what a person types, as streams in the worker's outbound connection. It doesn't parse, store or log
+  them, but a compromised gateway can read and change them, typed passwords included. The worker's own limits (sites,
+  private addresses, sessions at once) still hold against it.
+- **A compromised worker** has every profile on it, what people type into it, and the machine's Docker, which on Linux with
+  rootful Docker is root. It can invent events and claim that a browser has ended. Its certificate opens nothing at a broker,
+  another worker or as a person, and a stream names a session, never an address.
+- **A lease that ran out** ends access to a worker's browser, and frees its profile only when the worker confirms that the
+  browser is gone.
 - **A start whose answer was lost** can be carried out after its profile was given to somebody else. Then two browsers run in one
   profile until the late one is found and ended, and newer sign-ins can be replaced
   ([38](38-browser-sessions.md#when-an-unclear-start-frees-the-profile)).
@@ -565,3 +574,4 @@ minimal broker dependency set, `govulncheck` in CI, a security review in every p
 | Self-hosted gateway operator (admin with host access) can read personal-connection content in transit and act on it within the ceiling | accepted; stated in [14](14-team-mode.md); owner evidence for writes comes later | [14](14-team-mode.md) |
 | In the `upstream` confirmation mode, whoever controls the OIDC provider or a user's provider credentials confirms as that user | accepted by an explicit admin setting; `passkey` mode is the default; `amr`/`acr` requirements narrow it | [ADR-0027](../adr/0027-confirmations-without-passkeys.md) |
 | An agent in a signed-in browser goes around the rules for single operations, and the provider sees everything in it (planned) | **high**; who may open a profile, approval where it is on, time limits, accounts with few rights | [38](38-browser-sessions.md#what-kelso-guarantees-and-what-it-doesnt) |
+| A compromised gateway reads what passes to kelso's own browser worker, typed passwords included (planned) | **high**; nothing is parsed, stored or logged at the gateway; the worker's own limits | [38, annex](38-browser-host.md#threats) |

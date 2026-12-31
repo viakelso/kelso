@@ -1,6 +1,7 @@
 # ADR-0062: Give agents signed-in browsers at a provider, and decide only who may open one
 
-- Status: proposed; not built
+- Status: proposed; not built. Revised on 2026-12-31: kelso's own worker is the first provider
+  ([#279](https://github.com/viakelso/kelso/issues/279))
 - Date: 2026-12-31
 - Deciders: owner, maintainers
 - Related: [38 Browser sessions](../design/38-browser-sessions.md) (the design),
@@ -19,13 +20,18 @@ are none, only clicks and scripts.
 
 An earlier version of this decision, never accepted, put browsers on a host of kelso's own. Running browsers safely and
 keeping an image current is a product in itself, and others offer it: as a cloud service, and as software for an own machine.
+But many people want the browser on their own machine, set up with one command, and a cloud first leaves them out. A trial
+showed that existing software carries the hard parts: Neko for the picture and a person's input, Debian's Chromium for the
+browser, both on Linux and arm64.
 
 ## Decision
 
 1. **kelso decides who may open a profile, not what happens in it,** and says so wherever a profile is made, allowed or
    approved.
-2. **Browsers run at providers,** behind one interface: cloud services, and browser servers on own machines. An own browser
-   host stays an option and isn't worked on.
+2. **Browsers run at providers,** behind one interface: kelso's own worker first, then cloud services and browser servers on
+   own machines. kelso owns the worker's set-up and life cycle; Neko and Chromium do the browser and the picture. The worker
+   only dials out, and agents and people reach it through the gateway. What each provider can do is stated ability by
+   ability.
 3. **Provider, profile, session, access and lease are five things.** The profile is what people name, share and allow.
 4. **The provider is a connection,** and its key stays at the broker. A profile is a connection too, and names its provider.
    Agents never get the provider or its operations.
@@ -61,14 +67,16 @@ keeping an image current is a product in itself, and others offer it: as a cloud
 - A compromised gateway can open profiles within the broker's ceiling and can use the addresses that pass through it.
 - The relay costs a two-way stream in the tunnel, and page contents then pass through the gateway.
 - Uploads and scripts aren't controlled, and kelso doesn't claim it.
-- What was built for an own host mostly rests. The gateway's queue, approval and rules for ending are used.
+- What was built for an own host is used for the worker. The gateway now carries CDP, pictures and what people type to the
+  worker. It doesn't parse or store them, but a compromised gateway can read and change them.
+- The worker holds the Docker socket, which on a Linux machine with rootful Docker is root there.
 - Everything works with software on an own machine once the relay exists, with no closed part of kelso.
 
 ## Alternatives considered
 
-- **An own browser host first.** The strongest guarantees: a deadline that needs nobody, a way out of our own, a real lock
-  for whoever takes over. It costs an image to keep current and a machine for every user. Kept as an option, with its
-  [design](../design/38-browser-host.md) and code.
+- **Cloud providers first, the own host as a later option.** The decision before this revision. It leaves out everybody who
+  wants the browser on their own machine. Rejected; a cloud provider follows the worker.
+- **A worker that listens, behind a VPN.** Works, but asks every user for a network set-up. Rejected for the worker that dials out.
 - **Only the relay, for every provider.** One way, and kelso could always cut. But it is the larger part of the work, and the
   cloud providers don't need it to be useful. Rejected as a condition for starting.
 - **Only the direct way.** Leaves out browser servers without a sign-in for each session, so nearly all software for own

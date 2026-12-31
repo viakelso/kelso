@@ -25,7 +25,7 @@ kelso/
 │   ├── tlog/                 checkpoints, proofs, signed notes (wraps transparency-dev libraries)
 │   └── netguard/             SSRF guard, address classification, resolver pinning
 ├── broker/                   module viakelso.com/kelso/broker: kelso-broker; depends on api, pkg only
-├── browser/                  module viakelso.com/kelso/browser: an own browser host, resting: kelso-browser-egress,
+├── browser/                  module viakelso.com/kelso/browser: kelso's own browser worker, planned: kelso-browser-egress,
 │                             kelso-browser-init, the image and the containers of a session
 ├── gateway/                  module viakelso.com/kelso/gateway: kelso-gateway
 ├── screen/                   module viakelso.com/kelso/screen: the screening library, built into the gateway
@@ -41,8 +41,8 @@ kelso/
 └── docs/                     design, ADRs, user docs
 ```
 
-Planned: `kelso-sandboxd`, the tier-2 sandboxes ([09](09-connectors.md)); `kelso-browserd`, the browser host
-([38, annex](38-browser-host.md)), which rests; `kelso-witness` ([12](12-audit-log.md)); `kelso-screen`, screening as a service of its
+Planned: `kelso-sandboxd`, the tier-2 sandboxes ([09](09-connectors.md)); `kelso-browserd`, the browser worker
+([38, annex](38-browser-host.md)); `kelso-witness` ([12](12-audit-log.md)); `kelso-screen`, screening as a service of its
 own ([10](10-content-pipeline.md)); the plugin protocols and config bundles ([15](15-open-vs-cloud.md)); more `keywrap`
 backends ([11](11-data-model-and-keys.md#keywrapper-interface)).
 

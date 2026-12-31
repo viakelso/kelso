@@ -1,11 +1,12 @@
 # 38. Browser sessions
 
-> **State:** proposed ([ADR-0062](../adr/0062-browser-sessions.md)). The gateway's part of [opening](#opening), the queue
-> and the rules for ending exist, written for [an own browser host](38-browser-host.md). Nothing uses them yet, and no
-> provider is connected. What has to change in them is in [What exists](#what-exists).
+> **State:** proposed ([ADR-0062](../adr/0062-browser-sessions.md), [#279](https://github.com/viakelso/kelso/issues/279)).
+> The gateway's part of [opening](#opening), the queue and the rules for ending exist. Nothing uses them yet, and no
+> provider is connected. **The first provider is kelso's own worker** ([annex](38-browser-host.md)); a cloud provider follows.
+> What has to change in the code is in [What exists](#what-exists).
 
 An agent works in a real browser that is already signed in, for the services that have no usable API. The browser runs at a
-**provider**: a cloud service, or browser software on a machine of your own. kelso makes the signed-in profile something
+**provider**: kelso's own worker on a machine of your own, a cloud service, or browser software you already run. kelso makes the signed-in profile something
 that agents and apps on any machine can ask for, and decides who gets it, when and for how long. The agent drives the
 browser with the tools it already has (Playwright, Puppeteer, Playwright MCP).
 
@@ -13,12 +14,28 @@ browser with the tools it already has (Playwright, Puppeteer, Playwright MCP).
 
 | Word | Meaning | Where it is kept |
 |---|---|---|
-| **Provider** | an account at a browser service, or a browser server of your own | a connection whose credential the broker holds, like any other. No agent gets access to it |
+| **Provider** | kelso's own worker, an account at a browser service, or a browser server of your own | for a service: a connection whose credential the broker holds, like any other. For kelso's worker: the worker itself. No agent gets access to either |
+| **Worker** | a machine with Docker and kelso's worker on it, enrolled in one workspace. Optional: a cloud provider has none | a browser host in the database and the code ([annex](38-browser-host.md)) |
 | **Profile** | one saved browser with its cookies and sign-ins. It may hold as many sites as you like | a connection of the connector `browser` that names its provider and the provider's id for it |
 | **Browser session** | one use of a profile, from start to end. Not the same as a [work session](05-identity-and-tokens.md#work-sessions) | a row of its own, with the provider's id for the session |
 | **Access** | who may open which profile, and whether that asks | the rules and grants every connection has |
 | **Lease** | until when the present holder may go on | an end time with the profile: in the first version the session's end, later moved by a sign of life |
 | **CDP** | Chrome DevTools Protocol, the language browser tools speak | |
+
+## Providers and what they can do
+
+What a provider can do is said ability by ability. The resource and the way to ask for it are the same everywhere; the
+abilities aren't, and kelso doesn't pretend they are. A profile can't move between providers.
+
+| Ability | kelso's own worker | Somebody's own Neko (later) | Cloud provider |
+|---|---|---|---|
+| Start and end a browser | yes | no: it runs anyway | yes |
+| Sole use of a profile | yes, once the worker confirms the end | no: others may use that Neko directly | yes, once the provider confirms the end |
+| Automation (CDP) | yes, through the gateway | only if its operator offers CDP | yes, direct or relayed |
+| View and control | yes, through the gateway, one person types | yes, the same code as for the worker | the provider's own, where it has one |
+| Lasting sign-ins | yes, on the worker's disk | yes, in that Neko | the provider's own |
+
+What a provider can't do isn't offered, and a person who would need it is told so.
 
 ## What kelso guarantees, and what it doesn't
 
@@ -76,6 +93,9 @@ flowchart LR
   runs no code of the adapter.
 - The **provider** runs the browser and keeps the profile.
 
+**kelso's own worker** has no broker in between and no key: it dials out to the gateway itself, and the gateway talks to it
+over that connection ([annex](38-browser-host.md#between-the-gateway-and-the-browser-host)).
+
 A workspace brings its **own account** at a provider. An account shared by several workspaces is not supported: its key
 would reach the profiles of all of them.
 
@@ -129,6 +149,10 @@ that an end cuts connections that are already open. If either isn't so, the prov
 
 ## Two ways to connect
 
+With **kelso's own worker** the agent always connects to the gateway with a token of kelso, and its CDP messages travel to
+the worker as a stream in the worker's connection ([annex](38-browser-host.md#streams)). That is the relayed way without a
+broker: kelso can cut it at once, and the worker needs no open port. The rest of this section is about other providers.
+
 ### Direct
 
 The agent gets the provider's address for this one session and connects to it.
@@ -160,7 +184,7 @@ the broker connects to the provider. The provider's address and password never l
 - **The token** is random, only its hash is stored, and a new one replaces the old one. It is a bearer token, since browser
   tools can't prove possession of a key.
 - **Pages pass through the gateway,** as answers of other connectors do. They are not stored or screened.
-- **The filter and relay** of the [own browser host](38-browser-host.md#the-cdp-relay) can be used again. They move to the
+- **The filter and relay** of [kelso's own worker](38-browser-host.md#the-cdp-relay) can be used again. They move to the
   broker's side.
 - **To be settled with it:** a kind of grant for a connection that lasts longer than a grant's 60 seconds, its limits at
   the broker, and how a person's live view goes the same way.
@@ -172,7 +196,8 @@ Which way a provider uses follows from what it can do. It isn't a setting that s
 | Cloud, for example Browserbase or Kernel | yes | no |
 | Own machine, for example Steel Browser, which has no sign-in of its own | no | yes |
 
-**The order is open.** Everything in this document outside [Relayed](#relayed) is the same for both and comes first.
+**The order:** kelso's own worker first, then a cloud provider with the direct way. Everything in this document outside
+[Relayed](#relayed) is the same for both.
 
 ## Opening
 
@@ -331,7 +356,11 @@ and the next session waits.
   session whose start is known. That trusts the provider to keep its own limit, as its confirmation does. A lost answer or
   a time limit of kelso never counts.
 - **A person can say that it has ended,** after looking at the provider's own page: the profile's owner, or an admin for a
-  shared one, with a step-up. The audit log has it as that person's word.
+  shared one, with a step-up, after a warning. The audit log has it as that person's word.
+- **kelso's own worker** confirms the end itself, in the same connection that carries everything else. Its lease ends
+  access when it runs out, and isn't counted as an end: the profile is shown as uncertain until the worker confirms, also
+  much later. A profile there lives on that worker's disk, so nobody else could start it anyway; while the worker is away the
+  page says so instead of offering to release it ([annex](38-browser-host.md#ending)).
 - **Ended isn't saved.** A provider writes the profile back after the browser is gone. A session that starts too early
   gets old sign-ins, or loses new ones. So the next one waits until `status` says that the profile can be used again.
   Where the provider reports that, the adapter asks. Where it only documents a time, as Browserbase does with "a few
@@ -402,9 +431,11 @@ disable it at once. The page then names the sessions that may still run.
 
 ## Signing in, watching and taking over
 
-**Not in the first version.** There a person signs in on the provider's own page and connects the finished profile to kelso.
+**With kelso's own worker, from the first version on:** the profile's owner signs in through kelso's live view, and can watch
+and take over ([annex](38-browser-host.md#a-person-takes-over)). **At a cloud provider, not in its first version:** there a
+person signs in on the provider's own page and connects the finished profile to kelso.
 
-Later, the profile's owner, and for a shared profile the workspace's owners and admins, can do it from kelso, with the
+Later, at a cloud provider too, the profile's owner, and for a shared profile the workspace's owners and admins, can do it from kelso, with the
 provider's live view. Its address is a secret like the agent's, is given to one person, and is as short-lived as the
 provider allows.
 
@@ -475,19 +506,19 @@ Everything that protects only the owner from themselves can be changed.
 
 ## The first version
 
-As small as it can be and still useful:
+As small as it can be and still useful to one person, with kelso's own worker:
 
-- one provider whose address is good for one session, connected directly;
-- a profile that a person has signed in at the provider and connects by its id;
-- open, state, address and close, by CLI and MCP, with queue, approval where it is on, and "Full access";
-- starting, ending and saving as above, with the stored job, the search for forgotten browsers and the choice after an
-  unclear start;
-- the provider's hard time limit and an explicit close instead of a sign of life;
+- Linux with Docker, one worker, one or a few profiles; `kelso browser setup` sets it up, asks which sites a profile may
+  open, and enrols it;
+- open, close, and deleting a profile, by the CLI, with queue, approval where it is on, and "Full access";
+- a person signs in through the live view, JPEG over HTTPS; an agent drives the browser over CDP through the gateway;
+- sign-ins survive a restart of the browser, the worker and the machine;
+- a test with real containers from the first pull request of the worker on, and one from end to end;
 - one workspace.
 
-The sign of life, the other settings of the table, making profiles, live view, a second provider and the relay come after
-it, each on its own. If a browser server on an own machine is to be first, the relay comes before it, and all the rest
-stays the same.
+Nothing in it works only on one machine: the worker always dials out, also on the gateway's machine. After it, each on its
+own: the admin pages, MCP, files, a worker for somebody's own Neko, a better picture over WebRTC, the first cloud provider
+with what [the adapter](#the-adapter) lists, the sign of life and the other settings of the table.
 
 ## Threats
 
@@ -502,13 +533,13 @@ stays the same.
 | A page or agent waits for a person to type | sign-in in a session of its own, a clean profile as the default | whoever types a secret into a used browser may lose it |
 | The provider can't be reached | the profile stays blocked, its absolute time limit | without such a limit, a browser runs on until the provider answers |
 | kelso is down | the provider's absolute time limit | the same |
-| A compromised gateway | the broker's ceiling | it can open every profile the ceiling allows, and use session addresses |
+| A compromised gateway | the broker's ceiling; for kelso's own worker, the worker's own limits | it can open every profile the ceiling allows, and use session addresses. With kelso's own worker it can also read and change what passes through it, including what people type ([annex](38-browser-host.md#threats)) |
 | A compromised broker, or a stolen provider key | the provider's own limits on a key | every profile of that account |
 | A compromised provider | nothing of kelso | everything in its profiles, and what people type there |
 
 ## What exists
 
-The gateway's part was written for an own browser host. This changes when the first provider is connected:
+The gateway's part was written for an own browser host, which is now kelso's worker. This changes:
 
 | Part | Change |
 |---|---|
@@ -520,7 +551,8 @@ The gateway's part was written for an own browser host. This changes when the fi
 | `browser_profiles` | has the provider's project and profile id, unique together, and "every public site". No provider has an adapter yet, so nobody can connect one |
 | Making a profile writes "ask" for it | gone. Without a choice of its own a profile follows the workspace: opening asks, unless all four permissions and "Send as you" are allowed. The explanation of "Full access" names browsers once a profile can be connected |
 | One workspace for the whole service | stays in the first version |
-| `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | stays and [rests](38-browser-host.md) |
+| `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | **the first provider** ([annex](38-browser-host.md)). The contract gets streams and loses `Token` and `View`; the program `kelso-browserd`, enrolment and the ways in for agents and people are still to come |
+| The profile is free when the host's lease has run out | goes for the worker too: only the worker's confirmation frees it |
 
 **Tests** use a pretend provider, and every adapter passes the same list. No test reaches a real one. The cases:
 
@@ -551,4 +583,4 @@ are long lists complete.
 Beyond what [the section above](#the-first-version) leaves for later: sign-in without showing credentials to the agent,
 checked uploads and downloads, several agents in one profile, sharing a profile between workspaces, an account of kelso's
 operator for its customers, [screening](10-content-pipeline.md) of pages, rules for single clicks, a warning when a site
-also has a connector, and [an own browser host](38-browser-host.md).
+also has a connector, and a worker on macOS, which needs its own trial first.
