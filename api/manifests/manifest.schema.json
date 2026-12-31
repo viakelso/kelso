@@ -585,6 +585,10 @@
       },
       "additionalProperties": false
     },
+    "browsers": {
+      "description": "a service that runs browsers for the gateway (pkg/manifest browsers.go): its ops are the gateway's own, and nobody else can call them.",
+      "type": "boolean"
+    },
     "surfaces": {
       "description": "API surfaces: the products one sign-in serves. Ops, patterns, watch kinds and item types name theirs as the second segment of their ids.",
       "type": "array",
@@ -1218,6 +1222,22 @@
           "kind"
         ],
         "additionalProperties": false
+      }
+    },
+    "provider_rules": {
+      "type": "array",
+      "description": "the service's own rules about which callers may take which way: for calls of use, from a date on, only way is left",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["use", "way", "from", "provider", "url"],
+        "properties": {
+          "use": { "type": "string", "enum": ["agent"] },
+          "way": { "type": "string", "enum": ["tool"] },
+          "from": { "type": "string", "format": "date-time" },
+          "provider": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "url": { "type": "string", "pattern": "^https://" }
+        }
       }
     },
     "rate_share": {
@@ -3047,6 +3067,39 @@
             "person"
           ],
           "description": "every tool call on the server speaks as a person, whatever the connection's account (Send as you applies)"
+        },
+        "daily": {
+          "type": "object",
+          "description": "how many calls a day the service allows on this server; kelso counts against it as an estimate and refuses nothing",
+          "properties": {
+            "calls": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "time_zone": {
+              "type": "string",
+              "description": "whose midnight ends the day, as an IANA name"
+            },
+            "weights": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 2
+              },
+              "description": "tools that count more than once, by name"
+            },
+            "url": {
+              "type": "string",
+              "pattern": "^https://",
+              "description": "where the service says so"
+            }
+          },
+          "required": [
+            "calls",
+            "time_zone",
+            "url"
+          ],
+          "additionalProperties": false
         },
         "identity": {
           "description": "slack 1.23.0: who signed in to the server, by JSON pointers into its sign-in's token answer, one per account.id pointer and in its order; the broker refuses a sign-in that isn't the connection's pinned account.",

@@ -312,6 +312,11 @@ runs no connector code, so a watch kind is data only:
   or `raw.rate_cost` where no op route matches. Lint refuses a cost the group's burst never holds, and one above 1 on a
   watch's op, because polls are admitted by their number of requests.
 
+`browsers: true` marks a service that runs browsers for the gateway ([38](38-browser-sessions.md#the-adapter)). Such a
+connector has exactly six ops, `<connector>.profile.get` and `<connector>.session.` with `start`, `list`, `get`, `end` and
+`address`, and no raw, GraphQL or MCP tier and no events. Only the gateway itself calls them. Changing the mark needs a new
+major.
+
 The connector's Go code (gateway side) adds `Normalize`, which turns a batch's pages into events, and `Canonicalize`
 for the arguments. `Canonicalize` can't call the service (the gateway holds no credential): it sorts and normalises,
 and a watch kind's arguments are ids, which its argument schema documents. The manifest lint (`manifest.Lint`)
@@ -536,6 +541,77 @@ err = kit.ReadOp(ctx, "github.pull.get", github.PullIn{IssueRef: ref}, &pull)
   works for read ops the old broker routes; a read op new in the manifest (`linear.comment.get`,
   `notion.discussion.get`, `telegram.chat.membership.get`) is refused by it with `route_mismatch`, which fails the
   call with `broker_upgrade_needed` naming the read op, and the write isn't sent.
+
+## A provider's rule
+
+A service may let AI agents in only by its own MCP server and keep its API for other programs. That is the provider's rule, not
+kelso's: kelso doesn't mix it with policies, ceilings or approvals, names the provider wherever it refuses because of it, and has no
+setting to ignore it. The connector's manifest says it, so a change of the provider's is a new manifest version and no code:
+
+```yaml
+provider_rules:
+  - use: agent                          # whose calls (05 The use of a caller)
+    way: tool                           # the only way left to them: a tool of the service's MCP server
+    from: "2027-02-01T00:00:00Z"        # from when on
+    provider: Example                   # whose rule it is
+    url: https://example.com/terms      # where the provider says so
+```
+
+There are two ways to a service: its **API** (an operation's request, a raw request, a mail verb) and a **tool** of its MCP
+server (called as such, or [by an operation](31-rules-and-reach.md#operations-through-a-tool)). From the date on:
+
+- **An operation that has both ways takes its tool** for an agent, and the API for everyone else and before the date. Its code asks
+  `kit.ByTool` which it is. The name, the input and the answer stay the same.
+- **A call with no way left is refused** as `provider_rule`, and kelso never steps back to the API. That is decided before the
+  policy, so nobody is asked to approve what can't run, and a dry run says it too. Nothing was sent.
+- **It is decided again for each request.** A call that was approved before the date and runs after it is refused.
+- **The broker decides by itself**, by its own manifest and clock ([06](06-broker-protocol-and-grants.md#the-use-and-a-providers-rule)).
+  It takes the gateway's word for the use.
+- **The log says both:** `use` in the entry of each call, and `way` once something was sent ([12](12-audit-log.md#entry-shape)).
+- **The only way round is what is true of the caller:** its person or an admin states that no AI agent or model is behind it.
+
+The rule covers what kelso sends for a caller. What an app does with data it has received, kelso can't follow.
+
+Lint (`provider_rule`): `use` is `agent` and `way` is `tool`, the connector has an MCP server, there is one rule for a use, `from` is a
+time as in RFC 3339, `provider` a short plain name and `url` an https address of at most 100 characters.
+
+**Not built yet:** no connector has such a rule. Watches and kept content don't know the use of those who asked for them, so their
+reads count as an agent's and end once a rule holds; a watch then says `provider_rule`. `abilities` and the pages don't show beforehand what a rule takes away.
+
+## A daily limit
+
+A service may allow only a number of calls a day on its MCP server, and count some tools more than once. The server's entry in the
+manifest then says so:
+
+```yaml
+mcp:
+  - id: mail
+    url: https://mcp.example.com/mail
+    daily:
+      calls: 5000
+      time_zone: America/Los_Angeles     # whose midnight ends the day
+      weights: { search_threads: 10 }    # tools that count more than once
+      url: https://example.com/limits    # where the service says so
+```
+
+- **kelso counts what it sends** to such a server: every call of a tool, by an operation or as such, with its weight, by
+  connection, day and [consumer](40-oauth-app-use.md#the-consumer). The day is that on which the gateway hands the call to the
+  broker, so a call around midnight can count for the day before its request. The broker says how often it sent the tool's own
+  request (`calls_sent`): a failed call counts, one whose answer was lost or too long too, and one repeated after a renewed
+  sign-in counts twice. What was refused before that request doesn't count, and neither do the session's other requests or the
+  list of tools. Counts are kept for 35 days.
+- **It is an estimate and is called that.** The service may count differently, and other software may use the same app there. A
+  count is written after the call, which doesn't wait for it; one that can't be written in time is lost and logged. What still
+  waits when the gateway stops is written for two more seconds, and the rest is lost without a word. So a day without a count
+  isn't shown as zero, but as one for which kelso has counted no calls.
+- **The connection's health shows it** ([22](22-user-interfaces.md)): this connection's calls and for whom they were, and the
+  sum over all of the workspace's connections to the service, since they often use one app. Of the other connections only the
+  sum is shown; with few connections it tells how much the others used. From 80 percent of the sum on, the health has the
+  warning `daily_limit_near`.
+- **kelso refuses nothing because of its own count.** The service decides, and its refusal is shown as any other.
+
+Lint: `mcp_daily`. **Not built yet:** no connector has such a limit, and whoever runs a gateway with several workspaces on one app
+can't see their sum.
 
 ## Catalog conventions
 

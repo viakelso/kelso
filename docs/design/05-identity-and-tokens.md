@@ -54,9 +54,9 @@ certain or what somebody stated, and **what it doesn't know counts as an agent's
 - **kelso can't check it.** If an app says "no agent" and gives what it reads to a model, or if an agent runs commands with a
   device that its person stated to be without one, kelso doesn't notice. The pages say so where the statement is made.
 
-`GET /v1/me` says the use of the caller. **Not built yet:** nothing is decided by the use so far. What a service demands for
-which use, and the refusal of a call without a permitted way, come next, and so does the use in the log entry of each call. An app
-that manages workspaces ([37](37-managed-workspaces.md)) can't carry the statement yet, so its calls count as an agent's.
+`GET /v1/me` says the use of the caller, and the log entry of each call has it. What a service demands for which use, and what
+kelso then does, is in [09 A provider's rule](09-connectors.md#a-providers-rule). **Not built yet:** an app that manages
+workspaces ([37](37-managed-workspaces.md)) can't carry the statement, so its calls count as an agent's.
 
 ## Human authentication
 

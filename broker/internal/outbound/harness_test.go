@@ -136,7 +136,7 @@ func newWorldStore(t *testing.T, ms *state.Manifests, now func() time.Time, mana
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	cfg := outbound.Config{Dialer: dialer(env, nil), RootCAs: env.CA.Pool, UserAgent: "kelso-broker/test"}
+	cfg := outbound.Config{Dialer: dialer(env, nil), RootCAs: env.CA.Pool, UserAgent: "kelso-broker/test", Now: now}
 	for _, o := range opts {
 		o(&cfg)
 	}

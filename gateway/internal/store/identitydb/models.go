@@ -144,16 +144,21 @@ type Membership struct {
 }
 
 type PoolStore struct {
-	WorkspaceID string
-	PoolID      string
-	AppID       string
-	State       string
-	EnrolmentID *string
-	BrokerID    *string
-	SealingPub  []byte
-	CreatedAt   time.Time
-	ChangedAt   time.Time
-	Follows     *string
+	WorkspaceID  string
+	PoolID       string
+	AppID        string
+	State        string
+	EnrolmentID  *string
+	BrokerID     *string
+	SealingPub   []byte
+	CreatedAt    time.Time
+	ChangedAt    time.Time
+	Follows      *string
+	GoneEpoch    *int64
+	GoneAt       *time.Time
+	MissingEpoch *int64
+	MissingAt    *time.Time
+	SettledAt    *time.Time
 }
 
 type WebauthnCeremony struct {

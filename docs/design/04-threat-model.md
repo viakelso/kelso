@@ -175,6 +175,9 @@ split exists for. Here is what the design does and doesn't deliver against it.
    ([26](26-owner-confirmed-connections.md#security-analysis)).
 11. **Deny service.** It can narrow ceilings and disable connections. All of that is narrowing, so
    brokers accept it, log it and the admin can reverse it locally.
+12. **Get round a provider's rule about AI agents.** Whether an agent is behind a call is the gateway's word in the grant; the
+   broker refuses an agent's call by its own manifest, but can't tell a false word
+   ([09](09-connectors.md#a-providers-rule)). It widens nothing else.
 
 Two planned parts of [27](27-platforms-and-tenancy.md) would change this list: remote widening lets the gateway raise a
 ceiling that only the tunnel ever set, up to the creation cap, and an admin window lets a stolen web session make
@@ -296,6 +299,14 @@ workspaces for customers who have no kelso account.
 | A compromised gateway | what [it can today](#compromised-gateway), in every managed workspace; enrol workspaces for a known app; destroy credentials, or a workspace's whole store; connect an account that is limited in one workspace again in another, up to the app's cap | widen an account by destroying and reconnecting it in its workspace; exceed a limit set on the pool host; move a workspace to another app; read a credential |
 
 The operator limits all of this with the app's ceiling, its cap on the pool host, and `admin managing-apps stop`.
+
+**A deleted workspace keeps its credentials for the grace period,** 7 days, and until the steps after it are done, about 15
+days in the worst case. This holds for every workspace, not only for a managed one. During these days it is as with a
+suspended workspace: kelso refuses every call, but the refusal is the gateway's. Whoever controls the gateway can still use
+the connections within their ceilings, and whoever controls the broker can read the credentials. That is the price of a
+restore that gives the connections back. Who doesn't want to pay it disconnects the connections before the deletion, or has
+their credentials removed at the broker. For a managed workspace the product can also disconnect them during these days, or
+skip the grace period where the operator allows that.
 
 Two parts of this exist at the broker. An account keeps its limit when its connection is destroyed, so reconnecting it
 in the same workspace widens nothing. One thing isn't proved: a sign-in in a slot without an identity probe, such as a

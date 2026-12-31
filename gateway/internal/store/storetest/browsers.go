@@ -32,6 +32,27 @@ func SeedProvidedProfile(t testing.TB, db *testkit.DB, wsp ids.WorkspaceID, prov
 	return id
 }
 
+// SeedBrowserRun adds a browser that runs at a provider in a workspace, with the provider's connection, and returns its id.
+func SeedBrowserRun(t testing.TB, db *testkit.DB, wsp ids.WorkspaceID, root string) string {
+	t.Helper()
+	group, provider, id := ids.New(ids.PrefixBrokerGroup), ids.New(ids.PrefixConnection), ids.New(ids.PrefixBrowserRun)
+	for _, st := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, $2, 'browsers')`, []any{string(wsp), group}},
+		{`INSERT INTO connections (workspace_id, id, label, connector, connector_major, scope, status, origin, broker_group_id)
+			VALUES ($1, $2, 'acme', 'acme', 1, 'shared', 'active', 'tunnel', $3)`, []any{string(wsp), provider, group}},
+		{`INSERT INTO browser_runs (workspace_id, id, provider_id, root, external_id, state, holds, sent_at)
+			VALUES ($1, $2, $3, $4, 'there', 'ending', false, now())`, []any{string(wsp), id, provider, root}},
+	} {
+		if _, err := db.Admin.Exec(t.Context(), st.sql, st.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return id
+}
+
 // Rows is how many rows a table has, in all workspaces.
 func Rows(t testing.TB, db *testkit.DB, table string) (n int) {
 	t.Helper()

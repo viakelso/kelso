@@ -527,6 +527,63 @@ func TestReleasedStartIsShown(t *testing.T) {
 	}
 }
 
+// Whoever may manage the profile looked at the provider's page: nothing came of the start that they freed it from. That settles
+// this one alone. A deletion doesn't wait for it any more either, and if its browser turns up after all, it is ended.
+func TestSaidThatNothingCame(t *testing.T) {
+	w, f, con := provided(t)
+	f.within = 0
+	f.start = func(Run) (bool, error) { return false, errLost }
+	p := w.agent(w.owner.ID)
+	id := w.open(p)
+	lost := w.shown("shop")
+	say := func(by core.Principal, run string) error { return w.s().SayNeverCame(w.ctx, by, "shop", run) }
+	w.refused(say(w.owner, lost), problem.Conflict) // it keeps the profile
+	f.start = nil
+	if err := w.s().Free(w.ctx, w.owner, "shop", lost); err != nil {
+		t.Fatal(err)
+	}
+	w.s().starts.Wait()
+	w.refused(say(p, lost), problem.PolicyDenied)
+	w.refused(say(w.owner, "brr_other"), problem.NotFound)
+	w.refused(say(w.owner, w.shown("shop")), problem.Conflict) // that one runs
+	open := func() string {
+		return w.one("SELECT kelso_browser_open(state, freed_by, gone_by, over_at, now())::text FROM browser_runs WHERE id = '" + lost + "'")
+	}
+	if open() != "true" {
+		t.Error("nothing would wait for it")
+	}
+	for range 2 {
+		if err := say(w.owner, lost); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if said := w.said(EventSaidEnded); len(said) != 1 || said[0]["run"] != lost || said[0]["actor"] != string(w.owner.ID) {
+		t.Errorf("the log has %v", said)
+	}
+	if seen, err := w.s().Uncertain(w.ctx, w.owner, "shop"); err != nil || len(seen) != 0 || open() != "false" {
+		t.Errorf("still shown: %+v, %v", seen, err)
+	}
+	w.has(con, "freed", "running held")
+	w.isOver(id, stateReady, "")
+
+	w.longSession()
+	f.runs = append(f.runs, w.mine("late", lost, "external"))
+	w.round(searchEvery)
+	w.round(checkTime)
+	w.has(con, "saved", "running held")
+	if !slices.Equal(f.ended, []string{"late"}) {
+		t.Errorf("ended %q", f.ended)
+	}
+}
+
+// Where the provider guarantees an end, the start is over by itself, and until then its browser may still have to be ended.
+func TestNobodySaysThatNothingCameTooEarly(t *testing.T) {
+	w, f, _ := provided(t)
+	w.freedWhileOff(f, "removed")
+	w.refused(w.s().SayNeverCame(w.ctx, w.owner, "shop", w.shown("shop")), problem.Conflict)
+	w.stillNeeded("true")
+}
+
 func (w *world) freedWhileOff(f *pretend, status string) string {
 	w.Helper()
 	f.start = func(Run) (bool, error) { return false, errLost }

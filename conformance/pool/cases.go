@@ -756,6 +756,13 @@ func removal(t *testing.T, tg Target) {
 	}
 	ordered()
 	tg.admits(t, "a store that is being removed", false, s.keys, s.cert, permit)
+	// A pool from an older backup never had it. The store may be somewhere else then, so it doesn't count as removed.
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Refusal{Refusal: &brokerv1.StoreRefusal{Store: s.ref, Code: brokerv1.StoreRefusal_CODE_NOT_HERE}}})
+	c.sendOffer(c.offer(s, nil))
+	c.refused(brokerv1.StoreRefusal_CODE_REMOVED) // the frame before is heard
+	if err := tg.Again(t, s.ref.GetWorkspace()); err == nil {
+		t.Fatal("another store is asked for, because the pool doesn't know the one there was")
+	}
 	// The answer is lost. Whatever the pool says about the store then, the order comes again and nothing else.
 	c.end()
 	c = tg.connect(t, k, cert)

@@ -267,6 +267,41 @@ func TestRemoteMCPWriteAnswered401(t *testing.T) {
 	}
 }
 
+// The result says how often the tool's own request went out, not the session's others, whatever became of the call.
+func TestRemoteMCPCallsSent(t *testing.T) {
+	const args = `{"owner":"kelso","repo":"api","issue_number":7}`
+	for name, tc := range map[string]struct {
+		at   int // the request that is answered differently, from 1; the call is the fifth
+		resp *verify.Response
+		err  error
+		want uint32
+	}{
+		"answered":             {0, nil, nil, 1},
+		"no session":           {1, &verify.Response{Status: http.StatusBadGateway}, nil, 0},
+		"no list":              {4, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: true}, 0},
+		"failed":               {5, &verify.Response{Status: http.StatusBadGateway}, nil, 1},
+		"answer too long":      {5, &verify.Response{Status: http.StatusOK, Truncated: true}, nil, 1},
+		"never went out":       {5, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError}, 0},
+		"answer lost":          {5, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: true}, 1},
+		"repeated":             {5, &verify.Response{Status: http.StatusBadGateway, Repeated: true}, nil, 2},
+		"repeated, lost":       {5, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: true, Repeated: true}, 2},
+		"not repeated anymore": {5, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Repeated: true}, 1},
+	} {
+		w := newMCPWorld(t, nil)
+		next, n := w.out.answer, 0
+		w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+			if n++; n == tc.at {
+				return tc.resp, tc.err
+			}
+			return next(c, secret)
+		}
+		f := w.exec(w.cons["read"], fakes.MCPToolRead, manifest.KindRead, w.toolHash(fakes.MCPToolRead), args).Frame
+		if f.CallsSent == nil || f.GetCallsSent() != tc.want {
+			t.Errorf("%s: %v calls after %d requests, want %d (%s)", name, f.CallsSent, n, tc.want, f.GetStatus())
+		}
+	}
+}
+
 // A server that answers 429 has reached its limit: the result says so by the time to wait, whichever request of the session it
 // was. A write that got the answer stays an unknown outcome.
 func TestRemoteMCPLimit(t *testing.T) {

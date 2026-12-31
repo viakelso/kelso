@@ -410,19 +410,28 @@ func (q *Queries) ListAuditCheckpoints(ctx context.Context, workspaceID string, 
 
 const listAuditContentSeqs = `-- name: ListAuditContentSeqs :many
 SELECT seq::bigint FROM audit_entries
-WHERE workspace_id = $1 AND seq IS NOT NULL AND content IS NOT NULL
-  AND CASE WHEN $2::text <> '' THEN entry ->> 'connection' = $2::text ELSE seq = ANY($3::bigint[]) END
+WHERE workspace_id = $1 AND seq > $2::bigint AND content IS NOT NULL
+  AND CASE WHEN $3::text <> '' THEN entry ->> 'connection' = $3::text ELSE seq = ANY($4::bigint[]) END
 ORDER BY seq
-LIMIT $4
+LIMIT $5
 `
 
-// The numbers of the entries that still have a content, of one connection or, with none, those of seqs.
-func (q *Queries) ListAuditContentSeqs(ctx context.Context, workspaceID string, connection string, seqs []int64, maxRows int32) ([]int64, error) {
+type ListAuditContentSeqsParams struct {
+	WorkspaceID string
+	AfterSeq    int64
+	Connection  string
+	Seqs        []int64
+	MaxRows     int32
+}
+
+// The numbers after after_seq of the entries that still have a content, of one connection or, with none, those of seqs.
+func (q *Queries) ListAuditContentSeqs(ctx context.Context, arg ListAuditContentSeqsParams) ([]int64, error) {
 	rows, err := q.db.Query(ctx, listAuditContentSeqs,
-		workspaceID,
-		connection,
-		seqs,
-		maxRows,
+		arg.WorkspaceID,
+		arg.AfterSeq,
+		arg.Connection,
+		arg.Seqs,
+		arg.MaxRows,
 	)
 	if err != nil {
 		return nil, err

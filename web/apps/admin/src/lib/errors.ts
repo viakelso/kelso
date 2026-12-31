@@ -13,6 +13,7 @@ const messages: Record<string, string> = {
   broker_unavailable: "The broker is not connected right now.",
   broker_refused: "The broker refused the change.",
   use_not_permitted: "This use of the connection isn't permitted.",
+  provider_rule: "The service's own rule doesn't allow this.",
   broker_upgrade_needed: "The broker needs an upgrade for this connector version.",
   approval_expired: "The approval has expired.",
   approval_closed: "The approval is already decided.",
@@ -88,7 +89,7 @@ export function describe(e: unknown): string {
     // An invalid input's detail names the field; a broker refusal's may say what to do (account_pinned_elsewhere: which
     // connection holds the account and how to free it).
     const detail = e.problem?.detail && !e.problem?.errors?.length && (e.code === "invalid_input" || e.code === "broker_refused") && e.problem.detail !== refusal ? ` ${e.problem.detail}` : "";
-    if (e.code === "use_not_permitted" && d) return `${base} ${d.charAt(0).toUpperCase()}${d.slice(1)}.`; // who can change it
+    if ((e.code === "use_not_permitted" || e.code === "provider_rule") && d) return `${base} ${d.charAt(0).toUpperCase()}${d.slice(1)}.`; // who can change it
     const fields = e.problem?.errors?.length ? ` ${e.problem.errors.map((x) => `${x.path}: ${x.message}`).join("; ")}` : "";
     const whole = `${explained ?? base}${extra}${detail}${fields}`;
     return by ? `${whole.replace(/([^.)])$/, "$1.")} ${by.text}` : whole;

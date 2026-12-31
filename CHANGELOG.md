@@ -53,6 +53,11 @@ This will be the first public release. **There is no upgrade path from an instal
   missing.
 - A service's MCP servers can have an OAuth app and a sign-in of their own beside the connection's, for the same account; no
   connector uses that yet. In the SDKs, `SealApp` and `sealAppCredential` take the slot.
+- A connector's manifest can carry a rule of the service's provider that lets AI agents in only by its MCP server from a date on
+  (`provider_rules`); no connector uses that yet. A call that has no way left ends as `provider_rule` (403), before anyone is
+  asked to approve it. The log entry of each call says for what `use` it was, and by which `way` it went.
+- Where a service allows only a number of calls a day on its MCP server, the health of a connection says about how much of it is
+  used today, by whom, and warns from 80 percent on (Health, `kelso connections status`). No connector has such a limit yet.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.
@@ -142,8 +147,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - You can state that no AI agent or model is behind an app (`without_agent`; the app's page, `kelso admin apps change
   --without-agent on`) or behind a CLI sign-in of your own, for example of a nightly script (Devices, `kelso devices
   without-agent`). It takes a confirmation, and kelso can't check it. Everything else counts as an agent's, except what you
-  do in kelso's own pages. `GET /v1/me` says which in `use`. So far nothing is decided by it: it is there for services
-  that let agents in by another way than other programs.
+  do in kelso's own pages. `GET /v1/me` says which in `use`. It counts at services that let agents in by another way than
+  other programs.
 - Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read
   events from durable queues, by long-poll or server-sent events.
 - Watches on connections that share a service's rate limit share one budget in kelso: those of one GitHub user, and those
@@ -431,6 +436,9 @@ This will be the first public release. **There is no upgrade path from an instal
 - A CLI for people and agents, with profiles, a folder map and `kelso init`, and an MCP server that can serve several
   profiles. `kelso init` and `kelso folder add` say what agents in the folder get. When a child profile is removed, its
   folder uses no wider profile in its place until you confirm it with `kelso folder confirm`.
+- `kelso account default` keeps the connection's id, so the default stays with it when it is renamed or its name passes to
+  another connection. A connection's name written by hand in `config.toml`, as a default or in a focus, is refused with the id
+  to write; aliases, `me` and `bot` stay as they are.
 - A public REST API and a Go SDK.
 - The contract of managed workspaces, for a product that runs a workspace for each of its customers, is in the OpenAPI
   document. A gateway serves only its first part, an app's own token and its keys; the other operations answer 501

@@ -255,7 +255,7 @@ func (a *Admin) signGrant(ctx context.Context, wsp core.WorkspaceID, who actor, 
 	if _, err := rand.Read(gid); err != nil {
 		return grant.Grant{}, nil, internal(err)
 	}
-	act.Consumer = core.GrantConsumer(a.cfg.Hub, who.p, wsp, brk)
+	act.Consumer, act.Use = core.GrantCaller(a.cfg.Hub, who.p, wsp, brk)
 	now := a.cfg.Clock.Now()
 	g := grant.Grant{
 		V: grant.Version, Iss: a.cfg.Origin, Aud: string(brk), Wsp: string(wsp), Gid: gid,

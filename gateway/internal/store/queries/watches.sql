@@ -166,6 +166,13 @@ SELECT id FROM watches
 WHERE workspace_id = @workspace_id AND status = 'active' AND managed_epoch < @epoch
 ORDER BY id LIMIT 5000;
 
+-- name: WatchesOfClosedWorkspace :many
+-- All active watches of a workspace that is being deleted.
+SELECT w.id FROM watches w
+WHERE w.workspace_id = @workspace_id AND w.status = 'active'
+  AND EXISTS (SELECT 1 FROM workspace_fences f WHERE f.workspace_id = w.workspace_id AND f.state <> 'open')
+ORDER BY w.id LIMIT 5000;
+
 -- name: WatchesDeleteForSubscription :many
 -- Deletes the watches feeding a subscription about to be deleted, paused ones too, and returns them with their sources,
 -- so the sources can be released (its foreign key would delete them, but release and audit nothing).

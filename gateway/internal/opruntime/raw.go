@@ -24,12 +24,15 @@ import (
 
 // ClassifyRaw classifies a raw request on a connection (reach): by the manifest the connection runs, its op routes and
 // patterns and the owner's patterns, and returns the request exactly as the broker will receive it, with its full URL
-// and request hash.
-func (r *Runtime) ClassifyRaw(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID, tier core.Tier,
+// and request hash. A request of p that a provider's rule keeps off the API is refused.
+func (r *Runtime) ClassifyRaw(ctx context.Context, p core.Principal, con core.ConnectionID, tier core.Tier,
 	in reach.Input, owner []manifest.Pattern) (reach.Call, core.RawRequest, error) {
-	conn, m, rt, err := r.rawEntry(ctx, wsp, con)
+	conn, m, rt, err := r.rawEntry(ctx, p.Workspace, con)
 	if err != nil {
 		return reach.Call{}, core.RawRequest{}, err
+	}
+	if err := ruleRefusal(m.Forbids(string(p.Use()), manifest.WayAPI, r.cfg.Clock.Now()), p); err != nil {
+		return reach.Call{}, core.RawRequest{}, err // provider_rule.go
 	}
 	var call reach.Call
 	switch tier {

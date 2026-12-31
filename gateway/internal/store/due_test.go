@@ -12,12 +12,12 @@ import (
 )
 
 // A time a column of these names holds has passed when it is written: nothing falls due by it.
-var pastTimes = strings.Fields(`created_at updated_at accepted_at active_at added_at destructions_alerted_at users_alerted_at adopted_at alive_at approved_at begun_at changed_at closed_at confirmed_at connected_at
+var pastTimes = strings.Fields(`created_at updated_at accepted_at active_at added_at destructions_alerted_at users_alerted_at adopted_at alive_at approved_at changed_at closed_at confirmed_at connected_at
 	consented_at consumed_at dead_at decided_at delivered_at denied_at disconnected_at done_at ended_at ending_since erased_at executed_at
-	finished_at first_seen_at granted_at handoff_at health_checked_at heartbeat_at held_at last_active_at last_at last_auth_at
+	finished_at first_seen_at gone_at granted_at handoff_at health_checked_at heartbeat_at held_at last_active_at last_at last_auth_at
 	last_batch_at last_checked_at last_error_at last_gap_at last_ok_at last_polled_at last_seen last_seen_at last_sent_at
-	last_sign_in last_test_at last_used_at left_at notified_at opened_at passkey_at person_since pruned_at queued_at released_at removed_at renewed_at replaced_at
-	retired_at revoked_at rewrapped_at searched_at seen_at sent_at sequenced_at shredded_at signed_in_at signin_required_at started_at turn_at uncertain_since
+	last_sign_in last_test_at last_used_at left_at missing_at notified_at opened_at passkey_at person_since pruned_at queued_at released_at removed_at renewed_at replaced_at
+	retired_at revoked_at rewrapped_at searched_at seen_at sent_at sequenced_at settled_at shredded_at signed_in_at signin_required_at started_at turn_at uncertain_since
 	upstream_ok_at used_at verified_at without_agent_at at auth_time iat
 	credentials_destroyed_at final_at outside_at log_kept_at sealed_at keys_destroyed_at rows_removed_at log_removed_at withdrawn_at`)
 

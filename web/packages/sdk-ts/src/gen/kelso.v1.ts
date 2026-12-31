@@ -3881,14 +3881,22 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Delete a workspace and destroy its credentials.
+         * Delete a workspace, and its credentials after the grace period.
          * @description In every state. Repeat it with the same id, never with one searched by external_id again: that may be the new
          *     workspace of a customer who came back.
          *
-         *     All credentials are ordered destroyed at once; the rows follow after the grace period of 7 days, in which the
-         *     workspace can be restored without its credentials. A repeat carries the order out again, also after it was
-         *     confirmed, and never starts a new grace period; with grace none it ends a running one. Take the outcomes of what
-         *     was sent before (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
+         *     At once every use of the workspace ends: calls, tokens and connect sessions are refused, waiting approvals are
+         *     cancelled and watches pause. For the grace period of 7 days nothing else goes. The credentials stay at the
+         *     broker, unused, and restoreManagedWorkspace gives the connections back as they were. After it, scheduled drafts
+         *     are deleted at their services, then all credentials are destroyed, then the rows go. That the credentials are
+         *     gone is said by credentials_destroyed_at, about 15 days after the deletion began in the worst case. To destroy
+         *     one sooner, disconnect its connection, before the deletion or while it runs; a restore doesn't bring that one
+         *     back.
+         *
+         *     A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
+         *     the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
+         *     the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
+         *     (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
          */
         delete: operations["deleteManagedWorkspace"];
         options?: never;
@@ -3963,7 +3971,9 @@ export interface paths {
         put?: never;
         /**
          * Take back the app's own deletion within its grace period.
-         * @description The workspace returns to the state it had before, without its credentials: every account has to be connected again.
+         * @description The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
+         *     disconnected stays gone. Users need new tokens, approvals have to be asked for again, and paused
+         *     watches resumed.
          *     A deletion by the operator is refused with workspace_deleting, detail by_operator. On a workspace that isn't in
          *     deletion it changes nothing.
          */
@@ -4240,7 +4250,7 @@ export interface components {
          * @description Stable error code; the registry is api/problem.
          * @enum {string}
          */
-        ErrorCode: "invalid_input" | "unauthenticated" | "invalid_dpop" | "insufficient_scope" | "level_required" | "policy_denied" | "floor_denied" | "taint_denied" | "use_not_permitted" | "source_forbidden" | "not_found" | "definition_changed" | "unclassified" | "conflict" | "cursor_invalid" | "masking_required" | "too_many_pending" | "rate_limited" | "broker_unavailable" | "broker_store_unavailable" | "broker_refused" | "unknown_outcome" | "upstream_error" | "transient" | "step_up_required" | "connection_pending" | "broker_upgrade_needed" | "oauth_state_unknown" | "target_unresolved" | "withheld_by_filter" | "unknown_pseudonym" | "no_eligible_approver" | "approval_expired" | "approval_closed" | "session_inherit_required" | "tls_binding_missing" | "internal" | "watch_not_allowed" | "watch_kind_unknown" | "limit_exceeded" | "subscription_gone" | "invalid_client" | "consent_required" | "withheld_expired" | "taint_source_unknown" | "file_type_refused" | "file_too_large" | "file_handle_gone" | "file_external" | "file_too_large_for_mcp" | "file_policy_changed" | "file_changed" | "file_not_in_target" | "upload_unsupported" | "digest_missing" | "file_refused" | "profile_ambiguous" | "profile_not_allowed" | "folder_ambiguous" | "account_ambiguous" | "account_unknown" | "outside_focus" | "reauth_required" | "session_required" | "session_ended" | "not_groupable" | "actor_mismatch" | "person_token_shared" | "confirmation_method_mismatch" | "upstream_unavailable" | "upstream_auth_failed" | "confirmation_stale" | "step_up_denied" | "authorization_inactive" | "authorization_expired" | "change_set_stale" | "change_set_not_allowed" | "invite_invalid" | "last_owner" | "floor_passkey_required" | "password_only_provider" | "not_a_member" | "personal_connection" | "upstream_hosts_changed" | "host_only" | "provider_secret_missing" | "workspace_mismatch" | "workspace_unknown" | "membership_inconsistent" | "user_disabled" | "not_implemented" | "client_approval_disabled" | "client_decision_invalid" | "client_approval_refused" | "assertion_invalid" | "keys_differ" | "app_stopped" | "workspace_creating" | "workspace_suspended" | "workspace_deleting" | "workspace_deleted" | "user_unknown" | "ceiling_denied" | "app_limit_reached" | "check_unavailable" | "connect_code_invalid";
+        ErrorCode: "invalid_input" | "unauthenticated" | "invalid_dpop" | "insufficient_scope" | "level_required" | "policy_denied" | "floor_denied" | "taint_denied" | "use_not_permitted" | "provider_rule" | "source_forbidden" | "not_found" | "definition_changed" | "unclassified" | "conflict" | "cursor_invalid" | "masking_required" | "too_many_pending" | "rate_limited" | "broker_unavailable" | "broker_store_unavailable" | "broker_refused" | "unknown_outcome" | "upstream_error" | "transient" | "step_up_required" | "connection_pending" | "broker_upgrade_needed" | "oauth_state_unknown" | "target_unresolved" | "withheld_by_filter" | "unknown_pseudonym" | "no_eligible_approver" | "approval_expired" | "approval_closed" | "session_inherit_required" | "tls_binding_missing" | "internal" | "watch_not_allowed" | "watch_kind_unknown" | "limit_exceeded" | "subscription_gone" | "invalid_client" | "consent_required" | "withheld_expired" | "taint_source_unknown" | "file_type_refused" | "file_too_large" | "file_handle_gone" | "file_external" | "file_too_large_for_mcp" | "file_policy_changed" | "file_changed" | "file_not_in_target" | "upload_unsupported" | "digest_missing" | "file_refused" | "profile_ambiguous" | "profile_not_allowed" | "folder_ambiguous" | "account_ambiguous" | "account_unknown" | "outside_focus" | "reauth_required" | "session_required" | "session_ended" | "not_groupable" | "actor_mismatch" | "person_token_shared" | "confirmation_method_mismatch" | "upstream_unavailable" | "upstream_auth_failed" | "confirmation_stale" | "step_up_denied" | "authorization_inactive" | "authorization_expired" | "change_set_stale" | "change_set_not_allowed" | "invite_invalid" | "last_owner" | "floor_passkey_required" | "password_only_provider" | "not_a_member" | "personal_connection" | "upstream_hosts_changed" | "host_only" | "provider_secret_missing" | "workspace_mismatch" | "workspace_unknown" | "membership_inconsistent" | "user_disabled" | "not_implemented" | "client_approval_disabled" | "client_decision_invalid" | "client_approval_refused" | "assertion_invalid" | "keys_differ" | "app_stopped" | "workspace_creating" | "workspace_suspended" | "workspace_deleting" | "workspace_deleted" | "user_unknown" | "ceiling_denied" | "app_limit_reached" | "check_unavailable" | "connect_code_invalid";
         /** @description The place whose limit refused the request, and who can change it. Absent when the refusal isn't one of a limit, or the problem doesn't say. It adds nothing to what detail and refusal name. If several limits refuse, one is named; another may remain. */
         DecidedBy: {
             /** @description kelso (a rule no setting changes), service (its own permissions), broker (the connection's ceiling), operator (the gateway's configuration), authorization (what the token was given), workspace (its policy), connection (what the owner of a personal connection set for it) or protection (the floor and the protection against steering). Values may be added; show an unknown one as it is. */
@@ -5494,8 +5504,32 @@ export interface components {
             broker: components["schemas"]["ConnectionHealthBroker"];
             calls: components["schemas"]["ConnectionHealthCalls"];
             watches: components["schemas"]["ConnectionHealthWatches"];
+            /** @description For each MCP server of the service that has a daily limit, about how much of it is used today. Absent when none has. */
+            usage?: components["schemas"]["ConnectionHealthUsage"][];
             /** @description Most severe first. */
             issues: components["schemas"]["ConnectionHealthIssue"][];
+        };
+        /** @description An estimate by the calls kelso sent. The service alone decides when its limit is reached: it may count differently, other software may use the same app there, and the workspace's connections may use one app or several. */
+        ConnectionHealthUsage: {
+            /** @description The server's id, empty for the connector's only one. */
+            server: string;
+            /** @description The calls a day that the service allows. */
+            limit: number;
+            /** @description This connection's calls today, each as often as the service counts it. Absent when kelso has counted none: none was sent, or the count was lost. */
+            used?: number;
+            /** @description The same for all connections of the workspace to this service together. With few connections it tells how much the others used. */
+            used_by_all?: number;
+            /** @description When the day of the limit ends. */
+            resets_at: components["schemas"]["Time"];
+            /** @description Where the service names the limit. */
+            source: string;
+            /** @description For whom this connection's calls were, most first. */
+            callers: components["schemas"]["ConnectionHealthCaller"][];
+        };
+        ConnectionHealthCaller: {
+            /** @description kelso, programs or an app's id; empty when it isn't known. */
+            consumer: string;
+            used: number;
         };
         /** @description The broker's last identity probe of the credential (the connection's health, health_checked_at and health_code). */
         ConnectionHealthProbe: {
@@ -5566,10 +5600,10 @@ export interface components {
         };
         ConnectionHealthIssue: {
             /**
-             * @description sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
+             * @description daily_limit_near: by kelso's estimate, 80 percent or more of a daily limit of the service is used. sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
              * @enum {string}
              */
-            readonly code: "pending" | "disabled" | "broker_unassigned" | "broker_offline" | "credential_missing" | "credential_rejected" | "sign_in_expired" | "account_mismatch" | "unchecked" | "policy_denied" | "floor_denied" | "taint_denied" | "ceiling_denied" | "rate_limited" | "calls_failing" | "watch_failing" | "watch_degraded" | "watch_budget_shared" | "watches_paused_by_policy" | "person_token_shared";
+            readonly code: "pending" | "disabled" | "broker_unassigned" | "broker_offline" | "credential_missing" | "credential_rejected" | "sign_in_expired" | "account_mismatch" | "unchecked" | "policy_denied" | "floor_denied" | "taint_denied" | "ceiling_denied" | "rate_limited" | "calls_failing" | "watch_failing" | "watch_degraded" | "watch_budget_shared" | "watches_paused_by_policy" | "person_token_shared" | "daily_limit_near";
             /** @enum {string} */
             severity: "error" | "warning" | "info";
             /** @description What is wrong */
@@ -7750,7 +7784,7 @@ export interface components {
             deleted_by?: "by_app" | "by_operator";
             /** @description In deleting: the end of the grace period. Absent without one, and once the rows are being removed. */
             restorable_until?: components["schemas"]["Time"];
-            /** @description In deleting and deleted: when the broker had confirmed all destructions. Absent until then. */
+            /** @description In deleting and deleted: when the broker had confirmed all destructions. Absent until then, and so during the whole grace period. */
             credentials_destroyed_at?: components["schemas"]["Time"];
             /** @description With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing. */
             backup_days?: components["schemas"]["BackupDays"];
@@ -13964,7 +13998,7 @@ export interface operations {
     deleteManagedWorkspace: {
         parameters: {
             query?: {
-                /** @description none: no grace period, so nothing can be restored. Refused with ceiling_denied, detail grace, unless the operator allows it for the app. Absent: the grace period. */
+                /** @description none: no grace period, so nothing can be restored. What follows the grace period begins at once: calls that still run may end, scheduled drafts are deleted at their services, and then the credentials are destroyed, about 8 days later in the worst case; credentials_destroyed_at says when. Refused with ceiling_denied, detail grace, unless the operator allows it for the app. Absent: the grace period. */
                 grace?: "none";
             };
             header?: never;

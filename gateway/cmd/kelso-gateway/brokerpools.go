@@ -30,7 +30,11 @@ only pairs them.
   list        list the pools
   approve     let in a pool that waits, with the SAS its host shows (--pool ID --sas SAS)
   revoke      end a pool for good, with the tunnels of all its stores (--pool ID --yes), or take back a token that
-              no pool has used (--pool join_… --yes, as list shows it)`
+              no pool has used (--pool join_… --yes, as list shows it)
+  stores      list the stores that a pool still has to make or remove, and those that it says it doesn't have
+  settle      take one store for gone without its pool's word (--workspace ID --yes). Only for a store that is being
+              removed and that its pool doesn't have, or whose pool is revoked. Its credentials may still be in a
+              backup of the pool, or in another copy of its files`
 
 // cmdBrokerPools opens the host and runs a broker-pools subcommand.
 func cmdBrokerPools(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -136,6 +140,36 @@ func cmdBrokerPools(ctx context.Context, args []string, stdout, stderr io.Writer
 			_, err := fmt.Fprintf(stdout, "Revoked broker pool %s. A running gateway ends its connections within %s.\n", *pool, tunnelhub.DefaultRecheck)
 			return err
 		}
+	case "stores":
+		if err := parse(); err != nil {
+			return err
+		}
+		do = func(_ *host, idn *store.Identity) error {
+			waiting, err := brokerpools.New(idn).Waiting(ctx)
+			if err != nil {
+				return err
+			}
+			return printStores(stdout, waiting)
+		}
+	case "settle":
+		wsp := fs.String("workspace", "", "the workspace's id (wsp_…), as stores shows it")
+		yes := fs.Bool("yes", false, "confirm: nobody destroys what may be left of the store")
+		if err := parse(); err != nil {
+			return err
+		}
+		if ids.Check(ids.PrefixWorkspace, *wsp) != nil {
+			return errors.New("--workspace must be a workspace's id (wsp_…), as kelso-gateway admin broker-pools stores shows it")
+		}
+		if !*yes {
+			return errors.New("kelso then takes the store and its keys for gone, though no pool said so; look first whether another copy of the pool's files has it, and add --yes to go on")
+		}
+		do = func(_ *host, idn *store.Identity) error {
+			if err := brokerpools.New(idn).Settle(ctx, core.WorkspaceID(*wsp), time.Now()); err != nil {
+				return fmt.Errorf("the store of %s isn't settled: %w", *wsp, err)
+			}
+			_, err := fmt.Fprintf(stdout, "The store of %s counts as gone, on your word.\n", *wsp)
+			return err
+		}
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], brokerPoolsUsage)
 	}
@@ -175,6 +209,26 @@ func printPools(w io.Writer, pools []brokerpools.Pool) error {
 			connected = p.ConnectedAt.UTC().Format(time.RFC3339)
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", id, p.Status, strconv.QuoteToGraphic(p.Version), dash(p.RegisteredFrom), p.CreatedAt.UTC().Format(time.RFC3339), connected)
+	}
+	return tw.Flush()
+}
+
+func printStores(w io.Writer, stores []brokerpools.Waiting) error {
+	if len(stores) == 0 {
+		_, err := fmt.Fprintln(w, "No store waits for its pool.")
+		return err
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "WORKSPACE\tPOOL\tSTATE\tSINCE\tNOTE")
+	for _, s := range stores {
+		st, note := s.PoolStore, "-"
+		switch {
+		case st.State == brokerpools.StoreRemoving && s.PoolStatus == brokerpools.Revoked:
+			note = "the pool is revoked (settle)"
+		case st.MissingAt != nil:
+			note = "the pool doesn't have it, said at " + st.MissingAt.UTC().Format(time.RFC3339) + " (settle)"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", st.WorkspaceID, st.PoolID, st.State, st.ChangedAt.UTC().Format(time.RFC3339), note)
 	}
 	return tw.Flush()
 }

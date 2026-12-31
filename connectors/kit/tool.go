@@ -16,6 +16,19 @@ import (
 //	var page struct{ Files []file `json:"files"` }
 //	err := kit.CallTool(ctx, "files/search", map[string]any{"query": in.Query}, &page)
 
+// WayChooser is implemented by a Ctx that knows which way the call takes. Connector code calls the package function ByTool.
+type WayChooser interface {
+	ByTool() bool
+}
+
+// ByTool reports whether the call goes by the op's tool and not by the service's API: for an op with both ways, when a
+// provider's rule keeps this caller off the API (manifest.ProviderRule). The runtime and the broker refuse the other way, so
+// op code with both asks here first.
+func ByTool(ctx Ctx) bool {
+	c, ok := ctx.(WayChooser)
+	return ok && c.ByTool()
+}
+
 // ToolRequest is one tool call an op wants to make.
 type ToolRequest struct {
 	Tool string          // the tool's address, as the op's route names it

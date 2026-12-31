@@ -1191,7 +1191,8 @@ type Hello struct {
 	// such a store without it, and any other broker with it.
 	PoolPermit []byte `protobuf:"bytes,14,opt,name=pool_permit,json=poolPermit,proto3" json:"pool_permit,omitempty"`
 	// 2 = the broker takes the consumer in every grant (40 The consumer). Below, it would refuse such a grant, so the gateway
-	// leaves the field out: calls and sign-ins work, and the broker records no consent.
+	// leaves the field out: calls and sign-ins work, and the broker records no consent. 3 = it takes the use of a call too (05 The
+	// use of a caller), whose absence it reads as an agent's.
 	ConsumerProtocol uint32 `protobuf:"varint,15,opt,name=consumer_protocol,json=consumerProtocol,proto3" json:"consumer_protocol,omitempty"`
 	// The newest receipt version the broker can write (12 The receipt). 0: a broker before this field, which writes 2 and 3.
 	ReceiptVersion uint32 `protobuf:"varint,16,opt,name=receipt_version,json=receiptVersion,proto3" json:"receipt_version,omitempty"`
@@ -3214,8 +3215,12 @@ type ExecResult struct {
 	// background read, once none of the connection's has got through for long: for how many minutes. Empty otherwise.
 	RefusalDetail  string          `protobuf:"bytes,11,opt,name=refusal_detail,json=refusalDetail,proto3" json:"refusal_detail,omitempty"`
 	ReceiptOpening *ReceiptOpening `protobuf:"bytes,12,opt,name=receipt_opening,json=receiptOpening,proto3" json:"receipt_opening,omitempty"` // beside a receipt v4
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Of an MCP action: how many times the broker sent the tool's own request (tools/call), so not the session's others. 2
+	// when it was repeated after a renewed sign-in. Unset when the broker doesn't say. The gateway only counts with it (09 A
+	// daily limit).
+	CallsSent     *uint32 `protobuf:"varint,13,opt,name=calls_sent,json=callsSent,proto3,oneof" json:"calls_sent,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ExecResult) Reset() {
@@ -3330,6 +3335,13 @@ func (x *ExecResult) GetReceiptOpening() *ReceiptOpening {
 		return x.ReceiptOpening
 	}
 	return nil
+}
+
+func (x *ExecResult) GetCallsSent() uint32 {
+	if x != nil && x.CallsSent != nil {
+		return *x.CallsSent
+	}
+	return 0
 }
 
 // ReceiptOpening is what the commitment of a receipt v4 stands for (api/cddl/receipt.cddl, receipt-content). The broker
@@ -5350,7 +5362,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x11account_id_steady\x18\x11 \x01(\bH\x00R\x0faccountIdSteady\x88\x01\x01\x12\x18\n" +
 	"\avariant\x18\x12 \x01(\tR\avariant\x12\x14\n" +
 	"\x05newer\x18\x13 \x01(\x04R\x05newerB\x14\n" +
-	"\x12_account_id_steady\"\xdb\x04\n" +
+	"\x12_account_id_steady\"\x8e\x05\n" +
 	"\n" +
 	"ExecResult\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12:\n" +
@@ -5367,13 +5379,16 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x04mail\x18\n" +
 	" \x01(\v2\x1d.kelso.broker.v1.MailResponseR\x04mail\x12%\n" +
 	"\x0erefusal_detail\x18\v \x01(\tR\rrefusalDetail\x12H\n" +
-	"\x0freceipt_opening\x18\f \x01(\v2\x1f.kelso.broker.v1.ReceiptOpeningR\x0ereceiptOpening\">\n" +
+	"\x0freceipt_opening\x18\f \x01(\v2\x1f.kelso.broker.v1.ReceiptOpeningR\x0ereceiptOpening\x12\"\n" +
+	"\n" +
+	"calls_sent\x18\r \x01(\rH\x00R\tcallsSent\x88\x01\x01\">\n" +
 	"\x06Status\x12\x06\n" +
 	"\x02OK\x10\x00\x12\v\n" +
 	"\aREFUSED\x10\x01\x12\n" +
 	"\n" +
 	"\x06FAILED\x10\x02\x12\x13\n" +
-	"\x0fUNKNOWN_OUTCOME\x10\x03\"t\n" +
+	"\x0fUNKNOWN_OUTCOME\x10\x03B\r\n" +
+	"\v_calls_sent\"t\n" +
 	"\x0eReceiptOpening\x12\x12\n" +
 	"\x04salt\x18\x01 \x01(\fR\x04salt\x12\x0e\n" +
 	"\x02rh\x18\x02 \x01(\fR\x02rh\x12\x14\n" +
@@ -5733,6 +5748,7 @@ func file_kelso_broker_v1_tunnel_proto_init() {
 		(*ExecRequest_Mail)(nil),
 	}
 	file_kelso_broker_v1_tunnel_proto_msgTypes[30].OneofWrappers = []any{}
+	file_kelso_broker_v1_tunnel_proto_msgTypes[31].OneofWrappers = []any{}
 	file_kelso_broker_v1_tunnel_proto_msgTypes[41].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

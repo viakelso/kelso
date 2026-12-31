@@ -14,8 +14,8 @@ import (
 // nothing by itself and gives up when ctx ends. Its errors never quote an answer.
 type Provider interface {
 	// Account is the project or account that the connection's key opens, as the provider says it. It fails if the profile
-	// isn't there.
-	Account(ctx context.Context, wsp core.WorkspaceID, provider core.ConnectionID, profile string) (string, error)
+	// isn't there. by is whoever connects the profile.
+	Account(ctx context.Context, wsp core.WorkspaceID, provider core.ConnectionID, by core.PrincipalID, profile string) (string, error)
 	// Start asks for a browser, once. After ErrNotSent and ErrRefused there is none and there won't be one. After any other
 	// error nobody knows.
 	Start(ctx context.Context, r Run, s Start) (Browser, error)
@@ -54,6 +54,9 @@ type Run struct {
 	Root      core.PrincipalID
 	Session   string
 	External  string // the provider's id of the browser
+	Reason    string // why it ends
+	// Sent is when the attempt was stored. A start may not leave later than callTime after it, by the time of day.
+	Sent time.Time
 	// Ended is when it was seen to have ended. A provider that doesn't report when a profile is saved counts from here.
 	Ended time.Time
 }

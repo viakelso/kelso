@@ -207,7 +207,8 @@ message Hello {
   // such a store without it, and any other broker with it.
   bytes pool_permit = 14;
   // 2 = the broker takes the consumer in every grant (40 The consumer). Below, it would refuse such a grant, so the gateway
-  // leaves the field out: calls and sign-ins work, and the broker records no consent.
+  // leaves the field out: calls and sign-ins work, and the broker records no consent. 3 = it takes the use of a call too (05 The
+  // use of a caller), whose absence it reads as an agent's.
   uint32 consumer_protocol = 15;
   // The newest receipt version the broker can write (12 The receipt). 0: a broker before this field, which writes 2 and 3.
   uint32 receipt_version = 16;
@@ -530,6 +531,10 @@ message ExecResult {
   // background read, once none of the connection's has got through for long: for how many minutes. Empty otherwise.
   string refusal_detail = 11;
   ReceiptOpening receipt_opening = 12; // beside a receipt v4
+  // Of an MCP action: how many times the broker sent the tool's own request (tools/call), so not the session's others. 2
+  // when it was repeated after a renewed sign-in. Unset when the broker doesn't say. The gateway only counts with it (09 A
+  // daily limit).
+  optional uint32 calls_sent = 13;
 }
 
 // ReceiptOpening is what the commitment of a receipt v4 stands for (api/cddl/receipt.cddl, receipt-content). The broker

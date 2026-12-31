@@ -80,7 +80,7 @@ func TestHistoriesMustAgree(t *testing.T) {
 }
 
 // An ordinary workspace has no state of its own. From the moment its deletion is recorded nothing may be used there, except to
-// renew what must not act by itself, until it can't be restored, and to end it. Undone, everything goes on.
+// renew what must not act by itself, until that is final, and from then on to end it. Undone, everything goes on.
 func TestAnOrdinaryWorkspaceBeingDeleted(t *testing.T) {
 	w := newStandings(t)
 	s, err := w.open()
@@ -103,7 +103,7 @@ func TestAnOrdinaryWorkspaceBeingDeleted(t *testing.T) {
 	if err := w.idn.BeginRemoval(t.Context(), w.ordi, 1, time.Hour, 0, "test", store.HomeEntry{}); err != nil {
 		t.Fatal(err)
 	}
-	check("recorded", w.ordi, false, true, true)
+	check("recorded", w.ordi, false, true, false)
 	check("another one", other, true, true, true)
 	if r := s.Standing(t.Context(), w.ordi).Refusal; r == nil || r.Code != problem.WorkspaceDeleting || r.Detail != "" || r.Final {
 		t.Errorf("refused with %#v", r)
@@ -115,9 +115,7 @@ func TestAnOrdinaryWorkspaceBeingDeleted(t *testing.T) {
 	if err := w.idn.BeginRemoval(t.Context(), w.ordi, 3, time.Hour, 0, "test", store.HomeEntry{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := storetest.TryAdmin(t, w.db, `UPDATE "`+w.db.IdentitySchema+`".workspace_removals SET final_at = now() WHERE workspace_id = '`+string(w.ordi)+`'`); err != nil {
-		t.Fatal(err)
-	}
+	storetest.SetFinal(t, w.db, string(w.ordi))
 	check("for good", w.ordi, false, false, true)
 	if r := s.Standing(t.Context(), w.ordi).Refusal; r == nil || !r.Final {
 		t.Errorf("for good, refused with %#v", r)
@@ -177,11 +175,17 @@ func TestMayUse(t *testing.T) {
 	may("suspended", w.run, false, "")
 	keep("suspended", w.run, true, "")
 	end("suspended", w.run, false, "")
-	for until, want := range map[string]bool{"2200-01-01": true, "2000-01-01": false} {
+	// Whether a deletion is final is what its record says, and no clock.
+	for _, until := range []string{"2200-01-01", "2000-01-01"} {
 		storetest.SetManaged(t, w.db, string(w.run), `state = 'deleting', deleted_by = 'by_app', restorable_until = '`+until+`'`)
 		may("deleting", w.run, false, "")
-		keep("deleting, restorable until "+until, w.run, want, "")
-		end("suspended, then deleting, restorable until "+until, w.run, true, "")
+		keep("deleting, restorable until "+until, w.run, true, "")
+		end("suspended, then deleting, restorable until "+until, w.run, false, "")
+		undo := storetest.SetFinal(t, w.db, string(w.run))
+		may("deleting for good", w.run, false, "")
+		keep("deleting for good, restorable until "+until, w.run, false, "")
+		end("suspended, then deleting for good, restorable until "+until, w.run, true, "")
+		undo()
 	}
 	storetest.SetManaged(t, w.db, string(w.run), `suspended_by_operator = false, state = 'creating', deleted_by = NULL, restorable_until = NULL`)
 	keep("creating", w.run, false, "")

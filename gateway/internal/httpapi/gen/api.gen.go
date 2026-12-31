@@ -1650,6 +1650,7 @@ const (
 	ConnectionHealthIssueCodeCeilingDenied         ConnectionHealthIssueCode = "ceiling_denied"
 	ConnectionHealthIssueCodeCredentialMissing     ConnectionHealthIssueCode = "credential_missing"
 	ConnectionHealthIssueCodeCredentialRejected    ConnectionHealthIssueCode = "credential_rejected"
+	ConnectionHealthIssueCodeDailyLimitNear        ConnectionHealthIssueCode = "daily_limit_near"
 	ConnectionHealthIssueCodeDisabled              ConnectionHealthIssueCode = "disabled"
 	ConnectionHealthIssueCodeFloorDenied           ConnectionHealthIssueCode = "floor_denied"
 	ConnectionHealthIssueCodePending               ConnectionHealthIssueCode = "pending"
@@ -1681,6 +1682,8 @@ func (e ConnectionHealthIssueCode) Valid() bool {
 	case ConnectionHealthIssueCodeCredentialMissing:
 		return true
 	case ConnectionHealthIssueCodeCredentialRejected:
+		return true
+	case ConnectionHealthIssueCodeDailyLimitNear:
 		return true
 	case ConnectionHealthIssueCodeDisabled:
 		return true
@@ -2209,6 +2212,7 @@ const (
 	ErrorCodePolicyDenied               ErrorCode = "policy_denied"
 	ErrorCodeProfileAmbiguous           ErrorCode = "profile_ambiguous"
 	ErrorCodeProfileNotAllowed          ErrorCode = "profile_not_allowed"
+	ErrorCodeProviderRule               ErrorCode = "provider_rule"
 	ErrorCodeProviderSecretMissing      ErrorCode = "provider_secret_missing"
 	ErrorCodeRateLimited                ErrorCode = "rate_limited"
 	ErrorCodeReauthRequired             ErrorCode = "reauth_required"
@@ -2387,6 +2391,8 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeProfileAmbiguous:
 		return true
 	case ErrorCodeProfileNotAllowed:
+		return true
+	case ErrorCodeProviderRule:
 		return true
 	case ErrorCodeProviderSecretMissing:
 		return true
@@ -6416,6 +6422,13 @@ type ConnectionHealthBroker struct {
 	Refused *string `json:"refused,omitempty"`
 }
 
+// ConnectionHealthCaller defines model for ConnectionHealthCaller.
+type ConnectionHealthCaller struct {
+	// Consumer kelso, programs or an app's id; empty when it isn't known.
+	Consumer string `json:"consumer"`
+	Used     int    `json:"used"`
+}
+
 // ConnectionHealthCalls defines model for ConnectionHealthCalls.
 type ConnectionHealthCalls struct {
 	// LastError The last call that failed after the policy decision, as its audit entry records it.
@@ -6466,7 +6479,7 @@ type ConnectionHealthFixAction string
 
 // ConnectionHealthIssue defines model for ConnectionHealthIssue.
 type ConnectionHealthIssue struct {
-	// Code sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
+	// Code daily_limit_near: by kelso's estimate, 80 percent or more of a daily limit of the service is used. sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
 	Code ConnectionHealthIssueCode `json:"code"`
 	Fix  ConnectionHealthFix       `json:"fix"`
 
@@ -6478,7 +6491,7 @@ type ConnectionHealthIssue struct {
 	Summary string `json:"summary"`
 }
 
-// ConnectionHealthIssueCode sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
+// ConnectionHealthIssueCode daily_limit_near: by kelso's estimate, 80 percent or more of a daily limit of the service is used. sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
 type ConnectionHealthIssueCode string
 
 // ConnectionHealthIssueSeverity defines model for ConnectionHealthIssue.Severity.
@@ -6507,10 +6520,13 @@ type ConnectionHealthReport struct {
 	Label  string                  `json:"label"`
 
 	// Probe The broker's last identity probe of the credential (the connection's health, health_checked_at and health_code).
-	Probe   ConnectionHealthProbe       `json:"probe"`
-	State   ConnectionHealthReportState `json:"state"`
-	Status  ConnectionStatus            `json:"status"`
-	Watches ConnectionHealthWatches     `json:"watches"`
+	Probe  ConnectionHealthProbe       `json:"probe"`
+	State  ConnectionHealthReportState `json:"state"`
+	Status ConnectionStatus            `json:"status"`
+
+	// Usage For each MCP server of the service that has a daily limit, about how much of it is used today. Absent when none has.
+	Usage   *[]ConnectionHealthUsage `json:"usage,omitempty"`
+	Watches ConnectionHealthWatches  `json:"watches"`
 }
 
 // ConnectionHealthReportState defines model for ConnectionHealthReport.State.
@@ -6520,6 +6536,30 @@ type ConnectionHealthReportState string
 type ConnectionHealthReportList struct {
 	GeneratedAt Time                     `json:"generated_at"`
 	Items       []ConnectionHealthReport `json:"items"`
+}
+
+// ConnectionHealthUsage An estimate by the calls kelso sent. The service alone decides when its limit is reached: it may count differently, other software may use the same app there, and the workspace's connections may use one app or several.
+type ConnectionHealthUsage struct {
+	// Callers For whom this connection's calls were, most first.
+	Callers []ConnectionHealthCaller `json:"callers"`
+
+	// Limit The calls a day that the service allows.
+	Limit int `json:"limit"`
+
+	// ResetsAt When the day of the limit ends.
+	ResetsAt Time `json:"resets_at"`
+
+	// Server The server's id, empty for the connector's only one.
+	Server string `json:"server"`
+
+	// Source Where the service names the limit.
+	Source string `json:"source"`
+
+	// Used This connection's calls today, each as often as the service counts it. Absent when kelso has counted none: none was sent, or the count was lost.
+	Used *int `json:"used,omitempty"`
+
+	// UsedByAll The same for all connections of the workspace to this service together. With few connections it tells how much the others used.
+	UsedByAll *int `json:"used_by_all,omitempty"`
 }
 
 // ConnectionHealthWatches defines model for ConnectionHealthWatches.
@@ -7822,7 +7862,7 @@ type ManagedWorkspace struct {
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then.
+	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then, and so during the whole grace period.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.
@@ -7869,7 +7909,7 @@ type ManagedWorkspaceAnswer struct {
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then.
+	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then, and so during the whole grace period.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.

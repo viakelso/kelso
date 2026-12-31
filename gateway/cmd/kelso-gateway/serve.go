@@ -324,9 +324,10 @@ type gateway struct {
 	bound    system.BoundKeys
 	hub      *tunnelhub.Hub
 	audit    *audit.Log
-	keepDays int              // how long the log keeps the content of its entries, 0 for ever
-	jobs     *jobs.Runner     // the background work of every workspace
-	removal  *removal.Remover // the deletions of workspaces
+	keepDays int                 // how long the log keeps the content of its entries, 0 for ever
+	mcpUsage *opruntime.UsageLog // the calls to MCP servers with a daily limit
+	jobs     *jobs.Runner        // the background work of every workspace
+	removal  *removal.Remover    // the deletions of workspaces
 	accounts *accounts.Remover
 	inUse    core.InUse     // whether background work may use a workspace, and under which numbers
 	keys     *keys.Manager  // ExpireRetired in the sweep
@@ -733,9 +734,11 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		}}); err != nil {
 		return err
 	}
+	g.mcpUsage = opruntime.NewUsageLog(st.WithWorkspace, log)
 	var screenReads *pipeline.Pipeline // declared reads are screened and decided by the pipeline, built below
 	rt, err := opruntime.New(opruntime.Config{Registry: reg, Connections: conns, Router: hub, Signer: signer,
 		Approvals: apr, Brokers: brokerKeys{tx: st.WithWorkspace}, Cursors: g.cursors, Values: g.values, ContentTags: g.tags, Clock: clock, Issuer: cfg.Origin,
+		Usage:   g.mcpUsage,
 		Files:   g.files.Runtime,
 		Uploads: &opruntime.Uploads{Stages: g.files.Stages, JKT: g.files.Handles.JKT, Router: hub}, // UP
 		OnReceiptError: func(_ core.WorkspaceID, brk core.BrokerID, call core.CallID, err error) {
@@ -1139,6 +1142,7 @@ func (g *gateway) serve(ctx context.Context, f serveFlags) error {
 	// The identity side's audit entries that weren't delivered when written: now, then every authn.DefaultOutboxRetry.
 	wg.Add(1)
 	go func() { defer wg.Done(); g.authn.RunOutbox(bg) }()
+	wg.Go(func() { g.mcpUsage.Run(bg) })
 	wg.Add(1)
 	go func() {
 		defer wg.Done()

@@ -49,7 +49,7 @@ func (r *Remover) RemoveContents(ctx context.Context, c Contents) (removed int, 
 	if is.State != "sealed" {
 		return 0, kelso.New(problem.Conflict, "the workspace isn't sealed")
 	}
-	for {
+	for after := int64(0); ; { // a sealed log gets no entry, so what one batch has passed needs no second look
 		var seqs []int64
 		if err := r.cfg.Store.WithWorkspace(ctx, c.Workspace, func(q *store.Queries) error {
 			// The identity side is sealed first, and until this side is too the log can still grow.
@@ -58,7 +58,8 @@ func (r *Remover) RemoveContents(ctx context.Context, c Contents) (removed int, 
 			} else if !sealed {
 				return kelso.New(problem.Conflict, "the workspace isn't sealed")
 			}
-			seqs, err = q.ListAuditContentSeqs(ctx, string(c.Workspace), string(c.Connection), c.Entries, store.RemovalBatch)
+			seqs, err = q.ListAuditContentSeqs(ctx, store.ListAuditContentSeqsParams{WorkspaceID: string(c.Workspace), AfterSeq: after,
+				Connection: string(c.Connection), Seqs: c.Entries, MaxRows: store.RemovalBatch})
 			return err
 		}); err != nil || len(seqs) == 0 {
 			return removed, err
@@ -75,5 +76,6 @@ func (r *Remover) RemoveContents(ctx context.Context, c Contents) (removed int, 
 			return removed, err
 		}
 		removed += int(n)
+		after = seqs[len(seqs)-1]
 	}
 }

@@ -343,10 +343,27 @@ func TestAccountsAndDefaults(t *testing.T) {
 		t.Fatalf("env: %s %s", r.out, r.err)
 	}
 	b, _ := os.ReadFile(filepath.Join(p.userDir(), "config.toml"))
-	for _, want := range []string{`oss = "con_oss"`, `default = "github-work"`, `accounts = { github = "oss" }`} {
+	for _, want := range []string{`oss = "con_oss"`, `default = "con_work"`, `accounts = { github = "oss" }`} {
 		if !strings.Contains(string(b), want) {
 			t.Fatalf("config.toml lacks %s:\n%s", want, b)
 		}
+	}
+
+	// The default stays with its connection when the name passes to another one.
+	delete(p.env, "KELSO_ACCOUNT_GITHUB")
+	p.cwd = p.home
+	p.g.Connections = []gen.Connection{connection("con_work", "github-old", "github"), connection("con_new", "github-work", "github")}
+	accts, _ = json.Marshal(p.ok(p.run("status")).json(t)["accounts"])
+	if !strings.Contains(string(accts), `{"default":true,"default_from":"profile","id":"con_work"`) {
+		t.Fatalf("after the name passed on: %s", accts)
+	}
+	// Signed out, a name can't be looked up, so it isn't saved; an id is.
+	p.g.RevokeAll()
+	p.g.ExpireAccess()
+	p.fails(p.run("account", "default", "github", "github-work"), "reauth_required", 4)
+	p.ok(p.run("account", "default", "github", "con_new"))
+	if b, _ = os.ReadFile(filepath.Join(p.userDir(), "config.toml")); !strings.Contains(string(b), `default = "con_new"`) || strings.Contains(string(b), "github-work") {
+		t.Fatalf("config.toml:\n%s", b)
 	}
 }
 

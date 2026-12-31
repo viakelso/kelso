@@ -145,6 +145,9 @@ func TestAWebSocketInPlaceOfAnother(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// As a stream's WebSocket comes long after the one before. Otherwise Neko may take the first in after the second, and
+	// end the second.
+	until(t, "Neko has the first WebSocket", func() bool { return n.Connected(a.Name()) })
 	if _, err := a.Connect(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +179,9 @@ func TestALateWebSocketTakesNoPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Connect(ctx); err != nil { // the next stream's
+	until(t, "Neko has the late WebSocket", func() bool { return n.Connected(a.Name()) }) // its dial was the first
+	// The next stream's.
+	if _, err := a.Connect(ctx); err != nil {
 		t.Fatal(err)
 	}
 	cancel()

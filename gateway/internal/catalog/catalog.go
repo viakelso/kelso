@@ -132,8 +132,8 @@ func (c *Catalog) UseRawOff(connectors []string) { c.rawOff = connectors }
 // visible reports whether p may see connection conn at all (status aside). The membership port can only narrow it; its
 // error is no answer: a list leaves the connection out, and a call for it fails with the error and not as if it were gone.
 func (c *Catalog) visible(ctx context.Context, p core.Principal, conn Connection) (bool, error) {
-	if conn.Ref.ID != "" && core.IsEnding(ctx) {
-		return true, nil // the gateway ends what it keeps there, whoever may still see the connection
+	if conn.Ref.ID != "" && core.IsWindingUp(ctx) {
+		return true, nil // the gateway ends what it has there, whoever may still see the connection
 	}
 	if conn.Ref.ID == "" || conn.Status == StatusRemoved {
 		return false, nil
@@ -144,7 +144,7 @@ func (c *Catalog) visible(ctx context.Context, p core.Principal, conn Connection
 	if !tokens.ConnectionAllowed(p.Constraints, conn.Ref.ID) {
 		return false, nil
 	}
-	if c.members != nil {
+	if c.members != nil && core.BrowserRole(ctx) == "" { // who may open a browser goes by its profile, not by the provider
 		return c.members.Visible(ctx, p, conn.Ref.ID)
 	}
 	return true, nil
@@ -227,11 +227,11 @@ func (c *Catalog) Resolve(ctx context.Context, p core.Principal, con, opID strin
 	if !runs(op.mop, conn) {
 		return core.OpDef{}, nil, actorMismatch(op.mop, conn)
 	}
-	if refused(entry, conn) && !core.IsEnding(ctx) {
+	if refused(entry, conn) && !core.IsWindingUp(ctx) {
 		return core.OpDef{}, nil, personTokenShared(conn)
 	}
 	switch {
-	case conn.Status == StatusActive, core.IsEnding(ctx): // ending: the gateway stops a connection before its broker
+	case conn.Status == StatusActive, core.IsWindingUp(ctx): // ending: the gateway stops a connection before its broker
 	case conn.Status == StatusPending:
 		return core.OpDef{}, nil, kelso.New(problem.ConnectionPending, string(conn.Ref.ID))
 	default: // disabled: the broker refuses anyway; refuse before any grant is signed
@@ -246,17 +246,21 @@ func (c *Catalog) Resolve(ctx context.Context, p core.Principal, con, opID strin
 }
 
 // keeperOnly reports a renew op (a manifest keep that renews through itself, slack.draft.renew) or an end op (a keep's
-// end, slack.draft.discard): the keeper's alone. No listing shows it and no call resolves it but the keeper's own
+// end, slack.draft.discard): the keeper's alone; or an op of a browser provider: the gateway's alone. No listing shows it and no call resolves it but the keeper's own
 // (keeperMay), whoever calls, so its input is always the gateway's record of the item: an agent's input could name any
 // of the person's scheduled messages, or a forged record to adopt.
 func keeperOnly(def core.OpDef) bool {
-	return def.Keep != nil && def.Keep.Renew == def.Op.ID || def.Ends != ""
+	return def.Keep != nil && def.Keep.Renew == def.Op.ID || def.Ends != "" || def.Browser != ""
 }
 
 // keeperMay reports whether ctx may resolve def as far as keeperOnly goes: a renew op only for a renewal
 // (core.WithRenewal), an end op only for an ending (core.WithEnding). An ending, for which a stopped connection still
-// serves, resolves nothing else but the reads the end op declares.
+// serves, resolves nothing else but the reads the end op declares. The gateway's call at a browser provider
+// (core.WithBrowser) resolves the one op it is for.
 func keeperMay(ctx context.Context, def core.OpDef) bool {
+	if role := core.BrowserRole(ctx); role != "" || def.Browser != "" {
+		return role == def.Browser
+	}
 	if core.IsEnding(ctx) && !core.IsRenewal(ctx) {
 		return def.Ends != "" || def.Op.Kind == "read"
 	}
@@ -399,6 +403,9 @@ func (c *Catalog) OpCategories(ctx context.Context, wsp core.WorkspaceID) (map[s
 		}
 		ops := map[string][]string{core.OpsExplicit: nil}
 		for _, op := range entry.ops { // by id and version: the newest version of each op is the last
+			if op.def.Browser != "" { // nobody can call it, so no setting is about it
+				continue
+			}
 			ops[op.def.Op.ID] = op.def.Op.Categories()
 			if op.def.Op.Explicit {
 				ops[core.OpsExplicit] = append(ops[core.OpsExplicit], op.def.Op.ID)
@@ -480,7 +487,7 @@ func (c *Catalog) RawConnection(ctx context.Context, p core.Principal, con strin
 		return core.ConnectionRef{}, kelso.New(problem.NotFound, "connection: "+ref+" isn't a "+connector+" connection")
 	}
 	entry, ok := c.reg.lookup(conn.Ref.Connector, conn.Major)
-	if !ok || !tokens.OpAllowed(p.Constraints, grantOp, 0) {
+	if !ok || entry.manifest.Browsers || !tokens.OpAllowed(p.Constraints, grantOp, 0) {
 		return core.ConnectionRef{}, kelso.New(problem.NotFound, "op")
 	}
 	if grantOp != manifest.ToolOp && slices.Contains(c.rawOff, conn.Ref.Connector) {

@@ -168,13 +168,15 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte, op, id string) (out []b
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			c.addGrant(gid)
+			c.count(a, now, 1) // it may have gone out
 			return nil, false, kelso.Wrap(problem.UnknownOutcome, err, "broker timeout")
 		}
-		c.unexecuted(true, nil, nil, nil)
+		c.unexecuted(true, nil, gid, nil)
 		return nil, true, err
 	}
 	c.addGrant(gid)
 	c.unexecuted(false, res.Result, gid, ah)
+	c.count(a, now, timesSent(res.Result))
 	r := res.Result
 	if r == nil {
 		return nil, false, kelso.New(problem.UnknownOutcome, "no result")
