@@ -934,6 +934,15 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 		return nil, denied
 	}
 	now := h.cfg.Clock.Now()
+	// The claim decides between registrations of one key as a broker, a pool and a host that run at the same time: the
+	// looks above can't, as each writes a table of its own.
+	if c, err := h.claimWith(ctx, wsp, tok, brk, store.KeyBroker, string(brk)); errors.Is(err, errNoToken) {
+		return nil, denied
+	} else if err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("registration failed"))
+	} else if c.Role != store.KeyBroker {
+		return nil, denied
+	}
 	var row store.Broker
 	var group string
 	err = h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {

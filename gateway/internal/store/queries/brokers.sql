@@ -41,6 +41,11 @@ ORDER BY id;
 UPDATE broker_join_tokens SET used_by_broker_id = @broker_id::text
 WHERE workspace_id = @workspace_id AND id = @id AND used_by_broker_id IS NULL;
 
+-- name: JoinTokenUse :execrows
+-- Uses a token up once: of two that ask at once, one gets a row.
+UPDATE broker_join_tokens SET used_at = @now::timestamptz
+WHERE workspace_id = @workspace_id AND id = @id AND used_at IS NULL;
+
 -- name: JoinTokenConsume :exec
 UPDATE broker_join_tokens SET used_at = @now::timestamptz
 WHERE workspace_id = @workspace_id AND id = @id AND used_at IS NULL;

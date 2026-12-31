@@ -158,8 +158,20 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 		return nil, denied
 	}
 	now := h.cfg.Clock.Now()
+	// The claim decides between registrations of one key as a host, a broker and a pool that run at the same time. Its
+	// record is the host the key is for: a new one, or the one the key was claimed for before.
+	claim, err := h.claimWith(ctx, wsp, tok, key, store.KeyBrowserHost, ids.New(ids.PrefixBrowserHost))
+	if errors.Is(err, errNoToken) {
+		return nil, denied
+	}
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("registration failed"))
+	}
+	if claim.Role != store.KeyBrowserHost {
+		return nil, denied
+	}
 	var row store.BrowserHost
-	var replaced *string // the token of a waiting host that came with a new one
+	var replaced *string // the token of a host that came with a new one
 	err = h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		toks, err := q.JoinTokenGetForUpdate(ctx, string(wsp), tok.ID)
 		if err != nil {
@@ -192,15 +204,25 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 		if err != nil {
 			return err
 		}
+		if len(hs) == 1 && hs[0].ID != claim.Record {
+			return denied
+		}
+		if len(hs) == 0 {
+			// Its record may have another key now: this one is then an older key of that host, which opens nothing.
+			if had, err := q.BrowserHostGet(ctx, string(wsp), claim.Record); err != nil || len(had) != 0 {
+				return errors.Join(err, denied)
+			}
+		}
 		if len(hs) == 1 && hs[0].JoinTokenID != nil && *hs[0].JoinTokenID == tok.ID {
 			// The same host asks again: it waits for its approval, or the answer that made it active was lost (then the token
 			// is used, and it was refused above).
 			row = hs[0]
 			return nil
 		}
-		// A host that waits for its code may come with a new token, as when its setup runs again; a host that has been let
-		// in never does.
-		if (len(hs) == 1 && hs[0].Status != HostPending) || t.UsedByBrokerID != nil {
+		// A host that waits for its code may come with a new token, as when its setup runs again. So may an active one whose
+		// certificate never reached it: with a local token for its key it gets one at once, with any other it waits for a
+		// person to compare its new code. A host that is paused, withdrawn or gone never does.
+		if (len(hs) == 1 && hs[0].Status != HostPending && hs[0].Status != HostActive) || t.UsedByBrokerID != nil {
 			return denied
 		}
 		if named, err := q.BrowserHostByName(ctx, string(wsp), *t.HostName); err != nil {
@@ -219,6 +241,9 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 				Name: *t.HostName, Status: status, Scope: *t.HostScope, OwnerUserID: t.HostOwner, JoinTokenID: &tok.ID, Sas: code,
 				Version: trim(m.GetVersion(), 64), RegisteredFrom: peerHost(req.Peer().Addr), ApprovedBy: approvedBy,
 				ApprovedAt: approvedAt})
+			if store.IsCheckViolation(err) { // kelso_browser_host_holds_none
+				err = errHoldsProfiles
+			}
 			if err == nil && len(rows) != 1 {
 				err = denied
 			}
@@ -227,7 +252,7 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 			}
 		} else {
 			var r store.BrowserHost
-			r, err = q.BrowserHostInsert(ctx, store.BrowserHostInsertParams{WorkspaceID: string(wsp), ID: ids.New(ids.PrefixBrowserHost),
+			r, err = q.BrowserHostInsert(ctx, store.BrowserHostInsertParams{WorkspaceID: string(wsp), ID: claim.Record,
 				Name: *t.HostName, Status: status, Scope: *t.HostScope, OwnerUserID: t.HostOwner, KeyID: ptr(string(key)),
 				IdentityPub: idPub, JoinTokenID: &tok.ID, JoinGid: h.cfg.GID, Sas: code, Version: trim(m.GetVersion(), 64),
 				RegisteredFrom: peerHost(req.Peer().Addr), ApprovedBy: approvedBy, ApprovedAt: approvedAt, Now: now})
@@ -268,9 +293,17 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 	default:
 		return nil, denied // paused or withdrawn while it waited
 	}
+	// The certificate counts only with the token used up in the same step, by one registration of those at once.
 	der, err := h.issueHost(ctx, wsp, ca, row, m.GetCsr(), func(q *store.Queries) error {
-		return q.JoinTokenConsume(ctx, now, string(wsp), tok.ID)
+		n, err := q.JoinTokenUse(ctx, now, string(wsp), tok.ID)
+		if err == nil && n != 1 {
+			err = errTokenSpent
+		}
+		return err
 	})
+	if errors.Is(err, errTokenSpent) {
+		return nil, denied
+	}
 	if errors.Is(err, errNoCA) {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("the broker CA changed"))
 	}
@@ -302,10 +335,18 @@ func (h *Hub) issueHost(ctx context.Context, wsp core.WorkspaceID, by *x509.Cert
 		}
 		return also(q)
 	}); err != nil {
+		if errors.Is(err, errTokenSpent) {
+			return nil, err
+		}
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}
 	return der, nil
 }
+
+// errHoldsProfiles is a token that would make a host that holds profiles somebody else's, or shared.
+var errHoldsProfiles = connect.NewError(connect.CodeFailedPrecondition, errors.New("the browser host holds profiles, so the token can't change whose it is"))
+
+var errTokenSpent = errors.New("tunnelhub: the join token was used meanwhile")
 
 // isHost reports whether the key with this id is a browser host's.
 func (h *Hub) isHost(ctx context.Context, wsp core.WorkspaceID, key core.BrokerID) (bool, error) {
@@ -401,18 +442,23 @@ func (h *Hub) RenewHost(ctx context.Context, req *connect.Request[browserhostv1.
 	return connect.NewResponse(&browserhostv1.RenewCertificateResult{Certificate: der}), nil
 }
 
-// ApproveHost makes a pending host active, once a person with the right has compared its code. The host gets its
-// certificate the next time it asks.
-func (h *Hub) ApproveHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID) (store.BrowserHost, error) {
-	return h.changeHost(ctx, wsp, id, EventHostApproved, nil, func(q *store.Queries) ([]store.BrowserHost, error) {
-		return q.BrowserHostApprove(ctx, string(by), h.cfg.Clock.Now(), string(wsp), id)
+// ApproveHost makes a pending host active, with the code that a person with the right typed from the host. The code
+// names the registration that was compared: one that came with another token since has another code, and isn't
+// approved. The host gets its certificate the next time it asks.
+func (h *Hub) ApproveHost(ctx context.Context, wsp core.WorkspaceID, id, code string, by core.PrincipalID) (store.BrowserHost, error) {
+	return h.changeHost(ctx, wsp, id, EventHostApproved, nil, func(q *store.Queries, row store.BrowserHost) ([]store.BrowserHost, error) {
+		if row.Status == HostPending && !sas.Equal(row.Sas, code) {
+			return nil, kelso.New(problem.InvalidInput, "the code isn't the one that the browser host shows; don't approve it")
+		}
+		return q.BrowserHostApprove(ctx, store.BrowserHostApproveParams{By: string(by), Now: h.cfg.Clock.Now(), WorkspaceID: string(wsp),
+			ID: id, Sas: row.Sas})
 	})
 }
 
 // PauseHost lets an active host in no more, or lets a paused one in again. Its certificate, its profiles and their data
 // stay. The caller cuts its connection.
 func (h *Hub) PauseHost(ctx context.Context, wsp core.WorkspaceID, id string, pause bool) (store.BrowserHost, error) {
-	return h.changeHost(ctx, wsp, id, EventHostPaused, map[string]any{"paused": pause}, func(q *store.Queries) ([]store.BrowserHost, error) {
+	return h.changeHost(ctx, wsp, id, EventHostPaused, map[string]any{"paused": pause}, func(q *store.Queries, _ store.BrowserHost) ([]store.BrowserHost, error) {
 		return q.BrowserHostPause(ctx, pause, string(wsp), id)
 	})
 }
@@ -420,7 +466,7 @@ func (h *Hub) PauseHost(ctx context.Context, wsp core.WorkspaceID, id string, pa
 // WithdrawHost takes a host out of the workspace: from now on its certificates and renewals are refused. Its profiles stay
 // as records, and their data on its machine, until somebody deletes them. The caller cuts its connection.
 func (h *Hub) WithdrawHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID) (store.BrowserHost, error) {
-	return h.changeHost(ctx, wsp, id, EventHostWithdrawn, nil, func(q *store.Queries) ([]store.BrowserHost, error) {
+	return h.changeHost(ctx, wsp, id, EventHostWithdrawn, nil, func(q *store.Queries, _ store.BrowserHost) ([]store.BrowserHost, error) {
 		return q.BrowserHostWithdraw(ctx, string(by), h.cfg.Clock.Now(), string(wsp), id)
 	})
 }
@@ -429,14 +475,14 @@ func (h *Hub) WithdrawHost(ctx context.Context, wsp core.WorkspaceID, id string,
 // is lost. It is final. Its key is never let in again, also not to come back, so nothing can start in its profiles any
 // more, and their records may be closed. Their data may still be on that machine. The caller cuts its connection.
 func (h *Hub) GiveUpHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID) (store.BrowserHost, error) {
-	return h.changeHost(ctx, wsp, id, EventHostGone, nil, func(q *store.Queries) ([]store.BrowserHost, error) {
+	return h.changeHost(ctx, wsp, id, EventHostGone, nil, func(q *store.Queries, _ store.BrowserHost) ([]store.BrowserHost, error) {
 		return q.BrowserHostGiveUp(ctx, string(by), h.cfg.Clock.Now(), string(wsp), id)
 	})
 }
 
 // changeHost applies change and writes event, in one transaction. A host the change doesn't apply to is a conflict.
 func (h *Hub) changeHost(ctx context.Context, wsp core.WorkspaceID, id, event string, fields map[string]any,
-	change func(q *store.Queries) ([]store.BrowserHost, error)) (store.BrowserHost, error) {
+	change func(q *store.Queries, locked store.BrowserHost) ([]store.BrowserHost, error)) (store.BrowserHost, error) {
 	var row store.BrowserHost
 	err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		hs, err := q.BrowserHostLock(ctx, string(wsp), id)
@@ -446,7 +492,10 @@ func (h *Hub) changeHost(ctx context.Context, wsp core.WorkspaceID, id, event st
 		if len(hs) != 1 {
 			return kelso.New(problem.NotFound, "browser host")
 		}
-		rows, err := change(q)
+		rows, err := change(q, hs[0])
+		if kelso.CodeOf(err) == problem.InvalidInput {
+			return err
+		}
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
@@ -461,4 +510,30 @@ func (h *Hub) changeHost(ctx context.Context, wsp core.WorkspaceID, id, event st
 		return h.note(ctx, wsp, event, f)(q)
 	})
 	return row, err
+}
+
+var errNoToken = errors.New("tunnelhub: no such join token")
+
+// claimWith is claim for a registration with tok, which must be a join token of wsp that hasn't been used: a claim for
+// whoever sends somebody's public key would keep that key from its owner. errNoToken: it isn't.
+func (h *Hub) claimWith(ctx context.Context, wsp core.WorkspaceID, tok JoinToken, key core.BrokerID, role, record string) (store.KeyClaim, error) {
+	err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		toks, err := q.JoinTokenGetForUpdate(ctx, string(wsp), tok.ID)
+		if err != nil {
+			return err
+		}
+		if len(toks) != 1 || toks[0].UsedAt != nil || subtle.ConstantTimeCompare(toks[0].SecretHash, SecretHash(tok.Secret)) != 1 {
+			return errNoToken
+		}
+		return nil
+	})
+	if err != nil {
+		return store.KeyClaim{}, err
+	}
+	return h.claim(ctx, wsp, key, role, record)
+}
+
+// claim claims key for role and record, or returns the claim that holds (store.KeyClaim).
+func (h *Hub) claim(ctx context.Context, wsp core.WorkspaceID, key core.BrokerID, role, record string) (store.KeyClaim, error) {
+	return h.cfg.Locators.ClaimKey(ctx, ids.WorkspaceID(wsp), string(key), role, record, h.cfg.Clock.Now())
 }

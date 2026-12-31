@@ -161,10 +161,10 @@ func TestAHostEnrolsWithATokenToPaste(t *testing.T) {
 	if r, err := w.registerHost(b, tok); err != nil || r.GetStatus() != brokerv1.RegisterResult_STATUS_PENDING {
 		t.Fatalf("asking again: %v, %v", r, err)
 	}
-	if _, err := w.hub.ApproveHost(w.ctx, w.wsp, id, w.owner); err != nil {
+	if _, err := w.hub.ApproveHost(w.ctx, w.wsp, id, w.host(id).Sas, w.owner); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.hub.ApproveHost(w.ctx, w.wsp, id, w.owner); kelso.CodeOf(err) != problem.Conflict {
+	if _, err := w.hub.ApproveHost(w.ctx, w.wsp, id, w.host(id).Sas, w.owner); kelso.CodeOf(err) != problem.Conflict {
 		t.Errorf("approving twice: %v", err)
 	}
 	if r, err := w.registerHost(b, tok); err != nil || r.GetStatus() != brokerv1.RegisterResult_STATUS_ACTIVE || len(b.cert) == 0 {
@@ -179,7 +179,7 @@ func TestAHostEnrolsWithATokenToPaste(t *testing.T) {
 }
 
 // A host that waits for its code may come with a new token: the record takes the token's name and its code, and the token
-// before is used up. A host that has been let in never takes another token.
+// before is used up. A paused host never takes another token (an active one does: TestAnActiveHostWithANewToken).
 func TestAWaitingHostComesWithANewToken(t *testing.T) {
 	w := newHostWorld(t)
 	b := newBroker(t)
@@ -220,8 +220,11 @@ func TestAWaitingHostComesWithANewToken(t *testing.T) {
 	if got, err := w.in(b.tlsCert()); err != nil || got != id {
 		t.Errorf("the Link lets in %q, %v", got, err)
 	}
+	if _, err := w.hub.PauseHost(w.ctx, w.wsp, id, true); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := w.registerHost(b, w.hostToken(tunnelhub.HostToken{Name: "attic"})); connect.CodeOf(err) != connect.CodePermissionDenied {
-		t.Errorf("an active host with a new token: %v", err)
+		t.Errorf("a paused host with a new token: %v", err)
 	}
 }
 
@@ -353,7 +356,7 @@ func TestPausingAndWithdrawingAHost(t *testing.T) {
 	for _, again := range []func() error{
 		func() error { _, err := w.hub.WithdrawHost(w.ctx, w.wsp, id, w.owner); return err },
 		func() error { _, err := w.hub.PauseHost(w.ctx, w.wsp, id, false); return err },
-		func() error { _, err := w.hub.ApproveHost(w.ctx, w.wsp, id, w.owner); return err },
+		func() error { _, err := w.hub.ApproveHost(w.ctx, w.wsp, id, w.host(id).Sas, w.owner); return err },
 	} {
 		if err := again(); kelso.CodeOf(err) != problem.Conflict {
 			t.Errorf("a change of a withdrawn host: %v", err)
@@ -396,7 +399,7 @@ func TestAHostThatDoesntComeBack(t *testing.T) {
 		func() error { _, err := w.hub.GiveUpHost(w.ctx, w.wsp, id, w.owner); return err },
 		func() error { _, err := w.hub.WithdrawHost(w.ctx, w.wsp, id, w.owner); return err },
 		func() error { _, err := w.hub.PauseHost(w.ctx, w.wsp, id, false); return err },
-		func() error { _, err := w.hub.ApproveHost(w.ctx, w.wsp, id, w.owner); return err },
+		func() error { _, err := w.hub.ApproveHost(w.ctx, w.wsp, id, w.host(id).Sas, w.owner); return err },
 	} {
 		if err := again(); kelso.CodeOf(err) != problem.Conflict {
 			t.Errorf("a change of a host that is gone: %v", err)

@@ -1099,6 +1099,20 @@ func (q *Queries) JoinTokenInsert(ctx context.Context, arg JoinTokenInsertParams
 	return err
 }
 
+const joinTokenUse = `-- name: JoinTokenUse :execrows
+UPDATE broker_join_tokens SET used_at = $1::timestamptz
+WHERE workspace_id = $2 AND id = $3 AND used_at IS NULL
+`
+
+// Uses a token up once: of two that ask at once, one gets a row.
+func (q *Queries) JoinTokenUse(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error) {
+	result, err := q.db.Exec(ctx, joinTokenUse, now, workspaceID, iD)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const joinTokensInUse = `-- name: JoinTokensInUse :many
 SELECT id, used_by_broker_id, expires_at FROM broker_join_tokens WHERE workspace_id = $1 AND used_at IS NULL
   AND (used_by_broker_id IS NOT NULL OR expires_at > $2::timestamptz)

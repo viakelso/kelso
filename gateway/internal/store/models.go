@@ -962,6 +962,13 @@ type KeyRewrapJob struct {
 	RetiredAt       *time.Time
 }
 
+type KeyRole struct {
+	KeyID     string
+	Role      string
+	RecordID  string
+	CreatedAt time.Time
+}
+
 type ManagedWorkspace struct {
 	WorkspaceID         string
 	AppID               string

@@ -1,6 +1,8 @@
 package storetest
 
 import (
+	"context"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -70,4 +72,53 @@ func WaitsForLock(t testing.TB, db *testkit.DB) bool {
 		t.Fatal(err)
 	}
 	return n > 0
+}
+
+// HoldWorkspaceRow locks the row of a workspace table with this id until release, as a transaction under way would.
+func HoldWorkspaceRow(t testing.TB, db *testkit.DB, table, id string) (release func()) {
+	t.Helper()
+	return Uncommitted(t, db, "SELECT 1 FROM "+pgx.Identifier{db.Schema, table}.Sanitize()+" WHERE id = $1 FOR UPDATE", id).Rollback
+}
+
+// OpenTx is a transaction that a test keeps open.
+type OpenTx struct{ Commit, Rollback func() }
+
+// Uncommitted runs sql in a transaction that stays open, with its locks, until the test commits or rolls it back. sql
+// must change or lock a row.
+func Uncommitted(t testing.TB, db *testkit.DB, sql string, args ...any) OpenTx {
+	t.Helper()
+	ctx := context.WithoutCancel(t.Context())
+	tx, err := db.Admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollback := sync.OnceFunc(func() { _ = tx.Rollback(ctx) })
+	t.Cleanup(rollback)
+	tag, err := tx.Exec(ctx, sql, args...)
+	if err != nil || tag.RowsAffected() == 0 {
+		rollback()
+		t.Fatalf("%d rows: %v", tag.RowsAffected(), err)
+	}
+	return OpenTx{Rollback: rollback, Commit: func() {
+		if err := tx.Commit(ctx); err != nil {
+			t.Error(err)
+		}
+	}}
+}
+
+// Exec runs sql in the test's database, as somebody with all rights does, and returns why it failed.
+func Exec(t testing.TB, db *testkit.DB, sql string, args ...any) error {
+	t.Helper()
+	_, err := db.Admin.Exec(context.WithoutCancel(t.Context()), sql, args...)
+	return err
+}
+
+// Waiting is how many statements that name table wait for a lock in the test's database.
+func Waiting(t testing.TB, db *testkit.DB, table string) (n int) {
+	t.Helper()
+	if err := db.Admin.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+		AND wait_event_type = 'Lock' AND position($1 IN query) > 0`, table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

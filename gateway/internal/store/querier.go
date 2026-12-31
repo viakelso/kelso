@@ -227,8 +227,8 @@ type Querier interface {
 	BrokerStateDigest(ctx context.Context, stateDigest []byte, now time.Time, workspaceID string, iD string) error
 	// The browser host of any connection, null for one of a broker.
 	BrowserConnectionHost(ctx context.Context, workspaceID string, iD string) ([]*string, error)
-	// A person compared the code: a pending host becomes active.
-	BrowserHostApprove(ctx context.Context, by string, now time.Time, workspaceID string, iD string) ([]BrowserHost, error)
+	// A person compared the code: a pending host becomes active, if the code is still its own.
+	BrowserHostApprove(ctx context.Context, arg BrowserHostApproveParams) ([]BrowserHost, error)
 	// The host whose present key this is. An older key of a host that came back finds nothing.
 	BrowserHostByKey(ctx context.Context, workspaceID string, keyID string) ([]BrowserHost, error)
 	BrowserHostByName(ctx context.Context, workspaceID string, name string) ([]BrowserHost, error)
@@ -242,7 +242,8 @@ type Querier interface {
 	BrowserHostLock(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
 	// Pausing and resuming change nothing but whether the host is let in.
 	BrowserHostPause(ctx context.Context, pause bool, workspaceID string, iD string) ([]BrowserHost, error)
-	// A host that waits for its code comes with a new token: the record takes what the token says, and its code.
+	// A host that waits for its code, or never got its certificate, comes with a new token: the record takes what the token
+	// says, and its code.
 	BrowserHostRetoken(ctx context.Context, arg BrowserHostRetokenParams) ([]BrowserHost, error)
 	BrowserHostSetEvents(ctx context.Context, eventsStored int64, workspaceID string, iD string) error
 	// Its certificates and renewals are refused from now on. Its row and its profiles stay.
@@ -879,6 +880,8 @@ type Querier interface {
 	// Locks the token: registrations with one token are serialised (the first binds it to its identity key).
 	JoinTokenGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]BrokerJoinToken, error)
 	JoinTokenInsert(ctx context.Context, arg JoinTokenInsertParams) error
+	// Uses a token up once: of two that ask at once, one gets a row.
+	JoinTokenUse(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
 	// The tokens a broker can still join with: unused ones until they expire, and one that is bound to a broker waiting for
 	// its approval for as long as that takes.
 	JoinTokensInUse(ctx context.Context, workspaceID string, now time.Time) ([]JoinTokensInUseRow, error)

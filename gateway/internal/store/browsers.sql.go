@@ -38,17 +38,26 @@ func (q *Queries) BrowserConnectionHost(ctx context.Context, workspaceID string,
 
 const browserHostApprove = `-- name: BrowserHostApprove :many
 UPDATE browser_hosts SET status = 'active', approved_by = $1::text, approved_at = $2::timestamptz
-WHERE workspace_id = $3 AND id = $4 AND status = 'pending'
+WHERE workspace_id = $3 AND id = $4 AND status = 'pending' AND sas = $5
 RETURNING workspace_id, id, name, status, events_stored, connection, created_at, key_id, identity_pub, scope, owner_user_id, join_token_id, join_gid, sas, version, registered_from, cert_not_after, approved_by, approved_at, withdrawn_by, withdrawn_at
 `
 
-// A person compared the code: a pending host becomes active.
-func (q *Queries) BrowserHostApprove(ctx context.Context, by string, now time.Time, workspaceID string, iD string) ([]BrowserHost, error) {
+type BrowserHostApproveParams struct {
+	By          string
+	Now         time.Time
+	WorkspaceID string
+	ID          string
+	Sas         string
+}
+
+// A person compared the code: a pending host becomes active, if the code is still its own.
+func (q *Queries) BrowserHostApprove(ctx context.Context, arg BrowserHostApproveParams) ([]BrowserHost, error) {
 	rows, err := q.db.Query(ctx, browserHostApprove,
-		by,
-		now,
-		workspaceID,
-		iD,
+		arg.By,
+		arg.Now,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.Sas,
 	)
 	if err != nil {
 		return nil, err
@@ -522,7 +531,7 @@ const browserHostRetoken = `-- name: BrowserHostRetoken :many
 UPDATE browser_hosts SET name = $1, status = $2, scope = $3, owner_user_id = $4,
   join_token_id = $5, sas = $6, version = $7, registered_from = $8,
   approved_by = $9, approved_at = $10
-WHERE workspace_id = $11 AND id = $12 AND status = 'pending'
+WHERE workspace_id = $11 AND id = $12 AND status IN ('pending', 'active')
 RETURNING workspace_id, id, name, status, events_stored, connection, created_at, key_id, identity_pub, scope, owner_user_id, join_token_id, join_gid, sas, version, registered_from, cert_not_after, approved_by, approved_at, withdrawn_by, withdrawn_at
 `
 
@@ -541,7 +550,8 @@ type BrowserHostRetokenParams struct {
 	ID             string
 }
 
-// A host that waits for its code comes with a new token: the record takes what the token says, and its code.
+// A host that waits for its code, or never got its certificate, comes with a new token: the record takes what the token
+// says, and its code.
 func (q *Queries) BrowserHostRetoken(ctx context.Context, arg BrowserHostRetokenParams) ([]BrowserHost, error) {
 	rows, err := q.db.Query(ctx, browserHostRetoken,
 		arg.Name,

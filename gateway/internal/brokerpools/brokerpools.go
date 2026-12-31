@@ -253,6 +253,12 @@ func (r *Records) Register(ctx context.Context, m Registration, now time.Time) (
 			status = p.Status
 			return nil
 		}
+		// A key that is a browser host's, now or before, never becomes a pool's (store.KeyClaim).
+		if c, err := store.ClaimKeyIn(ctx, q, string(m.ID), store.KeyBroker, string(m.ID), now); err != nil {
+			return err
+		} else if c.Role != store.KeyBroker {
+			return ErrRefused
+		}
 		others, err := q.PoolLock(ctx, string(m.ID)) // it joined with another token
 		if err != nil {
 			return err

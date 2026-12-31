@@ -101,17 +101,18 @@ VALUES (@workspace_id, @id, @name, @status, @scope, sqlc.narg(owner_user_id), @k
 RETURNING *;
 
 -- name: BrowserHostRetoken :many
--- A host that waits for its code comes with a new token: the record takes what the token says, and its code.
+-- A host that waits for its code, or never got its certificate, comes with a new token: the record takes what the token
+-- says, and its code.
 UPDATE browser_hosts SET name = @name, status = @status, scope = @scope, owner_user_id = sqlc.narg(owner_user_id),
   join_token_id = @join_token_id, sas = @sas, version = @version, registered_from = @registered_from,
   approved_by = sqlc.narg(approved_by), approved_at = sqlc.narg(approved_at)
-WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending'
+WHERE workspace_id = @workspace_id AND id = @id AND status IN ('pending', 'active')
 RETURNING *;
 
 -- name: BrowserHostApprove :many
--- A person compared the code: a pending host becomes active.
+-- A person compared the code: a pending host becomes active, if the code is still its own.
 UPDATE browser_hosts SET status = 'active', approved_by = @by::text, approved_at = @now::timestamptz
-WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending'
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending' AND sas = @sas
 RETURNING *;
 
 -- name: BrowserHostPause :many
