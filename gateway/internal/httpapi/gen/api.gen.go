@@ -2148,6 +2148,7 @@ const (
 	ErrorCodeInvalidDpop                ErrorCode = "invalid_dpop"
 	ErrorCodeInvalidInput               ErrorCode = "invalid_input"
 	ErrorCodeInviteInvalid              ErrorCode = "invite_invalid"
+	ErrorCodeKeysDiffer                 ErrorCode = "keys_differ"
 	ErrorCodeLastOwner                  ErrorCode = "last_owner"
 	ErrorCodeLevelRequired              ErrorCode = "level_required"
 	ErrorCodeLimitExceeded              ErrorCode = "limit_exceeded"
@@ -2306,6 +2307,8 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeInvalidInput:
 		return true
 	case ErrorCodeInviteInvalid:
+		return true
+	case ErrorCodeKeysDiffer:
 		return true
 	case ErrorCodeLastOwner:
 		return true

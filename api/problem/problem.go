@@ -161,6 +161,7 @@ const (
 	// Managed workspaces (37 Refusals): why a managing app was refused, the same at the token endpoint and
 	// on every request. Only WorkspaceDeleted and UserUnknown end an access.
 	AssertionInvalid   Code = "assertion_invalid"    // 400, token endpoint only: the user assertion is wrong, expired or used; detail names the claim
+	KeysDiffer         Code = "keys_differ"          // 400, token endpoint only: client authentication and assertion are signed with two act keys
 	AppStopped         Code = "app_stopped"          // 403: the operator stopped the app
 	WorkspaceCreating  Code = "workspace_creating"   // 403: not ready yet
 	WorkspaceSuspended Code = "workspace_suspended"  // 403: detail by_app or by_operator
@@ -289,6 +290,7 @@ var registry = map[Code]Info{
 	MembershipInconsistent:     {http.StatusForbidden, "Membership inconsistent", 4},
 	UserDisabled:               {http.StatusForbidden, "User disabled", 4},
 	AssertionInvalid:           {http.StatusBadRequest, "User assertion refused", 4},
+	KeysDiffer:                 {http.StatusBadRequest, "Signed with two keys", 4},
 	AppStopped:                 {http.StatusForbidden, "App stopped", 4},
 	WorkspaceCreating:          {http.StatusForbidden, "Workspace not ready yet", 7},
 	WorkspaceSuspended:         {http.StatusForbidden, "Workspace suspended", 4},

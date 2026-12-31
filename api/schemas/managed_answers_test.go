@@ -118,7 +118,11 @@ func TestManagedRefusalSchema(t *testing.T) {
 			}
 		}
 		if cell[3] != "–" {
-			check("token", token, but(body, "error", strings.Trim(strings.Fields(cell[3])[1], "`")), "error", "invalid_request")
+			name, other := strings.Trim(strings.Fields(cell[3])[1], "`"), "invalid_request"
+			if name == other {
+				other = "invalid_grant" // which would end the access
+			}
+			check("token", token, but(body, "error", name), "error", other)
 		} else if token(but(body, "error", "invalid_grant")) == nil {
 			t.Errorf("%s: accepted at the token endpoint", code)
 		}

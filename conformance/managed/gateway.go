@@ -460,6 +460,10 @@ func caseLimits(r *run) {
 	r.order(Order{Do: SetCeiling, Ceiling: c})
 	r.is(r.exchange(r.App, one, "u1", "ops:read"), http.StatusOK)
 	r.refused(r.exchange(r.App, one, "u2", "ops:read"), "app_limit_reached", "users")
+	r.order(Order{Do: Advance, Seconds: 40 * 60})
+	r.is(r.exchange(r.App, one, "u1", "ops:read"), http.StatusOK)
+	r.order(Order{Do: Advance, Seconds: 40 * 60}) // the place holds for an hour from the last token, not the first
+	r.refused(r.exchange(r.App, one, "u2", "ops:read"), "app_limit_reached", "users")
 	r.is(r.exchange(r.App, one, "u1", "ops:read"), http.StatusOK)
 	r.is(r.manage(del, "/"+one+"/users/u1", nil), http.StatusOK)
 	r.is(r.manage(del, "/"+one, nil), http.StatusAccepted)
@@ -982,6 +986,23 @@ func caseRetire(r *run) {
 	}
 	old := r.is(token(), http.StatusOK).text("access_token")
 	keep := r.acting(ws, "u1")
+
+	// Two act keys in one request: refused, and both signatures can still be used.
+	client, assertion := r.clientJWT(r.App, r.App.Act, nil), r.assertion(r.App, spare, ws, "u1", "ops:read", nil)
+	with := func(key *Key, client, assertion string) func() url.Values {
+		return func() url.Values {
+			f := r.userForm(r.App, key, assertion)
+			if client != "" {
+				f.Set("client_assertion", client)
+			}
+			return f
+		}
+	}
+	r.refused(r.token("token with two act keys", with(r.App.Act, client, assertion)), "keys_differ", "")
+	r.is(r.token("the same assertion with its own key", with(spare, "", assertion)), http.StatusOK)
+	r.is(r.token("the same client authentication with its own key",
+		with(r.App.Act, client, r.assertion(r.App, r.App.Act, ws, "u1", "ops:read", nil))), http.StatusOK)
+
 	path := "/v1/managing-app/keys"
 	retired := r.is(r.api(r.managing(r.App), del, path+"/"+url.PathEscape(spare.Public.Kid), nil), http.StatusOK)
 	r.check(retired.text("set") == "act" && retired.text("retired_at") != "", "retiring answers with %v", retired.body)
