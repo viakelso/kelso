@@ -540,6 +540,10 @@ func TestAppCommands(t *testing.T) {
 	if m := r.json(t); r.code != 0 || m["signed_approval_decisions"] != false || len(h.g.StepUpRequests) != steps+1 {
 		t.Fatalf("turning client approvals off: %d %s %s", r.code, r.out, r.err)
 	}
+	r = h.run("admin", "apps", "change", id, "--without-agent", "on")
+	if m := r.json(t); r.code != 0 || m["without_agent"] != true || len(h.g.StepUpRequests) != steps+2 {
+		t.Fatalf("stating that no agent is behind it: %d %s %s", r.code, r.out, r.err)
+	}
 	if r := h.run("admin", "apps", "change", id, "--jwks-url", "https://board.example/k", "--jwks", `{"keys":[]}`); r.code != 2 {
 		t.Fatalf("change with both key flags: exit %d", r.code)
 	}

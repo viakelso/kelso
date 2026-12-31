@@ -710,6 +710,7 @@ type Device struct {
 	CreatedAt       time.Time
 	LastSeenAt      *time.Time
 	LastSeenAddress string
+	WithoutAgentAt  *time.Time
 }
 
 type DeviceAuthorization struct {
@@ -1046,6 +1047,8 @@ type OauthClient struct {
 	SignedApprovalDecisions bool
 	ApprovalMaxAge          *int32
 	KeysLogged              *string
+	WithoutAgentAt          *time.Time
+	WithoutAgentBy          *string
 }
 
 type OauthClientJti struct {
@@ -1068,6 +1071,7 @@ type OauthFlow struct {
 	Reason       *string
 	DoneAt       *time.Time
 	Provisional  bool
+	Detail       *string
 }
 
 type OidcLink struct {

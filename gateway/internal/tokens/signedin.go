@@ -109,7 +109,7 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 				continue
 			}
 			v := core.SignedInDevice{ID: core.PrincipalID(d.ID), Kind: "device", Name: d.Name, CreatedAt: d.CreatedAt,
-				LastUsedAt: d.LastSeenAt, LastAddress: d.LastSeenAddress}
+				LastUsedAt: d.LastSeenAt, LastAddress: d.LastSeenAddress, WithoutAgentAt: d.WithoutAgentAt}
 			if da, err := q.GetDeviceAuthorizationByDevice(ctx, string(p.Workspace), &d.ID); err == nil {
 				v.ClientID, v.ClientName = da.ClientID, s.clients[da.ClientID].Name
 				if v.LastAddress == "" {

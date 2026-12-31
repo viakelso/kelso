@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { Core, deadlineOf, defaultIdleMs, signInReturn } from "./session";
 
-const me = (o: Partial<Schemas["Me"]> = {}): Schemas["Me"] => ({ workspace: "wsp_a", principal: "usr_a", kind: "user", level: "standard", scopes: [], roles: [], ...o });
+const me = (o: Partial<Schemas["Me"]> = {}): Schemas["Me"] => ({ workspace: "wsp_a", principal: "usr_a", kind: "user", level: "standard", scopes: [], roles: [], use: "without_agent", ...o });
 const noCeremonies = { get: () => Promise.reject(new Error("no")), create: () => Promise.reject(new Error("no")) };
 
 function fetcher(status: number, body: unknown = {}) {

@@ -57,7 +57,7 @@ var Routes = kinds(map[Kind][]string{
 		// not told apart: only a person does that, not a client on a timer.
 		`
 		CompleteConnectionConfirmation AddPasskey RemovePasskey RevokeSignedInDevice KeepAccess
-		KeepAccessUntilEnded KeepAccessWhileUsed PutNotificationSettings
+		KeepAccessUntilEnded KeepAccessWhileUsed StateDeviceWithoutAgent WithdrawDeviceWithoutAgent PutNotificationSettings
 		DeleteNotificationSettings StageNotificationDestination TestNotification DecideDeviceAuthorization
 		DecideAuthorization CreateAgent CreateAgentLogin DeleteAgent CreateSession DecideApproval DecideApprovalBatch
 		DecideApprovalByClient CancelApproval CreatePolicyVersion ActivatePolicyVersion PutPermissions

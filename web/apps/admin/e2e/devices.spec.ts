@@ -204,3 +204,18 @@ test("an agent login can be kept until its person ends it, and names no other en
   expect(sent.until_ended).toBe(true);
   expect(sent).not.toHaveProperty("ttl");
 });
+
+test("stating that no AI agent uses a sign-in takes a confirmation, and taking it back doesn't", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/devices");
+  const who = page.locator("[data-id=dev_laptoplaptoplaptoplaptop]").getByTestId("without-agent");
+  await expect(who).toContainText("May be an AI agent");
+  await expect(page.locator("[data-id=agt_triagetriagetriagetriage]").getByTestId("without-agent")).toHaveCount(0);
+  const before = (await mockLog()).stepUps.length;
+  await who.getByRole("button", { name: "No AI agent uses it: laptop" }).click();
+  await confirmStepUp(page, "State that no AI agent or model is behind a sign-in");
+  await expect(who).toContainText("No AI agent or model, as you stated");
+  expect((await mockLog()).stepUps).toHaveLength(before + 1);
+  await who.getByRole("button", { name: "Take back that no AI agent uses it: laptop" }).click();
+  await expect(who).toContainText("May be an AI agent");
+  expect((await mockLog()).stepUps).toHaveLength(before + 1);
+});

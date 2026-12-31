@@ -292,7 +292,7 @@ func (q *Queries) GetAuthorizationCode(ctx context.Context, workspaceID string, 
 }
 
 const getDevice = `-- name: GetDevice :one
-SELECT workspace_id, id, user_id, name, dpop_jkt, status, created_at, last_seen_at, last_seen_address FROM devices WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, user_id, name, dpop_jkt, status, created_at, last_seen_at, last_seen_address, without_agent_at FROM devices WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) GetDevice(ctx context.Context, workspaceID string, iD string) (Device, error) {
@@ -308,6 +308,7 @@ func (q *Queries) GetDevice(ctx context.Context, workspaceID string, iD string) 
 		&i.CreatedAt,
 		&i.LastSeenAt,
 		&i.LastSeenAddress,
+		&i.WithoutAgentAt,
 	)
 	return i, err
 }
@@ -420,7 +421,7 @@ func (q *Queries) GetRefreshToken(ctx context.Context, workspaceID string, iD st
 }
 
 const getSignedInDeviceByKey = `-- name: GetSignedInDeviceByKey :one
-SELECT d.workspace_id, d.id, d.user_id, d.name, d.dpop_jkt, d.status, d.created_at, d.last_seen_at, d.last_seen_address FROM devices d
+SELECT d.workspace_id, d.id, d.user_id, d.name, d.dpop_jkt, d.status, d.created_at, d.last_seen_at, d.last_seen_address, d.without_agent_at FROM devices d
 WHERE d.workspace_id = $1 AND d.user_id = $2 AND d.dpop_jkt = $3 AND d.status = 'active'
   AND EXISTS (SELECT 1 FROM token_families f JOIN workspaces w ON w.workspace_id = f.workspace_id
               WHERE f.workspace_id = d.workspace_id AND f.principal_id = d.id AND f.dpop_jkt = $3
@@ -444,6 +445,7 @@ func (q *Queries) GetSignedInDeviceByKey(ctx context.Context, workspaceID string
 		&i.CreatedAt,
 		&i.LastSeenAt,
 		&i.LastSeenAddress,
+		&i.WithoutAgentAt,
 	)
 	return i, err
 }
@@ -513,7 +515,9 @@ SELECT f.id, f.principal_id, f.parent_family_id, f.root_principal_id, f.level, f
        coalesce(clock_timestamp() > acc.last_used_at + make_interval(secs => least(acc.use_lag_s, kelso_use_lag(acc, w))), false)::boolean AS use_due,
        kelso_history()::text AS history, coalesce(m.app_id, '')::text AS manager,
        coalesce(u.status, d.status, a.status, '')::text AS principal_status,
-       coalesce(ru.status, '')::text AS root_status
+       coalesce(ru.status, '')::text AS root_status,
+       (CASE WHEN f.app_id IS NULL THEN d.without_agent_at IS NOT NULL
+             ELSE oc.without_agent_at IS NOT NULL AND coalesce(oc.automation = 'interactive', false) END)::boolean AS without_agent
 FROM chain c
 JOIN token_families f ON f.workspace_id = c.workspace_id AND f.id = c.id
 JOIN workspaces w ON w.workspace_id = f.workspace_id
@@ -523,6 +527,7 @@ LEFT JOIN agents a ON a.workspace_id = f.workspace_id AND a.id = f.principal_id
 LEFT JOIN users ru ON ru.workspace_id = f.workspace_id AND ru.id = f.root_principal_id
 LEFT JOIN workspace_manager m ON m.workspace_id = f.workspace_id
 LEFT JOIN token_families acc ON acc.workspace_id = f.workspace_id AND acc.id = f.counts_for
+LEFT JOIN oauth_clients oc ON oc.workspace_id = f.workspace_id AND oc.app_id = f.app_id
 ORDER BY c.hop
 `
 
@@ -560,6 +565,7 @@ type GetTokenFamilyChainRow struct {
 	Manager            string
 	PrincipalStatus    string
 	RootStatus         string
+	WithoutAgent       bool
 }
 
 // A family and its ancestors, leaf first (hop 0), each with the status of its principal and of the chain root. The
@@ -609,6 +615,7 @@ func (q *Queries) GetTokenFamilyChain(ctx context.Context, workspaceID string, i
 			&i.Manager,
 			&i.PrincipalStatus,
 			&i.RootStatus,
+			&i.WithoutAgent,
 		); err != nil {
 			return nil, err
 		}
@@ -765,7 +772,7 @@ const insertDevice = `-- name: InsertDevice :one
 
 INSERT INTO devices (workspace_id, id, user_id, name, dpop_jkt)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING workspace_id, id, user_id, name, dpop_jkt, status, created_at, last_seen_at, last_seen_address
+RETURNING workspace_id, id, user_id, name, dpop_jkt, status, created_at, last_seen_at, last_seen_address, without_agent_at
 `
 
 type InsertDeviceParams struct {
@@ -798,6 +805,7 @@ func (q *Queries) InsertDevice(ctx context.Context, arg InsertDeviceParams) (Dev
 		&i.CreatedAt,
 		&i.LastSeenAt,
 		&i.LastSeenAddress,
+		&i.WithoutAgentAt,
 	)
 	return i, err
 }
@@ -1219,7 +1227,7 @@ func (q *Queries) ListEndedAccesses(ctx context.Context, workspaceID string, aft
 }
 
 const listLapsedDevices = `-- name: ListLapsedDevices :many
-SELECT d.workspace_id, d.id, d.user_id, d.name, d.dpop_jkt, d.status, d.created_at, d.last_seen_at, d.last_seen_address FROM devices d
+SELECT d.workspace_id, d.id, d.user_id, d.name, d.dpop_jkt, d.status, d.created_at, d.last_seen_at, d.last_seen_address, d.without_agent_at FROM devices d
 WHERE d.workspace_id = $1 AND d.status = 'active' AND d.id > $2
   AND NOT EXISTS (SELECT 1 FROM token_families f JOIN workspaces w ON w.workspace_id = f.workspace_id
                   WHERE f.workspace_id = d.workspace_id AND f.principal_id = d.id AND f.revoked_at IS NULL
@@ -1251,6 +1259,7 @@ func (q *Queries) ListLapsedDevices(ctx context.Context, workspaceID string, aft
 			&i.CreatedAt,
 			&i.LastSeenAt,
 			&i.LastSeenAddress,
+			&i.WithoutAgentAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1688,7 +1697,7 @@ func (q *Queries) ListUserAgents(ctx context.Context, workspaceID string, ownerU
 
 const listUserDevices = `-- name: ListUserDevices :many
 
-SELECT workspace_id, id, user_id, name, dpop_jkt, status, created_at, last_seen_at, last_seen_address FROM devices
+SELECT workspace_id, id, user_id, name, dpop_jkt, status, created_at, last_seen_at, last_seen_address, without_agent_at FROM devices
 WHERE workspace_id = $1 AND user_id = $2 AND status = 'active'
 ORDER BY created_at DESC
 LIMIT 500
@@ -1717,6 +1726,7 @@ func (q *Queries) ListUserDevices(ctx context.Context, workspaceID string, userI
 			&i.CreatedAt,
 			&i.LastSeenAt,
 			&i.LastSeenAddress,
+			&i.WithoutAgentAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1758,7 +1768,7 @@ func (q *Queries) LockAccessLimits(ctx context.Context, workspaceID string) (Loc
 }
 
 const lockActiveDevice = `-- name: LockActiveDevice :one
-SELECT workspace_id, id, user_id, name, dpop_jkt, status, created_at, last_seen_at, last_seen_address FROM devices
+SELECT workspace_id, id, user_id, name, dpop_jkt, status, created_at, last_seen_at, last_seen_address, without_agent_at FROM devices
 WHERE workspace_id = $1 AND id = $2 AND status = 'active'
 FOR UPDATE SKIP LOCKED
 `
@@ -1778,6 +1788,7 @@ func (q *Queries) LockActiveDevice(ctx context.Context, workspaceID string, iD s
 		&i.CreatedAt,
 		&i.LastSeenAt,
 		&i.LastSeenAddress,
+		&i.WithoutAgentAt,
 	)
 	return i, err
 }
@@ -2177,6 +2188,25 @@ func (q *Queries) SetAccessLimits(ctx context.Context, arg SetAccessLimitsParams
 		arg.WorkspaceID,
 	)
 	return err
+}
+
+const setDeviceWithoutAgent = `-- name: SetDeviceWithoutAgent :execrows
+UPDATE devices SET without_agent_at = CASE WHEN $1::boolean THEN coalesce(without_agent_at, clock_timestamp()) END
+WHERE workspace_id = $2 AND id = $3 AND user_id = $4 AND status = 'active'
+`
+
+// States of an active device that no AI agent is behind it, or takes that back. Stated again, it keeps its time.
+func (q *Queries) SetDeviceWithoutAgent(ctx context.Context, stated bool, workspaceID string, iD string, userID string) (int64, error) {
+	result, err := q.db.Exec(ctx, setDeviceWithoutAgent,
+		stated,
+		workspaceID,
+		iD,
+		userID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const spendActorJTI = `-- name: SpendActorJTI :one

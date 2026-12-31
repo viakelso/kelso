@@ -16,6 +16,7 @@ import { Empty, ErrorAlert, Loading, Page, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { AccessEnd } from "./access-end";
 import { normaliseCode } from "./device";
+import { WithoutAgent } from "./without-agent";
 
 type Item = Schemas["SignedInDevice"];
 
@@ -251,6 +252,14 @@ function Entry({ d, onRevoke, onKept, agents, origin }: { d: Item; onRevoke: () 
               "with the sign-in that lent it its access"
             )}
           </dd>
+          {d.kind === "device" ? (
+            <>
+              <dt className="text-muted-foreground">Who is behind it</dt>
+              <dd>
+                <WithoutAgent device={d.id} name={d.name || d.id} statedAt={d.without_agent_at} onDone={onKept} />
+              </dd>
+            </>
+          ) : null}
           {agents ? (
             <>
               <dt className="text-muted-foreground">Agents</dt>

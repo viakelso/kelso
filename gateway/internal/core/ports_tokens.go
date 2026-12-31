@@ -394,6 +394,8 @@ type DeviceAdmin interface {
 	KeepAccess(ctx context.Context, p Principal, holder string, how Keep) (AccessEnd, error)
 	// AccessEnds says when the accesses end that a user gave, by holder. The caller has checked who asks.
 	AccessEnds(ctx context.Context, wsp WorkspaceID, user UserID) (map[string]AccessEnd, error)
+	// StateWithoutAgent states of a device of the user that no AI agent or model is behind it, or takes that back.
+	StateWithoutAgent(ctx context.Context, p Principal, device PrincipalID, stated bool) error
 	// CreateAgentLogin mints login families for an agent the user registered from the web session.
 	CreateAgentLogin(ctx context.Context, p Principal, agent AgentID, req AgentLoginRequest) (AgentLogin, error)
 }
@@ -437,6 +439,8 @@ type SignedInDevice struct {
 	ExpiresAt        *time.Time
 	Families         int
 	Access           *AccessEnd // nil: it holds none of its own, but was lent one
+	// WithoutAgentAt is when the user stated of a device that no AI agent is behind it; nil: not stated.
+	WithoutAgentAt *time.Time
 	// Stopped: somebody closed the work session of all its families, so none of them works or is renewed again.
 	Stopped bool
 }

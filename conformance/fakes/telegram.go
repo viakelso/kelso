@@ -301,6 +301,13 @@ func (g *Telegram) Pending() []int64 {
 	return out
 }
 
+// Holding reports whether a getUpdates request is waiting for an update.
+func (g *Telegram) Holding() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.holding != 0
+}
+
 // Requests returns the number of Bot API requests served (the script's feed not included).
 func (g *Telegram) Requests() int {
 	g.mu.Lock()

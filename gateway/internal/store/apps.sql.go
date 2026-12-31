@@ -127,7 +127,7 @@ func (q *Queries) AppFloor(ctx context.Context, workspaceID string, iD string) (
 }
 
 const appGet = `-- name: AppGet :one
-SELECT a.workspace_id, a.id, a.name, a.client_id, a.redirect_uris, a.client_auth_method, a.jwks_url, a.cimd_url, a.status, a.created_at, c.workspace_id, c.app_id, c.jwks, c.jwks_url, c.grants, c.scopes, c.max_level, c.automation, c.mint_taint_floor, c.changed_by, c.created_at, c.updated_at, c.signed_approval_decisions, c.approval_max_age, c.keys_logged
+SELECT a.workspace_id, a.id, a.name, a.client_id, a.redirect_uris, a.client_auth_method, a.jwks_url, a.cimd_url, a.status, a.created_at, c.workspace_id, c.app_id, c.jwks, c.jwks_url, c.grants, c.scopes, c.max_level, c.automation, c.mint_taint_floor, c.changed_by, c.created_at, c.updated_at, c.signed_approval_decisions, c.approval_max_age, c.keys_logged, c.without_agent_at, c.without_agent_by
 FROM apps a JOIN oauth_clients c ON c.workspace_id = a.workspace_id AND c.app_id = a.id
 WHERE a.workspace_id = $1 AND a.id = $2
 `
@@ -166,12 +166,14 @@ func (q *Queries) AppGet(ctx context.Context, workspaceID string, iD string) (Ap
 		&i.OauthClient.SignedApprovalDecisions,
 		&i.OauthClient.ApprovalMaxAge,
 		&i.OauthClient.KeysLogged,
+		&i.OauthClient.WithoutAgentAt,
+		&i.OauthClient.WithoutAgentBy,
 	)
 	return i, err
 }
 
 const appGetByClientID = `-- name: AppGetByClientID :one
-SELECT a.workspace_id, a.id, a.name, a.client_id, a.redirect_uris, a.client_auth_method, a.jwks_url, a.cimd_url, a.status, a.created_at, c.workspace_id, c.app_id, c.jwks, c.jwks_url, c.grants, c.scopes, c.max_level, c.automation, c.mint_taint_floor, c.changed_by, c.created_at, c.updated_at, c.signed_approval_decisions, c.approval_max_age, c.keys_logged
+SELECT a.workspace_id, a.id, a.name, a.client_id, a.redirect_uris, a.client_auth_method, a.jwks_url, a.cimd_url, a.status, a.created_at, c.workspace_id, c.app_id, c.jwks, c.jwks_url, c.grants, c.scopes, c.max_level, c.automation, c.mint_taint_floor, c.changed_by, c.created_at, c.updated_at, c.signed_approval_decisions, c.approval_max_age, c.keys_logged, c.without_agent_at, c.without_agent_by
 FROM apps a JOIN oauth_clients c ON c.workspace_id = a.workspace_id AND c.app_id = a.id
 WHERE a.workspace_id = $1 AND a.client_id = $2
 `
@@ -210,6 +212,8 @@ func (q *Queries) AppGetByClientID(ctx context.Context, workspaceID string, clie
 		&i.OauthClient.SignedApprovalDecisions,
 		&i.OauthClient.ApprovalMaxAge,
 		&i.OauthClient.KeysLogged,
+		&i.OauthClient.WithoutAgentAt,
+		&i.OauthClient.WithoutAgentBy,
 	)
 	return i, err
 }
@@ -276,7 +280,7 @@ func (q *Queries) AppGetConsentForUpdate(ctx context.Context, workspaceID string
 }
 
 const appGetForShare = `-- name: AppGetForShare :one
-SELECT a.workspace_id, a.id, a.name, a.client_id, a.redirect_uris, a.client_auth_method, a.jwks_url, a.cimd_url, a.status, a.created_at, c.workspace_id, c.app_id, c.jwks, c.jwks_url, c.grants, c.scopes, c.max_level, c.automation, c.mint_taint_floor, c.changed_by, c.created_at, c.updated_at, c.signed_approval_decisions, c.approval_max_age, c.keys_logged
+SELECT a.workspace_id, a.id, a.name, a.client_id, a.redirect_uris, a.client_auth_method, a.jwks_url, a.cimd_url, a.status, a.created_at, c.workspace_id, c.app_id, c.jwks, c.jwks_url, c.grants, c.scopes, c.max_level, c.automation, c.mint_taint_floor, c.changed_by, c.created_at, c.updated_at, c.signed_approval_decisions, c.approval_max_age, c.keys_logged, c.without_agent_at, c.without_agent_by
 FROM apps a JOIN oauth_clients c ON c.workspace_id = a.workspace_id AND c.app_id = a.id
 WHERE a.workspace_id = $1 AND a.id = $2
 FOR SHARE OF a, c
@@ -316,12 +320,14 @@ func (q *Queries) AppGetForShare(ctx context.Context, workspaceID string, iD str
 		&i.OauthClient.SignedApprovalDecisions,
 		&i.OauthClient.ApprovalMaxAge,
 		&i.OauthClient.KeysLogged,
+		&i.OauthClient.WithoutAgentAt,
+		&i.OauthClient.WithoutAgentBy,
 	)
 	return i, err
 }
 
 const appGetForUpdate = `-- name: AppGetForUpdate :one
-SELECT a.workspace_id, a.id, a.name, a.client_id, a.redirect_uris, a.client_auth_method, a.jwks_url, a.cimd_url, a.status, a.created_at, c.workspace_id, c.app_id, c.jwks, c.jwks_url, c.grants, c.scopes, c.max_level, c.automation, c.mint_taint_floor, c.changed_by, c.created_at, c.updated_at, c.signed_approval_decisions, c.approval_max_age, c.keys_logged
+SELECT a.workspace_id, a.id, a.name, a.client_id, a.redirect_uris, a.client_auth_method, a.jwks_url, a.cimd_url, a.status, a.created_at, c.workspace_id, c.app_id, c.jwks, c.jwks_url, c.grants, c.scopes, c.max_level, c.automation, c.mint_taint_floor, c.changed_by, c.created_at, c.updated_at, c.signed_approval_decisions, c.approval_max_age, c.keys_logged, c.without_agent_at, c.without_agent_by
 FROM apps a JOIN oauth_clients c ON c.workspace_id = a.workspace_id AND c.app_id = a.id
 WHERE a.workspace_id = $1 AND a.id = $2
 FOR UPDATE OF a, c
@@ -361,6 +367,8 @@ func (q *Queries) AppGetForUpdate(ctx context.Context, workspaceID string, iD st
 		&i.OauthClient.SignedApprovalDecisions,
 		&i.OauthClient.ApprovalMaxAge,
 		&i.OauthClient.KeysLogged,
+		&i.OauthClient.WithoutAgentAt,
+		&i.OauthClient.WithoutAgentBy,
 	)
 	return i, err
 }
@@ -435,10 +443,11 @@ func (q *Queries) AppInsert(ctx context.Context, arg AppInsertParams) error {
 const appInsertClient = `-- name: AppInsertClient :exec
 INSERT INTO oauth_clients (
   workspace_id, app_id, jwks, jwks_url, grants, scopes, max_level, automation, mint_taint_floor, changed_by, created_at,
-  updated_at, signed_approval_decisions, approval_max_age)
+  updated_at, signed_approval_decisions, approval_max_age, without_agent_at, without_agent_by)
 VALUES (
   $1, $2, $3, $4, $5, $6, $7, $8,
-  $9, $10, $11, $11, $12, $13)
+  $9, $10, $11, $11, $12, $13,
+  $14, $15)
 `
 
 type AppInsertClientParams struct {
@@ -455,6 +464,8 @@ type AppInsertClientParams struct {
 	CreatedAt               time.Time
 	SignedApprovalDecisions bool
 	ApprovalMaxAge          *int32
+	WithoutAgentAt          *time.Time
+	WithoutAgentBy          *string
 }
 
 func (q *Queries) AppInsertClient(ctx context.Context, arg AppInsertClientParams) error {
@@ -472,6 +483,8 @@ func (q *Queries) AppInsertClient(ctx context.Context, arg AppInsertClientParams
 		arg.CreatedAt,
 		arg.SignedApprovalDecisions,
 		arg.ApprovalMaxAge,
+		arg.WithoutAgentAt,
+		arg.WithoutAgentBy,
 	)
 	return err
 }
@@ -490,7 +503,7 @@ func (q *Queries) AppIssuedTo(ctx context.Context, workspaceID string, appID *st
 }
 
 const appList = `-- name: AppList :many
-SELECT a.workspace_id, a.id, a.name, a.client_id, a.redirect_uris, a.client_auth_method, a.jwks_url, a.cimd_url, a.status, a.created_at, c.workspace_id, c.app_id, c.jwks, c.jwks_url, c.grants, c.scopes, c.max_level, c.automation, c.mint_taint_floor, c.changed_by, c.created_at, c.updated_at, c.signed_approval_decisions, c.approval_max_age, c.keys_logged
+SELECT a.workspace_id, a.id, a.name, a.client_id, a.redirect_uris, a.client_auth_method, a.jwks_url, a.cimd_url, a.status, a.created_at, c.workspace_id, c.app_id, c.jwks, c.jwks_url, c.grants, c.scopes, c.max_level, c.automation, c.mint_taint_floor, c.changed_by, c.created_at, c.updated_at, c.signed_approval_decisions, c.approval_max_age, c.keys_logged, c.without_agent_at, c.without_agent_by
 FROM apps a JOIN oauth_clients c ON c.workspace_id = a.workspace_id AND c.app_id = a.id
 WHERE a.workspace_id = $1 AND a.id > $2
 ORDER BY a.id
@@ -538,6 +551,8 @@ func (q *Queries) AppList(ctx context.Context, workspaceID string, after string,
 			&i.OauthClient.SignedApprovalDecisions,
 			&i.OauthClient.ApprovalMaxAge,
 			&i.OauthClient.KeysLogged,
+			&i.OauthClient.WithoutAgentAt,
+			&i.OauthClient.WithoutAgentBy,
 		); err != nil {
 			return nil, err
 		}
@@ -799,8 +814,9 @@ UPDATE oauth_clients
 SET jwks = $1, jwks_url = $2, grants = $3, scopes = $4, max_level = $5,
     automation = $6, mint_taint_floor = $7, changed_by = $8,
     updated_at = $9, signed_approval_decisions = $10,
-    approval_max_age = $11
-WHERE workspace_id = $12 AND app_id = $13
+    approval_max_age = $11, without_agent_at = $12,
+    without_agent_by = $13
+WHERE workspace_id = $14 AND app_id = $15
 `
 
 type AppUpdateClientParams struct {
@@ -815,6 +831,8 @@ type AppUpdateClientParams struct {
 	UpdatedAt               time.Time
 	SignedApprovalDecisions bool
 	ApprovalMaxAge          *int32
+	WithoutAgentAt          *time.Time
+	WithoutAgentBy          *string
 	WorkspaceID             string
 	AppID                   string
 }
@@ -832,6 +850,8 @@ func (q *Queries) AppUpdateClient(ctx context.Context, arg AppUpdateClientParams
 		arg.UpdatedAt,
 		arg.SignedApprovalDecisions,
 		arg.ApprovalMaxAge,
+		arg.WithoutAgentAt,
+		arg.WithoutAgentBy,
 		arg.WorkspaceID,
 		arg.AppID,
 	)

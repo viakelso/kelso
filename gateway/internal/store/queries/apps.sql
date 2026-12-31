@@ -14,10 +14,11 @@ VALUES (@workspace_id, @id, @name, @client_id, @redirect_uris, 'private_key_jwt'
 -- name: AppInsertClient :exec
 INSERT INTO oauth_clients (
   workspace_id, app_id, jwks, jwks_url, grants, scopes, max_level, automation, mint_taint_floor, changed_by, created_at,
-  updated_at, signed_approval_decisions, approval_max_age)
+  updated_at, signed_approval_decisions, approval_max_age, without_agent_at, without_agent_by)
 VALUES (
   @workspace_id, @app_id, sqlc.narg(jwks), sqlc.narg(jwks_url), @grants, @scopes, @max_level, sqlc.narg(automation),
-  @mint_taint_floor, @changed_by, @created_at, @created_at, @signed_approval_decisions, sqlc.narg(approval_max_age));
+  @mint_taint_floor, @changed_by, @created_at, @created_at, @signed_approval_decisions, sqlc.narg(approval_max_age),
+  sqlc.narg(without_agent_at), sqlc.narg(without_agent_by));
 
 -- name: AppGet :one
 SELECT sqlc.embed(a), sqlc.embed(c)
@@ -66,7 +67,8 @@ UPDATE oauth_clients
 SET jwks = sqlc.narg(jwks), jwks_url = sqlc.narg(jwks_url), grants = @grants, scopes = @scopes, max_level = @max_level,
     automation = sqlc.narg(automation), mint_taint_floor = @mint_taint_floor, changed_by = @changed_by,
     updated_at = @updated_at, signed_approval_decisions = @signed_approval_decisions,
-    approval_max_age = sqlc.narg(approval_max_age)
+    approval_max_age = sqlc.narg(approval_max_age), without_agent_at = sqlc.narg(without_agent_at),
+    without_agent_by = sqlc.narg(without_agent_by)
 WHERE workspace_id = @workspace_id AND app_id = @app_id;
 
 -- ---------------------------------------------------------------------------------------------------------------

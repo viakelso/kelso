@@ -159,6 +159,8 @@ type Principal struct {
 	// Derived says that the token wasn't given out for the user's own calls but exchanged from another one. It is read from
 	// the token's family, whatever the caller says.
 	Derived bool `json:"derived,omitempty"`
+	// WithoutAgent is the statement that no AI agent or model is behind the app or device of the token. Use reads it.
+	WithoutAgent bool `json:"-"`
 	// WebSessionExpiresAt, WebSessionIdle and WebSessionIdleExpiresAt are a web session's absolute expiry, idle timeout
 	// and current idle expiry (GET /v1/me shows them, so a reloaded page or a second tab knows when the session ends).
 	WebSessionExpiresAt     time.Time     `json:"-"`
@@ -184,6 +186,23 @@ func (p Principal) Consumer() string {
 		return grant.ConsumerPrograms
 	}
 	return ""
+}
+
+// Use is what a call is for, as far as kelso knows (05 The use of a caller). It isn't who calls: see Consumer.
+type Use string
+
+// Uses. What kelso doesn't know is an agent's.
+const (
+	UseAgent        Use = "agent"
+	UseWithoutAgent Use = "without_agent"
+)
+
+// Use is the use of p's calls. A person's approval doesn't change it.
+func (p Principal) Use() Use {
+	if p.WebSession != "" || p.WithoutAgent {
+		return UseWithoutAgent
+	}
+	return UseAgent
 }
 
 // HasScope reports whether the principal holds scope s.

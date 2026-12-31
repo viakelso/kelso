@@ -50,7 +50,9 @@ SELECT f.id, f.principal_id, f.parent_family_id, f.root_principal_id, f.level, f
        coalesce(clock_timestamp() > acc.last_used_at + make_interval(secs => least(acc.use_lag_s, kelso_use_lag(acc, w))), false)::boolean AS use_due,
        kelso_history()::text AS history, coalesce(m.app_id, '')::text AS manager,
        coalesce(u.status, d.status, a.status, '')::text AS principal_status,
-       coalesce(ru.status, '')::text AS root_status
+       coalesce(ru.status, '')::text AS root_status,
+       (CASE WHEN f.app_id IS NULL THEN d.without_agent_at IS NOT NULL
+             ELSE oc.without_agent_at IS NOT NULL AND coalesce(oc.automation = 'interactive', false) END)::boolean AS without_agent
 FROM chain c
 JOIN token_families f ON f.workspace_id = c.workspace_id AND f.id = c.id
 JOIN workspaces w ON w.workspace_id = f.workspace_id
@@ -60,6 +62,7 @@ LEFT JOIN agents a ON a.workspace_id = f.workspace_id AND a.id = f.principal_id
 LEFT JOIN users ru ON ru.workspace_id = f.workspace_id AND ru.id = f.root_principal_id
 LEFT JOIN workspace_manager m ON m.workspace_id = f.workspace_id
 LEFT JOIN token_families acc ON acc.workspace_id = f.workspace_id AND acc.id = f.counts_for
+LEFT JOIN oauth_clients oc ON oc.workspace_id = f.workspace_id AND oc.app_id = f.app_id
 ORDER BY c.hop;
 
 -- name: RecordAccessUse :execrows
@@ -401,6 +404,11 @@ SELECT * FROM devices
 WHERE workspace_id = @workspace_id AND user_id = @user_id AND status = 'active'
 ORDER BY created_at DESC
 LIMIT 500;
+
+-- name: SetDeviceWithoutAgent :execrows
+-- States of an active device that no AI agent is behind it, or takes that back. Stated again, it keeps its time.
+UPDATE devices SET without_agent_at = CASE WHEN @stated::boolean THEN coalesce(without_agent_at, clock_timestamp()) END
+WHERE workspace_id = @workspace_id AND id = @id AND user_id = @user_id AND status = 'active';
 
 -- name: ListUserAgents :many
 -- The active agents owned by a user, newest first.

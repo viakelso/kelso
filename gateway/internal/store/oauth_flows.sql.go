@@ -57,7 +57,7 @@ func (q *Queries) OAuthFlowBegun(ctx context.Context, workspaceID string, stateH
 }
 
 const oAuthFlowByState = `-- name: OAuthFlowByState :one
-SELECT workspace_id, flow_id, principal_id, connection_id, state_hash, scopes, expires_at, created_at, result, reason, done_at, provisional FROM oauth_flows
+SELECT workspace_id, flow_id, principal_id, connection_id, state_hash, scopes, expires_at, created_at, result, reason, done_at, provisional, detail FROM oauth_flows
 WHERE workspace_id = $1 AND state_hash = $2 AND connection_id = $3
 `
 
@@ -78,20 +78,22 @@ func (q *Queries) OAuthFlowByState(ctx context.Context, workspaceID string, stat
 		&i.Reason,
 		&i.DoneAt,
 		&i.Provisional,
+		&i.Detail,
 	)
 	return i, err
 }
 
 const oAuthFlowFinish = `-- name: OAuthFlowFinish :execrows
-UPDATE oauth_flows SET result = $1::text, reason = $2::text, done_at = $3::timestamptz,
-                       provisional = $4::boolean
-WHERE workspace_id = $5 AND state_hash = $6 AND connection_id = $7
-  AND (result IS NULL OR (provisional AND NOT $4::boolean))
+UPDATE oauth_flows SET result = $1::text, reason = $2::text, detail = $3::text, done_at = $4::timestamptz,
+                       provisional = $5::boolean
+WHERE workspace_id = $6 AND state_hash = $7 AND connection_id = $8
+  AND (result IS NULL OR (provisional AND NOT $5::boolean))
 `
 
 type OAuthFlowFinishParams struct {
 	Result       string
 	Reason       *string
+	Detail       *string
 	Now          time.Time
 	Provisional  bool
 	WorkspaceID  string
@@ -106,6 +108,7 @@ func (q *Queries) OAuthFlowFinish(ctx context.Context, arg OAuthFlowFinishParams
 	result, err := q.db.Exec(ctx, oAuthFlowFinish,
 		arg.Result,
 		arg.Reason,
+		arg.Detail,
 		arg.Now,
 		arg.Provisional,
 		arg.WorkspaceID,
@@ -119,7 +122,7 @@ func (q *Queries) OAuthFlowFinish(ctx context.Context, arg OAuthFlowFinishParams
 }
 
 const oAuthFlowGet = `-- name: OAuthFlowGet :one
-SELECT workspace_id, flow_id, principal_id, connection_id, state_hash, scopes, expires_at, created_at, result, reason, done_at, provisional FROM oauth_flows
+SELECT workspace_id, flow_id, principal_id, connection_id, state_hash, scopes, expires_at, created_at, result, reason, done_at, provisional, detail FROM oauth_flows
 WHERE workspace_id = $1 AND flow_id = $2 AND principal_id = $3 AND connection_id = $4
 `
 
@@ -145,6 +148,7 @@ func (q *Queries) OAuthFlowGet(ctx context.Context, workspaceID string, flowID s
 		&i.Reason,
 		&i.DoneAt,
 		&i.Provisional,
+		&i.Detail,
 	)
 	return i, err
 }

@@ -416,6 +416,10 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 		if code, ok := strings.CutPrefix(a.GetOauthCode(), "refuse:"); ok { // any refusal after the state was taken
 			return refused(code)
 		}
+		if a.GetOauthCode() == "unreachable" {
+			return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_REFUSED,
+				Refusal: grant.RefusalEndpointUnreachable, RefusalDetail: "https://auth.fakes.test: connection refused"}}, nil
+		}
 		switch a.GetOauthCode() {
 		case "pinned": // the account is on another connection: refused after the state was taken
 			return refused(grant.RefusalAccountPinnedElsewhere)
@@ -1791,6 +1795,7 @@ func TestOAuthCallbackExplainsWhatWentWrong(t *testing.T) {
 		{err: ptr("admin_policy_enforced"), want: done + "reason=app_blocked&result=denied"},
 		{err: ptr("<script>alert(1)</script>"), want: done + "reason=provider_error&result=denied"},
 		{code: ptr("client"), want: done + "reason=oauth_client_rejected&result=refused"},
+		{code: ptr("unreachable"), want: done + "reason=endpoint_unreachable&result=refused"}, // the server only in the flow's record
 		{code: ptr("narrow"), want: done + "reason=scopes_missing&result=connected"},
 		{code: ptr("code"), want: done + "result=connected"},
 	} {
@@ -1877,8 +1882,13 @@ func TestOAuthFlowOutcomeForItsBeginner(t *testing.T) {
 	}
 	state, flow = begin()
 	callback(state, ptr("client"), nil)
-	if s, _ := status(w.as(), "work", flow); *s.Result != "refused" || *s.Reason != "oauth_client_rejected" {
+	if s, _ := status(w.as(), "work", flow); *s.Result != "refused" || *s.Reason != "oauth_client_rejected" || s.Detail != nil {
 		t.Errorf("refused: %+v", s)
+	}
+	state, flow = begin()
+	callback(state, ptr("unreachable"), nil)
+	if s, _ := status(w.as(), "work", flow); *s.Reason != "endpoint_unreachable" || s.Detail == nil || *s.Detail != "https://auth.fakes.test: connection refused" {
+		t.Errorf("unreachable: %+v", s)
 	}
 
 	// Unanswered, it expires with the state; the sweep deletes it OAuthStateTTL later.
@@ -1891,7 +1901,7 @@ func TestOAuthFlowOutcomeForItsBeginner(t *testing.T) {
 		t.Errorf("swept %d before the outcome's time: %v", n, err)
 	}
 	w.clock.Advance(admin.OAuthStateTTL)
-	if n, err := w.admin.SweepOAuthFlows(w.ctx, w.wsp); err != nil || n != 4 {
+	if n, err := w.admin.SweepOAuthFlows(w.ctx, w.wsp); err != nil || n != 5 {
 		t.Errorf("sweep: %d %v", n, err)
 	}
 	if _, err := status(w.as(), "work", flow); kelso.CodeOf(err) != problem.NotFound {
@@ -2058,14 +2068,15 @@ func TestOAuthCallbackShowsEveryRefusal(t *testing.T) {
 		grant.RefusalAccountMismatch, grant.RefusalOAuthStateUnknown, grant.RefusalAccountPinnedElsewhere,
 		grant.RefusalAccountProbeFailed, grant.RefusalLocalOnly, grant.RefusalSealMismatch,
 		grant.RefusalOAuthClientRejected, grant.RefusalOAuthRedirectMismatch, grant.RefusalOAuthCodeRejected,
-		grant.RefusalConflict, grant.RefusalCredentialMoved}
+		grant.RefusalConflict, grant.RefusalCredentialMoved, grant.RefusalEndpointUnreachable}
 	for code := range admin.RefusedAfterStateCodes {
 		if !slices.Contains(all, code) {
 			t.Fatalf("refusedAfterStateCodes has %s, which this test doesn't know", code)
 		}
 	}
 	for _, code := range []string{grant.RefusalRequestMismatch, grant.RefusalChangeRequired, grant.RefusalLocalOnly,
-		grant.RefusalOAuthClientRejected, grant.RefusalAccountPinnedElsewhere, grant.RefusalCredentialMoved} {
+		grant.RefusalOAuthClientRejected, grant.RefusalAccountPinnedElsewhere, grant.RefusalCredentialMoved,
+		grant.RefusalEndpointUnreachable} {
 		if !admin.RefusedAfterStateCodes[code] { // oauth.Complete's refusals after its take
 			t.Errorf("%s is missing from refusedAfterStateCodes", code)
 		}
