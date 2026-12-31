@@ -386,8 +386,9 @@ can't, so a pool's store doesn't open with it.
     operator has to decide: adopt the log as it is, or go on without it, with their name in the record. That command is
     planned. **Nothing may start a deletion before it exists.**
   - **How long the log stays** is said when the deletion begins: 7 days from then, for every workspace. A sealed log isn't
-    pruned any more, and nothing can take single contents out of it yet, so it must not stay longer than an operator keeps the
-    content of entries, which is 35 days at least ([12](12-audit-log.md#retention-pruning-and-erasure)).
+    pruned any more, so it must not stay longer than an operator keeps the content of entries, which is 35 days at least
+    ([12](12-audit-log.md#retention-pruning-and-erasure)). Until it goes, single contents can be taken out of it, with a
+    record in the home workspace's log ([12](12-audit-log.md#contents-of-a-sealed-log)).
   - **The account of somebody who was only in this workspace** stays, as after leaving the last workspace
     ([29](29-workspaces-and-teams.md#account)): it is the person's, and they can delete it (planned). Nothing removes
     it by itself.

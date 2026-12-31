@@ -408,6 +408,40 @@ func (q *Queries) ListAuditCheckpoints(ctx context.Context, workspaceID string, 
 	return items, nil
 }
 
+const listAuditContentSeqs = `-- name: ListAuditContentSeqs :many
+SELECT seq::bigint FROM audit_entries
+WHERE workspace_id = $1 AND seq IS NOT NULL AND content IS NOT NULL
+  AND CASE WHEN $2::text <> '' THEN entry ->> 'connection' = $2::text ELSE seq = ANY($3::bigint[]) END
+ORDER BY seq
+LIMIT $4
+`
+
+// The numbers of the entries that still have a content, of one connection or, with none, those of seqs.
+func (q *Queries) ListAuditContentSeqs(ctx context.Context, workspaceID string, connection string, seqs []int64, maxRows int32) ([]int64, error) {
+	rows, err := q.db.Query(ctx, listAuditContentSeqs,
+		workspaceID,
+		connection,
+		seqs,
+		maxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
+			return nil, err
+		}
+		items = append(items, seq)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAuditCosignatures = `-- name: ListAuditCosignatures :many
 SELECT workspace_id, id, checkpoint_id, witness_key_id, cosignature, created_at FROM audit_cosignatures WHERE workspace_id = $1 AND checkpoint_id = $2 ORDER BY witness_key_id
 `
@@ -476,6 +510,68 @@ func (q *Queries) ListAuditEntries(ctx context.Context, arg ListAuditEntriesPara
 		arg.Kind,
 		arg.Connection,
 		arg.Principal,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AuditEntry{}
+	for rows.Next() {
+		var i AuditEntry
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.Seq,
+			&i.Kind,
+			&i.Entry,
+			&i.Salt,
+			&i.CommitHash,
+			&i.LeafHash,
+			&i.PrevHash,
+			&i.CreatedAt,
+			&i.SequencedAt,
+			&i.ErasedAt,
+			&i.ErasedBy,
+			&i.EraseReason,
+			&i.PrunedAt,
+			&i.Body,
+			&i.Content,
+			&i.ContentSalt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAuditEntriesAbout = `-- name: ListAuditEntriesAbout :many
+SELECT workspace_id, id, seq, kind, entry, salt, commit_hash, leaf_hash, prev_hash, created_at, sequenced_at, erased_at, erased_by, erase_reason, pruned_at, body, content, content_salt FROM audit_entries
+WHERE workspace_id = $1 AND kind = 'admin' AND entry ->> 'event' = $2::text AND entry ->> 'workspace' = $3::text
+  AND seq IS NOT NULL AND seq > $4
+ORDER BY seq
+LIMIT $5
+`
+
+type ListAuditEntriesAboutParams struct {
+	WorkspaceID string
+	Event       string
+	About       string
+	AfterSeq    *int64
+	MaxRows     int32
+}
+
+// The home workspace's sequenced admin entries of one event about another workspace.
+func (q *Queries) ListAuditEntriesAbout(ctx context.Context, arg ListAuditEntriesAboutParams) ([]AuditEntry, error) {
+	rows, err := q.db.Query(ctx, listAuditEntriesAbout,
+		arg.WorkspaceID,
+		arg.Event,
+		arg.About,
+		arg.AfterSeq,
 		arg.MaxRows,
 	)
 	if err != nil {
