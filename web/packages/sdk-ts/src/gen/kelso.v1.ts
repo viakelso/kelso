@@ -4628,6 +4628,8 @@ export interface components {
             expires_at?: components["schemas"]["Time"];
             /** @description Its live token families. */
             families?: number;
+            /** @description True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list. */
+            stopped?: boolean;
         };
         CLIDownloadList: {
             /** @description The release the files belong to */
@@ -8840,7 +8842,7 @@ export interface operations {
                 "application/json": {
                     /** @description Connection labels the agent may use. Absent - every connection the user can use. */
                     connections?: string[];
-                    /** @description Go duration, 1m to 720h: the login ends then, used or not. Its work sessions follow each other until then, each with what the one before had read (taint); closing one ends the login. */
+                    /** @description Go duration, 1m to 720h: the login ends then, used or not. Its work sessions follow each other until then, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list. */
                     ttl: string;
                     scopes?: string[];
                     /** @description Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both. */

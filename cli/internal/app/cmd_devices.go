@@ -16,6 +16,7 @@ import (
 var deviceColumns = []output.Column{
 	{Header: "ID", Path: "id"}, {Header: "KIND", Path: "kind"}, {Header: "NAME", Path: "name"}, {Header: "LEVEL", Path: "level"},
 	{Header: "LAST USED", Path: "last_used_at"}, {Header: "FROM", Path: "last_address"}, {Header: "ENDS", Path: "expires_at"},
+	{Header: "STOPPED", Path: "stopped"},
 	{Header: "SCOPES", Path: "scopes"},
 }
 

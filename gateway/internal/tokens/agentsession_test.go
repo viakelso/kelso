@@ -174,3 +174,84 @@ func countCreated(log *fakes.AuditLog) (n int) {
 	}
 	return n
 }
+
+// Closing the session of an agent's login stops the agent for good, so the list doesn't show it as one that works until its
+// chosen end; removing it takes it off the list. A login whose session only ran out by time, or went on, isn't stopped.
+func TestALoginWhoseSessionWasClosedIsListedAsStopped(t *testing.T) {
+	e := setup(t)
+	login, k := e.ownAgent(20 * 24 * time.Hour)
+	listed := func() *core.SignedInDevice {
+		t.Helper()
+		list, err := e.svc.ListSignedIn(e.ctx, e.web(e.owner))
+		if err != nil || len(list) > 1 {
+			t.Fatalf("%+v: %v", list, err)
+		}
+		if len(list) == 0 {
+			return nil
+		}
+		return &list[0]
+	}
+	first := login.Session
+	e.pass(8 * 24 * time.Hour)
+	if d := listed(); d == nil || d.Stopped {
+		t.Fatalf("ran out by time: %+v", d)
+	}
+	r := e.mustRefreshAt(k, login.RefreshTokens["/v1"])
+	if d := listed(); d == nil || d.Stopped || r.Session == first {
+		t.Fatalf("went on: %+v", d)
+	}
+	if err := e.svc.CloseSession(e.ctx, e.web(e.owner), r.Session); err != nil {
+		t.Fatal(err)
+	}
+	if d := listed(); d == nil || !d.Stopped || d.ExpiresAt == nil {
+		t.Fatalf("closed: %+v", d)
+	}
+	if err := e.svc.RevokeSignedIn(e.ctx, e.web(e.owner), core.PrincipalID(login.Agent.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if d := listed(); d != nil {
+		t.Fatalf("removed, but listed: %+v", d)
+	}
+}
+
+// An agent whose line drops the answer of a renewal asks again with the same token and gets that answer, also when the renewal
+// had started its next session. Its login was made on the page and names no client, while the CLI names itself: that alone is
+// no theft. The same token with another key still is.
+func TestAnAgentsLoginSurvivesALostAnswer(t *testing.T) {
+	for name, asleep := range map[string]time.Duration{"in its first session": 0, "as its next session starts": sessionIdle + time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			l, k := e.ownAgent(30 * sessionIdle)
+			e.pass(asleep)
+			for resource, rt := range l.RefreshTokens {
+				lost := e.mustRefreshAt(k, rt)
+				again, err := e.refreshAt(k, rt)
+				if err != nil || again.RefreshToken != lost.RefreshToken || again.Session != lost.Session {
+					t.Fatalf("%s: asked again: %+v %v", resource, again, err)
+				}
+				if _, err := e.verify(again.AccessToken, k, resource); err != nil {
+					t.Fatalf("%s: the repeated answer doesn't work: %v", resource, err)
+				}
+				e.mustRefreshAt(k, again.RefreshToken)
+			}
+			rt := e.mustRefreshAt(k, e.mustLogin(l.Agent.ID)).RefreshToken
+			first := e.mustRefreshAt(k, rt)
+			if _, err := e.refreshAt(tokenstest.NewES256(), rt); oauthCode(err) != "invalid_grant" {
+				t.Fatalf("a retry with another key: %v", err)
+			}
+			if _, err := e.refreshAt(k, first.RefreshToken); oauthCode(err) != "invalid_grant" {
+				t.Fatalf("the login lives on after its token was used with another key: %v", err)
+			}
+		})
+	}
+}
+
+// mustLogin gives an agent another login and returns its refresh token for /v1.
+func (e *env) mustLogin(a core.AgentID) string {
+	e.t.Helper()
+	l, err := e.svc.CreateAgentLogin(e.ctx, e.web(e.owner), a, core.AgentLoginRequest{TTL: sessionIdle})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return l.RefreshTokens["/v1"]
+}

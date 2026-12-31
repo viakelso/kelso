@@ -99,6 +99,10 @@ var replacedRemoval = []string{"0020_workspace_removal.sql"}
 
 const removalFromCatalog = "0040_removal_from_the_catalog.sql"
 
+// buildOnLate are the migrations after 0040 that change what one before it made, here the columns of 0027 and the function of
+// 0035. No install can have them first, so they come after the late ones.
+var buildOnLate = []string{"0044_access_limits.sql"}
+
 // Migrations of open work land out of order: an install that is up to date gets a lower number after a higher one, a new
 // install gets them in order. A migration that replaces kelso_remove_rows would leave different functions behind on the two.
 func TestRemovalIsTheSameInEitherOrder(t *testing.T) {
@@ -119,6 +123,9 @@ func TestRemovalIsTheSameInEitherOrder(t *testing.T) {
 		if !known && name > "0020" && name < removalFromCatalog {
 			name = "9" + name[1:]
 			late++
+		}
+		if slices.Contains(buildOnLate, name) {
+			name = "9" + name[1:]
 		}
 		updated[name] = &fstest.MapFile{Data: b}
 	}
