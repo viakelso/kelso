@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { text } from "./permissions";
-import { changedConnections, reachedNames, reachedText } from "./reached";
+import { type Settings, text } from "./permissions";
+import { type Loosens, looserConnections, reachedNames, reachedText } from "./reached";
 
 const t = text.en;
 const access = { unless_used: true, soon: false } as never;
 const device = (name: string, more: object = {}) => ({ name, scopes: ["ops:read"], ...more });
+
+const on = (x: Record<string, Loosens>) => new Map(Object.entries(x));
 
 describe("whom a looser setting reaches", () => {
   const h = {
@@ -23,25 +25,41 @@ describe("whom a looser setting reaches", () => {
   };
 
   it("names those that can call the connection, and nobody who can't", () => {
-    expect(reachedNames(h)).toEqual(["laptop", "Notes", "triage"]);
-    expect(reachedNames(h, ["con_a"])).toEqual(["laptop", "triage"]);
-    expect(reachedNames(h, ["con_b"])).toEqual(["laptop", "Notes"]);
+    expect(reachedNames(h, on({ con_a: "any", con_b: "any" }))).toEqual(["laptop", "Notes", "triage"]);
+    expect(reachedNames(h, on({ con_a: "any" }))).toEqual(["laptop", "triage"]);
+    expect(reachedNames(h, on({ con_b: "any" }))).toEqual(["laptop", "Notes"]);
+  });
+
+  it("doesn't name a login that may only read for a looser write", () => {
+    expect(reachedNames(h, on({ con_a: "write", con_b: "write" }))).toEqual(["Notes"]);
+    const raw = { devices: [device("raw", { scopes: ["http:raw"] }), device("raw-writes", { scopes: ["http:raw", "ops:write"] })], apps: [] };
+    expect(reachedNames(raw, on({ con_a: "write" }))).toEqual(["raw-writes"]);
   });
 
   it("never says nobody when the accesses couldn't be read", () => {
-    expect(reachedText(t, "unread", undefined, false)).toBe(t.reached.unread);
-    expect(reachedText(t, undefined, undefined, false)).toBeUndefined();
-    expect(reachedText(t, { devices: [], apps: [] }, undefined, true)).toBe(`${t.reached.none} ${t.reached.others}`);
+    expect(reachedText(t, "unread", on({}), false)).toBe(t.reached.unread);
+    expect(reachedText(t, undefined, on({}), false)).toBeUndefined();
+    expect(reachedText(t, { devices: [], apps: [] }, on({ con_a: "any" }), true)).toBe(`${t.reached.none} ${t.reached.others}`);
   });
 
   it("says how many it leaves out", () => {
     const many = { devices: Array.from({ length: 11 }, (_, i) => device(`agent-${String(i).padStart(2, "0")}`)), apps: [] };
-    expect(reachedText(t, many, undefined, false)).toBe("agent-00, agent-01, agent-02, agent-03, agent-04, agent-05, agent-06, agent-07, and 3 more.");
+    expect(reachedText(t, many, on({ con_a: "any" }), false)).toBe("agent-00, agent-01, agent-02, agent-03, agent-04, agent-05, agent-06, agent-07, and 3 more, within what each of them was given.");
   });
 
-  it("looks at one connection only when nothing else changed", () => {
-    expect(changedConnections({ write: "ask" }, { write: "ask", services: { con_a: { write: "allow" } } })).toEqual(["con_a"]);
-    expect(changedConnections({ write: "ask", services: { con_b: { read: "deny" } } }, { write: "ask", services: { con_b: { read: "deny" }, con_a: { write: "allow" } } })).toEqual(["con_a"]);
-    expect(changedConnections({ write: "ask" }, { write: "allow", services: { con_a: { read: "allow" } } })).toBeUndefined();
+  it("counts only the connections that get looser", () => {
+    const looser = (before: Settings, after: Settings) => Object.fromEntries(looserConnections(before, after, ["con_a", "con_b"]));
+    const all = { read: "allow", write: "ask", outward: "ask", high_risk: "ask" } as const;
+    // Its own value holds against the workspace's.
+    expect(looser({ ...all, services: { con_b: { write: "deny" } } }, { ...all, write: "allow", services: { con_b: { write: "deny" } } })).toEqual({ con_a: "write" });
+    // A tightening beside a loosening.
+    expect(looser({ ...all, services: { con_a: { write: "ask" }, con_b: { write: "allow" } } }, { ...all, services: { con_a: { write: "allow" }, con_b: { write: "deny" } } })).toEqual({ con_a: "write" });
+    // The page is asked only when the gateway says that something loosens: then nobody would be a false answer.
+    expect(looser(all, all)).toEqual({ con_a: "any", con_b: "any" });
+    // What also lets a login do more that may only read.
+    expect(looser(all, { ...all, sensitive: "mark" })).toEqual({ con_a: "any", con_b: "any" });
+    expect(looser({ ...all, read: "ask" }, { ...all, services: { con_b: { read: "deny" } } })).toEqual({ con_a: "any" });
+    expect(looser({ ...all, steering: "ask" }, all)).toEqual({ con_a: "write", con_b: "write" });
+    expect(looser(all, { ...all, services: { con_a: { ops: { "x.get": { permission: "allow" } } }, con_b: { ops: { "x.get": { permission: "deny" } } } } })).toEqual({ con_a: "any" });
   });
 });

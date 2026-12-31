@@ -54,7 +54,7 @@ import {
   text,
   type Text,
 } from "../lib/permissions";
-import { changedConnections, reachedText, useHolders } from "../lib/reached";
+import { looserConnections, reachedText, useHolders } from "../lib/reached";
 import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { ErrorAlert, Loading, Page, PermissionTabs } from "../lib/ui";
@@ -143,7 +143,7 @@ export function Permissions() {
   const prev = after.data ?? before.data;
   const names: Record<string, string> = Object.fromEntries((prev?.categories ?? []).map((c) => [c.category, c.name]));
   const changes = dirty && before.data && after.data && !after.pending ? actionChanges(before.data, after.data) : [];
-  const reached = reachedText(t, holders, changedConnections(base, draft), true);
+  const reached = reachedText(t, holders, looserConnections(base, draft, (prev?.services ?? view.services).map(serviceKey)), true);
   const edit = (f: (s: Settings) => Settings) => {
     setSaved(undefined);
     setSaveError(undefined);

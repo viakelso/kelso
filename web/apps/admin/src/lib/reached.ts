@@ -1,10 +1,11 @@
 // Whom a looser permission reaches at once (30 The shortcuts): the agents, CLIs and apps that already work with the
-// reader's connections. The page names them before the reader confirms, since none of them asks again.
+// reader's connections. The page names them before the reader confirms, since none of them asks again. The lists sum up what
+// each may do, and the gateway cuts very long ones, so the words promise no more than that.
 
 import type { Schemas } from "@kelso/sdk-ts";
 import { useMemo } from "react";
 
-import { same, type Settings, type Text } from "./permissions";
+import { canon, fourOf, type Perm, reachFields, reachOf, reachValues, sendAsYouOf, type Service, type Settings, steeringOf, type Text } from "./permissions";
 import { useSession } from "./session";
 import { useLoad } from "./use-async";
 
@@ -14,34 +15,71 @@ type App = Pick<Schemas["ConnectedApp"], "name" | "scopes" | "connections" | "ac
 /** Holders are the accesses the reader has given; undefined while they load, "unread" when they couldn't be read. */
 export type Holders = { devices: readonly Device[]; apps: readonly App[] } | "unread" | undefined;
 
-/** The scopes whose calls the permission settings decide. */
-const callScopes = ["ops:read", "ops:write", "http:raw", "graphql:raw"];
+/** Loosens says which calls a change lets run more freely on a connection: any, or only those that a login needs the right to
+ * write for. */
+export type Loosens = "any" | "write";
 
-/** reachedNames are the names (display-escaped) of those that can call one of the connections, or any when undefined. */
-export function reachedNames(h: { devices: readonly Device[]; apps: readonly App[] }, connections?: readonly string[]): string[] {
+/** The scopes whose calls the permission settings decide. A raw request that writes needs ops:write beside its own. */
+const callScopes: Record<Loosens, readonly string[]> = { any: ["ops:read", "ops:write", "http:raw", "graphql:raw"], write: ["ops:write"] };
+
+/** reachedNames are the names (display-escaped) of those that may make such a call on one of the connections. */
+export function reachedNames(h: { devices: readonly Device[]; apps: readonly App[] }, looser: ReadonlyMap<string, Loosens>): string[] {
   const calls = (x: { scopes: readonly string[]; connections?: readonly string[] }) =>
-    x.scopes.some((s) => callScopes.includes(s)) && (x.connections === undefined || x.connections.some((c) => !connections || connections.includes(c)));
+    [...looser].some(([id, l]) => (!x.connections || x.connections.includes(id)) && x.scopes.some((s) => callScopes[l].includes(s)));
   const names = [...h.devices.filter((d) => !d.stopped && calls(d)), ...h.apps.filter((a) => a.access && calls(a))].map((x) => x.name);
   return [...new Set(names)].sort((a, b) => a.localeCompare(b));
 }
 
-/** changedConnections are the connections whose own settings differ, or undefined when the workspace's do too. */
-export function changedConnections(before: Settings, after: Settings): string[] | undefined {
-  if (!same({ ...before, services: {} }, { ...after, services: {} })) return undefined;
-  const ids = new Set([...Object.keys(before.services ?? {}), ...Object.keys(after.services ?? {})]);
-  const only = (s: Settings, id: string): Settings => ({ ...s, services: s.services?.[id] ? { [id]: s.services[id] } : {} });
-  return [...ids].filter((id) => !same(only(before, id), only(after, id)));
+const freer = <T>(order: readonly T[], before: T, after: T) => order.indexOf(after) > order.indexOf(before);
+const strictest: readonly Perm[] = ["deny", "ask", "allow"];
+
+/** opsLoosen compares a connection's own word for single actions. Whether one with a new word reads or writes, and how it was
+ * decided before, isn't known here, so only a change that is surely stricter doesn't count. */
+function opsLoosen(before: Service["ops"] = {}, after: Service["ops"] = {}): boolean {
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].some((op) => {
+    const [b, a] = [before[op], after[op]];
+    if (canon(b) === canon(a) || a?.permission === "deny" || (!a && b?.permission === "allow")) return false;
+    return !a || !b || strictest.indexOf(a.permission) >= strictest.indexOf(b.permission);
+  });
+}
+
+function loosens(before: Settings, after: Settings, id: string): Loosens | undefined {
+  const [b, a] = [fourOf(before, id), fourOf(after, id)];
+  const [rb, ra] = [reachOf(before, id), reachOf(after, id)];
+  if (freer(strictest, b.read, a.read) || reachFields.some((f) => freer<string>(reachValues[f], rb[f], ra[f])) || opsLoosen(before.services?.[id]?.ops, after.services?.[id]?.ops)) return "any";
+  const reviewed = (s: Settings) => {
+    const by = s.services?.[id]?.confirm_by ?? s.confirm_by;
+    return !!by?.write?.includes("reviewer") || !!by?.outward?.includes("reviewer");
+  };
+  const writes =
+    (["write", "outward", "high_risk"] as const).some((c) => freer(strictest, b[c], a[c])) ||
+    freer(strictest, sendAsYouOf(before, id), sendAsYouOf(after, id)) ||
+    (steeringOf(before, id) === "ask" && steeringOf(after, id) === "off") ||
+    (!reviewed(before) && reviewed(after)) ||
+    (before.high_risk_touch !== "group" && after.high_risk_touch === "group");
+  return writes ? "write" : undefined;
+}
+
+/** looserConnections are those of the connections on which something runs more freely after the change. One with a value of its
+ * own keeps that when the workspace's changes. If none is found, the gateway saw something that this page can't place: all count. */
+export function looserConnections(before: Settings, after: Settings, connections: readonly string[]): Map<string, Loosens> {
+  const out = new Map<string, Loosens>();
+  for (const id of connections) {
+    const l = loosens(before, after, id);
+    if (l) out.set(id, l);
+  }
+  return out.size ? out : new Map(connections.map((id) => [id, "any"]));
 }
 
 const named = 8;
 
 /** reachedText is the sentence for the page and the confirmation, undefined while the accesses load. everybody: the settings
  * hold for the whole workspace, of which the reader sees only their own accesses. */
-export function reachedText(t: Text, h: Holders, connections: readonly string[] | undefined, everybody: boolean): string | undefined {
+export function reachedText(t: Text, h: Holders, looser: ReadonlyMap<string, Loosens>, everybody: boolean): string | undefined {
   if (h === undefined) return undefined;
   const others = everybody ? ` ${t.reached.others}` : "";
   if (h === "unread") return t.reached.unread + others;
-  const names = reachedNames(h, connections);
+  const names = reachedNames(h, looser);
   if (!names.length) return t.reached.none + others;
   return t.reached.names(names.slice(0, named).join(", ") + (names.length > named ? `, ${t.more(names.length - named)}` : "")) + others;
 }

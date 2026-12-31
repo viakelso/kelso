@@ -281,7 +281,7 @@ test("the owner of a personal connection edits its policy; a widening steps up",
   await form.getByRole("button", { name: "Save" }).click();
   // The laptop may use every connection, the agent only another one.
   const dialog = page.getByRole("dialog", { name: "Confirm with your passkey" });
-  await expect(dialog).toContainText("Holds at once for");
+  await expect(dialog).toContainText("Can use it at once");
   await expect(dialog).toContainText("laptop");
   await expect(dialog).not.toContainText("triage");
   await confirmStepUp(page, /Change your permissions for/);
@@ -334,6 +334,10 @@ test("a personal connection that keeps its settings says so; its owner follows t
   await expect(notice).toContainText("rule ask-mails (ask)");
   await axe(page, "a connection that keeps its settings");
   await notice.getByRole("button", { name: "Follow the workspace again" }).click();
+  // The laptop may use every connection, the agent only another one.
+  const dialog = page.getByRole("dialog", { name: "Confirm with your passkey" });
+  await expect(dialog).toContainText(/Can use it at once.*laptop.*, within what each of them was given/);
+  await expect(dialog).not.toContainText("triage");
   await confirmStepUp(page, "Let bob-mail follow the workspace again", ["Other changes was Ask first"]);
   await expect(notice).toHaveCount(0);
   const { log } = await mockLog();
