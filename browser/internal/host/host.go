@@ -49,6 +49,10 @@ type Config struct {
 	Log   *slog.Logger
 	// Limits are what this worker's HTTP/2 receiver keeps for streams, which Hello names (38 Streams). Nil: the defaults.
 	Limits *v1.Limits
+	// Viewers is how many viewers a profile may have at once; 0: DefaultViewers.
+	Viewers int
+	// Rate is the most pictures a second for a viewer, at most MaxRate; 0: DefaultRate.
+	Rate uint32
 }
 
 // Host is safe for concurrent use.
@@ -73,6 +77,7 @@ type Host struct {
 	stopping bool                               // Stop was called: nothing starts any more
 	limits   *v1.Limits                         // the gateway's, from its Settings; nil: none yet
 	journal  func(*journal.Session) cdp.Journal // for tests; nil: the session's journal itself
+	viewers  map[string]*viewer
 }
 
 // profile is what is wanted for a profile, and what there is.
@@ -102,6 +107,7 @@ type run struct {
 	token              [sha256.Size]byte    // the hash of the agent's token; zero: none
 	streams            map[*stream]struct{} // a stream's id is its connection's, so two can have one id
 	cdp                int                  // CDP streams among them
+	view               view                 // its viewers at Neko
 }
 
 // question is a question about a lease that waits for its answer.
@@ -144,7 +150,7 @@ func (h *Host) window() int { return int(h.lease()/quickest) + 1 }
 
 // New returns a Host. It does nothing until it is connected.
 func New(cfg Config) *Host {
-	h := &Host{cfg: cfg, profiles: map[string]*profile{}}
+	h := &Host{cfg: cfg, profiles: map[string]*profile{}, viewers: map[string]*viewer{}}
 	h.ctx, h.end = context.WithCancel(context.Background())
 	h.stuck, h.jam = context.WithCancelCause(context.Background())
 	for _, id := range cfg.Memory.Profiles() {
@@ -265,6 +271,7 @@ func (h *Host) Tick() {
 			h.ask(p)
 		}
 	}
+	h.tickViewers(now)
 }
 
 // want is the gateway's wanted state for a profile. After an error the gateway has to send it again.
@@ -292,6 +299,7 @@ func (h *Host) want(w *v1.Want) error {
 	// What belongs to the number before ends now, also if the new one can't be written down. Nobody waits for its answer
 	// any more, and "reached" would be wrong for a session that is ended here before its browser ran.
 	p.owed, p.refused = false, 0
+	h.outdated(id, w.GetNumber())
 	goesOn := false
 	hosts := slices.Equal(w.GetRunning().GetHosts(), p.want.GetRunning().GetHosts()) // a running browser can't take others
 	for _, r := range []*run{p.run, p.next} {
@@ -598,6 +606,9 @@ func (h *Host) ask(p *profile) {
 func (h *Host) renewed(a *v1.RenewResult) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.viewerRenewed(a) {
+		return
+	}
 	for _, p := range h.profiles {
 		r := p.run
 		if r == nil {

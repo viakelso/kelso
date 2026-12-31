@@ -16,6 +16,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"math/big"
@@ -75,6 +76,59 @@ func TestWorkerInAContainer(t *testing.T) {
 	if reply, err := cdp.Receive(); err != nil || !bytes.Contains(reply, []byte(`"product":"`)) {
 		t.Errorf("the browser's answer: %s, %v", reply, err)
 	}
+	page := w.page(cdp)
+	// The whole page is a field, so that the person's click lands on it.
+	w.eval(cdp, page, `document.body.innerHTML = '<input id=i style="position:fixed;inset:0;width:100%;height:100%">'; 1`)
+
+	// A person sees the screen, takes over and types; the agent finds it once it has control again.
+	view, err := w.gateway.OpenView(session, "person", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pic, err := view.Picture(); err != nil || pic.GetWidth() != 1280 || pic.GetHeight() != 720 || len(pic.GetJpeg()) == 0 {
+		t.Fatalf("the first picture: %dx%d, %v", pic.GetWidth(), pic.GetHeight(), err)
+	}
+	w.gateway.TakeOver(session, "person")
+	w.until(session, browserhost.Person, time.Minute)
+	view = w.view(session, "person")
+	if _, err := view.Picture(); err != nil { // the worker passes a pointer only within what the person has seen
+		t.Fatal(err)
+	}
+	for _, in := range []*v1.Input{
+		{Event: &v1.Input_Pointer_{Pointer: &v1.Input_Pointer{X: 640, Y: 500}}},
+		{Event: &v1.Input_Pointer_{Pointer: &v1.Input_Pointer{X: 640, Y: 500, Button: 1, Down: true}}},
+		{Event: &v1.Input_Pointer_{Pointer: &v1.Input_Pointer{X: 640, Y: 500, Button: 1}}},
+		{Event: &v1.Input_Key_{Key: &v1.Input_Key{Keysym: 'k', Down: true}}},
+		{Event: &v1.Input_Key_{Key: &v1.Input_Key{Keysym: 'k'}}},
+	} {
+		if err := view.Input(in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(time.Second) // Neko types on its own time
+	w.gateway.HandBack(session)
+	w.until(session, browserhost.Agent, time.Minute)
+	for end := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {
+		if cdp, err = w.gateway.OpenCDP(session); err == nil || time.Now().After(end) {
+			break
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := w.eval(cdp, w.page(cdp), `document.getElementById('i').value`); got != `"k"` {
+		t.Errorf("the page has %s, not what the person typed", got)
+	}
+	view = w.view(session, "person") // the one before ended with its number
+	w.gateway.EndView("person")
+	for {
+		if _, err := view.Picture(); err != nil {
+			if !strings.Contains(err.Error(), "VIEWER") {
+				t.Errorf("an ended viewer's stream: %v", err)
+			}
+			break
+		}
+	}
 
 	w.gateway.End(session)
 	w.until(session, browserhost.Ended, time.Minute)
@@ -106,6 +160,78 @@ func TestWorkerInAContainer(t *testing.T) {
 	w.until(session, browserhost.Agent, 3*time.Minute)
 	w.gateway.End(session)
 	w.until(session, browserhost.Ended, time.Minute)
+}
+
+// page attaches to the browser's page, and returns the CDP session.
+func (w *worker) page(cdp *browserhost.Stream) string {
+	var targets struct {
+		Result struct {
+			TargetInfos []struct{ TargetID, Type string } `json:"targetInfos"`
+		} `json:"result"`
+	}
+	w.call(cdp, `{"id":2,"method":"Target.getTargets"}`, &targets)
+	for _, t := range targets.Result.TargetInfos {
+		if t.Type == "page" {
+			var a struct {
+				Result struct{ SessionID string } `json:"result"`
+			}
+			w.call(cdp, `{"id":3,"method":"Target.attachToTarget","params":{"targetId":"`+t.TargetID+`","flatten":true}}`, &a)
+			return a.Result.SessionID
+		}
+	}
+	w.Fatalf("no page among %+v", targets)
+	return ""
+}
+
+// eval returns what a script gives in the page, as JSON.
+func (w *worker) eval(cdp *browserhost.Stream, session, script string) string {
+	expr, _ := json.Marshal(script)
+	var r struct {
+		Result struct {
+			Result struct {
+				Value json.RawMessage `json:"value"`
+			} `json:"result"`
+		} `json:"result"`
+	}
+	w.call(cdp, `{"id":4,"sessionId":"`+session+`","method":"Runtime.evaluate","params":{"expression":`+string(expr)+`}}`, &r)
+	return string(r.Result.Result.Value)
+}
+
+// call sends a command and waits for its answer, past the events that come before it.
+func (w *worker) call(cdp *browserhost.Stream, cmd string, out any) {
+	w.Helper()
+	var id struct{ ID int }
+	_ = json.Unmarshal([]byte(cmd), &id)
+	if err := cdp.Send([]byte(cmd)); err != nil {
+		w.Fatal(err)
+	}
+	for {
+		msg, err := cdp.Receive()
+		if err != nil {
+			w.Fatal(err)
+		}
+		var got struct{ ID int }
+		if json.Unmarshal(msg, &got) == nil && got.ID == id.ID {
+			if err := json.Unmarshal(msg, out); err != nil {
+				w.Fatal(err)
+			}
+			return
+		}
+	}
+}
+
+// view opens a viewer's stream once the worker has reached the gateway's number.
+func (w *worker) view(session, viewer string) *browserhost.Stream {
+	w.Helper()
+	for end := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {
+		st, err := w.gateway.OpenView(session, viewer, 0)
+		if err == nil {
+			return st
+		}
+		if time.Now().After(end) {
+			w.Fatal(err)
+		}
+	}
 }
 
 // prepare makes the worker's volumes and puts the enrolment into the state: the gateway's CA and a certificate of its own,

@@ -189,6 +189,12 @@ func (h *Host) drop(c *conn) {
 				p.run.questions = nil // answers to them may still come, on a later connection
 			}
 		}
+		for _, v := range h.viewers {
+			v.questions = nil
+			if v.waits != nil && v.waits.c == c {
+				h.unwait(v) // the gateway gives it up
+			}
+		}
 	}
 }
 
@@ -231,6 +237,8 @@ func (h *Host) handle(c *conn, f *v1.GatewayFrame) error {
 			h.say(&v1.HostFrame{Frame: &v1.HostFrame_View{View: &v1.ViewResult{RequestId: f.View.GetRequestId(),
 				Result: &v1.ViewResult_Failure{Failure: v1.Failure_FAILURE_UNKNOWN}}}})
 		}
+	case *v1.GatewayFrame_EndView:
+		h.endView(f.EndView.GetViewerId())
 	case *v1.GatewayFrame_EventsStored:
 		return h.confirmed(f.EventsStored.GetSequence())
 	case *v1.GatewayFrame_Open:

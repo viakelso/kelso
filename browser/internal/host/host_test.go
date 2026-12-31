@@ -24,6 +24,7 @@ import (
 	"viakelso.com/kelso/browser/internal/deadline"
 	"viakelso.com/kelso/browser/internal/journal"
 	"viakelso.com/kelso/browser/internal/memory"
+	"viakelso.com/kelso/browser/internal/screen/screentest"
 	"viakelso.com/kelso/conformance/browserhost"
 	"viakelso.com/kelso/pkg/clock"
 )
@@ -46,6 +47,7 @@ type machine struct {
 	hung     bool                               // a stop fails, and the browser stays until gone
 	cdp      *fakeCDP                           // what every browser answers at its CDP door; nil: nothing
 	journal  func(*journal.Session) cdp.Journal // set before boot; nil: the session's own
+	neko     *screentest.Neko                   // what every browser answers at its View door; nil: nothing
 }
 
 type browser struct {
@@ -109,14 +111,20 @@ func (b *browser) Move(until time.Duration) error {
 	b.until = max(b.until, until)
 	return nil
 }
-func (b *browser) Dial(_ context.Context, door backend.Door) (net.Conn, error) {
-	if door != backend.CDP || b.m.cdp == nil {
-		return nil, backend.ErrEnded
+func (b *browser) Dial(ctx context.Context, door backend.Door) (net.Conn, error) {
+	switch {
+	case door == backend.CDP && b.m.cdp != nil:
+		return b.m.cdp.dial(), nil
+	case door == backend.View && b.m.neko != nil:
+		return b.m.neko.Dial(ctx)
 	}
-	return b.m.cdp.dial(), nil
+	return nil, backend.ErrEnded
 }
-func (b *browser) Keeper() (name, password string) { return "", "" }
-func (b *browser) Done() <-chan struct{}           { return b.done }
+
+func (b *browser) Keeper() (name, password string) {
+	return screentest.KeeperName, screentest.KeeperPassword
+}
+func (b *browser) Done() <-chan struct{} { return b.done }
 
 func (b *browser) Stop(context.Context) error {
 	b.m.mu.Lock()

@@ -19,6 +19,7 @@ import (
 	"viakelso.com/kelso/api/gen/kelso/browserhost/v1/browserhostv1connect"
 	"viakelso.com/kelso/browser/internal/cdp"
 	"viakelso.com/kelso/browser/internal/journal"
+	"viakelso.com/kelso/browser/internal/screen/screentest"
 	"viakelso.com/kelso/conformance/browserhost"
 	"viakelso.com/kelso/pkg/clock"
 )
@@ -112,6 +113,7 @@ func connected(t *testing.T, set ...func(*machine)) (*browserhost.FakeGateway, *
 		s(m)
 	}
 	m.cdp = newFakeCDP(t)
+	m.neko = screentest.New(t)
 	url, client := g.Address()
 	r := &real{m: m, client: browserhostv1connect.NewLinkClient(client, url)}
 	r.boot()
