@@ -4770,6 +4770,13 @@ export interface components {
             ops: components["schemas"]["CatalogOp"][];
         };
         ConnectorList: {
+            /**
+             * @description The scope a new connection gets when its create names none: personal while the caller is the workspace's only active member, else shared. A client sends the one it showed, so that somebody joining meanwhile changes nothing.
+             * @enum {string}
+             */
+            default_scope: "shared" | "personal";
+            /** @description What agents may do on a new connection that names no shortcut. Only for a caller who may create connections, a member of the workspace included, who can't read the permission settings themselves. */
+            workspace_permissions?: components["schemas"]["WorkspacePermissions"];
             /** @description The broker groups a connection can go to, with those whose brokers offer no connector yet: what a client needs to ask where a new connection lives, without admin:brokers. */
             broker_groups: {
                 id: string;
@@ -5013,12 +5020,12 @@ export interface components {
             label: string;
             broker_group: string;
             /**
-             * @default shared
+             * @description Who may use the connection. Without it: personal while the caller is the workspace's only active member, else shared (the connector list's default_scope). It can't be changed later.
              * @enum {string}
              */
-            scope: "shared" | "personal";
+            scope?: "shared" | "personal";
             owner?: string;
-            /** @description A permission shortcut for this connection (design 30 Shortcuts), written out as its entry in the policy's permission settings. Without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced); the admin's form preselects trusted-writes. */
+            /** @description A permission shortcut for this connection (design 30 Shortcuts), written out as its entry in the policy's permission settings. Without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced). */
             shortcut?: components["schemas"]["Shortcut"];
             ceiling?: components["schemas"]["Ceiling"];
             /** @description The connector's config (its catalog entry's config fields), e.g. {"host": "jira.example.com"}: it decides where the credential is sent. Required by connectors whose fence takes config; refused by the others. */
@@ -5144,7 +5151,7 @@ export interface components {
             /** @enum {string} */
             scope: "shared" | "personal";
             owner?: string;
-            /** @description A permission shortcut for this connection (design 30 Shortcuts); without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced); the admin's form preselects trusted-writes. */
+            /** @description A permission shortcut for this connection (design 30 Shortcuts); without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced). */
             shortcut?: components["schemas"]["Shortcut"];
         };
         /**
@@ -5916,6 +5923,16 @@ export interface components {
             kind: "read" | "write";
             risk: number;
             effects?: ("outward" | "money" | "cost" | "destructive" | "security" | "irreversible")[];
+        };
+        /** @description The workspace's own permissions, resolved, without its connections and rules (design 30). A rule of the policy may still ask for more or refuse. */
+        WorkspacePermissions: {
+            /** @description The shortcut they match, or "custom". */
+            shortcut: string;
+            read: components["schemas"]["Permission"];
+            write: components["schemas"]["Permission"];
+            outward: components["schemas"]["Permission"];
+            high_risk: components["schemas"]["Permission"];
+            confirm_by?: components["schemas"]["ConfirmBy"];
         };
         /** @description The policy's permissions section (design 30 Policy shape). The workspace sets all four categories, or a shortcut sets those it leaves out; the stored form has no shortcut keys. */
         PermissionSettings: {

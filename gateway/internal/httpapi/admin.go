@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -29,6 +30,7 @@ type Admin interface {
 	RevokeBroker(ctx context.Context, req gen.RevokeBrokerRequestObject) (gen.RevokeBrokerResponseObject, error)
 	NarrowBrokerSettings(ctx context.Context, req gen.NarrowBrokerSettingsRequestObject) (gen.NarrowBrokerSettingsResponseObject, error)
 	CreateConnection(ctx context.Context, req gen.CreateConnectionRequestObject) (gen.CreateConnectionResponseObject, error)
+	NewConnectionScope(ctx context.Context, p core.Principal) (string, error)
 	PrepareConnectionConfirmation(ctx context.Context, req gen.PrepareConnectionConfirmationRequestObject) (gen.PrepareConnectionConfirmationResponseObject, error)
 	OpenConnectionConfirmationHandOff(ctx context.Context, req gen.OpenConnectionConfirmationHandOffRequestObject) (gen.OpenConnectionConfirmationHandOffResponseObject, error)
 	GetConnectionConfirmationHandOff(ctx context.Context, req gen.GetConnectionConfirmationHandOffRequestObject) (gen.GetConnectionConfirmationHandOffResponseObject, error)
@@ -247,6 +249,8 @@ func (s *Server) CreateConnection(ctx context.Context, req gen.CreateConnectionR
 	// can't (05 step-up table). An owner confirmation (26) is a fresh assertion over the exact connection record,
 	// single-use by its connection id; Admin verifies it as this request's step-up, and the broker verifies it again.
 	if req.Body == nil || req.Body.Confirmation == nil {
+		// A create that names no scope takes the one the step-up showed.
+		ctx, _ = core.WithStepUpShown(ctx)
 		if err := s.verifyStepUp(ctx, p, req.Params.KelsoStepUp); err != nil {
 			return nil, err
 		}
@@ -444,12 +448,36 @@ func (s *Server) GetSealTarget(ctx context.Context, req gen.GetSealTargetRequest
 	return s.cfg.Admin.GetSealTarget(ctx, req)
 }
 
-// ListConnectors delegates to Admin.
+// ListConnectors delegates to Admin, and adds the workspace's permissions for a caller who may create a connection: it
+// follows them unless it is given its own, and a member can't read the settings.
 func (s *Server) ListConnectors(ctx context.Context, req gen.ListConnectorsRequestObject) (gen.ListConnectorsResponseObject, error) {
 	if s.cfg.Admin == nil {
 		return nil, unavailable("administration")
 	}
-	return s.cfg.Admin.ListConnectors(ctx, req)
+	res, err := s.cfg.Admin.ListConnectors(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	list, ok := res.(gen.ListConnectors200JSONResponse)
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !ok || s.cfg.Permissions == nil || !p.HasScope(core.ScopeAdminConnections) && !p.HasScope(core.ScopeAdminPersonalConnections) {
+		return res, nil
+	}
+	v, err := s.cfg.Permissions.Permissions(ctx, p.Workspace, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	// Only the named fields are taken: the settings also hold every connection's own, by label.
+	var wp gen.WorkspacePermissions
+	if err := json.Unmarshal(v.Settings, &wp); err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	wp.Shortcut = v.Shortcut
+	list.WorkspacePermissions = &wp
+	return list, nil
 }
 
 // ListConnections delegates to Admin.

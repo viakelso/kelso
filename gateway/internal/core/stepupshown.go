@@ -40,6 +40,14 @@ func VerifiedStepUpShown(ctx context.Context, lines []string) {
 	}
 }
 
+// ShownLines returns the lines a step-up verified in ctx showed; false when ctx holds none.
+func ShownLines(ctx context.Context) ([]string, bool) {
+	if s := stepUpShownOf(ctx); s != nil && s.verified {
+		return slices.Clone(s.lines), true
+	}
+	return nil, false
+}
+
 // ShownMatches refuses (conflict) when ctx holds a verified step-up whose derived lines aren't lines, as the change
 // now derives them under its lock. It fails closed: a request whose own step-up the API verified (SteppedUp) but
 // whose context holds no verified statement is refused (internal), as the API didn't hand the statement on. With no

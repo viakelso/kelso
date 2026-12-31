@@ -49,6 +49,12 @@ func TestCreateStepUpNamesTheFence(t *testing.T) {
 	if !mentions(lines, "atlassian") || !mentions(lines, "Shared") {
 		t.Fatalf("no connector or scope line: %q", lines)
 	}
+	for scope, want := range map[string]string{"personal": "Personal: only you", "shared": "Shared", "team": "Shared"} {
+		body["scope"] = scope // create treats any scope but personal as shared, so its line says shared
+		if lines, err := w.connDetails("/v1/admin/connections", nil, body); err != nil || !mentions(lines, want) {
+			t.Fatalf("scope %s: %q %v", scope, lines, err)
+		}
+	}
 	// A body the create refuses gets no screen.
 	if _, err := w.connDetails("/v1/admin/connections", nil, map[string]any{"label": "Bad Label", "connector": "atlassian"}); kelso.CodeOf(err) != problem.InvalidInput {
 		t.Fatalf("a bad body: %v", err)

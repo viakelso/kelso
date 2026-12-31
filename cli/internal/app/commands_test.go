@@ -883,6 +883,44 @@ func TestCreateConnectionWithAHost(t *testing.T) {
 	}
 }
 
+// Without --scope the CLI names the default the gateway gives, in the request the passkey signs and on the screen; a
+// --scope wins over it.
+func TestCreateConnectionNamesTheDefaultScope(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	h.g.StepUpAfter = 3
+	h.g.Connectors.DefaultScope = gen.ConnectorListDefaultScopePersonal
+	for i, tc := range []struct {
+		flags []string
+		want  gen.ConnectionCreateScope
+	}{{nil, "personal"}, {[]string{"--scope", "shared"}, "shared"}} {
+		r := h.run(append([]string{"connections", "create", "--group", "bgr_home", "--connector", "github", "--label", "gh"}, tc.flags...)...)
+		if r.code != 0 || len(h.g.Creates) != i+1 || h.g.Creates[i].Scope == nil || *h.g.Creates[i].Scope != tc.want {
+			t.Fatalf("%v: %d %s, created %+v", tc.flags, r.code, r.err, h.g.Creates)
+		}
+		if said := strings.Contains(r.err, "scope: personal"); said != (tc.flags == nil) {
+			t.Errorf("%v: %s", tc.flags, r.err)
+		}
+	}
+}
+
+// A gateway from before the default scope names none, and shares what names no scope: the CLI sends that, never an empty
+// scope. A default it doesn't know is refused before anything is sent.
+func TestCreateConnectionAtAnOlderGateway(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	h.g.NoDefaultScope = true
+	create := []string{"connections", "create", "--group", "bgr_home", "--connector", "github", "--label", "gh"}
+	r := h.run(create...)
+	if r.code != 0 || len(h.g.Creates) != 1 || h.g.Creates[0].Scope == nil || *h.g.Creates[0].Scope != gen.ConnectionCreateScopeShared {
+		t.Fatalf("%d %s, created %+v", r.code, r.err, h.g.Creates)
+	}
+	h.g.NoDefaultScope, h.g.Connectors.DefaultScope = false, "everyone"
+	if r := h.run(create...); r.code == 0 || !strings.Contains(r.err, "--scope") || len(h.g.Creates) != 1 {
+		t.Fatalf("an unknown default: %d %s, created %+v", r.code, r.err, h.g.Creates)
+	}
+}
+
 // The workspace's limits are shown with their defaults and use, a principal near or at one marked; an admin changes
 // one with a step-up bound to the request, and 0 puts it back to its default.
 func TestWorkspaceLimits(t *testing.T) {

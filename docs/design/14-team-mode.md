@@ -38,6 +38,19 @@ There are no custom roles. Finer distinctions are expressed in policy rules
 | Broker group | any group the admin chooses | any group the owner may use; policy may require a group labelled `owner=<user>` (their laptop broker) |
 | Audit visibility | admins, auditors, and members for their own calls | the owner; admins and auditors see metadata entries (op, time, outcome) but not summaries, statements or evidence, in the list and in an approval's evidence (`GET /v1/audit/approvals/{approval}`) |
 
+<a id="default-scope"></a>**Which one a new connection is.** Whoever creates it says so. A create that names no scope
+gets a personal connection while its creator is the workspace's only active member, and a shared one otherwise. Alone,
+the two differ only later: a shared connection would open to whoever joins, without anybody having decided it. The page,
+the CLI and the API have the same default; the connector list names it (`default_scope`), and the page and the CLI send
+the one they showed. A request that names none is made with the scope its passkey, its owner confirmation, its change
+set or the setup mode's log showed, never with the default worked out again, so somebody joining before the create
+changes nothing. The adopt form starts at the same default unless the broker's record is personal; when the page can't
+learn the default it chooses nothing and asks. In a workspace of one
+the page doesn't ask: it says that the connection stays the person's, and offers to share it instead. When a second
+person joins, the connections made before stay as they are; a shared one is then a new connection, and the invite page
+says how many are personal. The newcomer can't use them. A member doesn't see them either; an owner or
+admin sees that they exist and who they belong to, marked as personal.
+
 <a id="person-token-shared"></a>**A person's token on a shared connection.** A chat account whose probe says it is a
 person (a Slack or Mattermost user token: `account.kind`, [06](06-broker-protocol-and-grants.md#identity-probe))
 reads that person's direct messages and posts as them; shared, it would let everyone it is shared with act as them.
@@ -135,7 +148,8 @@ How it works:
   rule wins, so it holds through later versions, and **every tightening holds** as before. A rule that the owner changes is
   theirs and loses the mark. The database lets anyone but the owner only add such rules: nothing removed, nothing changed,
   and an entry stays with its connection. A kept ask leaves what `top_direct` let a top token call directly as it was,
-  and nothing that the loosening itself put on that list.
+  and nothing that the loosening itself put on that list. A list too long to name in the rule's condition (4096 bytes,
+  about a hundred ops) is left out, and those calls ask until the owner follows the workspace again.
 - **Through what an op covers.** When somebody else sets an op by name, a category of what it
   [covers](07-policy-model.md#covered-ops) no longer counts. For a personal connection that category's former value is
   kept on the op itself, and where only [some calls](07-policy-model.md#covered-ops) reach the covered op, only for

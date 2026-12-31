@@ -1814,6 +1814,24 @@ func (e ConnectionStatus) Valid() bool {
 	}
 }
 
+// Defines values for ConnectorListDefaultScope.
+const (
+	ConnectorListDefaultScopePersonal ConnectorListDefaultScope = "personal"
+	ConnectorListDefaultScopeShared   ConnectorListDefaultScope = "shared"
+)
+
+// Valid indicates whether the value is a known member of the ConnectorListDefaultScope enum.
+func (e ConnectorListDefaultScope) Valid() bool {
+	switch e {
+	case ConnectorListDefaultScopePersonal:
+		return true
+	case ConnectorListDefaultScopeShared:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConnectorOpCategories.
 const (
 	ConnectorOpCategoriesHighRisk ConnectorOpCategories = "high_risk"
@@ -6022,7 +6040,7 @@ type ConnectionAdopt struct {
 	Record string               `json:"record"`
 	Scope  ConnectionAdoptScope `json:"scope"`
 
-	// Shortcut A permission shortcut for this connection (design 30 Shortcuts); without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced); the admin's form preselects trusted-writes.
+	// Shortcut A permission shortcut for this connection (design 30 Shortcuts); without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced).
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 }
 
@@ -6099,13 +6117,15 @@ type ConnectionCreate struct {
 	Label        string                       `json:"label"`
 	Major        *int                         `json:"major,omitempty"`
 	Owner        *string                      `json:"owner,omitempty"`
-	Scope        *ConnectionCreateScope       `json:"scope,omitempty"`
 
-	// Shortcut A permission shortcut for this connection (design 30 Shortcuts), written out as its entry in the policy's permission settings. Without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced); the admin's form preselects trusted-writes.
+	// Scope Who may use the connection. Without it: personal while the caller is the workspace's only active member, else shared (the connector list's default_scope). It can't be changed later.
+	Scope *ConnectionCreateScope `json:"scope,omitempty"`
+
+	// Shortcut A permission shortcut for this connection (design 30 Shortcuts), written out as its entry in the policy's permission settings. Without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced).
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 }
 
-// ConnectionCreateScope defines model for ConnectionCreate.Scope.
+// ConnectionCreateScope Who may use the connection. Without it: personal while the caller is the workspace's only active member, else shared (the connector list's default_scope). It can't be changed later.
 type ConnectionCreateScope string
 
 // ConnectionDrafts Drafts at a service without drafts of its own (Slack): messages scheduled far ahead, which kelso moves on before they post. Once nothing moves them on, each posts itself at its time.
@@ -6401,7 +6421,10 @@ type ConnectorList struct {
 		Id                   string `json:"id"`
 		Name                 string `json:"name"`
 	} `json:"broker_groups"`
-	Items []struct {
+
+	// DefaultScope The scope a new connection gets when its create names none: personal while the caller is the workspace's only active member, else shared. A client sends the one it showed, so that somebody joining meanwhile changes nothing.
+	DefaultScope ConnectorListDefaultScope `json:"default_scope"`
+	Items        []struct {
 		BrokerGroup string `json:"broker_group"`
 
 		// Config The config fields a new connection asks for (the newest known major), e.g. the host of a self-hosted service or a sizing setting (max_items). Absent for connectors that declare none. A field no fence template uses is a setting: it never needs an owner confirmation.
@@ -6419,7 +6442,13 @@ type ConnectorList struct {
 		// Versions Versions the group's active brokers have.
 		Versions []string `json:"versions"`
 	} `json:"items"`
+
+	// WorkspacePermissions What agents may do on a new connection that names no shortcut. Only for a caller who may create connections, a member of the workspace included, who can't read the permission settings themselves.
+	WorkspacePermissions *WorkspacePermissions `json:"workspace_permissions,omitempty"`
 }
+
+// ConnectorListDefaultScope The scope a new connection gets when its create names none: personal while the caller is the workspace's only active member, else shared. A client sends the one it showed, so that somebody joining meanwhile changes nothing.
+type ConnectorListDefaultScope string
 
 // ConnectorOp defines model for ConnectorOp.
 type ConnectorOp struct {
@@ -9358,6 +9387,27 @@ type WorkspaceLimitsUpdate struct {
 	SubscriptionsPerWorkspace    *int `json:"subscriptions_per_workspace,omitempty"`
 	WatchesPerPrincipal          *int `json:"watches_per_principal,omitempty"`
 	WatchesPerWorkspace          *int `json:"watches_per_workspace,omitempty"`
+}
+
+// WorkspacePermissions The workspace's own permissions, resolved, without its connections and rules (design 30). A rule of the policy may still ask for more or refuse.
+type WorkspacePermissions struct {
+	// ConfirmBy Who may decide an ask of write and outward; person is always listed. Risky actions are a person's.
+	ConfirmBy *ConfirmBy `json:"confirm_by,omitempty"`
+
+	// HighRisk allow (Allowed), ask (Ask me) or deny (Forbidden).
+	HighRisk Permission `json:"high_risk"`
+
+	// Outward allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Outward Permission `json:"outward"`
+
+	// Read allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Read Permission `json:"read"`
+
+	// Shortcut The shortcut they match, or "custom".
+	Shortcut string `json:"shortcut"`
+
+	// Write allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Write Permission `json:"write"`
 }
 
 // WorkspaceSettings defines model for WorkspaceSettings.

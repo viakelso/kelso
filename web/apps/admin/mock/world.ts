@@ -19,7 +19,7 @@ import slackManifest from "../../../../api/manifests/slack/v1.json" with { type:
 import slackSetup from "../../../../api/manifests/slack/setup.json" with { type: "json" };
 
 import { MockAuditLog } from "./audit";
-import { loosensHeading, PermWorld, permissionDetails, permissionRoutes } from "./permissions";
+import { loosensHeading, PermWorld, permissionDetails, permissionRoutes, workspacePermissions } from "./permissions";
 import { PolicyWorld, policyRoutes } from "./policy";
 import { boardApp, AppsWorld, appRoutes } from "./apps";
 import { ChangeSetWorld, changeSetRoutes } from "./changesets";
@@ -757,9 +757,9 @@ export function handlers(w: World) {
     } else if (target.method === "POST" && target.route === "/v1/connections/{connection}/policy/follow") {
       details = [loosensHeading[lang], ...keptNotice.kept.map((r) => "- " + r)];
     } else if (target.method === "POST" && (target.route === "/v1/admin/connections" || target.route === "/v1/admin/connections/{connection}/adopt")) {
-      // As the gateway (admin.ConnectionScopeStepUpDetails): who may use the connection.
+      // As the gateway (admin.ConnectionScopeLines): who may use the connection.
       const body = (target.body ?? {}) as { scope?: string; owner?: string };
-      const scope = body.scope === "personal" ? "personal" : target.route === "/v1/admin/connections" ? "shared" : (body.scope ?? "");
+      const scope = body.scope === "personal" ? "personal" : target.route === "/v1/admin/connections" ? (body.scope ? "shared" : w.team.defaultScope()) : (body.scope ?? "");
       if (scope === "personal") details = [body.owner && body.owner !== w.user ? `Personal: only user ${body.owner}, and agents acting for them, may use it.` : "Personal: only you, and agents acting for you, may use it."];
       else if (scope === "shared") details = ["Shared: the workspace's members may use it, as the policy allows."];
     }
@@ -1097,6 +1097,7 @@ export function handlers(w: World) {
   // 14 Roles (admin.mayChange): a member creates only their own personal connections. It returns who creates it.
   const mayCreate = (c: Ctx, b: S["ConnectionCreate"]) => {
     const by = w.sessions.get(c.session!)!.user;
+    b.scope ??= w.team.defaultScope();
     if (b.scope !== "personal" && !w.team.scopes(by).includes("admin:connections")) throw new MockError(403, "level_required", "an admin or owner creates the workspace's shared connections");
     return by;
   };
@@ -1373,7 +1374,7 @@ export function handlers(w: World) {
       const modes = groupModes(g.id);
       return { id: g.id, name: g.name, confirmation_required: !modes.has("remote") && modes.has("confirmed") };
     });
-    return { broker_groups, items: [...by].map(([k, v]) => ({ broker_group: k.split("\u0000")[0]!, connector: k.split("\u0000")[1]!, versions: [...v].sort(), ops: opsOf(k.split("\u0000")[1]!), ...configOf(k.split("\u0000")[1]!) })) } satisfies S["ConnectorList"];
+    return { broker_groups, default_scope: w.team.defaultScope(), workspace_permissions: workspacePermissions(w.permissions), items: [...by].map(([k, v]) => ({ broker_group: k.split("\u0000")[0]!, connector: k.split("\u0000")[1]!, versions: [...v].sort(), ops: opsOf(k.split("\u0000")[1]!), ...configOf(k.split("\u0000")[1]!) })) } satisfies S["ConnectorList"];
   });
 
   // Brokers
