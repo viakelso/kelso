@@ -169,6 +169,7 @@ type Hub struct {
 	mu        sync.Mutex
 	sessions  map[sessionKey]*session
 	refusals  map[sessionKey]*refusal // refusals.go
+	lateAsks  map[sessionKey]lateAsk  // service.go
 	attempts  uint64                  // how many attempts to open a session began
 	approverF func(ctx context.Context, wsp core.WorkspaceID) (brokerlocal.ApproverSet, error)
 	links     map[core.BrokerID]*poolLink // poollink.go
@@ -351,7 +352,7 @@ func New(cfg Config) (*Hub, error) {
 		cfg.ResponseMemory = responseMemory(cfg.MaxResponse)
 	}
 	h := &Hub{cfg: cfg, responses: newMemory(cfg.ResponseMemory), sessions: map[sessionKey]*session{},
-		refusals: map[sessionKey]*refusal{}, links: map[core.BrokerID]*poolLink{}}
+		refusals: map[sessionKey]*refusal{}, lateAsks: map[sessionKey]lateAsk{}, links: map[core.BrokerID]*poolLink{}}
 	h.trust = newTrust(cfg)
 	return h, nil
 }
@@ -391,7 +392,8 @@ func (h *Hub) Prepare(ctx context.Context, wsp core.WorkspaceID) error {
 	return nil
 }
 
-// Keyset returns a workspace's current signed keyset document.
+// Keyset returns a workspace's current signed keyset document. It stores a new one when the grant keys have changed, which
+// must happen while the key before can still sign it: no broker accepts it otherwise.
 func (h *Hub) Keyset(ctx context.Context, wsp core.WorkspaceID) ([]byte, error) {
 	return h.trust.keyset(ctx, wsp)
 }

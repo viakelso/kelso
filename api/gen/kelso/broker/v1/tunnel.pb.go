@@ -1796,8 +1796,11 @@ func (x *Health) GetAlerts() []string {
 }
 
 type KeysetRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	UnknownKid    string                 `protobuf:"bytes,1,opt,name=unknown_kid,json=unknownKid,proto3" json:"unknown_kid,omitempty"` // the kid that triggered the request, if any
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	UnknownKid string                 `protobuf:"bytes,1,opt,name=unknown_kid,json=unknownKid,proto3" json:"unknown_kid,omitempty"` // the kid that triggered the request, if any
+	// The seq of the keyset the broker has. The gateway answers with every later one, oldest first, or with the current one
+	// when there is none. 0, a broker before this field: with the current one alone.
+	PinnedSeq     uint64 `protobuf:"varint,2,opt,name=pinned_seq,json=pinnedSeq,proto3" json:"pinned_seq,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1837,6 +1840,13 @@ func (x *KeysetRequest) GetUnknownKid() string {
 		return x.UnknownKid
 	}
 	return ""
+}
+
+func (x *KeysetRequest) GetPinnedSeq() uint64 {
+	if x != nil {
+		return x.PinnedSeq
+	}
+	return 0
 }
 
 type Keyset struct {
@@ -3668,7 +3678,7 @@ type ChangeOutcome struct {
 	// Refusal code when status is "refused" (pkg/brokerlocal Code* constants): widening_requires_local,
 	// connection_exists, manifest_unknown, fence_requires_local, approvers_unpinned, confirmation_invalid,
 	// account_mismatch, account_renamed, account_pinned_elsewhere, account_probe_failed, app_secret_local_only, invalid_object,
-	// seal_mismatch, mode_local, ceiling_locked, confirmation_required, connection_unknown.
+	// seal_mismatch, entry_used, mode_local, ceiling_locked, confirmation_required, connection_unknown.
 	// connection_unknown for a NARROW: the broker has no such connection (06 Change proposals, Deleted on the host). It comes
 	// with record_revision and never for another reason, so the gateway stops asking for the disabling until a later record.
 	Code string              `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
@@ -5023,10 +5033,12 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\ftime_unix_ms\x18\x01 \x01(\x03R\n" +
 	"timeUnixMs\x12\x1a\n" +
 	"\binflight\x18\x02 \x01(\rR\binflight\x12\x16\n" +
-	"\x06alerts\x18\x03 \x03(\tR\x06alerts\"0\n" +
+	"\x06alerts\x18\x03 \x03(\tR\x06alerts\"O\n" +
 	"\rKeysetRequest\x12\x1f\n" +
 	"\vunknown_kid\x18\x01 \x01(\tR\n" +
-	"unknownKid\"$\n" +
+	"unknownKid\x12\x1d\n" +
+	"\n" +
+	"pinned_seq\x18\x02 \x01(\x04R\tpinnedSeq\"$\n" +
 	"\x06Keyset\x12\x1a\n" +
 	"\bdocument\x18\x01 \x01(\fR\bdocument\"(\n" +
 	"\x05Drain\x12\x1f\n" +

@@ -298,18 +298,11 @@ func (r *Records) TokenUsed(ctx context.Context, home core.WorkspaceID, tokenID 
 }
 
 // CertificateIssued notes until when the pool's newest certificate is good. expired is when the one ended that it was renewed with,
-// nil unless it had ended. That is logged once: a pool that can't take the answer asks again and again.
+// nil if that is no news. The pool's own record doesn't decide it: an old copy of its folder may renew while the pool runs.
 func (r *Records) CertificateIssued(ctx context.Context, home core.WorkspaceID, id core.BrokerID, notAfter time.Time, expired *time.Time, now time.Time) error {
 	return r.db.WithIdentityFor(ctx, home, func(q *identitydb.Queries) error {
-		rows, err := q.PoolLock(ctx, string(id))
-		if err != nil {
+		if err := q.PoolCertificateIssued(ctx, notAfter, string(id)); err != nil || expired == nil {
 			return err
-		}
-		if err := q.PoolCertificateIssued(ctx, notAfter, string(id)); err != nil {
-			return err
-		}
-		if expired == nil || len(rows) != 1 || rows[0].CertNotAfter != nil && rows[0].CertNotAfter.After(now) {
-			return nil
 		}
 		return audited(ctx, q, home, core.AuditAdmin, EventRenewedLate, now, map[string]any{"pool": string(id),
 			"expired_at": expired.UTC().Format(time.RFC3339)})

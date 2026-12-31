@@ -55,7 +55,8 @@ func (r *run) answerReads(raw *core.RawRequest) []core.OpRef {
 // leaveOut decides the reads of an answer (answerReads) on the call's own descriptor and, unless the policy allows
 // them outright, returns the answer without the item: an op's keeps the fields KeepAnswer names, a raw request's or a
 // remote tool's only the outcome. An ask counts as not allowed: the call has run, and nobody was asked about that read.
-// It decides with the policy as it is now, also for a call approved earlier.
+// It decides with the policy as it is now, also for a call approved earlier. What an app's ceiling lets be read counts too,
+// but not its list of operations: the caller has called one that is on it.
 //
 // The fields go before the screening, which so neither raises the session's taint nor stores a value for release on
 // their account; mark puts the markers in after it, since it escapes markers in text.
@@ -106,9 +107,11 @@ func (r *run) leaveOut(ctx context.Context, out json.RawMessage, raw *core.RawRe
 
 // asRead is the call d as read, one of the reads that its answer holds. The token's list of operations says what may be called,
 // and the caller has called one that is on it, so it doesn't count for what the answer shows. For GraphQL it does: there the
-// caller chooses what the answer shows, and it can be anything that the changed item leads to.
+// caller chooses what the answer shows, and it can be anything that the changed item leads to. The list of the app's ceiling
+// is left aside in the same way; for GraphQL the ceiling has a door and no list.
 func asRead(d core.Descriptor, read core.OpRef) core.Descriptor {
 	d.Op = &read
+	d.Principal.Ceiling = d.Principal.Ceiling.Including(read.ID)
 	if d.Tier != core.TierGraphQL {
 		d.Principal.Constraints.Ops = nil
 	}

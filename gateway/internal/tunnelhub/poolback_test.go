@@ -127,6 +127,33 @@ func TestAPoolComesBackAfterItsCertificateExpired(t *testing.T) {
 	})
 }
 
+// Somebody starts an old copy of a pool's folder beside the pool, which renews in time. That is what the entry is for: nothing else
+// shows the copy.
+func TestAnOldCopyOfAPoolIsAudited(t *testing.T) {
+	p, clock := newPausedPools(t)
+	pool := p.joinPool()
+	old := *pool
+	for range 3 { // the pool's record has a new date each time
+		clock.Advance(12 * time.Hour)
+		der, err := p.renewPool(pool, pool.csr(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool.cert = der
+	}
+	if n := p.logged(brokerpools.EventRenewedLate); n != 0 {
+		t.Fatalf("%d late renewals in the log before the copy", n)
+	}
+	for range 2 { // it asks again if it can't take the answer
+		if _, err := p.renewPool(&old, old.csr(t)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := p.logged(brokerpools.EventRenewedLate); n != 1 {
+		t.Errorf("%d late renewals in the log, want the copy's", n)
+	}
+}
+
 // The answer with a pool's first certificate can be lost, and the token is used then. With a new one and the same keys the pool is
 // in again: the operator approved those.
 func TestAPoolJoinsAgain(t *testing.T) {

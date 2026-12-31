@@ -288,7 +288,7 @@ func TestBrokersApproveAndRevoke(t *testing.T) {
 
 	// Revoking takes a step-up and drops the pin.
 	r = h.run("brokers", "revoke", pending.Id)
-	if r.code != 0 || h.g.Brokers[0].Status != gen.BrokerStatusRevoked || !strings.Contains(r.err, "join with a new join token") {
+	if r.code != 0 || h.g.Brokers[0].Status != gen.BrokerStatusRevoked || !strings.Contains(r.err, "It stays revoked") {
 		t.Fatalf("revoke: %d %s", r.code, r.err)
 	}
 	if sr := h.g.StepUpRequests; len(sr) != 2 || sr[1].Route != "/v1/admin/brokers/{broker}/revoke" || sr[1].Body != nil {

@@ -228,7 +228,7 @@ type holds struct {
 	broken   bool
 }
 
-func (h *holds) FileFetchHolds(_ context.Context, _ core.WorkspaceID, _ core.ApprovalID, dec core.Decision) error {
+func (h *holds) FileFetchHolds(_ context.Context, _ core.Principal, _ core.ApprovalID, dec core.Decision) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.broken || dec.Outcome != core.OutcomeAsk {
@@ -705,3 +705,25 @@ func TestFetchStoresNoBytes(t *testing.T) {
 }
 
 var _ http.ResponseWriter = httptest.NewRecorder()
+
+// What the managing app's ceiling leaves out since the call is refused by its name, for the scope and for the decision, so that
+// nobody looks for a policy to change.
+func TestFetchOutsideTheCeiling(t *testing.T) {
+	refused := func(t *testing.T, err error, detail string) {
+		t.Helper()
+		var ke *kelso.Error
+		if !errors.As(err, &ke) || ke.Code != problem.CeilingDenied || ke.Detail != detail || ke.Layer != kelso.LayerOperator {
+			t.Fatalf("%+v", err)
+		}
+	}
+	e := newFetchEnv(t)
+	p := e.p
+	p.Scopes, p.Ceiling = nil, &core.AppCeiling{}
+	_, err := e.fetch(p, e.handle(t, ""))
+	refused(t, err, core.ScopeOpsRead)
+	e.policy.Func = func(core.Descriptor, core.DecisionContext) core.Decision {
+		return core.Decision{Outcome: core.OutcomeDeny, DenyCode: string(problem.CeilingDenied), Rules: []string{"hard.app_ceiling"}, CeilingOut: "slack"}
+	}
+	_, err = e.fetch(e.p, e.handle(t, ""))
+	refused(t, err, "slack")
+}

@@ -86,7 +86,7 @@ func init() {
 	})
 	register(&command{
 		name:    "brokers revoke",
-		summary: "Revoke a broker (passkey step-up): its tunnel is closed and it must join again",
+		summary: "Revoke a broker (passkey step-up): its tunnel is closed, and it stays revoked",
 		examples: []string{
 			"kelso brokers revoke brk_01h…",
 			"kelso brokers revoke brk_01h… --json",
@@ -280,7 +280,8 @@ func runBrokerRevoke(ctx context.Context, inv *invocation) error {
 	if err := s.store.Save(s.cfg); err != nil {
 		inv.note("warning: could not drop the broker pin: %v", err)
 	}
-	inv.note("Revoked; its tunnel is closed. To serve again it must join with a new join token.")
+	inv.note("Revoked; its tunnel is closed. It stays revoked. To use its host again, set the broker's folder there aside, join " +
+		"a new broker with a new join token and connect its accounts again.")
 	return inv.print(r.JSON200, brokerColumns)
 }
 

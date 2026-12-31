@@ -387,6 +387,16 @@ func TestTheOwnersLimitIsNamed(t *testing.T) {
 		d.Principal.Chain = core.Chain{IDs: []core.PrincipalID{core.PrincipalID(bob)}}
 		d.Principal.ID, d.Principal.App = core.PrincipalID(bob), ""
 	}
+	device := func(d *core.Descriptor) {
+		dev := core.PrincipalID("dev_00000000000000000000000000")
+		d.Principal.Chain, d.Principal.ID, d.Principal.App = core.Chain{IDs: []core.PrincipalID{core.PrincipalID(bob), dev}}, dev, ""
+	}
+	app := func(d *core.Descriptor) {
+		person(d)
+		d.Principal.App = "app_00000000000000000000000000"
+	}
+	oneAction := strings.Replace(personalBase, "permissions: { shortcut: approve-writes }",
+		"permissions: { shortcut: approve-writes, services: { mine: { ops: { github.issue.create: deny } } } }", 1)
 	for name, tc := range map[string]struct {
 		src, entry, rule string
 		layer            kelso.Layer
@@ -396,6 +406,10 @@ func TestTheOwnersLimitIsNamed(t *testing.T) {
 		"shortcut":           {personalBase, readOnly, "permissions.services.mine.write", kelso.LayerConnection, nil, false},
 		"rule":               {personalBase, rule, "connections.mine.owner.nowrite", kelso.LayerConnection, nil, false},
 		"the owner calls":    {personalBase, readOnly, "permissions.services.mine.write", kelso.LayerConnection, []func(*core.Descriptor){person}, true},
+		"the owner's device": {personalBase, readOnly, "permissions.services.mine.write", kelso.LayerConnection, []func(*core.Descriptor){device}, true},
+		"the owner's app":    {personalBase, readOnly, "permissions.services.mine.write", kelso.LayerConnection, []func(*core.Descriptor){app}, false},
+		"an admin's setting for one action": {oneAction, `{"shortcut": "full-access"}`, "permissions.services.mine.ops.github.issue.create",
+			kelso.LayerWorkspace, nil, false},
 		"an admin's setting": {adminToo, `{"shortcut": "full-access"}`, "permissions.services.mine.write", kelso.LayerWorkspace, nil, false},
 		"both set it":        {adminToo, readOnly, "permissions.services.mine.write", kelso.LayerWorkspace, nil, false},
 		"a workspace rule": {addLine(personalBase, "rules:\n", "  - { id: no-writes, match: { op: { kind: [write] } }, outcome: deny }\n"), readOnly,

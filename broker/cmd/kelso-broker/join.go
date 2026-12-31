@@ -97,11 +97,11 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 	if err := checkPoolFolder(dir, in.Pool); err != nil {
 		return err
 	}
-	if c, err := dialControl(ctx, dir); err == nil && in.Pool { // it would go on with the old registration, and keep the lock
+	if c, err := dialControl(ctx, dir); err == nil {
 		_ = c.Close()
-		return errDaemonRunning
-	} else if err == nil {
-		_ = c.Close()
+		if in.Pool || in.Rejoin { // it would go on with the old registration, and keep the lock
+			return fmt.Errorf("%w. Stop it, then run this command again: the join token is not used yet", errDaemonRunning)
+		}
 	}
 	_, err = os.Stat(filepath.Join(dir, configFile))
 	joined := err == nil || exists(filepath.Join(dir, registerFile))
@@ -448,12 +448,7 @@ func settingsDigest(st brokerlocal.BrokerSettings) (string, error) {
 // recognise and use the services' own tools; uploads follow at the Welcome (writeJoinFilesCap). The cap's other fields
 // stay as this host set them, and so do the connections that exist.
 func allowChanges(st *brokerlocal.BrokerSettings) bool {
-	c := &st.CreationCap
-	if c.Access == brokerlocal.AccessReadWrite && c.Raw == brokerlocal.TierAllow && c.MCP == brokerlocal.TierAllow {
-		return false
-	}
-	c.Access, c.Raw, c.MCP = brokerlocal.AccessReadWrite, brokerlocal.TierAllow, brokerlocal.TierAllow
-	return true
+	return brokerlocal.AllowChanges(&st.CreationCap)
 }
 
 // printJoinedApprovers says which owner passkeys the join pinned.

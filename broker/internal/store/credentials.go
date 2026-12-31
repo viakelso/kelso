@@ -329,6 +329,9 @@ func (t *Tx) DeleteCredential(con, slot string) (bool, error) {
 			return false, err
 		}
 	}
+	if err := t.endEntries(con, slot); err != nil {
+		return false, err
+	}
 	t.goes(con)
 	return true, b.Delete(k)
 }

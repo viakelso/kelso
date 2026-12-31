@@ -257,7 +257,7 @@ func (p *Pool) standing(l *link, t *member) error {
 	if err := p.open(l.ctx, t, false); err != nil {
 		return err
 	}
-	if t.files.certs.Expired() { // the tunnel can't renew it any more, and a repeated offer brings a new one
+	if t.files.certs.Expired() { // the pool's own connection is up already, and a repeated offer brings a new one
 		if err := p.offer(l, t); err != nil {
 			return err
 		}

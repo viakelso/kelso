@@ -413,8 +413,8 @@ func (g *Groups) Poll(con string, m *manifest.Manifest, group string, n float64,
 		if n >= b.want { // a smaller poll leaves a larger one waiting
 			b.want = 0
 		}
-		if urgent {
-			b.claim, b.behind = 0, 0 // served: calls may use the bucket again
+		if urgent && n >= b.claim {
+			b.claim, b.behind = 0, 0 // served, unless a larger one waits: calls may use the bucket again
 		}
 		return true, 0
 	case urgent:

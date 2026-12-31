@@ -34,6 +34,7 @@ const refusals: Record<string, string> = {
   request_mismatch: "the request doesn't match what the connection allows (for example a credential slot its connector doesn't have)",
   invalid_object: "the change is malformed for this connection (for example a credential slot its connector doesn't have)",
   seal_mismatch: "the broker didn't take the credential",
+  entry_used: "this entry came before, or a newer one came meanwhile",
   account_mismatch: "the credential belongs to another account than the one the connection is pinned to",
   account_renamed: "the account has another address at the service now; sign in again to take it",
   account_pinned_elsewhere: "that account is already connected on another connection of this broker",
@@ -62,9 +63,10 @@ const refusals: Record<string, string> = {
 export function describe(e: unknown): string {
   if (e instanceof StepUpCancelled) return "Cancelled. Nothing was changed.";
   if (e instanceof ApiError) {
-    // A conflict with a detail says what is in the way (a label in use, a pending connection), not a race; a
-    // transient failure with one says what to wait for (a new passkey the audit log hasn't recorded yet).
-    const said = (e.code === "conflict" || e.code === "transient") && e.problem?.detail ? `${e.problem.detail.charAt(0).toUpperCase()}${e.problem.detail.slice(1).replace(/\.?$/, ".")}` : undefined;
+    // A conflict with a detail says what is in the way (a label in use, a pending connection), not a race, unless the
+    // detail is about If-Match: then loading the page again is the cure. A transient failure with a detail says what to
+    // wait for (a new passkey the audit log hasn't recorded yet).
+    const said = ((e.code === "conflict" && !e.problem?.detail?.startsWith("If-Match ")) || e.code === "transient") && e.problem?.detail ? `${e.problem.detail.charAt(0).toUpperCase()}${e.problem.detail.slice(1).replace(/\.?$/, ".")}` : undefined;
     const base = said ?? messages[e.code] ?? e.problem?.title ?? `The gateway answered ${e.status}.`;
     const refusal = e.problem?.refusal;
     // A server the broker couldn't reach, or one the credential wasn't entered for: the broker's detail already says which and how, so it is the explanation,

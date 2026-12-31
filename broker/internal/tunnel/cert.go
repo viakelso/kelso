@@ -78,7 +78,7 @@ func (c *Certificates) Accept(der []byte) error {
 	if err := checkIssuer(der, ca, c.now()); err != nil {
 		return err
 	}
-	if !next.Leaf.NotAfter.After(c.NotAfter()) {
+	if !c.early() && !next.Leaf.NotAfter.After(c.NotAfter()) {
 		return errors.New("tunnel: the renewed certificate does not expire later than the current one")
 	}
 	if c.save != nil {
@@ -116,8 +116,13 @@ func (c *Certificates) NotAfter() time.Time {
 // Expired reports whether the current certificate has expired.
 func (c *Certificates) Expired() bool { return !c.now().Before(c.NotAfter()) }
 
+// early reports whether the current certificate begins later: a clock was ahead when it was made. The gateway only renews it.
+func (c *Certificates) early() bool { return c.now().Before(c.Current().Leaf.NotBefore) }
+
 // Due reports whether the certificate should be renewed now.
-func (c *Certificates) Due() bool { return !c.now().Before(c.NotAfter().Add(-RenewBefore)) }
+func (c *Certificates) Due() bool {
+	return c.early() || !c.now().Before(c.NotAfter().Add(-RenewBefore))
+}
 
 // Renew renews the certificate if it is due, also one that has expired: the broker may have been off for longer than it
 // lives. A failure leaves the current certificate in place.

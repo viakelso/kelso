@@ -94,14 +94,14 @@ func TestResumeWhileABatchIsScreened(t *testing.T) {
 		t.Fatalf("queued %v", got)
 	}
 	// The look-up of an author's rights carries the number the batch began under, not the new one.
-	if len(rec.srcs) == 0 || rec.srcs[0].ManagedEpoch != held {
+	if len(rec.srcs) == 0 || rec.srcs[0].Begun.Stops != held {
 		t.Fatalf("screened for %+v", rec.srcs)
 	}
 	f.send(batch(f.wt.Source, 1, 2, false, page(issue(2, "2026-12-06T09:02:00Z", "", nil))))
 	if got := kinds(); !slices.Contains(got, "issue.updated") {
 		t.Fatalf("the next batch: %v", got)
 	}
-	if n := len(rec.srcs); rec.srcs[n-1].ManagedEpoch != f.stops {
+	if n := len(rec.srcs); rec.srcs[n-1].Begun.Stops != f.stops {
 		t.Fatalf("the next batch was screened for %+v", rec.srcs[n-1])
 	}
 }
@@ -237,8 +237,9 @@ func TestUnavailableCheckIsNoRefusalOfAWatch(t *testing.T) {
 			t.Errorf("%s: %v", code, err)
 		}
 	}
-	if internalOnly(kelso.New(problem.Conflict, core.StoppedSince)) == nil || internalOnly(errors.New("fault")) == nil {
-		t.Error("a stop and a start, or a fault, count as the policy's refusal")
+	if internalOnly(kelso.New(problem.Conflict, core.StoppedSince)) == nil || internalOnly(errors.New("fault")) == nil ||
+		internalOnly(kelso.New(problem.Conflict, core.NarrowedSince)) == nil {
+		t.Error("a stop and a start, a ceiling lowered meanwhile, or a fault count as the policy's refusal")
 	}
 }
 
@@ -378,5 +379,208 @@ func TestWatchesFromBeforeAStop(t *testing.T) {
 	w.sync()
 	if got := send(); len(got) != 1 || asked() == before {
 		t.Fatalf("resumed: %v queued, %d messages about its source", got, asked()-before)
+	}
+}
+
+// judged keeps the ceiling each decision was made under, and denies without one.
+type judged struct {
+	core.PolicyEngine
+	under *[]*core.AppCeiling
+	at    *int64 // the number of narrowings of the last one
+}
+
+func (j judged) Decide(ctx context.Context, d core.Descriptor, dc core.DecisionContext) core.Decision {
+	*j.under, *j.at = append(*j.under, d.Principal.Ceiling), d.Principal.ManagedNarrowings
+	return j.PolicyEngine.Decide(ctx, d, dc)
+}
+
+// A watch is evaluated under the ceiling as it is now, which its stored owner doesn't carry. Without an answer about the ceiling
+// it isn't evaluated at all.
+func TestAWatchIsJudgedUnderThePresentCeiling(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	w.activate(1)
+	w.denyUnder()
+	wt := w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")
+	now, broken := &core.AppCeiling{Scopes: []string{core.ScopeEventsWatch}}, error(nil)
+	w.lowered = 7
+	var under []*core.AppCeiling
+	var at int64
+	w.watches.cfg.Policy = judged{w.watches.cfg.Policy, &under, &at}
+	w.watches.cfg.Ceiling = func(context.Context, core.WorkspaceID) (*core.AppCeiling, error) { return now, broken }
+	w.denyUnder(w.activate(2))
+	broken = errors.New("no answer")
+	if _, err := w.watches.Round(w.ctx, w.wsp); !errors.Is(err, broken) || len(under) != 0 {
+		t.Fatalf("evaluated without the ceiling: %d times, %v", len(under), err)
+	}
+	if st, _ := w.status(p, wt.ID); st != core.WatchActive {
+		t.Fatalf("paused without an answer: %s", st)
+	}
+	broken = nil
+	w.round()
+	if len(under) == 0 || under[0] != now || at != 7 {
+		t.Fatalf("evaluated under %+v after %d narrowings", under, at)
+	}
+	under, w.lowered = nil, 8
+	w.watches.recheck(w.ctx, w.wsp, wt.ID, nil) // as after making or changing one
+	if len(under) != 1 || under[0] != now || at != 8 {
+		t.Fatalf("checked again under %+v after %d narrowings", under, at)
+	}
+}
+
+func TestAWatchOutsideTheCeiling(t *testing.T) {
+	err := refusal(core.Decision{Outcome: core.OutcomeDeny, DenyCode: string(problem.CeilingDenied), Rules: []string{"hard.app_ceiling"}, CeilingOut: "github"})
+	var ke *kelso.Error
+	if !errors.As(err, &ke) || ke.Code != problem.CeilingDenied || ke.Detail != "github" {
+		t.Fatalf("%v", err)
+	}
+}
+
+// bounded denies what the ceiling's connectors leave out, and calls then after each decision.
+type bounded struct {
+	core.PolicyEngine
+	then *func()
+}
+
+func (b bounded) Decide(ctx context.Context, d core.Descriptor, dc core.DecisionContext) core.Decision {
+	out := b.PolicyEngine.Decide(ctx, d, dc)
+	if c := d.Principal.Ceiling; c != nil && !slices.Contains(c.Connectors, "gitlab") {
+		out = core.Decision{Outcome: core.OutcomeDeny, DenyCode: string(problem.CeilingDenied), Rules: []string{"hard.app_ceiling"}}
+	}
+	if f := *b.then; f != nil {
+		*b.then = nil
+		f()
+	}
+	return out
+}
+
+// underCeiling is a world of a managed workspace whose policy never changes, and a function to run after the next decision.
+func underCeiling(t *testing.T) (w *world, p core.Principal, then *func()) {
+	w, then = newWorld(t), new(func())
+	w.activate(1)
+	w.denyUnder()
+	w.watches.cfg.Policy = bounded{w.watches.cfg.Policy, then}
+	w.ceiling = &core.AppCeiling{Scopes: []string{core.ScopeEventsWatch, core.ScopeEventsRead, core.ScopeOpsRead}, Connectors: []string{"gitlab"}}
+	p = w.user(w.owner, "")
+	p.Ceiling = w.ceiling
+	return w, p, then
+}
+
+// Any change of the ceiling decides the watches anew, also when the policy stays the same: a watch it leaves out pauses and lets
+// go of its source, and one it allows again resumes. The scope to watch counts like the rest.
+func TestAChangedCeilingDecidesWatchesAnew(t *testing.T) {
+	for name, narrow := range map[string]func(*core.AppCeiling){
+		"the connector": func(c *core.AppCeiling) { c.Connectors = []string{"github"} },
+		"the scope":     func(c *core.AppCeiling) { c.Scopes = []string{core.ScopeEventsRead, core.ScopeOpsRead} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, p, _ := underCeiling(t)
+			wide := *w.ceiling
+			wt := w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")
+			w.round()
+			if st, why := w.status(p, wt.ID); st != core.WatchActive || w.liveSources() != 1 {
+				t.Fatalf("under the first ceiling: %s %s, %d sources", st, why, w.liveSources())
+			}
+			low := wide
+			narrow(&low)
+			w.ceiling, w.lowered = &low, 1
+			w.round()
+			if st, why := w.status(p, wt.ID); st != core.WatchPaused || why != core.PausePolicy || w.liveSources() != 0 {
+				t.Fatalf("lowered: %s %s, %d sources", st, why, w.liveSources())
+			}
+			w.ceiling = &wide // a raise isn't counted
+			w.round()
+			if st, why := w.status(p, wt.ID); st != core.WatchActive || w.liveSources() != 1 {
+				t.Fatalf("raised: %s %s, %d sources", st, why, w.liveSources())
+			}
+		})
+	}
+}
+
+// A ceiling lowered between the decision and the commit of a new, changed or resumed watch counts for it at once.
+func TestACeilingLoweredWhileAWatchIsMade(t *testing.T) {
+	for _, name := range []string{"made", "changed", "resumed"} {
+		t.Run(name, func(t *testing.T) {
+			w, p, then := underCeiling(t)
+			sub := w.subscription(p, "full")
+			lower := func() {
+				low := *w.ceiling
+				low.Connectors = nil
+				w.ceiling, w.lowered = &low, 1
+			}
+			if name == "made" {
+				*then = lower
+			}
+			wt := w.mustCreate(p, sub, project42, "issue.updated")
+			var err error
+			switch name {
+			case "changed":
+				*then = lower
+				_, err = w.watches.Update(w.ctx, p, wt.ID, core.WatchPatch{Events: []string{"issue.closed"}})
+			case "resumed":
+				if _, err := w.watches.Pause(w.ctx, p, wt.ID); err != nil {
+					t.Fatal(err)
+				}
+				*then = lower
+				_, err = w.watches.Resume(w.ctx, p, wt.ID)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st, why := w.status(p, wt.ID); st != core.WatchPaused || why != core.PausePolicy {
+				t.Fatalf("%s %s", st, why)
+			}
+		})
+	}
+}
+
+// A watch that was decided under the present policy and ceiling isn't decided again each round: neither a new one nor one that
+// went on after the ceiling changed.
+func TestAnUnchangedCeilingDecidesNothingAnew(t *testing.T) {
+	w, p, then := underCeiling(t)
+	w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")
+	same := *w.ceiling
+	w.ceiling = &same
+	again := func() { t.Error("decided again") }
+	*then = again
+	w.round()
+	changed := *w.ceiling
+	changed.RawHTTP = true
+	w.ceiling = &changed
+	decided := false
+	*then = func() { decided = true }
+	w.round()
+	if !decided {
+		t.Fatal("not decided under the changed ceiling")
+	}
+	*then = again
+	w.round()
+}
+
+// A ceiling lowered while a batch is screened: its look-ups keep the number the batch began under, which gets them no grant any
+// more. What was screened that way isn't delivered, and the subscription is told of a gap.
+func TestACeilingLoweredWhileABatchIsScreened(t *testing.T) {
+	w := newWorld(t)
+	w.ceiling = &core.AppCeiling{Scopes: []string{core.ScopeEventsWatch, core.ScopeEventsRead}, Connectors: []string{"gitlab"}}
+	w.lowered = 2
+	f := w.fed()
+	rec := &sourceScreener{Screener: f.intake.cfg.Screen}
+	f.intake.cfg.Screen = screenerFunc(func(ctx context.Context, pr core.Principal, session core.SessionRef, def core.OpDef,
+		items json.RawMessage, opts pipeline.ScreenOpts) (pipeline.Screened, error) {
+		f.lowered = 3
+		return rec.ScreenItems(ctx, pr, session, def, items, opts)
+	})
+	f.send(batch(f.wt.Source, 1, 1, false, page(issue(1, "2026-12-06T09:01:00Z", "", nil))))
+	if len(rec.srcs) == 0 || rec.srcs[0].Begun.Narrowings != 2 {
+		t.Fatalf("screened for %+v", rec.srcs)
+	}
+	var kinds []string
+	for _, e := range f.readRaw(f.p, f.sub) {
+		if kind, _ := e["type"].(string); strings.HasPrefix(kind, "issue.") || kind == TypeGap {
+			kinds = append(kinds, kind)
+		}
+	}
+	if !slices.Equal(kinds, []string{TypeGap}) {
+		t.Fatalf("queued %v", kinds)
 	}
 }

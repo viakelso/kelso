@@ -54,8 +54,11 @@ test("a tightening saves at once; the account of what changes names the actions"
   await expect(page.getByRole("radio", { name: /Balanced/ })).toHaveAttribute("aria-checked", "false");
   await expect(page.getByText("Custom", { exact: true })).toBeVisible();
   await page.getByTestId("save-bar").getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved as policy version 5.")).toBeVisible();
-  await expect(page.getByTestId("save-bar")).toHaveCount(0);
+  // Said where the button was, in view on a long page. With connections there is no next step to name.
+  const bar = page.getByTestId("save-bar");
+  await expect(bar.getByText("Saved as policy version 5.")).toBeInViewport();
+  await expect(bar.getByRole("button")).toHaveCount(0);
+  await expect(bar.getByRole("link")).toHaveCount(0);
   const put = (await mockLog()).log.filter((x) => x.method === "PUT" && x.path.startsWith("/v1/admin/permissions"));
   expect(put).toHaveLength(1);
   expect(put[0]!.status).toBe(200);
@@ -136,7 +139,8 @@ async function fresh(page: Page) {
   await page.route((u) => u.pathname === "/v1/admin/permissions", async (r) => {
     if (r.request().method() === "PUT") {
       sent.push(r.request().headers()["if-match"]);
-      return r.continue({ headers: { ...r.request().headers(), "if-match": real } });
+      const put = await r.fetch({ headers: { ...r.request().headers(), "if-match": real } });
+      return r.fulfill({ response: put, json: { ...(await put.json()), services: [] } });
     }
     const res = await r.fetch();
     real = res.headers()["etag"] ?? "";
@@ -170,11 +174,25 @@ test("before the first connection the defaults can be chosen as they are", async
   await expect(bar).toContainText("Nobody has chosen yet");
   await expect(bar.getByRole("button", { name: "Discard" })).toHaveCount(0);
   await bar.getByRole("button", { name: "Keep these" }).click();
-  await expect(page.getByText(/^Saved as policy version/)).toBeVisible();
-  await expect(bar).toHaveCount(0);
+  await expect(bar.getByText(/^Saved as policy version/)).toBeInViewport();
+  await expect(bar.getByRole("button")).toHaveCount(0);
+  await axe(page, "permissions, the defaults kept");
   expect(sent).toEqual(['"none"']);
   const put = (await mockLog()).log.filter((x) => x.method === "PUT" && x.path.startsWith("/v1/admin/permissions"));
   expect(JSON.parse(put[0]!.requestBody)).toMatchObject({ read: "allow", write: "allow", outward: "ask", high_risk: "ask" });
+  await bar.getByRole("link", { name: "Add a connection" }).click();
+  await expect(page).toHaveURL(/\/connections\/new$/);
+});
+
+test("a save refused for another reason than a race says that reason", async ({ signedIn: page }) => {
+  await page.route((u) => u.pathname === "/v1/admin/permissions", (r) =>
+    r.request().method() === "PUT" ? r.fulfill({ status: 409, contentType: "application/problem+json", body: JSON.stringify({ code: "conflict", status: 409, title: "Conflict", detail: "personal connection notes can't keep its settings: too many rules" }) }) : r.continue(),
+  );
+  await open(page);
+  await page.getByRole("radio", { name: /Read only/ }).click();
+  const bar = page.getByTestId("save-bar");
+  await bar.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(bar.getByRole("alert")).toHaveText("Personal connection notes can't keep its settings: too many rules.");
 });
 
 test("a save that somebody else was faster than says so beside the button", async ({ signedIn: page }) => {

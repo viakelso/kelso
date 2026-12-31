@@ -305,16 +305,16 @@ oauth start`). OAuth apps of the services need `https://kelso.example.ts.net/oau
 
 **The ceiling.** Without `--ceiling`, `connection add` on the host gives a **read only** ceiling (`access: read`). So
 does the admin, unless this host allowed changes for new connections (the installer's question, not asked with
-`--answers-from-stdin`). The admin can only narrow a ceiling; widening, e.g. to `read_write`, is done on the broker host,
-with the JSON on standard input:
+`--answers-from-stdin`). The admin can only narrow a ceiling; widening is done on the broker host:
 
 ```sh
-kelso-broker ceiling show
-printf '%s' '{"access":"read_write","ops":["*"],"raw":"deny","mcp":"deny","rate":{"rps":5,"burst":20,"concurrency":4}}' |
-  kelso-broker ceiling apply --connection con_…
+kelso-broker ceiling apply --connection con_… --allow-changes
 ```
 
-The admin shows this command, with the connection's id, next to a read-only connection.
+Connect the account first. This opens the connection for changes, file uploads, requests kelso doesn't recognise and the service's own tools. Its
+other limits stay, and your permission settings still decide each call. The admin shows this command, with the
+connection's id, beside what is closed for it. For anything in between, change the JSON that `kelso-broker ceiling show
+--connection con_…` prints and give it to `kelso-broker ceiling apply --connection con_…` on standard input.
 
 **Adopt it in the admin.** A connection made on the broker host waits as pending: Connections, the connection, the
 **Adopt** form: label, shared or personal, and the permission shortcut (preselected: Balanced, the default). Then

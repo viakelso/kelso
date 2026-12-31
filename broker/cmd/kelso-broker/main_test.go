@@ -715,6 +715,23 @@ func TestAJoinedBrokerJoinsAgainWithANewToken(t *testing.T) {
 	}
 }
 
+// Joining again needs the folder of a broker that is stopped. One that runs is noticed before the join token is spent.
+func TestJoiningAgainWhileTheBrokerRuns(t *testing.T) {
+	h := newHost(t)
+	h.join()
+	h.run()
+	before, _, _ := h.gw.Counts()
+	_, errs, code := h.cmd("", "join", "--rejoin", "--gateway", h.gw.URL, "--token", tunneltest.JoinToken2,
+		"--gateway-identity", gatewayid.Fingerprint(h.gw.GID),
+		"--trust-bundle-hash", base64.RawURLEncoding.EncodeToString(h.gw.TrustBundleHash))
+	if code == 0 || !strings.Contains(errs, "Stop it") || !strings.Contains(errs, "token is not used") {
+		t.Errorf("exit %d: %s", code, errs)
+	}
+	if after, _, _ := h.gw.Counts(); after != before {
+		t.Errorf("the gateway was asked %d times", after-before)
+	}
+}
+
 // The gateway made the broker active, but its answer never arrived: the next join, with a new token, goes through with the
 // same identity.
 func TestAJoinWhoseLastAnswerWasLost(t *testing.T) {

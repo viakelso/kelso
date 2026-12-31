@@ -61,7 +61,7 @@ document: a design change that touches a boundary updates this file in the same 
 
 | Threat | Example | Mitigation |
 |---|---|---|
-| S | a rogue process poses as the gateway to a broker | broker pins the gateway's grant keys and tunnel identity at join ([06](06-broker-protocol-and-grants.md#registration)) |
+| S | a rogue process poses as the gateway to a broker | broker pins the gateway's grant keys and tunnel identity at join ([06](06-broker-protocol-and-grants.md#registration)) and takes a later grant key only when a key it already has signed it, however long it was away |
 | S | a rogue broker joins a workspace and receives requests | single-use, short-lived join tokens; broker identity key; admin sees and approves new brokers by typing the short authentication string the broker host printed, which the gateway checks (the installer hands over the string of the one broker it started, on the gateway's host); optional attestation. Against a compromised gateway, which can enrol brokers itself: credentials enter through broker-local paths ([06](06-broker-protocol-and-grants.md#broker-enrolment)) |
 | S | a broker of one workspace enters another, with its certificate or join token | a certificate is verified against one registered CA alone, and the workspace is that CA's, never one a name, a header or a message gives; a join token is checked inside the workspace its locator names; sessions are kept by workspace and broker ([29](29-workspaces-and-teams.md)) |
 | T | grant or request altered in transit or by a relay | COSE-signed grant binds the request hash; broker recomputes it |
@@ -250,6 +250,14 @@ gateway signs. Every other grant can name somebody too: only what the gateway sa
 anybody. The broker decides nothing by it yet. The list itself can only be changed on the host. So can whether the
 broker [serves other people's workspaces](40-oauth-app-use.md#standalone-or-hosted): a gateway only learns it, and
 can't loosen the broker's rules.
+
+**A pasted credential passes the gateway sealed, and the broker takes each sealed entry for one change only**
+([06](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change)). So a compromised gateway can't use an entry
+the broker has seen to put an old credential back over a newer one, or to end the workspace's withdrawal. **Not
+guaranteed:** that an entry arrives at once. One the gateway held back is new to the broker and counts as entered when
+it comes. And a broker that was restored from a backup doesn't know the entries it took since. A number of the broker
+inside what is sealed is to close both, before consents permit anything that a service ties to its app. Until then,
+whoever suspects the gateway enters credentials on the broker's host and ends the old ones at the service.
 
 Also planned: while an authorization can't be ended at the service, the broker keeps its credential sealed for [up to
 7 days](40-oauth-app-use.md#revoking-at-the-service). No grant can use it. Whoever takes over the broker or its keys

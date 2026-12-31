@@ -505,14 +505,20 @@ expires meanwhile, and what brings it back:
 | What | Lives for | Afterwards |
 |---|---|---|
 | The certificate of a broker, of a [broker pool](37-managed-workspaces.md#pool-and-gateway) and of its stores | 24 hours | [renews itself](06-broker-protocol-and-grants.md#registration) when the broker is back |
-| The grant key, with which the gateway signs what a broker may do | 30 days, then 7 more beside its successor | if gateway and broker were off together: changes at the start, and the broker follows by itself. A broker that was away **alone** for more than 37 days can miss a change; it then connects but refuses every call (`unknown_kid`). Run a new join command from the admin on its host with `--rejoin` added: it keeps its connections and credentials. Don't revoke it |
+| The grant key, with which the gateway signs what a broker may do | 30 days, then 7 more beside its successor | changes on time, or at the start after a pause, and [the broker follows every change](06-broker-protocol-and-grants.md#gateway-keys) by itself, also when it was away alone. Only if a key was revoked meanwhile, or changed under a gateway from before this rule, does it connect but refuse every call (`unknown_kid`). Then stop the broker and run a new join command from the admin on its host with `--rejoin` added: it keeps its connections and credentials. Don't revoke it. A pool's store has [no such way back yet](37-managed-workspaces.md#pool-and-gateway) |
 | The gateway's identity binding | 7 days | signed again before the gateway serves |
 | The gateway's own TLS certificate | your certificate's life; 397 days for one the installer made | nothing renews it while kelso is off. Renew yours, or run the installer again ([deploy/README.md](../../deploy/README.md)). A broker that joined with `--binding-only` connects also with an expired one, browsers don't |
-| The workspace's broker CA | 10 years | every broker joins again; no command replaces the CA yet |
+| The workspace's broker CA | 10 years | every broker joins again, stopped; no command replaces the CA yet |
 | Accesses to kelso: sign-ins in the browser and the CLI, connected apps, agents' own logins | hours to [30 days without use](../adr/0066-every-access-has-a-life-of-its-own.md), if nothing else was chosen | sign in or connect again; passkeys don't expire |
 | Open approvals, proposed change sets, invitations and join tokens | minutes to 7 days | make them again |
 | Watches | a day without their broker | the gateway sets them up again when the broker is back |
 | A sign-in at a service | as the service says; some end one that isn't used for months | the connection asks for a new sign-in |
+
+A computer may start with a wrong clock after a long pause. Brokers find their way back by themselves once the clock is
+right, whether it was behind or ahead, and nothing has to be restarted: a certificate that begins later is renewed as an
+expired one is, the gateway signs with the grant key before until one that begins later has begun, and it signs its identity
+binding again. A workspace made while the clock was ahead has no
+key before; its brokers work from that date on.
 
 ### Fair parts of several workspaces
 

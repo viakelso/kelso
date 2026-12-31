@@ -578,8 +578,9 @@ func hasAny(p core.Principal, scopes []string) bool {
 // refuseScope answers 403 insufficient_scope (RFC 6750 §3.1, the MCP step-up flow). The problem names the scope
 // that is missing; the challenge's scope attribute names it together with the surface's scopes the token already
 // holds, so a client that re-authorizes for exactly that set loses nothing it could do before.
+// There is no challenge where the ceiling of a managing app leaves the scope out: asking for it wouldn't help.
 func (s *Server) refuseScope(w http.ResponseWriter, r *http.Request, addr netip.Addr, p core.Principal, need string) {
-	err := kelso.New(problem.InsufficientScope, need)
+	err := core.MissingScope(p, need)
 	s.auditRefusal(r, addr, &p, err)
 	var ask []string
 	for _, sc := range mcpScopes {

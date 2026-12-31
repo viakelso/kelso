@@ -406,7 +406,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/brokers/{broker}/rename (the `RenameBroker` operationId).
 	RenameBroker(ctx context.Context, broker string, params *RenameBrokerParams, body RenameBrokerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RevokeBroker Revoke a broker (step-up); its tunnel is closed and it must re-join.
+	// RevokeBroker Revoke a broker (step-up); its tunnel is closed, and it stays revoked.
 	//
 	// Corresponds with POST /v1/admin/brokers/{broker}/revoke (the `RevokeBroker` operationId).
 	RevokeBroker(ctx context.Context, broker string, params *RevokeBrokerParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -755,6 +755,7 @@ type ClientInterface interface {
 	// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
 	// it can't open it. The broker opens it only while the connection has that destination: after a change of its
 	// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+	// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
 	//
 	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -773,6 +774,7 @@ type ClientInterface interface {
 	// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
 	// it can't open it. The broker opens it only while the connection has that destination: after a change of its
 	// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+	// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
 	//
 	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -3640,7 +3642,7 @@ func (c *Client) RenameBroker(ctx context.Context, broker string, params *Rename
 	return c.Client.Do(req)
 }
 
-// RevokeBroker Revoke a broker (step-up); its tunnel is closed and it must re-join.
+// RevokeBroker Revoke a broker (step-up); its tunnel is closed, and it stays revoked.
 //
 // Corresponds with POST /v1/admin/brokers/{broker}/revoke (the `RevokeBroker` operationId).
 func (c *Client) RevokeBroker(ctx context.Context, broker string, params *RevokeBrokerParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -4269,6 +4271,7 @@ func (c *Client) CheckConnection(ctx context.Context, connection ConnectionPath,
 // each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
 // it can't open it. The broker opens it only while the connection has that destination: after a change of its
 // server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
 //
 // For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -4297,6 +4300,7 @@ func (c *Client) PutConnectionCredentialWithBody(ctx context.Context, connection
 // each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
 // it can't open it. The broker opens it only while the connection has that destination: after a change of its
 // server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
 //
 // For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -19374,7 +19378,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/brokers/{broker}/rename (the `RenameBroker` operationId).
 	RenameBrokerWithResponse(ctx context.Context, broker string, params *RenameBrokerParams, body RenameBrokerJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameBrokerResponse, error)
 
-	// RevokeBrokerWithResponse Revoke a broker (step-up); its tunnel is closed and it must re-join.
+	// RevokeBrokerWithResponse Revoke a broker (step-up); its tunnel is closed, and it stays revoked.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -19735,6 +19739,7 @@ type ClientWithResponsesInterface interface {
 	// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
 	// it can't open it. The broker opens it only while the connection has that destination: after a change of its
 	// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+	// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
 	//
 	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -19753,6 +19758,7 @@ type ClientWithResponsesInterface interface {
 	// each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
 	// it can't open it. The broker opens it only while the connection has that destination: after a change of its
 	// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+	// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
 	//
 	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -32780,7 +32786,7 @@ func (c *ClientWithResponses) RenameBrokerWithResponse(ctx context.Context, brok
 	return ParseRenameBrokerResponse(rsp)
 }
 
-// RevokeBrokerWithResponse Revoke a broker (step-up); its tunnel is closed and it must re-join.
+// RevokeBrokerWithResponse Revoke a broker (step-up); its tunnel is closed, and it stays revoked.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -33309,6 +33315,7 @@ func (c *ClientWithResponses) CheckConnectionWithResponse(ctx context.Context, c
 // each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
 // it can't open it. The broker opens it only while the connection has that destination: after a change of its
 // server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
 //
 // For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -33333,6 +33340,7 @@ func (c *ClientWithResponses) PutConnectionCredentialWithBodyWithResponse(ctx co
 // each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
 // it can't open it. The broker opens it only while the connection has that destination: after a change of its
 // server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
 //
 // For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and

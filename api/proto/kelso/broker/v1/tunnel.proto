@@ -300,6 +300,9 @@ message Health {
 
 message KeysetRequest {
   string unknown_kid = 1; // the kid that triggered the request, if any
+  // The seq of the keyset the broker has. The gateway answers with every later one, oldest first, or with the current one
+  // when there is none. 0, a broker before this field: with the current one alone.
+  uint64 pinned_seq = 2;
 }
 
 message Keyset {
@@ -605,7 +608,7 @@ message ChangeOutcome {
   // Refusal code when status is "refused" (pkg/brokerlocal Code* constants): widening_requires_local,
   // connection_exists, manifest_unknown, fence_requires_local, approvers_unpinned, confirmation_invalid,
   // account_mismatch, account_renamed, account_pinned_elsewhere, account_probe_failed, app_secret_local_only, invalid_object,
-  // seal_mismatch, mode_local, ceiling_locked, confirmation_required, connection_unknown.
+  // seal_mismatch, entry_used, mode_local, ceiling_locked, confirmation_required, connection_unknown.
   // connection_unknown for a NARROW: the broker has no such connection (06 Change proposals, Deleted on the host). It comes
   // with record_revision and never for another reason, so the gateway stops asking for the disabling until a later record.
   string code = 3;

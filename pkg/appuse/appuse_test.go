@@ -158,6 +158,34 @@ func TestConsent(t *testing.T) {
 	}
 }
 
+// A withdrawal counts wherever it stands in the list, and beside whatever else the list says.
+func TestWithdrawalCountsInAnyOrder(t *testing.T) {
+	live, gone := Entry{Consumer: Consumer{Kind: Workspace}}, Entry{Consumer: Consumer{Kind: Workspace}, Withdrawn: true}
+	for _, entries := range [][]Entry{{live, gone}, {gone, live}, {gone}} {
+		for _, mode := range []Mode{Hosted, Standalone} {
+			for _, who := range []Consumer{kelso, programs, nobody} {
+				if got := Decide(Credential{Pasted: true, Entries: entries}, who, Use{Free: true}, host(), mode); got != NotAuthorizedForConsumer {
+					t.Errorf("%+v, %+v, %s: %q", entries, who, mode, got)
+				}
+			}
+		}
+	}
+}
+
+// Whoever enters a token agrees to all that it can do, so the workspace's entry isn't measured by scopes. A product's still is.
+func TestPastedTokenKeepsToNoScopes(t *testing.T) {
+	c := Credential{Pasted: true, Scopes: []string{"repo"}, Entries: []Entry{{Consumer: Consumer{Kind: Workspace}}}}
+	for _, who := range []Consumer{kelso, programs, notes, nobody} {
+		if got := Decide(c, who, Use{Free: true}, host(), Hosted); got != Permitted {
+			t.Errorf("%+v: %q", who, got)
+		}
+	}
+	c.Entries = append(c.Entries, Entry{Consumer: planner, Scopes: []string{}})
+	if got := Decide(c, planner, Use{Free: true}, host(), Hosted); got != NotAuthorizedForConsumer {
+		t.Errorf("a product's entry: %q", got)
+	}
+}
+
 // An owner who states whose the app is agrees to nothing for anybody: a credential that a person gave to one product stays that
 // product's.
 func TestAStatementIsNoConsent(t *testing.T) {

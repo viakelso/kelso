@@ -162,12 +162,13 @@ func (h *Hub) issuePool(ctx context.Context, p peer, identityPub ed25519.PublicK
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("csr"))
 	}
 	var expired *time.Time
-	if p.late {
+	if p.late && !h.askedLately(p) {
 		expired = &p.cert.NotAfter
 	}
 	if err := h.cfg.Pools.CertificateIssued(ctx, p.wsp, p.brk, notAfter, expired, h.cfg.Clock.Now()); err != nil {
 		return nil, errStore
 	}
+	h.asked(p)
 	return der, nil
 }
 
