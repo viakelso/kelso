@@ -174,6 +174,7 @@ type TokenResult struct {
 	Scope           string
 	IssuedTokenType string // token exchange only
 	Session         SessionID
+	AccessEnds      time.Time // when the access ends if nothing more happens; zero for never
 	DPoPNonce       string
 }
 
@@ -348,7 +349,7 @@ type TokenFamily struct {
 	ClientID    string      `json:"client_id,omitempty"`
 	DPoP        bool        `json:"dpop"`
 	CreatedAt   time.Time   `json:"created_at"`
-	ExpiresAt   time.Time   `json:"expires_at"`
+	ExpiresAt   time.Time   `json:"expires_at,omitzero"` // zero: never
 	RevokedAt   *time.Time  `json:"revoked_at,omitempty"`
 }
 

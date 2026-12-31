@@ -6277,6 +6277,8 @@ components:
         - upstream_auth_failed
         - confirmation_stale
         - step_up_denied
+        - authorization_inactive
+        - authorization_expired
         - change_set_stale
         - change_set_not_allowed
         - invite_invalid
@@ -6456,8 +6458,9 @@ components:
           allOf: [{ $ref: "#/components/schemas/ErrorCode" }]
           description: >-
             The cause, when it has a stable code of its own beside the standard error (user_disabled; session_ended with
-            invalid_grant, when the work session is over and doesn't go on; and for a managing app every cause of 37
-            Refusals). Only a client that has proven who it is gets it.
+            invalid_grant, when the work session is over and doesn't go on; authorization_inactive and
+            authorization_expired with invalid_grant, when the access ended without use or at the end chosen for it, and a
+            person has to give it again; and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it.
         detail: { type: string, description: "With code, as in Problem.detail: for assertion_invalid the claim, for ceiling_denied the scope." }
         can_pass:
           type: boolean
@@ -6615,6 +6618,10 @@ components:
         scope: { type: string }
         issued_token_type: { type: string }
         kelso_session: { type: string }
+        authorization_expires_at:
+          $ref: "#/components/schemas/Time"
+          description: >-
+            When the access ends if nothing more happens. Use moves it, a renewal doesn't. Absent when it never ends.
         history: { $ref: "#/components/schemas/HistoryId", description: "Only to a managing app: the history the answer was read from." }
     DeviceAuthorization:
       type: object
@@ -6841,6 +6848,11 @@ components:
           description: >-
             A web session's absolute expiry, or when a top-level session (kelso login --admin) ends, the length chosen
             at its consent; absent for other tokens.
+        authorization_expires_at:
+          $ref: "#/components/schemas/Time"
+          description: >-
+            When the access that the token belongs to ends if nothing more happens. Use moves it; a renewal and this
+            request don't. Absent when it never ends, and for a web session.
         session_idle_timeout:
           type: integer
           minimum: 1
@@ -6920,7 +6932,7 @@ components:
 
     TokenFamily:
       type: object
-      required: [id, principal, level, scopes, created_at, expires_at]
+      required: [id, principal, level, scopes, created_at]
       properties:
         id: { type: string }
         principal: { type: string }
@@ -6936,7 +6948,9 @@ components:
         client_id: { type: string }
         dpop: { type: boolean }
         created_at: { $ref: "#/components/schemas/Time" }
-        expires_at: { $ref: "#/components/schemas/Time" }
+        expires_at:
+          $ref: "#/components/schemas/Time"
+          description: When it ends if nobody uses or renews it. Left out if it never ends.
         revoked_at: { $ref: "#/components/schemas/Time" }
     TokenFamilyPage:
       allOf:

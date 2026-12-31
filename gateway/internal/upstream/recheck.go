@@ -215,7 +215,7 @@ func (s *Service) clockOffset(ctx context.Context) (time.Duration, error) {
 	var db time.Time
 	if err := s.tx(ctx, func(q *store.Queries) error {
 		var err error
-		db, err = q.UpstreamClock(ctx, s.wsp())
+		db, err = q.DatabaseClock(ctx, s.wsp())
 		return err
 	}); err != nil {
 		return 0, internal("read the database clock", err)

@@ -51,7 +51,7 @@ func (s *Server) auditRefusal(r *http.Request, p *core.Principal, err error) {
 	code := kelso.CodeOf(err)
 	kind := core.AuditRefusal
 	switch code {
-	case "unauthenticated", "invalid_dpop", "step_up_required":
+	case "unauthenticated", "invalid_dpop", "step_up_required", "authorization_inactive", "authorization_expired":
 		kind = core.AuditAuth
 	}
 	f := map[string]any{"refusal": map[string]any{"code": string(code), "step": "authenticate"}, "method": r.Method}

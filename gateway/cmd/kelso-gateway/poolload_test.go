@@ -81,7 +81,7 @@ func TestParallelEventReadsLeaveSignInWorking(t *testing.T) {
 			client := "cli"
 			_, err := q.InsertTokenFamily(ctx, store.InsertTokenFamilyParams{WorkspaceID: string(wsp), ID: fam, PrincipalID: user,
 				RootPrincipalID: &user, Level: "standard", Scopes: p.Scopes, Constraints: []byte(`{}`), Wsid: &ws,
-				ClientID: &client, ExpiresAt: now.Add(time.Hour)})
+				ClientID: &client})
 			return err
 		}); err != nil {
 			t.Fatal(err)

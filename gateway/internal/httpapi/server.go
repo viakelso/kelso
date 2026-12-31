@@ -616,7 +616,7 @@ func (s *Server) authenticate(ctx context.Context, r *http.Request) (core.Princi
 	p, err := s.verifyCaller(ctx, r)
 	if len(r.Header.Values("Authorization")) > 0 {
 		ri := info(ctx)
-		if ri.tokenRefused = kelso.CodeOf(err) == problem.Unauthenticated; err == nil {
+		if ri.tokenRefused = problem.TokenRefused(kelso.CodeOf(err)); err == nil {
 			ri.byToken = &p
 		}
 	}
