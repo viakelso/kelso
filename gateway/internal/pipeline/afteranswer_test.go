@@ -222,6 +222,9 @@ func TestResultAnotherSessionCannotTake(t *testing.T) {
 				if d.Op == nil || d.Op.ID != op {
 					return allowAll(d, dc) // the write's own lookup
 				}
+				if dc.Approved {
+					return core.Decision{Outcome: core.OutcomeAllow}
+				}
 				return core.Decision{Outcome: core.OutcomeAsk, Rules: []string{"ask"}}
 			}
 			w.router.Func = tc.answer

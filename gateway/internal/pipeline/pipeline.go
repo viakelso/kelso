@@ -216,7 +216,11 @@ func New(cfg Config) (*Pipeline, error) {
 	if cfg.Results != nil && cfg.Taints != nil {
 		cfg.Results.taints = cfg.Taints // a result read in another work session taints it (Results.Look)
 	}
-	return &Pipeline{cfg: cfg}, nil
+	p := &Pipeline{cfg: cfg}
+	if cfg.Results != nil {
+		cfg.Results.may = p.mayHave
+	}
+	return p, nil
 }
 
 // CallRequest is one op call as the API received it.
@@ -293,6 +297,8 @@ type run struct {
 	renewal     *Renewal                                                          // a renewal the keeper runs (keep.go)
 	joint       *Ending                                                           // what ends with the call (CallRequest.Ending, ExecuteApproved)
 	stopped     atomic.Pointer[kelso.Error]                                       // why the next request of the running call wasn't signed (judged)
+	shown       []core.OpRef                                                      // the reads that filled the answer (leaveOut)
+	hidErrors   bool                                                              // the answer left out errors that the service reported
 	forCall     bool                                                              // a tool listing that a tool call makes for itself (mcp.go currentTool)
 	released    string                                                            // the reason a renewal released its item (keep.go recordKeeps)
 	ending      bool                                                              // renewal is ended instead of renewed (keep.go End)
@@ -945,6 +951,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		return CallResponse{}, r.failAfterAnswer(ctx, err, res)
 	}
 	if left != nil {
+		r.hidErrors = left.failed
 		left.mark(&scr)
 	}
 	res.File = auditedFile(res.File, shownDigest(scr.Output))
