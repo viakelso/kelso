@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -97,6 +98,9 @@ func nonEmpty(s string) *string {
 // writeError writes err as a problem. Internal causes go to the log, never to the client.
 func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	p := problemOf(err)
+	if p.ReachedService == nil {
+		p.ReachedService = (*gen.ProblemReachedService)(nonEmpty(string(callReached(r))))
+	}
 	if p.Code == gen.ErrorCode(problem.Internal) {
 		s.cfg.Log.ErrorContext(r.Context(), "internal error", "method", r.Method, "path", r.URL.Path, "err", err)
 	}
@@ -131,6 +135,41 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	w.WriteHeader(p.Status)
 	_ = json.NewEncoder(w).Encode(p)
+}
+
+// callReached is what a problem that doesn't say it itself may claim about the service, "" for a request that isn't a
+// call. A call that was refused before the pipeline got it sent nothing. With an Idempotency-Key that isn't said: an
+// earlier request with the key may have been sent, and the caller reads the answer as being about both.
+func callReached(r *http.Request) kelso.Reached {
+	if !callRoute(r) {
+		return ""
+	}
+	if info(r.Context()).handed {
+		return kelso.ReachedUnknown
+	}
+	if len(r.Header.Values("Idempotency-Key")) > 0 {
+		return ""
+	}
+	return kelso.ReachedNo
+}
+
+// callRoute reports whether r asks for a call to a service: callOp, callOpAny, callHTTP, callGraphQL or callMCPTool. It
+// goes by the path, because a request can be refused before it is routed.
+func callRoute(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	switch s := strings.Split(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/"); {
+	case s[0] != "v1":
+		return false
+	case len(s) == 3:
+		return s[1] == "ops"
+	case len(s) == 4:
+		return s[1] == "connections" && (s[3] == "http" || s[3] == "graphql" || s[3] == "mcp")
+	case len(s) == 5:
+		return s[1] == "connections" && s[3] == "ops"
+	}
+	return false
 }
 
 // tokenAnswerTimeout bounds how long a 401 waits to learn whether an admitted token still stands.

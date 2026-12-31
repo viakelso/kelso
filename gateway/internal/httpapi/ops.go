@@ -79,6 +79,7 @@ func (s *Server) CallOp(ctx context.Context, req gen.CallOpRequestObject) (gen.C
 	}
 	dry := req.Params.KelsoDryRun != nil && *req.Params.KelsoDryRun
 	call := func(end *pipeline.Ending) (gen.CallOpResponseObject, error) {
+		info(ctx).handed = true
 		resp, err := s.cfg.Pipeline.Call(ctx, pipeline.CallRequest{Principal: p, Connection: string(req.Connection),
 			Op: req.Op, Input: input, DryRun: dry, Ending: end})
 		if err != nil {

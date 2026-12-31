@@ -1696,8 +1696,9 @@ entered again is a new entry.
   answered as the act it was. The broker gives no number where it would refuse the entry anyway.
 - **Nobody's number ends because somebody else asks for one.** A slot has four open numbers, and a fifth ends its own
   oldest. The broker keeps 16,384 in all and gives none beyond that (`rate_limited`). One person gets 1,024 in ten
-  minutes from the gateway, over all connections, sessions and agents, and is then told to try again later, so one
-  person can't use up what the others need.
+  minutes from the gateway, over all connections, sessions and agents, and is then told to try again later, so that one
+  person doesn't use up what the others need. Each gateway counts this for itself and in memory: several gateways give a
+  person that many each, and a restart begins the count anew. The broker's own limit holds in any case.
 - **The digest of an entry goes after 24 hours,** or when the slot has got many newer ones. The number refuses the entry
   from then on, also as the same change.
 - **The person never reads about numbers.** The page and the CLI fetch one when the credential is typed, just before
