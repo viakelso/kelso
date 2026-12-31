@@ -11,6 +11,7 @@ import (
 	"viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/google"
+	"viakelso.com/kelso/connectors/kit"
 	mailc "viakelso.com/kelso/connectors/mail"
 	"viakelso.com/kelso/connectors/slack"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -182,6 +183,36 @@ func TestALostWriteStaysUnknown(t *testing.T) {
 					t.Fatalf("answer lost %v: %v, broken off %v", lost, err, res.BrokenOff)
 				}
 			})
+		}
+	}
+}
+
+// The same when what the stop refuses is a further request of the run itself, and op code passed over the first.
+func TestALostWriteAndARefusedRequest(t *testing.T) {
+	for _, lost := range []bool{true, false} {
+		c := loopConnector()
+		c.Ops[1] = kit.Op[loopIn, loopOut]{ID: "loop.thing.touch", Version: 1, Title: "Touch things", Summary: "Touch {n}",
+			Preview: func(_ kit.Ctx, _ loopIn) (kit.Preview, error) { return kit.Preview{Text: "t"}, nil },
+			Run: func(ctx kit.Ctx, _ loopIn) (loopOut, error) {
+				_ = ctx.Do(ctx.Request("POST", "/things/{id}", kit.Path("1")), &struct{}{})
+				return loopOut{}, ctx.Do(ctx.Request("POST", "/things/{id}", kit.Path("2")), &struct{}{})
+			}}
+		e := newCapEnv(t, c, loopManifest(), func(string, string) string { return `{}` })
+		if answer := e.router.Func; lost {
+			e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+				_, _ = answer(req)
+				return core.ExecResult{}, context.DeadlineExceeded
+			}
+		}
+		refusing = &refusal{after: 1, err: kelso.New(problem.AppStopped, "")}
+		t.Cleanup(func() { refusing = nil })
+		_, err := e.run(t, "loop.thing.touch", `{"n":2}`, core.OutcomeAllow)
+		want := problem.AppStopped
+		if lost {
+			want = problem.UnknownOutcome
+		}
+		if kelso.CodeOf(err) != want || e.sent() != 1 {
+			t.Errorf("answer lost %v: %v, %d sent; want %s", lost, err, e.sent(), want)
 		}
 	}
 }

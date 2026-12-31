@@ -75,7 +75,7 @@ type Items interface {
 	// End marks these connections as ending and their items as ones to end: Due no longer returns them. One a renewal may
 	// have in its hands, whose claim ends by lease, keeps that claim.
 	End(ctx context.Context, wsp core.WorkspaceID, cons []core.ConnectionID, now, lease time.Time) error
-	// EndWaits starts the time to end a connection's items anew: its broker is away.
+	// EndWaits starts the time to end a connection's items anew: its broker is away, or the workspace may not be used.
 	EndWaits(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID, now time.Time) error
 	// Ending are the connections that end and still have items: to end, marked or not, or given up and to be told of.
 	Ending(ctx context.Context, wsp core.WorkspaceID) ([]core.ConnectionID, error)

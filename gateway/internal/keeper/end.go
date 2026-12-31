@@ -233,7 +233,8 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 				continue // sent or deleted at the service already; the pipeline dropped it
 			default:
 				code, again, every := endFailure(err, run.Err() != nil)
-				overdue := it.EndingSince != nil && now.Sub(*it.EndingSince) >= endWithin && it.Attempts+1 >= endTries
+				resting := liveRefusal(err)
+				overdue := !resting && it.EndingSince != nil && now.Sub(*it.EndingSince) >= endWithin && it.Attempts+1 >= endTries
 				if every {
 					halted[it.ConnectionID] = halt{code: code, final: !again || overdue}
 				}
@@ -244,6 +245,9 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 				left.Code = code
 				if err := k.cfg.Items.Failed(ctx, wsp, it, code, now.Add(retryMin), nil); err != nil {
 					k.cfg.Log.Error("keeper: recording a failed ending", "item", it.Item, "err", err.Error())
+				}
+				if resting { // the service wasn't asked, so none of the time to end them has passed
+					waits(con)
 				}
 			}
 		}
@@ -312,6 +316,22 @@ func leftCode(lastError string) string {
 	return lastError
 }
 
+// liveRefusal reports that the live check refused the ending, or couldn't be made: it waits until the workspace may be used
+// again, and that says nothing about the service.
+func liveRefusal(err error) bool {
+	var ke *kelso.Error
+	if !errors.As(err, &ke) {
+		return false
+	}
+	switch ke.Code {
+	case problem.AppStopped, problem.WorkspaceSuspended, problem.WorkspaceDeleting, problem.CheckUnavailable:
+		return true
+	case problem.Conflict:
+		return ke.Detail == core.StoppedSince
+	}
+	return false
+}
+
 // endFailure judges a failed ending: its code for people, whether trying again can help (the broker is away, the
 // service is busy or down), and whether every other item of the connection would fail the same way now.
 func endFailure(err error, timedOut bool) (code string, again, every bool) {
@@ -330,13 +350,10 @@ func endFailure(err error, timedOut bool) (code string, again, every bool) {
 				grant.RefusalCredentialMoved, grant.RefusalCeilingDenied}, ke.Refusal)
 		}
 	}
+	if liveRefusal(err) {
+		return string(c), true, true
+	}
 	switch c {
-	case problem.AppStopped, problem.WorkspaceSuspended, problem.WorkspaceDeleting, problem.CheckUnavailable:
-		return string(c), true, true // it waits until the workspace may be used again
-	case problem.Conflict:
-		if ke != nil && ke.Detail == core.StoppedSince {
-			return string(c), true, true
-		}
 	case problem.BrokerUnavailable, problem.BrokerStoreUnavailable, problem.RateLimited, problem.LimitExceeded:
 		return string(c), true, true
 	case problem.Transient, problem.UpstreamError, problem.UnknownOutcome, problem.Internal:

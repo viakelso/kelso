@@ -120,10 +120,10 @@ subscription then gets a gap.
 
 `kelso-gateway admin managing-apps stop --app <app>` ends all of an app's access from the next check on. **The boundary is
 the check before a signature:** a check that begins after the stop refuses. A signature whose check had begun when the stop
-took effect counts as made before it. Such a grant may still run until it ends, at most 60 seconds after the stop, also when
-the broker holds it back for a rate limit: its end is set before the check begins, so a gateway that pauses between the check
-and the signature doesn't make it last longer. A request already sent to a service can't be recalled; it
-finishes and its outcome is recorded.
+took effect counts as made before it. Such a grant may still run until it ends, at most 60 seconds after the stop and 30 more
+that the broker allows for clocks that differ, also when the broker holds it back for a rate limit. Its end is set before the
+check begins, so a gateway that pauses between the check and the signature doesn't make it last longer. A request already
+sent to a service can't be recalled; it finishes and its outcome is recorded.
 
 **A stop has a number,** which only grows. It is raised in the transaction of the stop, and a start leaves it. What waits
 or goes on by itself (an approval and its call, a watch, a source, an event stream, a transfer) carries the number under

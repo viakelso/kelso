@@ -228,14 +228,65 @@ func TestOldWatchesProposeNoSource(t *testing.T) {
 	}
 }
 
-// A live check that can't be made while a watch is evaluated says nothing about the policy: the watch stays, and is evaluated
-// again.
+// A live check that refuses while a watch is evaluated, or can't be made, says nothing about the policy: the watch stays, and
+// is evaluated again.
 func TestUnavailableCheckIsNoRefusalOfAWatch(t *testing.T) {
-	for code, internal := range map[problem.Code]bool{problem.CheckUnavailable: true, problem.Internal: true,
-		problem.AppStopped: false, problem.NotFound: false} {
-		if err := internalOnly(kelso.New(code, "")); (err != nil) != internal {
+	for code, kept := range map[problem.Code]bool{problem.CheckUnavailable: true, problem.Internal: true, problem.AppStopped: true,
+		problem.WorkspaceSuspended: true, problem.WorkspaceDeleting: true, problem.NotFound: false, problem.Conflict: false} {
+		if err := internalOnly(kelso.New(code, "")); (err != nil) != kept {
 			t.Errorf("%s: %v", code, err)
 		}
+	}
+	if internalOnly(kelso.New(problem.Conflict, core.StoppedSince)) == nil || internalOnly(errors.New("fault")) == nil {
+		t.Error("a stop and a start, or a fault, count as the policy's refusal")
+	}
+}
+
+// A new policy doesn't take up a watch that something else keeps paused, not even for one round.
+func TestAPolicyTakesUpOnlyWhatNothingElsePauses(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	w.activate(1)
+	w.denyUnder()
+	wt := w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")
+	w.denyUnder(w.activate(2))
+	w.round()
+	if st, why := w.status(p, wt.ID); st != core.WatchPaused || why != core.PausePolicy {
+		t.Fatalf("%s %s", st, why)
+	}
+	w.q(func(q *store.Queries) error {
+		return q.ConnectionSetStatus(w.ctx, "disabled", w.clock.Now(), string(w.wsp), string(w.con))
+	})
+	w.denyUnder()
+	w.activate(3)
+	w.round()
+	if st, why := w.status(p, wt.ID); st != core.WatchPaused || why != core.PauseConnection {
+		t.Fatalf("after one round: %s %s", st, why)
+	}
+}
+
+// A watch resumed after Enforce found it, and before it is locked, stays.
+func TestAWatchResumedWhileOldOnesArePaused(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	wt := w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")
+	w.stops++
+	now := p
+	now.ManagedEpoch = w.stops
+	tx, asked := w.watches.cfg.Tx, 0
+	w.watches.cfg.Tx = func(ctx context.Context, wsp core.WorkspaceID, f func(*store.Queries) error) error {
+		if asked++; asked == 2 { // the first found it, this one would pause it
+			if _, err := w.watches.Resume(w.ctx, now, wt.ID); err != nil {
+				t.Error(err)
+			}
+		}
+		return tx(ctx, wsp, f)
+	}
+	if n, err := w.watches.Enforce(w.ctx, w.wsp); err != nil || n != 0 || asked < 3 {
+		t.Fatalf("%d paused in %d steps, %v", n, asked, err)
+	}
+	if st, why := w.status(now, wt.ID); st != core.WatchActive {
+		t.Fatalf("%s %s", st, why)
 	}
 }
 

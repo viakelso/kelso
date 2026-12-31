@@ -231,12 +231,22 @@ func (s *Watches) allowedFor(ctx context.Context, p core.Principal, r store.Watc
 	return pl.decision.Outcome == core.OutcomeAllow, pl, nil
 }
 
-// internalOnly keeps internal errors, and a live check that couldn't be made, and drops the others (a refusal of the evaluation).
+// internalOnly keeps internal errors and drops a refusal of the evaluation. A refusal of the live check, also one that couldn't
+// be made, says nothing about the policy and is kept too: the next round asks again, or finds the stop (Enforce).
 func internalOnly(err error) error {
-	if c := kelso.CodeOf(err); c != "" && c != problem.Internal && c != problem.CheckUnavailable {
-		return nil
+	var ke *kelso.Error
+	if !errors.As(err, &ke) {
+		return err
 	}
-	return err
+	switch ke.Code {
+	case problem.Internal, problem.CheckUnavailable, problem.AppStopped, problem.WorkspaceSuspended, problem.WorkspaceDeleting:
+		return err
+	case problem.Conflict:
+		if ke.Detail == core.StoppedSince {
+			return err
+		}
+	}
+	return nil
 }
 
 // Enforce pauses what the owner's standing no longer allows, outside policy: watches on a disabled or removed
@@ -315,10 +325,10 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 }
 
 // Round keeps one workspace's watches in line: it runs Enforce, and evaluates every watch whose stored policy version
-// isn't the active one. Enforce comes first: for a watch from before a stop the evaluation would blame the policy. It
-// returns how long until a watch whose evaluation failed is tried again, 0 when none waits. Policy activations, token
-// revocations, membership and connection changes don't call the watch service: the gateway's background work runs Round
-// within EnforceInterval of each.
+// isn't the active one. Enforce comes first, because for a watch from before a stop the evaluation would blame the policy, and
+// again after it, because a policy may have taken up a watch that something else keeps paused. It returns how long until a
+// watch whose evaluation failed is tried again, 0 when none waits. Policy activations, token revocations, membership and
+// connection changes don't call the watch service: the gateway's background work runs Round within EnforceInterval of each.
 func (s *Watches) Round(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
 	_, eerr := s.Enforce(ctx, wsp)
 	hash, err := s.activeHash(ctx, wsp)
@@ -326,5 +336,6 @@ func (s *Watches) Round(ctx context.Context, wsp core.WorkspaceID) (time.Duratio
 		return 0, errors.Join(eerr, err)
 	}
 	_, wait, err := s.reevaluate(ctx, wsp, hash)
-	return wait, errors.Join(eerr, err)
+	_, again := s.Enforce(ctx, wsp)
+	return wait, errors.Join(eerr, err, again)
 }

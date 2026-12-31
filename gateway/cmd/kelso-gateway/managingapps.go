@@ -32,7 +32,7 @@ const managingAppsUsage = `usage: kelso-gateway admin managing-apps <command> [f
   show        show one with its ceiling and keys (--app)
   change      change its ceiling (--app and the flags to change; a list replaces the list)
   stop        end all of its access from the next check on (--app). A call signed just before may still run until its
-              grant ends, at most 60 seconds; its outcome is recorded. Drafts scheduled at a service are kept: kelso
+              grant ends, at most 90 seconds; its outcome is recorded. Drafts scheduled at a service are kept: kelso
               goes on moving them on, and says how many there are.
   start       let it act again (--app). Its tokens work again; what waited when it was stopped doesn't run.
   add-key     add a public key to a set (--app, --set manage|act, --jwks-file); a set holds two during a rotation

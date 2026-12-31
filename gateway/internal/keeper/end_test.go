@@ -217,6 +217,41 @@ func TestAStopWhileItemsAreEnded(t *testing.T) {
 			}
 		})
 	}
+	// The tries at the service are used up, and the last one only meets the stop: that wasn't a try. After the start the item is
+	// ended, or the service has its full time again.
+	const q1 = "con_a/slack.draft.renew/Q1"
+	spent := func(fail error) *endWorld {
+		w := newEndWorld(t, "Q1")
+		since := w.clk.Now().Add(-20 * time.Minute)
+		w.s.ending = []core.ConnectionID{"con_a"}
+		w.s.rows[q1].EndingSince, w.s.rows[q1].Attempts, w.s.rows[q1].NextTry = &since, 2, w.clk.Now()
+		w.fail["Q1"] = fail
+		w.sweep(t)
+		return w
+	}
+	for _, refusal := range []*kelso.Error{kelso.New(problem.AppStopped, ""), kelso.New(problem.WorkspaceSuspended, "by_app"),
+		kelso.New(problem.WorkspaceDeleting, "by_app"), kelso.New(problem.Conflict, core.StoppedSince), core.CheckUnavailable(nil)} {
+		for _, down := range []bool{false, true} {
+			w := spent(refusal)
+			if r := w.s.rows[q1]; r == nil || r.LeftCode != nil || len(w.finished) != 0 || len(w.n.got) != 0 {
+				t.Errorf("%v: given up: %+v, broker told %v, notices %v", refusal, r, w.finished, w.n.got)
+				continue
+			}
+			delete(w.fail, "Q1")
+			if down {
+				w.fail["Q1"] = kelso.New(problem.Transient, "")
+			}
+			w.clk.Advance(time.Minute)
+			w.sweep(t)
+			if r := w.s.rows[q1]; (r != nil) != down {
+				t.Errorf("%v, after the start, service down %v: %+v", refusal, down, r)
+			}
+		}
+	}
+	// The service itself had its time.
+	if w := spent(kelso.New(problem.Transient, "")); len(w.s.rows) != 0 || !slices.Equal(w.n.got, []string{"usr_owner: Q1 left transient"}) {
+		t.Errorf("not given up: %v, notices %v", w.s.rows, w.n.got)
+	}
 	// The service's own conflict is about the one item, and it is named at once.
 	w := newEndWorld(t, "Q1")
 	w.fail["Q1"] = kelso.New(problem.Conflict, "")
