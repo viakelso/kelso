@@ -125,7 +125,7 @@ func (s *Queue) deliver(ctx context.Context, p core.Principal, sess core.Session
 			ask.sources = ask.sources[:1]
 		}
 		for _, src := range ask.sources {
-			ok, err := s.cfg.Delivery.Deliverable(ctx, p, src)
+			ok, err := s.cfg.Delivery.Deliverable(ctx, p, id, src)
 			may[src] = verdict{ok: ok, err: err}
 		}
 	}
@@ -160,8 +160,9 @@ func (*undecided) Error() string { return "events: delivery policy not asked yet
 func (s *Queue) deliverTx(ctx context.Context, p core.Principal, id core.SubscriptionID, from readFrom, limit int,
 	epoch int64, may verdicts) (items []item, more bool, raise core.Taint, err error) {
 	wsp := p.Workspace
+	another := false // than before read it, and could take its watches
 	err = s.tx(ctx, wsp, func(q *store.Queries) error {
-		items, more, raise = nil, false, core.TaintNone
+		items, more, raise, another = nil, false, core.TaintNone, false
 		rows, err := q.SubGetForUpdate(ctx, string(wsp), string(id))
 		if err != nil {
 			return err
@@ -199,10 +200,16 @@ func (s *Queue) deliverTx(ctx context.Context, p core.Principal, id core.Subscri
 		if !from.begun.IsZero() && s.outdated(from.begun) {
 			return errOutdated
 		}
+		if another = p.Family != "" && (r.ReadBy == nil || *r.ReadBy != string(p.Family)) && mayOwn(p) == nil; another {
+			return q.SubSetReadBy(ctx, string(p.Family), string(wsp), string(id))
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, false, core.TaintNone, err
+	}
+	if another && s.cfg.Reader != nil {
+		s.cfg.Reader(wsp)
 	}
 	return items, more, raise, nil
 }

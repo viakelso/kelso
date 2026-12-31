@@ -94,6 +94,9 @@ UPDATE subscriptions SET next_position = next_position + @n::bigint
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING (next_position - @n::bigint)::bigint AS first;
 
+-- name: SubSetReadBy :exec
+UPDATE subscriptions SET read_by = @family::text WHERE workspace_id = @workspace_id AND id = @id;
+
 -- name: SubSetAcked :exec
 -- The caller checked @pos <= delivered_through under the row lock.
 UPDATE subscriptions SET acked_through = GREATEST(acked_through, @pos::bigint)

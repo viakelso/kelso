@@ -664,7 +664,7 @@ func (q *Queries) SubDeleteIDs(ctx context.Context, workspaceID string, ids []st
 }
 
 const subGet = `-- name: SubGet :many
-SELECT s.workspace_id, s.id, s.name, s.root_principal_id, s.client, s.reader_session_id, s.content, s.system_types, s.ttl_s, s.key_wdek, s.key_kref, s.next_position, s.delivered_through, s.acked_through, s.stream_epoch, s.created_at, s.app,
+SELECT s.workspace_id, s.id, s.name, s.root_principal_id, s.client, s.reader_session_id, s.content, s.system_types, s.ttl_s, s.key_wdek, s.key_kref, s.next_position, s.delivered_through, s.acked_through, s.stream_epoch, s.created_at, s.app, s.read_by,
   (SELECT count(*) FROM watches w WHERE w.workspace_id = s.workspace_id AND w.subscription_id = s.id)::integer AS watches,
   (SELECT count(*) FROM event_queue q WHERE q.workspace_id = s.workspace_id AND q.subscription_id = s.id)::integer AS unacked,
   (SELECT count(*) FROM event_dead_letters d
@@ -707,6 +707,7 @@ func (q *Queries) SubGet(ctx context.Context, workspaceID string, iD string) ([]
 			&i.Subscription.StreamEpoch,
 			&i.Subscription.CreatedAt,
 			&i.Subscription.App,
+			&i.Subscription.ReadBy,
 			&i.Watches,
 			&i.Unacked,
 			&i.DeadLetters,
@@ -722,7 +723,7 @@ func (q *Queries) SubGet(ctx context.Context, workspaceID string, iD string) ([]
 }
 
 const subGetForUpdate = `-- name: SubGetForUpdate :many
-SELECT workspace_id, id, name, root_principal_id, client, reader_session_id, content, system_types, ttl_s, key_wdek, key_kref, next_position, delivered_through, acked_through, stream_epoch, created_at, app FROM subscriptions WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT workspace_id, id, name, root_principal_id, client, reader_session_id, content, system_types, ttl_s, key_wdek, key_kref, next_position, delivered_through, acked_through, stream_epoch, created_at, app, read_by FROM subscriptions WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 // Locks the subscription row: enqueues, reads, acks and stream changes of one subscription are serialised.
@@ -753,6 +754,7 @@ func (q *Queries) SubGetForUpdate(ctx context.Context, workspaceID string, iD st
 			&i.StreamEpoch,
 			&i.CreatedAt,
 			&i.App,
+			&i.ReadBy,
 		); err != nil {
 			return nil, err
 		}
@@ -834,7 +836,7 @@ func (q *Queries) SubInsert(ctx context.Context, arg SubInsertParams) error {
 }
 
 const subListOwner = `-- name: SubListOwner :many
-SELECT s.workspace_id, s.id, s.name, s.root_principal_id, s.client, s.reader_session_id, s.content, s.system_types, s.ttl_s, s.key_wdek, s.key_kref, s.next_position, s.delivered_through, s.acked_through, s.stream_epoch, s.created_at, s.app,
+SELECT s.workspace_id, s.id, s.name, s.root_principal_id, s.client, s.reader_session_id, s.content, s.system_types, s.ttl_s, s.key_wdek, s.key_kref, s.next_position, s.delivered_through, s.acked_through, s.stream_epoch, s.created_at, s.app, s.read_by,
   (SELECT count(*) FROM watches w WHERE w.workspace_id = s.workspace_id AND w.subscription_id = s.id)::integer AS watches,
   (SELECT count(*) FROM event_queue q WHERE q.workspace_id = s.workspace_id AND q.subscription_id = s.id)::integer AS unacked,
   (SELECT count(*) FROM event_dead_letters d
@@ -894,6 +896,7 @@ func (q *Queries) SubListOwner(ctx context.Context, arg SubListOwnerParams) ([]S
 			&i.Subscription.StreamEpoch,
 			&i.Subscription.CreatedAt,
 			&i.Subscription.App,
+			&i.Subscription.ReadBy,
 			&i.Watches,
 			&i.Unacked,
 			&i.DeadLetters,
@@ -909,7 +912,7 @@ func (q *Queries) SubListOwner(ctx context.Context, arg SubListOwnerParams) ([]S
 }
 
 const subListWorkspace = `-- name: SubListWorkspace :many
-SELECT s.workspace_id, s.id, s.name, s.root_principal_id, s.client, s.reader_session_id, s.content, s.system_types, s.ttl_s, s.key_wdek, s.key_kref, s.next_position, s.delivered_through, s.acked_through, s.stream_epoch, s.created_at, s.app,
+SELECT s.workspace_id, s.id, s.name, s.root_principal_id, s.client, s.reader_session_id, s.content, s.system_types, s.ttl_s, s.key_wdek, s.key_kref, s.next_position, s.delivered_through, s.acked_through, s.stream_epoch, s.created_at, s.app, s.read_by,
   (SELECT count(*) FROM watches w WHERE w.workspace_id = s.workspace_id AND w.subscription_id = s.id)::integer AS watches,
   (SELECT count(*) FROM event_queue q WHERE q.workspace_id = s.workspace_id AND q.subscription_id = s.id)::integer AS unacked,
   (SELECT count(*) FROM event_dead_letters d
@@ -955,6 +958,7 @@ func (q *Queries) SubListWorkspace(ctx context.Context, workspaceID string, afte
 			&i.Subscription.StreamEpoch,
 			&i.Subscription.CreatedAt,
 			&i.Subscription.App,
+			&i.Subscription.ReadBy,
 			&i.Watches,
 			&i.Unacked,
 			&i.DeadLetters,
@@ -1044,6 +1048,15 @@ WHERE workspace_id = $2 AND id = $3
 // The caller checked @pos <= delivered_through under the row lock.
 func (q *Queries) SubSetAcked(ctx context.Context, pos int64, workspaceID string, iD string) error {
 	_, err := q.db.Exec(ctx, subSetAcked, pos, workspaceID, iD)
+	return err
+}
+
+const subSetReadBy = `-- name: SubSetReadBy :exec
+UPDATE subscriptions SET read_by = $1::text WHERE workspace_id = $2 AND id = $3
+`
+
+func (q *Queries) SubSetReadBy(ctx context.Context, family string, workspaceID string, iD string) error {
+	_, err := q.db.Exec(ctx, subSetReadBy, family, workspaceID, iD)
 	return err
 }
 

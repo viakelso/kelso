@@ -1279,6 +1279,7 @@ type Subscription struct {
 	StreamEpoch      int64
 	CreatedAt        time.Time
 	App              string
+	ReadBy           *string
 }
 
 type TaintReaderSession struct {

@@ -61,7 +61,7 @@ type denyPolicy struct {
 	err  error
 }
 
-func (d *denyPolicy) Deliverable(_ context.Context, _ core.Principal, src core.SourceID) (bool, error) {
+func (d *denyPolicy) Deliverable(_ context.Context, _ core.Principal, _ core.SubscriptionID, src core.SourceID) (bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return !d.deny[src], d.err

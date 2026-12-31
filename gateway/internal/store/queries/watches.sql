@@ -106,6 +106,40 @@ WHERE w.workspace_id = @workspace_id AND w.status = 'active' AND coalesce(w.prin
                   AND f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > clock_timestamp()))
 ORDER BY w.id LIMIT 5000;
 
+-- name: WatchesToHandOver :many
+-- Watches whose owner's token family is over (WatchesOfRevokedFamilies) and whose subscription another living one read last:
+-- the active ones, and those that were paused for that.
+SELECT w.id, w.principal, s.read_by::text AS family FROM watches w
+JOIN subscriptions s ON s.workspace_id = w.workspace_id AND s.id = w.subscription_id
+JOIN token_families n ON n.workspace_id = s.workspace_id AND n.id = s.read_by
+JOIN workspaces l ON l.workspace_id = n.workspace_id
+WHERE w.workspace_id = @workspace_id AND (w.status = 'active' OR w.paused_reason = 'revoked')
+  AND coalesce(w.principal->>'family', '') <> '' AND n.revoked_at IS NULL AND kelso_family_end(n, l) > clock_timestamp()
+  AND NOT EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
+                  AND f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > clock_timestamp()))
+ORDER BY w.id LIMIT 5000;
+
+-- name: WatchHandOver :execrows
+-- Gives a watch to another access, unless it changed meanwhile. Without a policy version it is evaluated in the same round, for
+-- its new owner; paused, it waits for that as one paused by policy. One from before a stop isn't taken up.
+UPDATE watches SET principal = @principal, policy_version = NULL, updated_at = @now,
+                   paused_reason = CASE WHEN status = 'paused' THEN 'policy' END
+WHERE workspace_id = @workspace_id AND id = @id AND principal = @was::jsonb AND managed_epoch = @managed_epoch
+  AND (status = 'active' OR paused_reason = 'revoked');
+
+-- name: WatchOwners :many
+-- The owners, each once, whose watches are active or paused by policy.
+SELECT DISTINCT principal FROM watches
+WHERE workspace_id = @workspace_id AND (status = 'active' OR paused_reason = 'policy') AND coalesce(principal->>'family', '') <> '';
+
+-- name: WatchesOfOwner :many
+SELECT id FROM watches WHERE workspace_id = @workspace_id AND status = 'active' AND principal = @principal::jsonb ORDER BY id LIMIT 5000;
+
+-- name: WatchOwnerChanged :exec
+-- What the access of these watches may do has changed: they are evaluated again in this round.
+UPDATE watches SET principal = @principal, policy_version = NULL, updated_at = @now
+WHERE workspace_id = @workspace_id AND principal = @was::jsonb AND (status = 'active' OR paused_reason = 'policy');
+
 -- name: WatchesOfLostStanding :many
 -- Active watches whose owner no longer stands: the root user is gone or not active, or the owner's (live) token
 -- family no longer carries the events:watch scope (narrowed).
@@ -350,9 +384,12 @@ ORDER BY accepted_at DESC LIMIT 1;
 
 -- name: WatchArgsOfSource :many
 -- The connection, kind and JSON arguments of a source, read from any of its watches (a source's watches share one
--- canonical argument set: the source key is its hash), for the delivery-time policy check of the event queue.
-SELECT connection_id, kind, args FROM watches
-WHERE workspace_id = @workspace_id AND source_id = @source_id
+-- canonical argument set: the source key is its hash), for the delivery-time policy check of the event queue; and whether
+-- the policy has paused every watch that a subscription has on it.
+SELECT connection_id, kind, args,
+       coalesce((SELECT bool_and(o.status = 'paused' AND o.paused_reason = 'policy') FROM watches o WHERE o.workspace_id = @workspace_id
+                 AND o.source_id = @source_id AND o.subscription_id = @subscription_id), false)::boolean AS held
+FROM watches WHERE workspace_id = @workspace_id AND source_id = @source_id
 ORDER BY created_at, id LIMIT 1;
 
 -- name: WatchOwnersTop :many

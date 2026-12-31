@@ -52,7 +52,7 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | | `sources` | connection, kind, args hash, chain root, cadence, latency cap, `exp`, status (the gateway's mirror of the broker's source records) | — |
 | | `watch_batches` | source, broker epoch, seq, batch hash, accepted at (dedupe of re-sent batches) | — |
 | | `write_marks` | connection, subject key (SHA-256 over connection, item type and the subject's canonical fields), call, chain root and client, via kind, app, executed_at, expires_at (24 h; swept with batches) — kelso's own writes on watched items, for `actor.via` | — |
-| | `subscriptions` | owning chain (root user and client), reader session, system types, content mode, last delivered position | `data_key_wrapped` (workspace key; destroyed with the subscription) |
+| | `subscriptions` | owning chain (root user and client), reader session, system types, content mode, last delivered position, the token family that read last | `data_key_wrapped` (workspace key; destroyed with the subscription) |
 | | `event_queue` | subscription, position, event id, taint, expires_at, deliveries | `body_enc` (subscription key; deleted at ack or expiry, 3–7 days) |
 | | `read_taints` | chain, reference (event id, item reference or file handle), taint, expires_at (7 days after delivery or read; for `kelso_taint_from` only) | — |
 | | `webhook_endpoints` (R2b) | url, event types, status | `signing_secret` |

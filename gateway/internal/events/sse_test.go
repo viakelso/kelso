@@ -262,7 +262,7 @@ func TestStreamAsksForItsAccessAgain(t *testing.T) {
 // and is reading the queue.
 type endingPolicy struct{ end func() }
 
-func (p endingPolicy) Deliverable(context.Context, core.Principal, core.SourceID) (bool, error) {
+func (p endingPolicy) Deliverable(context.Context, core.Principal, core.SubscriptionID, core.SourceID) (bool, error) {
 	p.end()
 	return true, nil
 }
@@ -399,14 +399,14 @@ type slowPolicy struct {
 	asked, release chan struct{}
 }
 
-func (p *slowPolicy) Deliverable(ctx context.Context, pr core.Principal, src core.SourceID) (bool, error) {
+func (p *slowPolicy) Deliverable(ctx context.Context, pr core.Principal, sub core.SubscriptionID, src core.SourceID) (bool, error) {
 	if src == p.slow {
 		p.once.Do(func() {
 			close(p.asked)
 			<-p.release
 		})
 	}
-	return p.denyPolicy.Deliverable(ctx, pr, src)
+	return p.denyPolicy.Deliverable(ctx, pr, sub, src)
 }
 
 // The policy allowed one source and took long over the next. By then it denies the first: its events don't go out, though
@@ -871,7 +871,7 @@ type lateSource struct {
 	by   time.Duration
 }
 
-func (p *lateSource) Deliverable(ctx context.Context, pr core.Principal, src core.SourceID) (bool, error) {
+func (p *lateSource) Deliverable(ctx context.Context, pr core.Principal, sub core.SubscriptionID, src core.SourceID) (bool, error) {
 	if src == p.late {
 		select {
 		case <-time.After(p.by):
@@ -879,7 +879,7 @@ func (p *lateSource) Deliverable(ctx context.Context, pr core.Principal, src cor
 			return false, ctx.Err()
 		}
 	}
-	return p.denyPolicy.Deliverable(ctx, pr, src)
+	return p.denyPolicy.Deliverable(ctx, pr, sub, src)
 }
 
 // A source whose lookup always takes too long holds up its own events and not those queued before them, also where the

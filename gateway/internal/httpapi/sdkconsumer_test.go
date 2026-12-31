@@ -33,7 +33,7 @@ import (
 
 type allowAll struct{}
 
-func (allowAll) Deliverable(context.Context, core.Principal, core.SourceID) (bool, error) {
+func (allowAll) Deliverable(context.Context, core.Principal, core.SubscriptionID, core.SourceID) (bool, error) {
 	return true, nil
 }
 
