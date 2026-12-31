@@ -348,10 +348,17 @@ func (a *Admin) PutConnectionCredential(ctx context.Context, req gen.PutConnecti
 	return gen.PutConnectionCredential200JSONResponse(metadata(body.Slot, r)), nil
 }
 
-// explainSealed adds to a seal_mismatch refusal what happened and what the person does about it.
+// explainSealed adds to a seal_mismatch or entry_used refusal what happened and what the person does about it.
 func explainSealed(err error) error {
 	var ke *kelso.Error
-	if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != grant.RefusalSealMismatch {
+	if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused {
+		return err
+	}
+	if ke.Refusal == grant.RefusalEntryUsed {
+		return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Err: err, Detail: "The broker got this entry before, so it was " +
+			"not used. Paste the credential again: it can be the same one."}
+	}
+	if ke.Refusal != grant.RefusalSealMismatch {
 		return err
 	}
 	return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Err: err, Detail: "The connection's server or its broker's key " +

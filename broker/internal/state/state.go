@@ -393,6 +393,8 @@ func grantRefusal(err error) string {
 		return grant.RefusalEndpointUnreachable
 	case brokerlocal.CodeSealMismatch:
 		return grant.RefusalSealMismatch
+	case brokerlocal.CodeEntryUsed:
+		return grant.RefusalEntryUsed
 	case brokerlocal.CodeAppSecretLocalOnly, brokerlocal.CodeCeilingLocked:
 		return grant.RefusalLocalOnly
 	case grant.RefusalChangeRequired, grant.RefusalStoreUnavailable, grant.RefusalConnectionUnknown,

@@ -73,6 +73,7 @@ type Consent struct {
 type ConsentState struct {
 	Consent
 	Withdrawn bool
+	Earlier   bool // not one of the credential's own: all it says is that the consumer withdrew
 }
 
 // consentRow is what stays of a consumer's withdrawn consents (dCBOR). A consumer whose consents were never withdrawn has
@@ -176,22 +177,24 @@ func (t *Tx) checkConsents(given uint64) error {
 // noteConsents ends the withdrawal of each consumer that agreed again.
 func (t *Tx) noteConsents(con, slot string, of []Consent) error {
 	for _, e := range of {
-		if e.Generation > t.number(t.s.consentCount()) {
-			return fmt.Errorf("%w: a consent this store didn't give a number", ErrInvalid)
-		}
-		r, ok, err := t.consentRow(con, slot, e.Consumer)
-		if err != nil {
-			return err
-		}
-		if !ok || e.Generation <= r.Newest {
-			continue
-		}
-		r.Newest = e.Generation
-		if err := t.putConsentRow(r); err != nil {
+		if err := t.NoteConsent(con, slot, e.Consumer, e.Generation); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// NoteConsent ends the withdrawal of a consumer that agreed again with consent n, if that one is newer.
+func (t *Tx) NoteConsent(con, slot string, c Consumer, n uint64) error {
+	if n > t.number(t.s.consentCount()) {
+		return fmt.Errorf("%w: a consent this store didn't give a number", ErrInvalid)
+	}
+	r, ok, err := t.consentRow(con, slot, c)
+	if err != nil || !ok || n <= r.Newest {
+		return err
+	}
+	r.Newest = n
+	return t.putConsentRow(r)
 }
 
 // WithdrawConsent withdraws the consumer's consents up to a number, whether the credential that holds them is there or not.
@@ -239,7 +242,7 @@ func (t *Tx) Consents(con, slot string, of []Consent) ([]ConsentState, error) {
 			return nil, err
 		}
 		if r.Newest <= r.Withdrawn && !slices.ContainsFunc(of, func(e Consent) bool { return e.Consumer == r.Consumer }) {
-			out = append(out, ConsentState{Consent: Consent{Consumer: r.Consumer, Generation: r.Withdrawn}, Withdrawn: true})
+			out = append(out, ConsentState{Consent: Consent{Consumer: r.Consumer, Generation: r.Withdrawn}, Withdrawn: true, Earlier: true})
 		}
 	}
 	return out, nil

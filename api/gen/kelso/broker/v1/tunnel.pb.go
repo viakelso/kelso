@@ -3545,7 +3545,7 @@ type ChangeOutcome struct {
 	// Refusal code when status is "refused" (pkg/brokerlocal Code* constants): widening_requires_local,
 	// connection_exists, manifest_unknown, fence_requires_local, approvers_unpinned, confirmation_invalid,
 	// account_mismatch, account_renamed, account_pinned_elsewhere, account_probe_failed, app_secret_local_only, invalid_object,
-	// seal_mismatch, mode_local, ceiling_locked, confirmation_required, connection_unknown.
+	// seal_mismatch, entry_used, mode_local, ceiling_locked, confirmation_required, connection_unknown.
 	// connection_unknown for a NARROW: the broker has no such connection (06 Change proposals, Deleted on the host). It comes
 	// with record_revision and never for another reason, so the gateway stops asking for the disabling until a later record.
 	Code string              `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
