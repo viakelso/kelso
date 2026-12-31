@@ -279,7 +279,7 @@ func TestConnectorsNameTheWorkspacesPermissions(t *testing.T) {
 		return out
 	}
 	wp := list(core.ScopeOpsRead, core.ScopeAdminPersonalConnections).WorkspacePermissions
-	if wp == nil || wp.Shortcut != "trusted-writes" || wp.Outward != gen.PermissionDeny || wp.HighRisk != gen.PermissionAsk || wp.Marked != gen.OwnChoice ||
+	if wp == nil || wp.Shortcut != "trusted-writes" || wp.Outward != gen.PermissionDeny || wp.HighRisk != gen.PermissionAsk || wp.Marked != gen.OwnChoice || wp.Unknown != "deny" || wp.ToolDefinitions != "pinned" ||
 		wp.ConfirmBy == nil || len(*wp.ConfirmBy.Write) != 2 {
 		t.Fatalf("workspace permissions %+v", wp)
 	}

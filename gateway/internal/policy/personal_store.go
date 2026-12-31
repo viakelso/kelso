@@ -29,6 +29,9 @@ type PersonalPolicyView struct {
 	Version    int
 	ETag       string
 	Kept       *KeptView // nil: it follows the workspace
+	// Reach is how far the connection's permissions reach now: the entry's values, the workspace's where it has none, an
+	// admin's own for the connection and what it keeps. Empty without a policy.
+	Reach core.PermissionReach
 }
 
 // KeptView is what a loosening by somebody else left with a personal connection (kept.go): since when, what it keeps, and
@@ -552,10 +555,31 @@ func (s *Store) PersonalPolicy(ctx context.Context, p core.Principal, con core.C
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		v, err = entryView(con, rows)
+		if v, err = entryView(con, rows); err != nil {
+			return err
+		}
+		act, found, err := activeRow(ctx, q, p.Workspace)
+		if err != nil || !found {
+			return err
+		}
+		base, err := s.compiled(act)
+		if err != nil {
+			return err
+		}
+		cons, err := s.personalConnections(ctx, q, p.Workspace)
+		v.Reach = reachOnPersonal(base.doc, cons, con)
 		return err
 	})
 	return v, err
+}
+
+// reachOnPersonal is how far the permissions reach on personal connection con of cons.
+func reachOnPersonal(doc *Document, cons []PersonalConnection, con core.ConnectionID) core.PermissionReach {
+	i := slices.IndexFunc(cons, func(c PersonalConnection) bool { return c.ID == con })
+	if i < 0 {
+		return core.PermissionReach{}
+	}
+	return documentPermissions(mergePersonal(doc, cons[i:i+1])).reach(cons[i].Label)
 }
 
 // errPersonalStepUp is SetPersonalPolicy's signal that the entry widens and the step-up wasn't verified yet.
@@ -815,6 +839,7 @@ func (s *Store) setPersonal(ctx context.Context, p core.Principal, con core.Conn
 		if v, err = entryView(con, []store.ConnectionPolicy{row}); err != nil {
 			return err
 		}
+		v.Reach = reachOnPersonal(base.doc, []PersonalConnection{after}, con)
 		event := audit.EventConnectionPolicyChanged
 		if edit.follow {
 			event = audit.EventConnectionFollowsWorkspace

@@ -663,6 +663,22 @@ func TestPersonalEntryEffective(t *testing.T) {
 	if got := write("mine", e.mine, "personal"); got != core.OutcomeAllow {
 		t.Fatalf("after B's entry: %s", got)
 	}
+	// The word alone says nothing of the reach: what holds is the workspace's, then the entry's, then an admin's cap.
+	reach := func(want core.PermissionReach) {
+		t.Helper()
+		if v, err := e.s.PersonalPolicy(ctx, e.bobP(), e.mine); err != nil || v.Reach != want {
+			t.Fatalf("reach %+v, %v; want %+v", v.Reach, err, want)
+		}
+	}
+	strict, full := shortcutReach(""), shortcutReach(ShortcutFullAccess)
+	reach(strict)
+	v, _, err := e.s.SetPersonalPolicy(ctx, e.bobP(), e.mine, []byte(`{"shortcut": "full-access", "marked": "follow", "unknown": "allow", "tool_definitions": "any"}`), "", stepped(&n))
+	if err != nil || v.Reach != full {
+		t.Fatalf("the answer to the change says %+v, %v", v.Reach, err)
+	}
+	reach(full)
+	e.activate(t, strings.Replace(personalBase, "shortcut: approve-writes", "shortcut: approve-writes, services: { mine: { tool_definitions: pinned } }", 1), false)
+	reach(core.PermissionReach{Marked: MarkedFollow, Unknown: UnknownAllow, ToolDefinitions: ToolDefinitionsPinned})
 	if got := write("team", e.team, "shared"); got != core.OutcomeAsk {
 		t.Fatalf("B's entry reaches no other connection: %s", got)
 	}
