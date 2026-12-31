@@ -335,10 +335,10 @@ func otherHosts(w *world) {
 }
 
 // Only every second answer comes, for several leases: the browser goes on, and the questions whose answer can't count any
-// more don't pile up.
+// more don't pile up. It stays within the time that a gateway lets a session run that no agent has used (10 minutes).
 func halfTheAnswersGetLost(w *world) {
 	s := w.open(w.p)
-	for i := range 6 * maxQuestions {
+	for i := range 4 * maxQuestions {
 		if i%2 == 0 {
 			w.askedAnew() // its answer is held
 			w.until("the answer is held", func() bool {
