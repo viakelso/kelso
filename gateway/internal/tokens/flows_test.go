@@ -552,6 +552,12 @@ func TestTokenAdminVisibility(t *testing.T) {
 	if _, _, err := e.svc.ListFamilies(e.ctx, dp, core.TokenPage{Limit: 1000}); code(err) != problem.InvalidInput {
 		t.Fatalf("limit cap: %v", err)
 	}
+	created := slices.IndexFunc(e.audit.Entries(), func(en core.AuditEntry) bool {
+		return en.Event == "agent.created" && en.Fields["agent"] == string(a.ID)
+	})
+	if f := e.audit.Entries()[created].Fields; f["owner"] != string(e.owner) || f["by"] != string(dp.ID) {
+		t.Errorf("agent.created names the owner %v and %v as who made it", f["owner"], f["by"])
+	}
 	// The second device can't see or revoke the first device's families, nor delete its agents.
 	if err := e.svc.RevokeFamilyAs(e.ctx, dp2, dp.Family); code(err) != problem.NotFound {
 		t.Fatalf("cross-lineage revoke: %v", err)

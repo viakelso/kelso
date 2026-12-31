@@ -15,9 +15,9 @@ WITH linked AS (
   RETURNING k.key
 )
 INSERT INTO call_starts (workspace_id, id, executor, kind, call_id, connection_id, connector, broker_id, approval_id,
-                         session_id, client_id, chain, op, tier, outcome, rules, grants, started_at)
+                         session_id, client_id, access, chain, op, tier, outcome, rules, grants, started_at)
 SELECT w.workspace_id, @id, @executor::text, @kind, @call_id::text, @connection_id, @connector, @broker_id, sqlc.narg(approval_id),
-       sqlc.narg(session_id), sqlc.narg(client_id), @chain::text[], @op, @tier, @outcome, @rules::text[],
+       sqlc.narg(session_id), sqlc.narg(client_id), sqlc.narg(access), @chain::text[], @op, @tier, @outcome, @rules::text[],
        ARRAY[@first_grant::bytea], @now::timestamptz
 FROM workspaces w WHERE w.workspace_id = @workspace_id
   AND CASE WHEN sqlc.narg(key)::text IS NULL OR EXISTS (SELECT 1 FROM linked) THEN kelso_lease_live(@executor::text) ELSE false END;

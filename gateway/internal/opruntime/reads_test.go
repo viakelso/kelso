@@ -399,7 +399,7 @@ func routeOf(op manifest.Op, method, path string) bool {
 	return false
 }
 
-var reader = core.Principal{Workspace: "wsp_t", ID: "usr_a", Kind: "user",
+var reader = core.Principal{Workspace: "wsp_t", ID: "usr_a", Kind: "user", Access: "fam_root",
 	Scopes: []string{core.ScopeOpsRead, core.ScopeOpsWrite}, Chain: core.Chain{IDs: []core.PrincipalID{"usr_a"}}}
 
 func (e *readEnv) resolve(t *testing.T, p core.Principal) (core.OpDef, kit.AnyOp) {
