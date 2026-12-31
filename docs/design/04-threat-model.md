@@ -430,7 +430,7 @@ With "Full access" nobody is asked before an agent opens one ([38](38-browser-se
   fingerprint of the key it is for, so a leaked one is worth nothing; one for another machine needs the code typed by a
   person who read it there. A compromised gateway can let in a worker of its own.
 - **A lease that ran out** ends access to a worker's browser, and frees its profile only when the worker confirms that the
-  browser is gone.
+  browser is gone, or somebody says that the worker doesn't come back.
 - **A start or an end without a clear answer** frees its profile by itself only by a confirmed end or a limit the provider
   itself enforces. If a person releases the profile after the warning, or a provider breaks its own limit, a browser of it
   can run after the profile was given to somebody else. Then two browsers run in one profile until the late one is found and ended, and newer

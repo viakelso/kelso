@@ -95,17 +95,19 @@ are kept apart in every text, each with one sentence about what stays:
   that holds other people's personal profiles names them first.
 - **Delete:** a profile's data is removed from the machine, only on request, with the profiles' names listed.
 
-**Pause and withdraw go in an order:** nothing new starts, the browsers end, the worker confirms that, and only then its
-certificate ends. Whoever doesn't want to wait does it at once. The page then says that what still runs ends with its
+**Pause and withdraw go in an order:** nothing new starts, the browsers end, the worker confirms that, and only then it is
+let in no more; a withdrawal also ends its certificate. Whoever doesn't want to wait does it at once. The page then says that what still runs ends with its
 lease, and names the profiles that stay uncertain until the worker is back.
 
 **"This worker doesn't come back"** is a statement of whoever may manage the worker, with a step-up, and it is final: its
-key is never accepted again, not even to come back. After it nothing can start in its profiles any more, so their records
-may be closed and deleted. The page says that their data may still be on that machine, and that signing out at the
+key is never accepted again, not even to come back. A shared worker that holds other people's personal profiles names them
+first. After it nothing can start in its profiles any more, so their records may be closed and deleted, and the deletion of
+the workspace takes it as the word that their browsers are gone. The page says that their data may still be on that machine, and that signing out at the
 services is the only sure way. It is how a profile gets free whose worker is lost with its disk or its key.
 
 **`kelso browser` on the machine deletes a profile's data without the gateway,** also after a withdrawal, and also for
-volumes of no worker it knows. Through the gateway, a profile is deleted without starting a browser; the contract doesn't
+volumes of no worker it knows. When the gateway says that a worker's key is out for good, setup says so and makes a new
+worker with a new key; the old profiles' data stays until somebody deletes it this way. Through the gateway, a profile is deleted without starting a browser; the contract doesn't
 have that message yet.
 
 A worker that hears that its workspace is gone says so in its log and in `kelso browser status`, with the command that
@@ -277,7 +279,7 @@ The worker brings the profile there and answers with the number it has reached.
 **`none` means that Docker has said that no container of that profile is left.** The worker says `unsure` while it can't
 tell, for example when Docker doesn't answer, and never says `none` from what it only remembers. A missing session never
 means that a browser ended. Only `none`, and a `Reached` of the present number for `Stopped` or with a failure, free a
-profile ([Ending](#ending)).
+profile ([Ending](#ending)), and otherwise only the statement that the worker [doesn't come back](#setting-up).
 
 - Requests carry a rising number on each connection, and the worker ignores a repeated one.
 - Every answer names the request it belongs to. The gateway refuses an answer it didn't ask for, and an answer or event
@@ -387,8 +389,11 @@ again: only then it is certain what the disk has.
 
 - **Only enrolment makes this memory.** A worker that finds it missing, or anything in it missing or damaged, doesn't know
   which sessions have run. It starts nothing, says so, and never begins an empty memory by itself. The way out is a new
-  memory, not a new identity: the worker enrols again with the same key ([The same machine comes back](#enrolment)), and
-  `kelso browser` empties the memory but keeps the key. If the key is lost too, the profiles of that worker are lost to
+  memory, not a new identity: the worker enrols again, proving it with its key ([The same machine comes back](#enrolment)),
+  and `kelso browser` empties the memory but keeps the key as that proof. An enrolment with an empty memory ends every
+  session of the worker's profiles, because the new memory doesn't know which of them have had a browser, and the gateway
+  gives it the number of the last event it has and, for each profile, its number to go on from. Otherwise the new memory
+  would take itself for an old copy. If the key is lost too, the profiles of that worker are lost to
   kelso: their records can only be closed ("doesn't come back") and their data deleted on the machine. A sum over all
   records shows the damage, because bbolt has none for them. bbolt also goes back to the state before the last change when
   the page with the newest header is damaged; the worker refuses such a file.
@@ -421,13 +426,14 @@ broker CA that lasts 24 hours, renews itself and is kept on the worker's own vol
 pool's key never opens it, and no key is both. A key that isn't in the records, or is there as something else, is refused
 on every link, and tests try each way.
 
-Three things don't carry over from a broker:
+Two things don't carry over from a broker, and one does:
 
-- **A worker's id isn't made from its key** (`brh_` and a random part), because a worker that comes back keeps its id.
-- **A worker never throws its identity away,** also not when it hears that it was withdrawn: its key is what brings its
-  profiles back.
-- **Its certificate renews itself however long it was off,** as a broker's. It lapses for good only when the workspace's
-  broker CA was replaced.
+- **A worker's id isn't made from its key** (`brh_` and a random part), because a worker that comes back keeps its id with a
+  new key.
+- **A worker never throws its identity away,** also not when it hears that it was withdrawn: its key is the proof that
+  brings its profiles back. A worker that still waits for its code may enrol again with a new token.
+- **Its certificate renews itself however long it was off,** as a broker's does. It lapses for good only when the
+  workspace's broker CA was replaced.
 
 There are two ways in, and each protects somebody else:
 
@@ -450,10 +456,13 @@ left, they may say that it doesn't come back. **Whoever runs a shared worker can
 ([Profile data on disk](#profile-data-on-disk)), so a person who puts a personal profile on a shared worker reads that,
 with the name of who runs it, at that moment. Personal workers have no restriction beyond that rule.
 
-**The same machine comes back.** When a worker was withdrawn by mistake, or its memory was damaged, its profiles and their
-sign-ins are still on its machine. A worker that enrols again with the same key proves it with that key and goes on under
-its old record, if the person who enrols it may manage that worker. After a withdrawal that person is told which profiles
-come back, and confirms.
+**The same machine comes back.** When a worker was withdrawn by mistake, its memory was damaged, or the workspace's broker
+CA was replaced, its profiles and their sign-ins are still on its machine. A worker that enrols again goes on under its old
+record, if the person who enrols it may manage that worker. **The old key is only the proof:** the worker makes a new key,
+signs with the old one, and the record takes the new one; the local token carries the fingerprint of the new key. Until
+the gateway has answered, the worker keeps both, so that an interrupted setup goes on. After a withdrawal the person is told
+which profiles come back, and confirms. Whoever has a copy of the old key can't come back in the worker's place, because
+that also takes a token from a person who may manage the worker.
 
 **A copy of the state** has the same key as the original, for example in a cloned virtual machine. Until one of the two has
 enrolled again, both are the worker and take the connection from each other, as with a stolen certificate
@@ -471,7 +480,7 @@ ones: lost and repeated answers, a restart on either side, two opens at once, a 
 renewal, a second connection with the same certificate. Planned cases for streams and presence: a stream for an old
 number, an `Attach` of another `Connect`, input from a viewer without control, a stream that outlives its connection,
 every stream full while renewals must go on, input that would be sent again after a break, a missing session that is
-taken for an end. Two fakes that agree prove nothing, so the contract stays a draft until both the real gateway and the
+taken for an end, and a worker that comes back with an empty memory under its old record. Two fakes that agree prove nothing, so the contract stays a draft until both the real gateway and the
 real `kelso-browserd` have passed every case. Of the cases that exist, about wanted state, leases and events, the
 gateway passes all but those about viewers, which it doesn't have yet. So does the core of `kelso-browserd`
 (`browser/internal/host`).
@@ -745,7 +754,7 @@ for up to 30 seconds). An agent that names no length gets 30 minutes.
 | The browser as a way into the private network | egress proxy, `netguard`, no route, no names | hosts the operator allowed on the machine |
 | `kelso-browserd` crashes or hangs | the deadline runs outside of it; nothing continues after a restart | up to a lease of a browser nobody controls. The profile stays uncertain until the worker confirms |
 | The machine sleeps, or Docker restarts | the deadline counts sleep; a new worker stops what it finds | whether a browser can outlive its lease here isn't tested yet, so time alone frees nothing |
-| A stolen worker certificate **with its key** | the records: its key opens only the link of workers; a second connection throws out the first and shows in the audit log; the worker's removal ends it | until the worker is removed, the thief is the worker to the gateway: it gets the agents' CDP messages and what people type from then on, can show false pictures, confirm what isn't true and invent events. It gets no profile that is on the worker's disk, and can't act as a broker or a user |
+| A stolen worker certificate **with its key** | the records: its key opens only the link of workers; a second connection throws out the first and shows in the audit log; the worker's withdrawal ends it, and it comes back with a new key | until the worker is removed, the thief is the worker to the gateway: it gets the agents' CDP messages and what people type from then on, can show false pictures, confirm what isn't true and invent events. It gets no profile that is on the worker's disk, and can't act as a broker or a user |
 | A join token for the same machine leaks | it carries the fingerprint of the key the container made; one use, 10 minutes | nothing |
 | A join token for another machine leaks, or is pasted on the wrong one | a person types the code that the worker shows; one use, 10 minutes | a person who types a code they didn't read on that machine lets the wrong worker in, and signs in on it next |
 | A worker enrolled by somebody who shouldn't | only owners and admins enrol shared workers, with a step-up; a personal worker holds only its owner's personal profiles | a member's own worker holds what that member puts there |

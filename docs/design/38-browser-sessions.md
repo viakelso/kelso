@@ -387,7 +387,8 @@ and the next session waits.
   that may still come. A start whose provider guarantees nothing is shown until its browser turns up.
 - **kelso's own worker** confirms the end itself, in the same connection that carries everything else. Its lease ends
   access when it runs out, and isn't counted as an end: the profile is shown as uncertain until the worker confirms,
-  also much later. No time frees it, and the rules on time in this section don't apply to it. A profile there lives on
+  also much later, or until somebody says that the worker [doesn't come back](38-browser-host.md#setting-up). No time frees
+it, and the rules on time in this section don't apply to it. A profile there lives on
   that worker's disk, so nobody else could start it anyway; while the worker is away the page says so instead of
   offering to release it ([annex](38-browser-host.md#ending)).
 - **Ended isn't saved.** A provider writes the profile back after the browser is gone. A session that starts too early
@@ -597,7 +598,7 @@ The gateway's part was written for an own browser host, which is now kelso's wor
 | Making a profile writes "ask" for it | gone. Without a choice of its own a profile follows the workspace: opening asks, unless all four permissions and "Send as you" are allowed. The explanation of "Full access" names browsers once a profile can be connected |
 | One workspace for the whole service | stays in the first version |
 | `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | **the first provider** ([annex](38-browser-host.md)). The contract gets streams and loses `Token` and `View`; the program `kelso-browserd`, enrolment and the ways in for agents and people are still to come |
-| The profile is free when the host's lease has run out | goes for the worker too: only the worker's confirmation frees it |
+| The profile is free when the host's lease has run out | goes for the worker too: only the worker's confirmation frees it, or the statement that it doesn't come back |
 
 **Tests** use a pretend provider, and every adapter passes the same list. No test reaches a real one. The cases:
 

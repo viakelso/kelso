@@ -45,7 +45,8 @@ browser, both on Linux and arm64.
    provider. **One exception to one browser at a time:** after a start or an end without a clear answer the profile is
    free again by itself once the provider itself guarantees that no browser of it can run any more; no time of kelso's
    own frees it. Whoever prefers can have it wait for a person. These rules on time don't apply to kelso's own worker: only
-   the worker's confirmation that the old browser is gone frees a profile there.
+   the worker's confirmation that the old browser is gone frees a profile there, or the final statement that the worker
+   doesn't come back.
 8. **The gateway ends sessions on the authority of the session's own record,** with an ordinary grant for one fixed request.
    This authority covers ending and reading the status, nothing else. **Searching for forgotten browsers has its own, narrower
    one:** it only reads, and finds only the namespace of its own workspace, which is computed and so survives a restore.
