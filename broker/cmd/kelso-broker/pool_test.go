@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -19,6 +20,8 @@ import (
 
 	"viakelso.com/kelso/broker/internal/pool"
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/broker/internal/tunnel"
+	"viakelso.com/kelso/broker/internal/tunnel/tunneltest"
 	poolcases "viakelso.com/kelso/conformance/pool"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/gatewayid"
@@ -63,8 +66,12 @@ func newPoolHost(t testing.TB, g poolcases.PoolGateway) *testPool {
 			return nil, errors.New("no service in this test")
 		}},
 		minBackoff: 10 * time.Millisecond, maxBackoff: 50 * time.Millisecond, joinPoll: 10 * time.Millisecond}}
-	h.ok("pool", "setup", "--gateway", g.URL, "--token", g.Token, "--gateway-identity", gatewayid.Fingerprint(g.Identity),
+	out := h.ok("pool", "setup", "--gateway", g.URL, "--token", g.Token, "--gateway-identity", gatewayid.Fingerprint(g.Identity),
 		"--trust-bundle-hash", base64.RawURLEncoding.EncodeToString(g.TrustBundleHash))
+	// No page lists a pool that waits, so its host is told the command, with what it needs.
+	if !regexp.MustCompile(`kelso-gateway admin broker-pools approve --pool brk_[a-z2-7]+ --sas \S+\n`).MatchString(out) || strings.Contains(out, "open Brokers") {
+		t.Fatalf("setup doesn't say how the pool is approved:\n%s", out)
+	}
 	t.Cleanup(func() {
 		if h.end != nil {
 			h.stop(t)
@@ -410,6 +417,17 @@ func TestPoolSetup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	id, err := tunnel.LoadIdentity(filepath.Join(h.dir, identityFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Revoke(id.BrokerID())
+	if err := setup("--rejoin"); err == nil || !strings.Contains(err.Error(), tunnel.ErrPoolRevoked.Error()) {
+		t.Errorf("a revoked pool: %v", err)
+	}
+	if !bytes.Equal(keyring, read(keyringFile)) {
+		t.Error("the refused setup changed the keys")
+	}
 }
 
 func TestBrokersFolderNeverBecomesAPools(t *testing.T) {
@@ -434,6 +452,37 @@ func TestBrokersFolderNeverBecomesAPools(t *testing.T) {
 }
 
 // What the gateway ordered while the pool was down is in the store's change log, as if it had come to a store in use.
+// A join that waits for its approval has registered its key already. A pool that went on with it would share the key with an
+// ordinary broker, and a broker with a pool.
+func TestAnUnfinishedJoinKeepsItsKey(t *testing.T) {
+	f := poolcases.Start(t)
+	g := f.PoolGateway(t)
+	args := func(token string) []string {
+		return []string{"--gateway", g.URL, "--token", token, "--gateway-identity", gatewayid.Fingerprint(g.Identity),
+			"--trust-bundle-hash", base64.RawURLEncoding.EncodeToString(g.TrustBundleHash)}
+	}
+	for name, pool := range map[string]bool{"a broker's": false, "a pool's": true} {
+		b := newHost(t)
+		b.opts.gatewayRoots = g.RootCAs
+		id, err := tunnel.NewIdentity()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(id.Save(filepath.Join(b.dir, identityFile)), savePendingJoin(b.dir, pendingJoin{V: 1, Gateway: g.URL,
+			GatewayIdentity: gatewayid.Fingerprint(g.Identity), Token: tunneltest.JoinToken, TokenID: tunneltest.JoinTokenID, Pool: pool,
+			TrustBundleHash: base64.RawURLEncoding.EncodeToString(g.TrustBundleHash)})); err != nil {
+			t.Fatal(err)
+		}
+		cmd, want := []string{"pool", "setup"}, "folder of its own"
+		if pool {
+			cmd, want = []string{"join"}, "holds a broker pool"
+		}
+		if out, errs, code := b.cmd("", append(cmd, args(g.Token)...)...); code == 0 || !strings.Contains(errs, want) || strings.Contains(out, id.BrokerID()) {
+			t.Errorf("%s unfinished join: %v: exit %d\n%s%s", name, cmd, code, out, errs)
+		}
+	}
+}
+
 func TestOrderWhileThePoolWasDownIsWrittenDown(t *testing.T) {
 	f, h := newPool(t)
 	h.start(t)

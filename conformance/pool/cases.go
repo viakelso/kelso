@@ -58,6 +58,7 @@ const (
 func RunGateway(t *testing.T, start func(*testing.T) Target) {
 	for name, run := range map[string]func(*testing.T, Target){
 		"a join token is for a pool or for a broker":       tokenKinds,
+		"a pool joins again with its keys":                 joinAgain,
 		"a certificate is good for one service":            certificates,
 		"a hello names its own pool and protocol":          hellos,
 		"an offer is kept and answered alike":              offerAgain,
@@ -128,7 +129,10 @@ func (tg Target) client(t testing.TB, k Keys, cert []byte) *http.Client {
 func (tg Target) httpClient(k Keys, cert []byte) *http.Client {
 	conf := &tls.Config{RootCAs: tg.RootCAs, MinVersion: tls.VersionTLS13}
 	if cert != nil {
-		conf.Certificates = []tls.Certificate{{Certificate: [][]byte{cert}, PrivateKey: k.Identity}}
+		// As a broker does it: whatever CAs the server names.
+		conf.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			return &tls.Certificate{Certificate: [][]byte{cert}, PrivateKey: k.Identity}, nil
+		}
 	}
 	return &http.Client{Transport: &http.Transport{TLSClientConfig: conf, ForceAttemptHTTP2: true}}
 }
@@ -436,6 +440,38 @@ func tokenKinds(t *testing.T, tg Target) {
 		if _, err := tg.register(t, NewKeys(t), token, pool); err != nil {
 			t.Errorf("the refused registration used the token up: %v", err)
 		}
+	}
+}
+
+// joinAgain: a token is good for one join. A new one lets the pool in again with the keys that were approved, and with no others.
+func joinAgain(t *testing.T, tg Target) {
+	k, cert := tg.join(t, true)
+	tg.connect(t, k, cert)
+	token := tg.Token(t, true)
+	other := k
+	other.Sealing = NewKeys(t).Sealing
+	other.SealingSig = ed25519.Sign(k.Identity, sas.SealingKeyMessage(other.Sealing))
+	unproved := k
+	unproved.CSR = NewKeys(t).CSR
+	for name, k := range map[string]Keys{"another sealing key": other, "no proof of its identity key": unproved} {
+		if _, err := tg.register(t, k, token, true); err == nil {
+			t.Errorf("a pool joins again with %s", name)
+		}
+	}
+	res, err := tg.register(t, k, token, true)
+	if err != nil || res.GetStatus() != brokerv1.RegisterResult_STATUS_ACTIVE {
+		t.Fatalf("again: %v %v", res.GetStatus(), err)
+	}
+	tg.connect(t, k, res.GetCertificate())
+	if _, err := tg.register(t, k, token, true); err == nil {
+		t.Error("the token counts twice")
+	}
+	waits, first := NewKeys(t), tg.Token(t, true)
+	if _, err := tg.register(t, waits, first, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tg.register(t, waits, tg.Token(t, true), true); err == nil {
+		t.Error("a pool that waits for its approval joins with a second token")
 	}
 }
 

@@ -37,6 +37,7 @@ gateway-2 ./gateway/internal/routes
 gateway-2 ./gateway/internal/reach
 gateway-2 ./gateway/internal/downloads
 gateway-2 ./gateway/internal/jobs
+gateway-2 ./gateway/internal/brokerpools
 gateway-2 ./gateway/internal/managed
 gateway-2 ./gateway/internal/removal
 gateway-2 ./gateway/internal/view

@@ -307,8 +307,11 @@ and no command opens a pool's store yet.
 
 - **Can:** read every credential of that broker group and use it directly at the services, outside kelso.
 - **Cannot:** affect other groups or workspaces; mint kelso tokens; approve requests; alter the gateway's audit log.
-- **A broker pool** ([37](37-managed-workspaces.md#broker-pool); no gateway takes one yet) serves many workspaces from one process.
-  Whoever controls it reads the credentials of all of them, whatever their separate stores and keys.
+- **A broker pool** ([37](37-managed-workspaces.md#broker-pool); no gateway puts a store into one yet) serves many workspaces from one process.
+  Whoever controls it reads the credentials of all of them, whatever their separate stores and keys. Revoking it ends the pool
+  and its stores' tunnels, but not an ordinary broker that was paired in another workspace with the same key: that one is
+  revoked there. A copy of the pool's folder is as good as the pool, as a broker's is: its expired certificate still renews itself.
+  The gateway lets in only the one that connected last and logs each such renewal, and revoking the pool ends both.
 - **Limits by design:** keep groups small (one per network or person); scope service tokens narrowly at the
   service; prefer short-lived OAuth over long-lived PATs; broker store KEK in OS keychain, TPM or KMS rather than
   a file where possible ([11](11-data-model-and-keys.md#key-hierarchy)).

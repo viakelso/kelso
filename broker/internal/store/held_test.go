@@ -1,8 +1,10 @@
 package store_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -427,33 +429,66 @@ func TestEnrolmentIsComplete(t *testing.T) {
 }
 
 // Whoever wants to drop an enrolment asks this first. Damage that makes a store look new doesn't let it go.
-func TestUnused(t *testing.T) {
-	is := func(what, dir string, want, wantErr bool) {
+func TestLook(t *testing.T) {
+	is := func(what, dir string, want store.Contents, wantErr error) {
 		t.Helper()
-		if got, err := store.Unused(filepath.Join(dir, "state.db")); got != want || (err != nil) != wantErr {
-			t.Errorf("%s: %v %v, want %v and an error: %v", what, got, err, want, wantErr)
+		if got, err := store.Look(filepath.Join(dir, "state.db")); got != want || !errors.Is(err, wantErr) {
+			t.Errorf("%s: %v %v, want %v and the error %v", what, got, err, want, wantErr)
 		}
 	}
 	dir := t.TempDir()
-	is("no file", dir, true, false)
-	if err := os.WriteFile(filepath.Join(dir, "state.db"), nil, 0o600); err != nil {
-		t.Fatal(err)
+	write := func(b []byte, mode os.FileMode) {
+		t.Helper()
+		path := filepath.Join(dir, "state.db")
+		if err := errors.Join(os.RemoveAll(path), os.WriteFile(path, b, mode)); err != nil { //nolint:gosec // G703: a folder of this test alone
+			t.Fatal(err)
+		}
 	}
-	is("an empty file", dir, true, false)
+	is("no file", dir, store.Nothing, nil)
+	write(nil, 0o600)
+	is("an empty file", dir, store.Nothing, nil)
+	fresh := freshFile(t)
+	write(fresh, 0o600)
+	is("a file without anything in it", dir, store.Nothing, nil)
+	write([]byte("something else"), 0o644)
+	if got, err := store.Look(filepath.Join(dir, "state.db")); got != 0 || !errors.Is(err, store.ErrInsecureFile) || errors.Is(err, store.ErrCorrupt) {
+		t.Errorf("a file that others can read: %v %v, want ErrInsecureFile alone: it may be a good one", got, err)
+	}
+	// A power cut can leave any part of the first write. Reading on would end the whole process.
+	page := len(fresh) / 4
+	for n := range 4 {
+		write(fresh[:n*page+1], 0o600)
+		is(fmt.Sprintf("%d pages and a byte", n), dir, 0, store.ErrCorrupt)
+		if n == 0 {
+			continue
+		}
+		write(fresh[:n*page], 0o600)
+		is(fmt.Sprintf("%d pages", n), dir, 0, store.ErrCorrupt)
+		write(append(bytes.Clone(fresh[:n*page]), make([]byte, len(fresh)-n*page)...), 0o600)
+		is(fmt.Sprintf("%d pages and zeros", n), dir, 0, store.ErrCorrupt)
+	}
+	write(make([]byte, len(fresh)), 0o600)
+	is("zeros", dir, 0, store.ErrCorrupt)
 
 	dir = t.TempDir()
 	kw := &faultyKeys{Keyring: keyring(t, dir)}
 	e := enrolment()
 	s := mustHeld(t, dir, kw, e)
 	_ = s.Close()
-	is("never caught up", dir, true, false)
+	is("never caught up", dir, store.Unused, nil)
 	s, err := openHeld(t, dir, kw, e)
 	if err != nil {
 		t.Fatal(err)
 	}
 	catchUp(t, s, 0)
 	_ = s.Close()
-	is("caught up", dir, false, false)
+	is("caught up", dir, store.Used, nil)
+	whole, err := os.ReadFile(filepath.Join(dir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(whole[:2*page], 0o600)
+	is("cut short", dir, 0, store.ErrCorrupt)
 
 	for name, damage := range map[string]change{
 		"called new":      func(tx *bolt.Tx) error { return tx.Bucket([]byte("meta")).Put([]byte("new"), []byte{1}) },
@@ -465,6 +500,21 @@ func TestUnused(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = s.Close()
-		is(name, dir, false, true)
+		is(name, dir, 0, store.ErrCorrupt)
 	}
+}
+
+// freshFile is what the database writes at once when it makes a file: four pages.
+func freshFile(t *testing.T) []byte {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "fresh")
+	db, err := bolt.Open(path, 0o600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

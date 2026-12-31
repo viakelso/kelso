@@ -336,6 +336,27 @@ type BrokerKeyset struct {
 	CreatedAt   time.Time
 }
 
+type BrokerPool struct {
+	JoinTokenID     string
+	WorkspaceID     string
+	SecretHash      []byte
+	TrustBundleHash []byte
+	ExpiresAt       time.Time
+	UsedAt          *time.Time
+	Status          string
+	ID              *string
+	IdentityPub     []byte
+	SealingPub      []byte
+	Sas             *string
+	Version         string
+	RegisteredFrom  string
+	CertNotAfter    *time.Time
+	Epoch           int64
+	Run             string
+	ConnectedAt     *time.Time
+	CreatedAt       time.Time
+}
+
 type BrokerRun struct {
 	WorkspaceID string
 	BrokerID    string
@@ -652,6 +673,14 @@ type CredentialLocator struct {
 	WorkspaceID string
 	CreatedAt   time.Time
 	ExpiresAt   *time.Time
+}
+
+type CredentialOrder struct {
+	WorkspaceID  string
+	ConnectionID string
+	Slot         string
+	UpTo         int64
+	ChangedAt    time.Time
 }
 
 type CredentialsSealed struct {
@@ -1107,6 +1136,18 @@ type PolicyVersion struct {
 	Format         int16
 }
 
+type PoolStore struct {
+	WorkspaceID string
+	PoolID      string
+	AppID       string
+	State       string
+	EnrolmentID *string
+	BrokerID    *string
+	SealingPub  []byte
+	CreatedAt   time.Time
+	ChangedAt   time.Time
+}
+
 type ReadTaint struct {
 	WorkspaceID string
 	ChainHash   []byte
@@ -1208,6 +1249,15 @@ type Source struct {
 	LastBatchAt      *time.Time
 	LastGapAt        *time.Time
 	Consumer         string
+}
+
+type StoreStanding struct {
+	WorkspaceID string
+	BrokerID    string
+	Ordinary    bool
+	Highest     int64
+	Permit      []byte
+	Epoch       *int64
 }
 
 type Subscription struct {

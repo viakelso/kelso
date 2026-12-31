@@ -88,6 +88,11 @@ func cmdManagingApps(ctx context.Context, args []string, stdout, stderr io.Write
 			fmt.Fprintf(stdout, "\n%d scheduled drafts are kept: kelso goes on moving them on, so that they don't post by themselves.\n", n)
 		}
 	}
+	return deliverAudit(ctx, h, idn, stderr)
+}
+
+// deliverAudit writes what a command recorded on the identity side into the audit log.
+func deliverAudit(ctx context.Context, h *host, idn *store.Identity, stderr io.Writer) error {
 	an, err := authn.New(authn.Config{Workspace: h.cfg.Workspace, Store: h.db, Identity: idn, Audit: h.alog, Keys: h.km,
 		AllowUnboundSessions: true})
 	if err != nil {
