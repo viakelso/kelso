@@ -1221,9 +1221,6 @@
         "sha",
         "merge_method"
       ],
-      "covers": [
-        "github.pull.get"
-      ],
       "effects": [
         "outward",
         "irreversible"
@@ -1800,7 +1797,7 @@
     "rate_group": "core"
   },
   "title": "GitHub",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "watches": {
     "github.issue.changed": {
       "cadence": {
