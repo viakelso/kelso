@@ -242,6 +242,7 @@ func (o *Outbound) do(ctx context.Context, c verify.Call, rt http.RoundTripper) 
 				cred.Secret.Clear()
 				cred = next
 				resp, err = o.send(ctx, c, t, cred, rt)
+				err = afterRequest(err)
 				if resp != nil {
 					resp.Injected = append(resp.Injected, injected...)
 				}
@@ -255,6 +256,16 @@ func (o *Outbound) do(ctx context.Context, c verify.Call, rt http.RoundTripper) 
 		resp.Injected = append(resp.Injected, o.connectionSecrets(ctx, c.Record.ID, resp.Injected)...)
 	}
 	return resp, err
+}
+
+// afterRequest is err of a call that sent a request before the one err is about. Its code may be one the gateway reads as
+// "nothing was sent", so it becomes upstream_error. Sent stays: it is about the last request, and the service refused the one
+// before without running it, so a write that didn't go out again has failed and isn't an unknown outcome.
+func afterRequest(err error) error {
+	if oe, ok := errors.AsType[*verify.OutboundError](err); ok && oe.Code != grant.RefusalUpstreamError {
+		return &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: oe.Sent, Err: oe}
+	}
+	return err
 }
 
 // checkHost is the address part of step 10: every address the host resolves to must be allowed.

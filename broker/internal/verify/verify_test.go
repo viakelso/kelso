@@ -255,6 +255,12 @@ func TestResponseChecks(t *testing.T) {
 		{"ssrf", func(verify.Call, []byte) (*verify.Response, error) {
 			return nil, &verify.OutboundError{Code: grant.RefusalSSRFBlocked}
 		}, brokerv1.ExecResult_REFUSED, grant.RefusalSSRFBlocked},
+		{"fence after send", func(verify.Call, []byte) (*verify.Response, error) {
+			return nil, &verify.OutboundError{Code: grant.RefusalFenceViolation, Sent: true}
+		}, brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError},
+		{"ssrf after send", func(verify.Call, []byte) (*verify.Response, error) {
+			return nil, &verify.OutboundError{Code: grant.RefusalSSRFBlocked, Sent: true}
+		}, brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError},
 		{"read failed after send", func(verify.Call, []byte) (*verify.Response, error) {
 			return nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: true, Err: errors.New("reset")}
 		}, brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError},

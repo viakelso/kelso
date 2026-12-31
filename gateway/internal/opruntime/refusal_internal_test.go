@@ -58,6 +58,9 @@ func TestEmptySlotSaysWhatToDo(t *testing.T) {
 			t.Errorf("%s: %#v", name, err)
 		}
 	}
+	if err := mcpRefusal(moved); !errors.As(err, &ke) || ke.Detail != servers+" (an admin: kelso connections credential)" {
+		t.Errorf("mcp: %#v", err)
+	}
 	other := &kelso.Error{Code: problem.Transient}
 	if got := emptySlot(other, "notion", "mcp"); !errors.Is(got, other) || got.Error() != other.Error() {
 		t.Fatal("another error changed")

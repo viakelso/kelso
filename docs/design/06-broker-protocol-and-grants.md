@@ -1385,7 +1385,11 @@ rate tokens instead of refusing it, and a grant it refused without running doesn
   `fence_violation`, `ssrf_blocked`, `credential_missing`, `credential_moved`, `oauth_refresh_rejected`,
   `oauth_client_rejected` and `conflict`; in a session with an MCP server these can follow its first request. Every other
   refusal may have come after a request, and leaves it unknown. A code belongs here only while no path of the broker gives
-  it after sending. None of this changes how many grants an approval has left.
+  it after sending: an error of an HTTP call that has sent a request is never signed as one of these refusals. One
+  exception: the owner's decision on held mail, which reads the mailbox and then may not be stored (`store_unavailable`); it
+  is no operation, and its answer says nothing about what was sent. Except for `rate_limited`, a refusal without a receipt
+  leaves it unknown too. The broker signs none for steps 1 to 4 (`grant_invalid`, `unknown_kid`, `wrong_audience`,
+  `grant_expired`), and for steps 5 and 6 only within its budget. None of this changes how many grants an approval has left.
 
 ## Outbound
 

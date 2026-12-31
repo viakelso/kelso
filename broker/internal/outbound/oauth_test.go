@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -17,8 +18,10 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/ceiling"
 	"viakelso.com/kelso/broker/internal/oauth"
+	"viakelso.com/kelso/broker/internal/outbound"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/pkg/brokerlocal"
@@ -565,6 +568,42 @@ func TestRefreshAfter401(t *testing.T) {
 	}
 	if n := len(w2.env.Requests(fakes.HostOAuth)); n != 0 {
 		t.Fatalf("%d token requests", n)
+	}
+}
+
+// ownSignIn renews into an MCP server's own sign-in, which a plain request must not carry.
+type ownSignIn struct{ outbound.Refresher }
+
+func (r ownSignIn) Refresh(ctx context.Context, con, slot string, seen uint32) (store.Credential, error) {
+	c, err := r.Refresher.Refresh(ctx, con, slot, seen)
+	if err != nil {
+		return c, err
+	}
+	b, err := oauth.EncodeTokens(oauth.Tokens{Access: []byte(fakes.GitHubToken), Client: &oauth.Client{ID: "x"}})
+	c.Secret = store.NewSecret(b)
+	return c, err
+}
+
+// The request after a 401 and a renewal is a call's second one: when it is refused before it goes out, the error has no
+// refusal's code, which would say that the call sent nothing. A write hasn't run, so it doesn't count as sent either.
+func TestARefusedSecondRequestIsNoRefusal(t *testing.T) {
+	w := newWorld(t)
+	con := w.connection("github", false)
+	w.app(con, fakes.GitHubClient)
+	w.connectOAuth(con)
+	_, tk := stored(t, w, con)
+	w.env.Tokens.Revoke(string(tk.Access))
+	w.out.SetRefresher(ownSignIn{w.oauth})
+	before := len(w.env.Requests(fakes.HostGitHubAPI))
+	rec, _, _ := w.state.Record(con)
+	m, _ := w.state.Manifests().Get("github", 1)
+	_, err := w.out.Do(w.ctx, callFor(rec, m, issueGet()))
+	var oe *verify.OutboundError
+	if !errors.As(err, &oe) || oe.Code != grant.RefusalUpstreamError || oe.Sent {
+		t.Fatalf("%#v", err)
+	}
+	if n := len(w.env.Requests(fakes.HostGitHubAPI)) - before; n != 1 {
+		t.Fatalf("%d requests", n)
 	}
 }
 
