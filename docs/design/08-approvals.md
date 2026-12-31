@@ -72,9 +72,9 @@ Rules:
    in](05-identity-and-tokens.md#going-on-with-a-session), and the request must still fit the family's current constraints. If
    the session ran out and nobody has renewed since, running the approval starts the next one. One that somebody closed, a
    lent agent's and one in a managed workspace end with their approvals: these fail as `unauthenticated` ("session ended"). The
-   **current** session taint is used, not the taint at request time. A revoked requester, a narrowed policy, raised taint
-   or a broker ceiling refusal fails the
-   approval, and nothing is sent. An approval decided but not executed within 10 minutes needs one more passkey
+   **current** session taint is used, not the taint at request time. A revoked requester, a refusal by the policy of now or
+   one by the broker's ceiling fails the approval, and nothing is sent. Taint that has risen since is no reason of its own:
+   it fails the approval only if the policy of now refuses the call because of it. An approval decided but not executed within 10 minutes needs one more passkey
    touch. (The same window applies to the later broker-verified statements, which name one broker and expire 10
    minutes after they are built: [06](06-broker-protocol-and-grants.md#approval-statement-and-checks).)
 4. **Same request, one approval.** An identical pending request (same chain root, descriptor hash, and session or one it went

@@ -454,16 +454,16 @@ func (r record) outdated(now core.Principal) (code, what string) {
 }
 
 // stayed says, when the request was held in another session than now, what it is about that didn't go on with the session: kelso's
-// own operations act on what belongs to one. "" is nothing.
+// own operations act on what belongs to one. It says what to do instead. "" is nothing.
 func (r record) stayed(now core.SessionID) string {
 	if r.row.SessionID == nil || *r.row.SessionID == string(now) || !strings.HasPrefix(r.row.Op, core.InternalOpPrefix) {
 		return ""
 	}
-	what := "what " + r.row.Op + " was asked for"
+	what, next := "what "+r.row.Op+" was asked for", "make a new request in the present session"
 	if id := r.bind["withheld_id"]; id != "" {
-		what = "the withheld item " + id
+		what, next = "the withheld item "+id, "read it again in the present session, then make a new request"
 	}
-	return what + " stayed with the work session it belongs to, and the agent works in a later one"
+	return what + " stayed with the work session it belongs to, and the agent works in a later one: " + next
 }
 
 // userRequester re-validates a requester without a token family: the user is active and the web session the

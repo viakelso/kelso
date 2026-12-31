@@ -381,7 +381,8 @@ func TestWhatBelongsToTheOldSessionStaysThere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Status != core.ApprovalFailed || v.Result == nil || v.Result.Code != approvals.CodeSession || !strings.Contains(v.Result.Summary, "w_example") {
+	if v.Status != core.ApprovalFailed || v.Result == nil || v.Result.Code != approvals.CodeSession || !strings.Contains(v.Result.Summary, "w_example") ||
+		!strings.Contains(v.Result.Summary, "read it again in the present session, then make a new request") {
 		t.Fatalf("the approval ended as %+v", v.Result)
 	}
 }
