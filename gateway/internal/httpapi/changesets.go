@@ -666,6 +666,13 @@ func (s *Server) proposedItem(ctx context.Context, p core.Principal, i int, meth
 		}
 		return changeset.Item{}, err
 	}
+	if err := heldIDs(route, params, canon); err != nil {
+		var ke *kelso.Error
+		if errors.As(err, &ke) {
+			return changeset.Item{}, kelso.New(ke.Code, fmt.Sprintf("item %d: %s", i+1, ke.Detail))
+		}
+		return changeset.Item{}, err
+	}
 	if e.Kind == changeset.KindConnectionCreate {
 		if canon, fields, _, err = s.withScope(ctx, p, canon, fields); err != nil {
 			return changeset.Item{}, err
@@ -1258,6 +1265,10 @@ func (s *Server) applyItem(ctx context.Context, p core.Principal, it changeset.I
 	if !ok || !allowed || route != it.Route {
 		return changeset.ItemResult{Status: changeset.ItemFailed, Problem: string(problem.ChangeSetNotAllowed),
 			Detail: "not on the allowlist"}, extra
+	}
+	if err := heldIDs(route, params, it.Body); err != nil { // kept by a gateway that still took names
+		return changeset.ItemResult{Status: changeset.ItemFailed, Problem: string(kelso.CodeOf(err)),
+			Detail: "it names a connection or a broker group by its name; propose it again"}, extra
 	}
 	if err := s.stillAsShown(ctx, p, e, params, it, expect, base, baseSettings); err != nil {
 		c, d := kelso.CodeOf(err), err.Error()

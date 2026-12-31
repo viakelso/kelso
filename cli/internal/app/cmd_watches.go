@@ -193,6 +193,11 @@ func runWatchCreate(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
+	if inv.proposing() { // kept until somebody confirms it: a name could lead elsewhere by then
+		if conn, err = inv.connectionID(ctx, s, conn); err != nil {
+			return err
+		}
+	}
 	body := api.WatchCreate{Connection: conn, Kind: kind, Subscription: sub}
 	if inv.res.Set["args"] {
 		a, ok := inv.res.Values["args"].(map[string]any)

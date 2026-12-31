@@ -383,7 +383,9 @@ proposing grants nothing) sends a list of admin requests as one proposal:
   proposed. A policy version earlier in the set may name the connection, and holds that id from then on; the
   connection gets the same id when the set is applied, so it never runs without the rules the owner confirmed. The
   names in a policy item are replaced by ids at the proposal too: what the owner confirms leads to the same
-  connections whatever is renamed meanwhile. Undoing a rename and undoing a policy item are independent of each other.
+  connections whatever is renamed meanwhile. Any other item names a connection or a broker group by its id only; one with
+  a name is refused when it is proposed. The owner reads the names of now, and what they confirm for their own personal
+  connection holds for that connection, not for its name. Undoing a rename and undoing a policy item are independent of each other.
 - The owner reviews it on `/change-sets/{id}`, which renders the diff from the gateway's own data, never from text
   the agent wrote (the agent's `title` and notes are shown as the agent's words), and confirms **the whole set with
   one touch** bound to the set's digest (the passkey dialog lists each change's summary and each line a policy or

@@ -5292,7 +5292,7 @@ type BrokerManagementMode string
 
 // BrokerMove defines model for BrokerMove.
 type BrokerMove struct {
-	// Group The target group
+	// Group The id of the target group (bgr_…). A name is refused.
 	Group string `json:"group"`
 }
 
@@ -6326,6 +6326,7 @@ type ConnectionConfirmationProof struct {
 
 // ConnectionCreate defines model for ConnectionCreate.
 type ConnectionCreate struct {
+	// BrokerGroup The id of the broker group (bgr_…). A name is refused.
 	BrokerGroup string `json:"broker_group"`
 
 	// Ceiling The broker ceiling (api/cddl/broker-local.cddl).
@@ -9629,7 +9630,7 @@ type WatchStatus string
 type WatchCreate struct {
 	Args *JSONObject `json:"args,omitempty"`
 
-	// Connection Connection id (con_…) or label.
+	// Connection Connection id (con_…) or label. In a change set only the id.
 	Connection string   `json:"connection"`
 	Events     []string `json:"events"`
 	Kind       string   `json:"kind"`
@@ -9870,6 +9871,9 @@ type ApprovalPath = string
 
 // ConnectSessionPath defines model for ConnectSessionPath.
 type ConnectSessionPath = string
+
+// ConnectionIdPath defines model for ConnectionIdPath.
+type ConnectionIdPath = string
 
 // ConnectionPath defines model for ConnectionPath.
 type ConnectionPath = string

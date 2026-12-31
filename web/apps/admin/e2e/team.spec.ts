@@ -355,7 +355,7 @@ test("a version that trusts more on another member's personal connection is offe
   await src.fill((await src.inputValue()) + "trust:\n  connectors: { google: { domains: [corp.example] } }\n");
   await page.getByRole("button", { name: "Save as a new version" }).click();
   const no = page.getByTestId("policy-saved").getByTestId("policy-personal-refused");
-  await expect(no).toContainText("personal connection bob-mail: trust.connectors.google.domains");
+  await expect(no).toContainText("personal connection google@bob-mail: trust.connectors.google.domains");
   await expect(page.getByTestId("policy-saved").getByRole("button", { name: "Activate with passkey" })).toBeDisabled();
   await axe(page, "a version refused for a personal connection");
   await no.getByRole("button", { name: "Activate for the shared connections only" }).click();
