@@ -29,7 +29,7 @@ const (
 )
 
 // SourceRecord is a source: what the broker polls for watches (api/cddl/source.cddl, 23 Source records). One per
-// (connection, kind, canonical arguments, root).
+// (connection, kind, canonical arguments, root, consumer).
 type SourceRecord struct {
 	V       uint    `cbor:"v"`
 	ID      string  `cbor:"id"`   // "src_…", chosen by the gateway
@@ -40,6 +40,9 @@ type SourceRecord struct {
 	CapS    uint32  `cbor:"cap_s"` // latency cap in seconds: no poll interval is longer
 	Root    string  `cbor:"root"`  // the one chain root, "usr_…"
 	Exp     uint64  `cbor:"exp"`   // unix seconds; 0 in a SOURCE proposal removes the source
+	// Consumer is the id of the app whose watches it feeds, "" for those of the workspace's people and their programs (40 The
+	// consumer). Sent only to brokers whose Hello.consumer_protocol is grant.ConsumerProtocol.
+	Consumer string `cbor:"csm,omitempty"`
 }
 
 // Cadence bounds a source's poll interval: MinS ≤ interval ≤ MaxS ≤ CapS.
@@ -54,13 +57,13 @@ func (s SourceRecord) Removal() bool { return s.Exp == 0 }
 // SourceKey is the identity of a source apart from its id: equal keys must not get two sources at one broker. The
 // arguments are compared by their SHA-256 (their encoding is deterministic).
 type SourceKey struct {
-	Con, Kind, Root string
-	ArgsHash        [32]byte
+	Con, Kind, Root, Consumer string
+	ArgsHash                  [32]byte
 }
 
 // Key returns the source's key.
 func (s SourceRecord) Key() SourceKey {
-	return SourceKey{Con: s.Con, Kind: s.Kind, Root: s.Root, ArgsHash: sha256.Sum256(s.Args)}
+	return SourceKey{Con: s.Con, Kind: s.Kind, Root: s.Root, Consumer: s.Consumer, ArgsHash: sha256.Sum256(s.Args)}
 }
 
 // ValidWatchKind reports whether s has the shape of a watch kind: an op-id-like name of at least three segments
@@ -98,6 +101,8 @@ func ValidateSource(s SourceRecord) error {
 		return invalid("cadence.max_s", "must not exceed cap_s")
 	case !validID(s.Root, "usr_"):
 		return invalid("root", "must be a user id")
+	case s.Consumer != "" && !validID(s.Consumer, "app_"):
+		return invalid("csm", "must be an app id")
 	}
 	return nil
 }

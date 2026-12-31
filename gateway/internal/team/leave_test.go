@@ -109,8 +109,8 @@ func TestRemoveRunsTheLeaveProcedure(t *testing.T) {
 	fam, agent, dev, pat := ids.New(ids.PrefixFamily), ids.New(ids.PrefixAgent), ids.New(ids.PrefixDevice), ids.New(ids.PrefixPAT)
 	e.exec(`INSERT INTO agents (workspace_id, id, parent_id, owner_user_id, name, jkt) VALUES ($1, $2, $3, $3, 'bot', 'jkt')`, w, agent, b)
 	e.exec(`INSERT INTO devices (workspace_id, id, user_id, name) VALUES ($1, $2, $3, 'laptop')`, w, dev, b)
-	e.exec(`INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level, expires_at)
-		VALUES ($1, $2, $3, $4, 'standard', now() + interval '1 day')`, w, fam, agent, b)
+	e.exec(`INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level)
+		VALUES ($1, $2, $3, $4, 'standard')`, w, fam, agent, b)
 	e.exec(`INSERT INTO pats (workspace_id, id, principal_id, secret_hash, expires_at) VALUES ($1, $2, $3, '\x00', now() + interval '1 day')`, w, pat, agent)
 	e.exec(`INSERT INTO connection_members (workspace_id, id, connection_id, principal_id, access) VALUES ($1, $2, $3, $4, 'read')`,
 		w, ids.New(ids.PrefixMember), string(shared), b)

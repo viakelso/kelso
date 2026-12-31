@@ -11,6 +11,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/policy"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/pkg/brokerlocal"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
@@ -400,27 +401,33 @@ func TestWatchPolicyUnavailableBacksOff(t *testing.T) {
 	}
 }
 
-// A family past its absolute end (not_after) pauses its watches like a revocation; an idle expiry doesn't.
+// A family past its absolute end (not_after) pauses its watches like a revocation.
 func TestWatchFamilyEnds(t *testing.T) {
 	w := newWorld(t)
 	ended := w.user(w.newUser(), "")
-	end := w.clock.Now().Add(time.Hour)
-	w.familyUntil(&ended, end, &end, core.ScopeEventsWatch)
+	end := time.Now().Add(time.Hour)
+	w.familyUntil(&ended, &end, core.ScopeEventsWatch)
 	a := w.mustCreate(ended, w.subscription(ended, "full"), project42, "issue.updated")
 	idle := w.user(w.newUser(), "")
-	w.familyUntil(&idle, w.clock.Now().Add(time.Hour), nil, core.ScopeEventsWatch)
+	w.familyUntil(&idle, nil, core.ScopeEventsWatch)
 	b := w.mustCreate(idle, w.subscription(idle, "full"), project42, "issue.updated")
 	w.round()
 	if st, _ := w.status(ended, a.ID); st != core.WatchActive {
 		t.Fatal("paused before its end")
 	}
+	// The database says when it is over, whatever the gateway's clock says.
 	w.clock.Advance(2 * time.Hour)
+	w.round()
+	if st, _ := w.status(ended, a.ID); st != core.WatchActive {
+		t.Fatal("paused by the gateway's clock")
+	}
+	storetest.EndFamilyAt(t, w.db, string(ended.Family), -time.Second)
 	w.round()
 	if st, r := w.status(ended, a.ID); st != core.WatchPaused || r != core.PauseRevoked {
 		t.Fatalf("past not_after: %s %s", st, r)
 	}
 	if st, _ := w.status(idle, b.ID); st != core.WatchActive {
-		t.Fatal("an idle expiry paused the watch")
+		t.Fatal("the watch of a family without an end was paused")
 	}
 }
 

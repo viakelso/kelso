@@ -58,8 +58,15 @@ func newConfirmWorld(t *testing.T) *confirmWorld {
 
 func newConfirmWorldWith(t *testing.T, change func(*admin.Config)) *confirmWorld {
 	t.Helper()
+	w := newConfirmWorldOfOne(t, change)
+	w.join("colleague")
+	return w
+}
+
+func newConfirmWorldOfOne(t *testing.T, change func(*admin.Config)) *confirmWorld {
+	t.Helper()
 	owners := &fakeOwners{}
-	w := newWorldWith(t, func(c *admin.Config) {
+	w := newWorldOfOne(t, func(c *admin.Config) {
 		c.Owners = owners
 		if change != nil {
 			change(c)
@@ -458,5 +465,21 @@ func TestConfirmationRefusesFullAccess(t *testing.T) {
 	if _, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: plain}); kelso.CodeOf(err) != problem.InvalidInput ||
 		!strings.Contains(err.Error(), "full-access") {
 		t.Fatalf("create: %v", err)
+	}
+}
+
+// An owner confirmation holds the scope too: a create that names none makes the record the passkey signed, whoever
+// joined since.
+func TestConfirmedCreateKeepsItsScope(t *testing.T) {
+	w := newConfirmWorldOfOne(t, nil)
+	body := jiraBody("jira-dc", serverHost)
+	body.Confirmation = w.confirm(body)
+	w.join("second")
+	c, err := w.createJira(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := w.broker.records[c.Id]; rec.Scope != brokerlocal.ScopePersonal || rec.Owner != string(w.owner) {
+		t.Fatalf("record %+v", rec)
 	}
 }

@@ -89,7 +89,7 @@ func (c *Content) trusted(ctx context.Context, wsp core.WorkspaceID, con core.Co
 	if err != nil {
 		return false, nil //nolint:nilerr // fails closed: an unknown trust section trusts nobody
 	}
-	sc := screen.Connection{ID: string(con.ID), Label: con.Label, Connector: con.Connector}
+	sc := screen.Connection{ID: string(con.ID), Label: con.Label, Connector: con.Connector, Shared: con.Scope == "shared"}
 	return st.Trust(sc).Trusted(trust.Author{Value: author}), nil
 }
 

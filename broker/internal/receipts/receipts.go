@@ -27,6 +27,7 @@ package receipts
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -116,6 +117,8 @@ type Log struct {
 	mu      sync.Mutex // serialises appends and guards pending
 	pending *Tally
 	failed  atomic.Bool // the last append failed
+
+	gatewayReads atomic.Uint32 // the newest receipt version the gateway reads (SetGatewayReads)
 }
 
 // New returns the receipt log in st, signing with the broker identity key (whose key id is the broker id).
@@ -146,20 +149,46 @@ func (l *Log) nowMs() uint64 { return uint64(max(l.now().UnixMilli(), 0)) }
 // receipts it still tries to write clear the state once an append succeeds.
 func (l *Log) Healthy() bool { return l.st.Available() && !l.failed.Load() }
 
+// SetGatewayReads records the Welcome.receipt_version of the present session: from 4 on, receipts are written without open
+// hashes. Until a gateway says so, and for one that doesn't, they stay versions 2 and 3.
+func (l *Log) SetGatewayReads(v uint32) { l.gatewayReads.Store(v) }
+
 // Append signs a receipt, appends it to the log (after any pending tally) and returns the signed receipt
 // (ExecResult.receipt) and its sequence number. Nothing is returned unless the entry is committed. A receipt
 // without a version is v2 when it names its op and connection (ForGrant, a poll's receipt), v1 otherwise.
 func (l *Log) Append(ctx context.Context, r grant.Receipt) ([]byte, uint64, error) {
+	signed, _, seq, err := l.append(ctx, r)
+	return signed, seq, err
+}
+
+// AppendOpened is Append for a grant's receipt: with version 4 it also returns the opening, which the log doesn't keep.
+func (l *Log) AppendOpened(ctx context.Context, r grant.Receipt) ([]byte, *grant.ReceiptOpening, error) {
+	signed, o, _, err := l.append(ctx, r)
+	return signed, o, err
+}
+
+func (l *Log) append(ctx context.Context, r grant.Receipt) ([]byte, *grant.ReceiptOpening, uint64, error) {
 	if r.V == 0 {
 		r.V = grant.ReceiptV1
 		if r.Op != "" && r.Con != "" {
 			r.V = grant.ReceiptV2
 		}
 	}
+	var opening *grant.ReceiptOpening
+	if l.gatewayReads.Load() >= grant.ReceiptV4 && r.V != grant.ReceiptV1 {
+		salt := make([]byte, grant.ReceiptSaltSize)
+		_, _ = rand.Read(salt)
+		var err error
+		if r, opening, err = r.Seal(salt); err != nil {
+			return nil, nil, 0, fmt.Errorf("receipts: seal: %w", err)
+		}
+	} else {
+		r.Consumer, r.Empty = "", false // earlier versions have no place for them
+	}
 	r.Brk = l.brk
 	signed, err := grant.SignReceipt(ctx, l.signer, r)
 	if err != nil {
-		return nil, 0, fmt.Errorf("receipts: sign: %w", err)
+		return nil, nil, 0, fmt.Errorf("receipts: sign: %w", err)
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -176,11 +205,11 @@ func (l *Log) Append(ctx context.Context, r grant.Receipt) ([]byte, uint64, erro
 	})
 	l.failed.Store(err != nil)
 	if err != nil {
-		return nil, 0, fmt.Errorf("receipts: append: %w", err)
+		return nil, nil, 0, fmt.Errorf("receipts: append: %w", err)
 	}
 	l.pending = nil
 	_ = l.chain.Maintain(context.WithoutCancel(ctx)) // the receipt is committed; maintenance is retried on the next append
-	return signed, seq, nil
+	return signed, opening, seq, nil
 }
 
 // appendTally appends the pending tally in tx. Callers hold l.mu and clear pending once tx commits.

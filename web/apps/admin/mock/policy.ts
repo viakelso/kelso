@@ -259,7 +259,16 @@ function lint(p: Parsed, apps: { id: string; name: string }[], src: string): S["
   return out;
 }
 
+/** trusted is what the document trusts for whole services on every connection. The mock reads one shape:
+ * "  connectors: { google: { domains: [corp.example] } }" under trust. */
+const trustLine = /^ {2}connectors: \{ (\w+): \{ (domains: \[[^\]]*\]) \} \}$/m;
+const trusted = (src: string) => trustLine.exec(src);
+/** sharedTrust is the form that draft kind trust_shared writes: the same for the shared connections only. */
+const sharedTrust = (src: string) => /^ {2}connectors: \{ (\w+): \{ shared: \{ domains: /m.exec(src);
+
 export class PolicyWorld {
+  /** Other members' personal connections: a version that trusts more on them can't be activated. */
+  others: () => { label: string; connector: string }[] = () => [];
   versions: S["PolicyVersion"][] = [];
   /** What the last checks and tests were asked about, for tests. */
   checked: string[] = [];
@@ -279,6 +288,13 @@ export class PolicyWorld {
     const a = parse(this.active().source!);
     for (const v of this.versions) {
       const reasons = v.active ? [] : wideningReasons(a, parse(v.source!));
+      const more = v.active || trusted(this.active().source!) ? null : trusted(v.source!);
+      if (more) reasons.push(`trust.connectors.${more[1]}.domains adds an entry`);
+      const shared = v.active || sharedTrust(this.active().source!) ? null : sharedTrust(v.source!);
+      if (shared) reasons.push(`trust.connectors.${shared[1]}.shared.domains adds an entry`);
+      const no = more ? this.others().filter((c) => c.connector === more[1]).map((c) => `personal connection ${c.label}: trust.connectors.${more[1]}.domains adds an entry`) : [];
+      if (no.length) v.personal_refusal = { reasons: no, trust_shared: true };
+      else delete v.personal_refusal;
       v.widening = reasons.length > 0;
       if (reasons.length) v.widening_reasons = reasons;
       else delete v.widening_reasons;
@@ -340,9 +356,11 @@ export function policyRoutes(pw: PolicyWorld, sw: StepUpWorld, apps: () => { id:
       throw new MockError(400, "invalid_input", p ? `${p.path ? `${p.path}: ` : ""}${p.message} (line ${p.line})` : "invalid policy");
     }
   };
+  // As the gateway: only a version's own GET says that it can't be activated.
+  const listed = (v: S["PolicyVersion"]) => ({ ...withLint(v), personal_refusal: undefined });
   const withLint = (v: S["PolicyVersion"]): S["PolicyVersion"] => ({ ...v, lint: lint(parse(v.source!), apps(), v.source!) });
 
-  route("GET", "/v1/admin/policies", {}, () => ({ items: [...pw.versions].reverse().map((v) => ({ ...withLint(v), source: undefined, document: undefined })), complete: true }));
+  route("GET", "/v1/admin/policies", {}, () => ({ items: [...pw.versions].reverse().map((v) => ({ ...listed(v), source: undefined, document: undefined })), complete: true }));
   route("GET", "/v1/admin/policies/active", {}, () => {
     const v = pw.active();
     return new Response(JSON.stringify(withLint(v)), { status: 200, headers: { "Content-Type": "application/json", ETag: policyETag(v) } });
@@ -350,6 +368,7 @@ export function policyRoutes(pw: PolicyWorld, sw: StepUpWorld, apps: () => { id:
   route("GET", "/v1/admin/policies/{version}", {}, (c) => {
     const v = pw.versions.find((x) => String(x.version) === c.params.version);
     if (!v) throw new MockError(404, "not_found");
+    pw.rewiden();
     return withLint(v);
   });
   route("POST", "/v1/admin/policies", { status: 201 }, (c) => {
@@ -359,7 +378,7 @@ export function policyRoutes(pw: PolicyWorld, sw: StepUpWorld, apps: () => { id:
     const v: S["PolicyVersion"] = { version: n, hash: hashOf(n), author: author(), created_at: iso(Date.now()), active: false, widening: false, source, document: documentOf(p) };
     pw.versions.push(v);
     pw.rewiden();
-    return withLint(v);
+    return listed(v);
   });
   route("POST", "/v1/admin/policies/check", {}, (c) => {
     const { source } = B<{ source: string }>(c);
@@ -376,7 +395,12 @@ export function policyRoutes(pw: PolicyWorld, sw: StepUpWorld, apps: () => { id:
     const d = B<S["PolicyRuleDraft"]>(c);
     const src = d.source ?? pw.active().source!;
     const p = parsed(src);
-    const conn = p.connections.get(d.connection);
+    if (d.kind === "trust_shared") {
+      const source = src.replace(trustLine, "  connectors: { $1: { shared: { $2 } } }");
+      const path = `trust.connectors.${trusted(src)?.[1] ?? ""}.shared`;
+      return { source, rule: path, path, lint: [] } satisfies S["PolicyDraft"];
+    }
+    const conn = p.connections.get(d.connection ?? "");
     if (!conn) throw new MockError(400, "invalid_input", "connections: no entry for this connection; every connection gets one when it is created");
     if (d.app !== undefined && d.app !== "" && !/^app_[a-z0-9]+$/.test(d.app)) throw new MockError(400, "invalid_input", "app: an app id (app_...), never its name");
     if (d.kind === "allow_op" && (!d.op || d.op.includes("*"))) throw new MockError(400, "invalid_input", "op: one exact op id");
@@ -408,6 +432,7 @@ export function policyRoutes(pw: PolicyWorld, sw: StepUpWorld, apps: () => { id:
     if (!ifm) throw new MockError(428, "precondition_required", "If-Match");
     if (ifm !== policyETag(pw.active())) throw new MockError(412, "conflict", "the active policy changed");
     const stepped = await stepUpCheck(sw, c, "POST", "/v1/admin/policies/{version}/activate");
+    if (v.personal_refusal) throw new MockError(403, "personal_connection", v.personal_refusal.reasons.join("; "));
     if (v.widening && !stepped) throw new MockError(401, "step_up_required");
     for (const x of pw.versions) x.active = x === v;
     pw.rewiden();

@@ -88,8 +88,8 @@ A watch is created through the API (`POST /v1/watches`) by an app acting for a u
   an activation is being applied is evaluated too. A watch that can't be evaluated (its owner can't be rebuilt, or
   evaluation keeps failing) is paused: enforcement fails closed.
 - **Ownership and visibility.** A watch belongs to its owner principal and its act chain, like a token. Revoking the
-  owner's token family (or its passing its absolute end, `not_after`; an idle expiry doesn't count, since a new
-  login of the same owner reads the same subscriptions), narrowing it so it no longer carries `events:watch`,
+  owner's token family ([the end of its access](05-identity-and-tokens.md#the-clock) revokes it too; a family that ended alone for lack
+  of a renewal doesn't count), narrowing it so it no longer carries `events:watch`,
   disabling the connection or removing the owner's membership pauses it, within one enforcement interval (15 s by
   default): these changes don't call the watch service; the gateway's per-workspace enforcement run finds them.
   (Proposed in [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md): each round asks the
@@ -139,7 +139,7 @@ goes ahead at once. A request past `pending_approvals_per_principal` is `too_man
 `limit`.
 
 What they protect, and why the defaults are what they are. Watches share sources (one per connection, kind,
-arguments and chain root), and the broker's polling is bounded by sources, not watches: sources per connection and
+arguments, chain root and app), and the broker's polling is bounded by sources, not watches: sources per connection and
 the poll budget of each rate group ([Latency](#latency-classes-and-caps)). A watch costs a row, a re-evaluation on
 each policy change and screening fan-out, which watches per source bounds. So a watch count guards against a runaway
 client, not a scarce session or budget: 500 fits a board with about ten connections watching mail, chat and issues
@@ -191,15 +191,22 @@ source-record = {
   cadence: { min_s: 30, max_s: 60 }  ; within the manifest's limits for the kind; max_s ≤ cap_s
   cap_s: 60,                         ; latency cap: no poll interval is longer, idle or not
   root: "usr_…",                     ; the one chain root, checked against the ceiling like a grant's
-  exp: uint                          ; a source lapses unless renewed (default 24 h, renewed hourly)
+  exp: uint,                         ; a source lapses unless renewed (default 24 h, renewed hourly)
+  ? csm: "app_…"                     ; the app whose watches it feeds; absent for the workspace's own people
 }
 ```
 
-- **One root per source.** The source key is (connection, kind, canonical arguments, root). Two users, or a user and
-  an admin, watching the same target of a shared connection get two sources and pay two polls from the budget.
+- **One root per source.** The source key is (connection, kind, canonical arguments, root, app). Two users, or a user
+  and an admin, watching the same target of a shared connection get two sources and pay two polls from the budget.
   Sharing across roots would attribute one user's polls to another's root, keep polling for a root that is gone, or
   end another user's watch with it; a set of roots per source was rejected as more state for little budget.
-
+- **An app has its own.** Its watch never shares a source with another app's or with the person's own programs, also for
+  the same user and arguments, because a product may be allowed less than the workspace itself
+  ([40](40-oauth-app-use.md#the-consumer)). The broker takes the app for a source that named none, which polls on where
+  it was, and refuses any other change of it. A broker that doesn't know the field (`consumer_protocol` below 2) isn't
+  given an app's new source until it is updated. One that it already has goes on. Meanwhile the people's own source
+  for the same target waits too: such a broker would take the two for one and refuse it. What waits is `pending` with
+  the reason `broker_outdated`, isn't counted as failing, and starts when the updated broker connects.
 - **The ceiling applies.** A source is accepted only if the connection's ceiling allows the kind's read op for its
   root principal (access, ops glob, root principals), so a gateway can't make the broker poll more than the local
   operator allowed. Creating a source is not a widening of where credentials go: it uses a read route the manifest

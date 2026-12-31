@@ -205,6 +205,9 @@ func TestOpCategoriesCoversEveryConnection(t *testing.T) {
 		if got := ix[label]["github.search.issues"]; !slices.Equal(got, []string{manifest.CategoryRead}) {
 			t.Fatalf("%s github.search.issues: %v", label, got)
 		}
+		if got := ix[label][core.OpsExplicit]; !slices.Contains(got, "github.search.issues") || slices.Contains(got, "github.repo.delete") {
+			t.Fatalf("%s: explicit ops %v", label, got)
+		}
 	}
 }
 
@@ -312,6 +315,13 @@ func TestAsPerson(t *testing.T) {
 			}
 			if def.Connection.AsPerson != want {
 				t.Errorf("kinds %v, %s: as person %v", kinds, label, def.Connection.AsPerson)
+			}
+			ix, err := c.OpCategories(context.Background(), "wsp_x")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, says := ix[label][core.OpsAsPerson]; says != want {
+				t.Errorf("kinds %v, %s: the op index says as person %v", kinds, label, says)
 			}
 		}
 	}

@@ -1160,7 +1160,7 @@ func (inv *invocation) addNext(e *clierr.Error) {
 			}
 			e.Next = append(e.Next, def)
 		}
-	case problem.Unauthenticated, problem.ReauthRequired:
+	case problem.Unauthenticated, problem.ReauthRequired, problem.AuthorizationInactive, problem.AuthorizationExpired:
 		login := []string{"kelso", "login"}
 		if res := inv.resolved; res != nil && res.Profile.Name != "" && res.Profile.Kind != resolve.KindChild {
 			login = append(login, "--profile", res.Profile.Name)

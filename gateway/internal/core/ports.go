@@ -15,6 +15,7 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
+	"viakelso.com/kelso/pkg/tlog"
 	"viakelso.com/kelso/screen"
 )
 
@@ -448,6 +449,13 @@ type PolicyStore interface {
 		within func(q *store.Queries, v PolicyVersion) error) (PolicyVersion, error)
 }
 
+// PersonalRefusal says why a version can't be activated: for other members' personal connections it loosens what only
+// their owners may. TrustShared: it can once what it newly trusts is moved to the shared connections (trust_shared).
+type PersonalRefusal struct {
+	Reasons     []string `json:"reasons"`
+	TrustShared bool     `json:"trust_shared"`
+}
+
 // PolicyVersion is the API view of a policy version.
 type PolicyVersion struct {
 	Version   int         `json:"version"`
@@ -457,9 +465,14 @@ type PolicyVersion struct {
 	Active    bool        `json:"active"`
 	Widening  bool        `json:"widening"` // activating it relative to the active version needs step-up
 	// WideningReasons say why it widens the active version (policy.WideningReasons); empty when Widening is false.
-	WideningReasons []string        `json:"widening_reasons,omitempty"`
-	Source          string          `json:"source,omitempty"`
-	Document        json.RawMessage `json:"document,omitempty"`
+	WideningReasons []string `json:"widening_reasons,omitempty"`
+	// KeepsSettings are the labels of other members' personal connections that activating it would loosen: they keep the
+	// settings they have until their owner follows the workspace again.
+	KeepsSettings []string `json:"keeps_settings,omitempty"`
+	// PersonalRefusal: why it can't be activated because of other members' personal connections; nil when it can.
+	PersonalRefusal *PersonalRefusal `json:"personal_refusal,omitempty"`
+	Source          string           `json:"source,omitempty"`
+	Document        json.RawMessage  `json:"document,omitempty"`
 	// Warnings are the save-time checks a stored version fails (a canonicaliser changed since it was saved): rules
 	// that may not work as written. Such a version can't be activated; the active one keeps deciding.
 	Warnings []string `json:"warnings,omitempty"`
@@ -517,7 +530,7 @@ type PolicyCheck struct {
 type PolicyRuleDraft struct {
 	Source     string
 	Connection string
-	Kind       string // allow_op, read_only, ask_writes
+	Kind       string // allow_op, read_only, ask_writes, trust_shared (no connection, no rule)
 	Op         string // allow_op: the exact op id
 	App        AppID  // optional: only the calls made through this app
 }
@@ -1244,8 +1257,10 @@ type RunResult struct {
 	// the router before sending, or by the broker with a proved refusal that sends nothing. False when that isn't
 	// certain. The op's declared reads don't count.
 	NothingSent bool
-	Grants      [][]byte // gids, one per request
-	Receipts    [][]byte // receipt hashes, one per grant in Grants' order: nil for a request whose receipt never came
+	Grants      [][]byte       // gids, one per request
+	Receipts    [][]byte       // receipt hashes, one per grant in Grants' order: nil for a request whose receipt never came
+	Openings    []tlog.Opening // what the commitments of Receipts stand for (12 The receipt)
+	Consumer    string         // for whom the grants were signed (GrantConsumer)
 	Broker      BrokerID
 	Status      int // last upstream status
 	// Answered says the server answered the last mail verb sent (the broker executed it; Status is its SMTP code,

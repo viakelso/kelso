@@ -11,8 +11,8 @@ import (
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
-// lateRefusal is a lineage that is whole but may not be used now: its root user is disabled, or the live check of a managed
-// workspace refuses it (37 Refusals). It says what would bring the access back, or that it is over, so it is answered after
+// lateRefusal is a lineage that is whole but may not be used now: its access ended by the clock (05 The clock), its root user
+// is disabled, or the live check of a managed workspace refuses it (37 Refusals). It says what would bring the access back, or that it is over, so it is answered after
 // every other check and only to a caller that proved the token is theirs: by the family's DPoP key, or as its authenticated
 // client. Anyone else gets the answer of a revoked family, before any other check.
 type lateRefusal struct{ why *kelso.Error }

@@ -609,7 +609,7 @@ func (s *Server) writeChallenge(w http.ResponseWriter, r *http.Request, err erro
 	}
 	meta := `resource_metadata="` + s.metadata + `"`
 	switch problem.Code(pr.Code) {
-	case problem.Unauthenticated:
+	case problem.Unauthenticated, problem.AuthorizationInactive, problem.AuthorizationExpired:
 		// The scope attribute is what to ask for (MCP authorization, scope selection): this surface's scopes, not
 		// every scope the authorization server knows.
 		attrs := `scope="` + s.scopes + `", ` + meta
@@ -673,7 +673,7 @@ func (s *Server) auditRefusal(r *http.Request, addr netip.Addr, p *core.Principa
 	code := kelso.CodeOf(err)
 	kind := core.AuditRefusal
 	switch code {
-	case problem.Unauthenticated, problem.InvalidDPoP:
+	case problem.Unauthenticated, problem.InvalidDPoP, problem.AuthorizationInactive, problem.AuthorizationExpired:
 		kind = core.AuditAuth
 	}
 	f := map[string]any{"refusal": map[string]any{"code": string(code), "step": "authenticate"}, "method": r.Method,

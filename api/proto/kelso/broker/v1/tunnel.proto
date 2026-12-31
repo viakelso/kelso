@@ -200,6 +200,8 @@ message Hello {
   // 2 = the broker takes the consumer in every grant (40 The consumer). Below, it would refuse such a grant, so the gateway
   // leaves the field out: calls and sign-ins work, and the broker records no consent.
   uint32 consumer_protocol = 15;
+  // The newest receipt version the broker can write (12 The receipt). 0: a broker before this field, which writes 2 and 3.
+  uint32 receipt_version = 16;
 }
 
 message ManifestRef {
@@ -248,6 +250,9 @@ message Welcome {
   // doesn't name its sizes, is the smallest: 1 MiB and 4 KiB.
   uint64 max_request_body = 10;
   uint64 max_request_headers = 11;
+  // The newest receipt version this gateway reads. From 4 on the broker writes receipts without open hashes and sends the
+  // opening beside each (ReceiptOpening). 0: a gateway before this field, which reads up to 3.
+  uint32 receipt_version = 12;
 }
 
 // ApproversRequest asks for the gateway's current approver set (26 Pinned approvers). The broker sends it when its
@@ -488,6 +493,17 @@ message ExecResult {
   // servers it was entered for and the new ones, from the broker's own records. With refusal "ceiling_denied" of a
   // background read that the connection's ceiling never leaves room for: the setting. Empty otherwise.
   string refusal_detail = 11;
+  ReceiptOpening receipt_opening = 12; // beside a receipt v4
+}
+
+// ReceiptOpening is what the commitment of a receipt v4 stands for (api/cddl/receipt.cddl, receipt-content). The broker
+// keeps neither the salt nor the values.
+message ReceiptOpening {
+  bytes salt = 1; // 16 random bytes
+  bytes rh = 2;
+  bytes respd = 3;
+  string acct = 4;
+  repeated string hosts = 5; // a file step's
 }
 
 // ExecTrailer ends a streamed execution (25 Streaming). status OK: the body is complete; REFUSED with
@@ -501,7 +517,8 @@ message ExecTrailer {
   uint64 body_size = 4; // bytes sent in ExecBody frames
   bytes body_sha256 = 5; // SHA-256 of those bytes; equals the receipt's respd
   repeated string hosts = 6; // the host of every hop, in order; never a path or a query
-  bytes receipt = 7; // COSE_Sign1(receipt v3)
+  bytes receipt = 7; // COSE_Sign1(receipt v3 or v4)
+  ReceiptOpening receipt_opening = 8; // beside a receipt v4
 }
 
 // BodyCredit lets the broker send `bytes` more body bytes for one streamed execution, beyond the implicit initial
@@ -706,7 +723,7 @@ message WatchBatch {
   bytes cursor_after = 3; // opaque to the gateway: the broker's proposed next cursor
   repeated bytes pages = 4; // response bodies after the leak scan, the target filter and the size caps
   bool gap = 5; // the broker knows it missed changes (an expired sync token, an overflow)
-  bytes receipt = 6; // COSE_Sign1(receipt v2) with op = the kind's read op, con, src (api/cddl/receipt.cddl)
+  bytes receipt = 6; // COSE_Sign1(receipt v2 or v4) with op = the kind's read op, con, src (api/cddl/receipt.cddl)
   uint64 epoch = 7; // persisted and incremented before the first poll after every broker start
   // SHA-256 over cursor_after, pages and gap, as pkg/watchwire.BatchHash computes it. The gateway stores it with
   // (source, epoch, seq): a known key with another hash is processed anyway and logged as watch.batch_mismatch.

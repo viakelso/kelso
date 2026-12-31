@@ -155,13 +155,8 @@ type Config struct {
 	Issuer  string
 	Clients []Client
 
-	AccessTTL   time.Duration // default 10 min, at most 15 min
-	RefreshIdle time.Duration // default 30 days (sliding)
-	// BearerRefreshIdle is the idle limit of families not bound to a DPoP key (clients configured with
-	// AllowBearer): their refresh tokens are rotated with reuse detection (OAuth 2.1) but not sender-constrained,
-	// so they live shorter. Default 24 h, never longer than RefreshIdle.
-	BearerRefreshIdle time.Duration
-	TopTTL            time.Duration // default 15 min, at most 15 min
+	AccessTTL time.Duration // default 10 min, at most 15 min
+	TopTTL    time.Duration // default 15 min, at most 15 min
 	// TopMaxTTL is the longest admin session (a top family) a user may choose at the consent (kelso_ttl): the
 	// family's access tokens still live TopTTL and are refreshed, DPoP-bound, until the session ends. Default
 	// DefaultTopMaxTTL; New refuses one below TopTTL or above MaxTopSession.
@@ -222,6 +217,8 @@ const DefaultDeviceRequests = 200
 // Locators finds the workspace of a credential that names none (store.Identity).
 type Locators interface {
 	AddLocator(ctx context.Context, kind store.LocatorKind, publicID string, wsp ids.WorkspaceID, expires *time.Time) error
+	ExpireLocator(ctx context.Context, kind store.LocatorKind, publicID string, wsp ids.WorkspaceID, at time.Time) error
+	DropLocator(ctx context.Context, kind store.LocatorKind, publicID string, wsp ids.WorkspaceID) error
 	Locate(ctx context.Context, kind store.LocatorKind, publicID string) (ids.WorkspaceID, error)
 }
 
@@ -274,9 +271,6 @@ func New(cfg Config, d Deps) (*Service, error) {
 		}
 	}
 	def(&cfg.AccessTTL, 10*time.Minute)
-	def(&cfg.RefreshIdle, 30*24*time.Hour)
-	def(&cfg.BearerRefreshIdle, 24*time.Hour)
-	cfg.BearerRefreshIdle = min(cfg.BearerRefreshIdle, cfg.RefreshIdle)
 	def(&cfg.TopTTL, MaxAccessTTL)
 	def(&cfg.TopFreshness, 2*time.Minute)
 	def(&cfg.DeviceCodeTTL, 10*time.Minute)
@@ -359,14 +353,6 @@ func checkIssuer(s string) (string, error) {
 		return "", errors.New("tokens: issuer must use https (http only for localhost)")
 	}
 	return strings.TrimSuffix(s, "/"), nil
-}
-
-// refreshIdle is the sliding idle limit of a family.
-func (s *Service) refreshIdle(bound bool) time.Duration {
-	if bound {
-		return s.cfg.RefreshIdle
-	}
-	return s.cfg.BearerRefreshIdle
 }
 
 func (s *Service) now() time.Time { return s.clock.Now() }
@@ -530,6 +516,8 @@ func asOAuth(err error) error {
 			return refusedOAuth("invalid_grant", "The workspace was deleted.", 400, ke)
 		case problem.UserUnknown:
 			return refusedOAuth("invalid_grant", "The workspace has no such user.", 400, ke)
+		case problem.AuthorizationInactive, problem.AuthorizationExpired:
+			return refusedOAuth("invalid_grant", "The access has ended. A person has to give it again.", 400, ke)
 		case problem.CheckUnavailable:
 			return refusedOAuth("temporarily_unavailable", "Try again later.", 503, ke)
 		case problem.Unauthenticated, problem.NotFound:

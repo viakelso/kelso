@@ -167,7 +167,7 @@ func TestFloorHalvesOnOneChallenge(t *testing.T) {
 	code(t, w.passkeyHalf(w.owner, key, string(x.ID), floorValue(t, x)), problem.NotFound)
 }
 
-// Which step-ups are floor actions: the confirmation and provider settings, a personal connection's entry, passkeys,
+// Which step-ups are floor actions: the confirmation and provider settings, a personal connection's entry and its following the workspace again, passkeys,
 // change sets and setup mode always; turning the two-person rule off; a policy activation or permission settings
 // change when it widens, or without If-Match. Other step-ups confirm upstream alone, and a user without a passkey
 // can't start a floor one.
@@ -182,6 +182,7 @@ func TestFloorRoutes(t *testing.T) {
 		{core.StepUpRequest{Method: "PUT", Route: "/v1/admin/settings/confirmations"}, true},
 		{core.StepUpRequest{Method: "PUT", Route: "/v1/admin/identity-providers/{idp}"}, true},
 		{core.StepUpRequest{Method: "PUT", Route: "/v1/connections/{connection}/policy"}, true},
+		{core.StepUpRequest{Method: "POST", Route: "/v1/connections/{connection}/policy/follow"}, true},
 		{core.StepUpRequest{Method: "POST", Route: "/v1/me/passkeys"}, true},
 		{core.StepUpRequest{Method: "DELETE", Route: "/v1/me/passkeys/{passkey}"}, true},
 		{core.StepUpRequest{Method: "POST", Route: "/v1/admin/change-sets/{id}/confirm"}, true},
@@ -200,7 +201,7 @@ func TestFloorRoutes(t *testing.T) {
 		}
 	}
 	widens = true
-	if got, _ := f.Classify(context.Background(), core.Principal{}, cases[10].req); !got {
+	if got, _ := f.Classify(context.Background(), core.Principal{}, cases[11].req); !got {
 		t.Error("a widening activation isn't a floor action")
 	}
 

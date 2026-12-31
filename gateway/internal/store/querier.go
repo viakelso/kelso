@@ -593,6 +593,10 @@ type Querier interface {
 	CreateWorkspace(ctx context.Context, workspaceID string, name string, slug string) (Workspace, error)
 	// The workspace set for this transaction by WithWorkspace ('' when unset). Owned by Block 0.
 	CurrentWorkspace(ctx context.Context) (string, error)
+	// The database's clock, on which signed_in_at and signin_required_at are written: the recheck compares a web
+	// session's start (the gateway's clock) with signin_required_at through the difference. The chosen end of an access is set
+	// and judged by it too (05 The clock).
+	DatabaseClock(ctx context.Context, workspaceID string) (time.Time, error)
 	DeadLetterExpire(ctx context.Context, workspaceID string, now time.Time) (int64, error)
 	DeadLetterInsert(ctx context.Context, arg DeadLetterInsertParams) error
 	DeadLetterList(ctx context.Context, arg DeadLetterListParams) ([]EventDeadLetter, error)
@@ -659,6 +663,8 @@ type Querier interface {
 	// Events queued on one subscription and their plaintext bytes (the per-subscription caps).
 	EventStats(ctx context.Context, workspaceID string, subscriptionID string) (EventStatsRow, error)
 	EventWorkspaceBytes(ctx context.Context, workspaceID string) (int64, error)
+	// Records a renewal: what was exchanged, lent or isn't bound to a key ends without one (kelso_family_end).
+	FamilyRenewed(ctx context.Context, workspaceID string, iD string) error
 	// What a handle's approval says now (25 Approvals): its status, descriptor hash and bind, and its newest consumed
 	// statement's broker, expiry and grant count.
 	FileApproval(ctx context.Context, workspaceID string, iD string) ([]FileApprovalRow, error)
@@ -713,7 +719,7 @@ type Querier interface {
 	GetRoleByName(ctx context.Context, workspaceID string, name string) (Role, error)
 	// A user's signed-in device with this DPoP key: active, with a live token family of its own (the code flow binds
 	// a loopback consent to it).
-	GetSignedInDeviceByKey(ctx context.Context, workspaceID string, userID string, jkt *string, now time.Time) (Device, error)
+	GetSignedInDeviceByKey(ctx context.Context, workspaceID string, userID string, jkt *string) (Device, error)
 	GetTokenFamily(ctx context.Context, workspaceID string, iD string) (TokenFamily, error)
 	// A family and its ancestors, leaf first (hop 0), each with the status of its principal and of the chain root. The
 	// walk stops after 16 hops, so a corrupted parent cycle can't loop; callers fail closed when the chain doesn't end
@@ -782,7 +788,7 @@ type Querier interface {
 	// ---------------------------------------------------------------------------------------------------------------
 	// Token families
 	// ---------------------------------------------------------------------------------------------------------------
-	InsertTokenFamily(ctx context.Context, arg InsertTokenFamilyParams) (TokenFamily, error)
+	InsertTokenFamily(ctx context.Context, arg InsertTokenFamilyParams) (InsertTokenFamilyRow, error)
 	// ---------------------------------------------------------------------------------------------------------------
 	// Work sessions
 	// ---------------------------------------------------------------------------------------------------------------
@@ -877,6 +883,8 @@ type Querier interface {
 	ListBodilessCallAuditEntries(ctx context.Context, workspaceID string, afterSeq *int64, maxRows int32) ([]*int64, error)
 	// Sequenced call and refusal entries that name a broker, from a sequence number on (reconciliation).
 	ListBrokerCallAuditEntries(ctx context.Context, workspaceID string, broker string, afterSeq *int64, maxRows int32) ([]AuditEntry, error)
+	// Accesses that are over and not marked yet. A top-level session has an end of its own and needs no mark.
+	ListEndedAccesses(ctx context.Context, workspaceID string, after string, lim int32) ([]string, error)
 	// By them the identity side finds the workspace's passkey ceremonies when it is deleted.
 	ListInviteAndEnrolCodeIDs(ctx context.Context, workspaceID string) ([]string, error)
 	ListKeyMaterial(ctx context.Context, workspaceID string) ([]WorkspaceKeyMaterial, error)
@@ -884,9 +892,9 @@ type Querier interface {
 	// lapsed (idle expiry or ceiling) or was revoked before a holder's revocation signed the device out. These are
 	// candidates only: a refresh may be sliding a family's expiry in a transaction this read can't see, so the sweep
 	// (SweepSignedOut) checks each again on rows it locks (LockPrincipalFamilies, LockActiveDevice).
-	ListLapsedDevices(ctx context.Context, workspaceID string, after string, now time.Time, lim int32) ([]Device, error)
+	ListLapsedDevices(ctx context.Context, workspaceID string, after string, lim int32) ([]Device, error)
 	// The unrevoked, unexpired families rooted at a user.
-	ListLiveTokenFamiliesByRoot(ctx context.Context, workspaceID string, rootPrincipalID *string, now time.Time) ([]TokenFamily, error)
+	ListLiveTokenFamiliesByRoot(ctx context.Context, workspaceID string, rootPrincipalID *string) ([]ListLiveTokenFamiliesByRootRow, error)
 	// The workspace's active owners (26 Pinned approvers): brokers pin their passkeys, read through the PasskeyDirectory.
 	ListOwnerUsers(ctx context.Context, workspaceID string) ([]string, error)
 	// The sequenced passkey.registered entries of one credential (credential_id as in the entry, base64url).
@@ -895,9 +903,9 @@ type Querier interface {
 	ListPendingDeviceAuthorizations(ctx context.Context, workspaceID string, now time.Time) ([]ListPendingDeviceAuthorizationsRow, error)
 	ListRoles(ctx context.Context, workspaceID string) ([]Role, error)
 	// Families rooted at a user, by id (keyset pagination: ids are random, so the order is stable, not chronological).
-	ListTokenFamiliesByRoot(ctx context.Context, workspaceID string, rootPrincipalID *string, after string, lim int32) ([]TokenFamily, error)
+	ListTokenFamiliesByRoot(ctx context.Context, workspaceID string, rootPrincipalID *string, after string, lim int32) ([]ListTokenFamiliesByRootRow, error)
 	// A family and its descendants, by id.
-	ListTokenFamilyTree(ctx context.Context, workspaceID string, after string, lim int32, iD string) ([]TokenFamily, error)
+	ListTokenFamilyTree(ctx context.Context, workspaceID string, after string, lim int32, iD string) ([]ListTokenFamilyTreeRow, error)
 	ListUnsequencedAuditEntries(ctx context.Context, workspaceID string, maxRows int32) ([]ListUnsequencedAuditEntriesRow, error)
 	// The active agents owned by a user, newest first.
 	ListUserAgents(ctx context.Context, workspaceID string, ownerUserID string) ([]Agent, error)
@@ -917,6 +925,8 @@ type Querier interface {
 	LockActiveWorkspaceKey(ctx context.Context, workspaceID string, purpose string) (WorkspaceKey, error)
 	// The head row, locked until the end of the transaction: one sequencer at a time per workspace.
 	LockAuditHead(ctx context.Context, workspaceID string) (AuditHead, error)
+	// One of them, locked and judged again, since a use may have come first; and whether a chosen end was the cause.
+	LockEndedAccess(ctx context.Context, workspaceID string, iD string) (bool, error)
 	// Workspace keys wrapped by the root key (ADR-0046; keywrap/envelope). Every query filters by workspace_id explicitly;
 	// row-level security is the second line of defence.
 	// Serializes the inserts and the shredding of one workspace's keys (taken first in each such transaction), so a key
@@ -924,10 +934,10 @@ type Querier interface {
 	LockKeyMaterial(ctx context.Context, workspaceID string) error
 	// The staged key, locked until the end of the transaction.
 	LockNextWorkspaceKey(ctx context.Context, workspaceID string, purpose string) (WorkspaceKey, error)
-	// A principal's unrevoked families, locked, as committed: a refresh in flight is waited for and its slid expiry read.
-	// Families before the principal's row, the order a refresh takes them in (slide, then touch), so the two can't
+	// A principal's unrevoked families, locked, as committed: a refresh in flight is waited for and its renewal read.
+	// Families before the principal's row, the order a refresh takes them in (renewed, then touch), so the two can't
 	// deadlock; by id, so two sweeps take them in one order.
-	LockPrincipalFamilies(ctx context.Context, workspaceID string, principalID string) ([]TokenFamily, error)
+	LockPrincipalFamilies(ctx context.Context, workspaceID string, principalID string) ([]LockPrincipalFamiliesRow, error)
 	// Taint by provenance (10 Taint, 23 Taint). Session taint itself is the work session's (RaiseWorkSessionTaint in
 	// tokens.sql); these are the reader sessions and the read-taint record.
 	// Serialises the creation of one family's reader session within the transaction (a row lock on the family).
@@ -950,6 +960,8 @@ type Querier interface {
 	// The ids among @ids of users that are active members of the workspace.
 	MemberActiveUsers(ctx context.Context, workspaceID string, ids []string) ([]string, error)
 	MemberAddConnectionMember(ctx context.Context, workspaceID string, iD string, connectionID string, principalID *string) error
+	// Whether the user is the workspace's only active member.
+	MemberAlone(ctx context.Context, workspaceID string, userID string) (bool, error)
 	MemberClearConnectionMembers(ctx context.Context, workspaceID string, connectionID string) (int64, error)
 	// A connection's scope, owner and status, locked against a concurrent change of its members.
 	MemberConnection(ctx context.Context, workspaceID string, iD string) ([]MemberConnectionRow, error)
@@ -1056,9 +1068,13 @@ type Querier interface {
 	// @workspace_id.
 	// The workspace's personal connections that have an owner and aren't removed, each with its owner's entry if it has
 	// one: what the effective policy and the personal-widening check read. A pending one counts: nothing may widen it
-	// between its creation's check and its first call.
+	// between its creation's check and its first call. Every row has the active version too ('' for none), and without such
+	// a connection there is one row with an empty id: read apart, a version from before a change and an entry from after it
+	// could together let through what neither did.
 	PersonalPolicyConnections(ctx context.Context, workspaceID string) ([]PersonalPolicyConnectionsRow, error)
 	PersonalPolicyEntry(ctx context.Context, workspaceID string, connectionID string) ([]ConnectionPolicy, error)
+	// Since when each connection of the workspace that keeps settings has kept them (gateway/internal/policy/kept.go).
+	PersonalPolicyKeptSince(ctx context.Context, workspaceID string) ([]PersonalPolicyKeptSinceRow, error)
 	// Declares the user this transaction writes an owner's entry for: the table's trigger refuses an entry whose updated_by
 	// isn't this actor.
 	PersonalPolicySetActor(ctx context.Context, actor string, workspaceID string) error
@@ -1204,14 +1220,15 @@ type Querier interface {
 	// The workspace's open mode (at most one).
 	SetupModeOpen(ctx context.Context, workspaceID string) (SetupMode, error)
 	SetupModeOpenForUpdate(ctx context.Context, workspaceID string) (SetupMode, error)
-	// Moves the idle expiry of a family on refresh; the caller caps it at not_after.
-	SlideTokenFamily(ctx context.Context, expiresAt time.Time, workspaceID string, iD string) error
+	// The broker can't take the source before its update. One that no broker polls yet says so and doesn't count as failing, so
+	// its watches aren't paused.
+	SourceAwaits(ctx context.Context, now time.Time, workspaceID string, iD string, was time.Time) error
 	// The live sources of a rate group's poll budget with what admission weighs (kind, group, requests per poll, cap,
 	// max_s): the connection's own, and, when it shares a service app's budget (share, connection_budget_shares), those
 	// of every connection with the same share. Sources of other groups count too when their kind is one of also_kinds:
 	// kinds whose fan-out's recency request is charged to this group (manifest.FirstRateGroup).
 	SourceBudgetOfGroup(ctx context.Context, arg SourceBudgetOfGroupParams) ([]SourceBudgetOfGroupRow, error)
-	// The live source of a key, locked: watches of one root with equal canonical arguments share it.
+	// The live source of a key, locked: watches of one root and consumer with equal canonical arguments share it.
 	SourceByKey(ctx context.Context, arg SourceByKeyParams) ([]Source, error)
 	SourceCountConnection(ctx context.Context, workspaceID string, connectionID string) (int64, error)
 	SourceGet(ctx context.Context, workspaceID string, iD string) ([]Source, error)
@@ -1239,14 +1256,19 @@ type Querier interface {
 	// A broker applied a proposal: who holds the source, its exp, and the status it has now. A row changed since it was
 	// read (updated_at, sync or status moved) keeps its sync, so a newer change is proposed again.
 	SourceSynced(ctx context.Context, arg SourceSyncedParams) error
-	// A broker connected: sources on the connections whose record it holds that no broker has yet are proposed again.
+	// Whether the broker still has an app's source without its name: to it that is the same source as the people's own (@id).
+	SourceUnnamedAtBroker(ctx context.Context, workspaceID string, iD string, brokerID *string, now time.Time) (bool, error)
+	// A broker connected: sources on the connections whose record it holds that no broker has yet, or that waited for its
+	// update, are proposed again.
 	SourcesOfBrokerConnections(ctx context.Context, now time.Time, workspaceID string, brokerID *string) error
-	// Sources a broker refused before @before are proposed again (the ceiling or the broker may have changed).
+	// Sources that a broker refused before @before, or that waited for its update since then, are proposed again: the ceiling
+	// or the broker may have changed.
 	SourcesRetryFailing(ctx context.Context, now time.Time, workspaceID string, before time.Time) (int64, error)
-	// Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew.
+	// Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew. An
+	// app's may still wait to be proposed with its name, until its broker is updated.
 	SourcesToRenew(ctx context.Context, workspaceID string, brokerID string, before time.Time, epoch int64) ([]Source, error)
 	// Sources the brokers still have to be told about: the removed ones and, with @propose, the others that have a watch since the
-	// last stop (@epoch).
+	// last stop (@epoch). The removals go first, so that no broker that is away keeps one from going out.
 	SourcesToSync(ctx context.Context, workspaceID string, propose bool, epoch int64, lim int32) ([]Source, error)
 	// Records an actor token's jti; no row means it was used before. Two exchanges with one token at the same time take
 	// turns on the row, and the second is refused once the first commits. It returns the database's time, read once the row
@@ -1382,9 +1404,6 @@ type Querier interface {
 	// Records activity at most once per interval: only rows last touched before @before are written.
 	TouchWorkSession(ctx context.Context, now time.Time, workspaceID string, iD string, before time.Time) error
 	UpdateAuditHead(ctx context.Context, arg UpdateAuditHeadParams) error
-	// The database's clock, on which signed_in_at and signin_required_at are written: the recheck compares a web
-	// session's start (the gateway's clock) with signin_required_at through the difference.
-	UpstreamClock(ctx context.Context, workspaceID string) (time.Time, error)
 	// Records a delivered event by its body's SHA-256 until expires_at; no row when it was delivered before.
 	UpstreamEventSeen(ctx context.Context, arg UpstreamEventSeenParams) ([]byte, error)
 	// Forgets delivered events whose time can't be accepted any more.
@@ -1538,9 +1557,10 @@ type Querier interface {
 	// family no longer carries the events:watch scope (narrowed).
 	WatchesOfLostStanding(ctx context.Context, workspaceID string) ([]string, error)
 	// Active watches whose owner's token family (principal.family) is revoked, gone, or past its absolute end
-	// (not_after: the family can never be used again). An idle expiry (expires_at) doesn't count: it slides, and a new
-	// login of the same owner key reads the same subscriptions.
-	WatchesOfRevokedFamilies(ctx context.Context, workspaceID string, now time.Time) ([]string, error)
+	// (not_after: the family can never be used again). One that ended alone, for lack of a renewal, doesn't count: the access
+	// goes on. An access that ends by the clock is revoked with all its families (ListEndedAccesses). The end is a time of the
+	// database's clock.
+	WatchesOfRevokedFamilies(ctx context.Context, workspaceID string) ([]string, error)
 	// The active watches feeding from a source (at most 32), oldest first. A paused watch holds no source.
 	WatchesOfSource(ctx context.Context, workspaceID string, sourceID string) ([]Watch, error)
 	// Active watches whose source has been failing since before @before (the grace period).

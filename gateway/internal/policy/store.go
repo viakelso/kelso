@@ -180,17 +180,22 @@ func (s *Store) LatestPolicy(ctx context.Context, wsp core.WorkspaceID) (*Policy
 	now := s.clock.Now()
 	var p *Policy
 	err := s.tx(ctx, wsp, func(q *store.Queries) error {
-		row, found, err := activeRow(ctx, q, wsp)
+		// The version that was active with the entries, not the one active a moment earlier or later. Versions never change.
+		entries, err := s.personalEntries(ctx, q, wsp)
 		if err != nil {
 			return err
 		}
-		if !found {
+		if entries.active == "" {
 			return kelso.New(problem.NotFound, "no active policy")
+		}
+		row, err := versionRow(ctx, q, wsp, entries.active)
+		if err != nil {
+			return err
 		}
 		if p, err = s.compiled(row); err != nil {
 			return err
 		}
-		p, err = s.effective(ctx, q, wsp, p) // the owners' entries, the confirmation method (personal_store.go)
+		p, err = s.effective(ctx, q, wsp, p, entries) // the owners' entries, the confirmation method (personal_store.go)
 		return err
 	})
 	if err != nil {
@@ -223,8 +228,11 @@ func (s *Store) PolicyByHash(ctx context.Context, wsp core.WorkspaceID, h [32]by
 				return err
 			}
 		}
-		var err error
-		p, err = s.effective(ctx, q, wsp, p)
+		entries, err := s.personalEntries(ctx, q, wsp)
+		if err != nil {
+			return err
+		}
+		p, err = s.effective(ctx, q, wsp, p, entries)
 		return err
 	})
 	return p, err
@@ -280,14 +288,19 @@ func activeRow(ctx context.Context, q *store.Queries, wsp core.WorkspaceID) (sto
 	if len(idRows) == 0 {
 		return store.PolicyVersion{}, false, nil
 	}
-	rows, err := q.PolicyVersionByID(ctx, string(wsp), idRows[0])
+	row, err := versionRow(ctx, q, wsp, idRows[0])
+	return row, err == nil, err
+}
+
+func versionRow(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, id string) (store.PolicyVersion, error) {
+	rows, err := q.PolicyVersionByID(ctx, string(wsp), id)
 	if err != nil {
-		return store.PolicyVersion{}, false, kelso.Wrap(problem.Internal, err, "")
+		return store.PolicyVersion{}, kelso.Wrap(problem.Internal, err, "")
 	}
 	if len(rows) == 0 {
-		return store.PolicyVersion{}, false, kelso.New(problem.Internal, "")
+		return store.PolicyVersion{}, kelso.New(problem.Internal, "")
 	}
-	return rows[0], true, nil
+	return rows[0], nil
 }
 
 // view converts a row to the API view; active is the active row (nil when none) for the active and widening flags.
@@ -398,11 +411,14 @@ func (s *Store) Get(ctx context.Context, wsp core.WorkspaceID, version int) (cor
 			if err != nil {
 				return err
 			}
-			extra, err := s.personalWideningReasons(ctx, q, wsp, prev.Document(), next.Document(), ix)
+			extra, err := s.personalEffect(ctx, q, wsp, prev.Document(), next.Document(), ix)
 			if err != nil {
 				return err
 			}
-			v.WideningReasons = withPersonalReasons(v.WideningReasons, extra)
+			v.WideningReasons, v.KeepsSettings = extra.reasonsFor(v.WideningReasons), extra.keeps
+			if len(extra.refused) > 0 {
+				v.PersonalRefusal = &core.PersonalRefusal{Reasons: extra.refused, TrustShared: onlyConnectorTrust(extra.refused)}
+			}
 			v.Widening = len(v.WideningReasons) > 0
 		}
 		return s.lintVersion(ctx, q, wsp, row, &v)
@@ -592,7 +608,7 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 			// The gate is asked here too: a version stored and activated in one step is an activation. The activation's
 			// own checks come first, as in Activate. Held, the version stays stored and inactive, for the approved
 			// activation to activate, and nothing that commits with the activation (within) runs.
-			checked, err := s.activationChecks(ctx, q, wsp, widenBase, doc, ix, int(row.Version), author, o.ensured)
+			checked, _, err := s.activationChecks(ctx, q, wsp, widenBase, doc, ix, int(row.Version), author, o.ensured)
 			if err != nil {
 				return err
 			}
@@ -617,14 +633,18 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 				return err
 			}
 		}
+		var keeps []string
 		if activate && (ap == nil || ap.ID != row.ID) {
-			if err := s.setActive(ctx, q, wsp, row, ap, widenBase, doc, ix, author, now, o.ensured); err != nil {
+			if keeps, err = s.setActive(ctx, q, wsp, row, ap, widenBase, doc, ix, author, now, o.ensured); err != nil {
 				return err
 			}
 			ap = &row
 		}
-		if v, err = s.view(row, ap, ix); err != nil || o.within == nil {
+		if v, err = s.view(row, ap, ix); err != nil {
 			return err
+		}
+		if v.KeepsSettings = keeps; o.within == nil {
+			return nil
 		}
 		return o.within(q, v)
 	})
@@ -693,22 +713,25 @@ func (s *Store) endChange(wsp core.WorkspaceID) {
 }
 
 func (s *Store) setActive(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, row store.PolicyVersion,
-	prevRow *store.PolicyVersion, prev, next *Document, ix OpIndex, by core.PrincipalID, now time.Time, ensured string) error {
+	prevRow *store.PolicyVersion, prev, next *Document, ix OpIndex, by core.PrincipalID, now time.Time, ensured string) (keeps []string, err error) {
 	// Setup mode never activates a trust change, a tier-2 classification or the protection against steering
 	// turned off (30 Never in setup): every activation, a permission change's included, passes here.
 	if via, ok := core.AdminViaFrom(ctx); ok && via.SetupMode != "" {
 		if r := SetupExcludedReasons(prev, next); len(r) > 0 {
-			return kelso.New(problem.ChangeSetNotAllowed, "not in setup mode, only in a change set the owner confirms: "+strings.Join(r, "; "))
+			return nil, kelso.New(problem.ChangeSetNotAllowed, "not in setup mode, only in a change set the owner confirms: "+strings.Join(r, "; "))
 		}
 	}
-	// No activation widens a personal connection but by its owner with their confirmation, nor, in the upstream
-	// confirmation method, adds top_direct (personal_store.go), whatever path it takes.
-	change, err := s.activationChecks(ctx, q, wsp, prev, next, ix, int(row.Version), by, ensured)
+	// No activation widens a personal connection but by its owner with their confirmation (any other keeps its
+	// settings), nor, in the upstream confirmation method, adds top_direct (personal_store.go), whatever path it takes.
+	change, others, err := s.activationChecks(ctx, q, wsp, prev, next, ix, int(row.Version), by, ensured)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := q.PolicySetActive(ctx, string(wsp), row.ID, string(by), now); err != nil {
-		return kelso.Wrap(problem.Internal, err, "")
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	if keeps, err = s.keepForOthers(ctx, q, wsp, next, others, by, now); err != nil {
+		return nil, err
 	}
 	reasons := wideningReasons(prev, next, ix)
 	fields := map[string]any{
@@ -729,11 +752,20 @@ func (s *Store) setActive(ctx context.Context, q *store.Queries, wsp core.Worksp
 		}
 		fields["owner_widened"] = ids
 	}
+	if len(keeps) > 0 { // each also has its own entry (connection.settings_kept)
+		var ids []string
+		for _, o := range others {
+			if len(o.keep) > 0 {
+				ids = append(ids, string(o.con.ID))
+			}
+		}
+		fields["personal_kept"] = ids
+	}
 	// The floor relaxation is an audit entry (07 Floor): name every op a top token may now call directly.
 	if added := topDirectAdded(prev, next); len(added) > 0 {
 		fields["top_direct_added"] = added
 	}
-	return s.appendAudit(ctx, q, wsp, "policy.activated", by, fields)
+	return keeps, s.appendAudit(ctx, q, wsp, "policy.activated", by, fields)
 }
 
 // topDirectAdded lists "<label>:<op>" for every top_direct op next has and prev does not.
@@ -819,9 +851,7 @@ func (s *Store) Activate(ctx context.Context, wsp core.WorkspaceID, version int,
 			}
 			prev, ap = pp.Document(), &act
 		}
-		// A version that widens a personal connection is refused before anything else unless its owner activates
-		// it with their step-up: no admin's step-up and no second admin makes it activatable (personal_store.go).
-		change, err := s.activationChecks(ctx, q, wsp, prev, next.Document(), ix, int(row.Version), by, "")
+		change, _, err := s.activationChecks(ctx, q, wsp, prev, next.Document(), ix, int(row.Version), by, "")
 		if err != nil {
 			return err
 		}
@@ -831,7 +861,11 @@ func (s *Store) Activate(ctx context.Context, wsp core.WorkspaceID, version int,
 		// Without If-Match the active version may have moved since the step-up showed what this activation loosens
 		// (ActivationStepUpDetails): it applies only as shown. With If-Match the version is bound.
 		if ifMatch == "" {
-			if err := core.ShownMatches(ctx, looseningLines(wideningReasons(prev, next.Document(), ix))); err != nil {
+			lines, err := s.activationLines(ctx, q, wsp, prev, next.Document(), ix)
+			if err != nil {
+				return err
+			}
+			if err := core.ShownMatches(ctx, lines); err != nil {
 				return err
 			}
 		}
@@ -839,10 +873,12 @@ func (s *Store) Activate(ctx context.Context, wsp core.WorkspaceID, version int,
 		if held, err = s.gated(ctx, q, wsp, by, change, ap); err != nil || held != nil {
 			return err
 		}
-		if err := s.setActive(ctx, q, wsp, row, ap, prev, next.Document(), ix, by, now, ""); err != nil {
+		keeps, err := s.setActive(ctx, q, wsp, row, ap, prev, next.Document(), ix, by, now, "")
+		if err != nil {
 			return err
 		}
 		v, err = s.view(row, &row, ix)
+		v.KeepsSettings = keeps
 		return err
 	})
 	if err == nil && held != nil {

@@ -252,7 +252,7 @@ func (s *Service) boundDevice(ctx context.Context, p core.Principal, a authz) (b
 	}
 	var d store.Device
 	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) (err error) {
-		d, err = q.GetSignedInDeviceByKey(ctx, string(p.Workspace), string(p.ID), &req.DPoPJKT, s.now())
+		d, err = q.GetSignedInDeviceByKey(ctx, string(p.Workspace), string(p.ID), &req.DPoPJKT)
 		return err
 	})
 	if store.IsNotFound(err) {
@@ -543,7 +543,7 @@ func (s *Service) grantAuthorizationCode(ctx context.Context, wsp ids.WorkspaceI
 		}
 		if ac.DpopJkt != nil && c.DeviceBound {
 			// The device must still be the user's and signed in: one signed out since the consent gets nothing.
-			if _, err := q.GetSignedInDeviceByKey(ctx, string(wsp), ac.UserID, ac.DpopJkt, now); err != nil {
+			if _, err := q.GetSignedInDeviceByKey(ctx, string(wsp), ac.UserID, ac.DpopJkt); err != nil {
 				if store.IsNotFound(err) {
 					return oauthErr("invalid_grant", "the device is no longer signed in")
 				}
@@ -576,7 +576,11 @@ func (s *Service) grantAuthorizationCode(ctx context.Context, wsp ids.WorkspaceI
 			if ac.SessionTtlS != nil && *ac.SessionTtlS > 0 {
 				ttl = min(time.Duration(*ac.SessionTtlS)*time.Second, s.cfg.TopMaxTTL)
 			}
-			na := now.Add(ttl)
+			at, err := q.DatabaseClock(ctx, string(wsp))
+			if err != nil {
+				return oauthInternal(err)
+			}
+			na := at.Add(ttl)
 			spec.notAfter, spec.authTime, spec.refreshable = &na, ac.PasskeyAt, ttl > s.cfg.TopTTL
 		}
 		user, err := q.GetUser(ctx, string(wsp), ac.UserID)

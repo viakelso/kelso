@@ -14,6 +14,7 @@ import { type Api, ApiError, type Schemas, type StepUpSigner } from "@kelso/sdk-
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { applyFix, diffStat, docLocks, draftKinds, isConditionError, lineDiff, lockText, matchText, ruleGroups } from "../lib/policy";
+import { text as permText } from "../lib/permissions";
 import { useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { ErrorAlert, Loading, newKey, Page, PermissionTabs, relative, when } from "../lib/ui";
@@ -22,7 +23,7 @@ import { ConditionHelp, Explain } from "./policy-tools";
 
 type Version = Schemas["PolicyVersion"];
 type Lint = Schemas["PolicyLint"];
-type DraftKind = Schemas["PolicyRuleDraft"]["kind"];
+type DraftKind = (typeof draftKinds)[number]["kind"];
 
 const outcomeTone: Record<string, "secondary" | "outline" | "destructive"> = { allow: "secondary", ask: "outline", deny: "destructive" };
 
@@ -306,8 +307,8 @@ function Editor({
 
   const test = useAction(async () => setTested(await api.testPolicy({ source: draft, since: "168h" })));
   const save = useAction(async () => {
-    const v = await api.createPolicyVersion(draft, newKey());
-    setSaved(v);
+    // Read again: only the version's own view says what it does to other members' personal connections.
+    setSaved(await api.getPolicyVersion((await api.createPolicyVersion(draft, newKey())).version));
     onStored();
   });
   const activate = useAction(async (v: Version) => {
@@ -407,8 +408,17 @@ function Editor({
             </p>
             <Widening v={saved} />
             {saved.warnings?.length ? <Alert variant="warning">It fails save-time checks and can&apos;t be activated until a fixed version is saved.</Alert> : null}
+            <PersonalRefused
+              v={saved}
+              active={active}
+              etag={etag}
+              onActivated={(source) => {
+                edit(source);
+                onStored();
+              }}
+            />
             <div>
-              <Button size="sm" onClick={() => void activate.run(saved)} disabled={activate.busy || !!saved.warnings?.length}>
+              <Button size="sm" onClick={() => void activate.run(saved)} disabled={activate.busy || !!saved.warnings?.length || !!saved.personal_refusal}>
                 {saved.widening ? "Activate with passkey" : "Activate"}
               </Button>
             </div>
@@ -468,8 +478,48 @@ export function activationChange(active: Version | undefined, v: Version) {
     lines: [
       ...(active ? [{ label: "Replaces", value: `version ${active.version}` }] : []),
       { label: "Widens", value: v.widening_reasons?.length ? v.widening_reasons.join("; ") : "yes" },
+      ...(v.keeps_settings?.length ? [{ label: permText.en.keepsLabel, value: permText.en.keeps(v.keeps_settings) }] : []),
     ],
   };
+}
+
+/** PersonalRefused says why a version can't be activated because of other members' personal connections, and offers in one
+ * step the version that trusts the same on the shared connections only. */
+function PersonalRefused({ v, active, etag, onActivated }: { v: Version; active: Version; etag: string | undefined; onActivated: (source: string) => void }) {
+  const { api } = useSession();
+  const stepUp = useStepUp();
+  const share = useAction(async () => {
+    if (!etag) throw new Error("The active version's ETag is missing; reload the page.");
+    const d = await api.draftPolicyRule({ source: v.source ?? "", kind: "trust_shared" });
+    const next = await api.getPolicyVersion((await api.createPolicyVersion(d.source, newKey())).version);
+    await activateVersion(api, next, etag, () => stepUp(activationChange(active, next)));
+    onActivated(d.source);
+  });
+  const no = v.personal_refusal;
+  if (!no) return null;
+  return (
+    <Alert variant="warning" className="flex flex-col items-start gap-2" data-testid="policy-personal-refused">
+      <p className="font-medium">Only the owner of a personal connection may loosen this for it, so this version can&apos;t be activated:</p>
+      <ul className="list-disc pl-5">
+        {no.reasons.map((r) => (
+          <li key={r}>
+            <PlainText text={r} />
+          </li>
+        ))}
+      </ul>
+      {no.trust_shared ? (
+        <>
+          <p>You can trust the same on the shared connections only. A shared connection made later is covered too; the personal ones stay as they are.</p>
+          <Button size="sm" onClick={() => void share.run()} disabled={share.busy}>
+            Activate for the shared connections only
+          </Button>
+        </>
+      ) : (
+        <p>Leave these connections out of the change, or let their owner make it.</p>
+      )}
+      <ErrorAlert error={share.error} />
+    </Alert>
+  );
 }
 
 function Widening({ v }: { v: Version }) {
@@ -484,6 +534,11 @@ function Widening({ v }: { v: Version }) {
           </li>
         ))}
       </ul>
+      {v.keeps_settings?.length ? (
+        <p>
+          <PlainText text={permText.en.keeps(v.keeps_settings)} max={1000} />
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -599,7 +654,12 @@ function Versions({
   const [open, setOpen] = useState<number | undefined>(undefined);
   const activate = useAction(async (v: Version) => {
     if (!etag) throw new Error("The active version's ETag is missing; reload the page.");
-    await activateVersion(api, v, etag, () => stepUp(activationChange(active, v)));
+    try {
+      await activateVersion(api, v, etag, () => stepUp(activationChange(active, v)));
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "personal_connection") setOpen(v.version); // says why, and what to do instead
+      throw e;
+    }
     setOpen(undefined);
     onActivated();
   });
@@ -636,7 +696,7 @@ function Versions({
                   ) : null}
                 </span>
               </div>
-              {open === v.version && active ? <VersionDiff active={active} version={v.version} /> : null}
+              {open === v.version && active ? <VersionDiff active={active} version={v.version} etag={etag} onActivated={onActivated} /> : null}
             </li>
           ))}
         </ul>
@@ -645,7 +705,7 @@ function Versions({
   );
 }
 
-function VersionDiff({ active, version }: { active: Version; version: number }) {
+function VersionDiff({ active, version, etag, onActivated }: { active: Version; version: number; etag: string | undefined; onActivated: () => void }) {
   const { api } = useSession();
   const v = useLoad(() => api.getPolicyVersion(version), [api, version]);
   if (v.loading && !v.data) return <Loading what={`version ${version}`} />;
@@ -658,6 +718,7 @@ function VersionDiff({ active, version }: { active: Version; version: number }) 
         From the active version {active.version} to version {version}: {s.added} line{s.added === 1 ? "" : "s"} added, {s.removed} removed.
       </p>
       <Widening v={v.data} />
+      <PersonalRefused v={v.data} active={active} etag={etag} onActivated={onActivated} />
       <pre className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-2 text-xs" aria-label={`Changes from version ${active.version} to version ${version}`}>
         {d.map((l, i) => (
           <div key={i} className={l.kind === "add" ? "bg-green-500/15" : l.kind === "del" ? "bg-red-500/15" : "text-muted-foreground"}>

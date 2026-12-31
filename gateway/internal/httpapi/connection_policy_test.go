@@ -78,6 +78,41 @@ func TestPersonalPolicyRoutes(t *testing.T) {
 			t.Fatalf("admin %s: %d %s", m, r.code, r.body)
 		}
 	}
+	// Somebody else loosens the workspace: the entry says that the connection keeps its settings. Its owner alone lets
+	// it follow again, with a step-up that showed what that loosens.
+	if shown, err = ps.PersonalStepUpDetails(ctx, owner, core.ConnectionID(con), []byte(`{}`), ""); err != nil {
+		t.Fatal(err)
+	}
+	if r := tw.send(owner, http.MethodPut, path, map[string]any{}, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusOK {
+		t.Fatalf("back to the workspace's settings: %d %s", r.code, r.body)
+	}
+	wide, err := ps.Create(ctx, tw.dbWsp, core.PrincipalID(tw.owner), "version: 1\npermissions: { shortcut: full-access }\nconnections: { mine: {} }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ps.Activate(ctx, tw.dbWsp, wide.Version, core.PrincipalID(tw.owner), "", true); err != nil {
+		t.Fatal(err)
+	}
+	if r := tw.send(owner, http.MethodGet, path, nil); !strings.Contains(string(r.body), `"kept":{`) || !strings.Contains(string(r.body), `"since":`) || !strings.Contains(string(r.body), "kept since") {
+		t.Fatalf("GET of a connection that keeps its settings: %d %s", r.code, r.body)
+	}
+	if r := tw.send(admin, http.MethodPost, path+"/follow", nil, "Kelso-Step-Up", stepUpHeader()); r.problem()["code"] != "personal_connection" {
+		t.Fatalf("an admin lets it follow: %d %s", r.code, r.body)
+	}
+	if r := tw.send(owner, http.MethodPost, path+"/follow", nil); r.problem()["code"] != "step_up_required" {
+		t.Fatalf("follow without step-up: %d %s", r.code, r.body)
+	}
+	tw.authn.Shown = func([32]byte) []string { return []string{policy.LooseningHeading, "- something else"} }
+	if r := tw.send(owner, http.MethodPost, path+"/follow", nil, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusConflict {
+		t.Fatalf("follow, other than shown: %d %s", r.code, r.body)
+	}
+	if shown, err = ps.FollowStepUpDetails(ctx, owner, core.ConnectionID(con)); err != nil || len(shown) == 0 {
+		t.Fatalf("details %q %v", shown, err)
+	}
+	tw.authn.Shown = func([32]byte) []string { return shown }
+	if r := tw.send(owner, http.MethodPost, path+"/follow", nil, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusOK || strings.Contains(string(r.body), `"kept"`) {
+		t.Fatalf("follow: %d %s", r.code, r.body)
+	}
 	// A token without a connection scope doesn't reach the route.
 	if r := tw.send(tw.user(bob), http.MethodGet, path, nil); r.code != http.StatusForbidden {
 		t.Fatalf("no scope: %d %s", r.code, r.body)
@@ -94,6 +129,11 @@ func (l lazyPersonal) PersonalPolicy(ctx context.Context, p core.Principal, con 
 func (l lazyPersonal) SetPersonalPolicy(ctx context.Context, p core.Principal, con core.ConnectionID, src []byte, ifMatch string,
 	stepUp func(context.Context) (context.Context, error)) (policy.PersonalPolicyView, policy.Change, error) {
 	return (*l.s).SetPersonalPolicy(ctx, p, con, src, ifMatch, stepUp)
+}
+
+func (l lazyPersonal) FollowWorkspace(ctx context.Context, p core.Principal, con core.ConnectionID,
+	stepUp func(context.Context) (context.Context, error)) (policy.PersonalPolicyView, error) {
+	return (*l.s).FollowWorkspace(ctx, p, con, stepUp)
 }
 
 // The activation route: a widening activation without If-Match applies only as its step-up showed it, against the

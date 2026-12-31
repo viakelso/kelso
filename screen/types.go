@@ -215,7 +215,8 @@ type Connection struct {
 	ID        string            `json:"id"`
 	Label     string            `json:"label"`
 	Connector string            `json:"connector"`
-	Mode      string            `json:"mode"` // "audit" | "enforce" | "permissive"
+	Shared    bool              `json:"shared,omitempty"` // a shared connection; false also when it isn't known
+	Mode      string            `json:"mode"`             // "audit" | "enforce" | "permissive"
 	Rules     []DataRule        `json:"rules"`
 	Locks     []Lock            `json:"locks"`
 	Senders   []string          `json:"auth_senders,omitempty"` // configured auth-mail senders

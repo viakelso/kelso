@@ -13,6 +13,7 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/grant"
@@ -134,7 +135,7 @@ func (c *runCtx) sendMail(p *kit.PreparedMail, id string) (*kit.MailResult, bool
 		return nil, false, kelso.New(problem.UnknownOutcome, "no result")
 	}
 	if len(r.GetReceipt()) > 0 {
-		c.receipt(r.GetReceipt(), gid, p.RH)
+		c.receipt(r, gid, p.RH)
 	}
 	c.lastVerb(r.GetStatus(), r.GetMail().GetSmtpCode())
 	c.mu.Lock()
@@ -321,7 +322,7 @@ func (rd *reader) readMail(ctx context.Context, ro manifest.Op, req *kit.MailReq
 	xctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	res, err := cfg.Router.Execute(xctx, core.ExecRequest{Workspace: wsp, Broker: brk, Exec: ex})
 	cancel()
-	out := readOutcome{broker: brk, gid: gid}
+	out := readOutcome{broker: brk, gid: gid, consumer: g.Act.Consumer}
 	var mr *kit.MailResult
 	switch {
 	case err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)):
@@ -335,7 +336,8 @@ func (rd *reader) readMail(ctx context.Context, ro manifest.Op, req *kit.MailReq
 		if len(r.GetReceipt()) > 0 {
 			sum := sha256.Sum256(r.GetReceipt())
 			out.receipt = sum[:]
-			rd.rt.verifyReceipt(ctx, wsp, brk, rd.call, r.GetReceipt(), gid, p.RH)
+			out.openings = audit.Openings(r)
+			rd.rt.verifyReceipt(ctx, wsp, brk, rd.call, r, gid, p.RH)
 		}
 		out.refusal = r.GetRefusal()
 		mr, err = mailResult(res)

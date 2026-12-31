@@ -3,6 +3,8 @@ package policy
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,6 +13,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/testkit/team"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -96,70 +99,444 @@ func stepped(n *int) func(context.Context) (context.Context, error) {
 	return func(ctx context.Context) (context.Context, error) { *n++; return ctx, nil }
 }
 
-// An admin can't activate a workspace-wide version that widens B's personal connection, with or without a second
-// admin (the activation gate passing or holding), and with step-up; a version that narrows mine, or changes only
-// what doesn't reach it, activates.
-func TestPersonalActivation(t *testing.T) {
-	held := &core.Approval{ID: "apr_heldheldheldheldheldheldhe"}
-	ctx := context.Background()
-	for _, gate := range []core.ActivationGate{nil, fakes.ActivationGate{}, fakes.ActivationGate{Held: held}} {
-		e := newPersonalEnv(t, gate)
-		for _, c := range personalWideningCases {
-			if !c.widens {
-				continue
+// decides is what the engine answers for a read, a write and a deletion on mine or team, by an agent and at top level.
+func (e *personalEnv) decides(t *testing.T, label string) map[string]core.Outcome {
+	t.Helper()
+	id, scope := e.team, "shared"
+	if label != "team" {
+		id, scope = e.mine, "personal"
+	}
+	out := map[string]core.Outcome{}
+	for _, o := range []func(*core.Descriptor){op("github.issue.get", "read", 1), op("github.issue.create", "write", 2), op("github.repo.delete", "write", 4, "destructive")} {
+		for _, lvl := range []core.Level{core.LevelStandard, core.LevelTop} {
+			d := personalDesc(label, id, scope, o, func(d *core.Descriptor) { d.Workspace, d.Principal.Level = e.ta, lvl })
+			if scope == "personal" {
+				d.Connection.Owner = e.bob
+				d.Principal.Chain = core.Chain{IDs: []core.PrincipalID{core.PrincipalID(e.bob), agent}}
 			}
-			v, err := e.s.Create(ctx, e.ta, e.admin, "version: 1\n"+c.next)
-			if err != nil {
-				t.Fatalf("%s: %v", c.name, err)
-			}
-			if _, err := e.s.Activate(ctx, e.ta, v.Version, e.admin, "", true); code(err) != problem.PersonalConnection || !strings.Contains(err.Error(), "mine") {
-				t.Fatalf("gate %v, %s: %v", gate, c.name, err)
-			}
-			if a, _ := e.s.Active(ctx, e.ta); a.Version != e.active {
-				t.Fatalf("%s: the active version moved", c.name)
-			}
+			out[d.Op.ID+" "+string(lvl)] = NewEngine(e.s).Decide(context.Background(), d, core.DecisionContext{}).Outcome
 		}
 	}
-	for _, c := range personalWideningCases {
-		if c.widens {
+	return out
+}
+
+// keeps is what a loosening by somebody else left with mine, as its owner sees it; nil without one.
+func (e *personalEnv) keeps(t *testing.T) *KeptView {
+	t.Helper()
+	v, err := e.s.PersonalPolicy(context.Background(), e.bobP(), e.mine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v.Kept
+}
+
+func (e *personalEnv) create(t *testing.T, src string) int {
+	t.Helper()
+	v, err := e.s.Create(context.Background(), e.ta, e.admin, "version: 1\n"+src)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, src)
+	}
+	return v.Version
+}
+
+func (e *personalEnv) audited(event string, ok func(map[string]any) bool) bool {
+	return slices.ContainsFunc(e.audit.Entries(), func(a core.AuditEntry) bool { return a.Event == event && ok(a.Fields) })
+}
+
+// wideWrites lets writes through in the whole workspace: a rule and the settings, of which the stricter decides.
+var wideWrites = strings.Replace(addLine(personalBase, "rules:\n", "  - { id: w, match: { op: { kind: [write] } }, outcome: allow }\n"),
+	"shortcut: approve-writes", "shortcut: trusted-writes", 1)
+
+// keptWidenings and refusedWidenings are the cases of personalWideningCases that mine keeps its former value in, and those
+// that somebody else can't make; what the others loosen holds for mine as for everybody.
+var (
+	keptWidenings    = []string{"looser workspace settings", "top_direct on mine"}
+	refusedWidenings = []string{"trusted author"}
+)
+
+// A version by an admin that widens B's personal connection activates, with step-up, whether or not a gate is asked. What
+// it loosens in the permission settings mine keeps, the answer and the log naming it; what else it loosens B reads in the
+// notice; only trust is refused. No call on mine is decided looser, and one that widens nothing leaves nothing.
+func TestPersonalActivation(t *testing.T) {
+	ctx := context.Background()
+	for i, c := range personalWideningCases {
+		var gate core.ActivationGate
+		if i%2 == 1 {
+			gate = fakes.ActivationGate{}
+		}
+		e := newPersonalEnv(t, gate)
+		before := e.decides(t, "mine")
+		n := e.create(t, c.next)
+		got, err := e.s.Activate(ctx, e.ta, n, e.admin, "", true)
+		if slices.Contains(refusedWidenings, c.name) {
+			if a, _ := e.s.Active(ctx, e.ta); code(err) != problem.PersonalConnection || !strings.Contains(err.Error(), "personal connection mine") ||
+				a.Version != e.active || e.keeps(t) != nil {
+				t.Fatalf("%s: %v, active %d", c.name, err, a.Version)
+			}
+			if v, err := e.s.Get(core.WithPrincipal(ctx, e.adminP()), e.ta, n); err != nil || v.PersonalRefusal == nil || len(v.PersonalRefusal.Reasons) == 0 {
+				t.Fatalf("%s: the version doesn't say so: %+v %v", c.name, v.PersonalRefusal, err)
+			}
 			continue
 		}
-		e := newPersonalEnv(t, nil)
-		v, err := e.s.Create(ctx, e.ta, e.admin, "version: 1\n"+c.next)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		if _, err := e.s.Activate(ctx, e.ta, v.Version, e.admin, "", true); err != nil {
-			t.Fatalf("%s: a change that doesn't widen mine: %v", c.name, err)
+		after, left := e.decides(t, "mine"), e.keeps(t)
+		if c.because == "connections.mine: removed" { // the version stops mine: that loosens nothing
+			for o, x := range after {
+				if x != core.OutcomeDeny {
+					t.Errorf("%s: %s is %s", c.name, o, x)
+				}
+			}
+		} else if !maps.Equal(before, after) && c.widens {
+			t.Errorf("%s: mine decided %v, now %v", c.name, before, after)
+		}
+		if !c.widens || c.because == "connections.mine: removed" {
+			if left != nil || len(got.KeepsSettings) != 0 {
+				t.Errorf("%s: loosens nothing for mine, but leaves %+v %v", c.name, left, got.KeepsSettings)
+			}
+			continue
+		}
+		keeps := slices.Contains(keptWidenings, c.name)
+		if left == nil || left.Since.IsZero() || (len(left.Kept) > 0) != keeps || slices.Equal(got.KeepsSettings, []string{"mine"}) != keeps ||
+			!keeps && !slices.ContainsFunc(left.Loosened, func(r string) bool { return strings.Contains(r, c.because) }) {
+			t.Errorf("%s: the notice %+v, the answer %v", c.name, left, got.KeepsSettings)
+		}
+		if !e.audited(audit.EventConnectionSettingsKept, func(f map[string]any) bool {
+			return f["connection"] == string(e.mine) && f["actor"] == string(e.admin)
+		}) || e.audited("policy.activated", func(f map[string]any) bool {
+			ids, _ := f["personal_kept"].([]string)
+			return slices.Equal(ids, []string{string(e.mine)})
+		}) != keeps {
+			t.Errorf("%s: the log: %+v", c.name, e.audit.Entries())
+		}
+	}
+	// Everything else changes: writes on the shared connection go through.
+	e := newPersonalEnv(t, nil)
+	e.activate(t, wideWrites, true)
+	if got := e.decides(t, "team")["github.issue.create standard"]; got != core.OutcomeAllow {
+		t.Fatalf("a write on team: %s", got)
+	}
+}
+
+// The admin who trusts a domain for a whole service gets the form that leaves other members' connections out, and a version
+// in that form activates.
+func TestPersonalTrustForTheSharedOnes(t *testing.T) {
+	ctx := context.Background()
+	e := newPersonalEnv(t, nil)
+	src := "version: 1\n" + strings.Replace(personalBase, "trust:\n", "trust:\n  connectors: { github: { domains: [partner.example] } }\n", 1)
+	v, err := e.s.Create(ctx, e.ta, e.admin, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.s.Get(core.WithPrincipal(ctx, e.adminP()), e.ta, v.Version); err != nil || got.PersonalRefusal == nil || !got.PersonalRefusal.TrustShared {
+		t.Fatalf("the version doesn't offer the form: %+v %v", got.PersonalRefusal, err)
+	}
+	if _, err := e.s.ActivationStepUpDetails(core.WithPrincipal(ctx, e.adminP()), e.ta, strconv.Itoa(v.Version), ""); code(err) != problem.PersonalConnection {
+		t.Fatalf("a touch is asked for a version that can't be activated: %v", err)
+	}
+	if _, err := e.s.Activate(ctx, e.ta, v.Version, e.admin, "", true); code(err) != problem.PersonalConnection || !strings.Contains(err.Error(), `"shared"`) {
+		t.Fatalf("activated, or without the form: %v", err)
+	}
+	d, err := e.s.DraftRule(ctx, e.ta, core.PolicyRuleDraft{Source: src, Kind: DraftTrustShared})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// It still trusts more on the shared connections, so it takes the caller's own step-up.
+	if v, err = e.s.Create(ctx, e.ta, e.admin, d.Source); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.Activate(ctx, e.ta, v.Version, e.admin, "", false); code(err) != problem.StepUpRequired {
+		t.Fatalf("activated without a step-up: %v", err)
+	}
+	e.activate(t, strings.TrimPrefix(d.Source, "version: 1\n"), true)
+	if e.keeps(t) != nil {
+		t.Fatalf("it reached mine: %+v", e.keeps(t))
+	}
+}
+
+// A held activation changes nothing before it is approved, mine's kept settings included.
+func TestPersonalActivationHeldKeepsNothing(t *testing.T) {
+	e := newPersonalEnv(t, fakes.ActivationGate{Held: &core.Approval{ID: "apr_heldheldheldheldheldheldhe"}})
+	var held *core.HeldError
+	if _, err := e.s.Activate(context.Background(), e.ta, e.create(t, wideWrites), e.admin, "", true); !errors.As(err, &held) {
+		t.Fatalf("not held: %v", err)
+	}
+	if a, _ := e.s.Active(context.Background(), e.ta); a.Version != e.active || e.keeps(t) != nil {
+		t.Fatalf("active %d, kept %+v", a.Version, e.keeps(t))
+	}
+}
+
+// What the workspace tightens holds for a connection that keeps its settings, now and after further versions, and going
+// back and forth writes nothing twice. The kept rules stay until B follows the workspace.
+func TestPersonalKeptTightens(t *testing.T) {
+	const noDelete = "  - { id: no-delete, match: { op: { id: [github.repo.delete] } }, outcome: deny }\n"
+	e := newPersonalEnv(t, nil)
+	before := e.decides(t, "mine")
+	e.activate(t, wideWrites, true)
+	e.activate(t, addLine(wideWrites, "rules:\n", noDelete), true)
+	after := e.decides(t, "mine")
+	if after["github.repo.delete standard"] != core.OutcomeDeny || after["github.issue.create standard"] != before["github.issue.create standard"] {
+		t.Fatalf("a deny added while mine keeps its settings: %v, before %v", after, before)
+	}
+	// Taking the deny away again is a loosening like any other, and it names an exact action: mine keeps the deny too.
+	wider := strings.Replace(wideWrites, "shortcut: trusted-writes", "shortcut: full-access", 1)
+	e.activate(t, wider, true)
+	if got := e.decides(t, "mine"); !maps.Equal(got, after) {
+		t.Fatalf("a second loosening widened mine: %v, before %v", got, after)
+	}
+	kept := e.keeps(t)
+	for _, src := range []string{addLine(personalBase, "rules:\n", noDelete), wider} {
+		e.activate(t, src, true)
+		if got := e.decides(t, "mine"); !maps.Equal(got, after) {
+			t.Fatalf("back and forth: %v, before %v", got, after)
+		}
+	}
+	if got := e.keeps(t); got == nil || !slices.Equal(got.Kept, kept.Kept) || !got.Since.Equal(kept.Since) {
+		t.Fatalf("kept %+v, before %+v", got, kept)
+	}
+}
+
+// The database lets anybody but the owner only add marked rules that ask or refuse: no other rule, no change to what is
+// there, whoever's name the row carries.
+func TestOthersOnlyAddKeptRules(t *testing.T) {
+	e := newPersonalEnv(t, nil)
+	n := 0
+	if _, _, err := e.s.SetPersonalPolicy(context.Background(), e.bobP(), e.mine,
+		[]byte(`{"shortcut": "approve-writes", "rules": [{"id": "own", "match": {"op": {"id": ["a.b"]}}, "outcome": "deny"}]}`), "", stepped(&n)); err != nil {
+		t.Fatal(err)
+	}
+	doc := e.f.Scalar(`SELECT document::text FROM connection_policies WHERE workspace_id = $1 AND connection_id = $2`, string(e.ta), string(e.mine)).(string)
+	var entry map[string]any
+	if err := json.Unmarshal([]byte(doc), &entry); err != nil {
+		t.Fatal(err)
+	}
+	write := func(actor string, change func(m map[string]any, rules []any) []any) error {
+		m := maps.Clone(entry)
+		m["rules"] = change(m, slices.Clone(entry["rules"].([]any)))
+		raw, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = e.f.AsApp(string(e.ta), `WITH who AS (SELECT set_config('kelso.actor', '`+actor+`', true) AS a)
+			INSERT INTO connection_policies (workspace_id, connection_id, document, updated_by)
+			SELECT $1, '`+string(e.mine)+`', '`+string(raw)+`'::jsonb, '`+string(e.bob)+`' FROM who WHERE a IS NOT NULL
+			ON CONFLICT (workspace_id, connection_id) DO UPDATE SET document = EXCLUDED.document, updated_by = EXCLUDED.updated_by`)
+		return err
+	}
+	rule := func(id, outcome string) map[string]any {
+		return map[string]any{"id": id, "match": map[string]any{}, "outcome": outcome}
+	}
+	for name, change := range map[string]func(map[string]any, []any) []any{
+		"an allow":           func(_ map[string]any, r []any) []any { return append(r, rule("kept-x", "allow")) },
+		"an unmarked rule":   func(_ map[string]any, r []any) []any { return append(r, rule("x", "deny")) },
+		"no outcome":         func(_ map[string]any, r []any) []any { return append(r, map[string]any{"id": "kept-x"}) },
+		"a removed rule":     func(_ map[string]any, r []any) []any { return r[:0] },
+		"a changed rule":     func(_ map[string]any, r []any) []any { return []any{rule("own", "ask")} },
+		"a rule put first":   func(_ map[string]any, r []any) []any { return append([]any{rule("kept-x", "deny")}, r...) },
+		"another shortcut":   func(m map[string]any, r []any) []any { m["shortcut"] = "full-access"; return r },
+		"no shortcut":        func(m map[string]any, r []any) []any { delete(m, "shortcut"); return r },
+		"an added field too": func(m map[string]any, r []any) []any { m["more"] = 1; return append(r, rule("kept-x", "deny")) },
+	} {
+		if err := write(string(e.admin), change); !storetest.Guarded(err, "only a personal connection's owner") {
+			t.Errorf("%s: somebody else writes it: %v", name, err)
+		}
+	}
+	for name, rules := range map[string]string{"missing": `{}`, "null": `{"rules": null}`, "an object": `{"rules": {}}`, "a string": `{"rules": "kept-x"}`} {
+		for _, prev := range []string{`"shortcut": "approve-writes"`, ""} { // the owner's rules, or none
+			doc := strings.TrimSuffix(rules, "}")
+			if prev != "" && rules != "{}" {
+				doc += ", "
+			}
+			if _, err := e.f.AsApp(string(e.ta), `WITH who AS (SELECT set_config('kelso.actor', '`+string(e.admin)+`', true) AS a)
+				UPDATE connection_policies SET document = '`+doc+prev+`}'::jsonb FROM who WHERE a IS NOT NULL AND workspace_id = $1 AND connection_id = '`+string(e.mine)+`'`); !storetest.Guarded(err, "the rules of a policy entry are a list") {
+				t.Errorf("rules %s: somebody else writes it: %v", name, err)
+			}
+		}
+	}
+	added := func(_ map[string]any, r []any) []any { return append(r, rule("kept-x", "ask"), rule("kept-y", "deny")) }
+	if err := write("", added); !storetest.Guarded(err, "only a personal connection's owner") {
+		t.Errorf("nobody in particular writes it: %v", err)
+	}
+	if err := write(string(e.admin), added); err != nil {
+		t.Fatalf("added marked rules: %v", err)
+	}
+}
+
+// An entry stays with its connection, also when its owner writes it: without it the connection would follow the workspace.
+func TestAnEntryStaysWithItsConnection(t *testing.T) {
+	e := newPersonalEnv(t, nil)
+	e.activate(t, wideWrites, true)
+	other := ids.New(ids.PrefixConnection)
+	e.f.Exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin, scope, owner_user_id)
+		SELECT workspace_id, $2, 'other', connector, connector_major, broker_group_id, status, origin, scope, owner_user_id
+		FROM connections WHERE id = $1`, string(e.mine), other)
+	for name, actor := range map[string]string{"its owner": string(e.bob), "an admin": string(e.admin)} {
+		for _, set := range []string{"connection_id = '" + other + "'", "connection_id = '" + other + `', document = '{"rules": []}'`, "workspace_id = '" + string(e.tb) + "'"} {
+			if _, err := e.f.AsApp(string(e.ta), `WITH who AS (SELECT set_config('kelso.actor', '`+actor+`', true) AS a)
+				UPDATE connection_policies SET `+set+` FROM who WHERE a IS NOT NULL AND workspace_id = $1 AND connection_id = '`+string(e.mine)+`'`); !storetest.Guarded(err, "a policy entry stays with its connection") &&
+				(!strings.HasPrefix(set, "workspace_id") || !storetest.Guarded(err, "only a personal connection's owner")) {
+				t.Errorf("%s moves the entry (%s): %v", name, set, err)
+			}
+		}
+	}
+	if e.keeps(t) == nil {
+		t.Fatal("mine lost what it keeps")
+	}
+}
+
+// An admin tightens the workspace and B lets mine follow it again, both while the policy is being loaded: whichever
+// statement they fall between, the load doesn't put the loose version together with the entry that no longer keeps
+// anything, which neither moment had.
+func TestPolicyLoadsAVersionWithItsEntries(t *testing.T) {
+	e := newPersonalEnv(t, nil)
+	for at, fired := 1, true; fired; at++ {
+		e.activate(t, wideWrites, true)
+		if got := e.decides(t, "mine")["github.issue.create standard"]; got != core.OutcomeAsk {
+			t.Fatalf("a write on mine before: %s", got)
+		}
+		fired = false
+		before := func(n int) {
+			if n != at {
+				return
+			}
+			fired = true
+			e.activate(t, personalBase, true)
+			n = 0
+			if _, err := e.s.FollowWorkspace(context.Background(), e.bobP(), e.mine, stepped(&n)); err != nil {
+				t.Error(err)
+			}
+		}
+		loading := &personalEnv{storeEnv: &storeEnv{ta: e.ta}, bob: e.bob, mine: e.mine, team: e.team}
+		loading.s = NewStore(StoreConfig{Clock: e.clock, WithWorkspace: func(_ context.Context, wsp core.WorkspaceID, fn func(*store.Queries) error) error {
+			return storetest.BeforeStatements(t, e.db.AppDSN, wsp, before, fn)
+		}})
+		p, err := loading.s.LatestPolicy(context.Background(), e.ta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := personalDesc("mine", e.mine, "personal", op("github.issue.create", "write", 2), func(d *core.Descriptor) {
+			d.Workspace, d.Connection.Owner = e.ta, e.bob
+			d.Principal.Chain = core.Chain{IDs: []core.PrincipalID{core.PrincipalID(e.bob), agent}}
+		})
+		if got := Evaluate(p, d, core.DecisionContext{}).Decision.Outcome; got != core.OutcomeAsk {
+			t.Errorf("both before statement %d of the load: a write on mine is %s", at, got)
+		}
+		if at == 1 && !fired {
+			t.Fatal("nothing ran while the policy was loaded")
 		}
 	}
 }
 
-// The other activation paths (a new connection's entry, default locks, a rename) refuse a widening of a personal
-// connection too: they all activate through the same step. Removing mine's entry is refused on every path (an empty
-// one written back later would lift what the admin put in it): the admin disables or removes the connection.
+// Only B, and only with a step-up, lets B's connection follow the workspace again. Nothing kept needs no step-up and
+// changes nothing.
+func TestPersonalFollowWorkspace(t *testing.T) {
+	e := newPersonalEnv(t, nil)
+	ctx := context.Background()
+	n := 0
+	if v, err := e.s.FollowWorkspace(ctx, e.bobP(), e.mine, stepped(&n)); err != nil || v.Kept != nil || n != 0 {
+		t.Fatalf("nothing kept: %+v %v, %d step-ups", v, err, n)
+	}
+	e.activate(t, wideWrites, true)
+	agentOfBob := e.bobP()
+	agentOfBob.ID, agentOfBob.Kind = agent, "agent"
+	agentOfBob.Chain = core.Chain{IDs: []core.PrincipalID{core.PrincipalID(e.bob), agent}}
+	carol := e.principal(core.PrincipalID(e.f.ManagedUser(string(e.ta), "carol", "member")), core.ScopeAdminPersonalConnections)
+	for name, c := range map[string]struct {
+		p    core.Principal
+		want problem.Code
+	}{"an admin": {e.adminP(), problem.PersonalConnection}, "another member": {carol, problem.NotFound}, "B's agent": {agentOfBob, problem.NotFound}} {
+		if _, err := e.s.FollowWorkspace(ctx, c.p, e.mine, stepped(&n)); code(err) != c.want {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := e.s.FollowWorkspace(ctx, e.bobP(), e.mine, nil); code(err) != problem.StepUpRequired || n != 0 {
+		t.Fatalf("B without a step-up: %v, %d step-ups", err, n)
+	}
+	if e.keeps(t) == nil || e.decides(t, "mine")["github.issue.create standard"] != core.OutcomeAsk {
+		t.Fatal("a refused request loosened mine")
+	}
+	// What B set themselves stays, also when they changed a kept rule.
+	cur, err := e.s.PersonalPolicy(ctx, e.bobP(), e.mine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := mustEntry(t, `{"rules": [{"id": "own", "match": {"op": {"id": ["github.repo.delete"]}}, "outcome": "deny"}]}`)
+	own.Rules = append(slices.Clone(cur.Entry.Rules), own.Rules...)
+	raw, err := own.Canonical()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _, err := e.s.SetPersonalPolicy(ctx, e.bobP(), e.mine, raw, "", nil); err != nil || v.Kept == nil || !v.Kept.Since.Equal(cur.Kept.Since) {
+		t.Fatalf("B adds a rule: %+v %v", v.Kept, err)
+	}
+	lines, err := e.s.FollowStepUpDetails(ctx, e.bobP(), "mine")
+	if err != nil || len(lines) < 2 || lines[0] != LooseningHeading || !strings.Contains(strings.Join(lines, "\n"), "kept since") {
+		t.Fatalf("the step-up's lines: %q %v", lines, err)
+	}
+	v, err := e.s.FollowWorkspace(ctx, e.bobP(), "mine", stepped(&n))
+	if err != nil || v.Kept != nil || n != 1 || e.keeps(t) != nil {
+		t.Fatalf("B follows: %+v %v, %d step-ups", v, err, n)
+	}
+	if got := e.decides(t, "mine"); got["github.issue.create standard"] != core.OutcomeAllow || got["github.repo.delete standard"] != core.OutcomeDeny {
+		t.Fatalf("after following: %v", got)
+	}
+	if !e.audited(audit.EventConnectionFollowsWorkspace, func(f map[string]any) bool {
+		return f["connection"] == string(e.mine) && f["actor"] == string(e.bob) && f["step_up"] == true
+	}) {
+		t.Fatalf("the log: %+v", e.audit.Entries())
+	}
+}
+
+// A notice about what loosened for everybody goes at its owner's word, without a step-up: that loosens nothing.
+func TestPersonalNoticeAlone(t *testing.T) {
+	e := newPersonalEnv(t, nil)
+	e.activate(t, strings.Replace(personalBase, "mine: { mode: enforce }", "mine: { mode: audit }", 1), true)
+	if k := e.keeps(t); k == nil || len(k.Kept) != 0 || len(k.Loosened) == 0 {
+		t.Fatalf("the notice: %+v", k)
+	}
+	if v, err := e.s.FollowWorkspace(context.Background(), e.bobP(), e.mine, nil); err != nil || v.Kept != nil || e.keeps(t) != nil {
+		t.Fatalf("read: %+v %v", v, err)
+	}
+}
+
+// A connection that keeps its settings goes on keeping them under a new label.
+func TestPersonalKeptThroughARename(t *testing.T) {
+	e := newPersonalEnv(t, nil)
+	before := e.decides(t, "mine")
+	e.activate(t, wideWrites, true)
+	if _, err := e.s.RenameConnection(context.Background(), e.ta, "mine", "renamed", core.PrincipalID(e.bob), func(*store.Queries, core.PolicyVersion) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	e.f.Exec(`UPDATE connections SET label = 'renamed' WHERE workspace_id = $1 AND id = $2`, string(e.ta), string(e.mine))
+	e.s.Invalidate(e.ta)
+	if got := e.decides(t, "renamed"); !maps.Equal(got, before) || e.keeps(t) == nil {
+		t.Fatalf("renamed: %v, before %v, kept %+v", got, before, e.keeps(t))
+	}
+}
+
+// The other activation paths leave a personal connection as it is too: they all activate through the same step. A new
+// connection's entry doesn't touch mine; a version without mine's entry stops mine, and writing an empty entry back
+// later, with an allow beside it, gives it what it had and no more.
 func TestPersonalActivationEveryPath(t *testing.T) {
 	e := newPersonalEnv(t, nil)
 	ctx := context.Background()
-	// Adding a connection doesn't touch mine.
+	strict := strings.Replace(personalBase, "permissions: { shortcut: approve-writes }", "permissions: { shortcut: approve-writes, services: { mine: { shortcut: read-only } } }", 1)
+	e.activate(t, strict, true)
+	before := e.decides(t, "mine")
 	if _, err := e.s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: "other"}, ShortcutFullAccess, nil, e.admin); err != nil {
 		t.Fatal(err)
 	}
-	// Removing mine's entry, alone or with a widening elsewhere, is refused, naming the way out.
-	removed := strings.Replace(personalBase, "team: {}, mine: {}", "team: {}, other: {}", 1)
-	removed = strings.Replace(removed, "permissions: { shortcut: approve-writes }", "permissions: { shortcut: approve-writes, services: { other: { shortcut: full-access } } }", 1)
-	for name, src := range map[string]string{
-		"alone":         removed,
-		"with an allow": addLine(removed, "rules:\n", "  - { id: w, match: { op: { kind: [write] } }, outcome: allow }\n"),
-	} {
-		v, err := e.s.Create(ctx, e.ta, e.admin, "version: 1\n"+src)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := e.s.Activate(ctx, e.ta, v.Version, e.admin, "", true); code(err) != problem.PersonalConnection ||
-			!strings.Contains(err.Error(), "disable or remove the connection instead") {
-			t.Fatalf("removing mine's entry %s: %v", name, err)
-		}
+	if e.keeps(t) != nil {
+		t.Fatal("a new connection's entry touched mine")
+	}
+	e.activate(t, strings.Replace(personalBase, "team: {}, mine: {}", "team: {}, other: {}", 1), true)
+	if got := e.decides(t, "mine")["github.issue.get standard"]; got != core.OutcomeDeny {
+		t.Fatalf("a read on mine without its entry: %s", got)
+	}
+	e.activate(t, strings.Replace(wideWrites, "team: {}, mine: {}", "team: {}, mine: {}, other: {}", 1), true)
+	if got := e.decides(t, "mine"); !maps.Equal(got, before) {
+		t.Fatalf("mine's entry dropped and written back empty: %v, before %v", got, before)
 	}
 }
 
@@ -398,8 +775,8 @@ func TestLatestPolicyNeedsNoMessage(t *testing.T) {
 	}
 }
 
-// Refusals are recorded although their transaction rolls back: an activation that widens mine
-// (policy.activation_refused, naming mine and the version), an admin's GET or PUT on B's entry and B's widening without
+// Refusals are recorded although their transaction rolls back: an activation that adds top_direct where the workspace
+// confirms upstream (policy.activation_refused, naming the version), an admin's GET or PUT on B's entry and B's widening without
 // step-up (connection.policy_refused). connection.policy_changed carries the step-up and the entry before and after.
 func TestPersonalRefusalsAudited(t *testing.T) {
 	e := newPersonalEnv(t, nil)
@@ -407,17 +784,13 @@ func TestPersonalRefusalsAudited(t *testing.T) {
 	find := func(event string, ok func(map[string]any) bool) bool {
 		return slices.ContainsFunc(e.audit.Entries(), func(a core.AuditEntry) bool { return a.Event == event && ok(a.Fields) })
 	}
-	v, err := e.s.Create(ctx, e.ta, e.admin, "version: 1\n"+addLine(personalBase, "rules:\n", "  - { id: w, match: { op: { kind: [write] } }, outcome: allow }\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.s.Activate(ctx, e.ta, v.Version, e.admin, "", true); code(err) != problem.PersonalConnection {
-		t.Fatalf("a widening of mine: %v", err)
+	e.f.Exec(`UPDATE workspaces SET settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{confirmations}', '{"method": "upstream"}') WHERE workspace_id = $1`, string(e.ta))
+	top := e.create(t, strings.Replace(personalBase, "team: {}", "team: { top_direct: [github.repo.delete] }", 1))
+	if _, err := e.s.Activate(ctx, e.ta, top, e.admin, "", true); code(err) != problem.ConfirmationMethodMismatch {
+		t.Fatalf("adding top_direct in upstream mode: %v", err)
 	}
 	if !find("policy.activation_refused", func(f map[string]any) bool {
-		cs, _ := f["connections"].([]string)
-		return f["code"] == string(problem.PersonalConnection) && f["version"] == v.Version && f["actor"] == string(e.admin) &&
-			slices.Equal(cs, []string{string(e.mine)})
+		return f["code"] == string(problem.ConfirmationMethodMismatch) && f["version"] == top && f["actor"] == string(e.admin)
 	}) {
 		t.Fatalf("policy.activation_refused: %+v", e.audit.Entries())
 	}
@@ -461,60 +834,79 @@ func TestPersonalRefusalsAudited(t *testing.T) {
 }
 
 // The owner of a personal connection widens it through the workspace's policy with their own confirmation: an
-// activation by the owner, with this request's step-up (core.WithStepUp) or as the run of a held activation the
-// owner asked for (core.WithApproved), may widen the owner's own personal connections, by every widening the
-// refusal names. Without a step-up of the request's own (an elevated request: setup mode, a change set) it is still
-// refused, as is an admin's, and a version that also widens another member's personal connection.
+// activation by the owner, with this request's step-up (core.WithStepUp), with their touch over a change set or a setup
+// mode that listed why it widens the connection (core.WithOwnerTouch), or as the run of a held activation the owner asked
+// for (core.WithApproved). Without one of these mine keeps its settings, as under an admin's step-up.
 func TestPersonalActivationByOwner(t *testing.T) {
 	ctx := context.Background()
+	keeps := func(e *personalEnv, name string, ctx context.Context, n int, by core.PrincipalID) {
+		t.Helper()
+		before := e.decides(t, "mine")
+		if _, err := e.s.Activate(ctx, e.ta, n, by, "", true); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if e.keeps(t) == nil || !maps.Equal(before, e.decides(t, "mine")) {
+			t.Fatalf("%s widened mine: %v, before %v", name, e.decides(t, "mine"), before)
+		}
+		// Back to the start, for the next one.
+		if _, err := e.s.Activate(context.Background(), e.ta, e.active, e.admin, "", true); err != nil {
+			t.Fatal(err)
+		}
+		touches := 0
+		if _, err := e.s.FollowWorkspace(context.Background(), e.bobP(), e.mine, stepped(&touches)); err != nil || e.keeps(t) != nil {
+			t.Fatalf("%s: mine doesn't follow again: %v", name, err)
+		}
+	}
 	for _, c := range personalWideningCases {
 		if !c.widens {
 			continue
 		}
 		e := newPersonalEnv(t, nil)
-		v, err := e.s.Create(ctx, e.ta, e.admin, "version: 1\n"+c.next)
-		if err != nil {
-			t.Fatalf("%s: %v", c.name, err)
+		n := e.create(t, c.next)
+		got, err := e.s.Activate(e.shownStepUp(t, n), e.ta, n, core.PrincipalID(e.bob), "", true)
+		if err != nil || got.Version != n || len(got.KeepsSettings) != 0 || e.keeps(t) != nil {
+			t.Fatalf("%s: the owner with step-up: %+v %v, kept %+v", c.name, got, err, e.keeps(t))
 		}
-		if _, err := e.s.Activate(ctx, e.ta, v.Version, core.PrincipalID(e.bob), "", true); code(err) != problem.PersonalConnection {
-			t.Fatalf("%s: the owner without a step-up of the request's own: %v", c.name, err)
-		}
-		if _, err := e.s.Activate(core.WithStepUp(ctx), e.ta, v.Version, e.admin, "", true); code(err) != problem.PersonalConnection {
-			t.Fatalf("%s: an admin with step-up: %v", c.name, err)
-		}
-		got, err := e.s.Activate(e.shownStepUp(t, v.Version), e.ta, v.Version, core.PrincipalID(e.bob), "", true)
-		if err != nil || got.Version != v.Version {
-			t.Fatalf("%s: the owner with step-up: %+v %v", c.name, got, err)
-		}
-		if !slices.ContainsFunc(e.audit.Entries(), func(a core.AuditEntry) bool {
-			ids, _ := a.Fields["owner_widened"].([]string)
-			return a.Event == "policy.activated" && a.Fields["version"] == int32(v.Version) && slices.Equal(ids, []string{string(e.mine)})
+		if !e.audited("policy.activated", func(f map[string]any) bool {
+			ids, _ := f["owner_widened"].([]string)
+			return f["version"] == int32(n) && slices.Equal(ids, []string{string(e.mine)})
 		}) {
 			t.Fatalf("%s: policy.activated names the owner's widened connection: %+v", c.name, e.audit.Entries())
 		}
 	}
 
-	// The run of a held activation the owner asked for: the approval is its confirmation, for the connections its hold
-	// bound (core.WithOwnerConfirmed).
 	e := newPersonalEnv(t, nil)
-	wide := addLine(personalBase, "rules:\n", "  - { id: w, match: { op: { kind: [write] } }, outcome: allow }\n")
-	v, err := e.s.Create(ctx, e.ta, e.admin, "version: 1\n"+wide)
-	if err != nil {
-		t.Fatal(err)
+	bob := core.PrincipalID(e.bob)
+	wide := e.create(t, wideWrites)
+	lines, err := e.s.ActivationWidening(ctx, e.ta, wide)
+	if err != nil || !slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(l, "personal connection mine: ") }) {
+		t.Fatalf("the lines a change set lists: %q %v", lines, err)
 	}
 	approved := core.WithApproved(ctx, "apr_heldheldheldheldheldheldhe")
-	if _, err := e.s.Activate(approved, e.ta, v.Version, core.PrincipalID(e.bob), "", true); code(err) != problem.PersonalConnection {
-		t.Fatalf("an approved activation whose hold didn't bind mine: %v", err)
-	}
-	if _, err := e.s.Activate(core.WithOwnerConfirmed(approved, []core.ConnectionID{"con_other"}), e.ta, v.Version, core.PrincipalID(e.bob), "", true); code(err) != problem.PersonalConnection {
-		t.Fatalf("an approved activation whose hold bound another connection: %v", err)
-	}
-	if _, err := e.s.Activate(core.WithOwnerConfirmed(approved, []core.ConnectionID{e.mine}), e.ta, v.Version, core.PrincipalID(e.bob), "", true); err != nil {
-		t.Fatalf("an approved activation the owner asked for: %v", err)
+	keeps(e, "the owner without a confirmation", ctx, wide, bob)
+	keeps(e, "an admin with step-up", e.shownStepUp(t, wide), wide, e.admin)
+	keeps(e, "an admin's touch over a set that listed mine", core.WithOwnerTouch(ctx, lines), wide, e.admin)
+	keeps(e, "an admin's undo of a set", core.WithOwnerUndo(ctx), wide, e.admin)
+	keeps(e, "the owner's touch over a set that didn't list mine", core.WithOwnerTouch(ctx, []string{"rule w (allow) is new or less restrictive"}), wide, bob)
+	keeps(e, "the owner's touch over a set that listed something else about mine",
+		core.WithOwnerTouch(ctx, []string{"personal connection mine: permissions: other_changes"}), wide, bob)
+	keeps(e, "an approved activation whose hold didn't bind mine", approved, wide, bob)
+	keeps(e, "an approved activation whose hold bound another connection", core.WithOwnerConfirmed(approved, []core.ConnectionID{"con_other"}), wide, bob)
+	for name, ctx := range map[string]context.Context{
+		"the owner's touch over a set that listed mine": core.WithOwnerTouch(ctx, lines),
+		"the owner's undo of a set":                     core.WithOwnerUndo(ctx),
+		"an approved activation the owner asked for":    core.WithOwnerConfirmed(approved, []core.ConnectionID{e.mine}),
+	} {
+		if _, err := e.s.Activate(ctx, e.ta, wide, bob, "", true); err != nil || e.keeps(t) != nil ||
+			e.decides(t, "mine")["github.issue.create standard"] != core.OutcomeAllow {
+			t.Fatalf("%s: %v, kept %+v", name, err, e.keeps(t))
+		}
+		if _, err := e.s.Activate(ctx, e.ta, e.active, e.admin, "", true); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	// Another member's personal connection in the same version: refused, naming it.
-	e = newPersonalEnv(t, nil)
+	// Another member's personal connection in the same version keeps its settings, the owner's follows.
 	carol := e.f.ManagedUser(string(e.ta), "carol", "member")
 	hers := ids.New(ids.PrefixConnection)
 	group := e.f.Scalar(`SELECT broker_group_id FROM connections WHERE workspace_id = $1 AND id = $2`, string(e.ta), string(e.mine)).(string)
@@ -522,26 +914,33 @@ func TestPersonalActivationByOwner(t *testing.T) {
 		VALUES ($1, $2, 'hers', 'github', 1, $3, 'active', 'local', 'personal', $4)`, string(e.ta), hers, group, carol)
 	both := strings.Replace(personalBase, "team: {}, mine: {}", "team: {}, mine: {}, hers: {}", 1)
 	e.activate(t, both, true)
-	v, err = e.s.Create(ctx, e.ta, e.admin, "version: 1\n"+addLine(both, "rules:\n", "  - { id: w, match: { op: { kind: [write] } }, outcome: allow }\n"))
-	if err != nil {
-		t.Fatal(err)
+	n := e.create(t, strings.Replace(wideWrites, "team: {}, mine: {}", "team: {}, mine: {}, hers: {}", 1))
+	asBob := core.WithPrincipal(ctx, e.bobP())
+	v, err := e.s.Get(asBob, e.ta, n)
+	if err != nil || !slices.Equal(v.KeepsSettings, []string{"hers"}) ||
+		slices.ContainsFunc(v.WideningReasons, func(r string) bool { return strings.Contains(r, "hers") }) ||
+		!slices.ContainsFunc(v.WideningReasons, func(r string) bool { return strings.Contains(r, "personal connection mine") }) {
+		t.Fatalf("the version as B sees it: %+v %v", v, err)
 	}
-	if _, err := e.s.Activate(core.WithStepUp(ctx), e.ta, v.Version, core.PrincipalID(e.bob), "", true); code(err) != problem.PersonalConnection ||
-		!strings.Contains(err.Error(), "hers") || strings.Contains(err.Error(), "mine (") {
-		t.Fatalf("a version that widens another member's connection too: %v", err)
+	shown, err := e.s.ActivationStepUpDetails(asBob, e.ta, strconv.Itoa(n), "")
+	if err != nil || !slices.ContainsFunc(shown, func(l string) bool { return strings.Contains(l, "personal connection hers of another member keeps") }) ||
+		slices.ContainsFunc(shown, func(l string) bool { return strings.Contains(l, "permissions for hers") }) {
+		t.Fatalf("what B's step-up shows: %q %v", shown, err)
 	}
-	// Scoped to the owner's connection alone, it activates.
-	v, err = e.s.Create(ctx, e.ta, e.admin, "version: 1\n"+strings.Replace(both, "mine: {}", "mine: { rules: [ { id: w, match: { op: { kind: [write] } }, outcome: allow } ] }", 1))
-	if err != nil {
-		t.Fatal(err)
+	stepped, _ := core.WithStepUpShown(asBob)
+	core.VerifiedStepUpShown(stepped, shown)
+	got, err := e.s.Activate(core.WithStepUp(stepped), e.ta, n, bob, "", true)
+	if err != nil || !slices.Equal(got.KeepsSettings, []string{"hers"}) || e.keeps(t) != nil {
+		t.Fatalf("a version that widens another member's connection too: %+v %v", got, err)
 	}
-	if _, err := e.s.Activate(e.shownStepUp(t, v.Version), e.ta, v.Version, core.PrincipalID(e.bob), "", true); err != nil {
-		t.Fatalf("scoped to the owner's connection: %v", err)
+	if c := e.f.Scalar(`SELECT count(*) FROM connection_policies WHERE workspace_id = $1 AND connection_id = $2 AND notice IS NOT NULL`, string(e.ta), hers); c != int64(1) {
+		t.Fatalf("hers has %v notices", c)
 	}
 }
 
 // Pinning a vendor MCP tool on a personal connection (kelso mcp pin, through the permission settings) is a widening
-// of it: its owner pins with their step-up; an admin, or the owner without a step-up of the request's own, can't.
+// of it: its owner pins with their step-up. A pin by an admin, or by the owner without a confirmation, is
+// refused.
 func TestPersonalPinsByOwner(t *testing.T) {
 	ctx := context.Background()
 	e := newPersonalEnv(t, nil)
@@ -563,11 +962,17 @@ func TestPersonalPinsByOwner(t *testing.T) {
 		_, err = e.s.PutPermissions(ctx, e.ta, by, raw, nil, cur.ETag, stepUp, "en")
 		return err
 	}
-	if err := pin(core.WithStepUp(ctx), e.admin, true); code(err) != problem.PersonalConnection {
-		t.Fatalf("an admin pins on B's connection: %v", err)
-	}
-	if err := pin(ctx, core.PrincipalID(e.bob), true); code(err) != problem.PersonalConnection {
-		t.Fatalf("B without a step-up of the request's own: %v", err)
+	mine := core.ConnectionRef{ID: e.mine, Label: "mine"}
+	for name, try := range map[string]func() error{
+		"an admin":                 func() error { return pin(core.WithStepUp(ctx), e.admin, true) },
+		"B without a confirmation": func() error { return pin(ctx, core.PrincipalID(e.bob), true) },
+	} {
+		if err := try(); code(err) != problem.PersonalConnection {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if pins, err := NewEngine(e.s).Pins(ctx, e.ta, mine); err != nil || len(pins) != 0 {
+			t.Fatalf("%s pinned a tool on B's connection: %v %v", name, pins, err)
+		}
 	}
 	if err := pin(core.WithStepUp(ctx), core.PrincipalID(e.bob), false); code(err) != problem.StepUpRequired {
 		t.Fatalf("B's pin without the step-up the store asks for: %v", err)
@@ -575,12 +980,8 @@ func TestPersonalPinsByOwner(t *testing.T) {
 	if err := pin(core.WithStepUp(ctx), core.PrincipalID(e.bob), true); err != nil {
 		t.Fatalf("B pins on B's connection: %v", err)
 	}
-	p, err := e.s.ActivePolicy(ctx, e.ta)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pins := p.Pins("mine"); len(pins["draft_message"]) != 32 {
-		t.Fatalf("the pin: %v", pins)
+	if pins, err := NewEngine(e.s).Pins(ctx, e.ta, mine); err != nil || len(pins["draft_message"]) != 32 {
+		t.Fatalf("the pin: %v %v", pins, err)
 	}
 }
 

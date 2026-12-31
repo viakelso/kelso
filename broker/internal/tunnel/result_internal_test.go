@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -61,5 +62,36 @@ func TestResultFramesKeepEveryFrameWithinTheTunnelLimit(t *testing.T) {
 		fs[0].GetResult().GetRefusal() != grant.RefusalResponseTooLarge || fs[0].GetResult().GetExecId() != "e3" ||
 		string(fs[0].GetResult().GetReceipt()) != "receipt" {
 		t.Fatalf("to an older gateway: %v", fs)
+	}
+}
+
+// An answer that is too large to be sent leaves its receipt and what opens it, or neither: the broker keeps no opening, so
+// one that is lost here is lost for good.
+func TestTooLargeAnswerKeepsTheOpening(t *testing.T) {
+	answer := func(receipt int) *brokerv1.ExecResult {
+		return &brokerv1.ExecResult{Status: brokerv1.ExecResult_OK, Receipt: bytes.Repeat([]byte("r"), receipt),
+			ReceiptOpening: &brokerv1.ReceiptOpening{Salt: []byte("salt"), Acct: "acct_1"}}
+	}
+	inline := answer(9)
+	inline.Mcp = &brokerv1.McpResult{Result: make([]byte, MaxFrame+1)}
+	header := answer(9)
+	header.Http = &brokerv1.HttpResponse{Status: 200, Headers: []*brokerv1.Header{{Name: "x-long", Value: strings.Repeat("h", MaxFrame)}}}
+	for name, tc := range map[string]struct {
+		res  verify.Result
+		kept bool
+	}{
+		"a body over the gateway's size": {verify.Result{Frame: answer(9), Body: make([]byte, 11)}, true},
+		"a result over the frame's size": {verify.Result{Frame: inline}, true},
+		"a header over the frame's size": {verify.Result{Frame: header}, true},
+		"a receipt over the frame's":     {verify.Result{Frame: answer(MaxFrame)}, false},
+	} {
+		fs := resultFrames("e", tc.res, false, 10)
+		r := fs[0].GetResult()
+		if len(fs) != 1 || r.GetRefusal() != grant.RefusalResponseTooLarge || proto.Size(fs[0]) > MaxFrame {
+			t.Fatalf("%s: %d frames, %v", name, len(fs), r.GetRefusal())
+		}
+		if (len(r.GetReceipt()) > 0) != tc.kept || (r.GetReceiptOpening().GetAcct() == "acct_1") != tc.kept {
+			t.Errorf("%s: receipt of %d bytes, opening %v", name, len(r.GetReceipt()), r.GetReceiptOpening())
+		}
 	}
 }

@@ -165,6 +165,7 @@ func (r *Runtime) runRaw(ctx context.Context, call core.RunRequest) (core.RunRes
 	resp, err := rc.sendPaced(p, raw.URL, raw.RH, 1)
 	grants, receipts := rc.executions()
 	res := core.RunResult{Grants: grants, Receipts: receipts, Broker: brk, Status: rc.status}
+	rc.addOpenings(&res)
 	if err != nil {
 		return res, ErrorFor(err)
 	}

@@ -154,13 +154,13 @@ renewals. So this design relies on neither answer:
 
 ## The consumer
 
-The gateway derives the consumer from its own records and signs it into every grant and source. *Built* for every
-grant that somebody's request leads to: it names kelso itself, a person's programs, or the app by its id. The receipt
-doesn't repeat it yet: that comes with receipt version 4. What runs later without a request names nobody yet: the poll
-of a source, and a kept item that kelso renews or ends once the sign-in that made it is gone. The broker finds the
-app's product in the host's list, so far only when a sign-in begins. A grant names nobody when the gateway doesn't
-know for whom it is. A broker that doesn't announce that it takes the field in every grant (`consumer_protocol` 2)
-gets none, and records no consent.
+The gateway derives the consumer from its own records and signs it into every grant. *Built:* it names kelso itself, a
+person's programs, or the app by its id. The [receipt](12-audit-log.md#the-receipt) and the log's entry repeat it, and
+reconciliation compares the two. An app's watch has a source of its own that names the app; one that names nobody is
+that of the workspace's people and their programs. The receipt of a poll names nobody: its source does. The broker finds
+the app's product in the host's list, so far only when a sign-in begins. A grant names nobody when the gateway doesn't
+know for whom it is. A broker that doesn't announce that it takes the field everywhere (`consumer_protocol` 2) gets
+grants without it and records no consent.
 
 | Record | Consumer |
 |---|---|
@@ -174,9 +174,11 @@ gets none, and records no consent.
   host's list says that they belong to one product, never an equal name or client id.
 - **No request can name a consumer.** Token exchange keeps the consumer of the token it starts from, however deep.
 - **It is carried unchanged** through renewals, stored approvals, sources, subscriptions, queued events, kept items,
-  file handles, call records and receipts. Today a source is shared by everybody with the same connection, kind,
-  arguments and person. The consumer joins that key, so that one product's watch never feeds another's. The generation
-  of its entry joins it with [step 4](#order-of-work), when the gateway learns of entries.
+  call records and receipts. A queued event belongs to its subscription, and that to one consumer. A file handle needs
+  no name of its own: the grant of the download names who fetches it.
+- **An app is part of a source's key,** so that one product's watch never feeds another's. Until the host's list is
+  asked, two apps of one product have two sources. The generation of its entry joins the key with [step
+  4](#order-of-work), when the gateway learns of entries.
 
 ## The host's list
 
@@ -597,9 +599,9 @@ host. Each change is logged.
 | The log loses the service's content after an end | [yes; standalone no](#what-may-stay-afterwards) | own app and standalone: an owner |
 
 **No switch,** because these protect other people or make the other limits hold: the app is the one the broker
-verified, or an owner's statement by name; the consumer never comes from a request; a mode that isn't known is hosted; an entry
-never gains scopes without a sign-in; a credential that is ending can't be used for anything else and has an end;
-nothing carries over at a take-over; a service can't be turned on while a part is missing.
+verified, or an owner's statement by name; the consumer never comes from a request; a mode that isn't known is hosted;
+an entry never gains scopes without a sign-in; a credential that is ending can't be used for anything else and has an
+end; nothing carries over at a take-over; a service can't be turned on while a part is missing.
 
 ## The first version, and later
 
@@ -630,11 +632,13 @@ For the first version:
    sign-in that fixes them, and the host's list with its products. *Built.* A broker pool keeps the list for all its
    stores; until it does, a managed workspace's sign-in records the app but no consent. The list's other entries come
    with the step that reads them.
-2. The decision and the mode (*both built*, nothing asks them yet), and the consumer in every grant (*built*) and
-   source.
+2. The decision and the mode (*both built*, nothing asks them yet), and the consumer in every grant and source
+   (*built*).
 3. The check at the broker. It isn't turned on for any service before a withdrawal is remembered outside the broker's
    store (step 5): otherwise a restore would permit again what was withdrawn. Nor before an operator can see the
    entries on the broker's host and withdraw them: a gateway that was compromised may have had wrong ones recorded.
+   Kept items from before name nobody and need a plan by then, because an unknown consumer is refused. The simplest:
+   the renewal of an item that was already accepted goes on.
 4. The check before content is handed out, `abilities` and the reasons. The owner's statement.
 5. Erasing, by the design for it; then the four acts and ending an authorization.
 6. Slack's signed events. Google's revoking.

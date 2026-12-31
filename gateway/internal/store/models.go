@@ -626,6 +626,7 @@ type ConnectionPolicy struct {
 	Document     json.RawMessage
 	UpdatedBy    string
 	UpdatedAt    time.Time
+	Notice       json.RawMessage
 }
 
 type ContentRelease struct {
@@ -871,6 +872,7 @@ type KeptItem struct {
 	EndingSince  *time.Time
 	LeftCode     *string
 	Told         []string
+	Consumer     string
 }
 
 type KeyRewrapJob struct {
@@ -1120,7 +1122,6 @@ type RefreshToken struct {
 	SecretHash  []byte
 	RotatedFrom *string
 	UsedAt      *time.Time
-	ExpiresAt   time.Time
 	CreatedAt   time.Time
 }
 
@@ -1206,6 +1207,7 @@ type Source struct {
 	FailingSince     *time.Time
 	LastBatchAt      *time.Time
 	LastGapAt        *time.Time
+	Consumer         string
 }
 
 type Subscription struct {
@@ -1249,7 +1251,6 @@ type TokenFamily struct {
 	ClientID           *string
 	Depth              int32
 	CreatedAt          time.Time
-	ExpiresAt          time.Time
 	RevokedAt          *time.Time
 	RevokedReason      *string
 	RootPrincipalID    *string
@@ -1262,6 +1263,8 @@ type TokenFamily struct {
 	CountsFor          *string
 	LastUsedAt         *time.Time
 	UseLagS            *int32
+	NotBefore          *time.Time
+	RenewedAt          time.Time
 }
 
 type UpstreamConsumedToken struct {

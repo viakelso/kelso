@@ -315,6 +315,15 @@ func trustWidening(prev, next *Trust) []string {
 		}
 	}
 	check("connectors", p.Connectors, n.Connectors)
+	// What the shared connections trust more, beyond the lines above.
+	ps, ns := map[string]TrustSpec{}, map[string]TrustSpec{}
+	for k, nw := range n.Connectors {
+		if nw.Shared != nil {
+			o := p.Connectors[k]
+			ps[k+".shared"], ns[k+".shared"] = o.OnShared().plus(nw), nw.OnShared()
+		}
+	}
+	check("connectors", ps, ns)
 	check("connections", p.Connections, n.Connections)
 	// A connection's entry may be all that stands between it and a wider entry of its connector, which the document
 	// can't tell apart from here (labels don't name connectors): removing one is a widening while connectors have

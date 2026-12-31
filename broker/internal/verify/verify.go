@@ -1029,10 +1029,18 @@ func (e *Executor) sign(ctx context.Context, frame *brokerv1.ExecResult, ck *che
 	r := grant.Receipt{Gid: g.Gid, Call: g.Call, RH: actionHash(g), St: status, Out: out, Ref: frame.GetRefusal(),
 		Acct: acct, RespD: respd[:], T0: ms(t0), T1: ms(e.c.Now()), Scrub: scrub}
 	// The receipt is signed even if the caller went away: the action may have happened.
-	signed, _, err := e.c.Receipts.Append(context.WithoutCancel(ctx), receipts.ForGrant(r, g)) // v2: op and con
+	signed, opening, err := e.c.Receipts.AppendOpened(context.WithoutCancel(ctx), receipts.ForGrant(r, g)) // op and con
 	if err == nil {
-		frame.Receipt = signed
+		frame.Receipt, frame.ReceiptOpening = signed, openingFrame(opening)
 	}
+}
+
+// openingFrame is a receipt's opening as the gateway is sent it, nil for a receipt without one.
+func openingFrame(o *grant.ReceiptOpening) *brokerv1.ReceiptOpening {
+	if o == nil {
+		return nil
+	}
+	return &brokerv1.ReceiptOpening{Salt: o.Salt, Rh: o.RH, Respd: o.RespD, Acct: o.Acct, Hosts: o.Hosts}
 }
 
 func ms(t time.Time) uint64 { return uint64(max(t.UnixMilli(), 0)) }

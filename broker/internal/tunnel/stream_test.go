@@ -318,3 +318,23 @@ func TestWelcomeNamesTheOAuthCallback(t *testing.T) {
 		}
 	}
 }
+
+// Both sides say which receipts they know. Every session tells the broker, also one of a gateway that says nothing: after a
+// gateway went back to an older release, the next receipts must again be ones it reads.
+func TestSessionAgreesOnTheReceiptVersion(t *testing.T) {
+	for _, reads := range []uint32{0, grant.ReceiptV4} {
+		gw := tunneltest.Start(t)
+		gw.ReceiptVersion = reads
+		got := make(chan uint32, 1)
+		newBroker(t, gw, func(c *tunnel.Config) {
+			c.Exec = &streamExec{}
+			c.ReceiptVersion = func(v uint32) { got <- v }
+		})
+		if v := gw.Session(t).Hello.GetReceiptVersion(); v != grant.ReceiptV4 {
+			t.Errorf("the hello says receipt version %d", v)
+		}
+		if v := <-got; v != reads {
+			t.Errorf("told %d, want %d", v, reads)
+		}
+	}
+}

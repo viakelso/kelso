@@ -106,7 +106,7 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 		h.Set("Retry-After", strconv.Itoa(*p.RetryAfter))
 	}
 	switch p.Code {
-	case gen.ErrorCode(problem.Unauthenticated):
+	case gen.ErrorCode(problem.Unauthenticated), gen.ErrorCode(problem.AuthorizationInactive), gen.ErrorCode(problem.AuthorizationExpired):
 		if s.tokenEnded(r) {
 			h.Set("WWW-Authenticate", `DPoP error="invalid_token", algs="ES256 EdDSA"`)
 		} else {
@@ -147,7 +147,7 @@ func (s *Server) tokenEnded(r *http.Request) bool {
 	ctx, cancel := context.WithTimeout(r.Context(), tokenAnswerTimeout)
 	defer cancel()
 	_, err := s.cfg.Access(ctx, *ri.byToken)
-	return kelso.CodeOf(err) == problem.Unauthenticated
+	return problem.TokenRefused(kelso.CodeOf(err))
 }
 
 // requestError is a request the generated code could not bind (a malformed parameter or body). The binder's text

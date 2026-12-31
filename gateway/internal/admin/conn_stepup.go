@@ -28,7 +28,7 @@ func (a *Admin) ConnectionStepUpDetails(ctx context.Context, p core.Principal, r
 	case refreshRoute:
 		return a.RefreshStepUpDetails(ctx, p, req)
 	case "/v1/admin/connections":
-		return a.createStepUpDetails(p, req)
+		return a.createStepUpDetails(ctx, p, req)
 	case "/v1/admin/connections/{connection}/adopt":
 		return a.adoptStepUpDetails(ctx, p, req)
 	}
@@ -48,6 +48,12 @@ func (a *Admin) RuleStepUpDetails(ctx context.Context, p core.Principal, req cor
 	}
 	if json.Unmarshal(req.Body, &b) != nil {
 		return nil, kelso.New(problem.InvalidInput, "body")
+	}
+	if b.Scope == "" && b.Owner == nil && req.Params["connection"] == "" { // a create that names no scope
+		var err error
+		if b.Scope, err = a.defaultScope(ctx, p); err != nil {
+			return nil, err
+		}
 	}
 	con := core.ConnectionRef{Connector: b.Connector, Scope: b.Scope}
 	if b.Scope == brokerlocal.ScopePersonal {
@@ -74,7 +80,7 @@ func (a *Admin) RuleStepUpDetails(ctx context.Context, p core.Principal, req cor
 	return out, err
 }
 
-func (a *Admin) createStepUpDetails(p core.Principal, req core.StepUpRequest) ([]string, error) {
+func (a *Admin) createStepUpDetails(ctx context.Context, p core.Principal, req core.StepUpRequest) ([]string, error) {
 	// The bound body holds a write-only value (the sealed credential) as its digest, and the confirmation is the
 	// person's own: neither decides the record.
 	var raw map[string]json.RawMessage
@@ -91,14 +97,14 @@ func (a *Admin) createStepUpDetails(p core.Principal, req core.StepUpRequest) ([
 	if json.Unmarshal(b, &body) != nil {
 		return nil, kelso.New(problem.InvalidInput, "body")
 	}
-	s, err := a.newSpec(p, &body, false)
+	s, err := a.newSpec(ctx, p, &body, false)
 	if err != nil {
 		return nil, err
 	}
 	rec := brokerlocal.ConnectionRecord{Connector: s.m.ID, Major: uint(s.major), Fence: s.fence, Slots: manifest.Slots(*s.m)}
 	lines := append([]string{"Connector " + s.m.ID + " " + s.m.Version + ": where each credential will be sent"},
 		recordLines(rec)...)
-	return append(lines, ConnectionScopeStepUpDetails(p, req)...), nil
+	return append(lines, ConnectionScopeLines(p, s.scope, s.owner)...), nil
 }
 
 func (a *Admin) adoptStepUpDetails(ctx context.Context, p core.Principal, req core.StepUpRequest) ([]string, error) {
@@ -108,6 +114,8 @@ func (a *Admin) adoptStepUpDetails(ctx context.Context, p core.Principal, req co
 	}
 	var b struct {
 		Record string `json:"record"`
+		Scope  string `json:"scope"`
+		Owner  string `json:"owner"`
 	}
 	if len(req.Body) > 0 && json.Unmarshal(req.Body, &b) != nil {
 		return nil, kelso.New(problem.InvalidInput, "body")
@@ -129,7 +137,7 @@ func (a *Admin) adoptStepUpDetails(ctx context.Context, p core.Principal, req co
 		lines = append(lines, "The details of the account are not known, nor whether it administers the service: "+
 			"check the connection after adopting it; only its owner can check a personal one")
 	}
-	return append(lines, ConnectionScopeStepUpDetails(p, req)...), nil
+	return append(lines, ConnectionScopeLines(p, b.Scope, b.Owner)...), nil
 }
 
 // accountUnknown reports whether c has an account that no probe's answer has described here: the report that did was lost

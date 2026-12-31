@@ -216,7 +216,11 @@ func New(cfg Config) (*Pipeline, error) {
 	if cfg.Results != nil && cfg.Taints != nil {
 		cfg.Results.taints = cfg.Taints // a result read in another work session taints it (Results.Look)
 	}
-	return &Pipeline{cfg: cfg}, nil
+	p := &Pipeline{cfg: cfg}
+	if cfg.Results != nil {
+		cfg.Results.may = p.mayHave
+	}
+	return p, nil
 }
 
 // CallRequest is one op call as the API received it.
@@ -293,6 +297,8 @@ type run struct {
 	renewal     *Renewal                                                          // a renewal the keeper runs (keep.go)
 	joint       *Ending                                                           // what ends with the call (CallRequest.Ending, ExecuteApproved)
 	stopped     atomic.Pointer[kelso.Error]                                       // why the next request of the running call wasn't signed (judged)
+	shown       []core.OpRef                                                      // the reads that filled the answer (leaveOut)
+	hidErrors   bool                                                              // the answer left out errors that the service reported
 	forCall     bool                                                              // a tool listing that a tool call makes for itself (mcp.go currentTool)
 	released    string                                                            // the reason a renewal released its item (keep.go recordKeeps)
 	ending      bool                                                              // renewal is ended instead of renewed (keep.go End)
@@ -945,6 +951,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		return CallResponse{}, r.failAfterAnswer(ctx, err, res)
 	}
 	if left != nil {
+		r.hidErrors = left.failed
 		left.mark(&scr)
 	}
 	res.File = auditedFile(res.File, shownDigest(scr.Output))
@@ -1057,6 +1064,9 @@ func (r *run) entry(kind core.AuditKind, event string) core.AuditEntry {
 	if r.pr.ClientID != "" {
 		f["client_id"] = r.pr.ClientID
 	}
+	if c := r.pr.Consumer(); c != "" {
+		f["consumer"] = c
+	}
 	if r.def.Connection.ID != "" {
 		f["connection"] = string(r.def.Connection.ID)
 		f["connector"] = r.def.Connection.Connector
@@ -1143,6 +1153,7 @@ func (r *run) addExecution(f map[string]any, res core.RunResult) {
 	if len(rs) > 1 || len(rs) == 1 && f["receipt"] == nil {
 		f["receipts"] = rs
 	}
+	audit.AddExecution(f, res.Consumer, res.Openings)
 }
 
 func decisionField(d core.Decision) map[string]any {
@@ -1383,7 +1394,7 @@ func cutLast(s string, c byte) (string, string, bool) {
 // DefaultFilterConnection is the content-filter configuration of a connection without configured data rules: the
 // filter's default rules and the mailbox partition from the pinned account. Locks come only from the policy.
 func DefaultFilterConnection(c core.ConnectionRef, account string) screen.Connection {
-	sc := screen.Connection{ID: string(c.ID), Label: c.Label, Connector: c.Connector, Mode: "enforce"}
+	sc := screen.Connection{ID: string(c.ID), Label: c.Label, Connector: c.Connector, Shared: c.Scope == "shared", Mode: "enforce"}
 	if account != "" {
 		sc.Partition = map[string]string{"mailbox": account}
 	}

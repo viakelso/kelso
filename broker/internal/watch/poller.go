@@ -25,7 +25,7 @@ import (
 // PollTimeout bounds one request of a poll (as a call's default lim.tmo).
 const PollTimeout = 30 * time.Second
 
-// ReceiptLog is the broker's receipt log (receipts.Log): every poll appends one receipt v2 with src.
+// ReceiptLog is the broker's receipt log (receipts.Log): every poll appends one receipt with src.
 type ReceiptLog interface {
 	Append(ctx context.Context, r grant.Receipt) ([]byte, uint64, error)
 	Healthy() bool
@@ -256,7 +256,7 @@ func pollReceipt(src brokerlocal.SourceRecord, op string, p *pollRun, pages [][]
 	_, _ = rand.Read(gid)
 	rh := []byte(nil)
 	r := grant.Receipt{V: grant.ReceiptV2, Gid: gid, Call: grant.ReceiptCallPoll, Out: out, Ref: ref,
-		T0: ms(t0), T1: max(ms(t1), ms(t0)), Op: op, Con: src.Con, Src: src.ID}
+		T0: ms(t0), T1: max(ms(t1), ms(t0)), Op: op, Con: src.Con, Src: src.ID, Empty: len(pages) == 0}
 	if p != nil {
 		rh, r.St, r.Scrub, r.Acct = p.rh, uint(max(p.status, 0)), uint(p.scrub), p.acct
 	}

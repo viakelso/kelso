@@ -28,6 +28,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/store/migrations"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/watchwire"
@@ -163,6 +164,7 @@ type testTunnel struct {
 	Unavailable bool
 	Status      string
 	Code        string
+	Old         bool          // it doesn't know a source's consumer
 	Behind      time.Duration // the broker's clock is behind: it clips a source's lifetime by that much
 	Proposals   []*brokerv1.ChangeProposal
 	Renewals    []*brokerv1.SourceRenew
@@ -191,6 +193,16 @@ func (t *testTunnel) Propose(_ context.Context, _ core.WorkspaceID, _ core.Broke
 		return core.ChangeOutcome{ChangeOutcome: &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: "clipped", Object: obj, Kind: p.GetKind()}}, err
 	}
 	return core.ChangeOutcome{ChangeOutcome: &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: st, Code: t.Code, Kind: p.GetKind()}}, nil
+}
+
+// ConsumerProtocol is a present broker's unless Old is set.
+func (t *testTunnel) ConsumerProtocol(core.WorkspaceID, core.BrokerID) uint32 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.Old {
+		return grant.ConsumerProtocol - 1
+	}
+	return grant.ConsumerProtocol
 }
 
 func (t *testTunnel) RenewSource(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, r *brokerv1.SourceRenew) error {
@@ -551,18 +563,18 @@ func (w *world) activate(n int) [32]byte {
 // family creates a live token family for p with the given scopes and sets p.Family.
 func (w *world) family(p *core.Principal, scopes ...string) {
 	w.t.Helper()
-	w.familyUntil(p, w.clock.Now().Add(24*time.Hour), nil, scopes...)
+	w.familyUntil(p, nil, scopes...)
 }
 
-// familyUntil creates a live token family for p with an idle expiry and an absolute end (nil: none).
-func (w *world) familyUntil(p *core.Principal, expires time.Time, notAfter *time.Time, scopes ...string) {
+// familyUntil creates a live token family for p with an absolute end (nil: none).
+func (w *world) familyUntil(p *core.Principal, notAfter *time.Time, scopes ...string) {
 	w.t.Helper()
 	id := ids.New(ids.PrefixFamily)
 	root := string(p.Root())
 	w.q(func(q *store.Queries) error {
 		_, err := q.InsertTokenFamily(w.ctx, store.InsertTokenFamilyParams{WorkspaceID: string(w.wsp), ID: id,
 			PrincipalID: string(p.ID), RootPrincipalID: &root, Level: "standard", Scopes: scopes,
-			Constraints: json.RawMessage(`{}`), ExpiresAt: expires, NotAfter: notAfter})
+			Constraints: json.RawMessage(`{}`), NotAfter: notAfter})
 		return err
 	})
 	p.Family = core.FamilyID(id)
