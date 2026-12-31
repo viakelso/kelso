@@ -801,7 +801,9 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
 - **Before the end** the person gets a notice, seven days ahead or a quarter of the limit if that is less, once for each
   time without use: on the page, in the CLI and, if they set one up, through [their own
   channel](../adr/0054-approval-notifications.md), where one message a day covers all that
-  end soon and comes at least once for each end. The CLI says it on a terminal with any command, at most once a day
+  end soon and comes at least once for each end. An end that gets later by no more than two hours counts as the one that
+  the person was told of, since it moves with the clock until a time in which kelso was off is counted; one that comes
+  earlier is told again. The CLI says it on a terminal with any command, at most once a day
   for each access, names the nearest three, and says how many more there are. It looks at most every 5 minutes, and an hour after a look that failed: a look
   that found nothing doesn't hold back the notice of an access that ends within hours. For an end that no use moves, the
   notice says how to give the access again, and that whoever runs kelso sets the longest time. An end that the person
