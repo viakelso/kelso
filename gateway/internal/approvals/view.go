@@ -435,7 +435,7 @@ func (s *Service) Wait(ctx context.Context, p core.Principal, id core.ApprovalID
 			return err
 		}
 		if scoped && !mayWait(p) {
-			return kelso.New(problem.InsufficientScope, core.ScopeApprovalsWait)
+			return core.MissingScope(p, core.ScopeApprovalsWait)
 		}
 		return nil
 	}

@@ -77,7 +77,7 @@ func DefaultTaint(_ context.Context, _ core.Principal, _ kit.FileMeta, class cor
 // ApprovalHolds re-checks a handle's approval against the fetch's ask (*approvals.Service): policy_denied when it no
 // longer answers it.
 type ApprovalHolds interface {
-	FileFetchHolds(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, dec core.Decision) error
+	FileFetchHolds(ctx context.Context, p core.Principal, id core.ApprovalID, dec core.Decision) error
 }
 
 // FetchConfig wires a Fetcher. Every field but Outbound, Namer, Taint and Clock is required.
@@ -136,9 +136,10 @@ func policyChanged(outcome string) error {
 	return kelso.New(problem.FilePolicyChanged, outcome)
 }
 
-// notAllowed is the refusal of a fetch that policy no longer allows, or can't be asked about while the database is busy.
+// notAllowed is the refusal of a fetch that policy no longer allows, or can't be asked about while the database is busy. What
+// the managing app's ceiling leaves out keeps its own refusal, which says that only the operator can change it.
 func notAllowed(d core.Decision) error {
-	if d.DenyCode == string(problem.Transient) {
+	if d.DenyCode == string(problem.Transient) || d.DenyCode == string(problem.CeilingDenied) {
 		return core.Denial(d)
 	}
 	return policyChanged(string(d.Outcome))
@@ -195,6 +196,9 @@ func (ft *fetch) run(ctx context.Context, w http.ResponseWriter) error {
 	ft.op = ft.in.Op + "@" + itoa(ft.in.Version)
 	// The re-decision: steps 2 to 5 of the call path on the stored input, now.
 	if !p.HasScope(core.ScopeOpsRead) {
+		if missing := core.MissingScope(p, core.ScopeOpsRead); missing.Code == problem.CeilingDenied {
+			return ft.refuse(ctx, missing, nil)
+		}
 		return ft.refuse(ctx, policyChanged("insufficient_scope"), nil)
 	}
 	def, op, err := cfg.Catalog.Resolve(ctx, p, string(ft.in.Connection), ft.in.Op, ft.in.Version)
@@ -255,7 +259,7 @@ func (ft *fetch) run(ctx context.Context, w http.ResponseWriter) error {
 		case err != nil || !a.Usable || subtle.ConstantTimeCompare(a.DH, dh) != 1:
 			return ft.refuse(ctx, policyChanged(string(core.OutcomeAsk)), nil)
 		}
-		if err := cfg.Holds.FileFetchHolds(ctx, wsp, ft.claim.Approval, dec); err != nil {
+		if err := cfg.Holds.FileFetchHolds(ctx, p, ft.claim.Approval, dec); err != nil {
 			if kelso.CodeOf(err) != problem.PolicyDenied {
 				return ft.refuse(ctx, err, nil)
 			}

@@ -321,7 +321,7 @@ type gateway struct {
 	keepDays int              // how long the log keeps the content of its entries, 0 for ever
 	jobs     *jobs.Runner     // the background work of every workspace
 	removal  *removal.Remover // the deletions of workspaces
-	inUse    core.InUse       // whether background work may use a workspace, and the number of its stops
+	inUse    core.InUse       // whether background work may use a workspace, and under which numbers
 	keys     *keys.Manager    // ExpireRetired in the sweep
 	rewrap   *rewrap.Runner   // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
 	clock    core.Clock
@@ -496,7 +496,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	g.inUse = g.live.InUse
-	inUse := func(ctx context.Context, wsp core.WorkspaceID) (int64, bool, error) { return g.inUse(ctx, wsp) }
+	inUse := func(ctx context.Context, wsp core.WorkspaceID) (core.Begun, bool, error) { return g.inUse(ctx, wsp) }
 	wakeNotify := func(wsp core.WorkspaceID) { g.jobs.Wake(notifyJob, wsp) }
 	acfg := audit.Config{Host: u.Host, Pins: pins, OnError: func(err error) { log.Error("audit", "err", err.Error()) },
 		Appended: func(wsp core.WorkspaceID) { g.jobs.Happened(wsp) }}
@@ -844,7 +844,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	intake.in = g.intake
 	if g.watches, err = events.NewWatches(events.WatchConfig{Tx: st.WithWorkspace, Kinds: wkinds, Catalog: cat,
 		Describer: rt, Policy: engine, Sources: g.sources, Audit: alog, Apps: appReg, Events: g.events, Clock: clock,
-		Log: log, InUse: inUse}); err != nil {
+		Log: log, InUse: inUse, Ceiling: g.live.Ceiling}); err != nil {
 		return err
 	}
 	watchesRef.WatchService = g.watches

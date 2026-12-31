@@ -1329,35 +1329,64 @@ func TestByPasskeyIgnoresTheDevicesConstraints(t *testing.T) {
 	}
 }
 
-// What was approved before a stop never runs, also when the app was started again, and nothing joins it: a call made after
-// the start asks for an approval of its own.
+// What was approved before a stop or before the ceiling was lowered never runs, also when the app was started or the ceiling
+// raised again, and nothing joins it: a call made afterwards asks for an approval of its own.
 func TestApprovalFromBeforeAStop(t *testing.T) {
 	t.Parallel()
+	for want, now := range map[string]core.Principal{
+		approvals.CodeStopped:  {ManagedEpoch: 4, ManagedNarrowings: 2},
+		approvals.CodeNarrowed: {ManagedEpoch: 3, ManagedNarrowings: 3},
+	} {
+		t.Run(want, func(t *testing.T) {
+			w := newWorld(t)
+			at := func(p core.Principal) {
+				w.tokens.Epoch, w.tokens.Lowered = p.ManagedEpoch, p.ManagedNarrowings
+				w.agent.ManagedEpoch, w.agent.ManagedNarrowings = p.ManagedEpoch, p.ManagedNarrowings
+			}
+			at(core.Principal{ManagedEpoch: 3, ManagedNarrowings: 2})
+			before := w.hold(w.comment("before"))
+			waiting := w.hold(w.comment("waiting"))
+			if n := w.row(waiting.ID).Narrowings; n != 2 {
+				t.Fatalf("asked for after %d narrowings, want 2", n)
+			}
+			if _, err := w.approve(w.owner, w.ownerKey, before.ID); err != nil {
+				t.Fatal(err)
+			}
+			at(now)
+			_, err := w.svc.Claim(w.ctx, w.wsp, before.ID)
+			wantCode(t, err, problem.Conflict)
+			got, err := w.svc.Get(w.ctx, w.wsp, before.ID)
+			if err != nil || got.Status != core.ApprovalFailed || got.Result == nil || got.Result.Code != want {
+				t.Fatalf("approved before: %+v %v", got, err)
+			}
+			again := w.hold(w.comment("waiting"))
+			if again.ID == waiting.ID {
+				t.Fatal("a later call joined an approval that can't run any more")
+			}
+			if _, err := w.approve(w.owner, w.ownerKey, again.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.svc.Claim(w.ctx, w.wsp, again.ID); err != nil {
+				t.Fatalf("approved afterwards: %v", err)
+			}
+		})
+	}
+}
+
+// An approved call that the ceiling leaves out now says what the operator left out; any other refusal keeps its detail to itself.
+func TestAnApprovedCallOutsideTheCeiling(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
-	w.tokens.Epoch, w.agent.ManagedEpoch, w.agent.ManagedNarrowings = 3, 3, 2
-	before := w.hold(w.comment("before"))
-	waiting := w.hold(w.comment("waiting"))
-	if n := w.row(waiting.ID).Narrowings; n != 2 {
-		t.Fatalf("asked for after %d narrowings, want 2", n)
-	}
-	if _, err := w.approve(w.owner, w.ownerKey, before.ID); err != nil {
+	a := w.hold(w.comment("one"))
+	if _, err := w.approve(w.owner, w.ownerKey, a.ID); err != nil {
 		t.Fatal(err)
 	}
-	w.tokens.Epoch, w.agent.ManagedEpoch = 4, 4 // a stop and a start
-	_, err := w.svc.Claim(w.ctx, w.wsp, before.ID)
-	wantCode(t, err, problem.Conflict)
-	got, err := w.svc.Get(w.ctx, w.wsp, before.ID)
-	if err != nil || got.Status != core.ApprovalFailed || got.Result == nil || got.Result.Code != approvals.CodeStopped {
-		t.Fatalf("approved before the stop: %+v %v", got, err)
+	w.policy.Func = func(core.Descriptor, core.DecisionContext) core.Decision {
+		return core.Decision{Outcome: core.OutcomeDeny, DenyCode: string(problem.CeilingDenied), Rules: []string{"hard.app_ceiling"}, CeilingOut: "github"}
 	}
-	again := w.hold(w.comment("waiting"))
-	if again.ID == waiting.ID {
-		t.Fatal("a call after the start joined an approval that can't run any more")
-	}
-	if _, err := w.approve(w.owner, w.ownerKey, again.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.svc.Claim(w.ctx, w.wsp, again.ID); err != nil {
-		t.Fatalf("approved after the start: %v", err)
+	_, err := w.svc.Claim(w.ctx, w.wsp, a.ID)
+	var ke *kelso.Error
+	if !errors.As(err, &ke) || ke.Code != problem.CeilingDenied || ke.Detail != "github" || ke.Layer != kelso.LayerOperator {
+		t.Fatalf("%+v", err)
 	}
 }

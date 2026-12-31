@@ -278,8 +278,10 @@ type world struct {
 	sources *Sources
 	watches *Watches
 	intake  *Intake
-	mayUse  core.MayUse // nil: always
-	stops   int64       // of the workspace so far
+	mayUse  core.MayUse      // nil: always
+	stops   int64            // of the workspace so far
+	ceiling *core.AppCeiling // of the app that manages the workspace now, nil: none does
+	lowered int64            // how often that ceiling was, so far
 	pl      *pipeline.Pipeline
 	subs    map[core.SubscriptionID]core.Principal // every subscription made, with its owner
 }
@@ -326,12 +328,12 @@ func newWorldWith(t *testing.T, opts store.Options, wrapper func(*store.Store) k
 	if err != nil {
 		t.Fatal(err)
 	}
-	inUse := func(ctx context.Context, wsp core.WorkspaceID) (int64, bool, error) {
+	inUse := func(ctx context.Context, wsp core.WorkspaceID) (core.Begun, bool, error) {
 		if w.mayUse == nil {
-			return w.stops, true, nil
+			return core.Begun{Stops: w.stops, Narrowings: w.lowered}, true, nil
 		}
 		ok, err := w.mayUse(ctx, wsp)
-		return w.stops, ok, err
+		return core.Begun{Stops: w.stops, Narrowings: w.lowered}, ok, err
 	}
 	w.sources, err = NewSources(SourceConfig{Tx: st.WithWorkspace, Kinds: w.kinds, Tunnel: w.tunnel, Audit: w.audit, Clock: w.clock, InUse: inUse})
 	if err != nil {
@@ -339,8 +341,9 @@ func newWorldWith(t *testing.T, opts store.Options, wrapper func(*store.Store) k
 	}
 	t.Cleanup(w.sources.Wait) // before the store closes
 
+	ceiling := func(context.Context, core.WorkspaceID) (*core.AppCeiling, error) { return w.ceiling, nil }
 	w.watches, err = NewWatches(WatchConfig{Tx: st.WithWorkspace, Kinds: w.kinds, Catalog: w.cat, Describer: &fakes.OpRuntime{},
-		Policy: w.policy, Sources: w.sources, Audit: w.audit, Events: w.sink, Clock: w.clock, InUse: inUse})
+		Policy: w.policy, Sources: w.sources, Audit: w.audit, Events: w.sink, Clock: w.clock, InUse: inUse, Ceiling: ceiling})
 	if err != nil {
 		t.Fatal(err)
 	}

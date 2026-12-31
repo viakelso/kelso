@@ -21,6 +21,7 @@ package events
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -103,6 +104,9 @@ type WatchConfig struct {
 	Limits WatchLimits
 	// InUse says whether a watch paused by policy may resume; pausing never asks.
 	InUse core.InUse
+	// Ceiling is that of the app that manages the workspace now, nil when none does. A watch is evaluated under it, not under
+	// the one it was made with.
+	Ceiling core.CeilingOf
 }
 
 // Watches implements core.WatchService.
@@ -125,8 +129,8 @@ var _ core.WatchService = (*Watches)(nil)
 // NewWatches returns the watch service.
 func NewWatches(cfg WatchConfig) (*Watches, error) {
 	if cfg.Tx == nil || cfg.Kinds == nil || cfg.Catalog == nil || cfg.Describer == nil || cfg.Policy == nil ||
-		cfg.Sources == nil || cfg.Audit == nil || cfg.InUse == nil {
-		return nil, errors.New("events: Watches needs Tx, Kinds, Catalog, Describer, Policy, Sources, Audit and InUse")
+		cfg.Sources == nil || cfg.Audit == nil || cfg.InUse == nil || cfg.Ceiling == nil {
+		return nil, errors.New("events: Watches needs Tx, Kinds, Catalog, Describer, Policy, Sources, Audit, InUse and Ceiling")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
@@ -164,14 +168,14 @@ func mayControl(p core.Principal) error {
 	if p.HasScope(core.ScopeEventsWatch) || isAdmin(p) || userSelf(p) {
 		return nil
 	}
-	return kelso.New(problem.InsufficientScope, core.ScopeEventsWatch)
+	return core.MissingScope(p, core.ScopeEventsWatch)
 }
 
 // mayOwn checks that p may own watches: the events:watch scope, and a chain rooted at a user (a source has one user
 // root, checked against the connection ceiling's root principals).
 func mayOwn(p core.Principal) error {
 	if !p.HasScope(core.ScopeEventsWatch) {
-		return kelso.New(problem.InsufficientScope, core.ScopeEventsWatch)
+		return core.MissingScope(p, core.ScopeEventsWatch)
 	}
 	if !strings.HasPrefix(string(p.Root()), "usr_") || p.Workspace == "" {
 		return kelso.New(problem.WatchNotAllowed, "a watch belongs to a chain rooted at a user")
@@ -189,9 +193,9 @@ type plan struct {
 	capS     int
 	maxLatS  int // the latency the owner accepts (0: the events' caps)
 	decision core.Decision
-	// version is the hash of the policy version the decision was pinned to (nil: none was active). It is stored
-	// with the watch; re-evaluation picks up every watch whose stored version isn't the active one.
-	version []byte
+	// under is what the decision was made under. It is stored with the watch; re-evaluation picks up every watch whose
+	// stored value isn't the present one.
+	under []byte
 }
 
 // kindOf returns the kind of a visible connection.
@@ -350,6 +354,23 @@ func (s *Watches) activeHash(ctx context.Context, wsp core.WorkspaceID) ([]byte,
 	return h, err
 }
 
+// decidedUnder is what a watch keeps of what it was decided under: the hash of the policy version (nil: none was active), and
+// where an app manages the workspace a digest of that and the whole ceiling, so that any change of either decides it anew.
+func decidedUnder(hash []byte, c *core.AppCeiling) ([]byte, error) {
+	if c == nil {
+		return hash, nil
+	}
+	b, err := json.Marshal(struct {
+		Policy  []byte
+		Ceiling *core.AppCeiling
+	}{hash, c})
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	d := sha256.Sum256(b)
+	return d[:], nil
+}
+
 // pinned is the DecisionContext version of a stored hash (zero: the active version, for nil).
 func pinned(hash []byte) [32]byte {
 	var pv [32]byte
@@ -399,6 +420,9 @@ func policyUnavailable(d core.Decision) bool {
 
 // refusal is the error of a decision other than allow: a standing read can't wait for an approval per poll.
 func refusal(d core.Decision) error {
+	if d.DenyCode == string(problem.CeilingDenied) { // no policy would allow it either
+		return core.Denial(d)
+	}
 	e := kelso.New(problem.WatchNotAllowed, string(d.Outcome))
 	if len(d.Rules) > 0 {
 		e.Rule = d.Rules[0]
@@ -450,10 +474,14 @@ func (s *Watches) prepare(ctx context.Context, p core.Principal, conRef, kind st
 	if err := s.consent(ctx, p, con.ID); err != nil {
 		return plan{}, err
 	}
-	if pl.version, err = s.activeHash(ctx, p.Workspace); err != nil {
+	hash, err := s.activeHash(ctx, p.Workspace)
+	if err != nil {
 		return plan{}, err
 	}
-	if pl.decision, err = s.evaluate(ctx, p, con, k, pl.args, pl.version); err != nil {
+	if pl.under, err = decidedUnder(hash, p.Ceiling); err != nil {
+		return plan{}, err
+	}
+	if pl.decision, err = s.evaluate(ctx, p, con, k, pl.args, hash); err != nil {
 		return plan{}, err
 	}
 	if pl.decision.Outcome != core.OutcomeAllow {
@@ -573,7 +601,7 @@ func (s *Watches) Create(ctx context.Context, p core.Principal, req core.WatchRe
 			MaxLatencyS:      int32(pl.maxLatS), //nolint:gosec // 0..900 (watchCap)
 			OwnerPrincipalID: string(p.ID), Chain: chainStrings(p.Chain), RootPrincipalID: string(o.Root),
 			Client: o.Client, PolicyDecision: decisionJSON(pl.decision), Principal: snapshot(p),
-			PolicyVersion: pl.version, ManagedEpoch: p.ManagedEpoch, Now: now}); err != nil {
+			PolicyVersion: pl.under, ManagedEpoch: p.ManagedEpoch, Now: now}); err != nil {
 			return err
 		}
 		if req.Created != nil {
@@ -591,17 +619,21 @@ func (s *Watches) Create(ctx context.Context, p core.Principal, req core.WatchRe
 	if err != nil {
 		return core.Watch{}, err
 	}
-	s.recheck(ctx, p.Workspace, id, pl.version)
+	s.recheck(ctx, p.Workspace, id, pl.under)
 	s.syncSources(ctx, p.Workspace)
 	return s.Get(ctx, p, id)
 }
 
-// recheck closes the window between a watch's evaluation and its commit: if another policy version became active
-// meanwhile, the watch is evaluated again under it now (a policy activation's scan may have passed it already).
-// A failure leaves it to the next run, which finds it by its stored version.
-func (s *Watches) recheck(ctx context.Context, wsp core.WorkspaceID, id core.WatchID, version []byte) {
-	h, err := s.activeHash(ctx, wsp)
-	if err != nil || bytes.Equal(h, version) {
+// recheck closes the window between a watch's evaluation and its commit: if another policy version became active or the
+// ceiling changed meanwhile, the watch is evaluated again now (a policy activation's scan may have passed it already).
+// A failure leaves it to the next run, which finds it by what it was decided under.
+func (s *Watches) recheck(ctx context.Context, wsp core.WorkspaceID, id core.WatchID, under []byte) {
+	now, err := s.present(ctx, wsp)
+	if err != nil {
+		s.cfg.Log.WarnContext(ctx, "watch re-check", "watch", string(id), "err", err.Error())
+		return
+	}
+	if bytes.Equal(now.under, under) {
 		return
 	}
 	var rows []store.Watch
@@ -611,7 +643,7 @@ func (s *Watches) recheck(ctx context.Context, wsp core.WorkspaceID, id core.Wat
 	}); err != nil || len(rows) == 0 {
 		return
 	}
-	if _, err := s.reevaluateOne(ctx, wsp, rows[0], h); err != nil {
+	if _, err := s.reevaluateOne(ctx, wsp, rows[0], now); err != nil {
 		s.cfg.Log.WarnContext(ctx, "watch re-check", "watch", string(id), "err", err.Error())
 	}
 }
@@ -976,7 +1008,7 @@ func (s *Watches) Update(ctx context.Context, p core.Principal, id core.WatchID,
 			if err != nil {
 				return err
 			}
-			srcID, decision, version = string(src.ID), decisionJSON(pl.decision), pl.version
+			srcID, decision, version = string(src.ID), decisionJSON(pl.decision), pl.under
 		}
 		if err := q.WatchUpdate(ctx, store.WatchUpdateParams{Events: pl.events, SubscriptionID: string(sub),
 			SourceID: srcID, CapS: int32(pl.capS), MaxLatencyS: int32(pl.maxLatS), //nolint:gosec // 30..900, 0..900 (watchCap)
@@ -1006,7 +1038,7 @@ func (s *Watches) Update(ctx context.Context, p core.Principal, id core.WatchID,
 		accessuse.Count(ctx)
 	}
 	if active {
-		s.recheck(ctx, p.Workspace, id, pl.version)
+		s.recheck(ctx, p.Workspace, id, pl.under)
 	}
 	s.syncSources(ctx, p.Workspace)
 	return s.Get(ctx, p, id)
@@ -1121,7 +1153,7 @@ func (s *Watches) Resume(ctx context.Context, p core.Principal, id core.WatchID)
 	if resumed {
 		accessuse.Count(ctx)
 		s.notify(ctx, p.Workspace, row, "watch.resumed", "")
-		s.recheck(ctx, p.Workspace, id, pl.version)
+		s.recheck(ctx, p.Workspace, id, pl.under)
 		s.syncSources(ctx, p.Workspace)
 	}
 	return s.Get(ctx, p, id)
@@ -1137,7 +1169,7 @@ func (s *Watches) resume(ctx context.Context, q *store.Queries, wsp core.Workspa
 	if err := q.WatchUpdate(ctx, store.WatchUpdateParams{Events: row.Events, SubscriptionID: row.SubscriptionID, SourceID: string(src.ID),
 		CapS: int32(pl.capS), MaxLatencyS: int32(pl.maxLatS), //nolint:gosec // 30..900, 0..900 (watchCap)
 		Principal: snapshot(p), PolicyDecision: decisionJSON(pl.decision),
-		PolicyVersion: pl.version, ManagedEpoch: p.ManagedEpoch, Now: now, WorkspaceID: string(wsp), ID: row.ID}); err != nil {
+		PolicyVersion: pl.under, ManagedEpoch: p.ManagedEpoch, Now: now, WorkspaceID: string(wsp), ID: row.ID}); err != nil {
 		return err
 	}
 	if err := q.WatchSetStatus(ctx, store.WatchSetStatusParams{Status: string(core.WatchActive), Now: now,

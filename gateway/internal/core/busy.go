@@ -36,6 +36,10 @@ func Denial(d Decision) *kelso.Error {
 				e.Layer, e.Caller = kelso.LayerConnection, d.OwnerCalls
 			}
 		}
+		if code == problem.CeilingDenied { // it names what is outside the ceiling, not kelso's word for the limit
+			e.Rule, e.Detail, e.Layer = "", d.CeilingOut, kelso.LayerOperator
+			return e
+		}
 		if len(d.DecidedAs) > 0 {
 			e.Detail += ", decided as " + strings.Join(d.DecidedAs, ", ")
 		}
@@ -56,6 +60,7 @@ var hardLayers = map[string]kelso.Layer{
 	"hard.http_path":               "",
 	"hard.chain_depth":             kelso.LayerKelso,
 	"hard.descriptor":              "",
+	"hard.app_ceiling":             kelso.LayerOperator,
 }
 
 // layerOf is the place a deciding rule belongs to: a workspace's rules have ids of their own choice, kelso's have a prefix.

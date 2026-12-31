@@ -46,6 +46,16 @@ func (s *Service) standing(ctx context.Context, wsp ids.WorkspaceID) core.Standi
 	return s.managed.Standing(ctx, wsp)
 }
 
+// withinCeiling refuses a token request that names a scope outside the managing app's ceiling, and names the scope.
+func withinCeiling(st core.Standing, asked []string) error {
+	for _, sc := range asked {
+		if st.Ceiling != nil && !st.Ceiling.AllowsScope(sc) {
+			return asOAuth(&kelso.Error{Code: problem.CeilingDenied, Detail: sc, Layer: kelso.LayerOperator})
+		}
+	}
+	return nil
+}
+
 // fault is the answer to a database fault met before anything was proven, such as reading the workspace's keys. A managed
 // workspace says check_unavailable, whatever else holds: a stop is told only to whoever proved the token is theirs.
 func (s *Service) fault(ctx context.Context, wsp ids.WorkspaceID, err error) error {
@@ -93,7 +103,8 @@ func (s *Service) Lives(ctx context.Context, p core.Principal) error {
 // MaySign is the live check right before a grant is signed for p (37 The live check). It asks again what the request was
 // checked for when it came: a run can last for minutes and sign many grants. Work that began before a stop isn't taken up
 // after the start: p carries the number of stops it began under, also where it has no token (kelso's own work, which without
-// a number counts as begun before the first stop). Never call it for the home workspace, which no app runs, nor in a
+// a number counts as begun before the first stop). The same goes for a ceiling lowered since the call was decided or kelso's own
+// work began: it gets no further signature. Never call it for the home workspace, which no app runs, nor in a
 // transaction.
 //
 // The number of stops is read first, on its own: no transaction spans both sides of the database. A stop that commits after that
@@ -133,8 +144,15 @@ func (s *Service) MaySign(ctx context.Context, p core.Principal) error {
 	if err != nil {
 		return st.Fault(asKelso(err), true)
 	}
-	if !keeps && p.ManagedEpoch != st.Epoch {
+	switch {
+	case keeps:
+	case p.ManagedEpoch != st.Epoch:
 		return kelso.New(problem.Conflict, core.StoppedSince)
+	case st.App == "":
+	case p.Family != "" && p.Ceiling == nil: // decided without it
+		return kelso.Wrap(problem.Internal, errors.New("tokens: a managed caller without its app's ceiling"), "")
+	case p.ManagedNarrowings != st.Narrowings:
+		return kelso.New(problem.Conflict, core.NarrowedSince)
 	}
 	return nil
 }
