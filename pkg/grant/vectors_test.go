@@ -115,8 +115,11 @@ func buildGrantVectors(t *testing.T) grantFile {
 	g6.Act = Action{K: ActionCredential, Op: "oauth.begin", Slot: "default", Consumer: ConsumerPrograms}
 	g6.Cls = Class{Kind: "write", Eff: []Effect{EffectSecurity}}
 	grants["credential-oauth-begin"] = g6
+	g7 := sampleGrant()
+	g7.Act.Consumer = "app_01"
+	grants["http-for-an-app"] = g7
 	for _, name := range []string{"http-approved", "http-read-minimal", "credential-oauth-complete", "mcp", "credential-destroy",
-		"credential-oauth-begin"} {
+		"credential-oauth-begin", "http-for-an-app"} {
 		b, err := Sign(ctx, a, grants[name])
 		if err != nil {
 			t.Fatal(err)

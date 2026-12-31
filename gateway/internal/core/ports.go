@@ -13,6 +13,7 @@ import (
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/screen"
 )
@@ -1079,6 +1080,19 @@ type BrokerRouter interface {
 	Execute(ctx context.Context, req ExecRequest) (ExecResult, error)
 	// Propose sends a ChangeProposal to a broker and waits for its ChangeOutcome.
 	Propose(ctx context.Context, wsp WorkspaceID, brk BrokerID, p *brokerv1.ChangeProposal) (ChangeOutcome, error)
+	// ConsumerProtocol returns a connected broker's Hello.consumer_protocol, 0 for one that isn't connected (GrantConsumer).
+	ConsumerProtocol(wsp WorkspaceID, brk BrokerID) uint32
+}
+
+// GrantConsumer is what a grant for brk names as its consumer when p acts: "" too for a broker that would refuse the grant for
+// a field it doesn't know. It reads nothing from the database.
+func GrantConsumer(r interface {
+	ConsumerProtocol(wsp WorkspaceID, brk BrokerID) uint32
+}, p Principal, wsp WorkspaceID, brk BrokerID) string {
+	if r.ConsumerProtocol(wsp, brk) < grant.ConsumerProtocol {
+		return ""
+	}
+	return p.Consumer()
 }
 
 // ChangeOutcome is a broker's answer to a proposal. Run is the broker's, as ExecResult.Run.

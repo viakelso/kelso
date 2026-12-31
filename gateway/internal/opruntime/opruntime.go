@@ -1108,6 +1108,7 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 	if mod != nil {
 		mod(&g.Act)
 	}
+	g.Act.Consumer = core.GrantConsumer(c.rt.cfg.Router, d.Principal, d.Workspace, c.broker) // after mod, which may replace the action
 	signed, err := grant.Sign(c, c.signer, g)
 	if err != nil {
 		ke := notSigned(err)

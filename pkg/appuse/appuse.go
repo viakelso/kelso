@@ -42,8 +42,8 @@ const (
 	Product   = "product"
 )
 
-// Consumer is who uses a connection. The zero value isn't known, and neither is one of another form. A product without an ID is one that the host's list doesn't
-// name.
+// Consumer is who uses a connection. The zero value isn't known, and neither is one of another form. A product without an ID
+// is one that the host's list doesn't name.
 type Consumer struct{ Kind, ID string }
 
 // asks returns c if it is somebody who can ask, else the zero value.
@@ -130,6 +130,9 @@ type Host struct {
 // Decide says whether who may use c for use. The workspace's policy is another question, and is asked first.
 func Decide(c Credential, who Consumer, use Use, host Host, mode Mode) Reason {
 	who = who.asks()
+	if !host.Read && who == (Consumer{Kind: Product}) {
+		who = Consumer{} // the list may name it, and its consent may be withdrawn
+	}
 	if mode == Standalone && (use.Free || !use.History) {
 		return Permitted
 	}

@@ -147,9 +147,13 @@ renewals. So this design relies on neither answer:
 
 ## The consumer
 
-The gateway derives the consumer from its own records and signs it into every grant and source. *Built* for the grant
-that begins a sign-in: it names kelso itself, a person's programs, or the app by its id, and the broker finds the app's
-product in the host's list. A broker that doesn't announce that it knows the field gets none, and records no consent.
+The gateway derives the consumer from its own records and signs it into every grant and source. *Built* for every
+grant that somebody's request leads to: it names kelso itself, a person's programs, or the app by its id. The receipt
+doesn't repeat it yet: that comes with receipt version 4. What runs later without a request names nobody yet: the poll
+of a source, and a kept item that kelso renews or ends once the sign-in that made it is gone. The broker finds the
+app's product in the host's list, so far only when a sign-in begins. A grant names nobody when the gateway doesn't
+know for whom it is. A broker that doesn't announce that it takes the field in every grant (`consumer_protocol` 2)
+gets none, and records no consent.
 
 | Record | Consumer |
 |---|---|
@@ -610,7 +614,8 @@ For the first version:
    sign-in that fixes them, and the host's list with its products. *Built.* A broker pool keeps the list for all its
    stores; until it does, a managed workspace's sign-in records the app but no consent. The list's other entries come
    with the step that reads them.
-2. The decision and the mode (*both built*, nothing asks them yet), and the consumer in every grant and source.
+2. The decision and the mode (*both built*, nothing asks them yet), and the consumer in every grant (*built*) and
+   source.
 3. The check at the broker. It isn't turned on for any service before a withdrawal is remembered outside the broker's
    store (step 5): otherwise a restore would permit again what was withdrawn. Nor before an operator can see the
    entries on the broker's host and withdraw them: a gateway that was compromised may have had wrong ones recorded.

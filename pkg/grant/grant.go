@@ -264,9 +264,11 @@ func validateAction(a Action) error {
 		}
 		return out
 	}
-	// Order: Op, Slot, RH, DH, Srv, Tool, TDH, AH, Egress, Change, SH, Kind, Verb, Gen, Consumer.
-	has := present(a.Op, a.Slot, a.RH, a.DH, a.Srv, a.Tool, a.TDH, a.AH, a.Egress, a.Change, a.SH, a.Kind, a.Verb, a.Gen,
-		a.Consumer)
+	if a.Consumer != "" && !validConsumer(a.Consumer) { // on every kind
+		return invalid("bad consumer")
+	}
+	// Order: Op, Slot, RH, DH, Srv, Tool, TDH, AH, Egress, Change, SH, Kind, Verb, Gen.
+	has := present(a.Op, a.Slot, a.RH, a.DH, a.Srv, a.Tool, a.TDH, a.AH, a.Egress, a.Change, a.SH, a.Kind, a.Verb, a.Gen)
 	allowed := func(idx ...int) bool {
 		for i, h := range has {
 			if h && !slices.Contains(idx, i) {
@@ -290,7 +292,6 @@ func validateAction(a Action) error {
 		iKind
 		iVerb
 		iGen
-		iConsumer
 	)
 	switch a.K {
 	case ActionHTTP:
@@ -304,11 +305,10 @@ func validateAction(a Action) error {
 			return invalid("bad mcp action")
 		}
 	case ActionCredential:
-		if !allowed(iOp, iSlot, iChange, iSH, iGen, iConsumer) || !slices.Contains(credOps, a.Op) ||
+		if !allowed(iOp, iSlot, iChange, iSH, iGen) || !slices.Contains(credOps, a.Op) ||
 			(slices.Contains(slotCredOps, a.Op) && a.Slot == "") ||
 			((a.Op == "put" || a.Op == "rotate") != (a.Change != "")) ||
 			((a.Op == "destroy") != (a.Gen != 0)) ||
-			(a.Consumer != "" && (a.Op != "oauth.begin" || !validConsumer(a.Consumer))) ||
 			((a.Op == "oauth.complete") != (a.SH != nil)) || (a.SH != nil && len(a.SH) != 32) {
 			return invalid("bad credential action")
 		}

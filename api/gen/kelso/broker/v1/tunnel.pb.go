@@ -1137,8 +1137,8 @@ type Hello struct {
 	// Only from a store of a broker pool: StorePermit.permit (pool.proto) of the pool's present connection. The gateway refuses
 	// such a store without it, and any other broker with it.
 	PoolPermit []byte `protobuf:"bytes,14,opt,name=pool_permit,json=poolPermit,proto3" json:"pool_permit,omitempty"`
-	// 1 = the broker takes the consumer in the grant of an oauth.begin (40 The consumer). 0 = it knows no such field and
-	// would refuse the grant, so the gateway leaves it out: the sign-in works, and the broker records no consent.
+	// 2 = the broker takes the consumer in every grant (40 The consumer). Below, it would refuse such a grant, so the gateway
+	// leaves the field out: calls and sign-ins work, and the broker records no consent.
 	ConsumerProtocol uint32 `protobuf:"varint,15,opt,name=consumer_protocol,json=consumerProtocol,proto3" json:"consumer_protocol,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache

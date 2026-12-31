@@ -71,9 +71,9 @@ func TestInstallMode(t *testing.T) {
 	is(appuse.Hosted, false)
 }
 
-// In a managed workspace the enrolment names the product, whatever the gateway signs or an operator does. Without a line for
-// its managing app nobody does.
-func TestManagedConsumerIsTheEnrolments(t *testing.T) {
+// newPoolEnv is newEnv with a broker pool's store, of an ordinary workspace when app is "".
+func newPoolEnv(t *testing.T, app string) (*env, *store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
 	kp := filepath.Join(dir, "keyring")
@@ -86,7 +86,7 @@ func TestManagedConsumerIsTheEnrolments(t *testing.T) {
 	}
 	st, err := store.Open(ctx, store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: kr, Workspace: workspace,
 		BrokerGroup: group, Managed: true, Create: true, Enrolment: &store.Enrolment{ID: "enr_1", Pool: "brk_pool", Broker: broker,
-			App: "app_manager", KeySpace: store.NewKeySpace()}})
+			App: app, Ordinary: app == "", KeySpace: store.NewKeySpace()}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,14 @@ func TestManagedConsumerIsTheEnrolments(t *testing.T) {
 	if err := st.CatchUp(ctx, store.Standing{}, false); err != nil {
 		t.Fatal(err)
 	}
-	e := newEnv(t, func(c *state.Config) { c.Store, c.Limits = st, storetest.Limits(t, st, kr) })
+	return newEnv(t, func(c *state.Config) { c.Store, c.Limits = st, storetest.Limits(t, st, kr) }), st
+}
+
+// In a managed workspace the enrolment names the product, whatever the gateway signs or an operator does. Without a line for
+// its managing app nobody does.
+func TestManagedConsumerIsTheEnrolments(t *testing.T) {
+	ctx := context.Background()
+	e, st := newPoolEnv(t, "app_manager")
 	all := func(want store.Consumer) {
 		t.Helper()
 		for _, by := range [][2]string{{state.SourceLocal, ""}, {state.SourceTunnel, ""}, {state.SourceTunnel, grant.ConsumerKelso},
@@ -137,5 +144,34 @@ func TestManagedConsumerIsTheEnrolments(t *testing.T) {
 		if lost, _, err := e.st.LostApps(ctx, brokerlocal.HostList{Products: tc.next}); err != nil || len(lost) != tc.lost {
 			t.Errorf("%+v: lost %+v, %v", tc.next, lost, err)
 		}
+	}
+}
+
+// In an ordinary workspace of a pool a product is found by its registrations, so losing one of them is what locks its people
+// out there.
+func TestLostAppsOfAnOrdinaryWorkspaceInAPool(t *testing.T) {
+	ctx := context.Background()
+	e, st := newPoolEnv(t, "")
+	was := brokerlocal.Product{ID: "planner", ManagingApp: "app_manager", Apps: []string{"app_1"}}
+	if _, err := e.st.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{was}}); err != nil {
+		t.Fatal(err)
+	}
+	whose, err := e.st.SignInConsumer(state.SourceTunnel, "app_1")
+	if err != nil || whose.ID != "planner" {
+		t.Fatalf("%+v, %v", whose, err)
+	}
+	expectOutcome(t, e.create(e.githubRecord(conA, brokerlocal.DefaultCreationCap())), brokerlocal.OutcomeApplied, "")
+	n, err := st.NewGeneration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := store.App{Client: "client"}
+	if _, err := st.CommitRotated(ctx, store.Credential{Connection: conA, Slot: brokerlocal.SlotDefault, Kind: store.KindOAuth2,
+		Secret: store.NewSecret([]byte("x")), Generation: n, App: &app, Consents: []store.Consent{{Consumer: whose, App: app, Generation: n}}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	was.Apps = nil
+	if lost, _, err := e.st.LostApps(ctx, brokerlocal.HostList{Products: []brokerlocal.Product{was}}); err != nil || len(lost) != 1 || lost[0].SignIns != 1 {
+		t.Errorf("lost %+v, %v", lost, err)
 	}
 }

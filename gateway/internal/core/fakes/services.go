@@ -715,6 +715,8 @@ type BrokerRouter struct {
 	Func     func(req core.ExecRequest) (core.ExecResult, error)
 	Requests []core.ExecRequest
 	held     int
+	// Consumers is what ConsumerProtocol answers.
+	Consumers uint32
 }
 
 // Held returns how many answers belong to requests that have not been answered yet, as the hub counts their memory: each
@@ -755,6 +757,9 @@ func (b *BrokerRouter) Execute(ctx context.Context, req core.ExecRequest) (core.
 		Body: []byte("{}"),
 	}, nil
 }
+
+// ConsumerProtocol implements core.BrokerRouter.
+func (b *BrokerRouter) ConsumerProtocol(core.WorkspaceID, core.BrokerID) uint32 { return b.Consumers }
 
 // Propose implements core.BrokerRouter: every proposal is applied.
 func (b *BrokerRouter) Propose(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, p *brokerv1.ChangeProposal) (core.ChangeOutcome, error) {
