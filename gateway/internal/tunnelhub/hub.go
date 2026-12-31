@@ -387,7 +387,8 @@ func (h *Hub) Prepare(ctx context.Context, wsp core.WorkspaceID) error {
 	return nil
 }
 
-// Keyset returns a workspace's current signed keyset document.
+// Keyset returns a workspace's current signed keyset document. It stores a new one when the grant keys have changed, which
+// must happen while the key before can still sign it: no broker accepts it otherwise.
 func (h *Hub) Keyset(ctx context.Context, wsp core.WorkspaceID) ([]byte, error) {
 	return h.trust.keyset(ctx, wsp)
 }

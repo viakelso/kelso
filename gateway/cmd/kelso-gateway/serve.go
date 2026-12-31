@@ -1218,6 +1218,9 @@ func (g *gateway) reconcileMembers(ctx context.Context, wsp core.WorkspaceID) er
 // rotateDueSigningKeys rotates the signing keys whose schedule (keys.RotateEvery: token keys 90 days, grant keys 30,
 // log keys a year) has come, with the default overlap (ADR-0047), and audits each rotation. A log key is staged and
 // activated by the next checkpoint; while it waits the purpose stays due and is left alone.
+//
+// It also stores the grant keyset of a change, whoever made it. Only the key before can introduce the new one to the brokers,
+// and only until its overlap ends, whether a broker is there to ask or not.
 func (g *gateway) rotateDueSigningKeys(ctx context.Context, wsp core.WorkspaceID) error {
 	due, err := g.keys.Due(ctx, wsp)
 	if err != nil {
@@ -1250,6 +1253,11 @@ func (g *gateway) rotateDueSigningKeys(ctx context.Context, wsp core.WorkspaceID
 				Time: g.clock.Now(), Fields: f})
 		}); err != nil {
 			errs = append(errs, fmt.Errorf("audit the rotation of the %s key: %w", p, err))
+		}
+	}
+	if g.hub != nil {
+		if _, err := g.hub.Keyset(ctx, wsp); err != nil {
+			errs = append(errs, fmt.Errorf("store the grant keyset: %w", err))
 		}
 	}
 	return errors.Join(errs...)
@@ -1515,7 +1523,7 @@ func (s grantSigner) GrantSigner(ctx context.Context, wsp core.WorkspaceID, by c
 		}
 		return s.lives(ctx, by)
 	}
-	k, err := s.km.Current(ctx, wsp, keywrap.PurposeGrantSign)
+	k, err := s.km.Signer(ctx, wsp, keywrap.PurposeGrantSign)
 	if err != nil {
 		return nil, err
 	}

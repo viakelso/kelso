@@ -299,7 +299,13 @@ This will be the first public release. **There is no upgrade path from an instal
   its connections and credentials. Before, its certificate had expired and nothing brought it back: neither a restart nor
   a new join token, and revoking it lost its credentials. If you have such a broker, don't revoke it: update the gateway and
   the broker and start both. `kelso-broker join --rejoin` with a new join token works for an active broker again too.
-- Because of that, a copy of a broker's folder, on a lost disk or in an old backup, can connect until you revoke the
+- A broker that was away alone for more than five weeks goes on by itself too, though the gateway's grant key changed
+  meanwhile. Update the gateway and the broker; changes made before the update aren't covered. So does one that was started
+  with a clock that was ahead, once the clock is right.
+- `kelso-broker join --rejoin` refuses while the broker runs, before it uses up the join token: stop the broker first.
+  Afterwards `kelso connections credential` asks for the new code that the join printed, or takes it from `--sas`; before,
+  it refused the broker for good.
+- As a broker now comes back by itself, a copy of a broker's folder, on a lost disk or in an old backup, can connect until you revoke the
   broker. Before, it was no use to anybody after a day. The audit log shows a renewal after expiry as
   `broker.renewed_after_expiry`. What else expires during a long pause is in
   [16 Operations](docs/design/16-operations.md#after-a-long-pause).

@@ -132,7 +132,8 @@ type peer struct {
 	late bool // the certificate has expired
 }
 
-// inDate says whether admit takes a certificate that has expired.
+// inDate says whether admit takes a certificate that has expired, or that begins later: the gateway's clock was ahead when it
+// signed that one.
 type inDate bool
 
 const (
@@ -179,12 +180,15 @@ func (h *Hub) admit(ctx context.Context, s shown, d inDate) (peer, error) {
 		return peer{}, connect.NewError(connect.CodeUnavailable, errors.New("broker CA unavailable"))
 	}
 	now := h.cfg.Clock.Now()
-	at, late := now, now.After(leaf.NotAfter)
-	if late {
+	at, late, early := now, now.After(leaf.NotAfter), now.Before(leaf.NotBefore)
+	if late || early {
 		if d == onlyInDate || now.After(ca.cert.NotAfter) {
 			return peer{}, errPeer
 		}
-		at = leaf.NotAfter // as it was when it could still renew itself; everything else about it must hold
+		// As it is on a day of its own; everything else about it must hold.
+		if at = leaf.NotAfter; early {
+			at = leaf.NotBefore
+		}
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(ca.cert)
@@ -235,6 +239,8 @@ func (h *Hub) stillAdmitted(ctx context.Context, ss *session) (store.Broker, err
 	switch {
 	case err != nil && kelso.CodeOf(err) != problem.NotFound:
 		return row, errStore
+	case err == nil && row.Status == "revoked":
+		return row, errRevoked
 	case err != nil || row.Status != "active":
 		return row, connect.NewError(connect.CodePermissionDenied, errors.New("broker not active"))
 	case row.GroupID != ss.group:
@@ -372,6 +378,8 @@ func (s *service) connect(ctx context.Context, stream *tunnelStream, p peer, att
 	switch {
 	case err != nil && kelso.CodeOf(err) != problem.NotFound:
 		return errStore // says nothing of the broker
+	case err == nil && row.Status == "revoked":
+		return errRevoked
 	case err != nil || row.Status != "active":
 		return connect.NewError(connect.CodePermissionDenied, errors.New("broker not active"))
 	}
@@ -592,9 +600,12 @@ func (s *service) receive(ctx context.Context, ss *session, stream *tunnelStream
 				h.cfg.Log.WarnContext(ctx, "broker alerts", "workspace", string(ss.wsp), "broker", string(ss.brk), "alerts", trimAll(a))
 			}
 		case *brokerv1.BrokerFrame_KeysetRequest:
-			ks, err := h.Keyset(ctx, ss.wsp)
-			if err == nil {
-				_ = ss.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Keyset{Keyset: &brokerv1.Keyset{Document: ks}}})
+			docs, err := h.trust.keysetsSince(ctx, ss.wsp, fr.KeysetRequest.GetPinnedSeq())
+			if err != nil {
+				continue // the broker asks again
+			}
+			for _, doc := range docs {
+				_ = ss.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Keyset{Keyset: &brokerv1.Keyset{Document: doc}}})
 			}
 		case *brokerv1.BrokerFrame_ApproversRequest:
 			// 26: the broker's operator asks for the current offer (a passkey added or removed since Welcome).
@@ -710,7 +721,7 @@ func trimAll(ss []string) []string {
 
 // RenewCertificate issues a fresh certificate to a broker over mTLS. It alone takes a certificate that has expired, however
 // long ago: a broker, or the whole installation, may have been off, and the broker's credentials are of no use without its
-// identity. What ends a broker is its revocation.
+// identity. It alone takes one that begins later, too. What ends a broker is its revocation.
 func (s *service) RenewCertificate(ctx context.Context, req *connect.Request[brokerv1.RenewCertificateRequest]) (*connect.Response[brokerv1.RenewCertificateResult], error) {
 	h := s.h
 	p, err := h.peerBroker(ctx, expiredToo)
@@ -723,12 +734,13 @@ func (s *service) RenewCertificate(ctx context.Context, req *connect.Request[bro
 	case err != nil && kelso.CodeOf(err) != problem.NotFound:
 		return nil, errStore // says nothing of the broker
 	case err == nil && row.Status == "revoked":
-		return nil, connect.NewError(connect.CodePermissionDenied, errors.New(RevokedMessage))
+		return nil, errRevoked
 	case err != nil || row.Status != "active":
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("broker not active"))
 	}
 	var note func(q *store.Queries) error
-	if p.late {
+	// The broker's record says whether it is back already: one that can't store the new certificate asks every minute.
+	if p.late && (row.CertNotAfter == nil || h.cfg.Clock.Now().After(*row.CertNotAfter)) {
 		note = h.note(ctx, wsp, EventBrokerRenewedLate, map[string]any{"broker": string(brk),
 			"expired_at": p.cert.NotAfter.UTC().Format(time.RFC3339)})
 	}
@@ -816,7 +828,6 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 	h := s.h
 	m := req.Msg
 	denied := connect.NewError(connect.CodePermissionDenied, errors.New("join token refused"))
-	revoked := connect.NewError(connect.CodePermissionDenied, errors.New(RevokedMessage))
 	tok, ok := ParseJoinToken(m.GetJoinToken())
 	if !ok || ids.Check(ids.PrefixJoinToken, tok.ID) != nil {
 		return nil, denied
@@ -874,7 +885,7 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 			if row.Status == "revoked" && ownsIdentity(m.GetCsr(), idPub) {
 				// The caller holds a valid join token and the identity key: telling it the identity was revoked lets
 				// a broker that never joined start again with a new identity (06 Registration).
-				return revoked
+				return errRevoked
 			}
 			if subtle.ConstantTimeCompare(row.SealingPub, m.GetSealingPub()) != 1 {
 				return denied
@@ -934,7 +945,7 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 	}
 	res := &brokerv1.RegisterResult{BrokerId: string(brk), Sas: code, Status: brokerv1.RegisterResult_STATUS_PENDING}
 	if row.Status == "revoked" {
-		return nil, revoked
+		return nil, errRevoked
 	}
 	if row.Status != "active" {
 		// The broker asks with its token until somebody approves it, also past the token's expiry. Each time, so that a
@@ -978,8 +989,10 @@ const (
 	EventBrokerRejoined = "broker.rejoined"
 )
 
-// RevokedMessage is Register's refusal for a revoked broker identity (the broker's tunnel.RevokedMessage).
+// RevokedMessage is the refusal of a revoked broker identity (the broker's tunnel.RevokedMessage).
 const RevokedMessage = "broker revoked"
+
+var errRevoked = connect.NewError(connect.CodePermissionDenied, errors.New(RevokedMessage))
 
 // ownsIdentity reports whether csr is signed by the identity key, proving the caller holds it.
 func ownsIdentity(csrDER []byte, idPub ed25519.PublicKey) bool {

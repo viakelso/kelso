@@ -240,14 +240,20 @@ sequenceDiagram
   it starts or reconnects, it asks `RenewCertificate` for a new certificate with the old one, and nobody has to do
   anything. The gateway takes the old one there however long ago it expired, if the workspace's present broker CA signed
   it, the broker proves that it has the key, and its record is active. The TLS handshake lets such a certificate through,
-  because the procedure isn't known yet; every other procedure refuses it. The audit log has each such renewal as
-  `broker.renewed_after_expiry`, with when the certificate had expired. So the end of a certificate doesn't end a broker:
-  [revoking it](04-threat-model.md#tb2--tb3-gateway-to-broker) does. A revoked broker is told so, and what to do.
+  because the procedure isn't known yet; every other procedure refuses it. The audit log has each such return as
+  `broker.renewed_after_expiry`, with when the certificate had expired; a broker that can't store the answer and asks again
+  adds none. So the end of a certificate doesn't end a broker:
+  [revoking it](04-threat-model.md#tb2--tb3-gateway-to-broker) does. A revoked broker is told so, at its next renewal or
+  session, and what to do.
+- **A certificate that begins later renews itself as well.** The host was started with a clock that was ahead, and the clock
+  is right now. The gateway takes the certificate for the renewal alone, as an expired one, and the broker takes the new one
+  although it ends earlier.
 - **An active broker joins again with a new token** if it has the same identity key and sealing key, in the same workspace.
   That covers a join whose last answer was lost, and `kelso-broker join --rejoin`, which pins the gateway's identity
   and keys anew. The broker keeps its id, its approval, its group, whatever group the token is for, and everything it
-  stores. Its short authentication string changes with the token, so a CLI that pinned the old one asks for it again.
-  The audit log has it as `broker.rejoined`.
+  stores. Its short authentication string changes with the token, so a CLI that pinned the broker asks for the new one, or
+  takes it from `--sas`, and replaces its pin. The keys must be the pinned ones all the same. The broker must be stopped
+  for it: `join --rejoin` refuses beside a running one, before it uses the token. The audit log has it as `broker.rejoined`.
 
 ### Attestation
 
@@ -274,6 +280,18 @@ Attestation says which code runs. It does not make an operator honest. Its limit
   distrusted gateway keeps no session. A gateway compromise followed by key theft is handled by local
   re-pinning, not over the tunnel.
 - Unknown `kid` in a grant → the broker requests the keyset once, then refuses with `unknown_kid`.
+- **A broker that was away while the key changed follows it.** The request says which keyset the broker has (`pinned_seq`),
+  and the gateway answers with every later one, oldest first. The broker checks each by the rule above, so each step is
+  signed by a key it pinned at the step before, and the first by one it got when it joined, under the trust-bundle hash in
+  its join command. That is the only basis: a key that merely comes from the gateway's address changes nothing. The gateway
+  stores the keyset of a change as soon as it made the change, because the key before can sign only while it overlaps, and
+  keeps every one.
+- That way ends where a key was taken back (`rotate-signing --revoke-previous`, or `trust revoke-key` on the broker's host),
+  which is its purpose, and at a change whose keyset was never stored: one before this rule, while no broker was
+  connected. The broker then refuses every call with `unknown_kid`, and a person on its host gives it a new basis: a new
+  join command with `--rejoin` added, or `trust repin` with a bundle and its hash.
+- A grant key that a gateway made while its clock was ahead begins at that date. Until then the gateway signs with the key
+  before, which the brokers still have.
 - A gateway that can call `Sign` can roll the keyset to a key only it controls. So a rotation off the schedule
   (earlier than 25 days after the previous one) is accepted but raises an alert in broker health and its local log.
   Locally, the broker logs it at warn level, keeps it in the running broker's `kelso-broker status` (`keyset_alerts`), and writes a

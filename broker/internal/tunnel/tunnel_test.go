@@ -714,15 +714,17 @@ func TestACertificateFromAClockThatWasAheadIsRenewed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mtls := gateway(gw)
+	mtls.Certificate = certs.Current
 	gw.Ahead = ahead
-	if err := certs.Renew(t.Context(), gateway(gw)); err != nil {
+	if err := certs.Renew(t.Context(), mtls); err != nil {
 		t.Fatal(err)
 	}
 	if !certs.Current().Leaf.NotBefore.After(time.Now()) {
 		t.Fatal("the certificate doesn't begin at the wrong date")
 	}
 	gw.Ahead, ahead = 0, 0
-	if err := certs.Renew(t.Context(), gateway(gw)); err != nil {
+	if err := certs.Renew(t.Context(), mtls); err != nil {
 		t.Fatal(err)
 	}
 	if c := certs.Current().Leaf; c.NotBefore.After(time.Now()) || certs.Due() {

@@ -97,11 +97,11 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 	if err := checkPoolFolder(dir, in.Pool); err != nil {
 		return err
 	}
-	if c, err := dialControl(ctx, dir); err == nil && in.Pool { // it would go on with the old registration, and keep the lock
+	if c, err := dialControl(ctx, dir); err == nil {
 		_ = c.Close()
-		return errDaemonRunning
-	} else if err == nil {
-		_ = c.Close()
+		if in.Pool || in.Rejoin { // it would go on with the old registration, and keep the lock
+			return fmt.Errorf("%w. Stop it, then run this command again: the join token is not used yet", errDaemonRunning)
+		}
 	}
 	_, err = os.Stat(filepath.Join(dir, configFile))
 	joined := err == nil || exists(filepath.Join(dir, registerFile))

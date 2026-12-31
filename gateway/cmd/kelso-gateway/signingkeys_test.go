@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -184,6 +185,55 @@ func TestScheduledRotationStoresTheKeyset(t *testing.T) {
 	}
 	if k, err := km.Current(ctx, wsp, keywrap.PurposeGrantSign); err != nil || ks.Keys[0].Kid != k.ID {
 		t.Errorf("it brings %s, %v; want the key that signs now", ks.Keys[0].Kid, err)
+	}
+}
+
+// The gateway started with a clock that was 40 days ahead, so the grant key was due and changed. Once the clock is right the
+// new key begins in the future, and no broker takes a grant of it before. The key before signs until then.
+func TestGrantsAfterAClockThatWasAhead(t *testing.T) {
+	db := testkit.NewDB(t, migrations.FS)
+	dir := filepath.Join(t.TempDir(), "state")
+	t.Setenv("KELSO_DATABASE_URL", db.AppDSN)
+	t.Setenv("KELSO_IDENTITY_DATABASE_URL", db.IdentityDSN)
+	t.Setenv("KELSO_STATE_DIR", dir)
+	initJSON(t, "--origin", "https://gw.test")
+	ctx := context.Background()
+	h, err := openHost(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.close()
+	clock := fakes.NewClock(time.Now())
+	km := keys.New(h.db, keys.Envelope(h.kr, h.db), keys.WithClock(clock.Now))
+	wsp := h.cfg.Workspace
+	signs := func() string {
+		t.Helper()
+		s, err := grantSigner{km: km, home: wsp}.GrantSigner(ctx, wsp, core.Principal{Workspace: wsp})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Sign(ctx, []byte("a grant")); err != nil {
+			t.Fatal(err)
+		}
+		return s.KeyID()
+	}
+	first := signs()
+	const ahead = 40 * 24 * time.Hour
+	clock.Advance(ahead)
+	r, err := km.RotateSigning(ctx, wsp, keywrap.PurposeGrantSign, keys.RotateSigningOptions{IfDue: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := signs(); got != r.New.ID {
+		t.Fatalf("%s signs after the change, want the new key", got)
+	}
+	clock.Advance(-ahead)
+	if got := signs(); got != first {
+		t.Errorf("%s signs with the right clock; it begins in 40 days", got)
+	}
+	clock.Advance(ahead + time.Second)
+	if got := signs(); got != r.New.ID {
+		t.Errorf("%s signs once the new key has begun", got)
 	}
 }
 

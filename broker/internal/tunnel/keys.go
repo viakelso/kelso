@@ -357,7 +357,7 @@ func (k *Keys) attach(send func(*brokerv1.KeysetRequest) bool) {
 }
 
 // Refresh asks the gateway for its keyset once after a grant named an unknown kid and waits up to RefreshWait for
-// a new keyset. It reports whether kid is now pinned. Requests for one kid are sent at most once per
+// a keyset with it: a broker that was away for long gets several, each signed by a key of the one before. It reports whether kid is now pinned. Requests for one kid are sent at most once per
 // RefreshInterval, so a flood of grants with a made-up kid costs one request.
 func (k *Keys) Refresh(ctx context.Context, kid string) bool {
 	k.mu.Lock()
@@ -369,7 +369,7 @@ func (k *Keys) Refresh(ctx context.Context, kid string) bool {
 		k.mu.Unlock()
 		return false
 	}
-	changed, send := k.changed, k.send
+	send, seq := k.send, k.ks.Seq
 	now := k.now()
 	ask := false
 	if last, ok := k.asked[kid]; !ok || now.Sub(last) >= RefreshInterval {
@@ -381,19 +381,26 @@ func (k *Keys) Refresh(ctx context.Context, kid string) bool {
 	}
 	k.mu.Unlock()
 	// Sent without the lock: the session's writer may be slow, and Accept must not wait for it.
-	if ask && !send(&brokerv1.KeysetRequest{UnknownKid: kid}) {
+	if ask && !send(&brokerv1.KeysetRequest{UnknownKid: kid, PinnedSeq: seq}) {
 		return false
 	}
 	t := time.NewTimer(RefreshWait)
 	defer t.Stop()
-	select {
-	case <-changed:
-	case <-t.C:
-	case <-ctx.Done():
+	for waiting := true; ; {
+		k.mu.Lock()
+		found, changed := hasKid(k.filtered(), kid), k.changed
+		k.mu.Unlock()
+		if found || !waiting {
+			return found
+		}
+		select {
+		case <-changed:
+		case <-t.C:
+			waiting = false
+		case <-ctx.Done():
+			waiting = false
+		}
 	}
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	return hasKid(k.filtered(), kid)
 }
 
 func hasKid(ks grant.Keyset, kid string) bool {

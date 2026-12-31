@@ -169,7 +169,8 @@ func BrokerID(identityPub []byte) string {
 // Verify checks a gateway-supplied target. gw is the client's own pinned gateway identity and the identity chain it
 // verified itself (never values from the same response). wantConnection is the connection id the user named
 // (resolved by the caller); the target must be for exactly that connection. At least one of wantSAS (what
-// `kelso-broker join` printed, compared with sas.Equal) and pin must be given; with both, both must match.
+// `kelso-broker join` printed, compared with sas.Equal) and pin must be given; with both, both must match, except that the pin of a broker that joined again
+// may name another join than wantSAS proves. Without wantSAS such a broker is ErrJoinedAgain.
 func (f Funcs) Verify(t api.SealTarget, gw Gateway, wantConnection, wantSAS string, pin *Pin) (*Target, error) {
 	if t.Suite != Suite {
 		return nil, fmt.Errorf("%w: unsupported suite", ErrMismatch)
@@ -201,14 +202,19 @@ func (f Funcs) Verify(t api.SealTarget, gw Gateway, wantConnection, wantSAS stri
 		return nil, errSAS
 	}
 	if pin != nil {
-		if pin.Broker != t.Broker || pin.IdentityPub != t.IdentityPub || pin.SealingPub != t.SealingPub ||
-			(pin.JoinTokenID != "" && pin.JoinTokenID != t.JoinTokenId) {
+		if pin.Broker != t.Broker || pin.IdentityPub != t.IdentityPub || pin.SealingPub != t.SealingPub {
 			return nil, errPin
 		}
+		again := pin.JoinTokenID != "" && pin.JoinTokenID != t.JoinTokenId
 		if pin.JoinGID != "" {
-			if pg, err := b64.DecodeString(pin.JoinGID); err != nil || !bytes.Equal(pg, joinGID) {
+			pg, err := b64.DecodeString(pin.JoinGID)
+			if err != nil {
 				return nil, errPin
 			}
+			again = again || !bytes.Equal(pg, joinGID)
+		}
+		if again && wantSAS == "" {
+			return nil, ErrJoinedAgain
 		}
 	}
 	return &Target{
