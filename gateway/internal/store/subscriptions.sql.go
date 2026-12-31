@@ -106,11 +106,12 @@ func (q *Queries) DeadLetterList(ctx context.Context, arg DeadLetterListParams) 
 const eventAck = `-- name: EventAck :execrows
 DELETE FROM event_queue
 WHERE workspace_id = $1 AND subscription_id = $2 AND position <= $3::bigint
+  AND (NOT held OR deliveries > 0)
   AND (visibility_scope IS NULL OR visibility_scope = ANY($4::text[]))
 `
 
 // Cumulative ack: every event up to @pos goes, except those scoped to a scope the acking reader lacks (@scopes):
-// they stay queued for a reader that holds it.
+// they stay queued for a reader that holds it. So does one that is held back, unless a reader had it before.
 func (q *Queries) EventAck(ctx context.Context, workspaceID string, subscriptionID string, pos int64, scopes []string) (int64, error) {
 	result, err := q.db.Exec(ctx, eventAck,
 		workspaceID,
@@ -127,7 +128,7 @@ func (q *Queries) EventAck(ctx context.Context, workspaceID string, subscription
 const eventCountAfter = `-- name: EventCountAfter :one
 SELECT count(*)::integer AS n FROM event_queue
 WHERE workspace_id = $1 AND subscription_id = $2 AND position > $3::bigint
-  AND expires_at > $4 AND (NOT $5::boolean OR source_id IS NULL)
+  AND expires_at > $4 AND NOT held AND (NOT $5::boolean OR source_id IS NULL)
   AND (visibility_scope IS NULL OR visibility_scope = ANY($6::text[]))
 `
 
@@ -161,6 +162,16 @@ WHERE workspace_id = $1 AND subscription_id = $2 AND position = ANY($3::bigint[]
 
 func (q *Queries) EventDeletePositions(ctx context.Context, workspaceID string, subscriptionID string, positions []int64) error {
 	_, err := q.db.Exec(ctx, eventDeletePositions, workspaceID, subscriptionID, positions)
+	return err
+}
+
+const eventDropHeld = `-- name: EventDropHeld :exec
+DELETE FROM event_queue
+WHERE workspace_id = $1 AND subscription_id = $2 AND held AND source_id = ANY($3::text[])
+`
+
+func (q *Queries) EventDropHeld(ctx context.Context, workspaceID string, subscriptionID string, sources []string) error {
+	_, err := q.db.Exec(ctx, eventDropHeld, workspaceID, subscriptionID, sources)
 	return err
 }
 
@@ -366,6 +377,48 @@ func (q *Queries) EventHandOut(ctx context.Context, arg EventHandOutParams) ([]i
 	return items, nil
 }
 
+const eventHeldSources = `-- name: EventHeldSources :many
+SELECT source_id::text AS source_id, count(*)::integer AS n FROM event_queue
+WHERE workspace_id = $1 AND subscription_id = $2 AND held AND source_id IS NOT NULL
+GROUP BY source_id ORDER BY source_id
+`
+
+type EventHeldSourcesRow struct {
+	SourceID string
+	N        int32
+}
+
+// The sources of a subscription's events that are held back.
+func (q *Queries) EventHeldSources(ctx context.Context, workspaceID string, subscriptionID string) ([]EventHeldSourcesRow, error) {
+	rows, err := q.db.Query(ctx, eventHeldSources, workspaceID, subscriptionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EventHeldSourcesRow{}
+	for rows.Next() {
+		var i EventHeldSourcesRow
+		if err := rows.Scan(&i.SourceID, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const eventHold = `-- name: EventHold :exec
+UPDATE event_queue SET held = true
+WHERE workspace_id = $1 AND subscription_id = $2 AND position = ANY($3::bigint[])
+`
+
+func (q *Queries) EventHold(ctx context.Context, workspaceID string, subscriptionID string, positions []int64) error {
+	_, err := q.db.Exec(ctx, eventHold, workspaceID, subscriptionID, positions)
+	return err
+}
+
 const eventInsert = `-- name: EventInsert :exec
 INSERT INTO event_queue (workspace_id, subscription_id, position, event_id, type, source_id, taint, body_enc, body_bytes,
                          created_at, expires_at, visibility_scope)
@@ -447,7 +500,7 @@ FROM (
          sum(q.body_bytes) OVER (ORDER BY q.position) - q.body_bytes AS bytes_before
   FROM event_queue q
   WHERE q.workspace_id = $1 AND q.subscription_id = $2 AND q.position > $3::bigint
-    AND q.expires_at > $4 AND (NOT $5::boolean OR q.source_id IS NULL)
+    AND q.expires_at > $4 AND NOT q.held AND (NOT $5::boolean OR q.source_id IS NULL)
     AND (q.visibility_scope IS NULL OR q.visibility_scope = ANY($6::text[]))
   ORDER BY q.position
   LIMIT $7
@@ -482,7 +535,7 @@ type EventPageRow struct {
 // Up to @lim deliverable events after position @after, oldest first, cut where the plaintext bytes before an event
 // reach @max_bytes (so the first event always comes, however large). @system_only skips source events (no delivery
 // policy is wired: they stay queued, and don't hold back the system events behind them). Events scoped to a scope
-// the reader lacks (@scopes) are skipped and stay queued for a reader that holds it.
+// the reader lacks (@scopes) are skipped and stay queued for a reader that holds it, and so are those that the policy holds back.
 func (q *Queries) EventPage(ctx context.Context, arg EventPageParams) ([]EventPageRow, error) {
 	rows, err := q.db.Query(ctx, eventPage,
 		arg.WorkspaceID,
@@ -543,6 +596,27 @@ func (q *Queries) EventPendingGap(ctx context.Context, workspaceID string, subsc
 	return i, err
 }
 
+const eventRelease = `-- name: EventRelease :exec
+UPDATE event_queue e SET held = false, position = $1::bigint + h.n
+FROM (
+  SELECT q.position AS at, row_number() OVER (ORDER BY q.position) - 1 AS n FROM event_queue q
+  WHERE q.workspace_id = $2 AND q.subscription_id = $3 AND q.held AND q.source_id = ANY($4::text[])
+) h
+WHERE e.workspace_id = $2 AND e.subscription_id = $3 AND e.position = h.at
+`
+
+// The events of these sources that were held back go to the end of the queue, in their order, from the given position on
+// (SubReserve), where every reader comes to them.
+func (q *Queries) EventRelease(ctx context.Context, first int64, workspaceID string, subscriptionID string, sources []string) error {
+	_, err := q.db.Exec(ctx, eventRelease,
+		first,
+		workspaceID,
+		subscriptionID,
+		sources,
+	)
+	return err
+}
+
 const eventStats = `-- name: EventStats :one
 SELECT count(*)::integer AS n, coalesce(sum(body_bytes), 0)::bigint AS bytes FROM event_queue
 WHERE workspace_id = $1 AND subscription_id = $2
@@ -570,6 +644,25 @@ func (q *Queries) EventWorkspaceBytes(ctx context.Context, workspaceID string) (
 	var bytes int64
 	err := row.Scan(&bytes)
 	return bytes, err
+}
+
+const eventsToNewSource = `-- name: EventsToNewSource :exec
+UPDATE event_queue e SET source_id = $1::text
+WHERE e.workspace_id = $2 AND e.subscription_id = $3 AND e.source_id = $4::text
+  AND NOT EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = e.workspace_id AND w.subscription_id = e.subscription_id
+                  AND w.source_id = $4::text)
+`
+
+// The waiting events of a watch that goes on with another source, since its old one went while it was paused. Not while
+// another watch of the subscription has the old one.
+func (q *Queries) EventsToNewSource(ctx context.Context, sourceID string, workspaceID string, subscriptionID string, was string) error {
+	_, err := q.db.Exec(ctx, eventsToNewSource,
+		sourceID,
+		workspaceID,
+		subscriptionID,
+		was,
+	)
+	return err
 }
 
 const sourceKinds = `-- name: SourceKinds :many
@@ -664,7 +757,7 @@ func (q *Queries) SubDeleteIDs(ctx context.Context, workspaceID string, ids []st
 }
 
 const subGet = `-- name: SubGet :many
-SELECT s.workspace_id, s.id, s.name, s.root_principal_id, s.client, s.reader_session_id, s.content, s.system_types, s.ttl_s, s.key_wdek, s.key_kref, s.next_position, s.delivered_through, s.acked_through, s.stream_epoch, s.created_at, s.app,
+SELECT s.workspace_id, s.id, s.name, s.root_principal_id, s.client, s.reader_session_id, s.content, s.system_types, s.ttl_s, s.key_wdek, s.key_kref, s.next_position, s.delivered_through, s.acked_through, s.stream_epoch, s.created_at, s.app, s.read_by,
   (SELECT count(*) FROM watches w WHERE w.workspace_id = s.workspace_id AND w.subscription_id = s.id)::integer AS watches,
   (SELECT count(*) FROM event_queue q WHERE q.workspace_id = s.workspace_id AND q.subscription_id = s.id)::integer AS unacked,
   (SELECT count(*) FROM event_dead_letters d
@@ -707,6 +800,7 @@ func (q *Queries) SubGet(ctx context.Context, workspaceID string, iD string) ([]
 			&i.Subscription.StreamEpoch,
 			&i.Subscription.CreatedAt,
 			&i.Subscription.App,
+			&i.Subscription.ReadBy,
 			&i.Watches,
 			&i.Unacked,
 			&i.DeadLetters,
@@ -722,7 +816,7 @@ func (q *Queries) SubGet(ctx context.Context, workspaceID string, iD string) ([]
 }
 
 const subGetForUpdate = `-- name: SubGetForUpdate :many
-SELECT workspace_id, id, name, root_principal_id, client, reader_session_id, content, system_types, ttl_s, key_wdek, key_kref, next_position, delivered_through, acked_through, stream_epoch, created_at, app FROM subscriptions WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT workspace_id, id, name, root_principal_id, client, reader_session_id, content, system_types, ttl_s, key_wdek, key_kref, next_position, delivered_through, acked_through, stream_epoch, created_at, app, read_by FROM subscriptions WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 // Locks the subscription row: enqueues, reads, acks and stream changes of one subscription are serialised.
@@ -753,6 +847,7 @@ func (q *Queries) SubGetForUpdate(ctx context.Context, workspaceID string, iD st
 			&i.StreamEpoch,
 			&i.CreatedAt,
 			&i.App,
+			&i.ReadBy,
 		); err != nil {
 			return nil, err
 		}
@@ -834,7 +929,7 @@ func (q *Queries) SubInsert(ctx context.Context, arg SubInsertParams) error {
 }
 
 const subListOwner = `-- name: SubListOwner :many
-SELECT s.workspace_id, s.id, s.name, s.root_principal_id, s.client, s.reader_session_id, s.content, s.system_types, s.ttl_s, s.key_wdek, s.key_kref, s.next_position, s.delivered_through, s.acked_through, s.stream_epoch, s.created_at, s.app,
+SELECT s.workspace_id, s.id, s.name, s.root_principal_id, s.client, s.reader_session_id, s.content, s.system_types, s.ttl_s, s.key_wdek, s.key_kref, s.next_position, s.delivered_through, s.acked_through, s.stream_epoch, s.created_at, s.app, s.read_by,
   (SELECT count(*) FROM watches w WHERE w.workspace_id = s.workspace_id AND w.subscription_id = s.id)::integer AS watches,
   (SELECT count(*) FROM event_queue q WHERE q.workspace_id = s.workspace_id AND q.subscription_id = s.id)::integer AS unacked,
   (SELECT count(*) FROM event_dead_letters d
@@ -894,6 +989,7 @@ func (q *Queries) SubListOwner(ctx context.Context, arg SubListOwnerParams) ([]S
 			&i.Subscription.StreamEpoch,
 			&i.Subscription.CreatedAt,
 			&i.Subscription.App,
+			&i.Subscription.ReadBy,
 			&i.Watches,
 			&i.Unacked,
 			&i.DeadLetters,
@@ -909,7 +1005,7 @@ func (q *Queries) SubListOwner(ctx context.Context, arg SubListOwnerParams) ([]S
 }
 
 const subListWorkspace = `-- name: SubListWorkspace :many
-SELECT s.workspace_id, s.id, s.name, s.root_principal_id, s.client, s.reader_session_id, s.content, s.system_types, s.ttl_s, s.key_wdek, s.key_kref, s.next_position, s.delivered_through, s.acked_through, s.stream_epoch, s.created_at, s.app,
+SELECT s.workspace_id, s.id, s.name, s.root_principal_id, s.client, s.reader_session_id, s.content, s.system_types, s.ttl_s, s.key_wdek, s.key_kref, s.next_position, s.delivered_through, s.acked_through, s.stream_epoch, s.created_at, s.app, s.read_by,
   (SELECT count(*) FROM watches w WHERE w.workspace_id = s.workspace_id AND w.subscription_id = s.id)::integer AS watches,
   (SELECT count(*) FROM event_queue q WHERE q.workspace_id = s.workspace_id AND q.subscription_id = s.id)::integer AS unacked,
   (SELECT count(*) FROM event_dead_letters d
@@ -955,6 +1051,7 @@ func (q *Queries) SubListWorkspace(ctx context.Context, workspaceID string, afte
 			&i.Subscription.StreamEpoch,
 			&i.Subscription.CreatedAt,
 			&i.Subscription.App,
+			&i.Subscription.ReadBy,
 			&i.Watches,
 			&i.Unacked,
 			&i.DeadLetters,
@@ -1047,6 +1144,15 @@ func (q *Queries) SubSetAcked(ctx context.Context, pos int64, workspaceID string
 	return err
 }
 
+const subSetReadBy = `-- name: SubSetReadBy :exec
+UPDATE subscriptions SET read_by = $1::text WHERE workspace_id = $2 AND id = $3
+`
+
+func (q *Queries) SubSetReadBy(ctx context.Context, family string, workspaceID string, iD string) error {
+	_, err := q.db.Exec(ctx, subSetReadBy, family, workspaceID, iD)
+	return err
+}
+
 const subStreamEpoch = `-- name: SubStreamEpoch :many
 SELECT stream_epoch FROM subscriptions WHERE workspace_id = $1 AND id = $2
 `
@@ -1100,6 +1206,17 @@ func (q *Queries) SubUpdate(ctx context.Context, arg SubUpdateParams) (int64, er
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const subWake = `-- name: SubWake :exec
+SELECT pg_notify('kelso_events', workspace_id || ':' || id) FROM subscriptions
+WHERE workspace_id = $1 AND id = $2
+`
+
+// Wakes whoever waits on a subscription, with the commit, as a new event does.
+func (q *Queries) SubWake(ctx context.Context, workspaceID string, iD string) error {
+	_, err := q.db.Exec(ctx, subWake, workspaceID, iD)
+	return err
 }
 
 const subsForSystemType = `-- name: SubsForSystemType :many

@@ -52,7 +52,7 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | | `sources` | connection, kind, args hash, chain root, cadence, latency cap, `exp`, status (the gateway's mirror of the broker's source records) | — |
 | | `watch_batches` | source, broker epoch, seq, batch hash, accepted at (dedupe of re-sent batches) | — |
 | | `write_marks` | connection, subject key (SHA-256 over connection, item type and the subject's canonical fields), call, chain root and client, via kind, app, executed_at, expires_at (24 h; swept with batches) — kelso's own writes on watched items, for `actor.via` | — |
-| | `subscriptions` | owning chain (root user and client), reader session, system types, content mode, last delivered position | `data_key_wrapped` (workspace key; destroyed with the subscription) |
+| | `subscriptions` | owning chain (root user and client), reader session, system types, content mode, last delivered position, the token family that read last | `data_key_wrapped` (workspace key; destroyed with the subscription) |
 | | `event_queue` | subscription, position, event id, taint, expires_at, deliveries | `body_enc` (subscription key; deleted at ack or expiry, 3–7 days) |
 | | `read_taints` | chain, reference (event id, item reference or file handle), taint, expires_at (7 days after delivery or read; for `kelso_taint_from` only) | — |
 | | `webhook_endpoints` (R2b) | url, event types, status | `signing_secret` |
@@ -296,7 +296,7 @@ can't, so a pool's store doesn't open with it.
 
 ## Deletion and crypto-shredding
 
-- **Workspace deletion** (planned; the database's part and the job are built, nothing starts one yet) removes every row of a workspace,
+- **Workspace deletion** (planned; beginning, restoring and the job are built, nothing starts one yet) removes every row of a workspace,
   the audit log at a time of its own. No single moment ends all writing by itself: a gateway may be off, or hang in the
   middle of a request, and go on later. So the database keeps two marks for each workspace, and its triggers check them
   before every insert and update, on both sides (`workspace_fences`, and `workspace_removals` in the identity schema):
@@ -326,11 +326,41 @@ can't, so a pool's store doesn't open with it.
     whose rows go earlier. The function takes no partitioned or inherited table, and none that isn't the schema owner's.
     Rows that refer to each other in a circle, in one table or over several, have no order in which they can go: a migration
     that allows it has to bring its own way to resolve it. Tests of the schema fail on each of these.
-  - One job takes each deletion from the end of its grace period to the last row, from the record in `workspace_removals`. It
-    writes down each step when it is done, so after a crash it repeats at most one, and every step can be repeated:
+  - **Beginning** writes the record in `workspace_removals` with an entry for the home workspace's log. From then on the
+    [live check](37-managed-workspaces.md#the-ceiling-and-the-stop) refuses every use of the workspace, also of one that no
+    app runs, except ending drafts and, while it can be restored, renewing them. Then a managed workspace becomes `deleting`,
+    and the workspace's own side is closed. Ordered again, a deletion keeps its times. Only a managed workspace can be
+    deleted without the grace period of 7 days, and a repeated order can skip what is left of it, but not an app's order for a
+    deletion that the operator ordered too. The record says who ordered it, for this deletion only, and when an operator takes
+    over an app's deletion, the home workspace's log has an entry of its own. A restore that ended half way is finished before a
+    new deletion begins.
+  - **Before the grace period ends** the deletion takes these steps:
+    1. **Stop:** tokens, sign-ins and waiting approvals end. Watches pause with the tokens of their owners.
+    2. **Settle:** the calls that run may end, for 10 minutes. A call records a draft before it makes one, so whatever can
+       still appear at a service has its record. Then every connection is stopped for good. Calls that still run are counted
+       in the audit log and the oldest is named; the seal waits for them.
+    3. **Drafts:** what kelso keeps at services is ended there, with the credentials that made it. What can't be ended, because
+       its broker is away for instance, is tried until the workspace can't be restored any more, and for an hour at least.
+       Then it is given up and named in the audit log.
+    4. **Credentials** (planned): the authorizations are ended at their services where that is asked for, and the credentials
+       destroyed.
+  - **Restoring** needs the grace period to run, and lifts both marks, the identity side's first. A managed workspace gets back
+    the state it had. An app can't restore what the operator deleted, or ordered to be deleted as well. The database checks the
+    grace period by its own clock when it lifts the mark. What the deletion ended stays ended: people sign in again, and
+    connections are made anew. Every step of a deletion carries its number, so that one that comes late ends no sign-in and no
+    approval from after a restore.
+  - One job takes each deletion from its beginning to the last row, from the record in `workspace_removals`, and finishes a
+    restore. It writes down each step when it is done, so after a crash it repeats at most one, and every step can be repeated.
+    Each deletion has a turn of one minute in a round. One that hangs is stopped then, and goes behind the others the next
+    time, so it doesn't hold them up. One that fails is tried again after pauses that grow up to 5 minutes, and the others go on
+    meanwhile. The job begins within a minute of an order, also of one from another process. The gateway's log names a deletion
+    that hangs or fails with the step, and so it does with a deletion that waits
+    for brokers and browser hosts to confirm. The steps after the grace period are:
     1. **Final:** from here on a restore is refused. Exactly one of the two wins when they meet. Before it, the job signs
-       the log to its end once, so that a log for which that fails stops the deletion while the workspace can still be
-       restored. A restore begins on the identity side: the other side doesn't know of this step.
+       the log to its end once more, and a log for which that fails stops the deletion. It does so
+       during the grace period too, before every step that can wait and at least once an hour. When that fails, the gateway's
+       log says at once until when the workspace can be restored, and nothing further is stopped or ended before it is repaired.
+       A restore begins on the identity side: the other side doesn't know of this step.
     2. **Outside:** what brokers and browser hosts have is removed, and they confirm it (planned; until then no deletion gets past
        this step). An operator can go on without them; the record then has no time at which the credentials were destroyed.
        The step ends only when no connection of the workspace can be used any more: closing the workspace refuses no call.
@@ -354,9 +384,9 @@ can't, so a pool's store doesn't open with it.
     that one and it is consistent with the pin. When the pin is lost, or the log isn't what the gateway signed, an
     operator has to decide: adopt the log as it is, or go on without it, with their name in the record. That command is
     planned. **Nothing may start a deletion before it exists.**
-  - **How long the log stays** is said when the deletion begins. A sealed log isn't pruned any more, so whoever begins the
-    deletion sees to it that the log doesn't stay longer than the operator keeps the content of entries
-    ([12](12-audit-log.md#retention-pruning-and-erasure)).
+  - **How long the log stays** is said when the deletion begins: 7 days from then, for every workspace. A sealed log isn't
+    pruned any more, and nothing can take single contents out of it yet, so it must not stay longer than an operator keeps the
+    content of entries, which is 35 days at least ([12](12-audit-log.md#retention-pruning-and-erasure)).
   - **The account of somebody who was only in this workspace** stays, as after leaving the last workspace
     ([29](29-workspaces-and-teams.md#account)): it is the person's, and they can delete it (planned). Nothing removes
     it by itself.

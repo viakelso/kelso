@@ -24,8 +24,22 @@ func (q *Queries) EndSessionsOfWorkspacePasskeys(ctx context.Context, workspaceI
 	return result.RowsAffected(), nil
 }
 
+const endWorkspaceGrants = `-- name: EndWorkspaceGrants :execrows
+UPDATE session_grants SET ended_at = $1::timestamptz, ended_reason = 'workspace_deleted'
+WHERE workspace_id = $2 AND ended_at IS NULL
+`
+
+// Ends every sign-in to the workspace.
+func (q *Queries) EndWorkspaceGrants(ctx context.Context, now time.Time, workspaceID string) (int64, error) {
+	result, err := q.db.Exec(ctx, endWorkspaceGrants, now, workspaceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getWorkspaceRemoval = `-- name: GetWorkspaceRemoval :one
-SELECT workspace_id, generation, state, asked_by, closed_at, rows_after, log_after, credentials_destroyed_at, outside_at, sealed_at, keys_destroyed_at, rows_removed_at, log_removed_at, final_at, log_checkpoint, log_keys, log_kept_at FROM workspace_removals WHERE workspace_id = $1
+SELECT workspace_id, generation, state, asked_by, closed_at, rows_after, log_after, credentials_destroyed_at, outside_at, sealed_at, keys_destroyed_at, rows_removed_at, log_removed_at, final_at, log_checkpoint, log_keys, log_kept_at, operators_in, stopped_in, settled_in, drafts_in, reopened_in FROM workspace_removals WHERE workspace_id = $1
 `
 
 func (q *Queries) GetWorkspaceRemoval(ctx context.Context, workspaceID string) (WorkspaceRemoval, error) {
@@ -49,6 +63,11 @@ func (q *Queries) GetWorkspaceRemoval(ctx context.Context, workspaceID string) (
 		&i.LogCheckpoint,
 		&i.LogKeys,
 		&i.LogKeptAt,
+		&i.OperatorsIn,
+		&i.StoppedIn,
+		&i.SettledIn,
+		&i.DraftsIn,
+		&i.ReopenedIn,
 	)
 	return i, err
 }
@@ -80,10 +99,12 @@ func (q *Queries) ListKeylessWorkspaces(ctx context.Context, workspaces []string
 
 const listWorkspaceRemovals = `-- name: ListWorkspaceRemovals :many
 
-SELECT r.workspace_id, r.generation, r.state, r.asked_by, r.rows_after, r.log_after, r.final_at, r.outside_at, r.log_kept_at,
-       r.keys_destroyed_at, r.rows_removed_at, clock_timestamp()::timestamptz AS now
+SELECT r.workspace_id, r.generation, r.state, r.asked_by, r.closed_at, r.rows_after, r.log_after, r.final_at, r.outside_at,
+       r.log_kept_at, r.keys_destroyed_at, r.rows_removed_at, coalesce(r.stopped_in = r.generation, false)::boolean AS stopped,
+       coalesce(r.settled_in = r.generation, false)::boolean AS settled, coalesce(r.drafts_in = r.generation, false)::boolean AS drafts,
+       clock_timestamp()::timestamptz AS now
 FROM workspace_removals r
-WHERE r.state <> 'open' AND r.log_removed_at IS NULL
+WHERE r.state <> 'open' AND r.log_removed_at IS NULL OR r.state = 'open' AND r.reopened_in IS DISTINCT FROM r.generation
 ORDER BY r.closed_at, r.workspace_id
 `
 
@@ -92,6 +113,7 @@ type ListWorkspaceRemovalsRow struct {
 	Generation      int64
 	State           string
 	AskedBy         string
+	ClosedAt        time.Time
 	RowsAfter       time.Time
 	LogAfter        time.Time
 	FinalAt         *time.Time
@@ -99,11 +121,14 @@ type ListWorkspaceRemovalsRow struct {
 	LogKeptAt       *time.Time
 	KeysDestroyedAt *time.Time
 	RowsRemovedAt   *time.Time
+	Stopped         bool
+	Settled         bool
+	Drafts          bool
 	Now             time.Time
 }
 
 // The records of workspaces that are deleted (11 Deletion and crypto-shredding). Only the schema's functions change them.
-// The deletions that aren't finished, oldest first, and the time by which their times count.
+// The deletions, and the restores, that aren't finished, oldest first, and the time by which their times count.
 func (q *Queries) ListWorkspaceRemovals(ctx context.Context) ([]ListWorkspaceRemovalsRow, error) {
 	rows, err := q.db.Query(ctx, listWorkspaceRemovals)
 	if err != nil {
@@ -118,6 +143,7 @@ func (q *Queries) ListWorkspaceRemovals(ctx context.Context) ([]ListWorkspaceRem
 			&i.Generation,
 			&i.State,
 			&i.AskedBy,
+			&i.ClosedAt,
 			&i.RowsAfter,
 			&i.LogAfter,
 			&i.FinalAt,
@@ -125,6 +151,9 @@ func (q *Queries) ListWorkspaceRemovals(ctx context.Context) ([]ListWorkspaceRem
 			&i.LogKeptAt,
 			&i.KeysDestroyedAt,
 			&i.RowsRemovedAt,
+			&i.Stopped,
+			&i.Settled,
+			&i.Drafts,
 			&i.Now,
 		); err != nil {
 			return nil, err
@@ -137,6 +166,66 @@ func (q *Queries) ListWorkspaceRemovals(ctx context.Context) ([]ListWorkspaceRem
 	return items, nil
 }
 
+const managedDeleting = `-- name: ManagedDeleting :execrows
+UPDATE managed_workspaces w SET
+  state_before = CASE WHEN w.state = 'deleting' THEN w.state_before ELSE w.state END, state = 'deleting',
+  deleted_by = CASE WHEN r.operators_in = r.generation OR r.asked_by <> w.app_id THEN 'by_operator' ELSE 'by_app' END,
+  restorable_until = CASE WHEN r.rows_after > clock_timestamp() THEN r.rows_after END,
+  stops = CASE WHEN w.state = 'deleting' THEN w.stops ELSE w.stops + 1 END, changed_at = clock_timestamp()
+FROM workspace_removals r
+WHERE w.workspace_id = $1 AND w.state <> 'deleted' AND r.workspace_id = w.workspace_id
+  AND r.generation = $2 AND r.state = 'closed'
+`
+
+// A managed workspace is in deletion as its record says. An app's own deletion becomes the operator's when they order it too,
+// never the other way round: only the operator then restores it. What the row says of an earlier deletion counts for nothing.
+func (q *Queries) ManagedDeleting(ctx context.Context, workspaceID string, generation int64) (int64, error) {
+	result, err := q.db.Exec(ctx, managedDeleting, workspaceID, generation)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const managedRestored = `-- name: ManagedRestored :execrows
+UPDATE managed_workspaces w SET state = coalesce(w.state_before, 'active'), state_before = NULL, deleted_by = NULL,
+  restorable_until = NULL, changed_at = clock_timestamp()
+FROM workspace_removals r
+WHERE w.workspace_id = $1 AND w.state = 'deleting' AND r.workspace_id = w.workspace_id
+  AND r.generation = $2 AND r.state = 'open'
+`
+
+func (q *Queries) ManagedRestored(ctx context.Context, workspaceID string, generation int64) (int64, error) {
+	result, err := q.db.Exec(ctx, managedRestored, workspaceID, generation)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const removalClosedAt = `-- name: RemovalClosedAt :one
+SELECT EXISTS (SELECT 1 FROM workspace_removals WHERE workspace_id = $1 AND generation = $2 AND state = 'closed')
+`
+
+// Whether the workspace is closed at the generation. After RemovalHold it stays so until the transaction ends.
+func (q *Queries) RemovalClosedAt(ctx context.Context, workspaceID string, generation int64) (bool, error) {
+	row := q.db.QueryRow(ctx, removalClosedAt, workspaceID, generation)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const removalHold = `-- name: RemovalHold :exec
+SELECT pg_advisory_xact_lock_shared(hashtextextended('kelso_fence_identity:' || $1::text, 0))
+`
+
+// Holds the record as it is until the transaction ends. It comes first: the state of a managed workspace follows the record, and
+// its table has no trigger that would do this.
+func (q *Queries) RemovalHold(ctx context.Context, workspaceID string) error {
+	_, err := q.db.Exec(ctx, removalHold, workspaceID)
+	return err
+}
+
 const removalSealed = `-- name: RemovalSealed :one
 SELECT EXISTS (SELECT 1 FROM workspace_removals WHERE workspace_id = $1 AND generation = $2 AND state = 'sealed')
 `
@@ -147,6 +236,45 @@ func (q *Queries) RemovalSealed(ctx context.Context, workspaceID string, generat
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const removalStanding = `-- name: RemovalStanding :one
+SELECT coalesce(r.generation, 0)::bigint AS generation, coalesce(r.state, 'open')::text AS state,
+       coalesce(r.operators_in = r.generation OR r.asked_by <> w.app_id, false)::boolean AS by_operator,
+       coalesce(r.state = 'closed' AND r.final_at IS NULL AND r.rows_after > clock_timestamp(), false)::boolean AS restorable,
+       coalesce(r.state = 'open' AND r.reopened_in IS DISTINCT FROM r.generation, false)::boolean AS reopening,
+       coalesce(w.app_id, '')::text AS app_id, coalesce(w.state, '')::text AS managed_state
+FROM (SELECT $1::text AS id) asked
+LEFT JOIN workspace_removals r ON r.workspace_id = asked.id
+LEFT JOIN managed_workspaces w ON w.workspace_id = asked.id
+`
+
+type RemovalStandingRow struct {
+	Generation   int64
+	State        string
+	ByOperator   bool
+	Restorable   bool
+	Reopening    bool
+	AppID        string
+	ManagedState string
+}
+
+// What beginning a deletion or restoring the workspace starts from. Always one row; generation is 0 without a record, and app_id
+// empty when no app runs the workspace. by_operator: the operator ordered this deletion, first or later. The record says so and
+// not the managed workspace's row, which can still be as an earlier deletion left it. reopening: a restore isn't finished.
+func (q *Queries) RemovalStanding(ctx context.Context, workspaceID string) (RemovalStandingRow, error) {
+	row := q.db.QueryRow(ctx, removalStanding, workspaceID)
+	var i RemovalStandingRow
+	err := row.Scan(
+		&i.Generation,
+		&i.State,
+		&i.ByOperator,
+		&i.Restorable,
+		&i.Reopening,
+		&i.AppID,
+		&i.ManagedState,
+	)
+	return i, err
 }
 
 const removeCeremonies = `-- name: RemoveCeremonies :execrows
@@ -209,6 +337,20 @@ func (q *Queries) RemoveWorkspacePasskeys(ctx context.Context, workspaceID strin
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const restoredFromOperator = `-- name: RestoredFromOperator :one
+SELECT coalesce(r.operators_in + 1 = $1 OR r.asked_by <> w.app_id, false)::boolean AS by_operator
+FROM workspace_removals r LEFT JOIN managed_workspaces w ON w.workspace_id = r.workspace_id
+WHERE r.workspace_id = $2
+`
+
+// Whether the deletion that a restore at this generation has just lifted was the operator's.
+func (q *Queries) RestoredFromOperator(ctx context.Context, generation *int64, workspaceID string) (bool, error) {
+	row := q.db.QueryRow(ctx, restoredFromOperator, generation, workspaceID)
+	var by_operator bool
+	err := row.Scan(&by_operator)
+	return by_operator, err
 }
 
 const unverifyWorkspaceEmails = `-- name: UnverifyWorkspaceEmails :execrows

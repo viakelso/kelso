@@ -758,6 +758,18 @@ func TestLatestPolicyNeedsNoMessage(t *testing.T) {
 			if was.Outcome != core.OutcomeAllow {
 				t.Fatalf("before: %+v", was)
 			}
+			// What watches compare (DecidingVersion) changes with each of the three, and only then.
+			deciding := func(document [32]byte) string {
+				v, err := e.s.DecidingVersion(ctx, e.ta, document[:])
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(v)
+			}
+			before := deciding(was.PolicyVersion)
+			if deciding(was.PolicyVersion) != before {
+				t.Fatal("the deciding version changed by itself")
+			}
 			if err := c.change(e, NewStore(StoreConfig{WithWorkspace: e.tx, Clock: e.clock, Audit: e.audit})); err != nil {
 				t.Fatal(err)
 			}
@@ -767,6 +779,9 @@ func TestLatestPolicyNeedsNoMessage(t *testing.T) {
 			now := eng.Decide(ctx, d, core.DecisionContext{Latest: true})
 			if now.Outcome != c.want || (now.PolicyVersion == was.PolicyVersion) != c.sameHash {
 				t.Fatalf("the latest: %+v, want %s", now, c.want)
+			}
+			if deciding(now.PolicyVersion) == before {
+				t.Fatal("the deciding version is still the old one")
 			}
 			if got := eng.Decide(ctx, d, core.DecisionContext{}).Outcome; got != c.want {
 				t.Fatalf("an ordinary decision after it: %s", got)

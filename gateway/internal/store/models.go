@@ -767,6 +767,7 @@ type EventQueue struct {
 	CreatedAt       time.Time
 	ExpiresAt       time.Time
 	VisibilityScope *string
+	Held            bool
 }
 
 type FileHandle struct {
@@ -941,6 +942,7 @@ type ManagedWorkspace struct {
 	Stops               int64
 	CreatedAt           time.Time
 	ChangedAt           time.Time
+	StateBefore         *string
 }
 
 type ManagingApp struct {
@@ -1281,6 +1283,7 @@ type Subscription struct {
 	StreamEpoch      int64
 	CreatedAt        time.Time
 	App              string
+	ReadBy           *string
 }
 
 type TaintReaderSession struct {
@@ -1572,6 +1575,11 @@ type WorkspaceRemoval struct {
 	LogCheckpoint          *string
 	LogKeys                json.RawMessage
 	LogKeptAt              *time.Time
+	OperatorsIn            *int64
+	StoppedIn              *int64
+	SettledIn              *int64
+	DraftsIn               *int64
+	ReopenedIn             *int64
 }
 
 type WriteMark struct {

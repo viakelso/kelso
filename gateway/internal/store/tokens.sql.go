@@ -1419,15 +1419,9 @@ func (q *Queries) ListPendingDeviceAuthorizations(ctx context.Context, workspace
 }
 
 const listStoppedFamilies = `-- name: ListStoppedFamilies :many
-WITH RECURSIVE s AS (
-  SELECT f.id AS family_id, ws.closed_at, ws.continued_by
-  FROM token_families f JOIN work_sessions ws ON ws.workspace_id = f.workspace_id AND ws.id = f.wsid
-  WHERE f.workspace_id = $1 AND f.root_principal_id = $2 AND f.revoked_at IS NULL
-  UNION ALL
-  SELECT s.family_id, ws.closed_at, ws.continued_by
-  FROM s JOIN work_sessions ws ON ws.workspace_id = $1 AND ws.id = s.continued_by
-)
-SELECT DISTINCT family_id FROM s WHERE closed_at IS NOT NULL
+SELECT id FROM token_families
+WHERE workspace_id = $1 AND root_principal_id = $2 AND revoked_at IS NULL
+  AND kelso_session_closed(workspace_id, wsid)
 `
 
 // The unrevoked families rooted at a user whose work session was closed, or one that it went on in: they can't be used or
@@ -1440,11 +1434,11 @@ func (q *Queries) ListStoppedFamilies(ctx context.Context, workspaceID string, r
 	defer rows.Close()
 	items := []string{}
 	for rows.Next() {
-		var family_id string
-		if err := rows.Scan(&family_id); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		items = append(items, family_id)
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -2043,13 +2037,14 @@ WHERE t.workspace_id = $1 AND l.workspace_id = t.workspace_id AND t.id IN (
       JOIN sources s ON s.workspace_id = w.workspace_id AND s.id = w.source_id
       JOIN token_families f ON f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
       WHERE w.workspace_id = $1 AND w.status = 'active' AND f.revoked_at IS NULL
+        AND NOT kelso_session_closed(f.workspace_id, f.wsid)
         AND s.status IN ('active', 'degraded') AND s.exp > clock_timestamp())
   FOR NO KEY UPDATE OF a SKIP LOCKED)
 `
 
 // RecordAccessUse for every access that a round of its watches uses now. A watch whose source no broker works on does
-// nothing, and that of an agent lent by a sign-in counts for nobody (counts_for). A row that somebody holds is left to the
-// next round: waiting for each could take longer than the round has.
+// nothing, nor does that of a login that was stopped, and that of an agent lent by a sign-in counts for nobody (counts_for).
+// A row that somebody holds is left to the next round: waiting for each could take longer than the round has.
 func (q *Queries) RecordUseByWatches(ctx context.Context, workspaceID string) error {
 	_, err := q.db.Exec(ctx, recordUseByWatches, workspaceID)
 	return err

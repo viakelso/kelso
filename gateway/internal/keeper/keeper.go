@@ -362,6 +362,15 @@ func (Store) Unkeep(ctx context.Context, q *store.Queries, wsp core.WorkspaceID,
 	return keptDelete(ctx, q, wsp, string(con), op, item, match)
 }
 
+// Taken implements pipeline.KeepStore.
+func (Store) Taken(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, con core.ConnectionID, op, item string, match json.RawMessage) error {
+	if len(match) == 0 {
+		match = json.RawMessage(`{}`)
+	}
+	_, err := q.KeptTaken(ctx, store.KeptTakenParams{WorkspaceID: string(wsp), ConnectionID: string(con), Op: op, Item: item, Match: match})
+	return err
+}
+
 // keptDelete drops an item whose recorded input holds match (nil: any).
 func keptDelete(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, con, op, item string, match json.RawMessage) error {
 	if len(match) == 0 {

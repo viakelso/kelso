@@ -94,10 +94,20 @@ A watch is created through the API (`POST /v1/watches`) by an app acting for a u
   of a renewal doesn't count), narrowing it so it no longer carries `events:watch`,
   disabling the connection or removing the owner's membership pauses it, within one enforcement interval (15 s by
   default): these changes don't call the watch service; the gateway's per-workspace enforcement run finds them.
-  (Proposed in [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md): each round asks the
-  [live check](05-identity-and-tokens.md#the-live-check) about the access that the watch came from, instead of the owner
-  stored with it. Then every narrowing counts, not only these. When that access ends, another living one of the same owner
-  that uses the subscription takes the watch over.)
+  So does closing the work session of an agent with a login of its own, which stops the agent for good; a session that only
+  ran out pauses nothing. Each round also asks the [live check](05-identity-and-tokens.md#the-live-check) what the access of the watch may do now.
+  If that or [the policy's version](05-identity-and-tokens.md#the-policys-version) changed, the watch is evaluated again,
+  and one that may no longer run pauses with the reason `policy`. When its access ends, the living one of the same owner
+  that read the subscription last takes the watch over, under its own rights; one without `events:watch` doesn't count.
+  Without such a one the watch is paused (`revoked`) until one reads. One that the policy had paused before is handed over
+  too, and stays paused if the policy refuses the new owner as well. A handover sends no event: it is only in the audit log
+  (`watch.updated` with the reason `access_ended`).
+  What a pause does to the events that already wait:
+  - `policy` holds them back: they stay in the queue until their normal end of life, whatever the reader itself may do, and
+    come after the watch goes on, behind what is queued by then. A reader isn't stuck behind them, and an ack doesn't take them.
+  - Every other pause (`revoked`, also after a close; `user`, `connection`, a stop) holds nothing back: the reader's own
+    rights decide. A reader with only `events:read` gets what a watch that may run found.
+  - They go when no watch of the subscription is left on their source, or without the app's consent for the connection.
   Where the subscription goes too (an app revoked or disabled, a user removed), its watches are deleted with it.
   Until then the source may poll and enqueue, but the queued events can only be read with a live token of the same
   owner. In team mode a watch on a personal connection can only belong to the connection's owner
@@ -1274,10 +1284,11 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
   acks (`kelso events list`, `kelso events tail` without `--ack`), so peeking often enough at an event its consumer
   doesn't ack moves it to the dead letters sooner. It counts at the moment the event goes out: for a request after the
   last check of its access, for a stream one event at a time. What was only read from the queue uses up none, however the
-  request or stream ends, and an event whose delivery can't be counted doesn't go out. That holds for a token that expires
-  before the count is done, too. A delivery is an attempt that was committed: what went out to a client that is gone by then
-  has used up one, and so can a gateway that dies between counting and sending. An event never goes out more often than the limit, also with several readers. A peek
-  reads by long-poll, never by stream (below), and stops after a few events (`--count`).
+  request or stream ends, and an event whose delivery can't be counted doesn't go out. For a stream and a request with
+  `wait` that holds for a token that expires before the count is done, too; a request without `wait` is checked when it comes.
+  A delivery is an attempt that was committed: what went out to a client that is gone by then has used up one, and so can a
+  gateway that dies between counting and sending. An event never goes out more often than the limit, also with several
+  readers. A peek reads by long-poll, never by stream (below), and stops after a few events (`--count`).
 
 ### Server-sent events
 
@@ -1326,8 +1337,10 @@ It is not built yet: apps pull, which also works on a private network.
 ### Who sees what
 
 - A subscriber receives an event only if its principal may run the source's read op on that connection with that
-  target, at delivery time (policy decision cached per policy version). An event for a target its policy denies is
-  dropped from its queue and counted in the audit, not delivered.
+  target, at delivery time (policy decision cached per policy version). An event for a target its policy denies
+  now is held back, not delivered: it stays queued until its normal end of life, for when the policy allows it or another
+  access of the same owner reads. One whose watch is deleted, or that the consent no longer covers, is dropped and counted in
+  the audit.
 - Thin events are a special case: an admin can create a subscription with `content: none`, which
   delivers ids, types and subjects only, and lets the receiver fetch details with its own token. In a thin event
   `subject` holds the type, the service's id and the item's version only, without a URL or title, since those can

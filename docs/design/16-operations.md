@@ -637,8 +637,8 @@ of keys, the index of memberships, and the removal of whatever has ended.
   settled only as it was read: two gateways may tell its broker the same thing, which changes nothing the second time.
 - **When one of them ends,** the others find what it left. Each looks into all workspaces at once for audit entries
   without a number every 5 s, and every 15 s for notifications that are due (an approval nobody was told of, new
-  settings, a reminder) and for interrupted calls and approvals. A lost notification is therefore sent within about 15
-  s, plus the time notifications always wait for more requests. A search takes one step for each workspace; how long
+  settings, a reminder), for interrupted calls and approvals, and for an order to delete or restore a workspace. A lost notification
+  is therefore sent within about 15 s, plus the time notifications always wait for more requests. A search takes one step for each workspace; how long
   that is with very many workspaces has not been measured. Other work it left is noticed through its audit entry, or
   waits for its due time or the hourly round.
 - **A call and an approval belong to the gateway that runs them.** Each running process has a random id and a lease of

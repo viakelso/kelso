@@ -55,7 +55,7 @@ const (
 	EventSubscriptionDeleted    = "subscription.deleted"       // AuditConfig: actor, owner, reason user|admin|revoked, events dropped
 	EventSubscriptionAcked      = "subscription.acked"         // AuditContent: coalesced per minute
 	EventSubscriptionGap        = "subscription.gap"           // AuditContent
-	EventSubscriptionDeadLetter = "subscription.dead_lettered" // AuditContent; also events dropped at delivery by policy (reason policy_denied, counted, not stored)
+	EventSubscriptionDeadLetter = "subscription.dead_lettered" // AuditContent; also events dropped at delivery, whose watch or consent is gone (reason policy_denied, counted, not stored)
 	EventAppRegistered          = "app.registered"             // AuditAdmin: automation, mint_taint_floor, actor
 	EventAppChanged             = "app.changed"                // AuditAdmin: as registered, plus step-up evidence for a widening
 	EventAppKeysSeen            = "app.keys_seen"              // AuditAdmin: app, source jwks|jwks_url, jwks_url, keys [{kid, jkt, jwk}]
