@@ -30,11 +30,43 @@ func Denial(d Decision) *kelso.Error {
 	}
 	if len(d.Rules) > 0 {
 		e.Rule, e.Detail = d.Rules[0], d.Rules[0]
+		if code != problem.Transient {
+			e.Layer = layerOf(e.Rule)
+			if d.OwnersLimit {
+				e.Layer, e.Caller = kelso.LayerConnection, d.OwnerCalls
+			}
+		}
 		if len(d.DecidedAs) > 0 {
 			e.Detail += ", decided as " + strings.Join(d.DecidedAs, ", ")
 		}
 	}
 	return e
+}
+
+// hardLayers are the layers of the policy engine's hard rules (07 step 6). A new one needs a row
+// (policy.TestEveryHardRuleHasALayer). "" is a request that has to be written otherwise, which is nobody's limit.
+var hardLayers = map[string]kelso.Layer{
+	"hard.access_read":             kelso.LayerBroker,
+	"hard.constraints_ops":         kelso.LayerAuthorization,
+	"hard.constraints_connections": kelso.LayerAuthorization,
+	"hard.no_connection_policy":    kelso.LayerWorkspace,
+	"hard.personal_root":           kelso.LayerKelso,
+	"hard.connection_scope":        kelso.LayerKelso,
+	"hard.level":                   kelso.LayerKelso,
+	"hard.http_path":               "",
+	"hard.chain_depth":             kelso.LayerKelso,
+	"hard.descriptor":              "",
+}
+
+// layerOf is the place a deciding rule belongs to: a workspace's rules have ids of their own choice, kelso's have a prefix.
+func layerOf(rule string) kelso.Layer {
+	switch {
+	case strings.HasPrefix(rule, "hard."):
+		return hardLayers[rule]
+	case strings.HasPrefix(rule, "floor."), strings.HasPrefix(rule, "taint."):
+		return kelso.LayerProtection
+	}
+	return kelso.LayerWorkspace
 }
 
 // AnswerOf is err as the caller is told it: its *kelso.Error, or internal for any other error. An internal error that

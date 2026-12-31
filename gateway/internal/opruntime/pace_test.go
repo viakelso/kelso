@@ -3,6 +3,7 @@ package opruntime_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -279,7 +280,8 @@ func TestNothingSentInAnMCPSession(t *testing.T) {
 					t.Error("not an MCP action")
 				}
 				return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_REFUSED,
-					Refusal: code, Receipt: e.refusalReceipt(t, req, code, func(r *grant.Receipt) { r.RH = ah })}}, nil
+					Refusal: code, RefusalDetail: "it was entered for a.example",
+					Receipt: e.refusalReceipt(t, req, code, func(r *grant.Receipt) { r.RH = ah })}}, nil
 			}
 			res, err := e.rt.Run(t.Context(), core.RunRequest{Call: "call_1", DH: [32]byte{1},
 				Decision: core.Decision{Outcome: core.OutcomeAllow, Rules: []string{"r"}},
@@ -290,6 +292,10 @@ func TestNothingSentInAnMCPSession(t *testing.T) {
 				MCP: &core.MCPCall{Tool: "create_issue", Arguments: json.RawMessage(`{}`), TDH: make([]byte, 32), AH: ah}})
 			if kelso.CodeOf(err) != problem.BrokerRefused || res.NothingSent != want {
 				t.Fatalf("nothing sent %v, want %v (%v)", res.NothingSent, want, err)
+			}
+			// The text doesn't claim it either.
+			if code == grant.RefusalCredentialMoved && (!strings.Contains(err.Error(), "a.example") || strings.Contains(err.Error(), "Nothing was sent")) {
+				t.Errorf("%v", err)
 			}
 		})
 	}

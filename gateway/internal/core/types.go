@@ -480,6 +480,9 @@ type Decision struct {
 	NoBatch bool `json:"no_batch,omitempty"`
 	// Categories are the call's action categories (30 Categories), kept with an approval for the inbox.
 	Categories []string `json:"categories,omitempty"`
+	// OwnersLimit marks a deny whose first deciding rule or setting is the personal connection's owner's, and OwnerCalls that
+	// the caller is that person and not an agent of theirs. For the refusal's text only.
+	OwnersLimit, OwnerCalls bool `json:"-"`
 }
 
 // Clock is the time source. Tests use a fixed clock (conformance/testkit).

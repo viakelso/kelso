@@ -32,6 +32,12 @@ func problemOf(err error) gen.Problem {
 		p.Detail = nonEmpty(ke.Detail)
 		p.Refusal = nonEmpty(ke.Refusal)
 	}
+	if d := ke.DecidedBy(); d != nil {
+		p.DecidedBy = &gen.DecidedBy{Layer: string(d.Layer), Rule: nonEmpty(d.Rule), ChangedBy: d.ChangedBy}
+		if d.Caller {
+			p.DecidedBy.Caller = &d.Caller
+		}
+	}
 	p.CanPass = ke.CanPass()
 	p.History = nonEmpty(ke.History)
 	p.Call, p.Approval = nonEmpty(ke.Call), nonEmpty(ke.Approval)

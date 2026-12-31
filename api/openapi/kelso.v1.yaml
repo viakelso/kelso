@@ -6273,6 +6273,31 @@ components:
         - app_limit_reached
         - check_unavailable
         - connect_code_invalid
+    DecidedBy:
+      type: object
+      required: [layer, changed_by]
+      description: >-
+        The place whose limit refused the request, and who can change it. Absent when the refusal isn't one of a limit, or the
+        problem doesn't say. It adds nothing to what detail and refusal name. If several limits refuse, one is named;
+        another may remain.
+      properties:
+        layer:
+          type: string
+          description: >-
+            kelso (a rule no setting changes), service (its own permissions), broker (the connection's ceiling), operator
+            (the gateway's configuration), authorization (what the token was given), workspace (its policy), connection (what the
+            owner of a personal connection set for it) or protection (the floor and the protection against steering). Values may be added; show an unknown one as it is.
+        rule: { type: string, description: The deciding rule's id. }
+        changed_by:
+          type: string
+          description: >-
+            nobody, service, broker_operator, operator (of the gateway), grantor (whoever gave the token its access),
+            workspace_admin or connection_owner. Values may be added.
+        caller:
+          type: boolean
+          description: >-
+            With connection_owner: true when the caller is that owner. Absent otherwise, as for the owner's agents, and in a
+            replay under an Idempotency-Key.
     Problem:
       type: object
       required: [type, title, status, code]
@@ -6285,6 +6310,7 @@ components:
         call: { type: string }
         approval: { type: string }
         refusal: { type: string, description: The broker refusal code, for broker_refused. }
+        decided_by: { $ref: "#/components/schemas/DecidedBy" }
         reached_service:
           type: string
           enum: ["no", "unknown"]

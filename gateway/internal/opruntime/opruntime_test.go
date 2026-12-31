@@ -298,6 +298,10 @@ func TestErrorFor(t *testing.T) {
 		if strings.Contains(ke.Error(), "KELSOCANARY") {
 			t.Errorf("%v leaks the service message", tc.in)
 		}
+		// Only its refusal is a limit of the service, not a call that failed there.
+		if by := ke.DecidedBy(); (by != nil) != (tc.code == problem.SourceForbidden) || by != nil && by.Layer != kelso.LayerService {
+			t.Errorf("%v: decided by %+v", tc.in, by)
+		}
 	}
 	// The connector's reason is the detail (a bot's slack.reaction.list refused with no reason); the service's message
 	// never is, and auth_invalid's detail stays the bare class that health reads.

@@ -2,6 +2,7 @@ package catalog_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -651,6 +652,9 @@ func TestRawOff(t *testing.T) {
 			_, err := c.RawConnection(ctx, p, con, op)
 			if kelso.CodeOf(err) != problem.PolicyDenied || !strings.Contains(err.Error(), "github") {
 				t.Errorf("%s on %s: %v, want policy_denied naming the connector", op, con, err)
+			}
+			if ke, ok := errors.AsType[*kelso.Error](err); !ok || ke.DecidedBy() == nil || ke.DecidedBy().Layer != kelso.LayerOperator {
+				t.Errorf("%s on %s: %+v doesn't name the operator", op, con, err)
 			}
 		}
 		if _, err := c.RawConnection(ctx, p, "other", op); kelso.CodeOf(err) != problem.NotFound {

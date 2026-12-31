@@ -23,6 +23,8 @@ type Error struct {
 	Code       Code
 	Detail     string        // safe detail: a rule id, a path, a refusal code; never values
 	Rule       string        // the deciding rule for policy_denied / floor_denied / taint_denied
+	Layer      Layer         // the place whose limit refused, "" when it isn't one or Detail doesn't name it; read it with DecidedBy
+	Caller     bool          // with LayerConnection: the caller is the owner whose limit it is
 	Refusal    string        // the broker refusal code for broker_refused
 	RetryAfter time.Duration // for rate_limited, broker_unavailable, transient
 	FitCapS    int           // for limit_exceeded poll_budget and poll_budget_shared: the tightest cap that fits, 0 none
