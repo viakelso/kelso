@@ -418,6 +418,11 @@ This will be the first public release. **There is no upgrade path from an instal
   stays closed, and such a login shows as stopped in the list of devices (`stopped`), until you remove it. Other agents keep the limits, and for them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing tokens that no request
   accepts.
   [13](docs/design/13-public-api-and-integrations.md#when-an-apps-access-ends) says what an app does at each answer.
+- An approval no longer fails because the work session of its app or agent went on in the next one: it runs in the session of
+  now, decided by the policy and the taint of now, and starts the next session itself if nobody has renewed since. The same request
+  joins the approval that waits, and the pages of an approved long read go on. A session that somebody closed still ends its
+  approvals, and so do a lent agent's session and one in a managed workspace. An approval to release a withheld item, or for
+  another of kelso's own operations, stays with its session and fails with `session_went_on`.
 - Removing a member (`DELETE /v1/admin/users/{user}`) and leaving a workspace answer 200 with a body, no longer 204: it
   says what became of the drafts of their personal connections. A connection's page, and the answers to disabling and
   removing it, have `drafts` too.

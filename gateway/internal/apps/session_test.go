@@ -465,8 +465,8 @@ func TestTaintRaisedDuringTheRenewal(t *testing.T) {
 	}
 }
 
-// What was asked for in the old session is not carried out in the new one.
-func TestApprovalOfTheOldSessionIsRefused(t *testing.T) {
+// What a person approved in the old session is carried out in the one it went on in, and in no other.
+func TestApprovalOfTheOldSessionRunsInTheNext(t *testing.T) {
 	e := setup(t)
 	c := e.register(nil)
 	tok := c.connect(e.owner, "ops:read", nil)
@@ -478,14 +478,21 @@ func TestApprovalOfTheOldSessionIsRefused(t *testing.T) {
 	}
 	e.clock.Advance(idle + time.Minute)
 	tok = c.mustRefresh(tok.RefreshToken)
-	_, err := e.svc.CheckLineage(e.ctx, e.wsp, p.Family, ask)
+	for _, held := range []core.SessionID{p.Session, tok.Session} {
+		ask.Session.ID = held
+		if now, err := e.svc.CheckLineage(e.ctx, e.wsp, p.Family, ask); err != nil || now.Session != tok.Session {
+			t.Fatalf("held in %s, it runs in %s, not in %s: %v", held, now.Session, tok.Session, err)
+		}
+	}
+	other, err := e.svc.CreateSession(e.ctx, e.web(e.owner), core.SessionRequest{TTL: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask.Session.ID = other.ID
+	_, err = e.svc.CheckLineage(e.ctx, e.wsp, p.Family, ask)
 	var ke *kelso.Error
 	if !errors.As(err, &ke) || ke.Code != problem.Unauthenticated || ke.Detail != "session ended" {
-		t.Fatalf("after the session went on: %v", err)
-	}
-	ask.Session.ID = tok.Session
-	if _, err := e.svc.CheckLineage(e.ctx, e.wsp, p.Family, ask); err != nil {
-		t.Fatalf("asked for in the new session: %v", err)
+		t.Fatalf("held in a session of nobody's line: %v", err)
 	}
 }
 

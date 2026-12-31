@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/grant"
 )
@@ -241,7 +244,7 @@ func TestApprovedCallAsksForTheLatestPolicy(t *testing.T) {
 }
 
 // A running approved call goes on when its agent's next session began with a renewal, and stops when the access is revoked. A
-// call that hasn't started yet belongs to the session that asked for it.
+// call that hasn't started yet runs in the next session too.
 func TestARunningCallOutlivesItsSession(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -265,8 +268,9 @@ func TestARunningCallOutlivesItsSession(t *testing.T) {
 	if _, err := run.Again(w.ctx, sameConnection); err != nil {
 		t.Errorf("the session went on: %v", err)
 	}
-	_, err = w.svc.Claim(w.ctx, w.wsp, waiting.ID)
-	wantCode(t, err, problem.Unauthenticated)
+	if cl, err := w.svc.Claim(w.ctx, w.wsp, waiting.ID); err != nil || cl.Descriptor.Session.ID != "ws_next" || cl.Descriptor.Principal.Session != "ws_next" {
+		t.Errorf("a call that waited runs in %s: %v", cl.Descriptor.Session.ID, err)
+	}
 	if err := w.tokens.RevokeFamily(w.ctx, w.wsp, w.agent.Family, "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -312,4 +316,130 @@ func TestAnApprovedCallIsJudgedOnItsConnectionOfNow(t *testing.T) {
 		return core.ConnectionRef{}, kelso.New(problem.NotFound, "connection")
 	})
 	wantCode(t, err, problem.NotFound)
+}
+
+// Once the agent's session went on, a waiting call is decided with the taint of now: that it has risen is no reason of its own to
+// refuse, and a policy that minds it does. Nothing runs then.
+func TestAWaitingCallIsDecidedWithTheTaintOfTheNextSession(t *testing.T) {
+	t.Parallel()
+	for name, minds := range map[string]bool{"a policy that doesn't mind": false, "a policy that does": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			var asked []core.SessionID
+			w.svc = w.service(approvals.Config{Taint: func(_ context.Context, _ core.WorkspaceID, id core.SessionID) (core.Taint, error) {
+				asked = append(asked, id)
+				return core.TaintHigh, nil
+			}})
+			c := w.comment("ship it")
+			c.spec = core.ApproverSpec{Roles: []string{"approver"}}
+			a := w.hold(c)
+			w.policy.Func = func(d core.Descriptor, dc core.DecisionContext) core.Decision {
+				if minds && d.Session.Taint == core.TaintHigh {
+					return core.Decision{Outcome: core.OutcomeDeny, Rules: []string{"steered"}}
+				}
+				return asks(c.spec, false)(d, dc)
+			}
+			if _, err := w.approve(w.alice, w.aliceKey, a.ID); err != nil {
+				t.Fatal(err)
+			}
+			w.tokens.Session = "ws_next"
+			_, err := w.svc.Claim(w.ctx, w.wsp, a.ID)
+			if minds {
+				wantCode(t, err, problem.PolicyDenied)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if len(asked) != 1 || asked[0] != "ws_next" {
+				t.Errorf("the taint was read of %v", asked)
+			}
+		})
+	}
+}
+
+// kelso's own operations act on what belongs to one session, so they don't go on with it, and the refusal names the thing.
+func TestWhatBelongsToTheOldSessionStaysThere(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	c := w.comment("x")
+	c.op = "kelso.content.release"
+	c.spec = core.ApproverSpec{Roles: []string{"approver"}}
+	w.policy.Func = asks(c.spec, false)
+	h := w.holdRequest(c)
+	h.Bind["withheld_id"] = "w_example"
+	a, err := w.svc.Hold(w.ctx, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.approve(w.alice, w.aliceKey, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.tokens.Session = "ws_next"
+	_, err = w.svc.Claim(w.ctx, w.wsp, a.ID)
+	wantCode(t, err, problem.Conflict)
+	v, err := w.svc.Get(w.ctx, w.wsp, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Status != core.ApprovalFailed || v.Result == nil || v.Result.Code != approvals.CodeSession || !strings.Contains(v.Result.Summary, "w_example") {
+		t.Fatalf("the approval ended as %+v", v.Result)
+	}
+}
+
+// line starts the sessions of a line, each going on in the next, and returns their ids.
+func (w *world) line(n int) []core.SessionID {
+	w.t.Helper()
+	out := make([]core.SessionID, n)
+	for i := range out {
+		out[i] = core.SessionID(ids.New(ids.PrefixSession))
+		w.exec("INSERT INTO work_sessions (workspace_id, id, root_principal_id, creator_principal_id, expires_at) VALUES ('" +
+			string(w.wsp) + "', '" + string(out[i]) + "', '" + string(w.ownerID) + "', '" + string(w.ownerID) + "', now() + interval '1 day')")
+		if i > 0 {
+			w.exec("UPDATE work_sessions SET continued_by = '" + string(out[i]) + "' WHERE id = '" + string(out[i-1]) + "'")
+		}
+	}
+	return out
+}
+
+// An agent that asks again after its session went on joins the approval that waits, or one task would run twice. Not when the line
+// was closed, in a managed workspace, or for what stayed with the old session.
+func TestASameCallInTheNextSessionJoins(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		change func(*world, *core.HoldRequest, []core.SessionID)
+		op     string
+		joins  bool
+	}{
+		"the next session": {joins: true, change: func(*world, *core.HoldRequest, []core.SessionID) {}},
+		"a closed line": {change: func(w *world, _ *core.HoldRequest, line []core.SessionID) {
+			w.exec("UPDATE work_sessions SET closed_at = now() WHERE id = '" + string(line[1]) + "'")
+		}},
+		"a managed workspace": {change: func(_ *world, h *core.HoldRequest, _ []core.SessionID) {
+			h.Descriptor.Principal.Ceiling = &core.AppCeiling{}
+		}},
+		"an earlier session": {change: func(_ *world, h *core.HoldRequest, line []core.SessionID) { h.Descriptor.Session.ID = line[0] }},
+		"kelso's own":        {op: "kelso.content.release", change: func(*world, *core.HoldRequest, []core.SessionID) {}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			line := w.line(4)
+			c := w.comment("same")
+			if tc.op != "" {
+				c.op = tc.op
+			}
+			c.session = line[1]
+			first := w.hold(c)
+			c.session = line[3]
+			h := w.holdRequest(c)
+			tc.change(w, &h, line)
+			second, err := w.svc.Hold(w.ctx, h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (second.ID == first.ID) != tc.joins {
+				t.Fatalf("joined: %v", second.ID == first.ID)
+			}
+		})
+	}
 }

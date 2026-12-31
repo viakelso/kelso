@@ -68,19 +68,17 @@ Rules:
 3. **Re-decide at execution.** Steps 2–5 of the [pipeline](02-architecture.md#the-call-path) run again with the
    approval counted. Step 1 can't run as written, because the requester's access token has usually expired by then.
    Instead, the stored chain is checked: the requester's token family and every ancestor must still be unrevoked,
-   the family must still be in the work session the request was made in, and the request must still fit the family's
-   current constraints. An app's session that ended by time [goes on](05-identity-and-tokens.md#an-apps-session-goes-on)
-   in another one, but its approvals don't: they fail as `unauthenticated` ("session ended"), and the app asks again.
-   (Proposed in [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md): an approval
-   [survives](05-identity-and-tokens.md#going-on-with-a-session) if the policy still allows it, and running it starts the
-   next session if need be.) The
+   the family must still be in the work session the request was made in, or in one that [it went on
+   in](05-identity-and-tokens.md#going-on-with-a-session), and the request must still fit the family's current constraints. If
+   the session ran out and nobody has renewed since, running the approval starts the next one. One that somebody closed, a
+   lent agent's and one in a managed workspace end with their approvals: these fail as `unauthenticated` ("session ended"). The
    **current** session taint is used, not the taint at request time. A revoked requester, a narrowed policy, raised taint
    or a broker ceiling refusal fails the
    approval, and nothing is sent. An approval decided but not executed within 10 minutes needs one more passkey
    touch. (The same window applies to the later broker-verified statements, which name one broker and expire 10
    minutes after they are built: [06](06-broker-protocol-and-grants.md#approval-statement-and-checks).)
-4. **Same request, one approval.** An identical pending request (same chain root, descriptor hash) joins the
-   existing approval. A joining chain from another leaf is recorded on it (at most `joiners_per_approval`, default
+4. **Same request, one approval.** An identical pending request (same chain root, descriptor hash, and session or one it went
+   on in) joins the existing approval. A joining chain from another leaf is recorded on it (at most `joiners_per_approval`, default
    16; a further one gets its own approval): it views and waits on the approval (without the preview) and receives
    its `approval.*` events, but only the first requester's chain cancels it. A principal may hold at most
    `pending_approvals_per_principal` pending approvals (default 20). Beyond that, `429 too_many_pending`, naming the
