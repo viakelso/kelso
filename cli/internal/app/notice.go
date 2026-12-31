@@ -19,23 +19,33 @@ const noticeWait = 3 * time.Second
 const noticeNames = 3
 
 // noticeEndingAccesses tells a person at a terminal which of their accesses end soon, at most once a day for each, and once for
-// each which of them ended (05 The clock). The
-// gateway names them only to the person, so an agent's profile says nothing. A failure is silent: the command itself worked.
+// each which of them ended (05 The clock). An agent, which has no terminal, learns once a day when its own access ends, to pass it
+// on. A person's script says nothing. A failure is silent: the command itself worked.
 func (inv *invocation) noticeEndingAccesses(ctx context.Context) {
 	s := inv.sess
-	if s == nil || !inv.env.StdoutTTY {
+	if s == nil {
 		return
 	}
 	if t, err := s.tokens.Load(ctx); err != nil || t == nil {
 		return // the command signed out
 	}
-	if due, err := s.store.NoticeDue(inv.env.Now()); err != nil || !due {
+	look := s.store.NoticeDue
+	if !inv.env.StdoutTTY {
+		look = s.store.OwnEndDue
+	}
+	if due, err := look(inv.env.Now()); err != nil || !due {
 		return
 	}
 	ctx, stop := context.WithTimeout(ctx, noticeWait)
 	defer stop()
 	r, err := s.api().GetMeWithResponse(ctx)
 	if err != nil || r.JSON200 == nil {
+		return
+	}
+	if r.JSON200.Kind == api.MeKindAgent {
+		inv.noticeOwnEnd(r.JSON200)
+	}
+	if !inv.env.StdoutTTY {
 		return
 	}
 	var soon []api.EndingAccess
@@ -80,6 +90,19 @@ func (inv *invocation) noticeEndingAccesses(ctx context.Context) {
 	if fixed {
 		inv.note("  An end that nobody chose is the longest time this kelso allows. Whoever runs it sees that with kelso-gateway admin access-limits show.")
 	}
+}
+
+// noticeOwnEnd is for an agent whose own access ends whether it is used or not. It isn't told of an end that its next call moves.
+func (inv *invocation) noticeOwnEnd(me *api.Me) {
+	s := inv.sess
+	if me.Access == nil || !me.Access.Soon || me.Access.UnlessUsed || me.Access.EndsAt == nil {
+		return
+	}
+	if due, err := s.store.OwnEndToTell(inv.env.Now()); err != nil || !due {
+		return
+	}
+	inv.note("Notice: this access to kelso ends at %s, used or not. Tell the person you work for. To go on after that: %s",
+		me.Access.EndsAt.Local().Format(time.RFC3339), wayOn(me.Principal, s.cfg.Gateway))
 }
 
 // endKey names one end of an access: a holder that gets a new access can end again.

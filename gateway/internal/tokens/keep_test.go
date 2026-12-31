@@ -349,3 +349,44 @@ func TestOnlyThePersonHearsWhichAccessesEndSoon(t *testing.T) {
 		}
 	}
 }
+
+// The holder of an access learns when that ends, with every token of it. What only works with the access of somebody else, and a
+// web session, have none.
+func TestAHolderLearnsWhenItsOwnAccessEnds(t *testing.T) {
+	e := setup(t)
+	login, k := e.ownAgent(48 * time.Hour)
+	agent := e.mustVerify(e.mustRefreshAt(k, login.RefreshTokens["/v1"]).AccessToken, k)
+	dev, dk, p := e.device(allScope)
+	mcp, err := e.resourceExchange(dev.AccessToken, dk, dev.AccessToken, issuer+"/mcp", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	onMCP, err := e.verify(mcp.AccessToken, dk, "/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lent, app := p, p
+	lent.ID, lent.Kind = agent.ID, agent.Kind
+	app.App = "app_x"
+	own := func(p core.Principal) *core.AccessEnd {
+		t.Helper()
+		end, err := e.svc.OwnAccess(e.ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return end
+	}
+	if end := own(agent); end == nil || !in(*end, 48*time.Hour) || end.UnlessUsed {
+		t.Errorf("an agent with an end of its own: %+v", end)
+	}
+	for what, p := range map[string]core.Principal{"a device": p, "its token for /mcp": onMCP} {
+		if end := own(p); end == nil || !end.UnlessUsed || !in(*end, 31*day) {
+			t.Errorf("%s: %+v", what, end)
+		}
+	}
+	for what, p := range map[string]core.Principal{"a lent agent": lent, "an app under a device's access": app, "a web session": e.web(e.owner)} {
+		if end := own(p); end != nil {
+			t.Errorf("%s: %+v", what, end)
+		}
+	}
+}

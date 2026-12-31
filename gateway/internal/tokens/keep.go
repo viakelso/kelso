@@ -124,6 +124,29 @@ func isPerson(p core.Principal) bool {
 	return p.App == "" && (p.Kind == ids.KindUser || p.Kind == ids.KindDevice)
 }
 
+// OwnAccess implements core.DeviceAdmin.
+func (s *Service) OwnAccess(ctx context.Context, p core.Principal) (*core.AccessEnd, error) {
+	if p.Access == "" {
+		return nil, nil
+	}
+	var out *core.AccessEnd
+	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		user := string(p.Root())
+		list, err := q.ListLivingAccesses(ctx, string(p.Workspace), &user)
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		for _, a := range list {
+			if a.ID == string(p.Access) && a.PrincipalID == string(p.ID) && a.AppID == p.App {
+				end := accessEnd(a)
+				out = &end
+			}
+		}
+		return nil
+	})
+	return out, asKelso(err)
+}
+
 // NearEnds lists the accesses that user gave whose end is near, the nearest first (notify.Accesses).
 func (s *Service) NearEnds(ctx context.Context, wsp ids.WorkspaceID, user core.UserID) ([]core.NearEnd, error) {
 	var out []core.NearEnd

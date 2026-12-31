@@ -816,8 +816,10 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
   vanish without a word. It names nothing whose holder has a newer access, no end chosen for less than a day, and nothing
   that a person ended.
 - **The agent says it too,** if the access is its own; a lent one is always near its end and says nothing. While an end
-  is near, the agent's answers carry its date and a sentence to pass on to the person, once a day; `kelso mcp` and the
-  CLI show it. An agent that works moves the idle end by working, so this is mostly a chosen or an absolute end. After
+  is near, an answer of `/mcp` carries its date and a sentence to pass on to the person, once a day (a gateway that starts
+  again may repeat it), and the CLI says it on stderr, also without a terminal. It is said only of a chosen or an absolute
+  end: an agent that works moves the idle end by working. `GET /v1/me` tells each holder when its own access ends
+  (`access`) and where the person can keep it (`access_page`), so an app can lead them there. It can't keep it. After
   the end each refusal says why, and what the person has to do. The page lists all agents with their ends, and offers
   lent ones an access of their own.
 - **An app's key that was stolen:** a key change marked as compromised ends all accesses of the app, as disabling it
@@ -844,7 +846,7 @@ If a refresh token had an end of its own, an access that says "never" would stil
   access that never ends.
 
 **Built:** all of this, and the three limits of whoever runs kelso with their command. Not yet: a workspace's own
-stricter limit, and the notice in an agent's answers. *Keep* and *keep until I end
+stricter limit. *Keep* and *keep until I end
 it* are on the Devices and Apps pages, in the API and in the CLI (`kelso devices keep`). `GET /v1/me` names what ends
 soon (`ending_soon`) and what ended (`ended`), only to the person. One function in the database, `kelso_family_end`, says when a family ends; the
 check of a request, the background work and all that is shown read it, and no table stores a date that it works out. So

@@ -18,9 +18,12 @@ const (
 )
 
 type noticeState struct {
-	Looked time.Time            `json:"looked"`
-	Failed bool                 `json:"failed,omitempty"` // no answer to that look, or none yet
-	Shown  map[string]time.Time `json:"shown,omitempty"`  // by the holder of the access, and for one that ended with its end
+	Looked time.Time `json:"looked"`
+	Failed bool      `json:"failed,omitempty"` // no answer to that look, or none yet
+	// The same for an agent, which has no terminal and only an access of its own.
+	OwnLooked time.Time            `json:"own_looked,omitzero"`
+	OwnTold   time.Time            `json:"own_told,omitzero"`
+	Shown     map[string]time.Time `json:"shown,omitempty"` // by the holder of the access, and for one that ended with its end
 }
 
 func (s Store) notices() (n noticeState) {
@@ -80,4 +83,25 @@ func (s Store) NoticesToShow(now time.Time, holders, ended []string) (map[string
 	}
 	n.Shown, n.Failed = shown, false
 	return due, s.saveNotices(n)
+}
+
+// OwnEndDue reports whether to look now at the end of this profile's own access, and records it. It has no short interval: it is
+// for commands without a terminal, of which a script or an agent may run many.
+func (s Store) OwnEndDue(now time.Time) (bool, error) {
+	n := s.notices()
+	if shorterAgo(n.OwnLooked, now, noticeAgain) || shorterAgo(n.OwnTold, now, noticeRepeat) {
+		return false, nil
+	}
+	n.OwnLooked = now.UTC()
+	return true, s.saveNotices(n)
+}
+
+// OwnEndToTell reports whether to tell it now, and records it as told.
+func (s Store) OwnEndToTell(now time.Time) (bool, error) {
+	n := s.notices()
+	if shorterAgo(n.OwnTold, now, noticeRepeat) {
+		return false, nil
+	}
+	n.OwnTold = now.UTC()
+	return true, s.saveNotices(n)
 }
