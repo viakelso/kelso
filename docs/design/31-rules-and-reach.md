@@ -177,9 +177,16 @@ permissions:
   refused whatever this setting says.
 - **An unknown write runs without a person only under `allow`**, which the owner sets with a touch; below it the floor's
   row for unmatched raw writes ([07](07-policy-model.md#floor)) holds. To let a single one run unattended, describe it
-  with a pattern; then it is known, and its category decides. Under `allow` a tool that a pattern describes but whose
-  definition isn't pinned still asks: whether it may run is what
+  with a pattern; then it is known, and its category decides. Under `allow` a tool whose definition isn't pinned still
+  asks, whether a pattern describes it or not: whether it may run is what
   [`tool_definitions`](30-agent-permissions.md#how-far-allow-reaches) says.
+- **Under `allow` an unknown write still asks where an action is set stricter**: a single action of the connection is set to
+  ask or deny, or a rule that reaches the call names actions (`match.op` without `known`, or a condition on `op`) and asks
+  or refuses. Sent as a raw request or in GraphQL, such an action may not be recognised, and kelso can't tell which unknown
+  write it is, so a person looks at each. The question says so. Rules on reads alone or on another tier don't count.
+  A rule that allows `op.known: false` is an explicit choice and lifts this question, never a refusal or another ask of the
+  same call. On a personal connection the owner's rule lifts it only for what the owner set, the workspace's for what the
+  workspace set. An unknown read follows *Read*, also where a single read is refused.
 - **Exceptions use what exists.** To treat some unknown requests differently, describe them with a pattern (then
   they are actions, with their category and per-action overrides); to refuse some, write a rule matching
   `op.known: false` ([level 3](#the-simple-path)). There is no second list of unknown-request rules.
@@ -334,7 +341,7 @@ Tier 2 (sandboxed) and 2r (vendor remote) use the same definition and the same t
 - **A changed definition hash** blocks the tool until reviewed, so an approved class always describes the tool that
   runs.
 - **Without a review.** `tool_definitions: any` ([30](30-agent-permissions.md#how-far-allow-reaches)) lifts the last two
-  points for tools a pattern describes: its class counts on whatever definition the server lists right before the call,
+  points: the class of a tool a pattern describes counts on whatever definition the server lists right before the call,
   and pins decide nothing. The grant names that definition's hash and the broker refuses another one, so the log says
   which definition ran. It doesn't say that anybody looked at it.
 - **Right before the order** the tool is classified again by the settings of that moment. If it would need an approval by

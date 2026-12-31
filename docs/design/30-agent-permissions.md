@@ -120,8 +120,15 @@ it off ([below](#protection-against-steering)), and rules written in the policy 
 ### How far allow reaches
 
 Three settings beside the four categories say how far their `allow` goes, for the workspace and for one connection. The
-default of each is the strict one. None of them allows what a category, an action's own setting or a rule asks for or
-refuses, and the connection's ceiling, a token's limits and the protection against steering hold as before.
+default of each is the strict one. The connection's ceiling, a token's limits and the protection against steering hold as
+before.
+
+**What is guaranteed.** None of the three allows what a category asks for or refuses, nor an action kelso recognises that its
+own setting or a rule asks for or refuses. **What kelso can't tell apart:** an action sent as a raw request or in GraphQL
+that no route and no pattern describes. So with `unknown: allow` every change kelso doesn't recognise asks on a connection
+where a single action or a rule on actions is stricter, unless a rule allows `op.known: false`
+([31](31-rules-and-reach.md#unknown-requests)); full access with nothing stricter never asks. An unknown read follows *Read*,
+also where a single read is refused.
 
 | Setting | Values | Default |
 |---|---|---|

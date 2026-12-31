@@ -34,12 +34,12 @@ var settingWords = map[string]settingText{
 		steering: "Protection against steering", steeringOff: "Off", steeringAsk: "Ask",
 		confirmBy: "Who confirms",
 		touch:     "Risky actions in a group", touchEach: "One touch each", touchGroup: "Can be approved together",
-		reach: map[string]string{"marked": "Marked actions", "unknown": "Requests kelso doesn't recognise", "tool_definitions": "A service's own tools"},
+		reach: map[string]string{"marked": "Actions that reach further than usual (such as a search over everything)", "unknown": "Requests kelso doesn't recognise", "tool_definitions": "A service's own tools"},
 		reachValues: map[string]map[string]string{
 			"marked": {MarkedOwnChoice: "Need their own choice", MarkedFollow: "Follow their permission"},
 			"unknown": {UnknownDeny: "Forbidden", UnknownReads: "Only reads", UnknownReadsAsk: "Reads, and ask for changes",
 				UnknownAllow: "Follow the permissions"},
-			"tool_definitions": {ToolDefinitionsPinned: "Only as reviewed", ToolDefinitionsAny: "Any definition, reviewed or not"},
+			"tool_definitions": {ToolDefinitionsPinned: "Only as reviewed", ToolDefinitionsAny: "Without review"},
 		},
 	},
 }

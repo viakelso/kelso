@@ -113,7 +113,7 @@ func TestReachIsALoosening(t *testing.T) {
 		setup      bool // setup mode may do it
 	}{
 		{"marked", doc("", ""), doc("marked: follow,", ""), "permissions.marked lets", true},
-		{"marked of one", doc("", ""), doc("", "marked: follow"), "permissions for github-org: marked actions", true},
+		{"marked of one", doc("", ""), doc("", "marked: follow"), "permissions for github-org: actions that reach further", true},
 		{"tools", doc("", ""), doc("tool_definitions: any,", ""), "permissions.tool_definitions lets", false},
 		{"tools of one", doc("", ""), doc("", "tool_definitions: any"), "permissions for github-org: tools run", false},
 		{"unknown", doc("unknown: reads_ask,", ""), doc("unknown: allow,", ""), "permissions.unknown is looser", false},
@@ -131,7 +131,7 @@ func TestReachIsALoosening(t *testing.T) {
 	}
 	added := mustDoc(t, "connections: { github-org: {}, new: {} }\npermissions: { shortcut: full-access, marked: follow, tool_definitions: any }\n")
 	rs := WideningReasons(mustDoc(t, "connections: { github-org: {} }\npermissions: { shortcut: full-access, marked: follow, tool_definitions: any }\n"), added)
-	for _, want := range []string{"permissions for new: marked actions follow their categories", "permissions for new: tools run on any definition, reviewed or not"} {
+	for _, want := range []string{"permissions for new: actions that reach further than usual, such as a search over everything, follow their categories", "permissions for new: tools run on any definition, reviewed or not"} {
 		if !slices.Contains(rs, want) {
 			t.Errorf("a new connection: %q", rs)
 		}
@@ -203,6 +203,105 @@ func TestAskOverACoveredMarkedAction(t *testing.T) {
 		next := reachPolicy(t, ws, "ops: { github.issue.close: { permission: ask, categories: [write] } }").Document()
 		if got := wideningReasons(prev, next, ix); slices.Contains(got, looser) != want {
 			t.Errorf("%s: %q", marked, got)
+		}
+	}
+}
+
+// Under unknown: allow a change kelso doesn't recognise still asks where somebody set an action stricter that it may be: a
+// single action or a rule that names actions. Nothing stricter, nothing asked. A rule of one's own that allows unknown
+// requests outweighs that, and no refusal.
+func TestUnknownAllowAsksWhereAnActionIsStricter(t *testing.T) {
+	const wayOut = "{ id: out, match: { op: { known: false } }, outcome: allow }"
+	named := `[{ id: r, match: { op: { id: [github.pull.merge] } }, outcome: deny }]`
+	for _, c := range []struct {
+		name, svc, rules string
+		want             core.Outcome
+	}{
+		{"nothing stricter", "", "[]", core.OutcomeAllow},
+		{"an action forbidden", "ops: { github.pull.merge: deny }", "[]", core.OutcomeAsk},
+		{"an action that asks", "ops: { github.pull.merge: { permission: ask, categories: [high_risk] } }", "[]", core.OutcomeAsk},
+		{"an action allowed", "ops: { github.pull.merge: { permission: allow, categories: [high_risk] } }", "[]", core.OutcomeAllow},
+		{"a rule on an action", "", named, core.OutcomeAsk},
+		{"a rule on an effect", "", `[{ id: r, match: { op: { effects: [destructive] } }, outcome: deny }]`, core.OutcomeAsk},
+		{"a rule on every write", "", `[{ id: r, match: { op: { kind: [write] } }, outcome: ask }]`, core.OutcomeAsk},
+		{"a rule on reads", "", `[{ id: r, match: { op: { kind: [read] } }, outcome: ask }]`, core.OutcomeAllow},
+		{"a condition on an action", "", `[{ id: r, match: {}, when: 'op.id == "github.pull.merge"', outcome: deny }]`, core.OutcomeAsk},
+		{"a rule on another connection", "", `[{ id: r, match: { connection: { label: [other] }, op: { id: [github.pull.merge] } }, outcome: deny }]`, core.OutcomeAllow},
+		{"a rule on typed calls alone", "", `[{ id: r, match: { tier: [op], op: { id: [github.pull.merge] } }, outcome: deny }]`, core.OutcomeAllow},
+		{"a rule on known actions", "", `[{ id: r, match: { op: { known: true } }, outcome: ask }]`, core.OutcomeAllow},
+		{"the way out of an action", "ops: { github.pull.merge: deny }", "[" + wayOut + "]", core.OutcomeAllow},
+		{"the way out of a rule", "", "[" + wayOut + ", " + named[1:], core.OutcomeAllow},
+		{"no way out of a refusal", "ops: { github.pull.merge: deny }", "[" + wayOut + ", { id: d, match: { tier: [http, graphql] }, outcome: deny }]", core.OutcomeDeny},
+		{"no way out of a category", "ops: { github.pull.merge: deny }, high_risk: ask", "[" + wayOut + "]", core.OutcomeAsk},
+	} {
+		p := mustPolicy(t, "version: 1\nconnections: { github-org: {}, other: {} }\npermissions: { shortcut: full-access, unknown: allow, services: { github-org: { "+
+			c.svc+" } } }\nrules: "+c.rules+"\n")
+		for door, d := range map[string]core.Descriptor{"a mutation": desc(gql("mutation", "mergePullRequest")), "a raw request": desc(raw("DELETE", "/x"))} {
+			got := decide(p, d)
+			if got.Outcome != c.want {
+				t.Errorf("%s, %s: %+v, want %s", c.name, door, got, c.want)
+			}
+			if c.want == core.OutcomeAsk && !strings.Contains(c.svc, "high_risk: ask") && !strings.Contains(strings.Join(got.Reasons, " "), "kelso can't tell") {
+				t.Errorf("%s, %s doesn't say why it asks: %q", c.name, door, got.Reasons)
+			}
+		}
+		if got := decide(p, desc(gql("query", "viewer"))); got.Outcome != core.OutcomeAllow && c.want != core.OutcomeDeny {
+			t.Errorf("%s: an unknown read: %+v", c.name, got)
+		}
+	}
+}
+
+// The owner of a personal connection can't set aside what the workspace forbids there by allowing unknown requests, and the
+// workspace can't set aside what the owner forbids; a workspace rule by somebody else leaves the owner's connection asking.
+func TestUnknownAllowOnAPersonalConnection(t *testing.T) {
+	ws := func(ops, rules string) *Document {
+		return mustDoc(t, "connections: { mine: {}, team: {} }\npermissions: { shortcut: full-access, unknown: allow, services: { mine: { "+ops+" } } }\nrules: ["+rules+"]\n")
+	}
+	const wayOut = "{ id: out, match: { op: { known: false } }, outcome: allow }"
+	const forbid = "ops: { github.repo.delete: deny }"
+	own := func(rules string) PersonalConnection {
+		return mine(mustEntry(t, `{"rules": [`+rules+`]}`))
+	}
+	const ownOut = `{"id": "out", "match": {"op": {"known": false}}, "outcome": "allow"}`
+	const ownNo = `{"id": "no", "match": {"op": {"id": ["github.repo.delete"]}}, "outcome": "deny"}`
+	post := func(d *core.Descriptor) { raw("POST", "/x")(d) }
+	for _, c := range []struct {
+		name string
+		d    *Document
+		con  PersonalConnection
+		want core.Outcome
+	}{
+		{"the owner's way out of the workspace's", ws(forbid, ""), own(ownOut), core.OutcomeAsk},
+		{"the workspace's way out of the owner's", ws("", wayOut), own(ownNo), core.OutcomeAsk},
+		{"the owner's way out of the owner's", ws("", ""), own(ownNo + "," + ownOut), core.OutcomeAllow},
+		{"the workspace's way out of the workspace's", ws(forbid, wayOut), mine(nil), core.OutcomeAllow},
+	} {
+		if got := decideMine(t, c.d, c.con, post); got.Outcome != c.want {
+			t.Errorf("%s: %+v, want %s", c.name, got, c.want)
+		}
+	}
+	con, _ := withKept(ws(forbid, ""), ws(forbid, wayOut), mine(nil), nil)
+	if got := decideMine(t, ws(forbid, wayOut), con, post); got.Outcome != core.OutcomeAsk {
+		t.Errorf("a way out somebody else wrote: %+v", got)
+	}
+}
+
+// A kept rule that its owner changed stands for no strict value any more, so the next loosening keeps one again.
+func TestReachIsKeptAgain(t *testing.T) {
+	doc := func(v string) *Document {
+		return mustDoc(t, "connections: { mine: {}, team: {} }\npermissions: { shortcut: full-access"+v+" }\n")
+	}
+	for name, loose := range map[string]string{keptMarked: ", marked: follow", keptTools: ", tool_definitions: any"} {
+		con, e := withKept(doc(""), doc(loose), mine(nil), nil)
+		if len(e.keep) != 1 {
+			t.Fatalf("%s: %+v", name, e.keep)
+		}
+		edited := *con.Entry
+		edited.Rules = slices.Clone(edited.Rules)
+		edited.Rules[0].Reason = "mine"
+		con.Entry = ownKept(&edited, *con.Entry)
+		if _, e = withKept(doc(""), doc(loose), con, nil); len(e.keep) != 1 || !strings.HasPrefix(e.keep[0].ID, keptPrefix+name) {
+			t.Errorf("%s: after the owner's change nothing is kept: %+v", name, e.keep)
 		}
 	}
 }

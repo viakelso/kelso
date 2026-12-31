@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -241,6 +242,51 @@ func (p *Policy) Patterns(label string) []manifest.Pattern {
 	}
 	return out
 }
+
+// namesOps reports whether r asks or refuses for actions it names that may change something: what a request kelso doesn't
+// recognise could be without r seeing it. A rule on op.known says itself what it is about, and a kept rule without an op
+// matcher sees unknown requests (kept.go, whenCategory).
+func (r *Rule) namesOps() bool {
+	if r.Outcome == core.OutcomeAllow {
+		return false
+	}
+	if o := r.Match.Op; o != nil {
+		return o.Known == nil && (len(o.Kind) == 0 || slices.ContainsFunc(o.Kind, func(k string) bool { return k != manifest.KindRead }))
+	}
+	return whenOnOps.MatchString(r.When) && !strings.Contains(r.When, "op.known") && !strings.HasPrefix(r.ID, ownerPrefix+keptPrefix)
+}
+
+var whenOnOps = regexp.MustCompile(`\bop\s*[.\[]`)
+
+// allowsUnknown reports whether r is somebody's choice that requests kelso doesn't recognise run (op.known: false).
+func (r *Rule) allowsUnknown() bool {
+	return r.Outcome == core.OutcomeAllow && r.Match.Op != nil && r.Match.Op.Known != nil && !*r.Match.Op.Known
+}
+
+// mayBeStricter reports whether d, an unknown change that unknown: allow lets through, may be an action somebody set to ask
+// or deny on this connection, by its own setting or a rule that names actions: sent as a raw request or in GraphQL it isn't
+// recognised as that action. A matching rule that allows unknown requests outweighs this, on a personal connection only for
+// what the same side set: the owner's for the owner's, the workspace's for the workspace's.
+func (p *Policy) mayBeStricter(d *core.Descriptor, matched []*compiledRule) bool {
+	owners := func(r *Rule) bool { return strings.HasPrefix(r.ID, ownerPrefix) }
+	allowed := func(own bool) bool {
+		return slices.ContainsFunc(matched, func(r *compiledRule) bool {
+			return !r.generated && r.src.allowsUnknown() && owners(r.src) == own
+		})
+	}
+	if !allowed(false) && slices.ContainsFunc(slices.Collect(maps.Values(p.perms.Services[d.Connection.Label].Ops)), OpPermission.strict) {
+		return true
+	}
+	rules := p.workspace
+	if cc := p.conns[d.Connection.Label]; cc != nil {
+		rules = slices.Concat(rules, cc.rules)
+	}
+	return slices.ContainsFunc(rules, func(r *compiledRule) bool {
+		return r.src.namesOps() && r.mayReach(d) && !allowed(owners(r.src))
+	})
+}
+
+func (o OpPermission) strict() bool { return o.Permission != core.OutcomeAllow }
 
 // unknownRule is the decision of the unknown-requests setting on an unknown request: nil when the setting admits
 // it (its categories then decide, and below allow the floor makes an unknown write ask), else a deny naming the setting.

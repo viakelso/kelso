@@ -69,7 +69,7 @@ func firstSet(vs ...string) string {
 func reachWideningReasons(pp, np *Permissions, prev *Document, labels []string) []string {
 	var out []string
 	if np.marked("") == MarkedFollow && pp.marked("") != MarkedFollow {
-		out = append(out, "permissions.marked lets marked actions follow their categories")
+		out = append(out, "permissions.marked lets actions that reach further than usual, such as a search over everything, follow their categories")
 	}
 	if np.toolDefinitions("") == ToolDefinitionsAny && pp.toolDefinitions("") != ToolDefinitionsAny {
 		out = append(out, "permissions.tool_definitions lets tools run on any definition, reviewed or not")
@@ -77,7 +77,7 @@ func reachWideningReasons(pp, np *Permissions, prev *Document, labels []string) 
 	for _, l := range labels {
 		_, existed := prev.Connections[l]
 		if np.marked(l) == MarkedFollow && (!existed || pp.marked(l) != MarkedFollow) {
-			out = append(out, fmt.Sprintf("permissions for %s: marked actions follow their categories", l))
+			out = append(out, fmt.Sprintf("permissions for %s: actions that reach further than usual, such as a search over everything, follow their categories", l))
 		}
 		if np.toolDefinitions(l) == ToolDefinitionsAny && (!existed || pp.toolDefinitions(l) != ToolDefinitionsAny) {
 			out = append(out, fmt.Sprintf("permissions for %s: tools run on any definition, reviewed or not", l))

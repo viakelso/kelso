@@ -540,7 +540,8 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 		dec.Rules = append(dec.Rules, unmatchedRuleID)
 		dec.Reasons = append(dec.Reasons, "no rule matched; defaults.unmatched is "+string(p.unmatched))
 		if d.Op != nil && d.Op.Explicit {
-			dec.Reasons = append(dec.Reasons, "explicit op: a category's allow doesn't reach it; a per-action override or a rule must")
+			dec.Reasons = append(dec.Reasons, "this action reaches further than its category suggests, so the category's "+
+				"allow doesn't reach it: its own setting, a rule or marked: follow does")
 		}
 	} else {
 		outcome = core.OutcomeAllow
@@ -591,12 +592,18 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 		x.Floor = append(x.Floor, why)
 	}
 	if outcome != core.OutcomeDeny {
+		// 31 Unknown requests: a change kelso doesn't recognise runs without a person only under unknown: allow. Describing
+		// it with a pattern makes it known, and then its category decides.
 		switch {
-		case norm.unmatchedRaw && norm.write && (d.MCP != nil && d.MCP.Unpinned || p.perms.unknown(d.Connection.Label) != UnknownAllow):
-			// 31 Unknown requests: a change kelso doesn't recognise runs without a person only under unknown: allow.
-			// Describing it with a pattern makes it known, and then its category decides. A tool that a pattern describes
-			// and that isn't pinned still asks then: whether its definition counts is what tool_definitions says.
+		case !norm.unmatchedRaw || !norm.write:
+		case p.perms.unknown(d.Connection.Label) != UnknownAllow:
 			raise(core.OutcomeAsk, "floor.unknown_write", "a change kelso doesn't recognise needs a person's approval")
+		case d.MCP != nil && d.MCP.Unpinned: // whether its definition counts is what tool_definitions says
+			raise(core.OutcomeAsk, "floor.unknown_write", "nobody reviewed and pinned this tool's definition, so it needs a person's "+
+				"approval (a pin, or tool_definitions: any, lets it follow the permissions)")
+		case p.mayBeStricter(&d, matched):
+			raise(core.OutcomeAsk, "floor.unknown_write", "some actions are set to ask or are forbidden here, and kelso can't tell whether this "+
+				"change is one of them, so it needs a person's approval (a rule that allows op.known: false lifts this)")
 		}
 	}
 	if outcome != core.OutcomeDeny && !side.covered {

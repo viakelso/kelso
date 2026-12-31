@@ -293,6 +293,7 @@ type run struct {
 	mcp     *core.MCPCall    // 2r: a vendor tool call (mcp.go)
 	// mcpServer is the manifest whose tool patterns classified the call's tool.
 	mcpServer *manifest.Manifest
+	pinned    bool // the tool call is bound to the definition the owner pinned
 	// shape, when set, turns the runtime's output into what is screened, and wrap the screened output into the
 	// caller's: a tool listing screens the definitions alone and adds kelso's hashes and pin states after (mcp.go).
 	shape, wrap func(json.RawMessage) (json.RawMessage, error)
@@ -925,7 +926,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 	res, err := p.cfg.Runtime.Run(r.using(r.judged(ctx)), rr)
 	res.File = auditedFile(res.File, "") // until the screening says what is delivered
 	if err != nil {
-		return CallResponse{}, r.refuseAfterSend(ctx, err, res)
+		return CallResponse{}, r.refuseAfterSend(ctx, r.toolChanged(err), res)
 	}
 	r.enter(StepShape)
 	out := res.Output

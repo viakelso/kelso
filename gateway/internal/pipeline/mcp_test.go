@@ -14,6 +14,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/policy"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 )
 
@@ -240,7 +241,7 @@ func TestMCPListingPinStates(t *testing.T) {
 }
 
 // Where tools run on any definition, the patterns classify a tool whether it is pinned, was pinned on an earlier definition
-// or isn't, and the call is bound to the definition the server lists now. Pinned definitions only: a tool a pattern
+// or isn't, and the call is bound to the definition the server lists now. Pinned definitions only: a tool that isn't, whether a pattern
 // describes is told apart from one nothing describes, as unknown: allow doesn't let it run.
 func TestMCPToolsOnAnyDefinition(t *testing.T) {
 	for _, anyDefinition := range []bool{false, true} {
@@ -261,7 +262,7 @@ func TestMCPToolsOnAnyDefinition(t *testing.T) {
 		if got.Op.Known() != anyDefinition || got.MCP.Unpinned == anyDefinition {
 			t.Errorf("any %v: get_me is decided as %+v, %+v", anyDefinition, got.Op, got.MCP)
 		}
-		if _, err := w.callTool("frobnicate", `{}`); err != nil || got.Op.Known() || got.MCP.Unpinned {
+		if _, err := w.callTool("frobnicate", `{}`); err != nil || got.Op.Known() || got.MCP.Unpinned == anyDefinition {
 			t.Errorf("any %v: a tool nothing describes: %v %+v %+v", anyDefinition, err, got.Op, got.MCP)
 		}
 		_, _ = w.callTool("create_issue", `{}`)
@@ -371,6 +372,31 @@ func TestMCPSettingsChangedWhileListing(t *testing.T) {
 				t.Errorf("the broker got %v, want the listing only", tools)
 			}
 		})
+	}
+}
+
+// A tool that changes between the listing and the call isn't called. Bound to a pin it needs a review; bound to what was just
+// listed it needs only another call.
+func TestMCPToolChangedBeforeTheCall(t *testing.T) {
+	for _, anyDefinition := range []bool{false, true} {
+		w := newWorld(t)
+		w.mcpServer(`{"result":{"content":[]}}`)
+		w.pins.any = anyDefinition
+		w.pins.pin("get_me", toolHash(t, vendorTools[0]))
+		w.policy.Func = allowAll
+		answer := w.router.Func
+		w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+			if req.Exec.GetMcp().GetTool() == "get_me" {
+				return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_REFUSED,
+					Refusal: grant.RefusalDefinitionChanged}}, nil
+			}
+			return answer(req)
+		}
+		_, err := w.callTool("get_me", `{}`)
+		if kelso.CodeOf(err) != problem.DefinitionChanged || strings.Contains(err.Error(), "call it again") != anyDefinition ||
+			strings.Contains(err.Error(), "must review") == anyDefinition {
+			t.Errorf("any %v: %v", anyDefinition, err)
+		}
 	}
 }
 

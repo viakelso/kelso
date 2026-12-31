@@ -428,7 +428,7 @@ type MCPRef struct {
 	Tool           string `json:"tool"`
 	DefinitionHash string `json:"definition_hash"`
 	Class          string `json:"class"`
-	// Unpinned: a pattern describes the tool, but the owner hasn't pinned its definition, so the call is unknown.
+	// Unpinned: the owner hasn't pinned the tool's definition where tools need one, so the call is unknown.
 	Unpinned bool `json:"unpinned,omitempty"`
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"viakelso.com/kelso/api/problem"
@@ -273,7 +274,7 @@ func (r *run) describeMCP(ctx context.Context, conn core.ConnectionRef, m *manif
 		Session: core.SessionRef{ID: r.pr.Session, Taint: core.TaintNone}, Now: p.cfg.Clock.Now()}
 	r.def = core.OpDef{Connection: conn, Op: core.OpRef{ID: manifest.ToolOp, Version: 1, Kind: op.Kind, Risk: op.Risk,
 		Effects: op.Effects, Wire: manifest.WireSingle}}
-	r.input, r.mcpServer = input, m
+	r.input, r.mcpServer, r.pinned = input, m, pinned
 	r.mcp = &core.MCPCall{Tool: tool, Arguments: args, TDH: tdh, AH: ah}
 	r.summary = SafeSummary("MCP " + tool)
 	r.def.Title = r.summary
@@ -285,8 +286,8 @@ func (r *run) describeMCP(ctx context.Context, conn core.ConnectionRef, m *manif
 	return pinned, nil
 }
 
-// toolIs is what the settings make of a tool: its class, the pinned definition it runs on (nil: none), and whether a
-// pattern describes it although no definition counts (core.MCPRef.Unpinned).
+// toolIs is what the settings make of a tool: its class, the pinned definition it runs on (nil: none), and whether it
+// would need one that nobody gave (core.MCPRef.Unpinned).
 type toolIs struct {
 	op       core.OpRef
 	pin      []byte
@@ -324,8 +325,7 @@ func (r *run) classifyTool(ctx context.Context, conn core.ConnectionRef, m *mani
 	if pin, ok := pins[tool]; ok {
 		return toolIs{op: mcpOpRef(cls), pin: pin}, nil
 	}
-	return toolIs{op: mcpOpRef(manifest.Class{Kind: manifest.KindWrite, By: manifest.ByDefault}),
-		unpinned: cls.By != manifest.ByDefault}, nil
+	return toolIs{op: mcpOpRef(manifest.Class{Kind: manifest.KindWrite, By: manifest.ByDefault}), unpinned: true}, nil
 }
 
 // toolNow is d, a running tool call, as the settings classify its tool now. The definition it is bound to stays: one that
@@ -342,6 +342,18 @@ func (r *run) toolNow(ctx context.Context, d core.Descriptor) (core.Descriptor, 
 	ref.Class, ref.Unpinned = is.class(), is.unpinned
 	d.Op, d.MCP = &is.op, &ref
 	return d, nil
+}
+
+// toolChanged is err, of a tool call: the broker's refusal of a definition that isn't the bound one speaks of the owner's pin,
+// but a call that isn't bound to one runs when it is made again.
+func (r *run) toolChanged(err error) error {
+	var ke *kelso.Error
+	if r.mcp == nil || r.pinned || !errors.As(err, &ke) || ke.Refusal != grant.RefusalDefinitionChanged {
+		return err
+	}
+	c := *ke
+	c.Detail = "the server changed the tool's definition right before the call, so the tool wasn't called; call it again"
+	return &c
 }
 
 // mcpOpRef is the descriptor's op part of a tool's class: a pattern by its id, or an unknown write.

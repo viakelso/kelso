@@ -228,6 +228,20 @@ func TestKeptSettingsAreTheStricterOfBothProperty(t *testing.T) {
 				}
 			}
 			now, got := decideMine(rt, next, plain, on), decideMine(rt, next, con, on)
+			// A marked action that nothing reaches is refused although nobody chose that. An ask does reach it, whether of a
+			// setting or of a kept rule: then its owner is asked, and only they. A refusal that somebody chose still holds.
+			if id == "github.odd.read" {
+				undecided := func(d core.Decision) bool { return d.Rules[0] == unmatchedRuleID }
+				if undecided(want) && !undecided(now) && now.Outcome == core.OutcomeDeny {
+					want = now
+				}
+				if persons(got) && undecided(want) {
+					want, personOnly = got, true
+				}
+				if persons(got) && undecided(now) {
+					now = got
+				}
+			}
 			if now.Outcome.Restrictiveness() > want.Outcome.Restrictiveness() {
 				want, personOnly = now, persons(now)
 			}

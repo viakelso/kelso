@@ -63,7 +63,19 @@ func (s *ruleSet) add(name, why string, r Rule) {
 	if holds(all, "", r) {
 		return
 	}
-	r.ID = uniqueRuleID(keptPrefix+name, all)
+	s.put(name, why, r)
+}
+
+// stand adds rule r, which matches no call and stands for a strict value (reachOf), unless a rule that does is there: one that
+// only looks the same, as its owner changed it (ownKept), stands for nothing.
+func (s *ruleSet) stand(name, why string, r Rule) {
+	if !slices.ContainsFunc(s.have, func(o Rule) bool { return strings.HasPrefix(o.ID, keptPrefix+name) }) {
+		s.put(name, why, r)
+	}
+}
+
+func (s *ruleSet) put(name, why string, r Rule) {
+	r.ID = uniqueRuleID(keptPrefix+name, append(slices.Clone(s.have), s.added...))
 	r.Reason = why
 	if tail := " (kept since " + s.since + ", when somebody else loosened the workspace)"; len(why)+len(tail) <= maxStringBytes {
 		r.Reason += tail
@@ -314,11 +326,11 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 	}
 	was, is := newSettingsOf(prev, c.Label, ix), newSettingsOf(next, c.Label, ix)
 	if was.p.marked(c.Label) != MarkedFollow && is.p.marked(c.Label) == MarkedFollow {
-		set.add(keptMarked, "marked actions needed a choice of their own", Rule{When: "false", Outcome: core.OutcomeDeny})
+		set.stand(keptMarked, "marked actions needed a choice of their own", Rule{When: "false", Outcome: core.OutcomeDeny})
 		is.p = is.p.withMarked(c.Label, MarkedOwnChoice) // so nothing more has to be kept for them below
 	}
 	if was.p.toolDefinitions(c.Label) != ToolDefinitionsAny && is.p.toolDefinitions(c.Label) == ToolDefinitionsAny {
-		set.add(keptTools, "tools ran only on the definition the owner pinned",
+		set.stand(keptTools, "tools ran only on the definition the owner pinned",
 			Rule{Match: Match{Tier: List{string(core.TierMCP)}}, When: "false", Outcome: core.OutcomeDeny})
 	}
 
@@ -416,6 +428,12 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 			set.add("unknown", "changes kelso doesn't recognise asked", Rule{When: "!op.known && !" + whenReads, Outcome: core.OutcomeAsk})
 		}
 	}
+	// Changes kelso doesn't recognise asked because an action was set stricter (mayBeStricter). What was stricter is kept above;
+	// a rule of the workspace that now allows them would set it aside.
+	if u := was.p.unknown(c.Label); u == UnknownAllow && is.p.unknown(c.Label) == u && !allowsUnknown(pd) && allowsUnknown(nd) && namesOps(pd, c.Label) {
+		set.add("unknown", "changes kelso doesn't recognise asked, as single actions were stricter",
+			Rule{When: "!op.known && !" + whenReads, Outcome: core.OutcomeAsk})
+	}
 	if was.p.steering(c.Label) != SteeringOff && is.p.steering(c.Label) == SteeringOff { // taintGate, as rules
 		tainted := List{string(core.TaintBase), string(core.TaintHigh)}
 		const why = "the protection against steering was on"
@@ -446,6 +464,24 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 		keep(c.Label, "connections."+c.Label+".", r)
 	}
 	return set.added, copied
+}
+
+// workspaceRules are d's rules that reach connection label's calls, without its owner's.
+func workspaceRules(d *Document) []Rule {
+	out := slices.Clone(d.Rules)
+	for _, cp := range d.Connections { // d is projected onto one connection
+		out = append(out, cp.Rules...)
+	}
+	return slices.DeleteFunc(out, func(r Rule) bool { return strings.HasPrefix(r.ID, ownerPrefix) })
+}
+
+func allowsUnknown(d *Document) bool {
+	return slices.ContainsFunc(workspaceRules(d), func(r Rule) bool { return r.allowsUnknown() })
+}
+
+func namesOps(d *Document, label string) bool {
+	return d.Permissions != nil && slices.ContainsFunc(slices.Collect(maps.Values(d.Permissions.Services[label].Ops)), OpPermission.strict) ||
+		slices.ContainsFunc(workspaceRules(d), func(r Rule) bool { return r.namesOps() })
 }
 
 func namesExactOps(m Match) bool {

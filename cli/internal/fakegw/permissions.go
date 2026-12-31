@@ -90,7 +90,7 @@ func loosens(prev, next gen.PermissionSettings) []string {
 	}
 	was, is := reachOf(prev), reachOf(next)
 	if is.marked == "follow" && was.marked != "follow" {
-		out = append(out, "permissions.marked lets marked actions follow their categories")
+		out = append(out, "permissions.marked lets actions that reach further than usual, such as a search over everything, follow their categories")
 	}
 	if order := []gen.UnknownRequests{"deny", "reads", "reads_ask", "allow"}; slices.Index(order, is.unknown) > slices.Index(order, was.unknown) {
 		out = append(out, "permissions.unknown is looser")
