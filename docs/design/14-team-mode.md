@@ -38,6 +38,14 @@ There are no custom roles. Finer distinctions are expressed in policy rules
 | Broker group | any group the admin chooses | any group the owner may use; policy may require a group labelled `owner=<user>` (their laptop broker) |
 | Audit visibility | admins, auditors, and members for their own calls | the owner; admins and auditors see metadata entries (op, time, outcome) but not summaries, statements or evidence, in the list and in an approval's evidence (`GET /v1/audit/approvals/{approval}`) |
 
+<a id="default-scope"></a>**Which one a new connection is.** Whoever creates it says so. A create that names no scope
+gets a personal connection while its creator is the workspace's only active member, and a shared one otherwise. Alone,
+the two differ only later: a shared connection would open to whoever joins, without anybody having decided it. The page,
+the CLI and the API have the same default; the connector list names it (`default_scope`), and the page and the CLI send
+the one they showed, so somebody joining before the create changes nothing. In a workspace of one the page doesn't ask:
+it says that the connection stays the person's, and offers to share it instead. When a second person joins, the
+connections made before stay as they are; a shared one is then a new connection.
+
 <a id="person-token-shared"></a>**A person's token on a shared connection.** A chat account whose probe says it is a
 person (a Slack or Mattermost user token: `account.kind`, [06](06-broker-protocol-and-grants.md#identity-probe))
 reads that person's direct messages and posts as them; shared, it would let everyone it is shared with act as them.

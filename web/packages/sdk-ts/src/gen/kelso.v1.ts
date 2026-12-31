@@ -4766,6 +4766,11 @@ export interface components {
             ops: components["schemas"]["CatalogOp"][];
         };
         ConnectorList: {
+            /**
+             * @description The scope a new connection gets when its create names none: personal while the caller is the workspace's only active member, else shared. A client sends the one it showed, so that somebody joining meanwhile changes nothing.
+             * @enum {string}
+             */
+            default_scope: "shared" | "personal";
             /** @description The broker groups a connection can go to, with those whose brokers offer no connector yet: what a client needs to ask where a new connection lives, without admin:brokers. */
             broker_groups: {
                 id: string;
@@ -5009,12 +5014,12 @@ export interface components {
             label: string;
             broker_group: string;
             /**
-             * @default shared
+             * @description Who may use the connection. Without it: personal while the caller is the workspace's only active member, else shared (the connector list's default_scope). It can't be changed later.
              * @enum {string}
              */
-            scope: "shared" | "personal";
+            scope?: "shared" | "personal";
             owner?: string;
-            /** @description A permission shortcut for this connection (design 30 Shortcuts), written out as its entry in the policy's permission settings. Without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced); the admin's form preselects trusted-writes. */
+            /** @description A permission shortcut for this connection (design 30 Shortcuts), written out as its entry in the policy's permission settings. Without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced). */
             shortcut?: components["schemas"]["Shortcut"];
             ceiling?: components["schemas"]["Ceiling"];
             /** @description The connector's config (its catalog entry's config fields), e.g. {"host": "jira.example.com"}: it decides where the credential is sent. Required by connectors whose fence takes config; refused by the others. */
@@ -5140,7 +5145,7 @@ export interface components {
             /** @enum {string} */
             scope: "shared" | "personal";
             owner?: string;
-            /** @description A permission shortcut for this connection (design 30 Shortcuts); without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced); the admin's form preselects trusted-writes. */
+            /** @description A permission shortcut for this connection (design 30 Shortcuts); without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced). */
             shortcut?: components["schemas"]["Shortcut"];
         };
         /**

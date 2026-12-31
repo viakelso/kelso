@@ -7140,8 +7140,15 @@ components:
         ops: { type: array, items: { $ref: "#/components/schemas/CatalogOp" } }
     ConnectorList:
       type: object
-      required: [items, broker_groups]
+      required: [items, broker_groups, default_scope]
       properties:
+        default_scope:
+          type: string
+          enum: [shared, personal]
+          description: >-
+            The scope a new connection gets when its create names none: personal while the caller is the workspace's only
+            active member, else shared. A client sends the one it showed, so that somebody joining meanwhile changes
+            nothing.
         broker_groups:
           type: array
           description: >-
@@ -7552,14 +7559,19 @@ components:
         major: { type: integer, minimum: 1, default: 1 }
         label: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$" }
         broker_group: { type: string }
-        scope: { type: string, enum: [shared, personal], default: shared }
+        scope:
+          type: string
+          enum: [shared, personal]
+          description: >-
+            Who may use the connection. Without it: personal while the caller is the workspace's only active member, else
+            shared (the connector list's default_scope). It can't be changed later.
         owner: { type: string }
         shortcut:
           $ref: "#/components/schemas/Shortcut"
           description: >-
             A permission shortcut for this connection (design 30 Shortcuts), written out as its entry in the policy's
             permission settings. Without it the connection follows the workspace's permission settings, which start
-            at trusted-writes (Balanced); the admin's form preselects trusted-writes.
+            at trusted-writes (Balanced).
         ceiling: { $ref: "#/components/schemas/Ceiling" }
         config:
           type: object
@@ -7739,8 +7751,7 @@ components:
           $ref: "#/components/schemas/Shortcut"
           description: >-
             A permission shortcut for this connection (design 30 Shortcuts); without it the connection follows the
-            workspace's permission settings, which start at trusted-writes (Balanced); the admin's form preselects
-            trusted-writes.
+            workspace's permission settings, which start at trusted-writes (Balanced).
     SealTarget:
       type: object
       description: |

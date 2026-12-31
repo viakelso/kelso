@@ -472,8 +472,28 @@ func newWorld(t *testing.T) *world {
 	return newWorldWith(t, nil)
 }
 
-// newWorldWith is newWorld with a change to the admin's config.
+// newWorldWith is newWorld with a change to the admin's config. The workspace has a second member, so a connection
+// created without a scope is shared.
 func newWorldWith(t *testing.T, change func(*admin.Config)) *world {
+	t.Helper()
+	w := newWorldOfOne(t, change)
+	w.join("colleague")
+	return w
+}
+
+// join adds an active user to the workspace.
+func (w *world) join(handle string) core.PrincipalID {
+	w.t.Helper()
+	id := ids.New(ids.PrefixUser)
+	w.q(func(q *store.Queries) error {
+		_, err := q.CreateUser(w.ctx, store.CreateUserParams{WorkspaceID: string(w.wsp), ID: id, Handle: handle})
+		return err
+	})
+	return core.PrincipalID(id)
+}
+
+// newWorldOfOne is a world whose owner is the workspace's only member.
+func newWorldOfOne(t *testing.T, change func(*admin.Config)) *world {
 	t.Helper()
 	ctx := context.Background()
 	db := testkit.NewDB(t, migrations.FS)

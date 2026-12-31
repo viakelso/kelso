@@ -144,6 +144,11 @@ export class TeamWorld {
     return !this.twoPerson && this.manyManagers();
   }
 
+  /** The scope a create gets that names none (admin.defaultScope): personal in a workspace of one. */
+  defaultScope(): "shared" | "personal" {
+    return [...this.users.values()].filter((u) => u.status === "active").length === 1 ? "personal" : "shared";
+  }
+
   scopes(user: string): string[] {
     const roles = this.users.get(user)?.roles ?? ["owner"];
     return [...new Set(roles.flatMap((r) => scopesOf[r] ?? []))].sort();
@@ -501,9 +506,10 @@ export const keptNotice = { kept: ["Other changes was Ask first"], loosened: ["r
 
 /** teamControl is the tests' /__mock/team: who the sessions are, the personal connection, the team approvals and
  * data rules, the two-person rule, the provider requirement, and a fresh invite (its token in the answer). */
-export function teamControl(tw: TeamWorld, d: TeamDeps, b: { viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; invite?: string }) {
+export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; invite?: string }) {
   const now = Date.now();
   if (b.viewer) for (const s of d.sessions.values()) s.user = b.viewer === "member" ? bobID : ownerID;
+  if (b.alone) for (const u of [...tw.users.values()]) if (u.id !== ownerID) tw.users.delete(u.id);
   if (b.twoPerson) tw.twoPerson = b.twoPerson === "undecided" ? undefined : b.twoPerson;
   if (b.idpRequired !== undefined) tw.idpRequired = b.idpRequired;
   if (b.loosened) tw.loosened.add(bobMailID);

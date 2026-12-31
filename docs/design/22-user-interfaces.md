@@ -174,8 +174,8 @@ What agents may do                                              Shortcuts: [Read
 - **Shortcuts** as chips above the rows, named for people: *Read only* (`read-only`), *Ask for changes*
   (`approve-writes`), *Balanced* (`trusted-writes`, marked "default"), *Full access* (`full-access`); *Reviewer
   assists* (`reviewer-assisted`) sits under Advanced, beside who confirms. *Balanced* is the one default
-  ([30 Shortcuts](30-agent-permissions.md#shortcuts)): the new-connection and adopt forms preselect `trusted-writes`
-  too. A chip is checked when the four rows match it; otherwise a *Custom* label shows. Choosing a chip moves the
+  ([30 Shortcuts](30-agent-permissions.md#shortcuts)). The new-connection and adopt forms start at *As the workspace*,
+  no shortcut of the connection's own, and mark *Balanced* as the default among the shortcuts they offer. A chip is checked when the four rows match it; otherwise a *Custom* label shows. Choosing a chip moves the
   controls and the summary but saves nothing.
 - **Saving.** Changes are a draft until **Save**. A tightening saves at once. A loosening opens the passkey dialog,
   which lists the changes category by category ("Risky actions: Ask me → Allowed") and the summary sentence after

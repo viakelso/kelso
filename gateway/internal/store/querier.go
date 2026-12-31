@@ -950,6 +950,8 @@ type Querier interface {
 	// The ids among @ids of users that are active members of the workspace.
 	MemberActiveUsers(ctx context.Context, workspaceID string, ids []string) ([]string, error)
 	MemberAddConnectionMember(ctx context.Context, workspaceID string, iD string, connectionID string, principalID *string) error
+	// Whether the user is the workspace's only active member.
+	MemberAlone(ctx context.Context, workspaceID string, userID string) (bool, error)
 	MemberClearConnectionMembers(ctx context.Context, workspaceID string, connectionID string) (int64, error)
 	// A connection's scope, owner and status, locked against a concurrent change of its members.
 	MemberConnection(ctx context.Context, workspaceID string, iD string) ([]MemberConnectionRow, error)

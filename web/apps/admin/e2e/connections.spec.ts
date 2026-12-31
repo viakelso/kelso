@@ -38,6 +38,10 @@ test("list and the new-connection form", async ({ signedIn: page }) => {
   // The permission shortcut is explained with the connector's own ops, category by category, and who decides.
   await page.getByLabel("Service").selectOption("github");
   const explain = page.getByTestId("preset-explainer");
+  // Without a choice the connection follows the workspace, and nothing is said about a shortcut.
+  await expect(page.getByTestId("preset-as-workspace")).toContainText("what the workspace's permissions say");
+  await expect(explain).toHaveCount(0);
+  await page.getByLabel("Permission shortcut").selectOption("trusted-writes");
   await expect(explain).toContainText("under trusted-writes with github");
   await page.getByLabel("Permission shortcut").selectOption("approve-writes");
   await expect(explain.getByTestId("preset-tier-read")).toContainText("Runs");
@@ -732,9 +736,8 @@ test("a connection deleted on the broker's host says so, and offers no command t
 
 test("adopt a connection created at the broker", async ({ signedIn: page, mockLog }) => {
   await go(page, "/connections/con_slackslackslackslackslack");
-  // It starts at the one default (Balanced on the permission settings page), and says the broker keeps it read only
-  // until widened there.
-  await expect(page.getByLabel("Permission shortcut")).toHaveValue("trusted-writes");
+  // It starts as the workspace, and says the broker keeps it read only until widened there.
+  await expect(page.getByLabel("Permission shortcut")).toHaveValue("");
   await expect(page.getByTestId("adopt-access")).toContainText("Read only");
   await expect(page.getByTestId("adopt-widen")).toHaveText("kelso-broker ceiling apply --connection con_slackslackslackslackslack");
   await axe(page, "adopt");
@@ -778,11 +781,49 @@ test("a person's chat account: acts as you, and Send as you on the outward row",
   await expect(page.getByTestId(`connection-${slack}`)).toContainText("acts as you: alex in Acme");
 });
 
+/** created is the body of the last create the page sent. */
+const created = (log: { method: string; path: string; requestBody: string }[]) =>
+  JSON.parse(log.filter((e) => e.method === "POST" && e.path === "/v1/admin/connections").at(-1)!.requestBody) as Record<string, unknown>;
+
+test("the only member's new connection is personal without a question, and follows the workspace", async ({ signedIn: page, mockLog }) => {
+  await page.request.post("/__mock/team", { data: { alone: true }, headers: { "Kelso-Client": "web-admin" } });
+  await go(page, "/connections/new");
+  await page.getByLabel("Service").selectOption("github");
+  await page.getByLabel("Label").fill("mine");
+  await expect(page.getByTestId("scope-alone")).toContainText("Only you and the agents acting for you");
+  await expect(page.getByLabel("Shared or personal")).toHaveCount(0);
+  await axe(page, "new connection in a workspace of one");
+  await page.getByRole("button", { name: "Create connection" }).click();
+  await expect(page.getByTestId("step-up-dialog")).toContainText("As the workspace");
+  await confirmStepUp(page, "Create a connection", ["Personal: only you, and agents acting for you, may use it."]);
+  await expect(page.getByRole("heading", { name: "mine" })).toBeVisible();
+  const body = created((await mockLog()).log);
+  expect(body.scope).toBe("personal");
+  expect(body).not.toHaveProperty("shortcut");
+});
+
+test("the only member can still share a new connection; with more members the form asks", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/connections/new");
+  await expect(page.getByLabel("Shared or personal")).toHaveValue("shared");
+  await expect(page.getByTestId("scope-alone")).toHaveCount(0);
+  await page.request.post("/__mock/team", { data: { alone: true }, headers: { "Kelso-Client": "web-admin" } });
+  await go(page, "/connections");
+  await go(page, "/connections/new");
+  await page.getByLabel("Service").selectOption("github");
+  await page.getByLabel("Label").fill("ours");
+  await page.getByRole("button", { name: "Share it instead" }).click();
+  await expect(page.getByLabel("Shared or personal")).toHaveValue("shared");
+  await page.getByRole("button", { name: "Create connection" }).click();
+  await confirmStepUp(page, "Create a connection", ["Shared: the workspace's members may use it, as the policy allows."]);
+  await expect(page.getByRole("heading", { name: "ours" })).toBeVisible();
+  expect(created((await mockLog()).log).scope).toBe("shared");
+});
+
 test("the forms name shortcuts as the settings page does", async ({ signedIn: page }) => {
   await go(page, "/connections/new");
   const sc = page.getByLabel("Permission shortcut");
-  await expect(sc).toHaveValue("trusted-writes");
-  await expect(sc.locator("option:checked")).toHaveText("Balanced (trusted-writes), default");
+  await expect(sc.locator("option:checked")).toHaveText("As the workspace");
+  await expect(sc.locator("option[value=trusted-writes]")).toHaveText("Balanced (trusted-writes), default");
   await expect(sc.locator("option[value=read-only]")).toHaveText("Read only (read-only)");
 });
 

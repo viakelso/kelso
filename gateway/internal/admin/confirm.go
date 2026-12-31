@@ -45,14 +45,14 @@ type newSpec struct {
 // newSpec checks a create body (confirmed: one an owner confirmation covers): label, shortcut, scope and owner, connector and major, config against the manifest
 // (its patterns; refused for a connector that declares none; settings no fence template uses, such as Google's
 // sizes, are taken without a confirmation), the ceiling.
-func (a *Admin) newSpec(p core.Principal, body *gen.ConnectionCreate, confirmed bool) (newSpec, error) {
+func (a *Admin) newSpec(ctx context.Context, p core.Principal, body *gen.ConnectionCreate, confirmed bool) (newSpec, error) {
 	if body == nil || !brokerlocal.ValidLabel(body.Label) || ids.Check(ids.PrefixConnection, body.Label) == nil {
 		return newSpec{}, kelso.New(problem.InvalidInput, "label")
 	}
 	// shortcut is a permission shortcut for this connection (30 Shortcuts); none: the workspace's permission
 	// settings. An owner confirmation (26) covers the connection record, not its policy entry, so it can't carry
 	// full-access: that loosening is made in the permission settings, with a touch bound to it.
-	s := newSpec{label: body.Label, scope: brokerlocal.ScopeShared, group: body.BrokerGroup}
+	s := newSpec{label: body.Label, group: body.BrokerGroup}
 	if body.Shortcut != nil {
 		if !body.Shortcut.Valid() {
 			return newSpec{}, kelso.New(problem.InvalidInput, "shortcut")
@@ -63,8 +63,19 @@ func (a *Admin) newSpec(p core.Principal, body *gen.ConnectionCreate, confirmed 
 		}
 		s.shortcut = string(*body.Shortcut)
 	}
-	if body.Scope != nil && *body.Scope == gen.ConnectionCreateScopePersonal {
-		s.scope, s.owner = brokerlocal.ScopePersonal, string(p.Root())
+	var err error
+	switch {
+	case body.Scope != nil && *body.Scope == gen.ConnectionCreateScopePersonal:
+		s.scope = brokerlocal.ScopePersonal
+	case body.Scope != nil || body.Owner != nil:
+		s.scope = brokerlocal.ScopeShared
+	default:
+		if s.scope, err = a.defaultScope(ctx, p); err != nil {
+			return newSpec{}, err
+		}
+	}
+	if s.scope == brokerlocal.ScopePersonal {
+		s.owner = string(p.Root())
 		if body.Owner != nil {
 			s.owner = *body.Owner
 		}
@@ -81,7 +92,6 @@ func (a *Admin) newSpec(p core.Principal, body *gen.ConnectionCreate, confirmed 
 	if err := mayChange(p, s.scope, owner); err != nil {
 		return newSpec{}, err
 	}
-	var err error
 	if s.m, s.major, err = a.manifest(body.Connector, body.Major); err != nil {
 		return newSpec{}, err
 	}
@@ -111,6 +121,24 @@ func (a *Admin) newSpec(p core.Principal, body *gen.ConnectionCreate, confirmed 
 		s.ceiling.RootPrincipals = []string{s.owner}
 	}
 	return s, nil
+}
+
+// defaultScope is the scope of a new connection whose request names none (14 Shared and personal connections): personal
+// for the workspace's only active member, else shared. Alone, shared and personal differ only later: a shared connection
+// would open to whoever joins, without anybody having decided it.
+func (a *Admin) defaultScope(ctx context.Context, p core.Principal) (string, error) {
+	scope := brokerlocal.ScopeShared
+	err := a.tx(ctx, func(q *store.Queries) error {
+		alone, err := q.MemberAlone(ctx, string(a.cfg.Workspace), string(p.Root()))
+		if err != nil {
+			return internal(err)
+		}
+		if alone {
+			scope = brokerlocal.ScopePersonal
+		}
+		return nil
+	})
+	return scope, err
 }
 
 // configHint names the config fields a manifest asks for, for a refusal that never quotes the input.
@@ -276,7 +304,7 @@ func (a *Admin) PrepareConnectionConfirmation(ctx context.Context, req gen.Prepa
 	if err := owner(p); err != nil {
 		return nil, err
 	}
-	s, err := a.newSpec(p, req.Body, true)
+	s, err := a.newSpec(ctx, p, req.Body, true)
 	if err != nil {
 		return nil, err
 	}

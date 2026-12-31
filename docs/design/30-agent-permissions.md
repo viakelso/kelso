@@ -228,11 +228,11 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
 | `full-access` | allow | allow | allow | allow | like a plain MCP server: agents act with the connected accounts' full rights |
 
 - **One default.** `trusted-writes` is the default everywhere: it is *Balanced* on the permission settings page
-  ([22](22-user-interfaces.md)), what a new workspace starts at (`policy.DefaultShortcut`), and the shortcut the
-  admin's new-connection and adopt forms preselect. A connection created or adopted through the API without a
-  shortcut follows the workspace's four. The settings page and the connection forms name the same shortcut values
-  and mean the same four permissions; tests pin both (`policy.TestDefaultShortcutIsBalanced`, the admin's
-  `lib/presets.test.ts`).
+  ([22](22-user-interfaces.md)) and what a new workspace starts at (`policy.DefaultShortcut`). A connection
+  created or adopted without a shortcut follows the workspace's four, now and after they change: on the page, where
+  the forms start at *As the workspace*, as in the CLI and the API. The settings page and the connection forms name
+  the same shortcut values and mean the same four permissions; tests pin both
+  (`policy.TestDefaultShortcutIsBalanced`, the admin's `lib/presets.test.ts`).
 - `full-access` reaches what every category's `allow` reaches: explicit ops, unmatched raw requests and tier-2 tools
   still need their own choice, and it leaves the protection against steering as it is. The one exception is opening a
   [browser profile](38-browser-sessions.md#settings): it doesn't ask where all four and "Send as you" are allowed.

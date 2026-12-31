@@ -883,6 +883,27 @@ func TestCreateConnectionWithAHost(t *testing.T) {
 	}
 }
 
+// Without --scope the CLI names the default the gateway gives, in the request the passkey signs and on the screen; a
+// --scope wins over it.
+func TestCreateConnectionNamesTheDefaultScope(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	h.g.StepUpAfter = 3
+	h.g.Connectors.DefaultScope = gen.ConnectorListDefaultScopePersonal
+	for i, tc := range []struct {
+		flags []string
+		want  gen.ConnectionCreateScope
+	}{{nil, "personal"}, {[]string{"--scope", "shared"}, "shared"}} {
+		r := h.run(append([]string{"connections", "create", "--group", "bgr_home", "--connector", "github", "--label", "gh"}, tc.flags...)...)
+		if r.code != 0 || len(h.g.Creates) != i+1 || h.g.Creates[i].Scope == nil || *h.g.Creates[i].Scope != tc.want {
+			t.Fatalf("%v: %d %s, created %+v", tc.flags, r.code, r.err, h.g.Creates)
+		}
+		if said := strings.Contains(r.err, "scope: personal"); said != (tc.flags == nil) {
+			t.Errorf("%v: %s", tc.flags, r.err)
+		}
+	}
+}
+
 // The workspace's limits are shown with their defaults and use, a principal near or at one marked; an admin changes
 // one with a step-up bound to the request, and 0 puts it back to its default.
 func TestWorkspaceLimits(t *testing.T) {

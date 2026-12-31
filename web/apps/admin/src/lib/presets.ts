@@ -11,11 +11,14 @@ export const presets = ["read-only", "approve-writes", "trusted-writes", "review
 export type Preset = (typeof presets)[number];
 
 /**
- * The shortcut the new-connection and adopt forms preselect: the one default of 30 Shortcuts, which the permission
- * settings page shows as "Balanced" and the gateway starts a workspace at (policy.DefaultShortcut). Balanced is
- * `trusted-writes`: reads and changes inside the service run, what other people see and risky actions ask.
+ * The one default of 30 Shortcuts, which the permission settings page shows as "Balanced", the connection forms mark as
+ * the default and the gateway starts a workspace at (policy.DefaultShortcut). Balanced is `trusted-writes`: reads and
+ * changes inside the service run, what other people see and risky actions ask.
  */
 export const defaultPreset: Preset = defaultShortcut;
+
+/** A connection form's choice: a shortcut of the connection's own, or "" for none, which follows the workspace. */
+export type PresetChoice = Preset | "";
 
 export const presetSummary: Record<Preset, string> = {
   "read-only": "reads only",

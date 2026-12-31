@@ -127,6 +127,9 @@ const en = {
   },
   preset: {
     label: "Permission shortcut",
+    asWorkspace: "As the workspace",
+    asWorkspaceExplain: "Agents may do here what the workspace's permissions say, also after you change them. Pick a shortcut only if this connection should differ.",
+    openWorkspace: "See what agents may do",
     explain: (summary: string) => `${summary}. What an agent's call does under`,
     withService: (svc: string) => ` with ${svc}`,
     byCategory: ", by action category:",
@@ -354,6 +357,8 @@ const en = {
     taken: (label: string) => `Another connection is labelled ${label}. Pick another label, for example ${label}-2.`,
     scopeHint: "Shared: the gateway's members may use it, as the policy allows. Personal: only you and the agents acting for you, whatever the policy says.",
     scopeHintPersonal: "Personal: only you and the agents acting for you, whatever the policy says. Shared connections are added by an owner or admin.",
+    alone: "Only you and the agents acting for you can use this connection. That stays so when others join.",
+    aloneShare: "Share it instead",
     continue: "Continue to confirmation",
     submit: "Create connection",
     stepUp: "Create a connection",

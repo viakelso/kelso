@@ -95,7 +95,7 @@ func init() {
 			{Name: "major", Kind: argv.Int, Help: "connector major (default: the newest the gateway knows)"},
 			{Name: "label", Kind: argv.String, Required: true, Help: "label agents use (a-z, 0-9, -)"},
 			{Name: "config", Kind: argv.Each, Help: "the connector's config, key=value (e.g. host=acme.atlassian.net): it decides where the credential is sent"},
-			{Name: "scope", Kind: argv.String, Values: []string{"shared", "personal"}, Help: `who can use it (default "shared")`},
+			{Name: "scope", Kind: argv.String, Values: []string{"shared", "personal"}, Help: "who can use it (default: personal while you are the workspace's only member, else shared)"},
 			{Name: "shortcut", Kind: argv.String, Values: shortcutNames, Help: "permission shortcut for this connection (default: the workspace's permission settings)"},
 			{Name: "owner", Kind: argv.String, Help: "owner of a personal connection (default: you)"},
 			{Name: "no-browser", Kind: argv.Bool, Help: "don't open a browser for the passkey step"},
@@ -256,16 +256,12 @@ const selfHostedHint = "an owner confirms this connection with a passkey in the 
 
 // selfHosted reports whether the connector list says the config names a host that isn't well-known: the gateway
 // would refuse it without an owner confirmation (26), so the CLI asks for one before the step-up. When the list
-// doesn't say, the gateway decides.
-func selfHosted(ctx context.Context, s *session, body api.ConnectionCreate) bool {
-	if body.Config == nil {
+// doesn't say (nil: it couldn't be read), the gateway decides.
+func selfHosted(list *api.ConnectorList, body api.ConnectionCreate) bool {
+	if body.Config == nil || list == nil {
 		return false
 	}
-	r, err := s.api().ListConnectorsWithResponse(ctx)
-	if err != nil || r.JSON200 == nil {
-		return false
-	}
-	for _, it := range r.JSON200.Items {
+	for _, it := range list.Items {
 		if it.BrokerGroup != body.BrokerGroup || it.Connector != body.Connector || it.Config == nil || it.Fence == nil {
 			continue
 		}
@@ -313,7 +309,23 @@ func runCreate(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	if selfHosted(ctx, s, body) {
+	var list *api.ConnectorList
+	if body.Config != nil || body.Scope == nil {
+		r, err := s.api().ListConnectorsWithResponse(ctx)
+		if err := check(r, err, http.StatusOK); err == nil {
+			list = r.JSON200
+		} else if body.Scope == nil {
+			return err
+		}
+	}
+	// The default is named in the request: were it left to the gateway, somebody joining before the create would turn a
+	// personal connection into a shared one. An owner without a scope is the gateway's to refuse.
+	if body.Scope == nil && body.Owner == nil {
+		v := api.ConnectionCreateScope(list.DefaultScope)
+		body.Scope = &v
+		inv.note("scope: %s", v)
+	}
+	if selfHosted(list, body) {
 		return inv.createConfirmed(ctx, s, body)
 	}
 	summary := fmt.Sprintf("Create connection %q (%s) in group %s", body.Label, body.Connector, body.BrokerGroup)

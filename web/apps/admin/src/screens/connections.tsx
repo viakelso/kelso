@@ -16,7 +16,7 @@ import { confirmed, describeOutcome, flowOutcome, isMessage, newChannel, type OA
 import { accessOf, broken, connRef, type ConnState, connState, connText, type Lang, pageLang, sortConnections, stateTone } from "../lib/connstate";
 import { connPageText, type ConnPageText } from "../lib/connections-i18n";
 import { coverageRules, coverageTextOf, docLocks, lockText as policyLockText } from "../lib/policy";
-import { defaultPreset, opsByTier, type Preset, presetOutcomes, presets, presetText, sendAsYouOutcome } from "../lib/presets";
+import { defaultPreset, opsByTier, type Preset, type PresetChoice, presetOutcomes, presets, presetText, sendAsYouOutcome } from "../lib/presets";
 import { text as permText } from "../lib/permissions";
 import { Link, p, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
@@ -196,9 +196,13 @@ export function NewConnection() {
   const [label, setLabel] = useState("");
   // A member creates only personal connections (14 Roles): the gateway refuses them a shared one, so none is offered.
   const mayShare = mayRead(me?.scopes, "sharedConnections");
-  const [scopeChoice, setScope] = useState<"shared" | "personal">("shared");
-  const scope = mayShare ? scopeChoice : "personal";
-  const [preset, setPreset] = useState<Preset>(defaultPreset);
+  // Until something is chosen it is the gateway's default: personal for the workspace's only member, who isn't asked.
+  const [scopeChoice, setScope] = useState<"shared" | "personal">();
+  const [askScope, setAskScope] = useState(false);
+  const defaultScope = catalog.data?.default_scope ?? "shared";
+  const alone = mayShare && defaultScope === "personal" && !askScope;
+  const scope = mayShare ? (scopeChoice ?? defaultScope) : "personal";
+  const [preset, setPreset] = useState<PresetChoice>("");
   const [config, setConfig] = useState<Record<string, string>>({});
   // A statement the owner is about to confirm (26 Owner-confirmed connections), decoded here from its own bytes.
   const [confirming, setConfirming] = useState<{ prep: Schemas["ConnectionConfirmation"]; st: connstatement.ConnectionStatement; body: Schemas["ConnectionCreate"] } | null>(null);
@@ -233,7 +237,7 @@ export function NewConnection() {
   const taken = label !== "" && (existing.data?.items ?? []).some((x) => x.label === label && x.status !== "removed");
   const create = useAction(async () => {
     const major = connectors.find(([id]) => id === c)?.[1] ?? 1;
-    const body: Schemas["ConnectionCreate"] = { connector: c, major, label, broker_group: g, scope, shortcut: preset, ...(fields.length ? { config: sent } : {}) };
+    const body: Schemas["ConnectionCreate"] = { connector: c, major, label, broker_group: g, scope, ...(preset ? { shortcut: preset } : {}), ...(fields.length ? { config: sent } : {}) };
     // A self-hosted service, or a broker whose host asks for it: the owner confirms this exact connection with a
     // passkey, and the broker checks it.
     const prepare = async () => {
@@ -242,7 +246,7 @@ export function NewConnection() {
       setConfirming({ prep, st, body });
     };
     if (confirmFirst) return prepare();
-    const lines = [{ label: t.fields.label, value: label }, { label: t.fields.connector, value: c }, { label: t.fields.sharedOrPersonal, value: t.scope[scope] ?? scope }, ...fields.filter((f) => sent[f.name] !== undefined).map((f) => ({ label: f.name === "host" ? tc.host : f.name, value: sent[f.name] ?? "" })), { label: t.preset.label, value: preset }];
+    const lines = [{ label: t.fields.label, value: label }, { label: t.fields.connector, value: c }, { label: t.fields.sharedOrPersonal, value: t.scope[scope] ?? scope }, ...fields.filter((f) => sent[f.name] !== undefined).map((f) => ({ label: f.name === "host" ? tc.host : f.name, value: sent[f.name] ?? "" })), { label: t.preset.label, value: preset || t.preset.asWorkspace }];
     try {
       const made = await api.createConnection(body, key, stepUp({ title: tc.stepUp, lines }));
       navigate(p`/connections/${made.id}` + appLinkQuery(link.link));
@@ -364,12 +368,21 @@ export function NewConnection() {
                 </p>
               ) : null}
             </Field>
-            <Field label={t.fields.sharedOrPersonal} htmlFor="nc-scope" hint={mayShare ? tc.scopeHint : tc.scopeHintPersonal}>
-              <Select id="nc-scope" value={scope} onChange={(e) => reset(() => setScope(e.target.value as "shared" | "personal"))}>
-                {mayShare ? <option value="shared">{t.scope.shared}</option> : null}
-                <option value="personal">{t.scope.personal}</option>
-              </Select>
-            </Field>
+            {alone ? (
+              <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground" data-testid="scope-alone">
+                {tc.alone}
+                <Button type="button" variant="outline" size="sm" onClick={() => reset(() => { setAskScope(true); setScope("shared"); })}>
+                  {tc.aloneShare}
+                </Button>
+              </p>
+            ) : (
+              <Field label={t.fields.sharedOrPersonal} htmlFor="nc-scope" hint={mayShare ? tc.scopeHint : tc.scopeHintPersonal}>
+                <Select id="nc-scope" value={scope} onChange={(e) => reset(() => setScope(e.target.value as "shared" | "personal"))}>
+                  {mayShare ? <option value="shared">{t.scope.shared}</option> : null}
+                  <option value="personal">{t.scope.personal}</option>
+                </Select>
+              </Field>
+            )}
             <PresetField id="nc-preset" value={preset} onChange={(x) => reset(() => setPreset(x))} connector={c} ops={item?.ops} />
             <ErrorAlert error={create.error} />
           </CardContent>
@@ -1044,17 +1057,16 @@ function HealthLine({ c, onChecked }: { c: Connection; onChecked: () => void }) 
   );
 }
 
-/** PresetField picks the connection's permission shortcut (30 Shortcuts) and explains it with the connector's own ops:
- * for each action category, what an agent's call does and who decides. */
-function PresetField({ id, value, onChange, connector, ops }: { id: string; value: Preset; onChange: (p: Preset) => void; connector: string; ops?: Schemas["ConnectorOp"][] }) {
-  const byTier = opsByTier(ops ?? []);
-  const outcomes = presetOutcomes[value];
+/** PresetField picks the connection's permission shortcut (30 Shortcuts), or none: then it follows the workspace. A
+ * shortcut is explained with the connector's own ops: for each action category, what an agent's call does and who
+ * decides. */
+function PresetField({ id, value, onChange, connector, ops }: { id: string; value: PresetChoice; onChange: (p: PresetChoice) => void; connector: string; ops?: Schemas["ConnectorOp"][] }) {
   const { lang, t: all } = useText();
   const t = all.preset;
-  const pt = presetText(lang);
   return (
     <Field label={t.label} htmlFor={id}>
-      <Select id={id} value={value} onChange={(e) => onChange(e.target.value as Preset)} aria-describedby={`${id}-explain`}>
+      <Select id={id} value={value} onChange={(e) => onChange(e.target.value as PresetChoice)} aria-describedby={`${id}-explain`}>
+        <option value="">{t.asWorkspace}</option>
         {/* Named as on the permission settings page, with the id the API and the CLI use. */}
         {presets.map((x) => (
           <option key={x} value={x}>
@@ -1062,35 +1074,53 @@ function PresetField({ id, value, onChange, connector, ops }: { id: string; valu
           </option>
         ))}
       </Select>
-      <div id={`${id}-explain`} data-testid="preset-explainer" className="mt-2 rounded-md border">
-        <p className="border-b px-3 py-2 text-sm text-muted-foreground">
-          <span className="font-medium text-foreground">{value}</span>: {t.explain(pt.summary[value])} <span className="font-medium text-foreground">{value}</span>
-          {connector ? t.withService(connector) : null}
-          {t.byCategory}
+      {value ? <PresetExplainer id={`${id}-explain`} value={value} connector={connector} ops={ops} /> : (
+        <p id={`${id}-explain`} data-testid="preset-as-workspace" className="mt-2 text-sm text-muted-foreground">
+          {t.asWorkspaceExplain}{" "}
+          <Link to="/settings/permissions" className="font-medium underline underline-offset-4">
+            {t.openWorkspace}
+          </Link>
         </p>
-        <ul className="divide-y">
-          {pt.tiers.map((tier) => {
-            const o = pt.outcome[outcomes[tier.id]];
-            const ex = byTier[tier.id];
-            return (
-              <li key={tier.id} data-testid={`preset-tier-${tier.id}`} className="flex flex-col gap-1 px-3 py-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-                <div className="min-w-0 sm:flex-1">
-                  <div className="text-sm font-medium">
-                    {tier.name} <span className="font-normal text-muted-foreground">({tier.what})</span>
-                  </div>
-                  <div className="text-xs text-muted-foreground">{ops === undefined ? null : ex.length === 0 ? t.noneIn(connector || t.thisConnector) : `${ex.slice(0, 3).map((x) => x.title).join(", ")}${ex.length > 3 ? t.andMore(ex.length - 3) : ""}.`}</div>
-                </div>
-                <div className="flex flex-col gap-0.5 sm:w-64 sm:shrink-0 sm:items-end">
-                  <Badge variant={o.tone}>{o.label}</Badge>
-                  <span className="text-xs text-muted-foreground sm:text-right">{o.detail}</span>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-        <p className="border-t px-3 py-2 text-xs text-muted-foreground">{t.footer}</p>
-      </div>
+      )}
     </Field>
+  );
+}
+
+function PresetExplainer({ id, value, connector, ops }: { id: string; value: Preset; connector: string; ops?: Schemas["ConnectorOp"][] }) {
+  const byTier = opsByTier(ops ?? []);
+  const outcomes = presetOutcomes[value];
+  const { lang, t: all } = useText();
+  const t = all.preset;
+  const pt = presetText(lang);
+  return (
+    <div id={id} data-testid="preset-explainer" className="mt-2 rounded-md border">
+      <p className="border-b px-3 py-2 text-sm text-muted-foreground">
+        <span className="font-medium text-foreground">{value}</span>: {t.explain(pt.summary[value])} <span className="font-medium text-foreground">{value}</span>
+        {connector ? t.withService(connector) : null}
+        {t.byCategory}
+      </p>
+      <ul className="divide-y">
+        {pt.tiers.map((tier) => {
+          const o = pt.outcome[outcomes[tier.id]];
+          const ex = byTier[tier.id];
+          return (
+            <li key={tier.id} data-testid={`preset-tier-${tier.id}`} className="flex flex-col gap-1 px-3 py-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+              <div className="min-w-0 sm:flex-1">
+                <div className="text-sm font-medium">
+                  {tier.name} <span className="font-normal text-muted-foreground">({tier.what})</span>
+                </div>
+                <div className="text-xs text-muted-foreground">{ops === undefined ? null : ex.length === 0 ? t.noneIn(connector || t.thisConnector) : `${ex.slice(0, 3).map((x) => x.title).join(", ")}${ex.length > 3 ? t.andMore(ex.length - 3) : ""}.`}</div>
+              </div>
+              <div className="flex flex-col gap-0.5 sm:w-64 sm:shrink-0 sm:items-end">
+                <Badge variant={o.tone}>{o.label}</Badge>
+                <span className="text-xs text-muted-foreground sm:text-right">{o.detail}</span>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="border-t px-3 py-2 text-xs text-muted-foreground">{t.footer}</p>
+    </div>
   );
 }
 
@@ -1099,7 +1129,7 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
   const stepUp = useStepUp();
   const [label, setLabel] = useState(c.label);
   const [scope, setScope] = useState<"shared" | "personal">(c.scope);
-  const [preset, setPreset] = useState<Preset>(defaultPreset);
+  const [preset, setPreset] = useState<PresetChoice>("");
   const catalog = useLoad(() => api.listConnectors(), [api]);
   const { lang, t } = useText();
   const access = accessOf(c);
@@ -1107,13 +1137,13 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
   const g = glanceText[lang];
   const adopt = useAction(async () => {
     // The adoption names the broker record shown (its fence is what the step-up lists); none yet, the gateway refuses.
-    await api.adoptConnection(c.id, { label, scope, shortcut: preset, record: c.record_digest ?? "" }, stepUp({
+    await api.adoptConnection(c.id, { label, scope, ...(preset ? { shortcut: preset } : {}), record: c.record_digest ?? "" }, stepUp({
         title: t.adopt.stepUp,
         lines: [
           { label: t.fields.connection, value: c.id },
           { label: t.fields.label, value: label },
           { label: t.fields.sharedOrPersonal, value: t.scope[scope] ?? scope },
-          { label: t.preset.label, value: preset },
+          { label: t.preset.label, value: preset || t.preset.asWorkspace },
         ],
       }));
     onDone();

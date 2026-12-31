@@ -4,7 +4,7 @@ import { categories, defaultShortcut, sendAsYouImplied, shortcutFour, text } fro
 import { defaultPreset, presetOutcomes, presets, sendAsYouOutcome } from "./presets";
 
 describe("the default shortcut", () => {
-  it("is one: the forms' preset is the settings page's default, Balanced, which is trusted-writes", () => {
+  it("is one: the forms' default is the settings page's, Balanced, which is trusted-writes", () => {
     expect(defaultPreset).toBe(defaultShortcut);
     expect(defaultPreset).toBe("trusted-writes");
     expect(text.en.shortcut[defaultPreset]).toBe("Balanced");
