@@ -873,6 +873,14 @@ search, attachment upload and download). It refuses a Data Center connection (`i
 - **An update names the version it read.** If the page moved on, it is refused with `conflict` before any write, so an
   agent never overwrites a change it didn't see. Archived, draft and trashed pages aren't written to.
 
+### Long reads
+
+`github.repo.activity.list` (GitHub 1.21.0; `owner`, `name`, one of `since` and `resume`, `limit`, `cursor`) gives
+everything written or changed in a repository since a time. [39](39-long-reads.md) has its output, its order, what it
+covers and what it can't show. It reads the repository's issues, issue comments and review comments by their last change,
+and the reviews of each pull request it gives. Its items are of several types, so its identity names where each item's own
+type stands (`type_at`).
+
 ### Links between items
 
 A client that shows items from several services needs to tell when two of them are about the same work: a merge

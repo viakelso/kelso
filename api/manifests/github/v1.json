@@ -694,6 +694,65 @@
       "version": 1
     },
     {
+      "background": true,
+      "content": {
+        "authors": {
+          "items[*].text": "items[*].author",
+          "items[*].title": "items[*].author"
+        },
+        "free_text": [
+          "items[*].title",
+          "items[*].text"
+        ],
+        "scope": {
+          "repo": "place.id"
+        }
+      },
+      "covers": [
+        "github.issue.list",
+        "github.pull.list",
+        "github.issue.comment.list",
+        "github.pull.review.list"
+      ],
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "github.repo.activity.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "github.issue",
+        "type_at": "/type",
+        "version": "/version",
+        "version_order": "time"
+      },
+      "kind": "read",
+      "long_read": true,
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/issues"
+        },
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/issues/comments"
+        },
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/pulls/comments"
+        },
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}/pulls/{number}/reviews"
+        }
+      ],
+      "version": 1
+    },
+    {
       "content": {
         "free_text": [
           "items[*].title"
@@ -1800,7 +1859,7 @@
     "rate_group": "core"
   },
   "title": "GitHub",
-  "version": "1.20.0",
+  "version": "1.21.0",
   "watches": {
     "github.issue.changed": {
       "cadence": {

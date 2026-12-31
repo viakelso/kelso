@@ -308,6 +308,12 @@ func TestCheckConnector(t *testing.T) {
 		m.Ops[0].Identity = &manifest.ItemIdentity{Type: "demo.thing", ID: "/id", Version: ptr, VersionOrder: manifest.VersionTime}
 		return m
 	}
+	typed := func(ptr string) manifest.Manifest {
+		m := demoManifest
+		m.Ops = append([]manifest.Op{}, demoManifest.Ops...)
+		m.Ops[0].Identity = &manifest.ItemIdentity{Type: "demo.thing", TypeAt: ptr, ID: "/id"}
+		return m
+	}
 	answers := func(keep string) manifest.Manifest {
 		m := demoManifest
 		m.Ops = append([]manifest.Op{}, demoManifest.Ops...)
@@ -354,6 +360,7 @@ func TestCheckConnector(t *testing.T) {
 		{"covers_when not a value it takes", demoConnector, when("body", ""), `never has the value ""`},
 		{"id prefix", kit.Connector{ID: "other", Major: 1, Ops: demoConnector.Ops}, demoManifest, "must start with other."},
 		{"version not in the output", demoConnector, versioned("/nope"), "identity.version /nope"},
+		{"items' own type not in the output", demoConnector, typed("/nope"), "identity.type_at /nope"},
 		{"kept field not in the output", demoConnector, answers("nope"), "answers_with keeps nope"},
 		{"major", kit.Connector{ID: "demo", Major: 2, Ops: demoConnector.Ops}, demoManifest, "connector major 2"},
 		{"twice", kit.Connector{ID: "demo", Major: 1, Ops: []kit.AnyOp{thingGet, thingGet, thingList, commentCreate}}, demoManifest, "defined twice"},

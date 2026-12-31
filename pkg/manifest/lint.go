@@ -752,6 +752,8 @@ func (l *linter) ops() {
 				l.add(p+".identity.type", "op_identity_type", "item types are <connector>.<noun> and start with %q", l.m.ID)
 			case id.ID == "" || !validPointer(id.ID) || !validPointer(id.List):
 				l.add(p+".identity", "op_identity_pointer", "identity id is a JSON pointer; list is an optional one")
+			case !validPointer(id.TypeAt):
+				l.add(p+".identity.type_at", "op_identity_type_at", "type_at is a JSON pointer to an item's own type")
 			case id.Scope != "" && !argNameRE.MatchString(id.Scope):
 				l.add(p+".identity.scope", "op_identity_scope", "scope names a canonical argument")
 			case !validPointer(id.Version) || (id.Version == "") != (id.VersionOrder == "") ||

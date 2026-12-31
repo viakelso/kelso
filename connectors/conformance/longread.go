@@ -346,7 +346,13 @@ func (lr LongRead) checkChanges() []string {
 			since = since.Add(time.Duration(c.below(30)) * time.Second)
 		}
 		r.now = r.now.Add(10 * time.Minute)
+		// A read that also gives what changes meanwhile has no end while a place changes faster than it is read (39), so
+		// the changes stop after a while.
+		requests := 0
 		r.before = func(int) *http.Response {
+			if requests++; requests > 1000 {
+				return nil
+			}
 			for range c.below(3) {
 				r.change(c)
 			}

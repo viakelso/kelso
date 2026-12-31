@@ -100,6 +100,7 @@ const opTitles: Record<string, string> = {
   "github.user.get": "Get the authenticated user",
   "github.repo.list": "List repositories",
   "github.repo.get": "Get a repository",
+  "github.repo.activity.list": "Read a repository's activity since a time",
   "github.repo.delete": "Delete a repository",
   "github.issue.list": "List issues",
   "github.issue.get": "Get an issue",

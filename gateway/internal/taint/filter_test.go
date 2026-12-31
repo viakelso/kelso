@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -467,5 +468,40 @@ func TestItemVersions(t *testing.T) {
 	withheld := manifest.ContentMap{PII: map[string]string{"by": "email"}}
 	if got := version("/by", manifest.VersionEquality, `{"number":1,"by":"dana@example.com"}`, withheld); got != "" {
 		t.Errorf("a withheld value came back as the version: %q", got)
+	}
+}
+
+// Items of an op that names their own types have the reference of their type, the one another read of the item gives. A
+// type of another connector, one that is none, and one the screened output no longer shows give no reference: it could
+// be that of another item.
+func TestItemsOfSeveralTypes(t *testing.T) {
+	f := &Filter{Inner: filter.New(), Identities: staticIdentity{&manifest.ItemIdentity{Type: "github.issue", TypeAt: "/type",
+		List: "/items", ID: "/id"}}}
+	refs := func(rules []screen.DataRule, fm manifest.ContentMap) map[string]string {
+		conn := ghConn()
+		conn.Rules = rules
+		_, sc := f.FilterResponse(context.Background(), conn, screen.Op{ID: "github.repo.activity.list", Version: 1}, fm, list(
+			`{"type":"github.issue","id":"1"}`, `{"type":"github.comment","id":"1"}`, `{"type":"slack.message","id":"1"}`,
+			`{"type":"comment","id":"1"}`, `{"id":"1"}`))
+		out := map[string]string{}
+		for _, it := range sc.Items {
+			out[it.Path] = it.Ref
+		}
+		return out
+	}
+	want := map[string]string{}
+	for path, typ := range map[string]string{"/items/0": "github.issue", "/items/1": "github.comment"} {
+		ref, err := eventref.ItemRef(eventref.Item{Connection: "con_gh", Type: typ, ID: "1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[path] = ref
+	}
+	if got := refs(nil, manifest.ContentMap{}); !maps.Equal(got, want) {
+		t.Errorf("references %v, want %v", got, want)
+	}
+	rule := []screen.DataRule{{Name: "types", Match: screen.Match{Path: "items[*].type"}, Action: screen.ActionWithhold}}
+	if got := refs(rule, manifest.ContentMap{PII: map[string]string{"items[*].type": "email"}}); len(got) != 0 {
+		t.Errorf("references of withheld types: %v", got)
 	}
 }

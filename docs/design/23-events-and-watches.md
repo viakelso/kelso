@@ -984,6 +984,7 @@ kelso that changes how ids are made (the changelog names it).
 | `atlassian.jira.issue` | result | `atlassian.jira.issue.get` | `/updated` | `time` | milliseconds; the offset is the account's time zone, so compare instants |
 | `github.issue` | event | `github.issue.changed` | `/updated_at` | `time` | whole seconds; comments and labels move it too |
 | `github.issue` | result | `github.issue.get`, `github.issue.parent.get` | `/updated_at` | `time` | whole seconds; comments and labels move it too |
+| `github.issue` | result | `github.repo.activity.list` | `/version` | `time` | whole seconds; also for pull requests, comments and review comments, each under its own `type`. A review has none |
 | `github.notification` | event | `github.notification.received` | `/updated_at` | `time` | whole seconds; the thread's last update |
 | `github.pull` | event | `github.pull.changed` | `/updated_at` | `time` | whole seconds; comments and labels move it too |
 | `github.pull` | result | `github.pull.get` | `/updated_at` | `time` | whole seconds; comments and labels move it too |
@@ -1147,7 +1148,9 @@ first untrusted comment, and push users to turn the protection off. So ([ADR-003
   so it can't be named; what it holds then counts for every other item of the same result, whose references carry its
   taint. That only ever raises.
   Each read op declares its item identity in the manifest
-  (the item type, fully qualified as `<connector>.<noun>`, a pointer to the items and one to the id); a watch kind
+  (the item type, fully qualified as `<connector>.<noun>`, a pointer to the items and one to the id, and for a read of
+  items of several types `type_at`, a pointer to an item's own; one whose type isn't one of the connector's has no
+  reference); a watch kind
   that reuses the op locates its items with the same id pointer and carries the same type in `subject.type`, so an
   item read through an op and the same item in an event have one reference. For a downloaded file the reference is its
   **handle** (`fh_…`, [25](25-files.md#taint)). The gateway creates a child of the app's

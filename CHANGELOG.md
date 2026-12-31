@@ -27,6 +27,12 @@ This will be the first public release. **There is no upgrade path from an instal
   instance takes an access token.
 - Background work, such as a long read, comes after a connection's other requests. When these keep it out for more than a
   minute beyond the wait it was told, its `rate_limited` answer says so in `detail`, with the number of minutes.
+- `github.repo.activity.list` reads everything written or changed in a GitHub repository since a time, page by page: issues,
+  pull requests with their reviews, comments and review comments. The last page gives a `resume` to read on from later, and
+  every page says in `not_covered` what such a read can't show or may have missed, for now also that reviews may be
+  missing. A rule against one of the reads whose content it returns holds for it too, and where reading asks, one
+  approval covers the whole read. It takes at most half of GitHub's limit. Update the brokers before the gateway: an older
+  broker runs it without that bound.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
   before they are sent; and a service's own MCP tools through kelso, where it has them.
 - A service's MCP server may speak the version 2026-07-28, which has no sessions; kelso finds out by itself. If such a server

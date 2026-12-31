@@ -1,0 +1,331 @@
+package github_test
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+
+	"viakelso.com/kelso/conformance/fakes"
+	"viakelso.com/kelso/connectors/conformance"
+	"viakelso.com/kelso/connectors/github"
+	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/connectors/kit/longread"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+const activityRepo = "activity"
+
+// activityFake is a repository of the fake as conformance.RunLongRead writes into it. The items at the top are of kinds, in
+// turn; what is below one is a review of a pull request and a comment on anything else.
+type activityFake struct {
+	env   *fakes.Env
+	repo  *fakes.GitHubActivity
+	kinds []string
+	tops  int
+	kind  map[int64]string
+	below map[int64][]int64
+}
+
+func (a *activityFake) Backend() *conformance.Backend {
+	return &conformance.Backend{Client: a.env.Client(), Credential: fakes.GitHubToken}
+}
+
+func (a *activityFake) Write(parent string, at time.Time, size int) conformance.LongReadItem {
+	if parent == "" {
+		kind := a.kinds[a.tops%len(a.kinds)]
+		a.tops++
+		id := a.repo.Write(kind, 0, at, size)
+		a.kind[id] = kind
+		return conformance.LongReadItem{ID: strconv.FormatInt(id, 10)}
+	}
+	on := fakeID(parent)
+	kind, of := fakes.GitHubWriteComment, int64(0)
+	switch a.kind[on] {
+	case fakes.GitHubWritePull:
+		kind, of = fakes.GitHubWriteReview, on
+	case fakes.GitHubWriteIssue:
+		of = on
+	}
+	id := a.repo.Write(kind, of, at, size)
+	a.below[on] = append(a.below[on], id)
+	return conformance.LongReadItem{ID: strconv.FormatInt(id, 10)}
+}
+
+func (a *activityFake) Edit(id string, at time.Time) { a.repo.Edit(fakeID(id), at) }
+
+func (a *activityFake) Remove(id string) {
+	a.repo.Remove(fakeID(id))
+	for _, b := range a.below[fakeID(id)] {
+		a.repo.Remove(b)
+	}
+}
+
+func fakeID(id string) int64 {
+	n, _ := strconv.ParseInt(id, 10, 64)
+	return n
+}
+
+// TestLongRead runs without the sign that reviews may be missing, so a review the read loses is found.
+func TestLongRead(t *testing.T) {
+	mixed := []string{fakes.GitHubWritePull, fakes.GitHubWriteIssue, fakes.GitHubWriteComment, fakes.GitHubWriteReviewComment}
+	for name, c := range map[string]struct {
+		kinds []string
+		other bool // since leaves out its own second, and items of one second come in the opposite order
+	}{
+		"pull requests":      {kinds: mixed[:1]},
+		"every kind":         {kinds: mixed},
+		"other ways to list": {kinds: mixed, other: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := fakes.Start(t)
+			env.GitHub.SetSinceExclusive(c.other)
+			env.GitHub.SetNewestFirst(c.other)
+			conformance.RunLongRead(t, conformance.LongRead{
+				Manifest: loadManifest(t), Op: github.ProvenRepoActivityList,
+				Place: map[string]any{"owner": fakes.GitHubOrg, "name": activityRepo},
+				Other: map[string]any{"owner": fakes.GitHubOrg, "name": "other"},
+				New: func() conformance.LongReadService {
+					return &activityFake{env: env, repo: env.GitHub.Activity(activityRepo), kinds: c.kinds, kind: map[int64]string{},
+						below: map[int64][]int64{}}
+				},
+				Excused: func(_ time.Time, gaps []longread.Gap, it conformance.LongReadItem) bool {
+					return slices.ContainsFunc(gaps, func(g longread.Gap) bool {
+						return g.What == longread.GapReviews && (len(g.IDs) == 0 || slices.Contains(g.IDs, it.Parent))
+					})
+				},
+			})
+		})
+	}
+}
+
+// activityReads reads a repository of the fake, with a clock of its own.
+type activityReads struct {
+	t    *testing.T
+	op   kit.AnyOp
+	m    manifest.Manifest
+	env  *fakes.Env
+	repo *fakes.GitHubActivity
+	now  time.Time
+}
+
+func readActivity(t *testing.T, op kit.AnyOp) *activityReads {
+	t.Helper()
+	env := fakes.Start(t)
+	return &activityReads{t: t, op: op, m: loadManifest(t), env: env, repo: env.GitHub.Activity(activityRepo),
+		now: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)}
+}
+
+func (r *activityReads) page(since time.Time, cursor string, limit int) longread.Output {
+	r.t.Helper()
+	in, _ := json.Marshal(map[string]any{"owner": fakes.GitHubOrg, "name": activityRepo, "since": since.Format(time.RFC3339),
+		"limit": limit, "cursor": cursor})
+	i := slices.IndexFunc(r.m.Ops, func(o manifest.Op) bool { return o.ID == r.op.Definition().ID })
+	ctx := conformance.NewCtx(context.Background(), r.m, r.m.Ops[i], kit.Connection{ID: "con_x"},
+		&conformance.Backend{Client: r.env.Client(), Credential: fakes.GitHubToken}, r.now)
+	v, err := r.op.Invoke(ctx, in)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	out, ok := v.(longread.Output)
+	if !ok {
+		r.t.Fatalf("output %T", v)
+	}
+	return out
+}
+
+// rest reads from cursor to the end and returns the items and the last page. between is called before each page.
+func (r *activityReads) rest(since time.Time, cursor string, limit int, between func()) ([]longread.Item, longread.Output) {
+	r.t.Helper()
+	var items []longread.Item
+	for range 200 {
+		if between != nil {
+			between()
+		}
+		out := r.page(since, cursor, limit)
+		items = append(items, out.Items...)
+		if cursor = out.Next; cursor == "" {
+			return items, out
+		}
+	}
+	r.t.Fatal("the read doesn't end")
+	return nil, longread.Output{}
+}
+
+func gapOf(out longread.Output, what string) *longread.Gap {
+	if i := slices.IndexFunc(out.NotCovered, func(g longread.Gap) bool { return g.What == what }); i >= 0 {
+		return &out.NotCovered[i]
+	}
+	return nil
+}
+
+func given(items []longread.Item, id int64) int {
+	n := 0
+	for _, it := range items {
+		if it.ID == strconv.FormatInt(id, 10) {
+			n++
+		}
+	}
+	return n
+}
+
+// Whether a review moves its pull request's time isn't documented, so an answer without the pull request says too that
+// reviews may be missing: of any pull request.
+func TestActivitySaysThatReviewsMayBeMissing(t *testing.T) {
+	r := readActivity(t, github.RepoActivityList)
+	since := r.now.Add(-time.Hour)
+	if g := gapOf(r.page(since, "", 10), longread.GapReviews); g == nil || g.IDs != nil {
+		t.Errorf("an empty repository: %+v", g)
+	}
+	r.repo.Write(fakes.GitHubWritePull, 0, since, 10)
+	r.repo.Write(fakes.GitHubWritePull, 0, since, 10)
+	first := r.page(since, "", 1)
+	for i, out := range []longread.Output{first, r.page(since, first.Next, 1)} {
+		if g := gapOf(out, longread.GapReviews); g == nil || g.IDs != nil {
+			t.Errorf("page %d: %+v", i+1, g)
+		}
+	}
+}
+
+// Each kind of item has its own type, and names the issue or pull request it is about.
+func TestActivityItems(t *testing.T) {
+	r := readActivity(t, github.ProvenRepoActivityList)
+	at := r.now.Add(-time.Hour)
+	issue := r.repo.Write(fakes.GitHubWriteIssue, 0, at, 10)
+	pull := r.repo.Write(fakes.GitHubWritePull, 0, at, 10)
+	comment := r.repo.Write(fakes.GitHubWriteComment, pull, at, 10)
+	line := r.repo.Write(fakes.GitHubWriteReviewComment, pull, at, 10)
+	review := r.repo.Write(fakes.GitHubWriteReview, pull, at, 10)
+	draft := r.repo.Write(fakes.GitHubWriteDraft, pull, at, 10)
+	items, last := r.rest(at, "", 100, nil)
+	pullID := strconv.FormatInt(pull, 10)
+	want := []struct {
+		id                 int64
+		typ, kind, parent  string
+		number             int
+		versioned, hasText bool
+	}{
+		{issue, github.ItemIssue, "issue", "", 1, true, true},
+		{pull, github.ItemIssue, "pull", "", 2, true, true},
+		{review, github.ItemReview, "review", pullID, 2, false, true},
+		{comment, github.ItemComment, "comment", "", 2, true, true},
+		{line, github.ItemReviewComment, "review_comment", "", 2, true, true},
+	}
+	if len(items) != len(want) || given(items, draft) != 0 || !last.Complete || last.Omitted != 0 {
+		t.Fatalf("items %+v, %+v", items, last.PageState)
+	}
+	for i, w := range want {
+		it := items[i]
+		if it.ID != strconv.FormatInt(w.id, 10) || it.Type != w.typ || it.Kind != w.kind || it.Parent != w.parent ||
+			it.Number != w.number || (it.Version != "") != w.versioned || (it.Text != "") != w.hasText || it.Author != fakes.GitHubOtherLogin {
+			t.Errorf("item %d: %+v, want %+v", i, it, w)
+		}
+	}
+}
+
+// Old reviews are looked through in large answers, each with the last review of the one before in it.
+func TestActivityLooksThroughOldReviews(t *testing.T) {
+	r := readActivity(t, github.ProvenRepoActivityList)
+	since := r.now.Add(-time.Hour)
+	pull := r.repo.Write(fakes.GitHubWritePull, 0, since.Add(-24*time.Hour), 10)
+	for range 2000 {
+		r.repo.Write(fakes.GitHubWriteReview, pull, since.Add(-time.Hour), 10)
+	}
+	var ids []int64
+	for range 3 {
+		ids = append(ids, r.repo.Write(fakes.GitHubWriteReview, pull, since.Add(time.Minute), 10))
+	}
+	items, last := r.rest(since, "", 100, nil)
+	for _, id := range ids {
+		if given(items, id) != 1 {
+			t.Errorf("review %d came %d times", id, given(items, id))
+		}
+	}
+	if n := len(r.env.Requests(fakes.HostGitHubAPI)); len(items) != 4 || n > 30 || gapOf(last, longread.GapReviews) != nil {
+		t.Errorf("%d items in %d requests, %+v", len(items), n, last.NotCovered)
+	}
+}
+
+// Reviews before the last one looked at disappear: once, and they are looked through again; each time, and the answer
+// names the pull request.
+func TestActivityReviewsShift(t *testing.T) {
+	for _, always := range []bool{false, true} {
+		r := readActivity(t, github.ProvenRepoActivityList)
+		since := r.now.Add(-time.Hour)
+		pull := r.repo.Write(fakes.GitHubWritePull, 0, since, 10)
+		var ids []int64
+		for range 40 {
+			ids = append(ids, r.repo.Write(fakes.GitHubWriteReview, pull, since, 10))
+		}
+		pages, gone := 0, 0
+		items, last := r.rest(since, "", 5, func() {
+			if pages++; pages == 3 || always && pages > 3 && gone < 5 {
+				r.repo.Remove(ids[gone])
+				gone++
+			}
+		})
+		g := gapOf(last, longread.GapReviews)
+		if signed := g != nil && slices.Equal(g.IDs, []string{strconv.FormatInt(pull, 10)}); signed != always || g != nil && !always {
+			t.Errorf("always %v: the sign is %+v", always, g)
+		}
+		if always {
+			continue
+		}
+		for _, id := range ids[gone:] {
+			if given(items, id) == 0 {
+				t.Errorf("review %d is missing", id)
+			}
+		}
+	}
+}
+
+// More items in one second than one answer holds are gone through by number, which the answer says.
+func TestActivitySaysSameSecond(t *testing.T) {
+	r := readActivity(t, github.ProvenRepoActivityList)
+	at := r.now.Add(-time.Hour)
+	for range 250 {
+		r.repo.Write(fakes.GitHubWriteIssue, 0, at, 10)
+	}
+	r.repo.Write(fakes.GitHubWriteIssue, 0, at.Add(time.Minute), 10)
+	items, last := r.rest(at, "", 100, nil)
+	if g := gapOf(last, longread.GapSameSecond); len(items) != 251 || g == nil || !g.Time.Equal(at) {
+		t.Errorf("%d items, the sign is %+v", len(items), g)
+	}
+}
+
+// A full answer may end in the middle of a second, whose items come in no order of their ids: the rest of them isn't
+// skipped, and needs no sign.
+func TestActivityAnswerEndsWithinASecond(t *testing.T) {
+	r := readActivity(t, github.ProvenRepoActivityList)
+	r.env.GitHub.SetNewestFirst(true)
+	at := r.now.Add(-time.Hour)
+	for range 95 {
+		r.repo.Write(fakes.GitHubWriteIssue, 0, at, 10)
+	}
+	for range 10 {
+		r.repo.Write(fakes.GitHubWriteIssue, 0, at.Add(time.Minute), 10)
+	}
+	items, last := r.rest(at, "", 100, nil)
+	if len(items) != 105 || gapOf(last, longread.GapSameSecond) != nil {
+		t.Errorf("%d items, %+v", len(items), last.NotCovered)
+	}
+}
+
+// An item newer than the tolerance is given, and moves the position past others that GitHub may show late. So the read
+// answers for no later time than when it saw that item, however long it goes on.
+func TestActivityCoversNoMoreThanItSaw(t *testing.T) {
+	r := readActivity(t, github.ProvenRepoActivityList)
+	since := r.now.Add(-time.Hour)
+	for range 2 {
+		r.repo.Write(fakes.GitHubWriteIssue, 0, r.now.Add(-10*time.Second), 10)
+	}
+	first := r.page(since, "", 1)
+	want := r.now.Add(-longread.Tolerance)
+	r.now = r.now.Add(time.Hour)
+	if _, last := r.rest(since, first.Next, 1, nil); len(first.Items) != 1 || !last.CoveredUntil.Equal(want) {
+		t.Errorf("%d items, covered until %s, want %s", len(first.Items), last.CoveredUntil, want)
+	}
+}

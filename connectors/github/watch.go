@@ -56,6 +56,14 @@ const (
 	ItemNotification = "github.notification"
 )
 
+// Item types of reads that no watch kind has.
+const (
+	ItemRepo          = "github.repo"
+	ItemComment       = "github.comment"
+	ItemReviewComment = "github.review_comment"
+	ItemReview        = "github.review"
+)
+
 // changeWindow is how close two of an item's timestamps must be to count as one change: GitHub stamps a creation
 // or a close and the update it causes within a second or two.
 const changeWindow = 5 * time.Second

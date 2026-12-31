@@ -1894,6 +1894,11 @@
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
               },
+              "type_at": {
+                "type": "string",
+                "description": "JSON pointer to an item's own type, relative to an item, for an op whose items are of several types",
+                "pattern": "^(/([^/~]|~[01])+)+$"
+              },
               "list": {
                 "type": "string",
                 "pattern": "^(/([^/~]|~[01])*)*$"

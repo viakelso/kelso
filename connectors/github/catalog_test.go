@@ -22,6 +22,7 @@ func TestCatalog(t *testing.T) {
 		"github.release.asset.get", "github.release.asset.download", "github.file.get", "github.file.download",
 		"github.issue.sub_issue.list", "github.issue.parent.get", // sub-issues (1.9.0)
 		"github.pull.closing_issue.list", // links between items (1.11.0)
+		"github.repo.activity.list",      // a long read (1.21.0)
 	}
 	type w struct {
 		risk        int
@@ -111,6 +112,8 @@ func TestCatalog(t *testing.T) {
 		"github.pull.list":         {"github.pull.get"},
 		"github.notification.list": {"github.issue.get", "github.pull.get"},
 		"github.search.issues":     {"github.issue.get"},
+		"github.repo.activity.list": {"github.issue.list", "github.pull.list", "github.issue.comment.list",
+			"github.pull.review.list"},
 	}
 	// Reads of other issues.
 	for _, id := range []string{

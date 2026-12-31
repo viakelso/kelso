@@ -2,8 +2,8 @@
 
 > **State:** proposed ([ADR-0064](../adr/0064-long-reads.md)). The [shared shape](#another-connector) is built, with its
 > conformance test, and so are the [half of a rate group](#budget) for background work, also shared by the connections
-> that share a limit, and [one approval for a whole read](#one-approval-for-a-whole-read). No operation uses them yet, and
-> the rest isn't built.
+> that share a limit, and [one approval for a whole read](#one-approval-for-a-whole-read). The first operation that uses
+> them is `github.repo.activity.list`. The rest isn't built.
 
 An agent, a person at the command line or an app often needs what was written in a channel or a repository since a
 time: to catch up, to write a summary, or to begin with some history before it watches. Today that takes many
@@ -80,9 +80,10 @@ before. Slack also takes [`threads_from`](#replies-to-older-threads). There is n
 |---|---|
 | `type`, `id`, `version` | the item's identity and state, the same as in a [watch event](23-events-and-watches.md#item-versions) for it, where there is one |
 | `kind` | `message`, `reply`, `issue`, `pull`, `comment`, `review_comment` or `review` |
-| `parent` | the message, issue or pull request it belongs to |
+| `parent` | the message or pull request it belongs to: of a reply and a review |
+| `number` | GitHub: the number of the issue or pull request itself, or of the one that a comment or a review belongs to. GitHub's lists of comments name only that number, no id, so a comment has no `parent` |
 | `at`, `changed_at` | when it was written; when it last changed, if the service says |
-| `author`, `title`, `text`, `state`, `url` | as in the service's other operations |
+| `author`, `author_association`, `title`, `text`, `state`, `url` | as in the service's other operations |
 | `continues` | the item whose replies or reviews go on in the next page |
 | `next` | there is more of this read |
 | `resume`, `covered_until` | only on the last page: where the next read starts, and the time up to which this one gives what the service showed |
@@ -97,7 +98,12 @@ it is lost, or its key has been retired, a new read with `since` set to the last
 
 - **Slack:** first the new replies to [older threads](#replies-to-older-threads), by the time of the thread. Then every
   message since `since` by time, each followed by its replies by time.
-- **GitHub:** by the time of the last change, then by kind and id. A pull request is followed by its reviews.
+- **GitHub:** by the time of the last change, then by list (issues with pull requests, comments, review comments) and
+  id. A pull request is followed by its reviews. Where one second holds more than one answer, its items come in GitHub's
+  order.
+
+A pull request is an item of the type `github.issue` here, with the kind `pull`: GitHub's list has only its id as an
+issue. An event of `github.pull.changed` names the same one by its `number`.
 
 A reader that wants one stream by time sorts by `at`. The operation doesn't, because a thread's last reply can be
 written a year after its first message.
@@ -113,13 +119,15 @@ So a deletion can't shift the rest, and a read can go on after a week.
   read. `covered_until` is fixed when the read starts, two minutes before the gateway's clock. What is newer comes with
   the next read.
 - **GitHub** has three lists for a whole repository that can be sorted by last change: issues with pull requests,
-  comments, and review comments. The operation reads them side by side and gives out items up to the time that all three
-  have reached. For more it asks again **from one second before the last time read**, not for the second page: an item
-  changed meanwhile moves to the end, and with page numbers another would slip past unseen. Only when these two seconds
-  hold more items than one answer does it need page numbers, and then it says `same_second`.
+  comments, and review comments. The operation reads them side by side, each with a position of its own, and gives out
+  items up to the time that all three have reached. For more it asks again **from one second before the last time
+  read**, not for the second page: an item changed meanwhile moves to the end, and with page numbers another would slip
+  past unseen. Only when these two seconds hold more items than one answer does it need page numbers, and then it says
+  `same_second`.
 - **GitHub reads to the end,** also what changes meanwhile. A fixed end would lose something: a pull request changed
   after that end leaves the stretch, and its earlier reviews with it. `covered_until` is two minutes before the last
-  look at the list that was finished first.
+  look at the list that was finished first. If the read gives an item newer than that, it covers no more than it did
+  when it saw the item: others of the same time may still have been missing in the list.
 
 **The two minutes are a tolerance, not a proof.** They allow for a slow message and for clocks that differ a little. No
 service says how late it may show an item. A client that needs more certainty reads again with an earlier `since`.
@@ -157,8 +165,10 @@ have to be looked through too, and a review that disappears would shift the rest
 
 So every answer moves the position on, except the one that sends it back, once for each time the pull request is read.
 What the condition can't show, the pull request's time of change should: a review that appears changes it, and the pull
-request comes again. That and a lasting order of the list are [to be checked](#to-check-first), not documented. If
-either isn't so, `not_covered: reviews` is on every answer with reviews.
+request comes again. That and a lasting order of the list are [to be checked](#to-check-first), not documented. **Until
+they are, both count as not so,** and `not_covered: reviews` is on every answer, without a pull request. It is there
+also without a review in sight: a review that doesn't move its pull request's time leaves the pull request out of the
+read.
 
 ### Replies to older threads
 
@@ -222,8 +232,8 @@ doesn't make a read incomplete.
 | Slack: edits of messages written before `since`, or made after their page was read | `not_covered: edits` |
 | What the operation doesn't read at all. Slack: files, canvases, reactions. GitHub: commits and their comments, discussions, releases, files | `not_covered: other_content`, with the `kinds` |
 | GitHub: changes to earlier reviews | `not_covered: review_changes` |
-| GitHub: a pull request whose reviews [shifted twice](#going-through-a-pull-requests-reviews) while they were read | `not_covered: reviews`, with the pull request |
-| GitHub: any answer with reviews, if their list has no lasting order or a review doesn't change the pull request's time ([to be checked](#to-check-first)) | `not_covered: reviews`, without a pull request |
+| GitHub: a pull request whose reviews [shifted twice](#going-through-a-pull-requests-reviews) while they were read | `not_covered: reviews`, with the pull request, unless the next row applies |
+| GitHub: every answer, until it is [checked](#to-check-first) that the list of reviews has a lasting order and that a review changes its pull request's time | `not_covered: reviews`, without a pull request |
 | GitHub: more changes around one second than one answer holds | `not_covered: same_second`, with the time |
 | An item too large to read | `incomplete: withheld` and `not_covered: too_large`, with the time of the item before it |
 | Slack: a retention rule | `not_covered: retention`, with the days where Slack names the channel's own rule. Slack doesn't say that messages have expired |
@@ -239,7 +249,9 @@ is never an empty page. GitHub answers the same for a repository that is gone an
 - **A long read covers the reads whose content it returns.** For Slack these are `slack.message.list` and
   `slack.thread.get`; for GitHub the lists of issues, pull requests, comments and reviews. A rule that forbids one of
   them forbids the long read, one that asks makes it ask, and a long read can be forbidden alone. It names the same
-  targets as they do, so a rule for one channel or repository holds too.
+  targets as they do, so a rule for one channel or repository holds too. A raw request on one of its routes may be a
+  part of it, so a rule that forbids the long read or a read it covers [holds for that request as
+  well](07-policy-model.md#covered-ops).
 - **This is a condition of the first operation that can be called.** Its tests set each covered read to `deny` and to
   `ask` while the long read itself is allowed, over the API and MCP, and check that no request is sent and nothing of
   the content comes out, under `ask` until a person has approved.
@@ -553,8 +565,9 @@ between any two requests, and the test checks that:
 
 ## To check first
 
-The documentation doesn't settle these. Each is checked against the real service, with test accounts, before the
-connector is written:
+The documentation doesn't settle these. Each is checked against the real service, with test accounts. Slack's come
+before its operation is written. GitHub's operation takes the answer to be no until its check, and says so in every
+answer.
 
 | Question | If the answer is no |
 |---|---|
@@ -563,12 +576,23 @@ connector is written:
 | GitHub: are reviews listed in one lasting order, a late sent one included? | the condition for going on is worth less: `not_covered: reviews` on every answer with reviews |
 | Slack: does the sign-in or the check of a token name its app? | connections of one Slack workspace share one budget, and an owner's statement holds for one credential alone |
 
+**What takes `reviews` off GitHub's answers:** the check shows both of these, for a review with a text and for one
+without:
+
+1. A review that is submitted, edited or dismissed moves `updated_at` of its pull request in the list of issues, to that
+   time or a later one.
+2. The list of a pull request's reviews keeps its order: a review submitted late, from a draft begun before others, stands
+   behind all that were listed before it, and an edited or dismissed one stays in its place.
+
+If only one holds, the sign stays. Without it, `reviews` is left for a pull request whose reviews shifted twice, and names
+it.
+
 ## Order of work
 
 1. The shared shape, the position, the bounds of a page and the conformance test.
 2. The budget share, with the key that all users of a limit share.
 3. One approval for a whole read.
-4. GitHub. Conditions: 1 to 3, and [rules on the covered reads hold](#rules-filters-taint-and-approvals), with their
+4. GitHub (built). Conditions: 1 to 3, and [rules on the covered reads hold](#rules-filters-taint-and-approvals), with their
    tests.
 5. Links, `--all` and `covering_since`.
 6. [Possible and permitted](#possible-and-permitted), with the limit for ordinary reads and raw requests, and the

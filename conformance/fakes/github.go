@@ -39,6 +39,10 @@ type GitHub struct {
 	requests int
 	// issuePage caps the issue list's pages (SetIssuePage); 0 is GitHub's 100.
 	issuePage int
+	// sinceExclusive (SetSinceExclusive, github_activity.go) leaves out of a list's since the items of that second.
+	sinceExclusive bool
+	// newestFirst (SetNewestFirst, github_activity.go) turns the order of a repository's items of one second around.
+	newestFirst bool
 	// permissionStatus fails the collaborator permission endpoint (FailGitHubPermission); permissionLookups counts
 	// its requests (github_permissions.go).
 	permissionStatus, permissionLookups int
@@ -180,6 +184,8 @@ type ghRepoState struct {
 	closes map[int][]ghIssueKey
 	// milestones are the repository's milestones by number (an issue update's milestone must name one).
 	milestones map[int]GHMilestone
+	// reviewComments are the comments on the code of its pull requests (github_activity.go).
+	reviewComments []GHReviewComment
 }
 
 func newGitHub(t *Tokens) *GitHub {
@@ -191,6 +197,7 @@ func newGitHub(t *Tokens) *GitHub {
 	loadGitHubSubIssueFixtures(g)
 	loadGitHubLinkFixtures(g)
 	loadGitHubPermissionFixtures(g)
+	loadGitHubReviewCommentFixtures(g)
 	return g
 }
 
@@ -269,6 +276,8 @@ func (g *GitHub) handler() http.Handler {
 	mux.HandleFunc("PATCH /repos/{owner}/{repo}/issues/{number}", g.auth(g.repo(g.updateIssue)))
 	mux.HandleFunc("GET /repos/{owner}/{repo}/issues/{number}/sub_issues", g.auth(g.repo(g.listSubIssues)))
 	mux.HandleFunc("GET /repos/{owner}/{repo}/issues/{number}/parent", g.auth(g.repo(g.getParentIssue)))
+	mux.HandleFunc("GET /repos/{owner}/{repo}/issues/comments", g.auth(g.repo(g.listRepoComments)))
+	mux.HandleFunc("GET /repos/{owner}/{repo}/pulls/comments", g.auth(g.repo(g.listRepoReviewComments)))
 	mux.HandleFunc("GET /repos/{owner}/{repo}/issues/{number}/comments", g.auth(g.repo(g.listComments)))
 	mux.HandleFunc("POST /repos/{owner}/{repo}/issues/{number}/comments", g.auth(g.repo(g.createComment)))
 	mux.HandleFunc("GET /repos/{owner}/{repo}/pulls", g.auth(g.repo(g.listPulls)))
@@ -439,20 +448,18 @@ func (g *GitHub) listIssues(c *ghCall) {
 	if state == "" {
 		state = "open"
 	}
-	var since time.Time
-	if s := q.Get("since"); s != "" {
-		t, err := time.Parse(time.RFC3339, s)
-		if err != nil {
-			ghError(c.w, http.StatusUnprocessableEntity, "Validation Failed")
-			return
-		}
-		since = t
+	since, ok := ghSince(c)
+	if !ok {
+		return
 	}
 	out := []GHIssue{}
 	for _, is := range c.repo.issues {
-		if (state == "all" || is.State == state) && !ghTime(is.UpdatedAt).Before(since) {
+		if (state == "all" || is.State == state) && g.changedSince(is.UpdatedAt, since) {
 			out = append(out, *is)
 		}
+	}
+	if g.newestFirst {
+		slices.Reverse(out)
 	}
 	if !ghSort(c, out, func(is GHIssue) string { return is.CreatedAt }, func(is GHIssue) string { return is.UpdatedAt }) {
 		return
