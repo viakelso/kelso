@@ -558,6 +558,7 @@ func TestFolderThatHangs(t *testing.T) {
 				t.Error("the folder is given away with an operation under way")
 			}
 			release()
+			j.patience = time.Minute // a start that gave up would leave its file, and the same session starts only once
 			for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 				if s, err := j.Start("brs_d"); err == nil {
 					_ = s.Close()
@@ -598,6 +599,7 @@ func TestShareOfAFileThatHangs(t *testing.T) {
 		t.Errorf("the next start: %v", err)
 	}
 	release()
+	j.patience = time.Minute // a start that gave up would leave its file, and the same session starts only once
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		if _, err := j.Start("brs_b"); err == nil {
 			break
