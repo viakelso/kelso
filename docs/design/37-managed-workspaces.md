@@ -6,8 +6,7 @@
 > but nothing opens such a store yet. The gateway keeps the [managing apps](#the-ceiling-and-the-stop) with their
 > ceiling, [keys](#keys) and stop, and which workspace each runs. It makes the [live check](#the-ceiling-and-the-stop)
 > at every request, token and background job of a managed workspace and before each grant, and holds every decision to
-> the [ceiling](#policy-within-the-ceiling). The hourly limits aren't counted yet, and an approval from before a
-> narrower ceiling can't run, but stays listed until it expires. Nothing can make a workspace managed yet. The rest
+> the [ceiling](#policy-within-the-ceiling). The hourly limits aren't counted yet. Nothing can make a workspace managed yet. The rest
 > needs the runtime part of several workspaces per gateway, slice W2a of
 > [29](29-workspaces-and-teams.md#what-is-built), which isn't built either.
 >
@@ -144,6 +143,12 @@ again after the start: the stop is the operator's emergency brake, not the retir
 
 Suspending and resuming a workspace has such a number too, and so has every change that takes something out of the ceiling.
 A late clean-up touches only what is older than the number it was written for.
+
+An approval from before the latest stop or the latest narrowing of the ceiling can't run any more, given or not. Within
+about a minute, also while the app is still stopped, kelso cancels it: its state is `cancelled`, the app gets
+`approval.cancelled` as for any other, and the audit log says why. If somebody tries to run an approved one first, it
+ends as `failed` with the code `stopped_since` or `ceiling_narrowed_since`. Nothing was sent in either case. With tens of
+thousands of workspaces of one app the tidying up can take several minutes; what is refused doesn't wait for it.
 
 ### Background work while suspended
 

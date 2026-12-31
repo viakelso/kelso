@@ -158,6 +158,8 @@ type Querier interface {
 	// Locks the account's row for the transaction: removals of its passkeys run one at a time, so two at once can't
 	// take the last one.
 	LockAccount(ctx context.Context, id string) (string, error)
+	// When each managed workspace and its app were last changed.
+	ManagedChanges(ctx context.Context) ([]ManagedChangesRow, error)
 	// A managed workspace is in deletion as its record says. An app's own deletion becomes the operator's when they order it too,
 	// never the other way round: only the operator then restores it. What the row says of an earlier deletion counts for nothing.
 	ManagedDeleting(ctx context.Context, workspaceID string, generation int64) (int64, error)

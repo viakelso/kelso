@@ -118,6 +118,39 @@ func (q *Queries) GetManagedStanding(ctx context.Context, workspaceID string) (G
 	return i, err
 }
 
+const managedChanges = `-- name: ManagedChanges :many
+SELECT w.workspace_id, w.changed_at AS workspace_changed, a.changed_at AS app_changed
+FROM managed_workspaces w JOIN managing_apps a ON a.id = w.app_id
+WHERE w.state <> 'deleted'
+`
+
+type ManagedChangesRow struct {
+	WorkspaceID      string
+	WorkspaceChanged time.Time
+	AppChanged       time.Time
+}
+
+// When each managed workspace and its app were last changed.
+func (q *Queries) ManagedChanges(ctx context.Context) ([]ManagedChangesRow, error) {
+	rows, err := q.db.Query(ctx, managedChanges)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ManagedChangesRow{}
+	for rows.Next() {
+		var i ManagedChangesRow
+		if err := rows.Scan(&i.WorkspaceID, &i.WorkspaceChanged, &i.AppChanged); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const managedWorkspacesOf = `-- name: ManagedWorkspacesOf :many
 SELECT workspace_id FROM managed_workspaces
 WHERE app_id = $1 AND state <> 'deleted' AND workspace_id > $2 ORDER BY workspace_id LIMIT $3

@@ -65,6 +65,10 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 			return g.nextDue(ctx, wsp, due)
 		}}
 	}
+	finding := func(j jobs.Job, find func(context.Context, []core.WorkspaceID) ([]core.WorkspaceID, error)) jobs.Job {
+		j.Find, j.FindEvery = find, searchEvery
+		return j
+	}
 	remote := func(j jobs.Job) jobs.Job { j.Limit, j.Timeout = 4, slow; return j }
 	var ensured sync.Map // the workspaces whose keys were completed since the start
 	var pruned sync.Map  // by workspace, the cut-off its log was last pruned to: searching it again would find nothing
@@ -100,8 +104,13 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 				}
 				return calls, errors.Join(err, aerr)
 			}},
-		local("approvals", sweep, dues{"approvals.expires_at": 0, "confirm_challenges.expires_at": approvals.ChallengeGrace},
+		finding(local("approvals", sweep, dues{"approvals.expires_at": 0, "confirm_challenges.expires_at": approvals.ChallengeGrace},
 			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.approve.Sweep(ctx, wsp); return err }),
+			// A stop, a suspension or another ceiling is written on the identity side and wakes nobody. Found here it counts as
+			// something that happened in the workspace, so the watches have their round too.
+			func(ctx context.Context, all []core.WorkspaceID) ([]core.WorkspaceID, error) {
+				return g.live.Changed(ctx, all)
+			}),
 		{Name: eventsJob, Active: true, Delay: sweep, Limit: 1, Timeout: slow,
 			Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
 				if _, err := g.events.Sweep(ctx, wsp); err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/apitest"
+	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
@@ -307,6 +309,60 @@ func TestAStopEndsWhatIsInHand(t *testing.T) {
 		!strings.Contains(string(a.body), `"code":"ceiling_denied"`) || !strings.Contains(string(a.body), core.ScopeEventsRead) {
 		t.Errorf("a read outside the lowered ceiling: %d %s", a.code, a.body)
 	}
+}
+
+// A stop and a lower ceiling are found by a gateway that nobody tells, once each, and the round cancels the approvals asked
+// for before.
+func TestAStopIsFoundAndCancelsApprovals(t *testing.T) {
+	home, other, _ := newSides(t)
+	reg, app := other.manage()
+	wsp, fix := other.cfg.Workspace, team.New(t, home.db)
+	all := home.backgroundJobs(home.audit)
+	job := all[slices.IndexFunc(all, func(j jobs.Job) bool { return j.Name == "approvals" })]
+	found := func(want bool) {
+		t.Helper()
+		got, err := job.Find(t.Context(), []core.WorkspaceID{home.cfg.Workspace, wsp})
+		if err != nil || len(got) > 1 || slices.Contains(got, wsp) != want {
+			t.Fatalf("found %v, %v; want the workspace: %v", got, err, want)
+		}
+	}
+	round := func(open int) {
+		t.Helper()
+		if _, err := job.Run(t.Context(), wsp); err != nil {
+			t.Fatal(err)
+		}
+		if n := fix.Count(`SELECT count(*) FROM approvals WHERE workspace_id = $1 AND status = 'pending'`, string(wsp)); n != open {
+			t.Fatalf("%d approvals wait, want %d", n, open)
+		}
+	}
+	ask := func() {
+		st := home.live.Standing(t.Context(), wsp)
+		fix.Exec(fmt.Sprintf(`INSERT INTO approvals (workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, op, tier, dh,
+			summary, policy_version, approvers, expires_at, managed_epoch, managed_narrowings) VALUES ('%s', '%s', 'call_a', '%s', '%[3]s', '{%[3]s}', '\x00', 'fam_a',
+			'kelso.policy.activate@1', 'op', '\x00', 's', '\x00', '{}', now() + interval '1 hour', %d, %d)`,
+			wsp, ids.New(ids.PrefixApproval), other.ownerID, st.Epoch, st.Narrowings))
+	}
+	found(true) // managed since the gateway started
+	found(false)
+	ask()
+	round(1)
+	if _, err := reg.Stop(t.Context(), app.ID); err != nil {
+		t.Fatal(err)
+	}
+	found(true)
+	round(0)
+	if _, err := reg.Start(t.Context(), app.ID); err != nil {
+		t.Fatal(err)
+	}
+	found(true)
+	ask()
+	round(1)
+	if _, err := reg.SetCeiling(t.Context(), app.ID, func(c *managed.Ceiling) { c.Loosest.Write = core.OutcomeDeny }); err != nil {
+		t.Fatal(err)
+	}
+	found(true)
+	round(0)
+	found(false)
 }
 
 // A person removed from a managed workspace is told so with the history the answer was read from: only then may the app

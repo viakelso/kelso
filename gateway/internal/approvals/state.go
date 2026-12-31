@@ -7,7 +7,7 @@ import "viakelso.com/kelso/gateway/internal/core"
 // happen.
 var transitions = map[core.ApprovalStatus][]core.ApprovalStatus{
 	core.ApprovalPending:   {core.ApprovalApproved, core.ApprovalDenied, core.ApprovalExpired, core.ApprovalCancelled},
-	core.ApprovalApproved:  {core.ApprovalExecuting, core.ApprovalFailed, core.ApprovalExpired},
+	core.ApprovalApproved:  {core.ApprovalExecuting, core.ApprovalFailed, core.ApprovalExpired, core.ApprovalCancelled},
 	core.ApprovalExecuting: {core.ApprovalExecuted, core.ApprovalFailed, core.ApprovalUnknown},
 }
 

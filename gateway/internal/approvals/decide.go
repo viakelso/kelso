@@ -469,6 +469,11 @@ func (s *Service) WithdrawAll(ctx context.Context, wsp core.WorkspaceID, ids []s
 // app is the app that cancelled through its own token or an agent it minted (by is then its user or agent), so the
 // audit entry and the event name it.
 func (s *Service) cancel(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, by string, app core.AppID, reason string) error {
+	return s.cancelIn(ctx, wsp, id, by, app, "cancelled", reason, core.ApprovalPending)
+}
+
+// cancelIn is cancel for an approval in one of the statuses in, with the code its result says.
+func (s *Service) cancelIn(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, by string, app core.AppID, code, reason string, in ...core.ApprovalStatus) error {
 	reason = truncate(reason, MaxReasonBytes)
 	now := s.now()
 	var aud core.Audience
@@ -484,10 +489,10 @@ func (s *Service) cancel(ctx context.Context, wsp core.WorkspaceID, id core.Appr
 		if err != nil {
 			return internal("decode", err)
 		}
-		if rec.status() != core.ApprovalPending || rec.due(now) {
+		if !slices.Contains(in, rec.status()) || rec.due(now) {
 			return kelso.New(problem.ApprovalClosed, string(rec.status()))
 		}
-		if err := s.end(ctx, q, rec, core.ApprovalCancelled, "cancelled", reason, now); err != nil {
+		if err := s.end(ctx, q, rec, core.ApprovalCancelled, code, reason, now); err != nil {
 			return err
 		}
 		aud = rec.audience()

@@ -631,6 +631,9 @@ of keys, the index of memberships, and the removal of whatever has ended.
   workspace gets no other round of it until it returns or the gateway is restarted. It is logged as
   `background work doesn't stop` and counts as failing. Each failure is logged as `background work failed` with the
   job, the workspace and the number of failures in a row, and its end as `background work runs again`.
+- **A managed workspace** ([37](37-managed-workspaces.md#the-ceiling-and-the-stop)) is stopped, suspended or given another
+  ceiling outside itself, by the host or the product. Each gateway asks every 15 s, with one query for all of them, which
+  were changed so, and takes that as something that happened there.
 - **Several gateways on one database** each run the jobs. A job takes a lock of the database for what it changes, so
   nothing is done twice; for the audit log that is the lock on the log's head row. Most jobs change a row only from the
   state they read, a notification takes a lease of its user, a kept item is claimed before it is renewed, and a source is
