@@ -144,6 +144,7 @@ func newCSWorld(t *testing.T, more ...func(*csWorld, *httpapi.Config)) *csWorld 
 	c.world = newWorld(t, func(cfg *httpapi.Config) {
 		cfg.Workspace, cfg.ChangeSets, cfg.Permissions, cfg.Clock = res.WorkspaceID, svc, c.perms, clock
 		c.vias = &viaStore{PolicyStore: cfg.PolicyStore.(*fakes.PolicyStore)}
+		c.vias.Tx = st.WithWorkspace // the setup mode reads from its log what it activated
 		cfg.PolicyStore = c.vias
 		cfg.ChangeSetAgentName = func(context.Context, core.WorkspaceID, core.PrincipalID) string { return "setup-agent" }
 		for _, f := range more {
@@ -1227,7 +1228,7 @@ func TestChangeSetProposeDiffTimeout(t *testing.T) {
 	c.activate("rules: []")
 	r := c.propose(c.agentP(c.agent), item("POST", "/v1/admin/policies", map[string]any{"source": "rules: []\nmore: true"}))
 	wantProblem(t, r, http.StatusServiceUnavailable, problem.Transient)
-	if !strings.Contains(string(r.body), "item 0 (POST /v1/admin/policies): working out its diff took longer than 1ns") ||
+	if !strings.Contains(string(r.body), "item 1 (POST /v1/admin/policies): working out its diff took longer than 1ns") ||
 		r.h.Get("Retry-After") == "" {
 		t.Fatalf("refusal: %v %s", r.h, r.body)
 	}

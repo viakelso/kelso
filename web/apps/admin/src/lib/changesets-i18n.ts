@@ -75,10 +75,11 @@ const en = {
   undo: "Undo all",
   undoSome: "Undo",
   undoTitle: "Undo these changes?",
-  undoBody: "Connections they renamed get their names back, the policy goes back to the version before them (to the default settings, if there was none), connections they created are disabled and join tokens they made stop working. Changes marked \"undo by hand\" stay as they are.",
+  undoBody: "Connections they renamed get their names back, connections they created are disabled and join tokens they made stop working. If they changed the policy, it goes back to the version before them (to the default settings, if there was none). Changes marked \"undo by hand\" stay as they are.",
   undoWithPasskey: "Undo with passkey",
-  othersTitle: "Others changed the policy while setup mode was on",
+  othersTitle: "The policy was also changed outside setup mode",
   othersBody: "Undo all goes back to the policy from before setup mode, so it would undo these changes too:",
+  you: "You",
   othersChange: (version: number, at: string) => `policy version ${version}, ${at}`,
   othersDiff: (version: number) => `What policy version ${version} changed`,
   undoOthers: "Undo these too, with passkey",
@@ -147,7 +148,7 @@ type ChangeSet = Schemas["ChangeSet"];
 /** stepUpChange is what the passkey dialog shows for confirming or undoing a set: kelso's own words in its title, the
  * agent's title only as a line labelled as the agent's words, then the gateway's summary and each change's, with each
  * line a policy or activation item adds or removes (the touch is bound to them, through the set's digest). */
-export function stepUpChange(t: ChangeSetsText, s: ChangeSet, action: "confirm" | "undo"): { title: string; lines: { label: string; value: string; code?: boolean }[] } {
+export function stepUpChange(t: ChangeSetsText, s: ChangeSet, action: "confirm" | "undo", me?: string): { title: string; lines: { label: string; value: string; code?: boolean }[] } {
   const who = s.proposed_by.name || s.proposed_by.principal;
   const titleLine = s.kind === "proposal" ? { label: t.stepUp.agentTitle(who), value: s.title } : { label: t.stepUp.set, value: s.title };
   return {
@@ -155,7 +156,7 @@ export function stepUpChange(t: ChangeSetsText, s: ChangeSet, action: "confirm" 
     lines: [
       titleLine,
       { label: t.stepUp.summary, value: s.summary },
-      ...(action === "undo" ? (s.policy_changes_by_others ?? []).map((c) => ({ label: t.stepUp.undoOthers, value: `${c.name || c.by}: ${t.othersChange(c.version, c.at)}` })) : []),
+      ...(action === "undo" ? (s.policy_changes_by_others ?? []).map((c) => ({ label: t.stepUp.undoOthers, value: `${c.by === me ? t.you : c.name || c.by}: ${t.othersChange(c.version, c.at)}` })) : []),
       ...s.items.flatMap((it) => [
         { label: t.stepUp.change(it.index + 1), value: it.diff.summary },
         ...(it.diff.lines ?? []).filter((l) => l.op !== " ").map((l) => ({ label: l.op === "+" ? t.stepUp.added(it.index + 1) : t.stepUp.removed(it.index + 1), value: l.text, code: true })),

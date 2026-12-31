@@ -2523,9 +2523,10 @@ paths:
         policy goes back to the version active before the set (change_set_stale when someone changed it since).
         Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
         stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-        recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-        changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-        (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+        recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+        policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+        refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+        refused in any case when such a change wasn't recorded.
       x-kelso-stability: beta
       x-kelso-step-up:
         summary: "Undo change set {id}"
@@ -9181,7 +9182,7 @@ components:
       type: object
       required: [index, method, path, route, kind, diff, status, undo]
       properties:
-        index: { type: integer }
+        index: { type: integer, description: "From 0. The page, the command line and the messages count from 1." }
         method: { type: string }
         path: { type: string }
         route: { type: string, description: The route template the path matched. }
@@ -9265,8 +9266,8 @@ components:
         policy_changes_by_others:
           type: array
           description: >-
-            Policy versions that others made active while the setup mode was open and that its undo would undo too, in
-            their order; absent without any.
+            Policy versions made active outside the setup mode while it was open, by others or by the person directly,
+            that its undo would undo too, in their order; absent without any.
           items: { $ref: "#/components/schemas/ChangeSetPolicyChange" }
     ChangeSetPolicyChange:
       type: object

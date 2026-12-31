@@ -5470,7 +5470,7 @@ type ChangeSet struct {
 	// Notes The proposer's words.
 	Notes *string `json:"notes,omitempty"`
 
-	// PolicyChangesByOthers Policy versions that others made active while the setup mode was open and that its undo would undo too, in their order; absent without any.
+	// PolicyChangesByOthers Policy versions made active outside the setup mode while it was open, by others or by the person directly, that its undo would undo too, in their order; absent without any.
 	PolicyChangesByOthers *[]ChangeSetPolicyChange `json:"policy_changes_by_others,omitempty"`
 	ProposedBy            ChangeSetActor           `json:"proposed_by"`
 	SetupMode             *string                  `json:"setup_mode,omitempty"`
@@ -5559,8 +5559,10 @@ type ChangeSetItem struct {
 	Body *map[string]any `json:"body,omitempty"`
 
 	// Diff The gateway's own rendering of what the item changes, never the proposer's text.
-	Diff  ChangeSetDiff `json:"diff"`
-	Index int           `json:"index"`
+	Diff ChangeSetDiff `json:"diff"`
+
+	// Index From 0. The page, the command line and the messages count from 1.
+	Index int `json:"index"`
 
 	// Kind What the item changes, for the diff.
 	Kind   ChangeSetItemKind `json:"kind"`

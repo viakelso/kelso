@@ -199,9 +199,9 @@ export class ChangeSetWorld {
       items: [{ index: 0, method: "PUT", path: "/v1/admin/permissions", route: "PUT /v1/admin/permissions", kind: "permissions", status: "applied", undo: "policy", diff: { summary: "Permission settings: Write: Ask → Allowed" } }],
       policy_changes_by_others: [
         { version: 6, previous_version: 5, by: "usr_annannannannannannannannan", name: "Ann", at: iso(now - 7000e3), lines: [{ op: " ", text: "permissions:" }, { op: "-", text: "  outward: allow" }, { op: "+", text: "  outward: ask" }] },
+        { version: 7, previous_version: 6, by: user, name: "Owner", at: iso(now - 6900e3) },
       ],
     });
-    void user;
   }
 }
 
@@ -272,7 +272,7 @@ export function changeSetRoutes(cs: ChangeSetWorld, route: Route, agents: () => 
   route("POST", "/v1/admin/change-sets/{id}/undo", { stepUp: true }, (c) => {
     const v = get(c.params.id);
     if (v.status !== "applied" && v.status !== "failed" && v.status !== "ended") throw new MockError(409, "conflict", "nothing to undo");
-    if (v.policy_changes_by_others?.length && !(c.body as S["ChangeSetUndo"] | undefined)?.undo_others) throw new MockError(409, "change_set_stale", "nothing was undone: others changed the policy during the setup mode");
+    if (v.policy_changes_by_others?.length && !(c.body as S["ChangeSetUndo"] | undefined)?.undo_others) throw new MockError(409, "change_set_stale", "nothing was undone: the policy was also changed outside setup mode, and the undo goes back to the policy from before it");
     for (const it of v.items) if (it.status === "applied" && it.undo !== "manual") it.status = "undone";
     // As the gateway: undone only when nothing is still applied, pending or unfinished (left to undo by hand).
     if (v.items.every((it) => it.status !== "applied" && it.status !== "pending" && it.problem_detail !== unfinishedLog)) v.status = "undone";

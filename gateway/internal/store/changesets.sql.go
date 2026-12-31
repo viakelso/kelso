@@ -631,7 +631,8 @@ UPDATE change_sets s SET policy_log = s.policy_log || jsonb_build_array(jsonb_bu
   'name', coalesce((SELECT coalesce(nullif(u.display_name, ''), u.handle) FROM users u
     WHERE u.workspace_id = s.workspace_id AND u.id = $3::text), ''),
   'at', $4::timestamptz, 'own', s.setup_mode_id = $5::text))
-WHERE s.workspace_id = $6 AND s.kind = 'setup_mode' AND s.status = 'open'
+WHERE s.workspace_id = $6 AND s.kind = 'setup_mode'
+  AND (s.status = 'open' OR s.setup_mode_id = $5::text)
 `
 
 type SetupModeLogPolicyParams struct {
@@ -643,8 +644,8 @@ type SetupModeLogPolicyParams struct {
 	WorkspaceID string
 }
 
-// Logs that a policy version became active in the set of the open setup mode, if there is one. @mode is the mode the
-// activation runs in, ” for none.
+// Logs that a policy version became active in the set of the open setup mode, if there is one, and in that of @mode, the
+// mode the activation runs in (” for none): a change of the mode may still be running when the mode ends.
 func (q *Queries) SetupModeLogPolicy(ctx context.Context, arg SetupModeLogPolicyParams) error {
 	_, err := q.db.Exec(ctx, setupModeLogPolicy,
 		arg.Version,

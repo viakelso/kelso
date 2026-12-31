@@ -130,7 +130,7 @@ function SetList({ heading, sets, t, lang }: { heading: string; sets: ChangeSet[
 
 /** ChangeSetDetail is the review page of one set. */
 export function ChangeSetDetail({ id }: { id: string }) {
-  const { api } = useSession();
+  const { api, me } = useSession();
   const { navigate } = useRouter();
   const stepUp = useStepUp();
   const lang = useMemo(() => pageLang(), []);
@@ -166,7 +166,7 @@ export function ChangeSetDetail({ id }: { id: string }) {
   const others = v?.policy_changes_by_others ?? [];
   const undo = useAction(async () => {
     if (!v) return;
-    const out = await api.undoChangeSet(v.id, stepUp(stepUpChange(t, v, "undo")), { undoOthers: others.length > 0 });
+    const out = await api.undoChangeSet(v.id, stepUp(stepUpChange(t, v, "undo", me?.principal)), { undoOthers: others.length > 0 });
     setUndoing(false);
     // The gateway shows the set undone only when nothing is left: a change still applied, or one whose log was never
     // finished, stays for the person.
@@ -361,7 +361,7 @@ export function ChangeSetDetail({ id }: { id: string }) {
                 {others.map((c, i) => (
                   <li key={i} className="flex flex-col gap-1">
                     <span>
-                      <PlainText text={c.name || c.by} max={64} />: {t.othersChange(c.version, when(c.at))}
+                      <PlainText text={c.by === me?.principal ? t.you : c.name || c.by} max={64} />: {t.othersChange(c.version, when(c.at))}
                     </span>
                     {c.lines?.length ? <DiffLines lines={c.lines.filter((l) => l.op !== " ")} label={t.othersDiff(c.version)} /> : null}
                   </li>

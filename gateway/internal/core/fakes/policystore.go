@@ -41,7 +41,7 @@ type PolicyStore struct {
 	CoverageAsked []string
 	// RenameRefused, when set, is RenameConnection's error before anything runs; RenameFailAfter fails its
 	// transaction after the caller's part ran; Renamed lists the renames ("from->to"). Tx runs RenameConnection's
-	// transaction (store.WithWorkspace).
+	// transaction (store.WithWorkspace) and, when set, logs each Activate for the setup mode, as the real store does.
 	RenameRefused   error
 	RenameFailAfter error
 	Renamed         []string
@@ -141,7 +141,7 @@ func (s *PolicyStore) Get(_ context.Context, wsp core.WorkspaceID, version int) 
 }
 
 // Activate implements core.PolicyStore.
-func (s *PolicyStore) Activate(ctx context.Context, wsp core.WorkspaceID, version int, _ core.PrincipalID, ifMatch string, stepUp bool) (core.PolicyVersion, error) {
+func (s *PolicyStore) Activate(ctx context.Context, wsp core.WorkspaceID, version int, by core.PrincipalID, ifMatch string, stepUp bool) (core.PolicyVersion, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.init()
@@ -160,6 +160,15 @@ func (s *PolicyStore) Activate(ctx context.Context, wsp core.WorkspaceID, versio
 	}
 	if e := core.PolicyExpectedFrom(ctx); ifMatch == "" && from != "" && e != nil && e.ETag == "" {
 		return core.PolicyVersion{}, kelso.New(problem.Conflict, "a policy version became active meanwhile: reload and try again")
+	}
+	if s.Tx != nil {
+		via, _ := core.AdminViaFrom(ctx)
+		if err := s.Tx(ctx, wsp, func(q *store.Queries) error {
+			return q.SetupModeLogPolicy(ctx, store.SetupModeLogPolicyParams{WorkspaceID: string(wsp), Version: int32(version), // #nosec G115 -- a handful
+				Previous: int32(s.active[wsp]), By: string(by), At: time.Now(), Mode: via.SetupMode}) // #nosec G115 -- a handful
+		}); err != nil {
+			return core.PolicyVersion{}, err
+		}
 	}
 	s.active[wsp] = version
 	v := s.view(wsp, s.versions[wsp][version-1])
