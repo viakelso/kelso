@@ -12,6 +12,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/latency"
 	"viakelso.com/kelso/pkg/manifest"
 )
@@ -267,6 +268,25 @@ func (r *WatchKinds) Kind(connector string, major int, kind string) (*Kind, erro
 		return nil, errNoKind
 	}
 	return k, nil
+}
+
+// ruled lists the connectors (id@major) whose service has, or will have, a rule that keeps agents off its API.
+func (r *WatchKinds) ruled() []string {
+	out := []string{}
+	if r == nil {
+		return out
+	}
+	for c, ks := range r.byCon {
+		if len(ks) > 0 && ks[0].agentRule() != nil {
+			out = append(out, fmt.Sprintf("%s@%d", c.connector, c.major))
+		}
+	}
+	return out
+}
+
+// agentRule is the service's rule that keeps agents off its API, from now or a later date on, nil without one. Polls use the API.
+func (k *Kind) agentRule() *manifest.ProviderRule {
+	return k.Manifest.WillForbid(grant.UseAgent, manifest.WayAPI)
 }
 
 // Of lists a connector major's watch kinds, by name.

@@ -161,6 +161,10 @@ type Host struct {
 	// may is runner.permit; a test of the queues, which has no state, sets another.
 	may func(context.Context, *runner, source) error
 
+	// reading is held while the stored sources are read and published (Changed). listed, when set (tests), runs in between.
+	reading sync.Mutex
+	listed  func()
+
 	mu    sync.Mutex
 	all   []brokerlocal.SourceRecord
 	runs  map[streamKey]*runner
@@ -218,7 +222,12 @@ func (h *Host) Sources(all []brokerlocal.SourceRecord) {
 
 // Changed tells the host the stored sources changed (watch.Sources.OnChange); it reads them again.
 func (h *Host) Changed([]brokerlocal.SourceRecord) {
+	h.reading.Lock() // or a list read before another one could be published after it
+	defer h.reading.Unlock()
 	recs, err := h.c.Sources.List(h.c.State.Store())
+	if h.listed != nil {
+		h.listed()
+	}
 	if err != nil {
 		h.c.Log.Error("streams: sources not read", "err", err)
 		h.poke()
@@ -272,9 +281,9 @@ type stream struct {
 
 // permit refuses what a stream brings a source whose consumer may not use the connection: neither the credential in the
 // stream's slot nor the connection's own, which reads what the stream only announces. A rule of the service that keeps such reads off
-// its API refuses it too: nobody stated for what use a source is, so it counts as an agent's.
+// its API refuses it too.
 func (h *Host) permit(ctx context.Context, rec brokerlocal.SourceRecord, m *state.Manifest, op, slot string) error {
-	if err := state.ProviderRule(m.Manifest, "", manifest.WayAPI, h.c.Clock.Now()); err != nil {
+	if err := state.ProviderRule(m.Manifest, rec.Use(), manifest.WayAPI, h.c.Clock.Now()); err != nil {
 		return err
 	}
 	var scopes []string
@@ -438,6 +447,18 @@ func (h *Host) restoreOwed(on streamKey, ids []string) {
 			h.dropped[id] = lost{on: on}
 		}
 	}
+}
+
+// present returns a source as it is stored now. What a runner keeps of it can be older: a statement about its use may have been taken
+// back since, and that holds for the next message.
+func (h *Host) present(id string) (brokerlocal.SourceRecord, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	i := slices.IndexFunc(h.all, func(rec brokerlocal.SourceRecord) bool { return rec.ID == id })
+	if i < 0 || h.all[i].Removal() {
+		return brokerlocal.SourceRecord{}, false
+	}
+	return h.all[i], true
 }
 
 // stored reports whether a source is among the stored ones. The caller holds h.mu.

@@ -1517,9 +1517,13 @@ type Querier interface {
 	// of every connection with the same share. Sources of other groups count too when their kind is one of also_kinds:
 	// kinds whose fan-out's recency request is charged to this group (manifest.FirstRateGroup).
 	SourceBudgetOfGroup(ctx context.Context, arg SourceBudgetOfGroupParams) ([]SourceBudgetOfGroupRow, error)
-	// The live source of a key, locked: watches of one root and consumer with equal canonical arguments share it.
+	// The live source of a key, locked: watches of one root, consumer and use with equal canonical arguments share it. With @any_use the
+	// use doesn't count, and an agent's comes first.
 	SourceByKey(ctx context.Context, arg SourceByKeyParams) ([]Source, error)
 	SourceCountConnection(ctx context.Context, workspaceID string, connectionID string) (int64, error)
+	// Makes a source count as an agent's whatever its other watches are, because an agent's watch reads by it. Not if the key has
+	// another live source: that one is an agent's.
+	SourceForAgents(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
 	SourceGet(ctx context.Context, workspaceID string, iD string) ([]Source, error)
 	SourceGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]Source, error)
 	SourceInsert(ctx context.Context, arg SourceInsertParams) error
@@ -1546,12 +1550,17 @@ type Querier interface {
 	// The state a broker reported for a source (SourceStatus): status, reason code, expected latency. A source that lapsed
 	// (pending) covers nothing.
 	SourceSetState(ctx context.Context, arg SourceSetStateParams) error
+	// Gives a source the other use where it is, so its poll goes on from its cursor: only if all its active watches have that use by
+	// now and no other live source has the key. What kept it from the other use says nothing about this one: how long it has been failing
+	// counts anew.
+	SourceSetUse(ctx context.Context, withoutAgent bool, now time.Time, workspaceID string, iD string) (int64, error)
 	// A broker applied a proposal: who holds the source, its exp, and the status it has now. A row changed since it was
 	// read (updated_at, sync or status moved) keeps its sync, so a newer change is proposed again. The broker starts the
 	// source over unless it had it, so what another one said of covering goes.
 	SourceSynced(ctx context.Context, arg SourceSyncedParams) error
-	// Whether the broker still has an app's source without its name: to it that is the same source as the people's own (@id).
-	SourceUnnamedAtBroker(ctx context.Context, workspaceID string, iD string, brokerID *string, now time.Time) (bool, error)
+	// Whether the broker still has another source under the key of this one (@id), because it wasn't told of the change yet: an app's
+	// without its name, or, for one that is new to it, one that has got the other use since.
+	SourceTakenAtBroker(ctx context.Context, workspaceID string, iD string, brokerID *string, now time.Time) (bool, error)
 	// A broker connected: sources on the connections whose record it holds that no broker has yet, or that waited for its
 	// update, are proposed again.
 	SourcesOfBrokerConnections(ctx context.Context, now time.Time, workspaceID string, brokerID *string) error
@@ -1559,7 +1568,7 @@ type Querier interface {
 	// or the broker may have changed.
 	SourcesRetryFailing(ctx context.Context, now time.Time, workspaceID string, before time.Time) (int64, error)
 	// Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew. An
-	// app's may still wait to be proposed with its name, until its broker is updated.
+	// app's may still wait to be proposed with its name, until its broker is updated, and so may one with its use.
 	SourcesToRenew(ctx context.Context, workspaceID string, brokerID string, before time.Time, epoch int64) ([]Source, error)
 	// Sources the brokers still have to be told about: the removed ones and, with @propose, the others that have a watch since the
 	// last stop (@epoch), without those already tried. The removals go first, so that no broker that is away keeps one from going out.
@@ -1850,9 +1859,10 @@ type Querier interface {
 	WatchListByRoot(ctx context.Context, arg WatchListByRootParams) ([]Watch, error)
 	// Serialises the watch-count limits of a workspace across concurrent creates and resumes.
 	WatchLockWorkspace(ctx context.Context, workspaceID string) error
-	// What the access of these watches may do has changed: they are evaluated again in this round. None from before a reset.
+	// What the access of these watches may do has changed: they are evaluated again in this round. None from before a reset. One that a
+	// service's rule about agents had paused waits only for room, once no agent is behind it.
 	WatchOwnerChanged(ctx context.Context, principal json.RawMessage, now time.Time, workspaceID string, was json.RawMessage) error
-	// The owners, each once, whose watches are active or paused by policy.
+	// The owners, each once, whose watches are active or paused by policy, by a service's rule about agents or for lack of room.
 	WatchOwners(ctx context.Context, workspaceID string) ([]json.RawMessage, error)
 	// The 20 principals (chain root and client) holding the most watches: the admin's highlight of those near the
 	// watches_per_principal setting. root, when not empty, keeps that chain root's alone: a caller who isn't a workspace
@@ -1860,6 +1870,8 @@ type Querier interface {
 	WatchOwnersTop(ctx context.Context, workspaceID string, root string) ([]WatchOwnersTopRow, error)
 	// The decision and policy version of a re-evaluation that kept the watch as it was.
 	WatchSetEvaluated(ctx context.Context, arg WatchSetEvaluatedParams) error
+	// Gives a watch another source. It gets what that one finds from a later time on, which WatchesTakeUp sets.
+	WatchSetSource(ctx context.Context, sourceID string, now time.Time, workspaceID string, iD string) error
 	// Pauses (paused_reason set) or resumes (NULL) a watch.
 	WatchSetStatus(ctx context.Context, arg WatchSetStatusParams) error
 	// The owning chain and content of a subscription (read here for ownership checks). FOR KEY SHARE (what the watch's
@@ -1881,7 +1893,9 @@ type Querier interface {
 	// so the sources can be released (its foreign key would delete them, but release and audit nothing).
 	WatchesDeleteForSubscription(ctx context.Context, workspaceID string, subscriptionID string) ([]WatchesDeleteForSubscriptionRow, error)
 	// Active watches and, with @resume, those paused by policy since the last stop (@epoch) that were last evaluated under another policy version than @hash
-	// (NULL: no active policy), by id, after a cursor. The stored version, not a scan position, says what is left.
+	// (NULL: no active policy), by id, after a cursor. The stored version, not a scan position, says what is left. Also the active ones
+	// that read by a source for the other use, of the connectors (id@major) whose service has a rule about agents (@ruled), and, with
+	// @resume, those that wait for room, every time.
 	WatchesForReevaluation(ctx context.Context, arg WatchesForReevaluationParams) ([]Watch, error)
 	// Active watches made or last resumed under an older number of stops than @epoch.
 	WatchesFromBeforeAStop(ctx context.Context, workspaceID string, epoch int64) ([]string, error)
@@ -1903,8 +1917,9 @@ type Querier interface {
 	WatchesOfRevokedFamilies(ctx context.Context, workspaceID string) ([]WatchesOfRevokedFamiliesRow, error)
 	// The active watches feeding from a source (at most 32), oldest first. A paused watch holds no source.
 	WatchesOfSource(ctx context.Context, workspaceID string, sourceID string) ([]Watch, error)
-	// Active watches whose source has been failing since before @before (the grace period).
-	WatchesOnFailingSources(ctx context.Context, workspaceID string, before time.Time) ([]string, error)
+	// Active watches whose source has been failing since before @before (the grace period), and whether a service's rule about agents is
+	// why. One without an agent that still shares an agent's source doesn't count then: it goes on once it gets its own.
+	WatchesOnFailingSources(ctx context.Context, workspaceID string, before time.Time) ([]WatchesOnFailingSourcesRow, error)
 	// Active watches whose connection is disabled or removed.
 	WatchesOnInactiveConnections(ctx context.Context, workspaceID string) ([]string, error)
 	// Paused watches from before a reset that it didn't mark, since a request that made or paused one was under way, take it as their

@@ -1192,7 +1192,7 @@ type Hello struct {
 	PoolPermit []byte `protobuf:"bytes,14,opt,name=pool_permit,json=poolPermit,proto3" json:"pool_permit,omitempty"`
 	// 2 = the broker takes the consumer in every grant (40 The consumer). Below, it would refuse such a grant, so the gateway
 	// leaves the field out: calls and sign-ins work, and the broker records no consent. 3 = it takes the use of a call too (05 The
-	// use of a caller), whose absence it reads as an agent's.
+	// use of a caller), whose absence it reads as an agent's. 4 = also that of a source (23 Source records).
 	ConsumerProtocol uint32 `protobuf:"varint,15,opt,name=consumer_protocol,json=consumerProtocol,proto3" json:"consumer_protocol,omitempty"`
 	// The newest receipt version the broker can write (12 The receipt). 0: a broker before this field, which writes 2 and 3.
 	ReceiptVersion uint32 `protobuf:"varint,16,opt,name=receipt_version,json=receiptVersion,proto3" json:"receipt_version,omitempty"`

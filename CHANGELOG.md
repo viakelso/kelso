@@ -168,6 +168,13 @@ This will be the first public release. **There is no upgrade path from an instal
   without-agent`). It takes a confirmation, and kelso can't check it. Everything else counts as an agent's, except what you
   do in kelso's own pages. `GET /v1/me` says which in `use`. It counts at services that let agents in by another way than
   other programs.
+- A watch says for what use it reads, that of the app or sign-in that has it (`use` on a watch, and on the Watches page). Where a service
+  has a rule about AI agents, that rule ends an agent's watches and nobody else's: watches of different uses stop sharing a source
+  as soon as kelso knows the rule. If the connection has no room for that, or its broker has to be updated first, they go on sharing and
+  `source_reason` says so (`no_own_source`, `broker_outdated`). A watch that has to move and finds no room is paused as `no_room`
+  until there is some. Such a rule also refuses a new watch of an agent, and says whose
+  rule it is and what you can do. Without such a rule, which no connector has yet, nothing changes for the sources. A broker
+  that has stored a source without an agent doesn't start any more with an older release.
 - Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read
   events from durable queues, by long-poll or server-sent events.
 - Watches on connections that share a service's rate limit share one budget in kelso: those of one GitHub user, and those

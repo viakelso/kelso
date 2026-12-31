@@ -167,6 +167,8 @@ type testTunnel struct {
 	Status      string
 	Code        string
 	Old         bool          // it doesn't know a source's consumer
+	NoUse       bool          // it doesn't know a source's use
+	Mute        bool          // no proposal reaches it
 	Behind      time.Duration // the broker's clock is behind: it clips a source's lifetime by that much
 	Proposals   []*brokerv1.ChangeProposal
 	Renewals    []*brokerv1.SourceRenew
@@ -194,6 +196,9 @@ func (t *testTunnel) Propose(ctx context.Context, _ core.WorkspaceID, _ core.Bro
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.Mute {
+		return core.ChangeOutcome{}, kelso.New(problem.BrokerUnavailable, "")
+	}
 	t.Proposals = append(t.Proposals, p)
 	st := t.Status
 	if st == "" {
@@ -207,14 +212,17 @@ func (t *testTunnel) Propose(ctx context.Context, _ core.WorkspaceID, _ core.Bro
 	return core.ChangeOutcome{ChangeOutcome: &brokerv1.ChangeOutcome{ChangeId: p.GetChangeId(), Status: st, Code: t.Code, Kind: p.GetKind()}}, nil
 }
 
-// ConsumerProtocol is a present broker's unless Old is set.
+// ConsumerProtocol is a present broker's unless Old or NoUse is set.
 func (t *testTunnel) ConsumerProtocol(core.WorkspaceID, core.BrokerID) uint32 {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.Old {
 		return grant.ConsumerProtocol - 1
 	}
-	return grant.ConsumerProtocol
+	if t.NoUse {
+		return grant.SourceUseProtocol - 1
+	}
+	return grant.SourceUseProtocol
 }
 
 func (t *testTunnel) RenewSource(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, r *brokerv1.SourceRenew) error {

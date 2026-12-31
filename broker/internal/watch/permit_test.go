@@ -66,3 +66,31 @@ func TestPollForThoseWhoMay(t *testing.T) {
 		t.Errorf("after a new consent: %d polls for the workspace, %d for the product", reqs("pown")-n, reqs("papp"))
 	}
 }
+
+// A source from before sources named an app polls for that app as soon as it is named, and not only after a restart.
+func TestASourceThatGetsItsAppPollsForIt(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.state.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "planner", Apps: []string{"app_one"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	n, err := h.st.NewConsent()
+	if err == nil {
+		err = h.st.Update(func(tx *store.Tx) error {
+			return tx.WithdrawConsent(h.conA, "default", store.Consumer{Kind: store.ConsumerProduct, ID: "planner"}, n)
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := h.issueSource(h.conA, usrA, "p1", 60)
+	expectApplied(t, h.source(src))
+	reqs := func() int { return len(pathReqs(h, "/api/projects/p1/issues")) }
+	h.advance(5*time.Minute, 5*time.Second)
+	before := reqs()
+	src.Consumer = "app_one"
+	expectApplied(t, h.source(src))
+	h.advance(5*time.Minute, 5*time.Second)
+	if m := reqs(); before == 0 || m != before {
+		t.Errorf("%d polls before, %d for an app that may not", before, m-before)
+	}
+}

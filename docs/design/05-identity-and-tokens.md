@@ -36,13 +36,15 @@ certain or what somebody stated, and **what it doesn't know counts as an agent's
 | the CLI and other programs of a person, signed in as a device | an agent's, until its person states otherwise |
 | a registered app | an agent's, until an admin states otherwise |
 | a person in kelso's own pages (web session) | without an agent |
+| a watch | that of the access which has it now ([23](23-events-and-watches.md#source-records)) |
 
 - **The statement** is "no AI agent or model is behind it". An admin makes it for an app (`without_agent`), and a person for
   a device of their own, for example one that only runs a nightly script. Each takes a step-up. A device or an app can't
   state it of itself, and nobody can state it of an agent.
 - **It holds for what the app or device does itself.** Agents that an app mints, or that work under a device, stay agents.
 - **It is shown with the time and who made it,** on the app's page and on Devices, and the audit log records it
-  (`app.registered`, `app.changed`, `device.use_stated`). Taking it back needs no step-up and holds from the next request.
+  (`app.registered`, `app.changed`, `device.use_stated`). Taking it back needs no step-up and holds from the next request, for a
+  watch from its next round, within seconds.
 - **How long it lasts.** At a device it belongs to that one sign-in: whoever signs in again, on the same machine too, states it
   again. A machine that goes to somebody else is signed out first. At an app it belongs to the registration: it stays when
   people connect the app again, when somebody else does, and when the admin who made it leaves or loses the role.

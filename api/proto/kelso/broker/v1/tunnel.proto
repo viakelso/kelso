@@ -208,7 +208,7 @@ message Hello {
   bytes pool_permit = 14;
   // 2 = the broker takes the consumer in every grant (40 The consumer). Below, it would refuse such a grant, so the gateway
   // leaves the field out: calls and sign-ins work, and the broker records no consent. 3 = it takes the use of a call too (05 The
-  // use of a caller), whose absence it reads as an agent's.
+  // use of a caller), whose absence it reads as an agent's. 4 = also that of a source (23 Source records).
   uint32 consumer_protocol = 15;
   // The newest receipt version the broker can write (12 The receipt). 0: a broker before this field, which writes 2 and 3.
   uint32 receipt_version = 16;

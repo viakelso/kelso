@@ -62,6 +62,9 @@ type pollRun struct {
 	bound *manifest.Bound
 	g     grant.Grant // the poll's description for the ceiling and the outbound; never signed
 	spec  manifest.WatchSpec
+	// now is the source as it is stored now, false once it was removed. Whom and what it is for can change while a poll with
+	// several requests runs, and each request goes by what holds then.
+	now func() (brokerlocal.SourceRecord, bool)
 	// noFirst refuses the fan-out's recency request (each.first): the scheduler couldn't reserve it from its own
 	// rate group (PollScheduler.reserveFirst), so the poll keeps to its turns.
 	noFirst bool
@@ -103,12 +106,28 @@ func prepare(st *state.State, rl ReceiptLog, rec brokerlocal.SourceRecord) (*pol
 	return &pollRun{rec: conn, m: m, bound: bound, g: g, spec: spec, acct: conn.Account}, nil
 }
 
+// present takes up whom and what the source is for now, before a request.
+func (p *pollRun) present() error {
+	if p.now == nil {
+		return nil
+	}
+	rec, ok := p.now()
+	if !ok {
+		return unsent(grant.RefusalCanceled)
+	}
+	p.g = pollGrant(rec, p.spec.Op)
+	return nil
+}
+
 // Do implements pollspec.Doer: steps 8 (manifest route), 10 and 11 (fence, SSRF guard, credential injection,
 // through the Outbound) and 12 (size cap, coded bodies, account pin, leak scan) for one request.
 func (p *pollRun) Do(ctx context.Context, r pollspec.Request) (pollspec.Response, error) {
 	slot := r.Slot
 	if slot == "" {
 		slot = brokerlocal.SlotDefault
+	}
+	if err := p.present(); err != nil {
+		return pollspec.Response{}, err
 	}
 	if r.Verb != "" {
 		return p.doMail(ctx, r, slot) // mail.go

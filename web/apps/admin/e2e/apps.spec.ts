@@ -189,6 +189,7 @@ test("watches show status, cadence, latency cap, last batch and gaps, per app or
   await expect(gh).toContainText("work-github");
   await expect(gh).toContainText("within 1 min");
   await expect(gh).toContainText("every 15 s to 1 min");
+  await expect(gh.getByTestId("watch-use")).toHaveText("may be an AI agent");
   await expect(gh.getByTestId("watch-last-batch")).toContainText("ago");
   await expect(gh.getByTestId("watch-last-gap")).toContainText("changes may have been missed");
   const slack = page.locator("[data-id=wat_boardslackboardslackboar]");

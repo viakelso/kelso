@@ -44,6 +44,8 @@ import (
 	"viakelso.com/kelso/gateway/internal/opruntime"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // Default limits (23 Watches, Limits). The watches per workspace and per principal are workspace settings
@@ -199,6 +201,11 @@ type plan struct {
 	capS     int
 	maxLatS  int // the latency the owner accepts (0: the events' caps)
 	decision core.Decision
+	// rule is the service's rule about agents, also one with a later date, and ownUse whether the watch gets a source for its own use
+	// because of it (setUse).
+	rule   *manifest.ProviderRule
+	ownUse bool
+	strict bool // no other source will do
 	// under is what the decision was made under. It is stored with the watch; re-evaluation picks up every watch whose
 	// stored value isn't the present one.
 	under []byte
@@ -460,8 +467,8 @@ func (s *Watches) consent(ctx context.Context, p core.Principal, con core.Connec
 	return kelso.New(problem.ConsentRequired, "connection")
 }
 
-// prepare checks and evaluates a watch for p: the connection, the kind, the events, the canonical arguments, the
-// consent and policy. Only allow passes.
+// prepare checks and evaluates a watch for p: the connection, the kind, a rule of the service about who may read this way, the
+// events, the canonical arguments, the consent and policy. Only allow passes.
 func (s *Watches) prepare(ctx context.Context, p core.Principal, conRef, kind string, args map[string]any, evs []string, maxLatS int, kept bool) (plan, error) {
 	con, err := s.cfg.Catalog.Connection(ctx, p, conRef)
 	if err != nil {
@@ -471,7 +478,11 @@ func (s *Watches) prepare(ctx context.Context, p core.Principal, conRef, kind st
 	if err != nil {
 		return plan{}, err
 	}
+	if rule := k.Manifest.Forbids(string(p.Use()), manifest.WayAPI, s.cfg.Clock.Now()); rule != nil {
+		return plan{}, &kelso.Error{Code: problem.ProviderRule, Detail: core.SaysTo(rule, p)}
+	}
 	pl := plan{con: con, kind: k}
+	s.setUse(ctx, p, &pl)
 	if pl.events, pl.capS, pl.maxLatS, err = watchCap(k, evs, maxLatS, kept); err != nil {
 		return plan{}, err
 	}
@@ -504,9 +515,17 @@ func (s *Watches) prepare(ctx context.Context, p core.Principal, conRef, kind st
 // snapshot is the principal a watch keeps for re-evaluation and intake: ids, codes and scopes, no secret. The time left until
 // a chosen end changes by itself, and isn't one of the rights.
 func snapshot(p core.Principal) json.RawMessage {
-	p.WebSession, p.AuthTime, p.Constraints.TTL = "", time.Time{}, 0
-	b, _ := json.Marshal(p) //nolint:errchkjson // a Principal always marshals
+	k := keptOwner{Principal: p, WithoutAgent: p.Use() == core.UseWithoutAgent}
+	k.WebSession, k.AuthTime, k.Constraints.TTL = "", time.Time{}, 0
+	b, _ := json.Marshal(k) //nolint:errchkjson // a Principal always marshals
 	return b
+}
+
+// keptOwner is a principal as a watch keeps it. Its use is kept beside it, since a Principal doesn't carry it into JSON: nothing
+// else that is stored may go by a statement of earlier. Each round reads it anew (followAccesses).
+type keptOwner struct {
+	core.Principal
+	WithoutAgent bool `json:"without_agent,omitempty"`
 }
 
 // decisionJSON is what a watch records of its last evaluation (no values).
@@ -623,7 +642,7 @@ func (s *Watches) Create(ctx context.Context, p core.Principal, req core.WatchRe
 		}
 		return s.audit(ctx, q, p.Workspace, core.EventWatchCreated, now, map[string]any{"watch": string(id),
 			"connection": string(pl.con.ID), "watch_kind": pl.kind.Name, "events": pl.events, "source": string(src.ID),
-			"chain": chainStrings(p.Chain), "client": o.Client, "decision": decisionFields(pl.decision)})
+			"chain": chainStrings(p.Chain), "client": o.Client, "use": string(p.Use()), "decision": decisionFields(pl.decision)})
 	})
 	if hit != nil {
 		s.limitReached(ctx, p.Workspace, *hit, now)
@@ -680,16 +699,54 @@ func (s *Watches) recheck(ctx context.Context, wsp core.WorkspaceID, id core.Wat
 	}
 }
 
-// source ensures the source of a plan for its owner p, checks the watches-per-source limit (self, the watch being
-// changed, doesn't count twice) and returns it.
+// setUse says whether the watch of a plan gets a source for the use of its owner p (23 One use per source): only where the service has
+// a rule about agents, because without one a second source costs a place and polls for nothing. A broker that can't be told of a use without an agent reads for it
+// as for an agent, which is never more than it may.
+func (s *Watches) setUse(ctx context.Context, p core.Principal, pl *plan) {
+	if pl.rule = pl.kind.agentRule(); pl.rule == nil {
+		return
+	}
+	pl.ownUse = true
+	if p.Use() == core.UseWithoutAgent {
+		pl.ownUse, _ = s.cfg.Sources.TellsUse(ctx, p.Workspace, pl.con.ID)
+	}
+}
+
+// source ensures the source of a plan for its owner p. Where there is no room for one of its own use, it shares the other until the
+// service's rule holds. It checks the watches-per-source limit (self, the watch being changed, doesn't count twice).
 func (s *Watches) source(ctx context.Context, q *store.Queries, p core.Principal, pl plan, self core.WatchID) (core.Source, error) {
 	wsp := p.Workspace
 	minS, maxS, err := cadence(pl.kind, pl.capS)
 	if err != nil {
 		return core.Source{}, err
 	}
-	src, err := s.cfg.Sources.Ensure(ctx, q, wsp, core.SourceRequest{Connection: pl.con.ID, Kind: pl.kind.Name,
-		Args: pl.argsCBOR, Root: core.UserID(p.Root()), Consumer: core.AppID(p.App), CapS: pl.capS, MinS: minS, MaxS: maxS})
+	req := core.SourceRequest{Connection: pl.con.ID, Kind: pl.kind.Name, Args: pl.argsCBOR, Root: core.UserID(p.Root()),
+		Consumer: core.AppID(p.App), WithoutAgent: p.Use() == core.UseWithoutAgent, Shared: !pl.ownUse, CapS: pl.capS, MinS: minS, MaxS: maxS}
+	on := "" // the source that self reads by now
+	if self != "" {
+		if err := q.SourceLockConnection(ctx, string(wsp), string(pl.con.ID)); err != nil { // so that no other watch joins it meanwhile
+			return core.Source{}, err
+		}
+		ws, err := q.WatchGet(ctx, string(wsp), string(self))
+		if err != nil {
+			return core.Source{}, err
+		}
+		if len(ws) > 0 && ws[0].Status == string(core.WatchActive) {
+			on = ws[0].SourceID
+			n, err := q.WatchCountSource(ctx, string(wsp), on)
+			if err != nil {
+				return core.Source{}, err
+			}
+			if n == 1 {
+				req.Leaves = core.SourceID(on)
+			}
+		}
+	}
+	src, err := s.cfg.Sources.Ensure(ctx, q, wsp, req)
+	if kelso.CodeOf(err) == problem.LimitExceeded && pl.ownUse && !pl.strict && s.cfg.Clock.Now().Before(pl.rule.Since()) {
+		req.Shared = true
+		src, err = s.cfg.Sources.Ensure(ctx, q, wsp, req)
+	}
 	if err != nil {
 		return core.Source{}, err
 	}
@@ -697,14 +754,8 @@ func (s *Watches) source(ctx context.Context, q *store.Queries, p core.Principal
 	if err != nil {
 		return core.Source{}, err
 	}
-	if self != "" {
-		ws, err := q.WatchGet(ctx, string(wsp), string(self))
-		if err != nil {
-			return core.Source{}, err
-		}
-		if len(ws) > 0 && ws[0].SourceID == string(src.ID) && ws[0].Status == string(core.WatchActive) {
-			n--
-		}
+	if on == string(src.ID) {
+		n--
 	}
 	if n >= int64(s.cfg.Limits.PerSource) {
 		return core.Source{}, kelso.New(problem.LimitExceeded, problem.LimitWatchesPerSource)
@@ -826,29 +877,64 @@ func (s *Watches) load(ctx context.Context, q *store.Queries, p core.Principal, 
 
 // Get implements core.WatchService.
 func (s *Watches) Get(ctx context.Context, p core.Principal, id core.WatchID) (core.Watch, error) {
-	var out core.Watch
+	out := make([]core.Watch, 1)
+	shares := make([]bool, 1)
 	err := s.cfg.Tx(ctx, p.Workspace, func(q *store.Queries) error {
 		row, err := s.load(ctx, q, p, id, true, false)
 		if err != nil {
 			return err
 		}
-		out, err = watchOf(ctx, q, row, nil)
+		out[0], shares[0], err = s.watchOf(ctx, q, row, map[string]sourceView{})
 		return err
 	})
-	return out, err
+	if err != nil {
+		return core.Watch{}, err
+	}
+	s.whyShared(ctx, p.Workspace, out, shares)
+	return out[0], nil
 }
 
-// watchOf converts a row, with its source's status and details (cached per source within one listing).
-func watchOf(ctx context.Context, q *store.Queries, r store.Watch, cache map[string]sourceView) (core.Watch, error) {
+// What keeps a watch on a source of the other use, though the service has a rule about agents (source_reason).
+const (
+	noOwnSource    = "no_own_source"   // the connection has no room for another source
+	brokerOutdated = "broker_outdated" // its broker can't be told of the use before its update
+)
+
+// whyShared says of the watches that share a source of the other use (watchOf) what keeps them from one of their own.
+func (s *Watches) whyShared(ctx context.Context, wsp core.WorkspaceID, ws []core.Watch, shares []bool) {
+	asked := map[core.ConnectionID]string{}
+	for i := range ws {
+		w := &ws[i]
+		if !shares[i] || w.SourceStatus == core.SourcePending || w.SourceReason != "" && w.SourceReason != string(grant.RefusalProviderRule) {
+			continue
+		}
+		why, ok := asked[w.Connection]
+		if !ok {
+			switch tells, reachable := s.cfg.Sources.TellsUse(ctx, wsp, w.Connection); {
+			case tells:
+				why = noOwnSource
+			case reachable:
+				why = brokerOutdated
+			}
+			asked[w.Connection] = why
+		}
+		if why != "" {
+			w.SourceReason = why
+		}
+	}
+}
+
+// watchOf converts a row, with its source's status and details (cached per source within one listing). shares: its source is for the
+// other use, though the service has a rule about agents, and its last evaluation left it there.
+func (s *Watches) watchOf(ctx context.Context, q *store.Queries, r store.Watch, cache map[string]sourceView) (w core.Watch, shares bool, err error) {
 	var args map[string]any
 	if a, err := decodeArgs(r.Args); err == nil {
 		args = a
 	}
-	var p core.Principal
-	_ = json.Unmarshal(r.Principal, &p)
-	w := core.Watch{ID: core.WatchID(r.ID), Workspace: core.WorkspaceID(r.WorkspaceID), Connection: core.ConnectionID(r.ConnectionID),
+	p, _ := ownerOfRow(r.Principal)
+	w = core.Watch{ID: core.WatchID(r.ID), Workspace: core.WorkspaceID(r.WorkspaceID), Connection: core.ConnectionID(r.ConnectionID),
 		Kind: r.Kind, Args: args, Events: r.Events, Subscription: core.SubscriptionID(r.SubscriptionID), Source: core.SourceID(r.SourceID), Status: core.WatchStatus(r.Status),
-		CapS: int(r.CapS), MaxLatencyS: int(r.MaxLatencyS), Owner: core.PrincipalID(r.OwnerPrincipalID), Chain: p.Chain, Client: r.Client,
+		CapS: int(r.CapS), MaxLatencyS: int(r.MaxLatencyS), Owner: core.PrincipalID(r.OwnerPrincipalID), Chain: p.Chain, Client: r.Client, Use: p.Use(),
 		CreatedAt: r.CreatedAt, App: appOf(p.App, r.Client)}
 	if len(w.Chain.IDs) == 0 {
 		for _, c := range r.Chain {
@@ -861,13 +947,10 @@ func watchOf(ctx context.Context, q *store.Queries, r store.Watch, cache map[str
 	if w.Status == core.WatchActive {
 		v, ok := cache[r.SourceID]
 		if !ok {
-			var err error
-			if v, err = loadSourceView(ctx, q, r.WorkspaceID, r.SourceID); err != nil {
-				return core.Watch{}, err
+			if v, err = s.loadSourceView(ctx, q, r); err != nil {
+				return core.Watch{}, false, err
 			}
-			if cache != nil {
-				cache[r.SourceID] = v
-			}
+			cache[r.SourceID] = v
 		}
 		if v.status != "removed" && v.status != "" {
 			w.SourceStatus = v.status
@@ -881,9 +964,10 @@ func watchOf(ctx context.Context, q *store.Queries, r store.Watch, cache map[str
 				}
 			}
 			w.BudgetSharedConnections = v.shared
+			shares = v.ruled && v.withoutAgent != (w.Use == core.UseWithoutAgent) && r.PolicyVersion != nil
 		}
 	}
-	return w, nil
+	return w, shares, nil
 }
 
 // sourceView is what a watch shows of its source.
@@ -894,34 +978,43 @@ type sourceView struct {
 	reason             string
 	lastBatch, lastGap time.Time
 	covering           time.Time
-	shared             int // connections sharing the source's poll budget (0: its connection's own)
+	withoutAgent       bool
+	ruled              bool // the service has a rule about agents
+	shared             int  // connections sharing the source's poll budget (0: its connection's own)
 }
 
 // loadSourceView reads a source's status, cadence, reported state and when its newest batch and gap were
 // accepted, all from the source row (one read per source); a missing source has an empty status.
-func loadSourceView(ctx context.Context, q *store.Queries, wsp, id string) (sourceView, error) {
-	rows, err := q.SourceGet(ctx, wsp, id)
+func (s *Watches) loadSourceView(ctx context.Context, q *store.Queries, w store.Watch) (sourceView, error) {
+	rows, err := q.SourceGet(ctx, w.WorkspaceID, w.SourceID)
 	if err != nil || len(rows) == 0 {
 		return sourceView{}, err
 	}
-	s := rows[0]
-	v := sourceView{status: core.SourceStatus(s.Status), minS: int(s.MinS), maxS: int(s.MaxS),
-		latencyS: int(s.ExpectedLatencyS), reason: s.StateReason}
-	sh, err := q.ConnectionBudgetShareOf(ctx, wsp, s.ConnectionID)
+	src := rows[0]
+	v := sourceView{status: core.SourceStatus(src.Status), minS: int(src.MinS), maxS: int(src.MaxS),
+		latencyS: int(src.ExpectedLatencyS), reason: src.StateReason, withoutAgent: src.WithoutAgent}
+	if ruled := s.cfg.Kinds.ruled(); len(ruled) > 0 {
+		con, err := q.WatchConnection(ctx, w.WorkspaceID, w.ConnectionID)
+		if err != nil {
+			return sourceView{}, err
+		}
+		v.ruled = len(con) > 0 && slices.Contains(ruled, fmt.Sprintf("%s@%d", con[0].Connector, con[0].ConnectorMajor))
+	}
+	sh, err := q.ConnectionBudgetShareOf(ctx, w.WorkspaceID, src.ConnectionID)
 	if err != nil {
 		return sourceView{}, err
 	}
 	if len(sh) > 0 && sh[0].Connections > 1 {
 		v.shared = int(sh[0].Connections)
 	}
-	if s.LastBatchAt != nil {
-		v.lastBatch = s.LastBatchAt.UTC()
+	if src.LastBatchAt != nil {
+		v.lastBatch = src.LastBatchAt.UTC()
 	}
-	if s.LastGapAt != nil {
-		v.lastGap = s.LastGapAt.UTC()
+	if src.LastGapAt != nil {
+		v.lastGap = src.LastGapAt.UTC()
 	}
-	if s.CoveringSince != nil {
-		v.covering = s.CoveringSince.UTC()
+	if src.CoveringSince != nil {
+		v.covering = src.CoveringSince.UTC()
 	}
 	return v, nil
 }
@@ -946,6 +1039,7 @@ func (s *Watches) List(ctx context.Context, p core.Principal, f core.WatchFilter
 		return core.WatchPage{}, kelso.New(problem.InvalidInput, "cursor")
 	}
 	out := core.WatchPage{Items: []core.Watch{}}
+	var shares []bool
 	err := s.cfg.Tx(ctx, p.Workspace, func(q *store.Queries) error {
 		var rows []store.Watch
 		var err error
@@ -971,15 +1065,18 @@ func (s *Watches) List(ctx context.Context, p core.Principal, f core.WatchFilter
 				out.Next = rows[i-1].ID
 				break
 			}
-			w, err := watchOf(ctx, q, r, cache)
+			w, sh, err := s.watchOf(ctx, q, r, cache)
 			if err != nil {
 				return err
 			}
-			out.Items = append(out.Items, w)
+			out.Items, shares = append(out.Items, w), append(shares, sh)
 		}
 		out.Complete = out.Next == ""
 		return nil
 	})
+	if err == nil {
+		s.whyShared(ctx, p.Workspace, out.Items, shares)
+	}
 	return out, err
 }
 

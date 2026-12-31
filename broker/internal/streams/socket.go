@@ -113,10 +113,10 @@ func (r *runner) session(ctx context.Context, st stream) retry {
 		// The ticket is a secret of the connection while the session lives: every answer of the connection (a poll
 		// of the same app, an op call) is scanned for it, as this session's messages are.
 		defer r.h.c.Outbound.Conceal(conn.ID, ticketValues(dial)...)()
-		up, err = r.h.c.Outbound.Upgrade(ctx, verify.Call{Record: conn, Manifest: m, Slot: st.slot, For: r.consumers(),
+		up, err = r.h.c.Outbound.Upgrade(ctx, verify.Call{Grant: r.use(), Record: conn, Manifest: m, Slot: st.slot, For: r.consumers(),
 			Method: http.MethodGet, URL: dial}, false)
 	default:
-		up, err = r.h.c.Outbound.Upgrade(ctx, verify.Call{Record: conn, Manifest: m, Slot: st.slot, For: r.consumers(),
+		up, err = r.h.c.Outbound.Upgrade(ctx, verify.Call{Grant: r.use(), Record: conn, Manifest: m, Slot: st.slot, For: r.consumers(),
 			Method: http.MethodGet, URL: ct.String()}, true)
 	}
 	if r.notPermitted(err) {
@@ -220,7 +220,7 @@ func connectQuery(q map[string]string) string {
 func (r *runner) socketURL(ctx context.Context, st stream, conn brokerlocal.ConnectionRecord, m *state.Manifest, ct netguard.Target) (string, [][]byte, retry, bool) {
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	resp, err := r.h.c.Outbound.Do(cctx, verify.Call{Record: conn, Manifest: m, Slot: st.slot, For: r.consumers(), Method: st.spec.Connect.Method,
+	resp, err := r.h.c.Outbound.Do(cctx, verify.Call{Grant: r.use(), Record: conn, Manifest: m, Slot: st.slot, For: r.consumers(), Method: st.spec.Connect.Method,
 		URL: ct.String(), Header: http.Header{"Content-Type": {"application/x-www-form-urlencoded"}},
 		MaxResponseBytes: 64 << 10})
 	if err != nil {

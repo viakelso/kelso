@@ -2,6 +2,7 @@ package streams
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -61,8 +62,8 @@ func TestFirstBatchesShareOneQueue(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	em := &blockedEmitter{got: make(chan watch.Batch, 4), release: make(chan struct{})}
-	src := source{rec: brokerlocal.SourceRecord{ID: "src_1"}}
-	r := &runner{h: &Host{c: Config{Emitter: em, Receipts: noReceipts{}, Clock: clock.Real{}},
+	src := source{rec: brokerlocal.SourceRecord{ID: "src_1", Exp: 1}}
+	r := &runner{h: &Host{all: []brokerlocal.SourceRecord{src.rec}, c: Config{Emitter: em, Receipts: noReceipts{}, Clock: clock.Real{}},
 		may: func(context.Context, *runner, source) error { return nil }}, srcs: []source{src},
 		gap:  map[string]bool{"src_1": true},
 		live: map[string]liveSource{"src_1": {ctx: &meetCtx{Context: ctx, second: make(chan struct{})}, cancel: cancel}}}
@@ -85,4 +86,18 @@ func TestFirstBatchesShareOneQueue(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 	close(em.release)
+}
+
+// What a stream brings for a source that was removed meanwhile is sent to no one, although its queue still has the record.
+func TestNothingIsSentForARemovedSource(t *testing.T) {
+	em := &blockedEmitter{got: make(chan watch.Batch, 1), release: make(chan struct{})}
+	src := source{rec: brokerlocal.SourceRecord{ID: "src_1", Exp: 1}}
+	r := &runner{h: &Host{c: Config{Emitter: em, Receipts: noReceipts{}, Clock: clock.Real{}},
+		may: func(context.Context, *runner, source) error { return nil }}, srcs: []source{src}, gap: map[string]bool{}}
+	if _, err := r.emit(context.Background(), src, "", 200, [][]byte{[]byte("{}")}, time.Time{}); !errors.Is(err, errSourceGone) {
+		t.Errorf("a message for it: %v", err)
+	}
+	if len(em.got) != 0 {
+		t.Error("a batch was sent")
+	}
 }

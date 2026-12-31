@@ -53,11 +53,19 @@ func (r *ProviderRule) Says() string {
 // Forbids returns the provider's rule that keeps calls of use off way at now, nil without one. A use that isn't known counts
 // as an agent's.
 func (m *Manifest) Forbids(use, way string, now time.Time) *ProviderRule {
+	if r := m.WillForbid(use, way); r != nil && !now.Before(r.Since()) {
+		return r
+	}
+	return nil
+}
+
+// WillForbid is Forbids whatever the date: also a rule that holds only from a later one.
+func (m *Manifest) WillForbid(use, way string) *ProviderRule {
 	if use != grant.UseWithoutAgent {
 		use = grant.UseAgent
 	}
 	for i := range m.ProviderRules {
-		if r := &m.ProviderRules[i]; r.Use == use && r.Way != way && !now.Before(r.Since()) {
+		if r := &m.ProviderRules[i]; r.Use == use && r.Way != way {
 			return r
 		}
 	}

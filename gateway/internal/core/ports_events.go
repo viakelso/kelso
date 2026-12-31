@@ -195,6 +195,10 @@ const (
 	PauseStopped       WatchPauseReason = "stopped" // the workspace or its app was stopped since; only resuming takes it up again
 	PauseReset         WatchPauseReason = "reset"   // made with an agent's key that its person has replaced since; only the person lets it go on
 	PauseConsent       WatchPauseReason = "consent" // the app's consent narrowed (an unticked connection) or was revoked
+	// PauseProviderRule: the service lets AI agents in only by another way than its API (manifest.ProviderRule), and this is an agent's.
+	PauseProviderRule WatchPauseReason = "provider_rule"
+	// PauseNoRoom: it had to take another source, and the connection had no room for what that needs. Each round tries again.
+	PauseNoRoom WatchPauseReason = "no_room"
 )
 
 // Watch is a watch record.
@@ -215,6 +219,7 @@ type Watch struct {
 	Owner        PrincipalID
 	Chain        Chain
 	Client       string // the top client of the chain (app id, PAT, agent): the subscription owner key
+	Use          Use    // what its reads are for: the use of the app or device that has it
 	CreatedAt    time.Time
 
 	// Source details for status screens (zero when unknown). They describe an active watch's source: its cadence, the
@@ -267,6 +272,9 @@ type SourceManager interface {
 	// BrokerUp replays the sources of a broker's connections when it connects; a broker whose Hello.watch_protocol
 	// is 0 gets none.
 	BrokerUp(ctx context.Context, wsp WorkspaceID, brk BrokerID, watchProtocol uint32) error
+	// TellsUse reports whether the broker of a connection can be told for what use a source reads; reachable is false, and tells
+	// too, while none is connected.
+	TellsUse(ctx context.Context, wsp WorkspaceID, con ConnectionID) (tells, reachable bool)
 	// Get returns the gateway's mirror of a source.
 	Get(ctx context.Context, wsp WorkspaceID, id SourceID) (Source, error)
 }
@@ -278,6 +286,14 @@ type SourceRequest struct {
 	Args       []byte // dCBOR of the canonical arguments
 	Root       UserID
 	Consumer   AppID // the app whose watch it is for, "" for the workspace's own
+	// WithoutAgent: the watch's reads are for a use without an AI agent (Principal.Use).
+	WithoutAgent bool
+	// Shared takes the key's source whatever its use, an agent's before the other. A new one counts as an agent's, and so
+	// does, from then on, one that an agent's watch takes.
+	Shared bool
+	// Leaves is the source that goes in the same transaction because its last watch moves to this one: the poll budget of a source
+	// that is there already is checked without it. Such a watch never needs a new source, since its own changes its use in place.
+	Leaves     SourceID
 	CapS       int
 	MinS, MaxS int
 }

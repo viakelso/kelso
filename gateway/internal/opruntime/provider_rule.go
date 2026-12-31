@@ -6,7 +6,6 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/core"
-	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
@@ -41,20 +40,7 @@ func ruleRefusal(rule *manifest.ProviderRule, p core.Principal) error {
 	if rule == nil {
 		return nil
 	}
-	d := nothingWasSent + rule.Says()
-	if !hasAgent(p) {
-		d += "; if no AI agent or model is behind this program, its person or an admin can state that in kelso"
-	}
-	return &kelso.Error{Code: problem.ProviderRule, Detail: d}
-}
-
-func hasAgent(p core.Principal) bool {
-	for _, id := range p.Chain.IDs {
-		if id.Kind() == ids.KindAgent {
-			return true
-		}
-	}
-	return false
+	return &kelso.Error{Code: problem.ProviderRule, Detail: nothingWasSent + core.SaysTo(rule, p)}
 }
 
 // name writes into an action for whom it is and what for, as brk takes it, and refuses it if a provider's rule in m keeps such
