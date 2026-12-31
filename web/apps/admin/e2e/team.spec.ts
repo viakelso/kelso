@@ -466,6 +466,6 @@ test("a connection shared with others is marked for an owner, not offered to the
   await team(page, { onlyOwners: github });
   await go(page, "/devices");
   await go(page, "/connections");
-  await expect(page.getByTestId("connection-con_slackslackslackslackslack")).toBeVisible();
+  await expect(page.getByTestId("connection-con_slackslackslackslackslacks")).toBeVisible();
   await expect(page.getByTestId(`connection-${github}`)).toHaveCount(0);
 });
