@@ -43,9 +43,8 @@ type Token struct {
 
 // named is the app a stream named.
 type named struct {
-	app  string
-	by   Token  // the stream's token, which the app belongs to
-	kind string // of the credential the connection's calls carried then
+	app string
+	by  Token // the stream's token, which the app belongs to
 }
 
 // New returns the keys of st's connections.
@@ -56,10 +55,9 @@ func New(st *state.State) *Keys {
 // StreamApp notes the app that a connection's stream named when it connected with the token by. It holds as long as that
 // token is stored: only another one makes the stream name an app again.
 func (k *Keys) StreamApp(con string, by Token, app string) {
-	meta, _ := k.credential(con, brokerlocal.SlotDefault)
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.told[con] = named{app: app, by: by, kind: meta.Kind}
+	k.told[con] = named{app: app, by: by}
 }
 
 func (k *Keys) credential(con, slot string) (store.CredentialMeta, bool) {
@@ -108,7 +106,7 @@ func (k *Keys) app(ctx context.Context, con string) string {
 	stream := k.told[con]
 	k.mu.Unlock()
 	told := ""
-	if stream.app != "" && stream.kind == meta.Kind {
+	if stream.app != "" {
 		if now, ok := k.credential(con, stream.by.Slot); ok && now.Fingerprint == stream.by.Fingerprint {
 			told = stream.app
 		}
