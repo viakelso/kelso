@@ -293,6 +293,8 @@ type Querier interface {
 	CallStartList(ctx context.Context, workspaceID string, after string, lim int32) ([]CallStartListRow, error)
 	// How long any statement of this transaction waits for a lock.
 	CallStartLockWait(ctx context.Context, wait string, workspaceID string) error
+	// The recorded call that has run longest, and how many there are.
+	CallStartOldest(ctx context.Context, workspaceID string) ([]CallStartOldestRow, error)
 	// Takes a call whose gateway is gone, to end it as unknown: the lease is checked again here, for the gateway may have
 	// renewed it meanwhile. A record that somebody holds is passed over: its call may be ending, and one whose gateway lost its
 	// network stays held until the database notices.
@@ -875,6 +877,8 @@ type Querier interface {
 	ListBodilessCallAuditEntries(ctx context.Context, workspaceID string, afterSeq *int64, maxRows int32) ([]*int64, error)
 	// Sequenced call and refusal entries that name a broker, from a sequence number on (reconciliation).
 	ListBrokerCallAuditEntries(ctx context.Context, workspaceID string, broker string, afterSeq *int64, maxRows int32) ([]AuditEntry, error)
+	// By them the identity side finds the workspace's passkey ceremonies when it is deleted.
+	ListInviteAndEnrolCodeIDs(ctx context.Context, workspaceID string) ([]string, error)
 	ListKeyMaterial(ctx context.Context, workspaceID string) ([]WorkspaceKeyMaterial, error)
 	// Active devices that held no live token family of their own as the statement began, from a device id on: their sign-in
 	// lapsed (idle expiry or ceiling) or was revoked before a holder's revocation signed the device out. These are

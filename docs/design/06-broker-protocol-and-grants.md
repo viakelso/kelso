@@ -967,13 +967,16 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
     reported last. An older one is dropped: the report of the newer change asks again. Every answer that changes the
     record is audited ([12](12-audit-log.md)). A connection the gateway didn't have becomes pending, as one a report adds,
     with its id as the label: the answer has no label, and an admin picks one at adoption. One whose owner is no user of
-    the workspace is refused, and that session doesn't ask for the same record again.
+    the workspace is refused, and so is any while the workspace is being deleted. That session doesn't ask for the same
+    record again; the broker's next one does.
   - **What an answer lacks.** It is the record alone. The scopes come with the next report. The account's label, kind and
     context, and the mark that its token administers the service, come back when the broker probes the account again: with
-    a new credential or sign-in, or with **Check now** once the connection is adopted. Until then the kind counts as
-    unknown, and the adoption says, on the page and in what the passkey signs, that the account's details are not known: a
-    missing warning doesn't mean that it is no administrator. The client id of the OAuth app comes back when an admin
-    stores the app again. The preset hint doesn't come back; the admin picks a shortcut at adoption.
+    a new credential or sign-in, or with **Check now** once the connection is adopted, which on a personal connection only
+    its owner can press. Until then the kind counts as unknown, and the adoption says, on the page and in what the passkey
+    signs, that the account's details are not known: a missing warning doesn't mean that it is no administrator. An
+    account that the service gives no name, kind or mark for looks the same, also after a check: the gateway doesn't store
+    that a probe has answered. The client id of the OAuth app comes back when an admin stores the app again. The preset
+    hint doesn't come back; the admin picks a shortcut at adoption.
   - **The broker** sends no more than it does after a change on its host, and a record holds no secret. A broker before
     this frame is refused (*Order*).
   - **Known gap.** If another report comes after a caller got the outcome of a change and before the gateway stored it,

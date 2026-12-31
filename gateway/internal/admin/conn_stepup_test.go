@@ -88,7 +88,7 @@ func TestAdoptStepUpSaysTheAccountIsUnknown(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := mentions(lines, "administers the service"); got != tc.want {
+			if got := mentions(lines, "administers the service") && mentions(lines, "only its owner can check"); got != tc.want {
 				t.Errorf("said %v, want %v: %q", got, tc.want, lines)
 			}
 		})

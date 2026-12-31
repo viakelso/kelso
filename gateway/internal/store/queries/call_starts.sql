@@ -37,6 +37,12 @@ SELECT id, executor FROM call_starts
 WHERE workspace_id = @workspace_id AND id > @after
 ORDER BY id LIMIT @lim;
 
+-- name: CallStartOldest :many
+-- The recorded call that has run longest, and how many there are.
+SELECT call_id, op, connection_id, executor, started_at, count(*) OVER () AS open FROM call_starts
+WHERE workspace_id = @workspace_id
+ORDER BY started_at, id LIMIT 1;
+
 -- name: CallStartTake :many
 -- Takes a call whose gateway is gone, to end it as unknown: the lease is checked again here, for the gateway may have
 -- renewed it meanwhile. A record that somebody holds is passed over: its call may be ending, and one whose gateway lost its
