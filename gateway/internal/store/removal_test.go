@@ -42,6 +42,7 @@ var rowsAfter = map[string]string{
 	"brokers":                "the broker's store, its keys and its identity go first",
 	"browser_hosts":          "its profiles go first",
 	"browser_profiles":       "the profile on the host's disk goes first: without the row nobody knows it",
+	"browser_runs":           "the browser at the provider ends first",
 	"browser_sessions":       "the browser on the host ends first",
 	"connections":            "the broker has destroyed the credential first",
 	"credentials_sealed":     "a broker may still have to fetch or refuse it",

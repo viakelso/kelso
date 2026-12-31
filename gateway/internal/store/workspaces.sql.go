@@ -135,7 +135,7 @@ const createWorkspace = `-- name: CreateWorkspace :one
 
 INSERT INTO workspaces (workspace_id, name, slug)
 VALUES ($1, $2, $3)
-RETURNING workspace_id, name, plan, settings, created_at, shared_person_accounts, watches_per_principal, watches_per_workspace, subscriptions_per_principal, subscriptions_per_workspace, invite_ttl_s, users_per_workspace, connections_per_workspace, broker_groups_per_workspace, rules_per_workspace, slug, pending_approvals_per_principal, joiners_per_approval
+RETURNING workspace_id, name, plan, settings, created_at, shared_person_accounts, watches_per_principal, watches_per_workspace, subscriptions_per_principal, subscriptions_per_workspace, invite_ttl_s, users_per_workspace, connections_per_workspace, broker_groups_per_workspace, rules_per_workspace, slug, pending_approvals_per_principal, joiners_per_approval, browser_unclear_start
 `
 
 // Tenancy and identity basics (11 Tables: workspaces, users, roles, role_bindings). Every query filters by workspace_id
@@ -162,6 +162,7 @@ func (q *Queries) CreateWorkspace(ctx context.Context, workspaceID string, name 
 		&i.Slug,
 		&i.PendingApprovalsPerPrincipal,
 		&i.JoinersPerApproval,
+		&i.BrowserUnclearStart,
 	)
 	return i, err
 }
@@ -261,7 +262,7 @@ func (q *Queries) GetUserByHandle(ctx context.Context, workspaceID string, handl
 }
 
 const getWorkspace = `-- name: GetWorkspace :one
-SELECT workspace_id, name, plan, settings, created_at, shared_person_accounts, watches_per_principal, watches_per_workspace, subscriptions_per_principal, subscriptions_per_workspace, invite_ttl_s, users_per_workspace, connections_per_workspace, broker_groups_per_workspace, rules_per_workspace, slug, pending_approvals_per_principal, joiners_per_approval FROM workspaces WHERE workspace_id = $1
+SELECT workspace_id, name, plan, settings, created_at, shared_person_accounts, watches_per_principal, watches_per_workspace, subscriptions_per_principal, subscriptions_per_workspace, invite_ttl_s, users_per_workspace, connections_per_workspace, broker_groups_per_workspace, rules_per_workspace, slug, pending_approvals_per_principal, joiners_per_approval, browser_unclear_start FROM workspaces WHERE workspace_id = $1
 `
 
 func (q *Queries) GetWorkspace(ctx context.Context, workspaceID string) (Workspace, error) {
@@ -286,6 +287,7 @@ func (q *Queries) GetWorkspace(ctx context.Context, workspaceID string) (Workspa
 		&i.Slug,
 		&i.PendingApprovalsPerPrincipal,
 		&i.JoinersPerApproval,
+		&i.BrowserUnclearStart,
 	)
 	return i, err
 }
