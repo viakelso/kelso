@@ -348,15 +348,19 @@ func (s *Service) approveOne(ctx context.Context, q *store.Queries, dec Decider,
 	}
 	e := decidedEntry(rec, dec.User, VerdictApprove, ev.ST, encEv, ev.Cred, now)
 	e.Fields["method"] = string(core.ConfirmPasskey) // the method the person confirmed in (ADR-0027 §1)
-	return s.appendDecision(ctx, q, e)
+	return s.appendDecision(ctx, q, e, inBatch)
 }
 
 // appendDecision logs a decision in the transaction that takes it. An entry too large to hold its evidence whole undoes the
 // decision, because the log could never prove it.
-func (s *Service) appendDecision(ctx context.Context, q *store.Queries, e core.AuditEntry) error {
+func (s *Service) appendDecision(ctx context.Context, q *store.Queries, e core.AuditEntry, inBatch bool) error {
 	err := s.cfg.Audit.Append(ctx, q, e)
 	if errors.Is(err, tlog.ErrEntryTooLarge) {
-		return invalid("the decision's evidence is too large for the audit log, so nothing was decided")
+		detail := "the decision's evidence is too large for the audit log, so nothing was decided"
+		if inBatch {
+			detail += ": choose fewer"
+		}
+		return invalid(detail)
 	}
 	return err
 }

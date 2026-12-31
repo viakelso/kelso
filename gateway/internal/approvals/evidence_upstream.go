@@ -210,7 +210,7 @@ func (s *Service) approveUpstream(ctx context.Context, q *store.Queries, dec Dec
 	e.Fields["challenge"] = string(d.Challenge)
 	e.Fields["challenge_created_at"] = d.ChallengeCreatedAt.UTC().Format(time.RFC3339Nano)
 	e.Fields["method"] = string(core.ConfirmUpstream) // the method the person confirmed in (ADR-0027 §1)
-	return s.appendDecision(ctx, q, e)
+	return s.appendDecision(ctx, q, e, ev.I != nil)
 }
 
 // Decided wakes the waiters of approvals decided in a committed transaction (DecideUpstream) and emits

@@ -77,7 +77,7 @@ const (
 	// touch writes the square of this.
 	MaxBatch = 20
 	// maxBatchBytes bounds the statement of a batch, so that a decision's entry has room for it twice (a floor action's
-	// two evidences) beside an ID token.
+	// two evidences) beside an ID token. One request alone may have twice as much when a single evidence holds it.
 	maxBatchBytes = 18 << 10
 	// The compiler refuses a negative one: what base64 leaves of an entry for the ID token and the other members.
 	_ uint = tlog.MaxEntryBytes - 2*maxBatchBytes*4/3 - 16<<10

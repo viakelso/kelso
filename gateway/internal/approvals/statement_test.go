@@ -624,16 +624,16 @@ func (l refusingLog) Append(ctx context.Context, q *store.Queries, e core.AuditE
 func TestEvidenceTheLogCannotHoldDecidesNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	large := func(body string) core.ApprovalID {
+	large := func(body string, size int) core.ApprovalID {
 		req := w.holdRequest(w.comment(body))
-		req.Bind = map[string]string{"owner": strings.Repeat("a", 10<<10)}
+		req.Bind = map[string]string{"owner": strings.Repeat("a", size)}
 		a, err := w.svc.Hold(w.ctx, req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return a.ID
 	}
-	one, two := large("one"), large("two")
+	one, two := large("one", 10<<10), large("two", 10<<10)
 	_, err := w.svc.Statement(w.ctx, w.owner, []core.ApprovalID{one, two})
 	wantCode(t, err, problem.InvalidInput)
 	if !strings.Contains(err.Error(), "choose fewer") {
@@ -644,10 +644,18 @@ func TestEvidenceTheLogCannotHoldDecidesNothing(t *testing.T) {
 	}
 
 	w.svc = w.service(approvals.Config{Audit: refusingLog{w.audit}})
-	_, err = w.approve(w.owner, w.ownerKey, two)
-	wantCode(t, err, problem.InvalidInput)
-	if st := w.row(two).Status; st != string(core.ApprovalPending) || len(w.decisions(two)) != 0 {
-		t.Fatalf("%s with %d decisions", st, len(w.decisions(two)))
+	three, four := w.hold(w.comment("three")).ID, w.hold(w.comment("four")).ID
+	for _, list := range [][]core.ApprovalID{{two}, {three, four}} {
+		_, err = w.approve(w.owner, w.ownerKey, list...)
+		wantCode(t, err, problem.InvalidInput)
+		if strings.Contains(err.Error(), "choose fewer") != (len(list) > 1) {
+			t.Errorf("%d requests: %v", len(list), err)
+		}
+		for _, id := range list {
+			if st := w.row(id).Status; st != string(core.ApprovalPending) || len(w.decisions(id)) != 0 {
+				t.Fatalf("%s with %d decisions", st, len(w.decisions(id)))
+			}
+		}
 	}
 }
 

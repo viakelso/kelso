@@ -266,7 +266,8 @@ approve" when the user is also the approver.
   policy kept it to one touch, `ApproverSpec.one_touch`). The gateway checks it when it builds the statement,
   whatever a client selected, and refuses with `not_groupable` naming the request. Each item's
   [entry in the audit log](12-audit-log.md#entry-shape) holds the whole statement, so that it can be verified alone; that
-  is why a touch covers no more than 20, and why requests that are very large together are refused (`invalid_input`).
+  is why a touch covers no more than 20, and why requests that are very large together are refused (`invalid_input`). One
+  request that is too large for its entry alone can't be approved, only denied; the refusal comes before anybody signs.
 - **Groups in the list:** `GET /v1/approvals` gives each approval its `categories`, its `group` (key, connection,
   service and action: the op without its version) and, for one the caller may decide now that can't be grouped, its
   `single_reason`. The group is a hint for the UI, re-derived on each list, never an authorization.

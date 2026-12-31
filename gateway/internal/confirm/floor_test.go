@@ -248,7 +248,10 @@ func TestFloorJudgedAgainAtSpend(t *testing.T) {
 }
 
 // holdFloor holds a call to a floor op by the agent.
-func (w *world) holdFloor(body string) core.Approval {
+func (w *world) holdFloor(body string) core.Approval { return w.holdFloorOf(body, "acme/api") }
+
+// holdFloorOf is holdFloor with the value of repo that the statement names.
+func (w *world) holdFloorOf(body, repo string) core.Approval {
 	w.t.Helper()
 	input, _ := json.Marshal(map[string]any{"owner": "acme", "repo": "api", "body": body})
 	op := "github.repo.delete"
@@ -263,7 +266,7 @@ func (w *world) holdFloor(body string) core.Approval {
 		Targets:    map[string][]string{"repo": {"acme/api"}},
 		Session:    core.SessionRef{ID: w.agent.Session, Taint: core.TaintNone}}
 	a, err := w.apr.Hold(w.ctx, core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d, DH: [32]byte(dh),
-		Bind: map[string]string{"repo": "acme/api"}, N: 1,
+		Bind: map[string]string{"repo": repo}, N: 1,
 		Decision: core.Decision{Outcome: core.OutcomeAsk, Rules: []string{"floor"}, Floor: true, Taint: core.TaintNone,
 			Approvers: core.ApproverSpec{Roles: []string{"owner", "approver"}}},
 		Summary: "Delete acme/api", Preview: kit.Preview{Text: body}, Input: input})

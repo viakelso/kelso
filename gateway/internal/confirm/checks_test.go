@@ -292,6 +292,46 @@ func TestLargestBatchVerifiesWithTheCLI(t *testing.T) {
 	})
 }
 
+// A request that the log couldn't hold with its evidence is refused before the person signs, and can still be denied. The
+// largest one that isn't refused is in the log. A floor action's two evidences leave room for half as much.
+func TestARequestTooLargeForTheLogIsRefusedBeforeSigning(t *testing.T) {
+	check := func(w *world, limit int, approve func(id core.ApprovalID) error) {
+		w.t.Helper()
+		const others = 600 // more than the statement's other members need
+		fits := w.holdFloorOf("fits", strings.Repeat("a", limit-others))
+		if err := approve(fits.ID); err != nil {
+			w.t.Fatalf("just below the limit: %v", err)
+		}
+		if got := w.status(fits.ID); got != core.ApprovalApproved {
+			w.t.Fatalf("just below the limit: %s", got)
+		}
+		large := w.holdFloorOf("too large", strings.Repeat("a", limit))
+		_, err := w.apr.Statement(w.ctx, w.owner, []core.ApprovalID{large.ID})
+		if kelso.CodeOf(err) != problem.InvalidInput || !strings.Contains(err.Error(), "can't be approved because it is too large") {
+			w.t.Fatalf("above the limit: %v", err)
+		}
+		if _, err := w.apr.Decide(w.ctx, w.owner, core.DecisionInput{IDs: []core.ApprovalID{large.ID}, Verdict: approvals.VerdictDeny}); err != nil {
+			w.t.Fatalf("denied: %v", err)
+		}
+	}
+	t.Run("passkey", func(t *testing.T) {
+		w := newWorld(t, opts{realAudit: true})
+		key := newKey()
+		w.enrolPasskey(w.ownerID, key)
+		check(w, 36<<10, func(id core.ApprovalID) error { return w.approvePasskey(w.owner, key, id) })
+	})
+	t.Run("floor", func(t *testing.T) {
+		w, key := floorWorldWith(t, opts{realAudit: true})
+		check(w, 18<<10, func(id core.ApprovalID) error {
+			sts := w.statement(id)
+			if err := w.upstreamHalf(w.owner, sts.ChallengeID, "owner"); err != nil {
+				return err
+			}
+			return w.passkeyHalf(w.owner, key, sts.ChallengeID, sts.Challenge[:])
+		})
+	})
+}
+
 // exportLog sequences and signs the real audit log and returns a file with its export.
 func (w *world) exportLog() string {
 	w.t.Helper()

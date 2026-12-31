@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -346,6 +347,21 @@ func TestClientDeciderIsTheAppsTokenForAPerson(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+}
+
+// An app gets no statement of a request that the log couldn't hold with its decision, so the person isn't asked in vain.
+func TestClientStatementTooLargeForTheLog(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	c := newClientApp(w)
+	req := w.holdRequest(c.ask("large"))
+	req.Bind = map[string]string{"owner": strings.Repeat("a", 36<<10)}
+	a, err := w.svc.Hold(w.ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.svc.ClientStatement(w.ctx, c.token(w.ownerID, "owner"), a.ID)
+	wantCode(t, err, problem.InvalidInput)
 }
 
 // By default the setting alone decides: an approve whose step-up is ["none"] counts.
