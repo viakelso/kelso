@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,8 +44,12 @@ func (c SecretCheck) CheckOutbound(ctx context.Context, d core.Descriptor, input
 		if err := dec.Decode(&v); err != nil {
 			return kelso.New(problem.InvalidInput, "input")
 		}
-		if path, ok := findSecret(v, "input", c.Issuer); ok {
-			return kelso.New(problem.InvalidInput, path+" carries a kelso token; kelso never sends its own secrets")
+		if steps, ok := findSecret(v, c.Issuer); ok {
+			slices.Reverse(steps)
+			if isRaw(d.Tier) && len(steps) > 0 && steps[0] == ".body" {
+				steps = steps[:1] // the member names in a raw body are the caller's content
+			}
+			return kelso.New(problem.InvalidInput, "input"+strings.Join(steps, "")+" carries a kelso token; kelso never sends its own secrets")
 		}
 	}
 	if c.Next != nil {
@@ -67,11 +72,13 @@ func mayCarrySecret(input []byte) bool {
 	return false
 }
 
-// findSecret walks a decoded JSON value, keys included, and returns the path of the first string carrying a secret.
-func findSecret(v any, path, issuer string) (string, bool) {
+// findSecret walks a decoded JSON value, keys included, and returns the way to the first string carrying a secret, the
+// innermost step first. The way is put together only once something was found: a path for each value would cost the depth
+// of the input times its length.
+func findSecret(v any, issuer string) ([]string, bool) {
 	switch x := v.(type) {
 	case string:
-		return path, CarriesSecret(x, issuer)
+		return nil, CarriesSecret(x, issuer)
 	case map[string]any:
 		keys := make([]string, 0, len(x))
 		for k := range x {
@@ -79,27 +86,25 @@ func findSecret(v any, path, issuer string) (string, bool) {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			c := x[k]
-			p := path + "." + k
+			// The path names the member, never the secret: a key that carries one is not echoed.
 			if CarriesSecret(k, issuer) {
-				// The path names the member, never the secret: a key that carries one is not echoed.
-				return path + ".<member>", true
+				return []string{".<member>"}, true
 			}
-			if len(k) > 64 || strings.ContainsAny(k, "\x00\n\r") {
-				p = path + ".<member>"
-			}
-			if q, ok := findSecret(c, p, issuer); ok {
-				return q, true
+			if steps, ok := findSecret(x[k], issuer); ok {
+				if len(k) > 64 || strings.ContainsAny(k, "\x00\n\r") {
+					k = "<member>"
+				}
+				return append(steps, "."+k), true
 			}
 		}
 	case []any:
 		for i, c := range x {
-			if q, ok := findSecret(c, path+"["+strconv.Itoa(i)+"]", issuer); ok {
-				return q, true
+			if steps, ok := findSecret(c, issuer); ok {
+				return append(steps, "["+strconv.Itoa(i)+"]"), true
 			}
 		}
 	}
-	return "", false
+	return nil, false
 }
 
 // CarriesSecret reports whether s holds a kelso prefix followed by a letter or digit, or an access token of the gateway
