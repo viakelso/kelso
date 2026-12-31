@@ -1,11 +1,13 @@
 package kelso
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -391,6 +393,82 @@ func TestCancelledRequestStopsAnUnsentRenewal(t *testing.T) {
 				t.Error("the token was sent after the cancel")
 			}
 		})
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A cancel that comes while the token is being sent cuts nothing off: the gateway may have it already. The same goes for
+// the body that the HTTP client takes when it repeats a request on a new connection.
+func TestCancelWhileTheTokenIsSent(t *testing.T) {
+	for name, repeated := range map[string]bool{"first body": false, "repeated body": true} {
+		t.Run(name, func(t *testing.T) {
+			a := newAS(t)
+			a.refresh = "rt-0"
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			store := NewMemoryTokenStore(&Tokens{Refresh: "rt-0"})
+			c := newClient(t, a, store)
+			c.oauth.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+				body := r.Body
+				if repeated {
+					var err error
+					if body, err = r.GetBody(); err != nil {
+						return nil, err
+					}
+				}
+				first := make([]byte, 1)
+				if _, err := io.ReadFull(body, first); err != nil {
+					return nil, err
+				}
+				cancel()
+				time.Sleep(50 * time.Millisecond) // for what the cancel sets off
+				rest, err := io.ReadAll(body)
+				if err != nil {
+					return nil, err
+				}
+				r = r.Clone(r.Context())
+				r.Body = io.NopCloser(bytes.NewReader(append(first, rest...)))
+				return a.srv.Client().Transport.RoundTrip(r)
+			})
+			_, err := c.accessToken(ctx, ResourceAPI, false)
+			if got, lerr := store.Load(t.Context()); lerr != nil || got.Refresh != "rt-1" {
+				t.Fatalf("stored %+v, %v; the renewal: %v", got, lerr, err)
+			}
+		})
+	}
+}
+
+// An answer that only asks for a nonce has used nothing up. So after a cancel meanwhile, the token isn't sent again.
+func TestCancelBeforeTheNonceSendsNoToken(t *testing.T) {
+	a := newAS(t)
+	a.refresh = "rt-0"
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c := newClient(t, a, NewMemoryTokenStore(&Tokens{Refresh: "rt-0"}))
+	asked := false
+	c.oauth.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if asked {
+			return a.srv.Client().Transport.RoundTrip(r)
+		}
+		asked = true
+		if _, err := io.ReadAll(r.Body); err != nil {
+			return nil, err
+		}
+		cancel()
+		time.Sleep(50 * time.Millisecond) // for what the cancel sets off
+		w := httptest.NewRecorder()
+		w.Header().Set("DPoP-Nonce", "n-1")
+		oauthErr(w, "use_dpop_nonce")
+		return w.Result(), nil
+	})
+	if _, err := c.accessToken(ctx, ResourceAPI, false); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
+	}
+	if n := a.refreshN.Load(); !asked || n != 0 {
+		t.Errorf("asked %v, then the token was sent %d times", asked, n)
 	}
 }
 
