@@ -43,6 +43,10 @@ test("a workflow that leaves something out fails", () => {
   assert.match(broken("  gate:\n    if: ${{ !cancelled() }}\n", "  gate:\n"), /gate must have "if: /);
   assert.match(broken("|| 'gate' }}\"", "|| 'gate' }} \""), /gate must have "name: /);
   assert.match(broken("'draft: full checks not run'", "'gate'"), /gate must have "name: /);
+  const draft = "          DRAFT: ${{ github.event.pull_request.draft }}\n";
+  assert.match(broken(draft, "          DRAFT: true\n"), /gate must set DRAFT once/);
+  assert.match(broken(draft, ""), /gate must set DRAFT once/);
+  assert.match(broken("          if [[ $DRAFT == true ]]", "          DRAFT=true\n          if [[ $DRAFT == true ]]"), /gate must set DRAFT once/);
   assert.match(broken("  gate:\n", "  other:\n"), /no gate job/);
   assert.match(broken("  gate:\n", "  extra:\n    runs-on: ubuntu-24.04\n\n  gate:\n"), /gate does not need the job extra/);
   assert.match(broken("[gateway-1, ", "["), /does not run the shard gateway-1/);
