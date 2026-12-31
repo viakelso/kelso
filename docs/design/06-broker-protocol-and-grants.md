@@ -235,7 +235,19 @@ sequenceDiagram
   key of its own.
 - **Identity:** `brk_<base32(SHA-256(identity pub))[:26]>`, derived from the key, so it can't be reassigned.
 - **Certificates:** X.509, Ed25519, 24 h, renewed over the tunnel from 12 h before expiry. The private key never
-  leaves the broker. If renewal fails, the broker keeps trying, and after expiry it must re-join.
+  leaves the broker. If renewal fails, the broker keeps trying, also after expiry.
+- **An expired certificate renews itself and does nothing else.** A broker may be off for a weekend or for half a year. When
+  it starts or reconnects, it asks `RenewCertificate` for a new certificate with the old one, and nobody has to do
+  anything. The gateway takes the old one there however long ago it expired, if the workspace's present broker CA signed
+  it, the broker proves that it has the key, and its record is active. The TLS handshake lets such a certificate through,
+  because the procedure isn't known yet; every other procedure refuses it. The audit log has each such renewal as
+  `broker.renewed_after_expiry`, with when the certificate had expired. So the end of a certificate doesn't end a broker:
+  [revoking it](04-threat-model.md#tb2--tb3-gateway-to-broker) does. A revoked broker is told so, and what to do.
+- **An active broker joins again with a new token** if it has the same identity key and sealing key, in the same workspace.
+  That covers a join whose last answer was lost, and `kelso-broker join --rejoin`, which pins the gateway's identity
+  and keys anew. The broker keeps its id, its approval, its group, whatever group the token is for, and everything it
+  stores. Its short authentication string changes with the token, so a CLI that pinned the old one asks for it again.
+  The audit log has it as `broker.rejoined`.
 
 ### Attestation
 
@@ -963,7 +975,7 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
   proposal; the stored record is reported); or `refused` with `widening_requires_local`, `connection_exists`,
   `manifest_unknown`, `fence_requires_local`, `approvers_unpinned`, `confirmation_invalid`, `account_mismatch`,
   `account_pinned_elsewhere`, `account_probe_failed`, `endpoint_unreachable`, `app_secret_local_only`, `invalid_object`,
-  `connection_unknown` (*Deleted on the host*).
+  `entry_used`, `connection_unknown` (*Deleted on the host*).
 - **Digests.** `ObjectDigest{kind, id, sha256(dCBOR(object))}` per connection record and for the settings. The
   `state_digest` is SHA-256 over the dCBOR array of all object digests sorted by `(kind, id)`, followed by the
   manifest digests and the trust-bundle hash.
@@ -1560,7 +1572,7 @@ run by one operator, who is already trusted with more than this
 | Local prompt (strictest) | `kelso-broker credential set <connection>` on the broker host | nothing | no |
 | Local OAuth | `kelso-broker oauth start <connection>` on the broker host: the broker creates `state` and the PKCE verifier, and prints or opens the authorization URL. The provider redirects to the gateway callback, and the gateway forwards the code to the broker that owns `state` (`oauth.complete`). The broker exchanges the code with the app's client secret, which it also holds, and stores the tokens | the code and `state` (useless without the verifier and client secret); account metadata | no |
 | OAuth from the web UI | the same, but the gateway sends `oauth.begin` over the tunnel (a grant). The account pin and the account index still hold: a code for another account, or for an account another connection holds, is refused | as above | **partly**: a compromised gateway chooses which broker runs the flow, so it could start it at a broker it enrolled ([Broker enrolment](#broker-enrolment)). It can't switch an existing connection to another account |
-| Token pasted in the CLI | the CLI encrypts the secret to the broker's X25519 sealing key with **HPKE** (RFC 9180, `DHKEM(X25519)`, `HKDF-SHA256`, `AES-256-GCM`), sealing only to a sealing key signed by the broker's identity key, after recomputing the short authentication string itself ([Registration](#registration)). The HPKE `info` is `"kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖ destination` (each part length-prefixed), so a blob can't be replayed into another workspace, broker, connection or slot, nor used for [another server](#a-credential-is-for-one-destination); the broker opens with the values of the `ChangeProposal` and its own record, and refuses a mismatch (`seal_mismatch`). The blob travels in a `ChangeProposal` through the gateway | ciphertext only | no for the secret; the gateway can drop or delay the change |
+| Token pasted in the CLI | the CLI encrypts the secret to the broker's X25519 sealing key with **HPKE** (RFC 9180, `DHKEM(X25519)`, `HKDF-SHA256`, `AES-256-GCM`), sealing only to a sealing key signed by the broker's identity key, after recomputing the short authentication string itself ([Registration](#registration)). The HPKE `info` is `"kelso-seal-v1" ‖ ten ‖ brk ‖ con ‖ slot ‖ destination` (each part length-prefixed), so a blob can't be used for another workspace, broker, connection or slot, nor for [another server](#a-credential-is-for-one-destination), and the broker takes it [for one change only](#a-sealed-entry-is-for-one-change); the broker opens with the values of the `ChangeProposal` and its own record, and refuses a mismatch (`seal_mismatch`). The blob travels in a `ChangeProposal` through the gateway | ciphertext only | no for the secret; the gateway can drop or delay the change |
 | Token pasted in the web UI | the same sealing, but in a gateway-served page | ciphertext only | **yes**: a compromised gateway's page could capture the token before sealing, or seal it to a broker it controls. The UI says so and offers the local or CLI path |
 | Refresh | inside the broker, before a call or a check (`check` probes the renewed credential) when the token expires within 60 s, or once after an auth error; rotated refresh tokens are committed and read back before use. It needs no manifest setting: the broker keeps a refresh token whenever a token answer carries one (GitHub: always for an OAuth app registered from 5 January 2027 on, for an older one only with "Expire user access tokens" on, which its setup guide asks for). When the answer to a renewal is lost, the broker can't know whether the service spent the refresh token, so later calls post it again: one at a time, the first at once, the next after 5 s, twice as long each time up to 1 min; until then a call that needs the renewal ends in `upstream_error`. If the service did spend the token, it refuses. A refused renewal is not posted again for that credential (a refusal of the client: until the `app` slot changes too), and from then on every call or check is refused without being sent: `oauth_refresh_rejected` (the refresh token expired or was revoked, e.g. Google's 7 days for an app in Testing; the gateway's health shows `sign_in_expired` with the setup guide's explanation) or `oauth_client_rejected` (the app's client). The renewed token's expiry and scopes go to the gateway in the next state report: a service may renew with fewer scopes than before ([09](09-connectors.md#manifest), op scopes) | expiry and scopes | no |
 
@@ -1617,6 +1629,27 @@ A gateway that names a false destination gains nothing: the broker compares with
 itself comes from the gateway, so there this protects against a change, not against the gateway.
 
 For high-value credentials, use the local prompt or local OAuth.
+
+#### A sealed entry is for one change
+
+A seal binds a credential to its place, not to the moment it was entered. So the broker remembers a SHA-256 of each
+sealed entry that opens, as soon as its proposal comes and not only with the grant. The entry gets its number then: that of
+the [consent](40-oauth-app-use.md#what-an-entry-cant-do) it is once its credential is stored. So a grant that comes after a
+withdrawal makes no new consent of it. Sealing is random, so the digest says nothing about the credential, and the same one
+entered again is a new entry.
+
+- **The same bytes under another change** are refused with `entry_used`, and the person enters the credential again. This
+  holds also when the first change failed.
+- **The same change again,** after a lost answer or a restart, is the one act it was. If its credential is stored, the
+  answer is that, and nothing is stored a second time, also when both run at once. If it isn't yet, the change goes on.
+- **The newer one wins.** An entry is refused too once the slot doesn't hold the same credential as when it came, or a
+  newer entry has come for it, whether that one was stored or not. Deleting the credential on the host ends the entries
+  that aren't stored yet. The person can always enter the credential again.
+- **The digests go with the connection** when the broker deletes it. A store restored from a backup doesn't know the
+  newest ones.
+- An entry the gateway never delivered is new to the broker whenever it comes
+  ([04](04-threat-model.md#compromised-gateway)).
+- A credential entered on the broker's host isn't sealed and needs none of this. A broker pool takes no sealed entries.
 
 ## Tier-2 MCP servers next to the broker
 

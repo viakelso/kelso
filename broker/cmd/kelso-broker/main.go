@@ -454,7 +454,7 @@ func joinFlags(fs *flag.FlagSet, args []string, e *env) (joinArgs, error) {
 	fs.StringVar(&in.CAFile, "ca-file", "", "extra PEM roots for the gateway certificate")
 	var allow multi
 	fs.Var(&allow, "allow-private-host", "a service host that may resolve to a private address (repeatable)")
-	fs.BoolVar(&in.Rejoin, "rejoin", false, "enrol an already joined broker again (after its certificate expired)")
+	fs.BoolVar(&in.Rejoin, "rejoin", false, "enrol an already joined broker again, with a new join token; it keeps its identity and state")
 	if _, err := parse(fs, args, false); err != nil {
 		return in, err
 	}

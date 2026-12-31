@@ -1,0 +1,176 @@
+package tokens_test
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
+	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
+)
+
+const (
+	sessionIdle = 24 * time.Hour
+	sessionMax  = 7 * 24 * time.Hour
+)
+
+// ownAgent authorizes an agent on the page and returns its login and its key.
+func (e *env) ownAgent(ttl time.Duration) (core.AgentLogin, *tokenstest.Key) {
+	e.t.Helper()
+	a, k := e.agent(e.web(e.owner), "worker")
+	l, err := e.svc.CreateAgentLogin(e.ctx, e.web(e.owner), a.ID, core.AgentLoginRequest{TTL: ttl})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return l, k
+}
+
+func (e *env) mustRefreshAt(k *tokenstest.Key, rt string) core.TokenResult {
+	e.t.Helper()
+	r, err := e.refreshAt(k, rt)
+	if err != nil {
+		e.t.Fatalf("refresh: %v", err)
+	}
+	return r
+}
+
+func (e *env) workSession(id core.SessionID) store.WorkSession {
+	e.t.Helper()
+	var ws store.WorkSession
+	if err := e.st.WithWorkspace(e.ctx, e.wsp, func(q *store.Queries) (err error) {
+		ws, err = q.GetWorkSession(e.ctx, string(e.wsp), string(id))
+		return err
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+	return ws
+}
+
+func (e *env) taint(id core.SessionID, to core.Taint) {
+	e.t.Helper()
+	if err := e.st.WithWorkspace(e.ctx, e.wsp, func(q *store.Queries) error {
+		_, err := q.RaiseWorkSessionTaint(e.ctx, string(to), string(e.wsp), string(id))
+		return err
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// An agent that a person authorized works on past the end of its session, whether it slept or was in use, and what the
+// session had read goes on with it: neither waiting nor renewing washes off taint.
+func TestAnAgentsOwnAccessOutlivesItsSession(t *testing.T) {
+	for name, steps := range map[string]int{"after a day without use": 1, "after seven days in use": 14} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			l, k := e.ownAgent(30 * sessionIdle)
+			tok := e.mustRefreshAt(k, l.RefreshTokens["/v1"])
+			last := e.mustVerify(tok.AccessToken, k).Session
+			e.taint(last, core.TaintHigh)
+			storetest.SetSessionConf(t, e.db, string(last), "private")
+			wait := sessionIdle + time.Minute
+			if steps > 1 {
+				wait = sessionMax / time.Duration(steps)
+			}
+			for range 2 {
+				for i := range steps {
+					if e.clock.Advance(wait); i < steps-1 {
+						tok = e.mustRefreshAt(k, tok.RefreshToken)
+						e.mustVerify(tok.AccessToken, k)
+					}
+				}
+				tok = e.mustRefreshAt(k, tok.RefreshToken)
+				p := e.mustVerify(tok.AccessToken, k)
+				old, ws := e.workSession(last), e.workSession(p.Session)
+				if p.Session == last || p.Session != tok.Session || old.ContinuedBy == nil || *old.ContinuedBy != ws.ID {
+					t.Fatalf("the agent works in %s after %+v; its token names %s", p.Session, old, tok.Session)
+				}
+				if ws.Taint != string(core.TaintHigh) || ws.ConfMax != "private" || ws.ParentSessionID != nil {
+					t.Fatalf("the next session starts as %+v", ws)
+				}
+				if !ws.ExpiresAt.Equal(e.clock.Now().Add(sessionMax)) {
+					t.Fatalf("the next session ends at %s, not as long as the one before", ws.ExpiresAt)
+				}
+				last = p.Session
+			}
+			// Its token for /mcp was never used: it follows into the same session instead of opening one of its own.
+			mcp := e.mustRefreshAt(k, l.RefreshTokens["/mcp"])
+			if p, err := e.verify(mcp.AccessToken, k, "/mcp"); err != nil || p.Session != last {
+				t.Fatalf("/mcp works in %s, /v1 in %s: %v", p.Session, last, err)
+			}
+		})
+	}
+}
+
+// A renewal shortly before the end moves the agent on, and the token it replaces acts in the next session until it expires.
+func TestAnAgentsTokenGoesOnWithItsSession(t *testing.T) {
+	e := setup(t)
+	l, k := e.ownAgent(30 * sessionIdle)
+	tok := e.mustRefreshAt(k, l.RefreshTokens["/v1"])
+	first := e.mustVerify(tok.AccessToken, k).Session
+	storetest.EndSessionAt(t, e.db, string(first), e.clock.Now().Add(time.Minute))
+	next := e.mustRefreshAt(k, tok.RefreshToken)
+	if next.Session == first {
+		t.Fatal("the new token outlives its session")
+	}
+	if p := e.mustVerify(tok.AccessToken, k); p.Session != next.Session {
+		t.Fatalf("the token before acts in %s, not in %s", p.Session, next.Session)
+	}
+}
+
+// Whoever closes the session of an agent stops it for good, and an agent that is only lent keeps the limits of its session.
+// Neither gets another session by renewing.
+func TestNoNextSessionForAnAgent(t *testing.T) {
+	for name, start := range map[string]func(*env) (core.TokenResult, *tokenstest.Key){
+		"closed": func(e *env) (core.TokenResult, *tokenstest.Key) {
+			l, k := e.ownAgent(30 * sessionIdle)
+			tok := e.mustRefreshAt(k, l.RefreshTokens["/v1"])
+			if err := e.svc.CloseSession(e.ctx, e.web(e.owner), l.Session); err != nil {
+				e.t.Fatal(err)
+			}
+			return tok, k
+		},
+		"lent by a device": func(e *env) (core.TokenResult, *tokenstest.Key) {
+			dev, _, p := e.device(allScope)
+			a, k := e.agent(p, "lent")
+			return e.mustExchange(dev.AccessToken, a, k, exch{scope: "ops:read", session: "new"}), k
+		},
+		"lent by an agent": func(e *env) (core.TokenResult, *tokenstest.Key) {
+			l, k := e.ownAgent(30 * sessionIdle)
+			tok := e.mustRefreshAt(k, l.RefreshTokens["/v1"])
+			h, hk := e.agent(e.mustVerify(tok.AccessToken, k), "helper")
+			return e.mustExchange(tok.AccessToken, h, hk, exch{scope: "ops:read"}), hk
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			tok, k := start(e)
+			if tok.RefreshToken == "" {
+				t.Fatal("nothing to renew")
+			}
+			e.clock.Advance(sessionIdle + time.Minute)
+			created := countCreated(e.audit)
+			for range 2 {
+				var oe *core.OAuthError
+				if _, err := e.refreshAt(k, tok.RefreshToken); !errors.As(err, &oe) || oe.Code != "invalid_grant" || oe.Problem != problem.SessionEnded {
+					t.Fatalf("renewed after the end of its session: %v", err)
+				}
+			}
+			if n := countCreated(e.audit); n != created {
+				t.Fatalf("%d sessions were started", n-created)
+			}
+		})
+	}
+}
+
+func countCreated(log *fakes.AuditLog) (n int) {
+	for _, a := range log.Entries() {
+		if a.Event == "session.created" {
+			n++
+		}
+	}
+	return n
+}

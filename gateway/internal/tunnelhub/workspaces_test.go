@@ -342,7 +342,8 @@ func TestHandshakeRefusals(t *testing.T) {
 	}
 }
 
-// A certificate must be in date and for client authentication, also when the right CA signed it.
+// A certificate must be in date, also when the right CA signed it. The handshake doesn't know what is asked for, and an
+// expired certificate still renews itself (TestABrokerComesBackAfterItsCertificateExpired), so the session refuses it.
 func TestCertificateOutOfDate(t *testing.T) {
 	clock := &movable{}
 	w := newWorld(t, func(c *tunnelhub.Config) { c.Clock = clock })
@@ -352,8 +353,8 @@ func TestCertificateOutOfDate(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock.add(tunnelhub.CertLife + time.Minute)
-	if _, err := w.dial(b.tlsCert(), nil); err == nil {
-		t.Fatal("an expired certificate was accepted")
+	if err := ends(t, w.hello(b), 10*time.Second); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("a session with an expired certificate: %v", err)
 	}
 }
 

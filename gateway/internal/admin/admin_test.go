@@ -93,6 +93,7 @@ type fakeBroker struct {
 	settings     int
 	pinned       bool                     // put and rotate answer account_pinned_elsewhere
 	sealMismatch bool                     // put and rotate answer seal_mismatch
+	entryUsed    bool                     // put and rotate answer entry_used
 	unreachable  string                   // put and rotate answer endpoint_unreachable with this detail
 	checkRefusal string                   // check answers this refusal when set
 	checkHangs   bool                     // check never answers: Execute waits for its context
@@ -365,6 +366,9 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 		delete(f.held, a.GetChangeId())
 		if f.sealMismatch {
 			return refused(grant.RefusalSealMismatch)
+		}
+		if f.entryUsed {
+			return refused(grant.RefusalEntryUsed)
 		}
 		if a.GetSlot() == "app" { // the OAuth app's client id and secret: stored without a probe
 			res.ClientId = "Iv1.web"
@@ -1536,6 +1540,22 @@ func TestCredentialSealedForAnotherServer(t *testing.T) {
 		if !strings.Contains(ke.Detail, "kelso CLI is older than the gateway") || !strings.Contains(ke.Detail, "kelso version") {
 			t.Errorf("slot %s: nothing about an old CLI: %v", slot, err)
 		}
+	}
+}
+
+// An entry that came before or was overtaken: the person is told to look first, because another one may be in place, and nothing
+// about servers or versions.
+func TestCredentialEntryUsedBefore(t *testing.T) {
+	w := newWorld(t)
+	w.create("work", gen.ShortcutReadOnly, nil)
+	w.broker.entryUsed = true
+	_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
+		Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: string(w.broker.brk), Op: gen.Put, Slot: "default",
+			Sealed: base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))}})
+	var ke *kelso.Error
+	if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != grant.RefusalEntryUsed ||
+		!strings.Contains(ke.Detail, "enter the credential again if you still want this one") || strings.Contains(ke.Detail, "CLI") {
+		t.Errorf("%v", err)
 	}
 }
 

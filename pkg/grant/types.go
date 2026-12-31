@@ -299,6 +299,9 @@ const (
 	// RefusalGenerationRetired refuses, in a broker pool's store, a sign-in whose number was destroyed or replaced
 	// before it ended (37 Staged credentials). It never succeeds later: the person starts another one.
 	RefusalGenerationRetired = "generation_retired"
+	// RefusalEntryUsed refuses a sealed credential that came before, with another change or before the slot got a newer one.
+	// Entering it again seals it anew.
+	RefusalEntryUsed = "entry_used"
 )
 
 // MaxRefusalDetail is the longest refusal_detail a gateway shows.

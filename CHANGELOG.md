@@ -249,8 +249,10 @@ This will be the first public release. **There is no upgrade path from an instal
   helps. `GET /v1/me` and the token answer have the date in `authorization_expires_at`. In the first 7 days after the update
   nothing ends for lack of use.
 - When an app's work session ends, after a day without use or after 7 days, the next
-  renewal starts another one with the same taint. A session that was closed stays closed. Agents keep the limits, and for
-  them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing tokens that no request
+  renewal starts another one with the same taint. The same holds for an agent with a login from the web admin (`kelso agent
+  import`), which now works until the end chosen for it, up to 30 days. A login that had stopped earlier than that, because its
+  session had run out, works again at its next renewal: remove the agent if you don't want that. A session that was closed
+  stays closed. Other agents keep the limits, and for them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing tokens that no request
   accepts.
   [13](docs/design/13-public-api-and-integrations.md#when-an-apps-access-ends) says what an app does at each answer.
 - Removing a member (`DELETE /v1/admin/users/{user}`) and leaving a workspace answer 200 with a body, no longer 204: it
@@ -297,6 +299,14 @@ This will be the first public release. **There is no upgrade path from an instal
 - `kelso-broker ceiling apply --connection … --allow-changes` opens one connection for changes, uploads, requests kelso
   doesn't recognise and the service's own tools. Its other limits stay. The admin page shows this command now; the one
   it showed before waited for JSON. Update the broker before you use it.
+- A broker comes back by itself after it was switched off for more than a day, alone or with the whole installation, with
+  its connections and credentials. Before, its certificate had expired and nothing brought it back: neither a restart nor
+  a new join token, and revoking it lost its credentials. If you have such a broker, don't revoke it: update the gateway and
+  the broker and start both. `kelso-broker join --rejoin` with a new join token works for an active broker again too.
+- Because of that, a copy of a broker's folder, on a lost disk or in an old backup, can connect until you revoke the
+  broker. Before, it was no use to anybody after a day. The audit log shows a renewal after expiry as
+  `broker.renewed_after_expiry`. What else expires during a long pause is in
+  [16 Operations](docs/design/16-operations.md#after-a-long-pause).
 - Install with Docker Compose or as binaries with systemd; limits, retention, request and response sizes are settings.
 - A Postgres on another host must present a verified certificate (`sslmode=verify-full`), unless
   `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS=true` says the network is private.

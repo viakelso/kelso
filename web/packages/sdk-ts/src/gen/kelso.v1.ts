@@ -2291,6 +2291,7 @@ export interface paths {
          *     each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
          *     it can't open it. The broker opens it only while the connection has that destination: after a change of its
          *     server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+         *     A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
          *
          *     For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
          *     (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -8811,7 +8812,7 @@ export interface operations {
                 "application/json": {
                     /** @description Connection labels the agent may use. Absent - every connection the user can use. */
                     connections?: string[];
-                    /** @description Go duration, 1m to 720h: the login ends then, used or not. Its work session may end it sooner: after a day without use, and after 7 days. */
+                    /** @description Go duration, 1m to 720h: the login ends then, used or not. Its work sessions follow each other until then, each with what the one before had read (taint); closing one ends the login. */
                     ttl: string;
                     scopes?: string[];
                     /** @description Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both. */

@@ -546,6 +546,12 @@ func (s *State) holdCredential(p *brokerv1.ChangeProposal) error {
 		clear(a.Secret)
 	}
 	clear(pt)
+	// It counts from now, because the gateway can delay the grant past a withdrawal. One that was used before is held all the
+	// same: the grant's answer is what the person sees.
+	_, err = s.st.TakeEntry(rec.ID, p.GetSlot(), p.GetChangeId(), store.NewEntryID(p.GetSealed()))
+	if err != nil && !errors.Is(err, store.ErrEntryUsed) {
+		return refuse(grant.RefusalStoreUnavailable, "")
+	}
 	return s.hold(p.GetChangeId(), pendingCredential{rec: rec, slot: p.GetSlot(), sealed: slices.Clone(p.GetSealed())})
 }
 
