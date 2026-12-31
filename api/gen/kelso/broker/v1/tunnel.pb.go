@@ -3168,6 +3168,8 @@ type ExecResult struct {
 	Stream bool `protobuf:"varint,8,opt,name=stream,proto3" json:"stream,omitempty"`
 	// With status REFUSED and refusal "rate_limited", how long until the request
 	// would fit the budget that refused it, in milliseconds; 0 when unknown. The gateway answers it as retry_after.
+	// With status FAILED and refusal "upstream_error" of an MCP action: the server answered 429, and how long it asks to
+	// wait (a minute when it doesn't say); 0 for any other failure.
 	RetryAfterMs uint32        `protobuf:"varint,9,opt,name=retry_after_ms,json=retryAfterMs,proto3" json:"retry_after_ms,omitempty"`
 	Mail         *MailResponse `protobuf:"bytes,10,opt,name=mail,proto3" json:"mail,omitempty"` // a mail action's answer (ADR-0060)
 	// With status REFUSED and refusal "endpoint_unreachable" (a credential action's identity probe, or a mail verb
