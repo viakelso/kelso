@@ -566,11 +566,11 @@ func strPtr(s string) *string {
 	return &s
 }
 
-func deref(p *string) string {
-	if p == nil {
-		return ""
+func deref[T any](p *T) (v T) {
+	if p != nil {
+		v = *p
 	}
-	return *p
+	return v
 }
 
 func minTime(a time.Time, b *time.Time) time.Time {

@@ -275,10 +275,10 @@ func TestLocate(t *testing.T) {
 	if err := idn.AddLocator(ctx, store.LocatorPAT, "lasting", a.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := idn.SweepLocators(ctx, exp.Add(-time.Minute)); n != 0 || err != nil {
+	if n, err := idn.SweepLocators(ctx, time.Since(exp)+time.Minute); n != 0 || err != nil {
 		t.Errorf("a sweep before the expiry: %d %v", n, err)
 	}
-	if n, err := idn.SweepLocators(ctx, exp.Add(time.Minute)); n != int64(len(kinds)-1) || err != nil {
+	if n, err := idn.SweepLocators(ctx, time.Since(exp)-time.Minute); n != int64(len(kinds)-1) || err != nil {
 		t.Errorf("a sweep after the expiry: %d %v", n, err)
 	}
 	locate(store.LocatorPAT, "same", "")

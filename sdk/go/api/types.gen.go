@@ -8753,6 +8753,9 @@ type SignedInDevice struct {
 
 	// Scopes The scopes of its live families
 	Scopes []string `json:"scopes"`
+
+	// Stopped True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list.
+	Stopped *bool `json:"stopped,omitempty"`
 }
 
 // SignedInDeviceKind defines model for SignedInDevice.Kind.
@@ -10004,7 +10007,7 @@ type CreateAgentLoginJSONBody struct {
 	Resources *[]CreateAgentLoginJSONBodyResources `json:"resources,omitempty"`
 	Scopes    *[]string                            `json:"scopes,omitempty"`
 
-	// Ttl Go duration, 1m to 720h: the login ends then, used or not. Its work sessions follow each other until then, each with what the one before had read (taint); closing one ends the login.
+	// Ttl Go duration, 1m to 720h: the login ends then, used or not. Its work sessions follow each other until then, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list.
 	Ttl string `json:"ttl"`
 }
 

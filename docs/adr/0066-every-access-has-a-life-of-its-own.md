@@ -1,6 +1,6 @@
 # ADR-0066: Give every access a life of its own, apart from sign-ins, tokens and work sessions
 
-- Status: proposed; not built
+- Status: proposed; partly built ([05 Accesses](../design/05-identity-and-tokens.md#accesses) says what)
 - Date: 2026-12-31
 - Deciders: owner, maintainers
 - Related: [05 Accesses](../design/05-identity-and-tokens.md#accesses) has the rules in full;
@@ -58,7 +58,8 @@ access away holds everywhere, within a time that kelso can state. A stolen key c
    when the new ones arrive. Each access has a number that this raises, and what began under an older one is refused.
    Limits, clock and taint stay. An agent can't replace its own key yet.
 10. **The update throws nobody out and brings nobody back.** What had ended stays ended, and a stored date keeps the
-    idle limit from ending anything in the first 7 days.
+    idle limit from ending anything in the first 7 days. One exception: an agent login from the web admin whose session had
+    run out, but not its chosen end, works again. A person had chosen that end, and removing the agent stops it.
 
 ## Consequences
 

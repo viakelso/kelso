@@ -174,3 +174,42 @@ func countCreated(log *fakes.AuditLog) (n int) {
 	}
 	return n
 }
+
+// Closing the session of an agent's login stops the agent for good, so the list doesn't show it as one that works until its
+// chosen end; removing it takes it off the list. A login whose session only ran out by time, or went on, isn't stopped.
+func TestALoginWhoseSessionWasClosedIsListedAsStopped(t *testing.T) {
+	e := setup(t)
+	login, k := e.ownAgent(20 * 24 * time.Hour)
+	listed := func() *core.SignedInDevice {
+		t.Helper()
+		list, err := e.svc.ListSignedIn(e.ctx, e.web(e.owner))
+		if err != nil || len(list) > 1 {
+			t.Fatalf("%+v: %v", list, err)
+		}
+		if len(list) == 0 {
+			return nil
+		}
+		return &list[0]
+	}
+	first := login.Session
+	e.pass(8 * 24 * time.Hour)
+	if d := listed(); d == nil || d.Stopped {
+		t.Fatalf("ran out by time: %+v", d)
+	}
+	r := e.mustRefreshAt(k, login.RefreshTokens["/v1"])
+	if d := listed(); d == nil || d.Stopped || r.Session == first {
+		t.Fatalf("went on: %+v", d)
+	}
+	if err := e.svc.CloseSession(e.ctx, e.web(e.owner), r.Session); err != nil {
+		t.Fatal(err)
+	}
+	if d := listed(); d == nil || !d.Stopped || d.ExpiresAt == nil {
+		t.Fatalf("closed: %+v", d)
+	}
+	if err := e.svc.RevokeSignedIn(e.ctx, e.web(e.owner), core.PrincipalID(login.Agent.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if d := listed(); d != nil {
+		t.Fatalf("removed, but listed: %+v", d)
+	}
+}

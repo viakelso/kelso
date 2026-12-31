@@ -410,6 +410,8 @@ type SignedInDevice struct {
 	Connections []string // nil: not limited
 	ExpiresAt   *time.Time
 	Families    int
+	// Stopped: somebody closed the work session of all its families, so none of them works or is renewed again.
+	Stopped bool
 }
 
 // AgentLoginRequest is what a web user asks for an agent's login.

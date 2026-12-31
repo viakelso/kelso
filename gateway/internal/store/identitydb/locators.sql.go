@@ -103,11 +103,13 @@ func (q *Queries) ListCredentialLocatorIDs(ctx context.Context, kind string) ([]
 }
 
 const sweepCredentialLocators = `-- name: SweepCredentialLocators :execrows
-DELETE FROM credential_locators WHERE expires_at IS NOT NULL AND expires_at < $1::timestamptz
+DELETE FROM credential_locators
+WHERE expires_at IS NOT NULL AND expires_at < clock_timestamp() - make_interval(secs => $1::float8)
 `
 
-func (q *Queries) SweepCredentialLocators(ctx context.Context, before time.Time) (int64, error) {
-	result, err := q.db.Exec(ctx, sweepCredentialLocators, before)
+// By the database's clock, which dates the chosen end of an access.
+func (q *Queries) SweepCredentialLocators(ctx context.Context, spareS float64) (int64, error) {
+	result, err := q.db.Exec(ctx, sweepCredentialLocators, spareS)
 	if err != nil {
 		return 0, err
 	}
