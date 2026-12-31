@@ -1275,6 +1275,28 @@
         "additionalProperties": false
       }
     },
+    "rate_share": {
+      "type": "object",
+      "description": "who shares the service's rate limits; absent: every connection has its own",
+      "additionalProperties": false,
+      "required": [
+        "by"
+      ],
+      "properties": {
+        "by": {
+          "type": "string",
+          "enum": [
+            "account",
+            "app"
+          ],
+          "description": "account: the service counts all requests of one account together; app: all requests of one app in one place"
+        },
+        "within": {
+          "type": "string",
+          "description": "with by app: the pointer of account.id that names the place"
+        }
+      }
+    },
     "rate_groups": {
       "type": "object",
       "additionalProperties": {

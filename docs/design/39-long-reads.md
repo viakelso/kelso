@@ -1,8 +1,8 @@
 # 39. Long reads: everything written in a place since a time
 
 > **State:** proposed ([ADR-0064](../adr/0064-long-reads.md)). The [shared shape](#another-connector) is built, with its
-> conformance test, and so is the [half of a rate group](#budget) for background work, for each connection's own budget.
-> No operation uses them yet, and the rest isn't built.
+> conformance test, and so is the [half of a rate group](#budget) for background work, also
+> shared by the connections that share a limit. No operation uses them yet, and the rest isn't built.
 
 An agent, a person at the command line or an app often needs what was written in a channel or a repository since a
 time: to catch up, to write a summary, or to begin with some history before it watches. Today that takes many
@@ -396,23 +396,29 @@ the rate. A call that comes just after one waits until the bucket has its next r
 
 **Who waits** is known for each call and each source. A refused call counts until it is served, or until 5 seconds after
 the wait it was told. A call that joins others counts no longer than they do until it asks again, so calls that give up
-one after another don't add up. A poll that the connection's limit refused counts from 5 seconds before the scheduler
-tries it again until it is served, or until 5 seconds after that time. Until then background requests may run, so the
-waits of many watches don't add up either.
+one after another don't add up. A poll that the connection's limit refused counts from shortly before the scheduler
+tries it again until it is served, or until 5 seconds after that time. Shortly before is as long as the connection's
+last background request took, at least 5 seconds, so such a request has usually ended when the poll comes. Until then
+background requests may run, so the waits of many watches don't add up either.
 
 **Mark new operations only.** A broker that doesn't know the mark treats the operation as an ordinary call.
 
 **The half belongs to everything that shares the service's real limit,** not to one connection. All long reads there
-share one half, however many connections and callers there are. It has the same key as the ordinary budget:
+share one half, however many connections and callers there are:
 
 | Service | The limit is shared by |
 |---|---|
 | Slack | the connections of one app in one Slack workspace: a person's and the bot's too |
-| GitHub | the connections of one account |
+| GitHub | the connections of one user, whatever token they carry ([GitHub's page](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#primary-rate-limit-for-authenticated-users)); an installation of a GitHub App has a limit of its own |
 
-The manifest declares it. The ordinary budget follows the same key, so calls, polls and long reads count together. The
-broker must know the key without a live stream, from the sign-in or the check of the credential. As long as it can't
-tell a connection's app, all connections of that service to the same workspace there count as sharing one. For a shared
+The manifest declares it (`rate_share`). Polls share by the same key
+([23](23-events-and-watches.md#cadence-budgets-and-backoff)). **Ordinary calls don't:** they count, so that long reads and
+polls give way to the calls of all these connections, but kelso refuses a call only by the budget of its own connection,
+never because another one was busy. The broker knows the key without a live stream
+from the sign-in or the check of the credential. **As long as it can't tell a connection's app** (a pasted token
+without a stream), calls and polls of the connection keep a budget of their own, and only long reads share: those of
+all such connections to one Slack workspace have one half together, and what the known apps' long reads take there counts
+against it. So watches that work aren't slowed down on a guess. For a shared
 app the budget is [kept across kelso's workspaces](37-managed-workspaces.md#oauth-apps).
 
 **It comes before the first operation,** not after it: a caller can ask for pages in a loop, or for several at once.

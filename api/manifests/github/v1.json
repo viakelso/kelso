@@ -1783,6 +1783,9 @@
       "rps": 0.5
     }
   },
+  "rate_share": {
+    "by": "account"
+  },
   "raw": {
     "base": "https://api.github.com",
     "prefix_rate_groups": {
@@ -1797,7 +1800,7 @@
     "rate_group": "core"
   },
   "title": "GitHub",
-  "version": "1.19.0",
+  "version": "1.20.0",
   "watches": {
     "github.issue.changed": {
       "cadence": {

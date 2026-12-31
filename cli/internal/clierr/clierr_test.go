@@ -86,7 +86,7 @@ func TestScopeHints(t *testing.T) {
 func TestPollBudgetHints(t *testing.T) {
 	fit := 71
 	e := FromProblem(&kelso.Problem{Code: "limit_exceeded", Detail: "poll_budget_shared", Status: 409, FitCapS: &fit})
-	if !strings.Contains(e.Hint, "--max-latency 71") || !strings.Contains(e.Hint, "share the app's poll budget") ||
+	if !strings.Contains(e.Hint, "--max-latency 71") || !strings.Contains(e.Hint, "share one poll budget") ||
 		e.FitCapS == nil || *e.FitCapS != 71 {
 		t.Errorf("shared: %+v", e)
 	}

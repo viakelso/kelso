@@ -46,6 +46,7 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
+#   1.20.0 rate_share: the connections of one GitHub user share one budget, as GitHub counts them.
 #   1.19.0 github.pull.merge no longer covers github.pull.get (09 covers).
 #   1.18.0 github.issue.update covers closing, reopening, label and assignee ops for the calls that set those fields,
 #          and github.pull.approve covers github.pull.review.create for the calls with a text (09 covers_when).
@@ -72,7 +73,7 @@
 #   1.4.0  Rate groups of calls: every op names the group it draws from. The gateway and the broker upgrade together.
 #   1.2.0  Writes resolve the repository's numeric id (Renames, above).
 id: github
-version: 1.19.0
+version: 1.20.0
 contract: 1
 title: GitHub
 
@@ -155,7 +156,10 @@ webhooks: { scheme: github-hmac-sha256 }
 # GitHub's primary limit for a user's token (an OAuth app's token or a personal access token) is 5,000 requests
 # an hour, shared by every client of that user; 1.38 rps stays under it. Watches poll at most half of it (the default
 # poll share): 37 sources at the 60 s cap, each polled every 54.5 s, need 0.67 rps. Conditional requests answered 304 don't count against the
-# limit, so the budget is the worst case.
+# limit, so the budget is the worst case. The connections of one user share the budget
+# (docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api, "Primary rate limit for authenticated
+# users"). An installation of a GitHub App has a limit of its own, but its token can't answer /user, so it never connects.
+rate_share: { by: account }
 rate_groups:
   core:
     rps: 1.38

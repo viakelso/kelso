@@ -8095,8 +8095,8 @@ components:
         budget_shared_connections:
           type: integer
           description: >-
-            How many connections, this one included, share its poll budget (the connections of one service app, as
-            its broker learned from the app's stream); absent when it has a budget of its own.
+            How many connections, this one included, share its poll budget (the connections of one account or
+            app that the service counts one limit for); absent when it has a budget of its own.
     ConnectionCallError:
       type: object
       description: The last call that failed after the policy decision, as its audit entry records it.
@@ -9966,7 +9966,7 @@ components:
           type: integer
           description: >-
             How many connections, this one included, share the poll budget the watch's source draws on (the
-            connections of one service app: Slack limits each app and workspace); absent when the connection has
+            connections of one account or app that the service counts one limit for); absent when the connection has
             a budget of its own. Their sources are admitted and polled against one budget.
         owner: { type: string, description: The owner principal. }
         created_at: { $ref: "#/components/schemas/Time" }
