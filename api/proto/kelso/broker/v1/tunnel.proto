@@ -197,6 +197,9 @@ message Hello {
   // Only from a store of a broker pool: StorePermit.permit (pool.proto) of the pool's present connection. The gateway refuses
   // such a store without it, and any other broker with it.
   bytes pool_permit = 14;
+  // 1 = the broker takes the consumer in the grant of an oauth.begin (40 The consumer). 0 = it knows no such field and
+  // would refuse the grant, so the gateway leaves it out: the sign-in works, and the broker records no consent.
+  uint32 consumer_protocol = 15;
 }
 
 message ManifestRef {

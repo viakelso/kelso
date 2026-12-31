@@ -49,6 +49,8 @@ type Hub interface {
 	ApproverCreds(wsp core.WorkspaceID, brk core.BrokerID) ([][]byte, bool)
 	// Management returns what a connected broker reported of its management mode and locks (27).
 	Management(wsp core.WorkspaceID, brk core.BrokerID) (tunnelhub.Management, bool)
+	// ConsumerProtocol returns a connected broker's Hello.consumer_protocol, 0 for one that isn't connected.
+	ConsumerProtocol(wsp core.WorkspaceID, brk core.BrokerID) uint32
 }
 
 // AppRules are the grant rules of users' consents to apps (27 Connection grant rules for apps).

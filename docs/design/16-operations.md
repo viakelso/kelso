@@ -162,6 +162,8 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   with that record: it refuses them as unreadable and sends nothing. Sign in again there, or return to the newer
   release, which reads them again. Pasted tokens and OAuth app secrets aren't affected. `install.sh` refuses a release
   older than the installed one unless `--allow-downgrade` is given.
+- **[Products on a host that serves several](40-oauth-app-use.md#the-hosts-list):** `kelso-broker host-list apply` says
+  which apps belong to which product, on each broker of the host. A product's `id` never changes, its `name` may.
 - **Origin and RP ID** are recorded once per install ([29](29-workspaces-and-teams.md#the-instance-record)); the
   gateway refuses to start if its configuration differs from the record.
 - **Auto-update** is not built in. Package managers or orchestration do it; later the broker reports available

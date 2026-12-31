@@ -203,6 +203,15 @@ func (h *Hub) approvers(ctx context.Context, wsp core.WorkspaceID) []byte {
 	return b
 }
 
+// ConsumerProtocol returns a connected broker's Hello.consumer_protocol, 0 for one that isn't connected.
+func (h *Hub) ConsumerProtocol(wsp core.WorkspaceID, brk core.BrokerID) uint32 {
+	ss := h.live(wsp, brk)
+	if ss == nil {
+		return 0
+	}
+	return ss.hello.GetConsumerProtocol()
+}
+
 // Management returns what a connected broker reported of its management mode and locks (27); a broker that is
 // connected but hasn't reported is remote. ok is false when the broker isn't connected.
 func (h *Hub) Management(wsp core.WorkspaceID, brk core.BrokerID) (Management, bool) {

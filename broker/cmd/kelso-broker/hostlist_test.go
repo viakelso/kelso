@@ -1,0 +1,53 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"viakelso.com/kelso/broker/internal/state"
+)
+
+// What host-list show prints can be applied again, and a file with a misspelt or missing field changes nothing: it would
+// silently take apps from their product.
+func TestHostList(t *testing.T) {
+	h := newHost(t)
+	h.join()
+	const list = `{"products":[{"id":"planner","managing_app":"app_1","apps":["app_2"]}]}`
+	h.ok(list, "host-list", "apply")
+	shown := h.ok("", "host-list", "show")
+	var got hostListJSON
+	if err := json.Unmarshal([]byte(shown), &got); err != nil || len(got.Products) != 1 || got.Products[0].ID != "planner" ||
+		got.Products[0].ManagingApp != "app_1" || len(got.Products[0].Apps) != 1 {
+		t.Fatalf("%v: %s", err, shown)
+	}
+	if out := h.ok(shown, "host-list", "apply"); !strings.Contains(out, "unchanged") {
+		t.Errorf("applying what was shown: %s", out)
+	}
+	for _, bad := range []string{`{}`, `{"products":[{"id":"planner","app":["app_2"]}]}`, `{"products":[{"id":"planner","apps":["other"]}]}`,
+		`{"products":[]} {"products":[]}`, `{"products":[]}]]`, `{"products":[]}` + strings.Repeat(" ", maxJSONInput)} {
+		if _, _, code := h.cmd(bad, "host-list", "apply"); code == 0 {
+			t.Errorf("applied %s", bad)
+		}
+	}
+	if again := h.ok("", "host-list", "show"); again != shown {
+		t.Errorf("a refused list changed it: %s", again)
+	}
+	h.ok(`{"products":[]}`, "host-list", "apply")
+	if out := h.ok("", "host-list", "show"); strings.Contains(out, "planner") {
+		t.Errorf("not emptied: %s", out)
+	}
+}
+
+// The operator reads which product the change concerns, how many sign-ins, and what to do instead.
+func TestLostText(t *testing.T) {
+	got := lostText([]state.LostApps{{Product: "planner", Apps: []string{"app_1", "app_2"}, SignIns: 3}}, 2, nil)
+	for _, want := range []string{"app_1, app_2", "planner", "3 stored", "keep its id", "2 stored credential(s) don't open"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in %s", want, got)
+		}
+	}
+	if got := lostText(nil, 0, nil); got != "" {
+		t.Errorf("a warning about nothing: %s", got)
+	}
+}

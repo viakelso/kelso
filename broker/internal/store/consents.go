@@ -45,8 +45,12 @@ type Consumer struct {
 // Workspace is the workspace as a consumer.
 var Workspace = Consumer{Kind: ConsumerWorkspace}
 
+// Unlisted is an app that the host's list doesn't name. Nobody knows whose it is, so no consent is recorded for it, but it is
+// nobody that has one.
+var Unlisted = Consumer{Kind: "unlisted"}
+
 // Known reports whether it says who.
-func (c Consumer) Known() bool { return c != Consumer{} }
+func (c Consumer) Known() bool { return c != Consumer{} && c != Unlisted }
 
 func (c Consumer) valid() bool {
 	return c == Workspace || c.Kind == ConsumerProduct && c.ID != "" && len(c.ID) <= 128 && !strings.ContainsRune(c.ID, 0)

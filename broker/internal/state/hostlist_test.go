@@ -1,0 +1,89 @@
+package state_test
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+
+	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/broker/internal/store/storetest"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/keywrap/localfile"
+)
+
+// A change of the host's list is in the change log, and the same list again is none. A bad list changes nothing.
+func TestHostListIsLogged(t *testing.T) {
+	e := newEnv(t)
+	list := brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "b", Apps: []string{"app_2", "app_1"}}, {ID: "a", ManagingApp: "app_3"}}}
+	if changed, err := e.st.SetHostList(list); err != nil || !changed {
+		t.Fatalf("changed %v, %v", changed, err)
+	}
+	log, err := e.st.ChangeLog(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := log[len(log)-1]
+	if last.Kind != brokerlocal.KindSettings || last.ID != brokerlocal.HostListID || last.Source != state.SourceLocal ||
+		len(last.PrevDigest) != 32 || string(last.PrevDigest) == string(last.NewDigest) {
+		t.Errorf("logged %+v", last)
+	}
+	list.Products[0], list.Products[1] = list.Products[1], list.Products[0]
+	if changed, err := e.st.SetHostList(list); err != nil || changed {
+		t.Errorf("the same list in another order: changed %v, %v", changed, err)
+	}
+	if _, err := e.st.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "a", Apps: []string{"app_1", "app_1"}}}}); err == nil {
+		t.Error("a list that names an app twice was taken")
+	}
+	if l, err := e.st.HostList(); err != nil || l.ProductOf("app_1") != "b" || l.ProductManagedBy("app_3") != "a" {
+		t.Errorf("list %+v, %v", l, err)
+	}
+	if again, err := e.st.ChangeLog(0); err != nil || len(again) != len(log) {
+		t.Errorf("%d entries after %d, %v", len(again), len(log), err)
+	}
+}
+
+// In a managed workspace the enrolment names the product, whatever the gateway signs or an operator does. Without a line for
+// its managing app nobody does.
+func TestManagedConsumerIsTheEnrolments(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	kp := filepath.Join(dir, "keyring")
+	if err := localfile.Create(kp); err != nil {
+		t.Fatal(err)
+	}
+	kr, err := localfile.New(kp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(ctx, store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: kr, Workspace: workspace,
+		BrokerGroup: group, Managed: true, Create: true, Enrolment: &store.Enrolment{ID: "enr_1", Pool: "brk_pool", Broker: broker,
+			App: "app_manager", KeySpace: store.NewKeySpace()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.CatchUp(ctx, store.Standing{}, false); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t, func(c *state.Config) { c.Store, c.Limits = st, storetest.Limits(t, st, kr) })
+	all := func(want store.Consumer) {
+		t.Helper()
+		for _, by := range [][2]string{{state.SourceLocal, ""}, {state.SourceTunnel, ""}, {state.SourceTunnel, grant.ConsumerKelso},
+			{state.SourceTunnel, "app_other"}} {
+			if got, err := e.st.SignInConsumer(by[0], by[1]); err != nil || got != want {
+				t.Errorf("%q: %+v, %v, want %+v", by, got, err, want)
+			}
+		}
+	}
+	other := brokerlocal.Product{ID: "other", Apps: []string{"app_other"}}
+	if _, err := e.st.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{other}}); err != nil {
+		t.Fatal(err)
+	}
+	all(store.Consumer{})
+	if _, err := e.st.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{other, {ID: "planner", ManagingApp: "app_manager"}}}); err != nil {
+		t.Fatal(err)
+	}
+	all(store.Consumer{Kind: store.ConsumerProduct, ID: "planner"})
+}

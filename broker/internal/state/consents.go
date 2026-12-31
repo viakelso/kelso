@@ -12,14 +12,35 @@ import (
 // reason may be shown to whoever began the sign-in.
 var ErrOtherConsumer = errors.New("state: the credential is another consumer's")
 
-// SignInConsumer is for whom a sign-in begins, by what this broker knows itself, never by a request. An operator on the
-// broker's host acts for the workspace. A managed workspace's only consumer is its product, whatever the operator does. The
-// zero value isn't known, and such a sign-in records no consent.
-func (s *State) SignInConsumer(source string) store.Consumer {
-	if source == SourceLocal && !s.st.TakesOrders() {
-		return store.Workspace
+// SignInConsumer is for whom a sign-in begins, never by a request. A managed workspace's only consumer is the product that
+// the host's list names for its managing app, whatever the gateway signed or an operator does. Elsewhere an operator on the
+// broker's host acts for the workspace, and a sign-in through the gateway is for whom it signed (grant.Action.Consumer): of
+// an app the host's list says which product it belongs to. The zero value isn't known, as from an older gateway, and such a
+// sign-in records no consent. Nor does one of store.Unlisted.
+func (s *State) SignInConsumer(source, signed string) (store.Consumer, error) {
+	managed := s.st.TakesOrders()
+	switch {
+	case managed:
+	case source == SourceLocal, signed == grant.ConsumerKelso, signed == grant.ConsumerPrograms:
+		return store.Workspace, nil
+	case signed == "":
+		return store.Consumer{}, nil
 	}
-	return store.Consumer{}
+	list, err := s.HostList()
+	if err != nil {
+		return store.Consumer{}, err
+	}
+	product := list.ProductOf(signed)
+	if managed {
+		product = list.ProductManagedBy(s.st.ManagingApp())
+	}
+	switch {
+	case product == "" && managed:
+		return store.Consumer{}, nil
+	case product == "":
+		return store.Unlisted, nil
+	}
+	return store.Consumer{Kind: store.ConsumerProduct, ID: product}, nil
 }
 
 // NewConsent gives the consent of a sign-in that begins its number: in a broker pool's store the sign-in's own. It is 0 for a
@@ -38,7 +59,7 @@ func (s *State) NewConsent(whose store.Consumer, generation uint64) (uint64, err
 // MaySignIn refuses a sign-in for a consumer on a slot whose credential is another one's, before the person is sent to the
 // service. The commit checks again.
 func (s *State) MaySignIn(ctx context.Context, con, slot string, whose store.Consumer) error {
-	if !whose.Known() {
+	if whose == (store.Consumer{}) {
 		return nil
 	}
 	held, err := s.heldConsents(ctx, con, slot)

@@ -107,7 +107,10 @@ type fakeBroker struct {
 	refreshes    []*brokerv1.ChangeProposal
 	mgmt         tunnelhub.Management // what the broker reports of its management (27); zero: remote
 	creationCap  *brokerlocal.Ceiling // the cap a CREATE is clipped to; nil: brokerlocal.DefaultCreationCap
+	consumers    uint32               // Hello.consumer_protocol
 }
+
+func (f *fakeBroker) ConsumerProtocol(core.WorkspaceID, core.BrokerID) uint32 { return f.consumers }
 
 func (f *fakeBroker) NewJoinToken(context.Context, core.WorkspaceID, string, core.PrincipalID, time.Duration) (tunnelhub.IssuedJoinToken, error) {
 	return tunnelhub.IssuedJoinToken{Token: "kelso_join_abc_secret", ID: "join_abc", Group: "bgr_x",

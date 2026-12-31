@@ -102,6 +102,14 @@ func (s *Store) TakesOrders() bool {
 	return s.managed && (s.enrolment == nil || !s.enrolment.Ordinary)
 }
 
+// ManagingApp is the app that manages the workspace, by the pool's enrolment, "" when there is none.
+func (s *Store) ManagingApp() string {
+	if s.enrolment == nil {
+		return ""
+	}
+	return s.enrolment.App
+}
+
 // Order is "destroy up to a number" for one slot of a connection.
 type Order struct {
 	Connection, Slot string
