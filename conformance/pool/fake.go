@@ -21,6 +21,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -106,6 +107,8 @@ type fakeStore struct {
 	permit      []byte
 	permitEpoch uint64
 	removing    bool
+	gone        bool // the pool said so
+	former      []*brokerv1.StoreRef
 }
 
 // Start runs a fake gateway until the test ends.
@@ -144,7 +147,7 @@ func Start(t testing.TB) *Fake {
 func (f *Fake) Target() Target {
 	roots := x509.NewCertPool()
 	roots.AddCert(f.srv.Certificate())
-	return Target{URL: f.srv.URL, RootCAs: roots, Token: f.Token, Approve: f.Approve, Want: f.Want, Order: f.Order, Remove: f.Remove, Restart: f.Restart}
+	return Target{URL: f.srv.URL, RootCAs: roots, Token: f.Token, Approve: f.Approve, Want: f.Want, Order: f.Order, Remove: f.Remove, Again: f.Again, Restart: f.Restart}
 }
 
 func newID(prefix string) string {
@@ -256,6 +259,15 @@ func (f *Fake) Binding(t testing.TB, o *brokerv1.StoreOffer) *brokerv1.StoreBind
 	return &brokerv1.StoreBinding{Store: o.GetStore(), Certificate: der, TrustBundle: f.cas[workspace].bundle, GroupConfig: groupConfig()}
 }
 
+// NewGrantKeys gives the workspace grant keys that nothing it had before signed, as after a compromise.
+func (f *Fake) NewGrantKeys(_ testing.TB, workspace string) (bundle []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ca := f.cas[workspace]
+	ca.bundle = f.trustBundle(workspace, ca.cert.Raw, f.identity())
+	return ca.bundle
+}
+
 // Approve is the admin who typed the code of the registration that used the token.
 func (f *Fake) Approve(t testing.TB, tok, _ string) {
 	t.Helper()
@@ -359,6 +371,27 @@ func (f *Fake) Remove(_ testing.TB, workspace string) error {
 	return nil
 }
 
+// Again asks for another store once the pool said that nothing is left of the one there was.
+func (f *Fake) Again(_ testing.TB, workspace string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := f.stores[workspace]
+	if !s.removing {
+		return nil
+	}
+	if !s.gone {
+		return errors.New("the store may still be there")
+	}
+	f.stores[workspace] = &fakeStore{workspace: workspace, app: s.app, known: known{highest: s.highest}, former: append(s.former, s.offer.GetStore())}
+	f.send(enrol(f.stores[workspace]))
+	return nil
+}
+
+// was reports whether ref is a store that the workspace had before.
+func (s *fakeStore) was(ref *brokerv1.StoreRef) bool {
+	return slices.ContainsFunc(s.former, func(o *brokerv1.StoreRef) bool { return same(o, ref) })
+}
+
 // Restart is a crash and a new start: what the gateway hadn't stored is gone.
 func (f *Fake) Restart(testing.TB) Target {
 	f.mu.Lock()
@@ -374,7 +407,11 @@ func (f *Fake) Restart(testing.TB) Target {
 }
 
 func enrol(s *fakeStore) *brokerv1.PoolGatewayFrame {
-	return &brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Enrol{Enrol: &brokerv1.EnrolStore{Workspace: s.workspace, App: s.app}}}
+	e := &brokerv1.EnrolStore{Workspace: s.workspace, App: s.app}
+	if n := len(s.former); n > 0 {
+		e.After = s.former[n-1].GetEnrolmentId()
+	}
+	return &brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Enrol{Enrol: e}}
 }
 
 // send queues a frame on the pool's present connection, if there is one. Callers hold f.mu.
@@ -606,7 +643,9 @@ func (f *Fake) receive(l *link, fr *brokerv1.PoolFrame) {
 	case *brokerv1.PoolFrame_Removed:
 		// It counts also when the gateway ordered nothing: a gateway from a backup has forgotten its order.
 		if s := f.stores[m.Removed.GetStore().GetWorkspace()]; s != nil && s.offer != nil && s.pool == l.pool && same(s.offer.GetStore(), m.Removed.GetStore()) {
-			s.removing, s.permit = true, nil
+			s.removing, s.gone, s.permit = true, true, nil
+		} else if s != nil && s.offer == nil && s.was(m.Removed.GetStore()) {
+			f.send(enrol(s)) // the pool had it still when it was asked for the next one
 		}
 	}
 }
@@ -628,8 +667,11 @@ func (f *Fake) offered(l *link, o *brokerv1.StoreOffer) {
 	case !signed || !sas.VerifySealingKey(o.GetIdentityPub(), o.GetSealingPub(), o.GetSealingPubSig()):
 		f.refuse(ref, brokerv1.StoreRefusal_CODE_BAD_SIGNATURE)
 		return
-	case s.removing:
+	case s.removing, s.was(ref):
 		f.refuse(ref, brokerv1.StoreRefusal_CODE_REMOVED)
+		return
+	case slices.ContainsFunc(s.former, func(o *brokerv1.StoreRef) bool { return o.GetBrokerId() == ref.GetBrokerId() }):
+		f.refuse(ref, brokerv1.StoreRefusal_CODE_CONFLICT)
 		return
 	case o.GetApp() != s.app || ref.GetEnrolmentId() == "" || ref.GetBrokerId() != grant.BrokerID(o.GetIdentityPub()),
 		s.offer != nil && (s.pool != l.pool || !same(s.offer.GetStore(), ref) || !bytes.Equal(s.offer.GetSealingPub(), o.GetSealingPub())):
@@ -652,6 +694,8 @@ func (f *Fake) offered(l *link, o *brokerv1.StoreOffer) {
 func (f *Fake) bound(l *link, ref *brokerv1.StoreRef) *fakeStore {
 	s := f.stores[ref.GetWorkspace()]
 	switch {
+	case s != nil && s.was(ref): // as below
+		f.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Remove{Remove: &brokerv1.RemoveStore{Store: ref}}})
 	case s == nil || s.offer == nil:
 		f.refuse(ref, brokerv1.StoreRefusal_CODE_UNKNOWN)
 	case s.pool != l.pool || !same(s.offer.GetStore(), ref):

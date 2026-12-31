@@ -78,6 +78,16 @@ type CredentialLocator struct {
 	ExpiresAt   *time.Time
 }
 
+type FormerPoolStore struct {
+	EnrolmentID string
+	WorkspaceID string
+	PoolID      string
+	AppID       string
+	BrokerID    string
+	State       string
+	ReplacedAt  time.Time
+}
+
 type Instance struct {
 	ID                int16
 	RpID              string
@@ -143,6 +153,7 @@ type PoolStore struct {
 	SealingPub  []byte
 	CreatedAt   time.Time
 	ChangedAt   time.Time
+	Follows     *string
 }
 
 type WebauthnCeremony struct {

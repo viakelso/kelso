@@ -194,7 +194,7 @@ func (a *Admin) heldVerb(ctx context.Context, ref, verb string, args mailwire.Ar
 	slot := brokerlocal.SlotDefault
 	act := grant.Action{K: grant.ActionMail, Op: mailwire.OwnerOp, Slot: slot, Verb: verb, RH: rh}
 	brk := core.BrokerID(b.ID)
-	g, signed, err := a.signGrant(ctx, who, brk, c.ID, act, grant.Class{Kind: vc.Kind}, uint64(heldWait.Milliseconds())) //nolint:gosec // G115: a positive constant
+	g, signed, err := a.signGrant(ctx, a.cfg.Workspace, who, brk, c.ID, act, grant.Class{Kind: vc.Kind}, uint64(heldWait.Milliseconds())) //nolint:gosec // G115: a positive constant
 	if err != nil {
 		return out, err
 	}

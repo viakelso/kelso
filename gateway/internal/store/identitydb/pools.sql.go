@@ -10,6 +10,47 @@ import (
 	"time"
 )
 
+const formerPoolStore = `-- name: FormerPoolStore :many
+SELECT enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at FROM former_pool_stores WHERE enrolment_id = $1 OR broker_id = $2
+`
+
+func (q *Queries) FormerPoolStore(ctx context.Context, enrolmentID string, brokerID string) ([]FormerPoolStore, error) {
+	rows, err := q.db.Query(ctx, formerPoolStore, enrolmentID, brokerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FormerPoolStore{}
+	for rows.Next() {
+		var i FormerPoolStore
+		if err := rows.Scan(
+			&i.EnrolmentID,
+			&i.WorkspaceID,
+			&i.PoolID,
+			&i.AppID,
+			&i.BrokerID,
+			&i.State,
+			&i.ReplacedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const formerPoolStoreGone = `-- name: FormerPoolStoreGone :exec
+UPDATE former_pool_stores SET state = 'removed' WHERE enrolment_id = $1 AND state <> 'removed'
+`
+
+func (q *Queries) FormerPoolStoreGone(ctx context.Context, enrolmentID string) error {
+	_, err := q.db.Exec(ctx, formerPoolStoreGone, enrolmentID)
+	return err
+}
+
 const poolApprove = `-- name: PoolApprove :execrows
 UPDATE broker_pools SET status = 'active' WHERE id = $1::text AND status = 'pending'
 `
@@ -367,8 +408,18 @@ func (q *Queries) PoolStoreBind(ctx context.Context, arg PoolStoreBindParams) er
 	return err
 }
 
+const poolStoreForget = `-- name: PoolStoreForget :exec
+DELETE FROM pool_stores WHERE workspace_id = $1
+`
+
+// The next one is inserted: in a closed workspace only an insert is refused.
+func (q *Queries) PoolStoreForget(ctx context.Context, workspaceID string) error {
+	_, err := q.db.Exec(ctx, poolStoreForget, workspaceID)
+	return err
+}
+
 const poolStoreGet = `-- name: PoolStoreGet :many
-SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at FROM pool_stores WHERE workspace_id = $1
+SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows FROM pool_stores WHERE workspace_id = $1
 `
 
 func (q *Queries) PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolStore, error) {
@@ -390,6 +441,7 @@ func (q *Queries) PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolS
 			&i.SealingPub,
 			&i.CreatedAt,
 			&i.ChangedAt,
+			&i.Follows,
 		); err != nil {
 			return nil, err
 		}
@@ -401,8 +453,20 @@ func (q *Queries) PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolS
 	return items, nil
 }
 
+const poolStoreKeepFormer = `-- name: PoolStoreKeepFormer :exec
+INSERT INTO former_pool_stores (enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at)
+SELECT s.enrolment_id, s.workspace_id, s.pool_id, s.app_id, s.broker_id, s.state, $1::timestamptz FROM pool_stores s
+WHERE s.workspace_id = $2 AND s.enrolment_id IS NOT NULL
+`
+
+// Before PoolStoreForget. A store that was never offered leaves nothing.
+func (q *Queries) PoolStoreKeepFormer(ctx context.Context, now time.Time, workspaceID string) error {
+	_, err := q.db.Exec(ctx, poolStoreKeepFormer, now, workspaceID)
+	return err
+}
+
 const poolStoreLock = `-- name: PoolStoreLock :many
-SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at FROM pool_stores WHERE workspace_id = $1 FOR UPDATE
+SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows FROM pool_stores WHERE workspace_id = $1 FOR UPDATE
 `
 
 func (q *Queries) PoolStoreLock(ctx context.Context, workspaceID string) ([]PoolStore, error) {
@@ -424,6 +488,7 @@ func (q *Queries) PoolStoreLock(ctx context.Context, workspaceID string) ([]Pool
 			&i.SealingPub,
 			&i.CreatedAt,
 			&i.ChangedAt,
+			&i.Follows,
 		); err != nil {
 			return nil, err
 		}
@@ -445,8 +510,9 @@ func (q *Queries) PoolStoreState(ctx context.Context, state string, now time.Tim
 }
 
 const poolStoreWant = `-- name: PoolStoreWant :exec
-INSERT INTO pool_stores (workspace_id, pool_id, app_id, state, created_at, changed_at)
-VALUES ($1, $2, $3, 'wanted', $4, $4)
+INSERT INTO pool_stores (workspace_id, pool_id, app_id, state, follows, created_at, changed_at)
+SELECT $1, $2, $3, 'wanted', (SELECT f.enrolment_id FROM former_pool_stores f
+  WHERE f.workspace_id = $1 AND f.pool_id = $2 ORDER BY f.replaced_at DESC LIMIT 1), $4, $4
 ON CONFLICT (workspace_id) DO NOTHING
 `
 
@@ -461,7 +527,7 @@ func (q *Queries) PoolStoreWant(ctx context.Context, workspaceID string, poolID 
 }
 
 const poolStoresOpen = `-- name: PoolStoresOpen :many
-SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at FROM pool_stores WHERE pool_id = $1 AND state IN ('wanted', 'removing') ORDER BY created_at, workspace_id
+SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows FROM pool_stores WHERE pool_id = $1 AND state IN ('wanted', 'removing') ORDER BY created_at, workspace_id
 `
 
 // What the pool is still to be asked for.
@@ -484,6 +550,7 @@ func (q *Queries) PoolStoresOpen(ctx context.Context, poolID string) ([]PoolStor
 			&i.SealingPub,
 			&i.CreatedAt,
 			&i.ChangedAt,
+			&i.Follows,
 		); err != nil {
 			return nil, err
 		}

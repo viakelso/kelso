@@ -420,7 +420,7 @@ func (r *rig) take(from *rig, names ...string) {
 func TestEnrollingGoesOnAfterACrash(t *testing.T) {
 	r := newRig(t)
 	c := r.start()
-	if _, err := c.p.c.Register.Reserve(workspaceA, app); err != nil {
+	if _, err := c.p.c.Register.Reserve(workspaceA, app, ""); err != nil {
 		t.Fatal(err)
 	}
 	c.stop()
@@ -1679,6 +1679,74 @@ func TestExpiredCertificateIsOfferedAgain(t *testing.T) {
 	if err != nil || bytes.Equal(old, got) {
 		t.Errorf("the certificate is the old one (%v)", err)
 	}
+}
+
+// A grant key was revoked while the pool was off, so no key that a store trusts signed the present ones. The gateway alone can't have
+// a store trust others. Its host can, for every store at once, also if the pool ends before a store took them over.
+func TestTheHostHasStoresTrustNewGrantKeys(t *testing.T) {
+	r := newRig(t)
+	var opened []Opened
+	fail := false
+	r.open = func(_ context.Context, o *Opened) (Runner, error) {
+		opened = append(opened, *o)
+		if fail {
+			return nil, errors.New("the process ended here")
+		}
+		return idle{}, nil
+	}
+	c := r.start()
+	ref := c.inUse(workspaceA)
+	first := opened[0].TrustBundle
+	next := r.f.NewGrantKeys(t, workspaceA)
+
+	// The gateway offers a binding by itself.
+	c.p.receive(c.l, &brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Binding{Binding: r.f.Binding(t, c.offerOf(ref))}})
+	c.stop()
+	c = r.start()
+	c.standing()
+	c.word(ref, poolwire.List{})
+	c.caughtUp(ref, poolwire.List{})
+	if o := opened[len(opened)-1]; o.Repin || !bytes.Equal(o.TrustBundle, first) {
+		t.Fatal("the store takes other keys although its host didn't say so")
+	}
+
+	if n := c.p.RepinKeys(); n != 1 {
+		t.Fatalf("%d stores asked, want 1", n)
+	}
+	c.connect()
+	o := c.offered()
+	c.standing()
+	fail = true
+	c.p.receive(c.l, &brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Binding{Binding: r.f.Binding(t, o)}})
+	c.standing()
+	c.word(ref, poolwire.List{})
+	c.next() // the refusal
+	c.stop()
+	fail = false
+	for i, repin := range []bool{true, false} {
+		c = r.start()
+		c.standing()
+		c.word(ref, poolwire.List{})
+		c.caughtUp(ref, poolwire.List{})
+		if o := opened[len(opened)-1]; o.Repin != repin || !bytes.Equal(o.TrustBundle, next) || o.Group != opened[0].Group {
+			t.Errorf("start %d: repin %t, new bundle %t; want %t and the new one", i, o.Repin, bytes.Equal(o.TrustBundle, next), repin)
+		}
+		c.stop()
+	}
+}
+
+// offerOf is an offer with the store's own keys, which the pool didn't make.
+func (c *peer) offerOf(ref *brokerv1.StoreRef) *brokerv1.StoreOffer {
+	c.t.Helper()
+	id, err := tunnel.LoadIdentity(filepath.Join(c.r.folder(ref.GetWorkspace()), identityFile))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	csr, err := id.CSR()
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return &brokerv1.StoreOffer{Store: ref, IdentityPub: id.Public(), Csr: csr}
 }
 
 // The gateway moved to another identity since the store was bound, and the pool followed it. The stored trust bundle names the

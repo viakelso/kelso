@@ -42,6 +42,8 @@ type Target struct {
 	Order func(t testing.TB, workspace, connection, slot string, upTo uint64) error
 	// Remove orders a managed workspace's store removed. It is an error for an ordinary one.
 	Remove func(t testing.TB, workspace string) error
+	// Again asks for another store for the workspace. It is an error while something may be left of the one it has.
+	Again func(t testing.TB, workspace string) error
 	// Restart stops the gateway, as a crash would, and starts it again on what it had stored.
 	Restart func(t testing.TB) Target
 }
@@ -76,6 +78,7 @@ func RunGateway(t *testing.T, start func(*testing.T) Target) {
 		"a long list travels in parts":                     longLists,
 		"an order during the catch-up is heard first":      orderMeanwhile,
 		"an ordinary store can't be removed":               ordinaryRemoval,
+		"a new store is enrolled once the old one is gone": nextStore,
 		"what was stored outlives a restart":               gatewayRestarts,
 		"a frame that is too large isn't read":             largeFrames,
 		"what is kept for a store has a limit":             fullStore,
@@ -782,6 +785,71 @@ func forgottenRemoval(t *testing.T, tg Target) {
 	c.sendOffer(c.offer(s, nil))
 	c.refused(brokerv1.StoreRefusal_CODE_REMOVED)
 	tg.admits(t, "a removed store", false, s.keys, s.cert, permit)
+}
+
+func nextStore(t *testing.T, tg Target) {
+	c, k, cert := tg.pool(t)
+	s := tg.enrol(c, true)
+	workspace := s.ref.GetWorkspace()
+	const highest = 7
+	if err := tg.Order(t, workspace, conA, slot, highest); err != nil {
+		t.Fatal(err)
+	}
+	old := c.catchUp(s, poolwire.List{})
+	_ = tg.Again(t, workspace) // that it has one already may be no error, but changes nothing
+	tg.admits(t, "the store there is", true, s.keys, s.cert, old)
+	if err := tg.Remove(t, workspace); err != nil {
+		t.Fatal(err)
+	}
+	next(c, (*brokerv1.PoolGatewayFrame).GetRemove)
+	if err := tg.Again(t, workspace); err == nil {
+		t.Fatal("another store is asked for while the old one may still be there")
+	}
+	gone := func() {
+		c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Removed{Removed: &brokerv1.StoreRemoved{Store: s.ref}}})
+		c.sendOffer(c.offer(s, nil))
+		c.refused(brokerv1.StoreRefusal_CODE_REMOVED)
+	}
+	gone()
+	if err := tg.Again(t, workspace); err != nil {
+		t.Fatal(err)
+	}
+	asked := func() {
+		t.Helper()
+		if e := next(c, (*brokerv1.PoolGatewayFrame).GetEnrol); e.GetWorkspace() != workspace || e.GetApp() != s.app || e.GetAfter() != s.ref.GetEnrolmentId() {
+			t.Fatalf("asked for %v, want the store after %s", e, s.ref.GetEnrolmentId())
+		}
+	}
+	asked()
+	gone()                                             // also now, when none is bound
+	c.sendStanding(s, poolwire.List{Highest: highest}) // the pool is from a backup, in which the old one is still there
+	if r := next(c, (*brokerv1.PoolGatewayFrame).GetRemove); !same(r.GetStore(), s.ref) {
+		t.Fatalf("remove %v, want %v", r.GetStore(), s.ref)
+	}
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Removed{Removed: &brokerv1.StoreRemoved{Store: s.ref}}})
+	asked() // again: such a pool refused the first time
+	again := s
+	again.ref = &brokerv1.StoreRef{EnrolmentId: newID("enr_"), Workspace: workspace, BrokerId: s.ref.GetBrokerId()}
+	c.sendOffer(c.offer(again, nil))
+	c.refused(brokerv1.StoreRefusal_CODE_CONFLICT) // the old store's keys
+	n := newStore(t, workspace, s.app)
+	c.sendOffer(c.offer(n, nil))
+	n.cert = c.bound(n)
+	c.sendStanding(n, poolwire.List{})
+	word, digest := c.hear(n)
+	if word.Highest < highest || len(word.Retired) != 0 {
+		t.Fatalf("the new store hears %+v, want the highest number and no order of the old one", word)
+	}
+	c.sendCaughtUp(n, digest)
+	permit := c.permit(n)
+	tg.admits(t, "the new store", true, n.keys, n.cert, permit)
+	tg.admits(t, "the old store", false, s.keys, s.cert, permit)
+	c.end()
+	c = tg.connect(t, k, cert)
+	c.sendOffer(c.offer(s, nil))
+	c.refused(brokerv1.StoreRefusal_CODE_REMOVED)
+	c.sendOffer(c.offer(n, nil))
+	c.bound(n)
 }
 
 func longLists(t *testing.T, tg Target) {

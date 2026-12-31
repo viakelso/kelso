@@ -118,6 +118,28 @@ func (e execution) fields(f map[string]any) {
 
 func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, con string, act grant.Action,
 	ca *brokerv1.CredentialAction) (*brokerv1.CredentialResult, execution, error) {
+	wsp := a.cfg.Workspace
+	begins := act.Op == "put" || act.Op == "rotate" || act.Op == "oauth.begin"
+	if begins {
+		if err := a.cfg.Hub.SignInBegins(ctx, wsp, brk, con, act.Slot); err != nil {
+			return nil, execution{}, err
+		}
+	}
+	r, ex, err := a.credentialIn(ctx, wsp, who, brk, con, act, ca)
+	if err == nil && (begins || act.Op == "oauth.complete") {
+		// Also when the caller has gone: the broker has the sign-in.
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), credentialTmo)
+		defer cancel()
+		if err := a.cfg.Hub.SignInNumbered(sctx, wsp, brk, con, act.Slot, r.GetGeneration()); err != nil {
+			return nil, ex, err
+		}
+	}
+	return r, ex, err
+}
+
+// credentialIn is credential in any workspace, for an action that is no sign-in.
+func (a *Admin) credentialIn(ctx context.Context, wsp core.WorkspaceID, who actor, brk core.BrokerID, con string, act grant.Action,
+	ca *brokerv1.CredentialAction) (*brokerv1.CredentialResult, execution, error) {
 	var ex execution
 	// The wait, and the broker's deadline: credentialTmo, or the gateway's --check-timeout when that is longer, so an
 	// owner who raised it for a slow server's probe (32 Settings) gets the probe's answer on a change too.
@@ -126,7 +148,7 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 	// without it a probe the owner gave longer would end at the broker's 30 s and read as account_probe_failed.
 	// --check-timeout is at most grant.MaxTimeoutMillis, which bounds this too.
 	tmoMs := uint64(min(tmo.Milliseconds(), grant.MaxTimeoutMillis)) //nolint:gosec // G115: from 30 s to MaxTimeoutMillis
-	g, signed, err := a.signGrant(ctx, who, brk, con, act,
+	g, signed, err := a.signGrant(ctx, wsp, who, brk, con, act,
 		grant.Class{Kind: "write", Eff: []grant.Effect{grant.EffectSecurity}}, tmoMs)
 	if err != nil {
 		return nil, ex, err
@@ -140,7 +162,7 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 	if dl, ok := ctx.Deadline(); ok {
 		deadline = now.Add(time.Until(dl))
 	}
-	res, err := a.cfg.Hub.Execute(ctx, core.ExecRequest{Workspace: a.cfg.Workspace, Broker: brk, Exec: &brokerv1.ExecRequest{
+	res, err := a.cfg.Hub.Execute(ctx, core.ExecRequest{Workspace: wsp, Broker: brk, Exec: &brokerv1.ExecRequest{
 		ExecId: ids.New(ids.PrefixExec), Grant: signed, DeadlineUnixMs: deadline.UnixMilli(),
 		Action: &brokerv1.ExecRequest_Credential{Credential: ca}}})
 	if err != nil {
@@ -203,9 +225,9 @@ func firstAccountOnHost(con, op, slot string) string {
 
 // signGrant signs a grant for an admin action of who at the broker holding con: the policy's active version, a new
 // grant and call id, the opruntime's lifetime and the wait tmoMs.
-func (a *Admin) signGrant(ctx context.Context, who actor, brk core.BrokerID, con string, act grant.Action,
+func (a *Admin) signGrant(ctx context.Context, wsp core.WorkspaceID, who actor, brk core.BrokerID, con string, act grant.Action,
 	cls grant.Class, tmoMs uint64) (grant.Grant, []byte, error) {
-	signer, err := a.cfg.Grants.GrantSigner(ctx, a.cfg.Workspace, core.Principal{Workspace: a.cfg.Workspace})
+	signer, err := a.cfg.Grants.GrantSigner(ctx, wsp, core.Principal{Workspace: wsp})
 	if err != nil {
 		return grant.Grant{}, nil, internal(err)
 	}
@@ -214,17 +236,17 @@ func (a *Admin) signGrant(ctx context.Context, who actor, brk core.BrokerID, con
 		return grant.Grant{}, nil, internal(err)
 	}
 	pv := make([]byte, 32)
-	if v, err := a.cfg.Policy.Active(ctx, a.cfg.Workspace); err == nil {
+	if v, err := a.cfg.Policy.Active(ctx, wsp); err == nil {
 		pv = v.Hash[:]
 	}
 	gid := make([]byte, 16)
 	if _, err := rand.Read(gid); err != nil {
 		return grant.Grant{}, nil, internal(err)
 	}
-	act.Consumer = core.GrantConsumer(a.cfg.Hub, who.p, a.cfg.Workspace, brk)
+	act.Consumer = core.GrantConsumer(a.cfg.Hub, who.p, wsp, brk)
 	now := a.cfg.Clock.Now()
 	g := grant.Grant{
-		V: grant.Version, Iss: a.cfg.Origin, Aud: string(brk), Wsp: string(a.cfg.Workspace), Gid: gid,
+		V: grant.Version, Iss: a.cfg.Origin, Aud: string(brk), Wsp: string(wsp), Gid: gid,
 		Iat: uint64(now.Unix()), Exp: uint64(now.Add(opruntime.GrantLifetime).Unix()), //nolint:gosec // times after 1970
 		Call: ids.New(ids.PrefixCall), Con: con, Act: act, Cls: cls,
 		Chain: grant.Chain{Root: who.chain[0], Leaf: who.chain[len(who.chain)-1], H: ch},

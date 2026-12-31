@@ -10,14 +10,47 @@ import (
 	"time"
 )
 
-const credentialOrders = `-- name: CredentialOrders :many
-SELECT connection_id, slot, up_to FROM credential_orders WHERE workspace_id = $1
+const credentialOrderConfirm = `-- name: CredentialOrderConfirm :execrows
+UPDATE credential_orders SET confirmed_epoch = $1::bigint, confirmed_at = $2::timestamptz
+WHERE workspace_id = $3 AND connection_id = $4 AND slot = $5 AND up_to = $6
 `
 
-type CredentialOrdersRow struct {
+type CredentialOrderConfirmParams struct {
+	Epoch        int64
+	Now          time.Time
+	WorkspaceID  string
 	ConnectionID string
 	Slot         string
 	UpTo         int64
+}
+
+// The store carried out one order that was sent to it. No row when a higher one came meanwhile.
+func (q *Queries) CredentialOrderConfirm(ctx context.Context, arg CredentialOrderConfirmParams) (int64, error) {
+	result, err := q.db.Exec(ctx, credentialOrderConfirm,
+		arg.Epoch,
+		arg.Now,
+		arg.WorkspaceID,
+		arg.ConnectionID,
+		arg.Slot,
+		arg.UpTo,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const credentialOrders = `-- name: CredentialOrders :many
+SELECT connection_id, slot, up_to, changed_at, confirmed_epoch, confirmed_at FROM credential_orders WHERE workspace_id = $1 ORDER BY connection_id, slot
+`
+
+type CredentialOrdersRow struct {
+	ConnectionID   string
+	Slot           string
+	UpTo           int64
+	ChangedAt      time.Time
+	ConfirmedEpoch *int64
+	ConfirmedAt    *time.Time
 }
 
 func (q *Queries) CredentialOrders(ctx context.Context, workspaceID string) ([]CredentialOrdersRow, error) {
@@ -29,7 +62,14 @@ func (q *Queries) CredentialOrders(ctx context.Context, workspaceID string) ([]C
 	items := []CredentialOrdersRow{}
 	for rows.Next() {
 		var i CredentialOrdersRow
-		if err := rows.Scan(&i.ConnectionID, &i.Slot, &i.UpTo); err != nil {
+		if err := rows.Scan(
+			&i.ConnectionID,
+			&i.Slot,
+			&i.UpTo,
+			&i.ChangedAt,
+			&i.ConfirmedEpoch,
+			&i.ConfirmedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -40,12 +80,34 @@ func (q *Queries) CredentialOrders(ctx context.Context, workspaceID string) ([]C
 	return items, nil
 }
 
+const credentialOrdersConfirm = `-- name: CredentialOrdersConfirm :exec
+UPDATE credential_orders SET confirmed_epoch = $1::bigint, confirmed_at = $2::timestamptz
+WHERE workspace_id = $3 AND confirmed_epoch IS DISTINCT FROM $1::bigint
+`
+
+// The store carried out every order of the workspace. The first confirmation of an epoch stays.
+func (q *Queries) CredentialOrdersConfirm(ctx context.Context, epoch int64, now time.Time, workspaceID string) error {
+	_, err := q.db.Exec(ctx, credentialOrdersConfirm, epoch, now, workspaceID)
+	return err
+}
+
+const credentialOrdersForget = `-- name: CredentialOrdersForget :exec
+DELETE FROM credential_orders WHERE workspace_id = $1
+`
+
+// With the store that they were for: the next one has none of its credentials.
+func (q *Queries) CredentialOrdersForget(ctx context.Context, workspaceID string) error {
+	_, err := q.db.Exec(ctx, credentialOrdersForget, workspaceID)
+	return err
+}
+
 const credentialOrdersPut = `-- name: CredentialOrdersPut :exec
 INSERT INTO credential_orders (workspace_id, connection_id, slot, up_to, changed_at)
 SELECT s.workspace_id, o.connection_id, o.slot, o.up_to, $1::timestamptz
 FROM store_standings s, (SELECT unnest($2::text[]) AS connection_id, unnest($3::text[]) AS slot, unnest($4::bigint[]) AS up_to) o
 WHERE s.workspace_id = $5
-ON CONFLICT (workspace_id, connection_id, slot) DO UPDATE SET up_to = EXCLUDED.up_to, changed_at = EXCLUDED.changed_at
+ON CONFLICT (workspace_id, connection_id, slot) DO UPDATE SET up_to = EXCLUDED.up_to, changed_at = EXCLUDED.changed_at,
+  confirmed_epoch = NULL, confirmed_at = NULL
 WHERE credential_orders.up_to < EXCLUDED.up_to
 `
 
@@ -57,7 +119,7 @@ type CredentialOrdersPutParams struct {
 	WorkspaceID   string
 }
 
-// An order never gets lower.
+// An order never gets lower, and a higher one isn't confirmed.
 func (q *Queries) CredentialOrdersPut(ctx context.Context, arg CredentialOrdersPutParams) error {
 	_, err := q.db.Exec(ctx, credentialOrdersPut,
 		arg.Now,
@@ -66,6 +128,68 @@ func (q *Queries) CredentialOrdersPut(ctx context.Context, arg CredentialOrdersP
 		arg.UpTos,
 		arg.WorkspaceID,
 	)
+	return err
+}
+
+const signInPlaceAdd = `-- name: SignInPlaceAdd :exec
+INSERT INTO sign_in_places (workspace_id, connection_id, slot, ordered) VALUES ($1, $2, $3, $4)
+`
+
+func (q *Queries) SignInPlaceAdd(ctx context.Context, workspaceID string, connectionID string, slot string, ordered int64) error {
+	_, err := q.db.Exec(ctx, signInPlaceAdd,
+		workspaceID,
+		connectionID,
+		slot,
+		ordered,
+	)
+	return err
+}
+
+const signInPlaceDrop = `-- name: SignInPlaceDrop :exec
+DELETE FROM sign_in_places WHERE workspace_id = $1 AND connection_id = $2 AND slot = $3
+`
+
+func (q *Queries) SignInPlaceDrop(ctx context.Context, workspaceID string, connectionID string, slot string) error {
+	_, err := q.db.Exec(ctx, signInPlaceDrop, workspaceID, connectionID, slot)
+	return err
+}
+
+const signInPlaces = `-- name: SignInPlaces :many
+SELECT connection_id, slot, ordered FROM sign_in_places WHERE workspace_id = $1
+`
+
+type SignInPlacesRow struct {
+	ConnectionID string
+	Slot         string
+	Ordered      int64
+}
+
+func (q *Queries) SignInPlaces(ctx context.Context, workspaceID string) ([]SignInPlacesRow, error) {
+	rows, err := q.db.Query(ctx, signInPlaces, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SignInPlacesRow{}
+	for rows.Next() {
+		var i SignInPlacesRow
+		if err := rows.Scan(&i.ConnectionID, &i.Slot, &i.Ordered); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const signInPlacesForget = `-- name: SignInPlacesForget :exec
+DELETE FROM sign_in_places WHERE workspace_id = $1
+`
+
+func (q *Queries) SignInPlacesForget(ctx context.Context, workspaceID string) error {
+	_, err := q.db.Exec(ctx, signInPlacesForget, workspaceID)
 	return err
 }
 
@@ -90,6 +214,16 @@ func (q *Queries) StorePermit(ctx context.Context, permit []byte, epoch int64, w
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const storeReplace = `-- name: StoreReplace :exec
+UPDATE store_standings SET broker_id = $1, ordinary = $2, permit = NULL, epoch = NULL WHERE workspace_id = $3
+`
+
+// The workspace's next store. The numbers go on, so none is given twice.
+func (q *Queries) StoreReplace(ctx context.Context, brokerID string, ordinary bool, workspaceID string) error {
+	_, err := q.db.Exec(ctx, storeReplace, brokerID, ordinary, workspaceID)
+	return err
 }
 
 const storeStandingAdd = `-- name: StoreStandingAdd :exec

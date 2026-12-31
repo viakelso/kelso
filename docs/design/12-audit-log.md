@@ -445,7 +445,7 @@ connection. The entry's op is its `op` member (`http.raw` and `graphql.raw` read
 also has `class`, its whole classification (by, kind, risk, effects, flow, the op or pattern id, and the candidate
 ops of a route several share), and `http` or `graphql`, the request's method and path or type, roots and operation
 name); an admin entry of a credential action names it by its event (`connection.credential_put` is `put`,
-`connection.checked` is `check`, `connection.oauth_begun` and `connection.oauth_completed` are `oauth.begin` and
+`connection.credential_destroy` is `destroy`, `connection.checked` is `check`, `connection.oauth_begun` and `connection.oauth_completed` are `oauth.begin` and
 `oauth.complete`); the connection is its `connection` member. Later versions name both too; `v: 1` receipts from older
 brokers still verify and reconcile, without this check, and the report counts them (`receipts_v1`).
 

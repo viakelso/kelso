@@ -251,9 +251,9 @@ func (a *app) wire(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if tb == nil && a.in != nil { // a new store
+	if a.in != nil && (tb == nil || a.in.opened.Repin) { // a new store, or its host said so
 		tb = a.in.opened.TrustBundle
-		if err := s.PinTrustBundle(tb); err != nil {
+		if err := errors.Join(s.PinTrustBundle(tb), tunnel.ResetKeyset(a.st)); err != nil {
 			return err
 		}
 	}

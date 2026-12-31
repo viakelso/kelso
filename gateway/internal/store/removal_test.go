@@ -46,6 +46,7 @@ var rowsAfter = map[string]string{
 	"browser_sessions":       "the browser on the host ends first",
 	"connections":            "the broker has destroyed the credential first",
 	"credential_orders":      "the store that they are for is removed first",
+	"sign_in_places":         "as credential_orders",
 	"credentials_sealed":     "a broker may still have to fetch or refuse it",
 	"kept_items":             "the item is ended at the service first, with the credential that is destroyed after it",
 	"sources":                "the broker has let go of the source first",
@@ -75,6 +76,7 @@ var identityRemoval = map[string]string{
 	"audit_outbox":         "go, after delivery: the log they are for goes too",
 	"broker_pools":         "stay: of the operator. The workspace whose CA signs for a pool can't go before the pool",
 	"credential_locators":  "go",
+	"former_pool_stores":   "stay: as pool_stores",
 	"gateway_leases":       "stay: of no workspace",
 	"instance":             "stay: of the install; its own workspace can't be deleted",
 	"managed_workspaces":   "stay, as deleted and without external_id: the managing app is still told so",
@@ -94,7 +96,8 @@ var identityRemoval = map[string]string{
 // identityNames are the columns on the identity side that name a workspace or something of one: by them a deletion finds
 // its rows.
 var identityNames = strings.Fields(`account_emails.verified_by account_passkeys.idp_workspace audit_outbox.workspace_id
-	broker_pools.workspace_id pool_stores.enrolment_id pool_stores.workspace_id
+	broker_pools.workspace_id pool_stores.enrolment_id pool_stores.workspace_id pool_stores.follows
+	former_pool_stores.enrolment_id former_pool_stores.workspace_id
 	credential_locators.workspace_id instance.operator_workspace managed_workspaces.workspace_id memberships.user_id
 	memberships.workspace_id
 	session_grants.idp_id session_grants.workspace_id webauthn_ceremonies.enrol_code_id webauthn_ceremonies.invite_id
@@ -118,7 +121,8 @@ var identityOthers = map[string]string{
 		broker_pools.status broker_pools.id broker_pools.identity_pub broker_pools.sealing_pub broker_pools.sas broker_pools.version
 		broker_pools.registered_from broker_pools.run`,
 	"in the record of a pool's store, which stays": `pool_stores.pool_id pool_stores.app_id pool_stores.state
-		pool_stores.broker_id pool_stores.sealing_pub`,
+		pool_stores.broker_id pool_stores.sealing_pub former_pool_stores.pool_id former_pool_stores.app_id former_pool_stores.state
+		former_pool_stores.broker_id`,
 	"in the record of the deletion, which stays": `workspace_removals.state workspace_removals.asked_by
 		workspace_removals.log_checkpoint workspace_removals.log_keys`,
 	"of the install": `instance.rp_id instance.origin gateway_leases.instance`,
@@ -143,6 +147,7 @@ var references = map[string]string{
 	"managing_app_jtis(app_id) -> managing_apps(id)":       "neither is a workspace's",
 	"managing_app_keys(app_id) -> managing_apps(id)":       "neither is a workspace's",
 	"pool_stores(pool_id) -> broker_pools(id)":             "both stay",
+	"former_pool_stores(pool_id) -> broker_pools(id)":      "both stay",
 	"memberships(account_id) -> accounts(id)":              "the membership goes; the account stays",
 	"session_grants(session_id) -> account_sessions(id)":   "the grant goes; the session stays",
 	"unreachable_accounts(account_id) -> accounts(id)":     "neither is a workspace's",

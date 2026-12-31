@@ -339,10 +339,13 @@ func (p *FakePool) enrol(l *poolLink, m *brokerv1.EnrolStore) {
 		return
 	}
 	ref, s := &brokerv1.StoreRef{Workspace: workspace}, p.stores[workspace]
+	if s != nil && s.removed && s.app == app && m.GetAfter() == s.ref.GetEnrolmentId() {
+		s = nil // the gateway heard that it is gone, and asks for the next one
+	}
 	switch {
-	case s != nil && s.removed:
+	case s != nil && s.removed && m.GetAfter() != s.ref.GetEnrolmentId():
 		p.present(l, s)
-	case s != nil && s.app != app:
+	case s != nil && (s.app != app || m.GetAfter() == s.ref.GetEnrolmentId()):
 		l.refuse(ref, brokerv1.StoreRefusal_CODE_CONFLICT)
 	case s != nil:
 		p.offer(l, s)

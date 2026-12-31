@@ -104,7 +104,7 @@ var Jobs = map[string]Kind{
 	// kelso's own work. A call that another gateway left was counted when its request left.
 	"audit log": Never, "sources": Never, "notifications": Never, "interrupted calls": Never, "approvals": Never,
 	"event queues": Never, "idempotency keys": Never, "withheld values": Never, "files": Never, "signed-out devices": Never,
-	"kept items": Never, "OAuth flows": Never, "connection states": Never, "keys": Never, "audit retention": Never,
+	"kept items": Never, "orders to destroy": Never, "OAuth flows": Never, "connection states": Never, "keys": Never, "audit retention": Never,
 	"memberships": Never, "read taints": Never, "watch batches": Never, "delivery markers": Never, "workspace deletion": Never,
 	"unreachable accounts": Never,
 }

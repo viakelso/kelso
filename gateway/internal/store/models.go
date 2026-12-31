@@ -690,11 +690,13 @@ type CredentialLocator struct {
 }
 
 type CredentialOrder struct {
-	WorkspaceID  string
-	ConnectionID string
-	Slot         string
-	UpTo         int64
-	ChangedAt    time.Time
+	WorkspaceID    string
+	ConnectionID   string
+	Slot           string
+	UpTo           int64
+	ChangedAt      time.Time
+	ConfirmedEpoch *int64
+	ConfirmedAt    *time.Time
 }
 
 type CredentialsSealed struct {
@@ -827,6 +829,16 @@ type FileStageChunk struct {
 	Seq         int32
 	Ct          []byte
 	Last        bool
+}
+
+type FormerPoolStore struct {
+	EnrolmentID string
+	WorkspaceID string
+	PoolID      string
+	AppID       string
+	BrokerID    string
+	State       string
+	ReplacedAt  time.Time
 }
 
 type GatewayInstance struct {
@@ -1185,6 +1197,7 @@ type PoolStore struct {
 	SealingPub  []byte
 	CreatedAt   time.Time
 	ChangedAt   time.Time
+	Follows     *string
 }
 
 type ReadTaint struct {
@@ -1259,6 +1272,13 @@ type SetupMode struct {
 	ExpiresAt      time.Time
 	EndedAt        *time.Time
 	EndReason      *string
+}
+
+type SignInPlace struct {
+	WorkspaceID  string
+	ConnectionID string
+	Slot         string
+	Ordered      int64
 }
 
 type Source struct {

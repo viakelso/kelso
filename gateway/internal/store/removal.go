@@ -36,7 +36,7 @@ var (
 		upstream_requests upstream_sessions watch_batches watches workspace_key_material workspace_keys
 		workspace_manager write_marks agents apps browser_sessions change_sets file_stages identity_providers policy_versions roles
 		sources withheld_items approvals subscriptions token_families connections work_sessions
-		credential_orders store_standings brokers
+		credential_orders sign_in_places store_standings brokers
 		browser_hosts users broker_groups`)
 	LogRemovalOrder = strings.Fields(`audit_cosignatures audit_checkpoints audit_tree_hashes audit_entries audit_heads
 		audit_outbox_delivered workspaces`)

@@ -2,6 +2,7 @@
 package pool
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base32"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	bolt "go.etcd.io/bbolt"
@@ -79,6 +81,7 @@ var (
 	bucketMeta   = []byte("meta")
 	bucketApps   = []byte("apps")
 	bucketStores = []byte("stores") // by workspace
+	bucketFormer = []byte("former") // by workspace and enrolment: what bucketStores had before the workspace got its next store
 
 	keyFormat   = []byte("format")
 	keyPool     = []byte("pool")
@@ -195,8 +198,8 @@ func putLimits(tx *bolt.Tx, l Limits) error {
 }
 
 // Reserve returns the workspace's enrolment, and takes a place for a new one if there is none. app is empty for an ordinary
-// workspace.
-func (r *Register) Reserve(workspace, app string) (Entry, error) {
+// workspace. After a removed enrolment there is another one only for who names that one in after.
+func (r *Register) Reserve(workspace, app, after string) (Entry, error) {
 	if !workspaceForm.MatchString(workspace) || app != "" && !appForm.MatchString(app) {
 		return Entry{}, ErrInvalid
 	}
@@ -207,11 +210,11 @@ func (r *Register) Reserve(workspace, app string) (Entry, error) {
 		switch {
 		case err != nil:
 			return err
-		case ok && have.State >= Removing:
+		case ok && (have.State == Removing || have.State == Removed && have.ID != after):
 			return ErrRemoved
-		case ok && have.App != app:
+		case ok && (have.App != app || have.State != Removed && have.ID == after):
 			return ErrConflict
-		case ok:
+		case ok && have.State != Removed:
 			e = have
 			return nil
 		case app == "" && tx.Bucket(bucketMeta).Get(keyOrdinary) == nil, app != "" && tx.Bucket(bucketApps).Get([]byte(app)) == nil:
@@ -219,8 +222,18 @@ func (r *Register) Reserve(workspace, app string) (Entry, error) {
 		case freeErr != nil:
 			return fmt.Errorf("pool: free disk space: %w", freeErr)
 		}
+		if former, err := formerOf(tx, workspace); err != nil {
+			return err
+		} else if !ok && len(former) > 0 && !slices.ContainsFunc(former, func(f Entry) bool { return f.ID == after }) {
+			return ErrRemoved // the next one was dropped
+		}
 		if err := room(tx, free); err != nil {
 			return err
+		}
+		if ok {
+			if err := putFormer(tx, have); err != nil {
+				return err
+			}
 		}
 		e = Entry{V: 1, Workspace: workspace, ID: newID(), App: app, Ordinary: app == "", KeySpace: store.NewKeySpace(), State: Reserved}
 		return put(tx, e)
@@ -287,6 +300,40 @@ func put(tx *bolt.Tx, e Entry) error {
 	return tx.Bucket(bucketStores).Put([]byte(e.Workspace), b)
 }
 
+func putFormer(tx *bolt.Tx, e Entry) error {
+	former, err := tx.CreateBucketIfNotExists(bucketFormer)
+	if err != nil {
+		return err
+	}
+	b, err := dcbor.Marshal(e)
+	if err != nil {
+		return err
+	}
+	return former.Put([]byte(e.Workspace+"/"+e.ID), b)
+}
+
+func formerOf(tx *bolt.Tx, workspace string) (out []Entry, err error) {
+	former := tx.Bucket(bucketFormer)
+	if former == nil {
+		return nil, nil
+	}
+	c, prefix := former.Cursor(), []byte(workspace+"/")
+	for k, v := c.Seek(prefix); bytes.HasPrefix(k, prefix); k, v = c.Next() {
+		var e Entry
+		if err := dcbor.Unmarshal(v, &e); err != nil || e.V != 1 || string(k) != e.Workspace+"/"+e.ID {
+			return nil, errors.New("pool: a former enrolment in the register is damaged")
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+// Former returns the removed enrolments that the workspace had before its present one.
+func (r *Register) Former(workspace string) (out []Entry, err error) {
+	err = r.db.View(func(tx *bolt.Tx) error { out, err = formerOf(tx, workspace); return err })
+	return out, err
+}
+
 // Get returns a workspace's enrolment, a removed one too.
 func (r *Register) Get(workspace string) (e Entry, ok bool, err error) {
 	err = r.db.View(func(tx *bolt.Tx) error { e, ok, err = get(tx, workspace); return err })
@@ -322,6 +369,11 @@ func (r *Register) Adopt(e Entry) error {
 			case have.State != Reserved || have.ID == e.ID && e.State != Bound:
 				return ErrConflict
 			}
+		}
+		if former, err := formerOf(tx, e.Workspace); err != nil {
+			return err
+		} else if slices.ContainsFunc(former, func(f Entry) bool { return f.ID == e.ID }) {
+			return ErrRemoved
 		}
 		return put(tx, e)
 	})

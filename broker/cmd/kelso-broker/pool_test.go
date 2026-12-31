@@ -25,6 +25,7 @@ import (
 	poolcases "viakelso.com/kelso/conformance/pool"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/gatewayid"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
 	"viakelso.com/kelso/pkg/netguard"
@@ -523,6 +524,50 @@ func TestPoolRepin(t *testing.T) {
 	h.ok("pool", "repin", "--gateway-identity", gatewayid.Fingerprint(f.PoolGateway(t).Identity))
 	h.start(t)
 	h.tunnelOf(t, workspace)
+}
+
+// A store has no way to join again. When a grant key was revoked while its pool was off, the pool's host has it trust the present ones,
+// and it keeps what it holds.
+func TestPoolRepinGrantKeys(t *testing.T) {
+	f, h := newPool(t)
+	h.start(t)
+	workspace := h.want(t, f)
+	const con = "con_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	h.signIn(t, workspace, con, "default")
+	h.stop(t)
+	if out, err := h.cmd("pool", "repin", "--grant-keys"); err == nil || !strings.Contains(err.Error()+out, "running pool") {
+		t.Errorf("without a running pool: %v %s", err, out)
+	}
+	bundle := f.NewGrantKeys(t, workspace)
+	_, want, err := grant.DecodeTrustBundle(bundle, grant.TrustBundleHash(bundle))
+	if err != nil {
+		t.Fatal(err)
+	}
+	trusts := func() bool {
+		a := h.inUse(workspace)
+		if a == nil {
+			return false
+		}
+		have := a.keys.Keyset().Keys
+		return len(have) == 1 && bytes.Equal(have[0].Pub, want.Keys[0].Pub)
+	}
+	h.start(t)
+	h.tunnelOf(t, workspace)
+	if trusts() {
+		t.Fatal("the store trusts keys that nothing it knows signed")
+	}
+	h.ok("pool", "repin", "--grant-keys")
+	eventually(t, "the store to trust the new keys", trusts)
+	h.tunnelOf(t, workspace)
+	if !h.holds(t, workspace, con, "default") {
+		t.Error("the credential is gone")
+	}
+	h.stop(t)
+	h.start(t)
+	h.tunnelOf(t, workspace)
+	if !trusts() {
+		t.Error("the store trusts the old keys after a restart")
+	}
 }
 
 // hangingKeys is a key backend that stops answering.
