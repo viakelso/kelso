@@ -33,9 +33,14 @@ type connState struct {
 	calls    callsWaiting         // for a token
 	slots    callsWaiting         // for a slot
 	polls    map[string]time.Time // refused polls by source: when each is due again
-	took     time.Duration        // how long the last background request ran
+	took     time.Duration        // how long the longest background request of late ran (tookFor)
+	tookAt   time.Time            // when that one ended
 	starved  starved
 }
+
+// tookFor is how long the longest background request counts for how long the next may take. Forgetting it with each faster
+// one would forget it within seconds: a slow one often comes among many fast ones.
+const tookFor = 10 * time.Minute
 
 // NewLimiter returns a limiter with a broker-wide in-flight cap (broker settings max_inflight). now defaults to
 // time.Now.
@@ -165,8 +170,8 @@ func (l *Limiter) PollDue(con, src string, due time.Time) {
 }
 
 // pollWait reports whether a refused poll is due before a background request that starts now is likely to end, and how long
-// until the last such poll is. That is the time the last one took, at least claimGrace. Before that background requests may
-// run: the waits of many sources together would keep them out for good.
+// until the last such poll is. That is the time the longest one of late took, at least claimGrace. Before that background
+// requests may run: the waits of many sources together would keep them out for good.
 func (cs *connState) pollWait() (time.Duration, bool) {
 	maps.DeleteFunc(cs.polls, func(_ string, due time.Time) bool { return !cs.last.Before(due.Add(claimGrace)) })
 	wait, waits, ahead := time.Duration(0), false, max(claimGrace, cs.took)
@@ -262,7 +267,9 @@ func (l *Limiter) AcquireBackground(con string, r brokerlocal.Rate) (release, re
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		if ran {
-			cs.took = l.now().Sub(start)
+			if now := l.now(); now.Sub(start) >= cs.took || now.After(cs.tookAt.Add(tookFor)) {
+				cs.took, cs.tookAt = now.Sub(start), now
+			}
 		}
 	})
 	return release, func() {

@@ -225,8 +225,8 @@ func TestBackgroundComesAfterEveryWaitingCall(t *testing.T) {
 	}
 }
 
-// A refused poll keeps the only slot free for as long before its time as the last background request took. One that its
-// rate group refused never ran and doesn't count.
+// A refused poll keeps the only slot free for as long before its time as the longest background request of late took. One
+// that its rate group refused never ran and doesn't count.
 func TestBackgroundEndsBeforeAWaitingPollIsDue(t *testing.T) {
 	clock := testkit.NewClock(t0)
 	l, r := ceiling.NewLimiter(clock.Now, 32), brokerlocal.Rate{RPS: 10, Burst: 20, Concurrency: 1}
@@ -263,6 +263,46 @@ func TestBackgroundEndsBeforeAWaitingPollIsDue(t *testing.T) {
 	}
 	release()
 	back()
+}
+
+// A slow background request among many fast ones still says how long the next may take, for ten minutes.
+func TestBackgroundRemembersTheSlowOne(t *testing.T) {
+	clock := testkit.NewClock(t0)
+	l, r := ceiling.NewLimiter(clock.Now, 32), brokerlocal.Rate{RPS: 10, Burst: 20, Concurrency: 1}
+	read := func(d time.Duration) {
+		t.Helper()
+		release, _, err := l.AcquireBackground("a", r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clock.Advance(d)
+		release()
+	}
+	// room reports whether a background request may begin at a time before a refused poll is due.
+	room := func(before time.Duration) bool {
+		l.PollDue("a", "src", clock.Now().Add(before))
+		defer l.PollDue("a", "src", time.Time{})
+		release, refund, err := l.AcquireBackground("a", r)
+		if err != nil {
+			return false
+		}
+		refund()
+		release()
+		return true
+	}
+	read(20 * time.Second)
+	for range 500 {
+		read(time.Second)
+	}
+	if room(19*time.Second) || !room(21*time.Second) {
+		t.Error("the slow request is forgotten after 500 fast ones")
+	}
+	for range 101 {
+		read(time.Second)
+	}
+	if !room(6 * time.Second) {
+		t.Error("the slow request still counts after ten minutes")
+	}
 }
 
 // Calls that overlap every few seconds leave background work the time between them: a call refused several times waits once,

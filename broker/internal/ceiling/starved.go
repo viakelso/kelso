@@ -9,9 +9,9 @@ const (
 	// starvedAfter is how long background requests go on being refused, after the wait the first of them was told, before
 	// a refusal says so. Until then the wait alone is the answer: a bucket may be empty for a moment.
 	starvedAfter = time.Minute
-	// starvedGap is how long after the wait it was told a refused reader may take to ask again. A later one begins anew:
-	// nobody waited in between, so nobody was kept out.
-	starvedGap = 5 * time.Minute
+	// starvedGap is how long after the wait it was told a refused reader may take to ask again. A later one begins anew.
+	// Whoever waits longest asks least often, so it is long.
+	starvedGap = 2 * time.Hour
 )
 
 // starved remembers since when no background request of a connection has got through although one kept asking. The zero
@@ -39,9 +39,9 @@ func (l *Limiter) BackgroundRefused(con string, wait time.Duration) string {
 	if now.Before(s.due.Add(starvedAfter)) {
 		return ""
 	}
-	// It names nothing beyond the connection: who else uses a shared limit isn't this caller's to know.
-	return fmt.Sprintf("no background read of this connection has got through for %d min: other requests use up the limits it "+
-		"runs under", int(now.Sub(s.since)/time.Minute))
+	// Not why: it may be other requests, or the wait of another limit than the first one. Who else uses a shared limit isn't
+	// this caller's to know.
+	return fmt.Sprintf("no background read of this connection has got through for %d min", int(now.Sub(s.since)/time.Minute))
 }
 
 // BackgroundPassed notes that a background request of connection con found room.
