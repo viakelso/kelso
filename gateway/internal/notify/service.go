@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -50,14 +51,23 @@ type PendingSource interface {
 	PendingFor(ctx context.Context, wsp core.WorkspaceID, u core.UserID, roles []string) ([]approvals.Pending, error)
 }
 
+// Accesses are the accesses that a person gave, for telling them before one ends. *tokens.Service implements it.
+type Accesses interface {
+	// NearEnds lists those whose end is near, the nearest first, and which of the ends the person was told of.
+	NearEnds(ctx context.Context, wsp core.WorkspaceID, u core.UserID) ([]core.NearEnd, error)
+	// ToldEnds records that the person was told of these ends.
+	ToldEnds(ctx context.Context, wsp core.WorkspaceID, ends []core.NearEnd) error
+}
+
 // Config wires a Service.
 type Config struct {
 	Store    *store.Store
 	Keys     DataKeys
 	Pending  PendingSource
+	Accesses Accesses      // optional: without it nobody is told before an access ends
 	Notifier Notifier      // nil: &Channels{}
 	Audit    core.AuditLog // optional: settings changes are logged when set
-	Origin   string        // the gateway's public origin; the link is Origin + "/approvals"
+	Origin   string        // the gateway's public origin; the link is Origin + "/approvals", or "/" for an end
 	Clock    core.Clock    // default: the system clock
 	Log      *slog.Logger  // optional
 	// Coalesce and MinInterval override the defaults (0: the default).
@@ -576,6 +586,11 @@ func (s *Service) dispatchUser(ctx context.Context, wsp core.WorkspaceID, u core
 	}
 	st := recordOf(row)
 	sent, err := s.decide(ctx, wsp, u, roles, row, &st, ps, now)
+	if err == nil {
+		var n int
+		n, err = s.tellEnds(ctx, wsp, u, row, &st, ps, now)
+		sent += n
+	}
 	if rerr := s.tx(ctx, wsp, func(q *store.Queries) error {
 		st.WorkspaceID, st.UserID, st.Lease, st.DestEnc = string(wsp), string(u), *row.LeaseUntil, row.DestEnc
 		n, err := q.NotifyRecord(ctx, st)
@@ -703,6 +718,38 @@ func (s *Service) decide(ctx context.Context, wsp core.WorkspaceID, u core.UserI
 		ps.due(*st.ReminderDue)
 	}
 	return 1, nil
+}
+
+// tellEnds tells u which of their accesses end soon, once for each end. One message names all of them, so accesses that were
+// given on one day don't make a row of messages. It leaves LastSentAt and the receipt alone: those are about approvals, which
+// no other message may delay.
+func (s *Service) tellEnds(ctx context.Context, wsp core.WorkspaceID, u core.UserID, row store.NotifySetting, st *store.NotifyRecordParams, ps *pass, now time.Time) (int, error) {
+	if s.cfg.Accesses == nil {
+		return 0, nil
+	}
+	ends, err := s.cfg.Accesses.NearEnds(ctx, wsp, u)
+	if err != nil || !slices.ContainsFunc(ends, func(e core.NearEnd) bool { return !e.Told }) {
+		return 0, err
+	}
+	dest, err := s.open(ctx, wsp, u, row)
+	if err != nil {
+		return 0, s.failed(st, ps, now, err)
+	}
+	n := Notification{Workspace: wsp, User: u, Kind: KindEnding, Count: len(ends), Ends: ends[0].End.At, Link: s.cfg.Origin + "/",
+		Time: now, Dest: dest}
+	if row.Detail == DetailNames {
+		for _, e := range ends[:min(len(ends), MaxLines)] {
+			n.Lines = append(n.Lines, Line{Who: cmp.Or(CleanName(e.Name), CleanName(e.Holder)), Ends: e.End.At})
+		}
+		n.Others = len(ends) - len(n.Lines)
+	}
+	sctx, cancel := context.WithTimeout(ctx, SendTimeout)
+	defer cancel()
+	if _, err := s.cfg.Notifier.Notify(sctx, n); err != nil {
+		return 0, s.failed(st, ps, now, err)
+	}
+	st.LastOkAt, st.LastError, st.Failures = ptr(now), "", 0
+	return 1, s.cfg.Accesses.ToldEnds(ctx, wsp, ends)
 }
 
 // failed records a failed delivery with its backoff; the error is logged by the caller, never shown with a cause.

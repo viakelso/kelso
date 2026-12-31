@@ -2090,6 +2090,24 @@ func (e DeviceAuthorizationStatus) Valid() bool {
 	}
 }
 
+// Defines values for EndedAccessReason.
+const (
+	EndedAccessReasonAuthorizationExpired  EndedAccessReason = "authorization_expired"
+	EndedAccessReasonAuthorizationInactive EndedAccessReason = "authorization_inactive"
+)
+
+// Valid indicates whether the value is a known member of the EndedAccessReason enum.
+func (e EndedAccessReason) Valid() bool {
+	switch e {
+	case EndedAccessReasonAuthorizationExpired:
+		return true
+	case EndedAccessReasonAuthorizationInactive:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ErrorCode.
 const (
 	ErrorCodeAccountAmbiguous           ErrorCode = "account_ambiguous"
@@ -6886,6 +6904,23 @@ type DraftLeft struct {
 	Retrying bool `json:"retrying"`
 }
 
+// EndedAccess defines model for EndedAccess.
+type EndedAccess struct {
+	EndedAt Time `json:"ended_at"`
+
+	// Holder Who held it - a device (dev_), an agent (agt_) or an app (app_).
+	Holder string `json:"holder"`
+
+	// Name Its name. Display-escaped.
+	Name string `json:"name"`
+
+	// Reason It wasn't used for a while, or it reached a chosen end or the longest time that this gateway allows.
+	Reason EndedAccessReason `json:"reason"`
+}
+
+// EndedAccessReason It wasn't used for a while, or it reached a chosen end or the longest time that this gateway allows.
+type EndedAccessReason string
+
 // EndingAccess defines model for EndingAccess.
 type EndingAccess struct {
 	// Access When an access ends if nothing more happens.
@@ -7827,6 +7862,9 @@ type Me struct {
 	// after a switch (ADR-0027 §4).
 	ConfirmationMethodChangedAt *Time   `json:"confirmation_method_changed_at,omitempty"`
 	DisplayName                 *string `json:"display_name,omitempty"`
+
+	// Ended The caller's accesses that ended by themselves and that they haven't seen as ended (seeEndedAccess), the latest first. Only for the person themselves, as ending_soon. Not for an end chosen for less than a day, nor when the holder has a newer access. Absent when there is none.
+	Ended *[]EndedAccess `json:"ended,omitempty"`
 
 	// EndingSoon The caller's accesses whose end is near: their devices, agents and apps, the nearest end first. Only for the person themselves (a web session or one of their devices), never for an agent or an app. Absent when there is none.
 	EndingSoon *[]EndingAccess `json:"ending_soon,omitempty"`

@@ -136,6 +136,26 @@ func TestWebhookSigned(t *testing.T) {
 	}
 }
 
+// A webhook tells an end apart from an approval, with the time and the count as data.
+func TestWebhookOfAnEnd(t *testing.T) {
+	at := time.Date(2026, 12, 15, 10, 30, 0, 0, time.UTC)
+	srv := notifytest.Webhook(t)
+	secret, err := notify.NewWebhookSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := &notify.Channels{Client: srv.Client()}
+	if _, err := ch.Notify(context.Background(), notify.Notification{Kind: notify.KindEnding, Count: 2, Ends: &at, Link: link,
+		Dest: notify.Destination{Kind: notify.ChannelWebhook, Webhook: &notify.Webhook{URL: srv.URL + "/hook", Secret: secret}}}); err != nil {
+		t.Fatal(err)
+	}
+	body := srv.Requests()[0].JSON()
+	data := body["data"].(map[string]any)
+	if body["type"] != "kelso.accesses.ending" || data["count"] != float64(2) || data["ends_at"] != "2026-12-15T10:30:00Z" || data["url"] != link {
+		t.Fatalf("body %+v", body)
+	}
+}
+
 // TestFailureCodes: a failure is a code; its error never carries the URL, and so never the bot token in its path.
 func TestFailureCodes(t *testing.T) {
 	tg := notifytest.Telegram(t)

@@ -43,6 +43,7 @@ export const routes = {
   keepAccess: ["POST", "/v1/me/accesses/{holder}/keep"],
   keepAccessUntilEnded: ["PUT", "/v1/me/accesses/{holder}/until_ended"],
   keepAccessWhileUsed: ["DELETE", "/v1/me/accesses/{holder}/until_ended"],
+  seeEndedAccess: ["POST", "/v1/me/accesses/{holder}/end_seen"],
   createAgent: ["POST", "/v1/agents"],
   createAgentLogin: ["POST", "/v1/agents/{agent}/login"],
   deleteAgent: ["DELETE", "/v1/agents/{agent}"],
@@ -323,6 +324,8 @@ export class Api {
   keepAccess = (holder: string) => this.data<Schemas["AccessEnd"]>("keepAccess", { params: { holder } });
   /** keepAccessUntilEnded keeps it, used or not, until the caller ends it (step-up); a chosen end and a maximum stay. */
   keepAccessUntilEnded = (holder: string, stepUp: StepUpSigner) => this.data<Schemas["AccessEnd"]>("keepAccessUntilEnded", { params: { holder }, stepUp });
+  /** seeEndedAccess says that the caller has seen that the access of a holder ended: getMe doesn't name it any more. */
+  seeEndedAccess = (holder: string) => this.data<void>("seeEndedAccess", { params: { holder } });
   /** keepAccessWhileUsed takes that back: the time without use starts now. */
   keepAccessWhileUsed = (holder: string) => this.data<Schemas["AccessEnd"]>("keepAccessWhileUsed", { params: { holder } });
   /** createAgent registers an agent under the caller with the thumbprint of its DPoP key. */

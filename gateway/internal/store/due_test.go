@@ -56,6 +56,8 @@ var notDue = map[string]string{
 	"setup_modes.expires_at":                    "counts as closed when read",
 	"token_families.not_after":                  "part of kelso_family_end, by which token_families.end is due",
 	"token_families.not_before":                 "part of kelso_family_end, by which token_families.end is due",
+	"token_families.told_end":                   "the end that its person was told of, not one itself",
+	"token_families.end_seen_at":                "when its person saw that it ended; nothing is due then",
 	"upstream_consumed_tokens.expires_at":       "a used token's id; the token's own exp refuses it later; pruned with the next one",
 	"upstream_events.expires_at":                "a used event's id; pruned with the next one",
 	"upstream_requests.expires_at":              "refused when spent; removed with the next one",

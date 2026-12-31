@@ -278,6 +278,17 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 			}
 			me.EndingSoon = &list
 		}
+		ended, err := s.cfg.Devices.Ended(ctx, p)
+		if err != nil {
+			s.cfg.Log.Warn("me: the accesses that ended can't be read", "err", err)
+		}
+		if len(ended) > 0 {
+			list := make([]gen.EndedAccess, len(ended))
+			for i, a := range ended {
+				list[i] = gen.EndedAccess{Holder: a.Holder, Name: displayLine(a.Name), EndedAt: a.At, Reason: gen.EndedAccessReason(a.Reason)}
+			}
+			me.Ended = &list
+		}
 	}
 	return gen.GetMe200JSONResponse(me), nil
 }

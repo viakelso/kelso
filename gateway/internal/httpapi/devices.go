@@ -153,6 +153,21 @@ func (s *Server) WithdrawDeviceWithoutAgent(ctx context.Context, req gen.Withdra
 	return gen.WithdrawDeviceWithoutAgent204Response{}, nil
 }
 
+// SeeEndedAccess takes an ended access off GET /v1/me: the person has seen it (the session suffices).
+func (s *Server) SeeEndedAccess(ctx context.Context, req gen.SeeEndedAccessRequestObject) (gen.SeeEndedAccessResponseObject, error) {
+	if s.cfg.Devices == nil {
+		return nil, unavailable("signed-in devices")
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.cfg.Devices.EndSeen(ctx, p, req.Holder); err != nil {
+		return nil, err
+	}
+	return gen.SeeEndedAccess204Response{}, nil
+}
+
 // CreateAgentLogin issues a login for an agent the caller registered from the web session (step-up).
 func (s *Server) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginRequestObject) (gen.CreateAgentLoginResponseObject, error) {
 	if s.cfg.Devices == nil {

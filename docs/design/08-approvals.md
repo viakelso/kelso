@@ -163,7 +163,8 @@ One user, the default for personal installs:
   time; an optional follow-up when nothing waits any more. The message says how many requests wait and links to the
   approvals page; at the opt-in `names` level, also who asked and the action categories. It never carries a preview,
   an argument, a summary or any text a service supplied, and never a decision token: approving stays on the approval
-  page, with a passkey. Settings: the Account screen and `kelso notify`.
+  page, with a passkey. Settings: the Account screen and `kelso notify`. The same channel says when an access of the
+  person ends soon ([05](05-identity-and-tokens.md#the-clock)).
 - On a phone, the web inbox works as an installable PWA, reachable on the user's own network. Another channel, such as
   mobile push, can be added behind the `Notifier` interface ([15](15-open-vs-cloud.md#the-open-interfaces)).
 

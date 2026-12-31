@@ -9,7 +9,7 @@ import { accessChoices, accessEndText, endText } from "../lib/access-end-i18n";
 import type { Lang } from "../lib/permissions";
 import { Link } from "../lib/router";
 import { useSession } from "../lib/session";
-import { ErrorAlert } from "../lib/ui";
+import { ErrorAlert, when } from "../lib/ui";
 import { useAction, usePoll } from "../lib/use-async";
 
 /** AccessEnd shows when the access of holder ends, with the choices that would change it. */
@@ -62,6 +62,63 @@ export function AccessEnd({ holder, name, access, lang = "en", onDone }: { holde
   );
 }
 
+/** Again is what a person does to give an access again. */
+function Again({ holder, lang }: { holder: string; lang: Lang }) {
+  const t = accessEndText[lang];
+  if (holder.startsWith("app_")) return t.againApp;
+  if (!holder.startsWith("agt_")) return t.againDevice;
+  return (
+    <Link to="/connect" className="underline underline-offset-2">
+      {t.againAgent}
+    </Link>
+  );
+}
+
+/** Ended tells the person what stopped working for them since they last looked and why, until they dismiss it. */
+export function Ended({ lang = "en" }: { lang?: Lang }) {
+  const { me, api, look } = useSession();
+  const seen = useAction(async (holders: string[]) => {
+    for (const h of holders) await api.seeEndedAccess(h);
+    await look();
+  });
+  const ended = me?.ended ?? [];
+  const t = accessEndText[lang];
+  if (!ended.length) return null;
+  const list = (items: typeof ended) => (
+    <ul className="flex flex-col gap-2 text-sm">
+      {items.map((a) => (
+        <li key={a.holder}>
+          <span className="font-medium">
+            <PlainText escaped={a.name || a.holder} max={64} />
+          </span>{" "}
+          {t.endedAt(when(a.ended_at), a.reason)}{" "}
+          <span className="text-muted-foreground">
+            <Again holder={a.holder} lang={lang} />
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+  return (
+    <section aria-labelledby="ended" data-testid="ended" className="flex flex-col items-start gap-3 rounded-xl border bg-card p-4 shadow-sm">
+      <h2 id="ended" className="font-medium">
+        {t.endedTitle}
+      </h2>
+      {list(ended.slice(0, shownSoon))}
+      {ended.length > shownSoon ? (
+        <details>
+          <summary className="cursor-pointer text-sm">{t.moreEnded(ended.length - shownSoon)}</summary>
+          <div className="pt-2">{list(ended.slice(shownSoon))}</div>
+        </details>
+      ) : null}
+      <Button size="sm" variant="outline" disabled={seen.busy} onClick={() => void seen.run(ended.map((a) => a.holder))}>
+        {t.seen}
+      </Button>
+      <ErrorAlert error={seen.error} />
+    </section>
+  );
+}
+
 /** shownSoon is how many the home page names; the pages they link to have all of them, those that end soon on top. */
 const shownSoon = 3;
 
@@ -96,16 +153,7 @@ export function EndingSoon({ lang = "en" }: { lang?: Lang }) {
             <AccessEnd holder={a.holder} name={a.name || a.holder} access={a.access} lang={lang} />
             {a.access.unless_used ? null : (
               <span className="text-muted-foreground">
-                {a.holder.startsWith("agt_") ? (
-                  <Link to="/connect" className="underline underline-offset-2">
-                    {t.againAgent}
-                  </Link>
-                ) : a.holder.startsWith("app_") ? (
-                  t.againApp
-                ) : (
-                  t.againDevice
-                )}{" "}
-                {t.longest}
+                <Again holder={a.holder} lang={lang} /> {t.longest}
               </span>
             )}
           </li>

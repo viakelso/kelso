@@ -1327,6 +1327,8 @@ type TokenFamily struct {
 	RenewedAt          time.Time
 	IdleLifted         bool
 	WithAccess         bool
+	ToldEnd            *time.Time
+	EndSeenAt          *time.Time
 }
 
 type UpstreamConsumedToken struct {

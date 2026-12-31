@@ -2461,6 +2461,14 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/me (the `GetMe` operationId).
 	GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// SeeEndedAccess The user has seen that an access ended, so GET /v1/me doesn't name it any more.
+	//
+	// Only the user themselves may, as for keepAccess. It changes nothing else, and nothing for a holder without an ended
+	// access.
+	//
+	// Corresponds with POST /v1/me/accesses/{holder}/end_seen (the `SeeEndedAccess` operationId).
+	SeeEndedAccess(ctx context.Context, holder HolderPath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// KeepAccess Keep an access that would soon end for lack of use; it counts as used now.
 	//
 	// An access is what the user gave: to a device by signing in, to an app by connecting it, to an agent by authorizing it.
@@ -7770,6 +7778,24 @@ func (c *Client) InviteRegisterOptions(ctx context.Context, body InviteRegisterO
 // Corresponds with GET /v1/me (the `GetMe` operationId).
 func (c *Client) GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetMeRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SeeEndedAccess The user has seen that an access ended, so GET /v1/me doesn't name it any more.
+//
+// Only the user themselves may, as for keepAccess. It changes nothing else, and nothing for a holder without an ended
+// access.
+//
+// Corresponds with POST /v1/me/accesses/{holder}/end_seen (the `SeeEndedAccess` operationId).
+func (c *Client) SeeEndedAccess(ctx context.Context, holder HolderPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSeeEndedAccessRequest(c.Server, holder)
 	if err != nil {
 		return nil, err
 	}
@@ -17060,6 +17086,40 @@ func NewGetMeRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewSeeEndedAccessRequest constructs an http.Request for the SeeEndedAccess method
+func NewSeeEndedAccessRequest(server string, holder HolderPath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "holder", holder, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/accesses/" + pathParam0 + "/end_seen"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewKeepAccessRequest constructs an http.Request for the KeepAccess method
 func NewKeepAccessRequest(server string, holder HolderPath) (*http.Request, error) {
 	var err error
@@ -21922,6 +21982,16 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/me (the `GetMe` operationId).
 	GetMeWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMeResponse, error)
+
+	// SeeEndedAccessWithResponse The user has seen that an access ended, so GET /v1/me doesn't name it any more.
+	//
+	// Only the user themselves may, as for keepAccess. It changes nothing else, and nothing for a holder without an ended
+	// access.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/me/accesses/{holder}/end_seen (the `SeeEndedAccess` operationId).
+	SeeEndedAccessWithResponse(ctx context.Context, holder HolderPath, reqEditors ...RequestEditorFn) (*SeeEndedAccessResponse, error)
 
 	// KeepAccessWithResponse Keep an access that would soon end for lack of use; it counts as used now.
 	//
@@ -30492,6 +30562,47 @@ func (r GetMeResponse) ContentType() string {
 	return ""
 }
 
+type SeeEndedAccessResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r SeeEndedAccessResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SeeEndedAccessResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SeeEndedAccessResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SeeEndedAccessResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SeeEndedAccessResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type KeepAccessResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -36836,6 +36947,22 @@ func (c *ClientWithResponses) GetMeWithResponse(ctx context.Context, reqEditors 
 		return nil, err
 	}
 	return ParseGetMeResponse(rsp)
+}
+
+// SeeEndedAccessWithResponse The user has seen that an access ended, so GET /v1/me doesn't name it any more.
+//
+// Only the user themselves may, as for keepAccess. It changes nothing else, and nothing for a holder without an ended
+// access.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/me/accesses/{holder}/end_seen (the `SeeEndedAccess` operationId).
+func (c *ClientWithResponses) SeeEndedAccessWithResponse(ctx context.Context, holder HolderPath, reqEditors ...RequestEditorFn) (*SeeEndedAccessResponse, error) {
+	rsp, err := c.SeeEndedAccess(ctx, holder, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSeeEndedAccessResponse(rsp)
 }
 
 // KeepAccessWithResponse Keep an access that would soon end for lack of use; it counts as used now.
@@ -43513,6 +43640,35 @@ func ParseGetMeResponse(rsp *http.Response) (*GetMeResponse, error) {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSeeEndedAccessResponse parses an HTTP response from a SeeEndedAccessWithResponse call
+func ParseSeeEndedAccessResponse(rsp *http.Response) (*SeeEndedAccessResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SeeEndedAccessResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem

@@ -221,6 +221,8 @@ func (c *Channels) ntfySend(ctx context.Context, t *Ntfy, n Notification) (Deliv
 		req.Header.Set("Tags", "white_check_mark")
 	case KindTest:
 		req.Header.Set("Tags", "test_tube")
+	case KindEnding:
+		req.Header.Set("Tags", "hourglass_flowing_sand") // there are days left, so the default priority
 	default:
 		req.Header.Set("Priority", "4")
 		req.Header.Set("Tags", "bell")
@@ -247,7 +249,7 @@ func (c *Channels) ntfySend(ctx context.Context, t *Ntfy, n Notification) (Deliv
 // WebhookPayload is the JSON body of a notification webhook: the Standard Webhooks envelope (type, timestamp,
 // data) around the same fields the message has.
 type WebhookPayload struct {
-	Type      string      `json:"type"` // kelso.approvals.pending | .reminder | .resolved | .test
+	Type      string      `json:"type"` // kelso.approvals.pending | .reminder | .resolved | .test, kelso.accesses.ending
 	Timestamp time.Time   `json:"timestamp"`
 	Data      WebhookData `json:"data"`
 }
@@ -261,6 +263,8 @@ type WebhookData struct {
 	Items    []Line `json:"items,omitempty"`
 	Others   int    `json:"others,omitempty"`   // waiting requests beyond items
 	Replaces string `json:"replaces,omitempty"` // the webhook-id of the notification a resolved one follows up
+	// EndsAt is when the first of the accesses ends (kelso.accesses.ending); count says how many end soon.
+	EndsAt *time.Time `json:"ends_at,omitempty"`
 }
 
 // SignWebhook returns the webhook-signature header value for msgID, ts and body under secret (whsec_…): "v1," and
@@ -294,9 +298,12 @@ func (c *Channels) webhookSend(ctx context.Context, w *Webhook, n Notification, 
 		typ = "kelso.keeper.released"
 	case KindKeepLeft:
 		typ = "kelso.keeper.left"
+	case KindEnding:
+		typ = "kelso.accesses.ending"
 	}
 	p := WebhookPayload{Type: typ, Timestamp: ts.UTC(),
-		Data: WebhookData{Count: n.Count, More: n.More, Text: n.Text(), Items: n.Lines, Others: n.Others, Replaces: string(replaces)}}
+		Data: WebhookData{Count: n.Count, More: n.More, Text: n.Text(), Items: n.Lines, Others: n.Others, Replaces: string(replaces),
+			EndsAt: n.Ends}}
 	if n.Kind != KindResolved {
 		p.Data.URL = n.Link
 	}

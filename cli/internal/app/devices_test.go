@@ -140,6 +140,56 @@ func TestTheCLINoticesAnAccessThatEndsSoon(t *testing.T) {
 	}
 }
 
+// What ended by itself is said once, with the reason and the way on: not again a day later, and again when the holder's next
+// access has ended too.
+func TestTheCLISaysOnceWhatEnded(t *testing.T) {
+	h := newHarness(t)
+	at := time.Now().Add(-3 * 24 * time.Hour).UTC().Truncate(time.Second)
+	var ended []gen.EndedAccess
+	for _, name := range []string{"quarterly", "one-job", "third", "fourth"} {
+		ended = append(ended, gen.EndedAccess{Holder: "agt_" + name, Name: name, EndedAt: at, Reason: gen.EndedAccessReasonAuthorizationInactive})
+	}
+	ended[1].Reason = gen.EndedAccessReasonAuthorizationExpired
+	h.g.Ended = &ended
+	h.login()
+	h.tty = true
+	look := func() result {
+		t.Helper()
+		r := h.run("whoami")
+		if r.code != 0 || strings.Contains(r.out, "Notice") {
+			t.Fatalf("%d %s\n%s", r.code, r.err, r.out)
+		}
+		return r
+	}
+	again := func() { // the same state, looked and shown two days ago
+		t.Helper()
+		f := filepath.Join(h.dir, config.NoticeFile)
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		day := func(ago time.Duration) string { return time.Now().UTC().Add(-ago).Format("2006-01-02") }
+		if err := os.WriteFile(f, []byte(strings.ReplaceAll(string(b), day(0), day(48*time.Hour))), 0o600); err != nil { //nolint:gosec // G703: a file in the test's own directory
+			t.Fatal(err)
+		}
+	}
+	r := look()
+	if !strings.Contains(r.err, "the access of quarterly ended at") || !strings.Contains(r.err, "it wasn't used for a while") ||
+		!strings.Contains(r.err, "the access of one-job ended at") || !strings.Contains(r.err, "a chosen end or the longest time") ||
+		!strings.Contains(r.err, h.g.URL()+"/connect") || strings.Contains(r.err, "fourth") || !strings.Contains(r.err, "that ended: 1.") {
+		t.Fatalf("what ended: %s", r.err)
+	}
+	again()
+	if r := look(); strings.Contains(r.err, "Notice") {
+		t.Fatalf("two days later: %s", r.err)
+	}
+	again()
+	ended[0].EndedAt = at.Add(24 * time.Hour)
+	if r := look(); !strings.Contains(r.err, "quarterly") || strings.Contains(r.err, "one-job") {
+		t.Fatalf("after another end: %s", r.err)
+	}
+}
+
 // Agents set up on one day end on one day. The person hears the nearest three and how many more, once a day like the others, so
 // the result of their command stays in sight.
 func TestManyAccessesThatEndSoonAreOneShortNotice(t *testing.T) {

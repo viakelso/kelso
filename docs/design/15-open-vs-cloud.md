@@ -28,7 +28,7 @@ rules ([ADR-0015](../adr/0015-open-core-boundary-and-plugins.md)):
 | Upstream OIDC and signed deprovisioning events ([ADR-0026](../adr/0026-one-generic-upstream-oidc.md), [ADR-0027](../adr/0027-confirmations-without-passkeys.md)) | sign-in through any OpenID Connect provider, and removal of its people | built |
 | Audit export and offline verification ([12](12-audit-log.md#export)) | the log in a documented format, with an open verifier | built |
 | `KeyWrapper` ([11](11-data-model-and-keys.md#keywrapper-interface)) and `Signer` ([ADR-0047](../adr/0047-signing-keys-behind-a-signer.md)) | where keys live: a file, an HSM, a KMS. Adapters are open, because they touch keys | interface and file backend built |
-| `Notifier` ([ADR-0054](../adr/0054-approval-notifications.md)) | telling people that approvals wait | built: Telegram, ntfy, webhook |
+| `Notifier` ([ADR-0054](../adr/0054-approval-notifications.md)) | telling people that approvals wait, and that an access of theirs ends soon | built: Telegram, ntfy, webhook |
 | `Classifier`, `Judge`, `Masker`, `Processor` ([10](10-content-pipeline.md#model-plugins)) | model-based screening and processing of content | planned |
 | `ApprovalRouter` ([08](08-approvals.md#routing-hooks)) | choosing among the deciders a rule allows | planned |
 | `AuditSink` ([12](12-audit-log.md#export)) | continuous export of the log | planned |
@@ -118,7 +118,7 @@ What each plugin receives, and what happens when it fails:
 | `Judge.Learn` | the final human decision on a case the judge saw: verdict, rule ids, edited rule text | anything the judge didn't already see | async | retried, then dropped |
 | `Masker` | field text after deterministic masking, requested kinds | pseudonym maps, identities | sync budget | fields keep deterministic masking only and are marked `mask_partial` |
 | `Processor` | the input its `ProcessorSpec` declares, after masking | anything not in the declared schema | per spec, ≤ 60 s | the op fails with `processor_unavailable`; no fallback to raw text |
-| `Notifier` | recipient ids, the count of waiting requests, the link and, at the user's opt-in `names` level, app or agent names and action categories ([ADR-0054](../adr/0054-approval-notifications.md)) | summaries, previews (unless E2E-encrypted to devices), inputs, decision tokens | 10 s | retried with backoff; the web inbox always has the approval |
+| `Notifier` | recipient ids, the count of waiting requests, or of accesses that end soon and when the first does, the link and, at the user's opt-in `names` level, app or agent names and action categories ([ADR-0054](../adr/0054-approval-notifications.md)) | summaries, previews (unless E2E-encrypted to devices), inputs, decision tokens | 10 s | retried with backoff; the web inbox always has the approval |
 | `ApprovalRouter` | the approval record without the sealed input | sealed input, secrets | 2 s | the open default routing applies; it may only narrow or order the approvers and raise the quorum, never add a decider ([08](08-approvals.md#routing-hooks)) |
 | `AuditSink` | log entries as stored (already redacted) | anything not in the log | async | buffered with a bound; `sink_lag` alarm |
 | `IdentityProvider` | sign-in callbacks, SCIM user and group changes | passkeys, tokens | 10 s | sign-in fails closed; SCIM changes are retried |

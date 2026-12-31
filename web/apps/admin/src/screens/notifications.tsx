@@ -129,7 +129,7 @@ export function NotificationsCard() {
       <CardHeader>
         <CardTitle>Approval notifications</CardTitle>
         <CardDescription>
-          Learn on your phone within seconds that a request waits for you. A notification says how many requests wait and links to the approvals page; approving always happens there, with your passkey.
+          Learn on your phone within seconds that a request waits for you. A notification says how many requests wait and links to the approvals page; approving always happens there, with your passkey. It also tells you when an agent, an app or a device of yours stops working soon.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">

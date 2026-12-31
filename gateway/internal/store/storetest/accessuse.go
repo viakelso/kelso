@@ -32,7 +32,7 @@ func PassTime(t testing.TB, db *testkit.DB, d time.Duration) {
 	t.Helper()
 	exec(t, db, `UPDATE token_families SET last_used_at = last_used_at - make_interval(secs => $1),
 		renewed_at = renewed_at - make_interval(secs => $1), not_before = not_before - make_interval(secs => $1),
-		not_after = not_after - make_interval(secs => $1), created_at = created_at - make_interval(secs => $1)`, d.Seconds())
+		not_after = not_after - make_interval(secs => $1), told_end = told_end - make_interval(secs => $1), created_at = created_at - make_interval(secs => $1)`, d.Seconds())
 }
 
 // NoIdleLimit makes a time without use end no access.

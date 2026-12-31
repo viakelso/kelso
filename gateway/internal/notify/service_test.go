@@ -96,6 +96,7 @@ type env struct {
 	pend  *fakePending
 	rec   *recorder
 	audit *fakes.AuditLog
+	keys  *keys.Manager
 	wsp   core.WorkspaceID
 	owner core.UserID
 }
@@ -116,7 +117,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e := &env{t: t, ctx: ctx, db: db, st: st, clock: clock, pend: &fakePending{}, rec: &recorder{},
-		audit: &fakes.AuditLog{}, wsp: res.WorkspaceID, owner: res.OwnerID}
+		audit: &fakes.AuditLog{}, keys: km, wsp: res.WorkspaceID, owner: res.OwnerID}
 	e.svc, err = notify.New(notify.Config{Store: st, Keys: km, Pending: e.pend, Notifier: e.rec, Audit: e.audit,
 		Origin: "https://kelso.example.org/", Clock: clock})
 	if err != nil {

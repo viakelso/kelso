@@ -16,8 +16,11 @@ https://kelso.example.org/approvals
   edits the last message kelso sent (the reminder, if there was one) to say the requests were handled or expired:
   no new alert, since there is nothing to do, and the chat no longer shows requests that don't wait. ntfy and a
   webhook get one short message (`kelso.approvals.resolved`).
+- The same channel tells you when agents, apps or devices of yours stop working soon, at most 7 days ahead and once for each
+  end: `kelso: 1 of your agents, apps or devices stops working soon`, when, and a link to the home page, where you can keep
+  what you still need.
 - With the **names** level (opt-in), each request also gets a line with who asked and the kind of action, e.g.
-  `• builder: write, outward (github)`.
+  `• builder: write, outward (github)`, and a message about ends names what ends.
 - Never sent, at any level: previews, arguments, summaries, targets, or any text that came from your services.
   Telegram or the ntfy server, and your lock screen, see only what is above.
 - A notification can't approve anything. Tap the link, sign in, and approve on the request's page with your
@@ -105,4 +108,5 @@ and `webhook-signature`; verify them with any Standard Webhooks library before t
 ```
 
 Types: `kelso.approvals.pending`, `.reminder`, `.resolved` (with `data.replaces`, the `webhook-id` it follows up) and
-`.test`. At the names level, `data.items` lists `{who, categories, service}` and `data.others` counts the rest.
+`.test`; and `kelso.accesses.ending`, where `data.ends_at` is when the first of the `data.count` accesses ends. At the names level, `data.items` lists `{who, categories, service}`, or `{who, ends_at}` for
+accesses, and `data.others` counts the rest.

@@ -601,6 +601,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/accesses/{holder}/end_seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The user has seen that an access ended, so GET /v1/me doesn't name it any more.
+         * @description Only the user themselves may, as for keepAccess. It changes nothing else, and nothing for a holder without an ended
+         *     access.
+         */
+        post: operations["seeEndedAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/accesses/{holder}/until_ended": {
         parameters: {
             query?: never;
@@ -4600,6 +4621,8 @@ export interface components {
             authorization_expires_at?: components["schemas"]["Time"];
             /** @description The caller's accesses whose end is near: their devices, agents and apps, the nearest end first. Only for the person themselves (a web session or one of their devices), never for an agent or an app. Absent when there is none. */
             ending_soon?: components["schemas"]["EndingAccess"][];
+            /** @description The caller's accesses that ended by themselves and that they haven't seen as ended (seeEndedAccess), the latest first. Only for the person themselves, as ending_soon. Not for an end chosen for less than a day, nor when the holder has a newer access. Absent when there is none. */
+            ended?: components["schemas"]["EndedAccess"][];
             /**
              * @description A web session's idle timeout in seconds: it ends that long after the last call that was not a background
              *     poll (22 Authentication to the API). Absent for tokens.
@@ -4704,6 +4727,18 @@ export interface components {
             /** @description Its name. Display-escaped. */
             name: string;
             access: components["schemas"]["AccessEnd"];
+        };
+        EndedAccess: {
+            /** @description Who held it - a device (dev_), an agent (agt_) or an app (app_). */
+            holder: string;
+            /** @description Its name. Display-escaped. */
+            name: string;
+            ended_at: components["schemas"]["Time"];
+            /**
+             * @description It wasn't used for a while, or it reached a chosen end or the longest time that this gateway allows.
+             * @enum {string}
+             */
+            reason: "authorization_inactive" | "authorization_expired";
         };
         /** @description When an access ends if nothing more happens. */
         AccessEnd: {
@@ -8699,6 +8734,28 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AccessEnd"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    seeEndedAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Who holds the access - a device (dev_), an agent (agt_) or an app (app_). */
+                holder: components["parameters"]["HolderPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Seen. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

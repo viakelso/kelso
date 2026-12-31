@@ -21,6 +21,8 @@ type keeper struct {
 	core.DeviceAdmin
 	asked []core.Keep
 	ends  map[string]core.AccessEnd
+	ended []core.EndedAccess
+	seen  []string
 	fail  error
 }
 
@@ -31,6 +33,15 @@ func (k *keeper) KeepAccess(_ context.Context, _ core.Principal, holder string, 
 
 func (k *keeper) AccessEnds(context.Context, ids.WorkspaceID, core.UserID) (map[string]core.AccessEnd, error) {
 	return k.ends, nil
+}
+
+func (k *keeper) Ended(context.Context, core.Principal) ([]core.EndedAccess, error) {
+	return k.ended, k.fail
+}
+
+func (k *keeper) EndSeen(_ context.Context, _ core.Principal, holder string) error {
+	k.seen = append(k.seen, holder)
+	return nil
 }
 
 func (k *keeper) EndingSoon(_ context.Context, p core.Principal) (out []core.EndingAccess, err error) {
@@ -64,6 +75,28 @@ func TestMeNamesTheAccessesThatEndSoon(t *testing.T) {
 	k.ends, k.fail = nil, errors.New("no database")
 	if me := get(); me["ending_soon"] != nil || me["principal"] == nil {
 		t.Fatalf("without an answer: %v", me)
+	}
+}
+
+// The caller's own description names what ended and why until the person has seen it, which takes no step-up.
+func TestMeNamesTheAccessesThatEnded(t *testing.T) {
+	at := time.Date(2026, 12, 15, 10, 30, 0, 0, time.UTC)
+	k := &keeper{ended: []core.EndedAccess{{Holder: "agt_x", Name: "Bo\x1b[31mard", At: at, Reason: problem.AuthorizationInactive}}}
+	w, _ := appsWorld(t, func(c *httpapi.Config) { c.Devices = k })
+	user := w.principal(core.ScopeOpsRead)
+	var me struct {
+		Ended []struct {
+			Holder, Name, Reason string
+			EndedAt              time.Time `json:"ended_at"`
+		}
+	}
+	r := w.send(user, http.MethodGet, "/v1/me", nil)
+	if err := json.Unmarshal(r.body, &me); err != nil || len(me.Ended) != 1 || me.Ended[0].Holder != "agt_x" || !me.Ended[0].EndedAt.Equal(at) ||
+		me.Ended[0].Reason != "authorization_inactive" || strings.Contains(me.Ended[0].Name, "\x1b") {
+		t.Fatalf("ended: %s %v", r.body, err)
+	}
+	if r := w.send(user, http.MethodPost, "/v1/me/accesses/agt_x/end_seen", nil); r.code != http.StatusNoContent || !slices.Equal(k.seen, []string{"agt_x"}) {
+		t.Fatalf("seen: %d %s, %v", r.code, r.body, k.seen)
 	}
 }
 

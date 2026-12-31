@@ -2097,6 +2097,24 @@ func (e DeviceAuthorizationStatus) Valid() bool {
 	}
 }
 
+// Defines values for EndedAccessReason.
+const (
+	EndedAccessReasonAuthorizationExpired  EndedAccessReason = "authorization_expired"
+	EndedAccessReasonAuthorizationInactive EndedAccessReason = "authorization_inactive"
+)
+
+// Valid indicates whether the value is a known member of the EndedAccessReason enum.
+func (e EndedAccessReason) Valid() bool {
+	switch e {
+	case EndedAccessReasonAuthorizationExpired:
+		return true
+	case EndedAccessReasonAuthorizationInactive:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ErrorCode.
 const (
 	ErrorCodeAccountAmbiguous           ErrorCode = "account_ambiguous"
@@ -6893,6 +6911,23 @@ type DraftLeft struct {
 	Retrying bool `json:"retrying"`
 }
 
+// EndedAccess defines model for EndedAccess.
+type EndedAccess struct {
+	EndedAt Time `json:"ended_at"`
+
+	// Holder Who held it - a device (dev_), an agent (agt_) or an app (app_).
+	Holder string `json:"holder"`
+
+	// Name Its name. Display-escaped.
+	Name string `json:"name"`
+
+	// Reason It wasn't used for a while, or it reached a chosen end or the longest time that this gateway allows.
+	Reason EndedAccessReason `json:"reason"`
+}
+
+// EndedAccessReason It wasn't used for a while, or it reached a chosen end or the longest time that this gateway allows.
+type EndedAccessReason string
+
 // EndingAccess defines model for EndingAccess.
 type EndingAccess struct {
 	// Access When an access ends if nothing more happens.
@@ -7834,6 +7869,9 @@ type Me struct {
 	// after a switch (ADR-0027 §4).
 	ConfirmationMethodChangedAt *Time   `json:"confirmation_method_changed_at,omitempty"`
 	DisplayName                 *string `json:"display_name,omitempty"`
+
+	// Ended The caller's accesses that ended by themselves and that they haven't seen as ended (seeEndedAccess), the latest first. Only for the person themselves, as ending_soon. Not for an end chosen for less than a day, nor when the holder has a newer access. Absent when there is none.
+	Ended *[]EndedAccess `json:"ended,omitempty"`
 
 	// EndingSoon The caller's accesses whose end is near: their devices, agents and apps, the nearest end first. Only for the person themselves (a web session or one of their devices), never for an agent or an app. Absent when there is none.
 	EndingSoon *[]EndingAccess `json:"ending_soon,omitempty"`
@@ -12050,6 +12088,9 @@ type ServerInterface interface {
 	// GetMe The calling principal, its workspace, roles, level and scopes.
 	// (GET /v1/me)
 	GetMe(w http.ResponseWriter, r *http.Request)
+	// SeeEndedAccess The user has seen that an access ended, so GET /v1/me doesn't name it any more.
+	// (POST /v1/me/accesses/{holder}/end_seen)
+	SeeEndedAccess(w http.ResponseWriter, r *http.Request, holder HolderPath)
 	// KeepAccess Keep an access that would soon end for lack of use; it counts as used now.
 	// (POST /v1/me/accesses/{holder}/keep)
 	KeepAccess(w http.ResponseWriter, r *http.Request, holder HolderPath)
@@ -18230,6 +18271,32 @@ func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request)
 	handler.ServeHTTP(w, r)
 }
 
+// SeeEndedAccess operation middleware
+func (siw *ServerInterfaceWrapper) SeeEndedAccess(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "holder" -------------
+	var holder HolderPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "holder", r.PathValue("holder"), &holder, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "holder", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SeeEndedAccess(w, r, holder)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // KeepAccess operation middleware
 func (siw *ServerInterfaceWrapper) KeepAccess(w http.ResponseWriter, r *http.Request) {
 
@@ -20114,6 +20181,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/devices/{principal}/without_agent", wrapper.WithdrawDeviceWithoutAgent)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/devices/{principal}/without_agent", wrapper.StateDeviceWithoutAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/accesses/{holder}/keep", wrapper.KeepAccess)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/accesses/{holder}/end_seen", wrapper.SeeEndedAccess)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/accesses/{holder}/until_ended", wrapper.KeepAccessWhileUsed)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/accesses/{holder}/until_ended", wrapper.KeepAccessUntilEnded)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/notifications", wrapper.DeleteNotificationSettings)
@@ -27213,6 +27281,39 @@ func (response GetMedefaultApplicationProblemPlusJSONResponse) VisitGetMeRespons
 	return err
 }
 
+type SeeEndedAccessRequestObject struct {
+	Holder HolderPath `json:"holder"`
+}
+
+type SeeEndedAccessResponseObject interface {
+	VisitSeeEndedAccessResponse(w http.ResponseWriter) error
+}
+
+type SeeEndedAccess204Response struct {
+}
+
+func (response SeeEndedAccess204Response) VisitSeeEndedAccessResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type SeeEndedAccessdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response SeeEndedAccessdefaultApplicationProblemPlusJSONResponse) VisitSeeEndedAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type KeepAccessRequestObject struct {
 	Holder HolderPath `json:"holder"`
 }
@@ -29687,6 +29788,9 @@ type StrictServerInterface interface {
 	// GetMe The calling principal, its workspace, roles, level and scopes.
 	// (GET /v1/me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
+	// SeeEndedAccess The user has seen that an access ended, so GET /v1/me doesn't name it any more.
+	// (POST /v1/me/accesses/{holder}/end_seen)
+	SeeEndedAccess(ctx context.Context, request SeeEndedAccessRequestObject) (SeeEndedAccessResponseObject, error)
 	// KeepAccess Keep an access that would soon end for lack of use; it counts as used now.
 	// (POST /v1/me/accesses/{holder}/keep)
 	KeepAccess(ctx context.Context, request KeepAccessRequestObject) (KeepAccessResponseObject, error)
@@ -34632,6 +34736,32 @@ func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetMeResponseObject); ok {
 		if err := validResponse.VisitGetMeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SeeEndedAccess operation middleware
+func (sh *strictHandler) SeeEndedAccess(w http.ResponseWriter, r *http.Request, holder HolderPath) {
+	var request SeeEndedAccessRequestObject
+
+	request.Holder = holder
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SeeEndedAccess(ctx, request.(SeeEndedAccessRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SeeEndedAccess")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SeeEndedAccessResponseObject); ok {
+		if err := validResponse.VisitSeeEndedAccessResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

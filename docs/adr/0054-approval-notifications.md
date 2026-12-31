@@ -92,9 +92,15 @@ Constraints:
    `kelso notify show|set|off|test`.
 8. **The seam is the 15 `Notifier`.** `notify.Notifier` has `Channels`,
    `Notify(ctx, Notification) (DeliveryID, error)` and `Retract(ctx, DeliveryID)`; a `Notification` carries the
-   recipient, the kind (`pending`, `reminder`, `test`), the count, the link and, at the `names` level only, the
+   recipient, the kind (`pending`, `reminder`, `test`, `ending`), the count, the link and, at the `names` level only, the
    per-request lines. The dispatcher decides when and what; the channels decide only how. A plugin receives exactly
    what the built-in channels receive.
+9. **The same channel says that accesses end soon** ([05](../design/05-identity-and-tokens.md#the-clock)). It is the one
+   way to reach a person whose agent works alone while they open neither the web nor the CLI. One message covers all
+   that end soon: `kelso: 2 of your agents, apps or devices stop working soon`, when the first one does, and a link to
+   the home page. Their names come only at the `names` level. Each end is told once, recorded after the delivery. There
+   is no switch for it: it follows the channel. It neither waits for the minimum interval of approvals nor starts one,
+   and it leaves the follow-up of an approval message alone.
 
 ## Consequences
 
