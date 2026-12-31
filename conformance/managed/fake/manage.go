@@ -283,6 +283,11 @@ func (g *Gateway) deleteWorkspace(c *call) (int, any, *refusal) {
 	status := http.StatusAccepted
 	if c.w.State == "deleted" {
 		status = http.StatusOK
+		for _, w := range g.s.Workspaces {
+			if !g.has("deletion by id") && w.App == c.w.App && w.ExternalID == c.w.ExternalID {
+				g.remove(w, "by_app", atOnce)
+			}
+		}
 	}
 	g.remove(c.w, "by_app", atOnce)
 	return status, g.answer(c.w), nil

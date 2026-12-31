@@ -1293,11 +1293,19 @@ allow is refused with that state's code:
   the credentials were destroyed, when the rows were removed, and until when the operator's backups may still hold data.
   Deletions are also logged for the operator outside the workspace, because its own log goes with it. The product's
   `external_id` may say something about a person, so kelso keeps nothing of it then, not even a hash: a deleted workspace
-  is known by kelso's id only, and a search by its `external_id` finds nothing.
-- **What the product keeps** is kelso's id, with every deletion it ordered. A deletion repeated by that id answers with the
-  proof, for good. If only the `external_id` is left, a search that finds nothing means that the workspace is gone or never
-  was, and there is nothing to delete. Right after a restore that holds only for a client that has
-  [reconciled](#when-the-history-changes), and it ends no person's access by itself: that takes `workspace_deleted`.
+  is known by kelso's id only, and a search by its `external_id` finds nothing. Entries outside the workspace name it by
+  kelso's id from the start. Only the operator's backups may still hold the `external_id`, as long as they hold the rows.
+- **What the product keeps** is kelso's id, with every deletion it ordered, and it deletes and repeats a deletion by that id
+  only. The answer is the proof, and a newer workspace with the same `external_id` isn't touched. A deletion that searches
+  by `external_id` each time would delete the workspace of a customer who has come back. After a
+  [restore](#when-the-history-changes) from an older backup, a repeat deletes the workspace again if it is back, and is
+  refused as `workspace_unknown` if the backup is older than the workspace.
+- **A search that finds nothing doesn't prove that there is nothing to delete.** A create that is still on its way, or a
+  late repeat of one, makes a workspace afterwards. A product that got no answer to a create repeats it until it has
+  kelso's id, deletes by that id, and creates nothing more for that customer. If a copy of the create arrives even later,
+  the workspace it makes is in the list of all the app's workspaces, with an id the product doesn't know. A customer who
+  comes back best gets a new `external_id`: then no late request for the old one can be taken for theirs. An empty search
+  ends no person's access either: that takes `workspace_deleted`.
 - **The log's retention** is the operator's setting per managing app. The product can't shorten it, because a thief with
   its key could then remove the traces.
 - **What the operator suspended or deleted, only the operator brings back.** The app resumes and restores only what it

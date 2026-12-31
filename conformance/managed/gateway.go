@@ -361,6 +361,10 @@ func (r *run) gone(ws, external string) {
 	r.check(len(found) == 0, "a deleted workspace is still found by its external_id: %v", found)
 	again := r.is(r.manage(post, "", object{"external_id": external}), http.StatusAccepted)
 	r.check(again.text("id") != ws, "a new workspace has the id of a deleted one")
+	r.is(r.manage(del, "/"+ws, nil), http.StatusOK)
+	found = r.is(r.manage(get, "?external_id="+external, nil), http.StatusOK).items()
+	r.check(len(found) == 1 && found[0]["id"] == again.text("id") && found[0]["state"] != "deleting",
+		"deleting the old workspace again changes the new one: %v", found)
 }
 
 func caseWithoutGrace(r *run) {
