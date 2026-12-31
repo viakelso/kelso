@@ -110,6 +110,8 @@ func TestWhatStaysOfAnEntry(t *testing.T) {
 			m{"watch_kind": "mail", "stream_dropped": 0.}},
 		{entry(core.AuditAdmin, core.EventAppKeysSeen, m{"app": "app_1", "source": "jwks", "keys": []any{m{"jkt": "x"}}}),
 			m{"app": "app_1"}, m{"source": "jwks", "keys": []any{m{"jkt": "x"}}}},
+		{entry(core.AuditAdmin, "broker_pool.approved", m{"pool": "brk_1", "via": "host"}), m{"pool": "brk_1"}, m{"via": "host"}},
+		{entry(core.AuditAdmin, "broker_pool.approved", m{"pool": "Ada's pool"}), m{}, m{"pool": "Ada's pool"}},
 		{entry(core.AuditAdmin, "connection.ceiling_changed", m{"connection": "con_one", "label": "Ada's mail", "broker": "brk_1",
 			"from": m{"file_hosts": []any{"files.customer.example"}}}),
 			m{"connection": "con_one", "broker": "brk_1"}, m{"label": "Ada's mail", "from": m{"file_hosts": []any{"files.customer.example"}}}},
