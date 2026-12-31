@@ -109,6 +109,13 @@ func validID(s, prefix string) bool {
 	return true
 }
 
+// validRoot is the id of who a chain can start at. An installed broker keeps this rule until it is updated, so it admits more
+// than the gateway sends today, which is users only. It gives nobody access: ceiling.Check compares the root with the
+// connection's owner and list.
+func validRoot(s string) bool {
+	return validID(s, "usr_") || validID(s, "agt_") || validID(s, "app_")
+}
+
 // plainText is a non-empty printable UTF-8 string without control characters, up to MaxStringLen bytes.
 func plainText(s string) bool {
 	if s == "" || len(s) > MaxStringLen || !utf8.ValidString(s) {
@@ -123,7 +130,7 @@ func plainText(s string) bool {
 }
 
 // ValidateCeiling checks a ceiling: known access and tier levels, valid op patterns, and root principals that are
-// absent or a non-empty list of distinct "usr_" ids.
+// absent or a non-empty list of distinct ids of users, agents or apps.
 func ValidateCeiling(c Ceiling) error {
 	return validateCeiling("ceiling", c)
 }
@@ -152,7 +159,7 @@ func validateCeiling(field string, c Ceiling) error {
 		}
 		seen := make(map[string]bool, len(c.RootPrincipals))
 		for _, r := range c.RootPrincipals {
-			if !validID(r, "usr_") || seen[r] {
+			if !validRoot(r) || seen[r] {
 				return invalid(field+".root_principals", "invalid or duplicate principal")
 			}
 			seen[r] = true

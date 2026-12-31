@@ -264,6 +264,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - A broker that has stored such a watch of an app doesn't start any more with an older release. Going back needs the newer
   release again ([16](docs/design/16-operations.md)).
 - Entries of calls in the audit log say for whom the call was: `consumer`.
+- Entries of calls, refusals and approvals in the audit log name the access they were made with (`access`), and the entry of a
+  new agent says whose it is (`owner`) and who made it (`by`).
 - A watch lives as long as its subscription: deleting a subscription, revoking or disabling an app and removing a user
   delete the watches too, so none stays behind and counts against the limits.
 - A sign-in, a connected app and an agent's own login end after 30 days without use, and no longer after 30 days without a

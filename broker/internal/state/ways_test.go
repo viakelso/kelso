@@ -46,6 +46,7 @@ func TestEveryWayOutIsDecided(t *testing.T) {
 		"internal/state.State.LostApps":          "reads consents",
 		"internal/state.State.heldConsents":      "reads consents",
 		"internal/state.State.PermitSlot":        "decides",
+		"internal/ratekey.Keys.app":              "reads which app a credential was made with, to count its limit",
 		"internal/store.Store.commit":            "compares what it stored",
 		"cmd/kelso-broker.shareApp":              "copies an app's secret on the host, for the operator",
 		"cmd/kelso-broker.app.wire":              "gives the mail transport its store",

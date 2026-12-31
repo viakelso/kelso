@@ -37,6 +37,7 @@ const (
 // socket-mode session whose hello named an app another connection's socket already streams with ends attached:
 // gone is that socket's, and the runner's sources are served by it until it closes.
 type retry struct {
+	told bool // the host tells the sources why (runner.notPermitted)
 	wait time.Duration
 	up   bool
 	att  *attachment
@@ -77,7 +78,7 @@ func (r *runner) runSocket(ctx context.Context) {
 		if wait == 0 {
 			wait = r.backoff(n)
 			n++
-			if !rt.up {
+			if !rt.up && !rt.told {
 				r.setStatus(watch.StateDegraded, ReasonBackoff, 0)
 			}
 		}
@@ -117,6 +118,9 @@ func (r *runner) session(ctx context.Context, st stream) retry {
 	default:
 		up, err = r.h.c.Outbound.Upgrade(ctx, verify.Call{Record: conn, Manifest: m, Slot: st.slot, For: r.consumers(),
 			Method: http.MethodGet, URL: ct.String()}, true)
+	}
+	if r.notPermitted(err) {
+		return retry{told: true}
 	}
 	if err != nil {
 		return r.refusedConnect(ctx, outbound.UpgradeStatus(err), nil)
@@ -220,7 +224,7 @@ func (r *runner) socketURL(ctx context.Context, st stream, conn brokerlocal.Conn
 		URL: ct.String(), Header: http.Header{"Content-Type": {"application/x-www-form-urlencoded"}},
 		MaxResponseBytes: 64 << 10})
 	if err != nil {
-		return "", nil, retry{}, false
+		return "", nil, retry{told: r.notPermitted(err)}, false
 	}
 	// The connect call's credential (the app-level token) is kept for the session's leak scan; the caller clears it.
 	secrets := resp.Injected
