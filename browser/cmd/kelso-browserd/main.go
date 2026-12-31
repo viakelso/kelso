@@ -96,7 +96,7 @@ func main() {
 	flag.Int64Var(&o.memory, "memory", 2<<30, "the memory of one browser, in bytes")
 	flag.IntVar(&o.slots, "slots", 2, "how many browsers may run at once")
 	flag.StringVar(&o.private, "private", "", "hosts, separated by commas, that may have a private address")
-	flag.StringVar(&o.forbid, "forbid", "", "address prefixes of this machine, separated by commas, that it doesn't see itself")
+	flag.StringVar(&o.forbid, "forbid", "", "address prefixes of this machine, separated by commas, that it doesn't see itself; with \"*\" (all public sites) also the network's own IPv6 prefix, its NAT64 prefix and its public address")
 	flag.DurationVar(&o.writeTime, "write-time", 5*time.Second, "how long a browser that ends gets to write its profile")
 	flag.DurationVar(&o.stopTime, "stop-time", 30*time.Second, "how long the end of all browsers may take on SIGTERM; Docker's --stop-timeout has to be longer")
 	flag.BoolVar(&o.requireSandbox, "require-sandbox", false, "refuse to run where Chromium's own sandbox doesn't work")
