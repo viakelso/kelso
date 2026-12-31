@@ -248,6 +248,24 @@ func TestAStopWhileItemsAreEnded(t *testing.T) {
 			}
 		}
 	}
+	// The refusal is one write. If the gateway ends there, it hasn't become a try: the next failure is the service's second.
+	for _, broken := range []error{nil, errors.New("the gateway ended")} {
+		w := newEndWorld(t, "Q1")
+		since := w.clk.Now().Add(-20 * time.Minute)
+		w.s.ending = []core.ConnectionID{"con_a"}
+		w.s.rows[q1].EndingSince, w.s.rows[q1].Attempts, w.s.rows[q1].NextTry = &since, 1, w.clk.Now()
+		w.fail["Q1"], w.s.broken = kelso.New(problem.AppStopped, ""), broken
+		w.sweep(t)
+		if r := w.s.rows[q1]; w.s.writes != 1 || r == nil || r.Attempts != map[bool]int32{true: 0, false: 1}[broken == nil] {
+			t.Errorf("%v: %d writes, %+v", broken, w.s.writes, r)
+		}
+		w.s.broken, w.fail["Q1"] = nil, kelso.New(problem.Transient, "")
+		w.clk.Advance(6 * time.Minute) // past the claim
+		w.sweep(t)
+		if r := w.s.rows[q1]; r == nil || r.LeftCode != nil || len(w.n.got) != 0 {
+			t.Errorf("%v: given up after the second failure: %+v, notices %v", broken, r, w.n.got)
+		}
+	}
 	// The service itself had its time.
 	if w := spent(kelso.New(problem.Transient, "")); len(w.s.rows) != 0 || !slices.Equal(w.n.got, []string{"usr_owner: Q1 left transient"}) {
 		t.Errorf("not given up: %v, notices %v", w.s.rows, w.n.got)

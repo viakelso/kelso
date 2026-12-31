@@ -34,6 +34,8 @@ type items struct {
 	ending []core.ConnectionID // the connections that end, beside those End marked
 	told   []core.ConnectionID // the connections whose brokers confirmed their stop
 	audit  error               // of the transaction of Leave
+	broken error               // of EndWaits and EndRefused, which then write nothing
+	writes int                 // of Failed, EndWaits and EndRefused
 }
 
 func (s *items) ends(con string) bool { return slices.Contains(s.ending, core.ConnectionID(con)) }
@@ -70,6 +72,7 @@ func (s *items) Claim(_ context.Context, _ core.WorkspaceID, it store.KeptItem, 
 func (s *items) Failed(_ context.Context, _ core.WorkspaceID, it store.KeptItem, code string, next time.Time, notified *time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.writes++
 	r := s.rows[key(it)]
 	if r == nil || r.LeftCode != nil || (r.EndingSince == nil) != (it.EndingSince == nil) {
 		return nil
@@ -122,10 +125,26 @@ func (s *items) End(_ context.Context, _ core.WorkspaceID, cons []core.Connectio
 func (s *items) EndWaits(_ context.Context, _ core.WorkspaceID, con core.ConnectionID, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.writes++
+	if s.broken != nil {
+		return s.broken
+	}
 	for _, r := range s.rows {
 		if core.ConnectionID(r.ConnectionID) == con && r.EndingSince != nil && r.LeftCode == nil {
 			r.EndingSince, r.Attempts = &now, 0
 		}
+	}
+	return nil
+}
+
+func (s *items) EndRefused(ctx context.Context, wsp core.WorkspaceID, it store.KeptItem, code string, now, next time.Time) error {
+	if err := s.EndWaits(ctx, wsp, core.ConnectionID(it.ConnectionID), now); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.rows[key(it)]; r != nil && r.EndingSince != nil && r.LeftCode == nil {
+		r.LastError, r.NextTry = &code, next
 	}
 	return nil
 }

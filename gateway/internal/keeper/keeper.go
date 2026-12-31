@@ -77,6 +77,9 @@ type Items interface {
 	End(ctx context.Context, wsp core.WorkspaceID, cons []core.ConnectionID, now, lease time.Time) error
 	// EndWaits starts the time to end a connection's items anew: its broker is away, or the workspace may not be used.
 	EndWaits(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID, now time.Time) error
+	// EndRefused is EndWaits for a refusal of the live check that it met: the item also gets the code and its next try, in the
+	// same write, so that the refusal is never counted as a try.
+	EndRefused(ctx context.Context, wsp core.WorkspaceID, it store.KeptItem, code string, now, next time.Time) error
 	// Ending are the connections that end and still have items: to end, marked or not, or given up and to be told of.
 	Ending(ctx context.Context, wsp core.WorkspaceID) ([]core.ConnectionID, error)
 	// Owed are the connections at these brokers that the gateway stopped by before and whose brokers haven't confirmed it,
@@ -467,6 +470,14 @@ func (s Store) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Connec
 // EndWaits implements Items.
 func (s Store) EndWaits(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID, now time.Time) error {
 	return s.Tx(ctx, wsp, func(q *store.Queries) error { return q.KeptEndWaits(ctx, now, string(wsp), string(con)) })
+}
+
+// EndRefused implements Items.
+func (s Store) EndRefused(ctx context.Context, wsp core.WorkspaceID, it store.KeptItem, code string, now, next time.Time) error {
+	return s.Tx(ctx, wsp, func(q *store.Queries) error {
+		return q.KeptEndRefused(ctx, store.KeptEndRefusedParams{Now: now, Op: it.Op, Item: it.Item, Code: code, NextTry: next,
+			WorkspaceID: string(wsp), ConnectionID: it.ConnectionID})
+	})
 }
 
 // Ending implements Items.

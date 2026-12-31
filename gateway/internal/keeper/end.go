@@ -243,11 +243,13 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 					break
 				}
 				left.Code = code
-				if err := k.cfg.Items.Failed(ctx, wsp, it, code, now.Add(retryMin), nil); err != nil {
-					k.cfg.Log.Error("keeper: recording a failed ending", "item", it.Item, "err", err.Error())
-				}
 				if resting { // the service wasn't asked, so none of the time to end them has passed
-					waits(con)
+					err = k.cfg.Items.EndRefused(ctx, wsp, it, code, now, now.Add(retryMin))
+				} else {
+					err = k.cfg.Items.Failed(ctx, wsp, it, code, now.Add(retryMin), nil)
+				}
+				if err != nil {
+					k.cfg.Log.Error("keeper: recording a failed ending", "item", it.Item, "err", err.Error())
 				}
 			}
 		}

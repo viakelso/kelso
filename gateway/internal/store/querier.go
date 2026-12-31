@@ -781,6 +781,9 @@ type Querier interface {
 	// forgotten. One that may be in a renewal's hands (@lease ahead at most) waits until the claim is over, so that a renewal
 	// doesn't make a copy the ending doesn't see. An item marked before stays as it is.
 	KeptEnd(ctx context.Context, now time.Time, lease time.Time, workspaceID string, connectionIds []string) error
+	// As KeptEndWaits, when the live check refused the ending of one item: that one also gets the code and its next try. One
+	// statement, so that the refusal never counts as a try at the service, whatever ends the gateway.
+	KeptEndRefused(ctx context.Context, arg KeptEndRefusedParams) error
 	// The broker that would end these items is away: the time to end them starts when it is back.
 	KeptEndWaits(ctx context.Context, now time.Time, workspaceID string, connectionID string) error
 	// The connections that end (ConnectionsEnding) and still have items: to end, or given up and to be told of. An item a call
