@@ -549,8 +549,173 @@ erasing admin, recorded as a new `admin` entry. Without the salt, the commitment
 even for short or guessable summaries.
 
 Planned: after an authorization has ended, only operational data stays that may be kept, and the log stays verifiable
-([40](40-oauth-app-use.md#what-may-stay-afterwards)). How the log does that is a design of its own. Today an entry
-that approval evidence rests on can't be erased.
+([40](40-oauth-app-use.md#what-may-stay-afterwards)). [How the log does
+that](#deleting-content-while-the-evidence-stays) is proposed below. Today an entry that approval evidence rests on can't
+be erased.
+
+## Deleting content while the evidence stays
+
+**Proposed, not built** ([ADR-0067](../adr/0067-log-content-apart-from-evidence.md)). The rest of this
+document says what kelso does today; besides pruning, [Erasure](#erasure) is the only deletion it has.
+
+When an authorization ends, [what came from the service goes and operational data may
+stay](40-oauth-app-use.md#what-may-stay-afterwards). An entry is one body under one commitment, so today it can only go
+whole. This section decides **two formats, before the first stable release**: an entry in two parts, and a receipt
+without open hashes of content. An entry or a receipt can't be split after it was written. The deletion itself comes
+later; [what it has to fulfil](#what-the-deletion-has-to-fulfil) is listed, not promised.
+
+### Why not delete whole entries
+
+| | The whole entry goes | The content goes, the rest stays |
+|---|---|---|
+| What the log still says | that there was an entry, and who deleted it | when, who, which operation, on which connection, how it ended |
+| The chain and exports | hold | hold |
+| Reconciliation | lost for these calls | everything but the bytes and hosts of files |
+| A gateway that hides a call behind a deletion | can't be told from an honest one | is still found |
+
+Deleting whole entries loses exactly what may stay. It remains the only way for entries from before the split. It is no
+way round the new receipt: the broker's receipts stay, whatever the gateway deletes.
+
+A trial took members away before reconciliation's present tests read them. With whole entries gone 27 tests failed, and
+an honest log of three calls had six findings. With everything taken that isn't operational, one failed, about other
+bytes of a file. The hosts were still there in that trial; without them more tests fail. The counts show how much of
+today's comparison needs which members. They don't show what the new rules below would find or miss, because today's
+code knows no deleted content and takes a missing member for a mismatch.
+
+### The entry
+
+An entry gets a second part, its **content**, stored beside the first. The first part commits to it:
+
+`content_commit = SHA-256("kelso-entry-content-v1" ‖ content_salt ‖ JCS(content))`
+
+- `content_commit` is a member of the first part (`v: 2`), which has the commitment, the chain, the tree and the
+  checkpoints of today. `content_salt` is random, 16 bytes, and the content's own.
+- **Deleting** removes the content **and its salt** in one statement. Without the salt nobody can test a guess, not even
+  a short one.
+- **What isn't listed below is content.** A member can be moved to what stays later, never back.
+- **Size.** Each part has a limit of its own. The content's fits the largest batch of approvals and the openings of all
+  requests a call may send. Openings and evidence are never cut; other members are, as today.
+- The copy for the filters (`entry`, as `jsonb`) holds only the first part.
+
+### What stays
+
+A list of single members and the form of their values, never a whole object such as a ceiling or a policy. It starts with
+the two lists that exist: what others see of an entry on a [personal connection](#verification), and what
+[reconciliation](#reconciliation) reads.
+
+| Part of the log | Members that stay |
+|---|---|
+| Every entry | version, kind, event, time, workspace, connection id, connector |
+| Who | ids of the chain's root and leaf and its hash; session, client id |
+| Call, refusal, declared read | call, op, tier, broker, approval id, the ids of grants, the hashes of signed receipts; status, outcome, `http`, `answered`, `last`; refusal code |
+| Decision | its outcome; for an approval also who decided |
+| File step | direction, side, what bound its link, `unfinished` |
+| Poll | source, count, range and hash of the receipts |
+| Record of a deletion | every member: up to which number, how many, which numbers, who or what caused it |
+
+Everything else goes: summaries, hashes of arguments, paths, statements and evidence, openings, digests, **hosts**,
+labels, accounts, configuration. In a ceiling the `file_hosts` and paths are content like any other.
+
+- **Hosts** can carry the name of a customer's own server, and what a broker has signed in the open stays for years. So
+  they go into the content on both sides.
+- **An entry is found by its connection.** `step_up` and `file.refused` get the connection's id where there is one.
+- **Labels in policy entries** and in the path of a refused request stay: those entries belong to no connection. A rule,
+  like a label, should not carry a customer's name.
+
+### The receipt
+
+Today a receipt holds plain hashes of the request and of the answer (`rh`, `respd`), the account's id (`acct`) and, for
+a file step, `hosts`. They lie in a signed, chained log on another host, which may be offline for weeks. Receipt `v: 4`
+has one commitment instead:
+
+`c = SHA-256("kelso-receipt-content-v1" ‖ salt ‖ dCBOR({rh, respd, ? acct, ? hosts}))`
+
+- **The broker makes the salt,** 16 random bytes; the gateway refuses another length. The broker sends it with
+  the values beside the receipt (the *opening*). It keeps neither.
+- **The gateway checks the opening** against `c`, and `rh` against the grant as today, and stores it in the content of
+  the call's entry. The hash of the signed receipt covers `c`, so it is the same after a deletion.
+- **A file step's receipt says `file: true`,** because reconciliation has to know that it is one.
+- **A poll's receipt has no commitment,** no hashes and no account, only `empty` where the poll returned no pages. Nobody
+  could open a commitment there: the gateway never gets the receipt of a poll without pages. Reconciliation still
+  reads `empty` together with the outcome.
+
+The price is paid at once, not only after a deletion: the broker's log alone no longer shows the account or where a file
+went, and can't confirm a known request or document. That needs the gateway's log too. If the answer to a request is
+lost, its opening is lost; the outcome stays.
+
+### What the checks say
+
+- **A receipt with a commitment needs content.** An entry that names one must have `content_commit`, and its content
+  with the opening, unless a record of the deletion follows. Otherwise it is a finding (`content_missing`), so a gateway
+  can't avoid a comparison by leaving the content out.
+- **Content that is there must match:** `content_commit`, the opening against `c`, a file's digest and hosts against the
+  opening. If not: `content_mismatch`.
+- **Deleted content is named as that,** neither as fine nor as a mismatch. `verify` counts these entries, `verify-approval`
+  answers `content_deleted`, and `reconcile` lists the file steps it couldn't compare.
+- **What a gateway that lies can gain:** it can delete content to avoid the comparison of a file, and the log shows the
+  deletion. It can also name no receipt, as an honest one does when the answer was lost; `reconcile` lists a file step
+  whose receipt the entry doesn't name as not compared. It can't hide the call, its operation, its
+  connection or its outcome.
+
+### Versions together
+
+- **A broker writes `v: 4` only for a gateway that says it reads it,** and a gateway says so only while every running
+  gateway of the install does, as for [file steps](25-files.md#receipt-v3).
+- **An older gateway** beside a new one writes entries `v: 1`, and prunes without knowing the second part. So the trigger
+  that guards the entries removes content and its salt whenever the body goes.
+- **An older `kelso` CLI** can't read a new export and skips receipts `v: 4` with an alert. The CLI is updated first.
+- Nothing stable has been released, so old logs aren't converted and the old format has no switch.
+
+### What the deletion has to fulfil
+
+It is step 4 of [ending an authorization](40-oauth-app-use.md#the-steps), after the fence and after open calls have ended
+or were [recovered](#before-a-call).
+
+1. **A record.** Each batch of deletions writes `audit.content_deleted` in its own transaction: the connection, up to
+   which number, how many, who or what caused it. It lists the numbers of single entries, and of entries of other
+   connections. Missing content without a record is a problem (`content_unrecorded`).
+2. **Late entries.** An entry written after the deletion is written with its content as always; the next round deletes
+   it, with a record.
+3. **Exports and checks follow** deletions of content up to a checkpoint that covers their records, as they do for whole
+   entries today. An export that began before a deletion is then no finding.
+4. **Batches of approvals.** One signature covers all statements of a batch, and each decision's entry holds the whole
+   batch. So a batch with an approval of a connection whose content will have to go (that of a [shared app or a product's
+   app](40-oauth-app-use.md#the-app-on-a-credential)) holds approvals of that connection only; `not_groupable`
+   otherwise. For other connections the loss is accepted, and the page says before that the evidence of the others in the
+   batch goes too. No new signature.
+5. **Every copy of a batch.** It also lies in the statement row of each of its approvals, decided or only prepared; in
+   their decision rows; in the gateway's memory while it is signed. The challenge holds its hash and the approvals' ids.
+   A prepared batch ends with the deletion, and the person confirms the others anew. An approved sibling of another
+   connection keeps the copies it needs until it ran or its statement ran out, at most ten minutes later; then they go.
+6. **The key against doing things twice.** Once the call is settled, the key's fingerprint of the request goes. The key
+   stays used until its time is over and refuses, whatever is sent with it. An unknown outcome stays unknown, and used
+   limits stay used.
+7. **Every other place:** events waiting for delivery; withheld and kept items; previews, summaries, inputs, comments and
+   results of approvals; files that wait and their handles; arguments and cursors of watches; marks of kelso's own
+   writes; a connection's last error, label, account and configuration; change sets that name it. A test plants a word
+   in each, also in a label and in a path of `file_hosts`, and looks for it afterwards; only the labels that
+   [stay](#what-stays) may be found.
+8. **When a deletion is complete.** Not while old receipts, or the broker's change log with its digests of accounts and of
+   what was watched, still hold hashes of content. Until then kelso says what is left and doesn't call it complete. A
+   service that demands such a deletion is not switched on before this is solved.
+9. **After a restore** from a backup the content is back and the deletion forgotten. The steps after a restore say to
+   repeat it.
+
+Never reached are earlier exports, which still prove all they contain, what a sink, a webhook, an app or an agent stored,
+and backups until they run out ([`backup_days`](37-managed-workspaces.md)). What stays is still about people: who used which
+operation, and when. The retention ends it.
+
+### Who decides
+
+For somebody who hosts kelso for themselves nothing changes and nothing is asked: the log is kept as today.
+
+| Content in the log | Default | Who changes it |
+|---|---|---|
+| of an ended authorization of a shared app or a product's app | deleted | nobody: it is an obligation |
+| of a removed connection with the workspace's own app | kept | whoever removes it, with `admin:audit` and a step-up |
+| of a connection that stays | kept | an owner or admin with `admin:audit` and a step-up |
+
+An agent never deletes from the log. A product can't shorten a [retention](37-managed-workspaces.md).
 
 ## Export
 
