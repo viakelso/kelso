@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -23,4 +24,25 @@ func BrokerRunSeenAt(t *testing.T, db *testkit.DB, runID string) (at time.Time) 
 		t.Fatal(err)
 	}
 	return at
+}
+
+// ChangeBrokerStatus gives the broker its new status in a transaction that stays open, its row locked, until commit is
+// called.
+func ChangeBrokerStatus(t testing.TB, db *testkit.DB, id, status string) (commit func()) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := db.Admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(ctx) }) // nothing to do after commit
+	if _, err := tx.Exec(ctx, `UPDATE brokers SET status = $2 WHERE id = $1`, id, status); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

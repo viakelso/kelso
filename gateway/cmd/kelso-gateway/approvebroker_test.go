@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 )
 
 // TestApproveBrokerApprovesOnlyTheNamedOne: the host's approval is for one broker, named by its id and proven by its
@@ -80,5 +82,48 @@ func TestApproveBrokerApprovesOnlyTheNamedOne(t *testing.T) {
 	}
 	if n := fx.Count(`SELECT count(*) FROM audit_entries WHERE entry->>'event' = 'broker.approved' AND entry::text LIKE '%"via": "host"%'`); n != 1 {
 		t.Fatalf("%d audit entries of the approval, want 1", n)
+	}
+}
+
+// TestApproveBrokerApprovedMeanwhile: somebody approves the same broker on the page while the host command waits for the
+// broker's row. The command finds it approved and succeeds, without an entry of its own: an error would stop the installer
+// although nothing is wrong. A broker revoked meanwhile is still refused.
+func TestApproveBrokerApprovedMeanwhile(t *testing.T) {
+	db := testkit.NewDB(t, migrations.FS)
+	t.Setenv("KELSO_DATABASE_URL", db.AppDSN)
+	t.Setenv("KELSO_IDENTITY_DATABASE_URL", db.IdentityDSN)
+	t.Setenv("KELSO_STATE_DIR", filepath.Join(t.TempDir(), "state"))
+	initJSON(t, "--origin", "https://gw.test")
+	fx := team.New(t, db)
+	ctx := context.Background()
+	for _, status := range []string{"active", "revoked"} {
+		id := team.NewID("brk_")
+		fx.Exec(`INSERT INTO brokers (workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, sas, join_token_id)
+			SELECT workspace_id, $1, id, '\x01', '\x02', '\x03', 'pending', 'apple-banana-cherry', $2 FROM broker_groups WHERE name = 'default'`,
+			id, team.NewID("join_"))
+		commit := storetest.ChangeBrokerStatus(t, db, id, status)
+		var out, errb bytes.Buffer
+		done := make(chan error, 1)
+		go func() {
+			done <- run(ctx, []string{"admin", "approve-broker", "--broker", id, "--sas", "apple-banana-cherry"}, &out, &errb)
+		}()
+		for deadline := time.Now().Add(30 * time.Second); !storetest.WaitsForLock(t, db); {
+			select {
+			case err := <-done:
+				t.Fatalf("%s: the command didn't wait for the row: %v\n%s", status, err, out.String())
+			case <-time.After(20 * time.Millisecond):
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the command never waited for the broker's row")
+			}
+		}
+		commit()
+		err := <-done
+		if status == "active" && (err != nil || !strings.Contains(out.String(), "approved already")) || status == "revoked" && err == nil {
+			t.Fatalf("%s meanwhile: %v\n%s", status, err, out.String())
+		}
+	}
+	if n := fx.Count(`SELECT count(*) FROM audit_entries WHERE entry->>'event' = 'broker.approved'`); n != 0 {
+		t.Fatalf("%d approvals logged by a command that approved nothing", n)
 	}
 }
