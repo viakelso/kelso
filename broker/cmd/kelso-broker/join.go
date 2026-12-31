@@ -164,7 +164,7 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 		return res, err
 	}
 	fresh := pendingJoin{V: 1, Gateway: origin, GatewayIdentity: gatewayid.Fingerprint(gid), Token: in.Token,
-		TokenID: tokenID, TrustBundleHash: in.TrustBundleHash}
+		TokenID: tokenID, TrustBundleHash: in.TrustBundleHash, Pool: in.Pool}
 	var res *tunnel.Joined
 	// An earlier join of this identity that was interrupted while it waited for approval left its join token here:
 	// the gateway bound that token to this identity, so the join resumes with it (and its SAS, the one the admin page
@@ -259,6 +259,7 @@ type pendingJoin struct {
 	Token           string `json:"token"`
 	TokenID         string `json:"token_id"`
 	TrustBundleHash string `json:"trust_bundle_hash"`
+	Pool            bool   `json:"pool,omitempty"`
 }
 
 func loadPendingJoin(dir string) (pendingJoin, bool) {

@@ -20,6 +20,8 @@ import (
 
 	"viakelso.com/kelso/broker/internal/pool"
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/broker/internal/tunnel"
+	"viakelso.com/kelso/broker/internal/tunnel/tunneltest"
 	poolcases "viakelso.com/kelso/conformance/pool"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/gatewayid"
@@ -439,6 +441,37 @@ func TestBrokersFolderNeverBecomesAPools(t *testing.T) {
 }
 
 // What the gateway ordered while the pool was down is in the store's change log, as if it had come to a store in use.
+// A join that waits for its approval has registered its key already. A pool that went on with it would share the key with an
+// ordinary broker, and a broker with a pool.
+func TestAnUnfinishedJoinKeepsItsKey(t *testing.T) {
+	f := poolcases.Start(t)
+	g := f.PoolGateway(t)
+	args := func(token string) []string {
+		return []string{"--gateway", g.URL, "--token", token, "--gateway-identity", gatewayid.Fingerprint(g.Identity),
+			"--trust-bundle-hash", base64.RawURLEncoding.EncodeToString(g.TrustBundleHash)}
+	}
+	for name, pool := range map[string]bool{"a broker's": false, "a pool's": true} {
+		b := newHost(t)
+		b.opts.gatewayRoots = g.RootCAs
+		id, err := tunnel.NewIdentity()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(id.Save(filepath.Join(b.dir, identityFile)), savePendingJoin(b.dir, pendingJoin{V: 1, Gateway: g.URL,
+			GatewayIdentity: gatewayid.Fingerprint(g.Identity), Token: tunneltest.JoinToken, TokenID: tunneltest.JoinTokenID, Pool: pool,
+			TrustBundleHash: base64.RawURLEncoding.EncodeToString(g.TrustBundleHash)})); err != nil {
+			t.Fatal(err)
+		}
+		cmd, want := []string{"pool", "setup"}, "folder of its own"
+		if pool {
+			cmd, want = []string{"join"}, "holds a broker pool"
+		}
+		if out, errs, code := b.cmd("", append(cmd, args(g.Token)...)...); code == 0 || !strings.Contains(errs, want) || strings.Contains(out, id.BrokerID()) {
+			t.Errorf("%s unfinished join: %v: exit %d\n%s%s", name, cmd, code, out, errs)
+		}
+	}
+}
+
 func TestOrderWhileThePoolWasDownIsWrittenDown(t *testing.T) {
 	f, h := newPool(t)
 	h.start(t)

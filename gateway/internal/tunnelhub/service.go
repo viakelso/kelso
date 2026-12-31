@@ -818,7 +818,7 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 	}
 	if isPool, err := h.isPool(ctx, brk); err != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("registration failed"))
-	} else if isPool { // one key is a pool's or a broker's
+	} else if isPool { // as in registerPool
 		return nil, denied
 	}
 	now := h.cfg.Clock.Now()

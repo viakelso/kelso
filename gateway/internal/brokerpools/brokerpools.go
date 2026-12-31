@@ -346,7 +346,7 @@ func (r *Records) Bind(ctx context.Context, o Offer, now time.Time, accept func(
 		if pools, err := q.PoolGet(ctx, string(o.Broker)); err != nil {
 			return err
 		} else if len(pools) > 0 {
-			return ErrTaken // one key is a pool's or a store's
+			return ErrTaken // a pool's key is no store's
 		}
 		if err := q.PoolStoreBind(ctx, identitydb.PoolStoreBindParams{WorkspaceID: string(o.Workspace), EnrolmentID: o.Enrolment,
 			BrokerID: string(o.Broker), SealingPub: o.SealingPub, Now: now}); err != nil {

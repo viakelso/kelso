@@ -308,7 +308,7 @@ func quick(c *tunnelhub.Config) { c.Recheck, c.AskAgain = 50*time.Millisecond, 5
 
 const enrolment = "enr_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-// What a certificate is good for follows from whose key it is, so a key is a pool's or a broker's, never both.
+// What a certificate is good for follows from what the key is in the workspace, so there it is a pool's or a broker's, never both.
 func TestAKeyIsAPoolsOrABrokers(t *testing.T) {
 	p := newPoolWorld(t)
 	pool := p.joinPool()
@@ -345,6 +345,102 @@ func TestAKeyIsAPoolsOrABrokers(t *testing.T) {
 	c.wanted(second)
 	c.offer(newBroker(t).poolKeys(t), enrolment, second, app)
 	c.refused(brokerv1.StoreRefusal_CODE_CONFLICT)
+}
+
+// Two workspaces may each let the same key in, in another role. What it may do then follows from the workspace whose CA signed the
+// certificate, so neither role lends the other anything, and each is revoked where it was given.
+func TestAKeyWithTwoRolesInTwoWorkspaces(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	there := p.second()
+	// as returns the key with the certificate of one of its roles.
+	as := func(b *fakeBroker, cert []byte) *fakeBroker { c := *b; c.cert = cert; return &c }
+	live := func(what string, ended <-chan error) {
+		t.Helper()
+		select {
+		case err := <-ended:
+			t.Errorf("%s ended: %v", what, err)
+		case <-time.After(300 * time.Millisecond): // several times Recheck
+		}
+	}
+	over := func(what string, ended <-chan error) {
+		t.Helper()
+		select {
+		case <-ended: //nolint:errcheck // whatever the reason
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s goes on", what)
+		}
+	}
+
+	// An ordinary broker there, a pool here.
+	both := newBroker(t)
+	there.join(both)
+	broker, token := as(both, both.cert), p.token(t, true)
+	if _, err := p.registerPool(both, token); err != nil {
+		t.Fatal(err)
+	}
+	p.approve(t, token, string(both.id))
+	res, err := p.registerPool(both, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := as(both, res.GetCertificate())
+	if _, err := p.storeTunnel(pool, nil); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("the pool's certificate opens a tunnel: %v", err)
+	}
+	s := p.poolClient(broker).Connect(p.ctx)
+	_ = s.Send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Hello{Hello: &brokerv1.PoolHello{PoolId: string(both.id), Version: "1.0.0",
+		Protocol: poolwire.Protocol, Run: rand.Text()}}})
+	if _, err := s.Receive(); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("the ordinary broker's certificate opens Pool: %v", err)
+	}
+	brokerEnd, err := p.storeTunnel(broker, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// An ordinary broker there, a store of a workspace here.
+	twin := newBroker(t)
+	there.join(twin)
+	plain := as(twin, twin.cert)
+	plainEnd, err := p.storeTunnel(plain, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := p.connectPool(pool)
+	workspace, app := p.want(t, true)
+	c.wanted(workspace)
+	ref := c.offer(twin.poolKeys(t), enrolment, workspace, app)
+	held := as(twin, c.binding().GetCertificate())
+	permit := c.catchUp(ref)
+	if _, err := p.storeTunnel(held, nil); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("the store gets in without its permit: %v", err)
+	}
+	if _, err := p.storeTunnel(plain, permit); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("the ordinary broker gets in with the store's permit: %v", err)
+	}
+	if n := len(p.hub.Connected(core.WorkspaceID(workspace))); n != 0 {
+		t.Errorf("%d brokers are connected in the store's workspace, want none", n)
+	}
+	storeEnd, err := p.storeTunnel(held, permit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.hub.RecordOrder(p.ctx, there.wsp, "con_a", "default", 1); !errors.Is(err, brokerpools.ErrUnknown) {
+		t.Errorf("an order for the ordinary broker's workspace: %v", err)
+	}
+
+	if err := p.pools().Revoke(p.ctx, pool.id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	c.ended(connect.CodePermissionDenied)
+	over("the revoked pool's store", storeEnd)
+	live("the ordinary broker with the pool's key", brokerEnd)
+	live("the ordinary broker with the store's key", plainEnd)
+	there.q(func(q *store.Queries) error {
+		return errors.Join(q.BrokerRevoke(p.ctx, string(there.wsp), string(both.id)), q.BrokerRevoke(p.ctx, string(there.wsp), string(twin.id)))
+	})
+	over("the revoked broker with the pool's key", brokerEnd)
+	over("the revoked broker with the store's key", plainEnd)
 }
 
 // Only the code that the pool shows lets it in: whoever got hold of the token first has another one.
@@ -537,7 +633,8 @@ func TestNoStoreForAWorkspaceBeingDeleted(t *testing.T) {
 	if err := p.hub.WantStore(p.ctx, late, core.BrokerID(p.pool)); kelso.CodeOf(err) != problem.Conflict {
 		t.Errorf("a closed workspace: %v, want a conflict", err)
 	}
-	if err := errors.Join(p.idn.NoteRemoval(p.ctx, ids.WorkspaceID(workspace), 1, store.StepOutside),
+	if err := errors.Join(p.idn.NoteRemoval(p.ctx, ids.WorkspaceID(workspace), 1, store.RemovalNote{Step: store.StepFinal}),
+		p.idn.NoteRemoval(p.ctx, ids.WorkspaceID(workspace), 1, store.RemovalNote{Step: store.StepOutside}),
 		p.idn.SealRemoval(p.ctx, ids.WorkspaceID(workspace), 1)); err != nil {
 		t.Fatal(err)
 	}

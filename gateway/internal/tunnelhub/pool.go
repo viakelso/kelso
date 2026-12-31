@@ -79,7 +79,7 @@ func (h *Hub) registerPool(ctx context.Context, m *brokerv1.RegisterRequest, r p
 	if h.cfg.Pools == nil {
 		return nil, denied
 	}
-	// One key is a pool's or a broker's.
+	// Within a workspace a key is a pool's or a broker's. Other workspaces aren't asked: a role there gives nothing here.
 	if _, err := h.brokerRow(ctx, r.home, r.id); err == nil {
 		return nil, denied
 	} else if kelso.CodeOf(err) != problem.NotFound {

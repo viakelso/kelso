@@ -53,6 +53,12 @@ func checkPoolFolder(dir string, wantPool bool) error {
 	if cfg, err := loadConfig(dir); err == nil {
 		isPool, isBroker = isPool || cfg.Pool, isBroker || !cfg.Pool
 	}
+	if p, ok := loadPendingJoin(dir); ok { // the gateway may know the key already
+		isPool, isBroker = isPool || p.Pool, isBroker || !p.Pool
+	}
+	if !isPool && exists(filepath.Join(dir, identityFile)) && !exists(filepath.Join(dir, limitsFile)) {
+		isBroker = true // whose key it is isn't said, and a pool takes no broker's
+	}
 	switch {
 	case exists(filepath.Join(dir, storeEnrolment)):
 		return errPoolStore

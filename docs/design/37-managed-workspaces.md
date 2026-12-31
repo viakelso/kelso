@@ -1141,9 +1141,14 @@ a pool can be paired, and then holds nothing.
 
 **Pairing.** A pool will hold the accounts of many workspaces, so no workspace's admin lets one in. The gateway's operator does,
 on its host: `kelso-gateway admin broker-pools token` prints a token of its own kind, and `approve` takes the pool's id and the
-code that its host shows. The broker CA of the operator's workspace signs the pool's certificate. What a certificate is good for
-follows from whose key it is, and a key is a pool's, a store's or a broker's, never two of them. `revoke` ends a pool for good, and
+code that its host shows. The broker CA of the operator's workspace signs the pool's certificate. `revoke` ends a pool for good, and
 the tunnels of all its stores with it.
+
+**One key, one role, within a workspace.** What a certificate is good for follows from the workspace whose CA signed it and from
+what the key is there: a pool, a store or a broker, never two of them. Across workspaces kelso doesn't compare: somebody can have
+the key of an ordinary broker let in elsewhere as a pool or a store too. Neither role lends the other anything. Revoking the pool
+doesn't end the ordinary broker, which is revoked where it was paired. A pool and its stores make keys of their own, and the
+pool's setup refuses a folder with a broker's key, also one whose join isn't finished.
 
 - **The pool's certificate is good for `Pool` only,** and a store's for its tunnel only. The pool has no rights in the
   workspace it was paired from.
