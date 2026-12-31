@@ -293,7 +293,12 @@ runs no connector code, so a watch kind is data only:
   its poll share of. A service that publishes no rate (an IMAP server) marks its group `ceiling_rate`: the group
   then runs at each connection's ceiling rate and burst ([06](06-broker-protocol-and-grants.md#ceiling)), in the
   broker's budgets and the gateway's watch admission, and its declared rate is only the assumption lint checks
-  ([32](32-mail.md#events-new-mail)).
+  ([32](32-mail.md#events-new-mail));
+- per op or route, for a service that weighs its requests (Gmail's quota units), its `rate_cost`: how much one request
+  takes from the group, by default 1. The group's `rps` and `burst` count in the same measure. A raw request takes the most
+  it can cost: that of the dearest op on its route, the route's `raw_rate_cost` where one can ask for more than the op does,
+  or `raw.rate_cost` where no op route matches. Lint refuses a cost the group's burst never holds, and one above 1 on a
+  watch's op, because polls are admitted by their number of requests.
 
 The connector's Go code (gateway side) adds `Normalize`, which turns a batch's pages into events, and `Canonicalize`
 for the arguments. `Canonicalize` can't call the service (the gateway holds no credential): it sorts and normalises,
@@ -679,7 +684,8 @@ the event description read were lower, and rise to its 200000:
 What 1.10.0 dropped without a setting: the 10 labels of one `google.message.labels.update` and of a list filter
 (Google refuses a label update it won't take, as `invalid_input`; the request size bounds the rest), and the
 250-event page (Google's own largest page applies). The request rate stays per rate group: Gmail, Calendar and Drive
-publish per-user quotas (the manifest's `rate_groups` say which), and the connection's ceiling rate applies on top
+publish per-user quotas (the manifest's `rate_groups` say which; Gmail's weighs each method, so its requests have a
+`rate_cost`), and the connection's ceiling rate applies on top
 as for every connector.
 
 What stays in code, and why:

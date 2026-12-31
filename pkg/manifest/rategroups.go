@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"cmp"
 	"maps"
 	"math"
 	"slices"
@@ -81,6 +82,41 @@ func (m *Manifest) CallRateGroup(op Op, rt Route) string {
 	return m.soleRateGroup()
 }
 
+// CallRateCost returns how much a request of op on route rt takes from its rate group: the route's cost, else the op's,
+// else 1.
+func CallRateCost(op Op, rt Route) int {
+	return max(cmp.Or(rt.RateCost, op.RateCost), 1)
+}
+
+// RawMatchRate returns the rate group a raw request on the op routes in matches draws from, the first one's, and the
+// highest cost any of them has there: several ops can share a route and ask it for more or less (Gmail's messages.get),
+// and a raw request may ask for the most. Without a group it returns "" and 1.
+func (m *Manifest) RawMatchRate(matches []RouteMatch) (string, int) {
+	if len(matches) == 0 {
+		return "", 1
+	}
+	group, cost := m.CallRateGroup(matches[0].Op, matches[0].Route), 1
+	for _, mt := range matches {
+		if m.CallRateGroup(mt.Op, mt.Route) == group {
+			cost = max(cost, CallRateCost(mt.Op, mt.Route), mt.Route.RawRateCost)
+		}
+	}
+	return group, cost
+}
+
+// RawRateCost returns how much a raw request to path that matches no op route takes from its group (RawRateGroup).
+func (m *Manifest) RawRateCost(path string) int {
+	if m.Raw == nil || m.Raw.RateCost == 0 {
+		return 1
+	}
+	for p := range m.Raw.PrefixRateGroups {
+		if RawPrefixHolds(p, path) {
+			return 1
+		}
+	}
+	return m.Raw.RateCost
+}
+
 // RawRateGroup returns the rate group a raw request to path draws from when no matched op route names one: the
 // group of the longest raw prefix in Raw.PrefixRateGroups that covers path, else Raw.RateGroup, else the
 // manifest's only group.
@@ -140,8 +176,11 @@ func (l *linter) lintBackground(p string, op Op) {
 		l.add(p, "op_background_write", "only a read can be background work")
 	}
 	for _, rt := range op.Routes {
-		if g := l.m.RateGroups[l.m.CallRateGroup(op, rt)]; !(g.RPS > 0) {
+		g := l.m.RateGroups[l.m.CallRateGroup(op, rt)]
+		if !(g.RPS > 0) {
 			l.add(p, "op_background_no_rate", "%s %s draws from no rate group with a rate", rt.Method, rt.Path)
+		} else if c := CallRateCost(op, rt); c > 1 && float64(c) > min(BackgroundShare, g.ShareOf())*g.BurstOf() {
+			l.add(p, "op_background_rate_cost", "%s %s costs %d, more than background work may ever take at once", rt.Method, rt.Path, c)
 		}
 	}
 }
@@ -153,6 +192,20 @@ func (l *linter) lintCallRateGroup(p string, name string) {
 	}
 	if _, ok := l.m.RateGroups[name]; !ok {
 		l.add(p, "op_rate_group_unknown", "rate group %q is not declared in rate_groups", name)
+	}
+}
+
+// lintRateCost checks what a request takes from rate group group: not negative, and no more than the group's bucket ever
+// holds, since such a request would be refused for good.
+func (l *linter) lintRateCost(p string, cost int, group string) {
+	switch g, ok := l.m.RateGroups[group]; {
+	case cost == 0:
+	case cost < 0:
+		l.add(p, "rate_cost", "rate_cost must not be negative")
+	case !ok:
+		l.add(p, "rate_cost", "rate_cost without a rate group to take it from")
+	case float64(cost) > g.BurstOf():
+		l.add(p, "rate_cost", "rate_cost %d is more than rate group %q holds (%g): raise its burst", cost, group, g.BurstOf())
 	}
 }
 
@@ -177,6 +230,7 @@ func (l *linter) rateGroupsOfCalls() {
 				l.add("raw.prefix_rate_groups."+p, "raw_rate_group_prefix", "%q is not one of raw.prefixes", p)
 			}
 		}
+		l.lintRateCost("raw.rate_cost", m.Raw.RateCost, cmp.Or(m.Raw.RateGroup, m.soleRateGroup()))
 		if len(m.RateGroups) > 1 && m.Raw.RateGroup == "" {
 			l.add("raw.rate_group", "raw_rate_group_missing",
 				"a manifest with several rate groups names the group raw requests draw from")
@@ -196,6 +250,12 @@ func (l *linter) rateGroupsOfCalls() {
 	}
 	for _, name := range slices.Sorted(maps.Keys(m.Watches)) {
 		w := m.Watches[name]
+		// Polls are admitted by their number of requests, so one that costs more would exceed the budget unseen.
+		for _, op := range m.Ops {
+			if OpRef(op) == w.Op && slices.ContainsFunc(op.Routes, func(rt Route) bool { return CallRateCost(op, rt) > 1 }) {
+				l.add("watches."+name+".op", "watch_rate_cost", "a poll counts one per request: %s must cost 1", w.Op)
+			}
+		}
 		g, ok := m.RateGroups[w.RateGroup]
 		if !ok || !(g.RPS > 0) {
 			continue

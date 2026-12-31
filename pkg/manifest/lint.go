@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -663,6 +664,8 @@ func (l *linter) ops() {
 		for j, rt := range op.Routes {
 			rp := fmt.Sprintf("%s.routes[%d]", p, j)
 			l.lintCallRateGroup(rp+".rate_group", rt.RateGroup)
+			l.lintRateCost(rp+".rate_cost", cmp.Or(rt.RateCost, op.RateCost), l.m.CallRateGroup(op, rt))
+			l.lintRateCost(rp+".raw_rate_cost", rt.RawRateCost, l.m.CallRateGroup(op, rt))
 			if rt.Verb != "" {
 				continue // a mail verb (lintMail)
 			}

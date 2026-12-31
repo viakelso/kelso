@@ -99,6 +99,26 @@ func TestLintRules(t *testing.T) {
 			o.Content = &ContentMap{FreeText: []string{"issue.labels[*].name"}}
 			o.AnswersWith = &AnswersWith{Op: "github.issue.get", Keep: []string{"issue.labels"}}
 		}},
+		{"rate_cost", func(m *Manifest) { op(m, "github.issue.get").RateCost = -1 }},
+		{"rate_cost", func(m *Manifest) { op(m, "github.issue.get").RateCost = 3 }}, // no rate group
+		// More than the bucket ever holds: the request would be refused for good.
+		{"rate_cost", func(m *Manifest) {
+			m.RateGroups = map[string]RateGroup{"core": {RPS: 1, Burst: 20}}
+			op(m, "github.issue.get").RateCost = 21
+		}},
+		{"rate_cost", func(m *Manifest) {
+			m.RateGroups = map[string]RateGroup{"core": {RPS: 1, Burst: 20}}
+			op(m, "github.issue.get").Routes[0].RawRateCost = 21
+		}},
+		{"rate_cost", func(m *Manifest) {
+			m.RateGroups = map[string]RateGroup{"core": {RPS: 1, Burst: 20}}
+			m.Raw.RateCost = 21
+		}},
+		{"op_background_rate_cost", func(m *Manifest) {
+			m.RateGroups = map[string]RateGroup{"core": {RPS: 1, Burst: 20}}
+			o := op(m, "github.issue.get")
+			o.Background, o.RateCost = true, 11
+		}},
 		{"op_background_write", func(m *Manifest) { op(m, "github.issue.comment.create").Background = true }},
 		{"op_background_no_rate", func(m *Manifest) {
 			o := op(m, "github.issue.get")

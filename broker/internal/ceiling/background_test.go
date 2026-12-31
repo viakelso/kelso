@@ -16,7 +16,7 @@ import (
 func background(t *testing.T, g *ceiling.Groups, con string, m *manifest.Manifest, now time.Time) (int, time.Duration) {
 	t.Helper()
 	for n := range 1000 {
-		if err := g.Background(con, m, "core", now); err != nil {
+		if err := g.Background(con, m, "core", 1, now); err != nil {
 			if grant.RefusalCode(err) != grant.RefusalRateLimited || ceiling.RetryAfter(err) <= 0 {
 				t.Fatalf("background call %d: %v, wait %v", n, err, ceiling.RetryAfter(err))
 			}
@@ -121,7 +121,7 @@ func TestBackgroundIsSharedToo(t *testing.T) {
 
 // Without a declared group a background call is charged nothing, as any call is (the manifest lint refuses such an op).
 func TestBackgroundWithoutAGroup(t *testing.T) {
-	if err := ceiling.NewGroups().Background("con_a", groupManifest(), "other", t0); err != nil {
+	if err := ceiling.NewGroups().Background("con_a", groupManifest(), "other", 1, t0); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -184,7 +184,7 @@ func TestBackgroundComesAfterEveryWaitingCall(t *testing.T) {
 			l, g := ceiling.NewLimiter(clock.Now, 32), ceiling.NewGroups()
 			call := func(name string) (err error) {
 				if limit == "group" {
-					_, err = g.CallWithin("a", m, "core", name, clock.Now(), 0)
+					_, err = g.CallWithin("a", m, "core", 1, name, clock.Now(), 0)
 					return err
 				}
 				release, _, err := l.AcquireWithin("a", r, name, 0)
@@ -195,7 +195,7 @@ func TestBackgroundComesAfterEveryWaitingCall(t *testing.T) {
 			}
 			back := func() error {
 				if limit == "group" {
-					return g.Background("a", m, "core", clock.Now())
+					return g.Background("a", m, "core", 1, clock.Now())
 				}
 				release, _, err := l.AcquireBackground("a", r)
 				if err == nil {

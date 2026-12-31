@@ -20,8 +20,9 @@ import (
 // (manifest.RateGroup.BurstOf: the burst the service allows, by default GroupWindow seconds of the rate), which
 // calls and polls both draw from:
 //
-//   - A call takes one token per request (Call). It is refused with rate_limited, with the wait until it would fit,
-//     when the bucket holds less than one request above the claim of a poll past its cap (below).
+//   - A call takes one token per request, or the request's cost where the service weighs them (manifest.CallRateCost).
+//     It is refused with rate_limited, with the wait until it would fit, when the bucket holds less than that above the
+//     claim of a poll past its cap (below).
 //   - A poll takes the requests it expects (Poll), at most the poll share of the burst, only while what is left
 //     keeps the calls' reserve, (1 − poll share) × burst, and an urgent poll's claim. Requests a poll used beyond what it took are charged
 //     (Debit) only down to that reserve: a poll never takes the calls' reserve, so a call never waits behind an
@@ -326,16 +327,16 @@ func cmpFloat(a, b float64) int {
 // bucket holds less than one request above an urgent poll's claim. A group m doesn't declare (or "") charges
 // nothing. A refused call takes nothing.
 func (g *Groups) Call(con string, m *manifest.Manifest, group string, now time.Time) error {
-	_, err := g.CallWithin(con, m, group, "", now, 0)
+	_, err := g.CallWithin(con, m, group, 1, "", now, 0)
 	return err
 }
 
-// CallWithin is Call for a request of the call named call that may be held up to hold for its token (06 Held requests). When the call
+// CallWithin is Call for a request that costs cost (at least 1), of the call named call, that may be held up to hold for its token (06 Held requests). When the call
 // would fit within hold, it takes its request ahead of time (the bucket goes into debt, so later calls and polls
 // wait behind it, and an urgent poll's claim is kept: the request is due when the bucket would hold the claim and
-// one more) and the returned Hold says how long until it is due; Hold.Cancel gives the request back when it
+// the cost more) and the returned Hold says how long until it is due; Hold.Cancel gives the request back when it
 // doesn't run. Otherwise it refuses as Call does and takes nothing.
-func (g *Groups) CallWithin(con string, m *manifest.Manifest, group, call string, now time.Time, hold time.Duration) (Hold, error) {
+func (g *Groups) CallWithin(con string, m *manifest.Manifest, group string, cost int, call string, now time.Time, hold time.Duration) (Hold, error) {
 	rg, ok := m.RateGroups[group]
 	if !ok || !(rg.RPS > 0) {
 		return Hold{}, nil
@@ -344,7 +345,8 @@ func (g *Groups) CallWithin(con string, m *manifest.Manifest, group, call string
 	defer g.mu.Unlock()
 	b := g.bucket(con, group, rg, now)
 	floor := b.floor(now)
-	need := floor + 1
+	n := float64(max(cost, 1))
+	need := floor + n
 	var h Hold
 	if b.tokens < need {
 		wait := b.waitFor(need)
@@ -355,24 +357,24 @@ func (g *Groups) CallWithin(con string, m *manifest.Manifest, group, call string
 		// Behind an urgent poll's claim, the request is due after the claim: the poll's admission doesn't count it.
 		behind := floor > 0
 		if behind {
-			b.behind++
+			b.behind += n
 		}
 		h = Hold{Wait: wait, Reason: ReasonRateGroup, undo: func() {
 			g.mu.Lock()
 			defer g.mu.Unlock()
-			b.tokens = math.Min(b.tokens+1, b.burst)
-			if behind && b.behind > 0 {
-				b.behind--
+			b.tokens = math.Min(b.tokens+n, b.burst)
+			if behind {
+				b.behind = math.Max(b.behind-n, 0)
 			}
 		}}
 	}
-	b.tokens--
+	b.tokens -= n
 	b.calls.served(call)
 	return h, nil
 }
 
-// Background charges one request of a background call as Call does, but only from what is to spare (see Groups).
-func (g *Groups) Background(con string, m *manifest.Manifest, group string, now time.Time) error {
+// Background charges one request of a background call, which costs cost (at least 1), as CallWithin does, but only from what is to spare (see Groups).
+func (g *Groups) Background(con string, m *manifest.Manifest, group string, cost int, now time.Time) error {
 	rg, ok := m.RateGroups[group]
 	if !ok || !(rg.RPS > 0) {
 		return nil
@@ -380,16 +382,17 @@ func (g *Groups) Background(con string, m *manifest.Manifest, group string, now 
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	b := g.bucket(con, group, rg, now)
-	wait := b.waitFor(b.spare(now) + 1)
-	if b.back < 1 {
-		own := time.Duration(math.Ceil((1-b.back)/(b.rate*manifest.BackgroundShare)*1e3)) * time.Millisecond
+	n := float64(max(cost, 1))
+	wait := b.waitFor(b.spare(now) + n)
+	if b.back < n {
+		own := time.Duration(math.Ceil((n-b.back)/(b.rate*manifest.BackgroundShare)*1e3)) * time.Millisecond
 		wait = max(wait, own)
 	}
 	if wait > 0 {
 		return &WaitError{Wait: wait, err: limited(ReasonRateGroup)}
 	}
-	b.tokens--
-	b.back--
+	b.tokens -= n
+	b.back -= n
 	return nil
 }
 

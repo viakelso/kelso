@@ -520,7 +520,7 @@ the event in the subscriber's queue while the source is healthy.
   requests that match no op route and raw GraphQL draw from the raw tier's group, and a manifest with a single group
   binds everything to it), and the broker keeps one bucket per (connection, rate group) at the group's rate, holding
   the group's burst (`burst`, the burst the service allows; by default 10 s of the rate): every request of a call
-  takes one request (refused with `rate_limited` and the wait when the bucket is empty, as the ceiling's rate
+  takes one request, or its `rate_cost` where the service weighs them (refused with `rate_limited` and the wait when the bucket is empty, as the ceiling's rate
   refuses), and a poll takes the requests it expects only while what is left keeps the calls' reserve, (1 − poll
   share) of the bucket, so calls and polls together stay within the group's rate. Requests a poll used beyond its
   expectation are charged to the group only down to the calls' reserve (and in full to the poll share), so they
