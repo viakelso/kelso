@@ -11,16 +11,28 @@ SELECT * FROM browser_profiles WHERE workspace_id = @workspace_id AND connection
 INSERT INTO browser_profiles (workspace_id, connection_id, hosts, max_file_bytes)
 VALUES (@workspace_id, @connection_id, @hosts, @max_file_bytes);
 
+-- name: BrowserProfileInsertAtProvider :exec
+INSERT INTO browser_profiles (workspace_id, connection_id, hosts, every_site, max_file_bytes, provider, provider_account, provider_profile)
+VALUES (@workspace_id, @connection_id, '{}', true, 0, @provider::text, @provider_account::text, @provider_profile::text);
+
+-- name: BrowserProfileRelease :exec
+-- Lets the provider's profile be connected again, unless a browser may still be able to write it.
+UPDATE browser_profiles b SET released_at = @now::timestamptz WHERE b.workspace_id = @workspace_id AND b.connection_id = @connection_id
+  AND NOT EXISTS (SELECT 1 FROM browser_runs r WHERE r.workspace_id = b.workspace_id AND r.connection_id = b.connection_id AND r.holds);
+
 -- name: BrowserProfileSet :exec
 -- The wanted state with its number, the session that has the profile and its lease, in one step.
 UPDATE browser_profiles SET number = @number, want = sqlc.narg(want), session_id = sqlc.narg(session_id), lease_end = sqlc.narg(lease_end)
 WHERE workspace_id = @workspace_id AND connection_id = @connection_id;
 
 -- name: BrowserProfileConnection :many
--- The profile's connection and its host's status.
-SELECT sqlc.embed(c), h.status AS host_status, h.connection AS host_connection FROM connections c
-JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
-WHERE c.workspace_id = @workspace_id AND (c.id = @ref OR c.label = @ref);
+-- The profile's connection, and the status of its browser host or provider.
+SELECT sqlc.embed(c), coalesce(h.status, v.status, '')::text AS holder_status, coalesce(h.connection, 0)::bigint AS host_connection,
+       v.owner_user_id AS provider_owner
+FROM connections c
+LEFT JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
+LEFT JOIN connections v ON v.workspace_id = c.workspace_id AND v.id = c.browser_provider_id
+WHERE c.workspace_id = @workspace_id AND (c.id = @ref OR c.label = @ref) AND c.connector = 'browser';
 
 -- name: BrowserConnectionHost :many
 -- The browser host of any connection, null for one of a broker.
@@ -114,3 +126,48 @@ DELETE FROM browser_sessions WHERE workspace_id = @workspace_id AND id = @id AND
 
 -- name: BrowserSessionsForgetAsked :exec
 DELETE FROM browser_sessions WHERE workspace_id = @workspace_id AND state = 'asked' AND created_at < @before::timestamptz;
+
+-- Browsers at a provider (browser_runs). Whoever changes one that has a profile holds the profile's lock first.
+
+-- name: BrowserRunInsert :exec
+INSERT INTO browser_runs (workspace_id, id, provider_id, connection_id, session_id, number, root, state, holds, limit_s, sent_at, next_try)
+VALUES (@workspace_id, @id, @provider_id, sqlc.narg(connection_id), sqlc.narg(session_id), sqlc.narg(number), @root, @state, @holds,
+        sqlc.narg(limit_s), @sent_at, @next_try::timestamptz);
+
+-- name: BrowserRunConnection :many
+SELECT connection_id FROM browser_runs WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: BrowserRunLock :many
+SELECT * FROM browser_runs WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
+
+-- name: BrowserRunHolding :many
+-- The browser that has a profile, or may have it.
+SELECT * FROM browser_runs WHERE workspace_id = @workspace_id AND connection_id = @connection_id::text AND holds FOR UPDATE;
+
+-- name: BrowserRunSet :exec
+UPDATE browser_runs SET external_id = sqlc.narg(external_id), state = @state, holds = @holds, started_at = sqlc.narg(started_at),
+                        searched_at = sqlc.narg(searched_at), ended_at = sqlc.narg(ended_at), end_reason = sqlc.narg(end_reason),
+                        freed_by = sqlc.narg(freed_by), tries = @tries, next_try = sqlc.narg(next_try)
+WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: BrowserRunsClaim :many
+-- Takes what is due, for as long as this gateway may work on it. If it stops, the next one takes it after that.
+UPDATE browser_runs b SET next_try = @until::timestamptz
+WHERE b.workspace_id = @workspace_id AND b.id IN (
+  SELECT r.id FROM browser_runs r WHERE r.workspace_id = @workspace_id AND r.next_try <= @now::timestamptz
+  ORDER BY r.next_try LIMIT @most FOR UPDATE SKIP LOCKED)
+RETURNING b.*;
+
+-- name: BrowserProfilesToStart :many
+-- Profiles whose turn it is for a session that no browser has been asked for, or for which nothing was started.
+SELECT p.connection_id FROM browser_profiles p
+JOIN browser_sessions s ON s.workspace_id = p.workspace_id AND s.id = p.session_id AND s.state = 'waiting'
+WHERE p.workspace_id = @workspace_id AND p.provider IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM browser_runs r WHERE r.workspace_id = p.workspace_id AND r.connection_id = p.connection_id
+                  AND (r.holds OR r.sent_at > @since::timestamptz))
+ORDER BY p.connection_id;
+
+-- name: BrowserUnclearStart :one
+-- What an unclear start does to the profile: its own choice, else the workspace's.
+SELECT coalesce(p.unclear_start, w.browser_unclear_start)::text FROM browser_profiles p JOIN workspaces w ON w.workspace_id = p.workspace_id
+WHERE p.workspace_id = @workspace_id AND p.connection_id = @connection_id;

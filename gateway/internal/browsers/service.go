@@ -4,7 +4,9 @@
 // Everything about one profile happens under the lock of its browser_profiles row, and what a change does is in the
 // database before anybody hears of it. So two gateways, a restart or a lost message can't give a profile to two sessions.
 //
-// Not here yet: hosts can't enrol, so nothing serves Connect; people can't watch or take over, so a viewer's renewal is
+// Not here yet: no provider has an adapter, and nothing calls Round, ends a browser at a provider,
+// looks for one that turns up after its profile was freed, or hands out an address.
+// Hosts can't enrol, so nothing serves Connect; people can't watch or take over, so a viewer's renewal is
 // always refused; and revoking access ends a session at its next renewal, not at once.
 package browsers
 
@@ -54,7 +56,9 @@ const (
 	EventAgentDisconnected = "browser.agent_disconnected"
 	EventFileMoved         = "browser.file_moved"
 	EventViewerGone        = "browser.viewer_gone"
-	EventUnknown           = "browser.unknown_event"
+	// EventProfileFreed: the browser of a start without an answer may still turn up, and the profile was given back.
+	EventProfileFreed = "browser.profile_freed"
+	EventUnknown      = "browser.unknown_event"
 )
 
 // Config wires a Service.
@@ -83,6 +87,8 @@ type Config struct {
 	Audit core.AuditLog
 	Clock core.Clock
 	Log   *slog.Logger
+	// Providers are the adapters, by the connector of the connection that holds the provider's key.
+	Providers map[string]Provider
 	// Host is the browser host at the other end of a connection, from its certificate and never from what it says. Without
 	// it no host is let in.
 	Host func(ctx context.Context) (string, error)
@@ -94,6 +100,8 @@ type Service struct {
 
 	mu    sync.Mutex
 	lines map[string]*line // by host
+
+	starts sync.WaitGroup // the browsers that this process is starting
 }
 
 var _ core.InternalOp = (*Service)(nil)

@@ -432,6 +432,9 @@ func (s *Service) Sweep(ctx context.Context) error {
 			switch {
 			case p.cur == nil:
 			case p.row.LeaseEnd != nil && !p.now.Before(*p.row.LeaseEnd):
+				if p.atProvider() {
+					return p.end(p.cur, "time_up") // a provider's browser doesn't stop because kelso's time is over
+				}
 				return p.finish("lease_ended")
 			case p.waited(p.cur):
 				return p.end(p.cur, "waited_too_long") // its turn, but the host never answered

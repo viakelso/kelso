@@ -222,18 +222,32 @@ type Querier interface {
 	BrowserHostGet(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
 	BrowserHostLock(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
 	BrowserHostSetEvents(ctx context.Context, eventsStored int64, workspaceID string, iD string) error
-	// The profile's connection and its host's status.
+	// The profile's connection, and the status of its browser host or provider.
 	BrowserProfileConnection(ctx context.Context, workspaceID string, ref string) ([]BrowserProfileConnectionRow, error)
 	BrowserProfileGet(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
 	BrowserProfileInsert(ctx context.Context, workspaceID string, connectionID string, hosts []string, maxFileBytes int64) error
+	BrowserProfileInsertAtProvider(ctx context.Context, arg BrowserProfileInsertAtProviderParams) error
 	// Browser sessions (gateway/internal/browsers; docs/design/38-browser-sessions.md). Whoever changes a profile's session or
 	// wanted state holds the lock of BrowserProfileLock, so everything about one profile happens one after the other.
 	BrowserProfileLock(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
+	// Lets the provider's profile be connected again, unless a browser may still be able to write it.
+	BrowserProfileRelease(ctx context.Context, now time.Time, workspaceID string, connectionID string) error
 	// The wanted state with its number, the session that has the profile and its lease, in one step.
 	BrowserProfileSet(ctx context.Context, arg BrowserProfileSetParams) error
 	// Profiles whose lease has run out, or with a session that has waited too long.
 	BrowserProfilesDue(ctx context.Context, workspaceID string, now time.Time, queuedBefore time.Time) ([]string, error)
 	BrowserProfilesOfHost(ctx context.Context, workspaceID string, hostID string) ([]string, error)
+	// Profiles whose turn it is for a session that no browser has been asked for, or for which nothing was started.
+	BrowserProfilesToStart(ctx context.Context, workspaceID string, since time.Time) ([]string, error)
+	BrowserRunConnection(ctx context.Context, workspaceID string, iD string) ([]*string, error)
+	// The browser that has a profile, or may have it.
+	BrowserRunHolding(ctx context.Context, workspaceID string, connectionID string) ([]BrowserRun, error)
+	// Browsers at a provider (browser_runs). Whoever changes one that has a profile holds the profile's lock first.
+	BrowserRunInsert(ctx context.Context, arg BrowserRunInsertParams) error
+	BrowserRunLock(ctx context.Context, workspaceID string, iD string) ([]BrowserRun, error)
+	BrowserRunSet(ctx context.Context, arg BrowserRunSetParams) error
+	// Takes what is due, for as long as this gateway may work on it. If it stops, the next one takes it after that.
+	BrowserRunsClaim(ctx context.Context, until time.Time, workspaceID string, now time.Time, most int32) ([]BrowserRun, error)
 	// The approval that a session waits for.
 	BrowserSessionAsked(ctx context.Context, approvalID string, workspaceID string, iD string) error
 	// The reason it was ending for stays.
@@ -252,6 +266,8 @@ type Querier interface {
 	BrowserSessionsQueued(ctx context.Context, workspaceID string, connectionID string) ([]BrowserSession, error)
 	// How many in the queue are of the person who is at the root of a token family, with any of their agents.
 	BrowserSessionsQueuedBy(ctx context.Context, workspaceID string, connectionID string, familyID string) (int64, error)
+	// What an unclear start does to the profile: its own choice, else the workspace's.
+	BrowserUnclearStart(ctx context.Context, workspaceID string, connectionID string) (string, error)
 	// Adds a grant before its request leaves. No row: the call was taken for lost, or its gateway's lease is over.
 	CallStartAppend(ctx context.Context, nextGrant []byte, workspaceID string, iD string, executor string) (int64, error)
 	// The first statement of the transaction that records the call's end: who deletes the row owns the end.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"regexp"
 	"slices"
@@ -33,13 +34,19 @@ const (
 // Profile is a browser profile to make.
 type Profile struct {
 	Label string
-	Host  string // the browser host it lives on
+	Host  string // the browser host it lives on, or
+	// Provider is the connection of the provider that has it (id or label), and External its id there. Every public site can be
+	// reached from it.
+	Provider, External string
 	// Personal makes it the maker's own. Otherwise it is shared, which takes an owner or admin.
 	Personal bool
 	// Hosts it may reach: "example.com", "*.example.com" or "example.com:8443".
 	Hosts        []string
 	MaxFileBytes int64
 }
+
+// externalRe is what an id at a provider may look like. It goes into addresses.
+var externalRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 var hostRe = regexp.MustCompile(`^(\*\.)?[a-z0-9]([a-z0-9-]{0,62})(\.[a-z0-9]([a-z0-9-]{0,62}))+(:[1-9][0-9]{0,4})?$`)
 
@@ -55,7 +62,11 @@ func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profil
 		return "", kelso.New(problem.PolicyDenied, "a shared browser profile takes an owner or admin")
 	case !brokerlocal.ValidLabel(in.Label) || ids.Check(ids.PrefixConnection, in.Label) == nil:
 		return "", kelso.New(problem.InvalidInput, "label")
-	case len(in.Hosts) == 0 || len(in.Hosts) > maxHosts || slices.ContainsFunc(in.Hosts, func(h string) bool { return !hostRe.MatchString(h) }):
+	case (in.Host == "") == (in.Provider == ""):
+		return "", kelso.New(problem.InvalidInput, "a browser host or a provider")
+	case in.Provider != "" && (!externalRe.MatchString(in.External) || len(in.Hosts) > 0 || in.MaxFileBytes != 0):
+		return "", kelso.New(problem.InvalidInput, "a provider's profile has an id there, and no hosts or max_file_bytes")
+	case in.Provider == "" && (len(in.Hosts) == 0 || len(in.Hosts) > maxHosts || slices.ContainsFunc(in.Hosts, func(h string) bool { return !hostRe.MatchString(h) })):
 		return "", kelso.New(problem.InvalidInput, "hosts")
 	case in.MaxFileBytes < 0:
 		return "", kelso.New(problem.InvalidInput, "max_file_bytes")
@@ -65,14 +76,24 @@ func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profil
 		ref.Scope, ref.Owner = "personal", core.UserID(p.ID)
 	}
 	wsp := string(s.cfg.Workspace)
+	var provider store.Connection
+	var account string
+	if in.Provider != "" {
+		var err error
+		if provider, account, err = s.providerFor(ctx, p, in); err != nil {
+			return "", err
+		}
+	}
 	// Pending until its policy is there, so that nobody opens it before.
 	if err := s.tx(ctx, func(q *store.Queries) error {
-		hosts, err := q.BrowserHostGet(ctx, wsp, in.Host)
-		if err != nil {
-			return err
-		}
-		if len(hosts) != 1 || hosts[0].Status != "active" {
-			return notFound("browser host")
+		if in.Host != "" {
+			hosts, err := q.BrowserHostGet(ctx, wsp, in.Host)
+			if err != nil {
+				return err
+			}
+			if len(hosts) != 1 || hosts[0].Status != "active" {
+				return notFound("browser host")
+			}
 		}
 		taken, err := q.ConnectionGet(ctx, wsp, in.Label)
 		if err != nil {
@@ -86,18 +107,37 @@ func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profil
 			return kelso.New(problem.Conflict, "the label is or was another connection's; choose another")
 		}
 		if _, err := q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: wsp, ID: string(ref.ID), Label: in.Label,
-			Connector: core.ConnectorBrowser, ConnectorMajor: 1, Scope: ref.Scope, OwnerUserID: optional(string(ref.Owner)), BrowserHostID: &in.Host,
+			Connector: core.ConnectorBrowser, ConnectorMajor: 1, Scope: ref.Scope, OwnerUserID: optional(string(ref.Owner)), BrowserHostID: optional(in.Host), BrowserProviderID: optional(provider.ID),
 			Config: json.RawMessage(`{}`), Status: "pending", Health: "unknown", Origin: "tunnel", Now: s.now()}); err != nil {
 			return err
 		}
-		return q.BrowserProfileInsert(ctx, wsp, string(ref.ID), in.Hosts, in.MaxFileBytes)
+		if in.Provider != "" { // it was asked outside this transaction; the insert has locked its row
+			now, err := q.ConnectionGet(ctx, wsp, provider.ID)
+			if err != nil {
+				return err
+			}
+			if len(now) != 1 || now[0].Status != "active" {
+				return notFound("browser provider")
+			}
+		}
+		if in.Host != "" {
+			return q.BrowserProfileInsert(ctx, wsp, string(ref.ID), in.Hosts, in.MaxFileBytes)
+		}
+		err = q.BrowserProfileInsertAtProvider(ctx, store.BrowserProfileInsertAtProviderParams{WorkspaceID: wsp, ConnectionID: string(ref.ID),
+			Provider: provider.Connector, ProviderAccount: account, ProviderProfile: in.External})
+		if store.IsUniqueViolation(err) {
+			return kelso.New(problem.Conflict, "the provider's profile is or was connected already")
+		}
+		return err
 	}); err != nil {
 		return "", err
 	}
 	if _, err := s.cfg.Policies.EnsureConnection(ctx, s.cfg.Workspace, ref, "", nil, p.ID); err != nil {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		_ = s.tx(ctx, func(q *store.Queries) error { return q.ConnectionAbandon(ctx, s.now(), wsp, string(ref.ID)) })
+		_ = s.tx(ctx, func(q *store.Queries) error {
+			return errors.Join(q.BrowserProfileRelease(ctx, s.now(), wsp, string(ref.ID)), q.ConnectionAbandon(ctx, s.now(), wsp, string(ref.ID)))
+		})
 		return "", err
 	}
 	return ref.ID, s.tx(ctx, func(q *store.Queries) error {
@@ -105,8 +145,37 @@ func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profil
 			return err
 		}
 		return s.audit(ctx, q, core.AuditAdmin, EventProfileCreated, map[string]any{"connection": string(ref.ID), "label": in.Label,
-			"scope": ref.Scope, "host": in.Host, "hosts": in.Hosts, "actor": string(p.ID)})
+			"scope": ref.Scope, "host": in.Host, "provider": provider.ID, "hosts": in.Hosts, "actor": string(p.ID)})
 	})
+}
+
+// providerFor finds the provider of a new profile and asks it for the account that its key opens. Its key opens every profile
+// there, so only who decides about the provider connects one.
+func (s *Service) providerFor(ctx context.Context, p core.Principal, in Profile) (con store.Connection, account string, err error) {
+	if err := s.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.ConnectionGet(ctx, string(s.cfg.Workspace), in.Provider)
+		if err == nil && len(rows) == 1 {
+			con = rows[0]
+		}
+		return err
+	}); err != nil {
+		return con, "", err
+	}
+	at := s.cfg.Providers[con.Connector]
+	switch {
+	case con.Status != "active" || at == nil || con.OwnerUserID != nil && *con.OwnerUserID != string(p.ID):
+		return con, "", notFound("browser provider")
+	case !manages(p, con):
+		return con, "", kelso.New(problem.PolicyDenied, "only an owner or admin connects a profile of a shared provider")
+	case con.OwnerUserID != nil && !in.Personal:
+		return con, "", kelso.New(problem.InvalidInput, "your own provider has only profiles of your own")
+	}
+	call, cancel := context.WithTimeout(ctx, callTime)
+	defer cancel()
+	if account, err = at.Account(call, s.cfg.Workspace, core.ConnectionID(con.ID), in.External); err != nil {
+		return con, "", asKelso(err)
+	}
+	return con, account, nil
 }
 
 func (s *Service) here(p core.Principal) error {
@@ -177,26 +246,12 @@ func (s *Service) Request(ctx context.Context, p core.Principal, r OpenRequest) 
 	if err := r.check(); err != nil {
 		return Opened{}, err
 	}
-	var row store.BrowserProfileConnectionRow
-	if err := s.tx(ctx, func(q *store.Queries) error {
-		rows, err := q.BrowserProfileConnection(ctx, string(s.cfg.Workspace), r.Profile)
-		if err == nil && len(rows) != 1 {
-			return notFound("browser profile")
-		}
-		if err == nil {
-			row = rows[0]
-		}
-		return err
-	}); err != nil {
+	row, err := s.profileFor(ctx, p, r.Profile)
+	if err != nil {
 		return Opened{}, err
 	}
 	con := row.Connection
-	if ok, err := s.cfg.Members.Visible(ctx, p, core.ConnectionID(con.ID)); err != nil {
-		return Opened{}, asKelso(err)
-	} else if !ok || con.Status == "removed" {
-		return Opened{}, notFound("browser profile")
-	}
-	if con.Status != "active" || row.HostStatus != "active" {
+	if con.Status != "active" || row.HolderStatus != "active" {
 		return Opened{}, kelso.New(problem.Conflict, "the browser profile is off")
 	}
 	b := store.BrowserSession{WorkspaceID: string(s.cfg.Workspace), ID: ids.New(ids.PrefixBrowserSession), ConnectionID: con.ID,
@@ -250,6 +305,28 @@ func (s *Service) Request(ctx context.Context, p core.Principal, r OpenRequest) 
 	default:
 		return Opened{}, core.Denial(dec)
 	}
+}
+
+// profileFor looks up a profile by id or label. One that p can't see doesn't exist.
+func (s *Service) profileFor(ctx context.Context, p core.Principal, ref string) (row store.BrowserProfileConnectionRow, err error) {
+	if err := s.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.BrowserProfileConnection(ctx, string(s.cfg.Workspace), ref)
+		if err == nil && len(rows) != 1 {
+			return notFound("browser profile")
+		}
+		if err == nil {
+			row = rows[0]
+		}
+		return err
+	}); err != nil {
+		return row, err
+	}
+	if ok, err := s.cfg.Members.Visible(ctx, p, core.ConnectionID(row.Connection.ID)); err != nil {
+		return row, asKelso(err)
+	} else if !ok || row.Connection.Status == "removed" {
+		return row, notFound("browser profile")
+	}
+	return row, nil
 }
 
 // hold asks a person: never a reviewer agent, never the one who asks, and never in a batch.

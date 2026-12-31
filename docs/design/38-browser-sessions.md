@@ -513,8 +513,8 @@ The gateway's part was written for an own browser host. This changes when the fi
 | Whose turn it is, checking access again, ending | stays, but talks to an adapter instead of a host |
 | **A lease that has run out frees the profile** | must go. It was right for a host that stops its browsers by itself. Here it only starts the ending |
 | **A profile must name a browser host and can't name a broker** | gone. It has a host or a provider's connection |
-| `browser_sessions` | stays. The stored attempts, the provider's id for the session, on whose authority it ends and the ending are in a table of their own, `browser_runs`. It exists, and nothing writes it yet |
-| `browser_profiles` | has the provider's project and profile id, unique together, and "every public site". Nothing writes them yet |
+| `browser_sessions` | stays. The stored attempts, the provider's id for the session, on whose authority it ends and the ending are in a table of their own, `browser_runs`. Nothing calls the code that writes it yet |
+| `browser_profiles` | has the provider's project and profile id, unique together, and "every public site". No provider has an adapter yet, so nobody can connect one |
 | Making a profile writes "ask" for it | gone. Without a choice of its own a profile follows the workspace: opening asks, unless all four permissions and "Send as you" are allowed. The explanation of "Full access" names browsers once a profile can be connected |
 | One workspace for the whole service | stays in the first version |
 | `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | stays and [rests](38-browser-host.md) |
