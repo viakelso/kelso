@@ -15,6 +15,7 @@ import (
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+	"google.golang.org/protobuf/proto"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/store"
@@ -376,6 +377,16 @@ func (r *rig) entry(workspace string) Entry {
 	return e
 }
 
+// registered is the enrolment in the register of a running pool.
+func registered(t *testing.T, p *Pool, workspace string) Entry {
+	t.Helper()
+	e, _, err := p.c.Register.Get(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
 func (r *rig) remove(names ...string) {
 	r.t.Helper()
 	for _, n := range names {
@@ -538,7 +549,9 @@ func TestAnOlderRegisterDoesNotDropAStoreInUse(t *testing.T) {
 				c := r.start()
 				c.both()
 				c.refuse(ref, code)
-				if s := c.settled(workspaceA); s.State != "reserved" || !strings.Contains(s.Trouble, "pool store adopt") {
+				lost := name != "the store as it was"
+				if s := c.settled(workspaceA); s.State != "reserved" || !strings.Contains(s.Trouble, "pool store adopt") ||
+					strings.Contains(s.Trouble, "pool store reset") != lost {
 					t.Errorf("%+v, want it closed, and the host told of the way out", s)
 				}
 				if got := r.list(in); !slices.Equal(got, files) {
@@ -552,15 +565,25 @@ func TestAnOlderRegisterDoesNotDropAStoreInUse(t *testing.T) {
 				c.bind(o)
 				c.refused(brokerv1.StoreRefusal_CODE_DAMAGED)
 
-				if err := c.p.Adopt(context.Background(), workspaceA); err != nil {
-					t.Fatal(err)
-				}
-				if name != "the store as it was" {
-					c.refused(brokerv1.StoreRefusal_CODE_DAMAGED) // bound, so nothing is made anew
+				if lost {
+					if err := c.p.Adopt(context.Background(), workspaceA); !errors.Is(err, errLost) {
+						t.Fatalf("adopted without its store: %v", err)
+					}
 					if got := r.list(in); !slices.Equal(got, files) {
 						t.Errorf("files %v, want %v", got, files)
 					}
+					c.beginsAnew(o)
+					c.caughtUp(other, poolwire.List{Highest: 1})
+					if !c.opens(workspaceB) {
+						t.Error("the other workspace's credential is gone")
+					}
 					return
+				}
+				if err := c.p.Reset(context.Background(), workspaceA); !errors.Is(err, errUsed) {
+					t.Fatalf("a store that is there begins anew: %v", err)
+				}
+				if err := c.p.Adopt(context.Background(), workspaceA); err != nil {
+					t.Fatal(err)
 				}
 				if s := c.standing(); s.GetStore().GetEnrolmentId() != ref.GetEnrolmentId() || s.GetHighest() != 1 {
 					t.Fatalf("%v, want the same store", s)
@@ -575,6 +598,253 @@ func TestAnOlderRegisterDoesNotDropAStoreInUse(t *testing.T) {
 			})
 		}
 	}
+}
+
+// beginsAnew resets the store of an offer, and uses it.
+func (c *peer) beginsAnew(was *brokerv1.StoreOffer) {
+	c.t.Helper()
+	if err := c.p.Reset(context.Background(), was.GetStore().GetWorkspace()); err != nil {
+		c.t.Fatal(err)
+	}
+	o := c.offered()
+	if !proto.Equal(o.GetStore(), was.GetStore()) {
+		c.t.Fatalf("offered as %v, want %v: the gateway takes no other", o.GetStore(), was.GetStore())
+	}
+	c.bind(o)
+	if s := c.standing(); s.GetHighest() != 0 {
+		c.t.Fatalf("%v, want an empty store", s)
+	}
+	c.caughtUp(o.GetStore(), poolwire.List{Highest: 1})
+	if c.opens(o.GetStore().GetWorkspace()) {
+		c.t.Error("a credential from before")
+	}
+	if n := c.signIn(o.GetStore().GetWorkspace()); n != 2 {
+		c.t.Errorf("sign-in %d, want the one after what the gateway knows", n)
+	}
+	if e := registered(c.t, c.p, o.GetStore().GetWorkspace()); e.State != Bound {
+		c.t.Errorf("state %d, want bound", e.State)
+	} else if n := len(c.p.keys.Versions(keywrap.WorkspaceID(e.KeySpace), keywrap.PurposeCredential)); n != 1 {
+		c.t.Errorf("%d keys, want the new store's alone", n)
+	}
+	if err := c.p.Reset(context.Background(), o.GetStore().GetWorkspace()); !errors.Is(err, ErrConflict) {
+		c.t.Errorf("a store in use begins anew: %v", err)
+	}
+}
+
+// The register and the stores come from a backup that was taken between the offer and the binding. The keys are the present ones.
+func TestBeginningAStoreAnewAfterABackupWithoutIt(t *testing.T) {
+	r := newRig(t)
+	c := r.start()
+	c.enrol(workspaceA)
+	o := c.offered()
+	before := r.copied()
+	c.bind(o)
+	c.caughtUp(c.standing().GetStore(), poolwire.List{})
+	c.signIn(workspaceA)
+	c.stop()
+	before.take(r, "keyring")
+	for name, prepare := range map[string]func(*rig){
+		"with its enrolment": func(*rig) {},
+		"without its enrolment": func(r *rig) {
+			r.remove("pool.db")
+			reg, err := OpenRegister(filepath.Join(r.dir, "pool.db"), r.id.BrokerID(), true)
+			if err := errors.Join(err, reg.AllowApp(app, true), reg.Close()); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"without its note": func(r *rig) { r.remove(filepath.Join(storesDir, workspaceA, enrolmentFile)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := *before.copied()
+			r.t = t
+			prepare(&r)
+			c := r.start()
+			if name != "without its enrolment" {
+				c.bind(c.offered())
+				c.refused(brokerv1.StoreRefusal_CODE_DAMAGED)
+				if s := c.settled(workspaceA); !strings.Contains(s.Trouble, "pool store reset") {
+					t.Errorf("%+v, want the host told of the way out", s)
+				}
+			}
+			if name != "without its note" {
+				if err := c.p.Adopt(context.Background(), workspaceA); !errors.Is(err, errLost) {
+					t.Fatalf("adopted without its store: %v", err)
+				}
+			}
+			c.beginsAnew(o)
+		})
+	}
+	t.Run("without its folder", func(t *testing.T) { // nothing can go on as the same enrolment
+		r := *before.copied()
+		r.t = t
+		r.remove(storesDir)
+		c := r.start()
+		c.refused(brokerv1.StoreRefusal_CODE_DAMAGED)
+		space := keywrap.WorkspaceID(registered(t, c.p, workspaceA).KeySpace)
+		if err := c.p.Reset(context.Background(), workspaceA); err != nil {
+			t.Fatal(err)
+		}
+		c.enrol(workspaceA)
+		if again := c.offered(); again.GetStore().GetEnrolmentId() == o.GetStore().GetEnrolmentId() {
+			t.Error("the enrolment is still there")
+		}
+		if c.p.hasKeys(space) {
+			t.Error("its keys are left behind")
+		}
+	})
+	t.Run("the gateway doesn't want it", func(t *testing.T) {
+		r := *before.copied()
+		r.t = t
+		c := r.start()
+		c.bind(c.offered())
+		c.refused(brokerv1.StoreRefusal_CODE_DAMAGED)
+		space := keywrap.WorkspaceID(registered(t, c.p, workspaceA).KeySpace)
+		if err := c.p.Reset(context.Background(), workspaceA); err != nil {
+			t.Fatal(err)
+		}
+		c.refuse(c.offered().GetStore(), brokerv1.StoreRefusal_CODE_UNKNOWN)
+		if s := c.settled(workspaceA); s != (Status{}) {
+			t.Errorf("%+v, want its place free", s)
+		}
+		if c.p.hasKeys(space) {
+			t.Error("its keys are left behind")
+		}
+	})
+}
+
+// An older register names an enrolment that was dropped since, and the folder is the next one's.
+func TestAnOlderRegisterNamesADroppedEnrolment(t *testing.T) {
+	r := newRig(t)
+	c := r.start()
+	c.enrol(workspaceA)
+	first := c.offered()
+	old := r.copied()
+	c.refuse(first.GetStore(), brokerv1.StoreRefusal_CODE_UNKNOWN)
+	c.enrol(workspaceA)
+	o := c.offered()
+	offered := r.copied()
+	c.bind(o)
+	c.caughtUp(c.standing().GetStore(), poolwire.List{})
+	c.signIn(workspaceA)
+	c.stop()
+	in := filepath.Join(storesDir, workspaceA)
+
+	refused := func(t *testing.T, r *rig) *peer {
+		r.t = t
+		r.take(old, "pool.db")
+		files := r.list(in)
+		c := r.start()
+		c.refused(brokerv1.StoreRefusal_CODE_DAMAGED)
+		c.refuse(first.GetStore(), brokerv1.StoreRefusal_CODE_UNKNOWN)
+		if s := c.settled(workspaceA); s.State != "reserved" || !strings.Contains(s.Trouble, "pool store adopt") {
+			t.Errorf("%+v, want it closed, and the host told of the way out", s)
+		}
+		if got := r.list(in); !slices.Equal(got, files) {
+			t.Fatalf("files %v, want %v", got, files)
+		}
+		return c
+	}
+	t.Run("its store comes back", func(t *testing.T) {
+		r := *r.copied()
+		mustRename(&r, filepath.Join(in, storeFile), "away")
+		c := refused(t, &r)
+		mustRename(&r, "away", filepath.Join(in, storeFile))
+		if err := c.p.Adopt(context.Background(), workspaceA); err != nil {
+			t.Fatal(err)
+		}
+		if s := c.standing(); s.GetStore().GetEnrolmentId() != o.GetStore().GetEnrolmentId() || s.GetHighest() != 1 {
+			t.Fatalf("%v, want the store of the folder", s)
+		}
+		c.caughtUp(o.GetStore(), poolwire.List{Highest: 1})
+		if !c.opens(workspaceA) {
+			t.Error("the credential is gone")
+		}
+	})
+	t.Run("its store is lost", func(t *testing.T) {
+		r := *r.copied()
+		r.remove(filepath.Join(in, storeFile))
+		refused(t, &r).beginsAnew(o)
+	})
+	t.Run("it was never bound", func(t *testing.T) {
+		c := refused(t, offered.copied())
+		if err := c.p.Adopt(context.Background(), workspaceA); err != nil {
+			t.Fatal(err)
+		}
+		if again := c.offered(); !proto.Equal(again.GetStore(), o.GetStore()) {
+			t.Errorf("offered as %v, want %v", again.GetStore(), o.GetStore())
+		}
+	})
+}
+
+// The power went while a store was being made: its file isn't empty and is no store. That is one workspace's trouble, and whether
+// the file goes is for the host to say.
+func TestAHalfMadeStoreFile(t *testing.T) {
+	r := newRig(t)
+	c := r.start()
+	other := c.inUse(workspaceB)
+	c.signIn(workspaceB)
+	c.enrol(workspaceA)
+	o := c.offered()
+	c.stop()
+	path := filepath.Join(storesDir, workspaceA, storeFile)
+	db, err := bolt.Open(filepath.Join(r.dir, path), 0o600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := os.ReadFile(filepath.Join(r.dir, path))
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	half := len(fresh) / 2
+	for name, b := range map[string][]byte{
+		"cut short": fresh[:half],
+		"zeros":     append(bytes.Clone(fresh[:half]), make([]byte, half)...),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := *r.copied()
+			r.t = t
+			if err := os.WriteFile(filepath.Join(r.dir, path), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			c := r.start()
+			c.both()
+			c.bind(o)
+			c.refused(brokerv1.StoreRefusal_CODE_DAMAGED)
+			c.refuse(o.GetStore(), brokerv1.StoreRefusal_CODE_UNKNOWN)
+			if s := c.settled(workspaceA); s.State != "reserved" || !strings.Contains(s.Trouble, "pool store reset") {
+				t.Errorf("%+v, want it closed, and the host told of the way out", s)
+			}
+			if err := c.p.Adopt(context.Background(), workspaceA); !errors.Is(err, errLost) {
+				t.Errorf("adopted without a store: %v", err)
+			}
+			if got, err := os.ReadFile(filepath.Join(r.dir, path)); err != nil || !bytes.Equal(got, b) {
+				t.Errorf("the file was changed: %v", err)
+			}
+			c.caughtUp(other, poolwire.List{Highest: 1})
+			c.beginsAnew(o)
+			if !c.opens(workspaceB) {
+				t.Error("the other workspace's credential is gone")
+			}
+		})
+	}
+	t.Run("a file that can't be looked at", func(t *testing.T) {
+		r := *r.copied()
+		r.t = t
+		if err := errors.Join(os.WriteFile(filepath.Join(r.dir, path), fresh, 0o600), os.Chmod(filepath.Join(r.dir, path), 0o644)); err != nil { //nolint:gosec // G302, G703: a folder of this test alone
+			t.Fatal(err)
+		}
+		c := r.start()
+		c.both()
+		if err := c.p.Reset(context.Background(), workspaceA); !errors.Is(err, store.ErrInsecureFile) {
+			t.Errorf("%v, want ErrInsecureFile", err)
+		}
+		if err := c.p.Adopt(context.Background(), workspaceA); !errors.Is(err, store.ErrInsecureFile) {
+			t.Errorf("%v, want ErrInsecureFile", err)
+		}
+		if _, err := os.Stat(filepath.Join(r.dir, path)); err != nil {
+			t.Errorf("the file is gone, and it may be a good one: %v", err)
+		}
+	})
 }
 
 // A store that was made and never caught up holds nothing, so it still goes with its enrolment. There is nothing to adopt either.
@@ -592,6 +862,9 @@ func TestAStoreThatWasNeverUsedIsDropped(t *testing.T) {
 	c.offered()
 	if err := c.p.Adopt(context.Background(), workspaceA); !errors.Is(err, ErrConflict) {
 		t.Errorf("%v, want ErrConflict", err)
+	}
+	if err := c.p.Reset(context.Background(), workspaceA); !errors.Is(err, ErrConflict) {
+		t.Errorf("begun anew: %v, want ErrConflict", err)
 	}
 	c.refuse(o.GetStore(), brokerv1.StoreRefusal_CODE_UNKNOWN)
 	c.enrol(workspaceA)
@@ -681,8 +954,13 @@ func TestNothingIsMadeAnewForABoundStore(t *testing.T) {
 	space := keywrap.WorkspaceID(r.entry(workspaceA).KeySpace)
 	before := r.keyring().Versions(space, keywrap.PurposeCredential)
 	for name, damage := range map[string]func(*rig){
-		"no folder":                    func(r *rig) { r.remove(a) },
-		"no store":                     func(r *rig) { r.remove(filepath.Join(a, storeFile)) },
+		"no folder": func(r *rig) { r.remove(a) },
+		"no store":  func(r *rig) { r.remove(filepath.Join(a, storeFile)) },
+		"a store cut short": func(r *rig) {
+			if err := os.Truncate(filepath.Join(r.dir, a, storeFile), 2*int64(os.Getpagesize())); err != nil {
+				r.t.Fatal(err)
+			}
+		},
 		"no identity":                  func(r *rig) { r.remove(filepath.Join(a, identityFile)) },
 		"no enrolment":                 func(r *rig) { r.remove(filepath.Join(a, enrolmentFile)) },
 		"no binding":                   func(r *rig) { r.remove(filepath.Join(a, bindingFile)) },
@@ -708,7 +986,7 @@ func TestNothingIsMadeAnewForABoundStore(t *testing.T) {
 			}
 			c.enrol(workspaceA) // the gateway asking again changes nothing
 			for fr := c.next(); fr.GetRefusal().GetStore().GetWorkspace() != workspaceA; fr = c.next() {
-				if fr.GetOffer().GetStore().GetWorkspace() == workspaceA && name != "no store" && name != "another store's state" {
+				if fr.GetOffer().GetStore().GetWorkspace() == workspaceA && name != "no store" && name != "a store cut short" && name != "another store's state" {
 					t.Fatalf("%v", fr)
 				} else if fr.GetOffer() != nil {
 					break // its keys are there: only the store is lost

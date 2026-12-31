@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"syscall"
 
 	bolt "go.etcd.io/bbolt"
+	bolterrors "go.etcd.io/bbolt/errors"
 
 	"viakelso.com/kelso/pkg/aead"
 	"viakelso.com/kelso/pkg/keywrap"
@@ -86,24 +88,51 @@ func damagedRow(con, slot, why string) error {
 	return fmt.Errorf("%w: connection %q, slot %q: %s", errRow, con, slot, why)
 }
 
-// Unused reports whether the file of an enrolled store never had its first key, so that nothing was ever stored with it. A file
-// that isn't there, or is empty, wasn't used either. An error means that it can't be told. Nothing may have the store open.
-func Unused(path string) (bool, error) {
+// Contents is what Look finds in the file of an enrolled store.
+type Contents uint8
+
+const (
+	Nothing Contents = iota + 1 // there is no file, or one that a crash left before anything was in it
+	Unused                      // the store never had its first key, so nothing was ever stored with it
+	Used
+)
+
+// Look reads the file of an enrolled store that nothing has open. ErrCorrupt means that it is no whole store: one of its pages is
+// missing or isn't what it should be, which would end the process if Open met it. Any other error says nothing about the file.
+func Look(path string) (c Contents, err error) {
 	fi, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) || err == nil && fi.Size() == 0 {
-		return true, nil
+		return Nothing, nil
 	}
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	db, err := bolt.Open(path, 0o600, &bolt.Options{Timeout: tryLock, ReadOnly: true, OpenFile: openPrivate})
 	if err != nil {
-		return false, fmt.Errorf("store: open state file: %w", err)
+		var file *os.PathError
+		var system syscall.Errno
+		switch {
+		case errors.Is(err, bolterrors.ErrTimeout):
+			return 0, ErrLocked
+		case errors.Is(err, ErrInsecureFile), errors.As(err, &file), errors.As(err, &system):
+			return 0, fmt.Errorf("store: open state file: %w", err)
+		}
+		return 0, fmt.Errorf("%w: %w", ErrCorrupt, err)
 	}
-	unused := false
+	defer func() {
+		if r := recover(); r != nil { // the database's way to say that a page isn't what it should be
+			c, err = 0, fmt.Errorf("%w: %v", ErrCorrupt, r)
+		}
+		if closed := db.Close(); closed != nil {
+			c, err = 0, errors.Join(err, closed)
+		}
+	}()
 	err = db.View(func(tx *bolt.Tx) error {
+		if tx.Size() > fi.Size() { // reading a page beyond the end is a fault that nothing can recover from
+			return fmt.Errorf("%w: the file is cut short", ErrCorrupt)
+		}
 		if first, _ := tx.Cursor().First(); first == nil {
-			unused = true // a crash came before anything was written
+			c = Nothing
 			return nil
 		}
 		if err := complete(tx); err != nil {
@@ -113,12 +142,17 @@ func Unused(path string) (bool, error) {
 			return fmt.Errorf("%w: no %s", ErrCorrupt, bucketConsents)
 		}
 		t := &Tx{tx: tx}
-		if unused = t.isNew(); !unused {
+		if !t.isNew() {
+			c = Used
 			return nil
 		}
+		c = Unused
 		return t.check() // or it only looks like a new one
 	})
-	return unused && err == nil, errors.Join(err, db.Close())
+	if err != nil {
+		return 0, err
+	}
+	return c, nil
 }
 
 // complete refuses a file that lost a part which Open would otherwise make anew.

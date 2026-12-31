@@ -1217,6 +1217,11 @@ the other way round:
 - **What keeps a store closed is said in `pool status`.** The host can then put the right file back, go on without what the
   missing keys opened (`pool store accept`), remove one damaged credential (`pool store remove-credential`), or take in a
   store that an older register doesn't know, or takes for a new one (`pool store adopt`). None of these is offered to the gateway.
+- **A store that such a register takes for a new one can itself be lost,** with only its keys left, or its file can be half
+  written. Then it isn't taken in. The host puts the right file back, or gives up what it held (`pool store reset`): the same
+  enrolment gets an empty store, and the old keys are destroyed when that store makes its own. No file goes without this command.
+- **A damaged file is one store's trouble.** The pool looks at a store's file before it opens it, because a missing page would
+  end the process and with it every store.
 - **An enrolment that the gateway doesn't want is dropped only if its store was never used.** The register alone can't tell, because
   it may be older than the store. So the pool looks at the store's file and its keys first. A store that was used, or that can't be
   read, stays closed with everything it has until the host decides.
