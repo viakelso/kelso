@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"reflect"
 	"slices"
@@ -34,12 +35,31 @@ type keeps struct {
 	pends       []string // item: fields
 	retracted   []string // items
 	onTentative func()
+	// closed is a workspace that is being deleted: the database then takes only an item of a call, or under a key, it has.
+	closed bool
 }
 
 func (k *keeps) Keep(_ context.Context, _ *store.Queries, it store.KeptPutParams) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	known := !k.closed
+	for key, old := range k.items {
+		known = known || old.CallID == it.CallID || key == it.Op+"/"+it.Item
+	}
+	if !known {
+		return errors.New("the workspace is being deleted")
+	}
 	k.items[it.Op+"/"+it.Item] = it
+	return nil
+}
+
+func (k *keeps) Renewed(_ context.Context, _ *store.Queries, _ core.WorkspaceID, _ core.ConnectionID, op, item string, call core.CallID) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if it, ok := k.items[op+"/"+item]; ok {
+		it.CallID = string(call)
+		k.items[op+"/"+item] = it
+	}
 	return nil
 }
 
@@ -163,7 +183,8 @@ func TestKeptDrafts(t *testing.T) {
 	general := cfakes.SlackGeneral
 	// The tentative record commits before Slack is asked: nothing is scheduled yet when it does.
 	scheduledAt := -1
-	kept.onTentative = func() { scheduledAt = len(env.Slack.Scheduled()) }
+	// The workspace's deletion begins right after: what Slack answers then is still recorded, or nobody would end the draft.
+	kept.onTentative = func() { scheduledAt, kept.closed = len(env.Slack.Scheduled()), true }
 	before := len(env.Slack.Scheduled())
 	resp, err := call("slack.draft.create", map[string]any{"channel": general, "text": "Draft one", "thread_ts": "1768469400.000100"})
 	if err != nil || resp.Status != pipeline.StatusOK {
@@ -257,6 +278,8 @@ func TestKeptDrafts(t *testing.T) {
 		e.Fields["chain"].(map[string]any)["leaf"] != "svc_kelsokeeperaaaaaaaaaaaaaa" {
 		t.Fatalf("audit %+v", e)
 	}
+
+	kept.closed, kept.onTentative = false, nil // the renewal, too, was recorded while the workspace was being deleted
 
 	// The old record again, with the pending post time (as when the renewal's audit failed after the copy was
 	// made): the renewal adopts the copy, makes no other, and keeps it.

@@ -80,12 +80,13 @@ func oauthFault(err error) bool {
 // asks.
 //
 // A renewal of an item kelso keeps (core.IsRenewal) goes on while the workspace rests (core.Standing.CheckRenewal), whoever
-// asked for the item.
+// asked for the item. The ending of one (core.IsEnding) goes on while the workspace is being deleted (core.Standing.CheckEnding).
 func (s *Service) MaySign(ctx context.Context, p core.Principal) error {
 	st := s.standing(ctx, p.Workspace)
 	renewal := core.IsRenewal(ctx)
+	keeps := renewal || core.IsEnding(ctx) && st.Deleting // kelso's own duty, whatever became of the caller or the number of stops
 	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		if !renewal && p.Family != "" && (st.App != "" || st.Refusal != nil) {
+		if !keeps && p.Family != "" && (st.App != "" || st.Refusal != nil) {
 			_, err := s.loadLineage(ctx, q, p.Workspace, string(p.Family), st)
 			return err
 		}
@@ -95,9 +96,12 @@ func (s *Service) MaySign(ctx context.Context, p core.Principal) error {
 		}
 		side := core.ManagedSide{App: core.AppID(r.Manager), History: r.History, NoToken: true}
 		var refusal *kelso.Error
-		if renewal {
+		switch {
+		case renewal:
 			refusal = st.CheckRenewal(side)
-		} else {
+		case keeps:
+			refusal = st.CheckEnding(side)
+		default:
 			_, refusal = st.Check(side)
 		}
 		if refusal != nil {
@@ -108,7 +112,7 @@ func (s *Service) MaySign(ctx context.Context, p core.Principal) error {
 	if err != nil {
 		return st.Fault(asKelso(err), true)
 	}
-	if !renewal && p.ManagedEpoch != st.Epoch {
+	if !keeps && p.ManagedEpoch != st.Epoch {
 		return kelso.New(problem.Conflict, core.StoppedSince)
 	}
 	return nil

@@ -12,6 +12,11 @@ SET input = EXCLUDED.input, renew_at = EXCLUDED.renew_at, next_try = EXCLUDED.ne
     call_id = EXCLUDED.call_id,
     attempts = 0, last_error = NULL, notified_at = NULL, ending_since = NULL, left_code = NULL, told = '{}';
 
+-- name: KeptRenewed :exec
+-- The call that renewed an item. Then a closed workspace takes the item the call made, whose id is new (kelso_fence_kept).
+UPDATE kept_items SET call_id = @call_id
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND op = @op AND item = @item;
+
 -- name: KeptPend :execrows
 -- Fields a renewal pends on the item it renews before it asks the service (kit.Tentative): merged into its input,
 -- so the next renewal finds what this one made if its answer is lost; only while the input is still the one the

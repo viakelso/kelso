@@ -823,6 +823,8 @@ type Querier interface {
 	// is personal and its owner is active, else the workspace's active owners and admins. Somebody who has left can do
 	// nothing about it, so they are never the answer.
 	KeptRecipients(ctx context.Context, workspaceID string, root string, connectionID string) ([]string, error)
+	// The call that renewed an item. Then a closed workspace takes the item the call made, whose id is new (kelso_fence_kept).
+	KeptRenewed(ctx context.Context, arg KeptRenewedParams) error
 	// Some of the people who are to hear of a given-up item could not be told: again at next_try, without those in told.
 	KeptTold(ctx context.Context, arg KeptToldParams) error
 	// How many items of a connection the service holds, and when the first of them acts by itself.

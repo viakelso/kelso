@@ -150,6 +150,7 @@ error counts as no.
 | goes on, as cleaning up | removing what has ended, pausing watches, taking sources back from their brokers, telling brokers which connections to disable, signing out devices without a live sign-in |
 | goes on, because it uses nothing | the audit log with its checkpoints, the care of the keys (rotation, moving data to a new key), and working out and reporting the state of connections |
 | goes on, as the one exception | renewing a scheduled draft that kelso keeps |
+| goes on once the workspace is being deleted | deleting kept items at their service, before its credentials are destroyed |
 | rests | proposing and renewing sources, resuming watches, deleting kept items at their service, notifications |
 
 - **A scheduled draft is still moved on** ([09](09-connectors.md#items-kelso-keeps-alive)), because one that isn't posts by
@@ -165,6 +166,11 @@ error counts as no.
 - **Drafts of a removed connection** ([09](09-connectors.md#items-kelso-keeps-alive)) are deleted once the workspace may be
   used again, and its broker disables the connection after that: deleting them calls the service. Until then the gateway
   signs no grant for the connection. One that posts meanwhile is recorded, and named after resuming.
+- **Drafts of a workspace that is being deleted** are deleted at the service, whoever suspended the workspace or stopped its
+  app before: with the credentials the only way to do it goes, and each draft would post by itself. It is the one call to a
+  service in that state, beside renewing drafts while the deletion can be undone. Nobody in the workspace is told of a draft
+  that can't be deleted; the audit log and the gateway's log name it. A call that ran when the deletion began still
+  records the draft it made, so that this one is deleted too.
 - **Credentials aren't renewed.** Renewing calls the service, so it is use. After a long suspension a service may have
   ended a sign-in, and the person has to connect again.
 

@@ -132,9 +132,11 @@ type Config struct {
 	Clock    core.Clock   // default: the system clock
 	Log      *slog.Logger // optional
 	Batch    int          // items a pass takes at most; 0: DefaultBatch
-	// InUse says whether the services may be asked and people told, and the number of stops the deletions begin under. Brokers
-	// are told of stops whatever it says.
+	// InUse says whether people may be told. Brokers are told of stops whatever it says.
 	InUse core.InUse
+	// MayEnd says whether items may be ended at their services, and the number of stops that begins under. It holds longer than
+	// InUse: a workspace that is being deleted loses its credentials after it.
+	MayEnd core.InUse
 	// MayKeep says whether items are renewed. It holds longer than InUse: a draft that is no longer moved on posts by itself.
 	MayKeep core.MayUse
 	// Reachable, optional, says whether the broker holding a connection is there to end its items.
@@ -158,8 +160,8 @@ type Keeper struct {
 
 // New checks cfg and returns a Keeper.
 func New(cfg Config) (*Keeper, error) {
-	if cfg.Items == nil || cfg.Renewer == nil || cfg.Lineage == nil || cfg.InUse == nil || cfg.MayKeep == nil {
-		return nil, errors.New("keeper: Items, Renewer, Lineage, InUse and MayKeep are required")
+	if cfg.Items == nil || cfg.Renewer == nil || cfg.Lineage == nil || cfg.InUse == nil || cfg.MayEnd == nil || cfg.MayKeep == nil {
+		return nil, errors.New("keeper: Items, Renewer, Lineage, InUse, MayEnd and MayKeep are required")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
@@ -348,6 +350,11 @@ type Store struct {
 // Keep implements pipeline.KeepStore.
 func (Store) Keep(ctx context.Context, q *store.Queries, it store.KeptPutParams) error {
 	return q.KeptPut(ctx, it)
+}
+
+// Renewed implements pipeline.KeepStore.
+func (Store) Renewed(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, con core.ConnectionID, op, item string, call core.CallID) error {
+	return q.KeptRenewed(ctx, store.KeptRenewedParams{CallID: string(call), WorkspaceID: string(wsp), ConnectionID: string(con), Op: op, Item: item})
 }
 
 // Unkeep implements pipeline.KeepStore.
