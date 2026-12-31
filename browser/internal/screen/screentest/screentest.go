@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +22,26 @@ import (
 const (
 	KeeperName     = "keeper"
 	KeeperPassword = "keeper-test-password"
+)
+
+// Trouble is what goes wrong with a request to the fake, until it is set again.
+type Trouble int
+
+const (
+	// Fine does what is asked.
+	Fine Trouble = iota
+	// Refuse does nothing and answers with an error.
+	Refuse
+	// Lose does what is asked, and then ends the connection without an answer.
+	Lose
+)
+
+// The requests that can be in trouble.
+const (
+	Create = "create" // POST /api/members
+	Remove = "remove" // DELETE /api/members/{name}
+	Reset  = "reset"  // POST /api/room/control/reset
+	Give   = "give"   // POST /api/room/control/give/{name}
 )
 
 // Event is one input event that reached the fake.
@@ -44,18 +65,25 @@ type Neko struct {
 	typed    []Event // by the session in control
 	dropped  []Event // by any other
 	asked    int     // pictures
+	held     map[uint32]bool
+	trouble  map[string]Trouble
+	hold     map[string]chan struct{}
+	waiting  map[string]int
 }
 
 // New starts a fake that ends with the test.
 func New(t *testing.T) *Neko {
 	n := &Neko{conns: make(chan net.Conn), closed: make(chan struct{}), accounts: map[string]string{KeeperName: KeeperPassword},
-		tokens: map[string]string{}, sockets: map[string]*websocket.Conn{}, picture: []byte("picture 0")}
+		tokens: map[string]string{}, sockets: map[string]*websocket.Conn{}, picture: []byte("picture 0"), held: map[uint32]bool{},
+		trouble: map[string]Trouble{}, hold: map[string]chan struct{}{}, waiting: map[string]int{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/login", n.login)
-	mux.HandleFunc("POST /api/members", n.keeper(n.create))
-	mux.HandleFunc("DELETE /api/members/{name}", n.keeper(n.remove))
-	mux.HandleFunc("POST /api/room/control/give/{name}", n.keeper(n.give))
-	mux.HandleFunc("POST /api/room/control/reset", n.keeper(func(http.ResponseWriter, *http.Request) { n.host = "" }))
+	mux.HandleFunc("POST /api/members", n.troubled(Create, n.keeper(n.create)))
+	mux.HandleFunc("DELETE /api/members/{name}", n.troubled(Remove, n.keeper(n.remove)))
+	mux.HandleFunc("POST /api/room/control/give/{name}", n.troubled(Give, n.keeper(n.give)))
+	mux.HandleFunc("POST /api/room/control/reset", n.troubled(Reset, n.keeper(func(http.ResponseWriter, *http.Request) {
+		n.host, n.held = "", map[uint32]bool{}
+	})))
 	mux.HandleFunc("GET /api/room/screen/cast.jpg", n.cast)
 	mux.HandleFunc("GET /api/ws", n.ws)
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
@@ -82,6 +110,80 @@ func (n *Neko) Dial(ctx context.Context) (net.Conn, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// Trouble sets what goes wrong with one of the requests, from now on.
+func (n *Neko) Trouble(request string, t Trouble) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.trouble[request] = t
+}
+
+// Hold makes one of the requests wait until release, which a test calls once.
+func (n *Neko) Hold(request string) (release func()) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	c := make(chan struct{})
+	n.hold[request] = c
+	return func() {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		delete(n.hold, request)
+		close(c)
+	}
+}
+
+// Waiting reports whether a request waits in Hold.
+func (n *Neko) Waiting(request string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.waiting[request] > 0
+}
+
+func (n *Neko) troubled(request string, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		n.mu.Lock()
+		t, hold := n.trouble[request], n.hold[request]
+		if hold != nil {
+			n.waiting[request]++
+		}
+		n.mu.Unlock()
+		if hold != nil {
+			select {
+			case <-hold:
+			case <-r.Context().Done():
+			}
+			n.mu.Lock()
+			n.waiting[request]--
+			n.mu.Unlock()
+			if r.Context().Err() != nil {
+				return
+			}
+		}
+		switch t {
+		case Refuse:
+			http.Error(w, "trouble", http.StatusInternalServerError)
+		case Lose:
+			h(httptest.NewRecorder(), r)
+			if c, _, err := http.NewResponseController(w).Hijack(); err == nil {
+				_ = c.Close()
+			}
+		default:
+			h(w, r)
+		}
+	}
+}
+
+// Held are the keys that are down, until a key goes up or control is reset.
+func (n *Neko) Held() []uint32 {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var keys []uint32
+	for k := range n.held {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 // SetPicture sets what the screencast shows.
@@ -258,6 +360,14 @@ func (n *Neko) ws(w http.ResponseWriter, r *http.Request) {
 		ev := Event{Viewer: who, Event: e.Event, Payload: e.Payload}
 		if who == n.host {
 			n.typed = append(n.typed, ev)
+			var k struct{ Keysym uint32 }
+			_ = json.Unmarshal(e.Payload, &k)
+			switch e.Event {
+			case "control/keydown":
+				n.held[k.Keysym] = true
+			case "control/keyup":
+				delete(n.held, k.Keysym)
+			}
 		} else {
 			n.dropped = append(n.dropped, ev)
 		}

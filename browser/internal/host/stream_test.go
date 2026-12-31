@@ -116,6 +116,7 @@ func connected(t *testing.T, set ...func(*machine)) (*browserhost.FakeGateway, *
 	m.neko = screentest.New(t)
 	url, client := g.Address()
 	r := &real{m: m, client: browserhostv1connect.NewLinkClient(client, url)}
+	m.real = r
 	r.boot()
 	t.Cleanup(func() { r.hang(); m.crash(r.h) })
 	return g, m

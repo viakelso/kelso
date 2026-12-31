@@ -28,6 +28,11 @@ const (
 	MaxRate = 10
 	// giveUp is how long the gateway waits for the answer to an Open.
 	giveUp = 15 * time.Second
+	// tidyEvery is how often what Neko didn't do is asked again.
+	tidyEvery = 5 * time.Second
+	// maxStale is how many accounts of uncertain making may wait for their removal. Until there are fewer, no account is
+	// made.
+	maxStale = 8
 )
 
 // viewer is one person who watches a profile's browser in one session (38 Viewers). It never comes back once it has
@@ -44,7 +49,7 @@ type viewer struct {
 	waits     *waiting   // an Open that waits for its first lease
 	stream    *stream    // its stream now; nil: none
 
-	neko *screen.Viewer // its account at Neko, once it has had a stream. The run's neko.mu guards it
+	neko *screen.Viewer // its account at Neko, once one was made for a stream. The run's view.mu guards it
 }
 
 // waiting is an Open that waits for a viewer's first lease.
@@ -58,7 +63,8 @@ type waiting struct {
 type view struct {
 	mu     sync.Mutex
 	keeper *screen.Keeper
-	given  string // the viewer that has Neko's control; "": nobody
+	holder *viewer          // the viewer that Neko may have given control to; nil: nobody
+	stale  []*screen.Viewer // accounts that may be there without a viewer, to be removed
 }
 
 // openView answers an Open of a picture: a stream once the viewer has a lease, or a refusal. The caller holds h.mu, and
@@ -66,6 +72,9 @@ type view struct {
 func (h *Host) openView(c *conn, o *v1.Open, p *profile, r *run) v1.Closed_Reason {
 	id, number := o.GetViewerId(), o.GetProfile().GetNumber()
 	v := h.viewers[id]
+	if v != nil {
+		h.expire(v)
+	}
 	switch {
 	case id == "":
 		return v1.Closed_REASON_FAULT
@@ -109,6 +118,21 @@ func (h *Host) openView(c *conn, o *v1.Open, p *profile, r *run) v1.Closed_Reaso
 	v.waits = &waiting{c: c, o: o, at: now}
 	h.askViewer(v)
 	return 0
+}
+
+// expire ends a viewer whose lease is over, before anything else could give it time. The caller holds h.mu.
+func (h *Host) expire(v *viewer) {
+	if !v.ended && v.until > 0 && h.cfg.Now() >= v.until {
+		h.endViewer(v, v1.Closed_REASON_VIEWER)
+	}
+}
+
+// leased reports whether a viewer still has its lease, and ends it otherwise.
+func (h *Host) leased(v *viewer) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.expire(v)
+	return !v.ended
 }
 
 // outdated refuses the Opens of a profile's viewers that wait at a number below this one. The caller holds h.mu.
@@ -183,7 +207,7 @@ func (h *Host) show(c *conn, o *v1.Open, p *profile, r *run, v *viewer) {
 			v.stream = nil
 		}
 		h.mu.Unlock()
-		h.settleView(r, b)
+		_ = h.settleView(r, b)
 	})
 }
 
@@ -214,6 +238,9 @@ func (h *Host) viewerRenewed(a *v1.RenewResult) bool {
 		v.questions = slices.Delete(v.questions, i, i+1)
 		if h.conn != nil {
 			h.conn.waits = false
+		}
+		if h.expire(v); v.ended { // an answer doesn't bring it back, also before the tick has seen its end
+			return true
 		}
 		if q.over(now, h.lease()) || h.profiles[v.profile].want.GetNumber() != v.number { // it counts only while the profile is at it
 			return true
@@ -261,7 +288,7 @@ func (h *Host) endViewer(v *viewer, why v1.Closed_Reason) {
 	p := h.profiles[v.profile]
 	if r := p.run; r != nil && r.session == v.session && r.browser != nil && !r.over {
 		b := r.browser
-		h.work.Go(func() { h.settleView(r, b) })
+		h.work.Go(func() { _ = h.settleView(r, b) })
 	}
 }
 
@@ -280,7 +307,8 @@ func (h *Host) tickViewers(now time.Duration) {
 	for id, v := range h.viewers {
 		r := h.profiles[v.profile].run
 		if v.ended {
-			// Forgotten once its session's browser is gone, and Neko with it. The gateway makes a new id for every viewer.
+			// Forgotten once its session's browser is gone, and Neko with it. The gateway never uses a viewer's id again
+			// (38 Streams), which also holds after a restart of the worker.
 			if r == nil || r.session != v.session {
 				delete(h.viewers, id)
 			}
@@ -301,14 +329,16 @@ func (h *Host) tickViewers(now time.Duration) {
 }
 
 // settleView brings Neko to what the gateway wants: control for the viewer that has it at the present number and a
-// stream for it, for nobody otherwise; and no account for a viewer that has ended.
-func (h *Host) settleView(r *run, b backend.Browser) {
+// stream for it, for nobody otherwise; and no account for a viewer that has ended. Control moves only through Neko's
+// reset, which lets go of held keys; if Neko doesn't reset, the account that may have control is removed. It returns an
+// error while Neko may give control to somebody the gateway doesn't. What isn't done is tried again on a tick.
+func (h *Host) settleView(r *run, b backend.Browser) error {
 	r.view.mu.Lock()
 	defer r.view.mu.Unlock()
 	h.mu.Lock()
 	if r.over || h.profiles[r.profile].run != r { // Neko ends with the browser
 		h.mu.Unlock()
-		return
+		return nil
 	}
 	var gone []*viewer
 	var give *viewer
@@ -321,45 +351,101 @@ func (h *Host) settleView(r *run, b backend.Browser) {
 			give = v
 		}
 	}
+	h.control(r, give) // before it is given: a hand-over waits for Neko from now on
+	r.untidy, r.tidied = true, h.cfg.Now()
 	h.mu.Unlock()
+	tidy, ok := false, true
+	defer func() {
+		h.mu.Lock()
+		h.control(r, nil)
+		r.untidy = !tidy
+		h.mu.Unlock()
+	}()
 	ctx, cancel := context.WithTimeout(h.ctx, 10*time.Second)
 	defer cancel()
 	k, err := h.keeper(ctx, r, b)
 	if err != nil {
-		return
+		return err
 	}
-	switch {
-	case give != nil && r.view.given != give.neko.Name():
+	if hv := r.view.holder; hv != nil && hv != give {
+		if err := k.Reset(ctx); err != nil {
+			h.cfg.Log.Warn("Neko doesn't take control back, so the account that has it is removed", "error", err)
+			if err := h.remove(ctx, k, r, hv); err != nil {
+				return err
+			}
+		}
+		r.view.holder = nil
+		h.mu.Lock()
+		h.control(r, give)
+		h.mu.Unlock()
+	}
+	if give != nil && r.view.holder != give {
+		r.view.holder = give // also if the answer is lost
 		if err := k.Give(ctx, give.neko); err != nil {
 			h.cfg.Log.Warn("Neko doesn't give control", "error", err)
-			return
+			ok = false
 		}
-		r.view.given = give.neko.Name()
-	case give == nil && r.view.given != "":
-		if err := k.Reset(ctx); err != nil {
-			h.cfg.Log.Warn("Neko doesn't take control back", "error", err)
-			return
-		}
-		r.view.given = ""
 	}
 	for _, v := range gone {
-		v.neko.Close()
-		if err := k.Remove(ctx, v.neko); err != nil {
+		if err := h.remove(ctx, k, r, v); err != nil {
 			h.cfg.Log.Warn("Neko doesn't remove a viewer", "error", err)
-			continue
+			ok = false
 		}
-		if r.view.given == v.neko.Name() {
-			r.view.given = ""
-		}
-		v.neko = nil
 	}
+	stale := r.view.stale[:0]
+	for _, a := range r.view.stale {
+		if err := k.Remove(ctx, a); err != nil {
+			h.cfg.Log.Warn("Neko doesn't remove a viewer", "error", err)
+			stale = append(stale, a)
+		}
+	}
+	r.view.stale = stale
+	tidy = ok && len(stale) == 0
+	return nil
+}
+
+// remove removes a viewer's account at Neko, which ends its WebSocket and control with it. The stream that used it ends.
+// The caller holds r.view.mu.
+func (h *Host) remove(ctx context.Context, k *screen.Keeper, r *run, v *viewer) error {
+	v.neko.Close()
+	if err := k.Remove(ctx, v.neko); err != nil {
+		return err
+	}
+	v.neko = nil
+	if r.view.holder == v {
+		r.view.holder = nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if v.stream != nil {
+		v.stream.close(v1.Closed_REASON_ENDED)
+		v.stream = nil
+	}
+	return nil
+}
+
+// control notes, for a hand-over, whom Neko may give control to: the holder, and give. The caller holds h.mu and
+// r.view.mu.
+func (h *Host) control(r *run, give *viewer) {
+	r.control = r.control[:0]
+	for _, v := range []*viewer{r.view.holder, give} {
+		if v != nil {
+			r.control = append(r.control, v.id)
+		}
+	}
+}
+
+// settled reports whether Neko can give control to nobody else than the viewer that a wanted state gives it to. The
+// caller holds h.mu.
+func (r *run) settled(w *v1.Want) bool {
+	return !slices.ContainsFunc(r.control, func(id string) bool { return id != w.GetRunning().GetViewerId() })
 }
 
 // controls reports whether a viewer may type on a stream now. The caller holds h.mu.
 func (h *Host) controls(v *viewer, st *stream) bool {
 	p := h.profiles[v.profile]
-	return !v.ended && v.stream == st && p.want.GetNumber() == st.number && p.want.GetRunning().GetViewerId() == v.id &&
-		p.want.GetRunning().GetSessionId() == v.session
+	return !v.ended && v.stream == st && h.cfg.Now() < v.until && p.want.GetNumber() == st.number &&
+		p.want.GetRunning().GetViewerId() == v.id && p.want.GetRunning().GetSessionId() == v.session
 }
 
 // keeper is the run's keeper at Neko, signed in once. The caller holds r.view.mu.
@@ -377,7 +463,8 @@ func (h *Host) keeper(ctx context.Context, r *run, b backend.Browser) (*screen.K
 	return k, nil
 }
 
-// account is a viewer's account at Neko, made on its first stream.
+// account is a viewer's account at Neko, made on its first stream. One whose making fails waits for its removal, and the
+// next stream makes another.
 func (h *Host) account(ctx context.Context, r *run, b backend.Browser, v *viewer) (*screen.Viewer, error) {
 	r.view.mu.Lock()
 	defer r.view.mu.Unlock()
@@ -390,15 +477,27 @@ func (h *Host) account(ctx context.Context, r *run, b backend.Browser, v *viewer
 	if v.neko != nil {
 		return v.neko, nil
 	}
+	if len(r.view.stale) >= maxStale {
+		return nil, errStale
+	}
 	k, err := h.keeper(ctx, r, b)
 	if err != nil {
 		return nil, err
 	}
-	if v.neko, err = k.Viewer(ctx); err != nil {
+	a := k.Account()
+	if err := k.Make(ctx, a); err != nil {
 		h.cfg.Log.Warn("Neko doesn't make a viewer", "error", err)
+		r.view.stale = append(r.view.stale, a)
+		h.mu.Lock()
+		r.untidy = true
+		h.mu.Unlock()
+		return nil, err
 	}
-	return v.neko, err
+	v.neko = a
+	return a, nil
 }
+
+var errStale = errors.New("host: Neko has accounts to remove first")
 
 var errEnded = errors.New("host: the viewer has ended")
 
@@ -427,7 +526,7 @@ func (h *Host) picture(ctx context.Context, open carrier, st *stream, link []byt
 	if err != nil {
 		return
 	}
-	h.settleView(r, b)           // it may have control
+	_ = h.settleView(r, b)       // it may have control
 	if !st.fence.Cut(nv.Close) { // a send to Neko that hangs ends when the stream closes
 		return
 	}
@@ -439,7 +538,7 @@ func (h *Host) picture(ctx context.Context, open carrier, st *stream, link []byt
 	go func() {
 		end(h.input(watching, s, st, p, r, nv, &pace, &size))
 	}()
-	err = h.pictures(watching, up, nv, &pace, &size)
+	err = h.pictures(watching, up, v, nv, &pace, &size)
 	var c closed
 	switch {
 	case errors.As(context.Cause(watching), &c): // the gateway's Closed, or a frame that doesn't belong here
@@ -451,7 +550,7 @@ func (h *Host) picture(ctx context.Context, open carrier, st *stream, link []byt
 
 // pictures sends the screen at the pace that is asked for, and nothing while it doesn't change. It returns nil when ctx
 // ends.
-func (h *Host) pictures(ctx context.Context, up *sender, nv *screen.Viewer, pace *atomic.Uint32, size *atomic.Uint64) error {
+func (h *Host) pictures(ctx context.Context, up *sender, v *viewer, nv *screen.Viewer, pace *atomic.Uint32, size *atomic.Uint64) error {
 	var last []byte
 	var counter uint64
 	next := time.Now()
@@ -473,12 +572,15 @@ func (h *Host) pictures(ctx context.Context, up *sender, nv *screen.Viewer, pace
 			continue
 		}
 		cfg, err := jpeg.DecodeConfig(bytes.NewReader(jpg))
-		if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		if err != nil || !screen.Fits(cfg.Width, cfg.Height) {
 			continue
+		}
+		if !h.leased(v) {
+			return nil // its stream ends with REASON_VIEWER
 		}
 		last = jpg
 		counter++
-		size.Store(uint64(cfg.Width)<<32 | uint64(cfg.Height))
+		size.Store(uint64(cfg.Width)<<32 | uint64(cfg.Height)) //nolint:gosec // within Fits
 		if err := up.send(&v1.CarryUp{Frame: &v1.CarryUp_Picture{Picture: &v1.Picture{Jpeg: jpg,
 			Width: uint32(cfg.Width), Height: uint32(cfg.Height), Counter: counter}}}); err != nil { //nolint:gosec // a picture's size
 			return err

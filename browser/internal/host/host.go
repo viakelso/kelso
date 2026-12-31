@@ -108,6 +108,10 @@ type run struct {
 	streams            map[*stream]struct{} // a stream's id is its connection's, so two can have one id
 	cdp                int                  // CDP streams among them
 	view               view                 // its viewers at Neko
+	control            []string             // the viewers that Neko may give control to
+	untidy             bool                 // Neko isn't as wanted: settleView is to be tried again
+	tidied             time.Duration        // when settleView last began
+	tidying            bool                 // a tick's settleView is at work
 }
 
 // question is a question about a lease that waits for its answer.
@@ -269,6 +273,16 @@ func (h *Host) Tick() {
 			h.lose(p, v1.Failure_FAILURE_START)
 		case now-r.asked >= h.every(r.granted):
 			h.ask(p)
+		}
+		if r != nil && !r.over && r.browser != nil && r.untidy && !r.tidying && now-r.tidied >= tidyEvery {
+			r.tidying = true
+			b := r.browser
+			h.work.Go(func() {
+				_ = h.settleView(r, b)
+				h.mu.Lock()
+				r.tidying = false
+				h.mu.Unlock()
+			})
 		}
 	}
 	h.tickViewers(now)
@@ -496,6 +510,15 @@ func (h *Host) step(p *profile) bool {
 	case p.refused != 0: // its browser has gone in the first case
 		h.reached(p.id, p.refused, v1.Failure_FAILURE_START)
 		p.refused = 0
+	case p.owed && r != nil && r.browser != nil && !r.over && !r.settled(p.want):
+		// Neko may still give control to a viewer that loses it, with its keys held down: it is taken back first.
+		b := r.browser
+		var err error
+		wait(func() { err = h.settleView(r, b) })
+		if err != nil && p.run == r && !r.over {
+			h.cfg.Log.Error("Neko may give control to somebody who doesn't have it, so the browser ends", "error", err)
+			h.lose(p, v1.Failure_FAILURE_GONE)
+		}
 	case p.owed && (r == nil || r.browser != nil):
 		id, number, failure := p.want.GetProfileId(), p.want.GetNumber(), p.failure
 		p.owed = false

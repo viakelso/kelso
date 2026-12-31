@@ -39,13 +39,11 @@ func TestViewers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := k.Viewer(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := k.Viewer(ctx)
-	if err != nil {
-		t.Fatal(err)
+	a, b := k.Account(), k.Account()
+	for _, v := range []*Viewer{a, b} {
+		if err := k.Make(ctx, v); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if got := n.Viewers(); len(got) != 2 || a.Name() == b.Name() {
 		t.Fatalf("viewers %v, names %q and %q", got, a.Name(), b.Name())
@@ -99,6 +97,41 @@ func TestViewers(t *testing.T) {
 	}
 }
 
+// An account whose making had no answer may be there: it keeps its name, so that it can be removed. Removing one that
+// isn't there succeeds, and one that Neko doesn't remove stays to be removed.
+func TestAccountsOfUncertainMaking(t *testing.T) {
+	n := screentest.New(t)
+	ctx := t.Context()
+	k, err := Login(ctx, n.Dial, screentest.KeeperName, screentest.KeeperPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.Trouble(screentest.Create, screentest.Lose)
+	a := k.Account()
+	if err := k.Make(ctx, a); err == nil {
+		t.Fatal("a making without an answer succeeds")
+	}
+	if got := n.Viewers(); !slices.Equal(got, []string{a.Name()}) {
+		t.Fatalf("viewers %v, want the one that was made", got)
+	}
+	n.Trouble(screentest.Remove, screentest.Refuse)
+	if err := k.Remove(ctx, a); !errors.Is(err, ErrNeko) {
+		t.Fatalf("a refused removal: %v", err)
+	}
+	n.Trouble(screentest.Remove, screentest.Fine)
+	if err := k.Remove(ctx, a); err != nil || len(n.Viewers()) != 0 {
+		t.Fatalf("removal: %v, viewers %v", err, n.Viewers())
+	}
+	n.Trouble(screentest.Create, screentest.Refuse)
+	b := k.Account()
+	if err := k.Make(ctx, b); err == nil {
+		t.Fatal("a refused making succeeds")
+	}
+	if err := k.Remove(ctx, b); err != nil {
+		t.Fatalf("removing an account that isn't there: %v", err)
+	}
+}
+
 // What a viewer may do becomes Neko's events, and what Neko would take for something else doesn't pass.
 func TestEvents(t *testing.T) {
 	pointer := func(x, y, button uint32, down bool) *v1.Input {
@@ -130,6 +163,19 @@ func TestEvents(t *testing.T) {
 		}
 		if event != c.event || fields != c.fields {
 			t.Errorf("%v: %q %s, want %q %s", c.in, event, fields, c.event, c.fields)
+		}
+	}
+}
+
+// A picture is passed on only within the size of a screen, in each direction and in pixels.
+func TestFits(t *testing.T) {
+	for _, c := range []struct {
+		w, h int
+		ok   bool
+	}{{1, 1, true}, {1920, 1080, true}, {MaxSide, MaxPixels / MaxSide, true}, {0, 10, false}, {10, -1, false},
+		{MaxSide + 1, 1, false}, {1, MaxSide + 1, false}, {MaxSide, MaxSide, false}, {65535, 65535, false}} {
+		if Fits(c.w, c.h) != c.ok {
+			t.Errorf("%dx%d: %v", c.w, c.h, !c.ok)
 		}
 	}
 }

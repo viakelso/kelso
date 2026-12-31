@@ -15,6 +15,7 @@ import (
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/browser/internal/deadline"
+	"viakelso.com/kelso/browser/internal/screen/screentest"
 	"viakelso.com/kelso/conformance/browserhost"
 )
 
@@ -242,4 +243,158 @@ func TestViewLeases(t *testing.T) {
 	open(13, 3, "long")
 	answer(asked("long", 3), deadline.Default+time.Second) // longer than the lease of the connection
 	refused(13, v1.Closed_REASON_VIEWER)
+}
+
+// takenOver is a session under ann's control, with a key that she holds down at Neko.
+func takenOver(t *testing.T) (g *browserhost.FakeGateway, m *machine, session string, ann *browserhost.Stream) {
+	t.Helper()
+	g, m = connected(t)
+	m.neko.SetPicture(picture(t, 64, 48))
+	p, _ := g.Profiles()
+	session = g.Open(p)
+	until(t, g, session, browserhost.Agent)
+	g.TakeOver(session, "ann")
+	until(t, g, session, browserhost.Person)
+	ann = watcher(t, g, session, "ann")
+	if _, err := ann.Picture(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "Neko gives control to ann", func() bool { return m.neko.Host() != "" })
+	if err := ann.Input(key('a')); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "ann holds a key down", func() bool { return len(m.neko.Held()) == 1 })
+	return g, m, session, ann
+}
+
+// The agent gets control back only once Neko has taken it from the person and let go of the keys she held down. If Neko
+// doesn't, her account is removed; if that fails too, the browser ends.
+func TestHandBackWaitsForNeko(t *testing.T) {
+	t.Run("a slow reset", func(t *testing.T) {
+		g, m, session, ann := takenOver(t)
+		release := m.neko.Hold(screentest.Reset)
+		g.HandBack(session)
+		closedBy(t, ann, "NUMBER")
+		eventually(t, "the host asks Neko to reset", func() bool { return m.neko.Waiting(screentest.Reset) })
+		time.Sleep(50 * time.Millisecond) // too short only hides a fault, and never makes one up
+		if s := g.State(session); s != browserhost.Person {
+			t.Fatalf("the session is %s while Neko still gives control to the person", s)
+		}
+		release()
+		until(t, g, session, browserhost.Agent)
+		if h, held := m.neko.Host(), m.neko.Held(); h != "" || len(held) != 0 {
+			t.Errorf("after the hand-back Neko gives control to %q, with keys %v held", h, held)
+		}
+	})
+	t.Run("no reset", func(t *testing.T) {
+		g, m, session, ann := takenOver(t)
+		m.neko.Trouble(screentest.Reset, screentest.Refuse)
+		g.HandBack(session)
+		closedBy(t, ann, "NUMBER")
+		until(t, g, session, browserhost.Agent)
+		if h, v := m.neko.Host(), m.neko.Viewers(); h != "" || len(v) != 0 {
+			t.Errorf("after the hand-back Neko gives control to %q, and has the viewers %v", h, v)
+		}
+	})
+	t.Run("no reset, no removal", func(t *testing.T) {
+		g, m, session, ann := takenOver(t)
+		m.neko.Trouble(screentest.Reset, screentest.Refuse)
+		m.neko.Trouble(screentest.Remove, screentest.Refuse)
+		g.HandBack(session)
+		closedBy(t, ann, "NUMBER")
+		until(t, g, session, browserhost.Ended)
+	})
+}
+
+// An account at Neko whose making had no answer is removed once Neko answers again, and a viewer's next stream gets an
+// account of its own.
+func TestAccountOfUncertainMaking(t *testing.T) {
+	g, m := connected(t)
+	n := m.neko
+	n.SetPicture(picture(t, 64, 48))
+	p, _ := g.Profiles()
+	session := g.Open(p)
+	until(t, g, session, browserhost.Agent)
+	n.Trouble(screentest.Create, screentest.Lose)
+	n.Trouble(screentest.Remove, screentest.Refuse)
+	ann := watcher(t, g, session, "ann")
+	if _, err := ann.Picture(); err == nil {
+		t.Fatal("a picture without an account")
+	}
+	if v := n.Viewers(); len(v) != 1 {
+		t.Fatalf("viewers %v, want the one that was made", v)
+	}
+	n.Trouble(screentest.Remove, screentest.Fine) // nothing else happens that would make the host remove it
+	eventually(t, "the account is removed on a tick", func() bool {
+		m.clock.Advance(tidyEvery)
+		m.real.Tick()
+		time.Sleep(10 * time.Millisecond)
+		return len(n.Viewers()) == 0
+	})
+	n.Trouble(screentest.Create, screentest.Fine)
+	ann = watcher(t, g, session, "ann")
+	if _, err := ann.Picture(); err != nil || len(n.Viewers()) != 1 {
+		t.Fatalf("a new stream: %v, viewers %v", err, n.Viewers())
+	}
+}
+
+// A viewer whose lease is over stays ended, also when an answer, an Open or a picture comes before the tick has seen
+// that.
+func TestAnEndedLeaseStaysEnded(t *testing.T) {
+	for _, late := range []string{"answer", "open", "picture"} {
+		t.Run(late, func(t *testing.T) {
+			w := newWire(t, nil)
+			w.runs("p", 1, "a")
+			w.h.mu.Lock()
+			now := w.h.cfg.Now()
+			v := &viewer{id: "v", profile: "p", session: "a", number: 1, until: now - time.Millisecond, granted: time.Minute,
+				questions: []question{{id: 99, at: now - 10*time.Second}}} // its answer would still count
+			w.h.viewers[v.id] = v
+			w.h.mu.Unlock()
+			switch late {
+			case "answer":
+				w.tell(&v1.GatewayFrame{Frame: &v1.GatewayFrame_Renewed{Renewed: &v1.RenewResult{RequestId: 99,
+					Lease: durationpb.New(time.Minute)}}})
+			case "open":
+				w.tell(&v1.GatewayFrame{Frame: &v1.GatewayFrame_Open{Open: &v1.Open{StreamId: 1, Kind: v1.Open_KIND_VIEW,
+					ViewerId: v.id, Profile: &v1.Held{ProfileId: "p", Number: 1}}}})
+				r := w.next("a refusal", func(f *v1.HostFrame) bool { return f.GetRefused() != nil }).GetRefused()
+				if r.GetReason() != v1.Closed_REASON_VIEWER {
+					t.Errorf("refused with %v", r.GetReason())
+				}
+			case "picture":
+				if w.h.leased(v) {
+					t.Error("a picture is sent after the lease")
+				}
+			}
+			w.h.mu.Lock()
+			defer w.h.mu.Unlock()
+			if !v.ended || v.until != 0 {
+				t.Errorf("the viewer goes on until %v", v.until)
+			}
+		})
+	}
+}
+
+// A picture larger than a screen is dropped before it is sent on, whatever its file's size, and the next one comes.
+func TestPictureTooLarge(t *testing.T) {
+	g, m := connected(t)
+	huge := picture(t, 16, 16)
+	i := bytes.Index(huge, []byte{0xff, 0xc0}) // the frame's header: length, precision, height, width
+	if i < 0 {
+		t.Fatal("no frame header")
+	}
+	copy(huge[i+5:], []byte{0xff, 0xff, 0xff, 0xff})
+	m.neko.SetPicture(huge)
+	p, _ := g.Profiles()
+	session := g.Open(p)
+	until(t, g, session, browserhost.Agent)
+	ann := watcher(t, g, session, "ann")
+	asked := m.neko.Asked()
+	eventually(t, "the screen is looked at", func() bool { return m.neko.Asked() > asked+1 })
+	m.neko.SetPicture(picture(t, 64, 48))
+	first, err := ann.Picture()
+	if err != nil || first.GetWidth() != 64 || first.GetCounter() != 1 {
+		t.Fatalf("the first picture: %dx%d, number %d, %v", first.GetWidth(), first.GetHeight(), first.GetCounter(), err)
+	}
 }

@@ -48,6 +48,7 @@ type machine struct {
 	cdp      *fakeCDP                           // what every browser answers at its CDP door; nil: nothing
 	journal  func(*journal.Session) cdp.Journal // set before boot; nil: the session's own
 	neko     *screentest.Neko                   // what every browser answers at its View door; nil: nothing
+	real     *real                              // the host on a connection, in connected
 }
 
 type browser struct {

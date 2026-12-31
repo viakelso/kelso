@@ -26,14 +26,25 @@ import (
 const (
 	// MaxPicture is the largest picture that is passed on (38 Streams). A larger one is dropped.
 	MaxPicture = 1 << 20
+	// MaxSide is the widest and the highest picture that is passed on, and MaxPixels the most pixels of one.
+	MaxSide   = 4096
+	MaxPixels = 4096 * 2160
 	// asking is how long one request to Neko may take.
 	asking = 5 * time.Second
 	// maxWheel is the most wheel steps of one Input. Neko turns each into a click of its own.
 	maxWheel = 10
 )
 
+// Fits reports whether a picture of this size is passed on. Its content isn't checked: the viewer's page treats it as
+// untrusted.
+func Fits(width, height int) bool {
+	return width > 0 && height > 0 && width <= MaxSide && height <= MaxSide && width*height <= MaxPixels
+}
+
 // ErrNeko is an answer of Neko that isn't what was asked for.
 var ErrNeko = errors.New("screen: Neko refused")
+
+var errMissing = errors.New("not found")
 
 // Door connects to the browser's View door.
 type Door func(context.Context) (net.Conn, error)
@@ -60,24 +71,29 @@ func client(door Door) *http.Client {
 	}}}
 }
 
-// Viewer makes a Neko account for one viewer and signs it in. It may watch and be given control, and nothing else.
-func (k *Keeper) Viewer(ctx context.Context) (*Viewer, error) {
+// Account names a viewer's Neko account before it is made, so that one whose making is uncertain can be removed. It
+// may watch and be given control, and nothing else.
+func (k *Keeper) Account() *Viewer {
 	id := make([]byte, 8)
 	_, _ = rand.Read(id)
-	name, password := "viewer-"+hex.EncodeToString(id), rand.Text()
-	profile := map[string]any{"name": name, "can_login": true, "can_connect": true, "can_watch": true, "can_host": true,
+	return &Viewer{name: "viewer-" + hex.EncodeToString(id), password: rand.Text(), c: k.c}
+}
+
+// Make makes a viewer's account and signs it in. After an error the account may be there or not: Remove it.
+func (k *Keeper) Make(ctx context.Context, v *Viewer) error {
+	profile := map[string]any{"name": v.name, "can_login": true, "can_connect": true, "can_watch": true, "can_host": true,
 		"is_admin": false, "can_share_media": false, "can_access_clipboard": false, "sends_inactive_cursor": false,
 		"can_see_inactive_cursors": false}
-	body, _ := json.Marshal(map[string]any{"username": name, "password": password, "profile": profile}) //nolint:errchkjson // plain values
+	body, _ := json.Marshal(map[string]any{"username": v.name, "password": v.password, "profile": profile}) //nolint:errchkjson // plain values
 	if err := call(ctx, k.c, k.token, http.MethodPost, "/api/members", body, nil); err != nil {
-		return nil, err
+		return err
 	}
-	token, err := login(ctx, k.c, name, password)
+	token, err := login(ctx, k.c, v.name, v.password)
 	if err != nil {
-		_ = k.Remove(context.WithoutCancel(ctx), &Viewer{name: name})
-		return nil, err
+		return err
 	}
-	return &Viewer{name: name, token: token, c: k.c}, nil
+	v.token = token
+	return nil
 }
 
 // Give gives Neko's control to a viewer: only its input does something from now on.
@@ -90,15 +106,20 @@ func (k *Keeper) Reset(ctx context.Context) error {
 	return call(ctx, k.c, k.token, http.MethodPost, "/api/room/control/reset", nil, nil)
 }
 
-// Remove deletes a viewer's account, and ends its sign-in and its WebSocket with it.
+// Remove deletes a viewer's account, and ends its sign-in and its WebSocket with it. An account that isn't there is
+// removed.
 func (k *Keeper) Remove(ctx context.Context, v *Viewer) error {
-	return call(ctx, k.c, k.token, http.MethodDelete, "/api/members/"+v.name, nil, nil)
+	err := call(ctx, k.c, k.token, http.MethodDelete, "/api/members/"+v.name, nil, nil)
+	if errors.Is(err, errMissing) {
+		return nil
+	}
+	return err
 }
 
 // Viewer is one viewer's account at Neko.
 type Viewer struct {
-	name, token string
-	c           *http.Client
+	name, password, token string
+	c                     *http.Client
 
 	mu sync.Mutex // one message at a time on ws
 	ws *websocket.Conn
@@ -241,6 +262,10 @@ func call(ctx context.Context, c *http.Client, token, method, path string, body 
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+		return fmt.Errorf("%w: %s %s: %w", ErrNeko, method, path, errMissing)
+	}
 	if resp.StatusCode/100 != 2 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 		return fmt.Errorf("%w: %s %s: %s", ErrNeko, method, path, resp.Status) // the path names no secret
