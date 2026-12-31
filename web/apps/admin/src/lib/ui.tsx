@@ -151,6 +151,7 @@ export function Command({ command, label, lang }: { command: string | undefined;
           {command}
         </Code>
         <Button
+          className="shrink-0"
           size="sm"
           variant="outline"
           onClick={() => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { noChanges, notOpen } from "./ceiling";
+import { noChanges, notOpen, opened } from "./ceiling";
 
 const c = (over: object) => ({ access: "read" as const, ops: ["*"], raw: "deny" as const, mcp: "deny" as const, rate: { rps: 5, burst: 20, concurrency: 4 }, ...over });
 const all = c({ access: "read_write", files: "allow", raw: "allow", mcp: "allow" });
@@ -22,6 +22,17 @@ describe("notOpen", () => {
     expect(notOpen({ stored_ceiling: c({}) })).toEqual(["writes"]);
     expect(notOpen({ stored_ceiling: c({ access: "read_write" }) })).toEqual([]);
     expect(notOpen({})).toEqual([]);
+  });
+});
+
+describe("opened", () => {
+  it("is true once the command has nothing left to open", () => {
+    expect(opened(all)).toBe(true);
+    for (const less of [{ access: "read" }, { files: "read" }, { files: undefined }, { raw: "read" }, { mcp: "deny" }]) expect(opened({ ...all, ...less } as typeof all)).toBe(false);
+    expect(opened(undefined)).toBe(false);
+  });
+  it("doesn't wait for uploads that have no second slot", () => {
+    expect(opened({ ...all, files: "read", rate: { rps: 5, burst: 20, concurrency: 1 } } as typeof all)).toBe(true);
   });
 });
 

@@ -879,7 +879,8 @@ func TestNarrowOnlyNarrows(t *testing.T) {
 	_, err = w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: "work", Body: &wider})
 	var ke *kelso.Error
 	if kelso.CodeOf(err) != problem.InvalidInput || !asErr(err, &ke) || ke.Refusal != brokerlocal.CodeWideningRequiresLocal ||
-		!strings.HasSuffix(ke.Detail, "kelso-broker ceiling apply --connection "+c.Id+" --allow-changes") {
+		!strings.HasSuffix(ke.Detail, "kelso-broker ceiling apply --connection "+c.Id+" --allow-changes") ||
+		!strings.Contains(ke.Detail, "file uploads") || !strings.Contains(ke.Detail, "--file FILE") {
 		t.Fatalf("widening: %v", err)
 	}
 	// The flag doesn't raise a rate: that takes the whole ceiling from a file.

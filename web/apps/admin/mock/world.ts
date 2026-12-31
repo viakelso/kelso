@@ -1613,7 +1613,7 @@ export function handlers(w: World) {
     }),
     // Sets a connection's last check (health and its code), as a broker's probe would.
     http.post("*/__mock/connection", async ({ request }) => {
-      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_id" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts" | "deleted_at_broker">> & { access?: S["Ceiling"]["access"]; owner?: string; drafts_tried?: boolean };
+      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_id" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts" | "deleted_at_broker">> & { access?: S["Ceiling"]["access"]; opened?: boolean; owner?: string; drafts_tried?: boolean };
       const x = w.connections.get(b.id);
       if (!x) return json({ error: "no such connection" }, 404);
       Object.assign(x, { health: b.health, health_checked_at: iso(Date.now()) });
@@ -1627,6 +1627,8 @@ export function handlers(w: World) {
       if (b.mcp_sign_in_slot) Object.assign(x, { mcp_sign_in_slot: b.mcp_sign_in_slot, credential_slots: [...(x.credential_slots ?? ["default"]), b.mcp_sign_in_slot], credentials: [{ slot: "default", kind: "token", stored_at: iso(Date.now()) }] });
       // A shared person account the workspace refuses (chat actors, person_token_shared), as the gateway marks it.
       if (x.scope === "shared" && x.account_kind === "person" && !w.sharedPersonAccounts) x.person_token_shared = true;
+      // As `kelso-broker ceiling apply --allow-changes` on its host.
+      if (b.opened && x.stored_ceiling) x.stored_ceiling = { ...x.stored_ceiling, access: "read_write", files: "allow", raw: "allow", mcp: "allow" };
       if (b.access) x.stored_ceiling = ceiling(b.access as "read" | "read_write", ["*"]);
       // A person connection's owner: "me" is the signed-in user; owner_name is what the gateway shows other viewers.
       if (b.owner) x.owner = b.owner === "me" ? w.user : b.owner;

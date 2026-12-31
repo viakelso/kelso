@@ -313,7 +313,7 @@ kelso-broker ceiling apply --connection con_… --allow-changes
 
 Connect the account first. This opens the connection for changes, file uploads, requests kelso doesn't recognise and the service's own tools. Its
 other limits stay, and your permission settings still decide each call. The admin shows this command, with the
-connection's id, beside what isn't open yet. For anything in between, change the JSON that `kelso-broker ceiling show
+connection's id, beside what is closed for it. For anything in between, change the JSON that `kelso-broker ceiling show
 --connection con_…` prints and give it to `kelso-broker ceiling apply --connection con_…` on standard input.
 
 **Adopt it in the admin.** A connection made on the broker host waits as pending: Connections, the connection, the

@@ -208,7 +208,7 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 			}
 		}
 		if ceilingSet || e.FileHosts != nil {
-			if err := s.hostChangedCeiling(tx, next, !ceilingSet); err != nil {
+			if err := s.hostChangedCeiling(tx, next, e); err != nil {
 				return err
 			}
 		}

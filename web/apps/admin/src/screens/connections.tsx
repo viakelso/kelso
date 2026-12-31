@@ -8,7 +8,7 @@ import { ApiError, brokerkey, connstatement, hpke, type Schemas, b64url, webauth
 import { Fragment, type ReactNode, type Ref, useEffect, useMemo, useRef, useState } from "react";
 
 import { opTitle, serviceName, withinCeiling } from "../lib/actions";
-import { accessBelow, looksNarrowing, noChanges, notOpen, type Reach, sameCeiling, tierBelow } from "../lib/ceiling";
+import { accessBelow, looksNarrowing, noChanges, notOpen, opened, type Reach, sameCeiling, tierBelow } from "../lib/ceiling";
 import { type ConfigField, configBody, fenceFields, fillFence, needed, valueValid, wellKnown } from "../lib/connconfig";
 import { guideHref } from "../lib/guide-links";
 import { mayRead } from "../lib/home";
@@ -2057,7 +2057,7 @@ function CeilingCard({ c, etag, onDone }: { c: Connection; etag: string | undefi
         </div>
         {changed ? <JsonDiff before={stored} after={draft} /> : null}
         {changed && !narrowing ? <Alert variant="warning">{t.widens}</Alert> : null}
-        {c.deleted_at_broker ? null : <OpenOnHost c={c} testid="ceiling-widen" />}
+        {c.deleted_at_broker || opened(stored) ? null : <OpenOnHost c={c} testid="ceiling-widen" />}
         <ErrorAlert error={apply.error} />
       </CardContent>
       <CardFooter>

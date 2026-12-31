@@ -51,6 +51,11 @@ export function notOpen({ requested_ceiling, stored_ceiling: stored }: Pick<Sche
   return out;
 }
 
+/** opened reports whether a ceiling allows all that `kelso-broker ceiling apply --allow-changes` opens. Uploads need a second slot. */
+export function opened(c: Ceiling | undefined): boolean {
+  return !!c && c.access === "read_write" && c.raw === "allow" && c.mcp === "allow" && (c.files === "allow" || c.rate.concurrency < 2);
+}
+
 /**
  * noChanges reports whether the permission settings let an agent change nothing on a connection, so that its broker needn't
  * either. s is the connection in the workspace's settings, shortcut the one a personal connection's owner set.

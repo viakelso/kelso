@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -331,6 +332,84 @@ func TestSharedAccountHasOneLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.want(b, brokerlocal.AccessReadWrite, "after the host widened")
+}
+
+// `ceiling apply --allow-changes` names four things, so on the account's limit it changes only these. What the host set there
+// through another connection of the account stays, though this connection's own ceiling says more.
+func TestAllowChangesKeepsTheAccountsOtherLimits(t *testing.T) {
+	p := newPool(t)
+	p.st.SetGatewayFileProtocol(grant.FileProtocol)
+	a, b, c := p.add(nil), p.add(nil), p.add(nil)
+	yes := true
+	for _, con := range []string{b, c} {
+		if _, err := p.st.LocalEditConnection(context.Background(), con, state.LocalEdit{AllowSharedAccount: &yes}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, con := range []string{a, b, c} {
+		p.mustSignIn(con)
+	}
+	size := uint64(1 << 20)
+	narrow := func(concurrency uint) brokerlocal.Ceiling {
+		c := wide()
+		c.Access, c.Raw, c.MCP, c.Ops = brokerlocal.AccessRead, brokerlocal.TierDeny, brokerlocal.TierDeny, []string{"github.issue.get"}
+		c.Rate.RPS, c.Rate.Burst, c.Rate.Concurrency = 1, 1, concurrency
+		c.RootPrincipals = []string{"usr_aaaaaaaaaaaaaaaaaaaaaaaaaa"}
+		c.Files, c.MaxFileBytes = brokerlocal.TierRead, &size
+		return c
+	}
+	open := func(con string) error {
+		_, err := p.st.LocalEditConnection(context.Background(), con, state.LocalEdit{AllowChanges: true})
+		return err
+	}
+	used := func(con string) brokerlocal.Ceiling {
+		t.Helper()
+		rec, ok, err := p.st.Record(con)
+		if err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		return rec.Ceiling
+	}
+
+	if err := p.apply(a, narrow(2)); err != nil {
+		t.Fatal(err)
+	}
+	if err := open(b); err != nil {
+		t.Fatal(err)
+	}
+	want := narrow(2)
+	want.Access, want.Raw, want.MCP, want.Files = brokerlocal.AccessReadWrite, brokerlocal.TierAllow, brokerlocal.TierAllow, brokerlocal.TierAllow
+	if got := used(b); !reflect.DeepEqual(got, want) {
+		t.Errorf("opened: %+v\nwant %+v", got, want)
+	}
+
+	// A connection without a second slot gets no uploads, and opens none for the account's others.
+	if err := open(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.apply(b, narrow(1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.apply(c, narrow(2)); err != nil {
+		t.Fatal(err)
+	}
+	if err := open(b); err != nil {
+		t.Fatal(err)
+	}
+	if got := used(a); got.Access != brokerlocal.AccessReadWrite || got.Files != brokerlocal.TierRead {
+		t.Errorf("a after b was opened: access %s, files %q", got.Access, got.Files)
+	}
+
+	// The account's lock still holds.
+	if err := p.apply(a, narrow(2)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := p.st.SetLock(a, state.LockOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := open(b); state.Code(err) != brokerlocal.CodeCeilingLocked {
+		t.Errorf("opened past the account's lock: %v", err)
+	}
 }
 
 // A lock is a promise about the account. It mustn't end with the connection it was set on.

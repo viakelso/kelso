@@ -146,6 +146,16 @@ func changesAllowed(a *app, rec brokerlocal.ConnectionRecord) ceilingAppliedJSON
 	if !brokerlocal.FilesAllowUpload(rec.Ceiling) {
 		out.Notice = "file uploads stay off: they need a rate.concurrency of at least 2"
 	}
+	if used, ok, uerr := a.state.Record(rec.ID); uerr == nil && ok {
+		if within, _ := brokerlocal.CeilingNarrowing(used.Ceiling, rec.Ceiling); !within {
+			note := "the account of this connection has limits of its own, which hold for all its connections and stay as they were, " +
+				"so this connection may do less than its ceiling says"
+			if out.Notice != "" {
+				note = out.Notice + ". " + note
+			}
+			out.Notice = note
+		}
+	}
 	most := uint64(brokerlocal.MaxFileBytes)
 	if m, ok := a.state.Manifests().Get(rec.Connector, rec.Major); ok {
 		most = m.Manifest.FileMaxBytes()

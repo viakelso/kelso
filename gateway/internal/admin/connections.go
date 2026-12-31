@@ -1438,12 +1438,13 @@ func (a *Admin) NarrowConnectionCeiling(ctx context.Context, req gen.NarrowConne
 		return nil, err
 	}
 	if ok, field := brokerlocal.CeilingNarrowing(rec.Ceiling, next); !ok {
-		command := allowChangesCommand(c.ID)
+		how := "widening is local. To open less, set the ceiling from a file with --file FILE instead; this opens changes, file " +
+			"uploads, requests kelso doesn't recognise and the service's own tools together: " + allowChangesCommand(c.ID)
 		if !slices.Contains([]string{"access", "raw", "mcp", "files"}, field) { // the flag opens only these
-			command = ceilingFileCommand(c.ID)
+			how = "widening is local: " + ceilingFileCommand(c.ID)
 		}
 		return nil, &kelso.Error{Code: problem.InvalidInput, Refusal: brokerlocal.CodeWideningRequiresLocal,
-			Detail: "ceiling." + field + " widens; widening is local: " + command}
+			Detail: "ceiling." + field + " widens; " + how}
 	}
 	// file_hosts are local only and not in the API's ceiling: a narrowing keeps those the broker holds.
 	next.FileHosts = rec.Ceiling.FileHosts

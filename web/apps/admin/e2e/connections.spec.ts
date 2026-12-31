@@ -146,7 +146,8 @@ test("a read-only connection says writes are blocked and how to widen; a refused
   const widen = glance.getByTestId("glance-widen");
   await expect(widen).toContainText("To open them, run this on the computer where kelso's broker runs:");
   await expect(widen.locator("[data-command]")).toHaveText(`kelso-broker ceiling apply --connection ${fresh} --allow-changes`);
-  await expect(widen.getByRole("button", { name: "Copy" })).toBeVisible();
+  const copy = (await widen.getByRole("button", { name: "Copy" }).boundingBox())!;
+  expect(copy.width, "Copy stays on one line on a phone").toBeGreaterThan(copy.height);
   await expect(widen).toContainText("so that somebody who breaks into the gateway can't open it");
   await expect(page.getByTestId("ceiling-widen")).toContainText("This opens changes, file uploads, requests kelso doesn't recognise and the service's own tools.");
   await widen.getByText("More about this command").click();
@@ -164,6 +165,14 @@ test("a read-only connection says writes are blocked and how to widen; a refused
   await expect(glance.getByTestId("glance-not-open")).toHaveText("The permissions allow no changes, so nothing needs opening.");
   await expect(widen).toHaveCount(0);
   await page.unroute("**/v1/admin/permissions*");
+  // Once it is open, nothing on the page speaks of opening.
+  await page.evaluate(async (id) => {
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", opened: true }) });
+  }, fresh);
+  await go(page, "/connections");
+  await go(page, `/connections/${fresh}`);
+  await expect(glance.getByTestId("glance-access")).toContainText("Read and write");
+  await expect(page.getByText(/ceiling apply|how to open it/)).toHaveCount(0);
 
   // The service refuses the stored credential: the state says reconnect, and the credential form is open.
   await go(page, `/connections/${github}`);
