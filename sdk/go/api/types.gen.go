@@ -4478,6 +4478,21 @@ func (e StreamSubscriptionParamsAck) Valid() bool {
 	}
 }
 
+// AccessEnd When an access ends if nothing more happens.
+type AccessEnd struct {
+	// EndsAt Absent when it doesn't end by itself.
+	EndsAt *Time `json:"ends_at,omitempty"`
+
+	// Soon ends_at is near: a week away, or less for an access that lasts less than four.
+	Soon bool `json:"soon"`
+
+	// UnlessUsed Each use moves ends_at. If false it is a chosen end or a maximum.
+	UnlessUsed bool `json:"unless_used"`
+
+	// UntilEnded The user keeps it until they end it.
+	UntilEnded bool `json:"until_ended"`
+}
+
 // Account The person's account (29 Account). It carries no verified address yet.
 type Account struct {
 	DisplayName string `json:"display_name"`
@@ -4516,7 +4531,9 @@ type AgentLogin struct {
 
 	// Connections Absent - every connection the user can use.
 	Connections *[]string `json:"connections,omitempty"`
-	ExpiresAt   Time      `json:"expires_at"`
+
+	// ExpiresAt The chosen end; absent when none was.
+	ExpiresAt *Time `json:"expires_at,omitempty"`
 
 	// RefreshTokens The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
 	RefreshTokens map[string]string `json:"refresh_tokens"`
@@ -4524,6 +4541,9 @@ type AgentLogin struct {
 
 	// Session The work session the families share.
 	Session *string `json:"session,omitempty"`
+
+	// UntilEnded The user keeps it until they end it: they asked for it, or they keep another login of this agent already and chose no end for this one.
+	UntilEnded bool `json:"until_ended"`
 }
 
 // AgentPage defines model for AgentPage.
@@ -5930,7 +5950,9 @@ type ConnectedAccount struct {
 
 // ConnectedApp defines model for ConnectedApp.
 type ConnectedApp struct {
-	App string `json:"app"`
+	// Access The app's access; absent when none lives, so that the app has to be connected again.
+	Access *AccessEnd `json:"access,omitempty"`
+	App    string     `json:"app"`
 
 	// Connections Connection ids the app may use - the ones the user left ticked or added, and those that joined by a rule.
 	Connections []string `json:"connections"`
@@ -8795,7 +8817,9 @@ type SignedApprovalDecisions = bool
 
 // SignedInDevice defines model for SignedInDevice.
 type SignedInDevice struct {
-	ClientId *string `json:"client_id,omitempty"`
+	// Access The access it holds itself; absent when it was only lent one, which ends with the lender's.
+	Access   *AccessEnd `json:"access,omitempty"`
+	ClientId *string    `json:"client_id,omitempty"`
 
 	// ClientName The registered client's display name. Display-escaped.
 	ClientName *string `json:"client_name,omitempty"`
@@ -9545,6 +9569,9 @@ type DPoPHeader = string
 // FileHandlePath defines model for FileHandlePath.
 type FileHandlePath = string
 
+// HolderPath defines model for HolderPath.
+type HolderPath = string
+
 // IdempotencyKey defines model for IdempotencyKey.
 type IdempotencyKey = string
 
@@ -10082,8 +10109,11 @@ type CreateAgentLoginJSONBody struct {
 	Resources *[]CreateAgentLoginJSONBodyResources `json:"resources,omitempty"`
 	Scopes    *[]string                            `json:"scopes,omitempty"`
 
-	// Ttl Go duration, 1m to 720h: the login ends then, used or not. Its work sessions follow each other until then, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list.
-	Ttl string `json:"ttl"`
+	// Ttl Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list.
+	Ttl *string `json:"ttl,omitempty"`
+
+	// UntilEnded Keep the login until the user ends it. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit.
+	UntilEnded *bool `json:"until_ended,omitempty"`
 }
 
 // CreateAgentLoginParams defines parameters for CreateAgentLogin.
@@ -10353,6 +10383,12 @@ type DecideDeviceAuthorizationJSONBodyVerdict string
 // GetIdempotencyKeyParams defines parameters for GetIdempotencyKey.
 type GetIdempotencyKeyParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// KeepAccessUntilEndedParams defines parameters for KeepAccessUntilEnded.
+type KeepAccessUntilEndedParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
 // AddMyAppConnectionParams defines parameters for AddMyAppConnection.

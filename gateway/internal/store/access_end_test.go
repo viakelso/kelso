@@ -6,6 +6,9 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
 )
@@ -15,22 +18,7 @@ import (
 // it all that was exchanged from it or lent.
 func TestTheUpdateEndsNoLivingAccess(t *testing.T) {
 	ctx := t.Context()
-	db := emptyDB(t)
-	before := fstest.MapFS{}
-	if err := fs.WalkDir(migrations.FS, ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || name >= "0035" {
-			return err
-		}
-		b, err := fs.ReadFile(migrations.FS, name)
-		before[name] = &fstest.MapFile{Data: b}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	owner := ownerPool(t, db)
-	if _, err := store.Migrate(ctx, owner, before); err != nil {
-		t.Fatal(err)
-	}
+	db, owner := databaseBefore(t, "0035")
 	const wsp = "wsp_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	exec := func(sql string, args ...any) {
 		t.Helper()
@@ -130,5 +118,94 @@ func TestTheUpdateEndsNoLivingAccess(t *testing.T) {
 	if err := db.Admin.QueryRow(ctx, `SELECT bool_and(not_before IS NOT NULL AND kelso_family_end(f, w) = 'infinity')
 		FROM token_families f JOIN workspaces w USING (workspace_id) WHERE id IN ('fam_idle', 'fam_in_use')`).Scan(&never); err != nil || !never {
 		t.Errorf("without a limit: ends all the same (%v)", err)
+	}
+}
+
+// databaseBefore is a database as a gateway from before the migration first left it, and its owner, who updates it.
+func databaseBefore(t *testing.T, first string) (*testkit.DB, *pgxpool.Pool) {
+	t.Helper()
+	db := emptyDB(t)
+	before := fstest.MapFS{}
+	if err := fs.WalkDir(migrations.FS, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || name >= first {
+			return err
+		}
+		b, err := fs.ReadFile(migrations.FS, name)
+		before[name] = &fstest.MapFile{Data: b}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	owner := ownerPool(t, db)
+	if _, err := store.Migrate(t.Context(), owner, before); err != nil {
+		t.Fatal(err)
+	}
+	return db, owner
+}
+
+// An agent that a person gave a login of its own, before kelso recorded any use, works on after the update without anybody
+// doing something: with the same rights, key and tokens until the end that was chosen, for /v1 and for /mcp.
+func TestTheUpdateCarriesOverAnAgentsOwnLogin(t *testing.T) {
+	ctx := t.Context()
+	db, owner := databaseBefore(t, "0027")
+	const wsp = "wsp_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Admin.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO workspaces (workspace_id, name, slug) VALUES ($1, 'w', 'w')`, wsp)
+	for _, f := range []struct {
+		id     string
+		parent any
+		scopes string
+		used   int // days ago
+	}{{"api", nil, "{ops:read,ops:write}", 12}, {"mcp", "fam_api", "{ops:read}", 2}} {
+		exec(`INSERT INTO token_families (workspace_id, id, principal_id, parent_family_id, root_principal_id, level, scopes, constraints,
+				depth, dpop_jkt, created_at, expires_at, not_after)
+			VALUES ($1, $2, 'agt_a', $3, 'usr_a', 'standard', $4, '{"connections": ["work"]}', 0, 'key', clock_timestamp() - interval '20 days',
+				clock_timestamp() + interval '10 days', clock_timestamp() + interval '10 days')`, wsp, "fam_"+f.id, f.parent, f.scopes)
+		exec(`INSERT INTO refresh_tokens (workspace_id, id, family_id, secret_hash, created_at, expires_at)
+			VALUES ($1, $2, $3, '\x01', clock_timestamp() - make_interval(days => $4), clock_timestamp() + interval '10 days')`,
+			wsp, "rt_"+f.id, "fam_"+f.id, f.used)
+		exec(`INSERT INTO `+db.IdentitySchema+`.credential_locators (kind, public_id, workspace_id, expires_at)
+			VALUES ('refresh_token', $1, $2, clock_timestamp() + interval '10 days')`, "rt_"+f.id, wsp)
+	}
+	const rights = `SELECT string_agg(concat_ws(' ', f.id, f.principal_id, f.parent_family_id, f.root_principal_id, f.level, f.scopes,
+		f.constraints, f.dpop_jkt, f.not_after, r.id, encode(r.secret_hash, 'hex'), r.used_at), E'\n' ORDER BY f.id)
+		FROM token_families f JOIN refresh_tokens r ON r.family_id = f.id WHERE f.revoked_at IS NULL`
+	read := func() (s string) {
+		t.Helper()
+		if err := db.Admin.QueryRow(ctx, rights).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	before := read()
+	if _, err := store.Migrate(ctx, owner, migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	if after := read(); after != before {
+		t.Errorf("the update changed the login from\n%s\nto\n%s", before, after)
+	}
+	for _, id := range []string{"api", "mcp"} {
+		var ends float64
+		var counts, found, follows bool
+		if err := db.Admin.QueryRow(ctx, `SELECT extract(epoch FROM kelso_family_end(f, w) - clock_timestamp())::float8 / 86400,
+				f.counts_for = 'fam_api', f.with_access,
+				EXISTS (SELECT 1 FROM `+db.IdentitySchema+`.credential_locators WHERE public_id = $2 AND expires_at IS NULL)
+			FROM token_families f JOIN workspaces w USING (workspace_id) WHERE id = $1`, "fam_"+id, "rt_"+id).Scan(&ends, &counts, &follows, &found); err != nil {
+			t.Fatal(err)
+		}
+		if ends < 9.9 || ends > 10 || !counts || !found || follows != (id == "mcp") {
+			t.Errorf("%s: ends in %.1f days, counts for the login: %v, ends with it: %v, its token is found: %v", id, ends, counts, follows, found)
+		}
+	}
+	// What is known of its last use is the newest token it got, also one for /mcp.
+	var used float64
+	if err := db.Admin.QueryRow(ctx, `SELECT extract(epoch FROM clock_timestamp() - last_used_at)::float8 / 86400
+		FROM token_families WHERE id = 'fam_api'`).Scan(&used); err != nil || used < 1.9 || used > 2.1 {
+		t.Errorf("last used %.1f days ago, want 2 (%v)", used, err)
 	}
 }

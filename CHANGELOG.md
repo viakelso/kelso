@@ -258,9 +258,14 @@ This will be the first public release. **There is no upgrade path from an instal
 - Whoever runs kelso can change when an access ends by itself: `KELSO_ACCESS_IDLE_DEFAULT` (30 days without use; `never` for no
   end), `KELSO_ACCESS_IDLE_MAX` and `KELSO_ACCESS_AGE_MAX`. A longer time holds when the gateway starts. A shorter one waits for
   `kelso-gateway admin access-limits apply`, which says how many accesses it would end, and asks.
+- A person can keep a sign-in, a connected app or an agent that would end for lack of use: `kelso devices keep`, once or with
+  `--until-ended`, for example for an agent that works rarely. The lists of devices and connected apps say in `access` when each
+  ends. A new login of the same device, agent or app is kept as well, unless an end is chosen for it. An agent login from the
+  web admin's API needs no chosen end any more: `ttl` is optional, `expires_at` is absent without one, and `until_ended` says
+  whether it is kept.
 - When an app's work session ends, after a day without use or after 7 days, the next
   renewal starts another one with the same taint. The same holds for an agent with a login from the web admin (`kelso agent
-  import`), which now works until the end chosen for it, up to 30 days. A login that had stopped earlier than that, because its
+  import`), which now works on until it ends as the others do or at the end chosen for it. A login that had stopped earlier than that, because its
   session had run out, works again at its next renewal: remove the agent if you don't want that. A session that was closed
   stays closed, and such a login shows as stopped in the list of devices (`stopped`), until you remove it. Other agents keep the limits, and for them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing tokens that no request
   accepts.
