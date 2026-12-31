@@ -1492,7 +1492,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/workspace-settings (the `UpdateWorkspaceSettings` operationId).
 	UpdateWorkspaceSettings(ctx context.Context, params *UpdateWorkspaceSettingsParams, body UpdateWorkspaceSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListAgents Agents registered under the caller's chain.
+	// ListAgents Agents registered under the caller's chain; for an app, those it registered itself.
 	//
 	// Corresponds with GET /v1/agents (the `ListAgents` operationId).
 	ListAgents(ctx context.Context, params *ListAgentsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1511,7 +1511,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/agents (the `CreateAgent` operationId).
 	CreateAgent(ctx context.Context, params *CreateAgentParams, body CreateAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DeleteAgent Revoke an agent and every family it holds.
+	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	//
 	// Corresponds with DELETE /v1/agents/{agent} (the `DeleteAgent` operationId).
 	DeleteAgent(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2649,7 +2649,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/me/notifications/test (the `TestNotification` operationId).
 	TestNotification(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListPasskeys The caller's passkeys.
+	// ListPasskeys The caller's passkeys. Only for the person themselves, never for an app or an agent.
 	//
 	// Corresponds with GET /v1/me/passkeys (the `ListPasskeys` operationId).
 	ListPasskeys(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -5853,7 +5853,7 @@ func (c *Client) UpdateWorkspaceSettings(ctx context.Context, params *UpdateWork
 	return c.Client.Do(req)
 }
 
-// ListAgents Agents registered under the caller's chain.
+// ListAgents Agents registered under the caller's chain; for an app, those it registered itself.
 //
 // Corresponds with GET /v1/agents (the `ListAgents` operationId).
 func (c *Client) ListAgents(ctx context.Context, params *ListAgentsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -5902,7 +5902,7 @@ func (c *Client) CreateAgent(ctx context.Context, params *CreateAgentParams, bod
 	return c.Client.Do(req)
 }
 
-// DeleteAgent Revoke an agent and every family it holds.
+// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 //
 // Corresponds with DELETE /v1/agents/{agent} (the `DeleteAgent` operationId).
 func (c *Client) DeleteAgent(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -8170,7 +8170,7 @@ func (c *Client) TestNotification(ctx context.Context, reqEditors ...RequestEdit
 	return c.Client.Do(req)
 }
 
-// ListPasskeys The caller's passkeys.
+// ListPasskeys The caller's passkeys. Only for the person themselves, never for an app or an agent.
 //
 // Corresponds with GET /v1/me/passkeys (the `ListPasskeys` operationId).
 func (c *Client) ListPasskeys(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -20751,7 +20751,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/workspace-settings (the `UpdateWorkspaceSettings` operationId).
 	UpdateWorkspaceSettingsWithResponse(ctx context.Context, params *UpdateWorkspaceSettingsParams, body UpdateWorkspaceSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateWorkspaceSettingsResponse, error)
 
-	// ListAgentsWithResponse Agents registered under the caller's chain.
+	// ListAgentsWithResponse Agents registered under the caller's chain; for an app, those it registered itself.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -20772,7 +20772,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/agents (the `CreateAgent` operationId).
 	CreateAgentWithResponse(ctx context.Context, params *CreateAgentParams, body CreateAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAgentResponse, error)
 
-	// DeleteAgentWithResponse Revoke an agent and every family it holds.
+	// DeleteAgentWithResponse Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -22008,7 +22008,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/me/notifications/test (the `TestNotification` operationId).
 	TestNotificationWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*TestNotificationResponse, error)
 
-	// ListPasskeysWithResponse The caller's passkeys.
+	// ListPasskeysWithResponse The caller's passkeys. Only for the person themselves, never for an app or an agent.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -34998,7 +34998,7 @@ func (c *ClientWithResponses) UpdateWorkspaceSettingsWithResponse(ctx context.Co
 	return ParseUpdateWorkspaceSettingsResponse(rsp)
 }
 
-// ListAgentsWithResponse Agents registered under the caller's chain.
+// ListAgentsWithResponse Agents registered under the caller's chain; for an app, those it registered itself.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -35037,7 +35037,7 @@ func (c *ClientWithResponses) CreateAgentWithResponse(ctx context.Context, param
 	return ParseCreateAgentResponse(rsp)
 }
 
-// DeleteAgentWithResponse Revoke an agent and every family it holds.
+// DeleteAgentWithResponse Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -36951,7 +36951,7 @@ func (c *ClientWithResponses) TestNotificationWithResponse(ctx context.Context, 
 	return ParseTestNotificationResponse(rsp)
 }
 
-// ListPasskeysWithResponse The caller's passkeys.
+// ListPasskeysWithResponse The caller's passkeys. Only for the person themselves, never for an app or an agent.
 //
 // Returns a wrapper object for the known response body format(s).
 //

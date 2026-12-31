@@ -197,8 +197,8 @@ ORDER BY d.created_at DESC
 LIMIT 1;
 
 -- name: InsertAgent :one
-INSERT INTO agents (workspace_id, id, parent_id, owner_user_id, name, jkt)
-VALUES (@workspace_id, @id, @parent_id, @owner_user_id, @name, @jkt)
+INSERT INTO agents (workspace_id, id, parent_id, app_id, owner_user_id, name, jkt)
+VALUES (@workspace_id, @id, @parent_id, @app_id, @owner_user_id, @name, @jkt)
 RETURNING *;
 
 -- name: GetAgent :one
@@ -234,6 +234,13 @@ LIMIT @lim;
 -- name: ListAgentsByParent :many
 SELECT * FROM agents
 WHERE workspace_id = @workspace_id AND parent_id = @parent_id AND status = 'active' AND id > @after
+ORDER BY id
+LIMIT @lim;
+
+-- name: ListAgentsByApp :many
+-- Those that an app registered for one person.
+SELECT * FROM agents
+WHERE workspace_id = @workspace_id AND parent_id = @parent_id AND app_id = @app_id AND status = 'active' AND id > @after
 ORDER BY id
 LIMIT @lim;
 

@@ -431,7 +431,8 @@ last sign-in or refresh (written at most once a minute per principal). `POST /v1
 every family the device or agent holds with their subtrees; a device's agents are removed with it. Both answer a web
 session or the user's top level (`kelso login --admin`), never an ordinary device or agent token: the list shows
 where the user's tokens are, and signing other devices out is account management. Revoking is narrowing, so no
-step-up. A device signs itself out through `/oauth2/revoke`: revoking its own sign-in family (the root family whose
+step-up. An app acts as its user, and yet `GET` and `DELETE /v1/agents` give it only the agents that it registered itself for
+that user; the list of the user names the app that registered an agent. A device signs itself out through `/oauth2/revoke`: revoking its own sign-in family (the root family whose
 principal is the device: `kelso logout`, `kelso profile remove`) does what this endpoint does for that device, its
 agents included, and audits `device.signed_out`; revoking a child family (a child profile's, an agent's, a `/mcp`
 one) or a top-level session's (whose principal is the user) leaves the device signed in. An agent signs itself out

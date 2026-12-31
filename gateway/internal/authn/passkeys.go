@@ -39,11 +39,15 @@ func (s *Service) user(p core.Principal) (string, error) {
 	return string(p.Root()), nil
 }
 
-// ListPasskeys implements core.PasskeyService: the caller's account passkeys that reach this workspace.
+// ListPasskeys implements core.PasskeyService: the caller's account passkeys that reach this workspace. They are for the
+// person, on the web or from a device: an app and an agent only act for them.
 func (s *Service) ListPasskeys(ctx context.Context, p core.Principal) ([]core.Passkey, error) {
 	user, err := s.user(p)
 	if err != nil {
 		return nil, err
+	}
+	if p.App != "" || p.Kind != ids.KindUser && p.Kind != ids.KindDevice {
+		return nil, kelso.New(problem.InsufficientScope, "passkeys are shown to their person")
 	}
 	pks, err := s.dir.forUser(ctx, s.cfg.Workspace, core.UserID(user))
 	if err != nil {

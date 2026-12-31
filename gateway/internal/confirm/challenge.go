@@ -118,7 +118,7 @@ func (s *Service) LinkBound(ctx context.Context, p core.Principal, idp string) (
 	if s.cfg.Upstream == nil {
 		return nil, kelso.New(problem.NotFound, "identity provider")
 	}
-	if p.ID != p.Root() || p.Root().Kind() != ids.KindUser {
+	if p.ID != p.Root() || p.Root().Kind() != ids.KindUser || p.App != "" {
 		return nil, kelso.New(problem.InsufficientScope, "identities are linked by the person, from their own session")
 	}
 	if ok, err := s.cfg.Upstream.ProviderExists(ctx, core.IdentityProviderID(idp)); err != nil {

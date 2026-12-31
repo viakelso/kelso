@@ -8884,8 +8884,11 @@ type SignedApprovalDecisions = bool
 // SignedInDevice defines model for SignedInDevice.
 type SignedInDevice struct {
 	// Access The access it holds itself; absent when it was only lent one, which ends with the lender's.
-	Access   *AccessEnd `json:"access,omitempty"`
-	ClientId *string    `json:"client_id,omitempty"`
+	Access *AccessEnd `json:"access,omitempty"`
+
+	// AppName Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped.
+	AppName  *string `json:"app_name,omitempty"`
+	ClientId *string `json:"client_id,omitempty"`
 
 	// ClientName The registered client's display name. Display-escaped.
 	ClientName *string `json:"client_name,omitempty"`
@@ -11756,13 +11759,13 @@ type ServerInterface interface {
 	// UpdateWorkspaceSettings Change the workspace's connection settings (an admin or owner, with a step-up). shared_person_accounts lets shared connections hold a person's token (a Slack or Mattermost user token): off, such a connection's calls and watch deliveries are refused with person_token_shared and adopting one as shared is refused. The change applies at each connection's next call. limits change the workspace's limits (0 puts one back to its default); they apply from the next create they count. Raising an approval limit (pending_approvals_per_principal, joiners_per_approval) is a widening: while the two-person rule holds, the change is held for a second owner or admin (202 with the approval of kelso.settings.limits@1), carrying the request's other limits with it, and runs only against the limits it was asked for; it can't be combined with shared_person_accounts.
 	// (POST /v1/admin/workspace-settings)
 	UpdateWorkspaceSettings(w http.ResponseWriter, r *http.Request, params UpdateWorkspaceSettingsParams)
-	// ListAgents Agents registered under the caller's chain.
+	// ListAgents Agents registered under the caller's chain; for an app, those it registered itself.
 	// (GET /v1/agents)
 	ListAgents(w http.ResponseWriter, r *http.Request, params ListAgentsParams)
 	// CreateAgent Register an agent principal and its DPoP key under the calling device (05 Act chains).
 	// (POST /v1/agents)
 	CreateAgent(w http.ResponseWriter, r *http.Request, params CreateAgentParams)
-	// DeleteAgent Revoke an agent and every family it holds.
+	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	// (DELETE /v1/agents/{agent})
 	DeleteAgent(w http.ResponseWriter, r *http.Request, agent string)
 	// CreateAgentLogin Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
@@ -12005,7 +12008,7 @@ type ServerInterface interface {
 	// TestNotification Send a test notification to the caller's destination now.
 	// (POST /v1/me/notifications/test)
 	TestNotification(w http.ResponseWriter, r *http.Request)
-	// ListPasskeys The caller's passkeys.
+	// ListPasskeys The caller's passkeys. Only for the person themselves, never for an app or an agent.
 	// (GET /v1/me/passkeys)
 	ListPasskeys(w http.ResponseWriter, r *http.Request)
 	// AddPasskey Register another passkey for the caller (step-up).
@@ -29242,13 +29245,13 @@ type StrictServerInterface interface {
 	// UpdateWorkspaceSettings Change the workspace's connection settings (an admin or owner, with a step-up). shared_person_accounts lets shared connections hold a person's token (a Slack or Mattermost user token): off, such a connection's calls and watch deliveries are refused with person_token_shared and adopting one as shared is refused. The change applies at each connection's next call. limits change the workspace's limits (0 puts one back to its default); they apply from the next create they count. Raising an approval limit (pending_approvals_per_principal, joiners_per_approval) is a widening: while the two-person rule holds, the change is held for a second owner or admin (202 with the approval of kelso.settings.limits@1), carrying the request's other limits with it, and runs only against the limits it was asked for; it can't be combined with shared_person_accounts.
 	// (POST /v1/admin/workspace-settings)
 	UpdateWorkspaceSettings(ctx context.Context, request UpdateWorkspaceSettingsRequestObject) (UpdateWorkspaceSettingsResponseObject, error)
-	// ListAgents Agents registered under the caller's chain.
+	// ListAgents Agents registered under the caller's chain; for an app, those it registered itself.
 	// (GET /v1/agents)
 	ListAgents(ctx context.Context, request ListAgentsRequestObject) (ListAgentsResponseObject, error)
 	// CreateAgent Register an agent principal and its DPoP key under the calling device (05 Act chains).
 	// (POST /v1/agents)
 	CreateAgent(ctx context.Context, request CreateAgentRequestObject) (CreateAgentResponseObject, error)
-	// DeleteAgent Revoke an agent and every family it holds.
+	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	// (DELETE /v1/agents/{agent})
 	DeleteAgent(ctx context.Context, request DeleteAgentRequestObject) (DeleteAgentResponseObject, error)
 	// CreateAgentLogin Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
@@ -29491,7 +29494,7 @@ type StrictServerInterface interface {
 	// TestNotification Send a test notification to the caller's destination now.
 	// (POST /v1/me/notifications/test)
 	TestNotification(ctx context.Context, request TestNotificationRequestObject) (TestNotificationResponseObject, error)
-	// ListPasskeys The caller's passkeys.
+	// ListPasskeys The caller's passkeys. Only for the person themselves, never for an app or an agent.
 	// (GET /v1/me/passkeys)
 	ListPasskeys(ctx context.Context, request ListPasskeysRequestObject) (ListPasskeysResponseObject, error)
 	// AddPasskey Register another passkey for the caller (step-up).
