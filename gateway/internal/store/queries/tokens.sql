@@ -95,10 +95,12 @@ WHERE t.workspace_id = @workspace_id AND l.workspace_id = t.workspace_id AND t.i
         AND s.status IN ('active', 'degraded') AND s.exp > clock_timestamp())
   FOR NO KEY UPDATE OF a SKIP LOCKED);
 
--- name: FamilyRenewed :exec
--- Records a renewal: what was exchanged, lent or isn't bound to a key ends without one (kelso_family_end).
+-- name: FamilyRenewed :one
+-- Records a renewal: what was exchanged, lent or isn't bound to a key ends without one (kelso_family_end). It returns the end that
+-- was chosen for the family, as it is under the lock.
 UPDATE token_families SET renewed_at = clock_timestamp()
-WHERE workspace_id = @workspace_id AND id = @id;
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING not_after;
 
 -- name: NarrowTokenFamily :execrows
 -- Replaces a family's own constraints and scopes (the caller checked they only narrow) and bumps the constraints

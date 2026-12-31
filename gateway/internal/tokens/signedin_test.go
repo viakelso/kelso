@@ -377,7 +377,7 @@ func TestSweepWaitsForRefreshInFlight(t *testing.T) {
 	go func() {
 		done <- e.st.WithWorkspace(e.ctx, e.wsp, func(q *store.Queries) error {
 			now := e.clock.Now()
-			if err := q.FamilyRenewed(e.ctx, string(e.wsp), fam.ID); err != nil {
+			if _, err := q.FamilyRenewed(e.ctx, string(e.wsp), fam.ID); err != nil {
 				return err
 			}
 			close(slid)

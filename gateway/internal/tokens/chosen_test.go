@@ -3,7 +3,6 @@ package tokens_test
 import (
 	"context"
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
@@ -163,7 +162,8 @@ func (l endingLocators) AddLocator(ctx context.Context, kind store.LocatorKind, 
 }
 
 // The locator of a refresh token ends with the token. If it stayed, the login would end at the old time in every workspace but
-// the first. When it can't be changed, nothing is.
+// the first. When it can't be changed, nothing is, and nothing has to follow the change: a gateway that ends right after it leaves
+// the login whole.
 func TestTheLocatorsOutliveAChosenEnd(t *testing.T) {
 	loc := &locators{rows: map[string]ids.WorkspaceID{}}
 	e := setupDeps(t, func(d *tokens.Deps) { d.Locators = endingLocators{loc} })
@@ -179,12 +179,194 @@ func TestTheLocatorsOutliveAChosenEnd(t *testing.T) {
 	if end := e.endOf(core.PrincipalID(a.ID)); end == nil || !end.Chosen {
 		t.Fatalf("after a failure: %+v", end)
 	}
+	if n := countEvents(e, "access.kept"); n != 0 {
+		t.Errorf("%d entries in the audit log for what failed", n)
+	}
 	loc.kept = nil
 	if _, err := e.svc.KeepAccess(e.ctx, e.web(e.owner), string(a.ID), core.KeepWithoutChosenEnd); err != nil {
 		t.Fatal(err)
 	}
-	slices.Sort(loc.kept)
-	if kept := slices.Compact(loc.kept); len(kept) != len(l.RefreshTokens) {
-		t.Errorf("kept the locators %v of %d refresh tokens", kept, len(l.RefreshTokens))
+	if len(loc.kept) != len(l.RefreshTokens) {
+		t.Errorf("kept the locators %v of %d refresh tokens", loc.kept, len(l.RefreshTokens))
+	}
+}
+
+// ending is a real identity side that runs added and kept after it wrote a locator or took its end off.
+type ending struct {
+	*store.Identity
+	added, kept func()
+}
+
+func (l *ending) AddLocator(ctx context.Context, kind store.LocatorKind, id string, wsp ids.WorkspaceID, exp *time.Time) error {
+	err := l.Identity.AddLocator(ctx, kind, id, wsp, exp)
+	if f := l.added; f != nil {
+		l.added = nil
+		f()
+	}
+	return err
+}
+
+func (l *ending) KeepLocator(ctx context.Context, kind store.LocatorKind, id string, wsp ids.WorkspaceID) error {
+	err := l.Identity.KeepLocator(ctx, kind, id, wsp)
+	if f := l.kept; f != nil {
+		f()
+	}
+	return err
+}
+
+// An agent renews its login at any moment while its person takes the end off. Whichever comes first, the token that the agent goes on
+// with is found for as long as it lives, on both of its resources.
+func TestARenewalWhileAChosenEndIsTakenOff(t *testing.T) {
+	for _, resource := range []string{"/v1", "/mcp"} {
+		for name, c := range map[string]struct {
+			always  bool // the agent renews in every round
+			renewal bool // the person comes between the two rounds of a renewal, and not the other way round
+		}{
+			"in the middle of a renewal":   {renewal: true},
+			"a renewal in the middle":      {},
+			"a renewal in every round too": {always: true},
+		} {
+			t.Run(resource+", "+name, func(t *testing.T) {
+				loc := &ending{}
+				e := setupDeps(t, func(d *tokens.Deps) {
+					loc.Identity = d.Locators.(*store.Identity)
+					d.Locators = loc
+				})
+				l, k := e.ownAgent(48 * time.Hour)
+				rt := l.RefreshTokens[resource]
+				renew := func() { rt = e.mustRefreshAt(k, rt).RefreshToken }
+				take := func() error {
+					_, err := e.svc.KeepAccess(e.ctx, e.web(e.owner), string(l.Agent.ID), core.KeepWithoutChosenEnd)
+					return err
+				}
+				var err error
+				if c.renewal {
+					loc.added = func() { err = take() }
+					renew()
+				} else {
+					loc.kept = func() {
+						if !c.always {
+							loc.kept = nil
+						}
+						renew()
+					}
+					err = take()
+				}
+				end := e.endOf(core.PrincipalID(l.Agent.ID))
+				if c.always {
+					if code(err) != problem.Conflict || !end.Chosen || countEvents(e, "access.kept") != 0 {
+						t.Fatalf("it gave up with %v, and left %+v", err, end)
+					}
+					return
+				}
+				if err != nil || end.Chosen {
+					t.Fatalf("%v, and it ends %+v", err, end)
+				}
+				id, _, err := tokens.ParseSecret(tokens.KindRefresh, rt)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if exp := storetest.LocatorEnd(t, e.db, id); exp != nil {
+					t.Errorf("the token's locator goes at %s", exp)
+				}
+				e.mustRefreshAt(k, rt)
+			})
+		}
+	}
+}
+
+// A renewal that has read the old end, and then waits for whoever takes it off, reads it again: else it would go on with a locator
+// that ends too early, and the one who took the end off couldn't have seen its token.
+func TestARenewalReadsTheEndUnderTheLock(t *testing.T) {
+	loc := &ending{}
+	e := setupDeps(t, func(d *tokens.Deps) {
+		loc.Identity = d.Locators.(*store.Identity)
+		d.Locators = loc
+	})
+	l, k := e.ownAgent(48 * time.Hour)
+	access := string(e.mustVerify(e.mustRefreshAt(k, l.RefreshTokens["/v1"]).AccessToken, k).Access)
+	done := make(chan struct{})
+	loc.added = func() { // before the round that would commit
+		release, waited := storetest.HoldEndTakenOff(t, e.db, access)
+		go func() {
+			defer close(done)
+			waited()
+			release()
+		}()
+	}
+	id, _, err := tokens.ParseSecret(tokens.KindRefresh, e.mustRefreshAt(k, l.RefreshTokens["/mcp"]).RefreshToken)
+	<-done
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exp := storetest.LocatorEnd(t, e.db, id); exp != nil {
+		t.Errorf("the token's locator goes at %s", exp)
+	}
+}
+
+// The end of a bearer token is counted from the round, so it is a little later in the second one. That isn't a longer end, for which
+// a round would be needed again and again.
+func TestABearerRefreshNeedsOneLocator(t *testing.T) {
+	loc := &ending{}
+	e := setupDeps(t, func(d *tokens.Deps) {
+		loc.Identity = d.Locators.(*store.Identity)
+		d.Locators = loc
+	}, func(c *tokens.Config) {
+		c.Clients = append(tokens.DefaultClients(), tokens.Client{ID: "legacy-mcp", Grants: []string{tokens.GrantDeviceCode, tokens.GrantRefreshToken}, AllowBearer: true})
+	})
+	g, err := e.svc.DeviceAuthorization(e.ctx, e.wsp, core.DeviceAuthorizationRequest{ClientID: "legacy-mcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.approve(e.owner, g.UserCode); err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.svc.Token(e.ctx, e.wsp, e.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantDeviceCode, ClientID: "legacy-mcp", DeviceCode: g.DeviceCode}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	var later func()
+	later = func() {
+		if n++; n > 1 {
+			t.Fatalf("%d locators for one refresh", n)
+		}
+		e.clock.Advance(time.Second)
+		loc.added = later
+	}
+	loc.added = later
+	if _, err := e.svc.Token(e.ctx, e.wsp, e.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantRefreshToken, ClientID: "legacy-mcp", RefreshToken: r.RefreshToken})); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A gateway that stops right after the change leaves nothing undone: the locators were kept while the login still had its end.
+func TestTheLocatorsAreKeptBeforeTheChange(t *testing.T) {
+	loc := &ending{}
+	e := setupDeps(t, func(d *tokens.Deps) {
+		loc.Identity = d.Locators.(*store.Identity)
+		d.Locators = loc
+	})
+	l, _ := e.ownAgent(48 * time.Hour)
+	n := 0
+	loc.kept = func() {
+		if n++; !e.endOf(core.PrincipalID(l.Agent.ID)).Chosen {
+			t.Error("a locator was kept only after the change")
+		}
+	}
+	if _, err := e.svc.KeepAccess(e.ctx, e.web(e.owner), string(l.Agent.ID), core.KeepWithoutChosenEnd); err != nil {
+		t.Fatal(err)
+	}
+	if n != len(l.RefreshTokens) {
+		t.Errorf("%d locators kept for %d tokens", n, len(l.RefreshTokens))
+	}
+	for _, rt := range l.RefreshTokens {
+		id, _, err := tokens.ParseSecret(tokens.KindRefresh, rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if exp := storetest.LocatorEnd(t, e.db, id); exp != nil {
+			t.Errorf("a token's locator goes at %s", exp)
+		}
 	}
 }

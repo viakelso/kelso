@@ -246,15 +246,19 @@ func (q *Queries) DeleteDeviceAuthorizations(ctx context.Context, workspaceID st
 	return err
 }
 
-const familyRenewed = `-- name: FamilyRenewed :exec
+const familyRenewed = `-- name: FamilyRenewed :one
 UPDATE token_families SET renewed_at = clock_timestamp()
 WHERE workspace_id = $1 AND id = $2
+RETURNING not_after
 `
 
-// Records a renewal: what was exchanged, lent or isn't bound to a key ends without one (kelso_family_end).
-func (q *Queries) FamilyRenewed(ctx context.Context, workspaceID string, iD string) error {
-	_, err := q.db.Exec(ctx, familyRenewed, workspaceID, iD)
-	return err
+// Records a renewal: what was exchanged, lent or isn't bound to a key ends without one (kelso_family_end). It returns the end that
+// was chosen for the family, as it is under the lock.
+func (q *Queries) FamilyRenewed(ctx context.Context, workspaceID string, iD string) (*time.Time, error) {
+	row := q.db.QueryRow(ctx, familyRenewed, workspaceID, iD)
+	var not_after *time.Time
+	err := row.Scan(&not_after)
+	return not_after, err
 }
 
 const getAgent = `-- name: GetAgent :one
