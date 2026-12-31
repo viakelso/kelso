@@ -11223,6 +11223,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description Why. This text stays in the log for good, so name no person and quote no content. */
                     reason: string;
                 };
             };

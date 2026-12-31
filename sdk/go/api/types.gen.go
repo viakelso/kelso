@@ -9979,6 +9979,7 @@ type ListAuditEntriesParams struct {
 
 // EraseAuditEntryJSONBody defines body for EraseAuditEntry for application/json ContentType.
 type EraseAuditEntryJSONBody struct {
+	// Reason Why. This text stays in the log for good, so name no person and quote no content.
 	Reason string `json:"reason"`
 }
 

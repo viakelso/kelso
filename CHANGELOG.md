@@ -136,7 +136,7 @@ This will be the first public release. **There is no upgrade path from an instal
   have 192 KiB, and names a decision's statement only inside its evidence.
 - An entry of the audit log has two parts: what happened, and in `content` everything that describes it, such as summaries,
   hosts and evidence. This prepares deleting the second without the first; nothing deletes it alone yet. Exports,
-  `/v1/admin/audit` and the admin page show both. Entries from before stay as they are. An older `kelso` can't verify new
+  `/v1/audit/entries` and the admin page show both. Entries from before stay as they are. An older `kelso` can't verify new
   entries, so update the CLI together with the gateway.
 - A hash-chained audit log with signed checkpoints, which the CLI and the web admin verify, and signed receipts from
   each broker. The content of entries is removed after 400 days; what the log proves stays.

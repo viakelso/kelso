@@ -3691,7 +3691,10 @@ paths:
               type: object
               required: [reason]
               properties:
-                reason: { type: string, maxLength: 500 }
+                reason:
+                  type: string
+                  maxLength: 500
+                  description: Why. This text stays in the log for good, so name no person and quote no content.
       responses:
         "204": { description: Erased. }
         default: { $ref: "#/components/responses/Problem" }

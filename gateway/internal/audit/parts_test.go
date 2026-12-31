@@ -64,12 +64,12 @@ func TestWhatStaysOfAnEntry(t *testing.T) {
 		stays, content m
 	}{
 		{entry(core.AuditCall, "call.completed", m{"call": "call_1", "chain": chain(), "session": "ws_1", "client_id": "https://client.example/meta.json?a=1&b=2",
-			"connection": "con_one", "connector": "github@1.4.0", "op": "github.issue.comment.create@1", "tier": "op", "summary": "Comment on acme/api#4",
+			"connection": "con_one", "connector": "github", "op": "github.issue.comment.create@1", "tier": "op", "summary": "Comment on acme/api#4",
 			"args_hash": hash, "decision": m{"outcome": "ask", "rules": []any{"writes-ask"}, "floor": false}, "approval": "apr_1", "broker": "brk_1",
 			"grant": "0a0b", "grants": []any{"0a0a", "0a0b"}, "receipt": hash, "receipts": []any{hash}, "result": m{"status": "ok", "http": 201, "ms": 4,
 				"answered": true, "last": "failed"}, "screening": m{"withheld": 1}}),
 			m{"call": "call_1", "chain": kept, "session": "ws_1", "client_id": "https://client.example/meta.json?a=1&b=2", "connection": "con_one",
-				"connector": "github@1.4.0", "op": "github.issue.comment.create@1", "tier": "op", "decision": m{"outcome": "ask"}, "approval": "apr_1",
+				"connector": "github", "op": "github.issue.comment.create@1", "tier": "op", "decision": m{"outcome": "ask"}, "approval": "apr_1",
 				"broker": "brk_1", "grant": "0a0b", "grants": []any{"0a0a", "0a0b"}, "receipt": hash, "receipts": []any{hash},
 				"result": m{"status": "ok", "http": 201., "answered": true, "last": "failed"}},
 			m{"chain": ids, "summary": "Comment on acme/api#4", "args_hash": hash, "decision": m{"rules": []any{"writes-ask"}, "floor": false},
@@ -161,7 +161,8 @@ func TestTextNeverStays(t *testing.T) {
 	if len(paths) < 30 || !slices.Contains(paths, "result.status") || !slices.Contains(paths, "decision") {
 		t.Fatalf("members: %v", paths)
 	}
-	texts := []any{"about Zoe", "/customers/zoe", "zoe@customer.example, bob@customer.example", []string{"about Zoe"}, map[string]any{"zoe": 1}}
+	texts := []any{"about Zoe", "/customers/zoe", "zoe@customer.example, bob@customer.example",
+		"zoe@customer.example", "files.zoe.example", []string{"about Zoe"}, map[string]any{"zoe": 1}}
 	var entries []core.AuditEntry
 	for _, p := range paths {
 		if p == "client_id" { // an OAuth client's id can be a URL

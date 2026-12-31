@@ -42,7 +42,7 @@ one day while the log keeps verifying ([why, and what lies where](#deleting-cont
   "client_id": "https://client.example/metadata.json",
   "session": "ws_9q…",
   "call": "call_4d…",
-  "connection": "con_…", "connector": "github@1.4.0",
+  "connection": "con_…", "connector": "github",
   "tier": "op", "op": "github.issue.comment.create@1",
   "decision": { "outcome": "ask" },
   "approval": "apr_…",
@@ -659,8 +659,12 @@ labels, accounts, configuration. In a ceiling the `file_hosts` and paths are con
 - **An app's id and a passkey's id** say nothing of content, and the log is searched for them: for the keys a decision is
   checked against, and for what pruning has to keep.
 - **The broker's refusal code** decides which outcome [reconciliation](#reconciliation) expects in the receipt.
-- **Labels in policy entries** and in the path of a refused request stay: those entries belong to no connection. A rule,
-  like a label, should not carry a customer's name.
+- **Labels in policy entries** and in the path of a refused request are content too, but no deletion of a connection's
+  content reaches them: those entries belong to no connection. A rule, like a label, should not carry a customer's name.
+- **A word is no host and no address.** Codes, states, outcomes, tiers and a connector's id have no dot and no `@`. An op
+  has its version (`github.issue.get@1`), or is one of the few without one (`http.raw`, `graphql.raw`, `mcp.tool`). A name
+  from outside that doesn't fit is content; the form isn't widened for it.
+- **The reason of an erasure stays for good,** because its record does. It should name no person.
 
 ### The receipt
 

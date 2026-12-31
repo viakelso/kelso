@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"regexp"
 
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/tlog"
 )
 
@@ -26,7 +27,7 @@ var stays = members{
 	"chain":   members{"root": isID, "leaf": isID, "hash": isHex},
 	"session": isID, "client_id": isClient, "app": isID,
 	// Call, refusal, declared read. refusal.broker decides whether reconciliation expects a refused receipt.
-	"call": isID, "op": isWord, "tier": isWord, "broker": isID, "approval": isID,
+	"call": isID, "op": isOp, "tier": isWord, "broker": isID, "approval": isID,
 	"grant": isHex, "grants": listOf(isHex), "receipt": isHex, "receipts": listOf(isHex),
 	"status": isWord, "outcome": isWord, "code": isWord,
 	"result":  members{"status": isWord, "http": isNumber, "answered": isBool, "last": isWord},
@@ -59,9 +60,13 @@ func matches(re string, limit int) form {
 
 var (
 	isID = matches(`[a-z]{1,8}_[A-Za-z0-9_-]+`, 80)
-	// isWord is an op, a tier, a code, an outcome, a connector's name and version: no space, no path, no address.
-	isWord = matches(`[A-Za-z0-9][A-Za-z0-9._@+-]*`, 200)
-	isHex  = matches(`(?:[0-9a-f]{2})*`, 128)
+	// isWord is a tier, a code, a state, an outcome or a connector's id. It has no dot and no @, so that no host and no
+	// address is one.
+	isWord = matches(`[A-Za-z0-9][A-Za-z0-9_-]*`, 64)
+	// isOp is an op with its version, or one of the ops that have none. A name with dots alone could be a host.
+	isOp = matches(`(?:[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)+@[0-9]{1,9}|`+
+		regexp.QuoteMeta(manifest.OpHTTPRaw)+`|`+regexp.QuoteMeta(manifest.OpGraphQLRaw)+`|`+regexp.QuoteMeta(manifest.ToolOp)+`)`, 200)
+	isHex = matches(`(?:[0-9a-f]{2})*`, 128)
 	// isCredential is a passkey's id (CredentialKey), empty for a decision without one.
 	isCredential = matches(`[A-Za-z0-9_-]*`, 1400)
 	// isClient is an OAuth client id, which can be a URL.
