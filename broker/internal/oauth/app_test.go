@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/appuse"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/manifest"
 )
 
@@ -111,6 +113,42 @@ func TestWhoseAnAddedScopeIs(t *testing.T) {
 		}
 		if len(had[0].Scopes) != 1 {
 			t.Errorf("%s: the credential in use changed", name)
+		}
+	}
+	// Where the connector's MCP server uses the shared app too, a sign-in there can have asked for what the manifest doesn't name.
+	for client, own := range map[string]bool{"": true, manifest.MCPClientApp: false} {
+		m := m
+		m.MCP = &manifest.MCP{Client: client}
+		if got := ownScopes(m, nil)(others); got != own {
+			t.Errorf("a scope the manifest doesn't name, MCP client %q: its own %v", client, got)
+		}
+	}
+
+	// A sign-in at an MCP server that says nothing of scopes asks for none by name. The answer is no more its own for that.
+	planner := store.Consumer{Kind: store.ConsumerProduct, ID: "planner"}
+	for name, tc := range map[string]struct {
+		client  *Client
+		whose   store.Consumer
+		granted []string
+		may     bool
+	}{
+		"the shared app, for a product":           {&Client{ID: "c", App: true}, planner, []string{"read"}, false},
+		"the shared app, for the workspace":       {&Client{ID: "c", App: true}, store.Workspace, []string{"read"}, true},
+		"a client of its own, for a product":      {&Client{ID: "c"}, planner, []string{"read"}, true},
+		"the shared app, and nobody names scopes": {&Client{ID: "c", App: true}, planner, nil, true},
+	} {
+		mine := ownScopes(m, tc.client)
+		p := pendingAuth{consumer: tc.whose, clientID: "c", consent: 1}
+		for when, c := range map[string]store.Consent{
+			"sign-in": *p.agreed(store.App{Client: "c"}, tc.granted, mine),
+			"renewal": renewedScopes([]store.Consent{{Consumer: tc.whose}}, tc.granted, mine)[0],
+		} {
+			who := appuse.Consumer{Kind: c.Consumer.Kind, ID: c.Consumer.ID}
+			got := appuse.Decide(appuse.Credential{Scopes: tc.granted, Entries: []appuse.Entry{{Consumer: who,
+				Scopes: brokerlocal.ScopesOf(c.Scopes, c.NoScopes)}}}, who, appuse.Use{Free: true}, appuse.Host{Read: true}, appuse.Hosted)
+			if (got == appuse.Permitted) != tc.may {
+				t.Errorf("%s, no scopes asked for, at the %s: %q for %+v", name, when, got, c)
+			}
 		}
 	}
 	had := []store.Consent{{Scopes: []string{"read", "write"}}, {NoScopes: true}}

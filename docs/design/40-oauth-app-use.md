@@ -77,11 +77,13 @@ for that after an ordinary sign-in, unless the scope can be somebody else's:
 
 - **The workspace's entry covers everything its credential can do,** as for a pasted token. There is nobody to protect
   from it.
-- **A product's entry gets an added scope only if no other sign-in can have brought it.** Slack, for example, remembers
-  what a person granted an app, by whatever connection. The scope is the product's if the client was registered for this
-  sign-in alone, as at MCP servers that register clients. With an app that sign-ins share it is the product's if the
-  connector's manifest doesn't name it, because then nobody agreed to it through kelso. At an MCP server used with such
-  an app, kelso doesn't know what others asked for, so no added scope counts.
+- **A product's entry gets an added scope only if no other sign-in can have brought it.** Slack, for example,
+  remembers what a person granted an app, by whatever connection. The scope is the product's if the client was
+  registered for this sign-in alone, as at MCP servers that register clients. With an app that sign-ins share it is
+  the product's if the connector's manifest doesn't name it, because then nobody agreed to it through kelso. If the
+  connector's MCP server uses that app too, as Slack's does, it isn't the product's: a sign-in there may ask for any
+  scope that the server lists. At an MCP server used with such an app, kelso doesn't know what others asked for, so no
+  added scope counts. If kelso asked for none by name, each one that the service names is an added one.
 - **What stays out refuses with a reason of its own,** `scopes_not_agreed`, and only what needs it: an operation that
   declares such a scope, a raw request, an MCP tool. Signing in again doesn't change it, and the text says so.
 - *Later:* once the host's list names OAuth apps, one that belongs to one product alone needs no such care: whoever

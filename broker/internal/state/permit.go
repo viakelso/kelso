@@ -16,12 +16,19 @@ func (s *State) Permit(c store.Credential, whom, scopes []string) error {
 		whom = []string{""}
 	}
 	var why appuse.Reason
+	var failed error
 	for _, signed := range whom {
-		r, err := s.MayUse(c, signed, scopes)
-		if err != nil || r == appuse.Permitted {
-			return err
+		switch r, err := s.MayUse(c, signed, scopes); {
+		case err != nil:
+			failed = err // another of them may be permitted all the same
+		case r == appuse.Permitted:
+			return nil
+		default:
+			why = r
 		}
-		why = r
+	}
+	if failed != nil {
+		return failed
 	}
 	return refuse(grant.RefusalUseNotPermitted, string(why))
 }

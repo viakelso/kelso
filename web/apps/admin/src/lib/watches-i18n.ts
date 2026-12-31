@@ -79,7 +79,7 @@ const en = {
     store_unavailable: "the broker can't read its store or its list of products: whoever runs kelso has to look at the broker's host",
     connection_unknown: "the broker doesn't know the connection",
     ceiling_denied: "the connection's ceiling refuses the poll",
-    use_not_permitted: "the connection's account may not be used for this watch: nobody agreed to it, or they withdrew it",
+    use_not_permitted: "the connection's account may not be used for this watch: nobody agreed to it, they withdrew it, or the watch may need more than was agreed to",
     route_mismatch: "the poll doesn't match the connector's routes",
     fence_violation: "the poll left the connection's allowed hosts",
     expired: "the source lapsed without renewal",
