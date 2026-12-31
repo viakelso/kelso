@@ -226,6 +226,8 @@ type State struct {
 	useMu sync.Mutex
 	uses  map[string]store.Credential // PermitSlot, without their secrets
 
+	withdrawn func() // a test's: after WithdrawConsent stored the withdrawal and before it reads the credential
+
 	refMu      sync.Mutex // guards the refusal log budget
 	refSeen    map[string]time.Time
 	refBucket  bucket

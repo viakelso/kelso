@@ -12,14 +12,15 @@ import (
 
 // The member changes the two-person rule covers. While the rule holds, one owner or admin can't change who else is an
 // owner or admin alone: otherwise they could demote, disable or remove the other one, or give a second account of their
-// own admin, and then widen the policy or turn the rule off with nobody to ask.
+// own admin, and then widen the policy or turn the rule off with nobody to ask. Nor can they alone make themselves, or a
+// second account of their own, somebody who decides approvals or reads the audit log.
 const (
-	MemberGrant   = "grant"   // give another member owner (the offer) or admin
+	MemberGrant   = "grant"   // give a role: owner (the offer), or one heldGrant names
 	MemberRevoke  = "revoke"  // take owner or admin from another member
 	MemberDisable = "disable" // disable another owner or admin
-	MemberEnable  = "enable"  // re-enable a disabled owner or admin
+	MemberEnable  = "enable"  // re-enable a disabled member who has more than the member role
 	MemberRemove  = "remove"  // remove an owner or admin
-	MemberJoin    = "join"    // a new user, invited or managed, as admin: refused while the rule holds
+	MemberJoin    = "join"    // a new user, invited or managed, with more than the member role: refused while the rule holds
 )
 
 // MemberChange is one change to a member's standing that the two-person rule covers.
@@ -34,7 +35,7 @@ type MemberChange struct {
 // isn't made. HoldMember is called once that transaction has ended, for a change CheckMember held, and returns the
 // approval of kelso.team.member@1 a second owner or admin decides; when it is approved, the change is made as its
 // requester. A MemberJoin that CheckMember holds is refused, as an invite's token can't wait for an approval:
-// the person joins below admin and is given admin afterwards, which the rule holds.
+// the person joins as a member and is given the role afterwards, which the rule holds.
 type Gate interface {
 	CheckMember(ctx context.Context, q *store.Queries, p core.Principal, c MemberChange) (bool, error)
 	HoldMember(ctx context.Context, p core.Principal, c MemberChange) (core.Approval, error)
@@ -53,6 +54,13 @@ func ownerStepUp(ctx context.Context, t target, role string) error {
 
 // managerRole reports whether role makes an owner or admin.
 func managerRole(role string) bool { return role == store.RoleOwner || role == store.RoleAdmin }
+
+// aboveMember reports whether role gives more than any new user may start with.
+func aboveMember(role string) bool { return role != store.RoleMember }
+
+// heldGrant reports whether the two-person rule covers giving role. The member role is free for others, or nobody could be
+// invited, but not for oneself: it carries the right to decide approvals, which the admin role lacks.
+func heldGrant(role string, self bool) bool { return aboveMember(role) || self }
 
 // gated asks the gate (if any) about c inside q: the change to hold, or nil to go ahead.
 func (s *Service) gated(ctx context.Context, q *store.Queries, p core.Principal, c MemberChange) (*MemberChange, error) {
@@ -75,15 +83,16 @@ func (s *Service) hold(ctx context.Context, p core.Principal, c *MemberChange) e
 	return &core.HeldError{Approval: a}
 }
 
-// joinGated refuses a new user with an owner or admin role while the two-person rule holds.
+// joinGated refuses a new user with more than the member role while the two-person rule holds.
 func (s *Service) joinGated(ctx context.Context, q *store.Queries, p core.Principal, roles []string) error {
-	if !slices.ContainsFunc(roles, managerRole) {
+	i := slices.IndexFunc(roles, aboveMember)
+	if i < 0 {
 		return nil
 	}
-	held, err := s.gated(ctx, q, p, MemberChange{Change: MemberJoin, Role: store.RoleAdmin})
+	held, err := s.gated(ctx, q, p, MemberChange{Change: MemberJoin, Role: roles[i]})
 	if err != nil || held == nil {
 		return err
 	}
-	return kelso.New(problem.Conflict, "while the two-person rule is on, a new user joins below admin: give them admin "+
-		"once they joined, which a second owner or admin approves")
+	return kelso.New(problem.Conflict, "while the two-person rule is on, a new user joins as a member: give them "+roles[i]+
+		" once they joined, which a second owner or admin approves")
 }

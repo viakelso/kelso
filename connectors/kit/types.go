@@ -59,6 +59,8 @@ type Preview struct {
 	After     string   `json:"after,omitempty"`
 	Text      string   `json:"text,omitempty"`
 	RiskNotes []string `json:"risk_notes,omitempty"`
+	// Names are what the approval of a long read names (the place, since, its option), signed into its statement.
+	Names map[string]string `json:"-"`
 }
 
 // Ctx is the runtime the gateway hands to op code. It is the only way out.

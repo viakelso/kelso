@@ -1024,6 +1024,110 @@
         "signed_approval_decisions": false
       },
       "reasons": []
+    },
+    {
+      "name": "without_agent turned on",
+      "old": {
+        "id": "app_digestdigestdigestdigest",
+        "client_id": "app_digestdigestdigestdigest",
+        "name": "Digest",
+        "redirect_uris": [
+          "https://digest.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "interactive",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://digest.example/jwks.json"
+      },
+      "edit": {
+        "withoutAgent": true
+      },
+      "patch": {
+        "without_agent": true
+      },
+      "reasons": [
+        "without_agent turned on"
+      ]
+    },
+    {
+      "name": "without_agent turned off narrows",
+      "old": {
+        "id": "app_digestdigestdigestdigest",
+        "client_id": "app_digestdigestdigestdigest",
+        "name": "Digest",
+        "redirect_uris": [
+          "https://digest.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "interactive",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://digest.example/jwks.json",
+        "without_agent": true
+      },
+      "edit": {
+        "withoutAgent": false
+      },
+      "patch": {
+        "without_agent": false
+      },
+      "reasons": []
+    },
+    {
+      "name": "interactive and without_agent at once",
+      "old": {
+        "id": "app_digestdigestdigestdigest",
+        "client_id": "app_digestdigestdigestdigest",
+        "name": "Digest",
+        "redirect_uris": [
+          "https://digest.example/cb"
+        ],
+        "grants": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "scopes": [
+          "events:read",
+          "ops:read"
+        ],
+        "automation": "automated",
+        "mint_taint_floor": "none",
+        "level": "standard",
+        "status": "active",
+        "created_at": "2026-12-01T00:00:00Z",
+        "jwks_url": "https://digest.example/jwks.json"
+      },
+      "edit": {
+        "automation": "interactive",
+        "withoutAgent": true
+      },
+      "patch": {
+        "automation": "interactive",
+        "without_agent": true
+      },
+      "reasons": [
+        "automation: automated to interactive",
+        "without_agent turned on"
+      ]
     }
   ]
 }

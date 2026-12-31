@@ -564,6 +564,61 @@ func TestSlackAttachedCredentialChanged(t *testing.T) {
 	}
 }
 
+// A connection counts for the app its stream named as long as the stream's token stays: a new token for its calls changes
+// nothing, a new stream token does until the next hello.
+func TestSlackAppHoldsForTheStreamsToken(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	bot := h.slackConnection(false)
+	h.streamGap(h.source(bot, slackKind, slackArgs(fakes.SlackGeneral)))
+	user := h.userConnection(fakes.SlackUserViewToken, fakes.SlackAppToken)
+	h.streamGap(h.source(user, dmKind, dmArgs))
+	limit := func(con string) string { return h.keys.Of(ctx, con).Limit }
+	set := func(con, slot, token string) {
+		t.Helper()
+		if _, err := h.state.LocalSetCredential(ctx, state.Commit{Connection: con, Slot: slot, Kind: store.KindToken,
+			Secret: []byte(token)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	greeted := func(con string) {
+		t.Helper()
+		if got := limit(con); got != "" {
+			t.Fatalf("a new stream token counts for %q before its stream said hello", got)
+		}
+		h.advance(h.env.Slack.Script, streams.RescanEvery+5*time.Second, time.Second) // a rescan, then the reconnect's backoff
+		h.waitFor("the new stream's hello", 10*time.Second, func() bool { return limit(con) != "" })
+	}
+	app := limit(bot)
+	if app == "" || limit(user) != app {
+		t.Fatalf("one app: %q and %q", app, limit(user))
+	}
+
+	set(bot, "default", fakes.SlackBotToken) // storing it again makes it another credential
+	if got := limit(bot); got != app {
+		t.Fatalf("after a new token for the calls: %q, want %q", got, app)
+	}
+	hellos := h.connects()
+	h.advance(h.env.Slack.Script, streams.RescanEvery+5*time.Second, time.Second)
+	if got := limit(bot); got != app || h.connects() != hellos {
+		t.Fatalf("a rescan later: %q, want %q, %d new connects", got, app, h.connects()-hellos)
+	}
+
+	set(user, "stream", fakes.SlackOtherAppToken)
+	greeted(user)
+	other := limit(user)
+	if other == app || limit(bot) != app {
+		t.Fatalf("after the user's new stream token: %q, and the bot %q", other, limit(bot))
+	}
+
+	set(bot, "default", fakes.SlackBotToken)
+	set(bot, "stream", fakes.SlackOtherAppToken)
+	greeted(bot)
+	if got := limit(bot); got != other {
+		t.Fatalf("after both tokens: %q, want %q", got, other)
+	}
+}
+
 // TestSlackPeerSecretsRedactedInEveryCopy: every copy of a message read on the shared socket is
 // scanned for every attached connection's credentials, so a channel message that echoes the user connection's
 // token is redacted in the bot's copy too.

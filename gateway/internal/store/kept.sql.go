@@ -526,6 +526,37 @@ func (q *Queries) KeptRenewed(ctx context.Context, arg KeptRenewedParams) error 
 	return err
 }
 
+const keptTaken = `-- name: KeptTaken :execrows
+DELETE FROM kept_items
+WHERE workspace_id = $1 AND connection_id = $2 AND op = $3 AND item = $4
+  AND input @> $5::jsonb AND (next_try = renew_at OR left_code IS NOT NULL)
+`
+
+type KeptTakenParams struct {
+	WorkspaceID  string
+	ConnectionID string
+	Op           string
+	Item         string
+	Match        json.RawMessage
+}
+
+// KeptDelete for an item that a caller's call took away at the service, or found gone there. One that a renewal has claimed
+// (KeptClaim moved its next_try) stays: the renewal may have made a copy, and this record is the only trace of it. The
+// renewal, or the keeper's next look, finds the copy or nothing. A given-up item is renewed no more.
+func (q *Queries) KeptTaken(ctx context.Context, arg KeptTakenParams) (int64, error) {
+	result, err := q.db.Exec(ctx, keptTaken,
+		arg.WorkspaceID,
+		arg.ConnectionID,
+		arg.Op,
+		arg.Item,
+		arg.Match,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const keptTold = `-- name: KeptTold :exec
 UPDATE kept_items SET told = $1::text[], attempts = attempts + 1, next_try = $2
 WHERE workspace_id = $3 AND connection_id = $4 AND op = $5 AND item = $6 AND left_code IS NOT NULL

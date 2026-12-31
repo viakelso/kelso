@@ -278,7 +278,7 @@ export function problemsByLine(c: Schemas["PolicyCheck"] | undefined): Map<numbe
 /** The structured rules the form writes (draftPolicyRule), as the admin reads them. trust_shared is no rule: a refused
  * version offers it. */
 export const draftKinds: { kind: Exclude<Schemas["PolicyRuleDraft"]["kind"], "trust_shared">; title: string; detail: string }[] = [
-  { kind: "allow_op", title: "Allow one explicit op", detail: "Allows exactly this op on this connection; no permission setting ever does. The settings' asks and refusals still apply. A search returns results from everything the account can read, also when your other rules allow only some repositories." },
+  { kind: "allow_op", title: "Allow one explicit op", detail: "Allows exactly this op on this connection, also where its category alone doesn't. The settings' asks and refusals still apply. A search returns results from everything the account can read, also when your other rules allow only some repositories." },
   { kind: "read_only", title: "Read-only", detail: "Refuses every write on this connection, whatever the permission settings allow." },
   { kind: "ask_writes", title: "Ask for writes", detail: "Every write on this connection waits for an approval." },
 ];

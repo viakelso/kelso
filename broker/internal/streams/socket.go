@@ -380,7 +380,7 @@ func (s *socket) handle(ctx context.Context, m *state.Manifest, msg []byte) (ret
 			if !ok {
 				return retry{wait: RetryRefused}, true
 			}
-			s.r.h.c.Scheduler.StreamApp(ctx, s.r.key.con, app)
+			s.r.h.c.Scheduler.StreamApp(ctx, s.r.key.con, s.r.token(), app)
 			own, gone := s.r.h.reg.joinApp(m.Manifest.ID, app, s.r)
 			if !own {
 				// Another connection's socket streams with this app: this one closes (Slack would deliver each

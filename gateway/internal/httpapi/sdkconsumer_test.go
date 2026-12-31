@@ -33,8 +33,8 @@ import (
 
 type allowAll struct{}
 
-func (allowAll) Deliverable(context.Context, core.Principal, core.SourceID) (bool, error) {
-	return true, nil
+func (allowAll) Deliverable(context.Context, core.Principal, core.SubscriptionID, core.SourceID) (events.Verdict, error) {
+	return events.Allow, nil
 }
 
 // bearer adds a bearer token to every request.

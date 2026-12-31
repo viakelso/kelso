@@ -38,7 +38,7 @@ func mcpUnknown(d *core.Descriptor) {
 }
 
 // A document without a permissions section gets the default shortcut written out; shortcuts are expanded and never
-// stored, so a shortcut and its four values hash the same.
+// stored, so a shortcut and its values hash the same.
 func TestPermissionsWrittenOut(t *testing.T) {
 	doc, err := ParseDocument([]byte("version: 1\n"))
 	if err != nil {
@@ -62,7 +62,8 @@ permissions:
   high_risk_touch: each
   confirm_by: {write: [person]}
   services:
-    gh: {read: allow, write: ask, outward: ask, high_risk: ask, confirm_by: {write: [reviewer, person], outward: [person, reviewer]}}
+    gh: {read: allow, write: ask, outward: ask, high_risk: ask, confirm_by: {write: [reviewer, person], outward: [person, reviewer]},
+      marked: own_choice, unknown: deny, tool_definitions: pinned}
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +132,7 @@ permissions: { shortcut: full-access }
 
 // A category's allow reaches only ops called as ops that aren't explicit; ask and deny reach every call.
 func TestPermissionsAllowReach(t *testing.T) {
-	full := mustPolicy(t, "version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: full-access }\n")
+	full := mustPolicy(t, "version: 1\nconnections: { github-org: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow }\n")
 	explicit := func(d *core.Descriptor) { d.Op.Explicit = true }
 	for name, d := range map[string]core.Descriptor{
 		"raw read":       desc(raw("GET", "/user")),
@@ -140,13 +141,13 @@ func TestPermissionsAllowReach(t *testing.T) {
 		"explicit write": desc(labelW, explicit),
 	} {
 		if got := decide(full, d); got.Outcome == core.OutcomeAllow {
-			t.Errorf("full-access opened %s: %+v", name, got)
+			t.Errorf("the four allowed opened %s: %+v", name, got)
 		}
 	}
 	// A tool a pattern classified is an action its categories reach, like a known raw request.
 	for _, kind := range []string{manifest.KindRead, manifest.KindWrite} {
 		if got := decide(full, desc(mcpTool(kind))); got.Outcome != core.OutcomeAllow {
-			t.Errorf("full-access tool %s: %+v", kind, got)
+			t.Errorf("the four allowed, tool %s: %+v", kind, got)
 		}
 	}
 	// Under ask a classified write tool asks a person; under deny it is refused.
@@ -366,13 +367,24 @@ func TestPermissionsCoverage(t *testing.T) {
 func TestMatchShortcut(t *testing.T) {
 	for _, name := range Shortcuts {
 		s, _ := ShortcutPermissions(name)
-		if got := MatchShortcut(s.CategoryPermissions, s.ConfirmBy); got != name {
+		if got := MatchShortcut(s.CategoryPermissions, s.ConfirmBy, s.reach("")); got != name {
 			t.Errorf("%s: %q", name, got)
 		}
 	}
 	custom := CategoryPermissions{core.OutcomeAllow, core.OutcomeAllow, core.OutcomeDeny, core.OutcomeAsk}
-	if got := MatchShortcut(custom, nil); got != "" {
+	if got := MatchShortcut(custom, nil, core.PermissionReach{}); got != "" {
 		t.Errorf("custom: %q", got)
+	}
+	// The four of Balanced with the reach of Full access left standing aren't Balanced, whichever of the values it is.
+	balanced, _ := ShortcutPermissions(ShortcutTrustedWrites)
+	for _, r := range []core.PermissionReach{{Marked: MarkedFollow}, {Unknown: UnknownReads}, {Unknown: UnknownAllow}, {ToolDefinitions: ToolDefinitionsAny}, shortcutReach(ShortcutFullAccess)} {
+		if got := MatchShortcut(balanced.CategoryPermissions, nil, r); got != "" {
+			t.Errorf("the four of Balanced that reach %+v: %q", r, got)
+		}
+	}
+	full, _ := ShortcutPermissions(ShortcutFullAccess)
+	if got := MatchShortcut(full.CategoryPermissions, nil, core.PermissionReach{}); got != ShortcutFullAccess {
+		t.Errorf("full access from before the reach was set: %q", got)
 	}
 }
 

@@ -34,6 +34,7 @@ test("an owner sees the members with their roles, and the team pages are axe cle
 });
 
 test("an invite link is shown once, carries the token in its fragment, and can be revoked", async ({ signedIn: page, mockLog }) => {
+  await team(page, { twoPerson: "off" });
   await go(page, "/team/invites");
   await page.getByLabel("Role").selectOption("approver");
   await page.getByRole("button", { name: "Create invite link" }).click();
@@ -54,6 +55,18 @@ test("an invite link is shown once, carries the token in its fragment, and can b
   await expect(page.getByTestId("invites")).not.toContainText(token);
   await open.getByRole("button", { name: /Revoke/ }).click();
   await expect(page.getByTestId("invite").filter({ hasText: "approver" }).first()).toContainText("Revoked");
+});
+
+test("while the two-person rule holds, everybody joins as a member and a role of one's own waits for a second person", async ({ signedIn: page }) => {
+  await go(page, "/team/invites");
+  const role = page.getByLabel("Role");
+  await expect(role.locator("option:not([disabled])")).toHaveText(["member"]);
+  await expect(role).toHaveValue("member");
+  await go(page, "/team");
+  await page.getByTestId("team-member").filter({ hasText: "Owner" }).first().getByRole("button", { name: /Manage/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Give approver" }).click();
+  await confirmStepUp(page, /Give .* the role approver/);
+  await expect(page.getByTestId("held")).toContainText("Held for a second owner or admin");
 });
 
 test("inviting somebody says which connections they can't use because they are personal", async ({ signedIn: page }) => {
@@ -273,6 +286,33 @@ test("the owner of a personal connection edits its policy; a widening steps up",
   // A narrowing goes without a step-up; a widening carries one from the start (no refused first try).
   expect(puts.map((x) => x.status)).toEqual([200, 200]);
   expect(puts.map((x) => (JSON.parse(x.requestBody) as { shortcut: string }).shortcut)).toEqual(["read-only", "trusted-writes"]);
+});
+
+test("an owner's full access from before says what is held back, and one button opens it", async ({ signedIn: page, mockLog }) => {
+  await team(page, { viewer: "member", personal: true, fullBefore: true });
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await go(page, `/connections/${bobMail}/policy`);
+  const held = page.getByTestId("held-back");
+  await expect(held).toContainText("requests kelso doesn't recognise");
+  await held.getByRole("button", { name: "Allow these too" }).click();
+  await confirmStepUp(page, /Change your permissions for/);
+  await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
+  await expect(held).toHaveCount(0);
+  const { log } = await mockLog();
+  const puts = log.filter((x) => x.method === "PUT" && x.path === `/v1/connections/${bobMail}/policy`);
+  expect(puts.map((x) => [x.status, JSON.parse(x.requestBody)])).toEqual([[200, { shortcut: "full-access", marked: "follow", unknown: "allow", tool_definitions: "any", rules: [] }]]);
+});
+
+test("what an admin's setting holds back stays named after the owner opened the rest", async ({ signedIn: page }) => {
+  await team(page, { viewer: "member", personal: true, fullBefore: true, pinned: true });
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await go(page, `/connections/${bobMail}/policy`);
+  await page.getByTestId("held-back").getByRole("button", { name: "Allow these too" }).click();
+  await confirmStepUp(page, /Change your permissions for/);
+  await expect(page.getByTestId("held-back-here")).toContainText("still holds them back: tools you haven't reviewed.");
+  await expect(page.getByTestId("held-back")).toHaveCount(0);
 });
 
 test("a personal connection that keeps its settings says so; its owner follows the workspace again with one touch", async ({ signedIn: page, mockLog }) => {

@@ -48,6 +48,8 @@ var handlers = map[string]handler{
 	"approvers.show":     {run: approversShow},
 	"approvers.pin":      {run: approversPin, daemon: true},
 	"approvers.clear":    {run: approversClear},
+	"consent.list":       {run: consentList},
+	"consent.withdraw":   {run: consentWithdraw},
 	"host-list.show":     {run: hostListShow},
 	"host-list.apply":    {run: hostListApply},
 	"manage.show":        {run: manageShow},
@@ -428,6 +430,7 @@ type committedJSON struct {
 	Scopes       []string `json:"scopes,omitempty"`
 	ExpiresAt    string   `json:"expires_at,omitempty"`
 	ClientID     string   `json:"client_id,omitempty"`
+	Note         string   `json:"note,omitempty"`
 }
 
 // credentialTarget answers with the record a credential is about to be typed for and where it goes.
@@ -535,11 +538,24 @@ func shareApp(ctx context.Context, a *app, in credentialSetArgs) (any, error) {
 	return committed(in.Connection, brokerlocal.SlotApp, c), nil
 }
 
+const (
+	noConsentNote = "the token is stored, but it counts as nobody's consent: the host's list can't be read, or names no product " +
+		"for the app that manages this workspace"
+	stillWithdrawnNote = ". An earlier withdrawal goes on, so the token can't be used. Name the product with host-list apply, " +
+		"then enter the token again"
+)
+
 func committed(con, slot string, c state.Committed) committedJSON {
 	out := committedJSON{Connection: con, Slot: slot, Version: c.Version, AccountID: c.Account.ID,
 		AccountLabel: c.Account.Label, AccountKind: c.Account.Kind, AccountAdmin: c.Account.Admin, Scopes: c.Scopes, ClientID: c.ClientID}
 	if !c.Expires.IsZero() {
 		out.ExpiresAt = c.Expires.UTC().Format(time.RFC3339)
+	}
+	if c.NoConsent {
+		out.Note = noConsentNote
+	}
+	if c.StillWithdrawn {
+		out.Note += stillWithdrawnNote
 	}
 	return out
 }

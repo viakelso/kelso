@@ -1,15 +1,18 @@
 package removal_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/removal"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -33,6 +37,7 @@ import (
 const week = 7 * 24 * time.Hour
 
 type world struct {
+	mu   sync.Mutex
 	t    *testing.T
 	db   *testkit.DB
 	fix  *team.T
@@ -44,6 +49,11 @@ type world struct {
 	home core.WorkspaceID
 	// outside is what Config.Outside answers.
 	outside func(core.WorkspaceID) (string, error)
+	// kept is how many drafts can't be ended, withdrawn whose approvals were cancelled, last how often what was left had to be
+	// given up, and woken how often the job was.
+	kept, last int
+	woken      atomic.Int64
+	withdrawn  []core.WorkspaceID
 }
 
 func newWorld(t *testing.T, opts ...keys.Option) *world {
@@ -71,7 +81,22 @@ func newWorld(t *testing.T, opts ...keys.Option) *world {
 	w.must(err)
 	w.home = storetest.NewWorkspace(t, db, w.st, "home", w.provision).ID
 	w.cfg = removal.Config{Home: w.home, Store: w.st, Identity: w.idn, Audit: alog, Pins: pins, Keys: w.km,
-		Outside: func(_ context.Context, wsp core.WorkspaceID) (string, error) { return w.outside(wsp) }}
+		Outside: func(_ context.Context, wsp core.WorkspaceID) (string, error) { return w.outside(wsp) },
+		Wake:    func() { w.woken.Add(1) },
+		Withdraw: func(_ context.Context, wsp core.WorkspaceID, _ []string) error {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.withdrawn = append(w.withdrawn, wsp)
+			return nil
+		},
+		Drafts: func(_ context.Context, _ core.WorkspaceID, last bool) (int, error) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			if last && w.kept > 0 {
+				w.kept, w.last = 0, w.last+1
+			}
+			return w.kept, nil
+		}}
 	w.fix.Exec(`INSERT INTO ` + w.fix.Ident("managing_apps") + ` SELECT (jsonb_populate_record(NULL::` + w.fix.Ident("managing_apps") + `, '{"id": "app_one",
 		"name": "One", "status": "active", "automation": "interactive", "mint_taint_floor": "none", "steering": "ask", "scopes": [], "connectors": [],
 		"operations": [], "raw_http": false, "raw_graphql": false, "mcp_tools": false, "loosest_read": "allow", "loosest_write": "ask", "loosest_outward": "ask",
@@ -127,11 +152,11 @@ func (w *world) append(wsp core.WorkspaceID, i int) {
 	}))
 }
 
-// begin begins the deletion of the workspace as part of the product will.
+// begin begins the deletion of the workspace with any grace period, and with nothing done yet that Remover.Begin does.
 func (w *world) begin(wsp core.WorkspaceID, grace time.Duration) {
 	w.t.Helper()
 	storetest.SetManaged(w.t, w.db, string(wsp), `state = 'deleting', deleted_by = 'by_app'`)
-	w.must(w.idn.BeginRemoval(w.t.Context(), wsp, 1, grace, 0, "app_one"))
+	w.must(w.idn.BeginRemoval(w.t.Context(), wsp, 1, grace, 0, "app_one", store.HomeEntry{}))
 	w.must(w.st.CloseWorkspace(w.t.Context(), wsp, 1, grace, 0))
 }
 
@@ -229,7 +254,7 @@ func TestDeletion(t *testing.T) {
 			w.due(a, "rows")
 			w.outside = func(core.WorkspaceID) (string, error) { return "", nil }
 			w.round(-1, -1)
-			if err := w.idn.UndoRemoval(ctx, a, 2); err == nil {
+			if err := w.idn.UndoRemoval(ctx, a, 2, false, store.HomeEntry{}); err == nil {
 				t.Fatal("restored although what is outside is being removed")
 			}
 			if w.rows(a)["users"] == "" {
@@ -295,7 +320,7 @@ func (w *world) verifiable(wsp core.WorkspaceID) {
 	l, err := audit.New(w.st, w.km, audit.Config{Host: "kelso.test", Pins: mem})
 	w.must(err)
 	rep, _, err := l.VerifyLog(ctx, wsp, audit.VerifyOptions{})
-	if err != nil || !rep.OK() || rep.Entries != 3 || rep.Covered != 3 {
+	if err != nil || !rep.OK() || rep.Entries != 5 || rep.Covered != 5 { // three, and the deletion's own two
 		w.t.Errorf("the log that stays: %+v, %v", rep, err)
 	}
 	pin.Keys = []tlog.KeyPin{}
@@ -317,16 +342,29 @@ func (w *world) named(wsp core.WorkspaceID) {
 	}
 }
 
+// calls records two calls that have begun and don't end.
+func (w *world) calls(wsp core.WorkspaceID) {
+	w.t.Helper()
+	for i, call := range []string{"call_new", "call_old"} {
+		w.fix.Exec(`INSERT INTO call_starts (workspace_id, id, executor, kind, call_id, connection_id, connector, broker_id, chain, op, tier,
+			outcome, rules, grants, started_at) VALUES ($1, 'aud_' || $2, 'gw_hangs', 'call', $2, 'con_a', 'demo', 'brk_a', '{usr_a}',
+			'demo.item.create@1', 'write', 'allow', '{}', '{x}', now() - $3 * interval '1 h')`, string(wsp), call, i+1)
+	}
+}
+
+// began makes the deletion one that began that long ago.
+func (w *world) began(wsp core.WorkspaceID, ago time.Duration) {
+	w.t.Helper()
+	w.fix.Exec(`UPDATE `+w.fix.Ident("workspace_removals")+` SET closed_at = now() - $2::interval WHERE workspace_id = $1`, string(wsp), ago)
+}
+
 // A call that doesn't end holds the seal back. Who runs the gateway is told which one, for only they can end it.
 func TestTheCallThatHoldsTheSealBackIsNamed(t *testing.T) {
 	w := newWorld(t)
 	a := w.workspace("alice")
-	for i, call := range []string{"call_new", "call_old"} {
-		w.fix.Exec(`INSERT INTO call_starts (workspace_id, id, executor, kind, call_id, connection_id, connector, broker_id, chain, op, tier,
-			outcome, rules, grants, started_at) VALUES ($1, 'aud_' || $2, 'gw_hangs', 'call', $2, 'con_a', 'demo', 'brk_a', '{usr_a}',
-			'demo.item.create@1', 'write', 'allow', '{}', '{x}', now() - $3 * interval '1 h')`, string(a), call, i+1)
-	}
+	w.calls(a)
 	w.begin(a, 0)
+	w.began(a, 10*time.Minute) // until then it is waited for before the connections are stopped
 	_, err := w.remover().Round(t.Context())
 	for _, want := range []string{string(a), "haven't ended: 2", "call_old", "demo.item.create@1", "con_a", "gw_hangs"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
@@ -358,7 +396,7 @@ func TestDeletionGoesOnAfterACrash(t *testing.T) {
 		what string
 		how  func(string) (string, string)
 	}{
-		{"final_at", noted}, {"kelso_outside_done", called}, {"outside_at", noted}, {"sealed_at", noted}, {"kelso_seal", called},
+		{"kelso_close", called}, {"stopped_in", noted}, {"settled_in", noted}, {"drafts_in", noted}, {"final_at", noted}, {"kelso_outside_done", called}, {"outside_at", noted}, {"sealed_at", noted}, {"kelso_seal", called},
 		{"log_kept_at", noted}, {"kelso_end_keys", called}, {"keys_destroyed_at", noted}, {"kelso_remove_rows", called},
 		{"kelso_clear_workspace", called}, {"rows_removed_at", noted}, {"log_removed_at", noted},
 	} {
@@ -393,23 +431,35 @@ func TestDeletionWithAnOlderPin(t *testing.T) {
 	w.gone(a)
 }
 
-// The gateway's pins are lost. Whether its log can be signed to the end is found out while the workspace can still be restored.
+// The gateway's pins are lost. Whether its log can be signed to the end is found out while the workspace can still be restored,
+// and again before the deletion is final.
 func TestDeletionWithoutThePin(t *testing.T) {
 	w := newWorld(t)
 	a := w.workspace("alice")
 	w.must(w.cfg.Audit.Finish(t.Context(), a))
 	w.must(os.Remove(filepath.Join(w.pins, string(a)+".pin")))
-	w.begin(a, 0)
+	w.begin(a, time.Hour)
 	w.outside = func(core.WorkspaceID) (string, error) {
 		t.Error("the brokers were asked")
 		return "", nil
 	}
-	if _, err := w.remover().Round(t.Context()); !errors.Is(err, audit.ErrNotAdopted) || !strings.Contains(err.Error(), string(a)) {
-		t.Fatalf("the round said %v", err)
+	stops := func() {
+		t.Helper()
+		if _, err := w.remover().Round(t.Context()); !errors.Is(err, audit.ErrNotAdopted) || !strings.Contains(err.Error(), string(a)) {
+			t.Fatalf("the round said %v", err)
+		}
 	}
-	w.must(w.idn.UndoRemoval(t.Context(), a, 2))
+	stops()
+	w.must(w.idn.UndoRemoval(t.Context(), a, 2, false, store.HomeEntry{}))
 	w.must(w.st.ReopenWorkspace(t.Context(), a, 2))
 	w.append(a, 9)
+
+	w.must(w.idn.BeginRemoval(t.Context(), a, 3, 0, 0, "app_one", store.HomeEntry{}))
+	w.must(w.st.CloseWorkspace(t.Context(), a, 3, 0, 0))
+	stops()
+	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND final_at IS NULL`, string(a)); n != 1 {
+		t.Error("the deletion is final")
+	}
 }
 
 // Two gateways share a database and both do the deletions.
@@ -435,17 +485,141 @@ func TestOneDeletionFails(t *testing.T) {
 		w.begin(wsp, 0)
 		w.due(wsp, "log")
 	}
+	asked, broken := 0, true
 	w.outside = func(wsp core.WorkspaceID) (string, error) {
 		if wsp == a {
-			return "", errors.New("no answer")
+			if asked++; broken {
+				return "", errors.New("no answer")
+			}
 		}
 		return removal.Confirmed, nil
 	}
-	if _, err := w.remover().Round(t.Context()); err == nil || !strings.Contains(err.Error(), string(a)) || strings.Contains(err.Error(), string(b)) {
-		t.Fatalf("the round said %v", err)
+	r := w.remover()
+	for range 2 { // the second round is for others: the failed one waits, and is still told of
+		_, err := r.Round(t.Context())
+		if err == nil || !strings.Contains(err.Error(), string(a)) || strings.Contains(err.Error(), string(b)) {
+			t.Fatalf("the round said %v", err)
+		}
+		var p *jobs.Partly
+		if !errors.As(err, &p) || p.Next <= 0 || p.Next > time.Second {
+			t.Errorf("the others go on in %+v", p)
+		}
 	}
 	w.gone(b)
-	if w.rows(a)["users"] == "" {
-		t.Error("rows went before the brokers confirmed")
+	if asked != 1 || w.rows(a)["users"] == "" {
+		t.Errorf("the failing one was tried %d times, its rows: %v", asked, w.rows(a))
+	}
+	broken = false
+	time.Sleep(time.Second)
+	if next, err := r.Round(t.Context()); next != 0 || err != nil {
+		t.Errorf("after its pause: %v %v", next, err)
+	}
+	w.gone(a)
+}
+
+// The cleanup of the oldest deletion hangs until it is told to stop. The other one ends all the same: in the same round, and
+// also when the first uses up the whole round, because it goes behind the next time. The error says which one hangs and where.
+func TestOneDeletionHangs(t *testing.T) {
+	for name, round := range map[string]time.Duration{"within the round": time.Hour, "for the whole round": time.Millisecond} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			a, b := w.workspace("alice"), w.workspace("bob")
+			for _, wsp := range []core.WorkspaceID{a, b} {
+				w.begin(wsp, 0)
+				w.due(wsp, "log")
+			}
+			asked := 0
+			w.cfg.Outside = func(ctx context.Context, wsp core.WorkspaceID) (string, error) {
+				if wsp == a {
+					asked++
+					<-ctx.Done()
+					return "", ctx.Err()
+				}
+				return removal.Confirmed, nil
+			}
+			r := w.remover()
+			r.SetTimes(round, 3*time.Second)
+			_, err := r.Round(t.Context())
+			if err == nil || !strings.Contains(err.Error(), string(a)+": its turn of 3s ran out: brokers and browser hosts") {
+				t.Fatalf("the round said %v", err)
+			}
+			if round < time.Second { // the first turn used the round up
+				if w.rows(b)["users"] == "" {
+					t.Fatal("the second had a turn after the round's time")
+				}
+				if _, err := r.Round(t.Context()); err == nil || strings.Contains(err.Error(), string(b)) {
+					t.Fatalf("the round after: %v", err)
+				}
+			}
+			w.gone(b)
+			if asked != 1 || w.rows(a)["users"] == "" {
+				t.Errorf("the hanging one was asked %d times, its rows: %v", asked, w.rows(a))
+			}
+		})
+	}
+}
+
+// The workspace's own side was closed later than the record says, and keeps its log for the shortest time from then on. That is
+// waited for, and no failure.
+func TestTheLogWaitsForTheLaterSide(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.begin(a, 0)
+	w.due(a, "log")
+	w.fix.Exec(`UPDATE workspace_fences SET log_after = now() + interval '1 hour' WHERE workspace_id = $1`, string(a))
+	w.round(59*time.Minute, time.Hour)
+	w.due(a, "log")
+	w.round(0, 0)
+	w.gone(a)
+}
+
+// A command in another process orders a deletion, or takes it back. The gateway's job is told of each once.
+func TestAnOrderOfAnotherProcessIsFound(t *testing.T) {
+	w := newWorld(t)
+	a, r := w.workspace("alice"), w.remover()
+	found := func(what string, want int) {
+		t.Helper()
+		if got, err := r.Waiting(t.Context(), nil); err != nil || len(got) != want || want == 1 && got[0] != w.home {
+			t.Errorf("%s: %v %v", what, got, err)
+		}
+	}
+	round := func() {
+		t.Helper()
+		_, err := r.Round(t.Context())
+		w.must(err)
+	}
+	found("nothing", 0)
+	w.order(removal.Order{Workspace: a, By: "app_one"})
+	found("a deletion", 1)
+	round()
+	found("known", 0)
+	w.order(removal.Order{Workspace: a, By: "app_one", NoGrace: true})
+	found("without the rest of its grace period", 1)
+	round()
+	b := w.workspace("bob")
+	w.order(removal.Order{Workspace: b, By: "app_one"})
+	round()
+	w.must(w.idn.UndoRemoval(t.Context(), b, 2, true, store.HomeEntry{}))
+	found("a restore", 1)
+	round()
+	found("restored", 0)
+}
+
+// A broker that never confirms is no failure, so nothing else would name the deletion that waits for it. It is said once.
+func TestAnUnconfirmedDeletionIsNamed(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.begin(a, 0)
+	w.outside = func(core.WorkspaceID) (string, error) { return "", nil }
+	var log bytes.Buffer
+	w.cfg.Log = slog.New(slog.NewTextHandler(&log, nil))
+	r := w.remover()
+	for range 2 {
+		if _, err := r.Round(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := strings.Count(log.String(), "waits for brokers and browser hosts to confirm"); n != 1 || !strings.Contains(log.String(), string(a)) {
+		t.Errorf("said %d times: %s", n, log.String())
 	}
 }

@@ -58,7 +58,7 @@ func init() {
 		},
 		spec: argv.Spec{Flags: []argv.Flag{
 			{Name: "connection", Kind: argv.String, Help: "a connection's label: change its own settings instead of the workspace's"},
-			{Name: "shortcut", Kind: argv.String, Values: shortcutNames, Help: "set the four categories (and who confirms) to a shortcut"},
+			{Name: "shortcut", Kind: argv.String, Values: shortcutNames, Help: "set the four categories (who confirms and how far they reach with them) to a shortcut"},
 			{Name: "read", Kind: argv.String, Values: permissionValues, Help: "reads"},
 			{Name: "write", Kind: argv.String, Values: permissionValues, Help: "changes inside a service"},
 			{Name: "outward", Kind: argv.String, Values: permissionValues, Help: "what other people receive or see"},
@@ -164,6 +164,7 @@ func (inv *invocation) applyPermissionFlags(st *api.PermissionSettings) error {
 		if shortcut != "" {
 			sc := api.Shortcut(shortcut)
 			st.Shortcut, st.Read, st.Write, st.Outward, st.HighRisk, st.ConfirmBy = &sc, nil, nil, nil, nil, nil
+			st.Marked, st.Unknown, st.ToolDefinitions = nil, nil, nil
 		}
 		setCats(cats, &st.Read, &st.Write, &st.Outward, &st.HighRisk)
 		if t := inv.str("high_risk_touch"); t != "" {
@@ -199,6 +200,7 @@ func (inv *invocation) applyPermissionFlags(st *api.PermissionSettings) error {
 	if shortcut != "" {
 		sc := api.Shortcut(shortcut)
 		svc.Shortcut, svc.Read, svc.Write, svc.Outward, svc.HighRisk, svc.ConfirmBy = &sc, nil, nil, nil, nil, nil
+		svc.Marked, svc.Unknown, svc.ToolDefinitions = nil, nil, nil
 	}
 	setCats(cats, &svc.Read, &svc.Write, &svc.Outward, &svc.HighRisk)
 	if v := inv.str("steering"); v != "" {
@@ -271,7 +273,78 @@ func runPermissionsSet(ctx context.Context, inv *invocation) error {
 	if err != nil || v == nil {
 		return err
 	}
+	inv.noteOwnValues(v)
+	if v.Widening != nil && *v.Widening {
+		inv.noteHeldAtBroker(ctx, s, v)
+	}
 	return inv.printPermissions(v)
+}
+
+// noteOwnValues names the connections a change of the workspace's settings doesn't reach, as they have their own values for
+// what changed: a tightening leaves them open.
+func (inv *invocation) noteOwnValues(v *api.PermissionsView) {
+	if inv.str("connection") != "" || v.Settings.Services == nil {
+		return
+	}
+	shortcut := inv.res.Set["shortcut"]
+	changed := func(flag string) bool { return inv.res.Set[flag] || shortcut && flag != "steering" }
+	var keep []string
+	for label, s := range *v.Settings.Services {
+		four := s.Read != nil && s.Write != nil && s.Outward != nil && s.HighRisk != nil // they decide "Send as you" too
+		if changed("read") && s.Read != nil || changed("write") && s.Write != nil || changed("outward") && s.Outward != nil ||
+			changed("high_risk") && s.HighRisk != nil || changed("send_as_you") && (s.SendAsYou != nil || four) ||
+			changed("steering") && s.Steering != nil || changed("marked") && s.Marked != nil ||
+			changed("unknown") && s.Unknown != nil || changed("tool_definitions") && s.ToolDefinitions != nil {
+			keep = append(keep, label)
+		}
+	}
+	if len(keep) == 0 {
+		return
+	}
+	slices.Sort(keep)
+	inv.note("This change doesn't reach these connections where they have their own values: %s. Change one with --connection <label>, "+
+		"or let it follow the workspace with --connection <label> --inherit.", output.Clean(strings.Join(keep, ", ")))
+}
+
+// noteHeldAtBroker says for which connections the settings just loosened allow more than their broker does, and what opens
+// them. It says nothing when it can't tell: the settings are saved.
+func (inv *invocation) noteHeldAtBroker(ctx context.Context, s *session, v *api.PermissionsView) {
+	r, err := s.api().ListConnectionsWithResponse(ctx, &api.ListConnectionsParams{})
+	if check(r, err, http.StatusOK) != nil {
+		return
+	}
+	for _, c := range r.JSON200.Items {
+		i := slices.IndexFunc(v.Services, func(p api.PermissionService) bool { return p.Connection == c.Label })
+		if i < 0 || c.StoredCeiling == nil || c.LocalCeilingCommand == nil || inv.str("connection") != "" && inv.str("connection") != c.Label && inv.str("connection") != c.Id {
+			continue
+		}
+		held := heldAtBroker(v.Services[i], *c.StoredCeiling)
+		if len(held) == 0 {
+			continue
+		}
+		if c.AccountId == nil { // opened before its first sign-in, the broker takes that one on its host only
+			inv.note("%s: its broker still doesn't allow %s. Connect the account first; the connection's page then shows how to open it.", c.Label, strings.Join(held, ", "))
+			continue
+		}
+		inv.note("%s: its broker still doesn't allow %s. To open changes, file uploads, requests kelso doesn't "+
+			"recognise and the service's own tools, run on the computer where the broker runs: %s", c.Label, strings.Join(held, ", "), *c.LocalCeilingCommand)
+	}
+}
+
+// heldAtBroker is what settings p let through, with or without a question, and ceiling c doesn't.
+func heldAtBroker(p api.PermissionService, c api.Ceiling) []string {
+	var held []string
+	if c.Access == api.CeilingAccessRead && slices.ContainsFunc([]string{"write", "outward", "high_risk"}, func(k string) bool { return p.Permissions[k] != api.PermissionDeny }) {
+		held = append(held, "changes")
+	}
+	writes := p.Unknown == api.UnknownRequestsAllow || p.Unknown == api.UnknownRequestsReadsAsk
+	if c.Raw == api.CeilingRawDeny && p.Unknown != api.UnknownRequestsDeny || c.Raw == api.CeilingRawRead && writes {
+		held = append(held, "requests kelso doesn't recognise")
+	}
+	if c.Mcp != api.CeilingMcpAllow && p.ToolDefinitions == api.ToolDefinitionsAny {
+		held = append(held, "the service's own tools")
+	}
+	return held
 }
 
 // savePermissions changes the active permission settings with change: it reads them (and their ETag), previews the

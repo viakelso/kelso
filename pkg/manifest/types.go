@@ -386,6 +386,10 @@ type Raw struct {
 	// wins). With neither, the manifest's only rate group, if it has one.
 	RateGroup        string            `json:"rate_group,omitempty"`
 	PrefixRateGroups map[string]string `json:"prefix_rate_groups,omitempty"`
+	// RateCost is what such a request takes from RateGroup, for a service that counts some requests as more than one
+	// (Op.RateCost): that of the dearest request no op route names, since kelso can't tell which one it is. A request under
+	// PrefixRateGroups takes one.
+	RateCost int `json:"rate_cost,omitempty"`
 	// Bases (raw.go) are further raw bases with their own prefixes, for a service whose API roots
 	// lie on several hosts or under several fence entries (Gmail and Calendar; Jira and Confluence on one site).
 	// A raw request's path picks its base by the prefix that holds it; prefixes of different bases don't overlap.
@@ -649,9 +653,15 @@ type Op struct {
 	// budget polls of the same group share (23 Cadence, budgets and backoff). A route may name its own; an op of a
 	// manifest with a single rate group draws from that one unless it says otherwise.
 	RateGroup string `json:"rate_group,omitempty"`
+	// RateCost is how much one request takes from the rate group, for a service that weighs its requests (Gmail's quota
+	// units); 0 means 1. The group's rps and burst count in the same measure. A route may state its own.
+	RateCost int `json:"rate_cost,omitempty"`
 	// Background marks a read whose calls are background work (39 Budget): at the broker they take at most half of their
 	// rate group and of the connection's own rate, and never the part reserved for calls.
 	Background bool `json:"background,omitempty"`
+	// LongRead marks a read of everything written in a place since a time, page by page (39): where it needs an approval,
+	// one holds for all its pages.
+	LongRead bool `json:"long_read,omitempty"`
 }
 
 // Route is one HTTP request shape an op may send.
@@ -685,6 +695,10 @@ type Route struct {
 	// RateGroup (rategroups.go) overrides the op's rate group for requests on this route: a service
 	// whose limits are per method (Slack's tiers) binds each route of a multi-route op to the method's group.
 	RateGroup string `json:"rate_group,omitempty"`
+	// RateCost overrides the op's rate cost for requests on this route. RawRateCost is what a raw request on it takes, where
+	// one can ask for more than the op does (Gmail's threads.get with whole messages); 0 means the same as the op.
+	RateCost    int `json:"rate_cost,omitempty"`
+	RawRateCost int `json:"raw_rate_cost,omitempty"`
 	// Verb (ADR-0060, additive) makes the route a mail verb of pkg/mailwire instead of an HTTP request: a route has
 	// either a verb or a method and a path. A manifest's routes are all verbs or none.
 	Verb string `json:"verb,omitempty"`

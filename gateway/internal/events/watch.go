@@ -104,6 +104,11 @@ type WatchConfig struct {
 	Limits WatchLimits
 	// InUse says whether a watch paused by policy may resume; pausing never asks.
 	InUse core.InUse
+	// Standing answers what a token family may do now.
+	Standing func(ctx context.Context, wsp core.WorkspaceID, fam core.FamilyID) (core.Principal, error)
+	// PolicyVersion names all that decides now beside the active document whose hash it gets: the owners' entries and the
+	// way of confirming.
+	PolicyVersion func(ctx context.Context, wsp core.WorkspaceID, document []byte) ([]byte, error)
 	// Ceiling is that of the app that manages the workspace now, nil when none does. A watch is evaluated under it, not under
 	// the one it was made with.
 	Ceiling core.CeilingOf
@@ -129,8 +134,8 @@ var _ core.WatchService = (*Watches)(nil)
 // NewWatches returns the watch service.
 func NewWatches(cfg WatchConfig) (*Watches, error) {
 	if cfg.Tx == nil || cfg.Kinds == nil || cfg.Catalog == nil || cfg.Describer == nil || cfg.Policy == nil ||
-		cfg.Sources == nil || cfg.Audit == nil || cfg.InUse == nil || cfg.Ceiling == nil {
-		return nil, errors.New("events: Watches needs Tx, Kinds, Catalog, Describer, Policy, Sources, Audit, InUse and Ceiling")
+		cfg.Sources == nil || cfg.Audit == nil || cfg.InUse == nil || cfg.Standing == nil || cfg.PolicyVersion == nil || cfg.Ceiling == nil {
+		return nil, errors.New("events: Watches needs Tx, Kinds, Catalog, Describer, Policy, Sources, Audit, InUse, Standing, PolicyVersion and Ceiling")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
@@ -341,29 +346,34 @@ func opInput(k *Kind, args json.RawMessage) (in json.RawMessage, err error) {
 	return b, nil
 }
 
-// activeHash returns the hash of the workspace's active policy version (nil: none).
-func (s *Watches) activeHash(ctx context.Context, wsp core.WorkspaceID) ([]byte, error) {
-	var h []byte
-	err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+// activeHash returns the hash of the workspace's active policy document (nil: none) and the version of all that decides with it.
+// It is read before an evaluation: what changes meanwhile leaves the older version stored, and the next round finds it.
+func (s *Watches) activeHash(ctx context.Context, wsp core.WorkspaceID) (h, version []byte, err error) {
+	err = s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		rows, err := q.WatchActivePolicyHash(ctx, string(wsp))
 		if err == nil && len(rows) > 0 {
 			h = rows[0]
 		}
 		return err
 	})
-	return h, err
+	if err != nil || h == nil {
+		return h, h, err
+	}
+	version, err = s.cfg.PolicyVersion(ctx, wsp, h)
+	return h, version, err
 }
 
-// decidedUnder is what a watch keeps of what it was decided under: the hash of the policy version (nil: none was active), and
-// where an app manages the workspace a digest of that and the whole ceiling, so that any change of either decides it anew.
-func decidedUnder(hash []byte, c *core.AppCeiling) ([]byte, error) {
+// decidedUnder is what a watch keeps of what it was decided under: the version of the policy (WatchConfig.PolicyVersion; nil:
+// none was active), and where an app manages the workspace a digest of that and the whole ceiling, so that any change of either
+// decides it anew. The hash of the document alone would leave out what the owners decide beside it.
+func decidedUnder(version []byte, c *core.AppCeiling) ([]byte, error) {
 	if c == nil {
-		return hash, nil
+		return version, nil
 	}
 	b, err := json.Marshal(struct {
 		Policy  []byte
 		Ceiling *core.AppCeiling
-	}{hash, c})
+	}{version, c})
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}
@@ -474,11 +484,11 @@ func (s *Watches) prepare(ctx context.Context, p core.Principal, conRef, kind st
 	if err := s.consent(ctx, p, con.ID); err != nil {
 		return plan{}, err
 	}
-	hash, err := s.activeHash(ctx, p.Workspace)
+	hash, version, err := s.activeHash(ctx, p.Workspace)
 	if err != nil {
 		return plan{}, err
 	}
-	if pl.under, err = decidedUnder(hash, p.Ceiling); err != nil {
+	if pl.under, err = decidedUnder(version, p.Ceiling); err != nil {
 		return plan{}, err
 	}
 	if pl.decision, err = s.evaluate(ctx, p, con, k, pl.args, hash); err != nil {
@@ -490,9 +500,10 @@ func (s *Watches) prepare(ctx context.Context, p core.Principal, conRef, kind st
 	return pl, nil
 }
 
-// snapshot is the principal a watch keeps for re-evaluation and intake: ids, codes and scopes, no secret.
+// snapshot is the principal a watch keeps for re-evaluation and intake: ids, codes and scopes, no secret. The time left until
+// a chosen end changes by itself, and isn't one of the rights.
 func snapshot(p core.Principal) json.RawMessage {
-	p.WebSession, p.AuthTime = "", time.Time{}
+	p.WebSession, p.AuthTime, p.Constraints.TTL = "", time.Time{}, 0
 	b, _ := json.Marshal(p) //nolint:errchkjson // a Principal always marshals
 	return b
 }
@@ -1174,6 +1185,18 @@ func (s *Watches) resume(ctx context.Context, q *store.Queries, wsp core.Workspa
 	}
 	if err := q.WatchSetStatus(ctx, store.WatchSetStatusParams{Status: string(core.WatchActive), Now: now,
 		WorkspaceID: string(wsp), ID: row.ID}); err != nil {
+		return err
+	}
+	// Its old source may have gone while it was paused. What that found and still waits is the watch's all the same.
+	if _, err := q.SubGetForUpdate(ctx, string(wsp), row.SubscriptionID); err != nil {
+		return err
+	}
+	if string(src.ID) != row.SourceID {
+		if err := q.EventsToNewSource(ctx, string(src.ID), string(wsp), row.SubscriptionID, row.SourceID); err != nil {
+			return err
+		}
+	}
+	if err := q.SubWake(ctx, string(wsp), row.SubscriptionID); err != nil {
 		return err
 	}
 	return s.audit(ctx, q, wsp, core.EventWatchResumed, now, map[string]any{"watch": row.ID,

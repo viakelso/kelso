@@ -44,7 +44,8 @@ func (f *fakePermissions) view() core.PermissionsView {
 		base = json.RawMessage(`{"read":"allow","write":"allow","outward":"ask","high_risk":"ask","high_risk_touch":"each"}`)
 	}
 	return core.PermissionsView{Version: 3, ETag: `"v3"`, Settings: base,
-		Shortcut: "trusted-writes", Steering: "off", Services: []core.PermissionService{}, Rules: []core.PermissionRule{}}
+		Shortcut: "trusted-writes", Steering: "off", PermissionReach: core.PermissionReach{Marked: "own_choice", Unknown: "deny", ToolDefinitions: "pinned"},
+		Services: []core.PermissionService{}, Rules: []core.PermissionRule{}}
 }
 
 func (f *fakePermissions) Permissions(_ context.Context, _ core.WorkspaceID, cons []core.PermissionConnection, locale string) (core.PermissionsView, error) {

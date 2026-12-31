@@ -64,6 +64,7 @@ export function wideningOf(old: StoredApp, next: StoredApp): string[] {
   if (old.app.status === "disabled" && next.app.status === "active") out.push("re-enabled");
   if (next.app.signed_approval_decisions && !old.app.signed_approval_decisions) out.push("signed_approval_decisions turned on");
   if (ageOf(next.app) > ageOf(old.app)) out.push("approval_max_age raised");
+  if (next.app.without_agent && !old.app.without_agent) out.push("without_agent turned on");
   return out;
 }
 
@@ -86,6 +87,7 @@ function check(a: StoredApp): void {
   if (!s.grants.length) throw invalid("grants: at least one");
   if (!s.scopes.length) throw invalid("scopes: at least one");
   if (s.automation !== "interactive" && s.automation !== "automated") throw invalid("automation is required: interactive or automated");
+  if (s.without_agent && s.automation !== "interactive") throw invalid("without_agent needs automation interactive: automated says that a model may read under the app's token");
   if (s.level !== undefined && s.level !== "standard") throw invalid("level: an app's ceiling is standard");
   if (!((a.jwks === undefined) !== (s.jwks_url === undefined))) throw invalid("exactly one of jwks and jwks_url");
   if (s.redirect_uris.some((u, i) => !checkRedirect(u) || s.redirect_uris.indexOf(u) !== i)) throw invalid("redirect_uris: distinct absolute https URIs without fragment or userinfo");
@@ -292,6 +294,7 @@ export function appRoutes(appsWorld: AppsWorld, sw: StepUpWorld, connections: ()
     return new Response(null, { status: 204 });
   });
 
+  const stated = (on: boolean) => (on ? { without_agent: true, without_agent_at: new Date().toISOString(), without_agent_by: user } : { without_agent: false });
   // Registered apps (admin:apps).
   route("GET", "/v1/admin/apps", {}, () => ({ items: [...appsWorld.apps.values()].map(viewOf), complete: true }));
   route("POST", "/v1/admin/apps", { stepUp: true, status: 201 }, (c) => {
@@ -299,7 +302,7 @@ export function appRoutes(appsWorld: AppsWorld, sw: StepUpWorld, connections: ()
     if (b.scopes?.includes("agents:mint") && !b.mint_taint_floor) throw invalid("mint_taint_floor is required when agents:mint is granted");
     const id = "app_" + Array.from(crypto.getRandomValues(new Uint8Array(26)), (x) => "abcdefghijklmnopqrstuvwxyz234567"[x & 31]).join("");
     const a: StoredApp = {
-      app: { id, client_id: id, name: b.name, redirect_uris: b.redirect_uris ?? [], grants: b.grants ?? [], scopes: b.scopes ?? [], automation: b.automation, mint_taint_floor: b.mint_taint_floor ?? "none", signed_approval_decisions: b.signed_approval_decisions ?? false, approval_max_age: b.approval_max_age || defaultApprovalMaxAge, level: "standard", status: "active", created_at: new Date().toISOString(), changed_by: user, ...(b.jwks_url !== undefined ? { jwks_url: b.jwks_url } : {}) },
+      app: { id, client_id: id, name: b.name, redirect_uris: b.redirect_uris ?? [], grants: b.grants ?? [], scopes: b.scopes ?? [], automation: b.automation, mint_taint_floor: b.mint_taint_floor ?? "none", signed_approval_decisions: b.signed_approval_decisions ?? false, approval_max_age: b.approval_max_age || defaultApprovalMaxAge, level: "standard", status: "active", created_at: new Date().toISOString(), changed_by: user, ...stated(b.without_agent ?? false), ...(b.jwks_url !== undefined ? { jwks_url: b.jwks_url } : {}) },
       ...(b.jwks !== undefined ? { jwks: b.jwks } : {}),
       version: 1,
     };
@@ -318,6 +321,11 @@ export function appRoutes(appsWorld: AppsWorld, sw: StepUpWorld, connections: ()
     const p = B<S["AppPatch"]>(c);
     const next: StoredApp = { app: { ...a.app }, version: a.version + 1, ...(a.jwks ? { jwks: a.jwks } : {}) };
     for (const k of ["name", "redirect_uris", "grants", "scopes", "automation", "mint_taint_floor", "status", "level", "signed_approval_decisions", "approval_max_age"] as const) if (p[k] !== undefined) (next.app as Record<string, unknown>)[k] = p[k];
+    if (p.without_agent !== undefined && p.without_agent !== (a.app.without_agent ?? false)) {
+      delete next.app.without_agent_at;
+      delete next.app.without_agent_by;
+      Object.assign(next.app, stated(p.without_agent));
+    }
     if (p.jwks !== undefined) {
       next.jwks = p.jwks;
       delete next.app.jwks_url;

@@ -648,6 +648,28 @@ func TestStepUpHandOffRateLimited(t *testing.T) {
 	code(t, last, problem.RateLimited)
 }
 
+// A person's passkeys are theirs to see: an app and an agent, which act for them, aren't told the names, nor what is there.
+func TestOnlyThePersonSeesTheirPasskeys(t *testing.T) {
+	w := newWorld(t)
+	web, _ := w.auth(w.mustEnrol().Cookie)
+	user, dev, agt := web.ID, core.PrincipalID(ids.New(ids.PrefixDevice)), core.PrincipalID(ids.New(ids.PrefixAgent))
+	as := func(kind ids.PrincipalKind, app string, chain ...core.PrincipalID) core.Principal {
+		return core.Principal{Workspace: web.Workspace, ID: chain[len(chain)-1], Kind: kind, App: app,
+			Family: core.FamilyID(ids.New(ids.PrefixFamily)), Chain: core.Chain{IDs: chain}}
+	}
+	for who, p := range map[string]core.Principal{"web": web, "device": as(ids.KindDevice, "", user, dev)} {
+		if pks, err := w.svc.ListPasskeys(w.ctx, p); err != nil || len(pks) != 1 {
+			t.Errorf("%s: %s %v", who, dump(pks), err)
+		}
+	}
+	for who, p := range map[string]core.Principal{"app": as(ids.KindUser, "app_x", user), "agent": as(ids.KindAgent, "", user, agt),
+		"an app's agent": as(ids.KindAgent, "app_x", user, agt)} {
+		if pks, err := w.svc.ListPasskeys(w.ctx, p); kelso.CodeOf(err) != problem.InsufficientScope || len(pks) != 0 {
+			t.Errorf("%s: %s %v", who, dump(pks), err)
+		}
+	}
+}
+
 func TestPasskeysAddListRemove(t *testing.T) {
 	w := newWorld(t)
 	made := w.mustEnrol()

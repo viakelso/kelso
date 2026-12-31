@@ -453,6 +453,18 @@ func (s *Service) Withdraw(ctx context.Context, wsp core.WorkspaceID, id core.Ap
 	return s.Get(ctx, wsp, id)
 }
 
+// WithdrawAll cancels those of the approvals ids that still wait, on the gateway's own account. One that fails doesn't keep the
+// others.
+func (s *Service) WithdrawAll(ctx context.Context, wsp core.WorkspaceID, ids []string, by, reason string) error {
+	var errs []error
+	for _, id := range ids {
+		if err := s.cancel(ctx, wsp, core.ApprovalID(id), by, "", reason); err != nil && kelso.CodeOf(err) != problem.ApprovalClosed {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // cancel ends a pending approval as cancelled. The reason is stored as given (truncated); it is escaped when shown.
 // app is the app that cancelled through its own token or an agent it minted (by is then its user or agent), so the
 // audit entry and the event name it.

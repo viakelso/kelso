@@ -40,6 +40,7 @@ var hostGrammar = map[string]map[string][]string{
 		"lock":       {"set", "clear"},
 		"limit":      {"reset"},
 		"credential": {"set", "delete"},
+		"consent":    {"list", "withdraw"},
 		"oauth":      {"start"},
 		"state":      {"log"},
 		"receipts":   {"export"},

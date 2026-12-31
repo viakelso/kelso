@@ -15,6 +15,7 @@ import (
 
 	"viakelso.com/kelso/broker/internal/ceiling"
 	"viakelso.com/kelso/broker/internal/outbound"
+	"viakelso.com/kelso/broker/internal/ratekey"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
@@ -137,6 +138,13 @@ func (r *runner) noteCredential(slot string) {
 	case <-r.credCh:
 	default:
 	}
+}
+
+// token is the credential the session connected with, as a rate limit's key goes by it.
+func (r *runner) token() ratekey.Token {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return ratekey.Token{Slot: r.cred.slot, Fingerprint: r.cred.fp}
 }
 
 // checkCredential signals credCh once when the slot the session connected with now holds another credential (set

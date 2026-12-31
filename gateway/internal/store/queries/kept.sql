@@ -32,6 +32,14 @@ DELETE FROM kept_items
 WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND op = @op AND item = @item
   AND input @> @match::jsonb;
 
+-- name: KeptTaken :execrows
+-- KeptDelete for an item that a caller's call took away at the service, or found gone there. One that a renewal has claimed
+-- (KeptClaim moved its next_try) stays: the renewal may have made a copy, and this record is the only trace of it. The
+-- renewal, or the keeper's next look, finds the copy or nothing. A given-up item is renewed no more.
+DELETE FROM kept_items
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND op = @op AND item = @item
+  AND input @> @match::jsonb AND (next_try = renew_at OR left_code IS NOT NULL);
+
 -- name: KeptDue :many
 -- The items to renew by now, the earliest first: none of a connection that ends (ConnectionsEnding), marked or not.
 SELECT k.* FROM kept_items k

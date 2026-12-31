@@ -413,7 +413,7 @@ func TestCoversReadOnlyCoverage(t *testing.T) {
 // TestCoversKeepProperties: a covered op is decided with its explicit mark, the direction of its transfer and how the
 // call's raw request was recognised, so an allow or a rule that looks at one of them decides it as it would alone.
 func TestCoversKeepProperties(t *testing.T) {
-	const open = "version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: full-access }\n"
+	const open = "version: 1\nconnections: { github-org: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow }\n"
 	a, c := demoOp("github.a.list", "read", 1, "github.c.get"), demoOp("github.c.get", "read", 1)
 	policy := func(c manifest.Op, rule string) *Policy {
 		return coversPolicy(t, NewCoverIndex(demo(a, c)), open+rule)
@@ -627,7 +627,7 @@ func TestSetByNameUnmatched(t *testing.T) {
 	for rule, want := range map[string]core.Outcome{
 		"op: { id: [github.a.list] }": core.OutcomeAllow, "op: { id: [\"github.a.*\"] }": core.OutcomeDeny,
 	} {
-		p := coversPolicy(t, NewCoverIndex(demo(a, c)), "version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: full-access }\n"+
+		p := coversPolicy(t, NewCoverIndex(demo(a, c)), "version: 1\nconnections: { github-org: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow }\n"+
 			"rules: [ { id: r, match: { "+rule+" }, outcome: allow } ]\n")
 		got, cov := decide(p, call), p.Coverage(call.Connection, *call.Op)
 		if got.Outcome != want || (cov.Status == core.CoverageCovered) != (want == core.OutcomeAllow) {

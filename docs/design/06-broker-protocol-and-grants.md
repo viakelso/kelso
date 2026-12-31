@@ -672,6 +672,7 @@ operator can widen it**. Widening it remotely, with evidence from approvers, com
 | Change fence-shaping config | narrowing only (a new host never narrows, confirmed or not: [26 Editing config](26-owner-confirmed-connections.md#editing-config)) | yes; another server for a pinned account only with `--account` ([below](#account-pin-and-the-account-index)) |
 | Approver pins (owners' passkeys, [26](26-owner-confirmed-connections.md#3-pinned-approvers)) | no (offered in `Welcome` and on the broker's `ApproversRequest`, never applied by itself) | pinned at `join`; `approvers pin --expect <digest>`, `approvers clear` |
 | The host's list: which apps belong to one product ([40](40-oauth-app-use.md#the-hosts-list)) | no, and the gateway isn't told | `host-list apply` |
+| Withdraw a consumer's consent to a credential ([40](40-oauth-app-use.md#what-an-entry-cant-do)) | no | `consent withdraw` |
 | Ceiling | narrowing | `ceiling apply` |
 | Creation cap | narrowing | `settings apply` |
 | Install a third-party manifest | no | planned |

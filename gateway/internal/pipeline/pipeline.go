@@ -285,6 +285,10 @@ type run struct {
 	decided  bool
 	input    json.RawMessage
 	approval core.ApprovalID
+	// read is the approval that the cursor of a long read names, or that its first page runs on; covered says that this
+	// page needed it and it held.
+	read    core.ApprovalID
+	covered bool
 	// noWrite: the held write's plan found nothing to send, so it runs without an approval (RunRequest.NoWrite).
 	noWrite bool
 	step    Step
@@ -413,7 +417,7 @@ func (p *Pipeline) Call(ctx context.Context, req CallRequest) (CallResponse, err
 		}
 	}
 	out, err := r.execute(ctx, core.RunRequest{Call: r.call, Descriptor: r.desc, Decision: r.decision, Def: r.def,
-		Op: r.op, Input: r.input, DH: r.dh, NoWrite: r.noWrite})
+		Op: r.op, Input: r.input, DH: r.dh, NoWrite: r.noWrite, Read: r.read})
 	if err != nil {
 		r.dropStage(ctx, core.StageFailed)
 	} else {
@@ -548,6 +552,13 @@ func (r *run) call1to6(ctx context.Context, req CallRequest) (*CallResponse, err
 	r.enter(StepDecide)
 	r.decision = p.cfg.Policy.Decide(ctx, desc, core.DecisionContext{DryRun: req.DryRun})
 	r.decided = true
+	if r.def.LongRead {
+		if r.read = opruntime.ReadApproval(r.input); r.read != "" && needsApproval(r.decision) {
+			if r.decision, r.covered, err = r.coversPage(ctx, desc, r.decision, false); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if req.DryRun {
 		if err := r.dryRunChecks(ctx); err != nil {
 			return nil, err
@@ -607,6 +618,16 @@ func (r *run) dryRunChecks(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+func needsApproval(d core.Decision) bool {
+	return d.Outcome == core.OutcomeAsk || d.Outcome == core.OutcomeAskJudge
+}
+
+// coversPage decides a page that asks under the approval its cursor names.
+func (r *run) coversPage(ctx context.Context, d core.Descriptor, asked core.Decision, keepTaint bool) (core.Decision, bool, error) {
+	asked.Outcome = core.OutcomeAsk // ask_judge is ask (07)
+	return r.p.cfg.Approvals.CoversPage(ctx, r.read, d, asked, keepTaint)
 }
 
 // checkLocks refuses a call of an op waiting on a lock (manifest locks) while another call holds it on one of the
@@ -683,6 +704,11 @@ func (r *run) hold(ctx context.Context) (_ core.Approval, err error) {
 	if r.def.Op.Kind == manifest.KindRead && h.N == 1 && r.def.Op.Wire != manifest.WireSingle {
 		// A read isn't planned, so what it needs isn't known: it may send what any run may.
 		h.N = kit.MaxRequests
+	}
+	if r.def.LongRead {
+		if err := r.holdLongRead(ctx, &h); err != nil {
+			return core.Approval{}, err
+		}
 	}
 	if p.cfg.Planner != nil && r.def.Op.Kind != manifest.KindRead { // an unknown kind is planned as a write
 		// The write's declared reads in Plan and Preview are authorized as part of it (opruntime write_reads.go).
@@ -761,6 +787,27 @@ func (r *run) hold(ctx context.Context) (_ core.Approval, err error) {
 		}
 	}
 	return a, nil
+}
+
+// longReadNote tells the approver of a long read what the approval holds for (core.LongReadLasts).
+const longReadNote = "one approval for the whole read: it also covers the pages after the first one, each a call of its own, " +
+	"until the read ends, for at most 24 hours"
+
+// holdLongRead makes h the approval of a whole read: the approver sees how far back it goes, and signs that. While the
+// connection's account isn't known, it is the approval of one page: nothing could show that the next one is of the same account.
+func (r *run) holdLongRead(ctx context.Context, h *core.HoldRequest) error {
+	if r.p.cfg.Planner == nil {
+		return kelso.New(problem.Internal, "a long read without its preview")
+	}
+	pv, err := r.p.cfg.Planner.Preview(ctx, r.pr, r.def, r.op, r.input)
+	if err != nil {
+		return err
+	}
+	if h.LongRead = r.desc.Connection.AccountKey != ""; h.LongRead {
+		pv.RiskNotes = append(pv.RiskNotes, longReadNote)
+	}
+	h.Bind, h.Preview = pv.Names, r.maskPreview(ctx, pv)
+	return nil
 }
 
 // maskStage returns d with its staged file's name and text preview run through the content filter, as every
@@ -903,12 +950,20 @@ func (r *run) judge(ctx context.Context) error {
 		}
 	}
 	dec := r.p.cfg.Policy.Decide(ctx, d, core.DecisionContext{Latest: true, KeepTaint: true})
-	switch ask := dec.Outcome == core.OutcomeAsk || dec.Outcome == core.OutcomeAskJudge; {
+	if r.covered && needsApproval(dec) {
+		if dec, _, err = r.coversPage(ctx, d, dec, true); err != nil {
+			return err
+		}
+	}
+	switch ask := needsApproval(dec); {
 	case dec.Outcome == core.OutcomeAllow, ask && r.noWrite: // its plan found nothing to approve
 		return nil
 	case ask:
 		ke := core.Denial(dec)
 		ke.Detail = "the policy changed while the call ran, and it needs an approval now; call again to ask for it"
+		if r.covered {
+			ke.Detail = "the approval of this read doesn't hold for the page any more; call again to ask for a new one"
+		}
 		return ke
 	}
 	return core.Denial(dec)
@@ -1022,6 +1077,11 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		if err := r.recordKeeps(ctx, q, res.Output); err != nil { // keep.go
 			return err
 		}
+		if r.def.LongRead && r.read != "" && lastPage(res.Output) {
+			if err := p.cfg.Approvals.EndRead(ctx, q, r.read, r.pr); err != nil {
+				return err
+			}
+		}
 		return p.cfg.Audit.Append(ctx, q, entry)
 	}
 	resp := CallResponse{Call: r.call, Status: status, Output: scr.Output, Screening: &sc, Decision: r.decision, DH: r.dh}
@@ -1040,6 +1100,14 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 	r.enter(StepEmit)
 	r.emit(ctx, Event{Type: "call.completed"})
 	return resp, nil
+}
+
+// lastPage reports whether a long read's output is its last page.
+func lastPage(out json.RawMessage) bool {
+	var page struct {
+		Next string `json:"next"`
+	}
+	return json.Unmarshal(out, &page) == nil && page.Next == ""
 }
 
 func taintOf(d core.Descriptor) core.Taint {
@@ -1107,6 +1175,9 @@ func (r *run) entry(kind core.AuditKind, event string) core.AuditEntry {
 	}
 	if r.approval != "" {
 		f["approval"] = string(r.approval)
+	}
+	if r.covered {
+		f["read_approval"] = string(r.read)
 	}
 	if rn := r.renewal; rn != nil { // a renewal the keeper ran (keep.go): whose item it keeps
 		f["renewal"] = map[string]any{"creator_chain": rn.Chain}

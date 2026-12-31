@@ -81,6 +81,31 @@ func TestDevicesKeep(t *testing.T) {
 	}
 }
 
+// The statement that no AI agent is behind a CLI is made with a confirmation and taken back without one; an agent can't have it.
+func TestDevicesWithoutAgent(t *testing.T) {
+	h := newHarness(t)
+	dev, agt := "dev_cccccccccccccccccccccccccc", "agt_cccccccccccccccccccccccccc"
+	h.g.SignedIn = []gen.SignedInDevice{
+		{Id: dev, Kind: gen.SignedInDeviceKindDevice, Name: "nightly", Level: gen.Standard, Scopes: []string{"ops:read"}, CreatedAt: time.Now()},
+		{Id: agt, Kind: gen.SignedInDeviceKindAgent, Name: "helper", Level: gen.Standard, Scopes: []string{"ops:read"}, CreatedAt: time.Now()},
+	}
+	h.login()
+	if r := h.run("devices", "without-agent", dev); r.code != 4 || h.g.SignedIn[0].WithoutAgentAt != nil {
+		t.Fatalf("without the top level: %d %s", r.code, r.err)
+	}
+	h.loginAdmin()
+	steps := len(h.g.StepUpRequests)
+	if r := h.run("devices", "without-agent", dev); r.code != 0 || h.g.SignedIn[0].WithoutAgentAt == nil || len(h.g.StepUpRequests) != steps+1 {
+		t.Fatalf("stated: %d %s", r.code, r.err)
+	}
+	if r := h.run("devices", "without-agent", dev, "--off"); r.code != 0 || h.g.SignedIn[0].WithoutAgentAt != nil || len(h.g.StepUpRequests) != steps+1 {
+		t.Fatalf("taken back: %d %s", r.code, r.err)
+	}
+	if r := h.run("devices", "without-agent", agt); r.code == 0 {
+		t.Fatal("stated of an agent")
+	}
+}
+
 func loginFileFor(t *testing.T, h *harness, identity string, refresh map[string]string) string {
 	t.Helper()
 	k, err := dpop.Generate()

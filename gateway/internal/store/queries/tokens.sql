@@ -50,7 +50,9 @@ SELECT f.id, f.principal_id, f.parent_family_id, f.root_principal_id, f.level, f
        coalesce(clock_timestamp() > acc.last_used_at + make_interval(secs => least(acc.use_lag_s, kelso_use_lag(acc, w))), false)::boolean AS use_due,
        kelso_history()::text AS history, coalesce(m.app_id, '')::text AS manager,
        coalesce(u.status, d.status, a.status, '')::text AS principal_status,
-       coalesce(ru.status, '')::text AS root_status
+       coalesce(ru.status, '')::text AS root_status,
+       (CASE WHEN f.app_id IS NULL THEN d.without_agent_at IS NOT NULL
+             ELSE oc.without_agent_at IS NOT NULL AND coalesce(oc.automation = 'interactive', false) END)::boolean AS without_agent
 FROM chain c
 JOIN token_families f ON f.workspace_id = c.workspace_id AND f.id = c.id
 JOIN workspaces w ON w.workspace_id = f.workspace_id
@@ -60,6 +62,7 @@ LEFT JOIN agents a ON a.workspace_id = f.workspace_id AND a.id = f.principal_id
 LEFT JOIN users ru ON ru.workspace_id = f.workspace_id AND ru.id = f.root_principal_id
 LEFT JOIN workspace_manager m ON m.workspace_id = f.workspace_id
 LEFT JOIN token_families acc ON acc.workspace_id = f.workspace_id AND acc.id = f.counts_for
+LEFT JOIN oauth_clients oc ON oc.workspace_id = f.workspace_id AND oc.app_id = f.app_id
 ORDER BY c.hop;
 
 -- name: RecordAccessUse :execrows
@@ -73,8 +76,8 @@ WHERE f.workspace_id = @workspace_id AND f.id = @id AND f.revoked_at IS NULL AND
 
 -- name: RecordUseByWatches :exec
 -- RecordAccessUse for every access that a round of its watches uses now. A watch whose source no broker works on does
--- nothing, and that of an agent lent by a sign-in counts for nobody (counts_for). A row that somebody holds is left to the
--- next round: waiting for each could take longer than the round has.
+-- nothing, nor does that of a login that was stopped, and that of an agent lent by a sign-in counts for nobody (counts_for).
+-- A row that somebody holds is left to the next round: waiting for each could take longer than the round has.
 UPDATE token_families t SET last_used_at = clock_timestamp(), use_lag_s = kelso_use_lag(t, l)
 FROM workspaces l
 WHERE t.workspace_id = @workspace_id AND l.workspace_id = t.workspace_id AND t.id IN (
@@ -88,6 +91,7 @@ WHERE t.workspace_id = @workspace_id AND l.workspace_id = t.workspace_id AND t.i
       JOIN sources s ON s.workspace_id = w.workspace_id AND s.id = w.source_id
       JOIN token_families f ON f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
       WHERE w.workspace_id = @workspace_id AND w.status = 'active' AND f.revoked_at IS NULL
+        AND NOT kelso_session_closed(f.workspace_id, f.wsid)
         AND s.status IN ('active', 'degraded') AND s.exp > clock_timestamp())
   FOR NO KEY UPDATE OF a SKIP LOCKED);
 
@@ -197,8 +201,8 @@ ORDER BY d.created_at DESC
 LIMIT 1;
 
 -- name: InsertAgent :one
-INSERT INTO agents (workspace_id, id, parent_id, owner_user_id, name, jkt)
-VALUES (@workspace_id, @id, @parent_id, @owner_user_id, @name, @jkt)
+INSERT INTO agents (workspace_id, id, parent_id, app_id, owner_user_id, name, jkt)
+VALUES (@workspace_id, @id, @parent_id, @app_id, @owner_user_id, @name, @jkt)
 RETURNING *;
 
 -- name: GetAgent :one
@@ -234,6 +238,13 @@ LIMIT @lim;
 -- name: ListAgentsByParent :many
 SELECT * FROM agents
 WHERE workspace_id = @workspace_id AND parent_id = @parent_id AND status = 'active' AND id > @after
+ORDER BY id
+LIMIT @lim;
+
+-- name: ListAgentsByApp :many
+-- Those that an app registered for one person.
+SELECT * FROM agents
+WHERE workspace_id = @workspace_id AND parent_id = @parent_id AND app_id = @app_id AND status = 'active' AND id > @after
 ORDER BY id
 LIMIT @lim;
 
@@ -394,6 +405,11 @@ WHERE workspace_id = @workspace_id AND user_id = @user_id AND status = 'active'
 ORDER BY created_at DESC
 LIMIT 500;
 
+-- name: SetDeviceWithoutAgent :execrows
+-- States of an active device that no AI agent is behind it, or takes that back. Stated again, it keeps its time.
+UPDATE devices SET without_agent_at = CASE WHEN @stated::boolean THEN coalesce(without_agent_at, clock_timestamp()) END
+WHERE workspace_id = @workspace_id AND id = @id AND user_id = @user_id AND status = 'active';
+
 -- name: ListUserAgents :many
 -- The active agents owned by a user, newest first.
 SELECT * FROM agents
@@ -413,15 +429,9 @@ LIMIT 2000;
 -- name: ListStoppedFamilies :many
 -- The unrevoked families rooted at a user whose work session was closed, or one that it went on in: they can't be used or
 -- renewed any more.
-WITH RECURSIVE s AS (
-  SELECT f.id AS family_id, ws.closed_at, ws.continued_by
-  FROM token_families f JOIN work_sessions ws ON ws.workspace_id = f.workspace_id AND ws.id = f.wsid
-  WHERE f.workspace_id = @workspace_id AND f.root_principal_id = @root_principal_id AND f.revoked_at IS NULL
-  UNION ALL
-  SELECT s.family_id, ws.closed_at, ws.continued_by
-  FROM s JOIN work_sessions ws ON ws.workspace_id = @workspace_id AND ws.id = s.continued_by
-)
-SELECT DISTINCT family_id FROM s WHERE closed_at IS NOT NULL;
+SELECT id FROM token_families
+WHERE workspace_id = @workspace_id AND root_principal_id = @root_principal_id AND revoked_at IS NULL
+  AND kelso_session_closed(workspace_id, wsid);
 
 -- name: GetDeviceAuthorizationByDevice :one
 -- The device authorization a device signed in with (its client and the address it asked from).

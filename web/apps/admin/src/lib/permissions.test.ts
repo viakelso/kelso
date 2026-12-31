@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { actionChanges, applyShortcut, categoryChanges, fourOf, langOf, normalise, type Preview, resetService, same, sendAsYouOf, setCategory, setOverride, setReviewer, setSendAsYou, setSteering, setTouch, settingChanges, type Settings, shortcutOf, stepUpLines, text } from "./permissions";
+import { actionChanges, applyShortcut, beyond, categoryChanges, fourOf, fullReach, heldBack, langOf, normalise, ownCategories, ownReach, type Preview, reachOf, resetService, same, sendAsYouOf, setCategory, setOverride, setReach, setReviewer, setSendAsYou, setSteering, setTouch, settingChanges, type Settings, shortcutOf, stepUpLines, text } from "./permissions";
 
 const base: Settings = { read: "allow", write: "allow", outward: "ask", high_risk: "ask", high_risk_touch: "each", steering: "off" };
 
@@ -57,6 +57,53 @@ describe("shortcuts", () => {
   });
 });
 
+describe("how far allow reaches", () => {
+  const old: Settings = { read: "allow", write: "allow", outward: "allow", high_risk: "allow" };
+  it("is written out by full access and set back by any other shortcut", () => {
+    const full = applyShortcut(base, "full-access");
+    expect(full).toMatchObject(fullReach);
+    expect(heldBack(full)).toEqual([]);
+    expect(same(applyShortcut(full, "trusted-writes"), base)).toBe(true);
+    // A service's other shortcut says so itself, or it would follow the workspace's.
+    expect(reachOf(applyShortcut(full, "trusted-writes", "mail"), "mail")).toEqual({ marked: "own_choice", unknown: "deny", tool_definitions: "pinned" });
+  });
+  it("names what settings from before hold back, and one step opens it", () => {
+    expect(heldBack(old)).toEqual(["marked", "unknown", "tool_definitions"]);
+    expect(heldBack({ ...old, unknown: "allow" })).toEqual(["marked", "tool_definitions"]);
+    expect(heldBack(base)).toEqual([]);
+    expect(heldBack(setReach(old, fullReach))).toEqual([]);
+    expect(same(setReach(setReach(old, { marked: "follow" }), { marked: "own_choice" }), old)).toBe(true);
+    expect(setReach(setReach(old, { marked: "follow" }, "mail"), { marked: undefined }, "mail").services).toBeUndefined();
+  });
+  it("is no shortcut's name while the four of one stand with a reach that isn't its own", () => {
+    const left: Settings = { ...base, ...fullReach };
+    const name = (s: Settings, label?: string) => shortcutOf(fourOf(s, label), s.confirm_by, sendAsYouOf(s, label), reachOf(s, label));
+    expect(name(left)).toBe("custom");
+    expect(beyond(left)).toEqual({ shortcut: "trusted-writes", fields: ["marked", "unknown", "tool_definitions"] });
+    expect(beyond({ ...base, unknown: "reads" })).toEqual({ shortcut: "trusted-writes", fields: ["unknown"] });
+    expect(name(old)).toBe("full-access");
+    for (const s of [base, old, applyShortcut(base, "full-access"), setCategory(left, "write", "deny")]) expect(beyond(s)).toBeUndefined();
+    // A service with the four of its own takes the reach of the workspace, unless a shortcut wrote its own.
+    const svc: Settings = { ...left, services: { mail: { read: "allow", write: "ask", outward: "ask", high_risk: "ask" } } };
+    expect(beyond(svc, "mail")?.shortcut).toBe("approve-writes");
+    expect(beyond(applyShortcut(svc, "approve-writes", "mail"), "mail")).toBeUndefined();
+  });
+  it("names the services a change of the workspace doesn't reach", () => {
+    expect([ownCategories(base), ownReach(base)]).toEqual([[], []]);
+    const s = setReach(setSendAsYou(applyShortcut(applyShortcut(base, "full-access", "work-github"), "read-only", "alpha"), "deny", "chat"), { unknown: "reads" }, "mail");
+    expect(ownCategories(s)).toEqual(["alpha", "chat", "work-github"]);
+    expect(ownReach(s)).toEqual(["alpha", "mail", "work-github"]);
+    expect(ownCategories(setSteering(base, "ask", "mail"))).toEqual([]);
+    expect(text.en.notReached(["github", "slack"])).toBe("A change here doesn't reach github and slack where they have their own values (see Per service).");
+    expect(text.en.notReached(["github"])).toBe("A change here doesn't reach github where it has its own values (see Per service).");
+  });
+  it("names a service with its own four when the workspace's changes for it too", () => {
+    const own: Settings = { ...base, services: { mail: { read: "allow", write: "allow", outward: "ask", high_risk: "deny" }, chat: { outward: "deny" } } };
+    const lines = settingChanges(text.en, own, setReach(own, { unknown: "allow" }));
+    expect(lines.map((x) => [x.label, x.loosens])).toEqual([["Requests kelso doesn't recognise", true], ["mail · Requests kelso doesn't recognise", true]]);
+  });
+});
+
 describe("drafts", () => {
   it("compares equal whatever the defaults written out", () => {
     expect(same(base, { read: "allow", write: "allow", outward: "ask", high_risk: "ask" })).toBe(true);
@@ -103,8 +150,11 @@ describe("what changes", () => {
       { label: "Risky actions", value: "Ask me → Allowed" },
       { label: "Will run without asking", value: "Comment on issues (work-github)" },
       { label: "Send as you", value: "Ask me → Allowed" }, // full access means full (30 Send as you)
+      { label: "Far-reaching actions", value: "Need your choice → Follow their category" },
+      { label: "Requests kelso doesn't recognise", value: "Refused → Follow the categories" },
+      { label: "A service's own tools", value: "Only the version you reviewed → Any version, reviewed or not" },
       { label: "Full access", value: t.fullAccess },
-      { label: "Still stopped", value: `${t.fullAccessStill} ${t.fullAccessHeld}` },
+      { label: "Still stopped", value: t.fullAccessStill },
       { label: "After the change", value: "Agents can do anything." },
     ]);
   });

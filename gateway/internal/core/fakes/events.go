@@ -986,7 +986,7 @@ func (s *Apps) Register(_ context.Context, p core.Principal, r core.AppRegistrat
 	a := &core.App{AppClient: core.AppClient{App: id, ClientID: string(id), Name: r.Name,
 		RedirectURIs: slices.Clone(r.RedirectURIs), Grants: slices.Clone(r.Grants), Scopes: slices.Clone(r.Scopes),
 		MaxLevel: core.LevelStandard, Automation: r.Automation, MintTaintFloor: floor,
-		SignedApprovalDecisions: r.SignedApprovalDecisions, ApprovalMaxAge: r.ApprovalMaxAge},
+		SignedApprovalDecisions: r.SignedApprovalDecisions, ApprovalMaxAge: r.ApprovalMaxAge, WithoutAgent: r.WithoutAgent},
 		JWKSURL: r.JWKSURL, Status: "active", CreatedAt: now(s.Clock), ChangedBy: p.ID, ETag: `"1"`}
 	s.apps[id] = a
 	return *a, nil
@@ -1015,6 +1015,9 @@ func (s *Apps) Change(_ context.Context, p core.Principal, id core.AppID, patch 
 	}
 	if patch.ApprovalMaxAge != nil {
 		a.ApprovalMaxAge = *patch.ApprovalMaxAge
+	}
+	if patch.WithoutAgent != nil {
+		a.WithoutAgent = *patch.WithoutAgent
 	}
 	if patch.Status != nil {
 		a.Status = *patch.Status
@@ -1175,6 +1178,9 @@ func (s *Apps) Changed(_ context.Context, _ core.Principal, id core.AppID, patch
 	}
 	if patch.MintTaintFloor != nil && maxTaint(*patch.MintTaintFloor, a.MintTaintFloor) != *patch.MintTaintFloor {
 		w.Reasons = append(w.Reasons, "mint_taint_floor")
+	}
+	if patch.WithoutAgent != nil && *patch.WithoutAgent && !a.WithoutAgent {
+		w.Reasons = append(w.Reasons, "without_agent")
 	}
 	for _, sc := range patch.Scopes {
 		if !slices.Contains(a.Scopes, sc) {

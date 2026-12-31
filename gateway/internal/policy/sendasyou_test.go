@@ -81,11 +81,11 @@ func TestSendAsYouSettings(t *testing.T) {
 	}
 	// A value equal to what the four imply is dropped, so equal settings hash equally, and the shortcut still shows.
 	doc := parse("{ shortcut: full-access, send_as_you: allow }")
-	if doc.Permissions.SendAsYou != "" || shortcutOrCustom(doc.Permissions.CategoryPermissions, doc.Permissions.ConfirmBy, doc.Permissions.sendAsYou("")) != ShortcutFullAccess {
+	if doc.Permissions.SendAsYou != "" || shortcutOrCustom(doc.Permissions.CategoryPermissions, doc.Permissions.ConfirmBy, doc.Permissions.reach(""), doc.Permissions.sendAsYou("")) != ShortcutFullAccess {
 		t.Fatalf("full-access with allow: %+v", doc.Permissions)
 	}
 	doc = parse("{ shortcut: full-access, send_as_you: ask }")
-	if shortcutOrCustom(doc.Permissions.CategoryPermissions, doc.Permissions.ConfirmBy, doc.Permissions.sendAsYou("")) != ShortcutCustom {
+	if shortcutOrCustom(doc.Permissions.CategoryPermissions, doc.Permissions.ConfirmBy, doc.Permissions.reach(""), doc.Permissions.sendAsYou("")) != ShortcutCustom {
 		t.Fatal("full-access asking before sending as you is a shortcut")
 	}
 	// A service inherits the workspace's unless it sets its own or all four.
@@ -132,7 +132,7 @@ func TestSendAsYouKeepsStoredHashes(t *testing.T) {
 		t.Fatalf("full access: send as you %q", p.perms.sendAsYou(""))
 	}
 	hash := func(s string) [32]byte {
-		doc, err := ParseDocument([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: full-access" + s + " }\n"))
+		doc, err := ParseDocument([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow" + s + " }\n"))
 		if err != nil {
 			t.Fatal(err)
 		}

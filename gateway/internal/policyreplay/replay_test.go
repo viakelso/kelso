@@ -96,8 +96,8 @@ func TestRawDecisionsReplay(t *testing.T) {
 		d.Connection.Label != "github" || d.Principal.ID != "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa" {
 		t.Fatalf("descriptor %+v %+v", d, d.Op)
 	}
-	active := compile(t, "version: 1\nconnections: { github: {} }\npermissions: { shortcut: full-access }\n")
-	draft := compile(t, "version: 1\nconnections: { github: {} }\npermissions: { shortcut: full-access, services: { github: { unknown: reads } } }\n")
+	active := compile(t, "version: 1\nconnections: { github: {} }\npermissions: { shortcut: full-access, unknown: deny }\n")
+	draft := compile(t, "version: 1\nconnections: { github: {} }\npermissions: { shortcut: full-access, unknown: deny, services: { github: { unknown: reads } } }\n")
 	before := policy.Evaluate(active, d, core.DecisionContext{}).Decision
 	after := policy.Evaluate(draft, d, core.DecisionContext{}).Decision
 	if before.Outcome != core.OutcomeDeny || after.Outcome != core.OutcomeAllow {

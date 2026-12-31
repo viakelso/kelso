@@ -687,7 +687,7 @@ paths:
       operationId: listPasskeys
       x-kelso-workspace: home
       x-kelso-scopes: []
-      summary: The caller's passkeys.
+      summary: The caller's passkeys. Only for the person themselves, never for an app or an agent.
       x-kelso-stability: beta
       responses:
         "200":
@@ -801,6 +801,43 @@ paths:
         - { name: principal, in: path, required: true, schema: { type: string } }
       responses:
         "204": { description: Revoked. }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/me/devices/{principal}/without_agent:
+    put:
+      tags: [auth]
+      operationId: stateDeviceWithoutAgent
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: State that no AI agent or model is behind a signed-in device.
+      description: |
+        For a device that only runs a plain script, for example. Some services let agents in by another way than other
+        programs, and kelso takes every program for an agent's until somebody states otherwise. Only the user themselves
+        may: a web session, or the top level of one of their devices (kelso login --admin). An agent's login can't have it
+        (invalid_input), nor has a token for /mcp. An app has a statement of its own, which an admin makes. A device that
+        signs in again is a new one.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso devices without-agent
+      x-kelso-step-up:
+        summary: "State that no AI agent or model is behind {principal}"
+      parameters:
+        - { name: principal, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/StepUpHeader"
+      responses:
+        "204": { description: Stated. }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [auth]
+      operationId: withdrawDeviceWithoutAgent
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: Take back that no AI agent is behind a signed-in device.
+      description: Takes back stateDeviceWithoutAgent. It holds at once.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso devices without-agent (with --off)
+      parameters:
+        - { name: principal, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Taken back. }
         default: { $ref: "#/components/responses/Problem" }
   /v1/me/accesses/{holder}/keep:
     post:
@@ -1169,7 +1206,7 @@ paths:
       operationId: listAgents
       x-kelso-workspace: any
       x-kelso-scopes: []
-      summary: Agents registered under the caller's chain.
+      summary: Agents registered under the caller's chain; for an app, those it registered itself.
       x-kelso-stability: beta
       x-kelso-cli: kelso agent list
       parameters:
@@ -1268,7 +1305,7 @@ paths:
       operationId: deleteAgent
       x-kelso-workspace: any
       x-kelso-scopes: []
-      summary: Revoke an agent and every family it holds.
+      summary: Revoke an agent and every family it holds. An app may revoke only those it registered itself.
       x-kelso-stability: beta
       x-kelso-cli: kelso agent remove
       parameters:
@@ -3957,8 +3994,8 @@ paths:
         The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
         source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
         (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-        poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-        connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+        poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+        same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
         max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
         workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 
@@ -4362,7 +4399,7 @@ paths:
       x-kelso-cli: kelso admin apps add
       x-kelso-step-up:
         summary: "Register an app"
-        fields: [name, automation, mint_taint_floor, scopes, grants, redirect_uris, signed_approval_decisions, approval_max_age]
+        fields: [name, automation, mint_taint_floor, scopes, grants, redirect_uris, signed_approval_decisions, approval_max_age, without_agent]
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/StepUpHeader"
@@ -4407,13 +4444,13 @@ paths:
       description: |
         Granting agents:mint requires mint_taint_floor in the same request. app.changed records automation,
         mint_taint_floor, signed_approval_decisions, approval_max_age, the actor and, for a widening, the step-up
-        evidence. Turning signed_approval_decisions on and raising approval_max_age are widenings; approvals:decide
+        evidence. Turning signed_approval_decisions or without_agent on and raising approval_max_age are widenings; approvals:decide
         and approvals:read_all stay in the scopes only while signed_approval_decisions is on.
       x-kelso-stability: beta
       x-kelso-cli: kelso admin apps change
       x-kelso-step-up:
         summary: "Change app {app}"
-        fields: [automation, mint_taint_floor, scopes, grants, redirect_uris, status, signed_approval_decisions, approval_max_age]
+        fields: [automation, mint_taint_floor, scopes, grants, redirect_uris, status, signed_approval_decisions, approval_max_age, without_agent]
       parameters:
         - $ref: "#/components/parameters/AppPath"
         - $ref: "#/components/parameters/IfMatch"
@@ -5244,7 +5281,7 @@ paths:
       operationId: grantUserRole
       x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
-      summary: Give a user a role (step-up; a widening, held when two_person is on).
+      summary: Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
       x-kelso-stability: beta
       x-kelso-cli: kelso team role add
       x-kelso-step-up:
@@ -5306,7 +5343,7 @@ paths:
       operationId: createInvite
       x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
-      summary: Invite someone with a role (step-up); the token is shown once.
+      summary: Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
       x-kelso-stability: beta
       x-kelso-cli: kelso team invite
       x-kelso-step-up:
@@ -5511,7 +5548,7 @@ paths:
       x-kelso-cli: kelso connections policy set
       x-kelso-step-up:
         summary: "Change your permissions for {connection}"
-        fields: [shortcut, rules]
+        fields: [shortcut, marked, unknown, tool_definitions, rules]
       parameters:
         - $ref: "#/components/parameters/ConnectionPath"
         - $ref: "#/components/parameters/StepUpHeader"
@@ -6929,9 +6966,15 @@ components:
         kind: { type: string, enum: [user, device] }
         via: { type: string, enum: [web, cli] }
 
+    Use:
+      type: string
+      enum: [agent, without_agent]
+      description: >-
+        What a call is for, as far as kelso knows. without_agent is a person in kelso's own pages, or an app or a device
+        of which somebody stated that no AI agent or model is behind it; everything else counts as an agent's.
     Me:
       type: object
-      required: [workspace, principal, kind, level, scopes, roles]
+      required: [workspace, principal, kind, level, scopes, roles, use]
       properties:
         workspace: { type: string }
         principal: { type: string }
@@ -6942,6 +6985,7 @@ components:
         scopes: { type: array, items: { type: string } }
         roles: { type: array, items: { type: string } }
         chain: { type: array, items: { type: string } }
+        use: { $ref: "#/components/schemas/Use" }
         session: { type: string }
         account: { $ref: "#/components/schemas/Account" }
         session_expires_at:
@@ -7108,6 +7152,7 @@ components:
         kind: { type: string, enum: [device, agent] }
         name: { type: string, description: The name given at approval (device) or registration (agent). Display-escaped. }
         parent: { type: string, description: "Agents: the device or user that registered it." }
+        app_name: { type: string, description: "Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped." }
         client_id: { type: string }
         client_name: { type: string, description: The registered client's display name. Display-escaped. }
         created_at: { $ref: "#/components/schemas/Time" }
@@ -7121,6 +7166,9 @@ components:
           description: The connections its families are limited to; absent when one of them is not limited.
         expires_at: { $ref: "#/components/schemas/Time" }
         families: { type: integer, description: Its live token families. }
+        without_agent_at:
+          description: When the user stated that no AI agent or model is behind this device; absent while they haven't.
+          allOf: [{ $ref: "#/components/schemas/Time" }]
         stopped: { type: boolean, description: "True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list." }
         access:
           description: The access it holds itself; absent when it was only lent one, which ends with the lender's.
@@ -8743,8 +8791,9 @@ components:
       enum: [read-only, approve-writes, trusted-writes, reviewer-assisted, full-access]
       description: >-
         A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the
-        one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain
-        MCP server).
+        one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm),
+        full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown
+        and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
     Steering:
       type: string
       enum: [off, ask]
@@ -8885,7 +8934,7 @@ components:
         effects: { type: array, items: { type: string, enum: [outward, money, cost, destructive, security, irreversible] } }
     WorkspacePermissions:
       type: object
-      required: [shortcut, read, write, outward, high_risk]
+      required: [shortcut, read, write, outward, high_risk, marked, unknown, tool_definitions]
       description: >-
         The workspace's own permissions, resolved, without its connections and rules (design 30). A rule of the policy
         may still ask for more or refuse.
@@ -8895,7 +8944,19 @@ components:
         write: { $ref: "#/components/schemas/Permission" }
         outward: { $ref: "#/components/schemas/Permission" }
         high_risk: { $ref: "#/components/schemas/Permission" }
+        marked: { $ref: "#/components/schemas/MarkedActions" }
+        unknown: { $ref: "#/components/schemas/UnknownRequests" }
+        tool_definitions: { $ref: "#/components/schemas/ToolDefinitions" }
         confirm_by: { $ref: "#/components/schemas/ConfirmBy" }
+    PermissionReach:
+      type: object
+      readOnly: true
+      required: [marked, unknown, tool_definitions]
+      description: How far an allowed category reaches (design 30 How far allow reaches).
+      properties:
+        marked: { $ref: "#/components/schemas/MarkedActions" }
+        unknown: { $ref: "#/components/schemas/UnknownRequests" }
+        tool_definitions: { $ref: "#/components/schemas/ToolDefinitions" }
     PermissionSettings:
       type: object
       additionalProperties: false
@@ -10106,6 +10167,13 @@ components:
         A grant an app may use. The device_code grant is refused for apps for now: the device flow doesn't yet go
         through the app's ceiling, the consent and its revocation.
       enum: [authorization_code, refresh_token, "urn:ietf:params:oauth:grant-type:token-exchange", "urn:ietf:params:oauth:grant-type:device_code"]
+    WithoutAgent:
+      type: boolean
+      default: false
+      description: >-
+        The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than
+        other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive;
+        turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
     AppRegistration:
       type: object
       required: [name, redirect_uris, automation, scopes, grants]
@@ -10130,6 +10198,7 @@ components:
           description: The lowest taint of an agent this app mints; required when scopes include agents:mint.
         signed_approval_decisions: { $ref: "#/components/schemas/SignedApprovalDecisions" }
         approval_max_age: { $ref: "#/components/schemas/ApprovalMaxAge" }
+        without_agent: { $ref: "#/components/schemas/WithoutAgent" }
     SignedApprovalDecisions:
       type: boolean
       default: false
@@ -10161,6 +10230,7 @@ components:
         status: { type: string, enum: [active, disabled] }
         signed_approval_decisions: { $ref: "#/components/schemas/SignedApprovalDecisions" }
         approval_max_age: { $ref: "#/components/schemas/ApprovalMaxAge" }
+        without_agent: { $ref: "#/components/schemas/WithoutAgent" }
     App:
       type: object
       required: [id, client_id, name, redirect_uris, grants, scopes, automation, status, created_at]
@@ -10180,6 +10250,11 @@ components:
         status: { type: string, enum: [active, disabled] }
         created_at: { $ref: "#/components/schemas/Time" }
         changed_by: { type: string, description: Who set automation and mint_taint_floor last. }
+        without_agent: { type: boolean, description: An admin stated that no AI agent or model is behind the app. }
+        without_agent_at:
+          description: When it was stated.
+          allOf: [{ $ref: "#/components/schemas/Time" }]
+        without_agent_by: { type: string, description: Who stated it. }
     ClientApprovalStatement:
       type: object
       required: [approval, statement, statement_hash, broker, expires_at]
@@ -10772,12 +10847,25 @@ components:
     PersonalPolicy:
       type: object
       properties:
-        shortcut: { $ref: "#/components/schemas/Shortcut" }
+        shortcut:
+          $ref: "#/components/schemas/Shortcut"
+          description: >-
+            Here it sets the four permissions alone. Marked, unknown and tool_definitions say how far they reach; they go
+            with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is
+            follow, allow and any.
+        marked: { $ref: "#/components/schemas/MarkedActions" }
+        unknown: { $ref: "#/components/schemas/UnknownRequests" }
+        tool_definitions: { $ref: "#/components/schemas/ToolDefinitions" }
         rules:
           type: array
           items: { $ref: "#/components/schemas/JSONObject" }
           description: The owner's entries, in the permission settings' shape, for this connection only.
         etag: { type: string, readOnly: true }
+        reach:
+          $ref: "#/components/schemas/PermissionReach"
+          description: >-
+            What holds for the connection now: the entry's values, the workspace's where it names none, capped by an
+            admin's own setting for the connection and by what it keeps.
         kept: { $ref: "#/components/schemas/KeptSettings" }
     KeptSettings:
       type: object

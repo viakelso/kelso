@@ -290,9 +290,9 @@ type txPolicy struct {
 	asked []core.SourceID
 }
 
-func (p *txPolicy) Deliverable(ctx context.Context, _ core.Principal, src core.SourceID) (bool, error) {
+func (p *txPolicy) Deliverable(ctx context.Context, _ core.Principal, _ core.SubscriptionID, src core.SourceID) (Verdict, error) {
 	p.asked = append(p.asked, src)
-	return true, p.w.st.WithWorkspace(ctx, p.w.wsp, func(q *store.Queries) error {
+	return Allow, p.w.st.WithWorkspace(ctx, p.w.wsp, func(q *store.Queries) error {
 		_, err := q.TeamInviteTTLSet(ctx, 7200, string(p.w.wsp))
 		return err
 	})

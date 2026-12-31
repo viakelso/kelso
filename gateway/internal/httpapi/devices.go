@@ -34,9 +34,9 @@ func (s *Server) ListSignedInDevices(ctx context.Context, _ gen.ListSignedInDevi
 		}
 		// Names and addresses came from the client: display-escaped, as the API declares.
 		g := gen.SignedInDevice{Id: string(d.ID), Kind: gen.SignedInDeviceKind(d.Kind), Name: displayLine(d.Name),
-			Parent: nonEmpty(string(d.Parent)), ClientId: nonEmpty(d.ClientID), ClientName: nonEmpty(displayLine(d.ClientName)),
+			Parent: nonEmpty(string(d.Parent)), AppName: nonEmpty(displayLine(d.AppName)), ClientId: nonEmpty(d.ClientID), ClientName: nonEmpty(displayLine(d.ClientName)),
 			CreatedAt: d.CreatedAt, LastUsedAt: d.LastUsedAt, LastAddress: nonEmpty(displayLine(d.LastAddress)),
-			Level: gen.Level(d.Level), Scopes: scopes, ExpiresAt: d.ExpiresAt}
+			Level: gen.Level(d.Level), Scopes: scopes, ExpiresAt: d.ExpiresAt, WithoutAgentAt: d.WithoutAgentAt}
 		if d.Connections != nil {
 			c := d.Connections
 			g.Connections = &c
@@ -119,6 +119,38 @@ func (s *Server) KeepAccessWhileUsed(ctx context.Context, req gen.KeepAccessWhil
 		return nil, err
 	}
 	return gen.KeepAccessWhileUsed200JSONResponse(e), nil
+}
+
+func (s *Server) stateWithoutAgent(ctx context.Context, device string, stated bool, header *string) error {
+	if s.cfg.Devices == nil {
+		return unavailable("signed-in devices")
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return err
+	}
+	if stated {
+		if err := s.verifyStepUp(ctx, p, header); err != nil {
+			return err
+		}
+	}
+	return s.cfg.Devices.StateWithoutAgent(ctx, p, core.PrincipalID(device), stated)
+}
+
+// StateDeviceWithoutAgent states that no AI agent is behind a device (step-up: a service may allow more then).
+func (s *Server) StateDeviceWithoutAgent(ctx context.Context, req gen.StateDeviceWithoutAgentRequestObject) (gen.StateDeviceWithoutAgentResponseObject, error) {
+	if err := s.stateWithoutAgent(ctx, req.Principal, true, req.Params.KelsoStepUp); err != nil {
+		return nil, err
+	}
+	return gen.StateDeviceWithoutAgent204Response{}, nil
+}
+
+// WithdrawDeviceWithoutAgent takes the statement back (narrowing: the session suffices).
+func (s *Server) WithdrawDeviceWithoutAgent(ctx context.Context, req gen.WithdrawDeviceWithoutAgentRequestObject) (gen.WithdrawDeviceWithoutAgentResponseObject, error) {
+	if err := s.stateWithoutAgent(ctx, req.Principal, false, nil); err != nil {
+		return nil, err
+	}
+	return gen.WithdrawDeviceWithoutAgent204Response{}, nil
 }
 
 // CreateAgentLogin issues a login for an agent the caller registered from the web session (step-up).

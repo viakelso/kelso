@@ -135,8 +135,13 @@ func (r row) view() core.App {
 			Scopes: slices.Clone(r.Client.Scopes), MaxLevel: core.Level(r.Client.MaxLevel),
 			Automation: automationOf(r.Client), MintTaintFloor: core.Taint(r.Client.MintTaintFloor),
 			SignedApprovalDecisions: r.Client.SignedApprovalDecisions, ApprovalMaxAge: maxAgeOf(r.Client),
+			WithoutAgent: r.Client.WithoutAgentAt != nil,
 		},
 		Status: r.App.Status, CreatedAt: r.App.CreatedAt, ChangedBy: core.PrincipalID(r.Client.ChangedBy),
+		WithoutAgentAt: r.Client.WithoutAgentAt,
+	}
+	if r.Client.WithoutAgentBy != nil {
+		a.WithoutAgentBy = core.PrincipalID(*r.Client.WithoutAgentBy)
 	}
 	if r.Client.JwksUrl != nil {
 		a.JWKSURL = *r.Client.JwksUrl
@@ -149,7 +154,7 @@ func (r row) view() core.App {
 func (r row) etag() string {
 	b, _ := json.Marshal([]any{r.App.Name, r.App.RedirectUris, r.App.Status, r.Client.Jwks, r.Client.JwksUrl,
 		r.Client.Grants, r.Client.Scopes, r.Client.MaxLevel, r.Client.Automation, r.Client.MintTaintFloor,
-		r.Client.SignedApprovalDecisions, r.Client.ApprovalMaxAge, r.Client.UpdatedAt.UnixNano()})
+		r.Client.SignedApprovalDecisions, r.Client.ApprovalMaxAge, r.Client.WithoutAgentAt != nil, r.Client.UpdatedAt.UnixNano()})
 	sum := sha256.Sum256(b)
 	return `"` + base64.RawURLEncoding.EncodeToString(sum[:12]) + `"`
 }

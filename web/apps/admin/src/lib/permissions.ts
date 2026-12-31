@@ -34,6 +34,19 @@ export const shortcutFour: Record<Shortcut, Record<Category, Perm>> = {
 export const chipShortcuts: readonly Shortcut[] = ["read-only", "approve-writes", "trusted-writes", "full-access"];
 export const defaultShortcut: Shortcut = "trusted-writes";
 
+/** How far an allowed category reaches (30 How far allow reaches), each setting's values from the strictest: the first is
+ * the default, the last what Full access sets. */
+export const reachValues = {
+  marked: ["own_choice", "follow"],
+  unknown: ["deny", "reads", "reads_ask", "allow"],
+  tool_definitions: ["pinned", "any"],
+} as const;
+export const reachFields = ["marked", "unknown", "tool_definitions"] as const;
+export type ReachField = (typeof reachFields)[number];
+export type Reach = { [F in ReachField]: (typeof reachValues)[F][number] };
+export const strictReach: Reach = { marked: "own_choice", unknown: "deny", tool_definitions: "pinned" };
+export const fullReach: Reach = { marked: "follow", unknown: "allow", tool_definitions: "any" };
+
 const reviewerConfirm = (): NonNullable<Settings["confirm_by"]> => ({ write: ["person", "reviewer"], outward: ["person", "reviewer"] });
 
 /** langOf picks the page's language from the browser's: the first of them that kelso ships, else English. */
@@ -59,7 +72,7 @@ export function canon(v: unknown): string {
 /** normalise drops what the gateway leaves out of a stored version (empty entries, steering off) so a draft that
  * changes nothing equals the saved settings. */
 export function normalise(s: Settings): Settings {
-  const out = clone(s);
+  const out = without(clone(s), (k) => reachFields.some((f) => f === k && s[f] === strictReach[f]));
   if (out.steering === "off") delete out.steering;
   if (out.send_as_you && out.send_as_you === sendAsYouImplied(fourOf(out))) delete out.send_as_you;
   for (const svc of Object.values(out.services ?? {})) {
@@ -129,27 +142,69 @@ export function setSendAsYou(s: Settings, p: Perm | undefined, label?: string): 
 
 const reviewers = (cb: Settings["confirm_by"]) => !!cb && !!cb.write?.includes("reviewer") && !!cb.outward?.includes("reviewer");
 
-/** shortcutOf names the shortcut four permissions and who confirms match, as the gateway's shortcutOrCustom does. */
-export function shortcutOf(four: Record<Category, Perm>, confirmBy: Settings["confirm_by"], sendAsYou?: Perm): Shortcut | "custom" {
+/** shortcutOf names the shortcut four permissions, who confirms and how far they reach match, as the gateway's
+ * shortcutOrCustom does: all four allowed are full access however far they reach (heldBack says what is shut). */
+export function shortcutOf(four: Record<Category, Perm>, confirmBy: Settings["confirm_by"], sendAsYou?: Perm, reach: Reach = strictReach): Shortcut | "custom" {
   if (sendAsYou && sendAsYou !== sendAsYouImplied(four)) return "custom";
   for (const [name, f] of Object.entries(shortcutFour) as [Shortcut, Record<Category, Perm>][]) {
     if (!categories.every((c) => f[c] === four[c])) continue;
     if ((name === "reviewer-assisted") !== reviewers(confirmBy)) continue;
+    if (name !== "full-access" && reachFields.some((f) => reach[f] !== strictReach[f])) continue;
     return name;
   }
   return "custom";
 }
 
-/** applyShortcut sets the four (and who confirms) of the workspace, or of one service, to a shortcut's. */
+/** reachOf is how far allow reaches for the workspace, or for a service: its own value, else the workspace's. */
+export function reachOf(s: Settings, label?: string): Reach {
+  const own = label ? s.services?.[label] : undefined;
+  return { marked: own?.marked ?? s.marked ?? "own_choice", unknown: own?.unknown ?? s.unknown ?? "deny", tool_definitions: own?.tool_definitions ?? s.tool_definitions ?? "pinned" };
+}
+
+/** setReach sets some of the three for the workspace, or for one service (undefined: as the workspace). */
+export function setReach(s: Settings, v: Partial<Record<ReachField, string | undefined>>, label?: string): Settings {
+  const out = clone(s);
+  const put = <T extends Settings | Service>(x: T): T => without({ ...x, ...v }, (k) => k in v && v[k as ReachField] === undefined) as T;
+  if (!label) return normalise(put(out));
+  out.services = { ...out.services, [label]: put(out.services?.[label] ?? {}) };
+  return normalise(out);
+}
+
+/** ownCategories and ownReach name the services a change of the workspace's four (and "Send as you") or of its reach
+ * doesn't reach, or not wholly: they have a value of their own for one of them. */
+export const ownCategories = (s: Settings): string[] => ownIn(s, [...categories, "send_as_you"]);
+export const ownReach = (s: Settings): string[] => ownIn(s, reachFields);
+const ownIn = (s: Settings, fields: readonly (keyof Service)[]): string[] =>
+  Object.entries(s.services ?? {}).filter(([, svc]) => fields.some((f) => svc[f] !== undefined)).map(([label]) => label).sort();
+
+/** heldBack lists what full access leaves shut: settings that allow all four categories and were made before the three
+ * settings, or changed since. Nothing for any other choice. */
+export function heldBack(s: Settings, label?: string): ReachField[] {
+  const r = reachOf(s, label);
+  return categories.every((c) => fourOf(s, label)[c] === "allow") ? reachFields.filter((f) => r[f] !== fullReach[f]) : [];
+}
+
+/** beyond names the shortcut that everything but the reach matches, and what reaches further than it: the settings show as
+ * custom then. Undefined for any other choice. */
+export function beyond(s: Settings, label?: string): { shortcut: Shortcut; fields: ReachField[] } | undefined {
+  const r = reachOf(s, label);
+  const fields = reachFields.filter((f) => r[f] !== strictReach[f]);
+  const own = label ? s.services?.[label] : undefined;
+  const sc = shortcutOf(fourOf(s, label), own?.confirm_by ?? s.confirm_by, sendAsYouOf(s, label));
+  return fields.length && sc !== "custom" && sc !== "full-access" ? { shortcut: sc, fields } : undefined;
+}
+
+/** applyShortcut sets the four (who confirms and how far allow reaches with them) of the workspace, or of one service, to a
+ * shortcut's. */
 export function applyShortcut(s: Settings, sc: Shortcut, label?: string): Settings {
   const out = clone(s);
-  const f = shortcutFour[sc];
+  const f = { ...shortcutFour[sc], ...(sc === "full-access" ? fullReach : strictReach) };
   if (!label) {
     Object.assign(out, f);
     if (sc === "reviewer-assisted") out.confirm_by = reviewerConfirm();
     else delete out.confirm_by;
     delete out.send_as_you; // the shortcut sets it
-    return out;
+    return normalise(out);
   }
   out.services ??= {};
   const svc = { ...(out.services[label] ?? {}), ...f };
@@ -283,8 +338,10 @@ export function categoryChanges(before: Settings, after: Settings): CategoryChan
 
 const reviewerOn = (cb: Settings["confirm_by"]) => !!cb && (!!cb.write?.includes("reviewer") || !!cb.outward?.includes("reviewer"));
 
+const rankOf = (f: ReachField, v: string) => (reachValues[f] as readonly string[]).indexOf(v);
+
 /** settingChanges lists the changes a draft makes besides the four permissions and the actions: the protection against
- * steering and who confirms, for the workspace and each service, and whether risky requests may be approved in a
+ * steering, how far allow reaches and who confirms, for the workspace and each service, and whether risky requests may be approved in a
  * group. Each line says whether it loosens, so neither the page nor the step-up hides one. */
 export function settingChanges(t: Text, before: Settings, after: Settings): { label: string; value: string; loosens: boolean }[] {
   const out: { label: string; value: string; loosens: boolean }[] = [];
@@ -300,6 +357,15 @@ export function settingChanges(t: Text, before: Settings, after: Settings): { la
   };
   steer(t.steeringService, steeringOf(before), steeringOf(after));
   asYou(t.sendAsYou, sendAsYouOf(before), sendAsYouOf(after));
+  const reach = (l?: string) => {
+    const b = reachOf(before, l);
+    const a = reachOf(after, l);
+    for (const f of reachFields) {
+      const [from, to] = [b[f], a[f]];
+      if (from !== to) out.push({ label: l ? `${l} · ${t.reach[f].name}` : t.reach[f].name, value: `${t.reachValue[from]} → ${t.reachValue[to]}`, loosens: rankOf(f, to) > rankOf(f, from) });
+    }
+  };
+  reach();
   confirm(t.whoConfirms, reviewerOn(before.confirm_by), reviewerOn(after.confirm_by));
   const bt = before.high_risk_touch ?? "each";
   const at = after.high_risk_touch ?? "each";
@@ -309,11 +375,15 @@ export function settingChanges(t: Text, before: Settings, after: Settings): { la
     // A service that follows the workspace's value changes with it: the workspace's line says so.
     if (before.services?.[l]?.steering !== undefined || after.services?.[l]?.steering !== undefined) steer(`${l} · ${t.steeringService}`, steeringOf(before, l), steeringOf(after, l));
     if (before.services?.[l]?.send_as_you !== undefined || after.services?.[l]?.send_as_you !== undefined) asYou(`${l} · ${t.sendAsYou}`, sendAsYouOf(before, l), sendAsYouOf(after, l));
+    // One with its own four permissions is named also where it follows the workspace here: nobody would expect it to change.
+    if ([before, after].some((s) => { const x = s.services?.[l]; return !!x && (reachFields.some((f) => x[f] !== undefined) || !!ownFour(x)); })) reach(l);
     const cb = (s: Settings) => s.services?.[l]?.confirm_by;
     if (cb(before) !== undefined || cb(after) !== undefined) confirm(`${l} · ${t.whoConfirms}`, reviewerOn(cb(before) ?? before.confirm_by), reviewerOn(cb(after) ?? after.confirm_by));
   }
   return out;
 }
+
+const reachWords = (fs: readonly ReachField[]) => fs.map((f) => ({ marked: "actions a service marks as far-reaching", unknown: "requests kelso doesn't recognise", tool_definitions: "tools you haven't reviewed" })[f]).join(", ");
 
 /** The page's words, one table per locale. Category names and descriptions, action labels and the summary come
  * from the gateway in the same language. */
@@ -334,12 +404,30 @@ export const text = {
     } as Record<Shortcut, string>,
     fullAccess:
       "Agents can do anything your connected accounts can, including deleting and sending, without asking. kelso still keeps your credentials away from them, screens content and logs every call, but it can't undo what an agent did.",
-    // What full access leaves in place (30 Shortcuts). The page doesn't know what the broker and the other settings allow
-    // already, so both sentences are conditions: true either way.
+    // What full access leaves in place (30 Shortcuts). The page doesn't know what the broker allows already, so it is a
+    // condition: true either way.
     fullAccessStill: "A new connection can still only read unless changes were allowed on its broker.",
-    fullAccessHeld:
-      "Unless you allow them too, requests kelso doesn't recognise are refused, and a few actions, such as GitHub's search, and tools you haven't reviewed need a choice of their own.",
     fullAccessStillLabel: "Still stopped",
+    heldBack: (fs: readonly ReachField[]) => `Still held back: ${reachWords(fs)}.`,
+    heldBackHere: (fs: readonly ReachField[]) => `Your settings allow these, and an admin's setting for this connection or what it keeps still holds them back: ${reachWords(fs)}.`,
+    reachesFurther: (name: string, fs: readonly ReachField[]) => `Reaches further than ${name}: ${reachWords(fs)}.`,
+    openRest: "Allow these too",
+    notReached: (labels: readonly string[]) => {
+      const names = labels.length > 1 ? `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)!}` : labels.join("");
+      return `A change here doesn't reach ${names} where ${labels.length > 1 ? "they have their" : "it has its"} own values (see Per service).`;
+    },
+    reachTitle: "How far Allowed reaches",
+    reachHint: "What an allowed category includes. A rule, a setting for one action and the limits on the broker still hold.",
+    reach: {
+      marked: { name: "Far-reaching actions", hint: "Actions a service marks because they reach further than others, such as a search across everything the account can read." },
+      unknown: { name: "Requests kelso doesn't recognise", hint: "Requests to a service that match no action kelso knows. Where a single action asks or is forbidden, a change among them still asks, as it could be that one." },
+      tool_definitions: { name: "A service's own tools", hint: "On any version, a tool also runs when nobody reviewed it or it changed since. The log says which version ran." },
+    } as Record<ReachField, { name: string; hint: string }>,
+    reachValue: {
+      own_choice: "Need your choice", follow: "Follow their category",
+      deny: "Refused", reads: "Reads only", reads_ask: "Reads; changes ask me", allow: "Follow the categories",
+      pinned: "Only the version you reviewed", any: "Any version, reviewed or not",
+    } as Record<Reach[ReachField], string>,
     perm: { allow: "Allowed", ask: "Ask me", deny: "Forbidden" } as Record<Perm, string>,
     permShort: { allow: "Allowed", ask: "Ask me", deny: "Forbid" } as Record<Perm, string>,
     permMeans: {
@@ -373,10 +461,10 @@ export const text = {
     keepsLabel: "Stays as it is",
     tightens: "This only tightens what agents may do: it saves at once.",
     advanced: "Advanced",
-    advancedHint: "Per service, who confirms, risky actions in a group",
+    advancedHint: "Per service, how far Allowed reaches, who confirms, risky actions in a group",
     differ: (n: number) => (n === 0 ? "All services follow these settings" : n === 1 ? "1 service has its own settings" : `${n} services have their own settings`),
     perService: "Per service",
-    perServiceHint: "A service follows the settings above until you change it here. Its actions follow their category until you set them.",
+    perServiceHint: "A service follows the settings above until you change it here or choose a shortcut for it. Its actions follow their category until you set them.",
     noServices: "No services are connected yet.",
     asWorkspace: "Same as above",
     own: "Own settings",
@@ -440,7 +528,7 @@ export function stepUpLines(t: Text, names: Record<string, string>, before: Sett
   }
   for (const x of settingChanges(t, before, after)) lines.push({ label: x.label, value: x.value });
   if (shortcutOf(fourOf(after), after.confirm_by) === "full-access" && shortcutOf(fourOf(before), before.confirm_by) !== "full-access")
-    lines.push({ label: t.shortcut["full-access"], value: t.fullAccess }, { label: t.fullAccessStillLabel, value: `${t.fullAccessStill} ${t.fullAccessHeld}` });
+    lines.push({ label: t.shortcut["full-access"], value: t.fullAccess }, { label: t.fullAccessStillLabel, value: t.fullAccessStill });
   if (summary) lines.push({ label: t.summaryLabel, value: summary });
   return lines;
 }
