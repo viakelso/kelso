@@ -56,7 +56,7 @@ type options struct {
 	gateway, state, sockets   string
 	socketVolume, name, image string
 	memory                    int64
-	slots                     int
+	slots, viewers, rate      int
 	private, forbid           string
 	writeTime, stopTime       time.Duration
 	requireSandbox            bool
@@ -95,6 +95,8 @@ func main() {
 	flag.StringVar(&o.image, "image", "kelso-browser", "the image of a browser session")
 	flag.Int64Var(&o.memory, "memory", 2<<30, "the memory of one browser, in bytes")
 	flag.IntVar(&o.slots, "slots", 2, "how many browsers may run at once")
+	flag.IntVar(&o.viewers, "viewers", host.DefaultViewers, "how many people may watch one browser at once")
+	flag.IntVar(&o.rate, "rate", host.DefaultRate, fmt.Sprintf("the most pictures a second for one viewer, 1 to %d", host.MaxRate))
 	flag.StringVar(&o.private, "private", "", "hosts, separated by commas, that may have a private address")
 	flag.StringVar(&o.forbid, "forbid", "", "address prefixes of this machine, separated by commas, that it doesn't see itself; with \"*\" (all public sites) also the network's own IPv6 prefix, its NAT64 prefix and its public address")
 	flag.DurationVar(&o.writeTime, "write-time", 5*time.Second, "how long a browser that ends gets to write its profile")
@@ -122,6 +124,9 @@ func run(o options, log *slog.Logger) error {
 	}
 	if err := o.limits.check(); err != nil {
 		return err
+	}
+	if o.viewers < 1 || o.rate < 1 || o.rate > host.MaxRate {
+		return fmt.Errorf("-viewers must be at least 1, -rate 1 to %d", host.MaxRate)
 	}
 	u, err := url.Parse(o.gateway)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
@@ -162,7 +167,7 @@ func run(o options, log *slog.Logger) error {
 		return err
 	}
 	h := host.New(host.Config{Version: version(), Backend: b, Memory: mem, Journal: j, Slots: o.slots, Now: deadline.Now,
-		Clock: clock.Real{}, Log: log, Limits: o.limits.proto()})
+		Clock: clock.Real{}, Log: log, Limits: o.limits.proto(), Viewers: o.viewers, Rate: uint32(o.rate)})
 
 	work, stopWork := context.WithCancel(context.Background())
 	ended := make(chan error, 2)
@@ -212,7 +217,8 @@ func transport(roots *x509.CertPool, certs []tls.Certificate, l limits) *http.Tr
 	return t
 }
 
-// receiving is the HTTP/2 configuration of a receiver that keeps to the limits. The gateway needs the same.
+// receiving is the HTTP/2 configuration of a receiver that keeps to the limits. The gateway's server needs the same
+// windows (38 Streams): with Go's defaults, pictures that nobody reads hold up the whole link.
 func receiving(l limits) *http.HTTP2Config {
 	return &http.HTTP2Config{
 		SendPingTimeout: pingAfter, PingTimeout: pingAfter,

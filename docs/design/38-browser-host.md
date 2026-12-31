@@ -124,7 +124,8 @@ can take over from a person only if they are one of them. A person opens a profi
    person included, get new streams for the new number and go on watching ([Streams](#streams)).
 3. On handing back, the same happens to the person, and the clipboard is emptied. The worker answers only once Neko has
    taken control back, which lets go of the keys the person held down. If Neko doesn't, the person's account at Neko is
-   removed; if that fails too, the browser ends. The agent fetches a **new** token.
+   removed; if that fails too, the browser ends. The agent fetches a **new** token. A key pressed right before handing
+   back may be lost: closing the stream also drops what Neko hadn't read yet.
 
 **The agent's time stands still while a person has control.** This is a setting, on by default. The longest session
 goes on counting.
@@ -365,7 +366,9 @@ the worker connect anywhere.
   Together, streams × unread + reserve is at most 2^31 − 1 bytes, the largest window HTTP/2 allows, counted in 64 bits
   after the defaults are filled in: with both at 16 MiB, at most 126 streams fit. Each side names its own in `Hello` and
   in the answer to it, and the smaller of each counts for both, also for this sum. Each receiver gives a stream the
-  window of the second number, and the connection streams × unread + reserve, in both directions. A side doesn't start
+  window of the second number, and the connection streams × unread + reserve, in both directions: the worker on its
+  client, the gateway on its server. HTTP/2 libraries don't do this by default; Go's, for one, gives the connection no
+  larger a window than one stream, so pictures that nobody reads would hold up renewals and a hand-back. A side doesn't start
   with its own limits outside these bounds, and ends a connection whose other side names such limits, with an error that
   says which. The gateway opens no stream beyond the limit, and the worker refuses one. `Closed` is sent only if there
   is room for it: ending a stream never waits. This doesn't make one TCP connection faster, nor does it shorten what a

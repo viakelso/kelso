@@ -15,6 +15,8 @@ openbox &
 export NEKO_SERVER_BIND=127.0.0.1:8080 NEKO_SERVER_STATIC=/var/empty NEKO_PLUGINS_ENABLED=false NEKO_MEMBER_PROVIDER=object
 export NEKO_SESSION_LOCKED_CONTROLS=true NEKO_SESSION_IMPLICIT_HOSTING=false
 export NEKO_DESKTOP_INPUT_ENABLED=false NEKO_DESKTOP_UPLOAD_DROP=false
+# Viewers take pictures from here, at most 10 a second (host.MaxRate).
+export NEKO_CAPTURE_SCREENCAST_ENABLED=true NEKO_CAPTURE_SCREENCAST_RATE=10/1 NEKO_CAPTURE_SCREENCAST_QUALITY=60
 export NEKO_WEBRTC_TCPMUX=$VIEW_PORT NEKO_WEBRTC_NAT1TO1=$VIEW_ADDRESS NEKO_WEBRTC_EPR=
 # With no server at all, Neko takes a public one of Google and sends the viewers there too.
 export NEKO_WEBRTC_ICESERVERS_FRONTEND='[{"urls":["stun:127.0.0.1:9"]}]'
