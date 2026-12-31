@@ -184,7 +184,8 @@ its own value follows the workspace's. The settings page shows **Per service** w
 from the workspace's. When it is off for a call's connection the gate raises nothing, its opaque-write refusal
 included: what the permission settings, the floor and rules say decides, and the explanation says the gate was off.
 A highly tainted session's asks still can't be approved in a group. When it is ask, a high-risk call the gate makes
-ask is still decided by a person ([Permission settings](#permission-settings)).
+ask is still decided by a person ([Permission settings](#permission-settings)). A person confirms every ask of the
+protection, also where a setting or a rule asks as well and lets a reviewer agent confirm.
 
 The page describes it honestly, next to the control: "Partial protection. kelso asks before an agent that read other
 people's text through kelso sends or publishes something. It can't see what agents read elsewhere (a web page, a

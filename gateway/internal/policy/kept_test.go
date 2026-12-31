@@ -208,12 +208,7 @@ func TestKeptSettingsAreTheStricterOfBothProperty(t *testing.T) {
 		cur := doc(src)
 		trail := []string{src}
 		want := decideMine(rt, cur, con, on)
-		// An ask that only the taint gate raised isn't one of the settings: whatever asks beside it says who confirms, on
-		// every connection.
-		persons := func(d core.Decision) bool {
-			gate := !slices.ContainsFunc(d.Rules, func(r string) bool { return !strings.HasPrefix(r, "taint.") })
-			return d.Outcome == core.OutcomeAsk && !d.Approvers.Reviewers && !gate
-		}
+		persons := func(d core.Decision) bool { return d.Outcome == core.OutcomeAsk && !d.Approvers.Reviewers }
 		personOnly := persons(want)
 		plain := con
 		for i := range rapid.IntRange(1, 3).Draw(rt, "changes") {
