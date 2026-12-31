@@ -306,7 +306,7 @@ describe("watch status", () => {
     expect(sourceState({ status: "active", source_status: "failing", source_reason: "unauthorized" })).toMatchObject({ label: "source failing", tone: "destructive" });
     expect(sourceState({ status: "active", source_status: "failing", source_reason: "unauthorized" })?.detail).toContain("the service refused the credential (unauthorized)");
     expect(sourceState({ status: "active", source_status: "degraded", source_reason: "retry_after", cap_s: 30, expected_latency_s: 120 })?.detail).toContain("about 2 min, over the 30 s cap");
-    expect(sourceState({ status: "active", source_status: "degraded", source_reason: "poll_budget_shared", budget_shared_connections: 3 })?.detail).toContain("3 connections of one app share its poll budget");
+    expect(sourceState({ status: "active", source_status: "degraded", source_reason: "poll_budget_shared", budget_shared_connections: 3 })?.detail).toContain("3 connections of the same account or app share one poll budget");
     expect(sourceState({ status: "active", source_status: "degraded", source_reason: "stream_shared" })?.detail).toContain("Some events don't arrive");
     expect(sourceState({ status: "active", source_status: "degraded", source_reason: "stream_down", cap_s: 30 })?.detail).toContain("Events are being lost");
     expect(sourceState({ status: "active", source_status: "failing", source_reason: "stream_unavailable" })?.detail).toContain("no working stream credential");

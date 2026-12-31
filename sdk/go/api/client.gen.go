@@ -2482,7 +2482,8 @@ type ClientInterface interface {
 	// KeepAccessUntilEnded Keep an access until the user ends it, used or not.
 	//
 	// As keepAccess, and from now on lack of use doesn't end it. For an agent that works rarely. A chosen end stays, and so
-	// does a maximum of whoever runs kelso.
+	// does a maximum of whoever runs kelso. A later login of the same agent or app is kept as well, unless an end is chosen
+	// for it; a device that signs in again is a new one.
 	//
 	// Corresponds with PUT /v1/me/accesses/{holder}/until_ended (the `KeepAccessUntilEnded` operationId).
 	KeepAccessUntilEnded(ctx context.Context, holder HolderPath, params *KeepAccessUntilEndedParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -7802,7 +7803,8 @@ func (c *Client) KeepAccessWhileUsed(ctx context.Context, holder HolderPath, req
 // KeepAccessUntilEnded Keep an access until the user ends it, used or not.
 //
 // As keepAccess, and from now on lack of use doesn't end it. For an agent that works rarely. A chosen end stays, and so
-// does a maximum of whoever runs kelso.
+// does a maximum of whoever runs kelso. A later login of the same agent or app is kept as well, unless an end is chosen
+// for it; a device that signs in again is a new one.
 //
 // Corresponds with PUT /v1/me/accesses/{holder}/until_ended (the `KeepAccessUntilEnded` operationId).
 func (c *Client) KeepAccessUntilEnded(ctx context.Context, holder HolderPath, params *KeepAccessUntilEndedParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -21807,7 +21809,8 @@ type ClientWithResponsesInterface interface {
 	// KeepAccessUntilEndedWithResponse Keep an access until the user ends it, used or not.
 	//
 	// As keepAccess, and from now on lack of use doesn't end it. For an agent that works rarely. A chosen end stays, and so
-	// does a maximum of whoever runs kelso.
+	// does a maximum of whoever runs kelso. A later login of the same agent or app is kept as well, unless an end is chosen
+	// for it; a device that signs in again is a new one.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -36629,7 +36632,8 @@ func (c *ClientWithResponses) KeepAccessWhileUsedWithResponse(ctx context.Contex
 // KeepAccessUntilEndedWithResponse Keep an access until the user ends it, used or not.
 //
 // As keepAccess, and from now on lack of use doesn't end it. For an agent that works rarely. A chosen end stays, and so
-// does a maximum of whoever runs kelso.
+// does a maximum of whoever runs kelso. A later login of the same agent or app is kept as well, unless an end is chosen
+// for it; a device that signs in again is a new one.
 //
 // Returns a wrapper object for the known response body format(s).
 //

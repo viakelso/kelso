@@ -571,6 +571,11 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 			notAfter = &end
 		}
 		root := core.UserID(p.ID)
+		if req.UntilEnded { // the agent's other logins too, or one of them would end while the list says that none does
+			if _, err := s.keepAll(ctx, q, p, string(root), a.ID, core.KeepUntilEnded); err != nil {
+				return err
+			}
+		}
 		var parent *lineage
 		out = core.AgentLogin{Agent: agentView(a), Scopes: scopes, Connections: req.Connections, ExpiresAt: notAfter,
 			RefreshTokens: map[string]string{}}

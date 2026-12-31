@@ -94,7 +94,9 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 	if h.RH != nil && len(h.RH) != 32 {
 		return core.Approval{}, invalid("rh")
 	}
-	if d.Op != nil && d.Op.Wire == "single" && h.RH == nil {
+	// A read op isn't planned: its statement names the call by dh alone.
+	readOp := d.Tier == core.TierOp && d.Op != nil && d.Op.Kind == manifest.KindRead
+	if d.Op != nil && d.Op.Wire == manifest.WireSingle && !readOp && h.RH == nil {
 		return core.Approval{}, invalid("rh is required for wire:single ops")
 	}
 	n := h.N

@@ -166,6 +166,10 @@ test("a revoked app disappears from the user's apps and its watches are gone", a
   await expect(boardCard).toContainText("work-github");
   await expect(boardCard).toContainText("team-slack");
   await expect(boardCard).toContainText("Give agents tokens");
+  // Its access ends in days unless it is used: keeping it once needs no confirmation and moves the end.
+  await boardCard.getByRole("button", { name: "Keep it: Example app" }).click();
+  await expect(boardCard.getByTestId("access-end")).toContainText(/in\s30\s*d/);
+  await expect(boardCard.getByRole("button", { name: "Keep it: Example app" })).toHaveCount(0);
   await boardCard.getByRole("button", { name: "Revoke Example app" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("its watches and subscriptions on your behalf are deleted");

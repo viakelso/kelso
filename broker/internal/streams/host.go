@@ -115,7 +115,7 @@ const (
 type Scheduler interface {
 	StreamState(sourceID string, up bool)
 	StreamStatus(sourceID, state, reason string, expected time.Duration)
-	ShareBudget(con, shared string)
+	StreamApp(ctx context.Context, con, app string)
 }
 
 // Outbound performs the stream's requests through steps 10 and 11 (outbound.Outbound).

@@ -225,6 +225,46 @@ func TestBackgroundComesAfterEveryWaitingCall(t *testing.T) {
 	}
 }
 
+// A refused poll keeps the only slot free for as long before its time as the last background request took. One that its
+// rate group refused never ran and doesn't count.
+func TestBackgroundEndsBeforeAWaitingPollIsDue(t *testing.T) {
+	clock := testkit.NewClock(t0)
+	l, r := ceiling.NewLimiter(clock.Now, 32), brokerlocal.Rate{RPS: 10, Burst: 20, Concurrency: 1}
+	back := func() (release, refund func()) {
+		t.Helper()
+		release, refund, err := l.AcquireBackground("a", r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return release, refund
+	}
+	release, _ := back()
+	clock.Advance(20 * time.Second)
+	if _, err := l.AcquirePoll("a", "src", r); err == nil {
+		t.Fatal("two requests at once")
+	}
+	l.PollDue("a", "src", clock.Now().Add(time.Minute))
+	release()
+	release, refund := back()
+	refund()
+	release()
+	clock.Advance(39 * time.Second)
+	release, refund = back() // 21 s before the poll
+	refund()
+	release()
+	clock.Advance(time.Second)
+	if _, _, err := l.AcquireBackground("a", r); ceiling.RetryAfter(err) != 20*time.Second {
+		t.Fatalf("20 s before the poll: %v, wait %v", err, ceiling.RetryAfter(err))
+	}
+	clock.Advance(20 * time.Second)
+	release, err := l.AcquirePoll("a", "src", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	back()
+}
+
 // Calls that overlap every few seconds leave background work the time between them: a call refused several times waits once,
 // and calls that give up one after another don't keep it out for good.
 func TestBackgroundRunsBetweenOverlappingCalls(t *testing.T) {
@@ -285,4 +325,37 @@ func TestBackgroundRunsBetweenOverlappingCalls(t *testing.T) {
 			t.Fatalf("%d reads in 2 minutes with 4 of 5 requests unused", reads)
 		}
 	})
+}
+
+// Connections of one place whose app isn't known have one half together for background work, and what a known app takes
+// there counts against it. Their calls and polls keep a budget each.
+func TestBackgroundOfAnUnknownApp(t *testing.T) {
+	g, m := ceiling.NewGroups(), groupManifest()
+	for _, con := range []string{"con_a", "con_b", "con_known"} {
+		g.Place(con, "workspace")
+	}
+	g.Share("con_known", "app")
+	for range 2 {
+		if err := g.Background("con_known", m, "core", t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, _ := background(t, g, "con_a", m, t0); n != 3 {
+		t.Fatalf("con_a got %d of the half with 3 left", n)
+	}
+	if n, wait := background(t, g, "con_b", m, t0); n != 0 || wait != 2*time.Second {
+		t.Fatalf("con_b got %d of the half con_a used, then a wait of %v", n, wait)
+	}
+	if n, _ := background(t, g, "con_known", m, t0); n != 3 {
+		t.Fatalf("a known app got %d of its own half with 3 left", n)
+	}
+	for i := range 10 {
+		if err := g.Call("con_b", m, "core", t0); err != nil {
+			t.Fatalf("call %d of con_b: %v", i, err)
+		}
+	}
+	g.Place("con_b", "")
+	if n, _ := background(t, g, "con_b", m, t0.Add(10*time.Second)); n != 5 {
+		t.Fatalf("con_b got %d in a place of its own", n)
+	}
 }

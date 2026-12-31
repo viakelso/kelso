@@ -12,6 +12,7 @@ import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, C
 import { ApiError, type Schemas } from "@kelso/sdk-ts";
 import { type ReactNode, useId, useMemo, useState } from "react";
 
+import { accessEndText, soonFirst } from "../lib/access-end-i18n";
 import { serviceName } from "../lib/actions";
 import { type AppsText, appsText } from "../lib/apps-i18n";
 import { pageLang } from "../lib/connstate";
@@ -23,6 +24,7 @@ import { subscriptionsText } from "../lib/subscriptions-i18n";
 import { BackLink, Empty, ErrorAlert, Loading, newKey, Page, PageLang, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { watchesText } from "../lib/watches-i18n";
+import { AccessEnd } from "./access-end";
 import { SubscriptionList } from "./subscriptions";
 import { WatchList } from "./watches";
 
@@ -653,7 +655,7 @@ function ConnectedApps({ lang }: { lang: Lang }) {
   // What the user may let an app use, as the consent page offers it: shared connections and their own.
   const usable = (cons.data?.items ?? []).filter((c) => c.status === "active" && (c.scope !== "personal" || c.owner === me?.principal));
   const services = [...new Set([...(catalog.data?.items ?? []).map((x) => x.connector), ...usable.map((c) => c.connector)])].sort();
-  const items = mine.data?.items ?? [];
+  const items = soonFirst(mine.data?.items ?? []);
   return (
     <section aria-labelledby="apps-connected" className="flex flex-col gap-2">
       <h2 id="apps-connected" className="text-lg font-semibold">
@@ -680,6 +682,10 @@ function ConnectedApps({ lang }: { lang: Lang }) {
                 </div>
               </CardHeader>
               <CardContent className="flex flex-col gap-2 text-sm">
+                <div>
+                  <p className="font-medium">{accessEndText[lang].ends}</p>
+                  {a.access ? <AccessEnd holder={a.app} name={a.name} access={a.access} lang={lang} onDone={mine.reload} /> : <p className="text-muted-foreground">{t.ended}</p>}
+                </div>
                 <div>
                   <p className="font-medium">{t.mayUse}</p>
                   <ul className="mt-1 flex flex-wrap gap-1" aria-label={t.connections}>

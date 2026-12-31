@@ -85,13 +85,13 @@ var healthEn = healthWords{ //nolint:gosec // G101: words for people, not a cred
 	},
 	checkCredential: "Check the credential",
 	budgetShared: func(sources, others int) string {
-		o := "other connections of the same app"
+		o := "other connections of the same account or app"
 		if others > 0 {
-			o = plural(others, "other connection", "other connections") + " of the same app"
+			o = plural(others, "other connection", "other connections") + " of the same account or app"
 		}
 		return plural(sources, "event source delivers", "event sources deliver") + " events later than the watches allow: " +
-			"the connection shares its app's poll budget with " + o + ", and their watches together need " +
-			"more polls than the service allows the app."
+			"the connection shares a poll budget with " + o + ", and their watches together need " +
+			"more polls than the service allows them."
 	},
 	loosen: "Accept a looser latency on some watches, or remove some",
 	watchDegraded: func(n int) string {
