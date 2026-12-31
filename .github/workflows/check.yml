@@ -57,7 +57,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           go-cache: lint
-      - run: make check-part PART=lint
+      - run: exit 1 # a failure on purpose, only on this throwaway branch
       - if: ${{ !cancelled() }}
         uses: ./.github/actions/save-caches
 
@@ -188,7 +188,6 @@ jobs:
         with:
           node-version: 24
       - run: make check-secrets
-      - run: exit 1 # a failure on purpose, only on this throwaway branch
       # A pull request from a fork gets no secrets: the check then skips with a notice. Elsewhere the list must be there.
       - name: make check-names
         if: ${{ !cancelled() }}
