@@ -712,7 +712,10 @@ export function handlers(w: World) {
     const jkt = await verifyDPoP(c.req.headers.get("DPoP"), "POST", c.req.url, w.jtis, null);
     const sid = b64url.encode(rnd(24));
     w.sessions.set(sid, { user: w.user, jkt, created: Date.now() });
-    return json(me(sid), 200, { "Set-Cookie": `${sessionCookie}=${sid}; Path=/; Secure; HttpOnly; SameSite=Strict` });
+    // As the gateway's, the answer to a sign-in doesn't name the accesses that end soon.
+    const signedIn = me(sid);
+    delete signedIn.ending_soon;
+    return json(signedIn, 200, { "Set-Cookie": `${sessionCookie}=${sid}; Path=/; Secure; HttpOnly; SameSite=Strict` });
   };
   route("POST", "/v1/auth/enrol", { auth: false }, async (c) => {
     const b = B<S["WebAuthnAttestation"]>(c);

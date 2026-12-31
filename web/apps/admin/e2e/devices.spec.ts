@@ -129,6 +129,25 @@ test("an agent login is made with a passkey and shown once, as a file to import"
   await expect(page.getByTestId("signed-in").filter({ hasText: "Review bot" })).toBeVisible();
 });
 
+test("a login that is shown once doesn't wait for its end to be known", async ({ signedIn: page }) => {
+  await go(page, "/connect");
+  let answer = () => {};
+  const held = new Promise<void>((r) => (answer = r));
+  await page.route("**/v1/me/devices", async (r) => {
+    await held;
+    await r.continue();
+  });
+  await page.getByLabel("Agent name").fill("Slow answer");
+  await page.getByRole("radio", { name: /All connections you can use/ }).check();
+  await page.getByRole("button", { name: "Create login with passkey" }).click();
+  await confirmStepUp(page, "Give an agent a login");
+  const issued = page.getByTestId("agent-login");
+  await expect(issued.getByRole("button", { name: /Download kelso-agent-slow-answer.json/ })).toBeVisible();
+  await expect(issued).toContainText("The Devices page shows when it ends.");
+  answer();
+  await expect(issued).toContainText("unless it is used before");
+});
+
 test("keeping an access until its person ends it takes a confirmation, and letting it end again doesn't", async ({ signedIn: page, mockLog }) => {
   await go(page, "/devices");
   const laptop = page.locator("[data-id=dev_laptoplaptoplaptoplaptop]");

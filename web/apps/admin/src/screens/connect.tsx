@@ -210,18 +210,19 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
             { label: "Agent", value: n },
             { label: "Connections", value: all ? "all you can use" : picked.join(", ") },
             { label: "Scopes", value: ordered.join(" ") },
-            { label: "Ends", value: end === "chosen" ? `after ${ttls.find((t) => t.value === ttl)?.label ?? ttl} at the latest` : end === "kept" ? "only when you end it, or at a maximum of this gateway" : "when it isn't used, after the time that this gateway sets" },
+            { label: "Ends", value: end === "chosen" ? `after ${ttls.find((t) => t.value === ttl)?.label ?? ttl} at the latest` : end === "kept" ? "only when you end it, or at a maximum of this gateway" : "when it isn't used, if this gateway sets a time for that" },
           ],
         }),
       );
       const file = JSON.stringify(loginFile(window.location.origin, identity, key, l), null, 2) + "\n";
-      // The end from the gateway: only that knows the limits of whoever runs it.
-      const access = await api.listSignedInDevices().then(
-        (d) => d.items.find((x) => x.id === agent.id)?.access,
+      setIssued({ name: n, file, fileName: `kelso-agent-${slug(n)}.json`, scopes: l.scopes, connections: l.connections, resources });
+      setName("");
+      // The end comes from the gateway: only that knows the limits of whoever runs it. The file, which is shown once, doesn't
+      // wait for it.
+      void api.listSignedInDevices().then(
+        (d) => setIssued((now) => now && (now.file === file ? { ...now, access: d.items.find((x) => x.id === agent.id)?.access } : now)),
         () => undefined,
       );
-      setIssued({ name: n, file, fileName: `kelso-agent-${slug(n)}.json`, access, scopes: l.scopes, connections: l.connections, resources });
-      setName("");
     } catch (e) {
       // The agent is registered but has no login: remove it, so a retry doesn't leave orphans behind.
       await api.deleteAgent(agent.id).catch(() => undefined);

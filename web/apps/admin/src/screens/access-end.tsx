@@ -3,6 +3,7 @@
 
 import { Button, PlainText, useStepUp } from "@kelso/ui";
 import type { Schemas } from "@kelso/sdk-ts";
+import { useEffect, useRef } from "react";
 
 import { accessChoices, accessEndText, endText } from "../lib/access-end-i18n";
 import type { Lang } from "../lib/permissions";
@@ -68,6 +69,8 @@ const shownSoon = 3;
  * there is none. */
 export function EndingSoon({ lang = "en" }: { lang?: Lang }) {
   const { me, look } = useSession();
+  const first = useRef(look);
+  useEffect(() => void first.current(), []); // the answer to a sign-in doesn't name them
   usePoll(() => void look(), 30_000); // a short access gets near its end while the page is open
   const soon = me?.ending_soon ?? [];
   const t = accessEndText[lang];
