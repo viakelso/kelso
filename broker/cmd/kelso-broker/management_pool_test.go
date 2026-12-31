@@ -11,14 +11,15 @@ import (
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/grant/cose"
 	"viakelso.com/kelso/pkg/hpke"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
 )
 
-// In a pool a lock stays with the account when its connection is deleted. The host has to see it, and to be told what
-// ends it: nothing else in the lists names it any more. The same for one that moved to another account.
-func TestAccountLocksOnTheHost(t *testing.T) {
+// newPoolState is the state of one workspace of a pool, without a running broker, and the stores behind it.
+func newPoolState(t *testing.T) (*state.State, *store.Store, *store.Limits) {
+	t.Helper()
 	ctx, dir := context.Background(), t.TempDir()
 	if err := localfile.Create(filepath.Join(dir, "keyring")); err != nil {
 		t.Fatal(err)
@@ -53,6 +54,54 @@ func TestAccountLocksOnTheHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return s, st, limits
+}
+
+// What `ceiling apply --allow-changes` doesn't name stays on the account's limit, so its answer says that the connection may do
+// less than the ceiling it prints.
+func TestAllowChangesNamesTheAccountsLimits(t *testing.T) {
+	ctx := context.Background()
+	s, _, _ := newPoolState(t)
+	s.SetGatewayFileProtocol(grant.FileProtocol)
+	account, yes := "583231", true
+	var cons []string
+	for range 2 {
+		rec, err := s.LocalAddConnection(ctx, state.LocalConnection{Connector: "github", Major: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.LocalEditConnection(ctx, rec.ID, state.LocalEdit{Account: &account, AllowSharedAccount: &yes}); err != nil {
+			t.Fatal(err)
+		}
+		cons = append(cons, rec.ID)
+	}
+	const note = "has limits of its own"
+	open := func() string {
+		t.Helper()
+		rec, err := s.LocalEditConnection(ctx, cons[1], state.LocalEdit{AllowChanges: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return changesAllowed(&app{state: s}, rec).Notice
+	}
+	if got := open(); strings.Contains(got, note) {
+		t.Errorf("nothing else is limited: %q", got)
+	}
+	c := brokerlocal.DefaultCreationCap()
+	c.Ops = []string{"github.issue.get"}
+	if _, err := s.LocalEditConnection(ctx, cons[0], state.LocalEdit{Ceiling: &c}); err != nil {
+		t.Fatal(err)
+	}
+	if got := open(); !strings.Contains(got, note) {
+		t.Errorf("the account allows one action: %q", got)
+	}
+}
+
+// In a pool a lock stays with the account when its connection is deleted. The host has to see it, and to be told what
+// ends it: nothing else in the lists names it any more. The same for one that moved to another account.
+func TestAccountLocksOnTheHost(t *testing.T) {
+	ctx := context.Background()
+	s, st, limits := newPoolState(t)
 	a := &app{state: s}
 	edit := func(con string, e state.LocalEdit) {
 		t.Helper()

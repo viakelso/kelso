@@ -343,6 +343,9 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 			l.notAfter = &t
 		}
 	}
+	if st.Ceiling != nil { // a lowered ceiling works at once, also on tokens given out before
+		l.scopes = slices.DeleteFunc(slices.Clone(l.scopes), func(sc string) bool { return !st.Ceiling.AllowsScope(sc) })
+	}
 	if len(rows) > MaxChainLen {
 		return nil, errRevoked
 	}
@@ -443,7 +446,7 @@ func (l *lineage) withinRoles(ctx context.Context, q *store.Queries) error {
 
 // principalOf builds the principal of a verified lineage. Its scopes are the lineage's, bounded by what the root
 // user's roles allow now: a role taken away narrows every token of theirs on its next use.
-func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage) (core.Principal, error) {
+func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage, st core.Standing) (core.Principal, error) {
 	leaf := l.leaf()
 	names, bound, err := userBound(ctx, q, l.wsp, string(l.root))
 	if err != nil {
@@ -467,6 +470,9 @@ func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage)
 		CountsFor:   core.FamilyID(leaf.CountsFor),
 		UseDue:      leaf.UseDue,
 		AccessEnds:  l.accessEnd(),
+
+		ManagedEpoch: st.Epoch, ManagedNarrowings: st.Narrowings, Ceiling: st.Ceiling,
+		Derived: st.App != "" && len(l.fams) > 1,
 	}
 	if leaf.AuthTime != nil {
 		p.AuthTime = *leaf.AuthTime
@@ -485,12 +491,7 @@ func (s *Service) standsNow(ctx context.Context, q *store.Queries, l *lineage, s
 	if err := usable(ws); err != nil {
 		return core.Principal{}, err
 	}
-	p, err := s.principalOf(ctx, q, l)
-	if err != nil {
-		return core.Principal{}, err
-	}
-	p.ManagedEpoch, p.ManagedNarrowings = st.Epoch, st.Narrowings
-	return p, nil
+	return s.principalOf(ctx, q, l, st)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -706,7 +707,7 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 		}
 		// The family may have been narrowed since the request: its scopes must still cover the action.
 		if sc := scopeFor(d); sc != "" && !slices.Contains(p.Scopes, sc) {
-			return kelso.New(problem.InsufficientScope, sc)
+			return core.MissingScope(p, sc)
 		}
 		// What was asked for in a session is not carried out in the one it went on in: the person decided on a request of
 		// the old one, and what it had read (its pseudonyms, its withheld items) is not there any more.

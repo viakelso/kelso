@@ -200,6 +200,14 @@ func TestStepUpForAMissingScope(t *testing.T) {
 	if len(w.router.Requests) != 0 {
 		t.Fatal("sent")
 	}
+	// Where the ceiling of a managing app leaves the scope out, no other token would help: the client isn't sent for one.
+	capped := reader
+	capped.Ceiling = &core.AppCeiling{Scopes: []string{core.ScopeOpsRead}}
+	r = w.post(body, append(w.as(capped), h...)...)
+	if r.code != http.StatusForbidden || r.json()["code"] != "ceiling_denied" || r.json()["detail"] != "ops:write" ||
+		slices.ContainsFunc(challenges(r), func(c string) bool { return strings.Contains(c, "insufficient_scope") }) {
+		t.Fatalf("outside the ceiling: %d %s, %q", r.code, r.body, challenges(r))
+	}
 	// The same token reads.
 	w.router.Func = okRepo
 	body, h = call(2, "github_repo_get", map[string]any{"owner": "acme", "name": "api"})

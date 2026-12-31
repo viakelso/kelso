@@ -154,7 +154,7 @@ func (r *run) mcp1to6(ctx context.Context, req MCPCallRequest) (*CallResponse, e
 		return nil, err
 	}
 	if !r.pr.HasScope(core.ScopeOpsRead) && !r.pr.HasScope(core.ScopeOpsWrite) {
-		return nil, kelso.New(problem.InsufficientScope, core.ScopeOpsWrite)
+		return nil, core.MissingScope(r.pr, core.ScopeOpsWrite)
 	}
 	r.enter(StepResolve)
 	conn, m, err := r.mcpConnection(ctx, req.Connection)
@@ -172,7 +172,7 @@ func (r *run) mcp1to6(ctx context.Context, req MCPCallRequest) (*CallResponse, e
 		scope = core.ScopeOpsRead
 	}
 	if !r.pr.HasScope(scope) {
-		return nil, kelso.New(problem.InsufficientScope, scope)
+		return nil, core.MissingScope(r.pr, scope)
 	}
 	r.enter(StepOutbound)
 	if p.cfg.Outbound != nil {
@@ -479,7 +479,7 @@ func (r *run) listMCP(ctx context.Context, req MCPListRequest) (MCPToolList, err
 	r.desc.Tier = core.TierMCP
 	if !r.forCall && !r.pr.HasScope(core.ScopeOpsRead) && !r.pr.HasScope(core.ScopeAdminConnections) &&
 		!r.pr.HasScope(core.ScopeAdminPersonalConnections) {
-		return MCPToolList{}, r.refuse(ctx, kelso.New(problem.InsufficientScope, core.ScopeOpsRead))
+		return MCPToolList{}, r.refuse(ctx, core.MissingScope(r.pr, core.ScopeOpsRead))
 	}
 	r.enter(StepResolve)
 	conn, m, err := r.mcpConnection(ctx, req.Connection)

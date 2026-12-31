@@ -296,7 +296,7 @@ func limitHint(p *kelso.Problem) string {
 	case "broker":
 		return "the connection's ceiling at the broker doesn't allow it; the broker's operator can widen it on its host: `kelso-broker ceiling apply`"
 	case "operator":
-		return "the gateway's operator set this in its configuration"
+		return "only the gateway's operator can change this"
 	case "authorization":
 		return "the access this token was given doesn't include it; whoever gave it can change that"
 	case "workspace":

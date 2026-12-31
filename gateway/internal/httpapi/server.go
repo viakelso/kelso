@@ -575,7 +575,7 @@ func (s *Server) authMiddleware(f gen.StrictHandlerFunc, op string) gen.StrictHa
 				}
 				return s.runInSetupMode(ctx, m, p, w, r, req, f)
 			}
-			err := kelso.New(problem.InsufficientScope, scopes[0])
+			err := core.MissingScope(p, scopes[0])
 			s.auditRefusal(r, &p, err)
 			return nil, err
 		}

@@ -71,7 +71,7 @@ func (s *side) manage() (*managed.Registry, managed.App) {
 		t.Fatal(err)
 	}
 	app, err := reg.Add(t.Context(), "Board", managed.Ceiling{Automation: core.AutomationInteractive, MintTaintFloor: core.TaintNone,
-		Steering: "off", Scopes: []string{core.ScopeOpsRead}, Connectors: []string{"github"}, Operations: []string{"github.issue.*"},
+		Steering: "off", Scopes: []string{core.ScopeOpsRead, core.ScopeEventsRead}, Connectors: []string{"github"}, Operations: []string{"github.issue.*"},
 		Loosest:      managed.Loosest{Read: core.OutcomeAllow, Write: core.OutcomeAllow, Outward: core.OutcomeAsk, HighRisk: core.OutcomeAsk},
 		UsersPerHour: managed.Unlimited, DestructionsPerHour: managed.Unlimited}, map[managed.Set]tokens.ClientKeys{managed.SetAct: act})
 	if err != nil {
@@ -297,6 +297,15 @@ func TestAStopEndsWhatIsInHand(t *testing.T) {
 	signs("started again, a new run", next, "")
 	if a := home.serve(request(t.Context(), http.MethodGet, of+"/events", "", "")); a.code != http.StatusOK || !strings.Contains(string(a.body), id) {
 		t.Errorf("a new read: %d %s", a.code, a.body)
+	}
+	// So does a ceiling lowered meanwhile, for a run in hand, and the same token has less at once.
+	if _, err := reg.SetCeiling(t.Context(), app.ID, func(c *managed.Ceiling) { c.Scopes = []string{core.ScopeOpsRead} }); err != nil {
+		t.Fatal(err)
+	}
+	signs("the ceiling lowered", next, problem.Conflict)
+	if a := home.serve(request(t.Context(), http.MethodGet, of+"/events", "", "")); a.code != http.StatusForbidden ||
+		!strings.Contains(string(a.body), `"code":"ceiling_denied"`) || !strings.Contains(string(a.body), core.ScopeEventsRead) {
+		t.Errorf("a read outside the lowered ceiling: %d %s", a.code, a.body)
 	}
 }
 

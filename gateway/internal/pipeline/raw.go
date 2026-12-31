@@ -96,7 +96,7 @@ func (r *run) raw1to6(ctx context.Context, req RawCallRequest) (*CallResponse, e
 	}
 	r.desc.Tier = req.Tier // a refusal's entry names the tier from here on
 	if !r.pr.HasScope(scope) {
-		return nil, kelso.New(problem.InsufficientScope, scope)
+		return nil, core.MissingScope(r.pr, scope)
 	}
 	r.enter(StepResolve)
 	if p.cfg.RawConnections == nil || p.cfg.RawClassifier == nil {

@@ -15,6 +15,7 @@
 //	connection list
 //	ceiling show --connection <id>
 //	ceiling apply --connection <id> [--file FILE]   (JSON on stdin by default)
+//	ceiling apply --connection <id> --allow-changes (opens it for changes; its other limits stay)
 //	settings show
 //	settings apply [--file FILE]                    (JSON on stdin by default)
 //	host-list show
@@ -706,11 +707,19 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		var file string
 		fs.StringVar(&in.Connection, "connection", "", "connection id")
 		fs.StringVar(&file, "file", "", "ceiling JSON file (default stdin)")
+		fs.BoolVar(&in.AllowChanges, "allow-changes", false, "let this connection change things, upload files, send requests kelso doesn't "+
+			"recognise and use the service's own tools; its other limits stay, and no JSON is read")
 		if _, err := parse(fs, rest, false); err != nil {
 			return err
 		}
 		if in.Connection == "" {
 			return usagef("ceiling apply: --connection is required")
+		}
+		if in.AllowChanges {
+			if file != "" {
+				return usagef("ceiling apply: --allow-changes takes no --file")
+			}
+			return call("ceiling.apply", in)
 		}
 		if err := readJSONInput(file, e, &in.Ceiling); err != nil {
 			return err

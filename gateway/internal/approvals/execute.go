@@ -27,6 +27,7 @@ const (
 	CodeDescriptor  = "descriptor"       // the held descriptor no longer matches the approval
 	CodeRestarted   = "gateway_restart"  // its gateway ended while executing: never re-run
 	CodeStopped     = core.StoppedSince  // the app or the workspace was stopped after the request was held (37)
+	CodeNarrowed    = core.NarrowedSince // the app's ceiling was lowered after the request was held (37)
 	MaxResultBytes  = 500                // result summaries are short, human-readable and value-free
 	sweepBatch      = 100                // approvals expired per sweep round
 	ChallengeGrace  = 1 * time.Hour      // how long spent or expired approval challenges are kept
@@ -288,9 +289,9 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 			code := string(kelso.CodeOf(err))
 			return d, core.Decision{}, refuseRun(code, "re-decision: the requester is no longer valid ("+code+")", err)
 		}
-		if p.ManagedEpoch != rec.row.ManagedEpoch {
-			return d, core.Decision{}, refuseRun(CodeStopped, "re-decision: access was stopped after the request was held",
-				kelso.New(problem.Conflict, CodeStopped))
+		if code, what := rec.outdated(p); code != "" {
+			return d, core.Decision{}, refuseRun(code, "re-decision: "+what+" after the request was held",
+				kelso.New(problem.Conflict, code))
 		}
 		if !sameChain(p.Chain, rec.chain()) {
 			return d, core.Decision{}, refuseRun(CodeDescriptor, "re-decision: the requester's chain changed",
@@ -364,11 +365,25 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 	}
 	if dec.Outcome != core.OutcomeAllow {
 		ke := core.Denial(dec)
-		ke.Detail = ""
+		if ke.Code != problem.CeilingDenied { // there it says what the operator left out
+			ke.Detail = ""
+		}
 		return d, dec, refuseRun(string(ke.Code),
 			"re-decision: "+string(dec.Outcome)+" ("+strings.Join(dec.Rules, ", ")+")", ke)
 	}
 	return d, dec, nil
+}
+
+// outdated says why the record can't run any more, or be joined, for its requester as they are now: it was held before the
+// latest stop, or before something was taken out of the app's ceiling, also when that was undone since. "" is neither.
+func (r record) outdated(now core.Principal) (code, what string) {
+	switch {
+	case now.ManagedEpoch != r.row.ManagedEpoch:
+		return CodeStopped, "access was stopped"
+	case now.ManagedNarrowings != r.row.ManagedNarrowings:
+		return CodeNarrowed, "the operator's limit for the app was lowered"
+	}
+	return "", ""
 }
 
 // userRequester re-validates a requester without a token family: the user is active and the web session the

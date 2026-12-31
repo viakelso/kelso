@@ -518,6 +518,8 @@ func asOAuth(err error) error {
 			return refusedOAuth("invalid_grant", "The workspace has no such user.", 400, ke)
 		case problem.AuthorizationInactive, problem.AuthorizationExpired:
 			return refusedOAuth("invalid_grant", "The access has ended. A person has to give it again.", 400, ke)
+		case problem.CeilingDenied:
+			return refusedOAuth("invalid_scope", "The app may not use this scope.", 400, ke)
 		case problem.CheckUnavailable:
 			return refusedOAuth("temporarily_unavailable", "Try again later.", 503, ke)
 		case problem.Unauthenticated, problem.NotFound:
