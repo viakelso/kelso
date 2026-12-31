@@ -15,6 +15,8 @@ import (
 const (
 	usrA = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	usrB = "usr_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+	agtA = "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	appA = "app_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 )
 
 func rec(c brokerlocal.Ceiling) brokerlocal.ConnectionRecord {
@@ -86,6 +88,23 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+// Who isn't on a shared connection's list is refused, of whatever kind.
+func TestCheckListedRoots(t *testing.T) {
+	c := brokerlocal.Ceiling{Access: brokerlocal.AccessRead, Ops: []string{"github.issue.*"}, Raw: brokerlocal.TierDeny,
+		MCP: brokerlocal.TierDeny, Rate: brokerlocal.Rate{RPS: 1, Burst: 1, Concurrency: 1}}
+	g := httpGrant("github.issue.get@1", "read")
+	for _, listed := range []string{usrA, agtA, appA} {
+		c.RootPrincipals = []string{listed}
+		for _, root := range []string{usrA, agtA, appA} {
+			g.Chain.Root = root
+			err := ceiling.Check(rec(c), g, false)
+			if root == listed && err != nil || root != listed && grant.RefusalCode(err) != grant.RefusalCeilingDenied {
+				t.Errorf("only %s is listed, the chain starts at %s: %v", listed, root, err)
+			}
+		}
+	}
+}
+
 // A personal connection runs only chains rooted at its owner, whether or not its ceiling lists root_principals
 // (14 Shared and personal connections); a credential flow the broker's local operator began is rooted at the
 // broker itself and passes.
@@ -108,6 +127,14 @@ func TestCheckPersonalBinding(t *testing.T) {
 	if ceiling.Check(p, g, false) == nil {
 		t.Fatal("root_principals admitted a non-owner on a personal connection")
 	}
+	for _, root := range []string{agtA, appA} {
+		p.Ceiling.RootPrincipals = []string{usrB, root}
+		g.Chain.Root = root
+		if err := ceiling.Check(p, g, false); grant.RefusalCode(err) != grant.RefusalCeilingDenied {
+			t.Fatalf("a chain that starts at %s on a personal connection that lists it: %v", root, err)
+		}
+	}
+	g.Chain.Root = usrA
 	noOwner := p
 	noOwner.Owner = ""
 	noOwner.Ceiling.RootPrincipals = nil

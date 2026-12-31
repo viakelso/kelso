@@ -192,7 +192,8 @@ source-record = {
   args: bstr,                        ; dCBOR of the canonical arguments
   cadence: { min_s: 30, max_s: 60 }  ; within the manifest's limits for the kind; max_s ≤ cap_s
   cap_s: 60,                         ; latency cap: no poll interval is longer, idle or not
-  root: "usr_…",                     ; the one chain root, checked against the ceiling like a grant's
+  root: "usr_…",                     ; the one chain root, checked against the ceiling like a grant's;
+                                     ; a broker also accepts "agt_…" and "app_…", which nobody sends today
   exp: uint,                         ; a source lapses unless renewed (default 24 h, renewed hourly)
   ? csm: "app_…"                     ; the app whose watches it feeds; absent for the workspace's own people
 }

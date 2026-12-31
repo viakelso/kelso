@@ -69,26 +69,49 @@ func TestSourceRemoval(t *testing.T) {
 func TestValidateSourceRefuses(t *testing.T) {
 	notMap, _ := Marshal([]int{1})
 	for name, m := range map[string]func(*SourceRecord){
-		"version":         func(s *SourceRecord) { s.V = 2 },
-		"id prefix":       func(s *SourceRecord) { s.ID = "con_abc" },
-		"no app":          func(s *SourceRecord) { s.Consumer = "planner" },
-		"con":             func(s *SourceRecord) { s.Con = "gitlab" },
-		"kind two parts":  func(s *SourceRecord) { s.Kind = "gitlab.issue" },
-		"kind bad":        func(s *SourceRecord) { s.Kind = "GitLab.issue.changed" },
-		"args empty":      func(s *SourceRecord) { s.Args = nil },
-		"args not a map":  func(s *SourceRecord) { s.Args = notMap },
-		"args too large":  func(s *SourceRecord) { s.Args = append([]byte{0xa0}, make([]byte, MaxSourceArgsBytes)...) },
-		"cap below chat":  func(s *SourceRecord) { s.CapS = 29; s.Cadence = Cadence{MinS: 10, MaxS: 20} },
-		"cap above doc":   func(s *SourceRecord) { s.CapS = 901 },
-		"min zero":        func(s *SourceRecord) { s.Cadence.MinS = 0 },
-		"min above max":   func(s *SourceRecord) { s.Cadence = Cadence{MinS: 50, MaxS: 40} },
-		"max above cap":   func(s *SourceRecord) { s.Cadence.MaxS = 61 },
-		"root not a user": func(s *SourceRecord) { s.Root = "app_x" },
+		"version":        func(s *SourceRecord) { s.V = 2 },
+		"id prefix":      func(s *SourceRecord) { s.ID = "con_abc" },
+		"no app":         func(s *SourceRecord) { s.Consumer = "planner" },
+		"con":            func(s *SourceRecord) { s.Con = "gitlab" },
+		"kind two parts": func(s *SourceRecord) { s.Kind = "gitlab.issue" },
+		"kind bad":       func(s *SourceRecord) { s.Kind = "GitLab.issue.changed" },
+		"args empty":     func(s *SourceRecord) { s.Args = nil },
+		"args not a map": func(s *SourceRecord) { s.Args = notMap },
+		"args too large": func(s *SourceRecord) { s.Args = append([]byte{0xa0}, make([]byte, MaxSourceArgsBytes)...) },
+		"cap below chat": func(s *SourceRecord) { s.CapS = 29; s.Cadence = Cadence{MinS: 10, MaxS: 20} },
+		"cap above doc":  func(s *SourceRecord) { s.CapS = 901 },
+		"min zero":       func(s *SourceRecord) { s.Cadence.MinS = 0 },
+		"min above max":  func(s *SourceRecord) { s.Cadence = Cadence{MinS: 50, MaxS: 40} },
+		"max above cap":  func(s *SourceRecord) { s.Cadence.MaxS = 61 },
+		"root a device":  func(s *SourceRecord) { s.Root = "dev_x" },
+		"root a service": func(s *SourceRecord) { s.Root = "svc_x" },
+		"root a broker":  func(s *SourceRecord) { s.Root = "brk_x" },
+		"no root":        func(s *SourceRecord) { s.Root = "" },
+		"root no id":     func(s *SourceRecord) { s.Root = "agt_" },
 	} {
 		s := baseSource()
 		m(&s)
 		if err := ValidateSource(s); !errors.Is(err, ErrInvalidObject) {
 			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
+
+// A broker keeps its rules for years: one that refused these would break the watches of a later gateway.
+func TestARootIsAUserAnAgentOrAnApp(t *testing.T) {
+	for root, ok := range map[string]bool{"usr_x": true, "agt_x": true, "app_x": true, "dev_x": false, "svc_x": false, "brk_x": false, "x": false} {
+		s := baseSource()
+		s.Root = root
+		b, err := Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := DecodeSource(b); (err == nil) != ok || ok && got.Root != root {
+			t.Errorf("a source of %s: %+v %v", root, got, err)
+		}
+		c := Ceiling{Access: AccessRead, Raw: TierDeny, MCP: TierDeny, RootPrincipals: []string{"usr_a", root}, Rate: Rate{RPS: 1, Burst: 1, Concurrency: 1}}
+		if err := ValidateCeiling(c); (err == nil) != ok {
+			t.Errorf("root_principals with %s: %v", root, err)
 		}
 	}
 }
