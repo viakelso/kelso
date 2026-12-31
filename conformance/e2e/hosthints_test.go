@@ -35,6 +35,7 @@ var hostGrammar = map[string]map[string][]string{
 		"ceiling":    {"show", "apply"},
 		"settings":   {"show", "apply"},
 		"approvers":  {"show", "pin", "clear"},
+		"host-list":  {"show", "apply"},
 		"manage":     {"show", "set", "reset"},
 		"lock":       {"set", "clear"},
 		"limit":      {"reset"},
