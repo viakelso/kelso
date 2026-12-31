@@ -305,6 +305,28 @@ func TestBackgroundRemembersTheSlowOne(t *testing.T) {
 	}
 }
 
+// After a very long background request there is always a poll due before another such one would end. The others get through
+// again after ten minutes, although none has ended since.
+func TestBackgroundRunsAgainAfterAVeryLongOne(t *testing.T) {
+	clock := testkit.NewClock(t0)
+	l, r := ceiling.NewLimiter(clock.Now, 32), brokerlocal.Rate{RPS: 10, Burst: 20, Concurrency: 1}
+	release, _, err := l.AcquireBackground("a", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	release()
+	for waited := time.Duration(0); waited <= 11*time.Minute; waited += 30 * time.Second {
+		l.PollDue("a", "src", clock.Now().Add(time.Minute))
+		if _, _, err := l.AcquireBackground("a", r); (err == nil) != (waited > 10*time.Minute) {
+			t.Fatalf("after %s: %v", waited, err)
+		} else if err == nil {
+			return
+		}
+		clock.Advance(30 * time.Second)
+	}
+}
+
 // Calls that overlap every few seconds leave background work the time between them: a call refused several times waits once,
 // and calls that give up one after another don't keep it out for good.
 func TestBackgroundRunsBetweenOverlappingCalls(t *testing.T) {

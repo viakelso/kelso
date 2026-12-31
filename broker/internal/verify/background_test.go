@@ -332,7 +332,7 @@ func TestBackgroundReadSaysItGotNoRoomForLong(t *testing.T) {
 			if d := busy(55 * time.Second); d != "" {
 				t.Fatalf("within a minute: %q", d)
 			}
-			if d := busy(130 * time.Second); d != "no background read of this connection has got through for 3 min" {
+			if d := busy(130 * time.Second); d != "no background read of this connection has got through since one was refused 3 min ago" {
 				t.Fatalf("after three minutes: %q", d)
 			}
 			h.clock.Advance(4 * time.Second) // the calls pause

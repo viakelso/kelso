@@ -173,6 +173,7 @@ func (l *Limiter) PollDue(con, src string, due time.Time) {
 // until the last such poll is. That is the time the longest one of late took, at least claimGrace. Before that background
 // requests may run: the waits of many sources together would keep them out for good.
 func (cs *connState) pollWait() (time.Duration, bool) {
+	cs.forgetTook(cs.last)
 	maps.DeleteFunc(cs.polls, func(_ string, due time.Time) bool { return !cs.last.Before(due.Add(claimGrace)) })
 	wait, waits, ahead := time.Duration(0), false, max(claimGrace, cs.took)
 	for _, due := range cs.polls {
@@ -181,6 +182,14 @@ func (cs *connState) pollWait() (time.Duration, bool) {
 		}
 	}
 	return wait, waits
+}
+
+// forgetTook drops the longest length after tookFor, also when no background request has ended since: a long one may be what
+// keeps the others out.
+func (cs *connState) forgetTook(now time.Time) {
+	if now.After(cs.tookAt.Add(tookFor)) {
+		cs.took = 0
+	}
 }
 
 // conn returns the state of con, refilled to now under r. Callers hold l.mu.
@@ -267,7 +276,8 @@ func (l *Limiter) AcquireBackground(con string, r brokerlocal.Rate) (release, re
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		if ran {
-			if now := l.now(); now.Sub(start) >= cs.took || now.After(cs.tookAt.Add(tookFor)) {
+			now := l.now()
+			if cs.forgetTook(now); now.Sub(start) >= cs.took {
 				cs.took, cs.tookAt = now.Sub(start), now
 			}
 		}

@@ -41,7 +41,8 @@ func (l *Limiter) BackgroundRefused(con string, wait time.Duration) string {
 	}
 	// Not why: it may be other requests, or the wait of another limit than the first one. Who else uses a shared limit isn't
 	// this caller's to know.
-	return fmt.Sprintf("no background read of this connection has got through for %d min", int(now.Sub(s.since)/time.Minute))
+	return fmt.Sprintf("no background read of this connection has got through since one was refused %d min ago",
+		int(now.Sub(s.since)/time.Minute))
 }
 
 // BackgroundPassed notes that a background request of connection con found room.
