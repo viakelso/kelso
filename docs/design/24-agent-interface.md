@@ -172,7 +172,9 @@ kelso <service>[@<account>] <noun>… <verb> [field…] [flags]
   `cat` the file and paste it; the point is that kelso is not the one-command path for its own secrets. As a second
   line, the gateway's outbound checks ([10](10-content-pipeline.md#outbound-checks)) refuse any outgoing value that
   carries one of kelso's own tokens, whatever the source and the settings: the prefixes `kelso_rt_`, `kelso_pat_` and
-  `kelso_join_`, and an access token, a JWT known by its issuer, this gateway. Another issuer's JWT passes. Generic
+  `kelso_join_`, and an access token, a JWT known by its issuer, this gateway. Another issuer's JWT passes. The
+  body of a raw request is checked as the bytes that are sent, and an approved call once more before it runs. A value
+  that was compressed or encoded before kelso got it isn't recognised. Generic
   secret formats (`whsec_` webhook secrets, PEM private keys) are deliberately **not** refused there: ops that set CI
   or deploy secrets carry them legitimately, and kelso's own keys of those formats are covered by the file rule above.
   A deployment that wants a stop on them sets policy on those ops to ask ([08](08-approvals.md)); this broad

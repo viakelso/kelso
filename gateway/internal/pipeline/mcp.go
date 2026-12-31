@@ -175,10 +175,8 @@ func (r *run) mcp1to6(ctx context.Context, req MCPCallRequest) (*CallResponse, e
 		return nil, core.MissingScope(r.pr, scope)
 	}
 	r.enter(StepOutbound)
-	if p.cfg.Outbound != nil {
-		if err := p.cfg.Outbound.CheckOutbound(ctx, r.desc, r.input); err != nil {
-			return nil, err
-		}
+	if err := p.checkOutbound(ctx, r.desc, r.input); err != nil {
+		return nil, err
 	}
 	r.enter(StepDecide)
 	r.decision = p.cfg.Policy.Decide(ctx, r.desc, core.DecisionContext{DryRun: req.DryRun})

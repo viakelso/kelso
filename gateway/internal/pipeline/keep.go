@@ -165,10 +165,8 @@ func (r *run) renew1to5(ctx context.Context, rn Renewal) error {
 	}
 	r.dh = [32]byte(dh)
 	r.enter(StepOutbound)
-	if p.cfg.Outbound != nil {
-		if err := p.cfg.Outbound.CheckOutbound(ctx, desc, r.input); err != nil {
-			return err
-		}
+	if err := p.checkOutbound(ctx, desc, r.input); err != nil {
+		return err
 	}
 	r.enter(StepDecide)
 	r.decision = core.Decision{Outcome: core.OutcomeAllow, Rules: []string{KeeperRule}}

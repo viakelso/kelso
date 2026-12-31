@@ -142,8 +142,9 @@ type world struct {
 	rt        *opruntime.Runtime
 	p         *pipeline.Pipeline
 	results   *pipeline.Results
-	patterns  *ownerPatterns // The owner's request patterns (raw_test.go)
-	pins      *toolPins      // 2r: the owner's pinned vendor tools (mcp_test.go)
+	patterns  *ownerPatterns           // The owner's request patterns (raw_test.go)
+	pins      *toolPins                // 2r: the owner's pinned vendor tools (mcp_test.go)
+	outbound  pipeline.OutboundChecker // step 4; nil checks nothing (outbound_test.go)
 
 	mu    sync.Mutex
 	steps map[core.CallID][]pipeline.Step
@@ -253,7 +254,7 @@ func newWorldReg(t *testing.T, connector string, conn func(*catalog.Connection),
 	w.p, err = pipeline.New(pipeline.Config{
 		Catalog: w.cat, Runtime: w.rt, Planner: w.rt, Policy: w.policy, Approvals: w.approvals, Filter: w.filter,
 		FieldMaps: w.cat, Audit: w.audit, Results: w.results, Activity: w.activity,
-		RawConnections: w.cat, RawClassifier: w.rt, Patterns: w.patterns, MCPServers: w.rt, Pins: w.pins,
+		RawConnections: w.cat, RawClassifier: w.rt, Patterns: w.patterns, MCPServers: w.rt, Pins: w.pins, Outbound: worldOutbound{w},
 		Tx: func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error {
 			if err := ctx.Err(); err != nil {
 				return err // as the database: a transaction doesn't begin on a context that ended
