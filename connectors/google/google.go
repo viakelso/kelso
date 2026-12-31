@@ -133,7 +133,7 @@ type Header struct {
 	Name  string `json:"name" doc:"Header name, one of the signal headers."`
 	Value string `json:"value" doc:"Header value as the sender wrote it, on one line (screened free text)."`
 	// Truncated: value past the connection's max_body_chars, with its length.
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // Mailbox is one address of a From, To, Cc or Reply-To header, parsed with strict RFC 5322 rules. The display name
@@ -145,7 +145,7 @@ type Mailbox struct {
 	// <x@evil.example>), a common spoofing trick.
 	NameShowsOtherAddress bool `json:"name_shows_other_address,omitempty" doc:"The display name shows a mail address that is not this mailbox's address: likely spoofing."`
 	// Truncated: name past the connection's max_body_chars, with its length.
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // MessageSummary is a message as list and search return it: metadata and Gmail's snippet, no body.
@@ -166,7 +166,7 @@ type MessageSummary struct {
 	InReplyTo  string   `json:"in_reply_to,omitempty" doc:"The In-Reply-To header: the message_id of the message this one answers. The sender's claim."`
 	References []string `json:"references,omitempty" doc:"The References header's message ids, root first; at most max_items (the root and the nearest); pass them as references, with message_id as in_reply_to, to reply. The sender's claim."`
 	// Truncated names the lists a setting cut: to, cc and reply_to at max_recipients, references at max_items.
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // Message is one message as google.message.get returns it.
@@ -197,7 +197,7 @@ type Message struct {
 	Attachments []Attachment `json:"attachments,omitempty" kelso:"view=standard" doc:"The message's attachments (name, type, decoded size); download one with google.mail.attachment.download."`
 	// Truncated: as MessageSummary's, and body and hidden_text at max_body_chars, links and attachments at their
 	// fixed bounds (100 each).
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // summarySizes are the settings a message summary applies: the addresses it lists per header (max_recipients), the

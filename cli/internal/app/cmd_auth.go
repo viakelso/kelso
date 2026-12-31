@@ -302,7 +302,8 @@ func (inv *invocation) noteAgentsSignedOut(ctx context.Context, c *kelso.Client)
 		return
 	}
 	inv.note("Signing in again signs this device's current sign-in out once the new one is confirmed, and with it the "+
-		"agents registered under it: %s. Their logins stop working; give them new ones with kelso agent token. "+
+		"agents registered under it: %s. Their logins stop working. Set them up again with kelso agent token: a login of their own, "+
+		"without --lent, outlives this sign-in. "+
 		"To keep them, stop now (Ctrl-C) or don't confirm the code.", strings.Join(names, ", "))
 }
 

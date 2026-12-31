@@ -10450,6 +10450,9 @@ type CreateAgentLoginJSONBody struct {
 	// Connections The connections the agent may use, at least one and at most 64, by id or label. Each has to be one the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every connection the user can use.
 	Connections *[]string `json:"connections,omitempty"`
 
+	// Ops The ops the agent may call, by id or glob (github.issue.*). Absent - all that its scopes allow.
+	Ops *[]string `json:"ops,omitempty"`
+
 	// Resources Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both.
 	Resources *[]CreateAgentLoginJSONBodyResources `json:"resources,omitempty"`
 	Scopes    *[]string                            `json:"scopes,omitempty"`
@@ -12056,7 +12059,7 @@ type ServerInterface interface {
 	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	// (DELETE /v1/agents/{agent})
 	DeleteAgent(w http.ResponseWriter, r *http.Request, agent string)
-	// CreateAgentLogin Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	// (POST /v1/agents/{agent}/login)
 	CreateAgentLogin(w http.ResponseWriter, r *http.Request, agent string, params CreateAgentLoginParams)
 	// ListApprovals Approvals the caller may see (requested by its chain, or decidable by it).
@@ -30031,7 +30034,7 @@ type StrictServerInterface interface {
 	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	// (DELETE /v1/agents/{agent})
 	DeleteAgent(ctx context.Context, request DeleteAgentRequestObject) (DeleteAgentResponseObject, error)
-	// CreateAgentLogin Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	// (POST /v1/agents/{agent}/login)
 	CreateAgentLogin(ctx context.Context, request CreateAgentLoginRequestObject) (CreateAgentLoginResponseObject, error)
 	// ListApprovals Approvals the caller may see (requested by its chain, or decidable by it).

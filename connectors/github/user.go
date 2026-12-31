@@ -32,7 +32,7 @@ type User struct {
 	// TokenExpires is the token's expiry as GitHub states it, when it has one.
 	TokenExpires string `json:"token_expires,omitempty"`
 	// Truncated: token_scopes past 64, or a scope longer than 64 characters (a fixed bound on a header).
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // UserGet reads the authenticated user. Its request is the manifest's account probe.

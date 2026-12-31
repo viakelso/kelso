@@ -255,6 +255,24 @@ WHERE workspace_id = @workspace_id AND parent_id = @parent_id AND status = 'acti
 ORDER BY id
 LIMIT @lim;
 
+-- name: ListAgentsForDevice :many
+-- Those that a device registered, and those with an access of their own, which belong to its person. None of an app.
+SELECT * FROM agents
+WHERE workspace_id = @workspace_id AND (parent_id = @device OR parent_id = owner_user_id AND app_id IS NULL)
+  AND owner_user_id = @owner_user_id AND status = 'active' AND id > @after
+ORDER BY id
+LIMIT @lim;
+
+-- name: AgentToOwner :execrows
+-- The agent gets an access of its own: from now on it belongs to its person, and not to the device that registered it.
+UPDATE agents SET parent_id = owner_user_id
+WHERE workspace_id = @workspace_id AND id = @id AND parent_id = @parent_id AND status = 'active';
+
+-- name: HasOwnAgentNamed :one
+-- Whether a person has another active agent of that name that belongs to them.
+SELECT EXISTS (SELECT 1 FROM agents
+WHERE workspace_id = @workspace_id AND parent_id = @owner_user_id AND app_id IS NULL AND name = @name AND id <> @id AND status = 'active');
+
 -- name: ListAgentsByApp :many
 -- Those that an app registered for one person.
 SELECT * FROM agents

@@ -15,6 +15,8 @@ type Querier interface {
 	AccessChosenEnd(ctx context.Context, workspaceID string, iD string) (*time.Time, error)
 	// next → active; the caller retires the old active key first in the same transaction (one active per purpose).
 	ActivateWorkspaceKey(ctx context.Context, notBefore time.Time, workspaceID string, iD string) (int64, error)
+	// The agent gets an access of its own: from now on it belongs to its person, and not to the device that registered it.
+	AgentToOwner(ctx context.Context, workspaceID string, iD string, parentID string) (int64, error)
 	// Adds the time in which kelso was off, if it was longer than a day, to the lag of the last use of each access: nobody could use it
 	// then. One that was over when the pause began stays over, since its end moves by the pause and no further. The next use sets the lag
 	// anew. The sum ends at five years, so that the end can't overflow. Only RecordAlive may follow: until then kelso_pause adds it too.
@@ -818,6 +820,8 @@ type Querier interface {
 	GetWorkSession(ctx context.Context, workspaceID string, iD string) (WorkSession, error)
 	GetWorkspace(ctx context.Context, workspaceID string) (Workspace, error)
 	GetWorkspaceKeyVersion(ctx context.Context, workspaceID string, purpose string, version int32) (WorkspaceKey, error)
+	// Whether a person has another active agent of that name that belongs to them.
+	HasOwnAgentNamed(ctx context.Context, workspaceID string, ownerUserID string, name string, iD string) (bool, error)
 	// A join token for a browser host (38 Enrolment).
 	HostJoinTokenInsert(ctx context.Context, arg HostJoinTokenInsertParams) error
 	// Records the outcome of the request that reserved the key; only once, and only for that request. expires_at is NULL
@@ -969,6 +973,8 @@ type Querier interface {
 	ListAgentsByApp(ctx context.Context, arg ListAgentsByAppParams) ([]Agent, error)
 	ListAgentsByOwner(ctx context.Context, workspaceID string, ownerUserID string, after string, lim int32) ([]Agent, error)
 	ListAgentsByParent(ctx context.Context, workspaceID string, parentID string, after string, lim int32) ([]Agent, error)
+	// Those that a device registered, and those with an access of their own, which belong to its person. None of an app.
+	ListAgentsForDevice(ctx context.Context, arg ListAgentsForDeviceParams) ([]Agent, error)
 	ListAllWorkspaceKeys(ctx context.Context, workspaceID string) ([]WorkspaceKey, error)
 	// The sequenced app.keys_seen entries of one app (35 Audit): the key sets a client decision's key is checked against.
 	ListAppKeysAuditEntries(ctx context.Context, workspaceID string, app string) ([]AuditEntry, error)

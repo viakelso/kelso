@@ -21,8 +21,8 @@ import (
 // polls GET /v1/confirm/{id}, and once it is confirmed returns the upstream form of the Kelso-Step-Up header,
 // {challenge_id, method: "upstream"}, which the gateway spends against the request's hash. A floor action (the floor
 // passkey on) needs the user's passkey too, on the same page after the provider.
-func (inv *invocation) stepUpUpstream(ctx context.Context, s *session, hash string, sreq api.StepUpRequest, shown string) (string, error) {
-	r, err := s.admin().CreateConfirmationWithResponse(ctx, api.CreateConfirmationJSONRequestBody{
+func (inv *invocation) stepUpUpstream(ctx context.Context, s *session, by confirmer, hash string, sreq api.StepUpRequest, shown string) (string, error) {
+	r, err := by.api.CreateConfirmationWithResponse(ctx, api.CreateConfirmationJSONRequestBody{
 		Purpose: api.ConfirmRequestPurposeStepUp, Reference: hash, Request: &sreq})
 	if err := check(r, err, http.StatusOK); err != nil {
 		return "", err
@@ -50,12 +50,13 @@ func (inv *invocation) stepUpUpstream(ctx context.Context, s *session, hash stri
 		if err := inv.env.Sleep(ctx, 2*time.Second); err != nil {
 			return "", err
 		}
-		st, err := s.admin().GetConfirmationWithResponse(ctx, ch.ChallengeId)
+		st, err := by.api.GetConfirmationWithResponse(ctx, ch.ChallengeId)
 		if err := check(st, err, http.StatusOK); err != nil {
 			var p *kelso.Problem
-			if errors.As(err, &p) && p.Code == "not_found" && !s.client.HasTopLevel(ctx, kelso.ResourceAPI) {
-				return "", clierr.New("step_up_required", clierr.ExitDenied, "the top-level sign-in expired before the step-up finished",
-					"run kelso login --admin again, then retry")
+			if errors.As(err, &p) && p.Code == "not_found" {
+				if err := by.ended(ctx); err != nil {
+					return "", err
+				}
 			}
 			return "", err
 		}

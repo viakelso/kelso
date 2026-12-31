@@ -46,7 +46,7 @@ Kelso was pre-release when the rename landed, so the old forms (`ten_…`, `kels
 | Vendor MCP tools (2r) | `GET /v1/connections/{c}/mcp/tools`, `POST /v1/connections/{c}/mcp` (`{tool, arguments}`) | the service's own MCP server through the broker; listing with definition hashes, pin state and class; a call needs `ops:read` for a known read tool, else `ops:write` ([31](31-rules-and-reach.md#custom-mcp-servers)) |
 | Approvals | `GET /v1/approvals`, `GET /v1/approvals/{id}`, `POST /v1/approvals/{id}/decision`, `GET /v1/approvals/{id}/wait`, `POST /v1/approvals/{id}/cancel` | decisions need a passkey assertion or reviewer-level DPoP proof |
 | Content | `POST /v1/content/releases` (`{withheld_id}`) → approval; `GET /v1/sessions/{ws}` | |
-| Agents | `POST /v1/agents` (`{name, jkt}`), `GET`, `DELETE` | registers an agent principal and its DPoP key under the calling device or app ([05](05-identity-and-tokens.md#act-chains)) |
+| Agents | `POST /v1/agents` (`{name, jkt}`), `GET`, `DELETE` | registers an agent principal and its DPoP key under the calling user, device or app ([05](05-identity-and-tokens.md#act-chains)) |
 | Sessions | `POST /v1/sessions`, `POST /v1/sessions/{ws}/close` | work sessions; creating one needs a `user` or `device` principal, or an app with `sessions:create`, which nothing grants yet ([05](05-identity-and-tokens.md#work-sessions)) |
 | Events | `GET /v1/subscriptions/{s}/events` (long-poll), `…/stream` (SSE), `POST …/ack`; `…/webhook-endpoints` planned | |
 | Audit | [12](12-audit-log.md#api) | |

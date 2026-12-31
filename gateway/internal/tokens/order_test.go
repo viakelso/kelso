@@ -163,3 +163,23 @@ func TestAHelperMadeWhileAChosenEndIsTakenOff(t *testing.T) {
 		t.Errorf("after the old end: %v", err)
 	}
 }
+
+// What says that a person was told locks their accesses in the order in which a removal of the member does, and not in that of the ends.
+func TestToldEndsLocksInOrder(t *testing.T) {
+	e := setup(t)
+	a := string(e.busyAgent().access)
+	_, _, dp := e.device("ops:read")
+	b := string(dp.Family)
+	first, second := min(a, b), max(a, b)
+	at := e.clock.Now()
+	end := func(family string) core.NearEnd {
+		return core.NearEnd{EndingAccess: core.EndingAccess{End: core.AccessEnd{At: &at}}, Family: core.FamilyID(family)}
+	}
+	free := storetest.HoldAccess(t, e.db, first, second)
+	done := make(chan error, 1)
+	go func() { done <- e.svc.ToldEnds(e.ctx, e.wsp, []core.NearEnd{end(second), end(first)}) }()
+	free()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
