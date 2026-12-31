@@ -18,6 +18,27 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for AccessEndLimitedBy.
+const (
+	AccessEndLimitedByOperator  AccessEndLimitedBy = "operator"
+	AccessEndLimitedByPerson    AccessEndLimitedBy = "person"
+	AccessEndLimitedByWorkspace AccessEndLimitedBy = "workspace"
+)
+
+// Valid indicates whether the value is a known member of the AccessEndLimitedBy enum.
+func (e AccessEndLimitedBy) Valid() bool {
+	switch e {
+	case AccessEndLimitedByOperator:
+		return true
+	case AccessEndLimitedByPerson:
+		return true
+	case AccessEndLimitedByWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AppStatus.
 const (
 	AppStatusActive   AppStatus = "active"
@@ -4592,6 +4613,12 @@ type AccessEnd struct {
 	// EndsAt Absent when it doesn't end by itself.
 	EndsAt *Time `json:"ends_at,omitempty"`
 
+	// IdleLimitS The time without use after which it ends, in seconds. Only with unless_used.
+	IdleLimitS *int64 `json:"idle_limit_s,omitempty"`
+
+	// LimitedBy Whose limit ends_at comes from: an end that the user chose, whoever runs this kelso (its default included), or the workspace's admins. Absent without ends_at.
+	LimitedBy *AccessEndLimitedBy `json:"limited_by,omitempty"`
+
 	// Soon ends_at is near: a week away, or less for an access that lasts less than four. Never for a chosen end of less than a day.
 	Soon bool `json:"soon"`
 
@@ -4600,6 +4627,45 @@ type AccessEnd struct {
 
 	// UntilEnded The user keeps it until they end it.
 	UntilEnded bool `json:"until_ended"`
+}
+
+// AccessEndLimitedBy Whose limit ends_at comes from: an end that the user chose, whoever runs this kelso (its default included), or the workspace's admins. Absent without ends_at.
+type AccessEndLimitedBy string
+
+// AccessLimits Both are sent, and answered, each time.
+type AccessLimits struct {
+	// AgeMaxS The longest time in all in seconds, used or not. At least a day; 0 for none.
+	AgeMaxS *int32 `json:"age_max_s,omitempty"`
+
+	// IdleMaxS The longest time without use in seconds, also for an access that its user keeps. At least a day; 0 for none.
+	IdleMaxS *int32 `json:"idle_max_s,omitempty"`
+}
+
+// AccessLimitsPreview The accesses that would end within 7 days under the limits if nobody used them or gave them again.
+type AccessLimitsPreview struct {
+	// Loosens A time gets longer or goes away, so PUT needs step-up.
+	Loosens bool `json:"loosens"`
+
+	// Others Other members, with how many each. Which ones is only for them to see.
+	Others []ReachedMember `json:"others"`
+
+	// Own The caller's own, the nearest end first.
+	Own []EndingAccess `json:"own"`
+}
+
+// AccessLimitsView defines model for AccessLimitsView.
+type AccessLimitsView struct {
+	// Operator The limits of whoever runs this kelso, in seconds, 0 for none. The shortest limit holds.
+	Operator struct {
+		AgeMaxS int32 `json:"age_max_s"`
+
+		// IdleDefaultS The time without use that holds unless the user keeps the access.
+		IdleDefaultS int32 `json:"idle_default_s"`
+		IdleMaxS     int32 `json:"idle_max_s"`
+	} `json:"operator"`
+
+	// Workspace Both are sent, and answered, each time.
+	Workspace AccessLimits `json:"workspace"`
 }
 
 // Account The person's account (29 Account). It carries no verified address yet.
@@ -6970,11 +7036,11 @@ type EndedAccess struct {
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
 
-	// Reason It wasn't used for a while, or it reached a chosen end or the longest time that this gateway allows.
+	// Reason It wasn't used for a while, or it reached a chosen end or the longest time that this kelso or its workspace allows.
 	Reason EndedAccessReason `json:"reason"`
 }
 
-// EndedAccessReason It wasn't used for a while, or it reached a chosen end or the longest time that this gateway allows.
+// EndedAccessReason It wasn't used for a while, or it reached a chosen end or the longest time that this kelso or its workspace allows.
 type EndedAccessReason string
 
 // EndingAccess defines model for EndingAccess.
@@ -8836,6 +8902,13 @@ type RawHTTPResponse struct {
 	Withheld *string `json:"withheld,omitempty"`
 }
 
+// ReachedMember defines model for ReachedMember.
+type ReachedMember struct {
+	// Count How many of the member's agents, apps and devices.
+	Count int    `json:"count"`
+	User  string `json:"user"`
+}
+
 // RecoveryKey defines model for RecoveryKey.
 type RecoveryKey struct {
 	// Fingerprint The public key's fingerprint, four groups of four (lowercase base32 of the first 10 bytes of its SHA-256, ADR-0045); the downloaded key file and `kelso-gateway recovery-key show` print the same.
@@ -10358,6 +10431,14 @@ type SetRecoveryKeyParams struct {
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
+// PutAccessLimitsParams defines parameters for PutAccessLimits.
+type PutAccessLimitsParams struct {
+	IfMatch *IfMatch `json:"If-Match,omitempty"`
+
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // PutConfirmationSettingsParams defines parameters for PutConfirmationSettings.
 type PutConfirmationSettingsParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
@@ -11009,6 +11090,12 @@ type DraftPolicyRuleJSONRequestBody = PolicyRuleDraft
 
 // SetRecoveryKeyJSONRequestBody defines body for SetRecoveryKey for application/json ContentType.
 type SetRecoveryKeyJSONRequestBody = RecoveryKeySet
+
+// PutAccessLimitsJSONRequestBody defines body for PutAccessLimits for application/json ContentType.
+type PutAccessLimitsJSONRequestBody = AccessLimits
+
+// PreviewAccessLimitsJSONRequestBody defines body for PreviewAccessLimits for application/json ContentType.
+type PreviewAccessLimitsJSONRequestBody = AccessLimits
 
 // PutConfirmationSettingsJSONRequestBody defines body for PutConfirmationSettings for application/json ContentType.
 type PutConfirmationSettingsJSONRequestBody = ConfirmationSettings
@@ -11999,6 +12086,15 @@ type ServerInterface interface {
 	// SetRecoveryKey Set the recovery key's public half, once (the owner, step-up).
 	// (PUT /v1/admin/recovery-key)
 	SetRecoveryKey(w http.ResponseWriter, r *http.Request, params SetRecoveryKeyParams)
+	// GetAccessLimits The longest times that this workspace sets for the access of agents, apps and devices.
+	// (GET /v1/admin/settings/access-limits)
+	GetAccessLimits(w http.ResponseWriter, r *http.Request)
+	// PutAccessLimits Replace the workspace's limits; a longer time, or none, needs step-up.
+	// (PUT /v1/admin/settings/access-limits)
+	PutAccessLimits(w http.ResponseWriter, r *http.Request, params PutAccessLimitsParams)
+	// PreviewAccessLimits Whom these limits would reach, without storing them.
+	// (POST /v1/admin/settings/access-limits/preview)
+	PreviewAccessLimits(w http.ResponseWriter, r *http.Request)
 	// GetConfirmationSettings How the workspace confirms step-ups and approvals.
 	// (GET /v1/admin/settings/confirmations)
 	GetConfirmationSettings(w http.ResponseWriter, r *http.Request)
@@ -15681,6 +15777,94 @@ func (siw *ServerInterfaceWrapper) SetRecoveryKey(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetRecoveryKey(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAccessLimits operation middleware
+func (siw *ServerInterfaceWrapper) GetAccessLimits(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAccessLimits(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutAccessLimits operation middleware
+func (siw *ServerInterfaceWrapper) PutAccessLimits(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PutAccessLimitsParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
+	}
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutAccessLimits(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewAccessLimits operation middleware
+func (siw *ServerInterfaceWrapper) PreviewAccessLimits(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewAccessLimits(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -20641,6 +20825,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/admin/identity-providers/{idp}", wrapper.UpdateIdentityProvider)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/settings/confirmations", wrapper.GetConfirmationSettings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/admin/settings/confirmations", wrapper.PutConfirmationSettings)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/settings/access-limits", wrapper.GetAccessLimits)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/admin/settings/access-limits", wrapper.PutAccessLimits)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/settings/access-limits/preview", wrapper.PreviewAccessLimits)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/settings/team", wrapper.GetTeamSettings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/admin/settings/team", wrapper.PutTeamSettings)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/confirm", wrapper.CreateConfirmation)
@@ -24099,6 +24286,155 @@ type SetRecoveryKeydefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response SetRecoveryKeydefaultApplicationProblemPlusJSONResponse) VisitSetRecoveryKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAccessLimitsRequestObject struct {
+}
+
+type GetAccessLimitsResponseObject interface {
+	VisitGetAccessLimitsResponse(w http.ResponseWriter) error
+}
+
+type GetAccessLimits200ResponseHeaders struct {
+	ETag *string
+}
+
+type GetAccessLimits200JSONResponse struct {
+	Body    AccessLimitsView
+	Headers GetAccessLimits200ResponseHeaders
+}
+
+func (response GetAccessLimits200JSONResponse) VisitGetAccessLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAccessLimitsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetAccessLimitsdefaultApplicationProblemPlusJSONResponse) VisitGetAccessLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutAccessLimitsRequestObject struct {
+	Params PutAccessLimitsParams
+	Body   *PutAccessLimitsJSONRequestBody
+}
+
+type PutAccessLimitsResponseObject interface {
+	VisitPutAccessLimitsResponse(w http.ResponseWriter) error
+}
+
+type PutAccessLimits200ResponseHeaders struct {
+	ETag *string
+}
+
+type PutAccessLimits200JSONResponse struct {
+	Body    AccessLimitsView
+	Headers PutAccessLimits200ResponseHeaders
+}
+
+func (response PutAccessLimits200JSONResponse) VisitPutAccessLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutAccessLimitsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PutAccessLimitsdefaultApplicationProblemPlusJSONResponse) VisitPutAccessLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAccessLimitsRequestObject struct {
+	Body *PreviewAccessLimitsJSONRequestBody
+}
+
+type PreviewAccessLimitsResponseObject interface {
+	VisitPreviewAccessLimitsResponse(w http.ResponseWriter) error
+}
+
+type PreviewAccessLimits200JSONResponse AccessLimitsPreview
+
+func (response PreviewAccessLimits200JSONResponse) VisitPreviewAccessLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAccessLimitsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PreviewAccessLimitsdefaultApplicationProblemPlusJSONResponse) VisitPreviewAccessLimitsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -29974,6 +30310,15 @@ type StrictServerInterface interface {
 	// SetRecoveryKey Set the recovery key's public half, once (the owner, step-up).
 	// (PUT /v1/admin/recovery-key)
 	SetRecoveryKey(ctx context.Context, request SetRecoveryKeyRequestObject) (SetRecoveryKeyResponseObject, error)
+	// GetAccessLimits The longest times that this workspace sets for the access of agents, apps and devices.
+	// (GET /v1/admin/settings/access-limits)
+	GetAccessLimits(ctx context.Context, request GetAccessLimitsRequestObject) (GetAccessLimitsResponseObject, error)
+	// PutAccessLimits Replace the workspace's limits; a longer time, or none, needs step-up.
+	// (PUT /v1/admin/settings/access-limits)
+	PutAccessLimits(ctx context.Context, request PutAccessLimitsRequestObject) (PutAccessLimitsResponseObject, error)
+	// PreviewAccessLimits Whom these limits would reach, without storing them.
+	// (POST /v1/admin/settings/access-limits/preview)
+	PreviewAccessLimits(ctx context.Context, request PreviewAccessLimitsRequestObject) (PreviewAccessLimitsResponseObject, error)
 	// GetConfirmationSettings How the workspace confirms step-ups and approvals.
 	// (GET /v1/admin/settings/confirmations)
 	GetConfirmationSettings(ctx context.Context, request GetConfirmationSettingsRequestObject) (GetConfirmationSettingsResponseObject, error)
@@ -32858,6 +33203,94 @@ func (sh *strictHandler) SetRecoveryKey(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetRecoveryKeyResponseObject); ok {
 		if err := validResponse.VisitSetRecoveryKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAccessLimits operation middleware
+func (sh *strictHandler) GetAccessLimits(w http.ResponseWriter, r *http.Request) {
+	var request GetAccessLimitsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetAccessLimits(ctx, request.(GetAccessLimitsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAccessLimits")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAccessLimitsResponseObject); ok {
+		if err := validResponse.VisitGetAccessLimitsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutAccessLimits operation middleware
+func (sh *strictHandler) PutAccessLimits(w http.ResponseWriter, r *http.Request, params PutAccessLimitsParams) {
+	var request PutAccessLimitsRequestObject
+
+	request.Params = params
+
+	var body PutAccessLimitsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PutAccessLimits(ctx, request.(PutAccessLimitsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutAccessLimits")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutAccessLimitsResponseObject); ok {
+		if err := validResponse.VisitPutAccessLimitsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewAccessLimits operation middleware
+func (sh *strictHandler) PreviewAccessLimits(w http.ResponseWriter, r *http.Request) {
+	var request PreviewAccessLimitsRequestObject
+
+	var body PreviewAccessLimitsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewAccessLimits(ctx, request.(PreviewAccessLimitsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewAccessLimits")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewAccessLimitsResponseObject); ok {
+		if err := validResponse.VisitPreviewAccessLimitsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

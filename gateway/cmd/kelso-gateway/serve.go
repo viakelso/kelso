@@ -663,7 +663,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	g.tokens = tok
-	if err := g.askAccessLimits(ctx, cfg.Workspace, tokens.NewAccessLimiter(st, alog, clock.Now), f.accessLimits); err != nil {
+	limiter := tokens.NewAccessLimiter(st, alog, clock.Now)
+	if err := g.askAccessLimits(ctx, cfg.Workspace, limiter, f.accessLimits); err != nil {
 		return err
 	}
 	if f.unboundSessions {
@@ -946,6 +947,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		PersonalPolicies: pstore,
 		AuditMembers:     members,
 		TwoPerson:        tp,
+		AccessLimits:     limiter,
 
 		Ready:          system.StoreReadiness(cfg.Workspace, st, kr, an.OutboxHealth, alog.LossHealth(cfg.Workspace), g.jobs.Health, log).Check, // /readyz
 		AdvisoryChecks: map[string]bool{system.CheckOutbox: true, system.CheckLosses: true, system.CheckJobs: true},                             // shown, the gateway stays ready

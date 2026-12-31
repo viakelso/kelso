@@ -70,7 +70,7 @@ func (inv *invocation) noticeEndingAccesses(ctx context.Context) {
 	}
 	inv.noticeEnded(slices.DeleteFunc(ended, func(a api.EndedAccess) bool { return !due[endKey(a)] }))
 	soon = slices.DeleteFunc(soon, func(a api.EndingAccess) bool { return !due[a.Holder] })
-	fixed := false
+	fixed := map[api.AccessEndLimitedBy]bool{}
 	for _, a := range soon[:min(noticeNames, len(soon))] {
 		name := a.Name
 		if name == "" {
@@ -78,17 +78,26 @@ func (inv *invocation) noticeEndingAccesses(ctx context.Context) {
 		}
 		inv.note("Notice: the access of %s %s.", output.Clean(name), accessEndText(a.Access))
 		if a.Access.UnlessUsed {
+			if byWorkspace(a.Access) {
+				inv.note("  To keep it: use it, or kelso login --admin, then kelso devices keep %s. It has to be used that often from then on.", output.Clean(a.Holder))
+				continue
+			}
 			inv.note("  To keep it: kelso login --admin, then kelso devices keep %s (with --until-ended, until you end it).", output.Clean(a.Holder))
 			continue
 		}
-		fixed = true
+		if a.Access.LimitedBy != nil {
+			fixed[*a.Access.LimitedBy] = true
+		}
 		inv.note("  To go on after that: %s", wayOn(a.Holder, s.cfg.Gateway))
 	}
 	if more := len(soon) - noticeNames; more > 0 {
 		inv.note("Notice: others of your accesses that end soon: %d. The pages Devices and Apps show them: %s/devices", more, strings.TrimSuffix(s.cfg.Gateway, "/"))
 	}
-	if fixed {
+	if fixed[api.AccessEndLimitedByOperator] {
 		inv.note("  An end that nobody chose is the longest time this kelso allows. Whoever runs it sees that with kelso-gateway admin access-limits show.")
+	}
+	if fixed[api.AccessEndLimitedByWorkspace] {
+		inv.note("  An end that nobody chose is the longest time your workspace allows. Its admins set that.")
 	}
 }
 
@@ -115,7 +124,7 @@ func (inv *invocation) noticeEnded(ended []api.EndedAccess) {
 	for _, a := range ended[:min(noticeNames, len(ended))] {
 		why := "it wasn't used for a while"
 		if a.Reason == api.EndedAccessReasonAuthorizationExpired {
-			why = "it reached a chosen end or the longest time this kelso allows"
+			why = "it reached a chosen end or the longest time that this kelso or your workspace allows"
 		}
 		inv.note("Notice: the access of %s ended at %s: %s.", output.Clean(cmp.Or(a.Name, a.Holder)), a.EndedAt.Local().Format(time.RFC3339), why)
 		inv.note("  To go on: %s", wayOn(a.Holder, gateway))

@@ -44,7 +44,7 @@ var Routes = kinds(map[Kind][]string{
 		ListAuditEntries GetLatestCheckpoint GetInclusionProof GetConsistencyProof GetHealth GetReadiness
 		ListWatchKinds ListWatches GetWatch ListSubscriptions GetSubscription ListDeadLetters GetRecoveryKey ListApps
 		GetApp ListMyApps CheckAppReturn UpstreamCallback ListIdentities ListIdentityProviders GetIdentityProvider
-		GetConfirmationSettings GetTeamSettings CreateConfirmation GetConfirmation ListUsers GetUser ListInvites
+		GetConfirmationSettings GetTeamSettings GetAccessLimits PreviewAccessLimits CreateConfirmation GetConfirmation ListUsers GetUser ListInvites
 		LookupInvite AcceptInvite InviteRegisterOptions InviteRegister GetConnectionMembers GetPersonalPolicy
 		ListManagedWorkspaces ListManagedConnectors GetManagedWorkspace GetManagedUser GetManagedOutcome
 		GetConnectSession ListManagedConnections ListManagingAppKeys BeginUpstream UpstreamEvent`},
@@ -70,7 +70,7 @@ var Routes = kinds(map[Kind][]string{
 		CreateWatch DeleteWatch CreateSubscription DeleteSubscription SetRecoveryKey RegisterApp UpdateApp DisableApp
 		RevokeMyApp AddMyAppConnection RemoveMyAppConnection AddMyAppRule RemoveMyAppRule CreateStage UnlinkIdentity
 		LeaveWorkspace CreateIdentityProvider UpdateIdentityProvider DeleteIdentityProvider PutConfirmationSettings
-		PutTeamSettings ConfirmWithPasskey CreateUser UpdateUser RemoveUser GrantUserRole RevokeUserRole CreateInvite
+		PutTeamSettings PutAccessLimits ConfirmWithPasskey CreateUser UpdateUser RemoveUser GrantUserRole RevokeUserRole CreateInvite
 		RevokeInvite PutConnectionMembers PutPersonalPolicy FollowWorkspacePolicy`},
 
 	Told: {

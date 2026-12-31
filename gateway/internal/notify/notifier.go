@@ -76,6 +76,8 @@ type Notification struct {
 	Others    int    // at DetailNames, the waiting requests beyond Lines ("and N more")
 	Time      time.Time
 	Ends      *time.Time // the first end (KindEnding)
+	// IdleLimit is the workspace's longest time without use, when one of these ends comes from it (KindEnding).
+	IdleLimit time.Duration
 	// ID is the same when a message is sent again because nobody knows whether it arrived; empty where that isn't known.
 	ID string
 	// Keep is what kelso can't renew, released or left (KindKeepFailing, KindKeepReleased, KindKeepLeft): ids, times

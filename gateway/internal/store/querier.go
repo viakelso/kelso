@@ -822,6 +822,9 @@ type Querier interface {
 	GetWorkspaceKeyVersion(ctx context.Context, workspaceID string, purpose string, version int32) (WorkspaceKey, error)
 	// Whether a person has another active agent of that name that belongs to them.
 	HasOwnAgentNamed(ctx context.Context, workspaceID string, ownerUserID string, name string, iD string) (bool, error)
+	// Before the workspace's limits change to these: the living accesses that would end sooner by them, and within the notice, get
+	// the notice, but never longer than they had. In the order of RevokeTokenFamilyTree; each is a root.
+	HoldAccessesOff(ctx context.Context, noticeS int32, workspaceID string, idleMaxS *int32, ageMaxS *int32) ([]HoldAccessesOffRow, error)
 	// A join token for a browser host (38 Enrolment).
 	HostJoinTokenInsert(ctx context.Context, arg HostJoinTokenInsertParams) error
 	// Records the outcome of the request that reserved the key; only once, and only for that request. expires_at is NULL
@@ -1366,6 +1369,7 @@ type Querier interface {
 	SetAccessLimits(ctx context.Context, arg SetAccessLimitsParams) error
 	// States of an active device that no AI agent is behind it, or takes that back. Stated again, it keeps its time.
 	SetDeviceWithoutAgent(ctx context.Context, stated bool, workspaceID string, iD string, userID string) (int64, error)
+	SetOwnAccessLimits(ctx context.Context, idleMaxS *int32, ageMaxS *int32, workspaceID string) error
 	// Attaches the account a membership belongs to (29 Membership): the workspace side of a membership, written before
 	// the identity side's index row. Only a users row with no account yet.
 	SetUserAccount(ctx context.Context, accountID string, workspaceID string, iD string) (int64, error)
@@ -1583,8 +1587,8 @@ type Querier interface {
 	// What an invite's page shows of the workspace: its name, and whether joining needs the workspace's provider (the
 	// confirmation method is upstream, ADR-0027).
 	TeamWorkspaceOffer(ctx context.Context, workspaceID string) (TeamWorkspaceOfferRow, error)
-	// The person was told that this access ends then (seconds since 1970).
-	ToldAccessEnd(ctx context.Context, endsAt int64, workspaceID string, iD string) error
+	// The person was told that this access ends then (seconds since 1970), and of this time without use of the workspace.
+	ToldAccessEnd(ctx context.Context, endsAt int64, idleS *int32, workspaceID string, iD string) error
 	TouchAgent(ctx context.Context, arg TouchAgentParams) error
 	// Records a sign-in or refresh by a device, at most once per interval: rows seen after @before are left alone.
 	TouchDevice(ctx context.Context, arg TouchDeviceParams) error

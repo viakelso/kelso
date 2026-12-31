@@ -68,6 +68,9 @@ func (s *Service) sendEnds(ctx context.Context, wsp core.WorkspaceID, u core.Use
 	}
 	n := Notification{Workspace: wsp, User: u, Kind: KindEnding, Count: len(ends), Ends: ends[0].End.At, Link: s.cfg.Origin + "/",
 		Time: now, Dest: dest, ID: endsID(fresh)}
+	for _, e := range ends {
+		n.IdleLimit = max(n.IdleLimit, e.End.WorkspaceIdle())
+	}
 	if row.Detail == DetailNames {
 		for _, e := range ends[:min(len(ends), MaxLines)] {
 			n.Lines = append(n.Lines, Line{Who: cmp.Or(CleanName(e.Name), CleanName(e.Holder)), Ends: e.End.At})
@@ -82,11 +85,13 @@ func (s *Service) sendEnds(ctx context.Context, wsp core.WorkspaceID, u core.Use
 	return 1, s.cfg.Accesses.ToldEnds(ctx, wsp, ends)
 }
 
-// endsID names the message that tells of these ends, the same for each try.
+// endsID names the message that tells of these ends and of the limit it names, the same for each try. One that says again what an
+// earlier one said, after another in between, has a name of its own: a receiver drops a name it knows.
 func endsID(ends []core.NearEnd) string {
 	of := make([]string, len(ends))
 	for i, e := range ends {
-		of[i] = string(e.Family) + " " + strconv.FormatInt(e.End.At.Unix(), 10)
+		of[i] = string(e.Family) + " " + strconv.FormatInt(e.End.At.Unix(), 10) + " " + strconv.FormatInt(int64(e.End.WorkspaceIdle()/time.Second), 10) +
+			" " + strconv.Itoa(e.Notice)
 	}
 	slices.Sort(of)
 	sum := sha256.Sum256([]byte(strings.Join(of, "\n")))

@@ -63,6 +63,7 @@ ExplainPolicy admin:policy ops:read
 ExtendSetupMode -
 FetchFile -
 FollowWorkspacePolicy admin:connections admin:personal_connections
+GetAccessLimits admin:policy
 GetActivePolicy admin:policy
 GetApp admin:apps
 GetApproval -
@@ -144,8 +145,10 @@ PauseWatch events:watch admin:connections events:read
 PolicyCoverage admin:policy
 PrepareConnectionConfirmation -
 PrepareConnectionRefreshConfirmation admin:connections admin:personal_connections
+PreviewAccessLimits admin:policy
 PreviewPermissions admin:policy
 ProposeChangeSet admin:propose
+PutAccessLimits admin:policy
 PutConfirmationSettings admin:users
 PutConnectionCredential admin:connections admin:personal_connections
 PutConnectionMembers admin:connections admin:personal_connections
