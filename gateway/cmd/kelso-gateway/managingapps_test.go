@@ -11,7 +11,9 @@ import (
 
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/testkit/team"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 )
 
@@ -88,10 +90,26 @@ func TestManagingAppCommands(t *testing.T) {
 		t.Fatalf("list:\n%s", out)
 	}
 	do("start")
+	st, err := store.Open(t.Context(), db.AppDSN, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	run := storetest.NewWorkspace(t, db, st, "run", nil).ID
+	storetest.Manage(t, db, string(run), id)
+	if out := do("stop"); strings.Contains(out, "drafts") {
+		t.Fatalf("drafts where there are none:\n%s", out)
+	}
+	do("start")
+	storetest.Keep(t, st, run, "Q1", "Q2")
+	if out := do("stop"); !strings.Contains(out, "2 scheduled drafts are kept") {
+		t.Fatalf("stopped without a word on the drafts:\n%s", out)
+	}
+	do("start")
 	refused("app_…", "admin", "managing-apps", "stop", "--app", "Board")
 	fix := team.New(t, db)
-	if n := fix.Scalar(`SELECT count(*) FROM audit_entries WHERE entry->>'event' LIKE 'managing_app.%'`).(int64); n != 6 {
-		t.Fatalf("%d entries in the log, want 6", n)
+	if n := fix.Scalar(`SELECT count(*) FROM audit_entries WHERE entry->>'event' LIKE 'managing_app.%'`).(int64); n != 10 {
+		t.Fatalf("%d entries in the log, want 10", n)
 	}
 }
 

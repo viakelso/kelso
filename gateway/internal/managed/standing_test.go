@@ -93,7 +93,15 @@ func TestMayUse(t *testing.T) {
 			t.Errorf("%s: %v %v", when, ok, err)
 		}
 	}
+	keep := func(when string, wsp core.WorkspaceID, want bool, code problem.Code) {
+		t.Helper()
+		ok, err := core.MayUse(s.MayKeep).Allows(t.Context(), wsp)
+		if ok != want || (err != nil) != (code != "") || err != nil && kelso.CodeOf(err) != code {
+			t.Errorf("renewals, %s: %v %v", when, ok, err)
+		}
+	}
 	may("active", w.run, true, "")
+	keep("active", w.run, true, "")
 	may("ordinary", w.ordi, true, "")
 	may("home", w.home, true, "")
 	for _, kid := range []string{"act-1", "act-2"} {
@@ -104,19 +112,33 @@ func TestMayUse(t *testing.T) {
 	may("every key retired", w.run, true, "")
 	storetest.SetManaged(t, w.db, string(w.run), `suspended_by_operator = true`)
 	may("suspended", w.run, false, "")
+	keep("suspended", w.run, true, "")
 	storetest.SetManaged(t, w.db, string(w.run), `suspended_by_operator = false`)
+	for until, want := range map[string]bool{"2200-01-01": true, "2000-01-01": false} {
+		storetest.SetManaged(t, w.db, string(w.run), `state = 'deleting', deleted_by = 'by_app', restorable_until = '`+until+`'`)
+		may("deleting", w.run, false, "")
+		keep("deleting, restorable until "+until, w.run, want, "")
+	}
+	storetest.SetManaged(t, w.db, string(w.run), `state = 'creating', deleted_by = NULL, restorable_until = NULL`)
+	keep("creating", w.run, false, "")
+	storetest.SetManaged(t, w.db, string(w.run), `state = 'active'`)
 	if _, err := w.reg.Stop(t.Context(), w.app); err != nil {
 		t.Fatal(err)
 	}
 	may("stopped", w.run, false, "")
+	keep("stopped", w.run, true, "")
 	may("another app's stop", w.ordi, true, "")
 	if _, err := w.reg.Start(t.Context(), w.app); err != nil {
 		t.Fatal(err)
 	}
 	may("started", w.run, true, "")
+	if n, ok, err := s.InUse(t.Context(), w.run); n != 1 || !ok || err != nil {
+		t.Errorf("the number of stops with the answer: %d %v %v", n, ok, err)
+	}
 	for _, identity := range []bool{true, false} {
 		undo := storetest.LoseManager(t, w.db, string(w.run), identity)
 		may("one side lost it", w.run, false, problem.CheckUnavailable)
+		keep("one side lost it", w.run, false, problem.CheckUnavailable)
 		undo()
 	}
 	w.idn.Close()

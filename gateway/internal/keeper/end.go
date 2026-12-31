@@ -138,9 +138,9 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 	if err != nil {
 		return out, err
 	}
-	// Without MayUse nothing is asked of a service: the items wait, and what can't be ended anyway is still given up, so that
+	// Without InUse nothing is asked of a service: the items wait, and what can't be ended anyway is still given up, so that
 	// the broker needn't wait for it.
-	may, err := k.cfg.MayUse.Allows(ctx, wsp)
+	epoch, may, err := k.cfg.InUse.Now(ctx, wsp)
 	if err != nil {
 		k.cfg.Log.Warn("keeper: whether the workspace may be used", "err", err.Error())
 	}
@@ -211,7 +211,9 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 			}
 			it.NextTry = until
 			tried++
-			res, err := k.endOne(run, pipeline.Renewal{Principal: keeperPrincipal(wsp, it), Connection: con, Op: it.Op,
+			by := keeperPrincipal(wsp, it)
+			by.ManagedEpoch = epoch
+			res, err := k.endOne(run, pipeline.Renewal{Principal: by, Connection: con, Op: it.Op,
 				Item: it.Item, Input: it.Input, Chain: it.Chain, Family: it.FamilyID})
 			switch {
 			case err == nil && res.Released != "":
@@ -231,7 +233,8 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 				continue // sent or deleted at the service already; the pipeline dropped it
 			default:
 				code, again, every := endFailure(err, run.Err() != nil)
-				overdue := it.EndingSince != nil && now.Sub(*it.EndingSince) >= endWithin && it.Attempts+1 >= endTries
+				resting := liveRefusal(err)
+				overdue := !resting && it.EndingSince != nil && now.Sub(*it.EndingSince) >= endWithin && it.Attempts+1 >= endTries
 				if every {
 					halted[it.ConnectionID] = halt{code: code, final: !again || overdue}
 				}
@@ -240,7 +243,12 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 					break
 				}
 				left.Code = code
-				if err := k.cfg.Items.Failed(ctx, wsp, it, code, now.Add(retryMin), nil); err != nil {
+				if resting { // the service wasn't asked, so none of the time to end them has passed
+					err = k.cfg.Items.EndRefused(ctx, wsp, it, code, now, now.Add(retryMin))
+				} else {
+					err = k.cfg.Items.Failed(ctx, wsp, it, code, now.Add(retryMin), nil)
+				}
+				if err != nil {
 					k.cfg.Log.Error("keeper: recording a failed ending", "item", it.Item, "err", err.Error())
 				}
 			}
@@ -310,6 +318,22 @@ func leftCode(lastError string) string {
 	return lastError
 }
 
+// liveRefusal reports that the live check refused the ending, or couldn't be made: it waits until the workspace may be used
+// again, and that says nothing about the service.
+func liveRefusal(err error) bool {
+	var ke *kelso.Error
+	if !errors.As(err, &ke) {
+		return false
+	}
+	switch ke.Code {
+	case problem.AppStopped, problem.WorkspaceSuspended, problem.WorkspaceDeleting, problem.CheckUnavailable:
+		return true
+	case problem.Conflict:
+		return ke.Detail == core.StoppedSince
+	}
+	return false
+}
+
 // endFailure judges a failed ending: its code for people, whether trying again can help (the broker is away, the
 // service is busy or down), and whether every other item of the connection would fail the same way now.
 func endFailure(err error, timedOut bool) (code string, again, every bool) {
@@ -327,6 +351,9 @@ func endFailure(err error, timedOut bool) (code string, again, every bool) {
 			return ke.Refusal, false, slices.Contains([]string{grant.RefusalConnectionUnknown, grant.RefusalCredentialMissing,
 				grant.RefusalCredentialMoved, grant.RefusalCeilingDenied}, ke.Refusal)
 		}
+	}
+	if liveRefusal(err) {
+		return string(c), true, true
 	}
 	switch c {
 	case problem.BrokerUnavailable, problem.BrokerStoreUnavailable, problem.RateLimited, problem.LimitExceeded:
@@ -389,7 +416,7 @@ func endedFields(con core.ConnectionID, ended int, given []Given) map[string]any
 // each of them, and drops those they all have heard of; the others are tried again later. While the workspace may not be used
 // they wait.
 func (k *Keeper) tellGiven(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) error {
-	if may, err := k.cfg.MayUse.Allows(ctx, wsp); !may {
+	if _, may, err := k.cfg.InUse.Now(ctx, wsp); !may {
 		return err
 	}
 	rows, err := k.cfg.Items.Of(ctx, wsp, []core.ConnectionID{con})

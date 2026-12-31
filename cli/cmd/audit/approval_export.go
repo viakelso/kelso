@@ -302,6 +302,12 @@ func (c *collector) line(b []byte) {
 		return
 	}
 	if f.Event == tlog.EventApprovalDecided {
+		if len(f.Statement) == 0 {
+			// The gateway logs the statement once, inside the evidence that signs it.
+			if set, err := evidence.DecodeDecisionEvidence(f.Evidence); err == nil {
+				f.Statement = set.Statement()
+			}
+		}
 		c.sums = append(c.sums, summarize(l.Seq, f))
 		if f.Approval != c.approval {
 			return

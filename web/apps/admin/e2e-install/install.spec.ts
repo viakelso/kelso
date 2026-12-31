@@ -2,7 +2,7 @@
 // Debian stable container with systemd as PID 1 and the distribution's own Postgres, as root, the way an operator
 // does it: deploy/install.sh --mode binary --systemd system installs make dist's release (from an interactive root
 // shell, and as a transient systemd-run unit with a minimal PATH), the owner enrols a passkey in the browser,
-// approves the broker by its SAS, signs in the CLI, makes a connection and an agent call that waits for approval.
+// has its broker approved by the installer, signs in the CLI, makes a connection and an agent call that waits for approval.
 // GitHub is a fake on the test network (conformance/testkit/fakegithub) that the release broker reaches as a service on
 // its network, with no test hook: the call's declared read runs before the hold and the write after the approval.
 // Every host command the hints name (HOST_COMMANDS; conformance/e2e TestEveryHostCommandHintRunsInInstallE2E finds
@@ -51,6 +51,7 @@ const HOST_COMMANDS = [
   "kelso-gateway tls bind", // the gateway's own certificate
   "kelso-gateway identity rotate", // last: the broker and the CLI follow the rotation
   "kelso-gateway admin enrol-code", // the admin's sign-in page and the installer's hint; the code enrols a passkey
+  "kelso-gateway admin approve-broker", // run by the installer for the broker it started; a wrong SAS is refused
   "kelso-gateway admin join-token", // its join command joins a second broker
   "kelso-gateway admin apps", // add, list, show and disable a registered app from the host
   "kelso-gateway admin managing-apps", // add (its key file is root's), list, show, stop and start one from the host
@@ -450,8 +451,8 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       await card.getByRole("button", { name: "Set the recovery key with passkey" }).click();
       await confirmStepUp(page, "Set the recovery key");
       await expect(card.getByTestId("recovery-key-done")).toBeVisible();
-      const sas = (await installer.waitFor(/^SAS:\s+(\S+)/m))[1]!;
-      await approveBroker(page, sas);
+      // The installer approves the broker it started, by itself, now that the owner has enrolled.
+      await installer.waitFor(/^Approved broker brk_[a-z0-9]+ in group default\.$/m);
       const out = await finishInstall(installer, tty);
       gid = out.match(copiedAfter(/Gateway identity \([^)]*\):/))![1]!;
       expect(gid).toMatch(/^kelso-gw:[a-z2-7]+$/);
@@ -712,7 +713,12 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       const p = host.spawn(["bash", "-lc", `install -d -m 0700 /root/broker2 && ${join.replace("kelso-broker join", "kelso-broker --state-dir /root/broker2 join")} --binding-only`]);
       note(join);
       procs.push(p);
-      await approveBroker(page, (await p.waitFor(/^SAS:\s+(\S+)/m))[1]!);
+      const secondID = (await p.waitFor(/^Broker:\s+(brk_[a-z0-9]+)/m))[1]!;
+      const sas = (await p.waitFor(/^SAS:\s+(\S+)/m))[1]!;
+      const wrong = await asRootResult(`kelso-gateway admin approve-broker --broker ${secondID} --sas 00000-00000-00000-00000`);
+      expect(wrong.code, "the host approves no broker with another SAS").not.toBe(0);
+      expect(wrong.out).toContain("does not match this broker");
+      await approveBroker(page, sas);
       const jr = await p.result();
       expect(jr.code, jr.out).toBe(0);
 

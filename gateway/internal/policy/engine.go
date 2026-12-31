@@ -13,6 +13,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/manifest"
@@ -622,6 +623,9 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 		dec.ExpiresIn = 0
 	}
 
+	dec.OwnersLimit = outcome == core.OutcomeDeny && ownersLimit(matched, dec.Rules)
+	dec.OwnerCalls = dec.OwnersLimit && ownerCalls(d.Principal, d.Connection.Owner)
+
 	// 9. Re-decide with the approval counted.
 	dec.Outcome = outcome
 	if dc.Approved && outcome == core.OutcomeAsk {
@@ -759,6 +763,21 @@ func hasString(l []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// ownersLimit reports whether the first of rules, which the refusal names, is one of matched that a personal connection's
+// owner set: a rule of their entry, or a value of its shortcut.
+func ownersLimit(matched []*compiledRule, rules []string) bool {
+	if len(rules) == 0 {
+		return false
+	}
+	i := slices.IndexFunc(matched, func(r *compiledRule) bool { return r.id == rules[0] })
+	return i >= 0 && (matched[i].owners || matched[i].scope != "" && strings.HasPrefix(matched[i].src.ID, ownerPrefix))
+}
+
+// ownerCalls reports whether p is owner in person: their own session or a device they signed in, not an agent or an app.
+func ownerCalls(p core.Principal, owner core.UserID) bool {
+	return owner != "" && string(p.Root()) == string(owner) && p.App == "" && (p.ID == p.Root() || p.ID.Kind() == ids.KindDevice)
 }
 
 type hardFinding struct{ rule, why string }

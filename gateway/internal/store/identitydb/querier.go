@@ -123,6 +123,8 @@ type Querier interface {
 	// Locks the account's row for the transaction: removals of its passkeys run one at a time, so two at once can't
 	// take the last one.
 	LockAccount(ctx context.Context, id string) (string, error)
+	// An app's workspaces that still have rows, by id, after a cursor.
+	ManagedWorkspacesOf(ctx context.Context, appID string, after string, lim int32) ([]string, error)
 	// Team core, identity side (29 Membership, Leaving): the membership index rows the team
 	// writes after the workspace side, and the session grants a leave ends. Run only through Identity.WithIdentity.
 	// The index row naming a workspace's user, whatever its status.

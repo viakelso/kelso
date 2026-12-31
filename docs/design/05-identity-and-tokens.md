@@ -89,7 +89,10 @@ and a `workspace_id`.
   answer (`invalid_grant`, another `sub`) means the link needs a fresh upstream sign-in: the user's upstream
   sessions end and their families refresh only after one; the user is never disabled by it. A network error or a 5xx
   fails that refresh with `upstream_unavailable` and changes nothing. A provider that issues no refresh token makes
-  such a family need a fresh upstream sign-in at most every 7 days (configurable). Sign-out uses the provider's
+  such a family need a fresh upstream sign-in at most every 7 days (configurable). (Proposed in
+  [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md): that last rule then holds for the person's own sign-in,
+  no longer for agents with an access of their own and for connected apps;
+  [what the provider reports](#what-the-sign-in-provider-says) holds for all.) Sign-out uses the provider's
   `end_session_endpoint` when discovery advertises it, and a sign-in option `prompt=login` makes every sign-in
   authenticate again, for shared machines ([ADR-0026](../adr/0026-one-generic-upstream-oidc.md)). The provider's
   egress is limited to the hosts of its validated discovery document, pinned when the admin configures it.
@@ -560,6 +563,415 @@ session when the last one has ended by its TTL, or has less left than an access 
 - **Audit:** `session.created` with `continues`, the old session's id.
 
 The family itself has no absolute end. If one is wanted, it caps the family's end where a renewal slides it.
+
+## Accesses
+
+*Proposed in [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md), not built. Until then the rules above and
+the [lifetimes](#lifetimes-and-revocation) below hold.*
+
+Four things with four lives:
+
+| | What it is | How long it lasts |
+|---|---|---|
+| **Identity** | the device, app or agent, with its name and history | until somebody removes it |
+| **Access** | what it may do, and for whom: a **root** token family, one without a parent | until somebody ends it, it reaches a chosen end, or it isn't used |
+| **Credentials** | key, refresh token, access token | an access token 10 minutes, a refresh token until it is used, a key until it is reset |
+| **Work session** | what it has read: taint, confidentiality, pseudonyms, withheld items | 24 hours without use, 7 days at most; then the next one, with the same marks |
+
+- A family with a parent is a part of an access. Either it is the same holder's, for another resource, or it is **lent**
+  to an agent. It ends with the access.
+- An app's **consent** is the most that all its accesses for a person may do. Several can live under one consent, for
+  example from two servers. The person's list shows them under the app. Taking the consent back ends them all.
+
+### An agent's own access
+
+**Setting up an agent offers this first,** on the page and in the CLI, with one [confirmation](#confirmations). The
+agent gets a root family: rooted at the person, bound to the agent's key, within the person's roles, and never with an
+admin or deciding scope. The same step shows side by side "ends after 30 days without use" and "keep until I end it",
+says that the second is for agents that work rarely, and takes a chosen end ([below](#the-clock)). The agent's parent is
+the person and not a device, so signing out the device or signing in again doesn't touch it.
+
+- **The confirmation is not a preference.** Without it, whoever has a stolen sign-in could make an access that outlives
+  it.
+- **Lending is chosen on purpose,** for short jobs: `kelso agent token --lent`, for 8 hours by default as today. Without
+  the option the command asks for the confirmation, and `--ttl` is the chosen end of the agent's own access. Where
+  nobody can give one, it fails and names both ways, so no agent is lent by accident and then stops after hours. An
+  app's agents are always lent. A lent agent ends with the access it hangs on, and its session keeps its limits.
+- A [child profile](24-agent-interface.md#soft-and-hard-limits-per-folder) can be either. `kelso profile init` offers
+  its own access first too, and with it the child needs no person each week.
+
+What ends what:
+
+| Event | The person's sign-in | The agents' own accesses | Apps |
+|---|---|---|---|
+| `kelso logout`, the device is signed out, a new sign-in | ends, with what is lent from it | go on; the CLI names them | go on |
+| the person doesn't sign in for months | ends | go on | go on |
+| "sign out everywhere" | ends | asks; preselected: end them too | the same |
+| one access is ended | – | ends, with what is lent from it | the same |
+| the person is disabled | paused | paused | paused |
+| the person is removed | ends | end | end |
+| kelso has no refresh token from the provider, and the person hasn't signed in there for 7 days | paused until they do, with what is lent from it | go on, unless whoever runs kelso chose otherwise | the same |
+| the provider refuses the person's token | paused until they sign in there again | paused too | paused too |
+| the provider reports the person as removed, or an admin offboards them | ends | end | end |
+| a role is taken away, a policy is tightened, a connection is removed | holds at the next check | the same | the same |
+
+### What the sign-in provider says
+
+For a person who signs in through the host's own provider ([Human authentication](#human-authentication)). An agent's
+own access and a connected app don't depend on the person signing in, but they do depend on the person still being
+there:
+
+- **What the provider really says holds for all.** A refused token, or an answer that names somebody else, pauses the
+  person's sign-in, their agents and their apps until a fresh sign-in there. A deprovisioning event and `kelso-gateway
+  admin upstream offboard` end them, as today. Disabling or removing the person in kelso always works, whatever the
+  provider says.
+- **The answer is stored, and the live check reads it,** so it holds at the next request. Only a renewal asks the
+  provider, at most once an hour by default. A watch that delivers without anybody renewing asks in its round, equally
+  seldom.
+- **Without a refresh token from the provider** kelso hears nothing between two sign-ins. That is so where the provider
+  gives none, and also where kelso doesn't ask for one: `--offline-access` is off unless somebody turns it on. The fresh
+  sign-in every 7 days then applies to the person's own sign-in and to what is lent from it, and no longer to agents
+  with an access of their own or to connected apps. After a refusal kelso has no refresh token either. That is an answer
+  and not silence, and pauses them all.
+- **The stricter rule can be chosen** for each provider: `kelso-gateway admin upstream set --reauth-agents-and-apps`,
+  off by default. Its cost: whoever doesn't sign in for 7 days, on a holiday for example, finds all their agents, apps
+  and watches stopped. Turning it off again is a widening.
+- **What the default doesn't notice:** a person who was removed at the provider, where kelso has no refresh token and
+  gets no events. Their agents and apps go on, and use keeps them alive; today they would stop after 7 days. **Such a
+  person has to be disabled or removed in kelso as well.** Better is to turn on `--offline-access` or the events, where
+  the provider has them. The page of the provider's settings says so, and so do the notes of the release that changes
+  it.
+- **What it can't tell apart:** many providers refuse an expired refresh token in the same words as a removed person.
+  Then a person who is still there has to sign in once, and all goes on. A provider that doesn't answer pauses nothing,
+  but renewals wait for it, as today.
+
+### Whose use it is
+
+Work counts for the access it was done under, once:
+
+| Work | Counts for |
+|---|---|
+| a call, a raw request, a service's MCP tool, a file | the access of the token that asked |
+| the same with an exchanged token, for example only at `/mcp` | the same access |
+| the work of an app's agents, or of an agent's helpers | the app's or the agent's access |
+| the work of an agent **lent by a person's sign-in** | nobody's: it doesn't keep the sign-in alive |
+| an approved call, when it runs | the access that asked |
+| a decision about an approval, sent by an app | the access of the app that sent it |
+| a round of a watch | the access that each watch it was made for belongs to [now](#the-live-check). A source that several watches of one person share counts for each of them. For the watch of an agent lent by a sign-in: nobody |
+| a read of events, an accepted delivery | the access of the reader or of the subscription |
+
+**Use** is work that kelso carried out and that the access was allowed to do:
+
+- a request that was sent, also if the service then fails;
+- an authorized read of the events of an existing subscription, also an empty one; a stream when it opens and at each
+  check;
+- a round of an active watch, also one that finds nothing; a delivery that its receiver accepted;
+- a decision that was accepted as new, a "no" too;
+- a change inside kelso that took effect: a watch, a subscription, a session, an agent, acknowledged events, a request
+  of its own taken back;
+- content of something that kelso keeps, when it is handed out: an approval with what it would do, a file, the result of
+  an earlier call. A list counts too, when it hands out such content.
+
+**Not use:** a renewal, an exchange, a refused request, a read of events that is refused, a failed delivery, a failed or
+repeated decision, a change that changed nothing, a dry run, `GET /v1/me`, the state of connections, lists without such
+content, waiting for an approval, and an open MCP `subscriptions/listen` stream. Clients do these on a timer, with
+nothing behind them.
+
+One function records use. One table names every route and every background job and says whether it counts, and a test
+fails for one that is missing.
+
+### The clock
+
+| | At first | The person | Whoever runs kelso | A workspace |
+|---|---|---|---|---|
+| **default:** ends without use, if the person chose nothing else | 30 days | can lift it for one access ("keep until I end it") | another time from 1 day, or `never`: `KELSO_ACCESS_IDLE_DEFAULT` | only stricter |
+| **maximum:** the longest time without use | none | can't go past it | from 1 day: `KELSO_ACCESS_IDLE_MAX` | only stricter |
+| **absolute end** | none | can choose one when giving the access | can set the longest: `KELSO_ACCESS_AGE_MAX` | only stricter |
+
+Default and maximum are two settings. **A default never ends an access that its person chose to keep;** a maximum may.
+So "90 days, but a person may lift it" is a default, and "90 days, whatever a person says" is a maximum. The idle limit
+of an access is the strictest of the maxima and, unless its person lifted it, the default.
+
+```text
+end       =  min(max(last_use + lag + idle_limit, not_before),  given_at + absolute_limit,  chosen_end)
+record    when now > last_use + min(lag, lag_now)    then  last_use = now,  lag = lag_now
+lag_now   =  min(1 day, idle_limit / 30)
+```
+
+The limits are those that hold now. A limit that isn't set drops out; without an idle limit `lag_now` is one day.
+`not_before` is a stored date before which the idle limit ends nothing; only [the update](#the-update) sets it. `lag` is
+stored with `last_use`: it says how much later the true last use may have been. So an access never ends early, and at
+most `lag` late. The same function serves the check, the dry run and all that is shown.
+
+Two examples, in hours. In both, the use at hour 23 must not be lost:
+
+| | Limit is loose, then tightened | Limit is tight, loosened, then tightened |
+|---|---|---|
+| 0 | used, recorded under 30 days: lag 24 | used, recorded under 1 day: lag 0.8 |
+| 1 | | loosened to 30 days |
+| 23 | used; not recorded, 23 < 24 | used; recorded, because 23 > min(0.8, 24): lag 24 |
+| 25 | tightened to 1 day | tightened to 1 day |
+| **end** | 0 + 24 + 24 = **48** | 23 + 24 + 24 = **71** |
+| wrong without | the stored lag: 24.8, ended at once | the smaller of the two in the threshold: 24.8, ended at once |
+
+- **One clock, the database's,** for recording a use, for the end and for a change of limits. It is read once the locks
+  are held. So a gateway whose clock is fast can't end an access for the others.
+- **A use is written only while the access lives,** on its locked row, so a use and an end at the same time have one
+  order. A change of limits has an order too, against every access it judges: a use is either recorded before it, under
+  the old limits, and seen by it, or after it, under the new ones.
+- **The stored limits hold, for all gateways.** A gateway that starts with another value than the one last asked for
+  stores it as the new wish and says so in its log. Each use is recorded under the stored limits, read in the same
+  transaction, so two gateways can't judge one access differently.
+- **The first stored limits hold at once.** In a new installation they are those that are set; at the update they are
+  the built-in ones, so a limit that is set together with the update is a change like any other.
+- **After that a looser limit takes effect when the gateway starts, and a stricter one waits,** be it the default, the
+  maximum or the absolute end (`KELSO_ACCESS_AGE_MAX`). It waits for `kelso-gateway admin access-limits apply`, which
+  shows how many accesses it would end, and asks. Until then the old one holds, and the log and the admins' page say so.
+  So a slip such as 1 day for 100 ends nothing. *Later:* it also applies by itself after 7 days, in which the persons
+  concerned get the notice.
+- **A workspace's stricter limit** is saved only after the number of accesses it would end was shown, and then holds at
+  once. A dry run says the number in the API.
+- **A loosened limit brings none back.** Each change of a limit first marks what has ended under the old one, with the
+  time and the reason, and then what has ended under the new one, in one transaction with the change of the stored
+  limit. An access that is marked can't record a use.
+- **Ended** means what revoking means: tokens, lent agents and what waits under the access end with it. The entry stays,
+  with the time and the reason (`authorization_inactive`, `authorization_expired`). Giving the access again makes a new
+  one.
+- **Before the end** the person gets a notice, seven days ahead or a quarter of the limit if that is less, once for each
+  time without use: on the page and in the CLI; *later* also through [their own
+  channel](../adr/0054-approval-notifications.md). The CLI says it on a terminal with any command, at most once a day,
+  and names the agent. *Keep* counts as a use now. *Keep until I end it* lifts the default and takes a confirmation.
+  Only the person can do either, never the app or the agent. The notice ships in the same release as the end.
+- **The agent says it too,** if the access is its own; a lent one is always near its end and says nothing. While an end
+  is near, the agent's answers carry its date and a sentence to pass on to the person, once a day; `kelso mcp` and the
+  CLI show it. An agent that works moves the idle end by working, so this is mostly a chosen or an absolute end. After
+  the end each refusal says why, and what the person has to do. The page lists all agents with their ends, and offers
+  lent ones an access of their own.
+- **An app's key that was stolen:** a key change marked as compromised ends all accesses of the app, as disabling it
+  does. A planned change ends none.
+
+Personal access tokens, web sessions and top-level sessions have ends of their own. The clock neither lengthens nor
+shortens them.
+
+### The refresh token's end
+
+Today each refresh token has an end of its own, 30 days after it was issued. An access that says "never" would then
+still die with its token.
+
+- **The refresh token of an access lives as long as the access.** So do the other families that an agent was given with
+  it, such as the one for `/mcp`: an agent can't exchange for a new one.
+- **A family that a device or an app exchanged for another resource** ends alone when it wasn't renewed for the idle
+  limit, so that forgotten ones don't pile up. Its holder exchanges again. Without an idle limit none ends. A change of
+  limits marks these families as it marks accesses, so a looser one brings none back.
+- Whether a token is still good is worked out from the limits that hold now, not from a stored date.
+- **Bearer clients keep their stricter rule:** without a key binding, a refresh token ends 24 hours after it was issued,
+  whatever the access says.
+- Rotation at each use, the binding to key and client, and reuse detection stay. No process has to run to keep an unused
+  access that never ends.
+
+### Going on with a session
+
+What holds for [an app's session](#an-apps-session-goes-on) then holds for an agent's own access too: a renewal starts
+the next session, with the old one's taint, confidentiality mark and length. It doesn't hold for a lent agent, whose
+limits stay, or for a session that somebody closed.
+
+- **Only a person starts a clean session,** on the page or with `kelso session new`, from their own sign-in and never
+  with the agent's token. Neither time, nor a new token, nor a helper gives one. Where the [protection against
+  steering](30-agent-permissions.md#protection-against-steering) is on, for the workspace or for a connection that the
+  session may use, it also takes a confirmation: that a command wants a terminal is a soft rule, and an agent on the
+  same machine could get round it.
+- What a helper hands over through kelso keeps its marks. What is handed over outside kelso, kelso can't see.
+- The first version walks along the line of sessions, and a test with a line of 1,000 holds its cost. *Later* each one
+  names the newest, not only the next.
+
+**An approval survives the change of session,** if at the moment it runs all of this holds:
+
+1. it is the same access, not reset since, and the session is in the same line, with none of them closed;
+2. the live check and the policy still allow it with this approval. The policy decides with the taint of now, as it does
+   today when the session hasn't changed, and with the confidentiality mark of now, where today it takes the one from
+   when the call was held. That they have risen is no reason of its own to refuse;
+3. everything its input refers to still exists. Pseudonyms and withheld items stay with their old session, so a request
+   that needs one fails and names it. Nothing is put together anew.
+
+**If the session has run out and nobody has renewed yet, running the approval starts the next one,** as a renewal would
+and with the same marks. An agent that sleeps over a weekend renews nothing, and its approval still runs on Monday. A
+closed session, or one of a lent agent, still starts no next one. A managed workspace keeps [its own
+rule](37-managed-workspaces.md) for sessions and what waits in them.
+
+Otherwise it fails as today, nothing is sent, and the reason is given.
+
+### Resetting an agent's credentials
+
+*A step of its own, after the rest.* Until it is built, the person ends the access, which stops everything begun under
+it for good, and authorizes the agent anew. To kelso that is a new agent, which sets up its watches again.
+
+For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, with a
+[confirmation](#confirmations) that names the agent. It covers all accesses of this agent. An admin can end the accesses
+but not reset them: whoever redeems the code acts for that person, also on their personal connections.
+
+1. **At the confirmation,** in one transaction: the [number](#the-live-check) of each access goes up, and all access
+   tokens, refresh tokens and lent helpers of the agent end. Waiting approvals, held calls and file links of these
+   accesses end too. Its watches and deliveries are paused. The accesses stay, with their limits, chosen end, last use,
+   taint and confidentiality mark, and wait for a key. **Waiting for a key is a state of its own,** in which every
+   request is refused. An empty key would mean a bearer family, which needs no proof. The person gets a code: 8
+   characters, single use, good for 10 minutes, stored as a hash.
+2. **The agent's machine** makes a new key and redeems the code with a proof by that key. The accesses are bound to it,
+   and get new tokens for the same resources in the same line of sessions.
+3. **The page lists what the agent had set up,** watches and deliveries, with the time each was made. Whoever had the
+   old key may have made some of them. They go on when the person says so, under the new number, and not before: nobody
+   [takes them over](#the-live-check).
+
+- **Why the key in the agent's record isn't enough:** each token family has a key of its own, and that is the one a
+  request is checked against. Changing only the record would leave the old tokens working.
+- A code that ran out changes nothing: the person asks for another one. The clock goes on meanwhile, and a reset is no
+  use.
+- Of two resets at once, one waits for the other, and only the last code works. A renewal with the old key that arrives
+  late gets `invalid_grant`, also within the 30 seconds in which a lost answer is repeated.
+- An agent that waits for a key counts as living: the background work that removes agents without a living family leaves
+  it alone.
+- Audit: `agent.credentials_reset` and `agent.key_bound`, with the thumbprints.
+
+### The live check
+
+One function answers what an access may do **now**: it lives, its person is active, the roles, the consent, the limits
+of the whole chain, and the policy that is active. If the [policy's version](#the-policys-version) or these rights
+changed since a decision, the same request is decided again. Every artefact that outlives its request stores the access
+it came from. A stored copy of the rights decides nothing.
+
+**Each access has a number that a reset raises.** Everything that is begun or waits carries the number it began under: a
+running call, a stream, an approval, a watch, a file link, an uploaded file. The check refuses an older one, also when
+the access has a new key long since. Without it, an operation begun with the stolen key would go on as soon as the
+person has redeemed the code. It is the mechanism with which a [managed
+workspace](37-managed-workspaces.md#the-ceiling-and-the-stop) refuses what began before a stop, not a second one: the
+check gives one number, in which stops and resets both count, and compares it in one place. It comes with [the
+reset](#resetting-an-agents-credentials).
+
+A call from the web admin has no access and is checked against its web session in the same way, and a call in a managed
+workspace also against [what holds there](37-managed-workspaces.md).
+
+**Before each order that the gateway signs for a broker,** not only at the start of a call:
+
+- the first request, each repeat, and each further request of an operation;
+- the reads with which an operation prepares itself; they get no rights of their own;
+- raw requests, a service's MCP tools, mail, and every step of a file transfer.
+
+**One place asks:** the one from which every path gets its signer, and which managed workspaces use for their check.
+This widens it to the install's own workspace and to the access. The signer knows who asks but not the request. So the
+call judges, and names what its judgement rested on: the policy's version, the roles, the consent, the limits of the
+chain, and the taint and the confidentiality mark of the session. The signer compares that with what holds now.
+
+**If something changed between the judgement and the signature, the call is judged once more,** with its approval, and
+against the person, the limits, the taint and the confidentiality mark of now. It stops only if that judgement refuses
+or asks. So an admin who changes an unrelated rule doesn't leave a write half done. If something changes again
+meanwhile, it is judged again, within the time that the call has anyway.
+
+<a id="the-policys-version"></a>**The policy's version** is that of the policy that really decides: the workspace's
+document, the [owners' entries](14-team-mode.md#shared-and-personal-connections) for their personal connections, and
+[the way of confirming](#confirmations). The hash of the document alone isn't enough: it stays the same when an owner
+sets their connection to "ask" or "never". Streams and watches compare the same version.
+
+**kelso's own orders have no access:** keeping a scheduled draft from posting, deleting what it kept, checking a
+credential. They ask only whether the workspace may be used and the connection is there, and [managed
+workspaces](37-managed-workspaces.md) say which of them go on during a stop. They act on what was recorded before, never
+on new input.
+
+If the check fails between two requests, no further one is signed. What is known of the earlier ones stays: a write that
+was done is reported as done, an unknown outcome stays unknown, and the protection against doing it twice stays. The
+answer says that the rest wasn't sent, and why. A rule that now asks stops the call; it doesn't ask in the middle.
+
+**How long something can go on after rights were taken away:**
+
+| Place | Bound |
+|---|---|
+| a new request, a further order of a running call | the next one. For a change of the workspace's policy document at most 5 seconds more, if the message to another gateway was lost |
+| an order that is already signed | can't be called back. It may start for 60 seconds, and the broker accepts a clock difference of 30 more. Waiting for its turn at the broker counts into that |
+| a request that already runs | it finishes, within 30 seconds by default and 2 minutes at most |
+| a waiting approval | like a new request, when it runs and before its answer goes out |
+| an event stream, a long poll, an MCP stream | 15 seconds, also for events that were already prepared. This check reads the [policy's version](#the-policys-version), owners' entries included, from the database and not from a cache. At once when the access ends or the person is disabled |
+| a watch | its next round, about every 15 seconds; later under load. What it still finds isn't delivered, because delivery has its own check |
+| a source shared by several watches | the ended watch leaves it in that round. Others of the same person go on |
+| a source at a broker that is offline | the broker may go on asking the service until the source runs out, 24 hours at most. Nothing of it is delivered |
+| a file link | the next fetch. A transfer that runs may go on for 10 minutes |
+| an uploaded file that waits | decided with the call that uses it |
+| an item that kelso keeps alive, such as a scheduled message | **doesn't end with the access.** It belongs to the connection ([09](09-connectors.md#items-kelso-keeps-alive)). Whoever ends an access sees these items and can end them |
+
+These are the bounds with a healthy database. Without one, nothing new starts, and a stream ends after 5 seconds without
+an answer.
+
+- **A watch and its access.** A subscription belongs to a person and a client, and several accesses may use it: two
+  machines with the CLI, two servers of an app. When the access of a watch ends, any living access of the same owner
+  that uses the subscription takes the watch over. It is decided anew under that access's rights and carries its number.
+  If one has used it last, that happens in the same round; else the watch is paused until one does. What the policy
+  doesn't allow the new one stays paused, and a reset hands nothing over.
+- **A file link needs the same access and the same chain,** and the same key as today. The holder's `/v1` and `/mcp`
+  tokens can both use it. Another access of the same agent can't, and neither can another agent lent by the same
+  sign-in, which shares the access but not the chain.
+
+### The update
+
+Done once, in the migration, and not again at a later start:
+
+- **Living** is an access of which some token could still be used or renewed under the old rules. A first token that ran
+  out doesn't matter while one exchanged from it still works. Everything else stays ended.
+- **The last use** of a living access is the newest renewal or issue of any token in it, unchanged. This is an
+  approximation: renewals are what kelso has. `lag` is one day.
+- **Nothing ends by the idle limit in the first 7 days,** whatever the limit is: `not_before` is the update plus 7 days.
+  The last use isn't moved for it, so nobody is shown a use that never was, and the migration needs to know no limit.
+- **A watch whose access has ended** goes to the newest living access of the same owner, decided anew under its rights.
+  Without one it is paused until one uses it.
+- **A chosen or absolute end isn't moved.**
+- **Agents from before stay lent** and keep today's limits: at most 7 days until a person starts their next session. The
+  grace of 7 days is long enough for each of them. At that moment the CLI offers to give the agent an access of its own.
+- **Agent logins from the web admin** are roots already. They keep the end that was chosen, and their session now goes
+  on until then.
+- File links from before keep the old binding for the 10 minutes they live.
+
+### What the first version leaves out
+
+| Left out | Until then |
+|---|---|
+| a stricter limit that applies by itself after 7 days | the command that shows the number and applies it |
+| shortening long lines of sessions | walking along them |
+| the notice through a person's own channels | the page, the CLI and the agent's answers |
+| [the reset](#resetting-an-agents-credentials) and the number it raises, a step of its own | ending the access and authorizing the agent anew |
+
+### Tests that the build has to bring
+
+- **Clock:** both examples above; every limit changed in both directions between a use and its check; `never` with a
+  stricter workspace; a default that is tightened and an access that its person keeps; a stricter default, maximum and
+  absolute end before and after the command, and taken back before it; the first start of a new installation, and an
+  update with a stricter limit set; a gateway whose clock is a day fast; a use at the same moment as a change of limits;
+  an exchanged family that had ended before a limit was loosened; two gateways with different values and an access that
+  is over one of them but not marked; an access that is unused for 400 days without an idle limit and then works with
+  new tokens; a bearer client that doesn't.
+- **Whose use:** only `/mcp` used; two accesses of one app, of which one is idle; an app that only shows approvals, one
+  that only decides them, one that only asks for lists: the third ends; a lent agent that works, and one that has a
+  watch, while its sign-in ends.
+- **Live check:** an operation of two requests whose access is ended, narrowed or reset between them: the service gets
+  no second request, and the outcome of the first is reported. The same when the owner of a personal connection sets it
+  to "ask" or "never" between them, and when the way of confirming changes, both with the document's hash unchanged;
+  also for a stream. An unrelated rule changed between judgement and signature: the operation goes through. The same for
+  a repeat, a preparing read, mail, raw, an MCP tool and a file step. Each row of the table with the message lost, with
+  two gateways and with a reader that hangs. Another watch of the same person goes on. A watch made on one machine and
+  read on another, when the first signs out; the same where the second may not read it. A file link asked for by another
+  agent of the same sign-in.
+- **Sessions:** taint and mark after 60 days are those of the first day; a closed session doesn't go on; an approval
+  over a weekend runs once, without a renewal before it; one whose taint has risen runs with the protection against
+  steering off, and is decided as today with it on; one whose pseudonym is gone doesn't run; a clean session is refused
+  without a confirmation where the protection is on.
+- **Reset,** with that step: an operation, a stream and a file link begun before it, refused after the new key is bound
+  too; a request without a proof while the access waits for its key; a watch it paused, read by another access; old
+  access token, refresh token and helper refused from the confirmation on; two resets at once; a late renewal, also on
+  another gateway; a commit that fails; limits, end, last use and taint unchanged.
+- **Sign-in provider:** a person whose provider gives no refresh token, 8 and 60 days after their last sign-in there:
+  their own sign-in and a lent agent wait for a fresh one, an agent with its own access and an app work on, and with the
+  stricter rule they wait too. A refused token, also after kelso has dropped it, an event and an offboarding stop them
+  all. So does disabling the person in kelso. A provider that doesn't answer ends nothing. A watch that delivers and
+  never renews.
+- **Agent's own access:** refused without a confirmation, also with a stolen sign-in; `--ttl` without `--lent` sets its
+  end; the command without a terminal and without `--lent` lends nothing.
+- **Update:** a consent with nothing living; a living exchanged token under a dead first one; a second start; a limit of
+  1 day, of which nothing ends in the 7 days; a chosen end within them.
 
 ## Scopes
 

@@ -56,6 +56,9 @@ This will be the first public release. **There is no upgrade path from an instal
   their connection has then. A broker from before that can't read credentials stored by this version: after going back to
   one, delete and enter them again, or return to this version, which reads them again. What the older broker stored
   meanwhile is bound at the next start of this one.
+- The broker records which OAuth app made a credential, and for whom the person agreed to it. Nothing is refused
+  because of it yet. After going back to a broker from before that, sign in again for the connections that signed in
+  or renewed since, or return to this version. Pasted tokens aren't affected.
 - Files: downloads and staged uploads, with size limits and a check of what is sent against what was approved.
 - `github.file.get` gives a file's `sha` sealed, and `github.file.put` takes only that to replace a file; GitHub's own
   blob sha is a `conflict`. `gitlab.file.get`'s `blob_id` is sealed too. Each read gives another value: to see whether a
@@ -126,6 +129,13 @@ This will be the first public release. **There is no upgrade path from an instal
 - Content filters that remove secrets, one-time codes and sign-in links, and hold back sign-in mail; data rules for
   what else to mask; release of a withheld value as an approval.
 - Taint: after reading untrusted content, an agent's outward writes can be held for approval.
+- One touch approves at most 20 requests. The page offered 100 before, but couldn't confirm more than 20; an API
+  client of your own could approve up to 66 with one touch, and now has to ask in parts. Each decision's entry in the
+  audit log now always holds its evidence whole; a request too large for that can't be approved, only denied, and says
+  so before you sign. Before, one touch over about 14 or more requests, or over fewer large ones, left entries without
+  the evidence. They stay as they are, and `kelso audit verify-approval` can't prove those decisions. An entry can now
+  have 64 KiB, and names a decision's statement only inside its evidence, so update the CLI together with the gateway:
+  an older one can't verify new entries.
 - A hash-chained audit log with signed checkpoints, which the CLI and the web admin verify, and signed receipts from
   each broker. The content of entries is removed after 400 days; what the log proves stays.
   **This starts with the update:** content that is older then is dropped within the first day and never comes back. To keep
@@ -138,6 +148,9 @@ This will be the first public release. **There is no upgrade path from an instal
 
 - Workspaces with several people, roles, shared and personal connections, invitations, and sign-in with passkeys or
   the workspace's own OpenID Connect provider.
+- The two-person rule, under which a change that gives more power waits for a second owner or admin, holds only where
+  somebody turned it on. It used to start with the second owner or admin; now the Team page asks. A workspace where it
+  held before keeps it.
 - Registered apps that act for a person after consent. A person can let an app use the connections they add later, add
   a connection from a link in the app, and let the app sign approvals for them.
 - An app starts no work session of its own, and its token stays in the session of its sign-in. An agent it starts gets a
@@ -159,8 +172,12 @@ This will be the first public release. **There is no upgrade path from an instal
 - `Idempotency-Key` on writes, watches and subscriptions, with a lookup of what became of a request.
 - The error of a refused call says in `reached_service` whether the call may have reached the service: `no` when it
   certainly didn't, else `unknown`. The lookup of an `Idempotency-Key` says the same for a client that lost the answer.
+- A refusal says in `decided_by` which place decided (the workspace's policy, the broker's ceiling, the token's own limits, the
+  gateway's configuration, a protection, a fixed rule or the service) and who can change it. The texts for agents and in the
+  CLI say the same.
 - A CLI for people and agents, with profiles, a folder map and `kelso init`, and an MCP server that can serve several
-  profiles.
+  profiles. `kelso init` and `kelso folder add` say what agents in the folder get. When a child profile is removed, its
+  folder uses no wider profile in its place until you confirm it with `kelso folder confirm`.
 - A public REST API and a Go SDK. `kelso mcp` uses only an exchanged token, and now also renews the sign-in once a
   week, so that the other commands go on working; other long-lived clients can ask the SDK for it (`Client.KeepLogin`). If
   the gateway's answer to that is lost, the refresh token isn't sent again, because that could end the exchanged token too.
@@ -182,6 +199,8 @@ This will be the first public release. **There is no upgrade path from an instal
   older gateway takes kelso's own writes at Notion for somebody else's, and compares the rules for a Google account with
   the id instead of the address. Don't go back to an older broker after that: it would refuse every check and sign-in of
   the connection (`account_mismatch`), though calls go on.
+- The installer approves the broker it started on the same host, once the owner has enrolled. There is no code to type
+  for it any more; a broker on another host is still approved in the admin page with the code its join printed.
 - Install with Docker Compose or as binaries with systemd; limits, retention, request and response sizes are settings.
 - A Postgres on another host must present a verified certificate (`sslmode=verify-full`), unless
   `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS=true` says the network is private.

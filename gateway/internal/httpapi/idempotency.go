@@ -33,6 +33,7 @@ type replayMeta struct {
 	Decision *gen.CallDecision `json:"decision,omitempty"`
 	Code     string            `json:"code,omitempty"`
 	Rule     string            `json:"rule,omitempty"`
+	Layer    string            `json:"layer,omitempty"` // of the first answer's decided_by
 	Refusal  string            `json:"refusal,omitempty"`
 	Reached  string            `json:"reached,omitempty"` // kelso.Reached; a record without it is unknown
 
@@ -322,8 +323,12 @@ func outcomeOf(res gen.CallOpResponseObject, err error) (idempotency.Outcome, bo
 		if info, ok := problem.Lookup(e.Code); ok {
 			status = info.Status
 		}
+		var layer string
+		if d := e.DecidedBy(); d != nil {
+			layer = string(d.Layer)
+		}
 		meta, _ := json.Marshal(replayMeta{Code: string(e.Code), Call: e.Call, Approval: e.Approval, Rule: e.Rule,
-			Refusal: e.Refusal, Reached: string(e.ReachedService())})
+			Layer: layer, Refusal: e.Refusal, Reached: string(e.ReachedService())})
 		return idempotency.Outcome{Status: status, Ref: firstNonEmpty(e.Call, e.Approval), Meta: meta}, true
 	}
 	switch r := res.(type) {
@@ -368,6 +373,9 @@ func (s *Server) replay(ctx context.Context, p core.Principal, o idempotency.Out
 	}
 	e := kelso.New(code, replayedDetail)
 	e.Call, e.Approval, e.Rule, e.Refusal = m.Call, m.Approval, m.Rule, m.Refusal
+	if m.Layer != "" { // named without its rule, as the replay's detail doesn't repeat it either
+		e.Layer, e.Rule = kelso.Layer(m.Layer), ""
+	}
 	if e.Reached = kelso.ReachedUnknown; m.Reached == string(kelso.ReachedNo) {
 		e.Reached = kelso.ReachedNo
 	}

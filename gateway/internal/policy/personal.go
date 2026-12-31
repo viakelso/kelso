@@ -183,9 +183,12 @@ func mergePersonal(doc *Document, cons []PersonalConnection) *Document {
 // unknown requests, patterns, pins) stay, send as you capped by what the four imply.
 func capByAdmin(owner, admin ServicePermissions) ServicePermissions {
 	out := admin
-	out.CategoryPermissions = owner.CategoryPermissions
+	out.CategoryPermissions, out.owners = owner.CategoryPermissions, nil
 	for _, cat := range manifest.Categories {
 		o, a := out.ptr(cat), admin.ptr(cat)
+		if *a == "" || a.Restrictiveness() < o.Restrictiveness() { // where both hold, the owner alone changes nothing
+			out.owners = append(out.owners, cat)
+		}
 		if *a != "" && a.Restrictiveness() > o.Restrictiveness() {
 			*o = *a
 		}

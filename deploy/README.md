@@ -420,11 +420,11 @@ web admin (Account, Recovery key; [ADR-0045](../docs/adr/0045-recovery-key-hando
 `kelso-gateway recovery-key new` does it on the host, printing the key only to a terminal. The installer joins the
 broker with init's token (for a gateway set up before, with a new one from `kelso-gateway admin join-token`), after
 checking that it names this gateway's identity and origin; the token reaches the broker as a file
-(`KELSO_JOIN_TOKEN_FILE`, mounted for the join alone in compose), never a command line. The owner then types the SAS
-it printed into the admin page (Brokers), which checks it against the waiting broker, and approves it. The join
-waits for that approval, so the installer doesn't finish until the owner has enrolled and approved the broker: run
-it where it can wait (another terminal, or `systemd-run --wait`), and read the enrol code and the SAS from its
-output meanwhile. A gateway certificate from the installer's local CA (made when `--tls-cert` is not given) is
+(`KELSO_JOIN_TOKEN_FILE`, mounted for the join alone in compose), never a command line. Once the owner has enrolled, the
+installer approves the broker it started, and no other, with the SAS that broker gave it (`kelso-gateway admin
+approve-broker`). So the installer doesn't finish until the owner has enrolled: run it where it can wait (another
+terminal, or `systemd-run --wait`), and read the enrol code from its output meanwhile. A broker on another host is
+approved in the admin page (Brokers), by typing the SAS its join printed. A gateway certificate from the installer's local CA (made when `--tls-cert` is not given) is
 trusted by the broker through the identity-signed TLS binding (`kelso-broker join --binding-only`); browsers need
 the CA trusted before passkeys work ([Trusting the local CA](#trusting-the-local-ca)). With `--ca-file`, the broker
 is joined with that CA (in compose, copied to `secrets/ca.pem` and mounted into the broker's container).

@@ -88,6 +88,7 @@ func (s *Standings) Standing(ctx context.Context, wsp core.WorkspaceID) core.Sta
 		return core.Standing{Refusal: core.CheckUnavailable(err)}
 	}
 	out := core.Standing{App: core.AppID(r.AppID), Epoch: r.Epoch, Narrowings: r.Narrowings, ActKids: r.ActKids, History: r.History}
+	out.ComesBack = r.History == s.history && (r.State == "active" || r.State == "deleting" && !s.forGood(r))
 	switch {
 	case r.AppID == "":
 		return core.Standing{}
@@ -101,13 +102,17 @@ func (s *Standings) Standing(ctx context.Context, wsp core.WorkspaceID) core.Sta
 	return out
 }
 
+// forGood reports that a deletion can no longer be undone.
+func (s *Standings) forGood(r identitydb.GetManagedStandingRow) bool {
+	return r.RestorableUntil == nil || !s.clock.Now().Before(*r.RestorableUntil)
+}
+
 func (s *Standings) stateRefusal(r identitydb.GetManagedStandingRow) *kelso.Error {
 	switch {
 	case r.State == "creating":
 		return kelso.New(problem.WorkspaceCreating, "")
 	case r.State == "deleting":
-		return &kelso.Error{Code: problem.WorkspaceDeleting, Detail: r.DeletedBy,
-			Final: r.RestorableUntil == nil || !s.clock.Now().Before(*r.RestorableUntil)}
+		return &kelso.Error{Code: problem.WorkspaceDeleting, Detail: r.DeletedBy, Final: s.forGood(r)}
 	case r.State == "deleted":
 		return &kelso.Error{Code: problem.WorkspaceDeleted, History: r.History}
 	case r.State != "active":
@@ -122,8 +127,29 @@ func (s *Standings) stateRefusal(r identitydb.GetManagedStandingRow) *kelso.Erro
 
 // MayUse implements core.MayUse for kelso's own background work, which has no token: the app and the workspace alone are asked.
 func (s *Standings) MayUse(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
+	_, may, err := s.InUse(ctx, wsp)
+	return may, err
+}
+
+// InUse implements core.InUse.
+func (s *Standings) InUse(ctx context.Context, wsp core.WorkspaceID) (epoch int64, may bool, err error) {
+	epoch, refusal, err := s.own(ctx, wsp, func(st core.Standing, w core.ManagedSide) *kelso.Error {
+		_, refusal := st.Check(w)
+		return refusal
+	})
+	return epoch, err == nil && refusal == nil, err
+}
+
+// MayKeep implements core.MayUse for renewing what kelso keeps at a service, which goes on while the workspace rests.
+func (s *Standings) MayKeep(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
+	_, refusal, err := s.own(ctx, wsp, core.Standing.CheckRenewal)
+	return err == nil && refusal == nil, err
+}
+
+// own is the live check for kelso's own work. What can't be read is an error.
+func (s *Standings) own(ctx context.Context, wsp core.WorkspaceID, check func(core.Standing, core.ManagedSide) *kelso.Error) (epoch int64, refusal *kelso.Error, err error) {
 	if wsp == s.home {
-		return true, nil
+		return 0, nil, nil
 	}
 	st := s.Standing(ctx, wsp)
 	side := core.ManagedSide{NoToken: true}
@@ -132,14 +158,10 @@ func (s *Standings) MayUse(ctx context.Context, wsp core.WorkspaceID) (bool, err
 		side.App, side.History = core.AppID(r.Manager), r.History
 		return err
 	}); err != nil {
-		return false, err
+		return 0, nil, err
 	}
-	_, refusal := st.Check(side)
-	switch {
-	case refusal == nil:
-		return true, nil
-	case refusal.Code == problem.CheckUnavailable:
-		return false, refusal
+	if refusal = check(st, side); refusal != nil && refusal.Code == problem.CheckUnavailable {
+		return 0, nil, refusal
 	}
-	return false, nil
+	return st.Epoch, refusal, nil
 }

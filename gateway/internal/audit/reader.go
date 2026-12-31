@@ -16,6 +16,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/evidence"
 	"viakelso.com/kelso/pkg/tlog"
 )
 
@@ -391,6 +392,11 @@ func (l *Log) ApprovalEvidence(ctx context.Context, wsp core.WorkspaceID, apr co
 			}
 			if err := json.Unmarshal(body, &f); err != nil {
 				continue
+			}
+			if len(f.Statement) == 0 {
+				if set, err := evidence.DecodeDecisionEvidence(f.Evidence); err == nil {
+					f.Statement = set.Statement()
+				}
 			}
 			cred, err := base64.RawURLEncoding.DecodeString(f.CredentialID)
 			if err != nil {

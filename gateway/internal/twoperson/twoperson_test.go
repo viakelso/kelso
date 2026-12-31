@@ -84,6 +84,7 @@ type env struct {
 	aKey *webauthntest.Key
 }
 
+// newEnv is a workspace with one owner, A, where the rule was turned on.
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx := context.Background()
@@ -153,7 +154,19 @@ func newEnv(t *testing.T) *env {
 	e.aKey = webauthntest.New(origin, rpID, webauthntest.ES256)
 	e.enrol(res.OwnerID, e.aKey)
 	e.a = e.user(res.OwnerID, "owner")
+	e.store(twoperson.On)
 	return e
+}
+
+// store writes the rule's setting as it is, past the rule itself.
+func (e *env) store(value string) {
+	e.t.Helper()
+	if err := e.st.WithWorkspace(e.ctx, e.wsp, func(q *store.Queries) error {
+		_, err := q.TeamSettingsSet(e.ctx, value, string(e.wsp))
+		return err
+	}); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 // user is a web-session principal of id with a live session.
@@ -282,10 +295,46 @@ func (e *env) execute(id core.ApprovalID) error {
 	return err
 }
 
-// A sole admin isn't blocked: with one owner, a widening activation goes ahead; the unset rule is off.
+// Where nobody chose the rule, a second admin doesn't start it: each may widen alone, and the settings say that the
+// question is open. Choosing it, either way, answers the question; turned on, the next widening is held.
+func TestRuleHoldsOnlyWhereChosen(t *testing.T) {
+	e := newEnv(t)
+	e.store("")
+	settings := func(want string, undecided bool) {
+		t.Helper()
+		if s, err := e.tp.Settings(e.ctx, e.wsp); err != nil || s.TwoPerson != want || s.Undecided() != undecided {
+			t.Fatalf("settings: %+v, undecided %v, %v; want %s, %v", s, s.Undecided(), err, want, undecided)
+		}
+	}
+	settings(twoperson.Off, false) // alone, there is nothing to ask
+	narrow, wide := e.version(srcNarrow), e.version(srcWide)
+	if _, err := e.activate(e.a, narrow); err != nil {
+		t.Fatal(err)
+	}
+	e.admin("ben")
+	settings(twoperson.Off, true)
+	if _, err := e.activate(e.a, wide); err != nil {
+		t.Fatalf("a widening where nobody chose the rule: %v", err)
+	}
+	if _, h, err := e.tp.SetTwoPerson(e.ctx, e.a, twoperson.Off); err != nil || h != nil {
+		t.Fatalf("answering no: %v %v", h, err)
+	}
+	settings(twoperson.Off, false)
+	if _, h, err := e.tp.SetTwoPerson(e.ctx, e.a, twoperson.On); err != nil || h != nil {
+		t.Fatalf("answering yes: %v %v", h, err)
+	}
+	settings(twoperson.On, false)
+	if _, err := e.activate(e.a, narrow); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.activate(e.a, wide)
+	e.held(err, core.OpPolicyActivate)
+}
+
+// A sole admin isn't blocked: with one owner, a widening activation goes ahead, also where the rule was turned on.
 func TestSoleAdminNotBlocked(t *testing.T) {
 	e := newEnv(t)
-	if s, err := e.tp.Settings(e.ctx, e.wsp); err != nil || s.TwoPerson != twoperson.Off || s.Admins != 1 {
+	if s, err := e.tp.Settings(e.ctx, e.wsp); err != nil || s.TwoPerson != twoperson.On || s.Holding() || s.Admins != 1 {
 		t.Fatalf("settings with one owner: %+v %v", s, err)
 	}
 	v := e.version(srcWide)
@@ -303,8 +352,8 @@ func TestWideningHeldForSecondAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, bKey := e.admin("ben")
-	if s, err := e.tp.Settings(e.ctx, e.wsp); err != nil || s.TwoPerson != twoperson.On || s.Stored != "" {
-		t.Fatalf("unset rule with two admins: %+v %v", s, err)
+	if s, err := e.tp.Settings(e.ctx, e.wsp); err != nil || !s.Holding() {
+		t.Fatalf("the rule with two admins: %+v %v", s, err)
 	}
 	_, err := e.activate(e.a, wide)
 	h := e.held(err, core.OpPolicyActivate)
@@ -579,17 +628,8 @@ func TestInviteLifetimeWideningDecidedWhenWritten(t *testing.T) {
 func TestRuleOffDecidedWhenWritten(t *testing.T) {
 	e := newEnv(t)
 	e.admin("ben")
-	set := func(v string) {
-		t.Helper()
-		if err := e.st.WithWorkspace(e.ctx, e.wsp, func(q *store.Queries) error {
-			_, err := q.TeamSettingsSet(e.ctx, v, string(e.wsp))
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	set(twoperson.Off)
-	e.after = func() { set(twoperson.On) } // another admin turns the rule on while this request is under way
+	e.store(twoperson.Off)
+	e.after = func() { e.store(twoperson.On) } // another admin turns the rule on while this request is under way
 	_, h, err := e.tp.SetTwoPerson(e.ctx, e.a, twoperson.Off)
 	if err != nil {
 		t.Fatal(err)

@@ -4126,6 +4126,7 @@ const (
 	WatchPausedReasonPolicy        WatchPausedReason = "policy"
 	WatchPausedReasonRevoked       WatchPausedReason = "revoked"
 	WatchPausedReasonSourceFailing WatchPausedReason = "source_failing"
+	WatchPausedReasonStopped       WatchPausedReason = "stopped"
 	WatchPausedReasonUser          WatchPausedReason = "user"
 )
 
@@ -4143,6 +4144,8 @@ func (e WatchPausedReason) Valid() bool {
 	case WatchPausedReasonRevoked:
 		return true
 	case WatchPausedReasonSourceFailing:
+		return true
+	case WatchPausedReasonStopped:
 		return true
 	case WatchPausedReasonUser:
 		return true
@@ -6579,6 +6582,21 @@ type DeadLetterPage struct {
 	Next *string `json:"next,omitempty"`
 }
 
+// DecidedBy The place whose limit refused the request, and who can change it. Absent when the refusal isn't one of a limit, or the problem doesn't say. It adds nothing to what detail and refusal name. If several limits refuse, one is named; another may remain.
+type DecidedBy struct {
+	// Caller With connection_owner: true when the caller is that owner. Absent otherwise, as for the owner's agents, and in a replay under an Idempotency-Key.
+	Caller *bool `json:"caller,omitempty"`
+
+	// ChangedBy nobody, service, broker_operator, operator (of the gateway), grantor (whoever gave the token its access), workspace_admin or connection_owner. Values may be added.
+	ChangedBy string `json:"changed_by"`
+
+	// Layer kelso (a rule no setting changes), service (its own permissions), broker (the connection's ceiling), operator (the gateway's configuration), authorization (what the token was given), workspace (its policy), connection (what the owner of a personal connection set for it) or protection (the floor and the protection against steering). Values may be added; show an unknown one as it is.
+	Layer string `json:"layer"`
+
+	// Rule The deciding rule's id.
+	Rule *string `json:"rule,omitempty"`
+}
+
 // DeviceAuthorization defines model for DeviceAuthorization.
 type DeviceAuthorization struct {
 	// ClientAddress The address the device request came from. Display-escaped.
@@ -8231,6 +8249,9 @@ type Problem struct {
 	// Code Stable error code; the registry is api/problem.
 	Code ErrorCode `json:"code"`
 
+	// DecidedBy The place whose limit refused the request, and who can change it. Absent when the refusal isn't one of a limit, or the problem doesn't say. It adds nothing to what detail and refusal name. If several limits refuse, one is named; another may remain.
+	DecidedBy *DecidedBy `json:"decided_by,omitempty"`
+
 	// Detail A rule id
 	Detail *string `json:"detail,omitempty"`
 
@@ -8889,11 +8910,14 @@ type TeamSettings struct {
 	// InviteTtlDefault The invite lifetime when the workspace sets none, in seconds (7 days).
 	InviteTtlDefault *int `json:"invite_ttl_default,omitempty"`
 
-	// TwoPerson Widening changes need a second owner or admin; on by default once the workspace has two admins.
+	// TwoPerson Widening changes need a second owner or admin. Off until somebody turns it on.
 	TwoPerson *TeamSettingsTwoPerson `json:"two_person,omitempty"`
+
+	// TwoPersonUndecided True while the workspace has two owners or admins and nobody has chosen whether two_person holds: it is off, and the admin asks. Setting two_person, to either value, answers it.
+	TwoPersonUndecided *bool `json:"two_person_undecided,omitempty"`
 }
 
-// TeamSettingsTwoPerson Widening changes need a second owner or admin; on by default once the workspace has two admins.
+// TeamSettingsTwoPerson Widening changes need a second owner or admin. Off until somebody turns it on.
 type TeamSettingsTwoPerson string
 
 // TeamUser defines model for TeamUser.
@@ -9089,7 +9113,7 @@ type Watch struct {
 	// Owner The owner principal.
 	Owner string `json:"owner"`
 
-	// PausedReason Why it is paused (a code, never values).
+	// PausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
 	PausedReason *WatchPausedReason `json:"paused_reason,omitempty"`
 
 	// SourceReason The broker's code for a degraded or failing source (retry_after, unauthorized, …); never content.
@@ -9099,7 +9123,7 @@ type Watch struct {
 	Subscription string             `json:"subscription"`
 }
 
-// WatchPausedReason Why it is paused (a code, never values).
+// WatchPausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
 type WatchPausedReason string
 
 // WatchSourceStatus defines model for Watch.SourceStatus.

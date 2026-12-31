@@ -553,6 +553,10 @@ func TestClientLeavesDuringARenewal(t *testing.T) {
 					t.Errorf("%s was asked for after the client left", r.URL.Path)
 					return
 				}
+				// The headers come before the body with the token, and a client that leaves in between has sent none.
+				if err := r.ParseForm(); err != nil || r.PostForm.Get("refresh_token") != "rt-old" {
+					t.Errorf("no token in the request: %v", err)
+				}
 				close(renewing)
 				<-left
 				time.Sleep(100 * time.Millisecond) // the shim has read that it was left

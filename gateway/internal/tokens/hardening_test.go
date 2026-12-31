@@ -45,8 +45,13 @@ func TestIPAllowEnforced(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"192.168.1.1", "11.0.0.1", "2001:db9::1", ""} {
-		if err := at(bad); code(err) != problem.PolicyDenied {
+		err := at(bad)
+		if code(err) != problem.PolicyDenied {
 			t.Errorf("%q: %v", bad, err)
+		}
+		// Told as the token's own limit: the workspace's admin would look for a rule in vain.
+		if layer(err) != kelso.LayerAuthorization {
+			t.Errorf("%q: %+v doesn't name the token's limits", bad, err)
 		}
 	}
 	// Without ip_allow the address doesn't matter, even when unknown.

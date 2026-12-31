@@ -274,7 +274,7 @@ func (c *runCtx) signFile(gid []byte, slot string, rh []byte, xfer string, maxb,
 	}
 	signed, err := grant.Sign(c, c.signer, g)
 	if err != nil {
-		return nil, kelso.Wrap(problem.Internal, err, "sign grant")
+		return nil, notSigned(err)
 	}
 	c.openGrant(1)
 	return signed, nil

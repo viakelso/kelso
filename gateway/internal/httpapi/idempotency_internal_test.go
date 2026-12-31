@@ -84,3 +84,22 @@ func TestReplayKeepsReachedService(t *testing.T) {
 		t.Errorf("a problem of no call claims %s", *p.ReachedService)
 	}
 }
+
+// A replay names the place that decided, without the rule, as its detail doesn't repeat it. A first answer that kept the
+// rule from the caller had no place, and its replay doesn't make one up.
+func TestReplayKeepsTheLayer(t *testing.T) {
+	for _, c := range []struct {
+		first kelso.Error
+		want  bool
+	}{
+		{kelso.Error{Code: problem.PolicyDenied, Approval: "apr_1", Rule: "r1", Detail: "r1", Layer: kelso.LayerAuthorization}, true},
+		{kelso.Error{Code: problem.PolicyDenied, Approval: "apr_1", Rule: "r1", Layer: kelso.LayerAuthorization}, false},
+	} {
+		o, _ := outcomeOf(nil, &c.first)
+		_, err := (&Server{}).replay(context.Background(), core.Principal{}, o)
+		by := problemOf(err).DecidedBy
+		if (by != nil) != c.want || by != nil && (by.Layer != "authorization" || by.Rule != nil) {
+			t.Errorf("%+v: replayed %+v", c.first, by)
+		}
+	}
+}

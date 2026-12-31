@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -216,5 +217,79 @@ func TestSetDefaultProfile(t *testing.T) {
 	}
 	if src := SetDefaultProfile(nil, "home"); !strings.Contains(string(src), `default_profile = "home"`) {
 		t.Fatalf("empty: %q", src)
+	}
+}
+
+// Which entries wait for a person after a removal: those that would by themselves give a login they didn't before, those
+// with nothing left, and those that waited already.
+func TestRemoveProfileNotesAChild(t *testing.T) {
+	const profiles = `[profile.acme]
+gateway = "https://a.example"
+
+[profile.home]
+gateway = "https://h.example"
+
+[profile.acme-ro]
+kind = "child"
+parent = "acme"
+
+[profile.acme-rw]
+kind = "child"
+parent = "acme"
+
+`
+	for name, tc := range map[string]struct {
+		entry, remove string
+		left, removed []string // nil left: the entry is gone
+	}{
+		"child, parent left":    {`profiles = ["acme", "acme-ro"]`, "acme-ro", []string{"acme"}, []string{"acme-ro"}},
+		"child, another login":  {`profiles = ["home", "acme-ro"]`, "acme-ro", []string{"home"}, []string{"acme-ro"}},
+		"child alone":           {`profiles = ["acme-ro"]`, "acme-ro", []string{}, []string{"acme-ro"}},
+		"child, a child left":   {`profiles = ["acme-rw", "acme-ro"]`, "acme-ro", []string{"acme-rw"}, nil},
+		"parent, a child left":  {`profiles = ["acme", "acme-ro", "acme-rw"]`, "acme-ro", []string{"acme", "acme-rw"}, nil},
+		"login was served":      {"profiles = [\"home\", \"acme-ro\"]\ndefault = \"home\"", "acme-ro", []string{"home"}, nil},
+		"login was the default": {"profiles = [\"acme\", \"acme-ro\"]\ndefault = \"acme\"", "acme-ro", []string{"acme"}, []string{"acme-ro"}},
+		"child was the default": {"profiles = [\"home\", \"acme-ro\"]\ndefault = \"acme-ro\"", "acme-ro", []string{"home"}, []string{"acme-ro"}},
+		"login, a login left":   {`profiles = ["acme", "home"]`, "home", []string{"acme"}, nil},
+		"login alone":           {`profiles = ["home"]`, "home", nil, nil},
+		"login, waits already":  {"profiles = [\"home\"]\nremoved = [\"acme-ro\"]", "home", []string{}, []string{"acme-ro", "home"}},
+		"second child, waiting": {"profiles = [\"acme-rw\"]\nremoved = [\"acme-ro\"]", "acme-rw", []string{}, []string{"acme-ro", "acme-rw"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			c, err := FromBytes("config.toml", []byte(profiles+"[[folder]]\npath = \"~/x\"\n"+tc.entry+"\n"), home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src, err := RemoveProfile(c.Src, c.File, tc.remove)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err = FromBytes("config.toml", src, home)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, src)
+			}
+			if tc.left == nil {
+				if len(c.File.Folder) != 0 {
+					t.Fatalf("%s", src)
+				}
+				return
+			}
+			if len(c.File.Folder) != 1 || !slices.Equal(c.File.Folder[0].Profiles, tc.left) || !slices.Equal(c.File.Folder[0].Removed, tc.removed) {
+				t.Fatalf("%s", src)
+			}
+		})
+	}
+	if _, err := FromBytes("config.toml", []byte("[[folder]]\npath = \"~/x\"\nprofiles = []\n"), t.TempDir()); err == nil {
+		t.Error("an entry without profiles that waits for nobody is accepted")
+	}
+}
+
+// An entry rewritten as a whole goes on waiting.
+func TestRenderFolderKeepsTheWait(t *testing.T) {
+	src := RenderFolder(&Folder{Path: "~/x", Profiles: []string{"acme"}, Removed: []string{"acme-ro"}})
+	c, err := FromBytes("config.toml", []byte("[profile.acme]\ngateway = \"https://a.example\"\n\n"+src+"\n"), t.TempDir())
+	if err != nil || !slices.Equal(c.File.Folder[0].Removed, []string{"acme-ro"}) {
+		t.Fatalf("%v\n%s", err, src)
 	}
 }

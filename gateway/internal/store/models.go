@@ -1323,6 +1323,7 @@ type Watch struct {
 	Principal        json.RawMessage
 	PolicyVersion    []byte
 	MaxLatencyS      int32
+	ManagedEpoch     int64
 }
 
 type WatchBatch struct {
@@ -1412,6 +1413,18 @@ type WorkspaceDirectory struct {
 	CreatedAt   time.Time
 }
 
+type WorkspaceFence struct {
+	WorkspaceID string
+	Generation  int64
+	State       string
+	ClosedAt    time.Time
+	RowsAfter   time.Time
+	LogAfter    time.Time
+	OutsideAt   *time.Time
+	OutsideBy   *string
+	SealedAt    *time.Time
+}
+
 type WorkspaceKey struct {
 	WorkspaceID       string
 	ID                string
@@ -1441,6 +1454,22 @@ type WorkspaceKeyMaterial struct {
 type WorkspaceManager struct {
 	WorkspaceID string
 	AppID       string
+}
+
+type WorkspaceRemoval struct {
+	WorkspaceID            string
+	Generation             int64
+	State                  string
+	AskedBy                string
+	ClosedAt               time.Time
+	RowsAfter              time.Time
+	LogAfter               time.Time
+	CredentialsDestroyedAt *time.Time
+	OutsideAt              *time.Time
+	SealedAt               *time.Time
+	KeysDestroyedAt        *time.Time
+	RowsRemovedAt          *time.Time
+	LogRemovedAt           *time.Time
 }
 
 type WriteMark struct {

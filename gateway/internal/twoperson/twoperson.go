@@ -1,7 +1,8 @@
 // Package twoperson is the two-person rule of a team workspace (14 Team mode).
 //
-// The setting team.two_person (workspaces.settings) is "on" or "off"; unset, it is on once the workspace has two
-// active owners or admins. While it is in effect:
+// The setting team.two_person (workspaces.settings) is "on" or "off"; unset, it is off: the rule holds only where
+// somebody chose it. Once the workspace has two active owners or admins and nobody has chosen, Settings.Undecided says so
+// and the admin asks. While it is on:
 //
 //   - a widening policy activation (a rollback to a wider version too) by one owner or admin is held as an approval
 //     of kelso.policy.activate@1 that another owner or admin decides (ActivationGate). The approval binds the
@@ -50,8 +51,8 @@ const (
 	Off = "off"
 )
 
-// MinAdmins is how many active owners or admins put an unset rule in effect ("on once a workspace has two admins"). It
-// is the rule's meaning, not a tunable: with one there is nobody else to ask.
+// MinAdmins is how many active owners or admins the rule needs to hold anything. It is the rule's meaning, not a
+// tunable: with one there is nobody else to ask.
 const MinAdmins = 2
 
 // Rule is the rule name a held change records (approvals.rules).
@@ -146,7 +147,7 @@ func RuleOps() []string { return append(OpNames(), core.OpSettingsConfirmations)
 type Settings struct {
 	// TwoPerson is the rule in effect: On or Off.
 	TwoPerson string
-	// Stored is the stored value, empty when unset (then in effect from MinAdmins owners or admins).
+	// Stored is the stored value, empty when nobody has chosen (then the rule is off).
 	Stored string
 	// Admins counts the active owners and admins.
 	Admins int
@@ -162,19 +163,18 @@ const MinInviteTTL = time.Minute
 // Holding reports whether the rule holds a widening now: in effect and with a second person to ask.
 func (t Settings) Holding() bool { return t.TwoPerson == On && t.Admins >= MinAdmins }
 
+// Undecided reports whether the rule could hold something and nobody has chosen whether it does.
+func (t Settings) Undecided() bool { return t.Stored == "" && t.Admins >= MinAdmins }
+
 func settingsOf(row store.TeamSettingsGetRow) Settings {
 	t := Settings{Stored: row.TwoPerson, Admins: int(row.Admins), InviteTTL: team.DefaultInviteTTL}
 	if row.InviteTtlS != nil {
 		t.InviteTTLStored = time.Duration(*row.InviteTtlS) * time.Second
 		t.InviteTTL = t.InviteTTLStored
 	}
-	switch {
-	case row.TwoPerson == On || row.TwoPerson == Off:
-		t.TwoPerson = row.TwoPerson
-	case t.Admins >= MinAdmins:
+	t.TwoPerson = Off
+	if row.TwoPerson == On {
 		t.TwoPerson = On
-	default:
-		t.TwoPerson = Off
 	}
 	return t
 }

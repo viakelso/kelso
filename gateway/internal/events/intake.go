@@ -72,7 +72,7 @@ type Screener interface {
 		opts pipeline.ScreenOpts) (pipeline.Screened, error)
 }
 
-// IntakeConfig wires Intake. Tx, Kinds, Catalog, Screen and Audit are required. Without Sink no batch can be
+// IntakeConfig wires Intake. Tx, Kinds, Catalog, Screen, Audit and InUse are required. Without Sink no batch can be
 // queued, so batches are refused without an ack (the broker keeps its cursor and re-sends).
 type IntakeConfig struct {
 	Tx      TxFunc
@@ -85,6 +85,8 @@ type IntakeConfig struct {
 	Audit    core.AuditLog
 	Clock    core.Clock
 	Log      *slog.Logger
+	// InUse says whether a batch may be queued, and for which watches.
+	InUse core.InUse
 
 	// Writes (optional) finds kelso's own writes for actor.via and sweeps them with the batch records; *attribution.Log
 	// implements it. Without it no event carries actor.via.
@@ -106,8 +108,8 @@ var _ core.WatchIntake = (*Intake)(nil)
 
 // NewIntake returns the intake.
 func NewIntake(cfg IntakeConfig) (*Intake, error) {
-	if cfg.Tx == nil || cfg.Kinds == nil || cfg.Catalog == nil || cfg.Screen == nil || cfg.Audit == nil {
-		return nil, errors.New("events: Intake needs Tx, Kinds, Catalog, Screen and Audit")
+	if cfg.Tx == nil || cfg.Kinds == nil || cfg.Catalog == nil || cfg.Screen == nil || cfg.Audit == nil || cfg.InUse == nil {
+		return nil, errors.New("events: Intake needs Tx, Kinds, Catalog, Screen, Audit and InUse")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
@@ -204,8 +206,9 @@ func trim(s string, n int) string {
 
 // held is a source with what the intake checks it against.
 type held struct {
-	src  store.Source
-	conn store.WatchConnectionRow
+	src   store.Source
+	conn  store.WatchConnectionRow
+	stops int64 // of the workspace when the batch came (admission)
 }
 
 // holder loads a source and checks that brk holds it: the broker that accepted it, or, before any broker did, the
@@ -285,6 +288,12 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 	if err != nil {
 		return in.reject(ctx, wsp, brk, b, RejectMalformed)
 	}
+	// In a workspace that may not be used the batch is taken from the broker and queued for nobody; without an answer the
+	// broker keeps it and sends it again.
+	began, err := in.admits(ctx, wsp)
+	if err != nil {
+		return nil, err
+	}
 	var h held
 	var known []store.WatchBatch
 	var subs []*subscriber
@@ -296,6 +305,7 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 			foreign = err == nil
 			return err
 		}
+		h.stops = began.stops
 		if known, err = q.WatchBatchGet(ctx, string(wsp), h.src.ID, epoch, seq); err != nil {
 			return err
 		}
@@ -303,6 +313,7 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 		if err != nil {
 			return err
 		}
+		ws = began.fed(ws)
 		rows, err := q.WatchSubscriptionOwners(ctx, string(wsp), subscriptionsOf(ws))
 		if err != nil {
 			return err
@@ -362,6 +373,15 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 	if err != nil {
 		return nil, err
 	}
+	// Screening takes time, and a stop holds from the next check on. What was screened before one isn't delivered after it, also
+	// when the same watch was resumed meanwhile: that began new work. Its subscription is told of a gap.
+	admits, err := in.admits(ctx, wsp)
+	if err != nil {
+		return nil, err
+	}
+	if admits != began {
+		subs, gap = nil, true
+	}
 	err = in.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		// The same batch may have been accepted since the first look, by another call or another gateway.
 		if err := q.WatchBatchLock(ctx, h.src.ID, string(wsp)); err != nil {
@@ -385,7 +405,7 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 		if err != nil {
 			return err
 		}
-		cur := in.subscribers(ctx, ws, locked)
+		cur := in.subscribers(ctx, admits.fed(ws), locked)
 		live := map[core.SubscriptionID]bool{}
 		for _, s := range cur {
 			live[s.sub] = true
@@ -509,6 +529,23 @@ func gapSubscriptions(cur []*subscriber, locked []store.WatchSubscriptionsLockRo
 	return out
 }
 
+// admission is the live check's answer for a batch: whether the workspace may be used, and the number of its stops.
+type admission struct {
+	stops int64
+	may   bool
+}
+
+func (in *Intake) admits(ctx context.Context, wsp core.WorkspaceID) (admission, error) {
+	stops, may, err := in.cfg.InUse.Now(ctx, wsp)
+	return admission{stops, may}, err
+}
+
+// fed picks the watches that may get events: those made or resumed since the last stop, and none while the workspace may not
+// be used.
+func (a admission) fed(ws []store.Watch) []store.Watch {
+	return slices.DeleteFunc(ws, func(w store.Watch) bool { return !a.may || w.ManagedEpoch != a.stops })
+}
+
 // subscribers returns the subscriptions among rows that a source's active watches ws feed, with their owners.
 func (in *Intake) subscribers(ctx context.Context, ws []store.Watch, rows []store.WatchSubscriptionsLockRow) []*subscriber {
 	of := map[string]store.WatchSubscriptionsLockRow{}
@@ -575,7 +612,7 @@ func (in *Intake) screen(ctx context.Context, wsp core.WorkspaceID, h held, k *K
 	con := core.ConnectionID(h.src.ConnectionID)
 	// The content filter's author permission lookups (10 Source trust) run for the source, not for a subscriber:
 	// the answer is the same for every subscriber, so sharing a screening between them (profile) stays sound.
-	src := core.IntakeSource{ID: core.SourceID(h.src.ID), Root: core.UserID(h.src.RootPrincipalID)}
+	src := core.IntakeSource{ID: core.SourceID(h.src.ID), Root: core.UserID(h.src.RootPrincipalID), ManagedEpoch: h.stops}
 	if h.src.BrokerID != nil {
 		src.Broker = core.BrokerID(*h.src.BrokerID)
 	}

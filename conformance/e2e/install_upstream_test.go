@@ -189,8 +189,7 @@ func (in *binaryInstall) startGateway() {
 	w.gateway = w.start("kelso-gateway (installed unit)", w.baseEnv(in.dir), nil, "sh", "-c", gwRun)
 }
 
-// joinBroker approves the broker the installer joins (the SAS compared in the admin page) and runs it as its unit
-// says.
+// joinBroker waits until the installer has approved the broker it joins and runs that broker as its unit says.
 func (in *binaryInstall) joinBroker(b *browser) *brokerHost {
 	w := in.w
 	w.t.Helper()
@@ -202,7 +201,7 @@ func (in *binaryInstall) joinBroker(b *browser) *brokerHost {
 	}
 	tok := joinToken{ID: jc[1], GatewayIdentity: base64.RawURLEncoding.EncodeToString(gid)}
 	h := &brokerHost{w: w, dir: filepath.Join(in.dir, "broker")}
-	w.approveJoin(b, h, tok, in.inst)
+	w.installerApproves(b, h, tok, in.inst)
 	in.wait(`(fake systemctl: restart kelso-broker)`, 30*time.Second)
 	_, brRun := unitService(w.t, filepath.Join(in.units, "kelso-broker.service"))
 	h.run = w.start("kelso-broker (installed unit)", h.env(), nil, "sh", "-c", brRun)
@@ -246,7 +245,7 @@ func (in *binaryInstall) githubAtHost(b *browser) string {
 // provider (the fake), no passkey anywhere. The installer shows the URLs to register at the provider and the hosts
 // it pinned from the discovery document, asks to confirm them, sets the confirmation method with the floor passkey
 // off and the amr requirement given, and prints the invite commands asked for. The owner then links their identity
-// with the enrol code, signs in, approves the broker and a held write and activates a widening policy, each by a
+// with the enrol code, signs in, approves a held write and activates a widening policy, each by a
 // fresh sign-in at the provider, and an auditor verifies the decision offline from an audit export.
 func TestInstallUpstreamMode(t *testing.T) {
 	t.Parallel()

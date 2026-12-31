@@ -440,8 +440,8 @@ func (c *Catalog) RawConnection(ctx context.Context, p core.Principal, con strin
 		return core.ConnectionRef{}, kelso.New(problem.NotFound, "op")
 	}
 	if grantOp != manifest.ToolOp && slices.Contains(c.rawOff, conn.Ref.Connector) {
-		return core.ConnectionRef{}, kelso.New(problem.PolicyDenied, "this gateway's operator switched raw requests off for "+
-			conn.Ref.Connector+"; its typed ops work")
+		return core.ConnectionRef{}, &kelso.Error{Code: problem.PolicyDenied, Layer: kelso.LayerOperator,
+			Detail: "this gateway's operator switched raw requests off for " + conn.Ref.Connector + "; its typed ops work"}
 	}
 	asPerson := grantOp == manifest.ToolOp && entry.manifest.MCPAsPerson()
 	if asPerson {

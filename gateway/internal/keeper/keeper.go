@@ -75,8 +75,11 @@ type Items interface {
 	// End marks these connections as ending and their items as ones to end: Due no longer returns them. One a renewal may
 	// have in its hands, whose claim ends by lease, keeps that claim.
 	End(ctx context.Context, wsp core.WorkspaceID, cons []core.ConnectionID, now, lease time.Time) error
-	// EndWaits starts the time to end a connection's items anew: its broker is away.
+	// EndWaits starts the time to end a connection's items anew: its broker is away, or the workspace may not be used.
 	EndWaits(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID, now time.Time) error
+	// EndRefused is EndWaits for a refusal of the live check that it met: the item also gets the code and its next try, in the
+	// same write, so that the refusal is never counted as a try.
+	EndRefused(ctx context.Context, wsp core.WorkspaceID, it store.KeptItem, code string, now, next time.Time) error
 	// Ending are the connections that end and still have items: to end, marked or not, or given up and to be told of.
 	Ending(ctx context.Context, wsp core.WorkspaceID) ([]core.ConnectionID, error)
 	// Owed are the connections at these brokers that the gateway stopped by before and whose brokers haven't confirmed it,
@@ -129,7 +132,11 @@ type Config struct {
 	Clock    core.Clock   // default: the system clock
 	Log      *slog.Logger // optional
 	Batch    int          // items a pass takes at most; 0: DefaultBatch
-	MayUse   core.MayUse  // whether the services may be asked and people told; brokers are told of stops whatever it says
+	// InUse says whether the services may be asked and people told, and the number of stops the deletions begin under. Brokers
+	// are told of stops whatever it says.
+	InUse core.InUse
+	// MayKeep says whether items are renewed. It holds longer than InUse: a draft that is no longer moved on posts by itself.
+	MayKeep core.MayUse
 	// Reachable, optional, says whether the broker holding a connection is there to end its items.
 	Reachable func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) Reach
 	// Audit, optional, appends an entry (EventEnded) in q's transaction.
@@ -151,8 +158,8 @@ type Keeper struct {
 
 // New checks cfg and returns a Keeper.
 func New(cfg Config) (*Keeper, error) {
-	if cfg.Items == nil || cfg.Renewer == nil || cfg.Lineage == nil || cfg.MayUse == nil {
-		return nil, errors.New("keeper: Items, Renewer, Lineage and MayUse are required")
+	if cfg.Items == nil || cfg.Renewer == nil || cfg.Lineage == nil || cfg.InUse == nil || cfg.MayKeep == nil {
+		return nil, errors.New("keeper: Items, Renewer, Lineage, InUse and MayKeep are required")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
@@ -171,7 +178,11 @@ func (k *Keeper) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	if err := k.sweepEndings(ctx, wsp); err != nil {
 		return 0, err
 	}
-	if may, err := k.cfg.MayUse.Allows(ctx, wsp); !may {
+	if keep, err := k.cfg.MayKeep.Allows(ctx, wsp); !keep {
+		return 0, err
+	}
+	_, inUse, err := k.cfg.InUse.Now(ctx, wsp)
+	if err != nil {
 		return 0, err
 	}
 	due, err := k.cfg.Items.Due(ctx, wsp, k.cfg.Clock.Now(), int32(k.cfg.Batch)) //nolint:gosec // G115: a small batch
@@ -190,24 +201,35 @@ func (k *Keeper) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 		if !ok {
 			continue
 		}
-		if k.renew(ctx, wsp, it) {
+		if k.renew(ctx, wsp, it, inUse) {
 			renewed++
 		}
 	}
 	return renewed, nil
 }
 
-// renew runs one renewal and records its outcome; true when it renewed the item.
-func (k *Keeper) renew(ctx context.Context, wsp core.WorkspaceID, it store.KeptItem) bool {
+// renew runs one renewal and records its outcome; true when it renewed the item. In a workspace that isn't in use nobody is
+// told of a failure or a release, and nobody there could act on it: the host's log says when the item acts.
+func (k *Keeper) renew(ctx context.Context, wsp core.WorkspaceID, it store.KeptItem, inUse bool) bool {
 	rn := pipeline.Renewal{Principal: k.principal(ctx, wsp, it), Connection: core.ConnectionID(it.ConnectionID),
 		Op: it.Op, Item: it.Item, Input: it.Input, Chain: it.Chain, Family: it.FamilyID}
 	rctx, cancel := context.WithTimeout(ctx, renewWithin)
 	res, err := k.cfg.Renewer.Renew(rctx, rn)
 	cancel()
+	actsAt := "unknown"
+	if it.ActsAt != nil {
+		actsAt = it.ActsAt.UTC().Format(time.RFC3339)
+	}
 	switch {
 	case err == nil && res.Released != "":
 		// The service says it is no longer kelso's to keep (a draft rescheduled to post sooner): the pipeline
 		// dropped it; its owner is told once, as it now ends by itself at its own time.
+		if !inUse {
+			// acts_at is what kelso recorded: it was moved to an earlier time.
+			k.cfg.Log.Warn("keeper: kept item released, and nobody was told", "workspace", string(wsp), "in_use", inUse,
+				"connection", it.ConnectionID, "op", it.Op, "item", it.Item, "acts_at", actsAt)
+			return false
+		}
 		k.cfg.Log.Info("keeper: kept item released", "connection", it.ConnectionID, "op", it.Op, "item", it.Item)
 		k.notify(ctx, wsp, it, core.KeepNotice{Connection: core.ConnectionID(it.ConnectionID), Op: it.Op, Item: it.Item,
 			Since: it.RenewAt, Released: true})
@@ -226,13 +248,17 @@ func (k *Keeper) renew(ctx context.Context, wsp core.WorkspaceID, it store.KeptI
 	code := string(kelso.CodeOf(err))
 	wait := backoff(int(it.Attempts))
 	var notified *time.Time
-	if k.cfg.Notifier != nil && (it.NotifiedAt == nil || !now.Before(it.NotifiedAt.Add(notifyEvery))) {
+	if inUse && k.cfg.Notifier != nil && (it.NotifiedAt == nil || !now.Before(it.NotifiedAt.Add(notifyEvery))) {
 		notified = &now
 		k.notify(ctx, wsp, it, core.KeepNotice{Connection: core.ConnectionID(it.ConnectionID), Op: it.Op, Item: it.Item,
 			Since: it.RenewAt, Code: code, Attempts: int(it.Attempts) + 1})
 	}
-	k.cfg.Log.Warn("keeper: renewal failed; retrying", "connection", it.ConnectionID, "op", it.Op, "item", it.Item,
-		"code", code, "attempts", it.Attempts+1, "next", now.Add(wait))
+	level := slog.LevelWarn
+	if !inUse {
+		level = slog.LevelError
+	}
+	k.cfg.Log.Log(ctx, level, "keeper: renewal failed; retrying", "workspace", string(wsp), "in_use", inUse, "connection", it.ConnectionID,
+		"op", it.Op, "item", it.Item, "code", code, "attempts", it.Attempts+1, "next", now.Add(wait), "acts_at", actsAt)
 	if ferr := k.cfg.Items.Failed(ctx, wsp, it, code, now.Add(wait), notified); ferr != nil {
 		k.cfg.Log.Error("keeper: recording a failed renewal", "item", it.Item, "err", ferr.Error())
 	}
@@ -444,6 +470,14 @@ func (s Store) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Connec
 // EndWaits implements Items.
 func (s Store) EndWaits(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID, now time.Time) error {
 	return s.Tx(ctx, wsp, func(q *store.Queries) error { return q.KeptEndWaits(ctx, now, string(wsp), string(con)) })
+}
+
+// EndRefused implements Items.
+func (s Store) EndRefused(ctx context.Context, wsp core.WorkspaceID, it store.KeptItem, code string, now, next time.Time) error {
+	return s.Tx(ctx, wsp, func(q *store.Queries) error {
+		return q.KeptEndRefused(ctx, store.KeptEndRefusedParams{Now: now, Op: it.Op, Item: it.Item, Code: code, NextTry: next,
+			WorkspaceID: string(wsp), ConnectionID: it.ConnectionID})
+	})
 }
 
 // Ending implements Items.

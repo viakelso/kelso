@@ -248,10 +248,7 @@ func (t *Tx) retireUpTo(con, slot string, upTo uint64) (orderSeen, error) {
 			return orderNew, err
 		}
 	}
-	row, stored, err := t.credRow(con, slot)
-	if err != nil {
-		return orderNew, err
-	}
+	stored := t.tx.Bucket(bucketCreds).Get(credKey(con, slot)) != nil
 	rec, known, err := t.Record(con)
 	if err != nil {
 		return orderNew, err
@@ -274,7 +271,8 @@ func (t *Tx) retireUpTo(con, slot string, upTo uint64) (orderSeen, error) {
 	if err := t.putSlotRow(r); err != nil {
 		return orderNew, err
 	}
-	if !stored || row.Gen > upTo {
+	// The slot's row says which sign-in it is: the credential's own may be damaged, and goes then too.
+	if !stored || r.Newest > upTo {
 		return orderNew, nil
 	}
 	t.goes(con)
@@ -320,7 +318,11 @@ func (s *Store) ReplaceKey(ctx context.Context, order uint64) error {
 		return ErrHeld
 	}
 	if s.enrolment != nil && s.keyChangeOpen(order) {
-		if err := s.checkKeys(ctx, 0); err != nil {
+		err := s.view((*Tx).check)
+		if err == nil {
+			err = s.checkKeys(ctx, 0)
+		}
+		if err != nil {
 			return s.holdIf(err)
 		}
 	}

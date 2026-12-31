@@ -234,6 +234,33 @@ func TestRemoteMCPWriteUnknownOutcome(t *testing.T) {
 	expectStatus(t, res, brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalUpstreamError)
 }
 
+// A tool call that writes and was answered with a 401 is an unknown outcome whether the sign-in can't be renewed or the
+// request can't go out again: a server may have run the tool before it said so. One that never went out has failed.
+func TestRemoteMCPWriteAnswered401(t *testing.T) {
+	for name, tc := range map[string]struct {
+		resp *verify.Response
+		err  error
+		want brokerv1.ExecResult_Status
+	}{
+		"not renewed":    {&verify.Response{Status: http.StatusUnauthorized}, nil, brokerv1.ExecResult_UNKNOWN_OUTCOME},
+		"not sent again": {nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Repeated: true}, brokerv1.ExecResult_UNKNOWN_OUTCOME},
+		"never sent":     {nil, &verify.OutboundError{Code: grant.RefusalUpstreamError}, brokerv1.ExecResult_FAILED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newMCPWorld(t, nil)
+			next := w.out.answer
+			w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+				if c.Write {
+					return tc.resp, tc.err
+				}
+				return next(c, secret)
+			}
+			res := w.exec(w.cons["allow"], fakes.MCPToolWrite, manifest.KindWrite, w.toolHash(fakes.MCPToolWrite), `{"title":"x"}`)
+			expectStatus(t, res, tc.want, grant.RefusalUpstreamError)
+		})
+	}
+}
+
 // TestPinnedReadsTheHashedName: the tool is found by the exact "name" member the hash covers; a definition naming
 // another tool in a member the hash leaves out (another spelling of name) can't stand in for the pinned one.
 func TestPinnedReadsTheHashedName(t *testing.T) {

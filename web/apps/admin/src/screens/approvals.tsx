@@ -4,7 +4,7 @@
 // session, hidden characters); a request can be denied there with a reason, and approved on its own page, where the
 // passkey signs the statement the page decoded and checked itself. The waiting requests are grouped by account,
 // service and action (30 Approving in bulk): a group, any selection or "approve all" is reviewed request by request
-// and approved with one touch, at most 100 at a time; requests the gateway keeps to one touch each (single_reason)
+// and approved with one touch, at most 20 at a time; requests the gateway keeps to one touch each (single_reason)
 // are listed one by one. The list refreshes in the background without moving: new requests wait behind "Show new", and the
 // history tab filters decided requests by status, connection, op, requester and day.
 

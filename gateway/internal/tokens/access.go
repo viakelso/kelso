@@ -494,7 +494,7 @@ func (s *Service) VerifyAccess(ctx context.Context, req core.AccessRequest) (cor
 		p.Scopes = intersectScopes(p.Scopes, strings.Fields(c.Scope))
 		// ip_allow: an unknown address never passes a restricted family.
 		if len(p.Constraints.IPAllow) > 0 && (!req.ClientAddr.IsValid() || !IPAllowed(p.Constraints, req.ClientAddr)) {
-			return kelso.New(problem.PolicyDenied, "client address outside ip_allow")
+			return outsideAuthorization("client address outside ip_allow")
 		}
 		if refused != nil {
 			return refused
@@ -628,16 +628,16 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 		}
 		p.ManagedEpoch, p.ManagedNarrowings = st.Epoch, st.Narrowings
 		if !ConnectionAllowed(p.Constraints, d.Connection.ID, d.Connection.Label) {
-			return kelso.New(problem.PolicyDenied, "constraints: connection")
+			return outsideAuthorization("constraints: connection")
 		}
 		switch {
 		case d.Tier == core.TierHTTP || d.Tier == core.TierGraphQL:
 			// A raw request is the tier's grant op to a token's constraints (catalog.RawConnection), whatever class it has.
 			if !OpAllowed(p.Constraints, string(d.Tier)+".raw", 0) {
-				return kelso.New(problem.PolicyDenied, "constraints: op")
+				return outsideAuthorization("constraints: op")
 			}
 		case d.Op != nil && !OpAllowed(p.Constraints, d.Op.ID, d.Op.Version):
-			return kelso.New(problem.PolicyDenied, "constraints: op")
+			return outsideAuthorization("constraints: op")
 		}
 		// The family may have been narrowed since the request: its scopes must still cover the action.
 		if sc := scopeFor(d); sc != "" && !slices.Contains(p.Scopes, sc) {
@@ -761,4 +761,9 @@ func (s *Service) NarrowFamily(ctx context.Context, wsp core.WorkspaceID, family
 		return s.appendAudit(ctx, q, wsp, "token.family_narrowed", map[string]any{"family": f.ID, "scopes": scopes})
 	})
 	return asKelso(err)
+}
+
+// outsideAuthorization is the refusal of what the token's own limits leave out.
+func outsideAuthorization(detail string) *kelso.Error {
+	return &kelso.Error{Code: problem.PolicyDenied, Detail: detail, Layer: kelso.LayerAuthorization}
 }

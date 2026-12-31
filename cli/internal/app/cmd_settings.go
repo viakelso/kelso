@@ -159,6 +159,10 @@ func runTeamSettingsShow(ctx context.Context, inv *invocation) error {
 	if err := check(r, err, http.StatusOK); err != nil {
 		return err
 	}
+	if u := r.JSON200.TwoPersonUndecided; u != nil && *u {
+		inv.note("The workspace has more than one owner or admin, and nobody has chosen whether a change that gives more " +
+			"power needs a second one: kelso settings team set --two-person on, or off")
+	}
 	return inv.print(r.JSON200, teamSettingsColumns)
 }
 

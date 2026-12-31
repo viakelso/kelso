@@ -194,6 +194,20 @@ func (d DecisionEvidence) Encode() ([]byte, error) {
 	return dcbor.Marshal(items)
 }
 
+// Statement returns the exact statement or batch bytes the decision's first evidence confirms. Whoever relies on it
+// for a set of two checks that the other evidence confirms the same bytes.
+func (d DecisionEvidence) Statement() []byte {
+	switch {
+	case len(d) == 0:
+		return nil
+	case d[0].WebAuthn != nil:
+		return d[0].WebAuthn.ST
+	case d[0].Upstream != nil:
+		return d[0].Upstream.ST
+	}
+	return nil
+}
+
 // DecodeDecisionEvidence strictly decodes a decision's evidence set: the single WebAuthn evidence map, or an array
 // of one upstream evidence or of an upstream and a WebAuthn evidence in that order. Only the encoding Encode produces
 // is accepted: an array of a lone WebAuthn evidence, or the two kinds in the other order, is refused, so one set

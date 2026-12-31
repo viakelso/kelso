@@ -45,7 +45,6 @@ func (w *world) count(table string) int {
 func TestOpeningAsks(t *testing.T) {
 	w := testWorld(t)
 	key := w.enrol()
-	w.rules(`{version: 1, connections: {}, permissions: {shortcut: full-access}}`)
 	con := w.profile("shop")
 	p := w.agent(w.owner.ID)
 	r := request("shop")
@@ -90,6 +89,28 @@ func TestOpeningAsks(t *testing.T) {
 		t.Errorf("the work session's taint is %q, %v", got, err)
 	}
 	w.noCanary()
+}
+
+// With full access nobody is asked, unless somebody chose that for the profile.
+func TestFullAccessOpens(t *testing.T) {
+	w := testWorld(t)
+	w.rules(`{version: 1, connections: {bank: {}}, permissions: {shortcut: full-access, services: {bank: {ops: {kelso.browser.open: {permission: ask, categories: [high_risk]}}}}}}`)
+	con := w.profile("shop")
+	w.profile("bank")
+	p := w.agent(w.owner.ID)
+	o, err := w.s().Request(w.ctx, p, request("shop"))
+	if err != nil || o.Approval != nil {
+		t.Fatalf("%+v, %v", o, err)
+	}
+	if got := w.wanted(con); deref(got.SessionID) != o.Session {
+		t.Errorf("wanted: %+v", got)
+	}
+	if got, err := w.taint.Current(w.ctx, w.wsp, p.Session); err != nil || got != core.TaintBase {
+		t.Errorf("the work session's taint is %q, %v", got, err)
+	}
+	if o, err := w.s().Request(w.ctx, w.agent(w.owner.ID), request("bank")); err != nil || o.Approval == nil {
+		t.Errorf("the profile that asks: %+v, %v", o, err)
+	}
 }
 
 // noCanary checks that nothing of an address got into the logs or the audit log.

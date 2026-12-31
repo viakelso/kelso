@@ -123,11 +123,13 @@ chain: an agent of a member sees what the member sees, narrowed by its own const
   broker-verified approvals, brokers enforce the same number for evidence. Any deny ends the approval.
 - No self-approval by default. A member's agents' requests on a shared connection go to approvers, not the member.
   A member's agents' requests on their personal connection go to the member, since they are the owner.
-- **Two-person rule for policy changes** (setting `team.two_person`, on by default once the workspace has two
-  admins): a widening policy version needs a second admin's approval, in the workspace's confirmation method, before
+- **Two-person rule for policy changes** (setting `team.two_person`, off until somebody turns it on): while it is
+  on and the workspace has two owners or admins, a widening policy version needs a second admin's approval, in the workspace's confirmation method, before
   it becomes active. Turning the rule off is itself a widening, and so is raising an approval limit
   (`pending_approvals_per_principal`, `joiners_per_approval`, [08](08-approvals.md#state-machine) rule 4). A sole
-  admin isn't blocked.
+  admin isn't blocked. Once a second owner or admin joins, the Team page asks whether the rule should hold; until
+  somebody answers, each of them can widen alone, with their own confirmation and an audit entry. The rule doesn't
+  start by itself, or changes the first admin makes alone would be held from the day a second one joins.
 
 ### Members leaving
 

@@ -137,7 +137,9 @@ func TestAuthorPushFailsClosed(t *testing.T) {
 // source.
 func TestIntakeAuthorPush(t *testing.T) {
 	ctx := context.Background()
-	src := core.IntakeSource{ID: "src_1", Root: "usr_src", Broker: "brk_src"}
+	src := core.IntakeSource{ID: "src_1", Root: "usr_src", Broker: "brk_src", ManagedEpoch: 3}
+	refusing, signsFor = &refusal{after: 1000}, nil // only to see who a grant is signed for
+	t.Cleanup(func() { refusing = nil })
 	e := newReadEnv(t, readOpts{answerFn: permAnswer(200, "maintain"), authorize: func(string, int, json.RawMessage) error {
 		return errors.New("no person's policy decides an intake lookup")
 	}, ceiling: &brokerlocal.Ceiling{Access: brokerlocal.AccessRead, Ops: []string{"github.*"}, RootPrincipals: []string{"usr_src"}}})
@@ -147,6 +149,10 @@ func TestIntakeAuthorPush(t *testing.T) {
 	}
 	if a := e.authorizedReads(); len(a) != 0 {
 		t.Fatalf("policy asked: %v", a)
+	}
+	// It has no token, so the number of stops the batch began under is all that ties it to the time before a stop.
+	if len(signsFor) != 1 || signsFor[0].Workspace != "wsp_t" || signsFor[0].ManagedEpoch != 3 {
+		t.Fatalf("signed for %+v", signsFor)
 	}
 	s := e.sent(t)
 	if len(s) != 1 || s[0].url != permURL || s[0].g.Chain.Root != "usr_src" || s[0].g.Aud != "brk_src" ||

@@ -137,7 +137,8 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, ck
 		}
 		if r.Write {
 			var oe *OutboundError
-			writeSent = err == nil || !errors.As(err, &oe) || oe.Sent
+			// Any answer counts, a 401 too: nothing says that a server checks the sign-in before it runs the tool.
+			writeSent = err == nil || !errors.As(err, &oe) || oe.Sent || oe.Repeated
 		}
 		if resp != nil {
 			injected = append(injected, resp.Injected...)

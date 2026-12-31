@@ -80,18 +80,25 @@ type prepared struct {
 }
 
 // Markers that replace field values Append can't log as they are. Append is total for any valid workspace, kind and
-// event, so an action that already happened is never left unlogged because of what its fields hold.
+// event but those of uncut, so an action that already happened is never left unlogged because of what its fields hold.
 const (
 	// Unencodable replaces a field value that doesn't encode as JSON (a NaN, a channel, a failing MarshalJSON).
 	Unencodable = "‹unencodable›"
-	// truncatedFmt replaces the largest field values while the entry is over tlog.MaxEntryBytes.
+	// truncatedFmt replaces the largest field values while the entry is over maxCutBytes.
 	truncatedFmt = "‹truncated:%d›"
 )
+
+// maxCutBytes is the size Append cuts an entry down to, unless it is one of uncut.
+const maxCutBytes = 16 << 10
+
+// uncut names the events whose fields prove something only while they are whole. Append refuses such an entry when it
+// is over tlog.MaxEntryBytes, and with it the change it records in the same transaction.
+var uncut = map[string]bool{EventApprovalDecided: true}
 
 // prepare validates and canonicalises an entry and computes its commitment. Field values are normalised so that
 // what is committed round-trips exactly: a number JCS can't represent (an integer above 2^53 that isn't a float64)
 // becomes its decimal string, a value that doesn't encode becomes Unencodable, and the largest values are
-// truncated while the entry is over tlog.MaxEntryBytes.
+// truncated while the entry is over maxCutBytes. An entry of uncut keeps every value or is refused.
 func prepare(e core.AuditEntry, now time.Time) (prepared, error) {
 	var p prepared
 	if ids.Check(ids.PrefixWorkspace, string(e.Workspace)) != nil {
@@ -121,7 +128,7 @@ func prepare(e core.AuditEntry, now time.Time) (prepared, error) {
 	for k, v := range fixed {
 		body[k], _ = json.Marshal(v) // plain strings and an int
 	}
-	canon, err := canonicalBody(body)
+	canon, err := canonicalBody(body, uncut[e.Event])
 	if err != nil {
 		return p, err
 	}
@@ -194,18 +201,21 @@ func jcsSafe(x any) any {
 }
 
 // canonicalBody canonicalises the members, truncating the largest non-reserved values while the entry is too
-// large.
-func canonicalBody(body map[string]json.RawMessage) ([]byte, error) {
+// large. With whole it truncates nothing: an entry over tlog.MaxEntryBytes is tlog.ErrEntryTooLarge.
+func canonicalBody(body map[string]json.RawMessage, whole bool) ([]byte, error) {
 	for {
 		raw, err := json.Marshal(body)
 		if err != nil {
 			return nil, fmt.Errorf("%w: fields don't encode as JSON", ErrBadEntry)
 		}
 		canon, err := tlog.Canonical(raw)
-		if err == nil {
+		if err == nil && (whole || len(canon) <= maxCutBytes) {
 			return canon, nil
 		}
-		if !errors.Is(err, tlog.ErrEntryTooLarge) {
+		if err == nil {
+			err = tlog.ErrEntryTooLarge
+		}
+		if whole || !errors.Is(err, tlog.ErrEntryTooLarge) {
 			return nil, fmt.Errorf("%w: %w", ErrBadEntry, err)
 		}
 		big, size := "", 0
@@ -257,8 +267,9 @@ func noNUL(x any) any {
 }
 
 // Append implements core.AuditLog: it inserts the entry in the caller's transaction. The sequencer assigns its
-// sequence number within ≤ 50 ms of the commit. It fails only for an invalid workspace, kind or event (caller bugs)
-// or a database error; field values never make it fail (see prepare).
+// sequence number within ≤ 50 ms of the commit. It fails only for an invalid workspace, kind or event (caller bugs),
+// a database error, or an entry of uncut that is too large (tlog.ErrEntryTooLarge); no other field value makes it fail
+// (see prepare).
 func (l *Log) Append(ctx context.Context, q *store.Queries, e core.AuditEntry) error {
 	if q == nil {
 		return ErrNoQueries
@@ -310,7 +321,9 @@ func ApprovalDecided(wsp core.WorkspaceID, apr core.ApprovalID, decider core.Pri
 	f["approval"] = string(apr)
 	f["decider"] = string(decider)
 	f["decision"] = decision
-	f["statement"] = statement
+	if len(evidence) == 0 {
+		f["statement"] = statement
+	}
 	f["evidence"] = evidence
 	f["credential_id"] = CredentialKey(credentialID)
 	return core.AuditEntry{Workspace: wsp, Kind: core.AuditApproval, Event: EventApprovalDecided, Time: at, Fields: f}

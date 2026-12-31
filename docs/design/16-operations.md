@@ -43,9 +43,13 @@ The script is short and readable, and is published with its own signature. It:
    enrol code and mints the first join token for the `default` broker group (1 hour). It makes **no recovery key**:
    install output ends up in logs, so the key is handed over in the web admin instead (step 5).
 4. Runs `kelso-broker join` against the local gateway with a join token minted by `init` (handed over as a file,
-   never on a command line; `kelso-gateway admin join-token` mints another on the host), and shows the short
-   authentication string next to the one the gateway reports. The owner approves the broker in the admin page
-   once their passkey is enrolled; the join, and with it the installer, waits until then.
+   never on a command line; `kelso-gateway admin join-token` mints another on the host). The broker registers
+   (`--register-only`) and gives the installer its id and short authentication string (SAS). Once the owner has a way
+   in (a passkey, or a link at the identity provider), the installer approves this broker with
+   `kelso-gateway admin approve-broker`, and the join completes. It waits for the owner because the broker pins the
+   owners' passkeys when it joins ([26](26-owner-confirmed-connections.md#3-pinned-approvers)). Nobody types a code:
+   the installer started this broker and has its SAS first hand, and host access is the root of trust already. Every
+   other broker is approved in the admin page.
 5. Prints the URL to finish setup in the browser: enrol a passkey. Right after enrolment the owner's Home leads to
    **Account, Recovery key**: the page generates the recovery key (X25519) in the browser with WebCrypto, shows it
    once with Copy and Download (a file that says what the key is and how to restore with it), and only after "I
@@ -151,9 +155,13 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   `install.sh` replaces the gateway of its own host in this order: systemd and Compose stop the old one before they start
   the new one. It doesn't do so with `--systemd none`, doesn't know gateways on other hosts, and doesn't look into
   `call_starts` before it goes back ([steps](../../deploy/README.md#the-release-that-records-calls)).
-- **Rollback:** binaries can roll back one minor within the expand phase, except over the release above. Data-format changes that can't be rolled
-  back (e.g. a re-seal) are announced in release notes, with a backup first ([Backup and restore](#backup-and-restore)).
-  `install.sh` refuses a release older than the installed one unless `--allow-downgrade` is given.
+- **Rollback:** binaries can roll back one minor within the expand phase, except over the release above. Data-format
+  changes that can't be rolled back (e.g. a re-seal) are announced in release notes, with a backup first ([Backup and
+  restore](#backup-and-restore)). **A broker** that goes back to a release from before it recorded [whose app made a
+  credential](40-oauth-app-use.md#the-app-on-a-credential) can't use the credentials that were signed in or renewed
+  with that record: it refuses them as unreadable and sends nothing. Sign in again there, or return to the newer
+  release, which reads them again. Pasted tokens and OAuth app secrets aren't affected. `install.sh` refuses a release
+  older than the installed one unless `--allow-downgrade` is given.
 - **Origin and RP ID** are recorded once per install ([29](29-workspaces-and-teams.md#the-instance-record)); the
   gateway refuses to start if its configuration differs from the record.
 - **Auto-update** is not built in. Package managers or orchestration do it; later the broker reports available
@@ -609,6 +617,18 @@ of keys, the index of memberships, and the removal of whatever has ended.
   while its disk is full.
 - **A workspace that may not be used** is still tidied up, but nothing is renewed, resumed or sent for it
   ([37](37-managed-workspaces.md#background-work-while-suspended)).
+
+**The check for deleted workspaces** ([11](11-data-model-and-keys.md#deletion-and-crypto-shredding)) runs in the database
+before every write of every workspace, once in each transaction. Measured on Postgres 17 with durable commits on a local disk,
+with and without it in turns:
+
+| What | One at a time | 32 at once |
+|---|---|---|
+| a call through the pipeline with its record ([12](12-audit-log.md#before-a-call)), with a broker and a service that answer at once | 4.0 ms, and 0.3 ms more (+7 %, 0 to +10 %) | 7 to 15 % more |
+| a batch of 5 events at the intake | no difference found (±7 %) | +4 % (−5 to +10 %) |
+| pruning 5,000 entries of an audit log | no difference found | – |
+
+A real call also waits for its broker and its service, so its share is much smaller; that has not been measured.
 
 **Several gateways need synchronised clocks** (NTP or the like). What ends (a session, an approval, a token, a kept file)
 is compared with the clock of the gateway that is asked. If the clocks differ, a gateway whose clock is behind still

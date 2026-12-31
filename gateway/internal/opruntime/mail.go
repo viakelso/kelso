@@ -285,7 +285,7 @@ func (rd *reader) readMail(ctx context.Context, ro manifest.Op, req *kit.MailReq
 			return fail(err)
 		}
 	}
-	signer, err := cfg.Signer.GrantSigner(ctx, wsp)
+	signer, err := cfg.Signer.GrantSigner(ctx, wsp, rd.p)
 	if err != nil {
 		return fail(kelso.Wrap(problem.Internal, err, ""))
 	}
@@ -309,7 +309,7 @@ func (rd *reader) readMail(ctx context.Context, ro manifest.Op, req *kit.MailReq
 	}
 	signed, err := grant.Sign(ctx, signer, g)
 	if err != nil {
-		return fail(kelso.Wrap(problem.Internal, err, "sign grant"))
+		return nil, rd.notSigned(ro, err)
 	}
 	ex := &brokerv1.ExecRequest{
 		ExecId: string(rd.call) + ".r" + hex.EncodeToString(gid[:6]), Grant: signed,

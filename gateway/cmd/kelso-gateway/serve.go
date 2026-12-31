@@ -319,7 +319,7 @@ type gateway struct {
 	audit    *audit.Log
 	keepDays int            // how long the log keeps the content of its entries, 0 for ever
 	jobs     *jobs.Runner   // the background work of every workspace
-	mayUse   core.MayUse    // whether background work may use a workspace
+	inUse    core.InUse     // whether background work may use a workspace, and the number of its stops
 	keys     *keys.Manager  // ExpireRetired in the sweep
 	rewrap   *rewrap.Runner // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
 	clock    core.Clock
@@ -493,8 +493,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if g.live, err = managed.NewStandings(ctx, st, g.idn, cfg.Workspace, clock); err != nil { // refuses a half-restored database
 		return err
 	}
-	g.mayUse = g.live.MayUse
-	mayUse := func(ctx context.Context, wsp core.WorkspaceID) (bool, error) { return g.mayUse(ctx, wsp) }
+	g.inUse = g.live.InUse
+	inUse := func(ctx context.Context, wsp core.WorkspaceID) (int64, bool, error) { return g.inUse(ctx, wsp) }
 	wakeNotify := func(wsp core.WorkspaceID) { g.jobs.Wake(notifyJob, wsp) }
 	acfg := audit.Config{Host: u.Host, Pins: pins, OnError: func(err error) { log.Error("audit", "err", err.Error()) },
 		Appended: func(wsp core.WorkspaceID) { g.jobs.Happened(wsp) }}
@@ -538,7 +538,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	// The tunnel hub replays a connecting broker's sources and hands its batches to the intake; the intake needs
 	// the pipeline, which needs the hub, so the hub gets it through intakeRef (set below, before anything is served).
 	if g.sources, err = events.NewSources(events.SourceConfig{Tx: st.WithWorkspace, Kinds: wkinds, Audit: alog, Clock: clock,
-		Log: log, MayUse: mayUse}); err != nil {
+		Log: log, InUse: inUse}); err != nil {
 		return err
 	}
 	intake := &intakeRef{}
@@ -651,7 +651,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	g.events.SetAccess(access)
 	hub.SetApprovers(an.Approvers) // 26 Pinned approvers: RegisterResult and Welcome carry the owners' passkeys
-	signer := grantSigner{km: km}
+	signer := grantSigner{km: km, home: cfg.Workspace, may: tok.MaySign}
 	previews := &laterPreviews{} // the content release renders its previews; set below
 	g.lease = g.idn.NewLease()
 	results := pipeline.NewResults(clock, resultsTTL, 10000)
@@ -785,7 +785,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	screenReads, g.calls = pl, pl
 	if g.keeper, err = keeper.New(keeper.Config{Items: keeper.Store{Tx: st.WithWorkspace}, Renewer: pl,
-		Lineage: g.tokens, Notifier: g.notify, Clock: clock, Log: log, MayUse: mayUse,
+		Lineage: g.tokens, Notifier: g.notify, Clock: clock, Log: log, InUse: inUse, MayKeep: g.live.MayKeep,
 		Reachable: func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) keeper.Reach {
 			if _, err := hub.Pick(ctx, wsp, con); err == nil {
 				return keeper.Here
@@ -823,7 +823,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if err != nil {
 		return err
 	}
-	if g.intake, err = events.NewIntake(events.IntakeConfig{Tx: st.WithWorkspace, Kinds: wkinds, Catalog: cat, Screen: pl,
+	if g.intake, err = events.NewIntake(events.IntakeConfig{InUse: inUse, Tx: st.WithWorkspace, Kinds: wkinds, Catalog: cat, Screen: pl,
 		Sink: g.events, Audit: alog, Clock: clock, Log: log, Writes: marks,
 		Withheld: g.content}); err != nil {
 		return err
@@ -831,7 +831,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	intake.in = g.intake
 	if g.watches, err = events.NewWatches(events.WatchConfig{Tx: st.WithWorkspace, Kinds: wkinds, Catalog: cat,
 		Describer: rt, Policy: engine, Sources: g.sources, Audit: alog, Apps: appReg, Events: g.events, Clock: clock,
-		Log: log, MayUse: mayUse}); err != nil {
+		Log: log, InUse: inUse}); err != nil {
 		return err
 	}
 	watchesRef.WatchService = g.watches
@@ -1438,25 +1438,41 @@ func (r *stepUpRef) VerifyStepUp(ctx context.Context, p core.Principal, h [32]by
 	return r.s.VerifyStepUp(ctx, p, h, a)
 }
 
-// grantSigner signs grants with the workspace's active grant key; the key id is the one the keyset publishes.
-type grantSigner struct{ km *keys.Manager }
+// grantSigner signs grants with the workspace's active grant key; the key id is the one the keyset publishes. No app runs
+// the home workspace, so nothing is checked there.
+type grantSigner struct {
+	km   *keys.Manager
+	home core.WorkspaceID
+	may  func(ctx context.Context, by core.Principal) error // tokens.Service.MaySign
+}
 
-func (s grantSigner) GrantSigner(ctx context.Context, wsp core.WorkspaceID) (grant.Signer, error) {
+func (s grantSigner) GrantSigner(ctx context.Context, wsp core.WorkspaceID, by core.Principal) (grant.Signer, error) {
+	if by.Workspace != wsp {
+		return nil, errors.New("a grant for another workspace than its principal's")
+	}
+	may := func(context.Context) error { return nil }
+	if wsp != s.home {
+		may = func(ctx context.Context) error { return s.may(ctx, by) }
+	}
 	k, err := s.km.Current(ctx, wsp, keywrap.PurposeGrantSign)
 	if err != nil {
 		return nil, err
 	}
-	return versionSigner{km: s.km, wsp: wsp, k: k}, nil
+	return versionSigner{km: s.km, wsp: wsp, k: k, may: may}, nil
 }
 
 type versionSigner struct {
 	km  *keys.Manager
 	wsp core.WorkspaceID
 	k   keys.Key
+	may func(context.Context) error
 }
 
 func (s versionSigner) KeyID() string { return s.k.ID }
 func (s versionSigner) Sign(ctx context.Context, m []byte) ([]byte, error) {
+	if err := s.may(ctx); err != nil {
+		return nil, err
+	}
 	sig, _, err := s.km.SignWith(ctx, s.wsp, keywrap.PurposeGrantSign, s.k.Version, m)
 	return sig, err
 }

@@ -5,18 +5,36 @@ import (
 	"errors"
 )
 
-// MayUse reports whether a workspace may be used now. Background work that uses it (renews a source or a kept item, resumes
-// a watch, sends a notification) asks first; what only cleans up doesn't (37 The three classes of work).
+// MayUse reports whether a workspace may be used now. Background work that uses it (renews a kept item, sends a
+// notification) asks first; what only cleans up doesn't (37 The three classes of work).
 type MayUse func(ctx context.Context, wsp WorkspaceID) (bool, error)
 
 // Allows is MayUse that counts an error, and a check nobody set, as no.
 func (m MayUse) Allows(ctx context.Context, wsp WorkspaceID) (bool, error) {
 	if m == nil {
-		return false, errors.New("core: nothing says whether the workspace may be used")
+		return false, errNoCheck
 	}
 	ok, err := m(ctx, wsp)
 	return ok && err == nil, err
 }
 
+var errNoCheck = errors.New("core: nothing says whether the workspace may be used")
+
 // AlwaysUsable is MayUse as long as a workspace can be neither suspended nor stopped.
 func AlwaysUsable(context.Context, WorkspaceID) (bool, error) { return true, nil }
+
+// InUse is MayUse for work that goes on by itself: it also says how often the workspace was stopped (Standing.Epoch), read
+// in the same moment. What began under another number isn't taken up, also once the workspace may be used again.
+type InUse func(ctx context.Context, wsp WorkspaceID) (epoch int64, may bool, err error)
+
+// Now is InUse that counts an error, and a check nobody set, as no.
+func (u InUse) Now(ctx context.Context, wsp WorkspaceID) (epoch int64, may bool, err error) {
+	if u == nil {
+		return 0, false, errNoCheck
+	}
+	epoch, may, err = u(ctx, wsp)
+	return epoch, may && err == nil, err
+}
+
+// AlwaysInUse is InUse as long as a workspace can be neither suspended nor stopped.
+func AlwaysInUse(context.Context, WorkspaceID) (int64, bool, error) { return 0, true, nil }

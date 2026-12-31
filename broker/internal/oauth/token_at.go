@@ -27,11 +27,12 @@ func scopeParam(o *manifest.OAuth) string {
 type userAnswer struct {
 	Error      string       `json:"error"`
 	OK         *bool        `json:"ok"`
+	AppID      string       `json:"app_id"`
 	AuthedUser *tokenAnswer `json:"authed_user"`
 }
 
 // decodeAnswer decodes a token endpoint answer: at the variant's TokenAt for a code exchange, at the top level
-// otherwise (a refresh answers the refreshed token there). A nested answer's error and ok are the top level's.
+// otherwise (a refresh answers the refreshed token there). A nested answer's error, ok and app_id are the top level's.
 func decodeAnswer(raw []byte, o *manifest.OAuth, exchange bool) (tokenAnswer, error) {
 	if !exchange || o.TokenAt != manifest.TokenAtUser {
 		var ans tokenAnswer
@@ -50,7 +51,7 @@ func decodeAnswer(raw []byte, o *manifest.OAuth, exchange bool) (tokenAnswer, er
 	if u.AuthedUser != nil {
 		ans = *u.AuthedUser
 	}
-	ans.Error, ans.OK = u.Error, u.OK
+	ans.Error, ans.OK, ans.AppID = u.Error, u.OK, u.AppID
 	return ans, nil
 }
 

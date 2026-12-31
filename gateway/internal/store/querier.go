@@ -590,6 +590,12 @@ type Querier interface {
 	// behind so many records there may be more
 	// The earlier of the gateway's time and the database's: what can't be undone waits until both have come that far.
 	EarlierClock(ctx context.Context, now time.Time, workspaceID string) (time.Time, error)
+	// The same for a sealed workspace, whose rows only this function still changes (migration 0020): disabled, or destroyed. No
+	// row when the workspace isn't sealed.
+	EndKeyMaterial(ctx context.Context, destroy bool, workspaceID string) (int64, error)
+	// The records of a sealed workspace's keys, which only this function still changes (migration 0020). No row when the
+	// workspace isn't sealed.
+	EndWorkspaceKeys(ctx context.Context, destroy bool, workspaceID string) (int64, error)
 	EnsureAuditHead(ctx context.Context, workspaceID string, genesis []byte) error
 	// Drops the body and salt of one sequenced entry; the commitment, leaf and chain stay (12 Erasure).
 	EraseAuditEntry(ctx context.Context, arg EraseAuditEntryParams) (int64, error)
@@ -769,6 +775,8 @@ type Querier interface {
 	JoinTokensInUse(ctx context.Context, workspaceID string, now time.Time) ([]JoinTokensInUseRow, error)
 	// Claims a due item for one run: its next_try moves to the lease's end, only if no one moved it since it was read.
 	KeptClaim(ctx context.Context, arg KeptClaimParams) (int64, error)
+	// The items kelso renews, without those of a connection that ends.
+	KeptCount(ctx context.Context, workspaceID string) (int64, error)
 	// Only an item whose recorded input holds @match (an unkeep's bind fields, such as the channel; '{}' for any).
 	KeptDelete(ctx context.Context, arg KeptDeleteParams) (int64, error)
 	// A given-up item that was told of; one that was recorded anew meanwhile stays.
@@ -779,6 +787,9 @@ type Querier interface {
 	// forgotten. One that may be in a renewal's hands (@lease ahead at most) waits until the claim is over, so that a renewal
 	// doesn't make a copy the ending doesn't see. An item marked before stays as it is.
 	KeptEnd(ctx context.Context, now time.Time, lease time.Time, workspaceID string, connectionIds []string) error
+	// As KeptEndWaits, when the live check refused the ending of one item: that one also gets the code and its next try. One
+	// statement, so that the refusal never counts as a try at the service, whatever ends the gateway.
+	KeptEndRefused(ctx context.Context, arg KeptEndRefusedParams) error
 	// The broker that would end these items is away: the time to end them starts when it is back.
 	KeptEndWaits(ctx context.Context, now time.Time, workspaceID string, connectionID string) error
 	// The connections that end (ConnectionsEnding) and still have items: to end, or given up and to be told of. An item a call
@@ -1192,10 +1203,11 @@ type Querier interface {
 	SourcesOfBrokerConnections(ctx context.Context, now time.Time, workspaceID string, brokerID *string) error
 	// Sources a broker refused before @before are proposed again (the ceiling or the broker may have changed).
 	SourcesRetryFailing(ctx context.Context, now time.Time, workspaceID string, before time.Time) (int64, error)
-	// Live sources a broker holds that end before @before, for SourceRenew.
-	SourcesToRenew(ctx context.Context, workspaceID string, brokerID string, before time.Time) ([]Source, error)
-	// Sources the brokers still have to be told about: the removed ones and, with @propose, the others.
-	SourcesToSync(ctx context.Context, workspaceID string, propose bool, lim int32) ([]Source, error)
+	// Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew.
+	SourcesToRenew(ctx context.Context, workspaceID string, brokerID string, before time.Time, epoch int64) ([]Source, error)
+	// Sources the brokers still have to be told about: the removed ones and, with @propose, the others that have a watch since the
+	// last stop (@epoch).
+	SourcesToSync(ctx context.Context, workspaceID string, propose bool, epoch int64, lim int32) ([]Source, error)
 	// Records an actor token's jti; no row means it was used before. Two exchanges with one token at the same time take
 	// turns on the row, and the second is refused once the first commits. It returns the database's time, read once the row
 	// is there: the caller checks the token's expiry and prunes by it, so the gateways' own clocks don't matter.
@@ -1313,7 +1325,7 @@ type Querier interface {
 	// row-level security is the second line of defence.
 	// The team's settings; NULL keeps the gateway's default (team.Settings).
 	TeamSettings(ctx context.Context, workspaceID string) (TeamSettingsRow, error)
-	// The two-person rule's stored value ('' when unset: on once the workspace has two admins), the active users holding
+	// The two-person rule's stored value ('' when nobody has chosen: off), the active users holding
 	// owner or admin, and the invite lifetime in seconds (NULL when unset: team.DefaultInviteTTL).
 	TeamSettingsGet(ctx context.Context, workspaceID string) (TeamSettingsGetRow, error)
 	// TeamSettingsGet with the workspace's row locked until the transaction ends: a change is decided against the
@@ -1476,9 +1488,11 @@ type Querier interface {
 	// Deletes the watches feeding a subscription about to be deleted, paused ones too, and returns them with their sources,
 	// so the sources can be released (its foreign key would delete them, but release and audit nothing).
 	WatchesDeleteForSubscription(ctx context.Context, workspaceID string, subscriptionID string) ([]WatchesDeleteForSubscriptionRow, error)
-	// Active watches and, with @resume, those paused by policy that were last evaluated under another policy version than @hash
+	// Active watches and, with @resume, those paused by policy since the last stop (@epoch) that were last evaluated under another policy version than @hash
 	// (NULL: no active policy), by id, after a cursor. The stored version, not a scan position, says what is left.
 	WatchesForReevaluation(ctx context.Context, arg WatchesForReevaluationParams) ([]Watch, error)
+	// Active watches made or last resumed under an older number of stops than @epoch.
+	WatchesFromBeforeAStop(ctx context.Context, workspaceID string, epoch int64) ([]string, error)
 	// The active watches of a chain; an empty client matches every client of the root, no connections every connection.
 	WatchesOfChain(ctx context.Context, workspaceID string, rootPrincipalID string, client string, connections []string) ([]Watch, error)
 	// Active watches whose owner no longer stands: the root user is gone or not active, or the owner's (live) token

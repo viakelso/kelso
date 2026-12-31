@@ -23,8 +23,9 @@
 #      set`): with a passkey, or by a fresh sign-in at the provider. Prints the URL to enrol the owner: a passkey,
 #      or the owner's sign-in at the provider linked with the enrol code.
 #   5. Runs `kelso-broker join` against this gateway with the join token init minted (or a new one from
-#      `kelso-gateway admin join-token` when the gateway was set up before) and shows the short authentication
-#      string (SAS) to type into the admin page to approve it. Then starts the broker.
+#      `kelso-gateway admin join-token` when the gateway was set up before). Once the owner has enrolled, it approves
+#      exactly this broker on this host, with the short authentication string (SAS) this broker gave it
+#      (`kelso-gateway admin approve-broker`). Then starts the broker.
 #   6. Offers to create the first connection on this host (`kelso-broker connection add`, `credential set`, then
 #      `oauth start` or a token), applies the ceiling you choose, and tells you to adopt it in the admin page.
 #      The credential never passes through a web page.
@@ -1639,17 +1640,38 @@ join_broker() {
 	_jtid=$(printf '%s\n' "$token" | sed -n 's/^kelso_join_\([a-z0-9]*\)_.*/join_\1/p')
 	token=
 	section "Joining the broker on this host"
-	say "Once the owner is enrolled, sign in to the admin page, open Brokers and type the SAS printed below into the"
-	say "card of the waiting broker (the page never shows it; the gateway checks it), then approve (with your passkey,"
-	say "or at the identity provider). kelso-broker status shows the SAS again."
 	[ -z "$_jtid" ] || note "Join token $_jtid (single use), used now."
 	_rc=0
-	# shellcheck disable=SC2046 # join_flags prints one flag per line
-	(IFS='
-' && broker_join "$_tf" --gateway "$ORIGIN" --gateway-identity "$GID" --trust-bundle-hash "$tbh" $(join_flags)) || _rc=$?
+	join_with "$_tf" --register-only >"$TMP/registered.json" || _rc=$?
+	if [ "$_rc" = 0 ] && [ "$(json_str status "$TMP/registered.json")" != joined ]; then
+		approve_own_broker || _rc=$?
+		[ "$_rc" != 0 ] || join_with "$_tf" || _rc=$?
+	fi
 	rm -f "$_tf"
 	[ "$_rc" = 0 ] || die "kelso-broker join failed"
 	state_set broker joined
+}
+# join_with TOKENFILE FLAGS...: kelso-broker join against this gateway.
+join_with() {
+	_jt=$1
+	shift
+	# shellcheck disable=SC2046 # join_flags prints one flag per line
+	(IFS='
+' && broker_join "$_jt" --gateway "$ORIGIN" --gateway-identity "$GID" --trust-bundle-hash "$tbh" $(join_flags) "$@")
+}
+
+# approve_own_broker approves the broker that just registered from this host: that id with that SAS, both from the
+# broker itself, never another one that waits. It waits for the owner's way in first: the broker pins the owners'
+# passkeys when it joins (docs/design/26-owner-confirmed-connections.md), and before the enrolment there are none.
+approve_own_broker() {
+	_bid=$(json_str broker "$TMP/registered.json") _sas=$(json_str sas "$TMP/registered.json")
+	{ matches '^brk_[a-z0-9]+$' "$_bid" && matches '^[0-9A-Z-]+$' "$_sas"; } || {
+		warn "kelso-broker join gave no broker id and SAS"
+		return 1
+	}
+	say "Broker $_bid (SAS $_sas) waits. The installer approves it once the owner has enrolled in the browser…"
+	until gw_admin enrol-code --check >/dev/null 2>&1; do sleep 3; done
+	gw_admin approve-broker --broker "$_bid" --sas "$_sas"
 }
 
 # --- 6. the first connection, created locally ----------------------------------------------------------------------

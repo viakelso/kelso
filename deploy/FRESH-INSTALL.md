@@ -187,9 +187,9 @@ this host, reach the gateway by its tailnet name like any other machine.
 The installer runs without a terminal (`--answers-from-stdin` with empty input skips the first-connection prompt),
 takes the database URLs from the env file and writes its output to a root-only file, which holds the enrol code.
 
-**It doesn't finish on its own.** After it starts the gateway it joins the broker on this host, and `kelso-broker
-join` waits until an admin approves the broker by its SAS: the owner has to enrol (step 5) and approve (step 6)
-while it waits. So run it in one root terminal and do steps 5 and 6 in a second one.
+**It doesn't finish on its own.** After it starts the gateway it registers the broker on this host and waits until the
+owner has enrolled (step 5); then it approves that broker and starts it. So run it in one root terminal and do step 5
+in a second one.
 
 ```sh
 R=/root/kelso-release LOG=/root/kelso-install.log
@@ -239,11 +239,10 @@ On the owner's machine open `https://kelso.example.ts.net/enrol`, show the code 
 Allow with passkey…), then a dialog that names what you confirm, with **Confirm with passkey**; then the
 authenticator asks. Expect both.
 
-## 6. Approve the broker, save the recovery key
+## 6. The broker, the recovery key
 
-1. **Approve the broker on this host.** `grep -E '^SAS:' "$LOG"` (or `kelso-broker status`, which shows the SAS while
-   the join waits). In the admin, Brokers: type the SAS into the waiting broker's card and approve with the passkey.
-   The installer then starts the broker and ends with a `Done` section that holds the `kelso login` command.
+1. **The broker on this host** needs nothing: within seconds of the enrolment the installer approves it
+   (`Approved broker brk_…` in `$LOG`), starts it and ends with a `Done` section that holds the `kelso login` command.
 2. **The recovery key.** Home leads to Account, Recovery key: the page makes the key in the browser and shows it
    once (Copy, Download). Save it offline, not on the host, tick that you saved it and confirm with the passkey.
    `kelso-gateway recovery-key show` prints the fingerprint to compare.
@@ -295,7 +294,8 @@ KELSO_JOIN_TOKEN_FILE=/root/kelso-join-token kelso-broker join --gateway https:/
   --gateway-identity kelso-gw:NEW-IDENTITY --trust-bundle-hash TRUST-BUNDLE-HASH
 ```
 
-Approve its SAS in the admin (step 6), start its service, and shred both token files.
+In the admin, Brokers: type the SAS it printed into the waiting broker's card and approve with the passkey. Start its
+service, and shred both token files.
 
 ## 9. Connections
 

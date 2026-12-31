@@ -173,6 +173,10 @@ type ServicePermissions struct {
 	// the owner reviewed. Only a pinned tool on its pinned definition is known; any other tool is unknown, and a
 	// pinned tool whose definition changed is refused until it is pinned again (31 Custom MCP servers; unknown.go).
 	Tools map[string]string `yaml:"tools" json:"tools,omitempty"`
+
+	// owners are the categories whose value a personal connection's owner set and no admin caps (capByAdmin): only in an
+	// effective policy.
+	owners []string
 }
 
 func (s ServicePermissions) isEmpty() bool {
@@ -590,7 +594,8 @@ type permissionResult struct {
 //
 // An allow reaches every known action the manifest doesn't mark explicit (31: an op, and a raw request an op route,
 // a pattern or a pinned document classified), an unknown request the unknown-requests setting admits, and an op a
-// per-action override allows: a category's allow never opens a tier-2 tool or an explicit op. ask and deny reach
+// per-action override allows: a category's allow never opens a tier-2 tool or an explicit op. Opening a browser is
+// explicit, and allowed where everything is (openBrowser). ask and deny reach
 // every call, an override's included on a raw request matched to the op's route or the pattern.
 func (p *Policy) permissionRule(d *core.Descriptor, norm normalised, cats []string) permissionResult {
 	if p.perms == nil {
@@ -602,14 +607,14 @@ func (p *Policy) permissionRule(d *core.Descriptor, norm normalised, cats []stri
 	}
 	ws := p.perms
 	svc, hasSvc := ws.Services[label]
-	outcome, id, decidingCat := core.Outcome(""), "", ""
+	outcome, id, decidingCat, owners := core.Outcome(""), "", "", false
 	for _, c := range cats {
 		v, vid := svc.Get(c), "permissions.services."+label+"."+c
 		if !hasSvc || v == "" {
 			v, vid = ws.Get(c), "permissions."+c
 		}
 		if outcome == "" || v.Restrictiveness() > outcome.Restrictiveness() {
-			outcome, id, decidingCat = v, vid, c
+			outcome, id, decidingCat, owners = v, vid, c, slices.Contains(svc.owners, c)
 		}
 	}
 	asPerson := SendsAsPerson(d, cats)
@@ -619,7 +624,7 @@ func (p *Policy) permissionRule(d *core.Descriptor, norm normalised, cats []stri
 			vid = "permissions.services." + label + "." + CategorySendAsYou
 		}
 		if v.Restrictiveness() > outcome.Restrictiveness() {
-			outcome, id, decidingCat = v, vid, CategorySendAsYou
+			outcome, id, decidingCat, owners = v, vid, CategorySendAsYou, false
 		}
 	}
 	reason := "permission settings: " + categoryName(decidingCat) + " is " + permissionName(outcome)
@@ -628,6 +633,12 @@ func (p *Policy) permissionRule(d *core.Descriptor, norm normalised, cats []stri
 	// The unknown-requests setting gates unknown requests before this (unknownRule): one that reaches here is
 	// admitted, and its categories decide.
 	reaches := (d.Tier == core.TierOp || raw) && !d.Op.Explicit
+	if d.Op.ID == core.OpBrowserOpen().ID && outcome == core.OutcomeAllow {
+		reaches = true
+		if outcome = ws.openBrowser(label); outcome != core.OutcomeAllow {
+			reason = "permission settings: opening a browser asks unless every action is allowed"
+		}
+	}
 	var note string
 	// An override names an op or a pattern, so it applies to a call of that op and to a raw request matched to its
 	// route or the pattern, so a forbidden action stays forbidden whichever door it comes through.
@@ -636,7 +647,7 @@ func (p *Policy) permissionRule(d *core.Descriptor, norm normalised, cats []stri
 		holds := ov.Permission == core.OutcomeDeny || ov.Permission.Restrictiveness() >= outcome.Restrictiveness() ||
 			subsetOf(cats, ov.Categories)
 		if holds {
-			outcome, id = ov.Permission, "permissions.services."+label+".ops."+d.Op.ID
+			outcome, owners, id = ov.Permission, false, "permissions.services."+label+".ops."+d.Op.ID
 			reason = "permission settings: this action is " + permissionName(outcome)
 			reaches = true
 		} else {
@@ -649,7 +660,7 @@ func (p *Policy) permissionRule(d *core.Descriptor, norm normalised, cats []stri
 	}
 	r := &compiledRule{
 		id: id, src: &Rule{ID: id, Outcome: outcome, Reason: reason}, outcome: outcome,
-		restrictive: outcome != core.OutcomeAllow, scope: label, generated: true, expires: DefaultExpires,
+		restrictive: outcome != core.OutcomeAllow, scope: label, generated: true, owners: owners, expires: DefaultExpires,
 	}
 	if outcome == core.OutcomeAsk {
 		r.approvers = p.permissionApprovers(svc, hasSvc, cats)
@@ -724,6 +735,25 @@ func (p *Permissions) effective(label, c string) core.Outcome {
 		}
 	}
 	return p.Get(c)
+}
+
+// openBrowser is what the settings say about opening the browser profile label, without an override. Whoever may open one
+// may do everything its signed-in accounts can do, so high-risk actions being allowed isn't enough: everything has to be.
+// Anything less asks, except a denial.
+func (p *Permissions) openBrowser(label string) core.Outcome {
+	out := p.effective(label, manifest.CategoryHighRisk)
+	if out != core.OutcomeAllow {
+		return out
+	}
+	for _, c := range manifest.Categories {
+		if p.effective(label, c) != core.OutcomeAllow {
+			return core.OutcomeAsk
+		}
+	}
+	if p.sendAsYou(label) != core.OutcomeAllow {
+		return core.OutcomeAsk
+	}
+	return core.OutcomeAllow
 }
 
 // steering returns the protection against steering on connection label: the service's value, or the workspace's.
@@ -846,7 +876,11 @@ func permissionsWideningReasons(prev, next *Document) []string {
 					if existed {
 						v = pp.effective(l, c)
 					}
-					if v == core.OutcomeAllow {
+					switch {
+					case v != core.OutcomeAllow:
+					case id == core.OpBrowserOpen().ID:
+						v = pp.openBrowser(l)
+					default:
 						v = core.OutcomeDeny
 					}
 					if v.Restrictiveness() > was.Restrictiveness() {

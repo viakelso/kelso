@@ -33,9 +33,33 @@ type signer struct {
 
 func (s signer) KeyID() string { return s.kid }
 func (s signer) Sign(_ context.Context, m []byte) ([]byte, error) {
+	if s.kid == "key_g" && refusing != nil {
+		if refusing.after == 0 {
+			return nil, refusing.err
+		}
+		refusing.after--
+	}
 	return ed25519.Sign(s.priv, m), nil
 }
-func (s signer) GrantSigner(context.Context, core.WorkspaceID) (grant.Signer, error) { return s, nil }
+
+// refusing, when set, is what the live check answers for every grant once after more were signed. No test of this
+// package runs in parallel.
+var refusing *refusal
+
+type refusal struct {
+	after int
+	err   error
+}
+
+// signsFor is who the runtime asked a signer for.
+var signsFor []core.Principal
+
+func (s signer) GrantSigner(_ context.Context, _ core.WorkspaceID, by core.Principal) (grant.Signer, error) {
+	if refusing != nil {
+		signsFor = append(signsFor, by)
+	}
+	return s, nil
+}
 
 type conns []catalog.Connection
 
@@ -297,6 +321,10 @@ func TestErrorFor(t *testing.T) {
 		}
 		if strings.Contains(ke.Error(), "KELSOCANARY") {
 			t.Errorf("%v leaks the service message", tc.in)
+		}
+		// Only its refusal is a limit of the service, not a call that failed there.
+		if by := ke.DecidedBy(); (by != nil) != (tc.code == problem.SourceForbidden) || by != nil && by.Layer != kelso.LayerService {
+			t.Errorf("%v: decided by %+v", tc.in, by)
 		}
 	}
 	// The connector's reason is the detail (a bot's slack.reaction.list refused with no reason); the service's message

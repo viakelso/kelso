@@ -93,7 +93,8 @@ never from the requester:
   changes access (`collaborator`, `permission`, `share`, `member`, `key`, `token`, `forward`).
 - **Explicit ops** ([09](09-connectors.md#operation-definition)) are in their category, but a category's `allow`
   doesn't reach them ([07](07-policy-model.md#presets)): an explicit op runs only under a per-action override or a
-  rule that allows it. `ask` and `deny` reach them.
+  rule that allows it. `ask` and `deny` reach them. Opening a [browser profile](38-browser-sessions.md) asks where only
+  some of the categories are allowed, and doesn't with [`full-access`](#shortcuts).
 - **Only manifest ops are reached by a category's `allow`**: a connection's ops, and raw requests matched to an op's
   route. An unmatched raw request (a read included) and a tier-2 tool call are reached by `ask` and `deny` but never
   by `allow`: like an explicit op, each runs only under a per-action override or a rule that allows it, so a category
@@ -227,7 +228,8 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
   and mean the same four permissions; tests pin both (`policy.TestDefaultShortcutIsBalanced`, the admin's
   `lib/presets.test.ts`).
 - `full-access` reaches what every category's `allow` reaches: explicit ops, unmatched raw requests and tier-2 tools
-  still need their own choice, and it leaves the protection against steering as it is.
+  still need their own choice, and it leaves the protection against steering as it is. The one exception is opening a
+  [browser profile](38-browser-sessions.md#settings): it doesn't ask where all four and "Send as you" are allowed.
 - A shortcut may be applied to the workspace or to one service. Applying a looser one is a loosening (a touch whose
   dialog lists what changes, category by category).
 - `full-access` shows its explanation before the touch: "Agents can do anything your connected accounts can,
@@ -431,8 +433,8 @@ saw.
 - **"Approve all"** at the top of the inbox opens the same review for every groupable pending request, grouped as
   above, and approves them with one touch over one statement that lists them all. Like a group, it covers only the
   requests on the page.
-- **At most 100 requests per touch.** A larger group or "approve all" is approved in parts; the page says "Approving
-  the first 100 of 140". A statement lives 10 minutes ([08](08-approvals.md#record)), so the page builds it when the
+- **At most 20 requests per touch.** A larger group or "approve all" is approved in parts; the page says "Approving
+  the first 20 of 140". A statement lives 10 minutes ([08](08-approvals.md#record)), so the page builds it when the
   person presses the button, not when it opens.
 - **Never in a group** (`single_reason`), each its own touch on its own page:
   - approvals of other members' requests (`not_own`), a kelso change above;
@@ -522,7 +524,7 @@ kelso was pre-release when the permissions replaced the presets, so there is **n
 | `POST /v1/admin/change-sets/{id}/confirm`, `…/deny` | confirms the whole set with one touch bound to its digest (`step_up_required` first), or denies it |
 | `POST /v1/admin/setup-mode`, `POST /v1/admin/setup-mode/end` | opens setup mode for one named agent family with a touch in the browser, or ends it; `GET` shows the open one |
 | `GET /v1/approvals` | each item gains `categories`, `group` (account, service and action, for the inbox) and, for one that can't be grouped, `single_reason` |
-| `POST /v1/approvals/statements`, `POST /v1/approvals/decisions` | unchanged routes: several ids build one `approval-batch` of exactly those requests, at most 100, refused with `not_groupable` if any has a `single_reason`; the decision takes one assertion over it |
+| `POST /v1/approvals/statements`, `POST /v1/approvals/decisions` | unchanged routes: several ids build one `approval-batch` of exactly those requests, at most 20, refused with `not_groupable` if any has a `single_reason`; the decision takes one assertion over it |
 
 - `PUT` takes the whole section (a `shortcut` sets the categories an entry leaves out and is written out) and
   requires `If-Match`, the ETag of `GET` (the active policy version's). A loosening answers `step_up_required`,
@@ -577,7 +579,7 @@ an agent can take and record what it did; they don't stop a high-risk action the
 choice, and the page states it next to the control. What no setting can do is let an agent get more than the person
 gave: that is the list of kelso changes.
 
-**What a group costs.** One touch over 100 requests is one look at a list, and a long list invites a quick touch.
+**What a group costs.** One touch over 20 requests is one look at a list, and a long list invites a quick touch.
 The page shows every request and counts what isn't included; it can't make the person read. A person who approves
 every group of an action unread is better served by `allow` for that action, and the inbox's "approved without
 opening" rates ([08](08-approvals.md#approval-fatigue)) say so.

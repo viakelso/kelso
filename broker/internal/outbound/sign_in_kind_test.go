@@ -13,8 +13,8 @@ import (
 	"viakelso.com/kelso/pkg/grant"
 )
 
-// signIn runs a sign-in to the end and returns the scopes it asked for and the kind the broker reports afterwards.
-func (w *world) signIn(con string, ask []string, variant string) (scope, kind string) {
+// signInKind runs a sign-in to the end and returns the scopes it asked for and the kind the broker reports afterwards.
+func (w *world) signInKind(con string, ask []string, variant string) (scope, kind string) {
 	w.t.Helper()
 	b, err := w.oauth.Begin(w.ctx, con, "", ask, variant, state.SourceTunnel)
 	if err != nil {
@@ -71,7 +71,7 @@ func TestSigningInAgainKeepsTheKind(t *testing.T) {
 		{"the full kind, asked only to read", []string{"read"}, "oauth_app", "read", "oauth_app_read"},
 		{"again after that", nil, "", "read", "oauth_app_read"},
 	} {
-		scope, kind := w.signIn(con, step.ask, step.variant)
+		scope, kind := w.signInKind(con, step.ask, step.variant)
 		if scope != step.scope || kind != step.kind {
 			t.Fatalf("%s: asked for %q as %q, want %q as %q", step.name, scope, kind, step.scope, step.kind)
 		}
@@ -92,12 +92,12 @@ func TestSignInWithoutARecordedKind(t *testing.T) {
 	w := newWorld(t)
 	con := w.connection("linear", true)
 	w.app(con, fakes.LinearClient)
-	w.signIn(con, nil, "oauth_app_read")
+	w.signInKind(con, nil, "oauth_app_read")
 	w.unrecorded(con, []string{"read"})
 	if k := w.reportedKind(con); k != "oauth_app_read" {
 		t.Fatalf("by its scopes: %q", k)
 	}
-	if scope, _ := w.signIn(con, nil, ""); scope != "read" {
+	if scope, _ := w.signInKind(con, nil, ""); scope != "read" {
 		t.Fatalf("asked for %q", scope)
 	}
 
@@ -111,16 +111,16 @@ func TestSignInWithoutARecordedKind(t *testing.T) {
 			t.Fatalf("%v: %+v %v", scopes, b, err)
 		}
 	}
-	if scope, kind := w.signIn(con, nil, "oauth_app"); scope != "read,write" || kind != "oauth_app" {
+	if scope, kind := w.signInKind(con, nil, "oauth_app"); scope != "read,write" || kind != "oauth_app" {
 		t.Fatalf("named: %q %q", scope, kind)
 	}
 
 	// A connector with one kind has nothing to ask about.
 	hub := w.connection("github", true)
 	w.app(hub, fakes.GitHubClient)
-	w.signIn(hub, nil, "")
+	w.signInKind(hub, nil, "")
 	w.unrecorded(hub, nil)
-	if _, kind := w.signIn(hub, nil, ""); kind == "" {
+	if _, kind := w.signInKind(hub, nil, ""); kind == "" {
 		t.Fatal("github's one kind isn't known")
 	}
 }

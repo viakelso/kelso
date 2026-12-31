@@ -118,7 +118,7 @@ func (m *Manager) record(con, slot string) (brokerlocal.ConnectionRecord, *state
 
 // beginMCP starts the sign-in of a connection's MCP server into its own slot.
 func (m *Manager) beginMCP(ctx context.Context, rec brokerlocal.ConnectionRecord, mf *state.Manifest, slot string,
-	scopes []string, source string) (Begun, error) {
+	scopes []string, source string, consumer store.Consumer) (Begun, error) {
 	// Room for the authorization first, reserved at once: a sign-in refused for it neither asks the server anything
 	// nor registers a client with it, even when another one begins at the same moment.
 	named := slices.Clone(scopes)
@@ -191,8 +191,13 @@ func (m *Manager) beginMCP(ctx context.Context, rec brokerlocal.ConnectionRecord
 		clear(cl.Secret)
 		return Begun{}, refusal(grantCode(err), "")
 	}
+	consent, err := m.c.State.NewConsent(consumer, gen)
+	if err != nil {
+		clear(cl.Secret)
+		return Begun{}, refusal(grantCode(err), "")
+	}
 	if err := m.addPending(st, pendingAuth{con: rec.ID, generation: gen, slot: slot, source: source, verifier: verifier, scopes: scopes, named: named,
-		redirect: redirect, rec: rec, client: &cl, issuer: d.issuer, issRequired: d.issRequired}, room); err != nil {
+		redirect: redirect, rec: rec, client: &cl, consumer: consumer, consent: consent, clientID: cl.ID, issuer: d.issuer, issRequired: d.issRequired}, room); err != nil {
 		clear(cl.Secret)
 		return Begun{}, err
 	}
@@ -243,11 +248,13 @@ func (m *Manager) completeMCP(ctx context.Context, p pendingAuth, code string) (
 		return state.Committed{}, refusal(grant.RefusalUpstreamError, "token answer")
 	}
 	defer clear(secret)
+	scopes := is.shownScopes(mf.Manifest, true, p.named, is.grantedOr(p.scopes))
 	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: p.con, Slot: p.slot, Kind: store.KindOAuth2,
-		Secret: secret, ExpiresAt: is.expires, Scopes: is.shownScopes(mf.Manifest, true, p.named, is.grantedOr(p.scopes)), Source: p.source, Destination: m.c.State.Destination(p.rec),
+		App: &is.app, Consent: p.agreed(is.app, scopes),
+		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Source: p.source, Destination: m.c.State.Destination(p.rec),
 		AccountChecked: len(who.pointers) > 0, Generation: p.generation})
 	if err != nil {
-		return state.Committed{}, refusal(grantCode(err), "")
+		return state.Committed{}, commitRefusal(err)
 	}
 	if res.ClientID == "" {
 		res.ClientID = p.client.ID
@@ -275,7 +282,9 @@ func (m *Manager) clientRequest(ctx context.Context, rec brokerlocal.ConnectionR
 		form.Set("client_id", a.id)
 		o.ClientAuth = "none"
 	}
-	return m.postToken(ctx, t, o, nil, a, form, who)
+	is, err := m.postToken(ctx, t, o, nil, a, form, who)
+	is.app.ID = serviceApp(rec, is.app.ID)
+	return is, err
 }
 
 // discover reads the MCP server's protected resource metadata and its authorization server's metadata. appClient

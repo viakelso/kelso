@@ -1227,7 +1227,7 @@ export interface paths {
         /**
          * Build the approval statement (or batch, for several ids) to sign now, with its WebAuthn options.
          * @description The statement names the broker picked now, iat now and exp at most 10 minutes later (06 Approval
-         *     statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 100, from
+         *     statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 20, from
          *     any groups) form an approval-batch of exactly those requests; one that must be approved on its own
          *     (single_reason) refuses the whole statement with not_groupable, naming it.
          */
@@ -4072,6 +4072,17 @@ export interface components {
          * @enum {string}
          */
         ErrorCode: "invalid_input" | "unauthenticated" | "invalid_dpop" | "insufficient_scope" | "level_required" | "policy_denied" | "floor_denied" | "taint_denied" | "source_forbidden" | "not_found" | "definition_changed" | "unclassified" | "conflict" | "cursor_invalid" | "masking_required" | "too_many_pending" | "rate_limited" | "broker_unavailable" | "broker_store_unavailable" | "broker_refused" | "unknown_outcome" | "upstream_error" | "transient" | "step_up_required" | "connection_pending" | "broker_upgrade_needed" | "oauth_state_unknown" | "target_unresolved" | "withheld_by_filter" | "unknown_pseudonym" | "no_eligible_approver" | "approval_expired" | "approval_closed" | "session_inherit_required" | "tls_binding_missing" | "internal" | "watch_not_allowed" | "watch_kind_unknown" | "limit_exceeded" | "subscription_gone" | "invalid_client" | "consent_required" | "withheld_expired" | "taint_source_unknown" | "file_type_refused" | "file_too_large" | "file_handle_gone" | "file_external" | "file_too_large_for_mcp" | "file_policy_changed" | "file_changed" | "file_not_in_target" | "upload_unsupported" | "digest_missing" | "file_refused" | "profile_ambiguous" | "profile_not_allowed" | "folder_ambiguous" | "account_ambiguous" | "account_unknown" | "outside_focus" | "reauth_required" | "session_required" | "session_ended" | "not_groupable" | "actor_mismatch" | "person_token_shared" | "confirmation_method_mismatch" | "upstream_unavailable" | "upstream_auth_failed" | "confirmation_stale" | "step_up_denied" | "change_set_stale" | "change_set_not_allowed" | "invite_invalid" | "last_owner" | "floor_passkey_required" | "password_only_provider" | "not_a_member" | "personal_connection" | "upstream_hosts_changed" | "host_only" | "provider_secret_missing" | "workspace_mismatch" | "workspace_unknown" | "membership_inconsistent" | "user_disabled" | "not_implemented" | "client_approval_disabled" | "client_decision_invalid" | "client_approval_refused" | "assertion_invalid" | "app_stopped" | "workspace_creating" | "workspace_suspended" | "workspace_deleting" | "workspace_deleted" | "user_unknown" | "ceiling_denied" | "app_limit_reached" | "check_unavailable" | "connect_code_invalid";
+        /** @description The place whose limit refused the request, and who can change it. Absent when the refusal isn't one of a limit, or the problem doesn't say. It adds nothing to what detail and refusal name. If several limits refuse, one is named; another may remain. */
+        DecidedBy: {
+            /** @description kelso (a rule no setting changes), service (its own permissions), broker (the connection's ceiling), operator (the gateway's configuration), authorization (what the token was given), workspace (its policy), connection (what the owner of a personal connection set for it) or protection (the floor and the protection against steering). Values may be added; show an unknown one as it is. */
+            layer: string;
+            /** @description The deciding rule's id. */
+            rule?: string;
+            /** @description nobody, service, broker_operator, operator (of the gateway), grantor (whoever gave the token its access), workspace_admin or connection_owner. Values may be added. */
+            changed_by: string;
+            /** @description With connection_owner: true when the caller is that owner. Absent otherwise, as for the owner's agents, and in a replay under an Idempotency-Key. */
+            caller?: boolean;
+        };
         Problem: {
             /** @description https://viakelso.com/errors/<code> */
             type: string;
@@ -4084,6 +4095,7 @@ export interface components {
             approval?: string;
             /** @description The broker refusal code */
             refusal?: string;
+            decided_by?: components["schemas"]["DecidedBy"];
             /**
              * @description Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
              * @enum {string}
@@ -6606,10 +6618,10 @@ export interface components {
             /** @enum {string} */
             status: "active" | "paused";
             /**
-             * @description Why it is paused (a code, never values).
+             * @description Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
              * @enum {string}
              */
-            paused_reason?: "user" | "policy" | "revoked" | "connection" | "membership" | "source_failing" | "consent";
+            paused_reason?: "user" | "policy" | "revoked" | "connection" | "membership" | "source_failing" | "consent" | "stopped";
             /** @enum {string} */
             source_status?: "active" | "degraded" | "failing" | "pending";
             /** @description The effective latency cap of the watch. */
@@ -7111,10 +7123,12 @@ export interface components {
         /** @description The team settings. GET gives every member; a PUT sets one of two_person and invite_ttl. */
         TeamSettings: {
             /**
-             * @description Widening changes need a second owner or admin; on by default once the workspace has two admins.
+             * @description Widening changes need a second owner or admin. Off until somebody turns it on.
              * @enum {string}
              */
             two_person?: "on" | "off";
+            /** @description True while the workspace has two owners or admins and nobody has chosen whether two_person holds: it is off, and the admin asks. Setting two_person, to either value, answers it. */
+            readonly two_person_undecided?: boolean;
             /**
              * Format: int32
              * @description How long a new invite may stay open, in seconds (29 Invitations): the longest ttl an invite may ask for, and the lifetime of one that asks for none. In effect on GET (the workspace's setting, or invite_ttl_default when unset).

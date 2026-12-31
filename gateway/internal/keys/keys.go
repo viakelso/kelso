@@ -137,6 +137,7 @@ var (
 	ErrStaged         = errors.New("keys: a staged key already exists for this purpose; activate or disable it")
 	ErrNotStaged      = errors.New("keys: no staged key for this purpose")
 	ErrNotDue         = errors.New("keys: the purpose's rotation is not due, or another rotation of it is under way")
+	ErrNotSealed      = errors.New("keys: the keys are destroyed only when their workspace is sealed for deletion")
 	ErrNotSigner      = errors.New("keys: this key version may not sign now")
 )
 
@@ -713,8 +714,7 @@ func (m *Manager) DisableVersion(ctx context.Context, wsp ids.WorkspaceID, p key
 }
 
 // Shred makes every key of the workspace unusable at once (11 Deletion and crypto-shredding): the backend disables
-// them first, then the records follow. Scheduling destruction is the backend's ScheduleDestroy, called by the
-// workspace deletion job.
+// them first, then the records follow. Destroy destroys them.
 func (m *Manager) Shred(ctx context.Context, wsp ids.WorkspaceID) error {
 	if err := checkWorkspace(wsp); err != nil {
 		return err
@@ -729,11 +729,44 @@ func (m *Manager) Shred(ctx context.Context, wsp ids.WorkspaceID) error {
 		}
 	}
 	err := m.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
-		_, err := q.DisableAllWorkspaceKeys(ctx, string(wsp))
+		_, err := q.EndWorkspaceKeys(ctx, false, string(wsp))
+		if store.IsNotFound(err) { // not sealed
+			_, err = q.DisableAllWorkspaceKeys(ctx, string(wsp))
+		}
 		return err
 	})
 	m.cache.purge(wsp)
 	return err
+}
+
+// Destroy destroys the keys of a sealed workspace for good, after Shred: in the backends, which may take until after has
+// passed (a KMS), then in the records. It returns ErrNotSealed, and destroys nothing, while the workspace isn't sealed.
+func (m *Manager) Destroy(ctx context.Context, wsp ids.WorkspaceID, after time.Duration) error {
+	if err := checkWorkspace(wsp); err != nil {
+		return err
+	}
+	records := func(destroy bool) error {
+		return m.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+			_, err := q.EndWorkspaceKeys(ctx, destroy, string(wsp))
+			if store.IsNotFound(err) {
+				return ErrNotSealed
+			}
+			return err
+		})
+	}
+	if err := records(false); err != nil {
+		return err
+	}
+	m.cache.purge(wsp)
+	if err := m.kw.ScheduleDestroy(ctx, keywrap.WorkspaceID(wsp), after); err != nil {
+		return fmt.Errorf("keys: destroy in backend: %w", err)
+	}
+	if m.ownSg {
+		if err := m.sg.ScheduleDestroy(ctx, keywrap.WorkspaceID(wsp), after); err != nil {
+			return fmt.Errorf("keys: destroy in the signing backend: %w", err)
+		}
+	}
+	return records(true)
 }
 
 // Due returns the purposes whose active key is older than its RotateEvery schedule.

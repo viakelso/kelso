@@ -122,11 +122,15 @@ func meetsAssurance(have, required string) bool {
 
 // group returns a broker group by id or name, locked for update when lock is set.
 func (a *Admin) group(ctx context.Context, q *store.Queries, ref string, lock bool) (store.BrokerGroup, error) {
+	return groupOf(ctx, q, a.cfg.Workspace, ref, lock)
+}
+
+func groupOf(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, ref string, lock bool) (store.BrokerGroup, error) {
 	get := q.BrokerGroupGet
 	if lock {
 		get = q.BrokerGroupGetForUpdate
 	}
-	rows, err := get(ctx, string(a.cfg.Workspace), ref)
+	rows, err := get(ctx, string(wsp), ref)
 	if err != nil {
 		return store.BrokerGroup{}, internal(err)
 	}
@@ -454,6 +458,10 @@ func (a *Admin) brokerView(b store.Broker, isConnected bool) gen.Broker {
 }
 
 func (a *Admin) broker(ctx context.Context, q *store.Queries, id string, lock bool) (store.Broker, error) {
+	return brokerOf(ctx, q, a.cfg.Workspace, id, lock)
+}
+
+func brokerOf(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, id string, lock bool) (store.Broker, error) {
 	if ids.Check(ids.PrefixBroker, id) != nil {
 		return store.Broker{}, kelso.New(problem.NotFound, "broker")
 	}
@@ -461,7 +469,7 @@ func (a *Admin) broker(ctx context.Context, q *store.Queries, id string, lock bo
 	if lock {
 		get = q.BrokerGetForUpdate
 	}
-	rows, err := get(ctx, string(a.cfg.Workspace), id)
+	rows, err := get(ctx, string(wsp), id)
 	if err != nil {
 		return store.Broker{}, internal(err)
 	}
@@ -496,29 +504,9 @@ func (a *Admin) ApproveBroker(ctx context.Context, req gen.ApproveBrokerRequestO
 	}
 	var b store.Broker
 	err = a.tx(ctx, func(q *store.Queries) error {
-		if b, err = a.broker(ctx, q, req.Broker, true); err != nil {
+		if b, err = ApprovePending(ctx, q, a.cfg.Workspace, req.Broker, req.Body.Sas, "", p.ID, a.now()); err != nil {
 			return err
 		}
-		if b.Status != "pending" {
-			return kelso.New(problem.Conflict, "the broker is not pending")
-		}
-		if !equalString(normalSAS(req.Body.Sas), normalSAS(b.Sas)) {
-			return kelso.New(problem.InvalidInput, "sas: does not match this broker; type the SAS that kelso-broker join printed on its host")
-		}
-		// Policy sees a connection's broker assurance as its group's required assurance (routing.ConnectionOf), so
-		// no broker below it may serve the group. The group is locked after the broker, as in MoveBroker.
-		g, err := a.group(ctx, q, b.GroupID, true)
-		if err != nil {
-			return err
-		}
-		if !meetsAssurance(b.Assurance, g.RequiredAssurance) {
-			return kelso.New(problem.Conflict, fmt.Sprintf("the broker's assurance %s is below the group's required %s; it can't join %s", b.Assurance, g.RequiredAssurance, g.Name))
-		}
-		now := a.now()
-		if err := q.BrokerApprove(ctx, string(p.ID), now, string(a.cfg.Workspace), b.ID); err != nil {
-			return internal(err)
-		}
-		b.Status, b.ApprovedAt = "active", &now
 		return a.audit(ctx, q, "broker.approved", p.ID, map[string]any{"broker": b.ID, "broker_group": b.GroupID})
 	})
 	if err != nil {
@@ -526,6 +514,54 @@ func (a *Admin) ApproveBroker(ctx context.Context, req gen.ApproveBrokerRequestO
 	}
 	a.changed(ctx, brokerStates(b.ID))
 	return gen.ApproveBroker200JSONResponse(a.brokerView(b, false)), nil
+}
+
+// ApprovePending approves broker id of wsp in q's transaction, for by: the one check of a broker's approval, for the
+// API and for the host's `kelso-gateway admin approve-broker`. The broker must be waiting, code must be the SAS of
+// exactly this broker, and its assurance must meet its group's. group, when not empty, is the name or id of the group
+// it must have joined. The caller appends the audit entry in the same transaction.
+func ApprovePending(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, id, code, group string, by core.PrincipalID, now time.Time) (store.Broker, error) {
+	b, err := brokerOf(ctx, q, wsp, id, true)
+	if err != nil {
+		return store.Broker{}, err
+	}
+	if b.Status != "pending" {
+		return store.Broker{}, kelso.New(problem.Conflict, "the broker is not pending")
+	}
+	if !equalString(normalSAS(code), normalSAS(b.Sas)) {
+		return store.Broker{}, kelso.New(problem.InvalidInput, "sas: does not match this broker; type the SAS that kelso-broker join printed on its host")
+	}
+	// Policy sees a connection's broker assurance as its group's required assurance (routing.ConnectionOf), so
+	// no broker below it may serve the group. The group is locked after the broker, as in MoveBroker.
+	g, err := groupOf(ctx, q, wsp, b.GroupID, true)
+	if err != nil {
+		return store.Broker{}, err
+	}
+	if group != "" && group != g.ID && group != g.Name {
+		return store.Broker{}, kelso.New(problem.Conflict, "the broker waits in another group")
+	}
+	if !meetsAssurance(b.Assurance, g.RequiredAssurance) {
+		return store.Broker{}, kelso.New(problem.Conflict, fmt.Sprintf("the broker's assurance %s is below the group's required %s; it can't join %s", b.Assurance, g.RequiredAssurance, g.Name))
+	}
+	if err := q.BrokerApprove(ctx, string(by), now, string(wsp), b.ID); err != nil {
+		return store.Broker{}, internal(err)
+	}
+	b.Status, b.ApprovedAt = "active", &now
+	return b, nil
+}
+
+// ApprovedWith reports whether broker id of wsp is active in group with exactly this SAS: approved before, so that
+// approving it again changes nothing.
+func ApprovedWith(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, id, code, group string) (bool, error) {
+	b, err := brokerOf(ctx, q, wsp, id, false)
+	if err != nil {
+		return false, err
+	}
+	g, err := groupOf(ctx, q, wsp, b.GroupID, false)
+	if err != nil {
+		return false, err
+	}
+	return b.Status == "active" && (group == g.Name || group == g.ID) && equalString(normalSAS(code), normalSAS(b.Sas)), nil
 }
 
 // normalSAS ignores case, spaces and dashes in a SAS someone typed.

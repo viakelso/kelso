@@ -1730,7 +1730,7 @@ paths:
       summary: Build the approval statement (or batch, for several ids) to sign now, with its WebAuthn options.
       description: |
         The statement names the broker picked now, iat now and exp at most 10 minutes later (06 Approval
-        statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 100, from
+        statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 20, from
         any groups) form an approval-batch of exactly those requests; one that must be approved on its own
         (single_reason) refuses the whole statement with not_groupable, naming it.
       x-kelso-stability: beta
@@ -1745,7 +1745,7 @@ paths:
                 approvals:
                   type: array
                   minItems: 1
-                  maxItems: 100
+                  maxItems: 20
                   items: { type: string }
                 method:
                   $ref: "#/components/schemas/ConfirmMethod"
@@ -1801,7 +1801,7 @@ paths:
                     approvals:
                       type: array
                       minItems: 1
-                      maxItems: 100
+                      maxItems: 20
                       items: { type: string }
       responses:
         "200":
@@ -6281,6 +6281,31 @@ components:
         - app_limit_reached
         - check_unavailable
         - connect_code_invalid
+    DecidedBy:
+      type: object
+      required: [layer, changed_by]
+      description: >-
+        The place whose limit refused the request, and who can change it. Absent when the refusal isn't one of a limit, or the
+        problem doesn't say. It adds nothing to what detail and refusal name. If several limits refuse, one is named;
+        another may remain.
+      properties:
+        layer:
+          type: string
+          description: >-
+            kelso (a rule no setting changes), service (its own permissions), broker (the connection's ceiling), operator
+            (the gateway's configuration), authorization (what the token was given), workspace (its policy), connection (what the
+            owner of a personal connection set for it) or protection (the floor and the protection against steering). Values may be added; show an unknown one as it is.
+        rule: { type: string, description: The deciding rule's id. }
+        changed_by:
+          type: string
+          description: >-
+            nobody, service, broker_operator, operator (of the gateway), grantor (whoever gave the token its access),
+            workspace_admin or connection_owner. Values may be added.
+        caller:
+          type: boolean
+          description: >-
+            With connection_owner: true when the caller is that owner. Absent otherwise, as for the owner's agents, and in a
+            replay under an Idempotency-Key.
     Problem:
       type: object
       required: [type, title, status, code]
@@ -6293,6 +6318,7 @@ components:
         call: { type: string }
         approval: { type: string }
         refusal: { type: string, description: The broker refusal code, for broker_refused. }
+        decided_by: { $ref: "#/components/schemas/DecidedBy" }
         reached_service:
           type: string
           enum: ["no", "unknown"]
@@ -9600,8 +9626,10 @@ components:
         status: { type: string, enum: [active, paused] }
         paused_reason:
           type: string
-          description: Why it is paused (a code, never values).
-          enum: [user, policy, revoked, connection, membership, source_failing, consent]
+          description: >-
+            Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended
+            since the watch was made or last resumed; it goes on only when it is resumed.
+          enum: [user, policy, revoked, connection, membership, source_failing, consent, stopped]
         source_status: { type: string, enum: [active, degraded, failing, pending] }
         cap_s: { type: integer, description: The effective latency cap of the watch. }
         max_latency_s:
@@ -10247,7 +10275,13 @@ components:
         two_person:
           type: string
           enum: ["on", "off"]
-          description: Widening changes need a second owner or admin; on by default once the workspace has two admins.
+          description: Widening changes need a second owner or admin. Off until somebody turns it on.
+        two_person_undecided:
+          type: boolean
+          readOnly: true
+          description: >-
+            True while the workspace has two owners or admins and nobody has chosen whether two_person holds: it is off,
+            and the admin asks. Setting two_person, to either value, answers it.
         invite_ttl:
           type: integer
           format: int32

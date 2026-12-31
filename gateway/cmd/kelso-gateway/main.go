@@ -62,6 +62,8 @@ commands:
   identity rotate   rotate the gateway identity key (--yes)
   admin enrol-code  print a single-use enrol code for an account (--account handle or e-mail; default the owner; --yes): passkey recovery
   admin join-token  print a single-use join token and command for the default broker group
+  admin approve-broker  approve a broker of the default group that waits, with its SAS (--broker ID --sas SAS): what the
+                    installer does for the broker it started on this host
   admin upstream    add, change, show or test the workspace's upstream OpenID provider (set|show|test; the
                     host-only path for issuer and client changes)
   admin confirmations  how step-ups and approvals are confirmed (set passkey|upstream, show; the host's path, with
@@ -129,6 +131,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 		if len(args) > 1 && args[1] == "join-token" {
 			return cmdJoinToken(ctx, args[2:], stdout, stderr)
+		}
+		if len(args) > 1 && args[1] == "approve-broker" {
+			return cmdApproveBroker(ctx, args[2:], stdout, stderr)
 		}
 		if len(args) > 1 && args[1] == "apps" {
 			return cmdApps(ctx, args[2:], os.Stdin, stdout, stderr)

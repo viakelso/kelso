@@ -172,7 +172,7 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 // grant and call id, the opruntime's lifetime and the wait tmoMs.
 func (a *Admin) signGrant(ctx context.Context, who actor, brk core.BrokerID, con string, act grant.Action,
 	cls grant.Class, tmoMs uint64) (grant.Grant, []byte, error) {
-	signer, err := a.cfg.Grants.GrantSigner(ctx, a.cfg.Workspace)
+	signer, err := a.cfg.Grants.GrantSigner(ctx, a.cfg.Workspace, core.Principal{Workspace: a.cfg.Workspace})
 	if err != nil {
 		return grant.Grant{}, nil, internal(err)
 	}

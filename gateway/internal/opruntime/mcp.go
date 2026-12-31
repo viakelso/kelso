@@ -45,7 +45,7 @@ func (r *Runtime) runMCP(ctx context.Context, call core.RunRequest) (core.RunRes
 			return core.RunResult{}, err
 		}
 	}
-	signer, err := r.cfg.Signer.GrantSigner(ctx, d.Workspace)
+	signer, err := r.cfg.Signer.GrantSigner(ctx, d.Workspace, d.Principal)
 	if err != nil {
 		return core.RunResult{}, kelso.Wrap(problem.Internal, err, "")
 	}

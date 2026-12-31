@@ -91,6 +91,7 @@ const en = {
       membership: "its owner left the team",
       source_failing: "paused after its source kept failing",
       consent: "its app needs consent again",
+      stopped: "paused by a stop until it is resumed",
     } as Record<NonNullable<Watch["paused_reason"]>, string>,
   },
   changes: {

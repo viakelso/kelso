@@ -200,7 +200,7 @@ UPDATE approvals SET approvers = @approvers
 WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending';
 
 -- name: TeamSettingsGet :one
--- The two-person rule's stored value ('' when unset: on once the workspace has two admins), the active users holding
+-- The two-person rule's stored value ('' when nobody has chosen: off), the active users holding
 -- owner or admin, and the invite lifetime in seconds (NULL when unset: team.DefaultInviteTTL).
 SELECT coalesce(w.settings->'team'->>'two_person', '')::text AS two_person, w.invite_ttl_s,
        (SELECT count(DISTINCT u.id) FROM users u

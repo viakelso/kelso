@@ -14,6 +14,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tokens"
@@ -635,12 +636,12 @@ func TestCheckLineage(t *testing.T) {
 		t.Fatalf("%+v %v", p, err)
 	}
 	d.Op.ID = "github.repo.delete"
-	if _, err := e.svc.CheckLineage(e.ctx, e.wsp, cp.Family, d); code(err) != problem.PolicyDenied {
-		t.Fatalf("op outside: %v", err)
+	if _, err := e.svc.CheckLineage(e.ctx, e.wsp, cp.Family, d); code(err) != problem.PolicyDenied || layer(err) != kelso.LayerAuthorization {
+		t.Fatalf("op outside: %v (%s)", err, layer(err))
 	}
 	d.Op.ID, d.Connection.Label = "github.issue.create", "private"
-	if _, err := e.svc.CheckLineage(e.ctx, e.wsp, cp.Family, d); code(err) != problem.PolicyDenied {
-		t.Fatalf("connection outside: %v", err)
+	if _, err := e.svc.CheckLineage(e.ctx, e.wsp, cp.Family, d); code(err) != problem.PolicyDenied || layer(err) != kelso.LayerAuthorization {
+		t.Fatalf("connection outside: %v (%s)", err, layer(err))
 	}
 	d.Connection.Label = "work"
 	if err := e.svc.RevokeFamily(e.ctx, e.wsp, dp.Family, "gone"); err != nil {
@@ -999,4 +1000,12 @@ func TestRefreshGraceConcurrent(t *testing.T) {
 		}
 	}
 	e.mustVerify(toks[0].AccessToken, dk)
+}
+
+// layer is the place err names as the one that decided.
+func layer(err error) kelso.Layer {
+	if ke, ok := errors.AsType[*kelso.Error](err); ok && ke.DecidedBy() != nil {
+		return ke.DecidedBy().Layer
+	}
+	return ""
 }

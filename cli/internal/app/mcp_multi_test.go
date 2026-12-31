@@ -190,7 +190,7 @@ func TestMCPServedProfiles(t *testing.T) {
 		{[]string{"acme-ro", "acme", "home"}, []string{"acme-ro", "home"}},
 		{[]string{"home-ro", "acme"}, []string{"home-ro", "acme"}},
 	} {
-		if got := servedProfiles(f, tc.allowed); !slices.Equal(got, tc.want) {
+		if got := profile.Served(f, tc.allowed); !slices.Equal(got, tc.want) {
 			t.Errorf("%v: %v, want %v", tc.allowed, got, tc.want)
 		}
 	}

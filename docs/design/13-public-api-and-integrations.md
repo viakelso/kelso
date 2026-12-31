@@ -166,11 +166,32 @@ RFC 9457 problem details, with a stable `code`:
   "status": 403,
   "code": "policy_denied",
   "detail": "rule bots-never-write",
+  "decided_by": { "layer": "workspace", "rule": "bots-never-write", "changed_by": "workspace_admin" },
   "call": "call_4d…",
   "reached_service": "no",
   "retry_after": null
 }
 ```
+
+`decided_by` says whose limit refused a request, and who can change it:
+
+| `layer` | What refused | `changed_by` |
+|---|---|---|
+| `kelso` | a rule in code, such as "a personal connection serves only its owner" | `nobody` |
+| `service` | the service: the connected account lacks the permission there | `service` |
+| `broker` | the connection's ceiling, found by the gateway (`hard.access_read`) or by the broker (`ceiling_denied`) | `broker_operator` |
+| `operator` | the gateway's configuration: raw requests switched off | `operator` |
+| `authorization` | the token's own operations, connections or addresses | `grantor`: whoever gave the token its access |
+| `workspace` | the workspace's policy, its file settings included | `workspace_admin` |
+| `connection` | what the owner of a personal connection set for it | `connection_owner`; `caller` is true when the caller is that person, not an agent of theirs. The owner isn't named |
+| `protection` | the floor or the protection against steering | `workspace_admin` |
+
+If several limits refuse, one is named; another may remain. The member adds nothing that `detail` and `refusal` don't name
+already, and those stay as they are. So a rule that is kept to the log isn't in it, and `not_found` never has it: a
+connection or an operation the caller can't see must not be told from one that doesn't exist. A replay under an
+`Idempotency-Key` names the layer without the rule and without `caller`. A problem without it isn't the refusal of one of
+these limits, or doesn't say; a missing scope or role is named in `detail`. The MCP text and the CLI's hint are made from
+it. Values may be added.
 
 `reached_service` says whether a request of the refused call may have reached the service:
 
@@ -381,6 +402,12 @@ contract:
 | the token endpoint, for a renewal: a 5xx, a timeout or no answer | unknown: the gateway may have renewed, and then the refresh token is used up | don't just repeat it later; see [below](#a-renewal-without-an-answer) |
 | the token endpoint, for an exchange: a 5xx, a timeout or no answer | unknown, but the token presented isn't used up by it | exchange it again |
 
+- *Proposed, not built ([ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)):* an access will end after 30
+  days without **use**, not without a renewal ([what counts](05-identity-and-tokens.md#whose-use-it-is)). Whoever runs
+  kelso can set another time, or that it never ends, and a maximum. The first refresh token will live as long as the
+  access. `GET /v1/me` and the token answer will say when the access ends if nothing more happens, and the person gets a
+  notice before. `invalid_grant` will have `code: authorization_inactive` or `authorization_expired`; both mean: ask the
+  person to connect the app again. Approvals will survive a change of session if the policy still allows them.
 - Renew from one place. A refresh token is good for one renewal, and using an old one ends the access.
 - An app that exchanged its token for another resource has a refresh token for each, and each runs out by itself after 30
   days without a renewal. Renew the first one, from the connection, too, well within the 30 days: for example whenever you

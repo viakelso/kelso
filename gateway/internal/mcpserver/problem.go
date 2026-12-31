@@ -14,21 +14,31 @@ const ProblemType = "https://viakelso.com/errors/"
 
 // Problem is an RFC 9457 problem as the REST API renders it (13 Errors).
 type Problem struct {
-	Type       string  `json:"type"`
-	Title      string  `json:"title"`
-	Status     int     `json:"status"`
-	Code       string  `json:"code"`
-	Detail     *string `json:"detail,omitempty"`
-	Refusal    *string `json:"refusal,omitempty"`
-	Call       *string `json:"call,omitempty"`
-	Approval   *string `json:"approval,omitempty"`
-	RetryAfter *int    `json:"retry_after,omitempty"`
+	Type    string  `json:"type"`
+	Title   string  `json:"title"`
+	Status  int     `json:"status"`
+	Code    string  `json:"code"`
+	Detail  *string `json:"detail,omitempty"`
+	Refusal *string `json:"refusal,omitempty"`
+	// DecidedBy is DecidedBy of the REST API.
+	DecidedBy  *DecidedBy `json:"decided_by,omitempty"`
+	Call       *string    `json:"call,omitempty"`
+	Approval   *string    `json:"approval,omitempty"`
+	RetryAfter *int       `json:"retry_after,omitempty"`
 	// ReachedService is "no" or "unknown": whether a request of the call may have reached the service.
 	ReachedService *string `json:"reached_service,omitempty"`
 	CanPass        *bool   `json:"can_pass,omitempty"` // whether the same request may succeed later as it is
 	History        *string `json:"history,omitempty"`  // of the database the refusal was read from (37)
 	// Choices are the accounts that could run the op (account_ambiguous, account_unknown, outside_focus).
 	Choices []Choice `json:"choices,omitempty"`
+}
+
+// DecidedBy is the place whose limit refused the call.
+type DecidedBy struct {
+	Layer     string `json:"layer"`
+	Rule      string `json:"rule,omitempty"`
+	ChangedBy string `json:"changed_by"`
+	Caller    bool   `json:"caller,omitempty"` // with connection_owner: the caller is that owner
 }
 
 // Choice is one account a refusal offers: Choice of the REST API.
@@ -52,6 +62,9 @@ func problemOf(err error) Problem {
 	p := Problem{Type: ProblemType + string(code), Title: inf.Title, Status: inf.Status, Code: string(code)}
 	if code != problem.Internal {
 		p.Detail, p.Refusal = nonEmpty(ke.Detail), nonEmpty(ke.Refusal)
+	}
+	if d := ke.DecidedBy(); d != nil {
+		p.DecidedBy = &DecidedBy{Layer: string(d.Layer), Rule: d.Rule, ChangedBy: d.ChangedBy, Caller: d.Caller}
 	}
 	p.CanPass, p.History = ke.CanPass(), nonEmpty(ke.History)
 	p.Call, p.Approval = nonEmpty(ke.Call), nonEmpty(ke.Approval)
@@ -97,6 +110,36 @@ func choices(cs []Choice) string {
 // write that is done in part.
 const checkFirst = "The service may have received the request: if it was a write, check its effect before calling again."
 
+// heldBack says whose limit refused a call and who can change it, for the agent to pass on.
+func heldBack(d *DecidedBy) string {
+	if d != nil {
+		switch kelso.Layer(d.Layer) {
+		case kelso.LayerKelso:
+			return "Don't retry; this is a fixed rule of kelso, which no setting changes. Tell the user."
+		case kelso.LayerBroker:
+			return "Don't retry; the connection's ceiling at the broker doesn't allow it, and only the broker's operator can widen it. Tell the user."
+		case kelso.LayerOperator:
+			return "Don't retry; the gateway's operator set this. Tell the user."
+		case kelso.LayerAuthorization:
+			return "Don't retry; the access this agent was given doesn't include it. Ask the user whether it should."
+		case kelso.LayerProtection:
+			s := "Don't retry; one of kelso's protections refused it, not the service. Ask the user whether this should be allowed"
+			if strings.HasPrefix(d.Rule, "taint.") {
+				s += ", or to start the task in a new work session"
+			}
+			return s + "."
+		case kelso.LayerConnection:
+			if d.Caller {
+				return "Don't retry; you set this yourself, on the connection, and can change it there."
+			}
+			return "Don't retry; the connection's owner set this for it and can change it there. Ask the user."
+		case kelso.LayerWorkspace:
+			return "Don't retry; the workspace's permissions refuse it, and an admin can change them. Ask the user whether this should be allowed."
+		}
+	}
+	return "Don't retry; ask the user whether this should be allowed."
+}
+
 // line is the one-line actionable text of a refused tool call (13 Errors: "a one-line actionable text"). It names
 // the code and the safe detail only.
 func line(p Problem) string {
@@ -132,8 +175,15 @@ func line(p Problem) string {
 	case problem.LevelRequired:
 		s = with("This call needs a higher access level") + ". Ask the user; don't retry."
 	case problem.PolicyDenied, problem.FloorDenied, problem.TaintDenied, problem.NoEligibleApprover:
-		s = with(p.Title) + ". Don't retry; ask the user whether this should be allowed."
+		s = with(p.Title) + ". " + heldBack(p.DecidedBy)
+		if strings.HasPrefix(d, "hard.http_path") {
+			s = with(p.Title) + ". Write the path without empty, . or .. segments, backslashes or encoded separators, and call again."
+		}
 	case problem.SourceForbidden:
+		if d == "connection disabled" { // kelso's own word, not the service's
+			s = "The connection is disabled in kelso. Don't retry; tell the user."
+			break
+		}
 		s = "The service refused the request: the connected account lacks permission there"
 		if d != "" { // the service's code, as the connector knows it: missing_scope (needed: reactions:read)
 			s += " (" + d + ")"
@@ -150,7 +200,11 @@ func line(p Problem) string {
 		case r != "":
 			s += " (" + r + ")"
 		}
-		s += ". Don't retry; tell the user."
+		if p.DecidedBy != nil {
+			s += ". " + heldBack(p.DecidedBy)
+		} else {
+			s += ". Don't retry; tell the user."
+		}
 	case problem.RateLimited, problem.BrokerUnavailable, problem.BrokerStoreUnavailable, problem.Transient:
 		s = with(p.Title) + ". " + retry
 	case problem.TooManyPending:
