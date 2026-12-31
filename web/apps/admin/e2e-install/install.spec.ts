@@ -713,9 +713,9 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       const p = host.spawn(["bash", "-lc", `install -d -m 0700 /root/broker2 && ${join.replace("kelso-broker join", "kelso-broker --state-dir /root/broker2 join")} --binding-only`]);
       note(join);
       procs.push(p);
-      const second = (await p.waitFor(/^Broker:\s+(brk_[a-z0-9]+)/m))[1]!;
+      const secondID = (await p.waitFor(/^Broker:\s+(brk_[a-z0-9]+)/m))[1]!;
       const sas = (await p.waitFor(/^SAS:\s+(\S+)/m))[1]!;
-      const wrong = await asRootResult(`kelso-gateway admin approve-broker --broker ${second} --sas 00000-00000-00000-00000`);
+      const wrong = await asRootResult(`kelso-gateway admin approve-broker --broker ${secondID} --sas 00000-00000-00000-00000`);
       expect(wrong.code, "the host approves no broker with another SAS").not.toBe(0);
       expect(wrong.out).toContain("does not match this broker");
       await approveBroker(page, sas);
