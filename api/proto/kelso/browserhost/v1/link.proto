@@ -136,8 +136,8 @@ enum Failure {
 // Leases
 // ---------------------------------------------------------------------------------------------------------------
 
-// Renew asks whether a browser may go on running, or a viewer go on watching, after a third of the lease (Settings). A
-// browser gets no way out before the first answer. If none comes within one lease, the session ends (FAILURE_START). The
+// Renew asks whether a browser may go on running, or a viewer go on watching, after a third of the lease (Settings), or of
+// the last grant if that was shorter. A browser gets no way out before the first answer. If none comes within one lease, the session ends (FAILURE_START). The
 // host forgets a question after one lease, when no answer could give any time now, and when the number rises or the browser
 // or viewer ends.
 message Renew {
@@ -149,6 +149,8 @@ message Renew {
   }
   // How long nobody has used the browser.
   google.protobuf.Duration idle = 4;
+  // For viewer_id: the profile's number that the question is for. An answer counts only while the profile is at it.
+  uint64 number = 5;
 }
 
 // Held is a profile at the number the host has reached.
@@ -324,8 +326,10 @@ message Settings {
 }
 
 // Limits are what one side's HTTP/2 receiver keeps for a Connect and its streams. Each side sends its own, and on a
-// connection the smaller of each counts for both. Zero: the default. A side doesn't start with a setting outside the bounds,
-// and ends a connection on which the other side names one.
+// connection the smaller of each counts for both. Zero: the default. Besides the bounds of each, streams * stream_window +
+// control, counted in 64 bits after zeros are replaced by the defaults, is at most 2^31 - 1, the largest window HTTP/2
+// allows; so with both windows at 16 MiB at most 126 streams fit. A side doesn't start with its own limits outside these
+// bounds, and ends a connection on which the other side names such limits, with an error that says which.
 //
 // The promise is that data that nobody reads can't stop control: the renewals, a Want and the end of a Connect. A receiver
 // gives each stream a window of stream_window, and its connection one of streams * stream_window + control. HTTP/2 counts
@@ -350,10 +354,13 @@ message Limits {
 // The worker answers with a Carry that names stream_id, or with Refused. The gateway gives up on an Open that gets neither
 // within 15 seconds.
 //
-// For KIND_VIEW, Open registers the viewer for this profile and number, and the worker asks for the viewer's first lease
-// with Renew. The Carry comes only after that lease was granted; a refused one, or none within the 15 seconds, is Refused
-// with REASON_VIEWER. A viewer id that is registered for this profile and number gets the new stream under the lease it
-// has, and its older stream closes. One that was registered elsewhere, or has ended, is refused: an ended viewer stays ended.
+// For KIND_VIEW, a viewer belongs to a profile and a session; a stream, and each question about the viewer's lease, to a
+// number. The first Open of a viewer id registers it for the profile and the session at the Open's number, and the worker
+// asks for its first lease with Renew. The Carry comes only after that lease was granted; a refused one, or none within the
+// 15 seconds, is Refused with REASON_VIEWER. A viewer that is registered and alive gets a new stream with a later Open:
+// after a higher Want of the same session was reached, as when control moves, its lease goes on and the worker asks about it
+// for the new number. Its older stream closes. A stream or an answer for an older number stays invalid. A viewer id that
+// was registered for another profile or session, or has ended, is refused: an ended viewer stays ended.
 message Open {
   // New for every Open on this Connect, and rising. The worker ignores one it has seen.
   uint64 stream_id = 1;

@@ -1026,8 +1026,8 @@ func (x *Reached) GetFailure() Failure {
 	return Failure_FAILURE_UNSPECIFIED
 }
 
-// Renew asks whether a browser may go on running, or a viewer go on watching, after a third of the lease (Settings). A
-// browser gets no way out before the first answer. If none comes within one lease, the session ends (FAILURE_START). The
+// Renew asks whether a browser may go on running, or a viewer go on watching, after a third of the lease (Settings), or of
+// the last grant if that was shorter. A browser gets no way out before the first answer. If none comes within one lease, the session ends (FAILURE_START). The
 // host forgets a question after one lease, when no answer could give any time now, and when the number rises or the browser
 // or viewer ends.
 type Renew struct {
@@ -1040,7 +1040,9 @@ type Renew struct {
 	//	*Renew_ViewerId
 	Subject isRenew_Subject `protobuf_oneof:"subject"`
 	// How long nobody has used the browser.
-	Idle          *durationpb.Duration `protobuf:"bytes,4,opt,name=idle,proto3" json:"idle,omitempty"`
+	Idle *durationpb.Duration `protobuf:"bytes,4,opt,name=idle,proto3" json:"idle,omitempty"`
+	// For viewer_id: the profile's number that the question is for. An answer counts only while the profile is at it.
+	Number        uint64 `protobuf:"varint,5,opt,name=number,proto3" json:"number,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1112,6 +1114,13 @@ func (x *Renew) GetIdle() *durationpb.Duration {
 		return x.Idle
 	}
 	return nil
+}
+
+func (x *Renew) GetNumber() uint64 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
 }
 
 type isRenew_Subject interface {
@@ -2232,8 +2241,10 @@ func (x *Settings) GetLimits() *Limits {
 }
 
 // Limits are what one side's HTTP/2 receiver keeps for a Connect and its streams. Each side sends its own, and on a
-// connection the smaller of each counts for both. Zero: the default. A side doesn't start with a setting outside the bounds,
-// and ends a connection on which the other side names one.
+// connection the smaller of each counts for both. Zero: the default. Besides the bounds of each, streams * stream_window +
+// control, counted in 64 bits after zeros are replaced by the defaults, is at most 2^31 - 1, the largest window HTTP/2
+// allows; so with both windows at 16 MiB at most 126 streams fit. A side doesn't start with its own limits outside these
+// bounds, and ends a connection on which the other side names such limits, with an error that says which.
 //
 // The promise is that data that nobody reads can't stop control: the renewals, a Want and the end of a Connect. A receiver
 // gives each stream a window of stream_window, and its connection one of streams * stream_window + control. HTTP/2 counts
@@ -2308,10 +2319,13 @@ func (x *Limits) GetControl() uint32 {
 // The worker answers with a Carry that names stream_id, or with Refused. The gateway gives up on an Open that gets neither
 // within 15 seconds.
 //
-// For KIND_VIEW, Open registers the viewer for this profile and number, and the worker asks for the viewer's first lease
-// with Renew. The Carry comes only after that lease was granted; a refused one, or none within the 15 seconds, is Refused
-// with REASON_VIEWER. A viewer id that is registered for this profile and number gets the new stream under the lease it
-// has, and its older stream closes. One that was registered elsewhere, or has ended, is refused: an ended viewer stays ended.
+// For KIND_VIEW, a viewer belongs to a profile and a session; a stream, and each question about the viewer's lease, to a
+// number. The first Open of a viewer id registers it for the profile and the session at the Open's number, and the worker
+// asks for its first lease with Renew. The Carry comes only after that lease was granted; a refused one, or none within the
+// 15 seconds, is Refused with REASON_VIEWER. A viewer that is registered and alive gets a new stream with a later Open:
+// after a higher Want of the same session was reached, as when control moves, its lease goes on and the worker asks about it
+// for the new number. Its older stream closes. A stream or an answer for an older number stays invalid. A viewer id that
+// was registered for another profile or session, or has ended, is refused: an ended viewer stays ended.
 type Open struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// New for every Open on this Connect, and rising. The worker ignores one it has seen.
@@ -3271,13 +3285,14 @@ const file_kelso_browserhost_v1_link_proto_rawDesc = "" +
 	"\n" +
 	"profile_id\x18\x01 \x01(\tR\tprofileId\x12\x16\n" +
 	"\x06number\x18\x02 \x01(\x04R\x06number\x127\n" +
-	"\afailure\x18\x03 \x01(\x0e2\x1d.kelso.browserhost.v1.FailureR\afailure\"\xb7\x01\n" +
+	"\afailure\x18\x03 \x01(\x0e2\x1d.kelso.browserhost.v1.FailureR\afailure\"\xcf\x01\n" +
 	"\x05Renew\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\x04R\trequestId\x126\n" +
 	"\aprofile\x18\x02 \x01(\v2\x1a.kelso.browserhost.v1.HeldH\x00R\aprofile\x12\x1d\n" +
 	"\tviewer_id\x18\x03 \x01(\tH\x00R\bviewerId\x12-\n" +
-	"\x04idle\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\x04idleB\t\n" +
+	"\x04idle\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\x04idle\x12\x16\n" +
+	"\x06number\x18\x05 \x01(\x04R\x06numberB\t\n" +
 	"\asubject\"=\n" +
 	"\x04Held\x12\x1d\n" +
 	"\n" +
