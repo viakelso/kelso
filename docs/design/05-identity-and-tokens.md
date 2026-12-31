@@ -535,8 +535,8 @@ content, then trade its token for a clean one and write. So:
   browse the open web or read files outside kelso ([04](04-threat-model.md#out-of-scope)), whose context kelso can't
   see. The setting can also be a default per agent name or per device. In a managed workspace it is allowed with
   `kelso_session=child` too ([37](37-managed-workspaces.md#what-the-product-must-do), not built).
-- Taint never decreases within a session, a session that inherits starts at its parent's taint, and an app's session that
-  goes on starts at the taint of the one before.
+- Taint never decreases within a session, a session that inherits starts at its parent's taint, and a session that
+  goes on ([below](#an-apps-session-goes-on)) hands its taint to the next one.
 - Bearer/PAT clients without token exchange get one implicit session per PAT per day. That is coarse, so the docs
   steer such clients to `kelso mcp`.
 
@@ -547,8 +547,8 @@ A person connects a registered app once, and its access lasts as long as its gra
 session when the last one has ended by its TTL, or has less left than an access token lives:
 
 - **Whose:** the family the app was connected with, and those exchanged from it for another resource, while they are in a
-  session their own grant started. Not an agent the app minted, a child profile or a device. Those end at their limits,
-  and nothing starts another one for them by itself.
+  session their own grant started. In the same way an [agent's own access](#going-on-with-a-session). Not an agent the app
+  minted, a child profile or a device. Those end at their limits, and nothing starts another one for them by itself.
 - **When:** in the renewal's transaction, after the client, the key, the grant and the user were checked. A refused
   renewal starts nothing.
 - **What goes along:** the taint, the confidentiality mark and the length the old session was given (at least an access
@@ -566,9 +566,9 @@ The family itself has no absolute end. If one is wanted, it caps the family's en
 ## Accesses
 
 *Proposed in [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md), not built, except a first part of [the live
-check](#the-live-check), [the record of the last use](#whose-use-it-is) and [the end after 30 days without
-it](#the-clock). Until then the rules
-above and the [lifetimes](#lifetimes-and-revocation) below hold.*
+check](#the-live-check), [the record of the last use](#whose-use-it-is), [the end after 30 days without it](#the-clock) and
+[an agent's next session](#going-on-with-a-session). Until then the rules above and the
+[lifetimes](#lifetimes-and-revocation) below hold.*
 
 Four things with four lives:
 
@@ -789,9 +789,13 @@ out. So a request that comes before the background work is refused with the same
 
 ### Going on with a session
 
-What holds for [an app's session](#an-apps-session-goes-on) then holds for an agent's own access too: a renewal starts
+What holds for [an app's session](#an-apps-session-goes-on) holds for an agent's own access too: a renewal starts
 the next session, with the old one's taint, confidentiality mark and length. It doesn't hold for a lent agent, whose
 limits stay, or for a session that somebody closed.
+
+**Built:** that, for the agent logins from the web admin, which are the accesses that agents have today. Not yet: the
+confirmation for a clean session, and the approval that survives the change. Until then a waiting approval is refused once
+the session went on, as an app's is, and the agent asks again.
 
 - **Only a person starts a clean session,** on the page or with `kelso session new`, from their own sign-in and never
   with the agent's token. Neither time, nor a new token, nor a helper gives one. Where the [protection against
@@ -1044,7 +1048,7 @@ stay a short list that consent screens can explain.
 | A family [exchanged](#act-chains) from it for the same principal, or lent to an agent | with the access; alone after 30 days without a renewal | immediately | n/a |
 | Web session | 2 h idle / 12 h (configurable) | immediately | n/a |
 | PAT | ≤ 90 days | immediately | n/a |
-| Work session | 24 h idle, 7 days max; an app's [goes on](#an-apps-session-goes-on) in another one | immediately | n/a |
+| Work session | 24 h idle, 7 days max; an app's and that of an agent's own access [go on](#an-apps-session-goes-on) in another one | immediately | n/a |
 | Grant (gateway → broker) | ≤ 60 s, single use | n/a | n/a |
 
 ## MCP specifics

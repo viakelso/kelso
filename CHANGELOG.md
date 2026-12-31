@@ -232,8 +232,10 @@ This will be the first public release. **There is no upgrade path from an instal
   helps. `GET /v1/me` and the token answer have the date in `authorization_expires_at`. In the first 7 days after the update
   nothing ends for lack of use.
 - When an app's work session ends, after a day without use or after 7 days, the next
-  renewal starts another one with the same taint. A session that was closed stays closed. Agents keep the limits, and for
-  them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing tokens that no request
+  renewal starts another one with the same taint. The same holds for an agent with a login from the web admin (`kelso agent
+  import`), which now works until the end chosen for it, up to 30 days. A login that had stopped earlier than that, because its
+  session had run out, works again at its next renewal: remove the agent if you don't want that. A session that was closed
+  stays closed. Other agents keep the limits, and for them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing tokens that no request
   accepts.
   [13](docs/design/13-public-api-and-integrations.md#when-an-apps-access-ends) says what an app does at each answer.
 - Removing a member (`DELETE /v1/admin/users/{user}`) and leaving a workspace answer 200 with a body, no longer 204: it
