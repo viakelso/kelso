@@ -48,7 +48,7 @@ func TestRLSIsolationProperty(t *testing.T) {
 	db, s := openMigrated(t, 4)
 	a := bootstrap(t, s, "a")
 	b := bootstrap(t, s, "b")
-	seeded := seedAll(t, db, []workspaceSeed{{a, "zzrlsazz"}, {b, "zzrlsbzz"}})
+	seeded := seedAll(t, db, []workspaceSeed{{a, "zzrlsazz"}, {b, "zzrlsbzz"}}, 0)
 	twinDB, twin := openMigrated(t, 4)
 	copyWorkspace(t, db, twinDB, a)
 	// Each migrated schema makes up a history (kelso_history), which queries may answer: the twin is the same database's.
@@ -204,6 +204,22 @@ func copyWorkspace(t *testing.T, from, to *testkit.DB, wsp ids.WorkspaceID) {
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestSeederIgnoresTheOrderOfRules: the seeder fills every table whichever of the table's rules it meets first. The
+// database promises no order, and a value chosen by the first rule that names a column can break the table's other rules.
+func TestSeederIgnoresTheOrderOfRules(t *testing.T) {
+	db, s := openMigrated(t, 4)
+	_, _, _, checks := catalog(t, db)
+	most := 0
+	for _, ck := range checks {
+		most = max(most, len(ck))
+	}
+	for first := range most {
+		t.Run(fmt.Sprintf("rule %d first", first), func(t *testing.T) {
+			seedAll(t, db, []workspaceSeed{{bootstrap(t, s, fmt.Sprintf("order%d", first)), "zzrlsazz"}}, first)
+		})
 	}
 }
 
@@ -414,7 +430,8 @@ func argPool(t *testing.T, db *testkit.DB, a, b ids.WorkspaceID) pool {
 	}
 	rows, err := db.Admin.Query(context.Background(), `
 		SELECT table_name::text FROM information_schema.columns
-		WHERE table_schema = $1 AND column_name = 'id' AND data_type = 'text'`, db.Schema)
+		WHERE table_schema = $1 AND column_name = 'id' AND data_type = 'text'
+		ORDER BY table_name`, db.Schema)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -725,11 +742,15 @@ var seedFixups = map[string]func(ctx context.Context, db *testkit.DB, sd workspa
 }
 
 // seedAll inserts one row per workspace into every table of the schema (workspaces excepted: Bootstrap made them), in
-// foreign key order, and returns the tables that hold rows of every workspace afterwards.
-func seedAll(t *testing.T, db *testkit.DB, seeds []workspaceSeed) []string {
+// foreign key order, and returns the tables that hold rows of every workspace afterwards. Of each table's constraints
+// it meets number first (counted round) first and the others after it, in their order.
+func seedAll(t *testing.T, db *testkit.DB, seeds []workspaceSeed, first int) []string {
 	t.Helper()
 	ctx := context.Background()
 	tables, cols, fks, checks := catalog(t, db)
+	for _, tb := range tables {
+		checks[tb], fks[tb] = startAt(checks[tb], first), startAt(fks[tb], first)
+	}
 	order := topo(tables, fks)
 	rowsOf := map[string]map[ids.WorkspaceID]map[string]any{}
 	for _, tb := range order {
@@ -836,10 +857,21 @@ func seedRow(ctx context.Context, db *testkit.DB, tb string, cols []column, fks 
 	return nil, lastErr
 }
 
+// startAt is s from element i (counted round) on, then the elements before it.
+func startAt[T any](s []T, i int) []T {
+	if len(s) == 0 {
+		return s
+	}
+	i %= len(s)
+	return slices.Concat(s[i:], s[:i])
+}
+
 func hasKey(m map[string]any, k string) bool { _, ok := m[k]; return ok }
 
 // value makes a column value that satisfies the simple CHECK shapes of the schema (LIKE 'pfx\_%', = ANY(ARRAY[…]),
-// = '…', ~ '^[0-9a-f]{n}$') and carries the workspace's marker where the type allows.
+// = '…', ~ '^[0-9a-f]{n}$') and carries the workspace's marker where the type allows. One shape is looked for in all
+// rules before the next: a list of allowed values says what the column may hold, while a single = '…' is often half of a
+// rule about two columns ((status = 'bound') = (call_id IS NOT NULL)), whichever of them comes first.
 func value(c column, checks []string, marker string) (any, bool) {
 	for _, ck := range checks {
 		for _, m := range hexCheck.FindAllStringSubmatch(ck, -1) {
@@ -849,17 +881,23 @@ func value(c column, checks []string, marker string) (any, bool) {
 				return hex.EncodeToString(b)[:n], true
 			}
 		}
+	}
+	for _, ck := range checks {
 		for _, m := range likeCheck.FindAllStringSubmatch(ck, -1) {
 			if m[1] == c.name {
 				pat := strings.ReplaceAll(m[2], `\_`, "_")
 				return strings.Replace(pat, "%", randomID(), 1), true
 			}
 		}
+	}
+	for _, ck := range checks {
 		for _, m := range anyCheck.FindAllStringSubmatch(ck, -1) {
 			if m[1] == c.name {
 				return m[2], true
 			}
 		}
+	}
+	for _, ck := range checks {
 		for _, m := range eqCheck.FindAllStringSubmatch(ck, -1) {
 			if m[1] == c.name {
 				return m[2], true
@@ -942,7 +980,8 @@ func catalog(t *testing.T, db *testkit.DB) ([]string, map[string][]column, map[s
 		                 JOIN pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = x.c), '{}')
 		FROM pg_constraint k JOIN pg_class r ON r.oid = k.conrelid JOIN pg_namespace n ON n.oid = r.relnamespace
 		LEFT JOIN pg_class f ON f.oid = k.confrelid
-		WHERE n.nspname = $1 AND k.contype IN ('c', 'f')`, db.Schema)
+		WHERE n.nspname = $1 AND k.contype IN ('c', 'f')
+		ORDER BY r.relname, k.conname`, db.Schema)
 	if err != nil {
 		t.Fatal(err)
 	}
