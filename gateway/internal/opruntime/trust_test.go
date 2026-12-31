@@ -10,6 +10,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/opruntime"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 )
 
@@ -137,12 +138,13 @@ func TestAuthorPushFailsClosed(t *testing.T) {
 // source.
 func TestIntakeAuthorPush(t *testing.T) {
 	ctx := context.Background()
-	src := core.IntakeSource{ID: "src_1", Root: "usr_src", Broker: "brk_src", ManagedEpoch: 3}
+	src := core.IntakeSource{ID: "src_1", Root: "usr_src", Broker: "brk_src", Consumer: "app_1", ManagedEpoch: 3}
 	refusing, signsFor = &refusal{after: 1000}, nil // only to see who a grant is signed for
 	t.Cleanup(func() { refusing = nil })
 	e := newReadEnv(t, readOpts{answerFn: permAnswer(200, "maintain"), authorize: func(string, int, json.RawMessage) error {
 		return errors.New("no person's policy decides an intake lookup")
 	}, ceiling: &brokerlocal.Ceiling{Access: brokerlocal.AccessRead, Ops: []string{"github.*"}, RootPrincipals: []string{"usr_src"}}})
+	e.router.Consumers = grant.ConsumerProtocol
 	ok, err := e.rt.IntakeAuthorPush(ctx, "wsp_t", src, "con_gh", "github.issue.list", 1, "acme/api", "octo")
 	if !ok || err != nil {
 		t.Fatalf("push %v %v", ok, err)
@@ -158,6 +160,9 @@ func TestIntakeAuthorPush(t *testing.T) {
 	if len(s) != 1 || s[0].url != permURL || s[0].g.Chain.Root != "usr_src" || s[0].g.Aud != "brk_src" ||
 		s[0].g.Act.Op != "github.repo.collaborator.permission@1" {
 		t.Fatalf("sent %+v", s)
+	}
+	if c := s[0].g.Act.Consumer; c != "app_1" { // nobody named would be refused after any withdrawal
+		t.Fatalf("the lookup is for %q", c)
 	}
 	en := e.audit.all()
 	if len(en) != 1 || en[0].Event != opruntime.EventRead || en[0].Workspace != "wsp_t" {

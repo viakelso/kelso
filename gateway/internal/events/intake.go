@@ -2,6 +2,7 @@ package events
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base32"
@@ -32,6 +33,7 @@ import (
 	"viakelso.com/kelso/screen/markers"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/pkg/grant"
 )
 
 // Reasons of a rejected WatchAck (tunnel.proto).
@@ -612,7 +614,8 @@ func (in *Intake) screen(ctx context.Context, wsp core.WorkspaceID, h held, k *K
 	con := core.ConnectionID(h.src.ConnectionID)
 	// The content filter's author permission lookups (10 Source trust) run for the source, not for a subscriber:
 	// the answer is the same for every subscriber, so sharing a screening between them (profile) stays sound.
-	src := core.IntakeSource{ID: core.SourceID(h.src.ID), Root: core.UserID(h.src.RootPrincipalID), ManagedEpoch: h.stops}
+	src := core.IntakeSource{ID: core.SourceID(h.src.ID), Root: core.UserID(h.src.RootPrincipalID),
+		Consumer: cmp.Or(h.src.Consumer, grant.ConsumerPrograms), ManagedEpoch: h.stops}
 	if h.src.BrokerID != nil {
 		src.Broker = core.BrokerID(*h.src.BrokerID)
 	}

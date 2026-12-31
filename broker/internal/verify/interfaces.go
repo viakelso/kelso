@@ -113,11 +113,14 @@ func (e *OutboundError) refusalDetail() string {
 	return grant.RefusalDetail(e.Code, e.Detail)
 }
 
-// NotPermitted is the refusal of a request that state.Permit refused. An error that says nothing about it, as of a store that
-// can't be read, refuses the request too.
+// NotPermitted is the refusal of a request that state.Permit refused. Another error refuses the
+// request too, and that the store or the host's list can't be read keeps its code: only the operator can help.
 func NotPermitted(err error) *OutboundError {
-	if state.Code(err) == grant.RefusalUseNotPermitted {
-		return &OutboundError{Code: grant.RefusalUseNotPermitted, Err: err, Detail: state.ReasonOf(err)}
+	switch code := state.Code(err); code {
+	case grant.RefusalUseNotPermitted:
+		return &OutboundError{Code: code, Err: err, Detail: state.ReasonOf(err)}
+	case grant.RefusalStoreUnavailable:
+		return &OutboundError{Code: code, Err: err}
 	}
 	return &OutboundError{Code: grant.RefusalUpstreamError, Err: err}
 }

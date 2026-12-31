@@ -174,7 +174,12 @@ func (s *State) MayUse(c store.Credential, signed string, scopes []string) (appu
 			Scopes: brokerlocal.ScopesOf(e.Scopes, e.NoScopes), Withdrawn: e.Withdrawn, Earlier: !own})
 	}
 	// No service's uses are bound to its app yet (40 Turning a service on), so the app is left out: nothing asks for it.
-	return appuse.Decide(cred, s.asks(list, signed), appuse.Use{Free: true, Scopes: scopes}, appuse.Host{Read: lerr == nil}, mode), nil
+	r := appuse.Decide(cred, s.asks(list, signed), appuse.Use{Free: true, Scopes: scopes}, appuse.Host{Read: lerr == nil}, mode)
+	if lerr != nil && r != appuse.Permitted {
+		// With the list it may be permitted, so nobody is told to sign in for it.
+		return "", refuse(grant.RefusalStoreUnavailable, "the host's list")
+	}
+	return r, nil
 }
 
 // asks is who uses a connection, as SignInConsumer is who signs in to it. In a managed workspace whose product the list doesn't

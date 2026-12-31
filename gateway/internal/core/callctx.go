@@ -47,6 +47,8 @@ type IntakeSource struct {
 	ID     SourceID
 	Root   UserID
 	Broker BrokerID
+	// Consumer is whom the source is for (Principal.ActsFor).
+	Consumer string
 	// ManagedEpoch counts the stops of the workspace when the batch came (Principal.ManagedEpoch).
 	ManagedEpoch int64
 }

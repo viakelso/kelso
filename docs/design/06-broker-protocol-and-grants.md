@@ -1442,9 +1442,9 @@ rate tokens instead of refusing it, and a grant it refused without running doesn
 - **Which refusals sent nothing.** `reached_service: no` ([13](13-public-api-and-integrations.md)) needs more codes than a
   returned grant, and the same proof. For any action the broker gives these only before it connects: `rate_limited`,
   `endpoint_unreachable`, `grant_invalid`, `unknown_kid`, `wrong_audience`, `grant_expired`, `connection_unknown`,
-  `store_unavailable`, `ceiling_denied`, `local_only`, `request_mismatch`, `xfer_mismatch`, `change_required`,
+  `ceiling_denied`, `local_only`, `request_mismatch`, `xfer_mismatch`, `change_required`,
   `state_mismatch`, `evidence_unsupported` and `sender_not_allowed`. For a request over HTTP or a mail verb also
-  `fence_violation`, `ssrf_blocked`, `credential_missing`, `credential_moved`, `use_not_permitted`,
+  `fence_violation`, `ssrf_blocked`, `credential_missing`, `credential_moved`, `use_not_permitted`, `store_unavailable`,
   `oauth_refresh_rejected`, `oauth_client_rejected` and `conflict`; in a session with an MCP server these can follow its
   first request. Every other refusal may have come after a request, and leaves it unknown. A code belongs here only while no path of the broker gives
   it after sending: an error of an HTTP call that has sent a request is never signed as one of these refusals. A tool call that
@@ -1461,7 +1461,8 @@ slot's credential ([40](40-oauth-app-use.md#where-it-is-decided)). It asks with 
 so again after a renewal, and also for a file host's link and an upload that carry no credential. A poll and a stream ask
 for the consumers of their sources. If the answer is no, nothing is sent: `use_not_permitted`, and `refusal_detail` is
 the reason. Two things refuse today: a withdrawn consent, and on a hosted install a credential that somebody made for
-another consumer. An account check, a renewal and a revocation don't ask.
+another consumer. If the host's list can't be read and the use would be refused, the answer is `store_unavailable`.
+An account check, a renewal and a revocation don't ask.
 
 **Planned:** whether the app that made the credential may be used for this at all, for the services that tie a use to it.
 Later the limit that a ceiling sets belongs to the account, so that [several connections to one

@@ -816,12 +816,12 @@ func sentNothing(r *brokerv1.ExecResult, mcp bool) bool {
 	}
 	switch r.GetRefusal() {
 	case grant.RefusalGrantInvalid, grant.RefusalUnknownKid, grant.RefusalWrongAudience, grant.RefusalGrantExpired,
-		grant.RefusalConnectionUnknown, grant.RefusalStoreUnavailable, grant.RefusalCeilingDenied, grant.RefusalLocalOnly,
+		grant.RefusalConnectionUnknown, grant.RefusalCeilingDenied, grant.RefusalLocalOnly,
 		grant.RefusalRequestMismatch, grant.RefusalXferMismatch, grant.RefusalChangeRequired, grant.RefusalStateMismatch,
 		grant.RefusalEvidenceUnsupported, "sender_not_allowed":
 		return true
 	case grant.RefusalFenceViolation, grant.RefusalSSRFBlocked, grant.RefusalCredentialMissing, grant.RefusalCredentialMoved,
-		grant.RefusalUseNotPermitted,
+		grant.RefusalUseNotPermitted, grant.RefusalStoreUnavailable,
 		grant.RefusalOAuthRefreshRejected, grant.RefusalOAuthClientRejected, grant.RefusalConflict:
 		return !mcp
 	}
@@ -1091,7 +1091,8 @@ const DefaultRateRetry = time.Second
 func refusal(code string) error {
 	switch code {
 	case grant.RefusalStoreUnavailable:
-		return &kelso.Error{Code: problem.BrokerStoreUnavailable, Refusal: code}
+		return &kelso.Error{Code: problem.BrokerStoreUnavailable, Refusal: code,
+			Detail: "the broker can't read its store or its list of products; whoever runs kelso has to look at the broker's host"}
 	case grant.RefusalDefinitionChanged:
 		return &kelso.Error{Code: problem.DefinitionChanged, Refusal: code,
 			Detail: "the tool's definition changed since it was pinned; an admin must review it"}
@@ -1138,7 +1139,11 @@ func refusalOf(r *brokerv1.ExecResult) error {
 // whoChanges says for each reason who can change it (40 Where it is decided). No sentence names another product or its app.
 var whoChanges = map[appuse.Reason]string{
 	appuse.NotAuthorizedForConsumer: "nobody agreed to this use of the connection's account, or they withdrew it; " +
-		"whoever may reconnect the account can agree again by signing in, or by entering its token again",
+		"whoever may reconnect the account can agree again by signing in, or by entering its token again, or connect the account " +
+		"separately for this use; if neither helps, whoever runs kelso has to look at it",
+	appuse.ScopesNotAgreed: "the service gave this connection more rights than were agreed to for this use, as it does after an earlier " +
+		"sign-in, and this needs them or doesn't say what it needs; signing in again doesn't change that, but operations " +
+		"within what was agreed to work",
 	appuse.SharedAppOutsideProduct: "the app behind this connection is shared, and this use of it isn't permitted; whoever runs kelso can permit it",
 	appuse.AppOfAnotherProduct: "the app behind this connection belongs to another product; whoever runs kelso may permit it, " +
 		"or the account is connected through another app",

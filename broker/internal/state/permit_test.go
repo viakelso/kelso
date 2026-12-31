@@ -35,11 +35,19 @@ func TestPermitSlotFollowsTheCredential(t *testing.T) {
 		withdrawAll(t, st, store.Workspace)
 		ask("the workspace withdrawn too", false, grant.ConsumerPrograms)
 		ask("the workspace withdrawn too, both", false, "app_1", grant.ConsumerPrograms)
+		remove := func() {
+			t.Helper()
+			if err := e.st.LocalDeleteCredential(context.Background(), conA, "default"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		remove()
+		ask("deleted after the withdrawals", false, grant.ConsumerPrograms)
+		ask("deleted after the withdrawals", false, "app_1")
 		e.paste(tokenB)
 		ask("pasted anew", true, grant.ConsumerPrograms)
-		if err := e.st.LocalDeleteCredential(context.Background(), conA, "default"); err != nil {
-			t.Fatal(err)
-		}
+		remove()
+		ask("deleted after the new one", true, grant.ConsumerPrograms)
 		e.signedIn(st, nil, nil, plannerProduct)
 		ask("signed in for the product", true, "app_1")
 		ask("signed in for the product", false, grant.ConsumerPrograms)

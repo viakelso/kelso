@@ -4125,7 +4125,7 @@ export interface components {
             approval?: string;
             /** @description The broker refusal code */
             refusal?: string;
-            /** @description use_not_permitted: why the connection's credential may not be used (40 Where it is decided): not_authorized_for_consumer, shared_app_outside_product, app_of_another_product, app_not_verified, own_app_not_stated or app_not_authorized. The detail says who can change it. Absent when the gateway doesn't know the reason. Values may be added. */
+            /** @description use_not_permitted: why the connection's credential may not be used (40 Where it is decided): not_authorized_for_consumer, scopes_not_agreed, shared_app_outside_product, app_of_another_product, app_not_verified, own_app_not_stated or app_not_authorized. The detail says who can change it. Absent when the gateway doesn't know the reason. Values may be added. */
             reason?: string;
             decided_by?: components["schemas"]["DecidedBy"];
             /**

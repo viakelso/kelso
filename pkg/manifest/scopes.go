@@ -101,6 +101,18 @@ func AskedOf(asked, granted []string) []string {
 	return out
 }
 
+// AgreedOf is AskedOf with the scopes that the service granted beyond that, as far as mine says that nobody else's sign-in can
+// have brought them.
+func AgreedOf(asked, granted []string, mine func(scope string) bool) []string {
+	out := AskedOf(asked, granted)
+	for _, g := range granted {
+		if !slices.Contains(out, g) && mine(g) {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
 // OtherScopes stands in a list of granted scopes for those that aren't named (ShownScopes).
 const OtherScopes = "others"
 

@@ -76,7 +76,7 @@ const en = {
     forbidden: "the service refused access",
     status: "the service answered with an error",
     invalid_response: "the service's answer was not usable",
-    store_unavailable: "the broker's store is unavailable",
+    store_unavailable: "the broker can't read its store or its list of products: whoever runs kelso has to look at the broker's host",
     connection_unknown: "the broker doesn't know the connection",
     ceiling_denied: "the connection's ceiling refuses the poll",
     use_not_permitted: "the connection's account may not be used for this watch: nobody agreed to it, or they withdrew it",

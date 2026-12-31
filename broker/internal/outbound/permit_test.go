@@ -107,6 +107,8 @@ func TestNoFileAfterAWithdrawal(t *testing.T) {
 	for _, s := range steps {
 		w.expect(w.run(s), brokerv1.ExecResult_REFUSED, grant.RefusalUseNotPermitted)
 	}
+	must(t, w.state.LocalDeleteCredential(context.Background(), con, "default")) // the link works without it
+	w.expect(w.run(steps[1]), brokerv1.ExecResult_REFUSED, grant.RefusalUseNotPermitted)
 	if hs := w.svc.all(); len(hs) != 0 {
 		t.Errorf("sent %v", hostsHit(hs))
 	}

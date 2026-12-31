@@ -28,7 +28,7 @@ func (s *State) Permit(c store.Credential, whom, scopes []string) error {
 
 // PermitSlot is Permit where the credential itself isn't needed: for a request that carries none, and for content that came
 // before. What it needs of the credential is kept until that is replaced, because it is asked for every streamed event. An
-// empty slot refuses nobody.
+// empty slot refuses only whom a withdrawal is for: deleting the credential doesn't end one.
 func (s *State) PermitSlot(ctx context.Context, con, slot string, whom, scopes []string) error {
 	var fp [32]byte
 	var ok bool
@@ -40,7 +40,7 @@ func (s *State) PermitSlot(ctx context.Context, con, slot string, whom, scopes [
 		return refuse(grant.RefusalStoreUnavailable, "")
 	}
 	if !ok {
-		return nil
+		return s.Permit(store.Credential{Connection: con, Slot: slot}, whom, scopes)
 	}
 	key := con + "\x00" + slot
 	s.useMu.Lock()

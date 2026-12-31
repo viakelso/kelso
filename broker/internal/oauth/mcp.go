@@ -250,7 +250,7 @@ func (m *Manager) completeMCP(ctx context.Context, p pendingAuth, code string) (
 	defer clear(secret)
 	scopes := is.shownScopes(mf.Manifest, true, p.named, is.grantedOr(p.scopes))
 	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: p.con, Slot: p.slot, Kind: store.KindOAuth2,
-		App: &is.app, Consumer: p.consumer, Consent: p.agreed(is.app, scopes),
+		App: &is.app, Consumer: p.consumer, Consent: p.agreed(is.app, scopes, ownScopes(mf.Manifest, p.client)),
 		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Source: p.source, Destination: m.c.State.Destination(p.rec),
 		AccountChecked: len(who.pointers) > 0, Generation: p.generation})
 	if err != nil {

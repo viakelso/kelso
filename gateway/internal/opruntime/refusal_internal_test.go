@@ -79,7 +79,7 @@ func TestEmptySlotSaysWhatToDo(t *testing.T) {
 // A use the broker doesn't permit has its own code, the reason and who can change it, in every kind of call. What a broker
 // says beyond the known reasons isn't passed on.
 func TestUseNotPermitted(t *testing.T) {
-	for _, why := range []appuse.Reason{appuse.NotAuthorizedForConsumer, appuse.SharedAppOutsideProduct, appuse.AppOfAnotherProduct,
+	for _, why := range []appuse.Reason{appuse.NotAuthorizedForConsumer, appuse.ScopesNotAgreed, appuse.SharedAppOutsideProduct, appuse.AppOfAnotherProduct,
 		appuse.AppNotVerified, appuse.OwnAppNotStated, appuse.AppNotAuthorized, "product planner, ask bob@example.org", ""} {
 		r := &brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalUseNotPermitted, RefusalDetail: string(why)}
 		says, known := whoChanges[why]
@@ -107,7 +107,7 @@ func TestSentNothing(t *testing.T) {
 	const always, notMCP, never = "always", "not in an MCP session", "never"
 	for code, want := range map[string]string{
 		grant.RefusalGrantInvalid: always, grant.RefusalUnknownKid: always, grant.RefusalWrongAudience: always,
-		grant.RefusalGrantExpired: always, grant.RefusalConnectionUnknown: always, grant.RefusalStoreUnavailable: always,
+		grant.RefusalGrantExpired: always, grant.RefusalConnectionUnknown: always, grant.RefusalStoreUnavailable: notMCP,
 		grant.RefusalCeilingDenied: always, grant.RefusalLocalOnly: always, grant.RefusalRequestMismatch: always,
 		grant.RefusalXferMismatch: always, grant.RefusalChangeRequired: always, grant.RefusalStateMismatch: always,
 		grant.RefusalEvidenceUnsupported: always, "sender_not_allowed": always,

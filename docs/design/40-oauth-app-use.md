@@ -62,13 +62,33 @@ entry is one consent and holds:
 |---|---|
 | consumer | this **workspace** and its people, or one named **product** |
 | app, account | those the broker verified when the sign-in ended |
-| scopes | what was asked for **this consumer** and granted, never the whole of the sign-in |
+| scopes | what was asked for **this consumer** and granted, and what [the service added](#scopes-that-the-service-adds) if nobody else's sign-in can have brought it |
 | time, generation | when the person agreed; the generation is new with each consent. In a pool's store it is the sign-in's; any other store counts its consents itself |
 | state | *active* or *withdrawn* |
 
 The workspace's entry allows kelso itself and people's programs. With the workspace's own app it also allows the apps
 the workspace has granted, because the workspace answers for its app. A product's entry allows that product and nobody
 else.
+
+### Scopes that the service adds
+
+A service may grant more than kelso asked for, or name a scope only when the credential is renewed. Nobody is refused
+for that after an ordinary sign-in, unless the scope can be somebody else's:
+
+- **The workspace's entry covers everything its credential can do,** as for a pasted token. There is nobody to protect
+  from it.
+- **A product's entry gets an added scope only if no other sign-in can have brought it.** Slack, for example, remembers
+  what a person granted an app, by whatever connection. The scope is the product's if the client was registered for this
+  sign-in alone, as at MCP servers that register clients. With an app that sign-ins share it is the product's if the
+  connector's manifest doesn't name it, because then nobody agreed to it through kelso. At an MCP server used with such
+  an app, kelso doesn't know what others asked for, so no added scope counts.
+- **What stays out refuses with a reason of its own,** `scopes_not_agreed`, and only what needs it: an operation that
+  declares such a scope, a raw request, an MCP tool. Signing in again doesn't change it, and the text says so.
+- *Later:* once the host's list names OAuth apps, one that belongs to one product alone needs no such care: whoever
+  agreed to it agreed to that product.
+
+Not covered: an MCP server that gives every registration the same client, and two connectors that share one app at a
+service which remembers grants, where one names a scope and the other doesn't.
 
 ### Another consumer (later)
 
@@ -114,7 +134,8 @@ calendar alone. B can't read mail with it, and can't send raw requests or use MC
 - **A withdrawn entry stays, as *withdrawn*.** Without it, an empty list would look like a credential from before this
   field, which is free for unbound uses. The decision sees the state and refuses this consumer on this connection,
   unbound uses included. The state is kept with the connection, not with the credential: it outlives a replaced
-  credential. Only a new consent of the same consumer ends it.
+  credential and a deleted one: what needs no credential, such as a file behind a link, stays refused. Only a new
+  consent of the same consumer ends it.
 - **A newly pasted token is a new consent of the workspace,** if somebody pastes it who may manage the connection. So
   a connector that takes only pasted tokens recovers. It ends the withdrawal of the workspace's entry, not that of a
   product that is a guest there. **In a managed workspace it is the consent of the product that manages it,** the only
@@ -352,10 +373,16 @@ sent and before anybody is asked. New reasons:
 
 | `reason` | Meaning | Who can change it |
 |---|---|---|
-| `not_authorized_for_consumer` | the person didn't agree to this consumer, or not to this use | the person, by signing in for it |
+| `not_authorized_for_consumer` | the person didn't agree to this consumer, or not to this use | the person, by signing in for it, or by connecting the account separately if the credential is another consumer's |
+| `scopes_not_agreed` | the service [gave the credential more](#scopes-that-the-service-adds) than was agreed to for this consumer, and the use needs that or doesn't say what it needs | nobody by signing in again; another app of its own does |
 | `shared_app_outside_product` | the host hasn't permitted this use of the shared app | whoever runs kelso |
 | `app_of_another_product` | the app belongs to another product | whoever runs kelso, if that product asks for it; otherwise use another app |
 | `app_not_verified` | the app that made the credential isn't known | an owner, by the statement; or whoever may reconnect, by signing in |
+
+**If the host's list can't be read** and the use would be refused, the answer is `store_unavailable`, not a reason: only
+the operator can help, and the text says so. **In a managed workspace the list decides who the product is.** If it
+names none or another one, a credential that somebody signed in to for the first is refused, although nobody withdrew.
+So naming another product starts anew: the old credential is deleted, and a person signs in again.
 
 **What is missing makes the answer stricter:** a mode that isn't set is hosted, so the caller turns "not set" into
 standalone. A list that wasn't read, an app without its service, and one that can't be compared with a listed app of the
@@ -657,11 +684,13 @@ For the first version:
    otherwise a restore would permit again what was withdrawn. Nor before an operator can see the entries on the
    broker's host and withdraw them: a gateway that was compromised may have had wrong ones recorded. Nor before a
    [sealed entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change) carries a number of the broker,
-   so that one the gateway held back is no consent after a withdrawal. Kept items from before name nobody and need a
-   plan by then, because an unknown consumer is refused. The simplest: the renewal of an item that was already
-   accepted goes on. Two more things are needed before that: a token that an app's request entered must not count as
-   the workspace's consent, which today only its record leaves out and not the decision; and old rows of sealed
-   entries need an end that lets none of them be used again, because a gateway can add rows without limit.
+   so that one the gateway held back is no consent after a withdrawal. Kept items from before the consumer was
+   recorded name nobody and are not carried over: an unknown consumer may be refused, and then such an item is no
+   longer renewed. Two more things are needed before that: a token that an app's request entered must not count as the
+   workspace's consent, which today only its record leaves out and not the decision; and old rows of sealed entries
+   need an end that lets none of them be used again, because a gateway can add rows without limit. Before products get
+   MCP connections: on a hosted install an admin's page asks as kelso itself, so it can't list the tools of a
+   connection that a product signed in to.
 4. The check before content is handed out, `abilities` and the reasons. The owner's statement.
 5. Erasing, by the design for it; then the four acts and ending an authorization.
 6. Slack's signed events. Google's revoking.

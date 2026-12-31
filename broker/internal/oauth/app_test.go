@@ -3,9 +3,11 @@ package oauth
 import (
 	"context"
 	"net/url"
+	"slices"
 	"testing"
 
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // Slack names its app in the answer, also of a user token, which stands in a part of its own. Another service's field of
@@ -77,8 +79,43 @@ func TestConsentIsForTheClientAsked(t *testing.T) {
 		{"nobody known", store.Consumer{}, "client-1", "client-1", false},
 	} {
 		p := pendingAuth{consumer: tc.consumer, clientID: tc.asked, consent: 1}
-		if got := p.agreed(store.App{Client: tc.signed}, []string{"repo"}); (got != nil) != tc.agreed {
+		if got := p.agreed(store.App{Client: tc.signed}, []string{"repo"}, func(string) bool { return false }); (got != nil) != tc.agreed {
 			t.Errorf("%s: %+v", tc.name, got)
 		}
+	}
+}
+
+// A scope that the service adds is the product's only if no other sign-in can have brought it: a service may remember what the
+// same person granted the app through another connection. A renewal that names more is judged alike.
+func TestWhoseAnAddedScopeIs(t *testing.T) {
+	m := manifest.Manifest{}
+	m.Auth.Variants = []manifest.AuthVariant{{OAuth: &manifest.OAuth{Scopes: []string{"read", "write"}}}}
+	const others = manifest.OtherScopes
+	for name, tc := range map[string]struct {
+		client        *Client
+		granted, want []string
+	}{
+		"shared app, one a sign-in can ask for": {nil, []string{"read", "write"}, []string{"read"}},
+		"shared app, one kelso doesn't name":    {nil, []string{"read", others}, []string{"read", others}},
+		"a client of its own":                   {&Client{ID: "c"}, []string{"read", "write", others}, []string{"read", "write", others}},
+		"an MCP server's, with the shared app":  {&Client{ID: "c", App: true}, []string{"read", "write", others}, []string{"read"}},
+	} {
+		mine := ownScopes(m, tc.client)
+		p := pendingAuth{consumer: store.Consumer{Kind: store.ConsumerProduct, ID: "planner"}, clientID: "c", consent: 1, scopes: []string{"read"}}
+		if got := p.agreed(store.App{Client: "c"}, tc.granted, mine); !slices.Equal(got.Scopes, tc.want) {
+			t.Errorf("%s: %q, want %q", name, got.Scopes, tc.want)
+		}
+		had := []store.Consent{{Scopes: []string{"read"}}}
+		if got := renewedScopes(had, tc.granted, mine)[0].Scopes; !slices.Equal(got, tc.want) {
+			t.Errorf("%s, at a renewal: %q, want %q", name, got, tc.want)
+		}
+		if len(had[0].Scopes) != 1 {
+			t.Errorf("%s: the credential in use changed", name)
+		}
+	}
+	had := []store.Consent{{Scopes: []string{"read", "write"}}, {NoScopes: true}}
+	got := renewedScopes(had, []string{"read"}, ownScopes(m, nil))
+	if !slices.Equal(got[0].Scopes, had[0].Scopes) || !got[1].NoScopes || len(got[1].Scopes) != 0 {
+		t.Errorf("a renewal that names fewer took a consent away, or gave one: %+v", got)
 	}
 }

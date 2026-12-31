@@ -224,7 +224,13 @@ func (r *runner) setSources(recs []brokerlocal.SourceRecord) {
 			r.gap[s.rec.ID] = true
 		}
 	}
-	var tell []string
+	var tell, left []string
+	for id := range r.upSent {
+		if !slices.ContainsFunc(srcs, func(s source) bool { return s.rec.ID == id }) {
+			delete(r.upSent, id)
+			left = append(left, id)
+		}
+	}
 	if r.isUp {
 		for _, s := range srcs {
 			if !r.upSent[s.rec.ID] && s.relaxes() && !r.unnamed[s.rec.ID] {
@@ -235,6 +241,10 @@ func (r *runner) setSources(recs []brokerlocal.SourceRecord) {
 	}
 	r.mu.Unlock()
 	r.startReplays(lost, jobs)
+	for _, id := range left {
+		// It may go on without the stream, which it was polled slowly for: a watch whose consumer withdrew learns by its poll.
+		r.h.c.Scheduler.StreamState(id, false)
+	}
 	for _, id := range tell {
 		r.h.c.Scheduler.StreamState(id, true)
 	}

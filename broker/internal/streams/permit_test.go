@@ -131,4 +131,35 @@ func TestNoSocketWithoutConsent(t *testing.T) {
 	if !h.notPermitted(polled) || !h.notPermitted(only) {
 		t.Error("the reasons are gone")
 	}
+
+	if err := h.state.LocalDeleteCredential(context.Background(), con, "default"); err != nil { // the app-level token stays
+		t.Fatal(err)
+	}
+	h.advance(h.env.Slack.Script, 3*time.Minute, 5*time.Second)
+	if n := len(h.env.Requests(fakes.HostSlack)) - before; n != 0 || h.env.Slack.Sockets() != 0 || !h.notPermitted(only) {
+		t.Errorf("without the bot token: %d requests, %d sockets", n, h.env.Slack.Sockets())
+	}
+}
+
+// A source that leaves a stream which goes on is polled at its own pace again: at the slow one of an open stream its watch would
+// say for minutes that all is well.
+func TestSourceThatLeavesAStreamIsPolled(t *testing.T) {
+	h := newHarness(t)
+	planner := h.product()
+	con := h.slackConnection(false)
+	own := h.source(con, slackKind, slackArgs(fakes.SlackGeneral))
+	h.consumer = "app_1"
+	app := h.source(con, slackKind, slackArgs(fakes.SlackGeneral))
+	h.waitFor("the socket", 5*time.Second, func() bool { return h.env.Slack.Sockets() == 1 })
+	h.streamGap(own)
+	h.streamGap(app)
+	h.advanceSettled(h.env.Slack.Script, time.Minute, 5*time.Second) // past the poll that was due before the stream opened
+	h.withdraw(con, planner)
+	h.sendSlack(fakes.SlackGeneral, "after the withdrawal", fakes.SlackUserID)
+	h.waitFor("the others' event", latency, func() bool { return h.streamedHave(own, "after the withdrawal") })
+	from := h.env.Clock.Now()
+	h.advanceUntil(h.env.Slack.Script, 5*time.Second, "the reason", func() bool { return h.notPermitted(app) })
+	if d := h.env.Clock.Now().Sub(from); d > time.Minute {
+		t.Errorf("the reason took %s", d)
+	}
 }
