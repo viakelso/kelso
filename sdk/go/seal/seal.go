@@ -156,6 +156,10 @@ var (
 // ErrMismatch reports a target that failed verification. Errors never carry key bytes or secrets.
 var ErrMismatch = errors.New("seal: seal target failed verification")
 
+// ErrJoinedAgain reports a pinned broker with the pinned keys that has joined again since: the pin is of its first join. The
+// operator compares the short authentication string its host printed this time, and Verify with it gives the new pin.
+var ErrJoinedAgain = errors.New("seal: the broker joined again since it was pinned; compare the string that join printed this time")
+
 // BrokerID derives the broker id from its identity key.
 func BrokerID(identityPub []byte) string {
 	sum := sha256.Sum256(identityPub)

@@ -364,6 +364,33 @@ func TestKeysetOverTunnel(t *testing.T) {
 	}
 }
 
+// The broker was away while the grant key changed more than once. It says which keyset it has, gets the ones after it in
+// their order and goes on when the last one brought the key that the grant names.
+func TestKeysetsMissedWhileAway(t *testing.T) {
+	gw := tunneltest.Start(t)
+	b := newBroker(t, gw)
+	s := gw.Session(t)
+	s.Next(t, func(f *brokerv1.BrokerFrame) bool { return f.GetState() != nil }) // the session is attached
+	had := b.keys.Keyset().Seq
+	var docs [][]byte
+	for range 3 {
+		docs = append(docs, gw.NextKeyset(t, time.Now().Add(-time.Minute)))
+	}
+	go func() {
+		f := s.Next(t, func(f *brokerv1.BrokerFrame) bool { return f.GetKeysetRequest() != nil })
+		if got := f.GetKeysetRequest().GetPinnedSeq(); got != had {
+			t.Errorf("the request says keyset %d, want %d", got, had)
+		}
+		for _, doc := range docs {
+			_ = s.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Keyset{Keyset: &brokerv1.Keyset{Document: doc}}})
+			time.Sleep(50 * time.Millisecond) // the broker has pinned this one and looks, before the next one comes
+		}
+	}()
+	if !b.keys.Refresh(context.Background(), gw.GrantKey.Kid) {
+		t.Fatal("the broker didn't follow the keysets to the newest key")
+	}
+}
+
 // Every keyset the gateway sends reaches the broker's log and OnKeyset (the change log): an accepted one with its
 // hashes and alert, a rejected one at most once a minute.
 func TestKeysetEventsAreLocal(t *testing.T) {
@@ -663,6 +690,43 @@ func TestARevokedBrokerWithAnExpiredCertificateSaysSo(t *testing.T) {
 	waitFor(t, func() bool { return strings.Count(log.String(), "an admin revoked this broker") > 1 })
 	if !strings.Contains(log.String(), "new join token") {
 		t.Fatalf("it doesn't say what to do:\n%s", log)
+	}
+}
+
+// One whose certificate is still in date hears it when its session ends, not only at its next renewal.
+func TestARevokedBrokerSaysSoAtItsNextSession(t *testing.T) {
+	gw := tunneltest.Start(t)
+	log := &lines{}
+	b := newBroker(t, gw, func(c *tunnel.Config) { c.Log = slog.New(slog.NewTextHandler(log, nil)) })
+	gw.Session(t)
+	gw.Revoke(b.joined.BrokerID)
+	gw.DropAll()
+	waitFor(t, func() bool { return strings.Contains(log.String(), "an admin revoked this broker") })
+}
+
+// The clock was ahead when the certificate was renewed, so it begins at that date. Once the clock is right the broker asks
+// for a new one, and takes it although it ends earlier.
+func TestACertificateFromAClockThatWasAheadIsRenewed(t *testing.T) {
+	gw := tunneltest.Start(t)
+	id, joined := join(t, gw)
+	ahead := 20 * 24 * time.Hour
+	certs, err := tunnel.NewCertificates(id, joined.Certificate, gw.BrokerCA(), nil, func() time.Time { return time.Now().Add(ahead) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw.Ahead = ahead
+	if err := certs.Renew(t.Context(), gateway(gw)); err != nil {
+		t.Fatal(err)
+	}
+	if !certs.Current().Leaf.NotBefore.After(time.Now()) {
+		t.Fatal("the certificate doesn't begin at the wrong date")
+	}
+	gw.Ahead, ahead = 0, 0
+	if err := certs.Renew(t.Context(), gateway(gw)); err != nil {
+		t.Fatal(err)
+	}
+	if c := certs.Current().Leaf; c.NotBefore.After(time.Now()) || certs.Due() {
+		t.Errorf("the broker still has a certificate from %s to %s", c.NotBefore, c.NotAfter)
 	}
 }
 

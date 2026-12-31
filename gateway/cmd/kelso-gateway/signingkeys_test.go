@@ -10,9 +10,12 @@ import (
 	"time"
 
 	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
 )
 
@@ -124,6 +127,63 @@ func TestScheduledSigningRotation(t *testing.T) {
 	n := unsequencedAudit(t, h) - before
 	if n != 3 {
 		t.Errorf("%d audit entries since init; want 3 (one per rotation)", n)
+	}
+}
+
+// A changed grant key is introduced by the keyset that the key before signs, which it can do only for a week. No broker may
+// be there to ask for it in that time, so the job that changes the key stores the keyset too.
+func TestScheduledRotationStoresTheKeyset(t *testing.T) {
+	db := testkit.NewDB(t, migrations.FS)
+	dir := filepath.Join(t.TempDir(), "state")
+	t.Setenv("KELSO_DATABASE_URL", db.AppDSN)
+	t.Setenv("KELSO_IDENTITY_DATABASE_URL", db.IdentityDSN)
+	t.Setenv("KELSO_STATE_DIR", dir)
+	initJSON(t, "--origin", "https://gw.test")
+	ctx := context.Background()
+	h, err := openHost(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.close()
+	clock := fakes.NewClock(time.Now())
+	km := keys.New(h.db, keys.Envelope(h.kr, h.db), keys.WithClock(clock.Now))
+	idn, err := openIdentity(ctx, h.db, db.IdentityDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idn.Close()
+	hub, err := tunnelhub.New(tunnelhub.Config{Tx: h.db.WithWorkspace, Locators: idn, Data: km, Grant: km,
+		GID: make([]byte, 32), Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsp := h.cfg.Workspace
+	doc, err := hub.Keyset(ctx, wsp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := grant.DecodeKeyset(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &gateway{cfg: h.cfg, st: h.db, log: slog.New(slog.DiscardHandler), keys: km, audit: h.alog, clock: clock, hub: hub}
+	clock.Advance(keys.RotateEvery[keywrap.PurposeGrantSign] + time.Hour)
+	if err := g.rotateDueSigningKeys(ctx, wsp); err != nil {
+		t.Fatal(err)
+	}
+	var stored []store.BrokerKeyset
+	if err := h.db.WithWorkspace(ctx, wsp, func(q *store.Queries) (err error) {
+		stored, err = q.KeysetLatest(ctx, string(wsp))
+		return err
+	}); err != nil || len(stored) != 1 {
+		t.Fatalf("%d keysets, %v", len(stored), err)
+	}
+	ks, err := grant.VerifyKeyset(stored[0].Document, pinned, clock.Now())
+	if err != nil {
+		t.Fatalf("the stored keyset doesn't bring the new key to a broker that has the one before: %v", err)
+	}
+	if k, err := km.Current(ctx, wsp, keywrap.PurposeGrantSign); err != nil || ks.Keys[0].Kid != k.ID {
+		t.Errorf("it brings %s, %v; want the key that signs now", ks.Keys[0].Kid, err)
 	}
 }
 
