@@ -27,6 +27,11 @@ type conn struct {
 	// waits: no question since then has got an answer. h.mu guards both.
 	waits bool
 	since time.Duration
+
+	ctx     context.Context // ends with the connection, and its streams with it
+	carry   carrier         // nil: no streams on this connection
+	stream  uint64          // the highest stream id of an Open. h.mu guards it and streams
+	streams int             // open now
 }
 
 // Connect keeps the host connected until ctx ends or the host is closed. It returns memory.ErrStuck when only a new process
@@ -69,6 +74,9 @@ func (h *Host) once(ctx context.Context, client browserhostv1connect.LinkClient)
 	// Without this, a cancelled connection goes on waiting for the other side.
 	context.AfterFunc(ctx, func() { _ = s.CloseRequest() })
 	c := h.attach(cancel)
+	if c != nil {
+		c.ctx, c.carry = ctx, client.Carry
+	}
 	defer func() {
 		h.mu.Lock()
 		h.drop(c)
@@ -152,10 +160,23 @@ func presence(p *profile) v1.Presence {
 	}
 }
 
-// drop ends a connection. The caller holds h.mu.
+// drop ends a connection. Its streams end with it, and once it returns nothing of them passes to the browser any more:
+// a command that was on its way can't arrive after whatever comes on the next connection. The caller holds h.mu.
 func (h *Host) drop(c *conn) {
 	if c == nil {
 		return
+	}
+	for _, p := range h.profiles {
+		for _, r := range []*run{p.run, p.next} {
+			if r == nil {
+				continue
+			}
+			for _, st := range r.streams {
+				if st.conn == c {
+					st.close(v1.Closed_REASON_ENDED)
+				}
+			}
+		}
 	}
 	c.end()
 	if h.conn == c {
@@ -209,6 +230,12 @@ func (h *Host) handle(c *conn, f *v1.GatewayFrame) error {
 		}
 	case *v1.GatewayFrame_EventsStored:
 		return h.confirmed(f.EventsStored.GetSequence())
+	case *v1.GatewayFrame_Open:
+		h.open(c, f.Open)
+	case *v1.GatewayFrame_Settings:
+		h.mu.Lock()
+		h.limits = f.Settings.GetLimits()
+		h.mu.Unlock()
 	}
 	return nil
 }
