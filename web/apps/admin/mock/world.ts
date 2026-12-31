@@ -633,6 +633,8 @@ export function handlers(w: World) {
         await w.assertion(a.credential_id, a.client_data_json, a.authenticator_data, a.signature, ch.challenge);
       }
     }
+    // The checks above wait, and the session can end meanwhile (another tab's sign-out, /__mock/end-sessions).
+    if (session && !w.sessions.has(session)) throw new MockError(401, "unauthenticated");
     const r = await fn({ w, req: request, url, params, body, session });
     return r instanceof Response ? r : json(r, opts.status ?? 200);
   }
