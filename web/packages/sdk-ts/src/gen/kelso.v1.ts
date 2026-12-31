@@ -3878,14 +3878,22 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Delete a workspace and destroy its credentials.
+         * Delete a workspace, and its credentials after the grace period.
          * @description In every state. Repeat it with the same id, never with one searched by external_id again: that may be the new
          *     workspace of a customer who came back.
          *
-         *     All credentials are ordered destroyed at once; the rows follow after the grace period of 7 days, in which the
-         *     workspace can be restored without its credentials. A repeat carries the order out again, also after it was
-         *     confirmed, and never starts a new grace period; with grace none it ends a running one. Take the outcomes of what
-         *     was sent before (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
+         *     At once every use of the workspace ends: calls, tokens and connect sessions are refused, waiting approvals are
+         *     cancelled and watches pause. For the grace period of 7 days nothing else goes. The credentials stay at the
+         *     broker, unused, and restoreManagedWorkspace gives the connections back as they were. After it, scheduled drafts
+         *     are deleted at their services, then all credentials are destroyed, then the rows go. That the credentials are
+         *     gone is said by credentials_destroyed_at, about 15 days after the deletion began in the worst case. To destroy
+         *     one sooner, disconnect its connection, before the deletion or while it runs; a restore doesn't bring that one
+         *     back.
+         *
+         *     A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
+         *     the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
+         *     the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
+         *     (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
          */
         delete: operations["deleteManagedWorkspace"];
         options?: never;
@@ -3960,7 +3968,8 @@ export interface paths {
         put?: never;
         /**
          * Take back the app's own deletion within its grace period.
-         * @description The workspace returns to the state it had before, without its credentials: every account has to be connected again.
+         * @description The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
+         *     disconnected stays gone. Users need new tokens, approvals have to be asked for again, and watches resumed.
          *     A deletion by the operator is refused with workspace_deleting, detail by_operator. On a workspace that isn't in
          *     deletion it changes nothing.
          */
@@ -7731,7 +7740,7 @@ export interface components {
             deleted_by?: "by_app" | "by_operator";
             /** @description In deleting: the end of the grace period. Absent without one, and once the rows are being removed. */
             restorable_until?: components["schemas"]["Time"];
-            /** @description In deleting and deleted: when the broker had confirmed all destructions. Absent until then. */
+            /** @description In deleting and deleted: when the broker had confirmed all destructions. Absent until then, and so during the whole grace period. */
             credentials_destroyed_at?: components["schemas"]["Time"];
             /** @description With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing. */
             backup_days?: components["schemas"]["BackupDays"];
@@ -13941,7 +13950,7 @@ export interface operations {
     deleteManagedWorkspace: {
         parameters: {
             query?: {
-                /** @description none: no grace period, so nothing can be restored. Refused with ceiling_denied, detail grace, unless the operator allows it for the app. Absent: the grace period. */
+                /** @description none: no grace period, so the credentials go now and nothing can be restored. Refused with ceiling_denied, detail grace, unless the operator allows it for the app. Absent: the grace period. */
                 grace?: "none";
             };
             header?: never;

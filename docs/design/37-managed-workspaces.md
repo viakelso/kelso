@@ -161,7 +161,7 @@ error counts as no.
 | goes on, as cleaning up | removing what has ended, pausing watches, taking sources back from their brokers, telling brokers which connections to disable, signing out devices without a live sign-in |
 | goes on, because it uses nothing | the audit log with its checkpoints, the care of the keys (rotation, moving data to a new key), and working out and reporting the state of connections |
 | goes on, as the one exception | renewing a scheduled draft that kelso keeps |
-| goes on once the workspace is being deleted | deleting kept items at their service, before its credentials are destroyed |
+| goes on once a deletion can no longer be undone | deleting kept items at their service, before its credentials are destroyed |
 | rests | proposing and renewing sources, resuming watches, deleting kept items at their service, notifications |
 
 - **A scheduled draft is still moved on** ([09](09-connectors.md#items-kelso-keeps-alive)), because one that isn't posts by
@@ -178,13 +178,16 @@ error counts as no.
   used again, and its broker disables the connection after that: deleting them calls the service. Until then the gateway
   signs no grant for the connection. One that posts meanwhile is recorded, and named after resuming.
 - **Drafts of a workspace that is being deleted** are deleted at the service, whoever suspended the workspace or stopped its
-  app before: with the credentials the only way to do it goes, and each draft would post by itself. It is the one call to a
-  service in that state, beside renewing drafts while the deletion can be undone. Nobody in the workspace is told of a draft
-  that can't be deleted; the audit log and the gateway's log name it. A call that ran when the deletion began still
+  app before: with the credentials the only way to do it goes, and each draft would post by itself. That begins when the
+  deletion can no longer be undone; until then they are renewed. No other call reaches a service for such a workspace.
+  Nobody in the workspace is told of a draft that can't be deleted. The gateway's log and the audit log name it, and so does
+  the home workspace's log, with the connection, the draft's id and the time it posts. A call that ran when the deletion began still
   records the draft it made, so that this one is deleted too. All of this holds for a workspace that no app runs as well: from
   the moment its deletion is recorded, every other call there is refused with `workspace_deleting`, without a `detail`.
-- **Credentials aren't renewed.** Renewing calls the service, so it is use. After a long suspension a service may have
-  ended a sign-in, and the person has to connect again.
+- **Credentials aren't renewed.** Renewing calls the service, so it is use. A broker renews a sign-in only right before a
+  call or a check of the connection, and never by itself, so nothing has to go on for a workspace that rests. After a long
+  suspension, or a restore, the next call renews it. A service may have ended a sign-in meanwhile, and then the person has to
+  connect again.
 
 ## Keys
 
@@ -1008,7 +1011,8 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   the workspace's store, so an order's new store key, the end of the grace period and `grace=none` don't wait for it.
   It holds up no new sign-in to the account. The product can have it destroyed at once. At Google revoking ends all
   tokens of the same user and project, so it isn't tried while another connection uses them.
-- Other connections and the shared OAuth app are untouched. Restoring a workspace restores no credentials.
+- Other connections and the shared OAuth app are untouched. A restored workspace has its connections as they were,
+  but none that was destroyed by an order of its own.
 
 ### The account keeps its limit
 
@@ -1525,12 +1529,21 @@ allow is refused with that state's code:
   goes on trying.
 - **Suspending** applies from the next [live check](#the-ceiling-and-the-stop). It releases watches, cancels open
   approvals and connect sessions, and keeps credentials.
-- **Deleting** is the product's right as long as it manages the workspace. It suspends, orders the destruction of all
-  credentials at once, and starts a grace period of 7 days. Within it the workspace can be restored, without
-  credentials. Then its rows, keys and stores are removed. If the operator allows it, the product can skip the grace
-  period (`grace=none`), for one that already gave its customer time to reconsider. A repeated delete carries the
-  destruction out again and never starts a new grace period; with `grace=none` it ends a running one, unless
-  the operator ordered the deletion too.
+- **Deleting** is the product's right as long as it manages the workspace. This is when what goes:
+
+  | When | What |
+  |---|---|
+  | at once | every use: each call, token and connect session is refused, waiting approvals are cancelled, watches pause |
+  | for 7 days, the grace period | nothing more. The credentials stay at the broker, unused, and a restore gives the connections and scheduled drafts back as they were |
+  | after it | connections are stopped for good, scheduled drafts deleted at their services (tried for 24 hours), authorizations ended there where that is asked for (tried for up to 7 days), then all credentials destroyed. In the worst case that is about 15 days after the deletion began |
+  | after that | rows, keys and stores |
+
+  `credentials_destroyed_at` says when the credentials were gone. Until then the workspace is, for whoever holds the broker or
+  the gateway, like a suspended one ([04](04-threat-model.md#an-app-that-runs-managed-workspaces)). **Who wants a credential gone sooner**
+  disconnects that connection, before the deletion or while it runs: that destroys it at once, and no restore brings it
+  back. If the operator allows it, the product can skip the grace period for everything (`grace=none`), for one that already
+  gave its customer time to reconsider. A repeated delete never starts a new grace period; with `grace=none` it ends a
+  running one, unless the operator ordered the deletion too, and after the grace period it carries the destruction out again.
 - **The proof.** A record remains, together with limits set on the pool host, and the app can read it: `deleted`, when
   the credentials were destroyed, when the rows were removed, and until when the operator's backups may still hold data.
   Deletions are also logged for the operator outside the workspace, because its own log goes with it. The product's

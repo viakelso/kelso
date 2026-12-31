@@ -7789,7 +7789,7 @@ type ManagedWorkspace struct {
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then.
+	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then, and so during the whole grace period.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.
@@ -7836,7 +7836,7 @@ type ManagedWorkspaceAnswer struct {
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then.
+	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then, and so during the whole grace period.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.

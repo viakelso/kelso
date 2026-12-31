@@ -7,12 +7,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/pkg/brokerlocal"
 )
 
@@ -141,6 +143,49 @@ type screenerFunc func(ctx context.Context, pr core.Principal, session core.Sess
 func (f screenerFunc) ScreenItems(ctx context.Context, pr core.Principal, session core.SessionRef, def core.OpDef,
 	items json.RawMessage, opts pipeline.ScreenOpts) (pipeline.Screened, error) {
 	return f(ctx, pr, session, def, items, opts)
+}
+
+// A workspace is being deleted, and its connections stay active for a restore. So every watch there pauses, also one that no
+// token family stands for, and the broker is told to end the source: it would go on with its polls for a day. Afterwards
+// nothing of it runs again by itself.
+func TestWatchesOfADeletedWorkspace(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	wt := w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")
+	w.sync()
+	w.round()
+	if st, _ := w.status(p, wt.ID); st != core.WatchActive {
+		t.Fatalf("before: %s", st)
+	}
+	if err := storetest.TryAdmin(t, w.db, `UPDATE "`+w.db.IdentitySchema+`".instance SET operator_workspace = 'wsp_other'`); err != nil { // the install's own can't be deleted
+		t.Fatal(err)
+	}
+	if err := w.st.CloseWorkspace(w.ctx, w.wsp, 1, time.Hour, 0); err != nil {
+		t.Fatal(err)
+	}
+	w.mayUse = func(context.Context, core.WorkspaceID) (bool, error) { return false, nil }
+	before := len(w.tunnel.proposals())
+	w.round()
+	w.sync()
+	if st, why := w.status(p, wt.ID); st != core.WatchPaused || why != core.PauseStopped {
+		t.Errorf("%s %s", st, why)
+	}
+	told := w.tunnel.proposals()[before:]
+	if len(told) != 1 {
+		t.Fatalf("the broker was told %d things", len(told))
+	}
+	if rec, err := brokerlocal.DecodeSource(told[0].GetObject()); err != nil || rec.ID != string(wt.Source) || !rec.Removal() {
+		t.Errorf("the broker was told %+v %v", rec, err)
+	}
+	if err := w.st.ReopenWorkspace(w.ctx, w.wsp, 2); err != nil {
+		t.Fatal(err)
+	}
+	w.mayUse = nil
+	w.round()
+	w.sync()
+	if st, _ := w.status(p, wt.ID); st != core.WatchPaused || len(w.tunnel.proposals()) != before+1 {
+		t.Errorf("after a restore: %s, %d proposals", st, len(w.tunnel.proposals())-before)
+	}
 }
 
 // A watch from before a stop is paused in the next round, though neither the policy nor anything else of it changed: its

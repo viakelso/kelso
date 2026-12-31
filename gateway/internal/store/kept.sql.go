@@ -275,6 +275,52 @@ func (q *Queries) KeptFailed(ctx context.Context, arg KeptFailedParams) error {
 	return err
 }
 
+const keptGivenUp = `-- name: KeptGivenUp :many
+SELECT workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, family_id, attempts, last_error, notified_at, created_at, acts_at, ending_since, left_code, told, consumer FROM kept_items WHERE workspace_id = $1 AND left_code IS NOT NULL
+ORDER BY acts_at NULLS FIRST, connection_id, item
+`
+
+// What a service acts on by itself, because nobody could end it, the first to act first.
+func (q *Queries) KeptGivenUp(ctx context.Context, workspaceID string) ([]KeptItem, error) {
+	rows, err := q.db.Query(ctx, keptGivenUp, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []KeptItem{}
+	for rows.Next() {
+		var i KeptItem
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ConnectionID,
+			&i.Op,
+			&i.Item,
+			&i.Input,
+			&i.RenewAt,
+			&i.NextTry,
+			&i.CallID,
+			&i.Chain,
+			&i.FamilyID,
+			&i.Attempts,
+			&i.LastError,
+			&i.NotifiedAt,
+			&i.CreatedAt,
+			&i.ActsAt,
+			&i.EndingSince,
+			&i.LeftCode,
+			&i.Told,
+			&i.Consumer,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const keptHoldsStop = `-- name: KeptHoldsStop :one
 SELECT EXISTS (SELECT 1 FROM connections c
                WHERE c.workspace_id = $1 AND c.id = $2

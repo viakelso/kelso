@@ -62,6 +62,38 @@ func (q *Queries) FenceSealedAt(ctx context.Context, workspaceID string, generat
 	return exists, err
 }
 
+const removalBrowsers = `-- name: RemovalBrowsers :many
+SELECT r.id, r.provider_id FROM browser_runs r WHERE r.workspace_id = $1
+  AND kelso_browser_open(r.state, r.freed_by, r.gone_by, r.over_at, clock_timestamp())
+ORDER BY r.sent_at, r.id
+`
+
+type RemovalBrowsersRow struct {
+	ID         string
+	ProviderID string
+}
+
+// The browsers at a provider that run or may still run, by the rule of the seal (0043), oldest first.
+func (q *Queries) RemovalBrowsers(ctx context.Context, workspaceID string) ([]RemovalBrowsersRow, error) {
+	rows, err := q.db.Query(ctx, removalBrowsers, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RemovalBrowsersRow{}
+	for rows.Next() {
+		var i RemovalBrowsersRow
+		if err := rows.Scan(&i.ID, &i.ProviderID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const removalRevokeFamilies = `-- name: RemovalRevokeFamilies :execrows
 UPDATE token_families SET revoked_at = $1::timestamptz, revoked_reason = 'workspace_deleted'
 WHERE workspace_id = $2 AND revoked_at IS NULL
@@ -93,14 +125,14 @@ UPDATE connections SET
   stops = CASE WHEN status IN ('active', 'pending') THEN stops + 1 ELSE stops END,
   end_stop = CASE WHEN status IN ('active', 'pending') THEN stops + 1 ELSE coalesce(end_stop, 0) END,
   updated_at = CASE WHEN status IN ('active', 'pending') THEN $1::timestamptz ELSE updated_at END
-WHERE workspace_id = $2 AND (status IN ('active', 'pending') OR end_stop IS NULL)
+WHERE workspace_id = $2 AND (status IN ('active', 'pending') OR end_stop IS NULL) AND id <> ALL ($3::text[])
 RETURNING id
 `
 
 // Stops every connection for good, as MemberDisableConnection does: its broker is told once what kelso keeps with it is ended.
-// One that was stopped before keeps its stop, which nothing holds back (as ConnectionsEnding).
-func (q *Queries) RemovalStopConnections(ctx context.Context, now time.Time, workspaceID string) ([]string, error) {
-	rows, err := q.db.Query(ctx, removalStopConnections, now, workspaceID)
+// One that was stopped before keeps its stop, which nothing holds back (as ConnectionsEnding). Those in but are left out.
+func (q *Queries) RemovalStopConnections(ctx context.Context, now time.Time, workspaceID string, but []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, removalStopConnections, now, workspaceID, but)
 	if err != nil {
 		return nil, err
 	}

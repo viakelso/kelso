@@ -24,11 +24,17 @@ UPDATE pats SET revoked_at = @now::timestamptz WHERE workspace_id = @workspace_i
 
 -- name: RemovalStopConnections :many
 -- Stops every connection for good, as MemberDisableConnection does: its broker is told once what kelso keeps with it is ended.
--- One that was stopped before keeps its stop, which nothing holds back (as ConnectionsEnding).
+-- One that was stopped before keeps its stop, which nothing holds back (as ConnectionsEnding). Those in but are left out.
 UPDATE connections SET
   status = CASE WHEN status IN ('active', 'pending') THEN 'disabled' ELSE status END,
   stops = CASE WHEN status IN ('active', 'pending') THEN stops + 1 ELSE stops END,
   end_stop = CASE WHEN status IN ('active', 'pending') THEN stops + 1 ELSE coalesce(end_stop, 0) END,
   updated_at = CASE WHEN status IN ('active', 'pending') THEN @now::timestamptz ELSE updated_at END
-WHERE workspace_id = @workspace_id AND (status IN ('active', 'pending') OR end_stop IS NULL)
+WHERE workspace_id = @workspace_id AND (status IN ('active', 'pending') OR end_stop IS NULL) AND id <> ALL (@but::text[])
 RETURNING id;
+
+-- name: RemovalBrowsers :many
+-- The browsers at a provider that run or may still run, by the rule of the seal (0043), oldest first.
+SELECT r.id, r.provider_id FROM browser_runs r WHERE r.workspace_id = @workspace_id
+  AND kelso_browser_open(r.state, r.freed_by, r.gone_by, r.over_at, clock_timestamp())
+ORDER BY r.sent_at, r.id;

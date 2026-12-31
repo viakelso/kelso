@@ -295,13 +295,15 @@ func internalOnly(err error) error {
 // connection (reason connection), watches whose owner's token family is revoked, gone or past its absolute end
 // (reason revoked; an idle expiry doesn't pause: a new login of the same owner reads the same queue), watches
 // whose root user is no longer an active member or whose family lost the events:watch scope (reason membership),
-// watches on a source that has been failing for SourceFailingGrace (reason source_failing), and watches made or last
+// watches on a source that has been failing for SourceFailingGrace (reason source_failing), watches made or last
 // resumed before the workspace's last stop (reason stopped): those get nothing already, and without the pause nobody
-// would see it. It returns how many it paused.
+// would see it; and every watch of a workspace that is being deleted (reason stopped): its connections stay active for a
+// restore, and only without a watch the broker is told to end its polls and streams. It returns how many it paused.
 func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	type pauseSet struct {
 		ids    []string
 		reason core.WatchPauseReason
+		before bool // only those from before the last stop
 	}
 	var sets []pauseSet
 	now, _, merr := s.cfg.InUse.Now(ctx, wsp) // the numbers hold also while the workspace may not be used
@@ -322,14 +324,18 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 		if err != nil {
 			return err
 		}
-		sets = []pauseSet{{con, core.PauseConnection}, {rev, core.PauseRevoked}, {mem, core.PauseMembership},
-			{fail, core.PauseSourceFailing}}
+		closed, err := q.WatchesOfClosedWorkspace(ctx, string(wsp))
+		if err != nil {
+			return err
+		}
+		sets = []pauseSet{{ids: con, reason: core.PauseConnection}, {ids: closed, reason: core.PauseStopped}, {ids: rev, reason: core.PauseRevoked}, {ids: mem, reason: core.PauseMembership},
+			{ids: fail, reason: core.PauseSourceFailing}}
 		if merr == nil {
 			old, err := q.WatchesFromBeforeAStop(ctx, string(wsp), now.Stops)
 			if err != nil {
 				return err
 			}
-			sets = append(sets, pauseSet{old, core.PauseStopped})
+			sets = append(sets, pauseSet{old, core.PauseStopped, true})
 		}
 		return nil
 	}); err != nil {
@@ -339,7 +345,7 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 	errs := []error{merr}
 	for _, set := range sets {
 		paused, err := s.pauseAll(ctx, wsp, set.ids, set.reason, func(row store.Watch) bool {
-			return set.reason != core.PauseStopped || row.ManagedEpoch < now.Stops // else resumed meanwhile
+			return !set.before || row.ManagedEpoch < now.Stops // else resumed meanwhile
 		})
 		n += paused
 		errs = append(errs, err)

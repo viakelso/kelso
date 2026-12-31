@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,7 +21,7 @@ import (
 const (
 	EventBegun     = "workspace.deletion_began"      // asked_by, restorable_until; at home also workspace
 	EventTakenOver = "workspace.deletion_taken_over" // workspace, asked_by: the operator ordered an app's deletion too
-	EventStopped   = "workspace.connections_stopped" // connections, open_calls, oldest_open_call
+	EventStopped   = "workspace.connections_stopped" // connections, open_calls, oldest_open_call; once more for those that browsers needed
 	EventRestored  = "workspace.restored"            // nothing; at home by and workspace
 )
 
@@ -31,11 +32,13 @@ const (
 	// can have the content of entries kept (audit.MinRetentionDays), because a sealed log isn't pruned any more, and nothing
 	// can take a single content out of it yet.
 	logStays = 7 * 24 * time.Hour
-	// settleTime is how long calls that run when a deletion begins may go on before their connections are stopped.
+	// settleTime is how long calls that still run after the grace period may go on before their connections are stopped: with
+	// no grace period those from before the deletion, else the renewals of drafts.
 	settleTime = 10 * time.Minute
-	// draftTime is how long the ending of drafts is tried at least. It goes on as long as the workspace can be restored: a
-	// broker that is away may come back.
-	draftTime = time.Hour
+	// draftTime is how long after the grace period the ending of drafts is tried: a broker that is away may come back.
+	draftTime = 24 * time.Hour
+	// itemsPerEntry is how many drafts one entry names.
+	itemsPerEntry = 100
 )
 
 // Order asks for the deletion of a workspace.
@@ -105,8 +108,8 @@ func (r *Remover) Begin(ctx context.Context, o Order) error {
 }
 
 // Restore takes back a deletion whose grace period runs. by is as Order.By; an app restores only what no operator deleted.
-// What the deletion ended stays so: people sign in again, and connections are made anew. The workspace is restored when the
-// answer is nil, and Round finishes whatever of it fails here.
+// Connections and drafts go on as they were. Tokens, sign-ins, approvals and watches that the deletion ended or paused stay
+// so. The workspace is restored when the answer is nil, and Round finishes whatever of it fails here.
 func (r *Remover) Restore(ctx context.Context, wsp core.WorkspaceID, by string) error {
 	was, err := r.cfg.Identity.Removing(ctx, wsp)
 	if err != nil {
@@ -183,8 +186,8 @@ func (r *Remover) carryOn(ctx context.Context, wsp core.WorkspaceID, step func(c
 }
 
 // closeAndStop closes the workspace on its own side too, and ends everything that could ask for a call: tokens, sign-ins and
-// approvals. Watches end with the tokens of their owners (events.Watches.Enforce). Connections stay until the calls that run
-// have ended (settle).
+// approvals. Watches pause because the workspace is closed (events.Watches.Enforce). Connections and drafts stay as they are,
+// for a restore.
 func (r *Remover) closeAndStop(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
 	grace, stays := max(0, d.RowsAfter.Sub(d.Now)), max(0, d.LogAfter.Sub(d.Now))
 	if d.Stopped {
@@ -236,11 +239,11 @@ func (r *Remover) closeAndStop(ctx context.Context, wsp core.WorkspaceID, d stor
 	return r.cfg.Identity.StepRemoval(ctx, wsp, d.Generation, store.StepStopped)
 }
 
-// settle waits until the calls that ran when the deletion began have ended, and then stops the connections. A call that makes
+// settle waits until the calls that still run after the grace period have ended, and then stops the connections. A call that makes
 // a draft records it before it asks the service, so whatever can still appear there has its record. A call that doesn't end is
 // named, and holds the deletion up no longer: the seal waits for it (kelso_seal).
 func (r *Remover) settle(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
-	left := d.ClosedAt.Add(settleTime).Sub(d.Now)
+	left := d.RowsAfter.Add(settleTime).Sub(d.Now)
 	now := time.Now()
 	waiting := false
 	if err := r.closed(ctx, wsp, d, func(q *store.Queries) error {
@@ -251,11 +254,8 @@ func (r *Remover) settle(ctx context.Context, wsp core.WorkspaceID, d store.Remo
 		if waiting = len(open) > 0 && left > 0; waiting {
 			return nil
 		}
-		stopped, err := q.RemovalStopConnections(ctx, now, string(wsp))
+		stopped, _, err := r.stopConnections(ctx, q, wsp, now)
 		if err != nil {
-			return err
-		}
-		if err := keeper.MarkEnding(ctx, q, wsp, stopped, now); err != nil {
 			return err
 		}
 		fields := map[string]any{"connections": stopped, "open_calls": 0}
@@ -276,14 +276,49 @@ func (r *Remover) settle(ctx context.Context, wsp core.WorkspaceID, d store.Remo
 	return r.cfg.Identity.StepRemoval(ctx, wsp, d.Generation, store.StepSettled)
 }
 
-// drafts ends what kelso keeps at services, with the credentials that made it. What can't be ended is tried as long as the
-// workspace can be restored, then given up and named, so that it doesn't hold the deletion up for good.
-func (r *Remover) drafts(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
-	until := d.ClosedAt.Add(draftTime)
-	if d.RowsAfter.After(until) {
-		until = d.RowsAfter
+// stopConnections stops every connection for good but those of browser providers with a browser that runs or may still run: it
+// can be ended only through them. browsers are these.
+func (r *Remover) stopConnections(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, now time.Time) (stopped []string, browsers []store.RemovalBrowsersRow, err error) {
+	if browsers, err = q.RemovalBrowsers(ctx, string(wsp)); err != nil {
+		return nil, nil, err
 	}
-	left := until.Sub(d.Now)
+	needed := make([]string, 0, len(browsers))
+	for _, b := range browsers {
+		needed = append(needed, b.ProviderID)
+	}
+	if stopped, err = q.RemovalStopConnections(ctx, now, string(wsp), needed); err != nil {
+		return nil, nil, err
+	}
+	return stopped, browsers, keeper.MarkEnding(ctx, q, wsp, stopped, now)
+}
+
+// browsers waits until no browser at a provider runs or may still run, and stops the connections that were left for them. It is
+// asked anew before each step that takes a credential away: a browser that was lost can be found late, and without the
+// provider's key nothing ends it. No time limit helps here, but an operator can say that a browser is gone
+// (browsers.Service.SayGone).
+func (r *Remover) browsers(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
+	var open []store.RemovalBrowsersRow
+	if err := r.closed(ctx, wsp, d, func(q *store.Queries) error {
+		stopped, left, err := r.stopConnections(ctx, q, wsp, time.Now())
+		if open = left; err != nil || len(stopped) == 0 {
+			return err
+		}
+		return r.append(ctx, q, wsp, EventStopped, map[string]any{"connections": stopped})
+	}); err != nil || len(open) == 0 {
+		return err
+	}
+	if left := d.RowsAfter.Add(draftTime).Sub(d.Now); left > 0 {
+		return waits{min(left, time.Minute)}
+	}
+	return fmt.Errorf("%d run or may still run, the oldest is %s at the provider %s; they have to end first, or an operator says that they are gone",
+		len(open), open[0].ID, open[0].ProviderID)
+}
+
+// drafts ends what kelso keeps at services, with the credentials that made it. What can't be ended is tried for
+// draftTime, then given up, so that it doesn't hold the deletion up for good. The home workspace's log names it: the
+// workspace's own goes, and nobody there can be told any more.
+func (r *Remover) drafts(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
+	left := d.RowsAfter.Add(draftTime).Sub(d.Now)
 	open, err := r.cfg.Drafts(ctx, wsp, left <= 0)
 	if err != nil {
 		return err
@@ -294,7 +329,29 @@ func (r *Remover) drafts(ctx context.Context, wsp core.WorkspaceID, d store.Remo
 		}
 		return waits{min(left, time.Minute)}
 	}
-	return r.cfg.Identity.StepRemoval(ctx, wsp, d.Generation, store.StepDrafts)
+	var given []core.KeptLeft
+	if err := r.closed(ctx, wsp, d, func(q *store.Queries) error {
+		given, err = keeper.GivenUp(ctx, q, wsp)
+		return err
+	}); err != nil {
+		return err
+	}
+	var entries []store.HomeEntry
+	for some := range slices.Chunk(given, itemsPerEntry) {
+		items := make([]map[string]any, len(some))
+		for i, l := range some {
+			items[i] = map[string]any{"connection": string(l.Connection), "item": l.Item, "code": l.Code}
+			if !l.ActsAt.IsZero() {
+				items[i]["acts_at"] = l.ActsAt.Format(time.RFC3339)
+			}
+		}
+		e, err := r.homeEntry(wsp, EventDraftsLeft, map[string]any{"items": items})
+		if err != nil {
+			return err
+		}
+		entries = append(entries, e)
+	}
+	return r.cfg.Identity.StepRemoval(ctx, wsp, d.Generation, store.StepDrafts, entries...)
 }
 
 // reopen finishes a restore. The identity side comes first (store.ReopenWorkspace), and has.

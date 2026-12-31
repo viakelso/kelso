@@ -889,6 +889,8 @@ type Querier interface {
 	// Only while the item is still what the caller had in hand, one to renew or one to end: a renewal that fails after the
 	// item was marked must not put its ending off.
 	KeptFailed(ctx context.Context, arg KeptFailedParams) error
+	// What a service acts on by itself, because nobody could end it, the first to act first.
+	KeptGivenUp(ctx context.Context, workspaceID string) ([]KeptItem, error)
 	// Whether the broker isn't to be told yet that the gateway stopped a connection: items or browsers are still to be ended with
 	// its credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.
 	KeptHoldsStop(ctx context.Context, workspaceID string, connectionID string) (bool, error)
@@ -1238,11 +1240,13 @@ type Querier interface {
 	// nothing, nor does that of a login that was stopped, and that of an agent lent by a sign-in counts for nobody (counts_for).
 	// A row that somebody holds is left to the next round: waiting for each could take longer than the round has.
 	RecordUseByWatches(ctx context.Context, workspaceID string) error
+	// The browsers at a provider that run or may still run, by the rule of the seal (0043), oldest first.
+	RemovalBrowsers(ctx context.Context, workspaceID string) ([]RemovalBrowsersRow, error)
 	RemovalRevokeFamilies(ctx context.Context, now time.Time, workspaceID string) (int64, error)
 	RemovalRevokePATs(ctx context.Context, now time.Time, workspaceID string) (int64, error)
 	// Stops every connection for good, as MemberDisableConnection does: its broker is told once what kelso keeps with it is ended.
-	// One that was stopped before keeps its stop, which nothing holds back (as ConnectionsEnding).
-	RemovalStopConnections(ctx context.Context, now time.Time, workspaceID string) ([]string, error)
+	// One that was stopped before keeps its stop, which nothing holds back (as ConnectionsEnding). Those in but are left out.
+	RemovalStopConnections(ctx context.Context, now time.Time, workspaceID string, but []string) ([]string, error)
 	// A new code replaces every unused code of the same user.
 	RetireEnrolCodes(ctx context.Context, now time.Time, workspaceID string, userID string) (int64, error)
 	// Active → retiring: still usable to unwrap and verify, never to wrap or sign. retire_after NULL means "until
@@ -1696,6 +1700,8 @@ type Querier interface {
 	WatchesFromBeforeAStop(ctx context.Context, workspaceID string, epoch int64) ([]string, error)
 	// The active watches of a chain; an empty client matches every client of the root, no connections every connection.
 	WatchesOfChain(ctx context.Context, workspaceID string, rootPrincipalID string, client string, connections []string) ([]Watch, error)
+	// All active watches of a workspace that is being deleted.
+	WatchesOfClosedWorkspace(ctx context.Context, workspaceID string) ([]string, error)
 	// Active watches whose owner no longer stands: the root user is gone or not active, or the owner's (live) token
 	// family no longer carries the events:watch scope (narrowed).
 	WatchesOfLostStanding(ctx context.Context, workspaceID string) ([]string, error)

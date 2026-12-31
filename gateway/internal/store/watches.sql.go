@@ -1919,6 +1919,34 @@ func (q *Queries) WatchesOfChain(ctx context.Context, workspaceID string, rootPr
 	return items, nil
 }
 
+const watchesOfClosedWorkspace = `-- name: WatchesOfClosedWorkspace :many
+SELECT w.id FROM watches w
+WHERE w.workspace_id = $1 AND w.status = 'active'
+  AND EXISTS (SELECT 1 FROM workspace_fences f WHERE f.workspace_id = w.workspace_id AND f.state <> 'open')
+ORDER BY w.id LIMIT 5000
+`
+
+// All active watches of a workspace that is being deleted.
+func (q *Queries) WatchesOfClosedWorkspace(ctx context.Context, workspaceID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, watchesOfClosedWorkspace, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const watchesOfLostStanding = `-- name: WatchesOfLostStanding :many
 SELECT w.id FROM watches w
 WHERE w.workspace_id = $1 AND w.status = 'active'
