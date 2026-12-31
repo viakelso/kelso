@@ -127,7 +127,7 @@ func (a *Admin) adoptStepUpDetails(ctx context.Context, p core.Principal, req co
 		"), as its broker host created it: where each credential is sent"}, recordLines(rec)...)
 	if accountUnknown(c) {
 		lines = append(lines, "The details of the account are not known, nor whether it administers the service: "+
-			"check the connection after adopting it")
+			"check the connection after adopting it; only its owner can check a personal one")
 	}
 	return append(lines, ConnectionScopeStepUpDetails(p, req)...), nil
 }

@@ -14,7 +14,7 @@ const en = {
   allConnections: "All connections",
   loadingConnection: "the connection",
   noAccountYet: "no account yet",
-  accountUnknown: "account details not known",
+  accountUnknown: "account name not known",
   // Who a chat connection acts as (AccountWho): "acts as <you>: alex in Acme", "acts as <Owner>: alex" to another
   // viewer, "acts as the person <alex>" when nobody owns it, "acts as the bot <kelso-bot> in Acme".
   who: { person: "acts as ", you: "you", onBehalfOf: "", itsOwner: "its owner", nobodysPerson: "acts as the person ", bot: "acts as the bot ", in: " in " },
@@ -127,7 +127,7 @@ const en = {
     submit: "Adopt with passkey",
     stepUp: "Adopt a connection created at the broker",
     accountUnknown:
-      "kelso doesn't know the details of this account: who it is, whether it is a person's or a bot's, and whether it administers the service. A missing warning doesn't mean that it is no administrator. Press Check now after adopting it, or store the credential again on the broker host first.",
+      "kelso doesn't know the details of this account: who it is, whether it is a person's or a bot's, and whether it administers the service. A missing warning doesn't mean that it is no administrator. Press Check now after adopting it, or store the credential again on the broker host first. Only its owner can check a personal connection. If a check adds nothing, the service gives no name for the account.",
   },
   sealedFor: { only: "The broker takes this only for:", files: "For files it also sends it to:", loading: "Checking where the connection sends it…" },
   fields: { label: "Label", sharedOrPersonal: "Shared or personal", connection: "Connection", connector: "Connector", slot: "Slot", sealedTo: "Sealed to broker", from: "From", to: "To", signIn: "Sign-in", clientId: "Client ID" },
