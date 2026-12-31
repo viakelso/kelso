@@ -1468,6 +1468,8 @@ type Querier interface {
 	// FOR NO KEY UPDATE: it waits for a transaction that adds something of the user (a personal connection, a device), whose
 	// foreign key holds the row, so that a removal finds and ends what that one added.
 	TeamLockUser(ctx context.Context, workspaceID string, iD string) ([]User, error)
+	// When the last membership of each of the accounts here ended. still: one hasn't (a disabled member's), or its end isn't known.
+	TeamMembershipEnds(ctx context.Context, workspaceID string, accountIds []string) ([]TeamMembershipEndsRow, error)
 	TeamPutOwnerOffer(ctx context.Context, arg TeamPutOwnerOfferParams) error
 	TeamRevokeInvite(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
 	// Revokes the open invites @created_by made, when they can no longer invite (they left, were disabled or are no

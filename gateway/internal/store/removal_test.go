@@ -68,24 +68,25 @@ var untied = strings.Fields(`change_set_items change_sets file_handles file_stag
 // identityRemoval says the same of the tables on the identity side, which has no row-level security: only the statement
 // that deletes says which rows are the workspace's.
 var identityRemoval = map[string]string{
-	"account_emails":      "stay: the address is the person's; what the workspace's provider vouched for counts as unverified",
-	"account_passkeys":    "those the workspace's provider vouched for go, since they admit to no other workspace; the others stay",
-	"account_sessions":    "stay: a sign-in is the person's, for all their workspaces",
-	"accounts":            "stay: an account is the person's",
-	"audit_outbox":        "go, after delivery: the log they are for goes too",
-	"broker_pools":        "stay: of the operator. The workspace whose CA signs for a pool can't go before the pool",
-	"credential_locators": "go",
-	"gateway_leases":      "stay: of no workspace",
-	"instance":            "stay: of the install; its own workspace can't be deleted",
-	"managed_workspaces":  "stay, as deleted and without external_id: the managing app is still told so",
-	"managing_app_keys":   "stay: of the managing app",
-	"managing_apps":       "stay: of the operator",
-	"memberships":         "go",
-	"pool_stores":         "stay: a store that a backup brings back must be removed again",
-	"session_grants":      "go",
-	"webauthn_ceremonies": "those for an invite or enrolment code of the workspace go",
-	"workspace_removals":  "stays: the record of the deletion, and the mark that refuses a late write",
-	"workspace_directory": "goes after everything else, so that no row is left of a workspace nobody knows",
+	"account_emails":       "stay: the address is the person's; what the workspace's provider vouched for counts as unverified",
+	"account_passkeys":     "those the workspace's provider vouched for go, since they admit to no other workspace; the others stay",
+	"account_sessions":     "stay: a sign-in is the person's, for all their workspaces",
+	"accounts":             "stay: an account is the person's",
+	"audit_outbox":         "go, after delivery: the log they are for goes too",
+	"broker_pools":         "stay: of the operator. The workspace whose CA signs for a pool can't go before the pool",
+	"credential_locators":  "go",
+	"gateway_leases":       "stay: of no workspace",
+	"instance":             "stay: of the install; its own workspace can't be deleted",
+	"managed_workspaces":   "stay, as deleted and without external_id: the managing app is still told so",
+	"managing_app_keys":    "stay: of the managing app",
+	"managing_apps":        "stay: of the operator",
+	"memberships":          "go",
+	"pool_stores":          "stay: a store that a backup brings back must be removed again",
+	"session_grants":       "go",
+	"unreachable_accounts": "stay: of the person's account, which a deletion can leave without a workspace",
+	"webauthn_ceremonies":  "those for an invite or enrolment code of the workspace go",
+	"workspace_removals":   "stays: the record of the deletion, and the mark that refuses a late write",
+	"workspace_directory":  "goes after everything else, so that no row is left of a workspace nobody knows",
 }
 
 // identityNames are the columns on the identity side that name a workspace or something of one: by them a deletion finds
@@ -102,7 +103,8 @@ var identityOthers = map[string]string{
 	"the account, its sign-ins and its passkeys are the person's": `accounts.id accounts.display_name accounts.status account_emails.account_id
 		account_emails.address account_passkeys.id account_passkeys.account_id account_passkeys.credential_id account_passkeys.public_key
 		account_passkeys.transports account_passkeys.aaguid account_passkeys.name account_passkeys.provenance account_sessions.id
-		account_sessions.id_hash account_sessions.account_id account_sessions.passkey_id account_sessions.dpop_jkt`,
+		account_sessions.id_hash account_sessions.account_id account_sessions.passkey_id account_sessions.dpop_jkt
+		unreachable_accounts.account_id`,
 	"in a row that is found by its workspace_id": `session_grants.session_id session_grants.method session_grants.ended_reason
 		memberships.account_id memberships.status audit_outbox.entry audit_outbox.last_error audit_outbox.passkey_id
 		credential_locators.kind credential_locators.public_id managed_workspaces.app_id managed_workspaces.external_id
@@ -138,6 +140,7 @@ var references = map[string]string{
 	"pool_stores(pool_id) -> broker_pools(id)":             "both stay",
 	"memberships(account_id) -> accounts(id)":              "the membership goes; the account stays",
 	"session_grants(session_id) -> account_sessions(id)":   "the grant goes; the session stays",
+	"unreachable_accounts(account_id) -> accounts(id)":     "neither is a workspace's",
 	"webauthn_ceremonies(account_id) -> accounts(id)":      "the account stays",
 }
 

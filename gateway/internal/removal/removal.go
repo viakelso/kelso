@@ -383,6 +383,10 @@ func (r *Remover) seal(ctx context.Context, wsp core.WorkspaceID, d store.Remova
 	if err := r.finishLog(ctx, wsp, d); err != nil {
 		return err
 	}
+	// Once the seal is noted the workspace isn't listed any more, and nobody asks it about its members.
+	if err := r.cfg.Identity.SettleAllUnreachable(ctx, r.cfg.Store, wsp); err != nil {
+		return fmt.Errorf("its former members: %w", err)
+	}
 	end, err := r.cfg.Audit.End(ctx, wsp)
 	if err != nil {
 		return err

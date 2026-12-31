@@ -68,7 +68,8 @@ install never sees the word "workspace".
 Deleting a workspace (planned) is an owner action with a fresh confirmation and a typed phrase, runs the leave
 procedure for every member, and crypto-shreds the workspace
 ([11](11-data-model-and-keys.md#deletion-and-crypto-shredding)) after a grace period (default 7 days, during which
-an owner can undo it). Accounts survive; their other memberships are untouched.
+an owner can undo it). Accounts survive; their other memberships are untouched. One that nobody can reach afterwards goes
+[after a time](#accounts-nobody-can-reach).
 
 ### Account
 
@@ -91,6 +92,40 @@ sessions: token verification reads only the workspace side, so an account status
 token families, PATs and agents working.
 
 A [managed user](27-platforms-and-tenancy.md#the-managed-user) is a membership without an account.
+
+#### Accounts nobody can reach
+
+An account is removed, with everything kept of it on the identity side, when for 30 days without a break
+
+- it has belonged to no workspace (a disabled member still belongs), **and**
+- there has been no way to sign in to it: no passkey that wasn't removed, no web session that hasn't ended, no passkey just being
+  registered.
+
+Whoever can still sign in keeps their account, in a workspace or not. A disabled account stays too, since it can be enabled again.
+
+- **A provider that is down, or was taken out of the configuration, never leads to this.** A workspace's provider signs in only
+  its members, and a member's account isn't removed. So a provider that answers with errors or not at all starts no time, and an
+  operator who removes one by mistake loses no account.
+- **The time starts again** when something that keeps the account comes back, also if it has ended again before kelso looked.
+- **Only time in which a gateway ran counts,** by the database's clock, and none of it twice: a gap of more than an hour between two
+  looks adds nothing, and neither do two gateways that look at once or a clock that is set back.
+- **Before a removal every workspace is asked on its own side,** which decides who is a member, when the last membership of this
+  account there ended. The index of memberships can lack one, and then the time began although the person was a member. If a
+  membership ended after the beginning, the time starts at its end; if it lasts, or nobody knows when it ended, it starts
+  from zero; and if a workspace can't be asked, nothing is removed. A workspace that is being deleted settles this right after
+  its seal, while its members are still known.
+- **The transaction that removes the account** locks its row and checks once more what the identity side has: the index of
+  memberships, passkeys, sessions, registrations and the time. It can't ask the workspaces, since no transaction spans both sides.
+  Somebody would have to join a workspace between that question and the removal, a moment later. A new account that joins has an
+  id of its own, and an existing one joins only by a confirmation with one of its passkeys, which has to be there still when it is
+  checked. An account with a passkey isn't waiting, so that confirmation would have to be 30 days old. Even then the member
+  would keep their membership: writing its index row makes the account again if it is missing, and an enrol code gives a way in.
+- **The operator sees it before it happens:** `kelso-gateway admin unreachable-accounts` lists how many accounts may be removed,
+  which, and the earliest time for each. They are candidates by the identity side's index; the workspaces are asked only before a
+  removal. The gateway also logs a warning when it finds new ones.
+
+The home workspace's audit log gets `account.removed_unreachable` with the account's id, and no name or address. What the workspaces keep of a former
+member (their `users` row and the entries of their logs) isn't touched.
 
 ### Membership
 
@@ -606,6 +641,7 @@ named after the install's own (`<schema>_identity`, `public_identity` by default
 | `workspace_directory` | workspace id and when it was listed; planned: slug, display name, sign-in summary (passkeys accepted, provider display names, discovery on/off), verified domains with discovery on |
 | `gateway_leases` | the running gateway processes: a random id each, and until when it counts as running ([16](16-operations.md#background-work)) |
 | `webauthn_ceremonies` | sign-in and registration challenges that run before a workspace is known |
+| `unreachable_accounts` | accounts that belong to no workspace and that nobody can sign in to, since when, and how much of that time counts ([Accounts nobody can reach](#accounts-nobody-can-reach)) |
 | `credential_locators` | the public `<id>` of an opaque credential (refresh token, PAT, join token, invite, enrol code, device code), its kind and workspace id; never a secret or its hash |
 | `managing_apps`, `managing_app_keys` | the apps that may run workspaces, with ceiling and stop, and their public keys, retired ones included ([37](37-managed-workspaces.md#the-ceiling-and-the-stop)) |
 | `broker_pools`, `pool_stores` | the broker pools with their pairing, keys and newest connection, and which pool holds a workspace's store. The second stays after the workspace is deleted, because a backup of the pool may bring the store back ([37](37-managed-workspaces.md#pool-and-gateway)) |

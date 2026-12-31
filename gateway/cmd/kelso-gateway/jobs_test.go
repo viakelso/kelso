@@ -154,7 +154,7 @@ func TestEveryJobServesEveryWorkspace(t *testing.T) {
 			}
 			all := home.backgroundJobs(home.audit)
 			for _, j := range all {
-				if !slices.Contains([]string{logJob, notifyJob, deletionJob}, j.Name) && !slices.ContainsFunc(todo, func(w work) bool { return w.job == j.Name }) {
+				if !slices.Contains([]string{logJob, notifyJob, deletionJob, accountsJob}, j.Name) && !slices.ContainsFunc(todo, func(w work) bool { return w.job == j.Name }) {
 					t.Errorf("nothing is tried of the job %q", j.Name) // those have tests of their own
 				}
 			}
