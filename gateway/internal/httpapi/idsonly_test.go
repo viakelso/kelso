@@ -1,17 +1,19 @@
 package httpapi_test
 
 import (
-	"context"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 
 	"viakelso.com/kelso/api/openapi"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 )
 
 const testGroup = "bgr_aaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -110,18 +112,16 @@ func TestAKeptSetWithANameChangesNothing(t *testing.T) {
 	c.authn.StepUp = func(p core.Principal, h [32]byte, a core.StepUpAssertion) error { touches++; return check(p, h, a) }
 	for name, tc := range map[string]struct {
 		later map[string]any
-		old   string // what makes the later item one from before
+		old   func(set string) // makes the later item one from before
 	}{
 		"a connection in the path": {item("POST", "/v1/admin/connections/"+adm.id+"/disable", nil),
-			`UPDATE change_set_items SET path = '/v1/admin/connections/work/disable' WHERE change_set_id = $1 AND idx = 1`},
+			func(set string) { storetest.SetItemPath(t, c.db, set, 1, "/v1/admin/connections/work/disable") }},
 		"a connection in the body": {item("POST", "/v1/watches", map[string]any{"connection": adm.id, "kind": "github.issue.changed",
 			"events": []string{"issue.created"}, "subscription": ids.New(ids.PrefixSubscription)}),
-			`UPDATE change_set_items SET body = jsonb_set(body, '{connection}', '"work"') WHERE change_set_id = $1 AND idx = 1`},
+			func(set string) { storetest.SetItemField(t, c.db, set, 1, "connection", "work") }},
 	} {
 		v := c.proposed(c.agentP(c.agent), item("POST", "/v1/admin/connections/"+adm.id+"/rename", map[string]any{"label": "home"}), tc.later)
-		if tag, err := c.db.Admin.Exec(context.Background(), tc.old, v.Id); err != nil || tag.RowsAffected() != 1 {
-			t.Fatalf("%s: %v %v", name, tag, err)
-		}
+		tc.old(v.Id)
 		r := c.confirm(c.web(), v.Id, v.Digest, true)
 		wantProblem(t, r, http.StatusConflict, problem.Conflict)
 		if !strings.Contains(string(r.body), "item 2 names a connection") || !strings.Contains(string(r.body), "propose the set again") {
@@ -151,19 +151,59 @@ func TestBodyFieldsThatNameAConnectionOrAGroup(t *testing.T) {
 		"POST /v1/policy/explain connection",                           // a read
 		"POST /v1/watches connection",                                  // id only in a change set
 	}
-	bodies, err := openapi.BodyProperties(openapi.Spec)
-	if err != nil {
+	var spec struct {
+		Paths      map[string]map[string]yaml.Node
+		Components struct{ Schemas map[string]any }
+	}
+	if err := yaml.Unmarshal(openapi.Spec, &spec); err != nil {
 		t.Fatal(err)
 	}
 	var found []string
-	for route, b := range bodies {
-		for _, f := range b.Names {
-			if strings.Contains(f, "connection") || strings.Contains(f, "group") {
-				found = append(found, route+" "+f)
+	// fields adds the properties of schema s that name one, at any depth: a list's items count as the list's own.
+	var fields func(s any, at string, in []string)
+	fields = func(s any, at string, in []string) {
+		m, _ := s.(map[string]any)
+		if ref, ok := m["$ref"].(string); ok && !slices.Contains(in, ref) {
+			fields(spec.Components.Schemas[strings.TrimPrefix(ref, "#/components/schemas/")], at, append(slices.Clone(in), ref))
+		}
+		for _, k := range []string{"allOf", "oneOf", "anyOf"} {
+			all, _ := m[k].([]any)
+			for _, one := range all {
+				fields(one, at, in)
 			}
+		}
+		if m["items"] != nil {
+			fields(m["items"], at, in)
+		}
+		if m["additionalProperties"] != nil {
+			fields(m["additionalProperties"], at+"*.", in)
+		}
+		props, _ := m["properties"].(map[string]any)
+		for f, p := range props {
+			if strings.Contains(f, "connection") || strings.Contains(f, "group") {
+				found = append(found, at+f)
+			}
+			fields(p, at+f+".", in)
+		}
+	}
+	for route, ops := range spec.Paths {
+		for method, op := range ops {
+			var body struct {
+				RequestBody struct {
+					Content map[string]struct{ Schema any }
+				} `yaml:"requestBody"`
+			}
+			if op.Kind != yaml.MappingNode { // the path's own parameters
+				continue
+			}
+			if err := op.Decode(&body); err != nil {
+				t.Fatalf("%s %s: %v", method, route, err)
+			}
+			fields(body.RequestBody.Content["application/json"].Schema, strings.ToUpper(method)+" "+route+" ", nil)
 		}
 	}
 	slices.Sort(found)
+	found = slices.Compact(found)
 	if !slices.Equal(found, known) {
 		t.Errorf("body fields:\n%s\nknown:\n%s", strings.Join(found, "\n"), strings.Join(known, "\n"))
 	}
