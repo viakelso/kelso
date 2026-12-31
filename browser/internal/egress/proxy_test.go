@@ -33,17 +33,38 @@ func TestRules(t *testing.T) {
 		{"c.test", 8443, true}, {"c.test", 443, false},
 		{"104.192.141.1", 443, true}, {"104.192.141.2", 443, false}, {"2606:4700::1", 80, true}, {"2606:4700::2", 81, true}, {"2606:4700::2", 80, false},
 	} {
-		if got := rs.Allow(c.host, c.port); got != c.want {
+		if got, named := rs.Allow(c.host, c.port); got != c.want || named != c.want {
 			t.Errorf("%s port %d: %v", c.host, c.port, got)
 		}
 	}
-	for _, s := range []string{"", "*", "*.", "*.*.test", "a.*.test", "a.test:0", "a.test:65536", "a.test:", "a.test:x", "https://a.test", "a.test/x", "*.10.0.0.1", "a b", "a.test."} {
+	for _, s := range []string{"", "*.", "*:443", "**", "*.*.test", "a.*.test", "a.test:0", "a.test:65536", "a.test:", "a.test:x", "https://a.test", "a.test/x", "*.10.0.0.1", "a b", "a.test."} {
 		if _, err := ParseRules([]string{s}); err == nil {
 			t.Errorf("%q is a rule", s)
 		}
 	}
-	if (Rules)(nil).Allow("a.test", 443) {
+	if ok, _ := (Rules)(nil).Allow("a.test", 443); ok {
 		t.Error("no list allows a host")
+	}
+}
+
+// "*" allows every name on the web's ports, and names none of them: a name it allows may have no private address.
+func TestAllPublicSites(t *testing.T) {
+	rs, err := ParseRules([]string{"*", "c.test:8443"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		host      string
+		port      uint16
+		ok, named bool
+	}{
+		{"a.test", 443, true, false}, {"x.y.example", 80, true, false}, {"a.test", 22, false, false},
+		{"104.192.141.1", 443, false, false}, {"2606:4700::1", 443, false, false}, {"", 443, false, false},
+		{"c.test", 8443, true, true}, {"c.test", 443, true, false},
+	} {
+		if ok, named := rs.Allow(c.host, c.port); ok != c.ok || named != c.named {
+			t.Errorf("%s port %d: %v, named %v", c.host, c.port, ok, named)
+		}
 	}
 }
 
@@ -59,6 +80,12 @@ type world struct {
 }
 
 func start(t *testing.T, until time.Duration, names netguard.StaticResolver) *world {
+	t.Helper()
+	return startWith(t, until, names, "*.test", "169.254.169.254", "10.0.0.1")
+}
+
+// startWith is start with other rules.
+func startWith(t *testing.T, until time.Duration, names netguard.StaticResolver, hosts ...string) *world {
 	t.Helper()
 	lease, err := deadline.Start(until)
 	if err != nil {
@@ -76,7 +103,7 @@ func start(t *testing.T, until time.Duration, names netguard.StaticResolver) *wo
 			w.remotes <- c
 		}
 	}()
-	rules, err := ParseRules([]string{"*.test", "169.254.169.254", "10.0.0.1"})
+	rules, err := ParseRules(hosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,6 +242,26 @@ func TestProxyRefuses(t *testing.T) {
 	defer w.mu.Unlock()
 	if len(w.dialed) != 0 {
 		t.Errorf("connected to %v", w.dialed)
+	}
+}
+
+// With "all public sites", a name connects only to a public address, even one the browser host allows to be private,
+// unless a rule names it.
+func TestAllPublicSitesStayPublic(t *testing.T) {
+	names := netguard.StaticResolver{"a.example": {public}, "private.test": addrs("10.1.2.3"),
+		"own.test": addrs("10.1.2.4"), "meta.example": addrs("169.254.169.254")}
+	w := startWith(t, deadline.Now()+time.Minute, names, "*", "own.test")
+	for host, want := range map[string]byte{
+		"a.example": granted, "own.test": granted,
+		"private.test": notAllowed, "meta.example": notAllowed, "104.192.141.1": notAllowed,
+	} {
+		w.dialed = nil
+		if _, code := w.ask(t, 1, host, 443); code != want || (want != granted) != (len(w.dialed) == 0) {
+			t.Errorf("%s: reply %d, want %d; connected to %v", host, code, want, w.dialed)
+		}
+	}
+	if _, code := w.ask(t, 1, "a.example", 22); code != notAllowed {
+		t.Errorf("another port: reply %d", code)
 	}
 }
 

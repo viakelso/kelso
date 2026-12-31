@@ -15,7 +15,7 @@ import (
 type Rules []rule
 
 type rule struct {
-	host  string // a name, an address, or ".example.com" for its subdomains
+	host  string // a name, an address, ".example.com" for its subdomains, or "*" for every name
 	ports []uint16
 }
 
@@ -23,7 +23,8 @@ type rule struct {
 var webPorts = []uint16{80, 443}
 
 // ParseRules reads a list of hosts: "example.com", "*.example.com" for its subdomains without itself, or an address;
-// each with ":port" for that port instead of 80 and 443.
+// each with ":port" for that port instead of 80 and 443. "*" alone allows every name on 80 and 443, but no address
+// written as one, and no name with a private address (Allow).
 func ParseRules(list []string) (Rules, error) {
 	rules := make(Rules, 0, len(list))
 	for _, s := range list {
@@ -37,6 +38,9 @@ func ParseRules(list []string) (Rules, error) {
 }
 
 func parseRule(s string) (rule, error) {
+	if s == "*" {
+		return rule{host: s, ports: webPorts}, nil
+	}
 	r := rule{host: s, ports: webPorts}
 	if _, err := netip.ParseAddr(s); err != nil && strings.Contains(s, ":") {
 		host, port, err := net.SplitHostPort(s)
@@ -64,15 +68,24 @@ func parseRule(s string) (rule, error) {
 	return r, nil
 }
 
-// Allow reports whether host, in lower case and without a dot at the end, may be reached on port.
-func (rs Rules) Allow(host string, port uint16) bool {
-	return slices.ContainsFunc(rs, func(r rule) bool {
-		if !slices.Contains(r.ports, port) {
-			return false
+// Allow reports whether host, in lower case and without a dot at the end, may be reached on port, and whether a rule
+// other than "*" names it. Only such a host may have a private address, if the browser host allows that: "all public
+// sites" must not open the way to a service on the owner's network.
+func (rs Rules) Allow(host string, port uint16) (ok, named bool) {
+	for _, r := range rs {
+		switch {
+		case !slices.Contains(r.ports, port):
+		case r.host == "*":
+			if _, err := netip.ParseAddr(host); err != nil && host != "" {
+				ok = true
+			}
+		case strings.HasPrefix(r.host, "."):
+			if strings.HasSuffix(host, r.host) {
+				return true, true
+			}
+		case host == r.host:
+			return true, true
 		}
-		if strings.HasPrefix(r.host, ".") {
-			return strings.HasSuffix(host, r.host)
-		}
-		return host == r.host
-	})
+	}
+	return ok, false
 }
