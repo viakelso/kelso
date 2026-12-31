@@ -29,6 +29,7 @@ import (
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/api/gen/kelso/browserhost/v1/browserhostv1connect"
+	"viakelso.com/kelso/browser/internal/backend"
 	"viakelso.com/kelso/browser/internal/containers"
 	"viakelso.com/kelso/browser/internal/deadline"
 	"viakelso.com/kelso/browser/internal/host"
@@ -64,6 +65,8 @@ type options struct {
 	writeTime, stopTime       time.Duration
 	requireSandbox            bool
 	limits                    limits
+	// open opens the backend; nil: containers.Open.
+	open func(context.Context, containers.Config) (backend.Backend, error)
 }
 
 // limits are the worker's own limits for streams.
@@ -91,7 +94,7 @@ func main() {
 	flag.StringVar(&o.state, "state", "/var/lib/kelso-browserd", "the folder that outlives the process")
 	flag.StringVar(&o.sockets, "sockets", "/run/kelso-browser", "the folder of the browsers' sockets; short, a socket's path has at most 107 bytes")
 	flag.StringVar(&o.socketVolume, "socket-volume", "", "the Docker volume mounted at -sockets, when this runs in a container")
-	flag.StringVar(&o.name, "name", "", "tells this worker's containers from those of another on the same Docker")
+	flag.StringVar(&o.name, "name", "", "tells this worker's containers from those of another on the same Docker. Each worker on one Docker needs its own: a worker that starts ends every browser of its name")
 	flag.StringVar(&o.image, "image", "kelso-browser", "the image of a browser session")
 	flag.Int64Var(&o.memory, "memory", 2<<30, "the memory of one browser, in bytes")
 	flag.IntVar(&o.slots, "slots", 2, "how many browsers may run at once")
@@ -112,6 +115,11 @@ func main() {
 }
 
 func run(o options, log *slog.Logger) error {
+	lock, err := own(o.state)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Close() }()
 	if o.create {
 		return memory.Create(filepath.Join(o.state, "memory"))
 	}
@@ -132,13 +140,7 @@ func run(o options, log *slog.Logger) error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer cancel()
-	b, err := containers.Open(ctx, containers.Config{
-		Name: o.name, Image: o.image, Dir: o.sockets, SocketVolume: o.socketVolume, Memory: o.memory, WriteTime: o.writeTime,
-		View: netip.MustParseAddrPort(view), RequireSandbox: o.requireSandbox, Private: list(o.private), Forbidden: forbid,
-	})
-	if err != nil {
-		return err
-	}
+	// The backend ends the browsers of an earlier process, so it comes after everything that can still refuse.
 	mem, err := memory.Open(filepath.Join(o.state, "memory"))
 	if err != nil {
 		return fmt.Errorf("the memory (only an enrolment makes a new one): %w", err)
@@ -149,6 +151,19 @@ func run(o options, log *slog.Logger) error {
 		return err
 	}
 	defer func() { _ = j.Close() }()
+	open := o.open
+	if open == nil {
+		open = func(ctx context.Context, cfg containers.Config) (backend.Backend, error) {
+			return containers.Open(ctx, cfg)
+		}
+	}
+	b, err := open(ctx, containers.Config{
+		Name: o.name, Image: o.image, Dir: o.sockets, SocketVolume: o.socketVolume, Memory: o.memory, WriteTime: o.writeTime,
+		View: netip.MustParseAddrPort(view), RequireSandbox: o.requireSandbox, Private: list(o.private), Forbidden: forbid,
+	})
+	if err != nil {
+		return err
+	}
 	h := host.New(host.Config{Version: version(), Backend: b, Memory: mem, Journal: j, Slots: o.slots, Now: deadline.Now,
 		Clock: clock.Real{}, Log: log, Limits: o.limits.proto()})
 
