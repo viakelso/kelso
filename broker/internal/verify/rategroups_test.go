@@ -137,8 +137,8 @@ func TestRawRequestsChargeTheRawTiersGroup(t *testing.T) {
 	expectStatus(t, call(), brokerv1.ExecResult_OK, "")
 }
 
-// A route's rate group overrides its op's (Slack's per-method tiers), and connections that share a budget
-// (ceiling.Groups.Share, the connections of one Slack app) share it for calls.
+// A route's rate group overrides its op's (Slack's per-method tiers), and the calls of connections that share a limit
+// (ceiling.Groups.Share, the connections of one Slack app) each go by their own connection's budget.
 func TestRouteGroupOverridesAndSharedBudgets(t *testing.T) {
 	h, groups := groupsHarness(t, func(m *manifest.Manifest) {
 		m.RateGroups = map[string]manifest.RateGroup{"core": {RPS: 0.1}, "issues": {RPS: 0.1}}
@@ -161,21 +161,18 @@ func TestRouteGroupOverridesAndSharedBudgets(t *testing.T) {
 		header: http.Header{"Accept": {"application/json"}}}
 	expectStatus(t, h.execHTTP(h.sign(h.gk, h.baseGrant(h.con, ceiling.OpRawHTTP, commits)), commits),
 		brokerv1.ExecResult_OK, "")
-	// Shared: the read-only connection now draws from the same budget, and what h.con spent before it joined the
-	// app's budget is carried into it (its requests counted against the app's limit), so it is drained for both.
 	groups.Share(h.con, "app")
 	groups.Share(h.conRO, "app")
+	expectStatus(t, call(h.conRO), brokerv1.ExecResult_OK, "")
 	expectStatus(t, call(h.conRO), brokerv1.ExecResult_REFUSED, grant.RefusalRateLimited)
-	h.clock.Advance(10 * time.Second) // 0.1 a second: one request
+	h.clock.Advance(10 * time.Second) // 0.1 a second: one request for each
 	expectStatus(t, call(h.conRO), brokerv1.ExecResult_OK, "")
+	expectStatus(t, call(h.con), brokerv1.ExecResult_OK, "")
 	expectStatus(t, call(h.con), brokerv1.ExecResult_REFUSED, grant.RefusalRateLimited)
-	// Leaving the app: a fresh budget of its own.
-	groups.Share(h.conRO, "")
-	expectStatus(t, call(h.conRO), brokerv1.ExecResult_OK, "")
 }
 
 // The executor asks for a connection's shared limit before its request takes from the group: the very first request of a
-// second connection finds what the first one spent.
+// connection already counts for the background work of the others.
 func TestCallAsksForItsSharedLimitFirst(t *testing.T) {
 	h, groups := groupsHarness(t, func(m *manifest.Manifest) {
 		m.RateGroups = map[string]manifest.RateGroup{"core": {RPS: 0.1}}
@@ -193,7 +190,12 @@ func TestCallAsksForItsSharedLimitFirst(t *testing.T) {
 		return h.execHTTP(h.sign(h.gk, h.baseGrant(con, "github.issue.get@1", r)), r)
 	}
 	expectStatus(t, call(h.con), brokerv1.ExecResult_OK, "")
-	expectStatus(t, call(h.conRO), brokerv1.ExecResult_REFUSED, grant.RefusalRateLimited)
+	expectStatus(t, call(h.conRO), brokerv1.ExecResult_OK, "")
+	groups.Share("con_other", "user")
+	m := &manifest.Manifest{RateGroups: map[string]manifest.RateGroup{"core": {RPS: 0.1}}}
+	if err := groups.Background("con_other", m, "core", h.clock.Now()); ceiling.RetryAfter(err) != 10*time.Second {
+		t.Fatalf("background work beside two calls: %v (wait %v)", err, ceiling.RetryAfter(err))
+	}
 }
 
 // The mail connector's imap group has ceiling_rate: its calls run at the connection's ceiling rate, not at the

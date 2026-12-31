@@ -404,15 +404,17 @@ background requests may run, so the waits of many watches don't add up either.
 **Mark new operations only.** A broker that doesn't know the mark treats the operation as an ordinary call.
 
 **The half belongs to everything that shares the service's real limit,** not to one connection. All long reads there
-share one half, however many connections and callers there are. It has the same key as the ordinary budget:
+share one half, however many connections and callers there are:
 
 | Service | The limit is shared by |
 |---|---|
 | Slack | the connections of one app in one Slack workspace: a person's and the bot's too |
 | GitHub | the connections of one user, whatever token they carry ([GitHub's page](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#primary-rate-limit-for-authenticated-users)); an installation of a GitHub App has a limit of its own |
 
-The manifest declares it (`rate_share`). The ordinary budget follows the same key, so calls, polls and long reads count
-together ([23](23-events-and-watches.md#cadence-budgets-and-backoff)). The broker knows the key without a live stream
+The manifest declares it (`rate_share`). Polls share by the same key
+([23](23-events-and-watches.md#cadence-budgets-and-backoff)). **Ordinary calls don't:** they count, so that long reads and
+polls give way to the calls of all these connections, but kelso refuses a call only by the budget of its own connection,
+never because another one was busy. The broker knows the key without a live stream
 from the sign-in or the check of the credential. **As long as it can't tell a connection's app** (a pasted token
 without a stream), calls and polls of the connection keep a budget of their own, and only long reads share: those of
 all such connections to one Slack workspace have one half together, and what the known apps' long reads take there counts

@@ -13,7 +13,8 @@ import (
 
 // Key names the limits a connection draws on. Its parts are empty when it shares nothing.
 type Key struct {
-	// Limit is the limit itself: every connection with the same one shares its calls, polls and background work.
+	// Limit is the limit itself: the connections with the same one share a budget for polls and background work, and their
+	// calls count in it.
 	Limit string
 	// Place is the place an app's limit is counted in, whichever app it is. Background work of connections whose app isn't
 	// known shares one half there.

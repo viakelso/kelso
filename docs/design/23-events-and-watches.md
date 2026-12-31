@@ -534,13 +534,15 @@ the event in the subscriber's queue while the source is healthy.
   ([Rate limits for the REST API](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)).
   The broker knows the account from its check of the credential. It knows the app from the service's answer to the
   sign-in, or for a pasted token from the connection's stream (Slack's socket hello,
-  [Near real time](#near-real-time)); it asks the service nothing for it. From then on polls and calls of these
-  connections draw on one bucket per rate group (`ShareBudget`, `ceiling.Groups.Share`). A connection whose app isn't
-  known has a budget of its own. When the service answers with a rate limit, only the connection that got the answer
-  waits for it. What the connection's own buckets had spent is carried into
-  the shared ones when it joins, so start-up isn't reserved twice: a new shared bucket starts full (one poll of
-  every source on it) less that shortfall, an existing one is charged it. A connection that leaves the app (another
-  token) starts a fresh budget of its own. The broker tells the gateway (`BudgetShare`,
+  [Near real time](#near-real-time)); it asks the service nothing for it. From then on the polls of these connections
+  also draw on one bucket per rate group together (`ShareBudget`, `ceiling.Groups.Share`). **Calls are counted there, but
+  never refused for it:** a call goes by the budget of its own connection alone, so nobody's calls wait because another
+  connection is busy. The polls give way instead, up to their caps: what a poll at its cap waits for, the calls of others
+  don't use up. So calls and polls together can come to more than the service allows, and then the service itself refuses.
+  A connection whose app isn't known shares no polls. When the service answers with a rate limit, only the connection that
+  got the answer waits for it. What the connection's own buckets had spent is carried into the shared ones when it joins, so
+  start-up isn't reserved twice: a new shared bucket starts full (one poll of every source on it) less that shortfall, an
+  existing one is charged it. A connection that leaves the app (another token) goes by its own budget alone. The broker tells the gateway (`BudgetShare`,
   [Batches over the tunnel](#batches-over-the-tunnel)) with an opaque key, so the gateway admits and reports against
   the same budget.
 - **Admission, so caps hold.** A rate group declares its rate and the assumption behind it (the service's documented
@@ -573,7 +575,7 @@ the event in the subscriber's queue while the source is healthy.
   ceiling's rate, its concurrency or the broker's in-flight cap; a refused poll backs off with reason `poll_budget`.
 - **A starved source says so, and only then.** When the poll budget can't serve a source before it would miss its cap
   (more sources than the share holds, a burst of calls), it reports `source.degraded` with reason `poll_budget` (or
-  `poll_budget_shared` when its connection shares the app's budget) and the latency it will meet. The measure is the
+  `poll_budget_shared` when its connection shares a budget) and the latency it will meet. The measure is the
   cap itself: the wait since the last poll plus the poll's own time. A poll that waits past `max_s` or into the 5 s
   margin still delivers within the cap, and the source stays `ok`; so does one whose working stream delivers while its
   reconcile poll waits. The source is `ok` again after three polls in a row on time: sources of a full budget take
@@ -751,7 +753,7 @@ doesn't send it.
    (re)connect, as every source on a socket without a resume point does. Admission is unchanged: a streamed
    source is budgeted at its cap, against the app's one budget (every connection of the app on the broker draws
    on it). Since the poll is mostly the backstop with the subscription on, a DM watch is a natural place to accept
-   a looser latency (`max_latency_s`) when the app's budget is used up.
+   a looser latency (`max_latency_s`) when the shared budget is used up.
 5. **Handover.** When the holder's session ends (its connection disabled, its last source gone, the socket dropped),
    the attached runners are told, connect again after one to two seconds (jittered), and the first whose hello comes
    back holds the next socket; every source on it reports a gap. A connection that stays attached sends no

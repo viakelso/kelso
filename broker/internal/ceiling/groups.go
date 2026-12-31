@@ -37,7 +37,9 @@ import (
 //     their own, at half the rate. It never takes a request ahead of its time. A burst too small for the reserve and one
 //     request more has a smaller reserve; a reserve below one request goes with the order of callsWaiting.
 //
-// Connections can share one budget (Share): the connections of one Slack app share the app's limits.
+// Connections whose service counts one limit for them (Share) have a second bucket together. Calls, polls and background
+// calls of them all count in it, but only polls and background calls have to find room there too, so those give way to
+// everybody's calls. A call is refused by its connection's own bucket alone, never because another connection was busy.
 
 // maxGroupKeys bounds the buckets kept; when full, the fullest buckets are dropped first (a full bucket holds no
 // state worth keeping: a new bucket starts full).
@@ -214,7 +216,7 @@ func (b *groupBucket) waitFor(n float64) time.Duration {
 type Groups struct {
 	mu      sync.Mutex
 	buckets map[groupKey]*groupBucket
-	shared  map[string]string // connection → the budget it shares (Share)
+	shared  map[string]string // connection → the budget its polls and background calls share (Share)
 	places  map[string]string // connection → where its app's limit is counted (Place)
 }
 
@@ -223,13 +225,11 @@ func NewGroups() *Groups {
 	return &Groups{buckets: map[groupKey]*groupBucket{}, shared: map[string]string{}, places: map[string]string{}}
 }
 
-// Share makes a connection draw from a budget shared by key with every other connection sharing it; "" gives the
-// connection its own budget again. A connection's own budget carries into the shared one when it starts sharing: the
-// shared budget starts as the connection's when it has none yet, and is charged what the connection's is short of
-// its burst otherwise. The requests a connection made before its stream told the broker which app it belongs to were
-// made against the app's limit, so they count against the app's budget, and joining never hands out a fresh burst.
-// Leaving an app (its token now names another, or none) starts the connection's budget afresh: it no longer spends
-// against that app's limit.
+// Share makes the polls and background calls of a connection draw also on a budget shared by key with every other
+// connection sharing it, where the calls of them all count; "" ends it. What the connection took from its own budget
+// carries into the shared one when it starts sharing, since it was made against the same limit: a new shared budget starts
+// as the connection's own, an existing one is charged what that is short of its burst. The connection's own budget goes on
+// either way.
 func (g *Groups) Share(con, shared string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -243,15 +243,17 @@ func (g *Groups) Share(con, shared string) {
 	}
 	g.shared[con] = shared
 	if had {
-		return // from one app's budget to another's: nothing of the old app's carries
+		return // from one limit to another: nothing of the old one carries
 	}
 	for k, b := range g.buckets {
 		if k.con == con {
-			carryGroup(g.buckets, groupKey{con: "\x00" + shared, group: k.group}, b) // no connection id starts with NUL
-			delete(g.buckets, k)
+			carryGroup(g.buckets, groupKey{con: sharedCon(shared), group: k.group}, b)
 		}
 	}
 }
+
+// sharedCon is what a shared budget's buckets have in place of a connection. No connection id starts with NUL.
+func sharedCon(shared string) string { return "\x00" + shared }
 
 // Place says where the limit of a connection's app is counted, whichever app it is. Background calls of the connections of
 // one place that share no budget, since their app isn't known, have one half together; what the others there take counts
@@ -272,7 +274,7 @@ func carryGroup(buckets map[groupKey]*groupBucket, k groupKey, b *groupBucket) {
 	t := buckets[k]
 	if t == nil {
 		c := *b
-		c.claim, c.claimUntil, c.want, c.wantUntil, c.calls = 0, time.Time{}, 0, time.Time{}, nil
+		c.claim, c.claimUntil, c.want, c.wantUntil, c.calls, c.behind = 0, time.Time{}, 0, time.Time{}, nil, 0
 		buckets[k] = &c
 		return
 	}
@@ -287,13 +289,23 @@ func carryGroup(buckets map[groupKey]*groupBucket, k groupKey, b *groupBucket) {
 	t.last = at
 }
 
-// bucket returns the bucket of (con, group), refilled to now under the group's rate. Callers hold g.mu.
-func (g *Groups) bucket(con, group string, rg manifest.RateGroup, now time.Time) *groupBucket {
-	k := groupKey{con: con, group: group}
+// bucketsOf returns the connection's own bucket of the group and the one it shares, nil when it shares none, both refilled
+// to now under the group's rate. Callers hold g.mu.
+func (g *Groups) bucketsOf(con, group string, rg manifest.RateGroup, now time.Time) (own, shared *groupBucket) {
+	own = g.bucketAt(groupKey{con: con, group: group}, rg, now)
 	if sh, ok := g.shared[con]; ok {
-		k.con = "\x00" + sh // no connection id starts with NUL
+		shared = g.bucketAt(groupKey{con: sharedCon(sh), group: group}, rg, now)
 	}
-	return g.bucketAt(k, rg, now)
+	return own, shared
+}
+
+// count takes the request of a call from a shared bucket, as far as there is one to take, and returns what it took. What
+// an urgent poll waits for stays: the call runs all the same, and without that, others' calls could keep the poll out for
+// good.
+func (b *groupBucket) count(now time.Time) float64 {
+	n := math.Min(math.Max(b.tokens-b.floor(now), 0), 1)
+	b.tokens -= n
+	return n
 }
 
 // bucketAt returns the bucket at k, refilled to now under the group's rate. Callers hold g.mu.
@@ -369,14 +381,18 @@ func (g *Groups) CallWithin(con string, m *manifest.Manifest, group, call string
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	b := g.bucket(con, group, rg, now)
+	b, shared := g.bucketsOf(con, group, rg, now)
 	floor := b.floor(now)
 	need := floor + 1
 	var h Hold
+	var counted float64
 	if b.tokens < need {
 		wait := b.waitFor(need)
 		if wait > hold {
 			b.calls.refused(call, wait, now)
+			if shared != nil {
+				shared.calls.refused(call, wait, now)
+			}
 			return h, &WaitError{Wait: wait, err: limited(ReasonRateGroup)}
 		}
 		// Behind an urgent poll's claim, the request is due after the claim: the poll's admission doesn't count it.
@@ -388,6 +404,9 @@ func (g *Groups) CallWithin(con string, m *manifest.Manifest, group, call string
 			g.mu.Lock()
 			defer g.mu.Unlock()
 			b.tokens = math.Min(b.tokens+1, b.burst)
+			if shared != nil {
+				shared.tokens = math.Min(shared.tokens+counted, shared.burst)
+			}
 			if behind && b.behind > 0 {
 				b.behind--
 			}
@@ -395,6 +414,10 @@ func (g *Groups) CallWithin(con string, m *manifest.Manifest, group, call string
 	}
 	b.tokens--
 	b.calls.served(call)
+	if shared != nil {
+		counted = shared.count(now)
+		shared.calls.served(call)
+	}
 	return h, nil
 }
 
@@ -406,12 +429,15 @@ func (g *Groups) Background(con string, m *manifest.Manifest, group string, now 
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	b := g.bucket(con, group, rg, now)
+	b, shared := g.bucketsOf(con, group, rg, now)
 	wait := max(b.waitFor(b.spare(now)+1), b.backWait())
+	if shared != nil {
+		wait = max(wait, shared.waitFor(shared.spare(now)+1), shared.backWait())
+	}
 	var place *groupBucket
 	if at, ok := g.places[con]; ok {
 		place = g.bucketAt(groupKey{con: "\x01" + at, group: group}, rg, now)
-		if _, known := g.shared[con]; !known {
+		if shared == nil {
 			wait = max(wait, place.backWait())
 		}
 	}
@@ -420,6 +446,10 @@ func (g *Groups) Background(con string, m *manifest.Manifest, group string, now 
 	}
 	b.tokens--
 	b.back--
+	if shared != nil {
+		shared.tokens--
+		shared.back--
+	}
 	if place != nil {
 		place.back = math.Max(place.back-1, 0)
 	}
@@ -437,18 +467,32 @@ func (g *Groups) Poll(con string, m *manifest.Manifest, group string, n float64,
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	b := g.bucket(con, group, rg, now)
+	b, shared := g.bucketsOf(con, group, rg, now)
 	n = math.Min(math.Max(n, 0), b.share*b.burst)
+	ok, wait := b.fits(n, urgent, now)
+	if shared != nil {
+		room, due := shared.fits(n, urgent, now)
+		if ok && !room && urgent && n >= b.claim {
+			b.claim, b.behind = 0, 0 // it waits for others now, which must not hold up this connection's calls
+		}
+		ok, wait = ok && room, max(wait, due)
+	}
+	if !ok {
+		return false, wait
+	}
+	b.poll(n, urgent)
+	if shared != nil {
+		shared.poll(n, urgent)
+	}
+	return true, 0
+}
+
+// fits reports whether a poll of n requests finds room in the bucket. When it doesn't, the bucket notes what it waits for,
+// and fits returns how long until it would fit.
+func (b *groupBucket) fits(n float64, urgent bool, now time.Time) (bool, time.Duration) {
 	reserve := (1 - b.share) * b.burst
 	switch {
 	case b.tokens-n >= math.Max(reserve, b.floor(now)), urgent && b.tokens+b.behind >= n:
-		b.tokens -= n
-		if n >= b.want { // a smaller poll leaves a larger one waiting
-			b.want = 0
-		}
-		if urgent && n >= b.claim {
-			b.claim, b.behind = 0, 0 // served, unless a larger one waits: calls may use the bucket again
-		}
 		return true, 0
 	case urgent:
 		b.claim = math.Max(b.floor(now), n)
@@ -461,6 +505,17 @@ func (g *Groups) Poll(con string, m *manifest.Manifest, group string, n float64,
 	return false, wait
 }
 
+// poll takes the n requests of a poll that fits.
+func (b *groupBucket) poll(n float64, urgent bool) {
+	b.tokens -= n
+	if n >= b.want { // a smaller poll leaves a larger one waiting
+		b.want = 0
+	}
+	if urgent && n >= b.claim {
+		b.claim, b.behind = 0, 0 // served, unless a larger one waits: calls may use the bucket again
+	}
+}
+
 // Debit charges n requests a poll on connection con used beyond what Poll took, but only down to the calls'
 // reserve: the rest stays with the poll's own share (package watch), and the bucket never goes into debt.
 func (g *Groups) Debit(con string, m *manifest.Manifest, group string, n float64, now time.Time) {
@@ -470,6 +525,13 @@ func (g *Groups) Debit(con string, m *manifest.Manifest, group string, n float64
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	b := g.bucket(con, group, rg, now)
+	b, shared := g.bucketsOf(con, group, rg, now)
+	b.debit(n, now)
+	if shared != nil {
+		shared.debit(n, now)
+	}
+}
+
+func (b *groupBucket) debit(n float64, now time.Time) {
 	b.tokens -= math.Min(n, math.Max(b.tokens-math.Max((1-b.share)*b.burst, b.floor(now)), 0))
 }

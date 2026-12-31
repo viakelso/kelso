@@ -1586,7 +1586,7 @@ func (s *PollScheduler) ShareBudget(con, shared string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.c.Groups != nil {
-		s.c.Groups.Share(con, shared) // calls of those connections share the app's rate groups too
+		s.c.Groups.Share(con, shared) // where the calls of those connections count too
 	}
 	old, had := s.shared[con]
 	switch {
