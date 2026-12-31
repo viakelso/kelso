@@ -38,7 +38,11 @@ func (s *Server) ListSignedInDevices(ctx context.Context, _ gen.ListSignedInDevi
 		g := gen.SignedInDevice{Id: string(d.ID), Kind: gen.SignedInDeviceKind(d.Kind), Name: displayLine(d.Name),
 			Parent: nonEmpty(string(d.Parent)), AppName: nonEmpty(displayLine(d.AppName)), ClientId: nonEmpty(d.ClientID), ClientName: nonEmpty(displayLine(d.ClientName)),
 			CreatedAt: d.CreatedAt, LastUsedAt: d.LastUsedAt, LastAddress: nonEmpty(displayLine(d.LastAddress)),
-			Level: gen.Level(d.Level), Scopes: scopes, ExpiresAt: d.ExpiresAt, WithoutAgentAt: d.WithoutAgentAt}
+			Level: gen.Level(d.Level), Scopes: scopes, ExpiresAt: d.ExpiresAt, WithoutAgentAt: d.WithoutAgentAt, Reach: gen.SignedInDeviceReach(d.Reach)}
+		if len(d.Bundles) > 0 {
+			n := namedRefs(d.Bundles)
+			g.Bundles = &n
+		}
 		if d.Connections != nil {
 			c := d.Connections
 			g.Connections = &c

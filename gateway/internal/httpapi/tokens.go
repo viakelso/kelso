@@ -102,7 +102,11 @@ func (s *Server) CreateAgent(ctx context.Context, req gen.CreateAgentRequestObje
 	if err != nil {
 		return nil, err
 	}
-	a, err := s.cfg.TokenAdmin.CreateAgent(ctx, p, b.Name, b.Jkt)
+	var bundles []string
+	if b.Bundles != nil {
+		bundles = *b.Bundles
+	}
+	a, err := s.cfg.TokenAdmin.CreateAgent(ctx, p, b.Name, b.Jkt, bundles...)
 	if err != nil {
 		return nil, err
 	}

@@ -682,6 +682,7 @@ type Querier interface {
 	// pending → approved or denied, once: of two concurrent decisions only one gets the row back. A non-null @scopes
 	// narrows what the device asked for (the caller checked it is a subset).
 	DecideDeviceAuthorization(ctx context.Context, arg DecideDeviceAuthorizationParams) (DeviceAuthorization, error)
+	DeleteAccessBundle(ctx context.Context, workspaceID string, owner string, iD string) (int64, error)
 	// Only undecided ones: a request approved meanwhile stays.
 	DeleteDeviceAuthorizations(ctx context.Context, workspaceID string, ids []string) error
 	// Removes every role binding of a user (taking their roles away narrows their tokens on next use). Used by tests only.
@@ -801,6 +802,7 @@ type Querier interface {
 	GatewayInstanceSweep(ctx context.Context, workspaceID string, before time.Time) (int64, error)
 	// Records this gateway instance's release and file protocol (at start, then on every heartbeat).
 	GatewayInstanceUpsert(ctx context.Context, arg GatewayInstanceUpsertParams) error
+	GetAccessBundle(ctx context.Context, workspaceID string, owner string, iD string) (AccessBundle, error)
 	// The active users with this e-mail address (case-insensitive), for `kelso-gateway admin enrol-code --account`.
 	GetActiveUserByEmail(ctx context.Context, workspaceID string, email string) ([]User, error)
 	GetActiveWorkspaceKey(ctx context.Context, workspaceID string, purpose string) (WorkspaceKey, error)
@@ -868,6 +870,7 @@ type Querier interface {
 	IdempotencySettle(ctx context.Context, expiresAt time.Time, workspaceID string, lostBefore time.Time, running []string) (int64, error)
 	// Deletes a workspace's expired keys (the periodic sweep).
 	IdempotencySweep(ctx context.Context, workspaceID string, now time.Time) (int64, error)
+	InsertAccessBundle(ctx context.Context, arg InsertAccessBundleParams) (AccessBundle, error)
 	InsertAgent(ctx context.Context, arg InsertAgentParams) (Agent, error)
 	InsertAuditCheckpoint(ctx context.Context, arg InsertAuditCheckpointParams) (int64, error)
 	// The audit log (12 Audit log, ADR-0013). Entries are inserted in the caller's transaction without seq; the
@@ -904,6 +907,7 @@ type Querier interface {
 	// ---------------------------------------------------------------------------------------------------------------
 	// Token families
 	// ---------------------------------------------------------------------------------------------------------------
+	// reach follows from the list, so that no caller can write a word that contradicts it.
 	InsertTokenFamily(ctx context.Context, arg InsertTokenFamilyParams) (InsertTokenFamilyRow, error)
 	// ---------------------------------------------------------------------------------------------------------------
 	// Work sessions
@@ -994,9 +998,16 @@ type Querier interface {
 	LiftChosenEnd(ctx context.Context, workspaceID string, ids []string) (int64, error)
 	// Whether the default limit without use ends these accesses, with what was exchanged from them or lent.
 	LiftIdleLimit(ctx context.Context, lifted bool, workspaceID string, ids []string) error
+	// The entries of the owner's bundles, with the status of the connections.
+	ListAccessBundleEntries(ctx context.Context, workspaceID string, owner string) ([]ListAccessBundleEntriesRow, error)
+	// Access bundles (05 Access bundles): a person's saved selections of connections. Every query takes the owner, so that nobody
+	// reads, changes or learns of another person's.
+	ListAccessBundles(ctx context.Context, workspaceID string, owner string) ([]AccessBundle, error)
 	// The living families of an agent's own accesses, the accesses first, each kind by the last use or the newest: what a reset lets go
 	// on, and what a new key is bound to. What was lent to the agent isn't its own.
 	ListAgentAccessFamilies(ctx context.Context, workspaceID string, agentID string) ([]ListAgentAccessFamiliesRow, error)
+	// The notes of the owner's active agents, with the names of both.
+	ListAgentBundles(ctx context.Context, workspaceID string, owner string) ([]ListAgentBundlesRow, error)
 	// Those that an app registered for one person.
 	ListAgentsByApp(ctx context.Context, arg ListAgentsByAppParams) ([]Agent, error)
 	ListAgentsByOwner(ctx context.Context, workspaceID string, ownerUserID string, after string, lim int32) ([]Agent, error)
@@ -1089,6 +1100,9 @@ type Querier interface {
 	LockAlive(ctx context.Context, workspaceID string) error
 	// The head row, locked until the end of the transaction: one sequencer at a time per workspace.
 	LockAuditHead(ctx context.Context, workspaceID string) (AuditHead, error)
+	// Holds the row of an active owner, none for one who left. It waits for a leave that has begun (TeamLockUser), which deletes the
+	// bundles it finds, so that none is made after it. Two requests at once don't pass the limit on bundles together either.
+	LockBundleOwner(ctx context.Context, workspaceID string, owner string) ([]string, error)
 	// One of them, locked and judged again, since a use may have come first; and whether a fixed end was the cause.
 	LockEndedAccess(ctx context.Context, workspaceID string, iD string) (bool, error)
 	// Workspace keys wrapped by the root key (ADR-0046; keywrap/envelope). Every query filters by workspace_id explicitly;
@@ -1139,6 +1153,7 @@ type Querier interface {
 	MemberClearConnectionMembers(ctx context.Context, workspaceID string, connectionID string) (int64, error)
 	// A connection's scope, owner and status, locked against a concurrent change of its members.
 	MemberConnection(ctx context.Context, workspaceID string, iD string) ([]MemberConnectionRow, error)
+	MemberDeleteBundles(ctx context.Context, workspaceID string, owner string) error
 	// As ConnectionStop, and for good (end_stop): its owner leaves. No row for a connection that is disabled already.
 	MemberDisableConnection(ctx context.Context, now time.Time, workspaceID string, iD string) ([]int64, error)
 	MemberDropOwnerOffers(ctx context.Context, workspaceID string, userID string) (int64, error)
@@ -1172,13 +1187,16 @@ type Querier interface {
 	MissAgentKeyCode(ctx context.Context, workspaceID string, agentID string) error
 	MoveFamilySession(ctx context.Context, wsid string, workspaceID string, iD string) (int64, error)
 	// Replaces a family's own constraints and scopes (the caller checked they only narrow) and bumps the constraints
-	// version, so tokens carrying the old cv are recognisable.
+	// version, so tokens carrying the old cv are recognisable. One that gets its first list of connections reaches no later one
+	// from then on.
 	NarrowTokenFamily(ctx context.Context, constraints json.RawMessage, scopes []string, workspaceID string, iD string) (int64, error)
 	// The earliest value of each column of @columns ("table.column") in the workspace, over the rows a background job still has
 	// something to do for: when that job is due next (16 Background work). Columns not named cost nothing. The job adds what
 	// its rule adds, such as how long a tombstone stays. Every column with a time is either here or listed in due_test.go
 	// with the reason why it isn't.
 	NextDue(ctx context.Context, columns []string, workspaceID string, now time.Time) ([]NextDueRow, error)
+	// Notes which of the owner's bundles an agent was authorized from; ids that aren't theirs add no row.
+	NoteAgentBundles(ctx context.Context, agentID string, workspaceID string, owner string, bundles []string) (int64, error)
 	NotifyDelete(ctx context.Context, workspaceID string, userID string) (int64, error)
 	// The users whose dispatch may run now: notifications on, a destination that isn't failing, no live lease, no
 	// backoff.
@@ -1408,6 +1426,7 @@ type Querier interface {
 	SessionLineage(ctx context.Context, workspaceID string, iD string, depth int32) ([]SessionLineageRow, error)
 	// Whether the session now is one that the session held went on in, with none closed from there on.
 	SessionWentOnIn(ctx context.Context, now string, workspaceID string, held string) (bool, error)
+	SetAccessBundleEntries(ctx context.Context, workspaceID string, bundleID string, connections []string) error
 	SetAccessLimits(ctx context.Context, arg SetAccessLimitsParams) error
 	SetAgentKey(ctx context.Context, jkt string, workspaceID string, iD string) error
 	// States of an active device that no AI agent is behind it, or takes that back. Stated again, it keeps its time.
@@ -1637,6 +1656,8 @@ type Querier interface {
 	TouchDevice(ctx context.Context, arg TouchDeviceParams) error
 	// Records activity at most once per interval: only rows last touched before @before are written.
 	TouchWorkSession(ctx context.Context, now time.Time, workspaceID string, iD string, before time.Time) error
+	// Replaces the version that was read, and no later one (no row then).
+	UpdateAccessBundle(ctx context.Context, arg UpdateAccessBundleParams) (AccessBundle, error)
 	UpdateAuditHead(ctx context.Context, arg UpdateAuditHeadParams) error
 	// Records a delivered event by its body's SHA-256 until expires_at; no row when it was delivered before.
 	UpstreamEventSeen(ctx context.Context, arg UpstreamEventSeenParams) ([]byte, error)
