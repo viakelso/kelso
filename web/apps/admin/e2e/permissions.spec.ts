@@ -80,10 +80,14 @@ test("full access is explained, lists what will run without asking, and saves wi
   await changes.getByRole("button", { name: /^and \d+ more$/ }).first().click();
   await expect(changes).toContainText("Delete repositories");
   await expect(changes).toContainText("saving asks for your passkey");
+  // Whom it reaches without another question.
+  await expect(changes.getByTestId("reached")).toContainText(/^Holds at once for: .*laptop.*triage.* It also holds for other members' agents and apps/);
   if (shots) await snap(page, "full-access-draft");
   await page.getByRole("button", { name: "Save with passkey" }).click();
   const dialog = page.getByRole("dialog", { name: "Confirm with your passkey" });
   await expect(dialog).toContainText("Risky actions");
+  await expect(dialog).toContainText("Holds at once for");
+  await expect(dialog).toContainText("triage");
   await expect(dialog).toContainText("Ask me → Allowed");
   await expect(dialog).toContainText("Agents can do anything your connected accounts can");
   await expect(dialog).toContainText("A new connection can still only read unless changes were allowed on its broker.");

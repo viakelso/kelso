@@ -279,6 +279,11 @@ test("the owner of a personal connection edits its policy; a widening steps up",
   // Widening: a step-up.
   await form.getByLabel("What agents may do").selectOption("trusted-writes");
   await form.getByRole("button", { name: "Save" }).click();
+  // The laptop may use every connection, the agent only another one.
+  const dialog = page.getByRole("dialog", { name: "Confirm with your passkey" });
+  await expect(dialog).toContainText("Holds at once for");
+  await expect(dialog).toContainText("laptop");
+  await expect(dialog).not.toContainText("triage");
   await confirmStepUp(page, /Change your permissions for/);
   await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
   const { log } = await mockLog();

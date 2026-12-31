@@ -274,6 +274,9 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
   admin's own setting for that connection caps them as it caps the four.
 - A shortcut may be applied to the workspace or to one service. Applying a looser one is a loosening (a touch whose
   dialog lists what changes, category by category).
+- Before a loosening in the web admin, the dialog names the person's signed-in devices, agents and connected apps that the
+  change reaches at once: those that can make calls on a connection it covers. The settings page shows them before that
+  too, and adds that other members' agents are reached. If the list can't be read, both say so, and that it holds for all.
 - A connection with values of its own, as any shortcut writes them, keeps them when the workspace's change, also when that
   is a tightening. The page says so under the workspace's settings, and the CLI after a change, with the connections' names.
 - `full-access` shows its explanation before the touch: "Agents can do anything your connected accounts can,

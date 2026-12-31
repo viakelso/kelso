@@ -14,6 +14,7 @@ import type { Lang } from "../lib/connstate";
 import { describe } from "../lib/errors";
 import { fullReach, reachFields, strictReach, text as permText, type Shortcut } from "../lib/permissions";
 import { presets } from "../lib/presets";
+import { reachedText, useHolders } from "../lib/reached";
 import { Link } from "../lib/router";
 import { useConfirmWords } from "../lib/confirm-words";
 import { useSession } from "../lib/session";
@@ -176,6 +177,7 @@ function PolicyForm({ id, label, saved, etag }: { id: string; label: string; sav
   const words = useConfirmWords();
   const stepUp = useStepUp();
   const t = permText.en;
+  const holders = useHolders();
   const [base, setBase] = useState({ entry: saved, etag });
   const [shortcut, setShortcut] = useState<Shortcut | "">(saved.shortcut ?? "");
   const [done, setDone] = useState(false);
@@ -194,7 +196,7 @@ function PolicyForm({ id, label, saved, etag }: { id: string; label: string; sav
     const kept = { marked: base.entry.marked, unknown: base.entry.unknown, tool_definitions: base.entry.tool_definitions, sensitive: base.entry.sensitive };
     const reach = !next ? {} : next === base.entry.shortcut && !rest ? kept : next === "full-access" ? fullReach : strictReach;
     const body: Policy = { ...(next ? { shortcut: next } : {}), ...reach, rules: base.entry.rules ?? [] };
-    const signer = () => stepUp({ title: `Change your permissions for ${label}`, lines: [{ label: "What agents may do", value: `${name(base.entry.shortcut)} → ${name(next)}` }, ...(next === "full-access" ? reachFields.map((f) => ({ label: t.reach[f].name, value: t.reachValue[body[f] ?? strictReach[f]] })) : [])] });
+    const signer = () => stepUp({ title: `Change your permissions for ${label}`, lines: [{ label: "What agents may do", value: `${name(base.entry.shortcut)} → ${name(next)}` }, ...(next === "full-access" ? reachFields.map((f) => ({ label: t.reach[f].name, value: t.reachValue[body[f] ?? strictReach[f]] })) : []), { label: t.reached.label, value: reachedText(t, holders, [id], false) ?? t.reached.unread }] });
     // The gateway decides what widens (against the effective policy); the page's guess only saves a refused try.
     const put = (withStepUp: boolean) => api.putPersonalPolicy(id, body, base.etag, withStepUp ? signer() : undefined);
     const widens = rest || policyWidens(base.entry.shortcut, next);
