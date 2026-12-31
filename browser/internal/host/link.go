@@ -27,6 +27,11 @@ type conn struct {
 	// waits: no question since then has got an answer. h.mu guards both.
 	waits bool
 	since time.Duration
+
+	ctx     context.Context // ends with the connection, and its streams with it
+	carry   carrier         // nil: no streams on this connection
+	stream  uint64          // the highest stream id of an Open. h.mu guards it and streams
+	streams int             // open now
 }
 
 // Connect keeps the host connected until ctx ends or the host is closed. It returns memory.ErrStuck when only a new process
@@ -69,6 +74,9 @@ func (h *Host) once(ctx context.Context, client browserhostv1connect.LinkClient)
 	// Without this, a cancelled connection goes on waiting for the other side.
 	context.AfterFunc(ctx, func() { _ = s.CloseRequest() })
 	c := h.attach(cancel)
+	if c != nil {
+		c.ctx, c.carry = ctx, client.Carry
+	}
 	defer func() {
 		h.mu.Lock()
 		h.drop(c)
@@ -209,6 +217,12 @@ func (h *Host) handle(c *conn, f *v1.GatewayFrame) error {
 		}
 	case *v1.GatewayFrame_EventsStored:
 		return h.confirmed(f.EventsStored.GetSequence())
+	case *v1.GatewayFrame_Open:
+		h.open(c, f.Open)
+	case *v1.GatewayFrame_Settings:
+		h.mu.Lock()
+		h.limits = f.Settings.GetLimits()
+		h.mu.Unlock()
 	}
 	return nil
 }

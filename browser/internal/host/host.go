@@ -76,6 +76,7 @@ type Host struct {
 	held     []*v1.Want    // what wants a session while the gateway hasn't confirmed the memory yet, in its order
 	reported time.Duration // when the gateway was last asked for that
 	stopping bool          // Stop was called: nothing starts any more
+	limits   *v1.Limits    // the gateway's, from its Settings; nil: none yet
 }
 
 // profile is what is wanted for a profile, and what there is.
@@ -102,6 +103,8 @@ type run struct {
 	lines              *journal.Session
 	moved              time.Duration     // the end that the browser knows
 	token              [sha256.Size]byte // the hash of the agent's token; zero: none
+	streams            map[uint64]*stream
+	cdp                int // CDP streams among them
 }
 
 // question is a question about a lease that waits for its answer.
@@ -270,6 +273,7 @@ func (h *Host) want(w *v1.Want) error {
 		case r == nil:
 		case r.session == session && !r.over && hosts:
 			goesOn, r.token = true, [sha256.Size]byte{}
+			r.closeStreams(w.GetNumber(), v1.Closed_REASON_NUMBER) // nothing is carried over a hand-over
 		default:
 			r.stop()
 		}
@@ -379,6 +383,7 @@ func (h *Host) confirmed(n uint64) error {
 // stop ends a browser: nothing of it is of use from now on, and settle ends it. The caller holds h.mu.
 func (r *run) stop() {
 	r.over, r.token, r.questions = true, [sha256.Size]byte{}, nil
+	r.closeStreams(0, v1.Closed_REASON_ENDED)
 }
 
 // lose is for a profile that can't stay, or get, as it is wanted. The caller holds h.mu.

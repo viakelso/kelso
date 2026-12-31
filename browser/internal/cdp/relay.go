@@ -16,6 +16,22 @@ const MaxCommand = 16 << 20
 // ErrAgent marks the end of the agent's connection, as opposed to the browser's.
 var ErrAgent = errors.New("cdp: the agent's connection ended")
 
+// Agent is the agent's side of a relay: a WebSocket, or a stream that carries its messages.
+type Agent interface {
+	// Read returns the next whole message, and fails for one larger than MaxCommand.
+	Read(ctx context.Context) (websocket.MessageType, []byte, error)
+	// Write sends a whole message.
+	Write(ctx context.Context, typ websocket.MessageType, p []byte) error
+	// Writer sends a message as it is written: nothing else is sent until it is closed.
+	Writer(ctx context.Context, typ websocket.MessageType) (io.WriteCloser, error)
+}
+
+// WebSocket is an agent that connected with a WebSocket of its own.
+func WebSocket(c *websocket.Conn) Agent {
+	c.SetReadLimit(MaxCommand)
+	return c
+}
+
 // Relay copies messages between the agent's connection and the browser's until one of them ends or ctx does, and
 // returns why (ctx's cause). One agent connection has one browser connection, so message ids and CDP sessions pass
 // through unchanged, however many targets the agent attaches to.
@@ -27,8 +43,7 @@ var ErrAgent = errors.New("cdp: the agent's connection ended")
 //
 // The browser's connection is closed when Relay returns. The agent's is still open, for the caller to close with a
 // reason.
-func Relay(ctx context.Context, agent, browser *websocket.Conn, f *Filter, record func(Record) error) error {
-	agent.SetReadLimit(MaxCommand)
+func Relay(ctx context.Context, agent Agent, browser *websocket.Conn, f *Filter, record func(Record) error) error {
 	browser.SetReadLimit(-1) // streamed, never held (a screenshot can be large)
 
 	r := &relay{agent: agent, browser: browser, filter: f, record: record}
@@ -54,9 +69,10 @@ func Relay(ctx context.Context, agent, browser *websocket.Conn, f *Filter, recor
 }
 
 type relay struct {
-	agent, browser *websocket.Conn
-	filter         *Filter
-	record         func(Record) error
+	agent   Agent
+	browser *websocket.Conn
+	filter  *Filter
+	record  func(Record) error
 
 	mu    sync.Mutex // held while a command is recorded and sent
 	ended bool

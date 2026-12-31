@@ -42,6 +42,7 @@ type machine struct {
 	starting chan struct{} // if set, a start says here that it has begun, and waits until it is closed
 	stopping chan struct{} // if set, a stop waits for it
 	hung     bool          // a stop fails, and the browser stays until gone
+	cdp      *fakeCDP      // what every browser answers at its CDP door; nil: nothing
 }
 
 type browser struct {
@@ -105,9 +106,14 @@ func (b *browser) Move(until time.Duration) error {
 	b.until = max(b.until, until)
 	return nil
 }
-func (b *browser) Dial(context.Context, backend.Door) (net.Conn, error) { return nil, backend.ErrEnded }
-func (b *browser) Keeper() (name, password string)                      { return "", "" }
-func (b *browser) Done() <-chan struct{}                                { return b.done }
+func (b *browser) Dial(_ context.Context, door backend.Door) (net.Conn, error) {
+	if door != backend.CDP || b.m.cdp == nil {
+		return nil, backend.ErrEnded
+	}
+	return b.m.cdp.dial(), nil
+}
+func (b *browser) Keeper() (name, password string) { return "", "" }
+func (b *browser) Done() <-chan struct{}           { return b.done }
 
 func (b *browser) Stop(context.Context) error {
 	b.m.mu.Lock()

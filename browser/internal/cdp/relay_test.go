@@ -66,7 +66,7 @@ func TestRelay(t *testing.T) {
 	var seen []string
 	done := make(chan error, 1)
 	go func() {
-		done <- Relay(ctx, agentSide, browserSide, &Filter{}, func(c Record) error {
+		done <- Relay(ctx, WebSocket(agentSide), browserSide, &Filter{}, func(c Record) error {
 			seen = append(seen, c.Method)
 			return nil
 		})
@@ -129,7 +129,7 @@ func TestRelayEnds(t *testing.T) {
 			go c.do(agent, browser)
 			done := make(chan error, 1)
 			go func() {
-				done <- Relay(t.Context(), agentSide, browserSide, &Filter{}, func(Record) error { return c.record })
+				done <- Relay(t.Context(), WebSocket(agentSide), browserSide, &Filter{}, func(Record) error { return c.record })
 			}()
 			if _, b, err := browser.Read(t.Context()); err == nil {
 				t.Fatalf("the browser got %s", b)
@@ -151,7 +151,7 @@ func TestRecordHasNoContent(t *testing.T) {
 	}()
 	written := make(chan string, 1)
 	go func() {
-		_ = Relay(t.Context(), agentSide, browserSide, &Filter{}, func(c Record) error {
+		_ = Relay(t.Context(), WebSocket(agentSide), browserSide, &Filter{}, func(c Record) error {
 			var b strings.Builder
 			for _, v := range []any{c, &c} {
 				fmt.Fprintf(&b, "%v %+v %#v %s %x\n", v, v, v, v, v)
@@ -204,7 +204,7 @@ func TestNothingAfterTheEnd(t *testing.T) {
 			recorded := make(chan string, 2)
 			done := make(chan error, 1)
 			go func() {
-				done <- Relay(ctx, agentSide, browserSide, &Filter{}, func(c Record) error { recorded <- c.Method; return nil })
+				done <- Relay(ctx, WebSocket(agentSide), browserSide, &Filter{}, func(c Record) error { recorded <- c.Method; return nil })
 			}()
 			send(t, agent, `{"method":"Page.enable"}`)
 			<-recorded
@@ -231,7 +231,7 @@ func TestCommandInHandIsDropped(t *testing.T) {
 	recording, goOn := make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- Relay(ctx, agentSide, browserSide, &Filter{}, func(Record) error {
+		done <- Relay(ctx, WebSocket(agentSide), browserSide, &Filter{}, func(Record) error {
 			close(recording)
 			<-goOn
 			return nil
@@ -268,7 +268,7 @@ func TestEndDoesNotWaitForTheBrowser(t *testing.T) {
 	}()
 	done := make(chan error, 1)
 	go func() {
-		done <- Relay(ctx, agentSide, browserSide, &Filter{}, func(Record) error { recorded <- struct{}{}; return nil })
+		done <- Relay(ctx, WebSocket(agentSide), browserSide, &Filter{}, func(Record) error { recorded <- struct{}{}; return nil })
 	}()
 	<-recorded
 	why := errors.New("taken over")
@@ -297,7 +297,7 @@ func TestEndDoesNotWaitForTheAgent(t *testing.T) {
 	}()
 	done := make(chan error, 1)
 	go func() {
-		done <- Relay(ctx, agentSide, browserSide, &Filter{}, func(Record) error { return nil })
+		done <- Relay(ctx, WebSocket(agentSide), browserSide, &Filter{}, func(Record) error { return nil })
 	}()
 	for stuck := false; !stuck; {
 		select {
