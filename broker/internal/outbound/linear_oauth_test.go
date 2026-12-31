@@ -28,7 +28,7 @@ func linearTeams(t *testing.T) httpReq {
 }
 
 // TestLinearOAuthScopes: the manifest's scope entries are "read" and "read,write". With no scopes chosen the broker
-// asks for "read,write" alone (dropCovered), never the space-joined "read read,write" that Linear, which splits
+// asks for "read,write" alone (manifest.RequestedScopes), never the space-joined "read read,write" that Linear, which splits
 // its scope parameter on commas, refuses (the fake refuses it too); "read" alone is a read-only consent whose token
 // can't write.
 func TestLinearOAuthScopes(t *testing.T) {

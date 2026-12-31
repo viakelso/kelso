@@ -194,3 +194,29 @@ func TestOnlyTheConnectorsOwnScopesAreNamed(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// A token that holds what only another kind asks for is wider than the choice, at every service: a read-only sign-in that
+// comes back with the write scope isn't kept. A scope no kind lists, or one another token of the service has, says nothing.
+func TestTokenBeyondTheChosenKind(t *testing.T) {
+	oauthOf := func(scopes ...string) *manifest.OAuth { return &manifest.OAuth{Scopes: scopes} }
+	full, read, user := oauthOf("read", "read,write"), oauthOf("read"), userVariant("https://x.test/token")
+	m := manifest.Manifest{Auth: manifest.Auth{Variants: []manifest.AuthVariant{{ID: "full", OAuth: full}, {ID: "token"}, {ID: "read", OAuth: read}, {ID: "user", OAuth: user}}}}
+	for _, tc := range []struct {
+		name    string
+		o       *manifest.OAuth
+		granted []string
+		want    []string
+	}{
+		{"read-only, granted write", read, []string{"read", "write"}, []string{"write"}},
+		{"read-only", read, []string{"read"}, nil},
+		{"full", full, []string{"read", "write"}, nil},
+		{"unknown scope", read, []string{"read", "profile"}, nil},
+		{"a user token's scope", read, []string{"read", "im:history"}, nil},
+		{"user token, any other scope", user, []string{"im:history", "search:read"}, []string{"search:read"}},
+		{"scopes not known", read, nil, nil},
+	} {
+		if got := beyondVariant(m, tc.o, tc.granted); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

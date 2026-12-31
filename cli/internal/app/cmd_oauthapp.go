@@ -12,6 +12,7 @@ import (
 	"viakelso.com/kelso/cli/internal/argv"
 	"viakelso.com/kelso/cli/internal/clierr"
 	"viakelso.com/kelso/cli/internal/output"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // kelso oauth-app setup prints the steps of the admin's OAuth app setup wizard (22 The CLI; 06 OAuth apps: the
@@ -236,7 +237,7 @@ func runOAuthAppSetup(ctx context.Context, inv *invocation) error {
 		}
 	}
 	gv := set.Guide
-	g.Variant, g.Title, g.After, g.Scopes = gv.Variant, gv.Title, gv.After, set.Scopes
+	g.Variant, g.Title, g.After, g.Scopes = gv.Variant, gv.Title, gv.After, manifest.RequestedScopes(set.Scopes)
 	if g.Scopes == nil {
 		g.Scopes = []string{}
 	}

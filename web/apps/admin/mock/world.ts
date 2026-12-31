@@ -1334,13 +1334,18 @@ export function handlers(w: World) {
     const flow = `oaf_${b64url.encode(rnd(16))}`;
     const expires_at = iso(Date.now() + 600e3);
     w.oauthFlows.set(flow, { flow, connection: x.id, status: "pending", expires_at });
-    const slot = B<{ slot?: string }>(c).slot;
+    const { slot, variant } = B<{ slot?: string; variant?: string }>(c);
     if (slot) {
       // A vendor MCP server's own sign-in: the broker registered a client with the server's authorization server.
       if (slot !== x.mcp_sign_in_slot) throw new MockError(400, "invalid_input", "slot");
       return { authorize_url: `https://mcp.example/authorize?client_id=mcp-client-1&resource=https%3A%2F%2Fmcp.example%2Fmcp&state=${brokerKeys.broker}.${x.id}.${slot}~x`, broker: brokerKeys.broker, client_id: "mcp-client-1", flow, expires_at };
     }
-    return { authorize_url: `https://github.example/login/oauth/authorize?client_id=Iv1.mock&scope=repo%20read%3Aorg&state=${brokerKeys.broker}.${x.id}.x`, broker: brokerKeys.broker, client_id: "Iv1.mock", flow, expires_at };
+    // Without a kind it keeps the one the connection has, as the broker does, and refuses when that isn't known.
+    const kinds = (x.setup?.variants ?? []).filter((v) => v.kind === "oauth2").map((v) => v.variant);
+    const now = x.credentials?.find((s) => s.slot === "default" && s.kind === "oauth2");
+    const runs = variant ?? (now ? now.variant : undefined) ?? (now && kinds.length > 1 ? undefined : kinds[0]);
+    if (!runs) throw new MockError(400, "invalid_input", "variant");
+    return { authorize_url: `https://github.example/login/oauth/authorize?client_id=Iv1.mock&scope=repo%20read%3Aorg&state=${brokerKeys.broker}.${x.id}.x`, broker: brokerKeys.broker, client_id: "Iv1.mock", variant: runs, flow, expires_at };
   });
   route("GET", "/v1/admin/connections/{connection}/oauth/{flow}", {}, (c) => {
     const f = w.oauthFlows.get(c.params.flow!);
@@ -1605,7 +1610,7 @@ export function handlers(w: World) {
     }),
     // Sets a connection's last check (health and its code), as a broker's probe would.
     http.post("*/__mock/connection", async ({ request }) => {
-      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts" | "deleted_at_broker">> & { access?: S["Ceiling"]["access"]; owner?: string; drafts_tried?: boolean };
+      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts" | "deleted_at_broker" | "connector" | "credentials" | "app_client_id">> & { access?: S["Ceiling"]["access"]; owner?: string; drafts_tried?: boolean };
       const x = w.connections.get(b.id);
       if (!x) return json({ error: "no such connection" }, 404);
       Object.assign(x, { health: b.health, health_checked_at: iso(Date.now()) });
@@ -1614,6 +1619,9 @@ export function handlers(w: World) {
       if (b.account_label) x.account_label = b.account_label;
       // Chat actors and an adopted, widened connection, for the connection page's tests.
       for (const k of ["status", "account_kind", "account_context", "preset_hint"] as const) if (b[k]) Object.assign(x, { [k]: b[k] });
+      // Another connector, signed in with one of its kinds, as the broker reports it.
+      if (b.connector) Object.assign(x, { connector: b.connector, setup: setupOf(b.connector) });
+      for (const k of ["credentials", "app_client_id"] as const) if (b[k]) Object.assign(x, { [k]: b[k] });
       // A connector whose MCP server takes its own sign-in.
       // The broker reports the connection's own credential and an empty MCP slot.
       if (b.mcp_sign_in_slot) Object.assign(x, { mcp_sign_in_slot: b.mcp_sign_in_slot, credential_slots: [...(x.credential_slots ?? ["default"]), b.mcp_sign_in_slot], credentials: [{ slot: "default", kind: "token", stored_at: iso(Date.now()) }] });

@@ -107,7 +107,7 @@
             "label": "linear.app/settings/api/applications/new",
             "url": "https://linear.app/settings/api/applications/new"
           },
-          "text": "In Linear, open Settings > API and create a new OAuth application. Give it a name (people see it as the author of comments and changes it makes) and a developer URL."
+          "text": "In Linear, open Settings > API and create a new OAuth application. Give it a name (people see it when they authorize the application) and a developer URL."
         },
         {
           "show": "callback",

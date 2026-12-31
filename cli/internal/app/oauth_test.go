@@ -148,6 +148,12 @@ func TestConnectionsOAuthScopesWithAComma(t *testing.T) {
 			t.Errorf("%s: the broker wasn't asked as typed: %+v", tc.typed, h.g.OAuthBegins)
 		}
 	}
+	// The connector's MCP server has scopes of its own, which no manifest lists: its refusal isn't blamed on them.
+	h.g.Connections[0].Connector = "notion"
+	if r := h.run("connections", "oauth", "work", "--slot", "mcp", "--scopes", "write"); r.code != 4 || strings.Contains(r.err, "exactly these scopes") {
+		t.Errorf("the MCP server's slot: %d %s", r.code, r.err)
+	}
+	h.g.Connections[0].Connector = "linear"
 	// Another refusal, or one of scopes this CLI knows, isn't blamed on them.
 	r := h.run("connections", "oauth", "work", "--scopes", "read,write")
 	if r.code != 4 || strings.Contains(r.err, "exactly these scopes") {
@@ -157,6 +163,60 @@ func TestConnectionsOAuthScopesWithAComma(t *testing.T) {
 	r = h.run("connections", "oauth", "work", "--scopes", "write")
 	if r.code != 4 || strings.Contains(r.err, "exactly these scopes") {
 		t.Errorf("another refusal: %d %s", r.code, r.err)
+	}
+}
+
+// Before the address the CLI says which kind of sign-in runs and how it relates to the present one. Without --variant the
+// broker decides, unless it doesn't know the present kind: then the CLI asks, or names the option without a terminal, and
+// starts nothing before there is an answer.
+func TestConnectionsOAuthKind(t *testing.T) {
+	h := oauthHarness(t)
+	h.g.Connections[0].Connector, h.g.AuthorizeURL = "linear", "https://linear.app/oauth/authorize?scope=read"
+	h.g.Connections[0].Setup = &gen.ConnectorSetup{Variants: []gen.ConnectorSetupVariant{
+		{Variant: "oauth_app", Kind: "oauth2", Title: "Read and write"}, {Variant: "oauth_app_read", Kind: "oauth2", Title: "Read only"},
+		{Variant: "api_key", Kind: "header", Title: "A key"}}}
+	h.g.OAuthPoll = func(int) (string, string, string) { connect(h.g); return "done", "connected", "" }
+	slots := func(kind string, variant *string) *[]gen.CredentialSlotState {
+		return &[]gen.CredentialSlotState{{Slot: "app", Kind: "app"}, {Slot: "default", Kind: kind, Variant: variant}}
+	}
+	read := "oauth_app_read"
+	for _, tc := range []struct {
+		name  string
+		creds *[]gen.CredentialSlotState
+		runs  string
+		args  []string
+		says  string
+	}{
+		{"first", nil, "oauth_app", nil, "Kind of sign-in: Read and write (oauth_app). Others, with --variant: oauth_app_read"},
+		{"instead of a token", slots("token", nil), "oauth_app", nil, "Others, with --variant: oauth_app_read"},
+		{"again", slots("oauth2", &read), read, nil, "Kind of sign-in: Read only (oauth_app_read), the one this connection has now"},
+		{"another", slots("oauth2", &read), read, []string{"--variant", "oauth_app"}, "Kind of sign-in: Read and write (oauth_app). This changes the kind: until now it is Read only (oauth_app_read)"},
+		{"not known, named", slots("oauth2", nil), "", []string{"--variant", "oauth_app"}, "Kind of sign-in: Read and write (oauth_app)\n"},
+	} {
+		h.g.Connections[0].Credentials, h.g.OAuthRuns, h.g.OAuthBegins = tc.creds, tc.runs, nil
+		r := h.run(append([]string{"connections", "oauth", "work"}, tc.args...)...)
+		says, address := strings.Index(r.err, tc.says), strings.Index(r.err, "Sign in at linear.app")
+		if r.code != 0 || says < 0 || address < says {
+			t.Errorf("%s: %d, want %q before the address:\n%s", tc.name, r.code, tc.says, r.err)
+		}
+		if len(h.g.OAuthBegins) != 1 || (h.g.OAuthBegins[0].Variant != nil) != (len(tc.args) > 0) {
+			t.Errorf("%s: began %+v", tc.name, h.g.OAuthBegins)
+		}
+	}
+
+	h.g.Connections[0].Credentials, h.g.OAuthRuns, h.g.OAuthBegins = slots("oauth2", nil), "", nil
+	r := h.run("connections", "oauth", "work")
+	if r.code != 2 || len(h.g.OAuthBegins) != 0 || !strings.Contains(r.err, "doesn't know which kind of sign-in work has now") ||
+		!strings.Contains(r.err, "--variant oauth_app: ") || !strings.Contains(r.err, "--variant oauth_app_read: ") || strings.Contains(r.err, "api_key") {
+		t.Fatalf("no terminal: %d %+v %s", r.code, h.g.OAuthBegins, r.err)
+	}
+	r = h.runTTYIn("2\n", "connections", "oauth", "work")
+	if r.code != 0 || len(h.g.OAuthBegins) != 1 || deref(h.g.OAuthBegins[0].Variant) != read {
+		t.Fatalf("chosen: %d %+v %s", r.code, h.g.OAuthBegins, r.err)
+	}
+	h.g.OAuthBegins = nil
+	if r = h.runTTYIn("", "connections", "oauth", "work"); r.code == 0 || len(h.g.OAuthBegins) != 0 {
+		t.Fatalf("no answer: %d %+v", r.code, h.g.OAuthBegins)
 	}
 }
 

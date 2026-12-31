@@ -378,6 +378,11 @@ const wizardEn = {
   intro: (service: string) =>
     `${service} needs an OAuth app of yours before anyone can sign in. Three steps: create it at ${service}, give the broker its client ID and secret, then sign in to test the whole round trip. The broker keeps the secret; the gateway only relays the answer.`,
   whichKind: "Which kind of sign-in",
+  kindNow: "In use now",
+  kindUnknown: "kelso doesn't know which kind of sign-in this connection has now. Choose the one to sign in with.",
+  kindRuns: "Kind of sign-in: ",
+  kindKept: "the one this connection has now",
+  kindChanges: "this changes the kind; until now it is ",
   step: (n: number, title: string) => `Step ${n}: ${title}`,
   at: (service: string) => ` at ${service}`,
   phases: { create: "Create the app", app: "Give the broker its client ID and secret", sign_in: "Sign in to test it" } satisfies Record<Phase, string>,

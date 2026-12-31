@@ -1126,7 +1126,9 @@ setup guide (api/manifests/<id>/setup.yaml; the gateway adds each step's `phase`
    relays the code.
 3. **Sign in to test it**: the ordinary `oauth.begin`, with the variant the owner picked when the connector has
    several (Slack's bot and user tokens, Linear's read-only one), which runs the whole round trip: the authorize page,
-   the callback, the code exchange with the secret and the verifier, the identity probe.
+   the callback, the code exchange with the secret and the verifier, the identity probe. For a connection that is signed
+   in, the wizard starts at the kind it has now ([09](09-connectors.md#manifest)). If that isn't known, it says so and
+   starts nothing before the person has chosen; so do the buttons after an update of the connection and after a failure.
 
 A connector without an OAuth variant (Telegram, whose manifest has a token only) has no wizard: adding one is a new
 auth variant, so a new major once kelso is released ([Manifest versions](#manifest-versions)). GitHub's is an OAuth
@@ -1154,6 +1156,10 @@ on another device, never an embedded one (section 8.12).
    Before the address it says what the sign-in asks for, read from the address itself, and that kelso still limits the
    connection: a sign-in asks for all rights of its kind, whatever the connection's ceiling. The web admin says the same
    before it leaves for the service.
+
+   Both also say which kind of sign-in runs, as the broker answered, and whether that is the one the connection has now or
+   a change. Without `--variant` the broker keeps the present kind. When the broker doesn't know it and the connector has
+   several, the CLI asks on a terminal; without one it exits 2 and names the option and the kinds.
 
    `--scopes` takes scopes as a person types them, separated by commas or spaces. A manifest's scope entry can be a
    comma-separated set (Linear's `read,write`): a list that names no entries one by one means the entry that is exactly

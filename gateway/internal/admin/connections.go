@@ -150,7 +150,7 @@ func (a *Admin) setupGuide(c store.Connection) *gen.ConnectorSetup {
 			scopes = mv.OAuth.Scopes
 		}
 		if len(scopes) > 0 {
-			v.Scopes = ptr(slices.Clone(scopes))
+			v.Scopes = ptr(manifest.RequestedScopes(scopes))
 		}
 		if gv.After != "" {
 			v.After = ptr(gv.After)
@@ -262,6 +262,9 @@ func (a *Admin) connectionView(c store.Connection) gen.Connection {
 					}
 					if !cs.StoredAt.IsZero() {
 						st.StoredAt = ptr(cs.StoredAt)
+					}
+					if cs.Variant != "" {
+						st.Variant = ptr(cs.Variant)
 					}
 					out = append(out, st)
 				}

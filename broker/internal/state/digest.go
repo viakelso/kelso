@@ -239,15 +239,16 @@ func (s *State) CredentialStates() []*brokerv1.CredentialSlotState {
 		for _, r := range recs {
 			for _, m := range tx.Credentials(r.ID) {
 				scopes := m.Scopes
+				variant := ""
 				if m.Kind == store.KindOAuth2 { // a row from before may hold what the service wrote
 					var mf manifest.Manifest
 					if known, ok := s.ms.Get(r.Connector, r.Major); ok {
 						mf = known.Manifest
 					}
-					scopes = mf.ShownScopes(scopes)
+					scopes, variant = mf.ShownScopes(scopes), SignInKind(mf, m)
 				}
 				st := &brokerv1.CredentialSlotState{ConnectionId: r.ID, Slot: m.Slot, Kind: m.Kind, StoredAtUnix: m.StoredAt.Unix(),
-					Scopes: scopes, NoScopes: brokerlocal.NoScopes(scopes), Revision: m.Revision}
+					Scopes: scopes, NoScopes: brokerlocal.NoScopes(scopes), Revision: m.Revision, Variant: variant}
 				if m.Slot == brokerlocal.SlotDefault {
 					if st.AccountIdSteady = s.accountIDSteady(tx, r); st.AccountIdSteady != nil {
 						st.AccountId = r.Account

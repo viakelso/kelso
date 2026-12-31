@@ -41,7 +41,7 @@ func init() {
 			"kelso connections oauth notion --slot mcp",
 		},
 		spec: argv.Spec{Args: []argv.Arg{{Name: "connection", Required: true}}, Flags: []argv.Flag{
-			{Name: "variant", Kind: argv.String, Help: "the kind of sign-in, as kelso oauth-app setup lists them (default: the connector's first)"},
+			{Name: "variant", Kind: argv.String, Help: "the kind of sign-in, as kelso oauth-app setup lists them (default: the kind the connection has now; for a first sign-in, the connector's first)"},
 			{Name: "scopes", Kind: argv.List, Help: "scopes to ask for, such as read,write (default: all of the sign-in's, from its manifest)"},
 			{Name: "slot", Kind: argv.String, Help: `the credential slot to sign in to (default "default"); the slot of the connector's own MCP server (Notion's "mcp") signs in to that server, which kelso registers with by itself, or signs in to with the connection's own OAuth app when the server registers no clients (Slack's)`},
 			{Name: "no-browser", Kind: argv.Bool, Help: "don't open a browser: print the addresses (and a QR code on a terminal) to open on any device"},
@@ -92,6 +92,14 @@ func runConnectionsOAuth(ctx context.Context, inv *invocation) error {
 		body.Variant = &v
 	}
 	slot := inv.str("slot")
+	kinds, present := signInKinds(before, slot)
+	if body.Variant == nil && !inv.res.Set["scopes"] && present == kindUnknown && len(kinds) > 1 {
+		id, err := inv.askKind(ctx, before, kinds)
+		if err != nil {
+			return err
+		}
+		body.Variant = &id
+	}
 	var wrongScopes error
 	if l, _ := inv.res.Values["scopes"].([]string); inv.res.Set["scopes"] && len(l) > 0 {
 		l, wrongScopes = signInScopes(before.Connector, before.ConnectorMajor, slot, inv.str("variant"), l)
@@ -135,6 +143,9 @@ func runConnectionsOAuth(ctx context.Context, inv *invocation) error {
 			"don't sign in there; tell the gateway's operator")
 	}
 	link := u.String()
+	if l := signInKindLine(kinds, present, deref(r.JSON200.Variant)); l != "" {
+		inv.note("%s", l)
+	}
 	inv.note("%s", signInAsks(u, before, slot))
 	inv.note("Sign in at %s to connect %s (%s). The service sends its answer to the gateway; this command waits for it.\n  %s",
 		u.Hostname(), output.Clean(before.Label), id, link)
@@ -436,6 +447,97 @@ func signInAsks(u *url.URL, c *api.Connection, slot string) string {
 		return text + ". Whatever it grants, kelso lets this connection only read, until its broker's operator allows more."
 	}
 	return text + ". Whatever it grants, kelso still limits this connection to its ceiling and your permission settings."
+}
+
+// kindUnknown is the present kind of a sign-in whose own the broker doesn't know.
+const kindUnknown = "?"
+
+// signInKind is one of the connector's kinds of sign-in: an OAuth variant of its manifest.
+type signInKind struct{ id, title string }
+
+func (k signInKind) String() string {
+	if k.title == "" {
+		return output.Clean(k.id)
+	}
+	return output.Clean(k.title) + " (" + output.Clean(k.id) + ")"
+}
+
+// signInKinds returns the connector's kinds of sign-in and the one that slot was signed in with: "" when no sign-in
+// filled it or the broker reports nothing, kindUnknown when it can't tell. An MCP server's own sign-in has no kinds.
+func signInKinds(c *api.Connection, slot string) (kinds []signInKind, present string) {
+	if slot == "" {
+		slot = "default"
+	}
+	if c.Setup == nil || slot == deref(c.McpSignInSlot) {
+		return nil, ""
+	}
+	for _, v := range c.Setup.Variants {
+		if v.Kind == manifest.AuthOAuth2 {
+			kinds = append(kinds, signInKind{v.Variant, v.Title})
+		}
+	}
+	if c.Credentials != nil {
+		for _, s := range *c.Credentials {
+			if s.Slot == slot && s.Kind == "oauth2" {
+				if present = deref(s.Variant); present == "" {
+					present = kindUnknown
+				}
+			}
+		}
+	}
+	return kinds, present
+}
+
+// askKind asks which kind to sign in with when the present one isn't known: another could allow more than the person
+// chose before. Without a terminal it names the option instead.
+func (inv *invocation) askKind(ctx context.Context, c *api.Connection, kinds []signInKind) (string, error) {
+	why := "kelso doesn't know which kind of sign-in " + output.Clean(c.Label) + " has now"
+	p := inv.prompterFor(ctx, false)
+	if p == nil {
+		var l []string
+		for _, k := range kinds {
+			l = append(l, "--variant "+output.Clean(k.id)+": "+output.Clean(k.title))
+		}
+		return "", clierr.New("sign_in_kind_unknown", clierr.ExitUsage, why, "name the one to sign in with; "+strings.Join(l, "; "))
+	}
+	opts := make([]choice, len(kinds))
+	for i, k := range kinds {
+		opts[i] = choice{label: k.id, detail: k.title}
+	}
+	i, err := p.one(why+". Which one do you want?", opts, 0)
+	if err != nil {
+		return "", err
+	}
+	return kinds[i].id, nil
+}
+
+// signInKindLine says which kind of sign-in is about to run and how it relates to the present one.
+func signInKindLine(kinds []signInKind, present, runs string) string {
+	if runs == "" || len(kinds) < 2 {
+		return ""
+	}
+	named := func(id string) string {
+		if i := slices.IndexFunc(kinds, func(k signInKind) bool { return k.id == id }); i >= 0 {
+			return kinds[i].String()
+		}
+		return output.Clean(id)
+	}
+	line := "Kind of sign-in: " + named(runs)
+	switch present {
+	case runs:
+		return line + ", the one this connection has now. Another one: --variant"
+	case kindUnknown:
+		return line
+	case "":
+		var others []string
+		for _, k := range kinds {
+			if k.id != runs {
+				others = append(others, output.Clean(k.id))
+			}
+		}
+		return line + ". Others, with --variant: " + strings.Join(others, ", ")
+	}
+	return line + ". This changes the kind: until now it is " + named(present)
 }
 
 // shortScope is a scope as people know it: Google's are addresses, whose last part is the name.

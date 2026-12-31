@@ -176,10 +176,19 @@ token answer and ask for scopes in `scope`. A service that issues a token on the
 (Slack's user scopes) declares `scope_param: user_scope` and `token_at: /authed_user` (lint `oauth_scope_param`,
 `oauth_token_at`; the two go together). The broker then sends the scopes under `user_scope`, keeps only the token at
 `/authed_user` and never decodes, stores or logs the app token in the same answer. A connector may offer several
-oauth2 variants; `oauth start --variant` (and `variant` in `beginConnectionOAuth`) names one, else the broker takes
-the first whose scopes hold every requested scope. The pending authorization records the variant, and Complete
-refuses a user token whose granted scopes go beyond its variant's list: a service whose grants accumulate (Slack)
-would otherwise hand a "read only" variant a token that can write.
+oauth2 variants, its kinds of sign-in; `oauth start --variant` (and `variant` in `beginConnectionOAuth`) names one.
+
+Without a named one, **signing in again keeps the kind the connection has**: the first one can ask for more, so taking it
+would undo the choice of a read-only sign-in unseen. The broker stores the kind with the credential, a renewal keeps it,
+and the state report carries it (`CredentialSlotState.variant`). A sign-in that asked for exactly the scopes of another
+kind has that kind. For a sign-in stored without one, the kind is the variant whose scopes are exactly the granted ones,
+or the connector's only one. If that names none, the broker refuses (`request_mismatch`) and the person chooses. Named
+scopes that the present kind doesn't have, and a first sign-in, take the first variant whose scopes hold every requested
+scope.
+
+Complete refuses a token that holds more than its kind asks for. A user token may hold only its variant's scopes: a
+service whose grants accumulate (Slack) would otherwise hand a "read only" variant a token that can write. Any other token
+may not hold a scope that only another variant for the same token asks for. A scope that no variant lists is let through.
 
 **Token endpoints that differ from RFC 6749.** `token_body: json` sends a token request's parameters as one JSON object
 of strings instead of a form, for the code exchange and for renewals (Notion). `scope_param: none` is for a service

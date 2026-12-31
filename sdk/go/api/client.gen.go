@@ -24557,6 +24557,9 @@ type BeginConnectionOAuthResponse struct {
 
 		// Flow This sign-in's id at this gateway instance, for getConnectionOAuthFlow: a client that can't see the browser's answer (the CLI) learns the outcome from it. Not the OAuth state.
 		Flow *string `json:"flow,omitempty"`
+
+		// Variant The kind of sign-in that runs: the manifest's OAuth auth variant. Absent for an MCP server's own sign-in and from an older broker.
+		Variant *string `json:"variant,omitempty"`
 	}
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
 	ApplicationproblemJSONDefault *Problem
@@ -24573,6 +24576,9 @@ func (r BeginConnectionOAuthResponse) GetJSON200() *struct {
 
 	// Flow This sign-in's id at this gateway instance, for getConnectionOAuthFlow: a client that can't see the browser's answer (the CLI) learns the outcome from it. Not the OAuth state.
 	Flow *string `json:"flow,omitempty"`
+
+	// Variant The kind of sign-in that runs: the manifest's OAuth auth variant. Absent for an MCP server's own sign-in and from an older broker.
+	Variant *string `json:"variant,omitempty"`
 } {
 	return r.JSON200
 }
@@ -38697,6 +38703,9 @@ func ParseBeginConnectionOAuthResponse(rsp *http.Response) (*BeginConnectionOAut
 
 			// Flow This sign-in's id at this gateway instance, for getConnectionOAuthFlow: a client that can't see the browser's answer (the CLI) learns the outcome from it. Not the OAuth state.
 			Flow *string `json:"flow,omitempty"`
+
+			// Variant The kind of sign-in that runs: the manifest's OAuth auth variant. Absent for an MCP server's own sign-in and from an older broker.
+			Variant *string `json:"variant,omitempty"`
 		}
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err

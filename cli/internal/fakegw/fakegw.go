@@ -8,6 +8,7 @@ package fakegw
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -187,6 +188,7 @@ type Gateway struct {
 	AuthorizeURL string
 	OAuthPoll    func(n int) (status, result, reason string)
 	OAuthRefusal string // the broker refuses to begin, with this code
+	OAuthRuns    string // the kind the broker runs when the request names none
 	OAuthNoFlow  bool
 	oauthPolls   int
 	// Brokers and Groups are what the broker admin routes answer from and change.
@@ -1328,6 +1330,9 @@ func (g *Gateway) BeginConnectionOAuth(_ context.Context, req gen.BeginConnectio
 		u = "https://slack.com/oauth/v2/authorize?client_id=Iv1.fake&state=brk.con.x"
 	}
 	out := gen.BeginConnectionOAuth200JSONResponse{AuthorizeUrl: u, Broker: "brk_fake"}
+	if v := cmp.Or(deref(g.OAuthBegins[len(g.OAuthBegins)-1].Variant), g.OAuthRuns); v != "" {
+		out.Variant = &v
+	}
 	if !g.OAuthNoFlow {
 		flow, exp := "oaf_AAAAAAAAAAAAAAAAAAAAAA", time.Now().Add(10*time.Minute)
 		out.Flow, out.ExpiresAt = &flow, &exp

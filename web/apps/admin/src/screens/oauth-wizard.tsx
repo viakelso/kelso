@@ -13,7 +13,7 @@ import { wizardText, type WizardText } from "../lib/connections-i18n";
 import { pageLang } from "../lib/connstate";
 import { guideHref } from "../lib/guide-links";
 import { askedScopes, type OAuthOutcome } from "../lib/oauth";
-import { done, fixPhase, openPhase, type Phase, phases, type Step, stepsOf, type Trouble, troubleCode, troubleFor, type Variant } from "../lib/oauth-wizard";
+import { done, fixPhase, openPhase, type Phase, phases, type Step, stepsOf, type Kinds, mustChoose, type Trouble, troubleCode, troubleFor, type Variant } from "../lib/oauth-wizard";
 import { Command } from "../lib/ui";
 
 /** WizardSignIn is what the wizard needs of the connection page's sign-in (useOAuthSignIn). */
@@ -22,6 +22,11 @@ export interface WizardSignIn {
   redirect: URL | null;
   /** the connection's ceiling lets only reads through, and it is the connection's own sign-in */
   readOnly: boolean;
+  /** the connector's kinds of sign-in, and the one that is about to run */
+  kinds: Kinds;
+  runs: string | undefined;
+  /** the kind this tab's last sign-in ran */
+  variant: string | undefined;
   waiting: boolean;
   outcome: OAuthOutcome | null;
   go: (inWindow: boolean) => void;
@@ -52,8 +57,12 @@ function useWizardText(): WizardText {
 
 export function OAuthAppWizard({ variants, service, appClientId, connected, accountLabel, value, appForm, signIn, errorAlert }: WizardProps) {
   const t = useWizardText();
-  const [variantId, setVariantId] = useState(variants[0]?.variant ?? "");
-  const v = variants.find((x) => x.variant === variantId) ?? variants[0]!;
+  // Signing in again keeps the kind the connection has; when that isn't known the person chooses, and nothing runs before.
+  const [chosen, setChosen] = useState(signIn.variant);
+  const { present } = signIn.kinds;
+  const picked = variants.find((x) => x.variant === (chosen ?? present));
+  const v = picked ?? variants[0]!;
+  const choose = !picked && mustChoose(signIn.kinds);
   const [created, setCreated] = useState(false);
   const progress = { appSet: appClientId !== undefined, connected, created };
   const d = done(progress);
@@ -84,19 +93,25 @@ export function OAuthAppWizard({ variants, service, appClientId, connected, acco
       {variants.length > 1 ? (
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1 text-sm font-medium">{t.whichKind}</legend>
+          {choose ? (
+            <p className="text-sm" data-testid="kind-unknown">
+              {t.kindUnknown}
+            </p>
+          ) : null}
           <div className="grid gap-2 sm:grid-cols-3" role="radiogroup">
             {variants.map((x) => (
               <label
                 key={x.variant}
                 className={cn(
                   "flex cursor-pointer flex-col gap-0.5 rounded-lg border p-3 text-sm transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring",
-                  x.variant === v.variant ? "border-primary bg-primary/5" : "hover:bg-muted/60",
+                  !choose && x.variant === v.variant ? "border-primary bg-primary/5" : "hover:bg-muted/60",
                 )}
               >
-                <input type="radio" name={`${base}-variant`} value={x.variant} checked={x.variant === v.variant} onChange={() => setVariantId(x.variant)} className="sr-only" />
+                <input type="radio" name={`${base}-variant`} value={x.variant} checked={!choose && x.variant === v.variant} onChange={() => setChosen(x.variant)} className="sr-only" />
                 <span className="font-medium">
                   <PlainText text={x.title} max={120} />
                 </span>
+                {x.variant === present ? <span className="text-xs text-muted-foreground">{t.kindNow}</span> : null}
               </label>
             ))}
           </div>
@@ -159,7 +174,7 @@ export function OAuthAppWizard({ variants, service, appClientId, connected, acco
                         ) : null}
                       </>
                     ) : null}
-                    {ph === "sign_in" ? <SignInStep t={t} v={v} service={service} appSet={d.app} connected={connected} accountLabel={accountLabel} signIn={signIn} trouble={trouble} errorAlert={errorAlert} onFix={setOpen} /> : null}
+                    {ph === "sign_in" ? <SignInStep t={t} v={v} service={service} appSet={d.app} connected={connected} accountLabel={accountLabel} choose={choose} signIn={signIn} trouble={trouble} errorAlert={errorAlert} onFix={setOpen} /> : null}
                   </div>
                 ) : null}
               </div>
@@ -228,14 +243,29 @@ function StepList({ steps, start, value }: { steps: Step[]; start: number; value
 }
 
 /**
- * SignInAsks says what the sign-in asks the service for and that this isn't what agents get: a sign-in asks for all
+ * SignInAsks says which kind of sign-in runs, what it asks the service for and that this isn't what agents get: a sign-in asks for all
  * rights of its kind, whatever the connection's ceiling.
  */
-export function SignInAsks({ redirect, readOnly }: { redirect: URL; readOnly: boolean }) {
+export function SignInAsks({ redirect, readOnly, kinds, runs }: { redirect: URL; readOnly: boolean; kinds: Kinds; runs: string | undefined }) {
   const t = useWizardText();
   const asked = askedScopes(redirect);
+  const title = (id: string) => kinds.all.find((k) => k.id === id)?.title ?? id;
   return (
     <span data-testid="sign-in-asks">
+      {runs && kinds.all.length > 1 ? (
+        <>
+          {t.kindRuns}
+          <PlainText text={title(runs)} max={120} />
+          {kinds.present === runs ? `, ${t.kindKept}` : null}
+          {kinds.present && kinds.present !== runs ? (
+            <>
+              ; {t.kindChanges}
+              <PlainText text={title(kinds.present)} max={120} />
+            </>
+          ) : null}
+          .{" "}
+        </>
+      ) : null}
       {asked.length ? (
         <>
           {t.asksFor}
@@ -269,6 +299,7 @@ function SignInStep({
   appSet,
   connected,
   accountLabel,
+  choose,
   signIn,
   trouble,
   errorAlert,
@@ -280,6 +311,7 @@ function SignInStep({
   appSet: boolean;
   connected: boolean;
   accountLabel?: ReactNode;
+  choose: boolean;
   signIn: WizardSignIn;
   trouble: Trouble | undefined;
   errorAlert: (e: unknown) => ReactNode;
@@ -302,7 +334,7 @@ function SignInStep({
       ) : null}
       {!appSet ? <p className="text-sm text-muted-foreground">{t.noApp}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
-        <Button onClick={() => void begin.run(v.variant)} disabled={begin.busy || waiting}>
+        <Button onClick={() => void begin.run(v.variant)} disabled={begin.busy || waiting || choose}>
           {connected ? t.signInAgain : t.testSignIn}
         </Button>
         <span className="text-xs text-muted-foreground">{t.passkeyThen(service)}</span>
@@ -315,7 +347,7 @@ function SignInStep({
             <strong>{redirect.host}</strong>
             {t.aboutToGo[1]}
           </span>
-          <SignInAsks redirect={redirect} readOnly={signIn.readOnly} />
+          <SignInAsks redirect={redirect} readOnly={signIn.readOnly} kinds={signIn.kinds} runs={signIn.runs} />
           <span className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => signIn.go(true)}>
               {t.continueTo(redirect.host)}

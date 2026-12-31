@@ -152,8 +152,11 @@ export interface Pending {
   checked: string | null;
   /** the gateway's id for the sign-in (beginConnectionOAuth's flow), whose outcome getConnectionOAuthFlow reports */
   flow?: string;
+  /** the kind of sign-in that runs, so that "Try again" runs the same one */
+  variant?: string;
 }
 
+const variantPattern = /^[a-z][a-z0-9_]{0,63}$/;
 const flowPattern = /^oaf_[A-Za-z0-9_-]{22}$/;
 
 /**
@@ -188,6 +191,7 @@ export function pendingFor(connection: string, now = Date.now()): Pending | null
       at: v.at,
       checked: typeof v.checked === "string" ? v.checked : null,
       ...(typeof v.flow === "string" && flowPattern.test(v.flow) ? { flow: v.flow } : {}),
+      ...(typeof v.variant === "string" && variantPattern.test(v.variant) ? { variant: v.variant } : {}),
     };
   } catch {
     return null;

@@ -37,6 +37,12 @@ This will be the first public release. **There is no upgrade path from an instal
   then refuses every change.
 - Before a sign-in, the page and `kelso connections oauth` say what it asks the service for, and that kelso still limits
   the connection. `--scopes` takes a scope with a comma in it as it reads: `--scopes read,write` for Linear.
+- Signing in again keeps the kind of sign-in the connection has, for example the read-only one; before, it ran the
+  connector's first. Another kind is a choice (the page, `--variant`), and both say which one is about to run. If kelso
+  doesn't know the present kind, it asks. In the API, `beginConnectionOAuth` without `variant` then answers
+  `invalid_input`, and `credentials[].variant` names the kind.
+- A sign-in that comes back with a permission that only another kind asks for is refused at every service, not only for
+  Slack's user tokens.
 - Slack has a sign-in as the person without the scope `search:read` (`oauth_user_no_search`). With it kelso can't search
   Slack, and new direct messages take longer to arrive unless Socket Mode is set up.
 - Several accounts per service. A call that doesn't name one never picks silently between them. A connection says which

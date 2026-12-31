@@ -37,6 +37,7 @@ type Credential struct {
 	ExpiresAt  time.Time // zero if the secret doesn't expire
 	Scopes     []string  // scopes granted (OAuth): nil when not known, empty when none (brokerlocal.ScopesOf)
 	ClientID   string    // slot "app": the OAuth client id (not secret)
+	Variant    string    // a sign-in: the manifest's OAuth variant it ran, which a renewal keeps; "" when not recorded
 	Local      bool      // set by the local operator on the broker host, not over the tunnel
 	// Servers are the origins a pasted token or an app's secret was entered for (brokerlocal.ConnectionRecord.Servers).
 	Servers    []string
@@ -49,7 +50,7 @@ type Credential struct {
 // Meta returns the credential's metadata without the secret.
 func (c Credential) Meta() CredentialMeta {
 	return CredentialMeta{Connection: c.Connection, Slot: c.Slot, Kind: c.Kind, Version: c.Version,
-		ExpiresAt: c.ExpiresAt, Scopes: slices.Clone(c.Scopes), ClientID: c.ClientID, Local: c.Local,
+		ExpiresAt: c.ExpiresAt, Scopes: slices.Clone(c.Scopes), ClientID: c.ClientID, Variant: c.Variant, Local: c.Local,
 		Servers: slices.Clone(c.Servers), Generation: c.Generation, Fingerprint: c.Fingerprint, Revision: c.Revision}
 }
 
@@ -70,6 +71,7 @@ type CredentialMeta struct {
 	ExpiresAt  time.Time
 	Scopes     []string
 	ClientID   string
+	Variant    string
 	StoredAt   time.Time
 	Local      bool // set on the broker host (06 OAuth apps: a host-set app is not replaceable over the tunnel)
 	Servers    []string
@@ -103,11 +105,12 @@ type credRow struct {
 	Servers  []string `cbor:"servers,omitempty"`
 	Gen      uint64   `cbor:"gen,omitempty"` // only in a pool's store
 	Rev      int64    `cbor:"rev,omitempty"`
+	Variant  string   `cbor:"variant,omitempty"`
 }
 
 func (r credRow) meta() CredentialMeta {
 	m := CredentialMeta{Connection: r.Con, Slot: r.Slot, Kind: r.Kind, Version: r.Version,
-		Scopes: brokerlocal.ScopesOf(r.Scopes, r.NoScopes), ClientID: r.ClientID, StoredAt: time.UnixMilli(r.At).UTC(), Local: r.Local,
+		Scopes: brokerlocal.ScopesOf(r.Scopes, r.NoScopes), ClientID: r.ClientID, Variant: r.Variant, StoredAt: time.UnixMilli(r.At).UTC(), Local: r.Local,
 		Servers: slices.Clone(r.Servers), Generation: r.Gen, Fingerprint: sha256.Sum256(r.CT), Revision: r.Rev}
 	if r.Exp != 0 {
 		m.ExpiresAt = time.Unix(r.Exp, 0).UTC()
@@ -125,6 +128,7 @@ type sealedPayload struct {
 	ClientID string   `cbor:"client_id"`
 	Servers  []string `cbor:"servers,omitempty"`
 	Gen      uint64   `cbor:"gen,omitempty"`
+	Variant  string   `cbor:"variant,omitempty"`
 }
 
 // SealedCredential is a credential version encrypted for the store, ready for Tx.PutCredential.
@@ -177,7 +181,7 @@ func (s *Store) Seal(ctx context.Context, c Credential, version uint32) (*Sealed
 		exp = c.ExpiresAt.Unix()
 	}
 	pt, err := dcbor.Marshal(sealedPayload{Secret: c.SecretUnsent(), Exp: exp, Scopes: c.Scopes, NoScopes: brokerlocal.NoScopes(c.Scopes),
-		ClientID: c.ClientID, Servers: c.Servers, Gen: c.Generation})
+		ClientID: c.ClientID, Servers: c.Servers, Gen: c.Generation, Variant: c.Variant})
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +196,8 @@ func (s *Store) Seal(ctx context.Context, c Credential, version uint32) (*Sealed
 	}
 	row := credRow{V: 1, Con: c.Connection, Slot: c.Slot, Kind: c.Kind, Version: version, KRef: kref,
 		WDEK: sealed.Wrapped.Ciphertext, CT: sealed.Ciphertext, Scopes: slices.Clone(c.Scopes), NoScopes: brokerlocal.NoScopes(c.Scopes),
-		ClientID: c.ClientID, Exp: exp, At: s.now().UnixMilli(), Local: c.Local, Servers: slices.Clone(c.Servers), Gen: c.Generation}
+		ClientID: c.ClientID, Exp: exp, At: s.now().UnixMilli(), Local: c.Local, Servers: slices.Clone(c.Servers), Gen: c.Generation,
+		Variant: c.Variant}
 	return &SealedCredential{row: row}, nil
 }
 
@@ -388,7 +393,7 @@ func (s *Store) open(ctx context.Context, r credRow) (Credential, error) {
 		return Credential{}, fmt.Errorf("%w: credential payload", ErrCorrupt)
 	}
 	c := Credential{Connection: r.Con, Slot: r.Slot, Kind: r.Kind, Version: r.Version, Secret: NewSecret(p.Secret),
-		Scopes: brokerlocal.ScopesOf(p.Scopes, p.NoScopes), ClientID: p.ClientID, Local: r.Local, Servers: p.Servers, Generation: p.Gen,
+		Scopes: brokerlocal.ScopesOf(p.Scopes, p.NoScopes), ClientID: p.ClientID, Variant: p.Variant, Local: r.Local, Servers: p.Servers, Generation: p.Gen,
 		Fingerprint: sha256.Sum256(r.CT), Revision: r.Rev}
 	if len(p.Servers) == 0 {
 		c.Servers = slices.Clone(r.Servers) // RecordServers

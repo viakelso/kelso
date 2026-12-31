@@ -603,6 +603,57 @@ test("a service with several kinds of sign-in: the wizard asks which, and the si
   expect(log.find((e) => e.path.endsWith("/oauth") && e.method === "POST")?.requestBody).toContain('"variant":"oauth_user_read"');
 });
 
+test("signing in again keeps the kind the connection has, and another kind is a choice the page names", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/connections");
+  await page.evaluate(async (id) => {
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", connector: "linear", access: "read", app_client_id: "lin.mock", credentials: [{ slot: "default", kind: "oauth2", variant: "oauth_app_read" }] }) });
+  }, github);
+  await go(page, `/connections/${github}`);
+  await page.getByRole("button", { name: "Replace credential" }).click();
+  const readOnly = page.getByRole("radio", { name: /read only/ });
+  await expect(readOnly).toBeChecked();
+  await expect(page.getByTestId("oauth-wizard").locator("label", { has: readOnly })).toContainText("In use now");
+  await step(page, 3);
+  await page.getByRole("button", { name: "Sign in again" }).click();
+  await confirmStepUp(page, "Connect an account with OAuth");
+  const asks = page.getByTestId("sign-in-asks");
+  await expect(asks).toContainText("read only, the one this connection has now.");
+  await expect(asks).toContainText("kelso lets this connection only read, until its broker's operator allows more.");
+
+  await page.getByRole("radio", { name: "Sign in with your own Linear OAuth application", exact: true }).check({ force: true });
+  await step(page, 3);
+  await page.getByRole("button", { name: "Sign in again" }).click();
+  await confirmStepUp(page, "Connect an account with OAuth");
+  await expect(asks).toContainText("this changes the kind; until now it is");
+  const { log } = await mockLog();
+  const asked = log.filter((e) => e.path.endsWith("/oauth") && e.method === "POST").map((e) => (JSON.parse(e.requestBody ?? "{}") as { variant?: string }).variant);
+  expect(asked).toEqual(["oauth_app_read", "oauth_app"]);
+});
+
+test("when the kind of the present sign-in isn't known, signing in again waits for a choice", async ({ signedIn: page, mockLog }) => {
+  const inbox = "con_gmailgmailgmailgmailgmail";
+  await go(page, "/connections");
+  await page.evaluate(async (id) => {
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", status: "active", account_label: "alex", app_client_id: "goog.mock", credentials: [{ slot: "default", kind: "oauth2" }] }) });
+  }, inbox);
+  await go(page, `/connections/${inbox}`);
+  const card = page.getByTestId("connection-refresh");
+  await card.getByRole("button", { name: "Update with passkey" }).click();
+  await confirmStepUp(page, "Update a connection to its connector's defaults");
+  await card.getByRole("button", { name: "Sign in again" }).click();
+  await expect(page.getByTestId("kind-unknown")).toContainText("Choose the one to sign in with");
+  const wizard = page.getByTestId("oauth-wizard");
+  for (const r of await wizard.getByRole("radio").all()) await expect(r).not.toBeChecked();
+  await step(page, 3);
+  const start = page.getByTestId("wizard-test").getByRole("button", { name: /^(Sign in again|Test the sign-in)$/ });
+  await expect(start).toBeDisabled();
+  await axe(page, "setup wizard, unknown kind");
+  await wizard.getByRole("radio").nth(1).check({ force: true });
+  await expect(start).toBeEnabled();
+  const { log } = await mockLog();
+  expect(log.filter((e) => e.path.endsWith("/oauth") && e.method === "POST")).toEqual([]);
+});
+
 test("rename a connection with a passkey; the old label stays reserved", async ({ signedIn: page, mockLog }) => {
   await go(page, "/connections/work-github");
   const field = page.getByLabel("Label", { exact: true });
