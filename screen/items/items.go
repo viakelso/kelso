@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"viakelso.com/kelso/screen/internal/literal"
 )
 
 // Version is the item classifier version, part of the screening block's pipeline string.
@@ -409,4 +411,6 @@ const (
 
 // SignInPrompt reports whether text asks its reader to sign in through a button or link of the mail. With a URL in
 // the item, it marks the item's link as a sign-in link (Mail.HasSignInLink).
-func SignInPrompt(text string) bool { return signInPrompt.MatchString(text) }
+func SignInPrompt(text string) bool { return signInPrompts.Match(text)[0] }
+
+var signInPrompts = literal.NewPatterns(signInPrompt)

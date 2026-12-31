@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"viakelso.com/kelso/screen"
+	"viakelso.com/kelso/screen/internal/literal"
 )
 
 // OTPWindow is how many characters may separate a code from a strong keyword (10 Detectors: "within ~40
@@ -88,9 +89,25 @@ var lowerKeywords = func() []keyword {
 	return out
 }()
 
+// keywordSet are the texts of lowerKeywords.
+var keywordSet = func() *literal.Set {
+	var lits []string
+	for _, k := range lowerKeywords {
+		lits = append(lits, k.text)
+	}
+	return literal.NewSet(lits)
+}()
+
 // lowerSameLen lower-cases s rune by rune, keeping a rune as it is when its lower case has another byte length, so
 // offsets into the result are offsets into s.
 func lowerSameLen(s string) string {
+	i := 0
+	for i < len(s) && s[i] < utf8.RuneSelf {
+		i++
+	}
+	if i == len(s) {
+		return strings.ToLower(s) // of the same length for ASCII, and s itself when there is nothing to change
+	}
 	var b strings.Builder
 	b.Grow(len(s))
 	for i := 0; i < len(s); {
@@ -300,10 +317,13 @@ func allLetters(s string) bool {
 // group is one alphanumeric run.
 type group struct{ s, e int }
 
-// groupsAt returns the runs starting at i joined by single ' ' or '-' separators (at most 8).
-func groupsAt(text string, i int) []group {
-	var gs []group
-	for len(gs) < 8 {
+// maxGroups is how many runs groupsAt returns at most.
+const maxGroups = 8
+
+// groupsAt returns the runs starting at i joined by single ' ' or '-' separators, in buf.
+func groupsAt(text string, i int, buf *[maxGroups]group) []group {
+	gs := buf[:0]
+	for len(gs) < maxGroups {
 		j := i
 		for j < len(text) && isWordByte(text[j]) {
 			j++
@@ -371,12 +391,13 @@ func dateLike(text string, gs []group) bool {
 // decimal, path, URL, address or amount.
 func candidates(text string) []candidate {
 	var out []candidate
+	var buf [maxGroups]group
 	for i := 0; i < len(text); {
 		if !isWordByte(text[i]) {
 			i++
 			continue
 		}
-		gs := groupsAt(text, i)
+		gs := groupsAt(text, i, &buf)
 		next := gs[0].e
 		// leading digit groups ("4829 1302") must be taken whole, so a phone number is never cut into a code
 		k := 0
@@ -436,16 +457,11 @@ func standalone(text string, s, e int) bool {
 // keywordSpans returns the strong keyword occurrences that stand as words, sorted by start and not overlapping
 // (the longest keyword wins at a position).
 func keywordSpans(text string) [][2]int {
-	lower := lowerSameLen(text)
 	var all [][2]int
-	for _, k := range lowerKeywords {
-		for i := 0; ; {
-			j := strings.Index(lower[i:], k.text)
-			if j < 0 {
-				break
-			}
-			s, e := i+j, i+j+len(k.text)
-			i = s + 1
+	for i, at := range keywordSet.All(lowerSameLen(text)) {
+		k := lowerKeywords[i]
+		for _, s := range at {
+			e := s + len(k.text)
 			if !k.cjk {
 				if s > 0 {
 					r, _ := utf8.DecodeLastRuneInString(text[:s])
@@ -574,6 +590,9 @@ func lineOTPs(text string, kws [][2]int, ns []int32, found []Span) []Span {
 	lines := textLines(text)
 	for k := 0; k < len(lines); k++ {
 		s, e := lines[k][0], lines[k][1]
+		if e-s > maxCodeLine {
+			continue
+		}
 		code, column := text[s:e], false
 		if e-s == 1 && isWordByte(text[s]) {
 			// one character per line: a code laid out in table cells ("4\n\n8\n\n2\n\n9")
@@ -607,6 +626,10 @@ func lineOTPs(text string, kws [][2]int, ns []int32, found []Span) []Span {
 	}
 	return out
 }
+
+// maxCodeLine is the length of the longest line spacedGroups matches (spacedChars' are shorter, and any other line counts
+// up to 24 characters only).
+const maxCodeLine = 4*6 + 3
 
 // spacedGroups is a line of letter or digit groups spaced apart, a code when it has no lower-case letter.
 var spacedGroups = regexp.MustCompile(`^[A-Za-z0-9]{2,6}(?: [A-Za-z0-9]{2,6}){1,3}$`)
@@ -737,18 +760,14 @@ var contextWords = []string{
 	"connexion", "connecter", "vérifi", "mot de passe",
 }
 
+var contextSet = literal.NewSet(contextWords)
+
 // contextSpans returns the context word occurrences of text that start a word.
 func contextSpans(text string) [][2]int {
-	lower := lowerSameLen(text)
 	var out [][2]int
-	for _, w := range contextWords {
-		for i := 0; ; {
-			j := strings.Index(lower[i:], w)
-			if j < 0 {
-				break
-			}
-			s := i + j
-			i = s + 1
+	for i, at := range contextSet.All(lowerSameLen(text)) {
+		w := contextWords[i]
+		for _, s := range at {
 			if s > 0 {
 				r, _ := utf8.DecodeLastRuneInString(text[:s])
 				if unicode.IsLetter(r) || unicode.IsDigit(r) {

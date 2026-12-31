@@ -6,9 +6,30 @@ import (
 	"strings"
 
 	"viakelso.com/kelso/screen"
+	"viakelso.com/kelso/screen/internal/literal"
 )
 
-var urlRE = regexp.MustCompile(`(?i)\bhttps?://[^\s<>"'\x60]+`)
+// urlEnd are the bytes that end a URL: white space, quotes and angle brackets.
+var urlEnd = [256]bool{'\t': true, '\n': true, '\f': true, '\r': true, ' ': true, '<': true, '>': true, '"': true,
+	'\'': true, '`': true}
+
+// urlStart returns where the http or https before the "://" at colon begins, in any case and at the beginning of a word,
+// or -1 when there is none from the offset from on.
+func urlStart(text string, from, colon int) int {
+	for n := len("http"); n <= len("httpſ"); n++ { // U+017F is an s in another case
+		s := colon - n
+		if s < from {
+			break
+		}
+		if h := text[s:colon]; strings.EqualFold(h, "http") || strings.EqualFold(h, "https") {
+			if s > 0 && (isWordByte(text[s-1]) || text[s-1] == '_') {
+				return -1
+			}
+			return s
+		}
+	}
+	return -1
+}
 
 // authPathWords mark a URL as an auth link when it also carries a long high-entropy parameter.
 var authPathWords = []string{"reset", "verify", "verif", "confirm", "magic", "login", "log-in", "log_in", "signin",
@@ -23,18 +44,30 @@ const (
 
 // urls returns the URL spans of text with trailing punctuation trimmed.
 func urls(text string) [][2]int {
-	if !strings.Contains(text, "://") {
-		return nil
-	}
 	var out [][2]int
-	for _, m := range urlRE.FindAllStringIndex(text, -1) {
-		e := m[1]
-		for e > m[0] && strings.ContainsRune(".,;:!?)]}>*'\"", rune(text[e-1])) {
+	for pos := 0; ; {
+		i := strings.Index(text[pos:], "://")
+		if i < 0 {
+			return out
+		}
+		colon := pos + i
+		s := urlStart(text, pos, colon)
+		pos = colon + 3
+		if s < 0 {
+			continue
+		}
+		for pos < len(text) && !urlEnd[text[pos]] {
+			pos++
+		}
+		if pos == colon+3 {
+			continue
+		}
+		e := pos
+		for e > s && strings.ContainsRune(".,;:!?)]}>*'\"", rune(text[e-1])) {
 			e--
 		}
-		out = append(out, [2]int{m[0], e})
+		out = append(out, [2]int{s, e})
 	}
-	return out
 }
 
 // URLs returns the spans of the http(s) URLs of text, trailing punctuation left out, as the link detectors see them.
@@ -314,6 +347,17 @@ var signInLabels = regexp.MustCompile(`(?i)magic[- ]?link|(?:sign|log)[- ]?in (?
 	`cancel\s+(?:the |this )?(?:verification|forwarding)\b|` +
 	`подтверд\S*\s+(?:запрос|адрес\S* электронн|пересылк)|отмен\S*\s+(?:подтверждени|пересылк|проверк)`)
 
+// labelWords are words one of which stands in every match of signInLabels, signInRightBefore and signInToName, as
+// literal.Fold writes them. Most links have none before them, and then none of the three patterns runs.
+var labelWords = func() *literal.Set {
+	words := []string{"sign", "log", "magi", "verify", "confirm", "cancel", "войти", "вход", "ссылк", "подтверд", "отмен",
+		"anmeld", "inicia", "enlace", "connecte", "connexion", "lien"}
+	for i, w := range words {
+		words[i] = literal.Fold(w)
+	}
+	return literal.NewSet(words)
+}()
+
 // labelBefore bounds how far before a URL its label may start.
 const labelBefore = 120
 
@@ -326,6 +370,9 @@ func signInLabel(before string) bool {
 	t := strings.TrimRight(before, " \t")
 	if i := strings.LastIndexByte(strings.TrimRight(t, "\r\n"), '\n'); i >= 0 {
 		t = t[i+1:]
+	}
+	if !labelWords.Contains(literal.Fold(t)) {
+		return false
 	}
 	return signInLabels.MatchString(t) || signInRightBefore.MatchString(t) || signInToName.MatchString(t)
 }

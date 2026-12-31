@@ -276,8 +276,8 @@ func TestVendorMCPLargeListing(t *testing.T) {
 	ag, _ := cli.newAgent("mcp-big-agent", "--connections", "github", "--ttl", "1h", "--resource", "api",
 		"--scope", "ops:read catalog:read")
 
-	// Screening a listing of some 2.5 MB takes about 3 s on an idle machine; make check oversubscribes the CPU on
-	// purpose, so the listing gets a hang detector sized for that, not the browser's 30 s.
+	// Screening a listing of some 2.5 MB takes a good part of a second on an idle machine; make check oversubscribes the
+	// CPU on purpose, so the listing gets a hang detector sized for that, not the browser's 30 s.
 	hc := *b.hc
 	hc.Timeout = 5 * time.Minute
 	b.hc = &hc
