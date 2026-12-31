@@ -8,7 +8,7 @@ const ConnectorBrowser = "browser"
 const OpBrowserOpenName = "kelso.browser.open@1"
 
 // OpBrowserOpen is that operation. It is explicit and high-risk: whoever opens a profile may do everything its signed-in
-// accounts can do, so a category's allow never opens one.
+// accounts can do, so an allowed category never opens one. Only everything being allowed does.
 func OpBrowserOpen() OpRef {
 	return OpRef{ID: "kelso.browser.open", Version: 1, Kind: "write", Risk: 4, Effects: []string{"security"}, Wire: "multi", Explicit: true}
 }

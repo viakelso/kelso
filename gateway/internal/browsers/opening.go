@@ -43,7 +43,7 @@ type Profile struct {
 
 var hostRe = regexp.MustCompile(`^(\*\.)?[a-z0-9]([a-z0-9-]{0,62})(\.[a-z0-9]([a-z0-9-]{0,62}))+(:[1-9][0-9]{0,4})?$`)
 
-// CreateProfile makes a profile, and writes into the policy that opening it asks. Only a person can.
+// CreateProfile makes a profile. Whether opening it asks follows the permission settings. Only a person can make one.
 func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profile) (core.ConnectionID, error) {
 	if err := s.here(p); err != nil {
 		return "", err

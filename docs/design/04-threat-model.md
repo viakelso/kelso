@@ -364,6 +364,7 @@ hold high-value credentials should run tier-2 servers on a separate broker group
 Planned ([38](38-browser-sessions.md), [ADR-0062](../adr/0062-browser-sessions.md)). An agent that may open a browser
 profile can do everything the accounts signed in there can do, and the rules for single operations don't apply. kelso
 decides who opens it, for how long, and ends it. A page can steer the agent, and kelso doesn't see the page.
+With "Full access" nobody is asked before an agent opens one ([38](38-browser-sessions.md#settings)).
 
 - **A compromised gateway can** open every profile that the broker's ceiling allows, and use the addresses of running
   sessions, which pass through it. It can't get the provider's key.
