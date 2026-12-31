@@ -18,17 +18,22 @@ import (
 const (
 	// NumberTTL is how long a number is good.
 	NumberTTL = 10 * time.Minute
+	// LetInTTL is how long an entry that came in time waits for its grant, which the gateway sends right after it. It is its
+	// own, so that one that came at the end of NumberTTL can still be stored.
+	LetInTTL = 2 * time.Minute
 	// numbersPerSlot leaves room for a few pages open at once. The oldest goes first.
 	numbersPerSlot = 4
 	numbersInAll   = 1024
 )
 
-// entryNumber is what an open number was given for.
+// entryNumber is what a number was given for, and the entry that came with it.
 type entryNumber struct {
 	con, slot string
 	was       int64 // CredentialMeta.Revision of the slot's credential then, 0 for none
 	expires   time.Time
 	order     uint64 // in which they were given: two can expire at the same moment
+	change    string // of the entry, "" while the number is open
+	entry     store.EntryID
 }
 
 // EntryNumber gives out a number for an entry that comes over the tunnel into a slot. It refuses where such an entry would be
@@ -64,7 +69,7 @@ func (s *State) EntryNumber(con, slot string) ([]byte, error) {
 	}
 	now := s.now()
 	maps.DeleteFunc(s.numbers, func(_ string, n entryNumber) bool { return !now.Before(n.expires) })
-	s.makeRoom(numbersPerSlot, func(n entryNumber) bool { return n.con == con && n.slot == slot })
+	s.makeRoom(numbersPerSlot, func(n entryNumber) bool { return n.change == "" && n.con == con && n.slot == slot })
 	s.makeRoom(numbersInAll, func(entryNumber) bool { return true })
 	number := make([]byte, hpke.NumberSize)
 	_, _ = rand.Read(number)
@@ -92,16 +97,28 @@ func (s *State) makeRoom(limit int, match func(entryNumber) bool) {
 	}
 }
 
-// numbered says how an entry with a number stands, nil for one without. Callers hold s.mu.
-func (s *State) numbered(con, slot string, number []byte) *store.Numbered {
+// numbered says how an entry that comes with a number as a change stands, nil for one without. Callers hold s.mu.
+func (s *State) numbered(con, slot string, number []byte, change string, id store.EntryID) *store.Numbered {
 	if len(number) == 0 {
 		return nil
 	}
 	n, ok := s.numbers[string(number)]
-	return &store.Numbered{Open: ok && n.con == con && n.slot == slot && s.now().Before(n.expires), Was: n.was}
+	ok = ok && n.con == con && n.slot == slot && s.now().Before(n.expires)
+	return &store.Numbered{Open: ok && n.change == "", Was: n.was, LetIn: ok && n.change == change && n.entry == id}
 }
 
-// endNumbers ends the open numbers of a connection's slot, or of all its slots for "". Callers hold s.mu.
+// letIn ends an open number with the entry that came with it. Callers hold s.mu.
+func (s *State) letIn(number []byte, change string, id store.EntryID) {
+	if n, ok := s.numbers[string(number)]; ok && n.change == "" {
+		n.change, n.entry, n.expires = change, id, s.now().Add(LetInTTL)
+		s.numbers[string(number)] = n
+	}
+}
+
+// endNumbers ends the open numbers of a connection's slot, or of all its slots for "". An entry that was let in is older than
+// what ends them, and the store knows that. Callers hold s.mu.
 func (s *State) endNumbers(con, slot string) {
-	maps.DeleteFunc(s.numbers, func(_ string, n entryNumber) bool { return n.con == con && (slot == "" || n.slot == slot) })
+	maps.DeleteFunc(s.numbers, func(_ string, n entryNumber) bool {
+		return n.change == "" && n.con == con && (slot == "" || n.slot == slot)
+	})
 }

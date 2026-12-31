@@ -215,7 +215,7 @@ type State struct {
 
 	mu      sync.Mutex // serialises changes (but no network call) and guards the fields below
 	pending map[string]pendingCredential
-	numbers map[string]entryNumber // the open ones (numbers.go)
+	numbers map[string]entryNumber // the open ones, and those of entries that wait for their grant (numbers.go)
 	// numbersGiven counts them all.
 	numbersGiven uint64
 	outcomes     []*brokerv1.ChangeOutcome

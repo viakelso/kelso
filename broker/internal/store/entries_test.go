@@ -42,7 +42,7 @@ func TestOldEntriesGo(t *testing.T) {
 		_, err := s.TakeEntry(con1, "default", "chg_"+name, store.NewEntryID([]byte(name)), by)
 		return err
 	}
-	given, used := &store.Numbered{Open: true}, &store.Numbered{}
+	given, used := &store.Numbered{Open: true}, &store.Numbered{LetIn: true}
 	for name, by := range map[string]*store.Numbered{"plain": nil, "numbered": given} {
 		if err := take(name, by); err != nil {
 			t.Fatal(err)

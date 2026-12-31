@@ -3,6 +3,9 @@ package state_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -12,6 +15,7 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/hpke"
+	"viakelso.com/kelso/pkg/keywrap/localfile"
 )
 
 // numberedEntry is a credential sealed with a number of the broker.
@@ -49,9 +53,14 @@ func (e *env) entry(secret string) numberedEntry {
 
 func (e *env) sendEntry(id string, n numberedEntry) (*brokerv1.CredentialResult, error) {
 	e.t.Helper()
+	e.offer(id, n)
+	return e.grant(id, n.slot)
+}
+
+func (e *env) offer(id string, n numberedEntry) {
+	e.t.Helper()
 	_ = e.st.Apply(context.Background(), &brokerv1.ChangeProposal{ChangeId: id, Kind: state.KindCredential, ConnectionId: conA,
 		Slot: n.slot, Sealed: n.sealed, Number: n.number}) // a refusal is the grant's answer too
-	return e.grant(id, n.slot)
 }
 
 func (e *env) refused(when string, err error, code, still string) {
@@ -62,6 +71,27 @@ func (e *env) refused(when string, err error, code, still string) {
 	if got := e.secretIn("default"); got != still {
 		e.t.Errorf("%s: the slot holds %q, want %q", when, got, still)
 	}
+}
+
+// restore puts a copy of the store's file in its place.
+func (e *env) restore(copied []byte) {
+	e.t.Helper()
+	path := e.store.Path()
+	if err := e.store.Close(); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, copied, 0o600); err != nil {
+		e.t.Fatal(err)
+	}
+	kr, err := localfile.New(filepath.Join(filepath.Dir(path), "keyring"))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if e.store, err = store.Open(context.Background(), store.Options{Path: path, KeyWrapper: kr, Workspace: workspace,
+		BrokerGroup: group, Now: e.clock.Now}); err != nil {
+		e.t.Fatal(err)
+	}
+	e.t.Cleanup(func() { _ = e.store.Close() })
 }
 
 func (e *env) restart() *env {
@@ -201,6 +231,84 @@ func TestNoNumberWhereNoEntryGoes(t *testing.T) {
 	if _, err := p.st.EntryNumber(conA, "default"); state.Code(err) != grant.RefusalLocalOnly {
 		t.Errorf("a pool: %v, want %s", err, grant.RefusalLocalOnly)
 	}
+}
+
+// That an entry came isn't that it was stored. One that waits for its grant, or whose check failed, can be stored only while the
+// broker itself remembers that it came in time: a row of it in the store says so after any time, and in any copy.
+func TestEntryThatWasNeverStoredEnds(t *testing.T) {
+	for name, x := range map[string]struct {
+		later func(e *env, copied []byte) *env
+		still string
+	}{
+		"restart": {func(e *env, _ []byte) *env { return e.restart() }, tokenC},
+		"time":    {func(e *env, _ []byte) *env { e.clock.Advance(state.NumberTTL); return e }, tokenC},
+		"restore": {func(e *env, copied []byte) *env { e.restore(copied); return e.restart() }, tokenC},
+	} {
+		for _, failed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, failed %t", name, failed), func(t *testing.T) {
+				e := newEnv(t)
+				consentEnv(t, e, false)
+				e.paste(tokenC)
+				id, entry := changeID(), e.entry("token-late")
+				e.offer(id, entry)
+				if failed {
+					if _, err := e.grant(id, "default"); grant.RefusalCode(err) != grant.RefusalAccountProbeFailed {
+						t.Fatalf("%v, want a failed check", err)
+					}
+				}
+				e.prober.set("token-late", "1001")
+				copied, err := os.ReadFile(e.store.Path())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if name == "restore" { // stored after the copy was made
+					if failed {
+						e.offer(id, entry)
+					}
+					if _, err := e.grant(id, "default"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				e = x.later(e, copied)
+				e.t = t
+				_, err = e.sendEntry(id, entry)
+				e.refused(name, err, grant.RefusalEntryEnded, x.still)
+			})
+		}
+	}
+}
+
+// An entry that came at the last moment still has the time that its grant takes, and no more.
+func TestLetInAtTheLastMoment(t *testing.T) {
+	for wait, want := range map[time.Duration]string{state.LetInTTL - time.Second: "", state.LetInTTL: grant.RefusalEntryEnded} {
+		e := newEnv(t)
+		consentEnv(t, e, false)
+		id, entry := changeID(), e.entry(tokenA)
+		e.clock.Advance(state.NumberTTL - time.Second)
+		e.offer(id, entry)
+		for range 5 { // of other pages
+			e.number(conA, "default")
+		}
+		e.clock.Advance(wait)
+		if _, err := e.grant(id, "default"); grant.RefusalCode(err) != want {
+			t.Errorf("%s after it came: %v, want %q", wait, err, want)
+		}
+	}
+}
+
+// A withdrawal ends what is still being typed. An entry that came before it is stored, as the act from before it.
+func TestWithdrawalWhileAnEntryWaits(t *testing.T) {
+	e := newEnv(t)
+	consentEnv(t, e, false)
+	id, entry := changeID(), e.entry(tokenA)
+	e.offer(id, entry)
+	if _, err := e.st.WithdrawConsent(context.Background(), conA, "default", store.Workspace, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.grant(id, "default"); err != nil {
+		t.Fatal(err)
+	}
+	e.mayUse(e.store, "withdrawn while it waited", map[string]bool{grant.ConsumerPrograms: false})
 }
 
 // The gateway stores the credential, loses the answer to a restart of the broker and repeats the change: that is the one act it

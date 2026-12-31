@@ -1675,7 +1675,8 @@ entered again is a new entry.
 - **The same bytes under another change** are refused with `entry_used`, and the person enters the credential again. This
   holds also when the first change failed.
 - **The same change again,** after a lost answer or a restart, is the one act it was. If its credential is stored, the
-  answer is that, and nothing is stored a second time, also when both run at once. If it isn't yet, the change goes on.
+  answer is that, and nothing is stored a second time, also when both run at once. If it isn't yet, the change goes on,
+  one with a number only while it waits for its grant.
 - **The newer one wins.** An entry is refused too once the slot doesn't hold the same credential as when it came, or a
   newer entry has come for it, whether that one was stored or not. Deleting the credential on the host ends the entries
   that aren't stored yet. The person can always enter the credential again.
@@ -1685,7 +1686,9 @@ entered again is a new entry.
   one (`EntryNumberRequest`), and the client binds it into the seal. It is random, so nobody can seal ahead for a later
   one. The broker keeps the open ones in memory only. One is good for one entry in one slot, for ten minutes at most, and
   ends earlier with a withdrawal on the connection, another credential in the slot, a deletion on the host or a restart.
-  An entry whose number has ended is refused with `entry_ended`, and the person enters the credential again. The broker
+  An entry whose number has ended is refused with `entry_ended`, and the person enters the credential again. An entry that
+  came in time waits two minutes for its grant, and that too is in memory only. So after a restart, or in a restored store,
+  an entry that came and was never stored is refused, and only a stored one is still answered as the act it was. The broker
   gives no number where it would refuse the entry anyway, and limits how many are open per slot and in all.
 - **The digest of an entry with a number goes after 24 hours,** or when the slot has got many newer ones. The number
   refuses the entry from then on, also as the same change.
