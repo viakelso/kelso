@@ -383,7 +383,7 @@ published with regexes so GitHub/GitLab secret scanning and pre-commit scanners 
 Delegation is how a user hands work to devices and agents. Rules:
 
 1. **Intersection only.** A child's effective rights are its own rights intersected with every ancestor's: scopes,
-   connection allow-list, op globs, access level, expiry, IP allow-list. Asking for more is refused at mint time.
+   connection allow-list, what may be done on each connection, op globs, access level, expiry, IP allow-list. Asking for more is refused at mint time.
    The same intersection is computed again at use time (because an ancestor may have been narrowed since). The root
    user counts as an ancestor: a family's scopes never exceed what the user's workspace roles allow (the web
    session's scopes, plus `http:raw`, `graphql:raw` and `approvals:wait` for a user who may use connections). The
@@ -417,6 +417,31 @@ words for both: a limited token doesn't learn which others exist. A shared conne
 names that Devices shows. Without a list the login reaches every connection the
 user can use, now and later; an empty list is refused, as it can't mean that. A login whose list lost all its entries in
 the update that changed names to ids reaches nothing, and Devices says so. `token.family_created` records the ids.
+
+**What a login may do on one of its connections.** `may`, beside `connections`, names for some of them the only
+[categories](30-agent-permissions.md#categories) of actions that may be done there:
+`{"connections":["slack-a","slack-b"],"may":{"slack-a":["read"]}}` is a login that reads on one account and does on the
+other what its person may.
+
+- It only takes away. The policy's decision comes first, and then every category of the call has to be in `may`,
+  those of the operations it [covers](07-policy-model.md#covered-ops) too. No permission, rule or approval opens what it
+  leaves out: the refusal is final, `policy_denied` with the rule `hard.constraints_may` and `decided_by` `authorization`,
+  and nobody is asked.
+- It holds on every way to the service: operations, raw requests by the class kelso gives them (an unknown one that isn't a
+  read counts as every kind of change), a service's own tools, watches, downloads and what an answer shows. Opening a browser needs
+  all four categories. Withheld content counts as read, whatever its risk.
+- Along the chain it is intersected like the rest. Where parent and child have nothing in common, nothing may be done on
+  that connection. It is checked again when an approved request runs, so one that waited while its login was tightened isn't
+  sent. Who may only read on a connection confirms no change there for others.
+- The lists of operations and of a service's own tools leave out what the login can't use on a connection. A call without
+  an account doesn't avoid the narrower one: `may` takes no part in choosing the account.
+- `read` has to be among the categories today: most changes find their target with a read of the caller's own. `may`
+  without a list, or for a connection outside it, is refused.
+
+It is stored in the connection's entry of the list, `{"id":"con_…","may":["read"]}`, and an entry without a limit stays the
+plain id. A gateway that doesn't know the form can't read the entry and refuses the login (`invalid_grant`); it never works
+without its limit. That can happen while several instances are being updated. The Go SDK and the CLI keep the refresh token then, and it
+works again at an updated instance.
 
 A single exchange could ask for `kelso_session=new` instead (allowed because the subject is a device; see Work
 sessions), but the session would then be created by that one new family, outside the lineage of the agent's second
@@ -461,10 +486,10 @@ and joining its work session lineage ([24](24-agent-interface.md#soft-and-hard-l
 **An agent's own login.** A user gives an agent [an access of its own](#an-agents-own-access) from the web admin
 ([22](22-user-interfaces.md#screens), Connect a CLI or agent) or with `kelso agent token`. The page or the CLI generates the agent's
 P-256 key, registers the agent with `POST /v1/agents {name, jkt}`, and asks
-`POST /v1/agents/{agent}/login {ttl, until_ended, connections, ops, scopes, resources}` with a step-up over that request. Only who
+`POST /v1/agents/{agent}/login {ttl, until_ended, connections, may, ops, scopes, resources}` with a step-up over that request. Only who
 registered the agent can ask, and gives it no more than they hold: the CLI's own sign-in suffices, `kelso login --admin` isn't needed.
 From then on the agent's `parent` is the user, also when a CLI registered it. What the CLI's user confirms, perhaps on a phone away
-from the machine, names the agent, the machine whose sign-in asks, the connections and the end. The
+from the machine, names the agent, the machine whose sign-in asks, the connections, what it may do on one that is limited, and the end. The
 gateway mints, for that agent only, a refreshable family for `/v1` (a new work session) and a child family for `/mcp`,
 both bound to the agent's key, rooted at the user (chain user → agent), at the standard level, with the scopes asked
 for (default `ops:read ops:write catalog:read approvals:wait`) within the user's roles and never an `admin:*` or
@@ -475,7 +500,7 @@ it must leave the browser in that file: the same trust as `kelso agent token` wr
 `kelso agent import` warns when the file's mode lets other users of the host read it.
 
 **Signed-in devices.** `GET /v1/me/devices` lists the user's devices and agents that hold a live family, with the
-union of their families' scopes and connections, the highest level, the latest end, and the time and address of the
+union of their families' scopes, connections and what they may do on them, the highest level, the latest end, and the time and address of the
 last sign-in or refresh (written at most once a minute per principal). `POST /v1/me/devices/{id}/revoke` revokes
 every family the device or agent holds with their subtrees; a device's agents are removed with it. Both answer a web
 session or the user's top level (`kelso login --admin`), never an ordinary device or agent token: the list shows

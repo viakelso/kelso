@@ -59,14 +59,25 @@ func (s signerSource) GrantSigner(context.Context, core.WorkspaceID, core.Princi
 }
 
 // staticConns is a fixed connection list.
-type staticConns struct{ list []catalog.Connection }
+type staticConns struct {
+	list []catalog.Connection
+	more *[]catalog.Connection // those a test adds beside the first (world.secondConnection)
+}
 
 func (c staticConns) List(context.Context, core.WorkspaceID) ([]catalog.Connection, error) {
-	return append([]catalog.Connection(nil), c.list...), nil
+	return c.all(), nil
+}
+
+func (c staticConns) all() []catalog.Connection {
+	out := append([]catalog.Connection(nil), c.list...)
+	if c.more != nil {
+		out = append(out, *c.more...)
+	}
+	return out
 }
 
 func (c staticConns) Get(_ context.Context, _ core.WorkspaceID, x string) (catalog.Connection, error) {
-	for _, conn := range c.list {
+	for _, conn := range c.all() {
 		if string(conn.Ref.ID) == x || conn.Ref.Label == x {
 			return conn, nil
 		}
@@ -227,7 +238,7 @@ func newWorldReg(t *testing.T, connector string, conn func(*catalog.Connection),
 	if conn != nil {
 		conn(&w.conn)
 	}
-	conns := staticConns{list: []catalog.Connection{w.conn}}
+	conns := staticConns{list: []catalog.Connection{w.conn}, more: new([]catalog.Connection)}
 	w.conns, w.cat = conns, catalog.New(reg, conns, nil)
 	w.rt, err = opruntime.New(opruntime.Config{Registry: reg, Connections: conns, Router: w.repos,
 		Signer: signerSource{w.signer}, Approvals: w.approvals, Cursors: cursorKey{make([]byte, 32)},

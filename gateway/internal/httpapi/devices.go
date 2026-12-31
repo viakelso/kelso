@@ -44,6 +44,7 @@ func (s *Server) ListSignedInDevices(ctx context.Context, _ gen.ListSignedInDevi
 			if len(d.ConnectionLabels) > 0 {
 				g.ConnectionLabels = &d.ConnectionLabels
 			}
+			g.May = genMay(d.May)
 		}
 		if d.Families > 0 {
 			n := d.Families
@@ -59,6 +60,21 @@ func (s *Server) ListSignedInDevices(ctx context.Context, _ gen.ListSignedInDevi
 		out.Items = append(out.Items, g)
 	}
 	return gen.ListSignedInDevices200JSONResponse(out), nil
+}
+
+// genMay is what a login may do on its connections as the API shows it, nil for no limit.
+func genMay(may map[string][]string) *gen.ConnectionRights {
+	if len(may) == 0 {
+		return nil
+	}
+	out := make(gen.ConnectionRights, len(may))
+	for con, cats := range may {
+		out[con] = make([]gen.ActionCategory, 0, len(cats))
+		for _, c := range cats {
+			out[con] = append(out[con], gen.ActionCategory(c))
+		}
+	}
+	return &out
 }
 
 // RevokeSignedInDevice signs out a device or removes an agent (narrowing: the session suffices).
@@ -216,6 +232,7 @@ func (s *Server) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginR
 		c := l.Connections
 		out.Connections = &c
 	}
+	out.May = genMay(l.May)
 	return gen.CreateAgentLogin201JSONResponse(out), nil
 }
 
@@ -229,6 +246,15 @@ func agentLoginRequest(b gen.CreateAgentLoginJSONRequestBody) (core.AgentLoginRe
 	}
 	if b.Connections != nil {
 		lr.Connections = *b.Connections
+	}
+	if b.May != nil {
+		lr.May = make(map[string][]string, len(*b.May))
+		for con, cats := range *b.May {
+			lr.May[con] = []string{}
+			for _, c := range cats {
+				lr.May[con] = append(lr.May[con], string(c))
+			}
+		}
 	}
 	if b.Ops != nil {
 		lr.Ops = *b.Ops

@@ -21,6 +21,7 @@ type Subject struct {
 	Connection core.ConnectionID
 	Owner      core.UserID // connection owner (personal connections)
 	Op         string      // op@version
+	Needs      []string    // the action categories that its caller needs on the connection (core.LimitCategories)
 	Spec       core.ApproverSpec
 	Floor      bool // the floor set or raised the outcome: never self-approved
 	// App is the registered app the requester's chain acts through (ADR-0031), if any. When the requester's leaf
@@ -84,10 +85,13 @@ func ownClient(p core.Principal) (Decider, bool) {
 	return Decider{}, false
 }
 
-// reaches reports whether the decider's token constraints include the approval's connection and op (a decider
-// limited to other connections or ops neither sees nor decides it).
+// reaches reports whether the decider's token constraints include the approval's connection, what it does there and its
+// op (a decider limited to other connections or ops, or to reading there, neither sees nor decides it).
 func reaches(c core.Constraints, sub Subject) bool {
 	if len(c.Connections) > 0 && !slices.Contains(c.Connections, string(sub.Connection)) {
+		return false
+	}
+	if c.LeavesOut(sub.Connection, sub.Needs) != "" {
 		return false
 	}
 	if len(c.Ops) > 0 {

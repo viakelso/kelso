@@ -361,6 +361,13 @@ This will be the first public release. **There is no upgrade path from an instal
   was kept before and did nothing. The update turns the names in existing logins into ids and drops those that match no
   connection; it prints how many, and of which logins. One that loses all of them reaches nothing, and Devices says so:
   authorize it again.
+- **A login can be limited to reading on one connection and do more on another.** `may`, beside `connections`, names what may be
+  done there: `{"connections":["slack-a","slack-b"],"may":{"slack-a":["read"]}}`, in `kelso_constraints` and in
+  `POST /v1/agents/{agent}/login`. The values are `read`, `write`, `outward` and `high_risk`; `read` has to be among them. It
+  holds whatever the policy allows, for operations, raw requests and a service's own tools, and `GET /v1/me/devices` shows it. The
+  web admin and `kelso agent token` don't offer it yet. A login without `may` works as before.
+- The CLI and the Go SDK keep an agent's login for `/mcp` when the gateway refuses it for a while, for example while it is
+  being updated. Before, the agent needed a new login.
 - An app's consent page offers only connections the person can use: a shared one with members is left out for everybody
   else.
 - **A shared connection with members is hidden from everybody else**, their agents and apps too: it isn't listed, and by

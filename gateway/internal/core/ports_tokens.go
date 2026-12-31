@@ -471,8 +471,9 @@ type SignedInDevice struct {
 	LastAddress      string
 	Level            Level
 	Scopes           []string
-	Connections      []string          // ids; nil: not limited, empty: it reaches none
-	ConnectionLabels map[string]string // the present labels of Connections, by id, of those the user can use
+	Connections      []string            // ids; nil: not limited, empty: it reaches none
+	May              map[string][]string // as Constraints.May, its families together
+	ConnectionLabels map[string]string   // the present labels of Connections, by id, of those the user can use
 	ExpiresAt        *time.Time
 	Families         int
 	Access           *AccessEnd // nil: it holds none of its own, but was lent one
@@ -484,12 +485,13 @@ type SignedInDevice struct {
 
 // AgentLoginRequest is what a web user asks for an agent's login.
 type AgentLoginRequest struct {
-	Connections []string      // ids or labels; nil: every connection the user can use
-	TTL         time.Duration // 0: no chosen end
-	UntilEnded  bool          // as KeepUntilEnded
-	Ops         []string      // globs of the ops the agent may call; nil: all
-	Scopes      []string      // nil: the default agent scopes within the user's roles
-	Resources   []string      // "api", "mcp"; nil: both
+	Connections []string            // ids or labels; nil: every connection the user can use
+	May         map[string][]string // as Constraints.May, by a name or id in Connections
+	TTL         time.Duration       // 0: no chosen end
+	UntilEnded  bool                // as KeepUntilEnded
+	Ops         []string            // globs of the ops the agent may call; nil: all
+	Scopes      []string            // nil: the default agent scopes within the user's roles
+	Resources   []string            // "api", "mcp"; nil: both
 	StepUp      *StepUpAssertion
 }
 
@@ -498,6 +500,7 @@ type AgentLogin struct {
 	Agent         AgentRecord
 	Scopes        []string
 	Connections   []string
+	May           map[string][]string
 	Session       SessionID
 	ExpiresAt     *time.Time // the chosen end, nil for none
 	UntilEnded    bool       // asked for, or the person keeps another login of this agent already

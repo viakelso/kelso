@@ -136,6 +136,7 @@ func TestWhoMayGiveAnAgentALogin(t *testing.T) {
 		"shorter than on the page":       {p: dp, a: a.ID, req: core.AgentLoginRequest{TTL: time.Second}, want: problem.InvalidInput},
 		"no such connection":             {p: dp, a: a.ID, req: core.AgentLoginRequest{Connections: []string{"chat"}}, want: problem.InvalidInput},
 		"ops that are none":              {p: dp, a: a.ID, req: core.AgentLoginRequest{Ops: []string{"Not An Op"}}, want: problem.InvalidInput},
+		"a right that is none":           {p: dp, a: a.ID, req: core.AgentLoginRequest{Connections: []string{"mail"}, May: map[string][]string{"mail": {"all"}}}, want: problem.InvalidInput},
 		"no ops":                         {p: dp, a: a.ID, req: core.AgentLoginRequest{Ops: []string{}}, want: problem.InvalidInput},
 		"the name of an agent of theirs": {p: dp, a: twin.ID, want: problem.Conflict},
 	} {
@@ -182,6 +183,10 @@ func TestWhatAPersonConfirmsForAnAgentLogin(t *testing.T) {
 		"a chosen end": {req: core.AgentLoginRequest{TTL: 48 * time.Hour, Connections: []string{"mail"}}, want: []string{"48h0m0s", "mail (", mail}},
 		"limited": {req: core.AgentLoginRequest{Scopes: []string{"ops:read"}, Ops: []string{"mail.*", "git.*"}, Resources: []string{"mcp"}},
 			want: []string{"rights: may read, not write (ops:read)\n", "only these operations: git.*, mail.*\n", "only over mcp"}},
+		"limited on a connection": {req: core.AgentLoginRequest{Connections: []string{"mail"}, May: map[string][]string{"mail": {"read"}}},
+			want: []string{mail + "), where it may only read\n"}},
+		"more than reading there": {req: core.AgentLoginRequest{Connections: []string{"mail"}, May: map[string][]string{"mail": {"outward", "read"}}},
+			want: []string{mail + "), where it may only read, send to others\n"}},
 	} {
 		lines, err := e.svc.AgentLoginStepUpDetails(e.ctx, dp, a.ID, c.req)
 		if err != nil {
@@ -210,12 +215,13 @@ func TestAnAgentLoginGivesWhatWasConfirmed(t *testing.T) {
 		change string // of the CLI's sign-in, while the person is asked
 		want   []string
 	}{
-		"nothing changes":   {want: []string{"Rights: may read and write", "Only these operations: mail.*", "Only from these addresses: 10.0.0.0/8"}},
-		"fewer rights":      {change: `scopes = '{ops:read,catalog:read,approvals:wait}'`},
-		"no limit any more": {change: `constraints = constraints - 'ops' - 'ip_allow'`},
-		"another limit":     {change: `constraints = jsonb_set(constraints, '{ops}', '["git.*"]')`},
-		"from other places": {change: `constraints = jsonb_set(constraints, '{ip_allow}', '["0.0.0.0/0"]')`},
-		"a smaller scope":   {change: `scopes = '{ops:read,ops:write}'`},
+		"nothing changes":      {want: []string{"Rights: may read and write", "Only these operations: mail.*", "Only from these addresses: 10.0.0.0/8"}},
+		"fewer rights":         {change: `scopes = '{ops:read,catalog:read,approvals:wait}'`},
+		"no limit any more":    {change: `constraints = constraints - 'ops' - 'ip_allow'`},
+		"another limit":        {change: `constraints = jsonb_set(constraints, '{ops}', '["git.*"]')`},
+		"more on a connection": {change: `constraints = jsonb_set(constraints, '{connections,0,may}', '["read","write"]')`},
+		"from other places":    {change: `constraints = jsonb_set(constraints, '{ip_allow}', '["0.0.0.0/0"]')`},
+		"a smaller scope":      {change: `scopes = '{ops:read,ops:write}'`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := setup(t)
@@ -228,7 +234,7 @@ func TestAnAgentLoginGivesWhatWasConfirmed(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			set(`constraints = '{"connections":["` + mail + `"],"ops":["mail.*"],"ip_allow":["10.0.0.0/8"]}'`)
+			set(`constraints = '{"connections":[{"id":"` + mail + `","may":["read"]}],"ops":["mail.*"],"ip_allow":["10.0.0.0/8"]}'`)
 			lines, err := e.svc.AgentLoginStepUpDetails(e.ctx, dp, a.ID, core.AgentLoginRequest{})
 			if err != nil {
 				t.Fatal(err)
@@ -245,7 +251,7 @@ func TestAnAgentLoginGivesWhatWasConfirmed(t *testing.T) {
 			}
 			l, err := e.svc.CreateAgentLogin(ctx, dp, a.ID, core.AgentLoginRequest{})
 			if c.change == "" {
-				if err != nil || len(l.RefreshTokens) != 2 {
+				if err != nil || len(l.RefreshTokens) != 2 || !slices.Equal(l.May[mail], []string{"read"}) {
 					t.Errorf("%v", err)
 				}
 				return

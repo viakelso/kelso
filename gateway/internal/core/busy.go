@@ -40,6 +40,9 @@ func Denial(d Decision) *kelso.Error {
 			e.Rule, e.Detail, e.Layer = "", d.CeilingOut, kelso.LayerOperator
 			return e
 		}
+		if e.Rule == RuleMay && len(d.Reasons) > 0 {
+			e.Detail += ": " + d.Reasons[0]
+		}
 		if len(d.DecidedAs) > 0 {
 			e.Detail += ", decided as " + strings.Join(d.DecidedAs, ", ")
 		}
@@ -47,12 +50,16 @@ func Denial(d Decision) *kelso.Error {
 	return e
 }
 
+// RuleMay refuses a call that the login may not make on the connection (Constraints.May). Its reason goes to the caller.
+const RuleMay = "hard.constraints_may"
+
 // hardLayers are the layers of the policy engine's hard rules (07 step 6). A new one needs a row
 // (policy.TestEveryHardRuleHasALayer). "" is a request that has to be written otherwise, which is nobody's limit.
 var hardLayers = map[string]kelso.Layer{
 	"hard.access_read":             kelso.LayerBroker,
 	"hard.constraints_ops":         kelso.LayerAuthorization,
 	"hard.constraints_connections": kelso.LayerAuthorization,
+	RuleMay:                        kelso.LayerAuthorization,
 	"hard.no_connection_policy":    kelso.LayerWorkspace,
 	"hard.personal_root":           kelso.LayerKelso,
 	"hard.connection_scope":        kelso.LayerKelso,

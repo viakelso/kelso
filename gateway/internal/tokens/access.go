@@ -15,6 +15,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // accessClaims are the claims of an access token (RFC 9068; 05 Access tokens).
@@ -710,6 +711,19 @@ func rawWrites(d core.Descriptor) bool {
 	return raw && (d.Op == nil || d.Op.Kind != "read")
 }
 
+// neededFor are the categories a login needs on the connection for d. The kind of a request nobody classified is the worst,
+// unless kelso recognised it as a read (30 Categories).
+func neededFor(d core.Descriptor) []string {
+	cats := manifest.Categories
+	switch {
+	case d.Op != nil && d.Op.Known():
+		cats = d.Op.Categories()
+	case d.Op != nil && d.Op.Kind == manifest.KindRead:
+		cats = []string{manifest.CategoryRead}
+	}
+	return core.LimitCategories(&d, cats)
+}
+
 // CheckLineage implements core.TokenService: at approval execution (08 rule 3) the family and every ancestor must
 // still be valid, the session it was asked for in (d.Session, when named) must still be the family's, and the stored
 // request must still be inside the family's current effective constraints. It
@@ -739,6 +753,9 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 			}
 		case d.Op != nil && !OpAllowed(p.Constraints, d.Op.ID, d.Op.Version):
 			return outsideAuthorization("constraints: op")
+		}
+		if out := p.Constraints.LeavesOut(d.Connection.ID, neededFor(d)); out != "" {
+			return outsideAuthorization("constraints: may (" + out + ")")
 		}
 		if asked := d.Principal.Scopes; len(asked) > 0 {
 			p.Scopes = intersectScopes(p.Scopes, asked)
@@ -828,7 +845,7 @@ func (s *Service) NarrowFamily(ctx context.Context, wsp core.WorkspaceID, family
 		if err != nil {
 			return err
 		}
-		if req.Connections, err = connectionIDs(ctx, q, wsp, core.UserID(deref(f.RootPrincipalID)), cur.Connections, req.Connections); err != nil {
+		if req.Connections, req.May, err = connectionIDs(ctx, q, wsp, core.UserID(deref(f.RootPrincipalID)), cur.Connections, req.Connections, req.May); err != nil {
 			return kelso.New(problem.InvalidInput, "constraints: "+err.Error())
 		}
 		next, err := narrow(cur, req)
