@@ -158,3 +158,17 @@ func TestNotGoneUntilDockerSaysSo(t *testing.T) {
 		t.Errorf("the profile stays in use after the end: %v", err)
 	}
 }
+
+// In a container of its own, kelso-browserd's folder of sockets is a volume, and Docker would look for a bind mount's
+// source on its own machine: the browser would get an empty folder there, and kelso-browserd no socket.
+func TestSocketsMount(t *testing.T) {
+	for volume, want := range map[string]string{
+		"":         "type=bind,src=/run/k/h/abc,dst=/run/kelso",
+		"sockets1": "type=volume,src=sockets1,dst=/run/kelso,volume-subpath=h/abc,volume-nocopy",
+	} {
+		b := &Backend{cfg: Config{Name: "h", Dir: "/run/k", SocketVolume: volume}}
+		if got := (&session{b: b, dir: filepath.Join(b.sockets(), "abc")}).sockets(); got != want {
+			t.Errorf("%q: %s", volume, got)
+		}
+	}
+}

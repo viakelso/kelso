@@ -27,9 +27,6 @@ import (
 
 const (
 	keeper = "keeper"
-	// writeTime is how long a stopped browser gets to write its profile: Chromium keeps new cookies in memory for up to
-	// half a minute, so a sign-in just before the end would be lost.
-	writeTime = 5 * time.Second
 	// removeTime bounds one attempt to remove a session. The attempts go on until one succeeds.
 	removeTime = 20 * time.Second
 )
@@ -180,7 +177,7 @@ func (s *session) startBrowser(ctx context.Context, spec backend.Spec, inside, p
 		"--cap-add", "SETUID", "--cap-add", "SETGID", // for the first process, which gives them up for the browser
 		"--group-add", fmt.Sprint(os.Getegid()),
 		"--mount", "type=volume,src="+s.b.volume(spec.Profile)+",dst=/profile",
-		"--mount", "type=bind,src="+s.dir+",dst=/run/kelso",
+		"--mount", s.sockets(),
 		"-e", "PROXY="+proxy, "-e", "SANDBOX="+sandbox, "-e", "VIEW_ADDRESS="+view.Addr().String(), "-e", fmt.Sprintf("VIEW_PORT=%d", view.Port()),
 		s.b.cfg.Image, "kelso-browser-init", "-user", browserUser, "-secret", "NEKO_MEMBER_OBJECT_USERS",
 		"-relay", "/run/kelso/"+string(backend.CDP)+"=9222", "-relay", "/run/kelso/"+string(backend.View)+"=8080",
@@ -303,7 +300,7 @@ func (s *session) removed() bool {
 
 // write lets Chromium close by itself, which writes the profile.
 func (s *session) write() {
-	ctx, cancel := context.WithTimeout(context.Background(), writeTime)
+	ctx, cancel := context.WithTimeout(context.Background(), s.b.writeTime())
 	defer cancel()
 	url, err := s.debugger(ctx)
 	if err != nil {
@@ -321,6 +318,17 @@ func (s *session) write() {
 	case <-s.browser.gone:
 	case <-ctx.Done():
 	}
+}
+
+// sockets is the mount of the session's folder of sockets.
+func (s *session) sockets() string {
+	if v := s.b.cfg.SocketVolume; v != "" {
+		// Docker 26 or later; Open needs a later one anyway. The sub-path has to exist, and does. Without volume-nocopy
+		// Docker gives the empty folder the owner and mode of /run/kelso in the image, and kelso-browserd can't reach the
+		// sockets.
+		return "type=volume,src=" + v + ",dst=/run/kelso,volume-subpath=" + filepath.Join(s.b.cfg.Name, filepath.Base(s.dir)) + ",volume-nocopy"
+	}
+	return "type=bind,src=" + s.dir + ",dst=/run/kelso"
 }
 
 func (s *session) end() { s.stopOnce.Do(func() { close(s.stop) }) }

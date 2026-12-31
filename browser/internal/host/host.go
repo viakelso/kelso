@@ -39,7 +39,7 @@ const (
 	silence = 3 * renewEvery
 )
 
-// Config is what a Host needs. All of it is required.
+// Config is what a Host needs. All of it is required, except Limits.
 type Config struct {
 	Version string
 	// Backend has ended every browser of an earlier process: nothing continues after a restart.
@@ -52,6 +52,8 @@ type Config struct {
 	Now   func() time.Duration
 	Clock clock.Clock
 	Log   *slog.Logger
+	// Limits are what this worker's HTTP/2 receiver keeps for streams, which Hello names (38 Streams). Nil: the defaults.
+	Limits *v1.Limits
 }
 
 // Host is safe for concurrent use.
@@ -73,6 +75,7 @@ type Host struct {
 	question uint64
 	held     []*v1.Want    // what wants a session while the gateway hasn't confirmed the memory yet, in its order
 	reported time.Duration // when the gateway was last asked for that
+	stopping bool          // Stop was called: nothing starts any more
 }
 
 // profile is what is wanted for a profile, and what there is.
@@ -152,6 +155,34 @@ func (h *Host) Close(ctx context.Context) error {
 		return err
 	case <-ctx.Done():
 		return fmt.Errorf("host: it doesn't end: %w", ctx.Err())
+	}
+}
+
+// Stop ends every browser as if its session had ended, each after it has had its moment to write its profile, and returns
+// once all are certainly gone or ctx ends. The gateway hears that they are gone, as it would after a crash. Without it a
+// process that is told to stop leaves its browsers to their leases, and they end without writing what they have in memory.
+// What the gateway wants afterwards starts nothing, so Close should follow.
+func (h *Host) Stop(ctx context.Context) error {
+	h.mu.Lock()
+	h.stopping = true
+	for _, p := range h.profiles {
+		if p.run != nil && !p.run.over || p.next != nil {
+			h.lose(p, v1.Failure_FAILURE_GONE)
+		}
+	}
+	h.mu.Unlock()
+	for {
+		h.mu.Lock()
+		n := h.running()
+		h.mu.Unlock()
+		if n == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("host: %d browsers may still be there: %w", n, ctx.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 }
 
@@ -394,6 +425,10 @@ func (h *Host) step(p *profile) bool {
 			p.run = nil
 		}
 	case r == nil && p.next != nil:
+		if h.stopping {
+			h.lose(p, v1.Failure_FAILURE_GONE)
+			return true
+		}
 		if h.running() >= h.cfg.Slots {
 			h.lose(p, v1.Failure_FAILURE_NO_SLOT)
 			return true
