@@ -315,11 +315,11 @@ const MaxRefusalDetail = 300
 
 // RefusalDetail is the detail of an endpoint_unreachable refusal (the endpoint and how the connect failed, which the
 // broker builds from the connection's config and its own dial), a credential_moved one (the servers, from its own
-// records) or a ceiling_denied one (the setting that never lets the request run) when it is short printable ASCII; ""
-// for any other refusal or detail.
+// records), a ceiling_denied one (the setting that never lets the request run) or a rate_limited one (for how long no
+// background read has got through) when it is short printable ASCII; "" for any other refusal or detail.
 func RefusalDetail(refusal, detail string) string {
 	switch refusal {
-	case RefusalEndpointUnreachable, RefusalCredentialMoved, RefusalCeilingDenied, RefusalUseNotPermitted:
+	case RefusalEndpointUnreachable, RefusalCredentialMoved, RefusalCeilingDenied, RefusalUseNotPermitted, RefusalRateLimited:
 	default:
 		return ""
 	}

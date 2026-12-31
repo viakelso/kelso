@@ -202,8 +202,9 @@ What it had read ahead but not given out is dropped and read again, at most one 
   then has `next` and no items. Every page moves the position on, so a read always ends, unless a repository is changed
   faster than it can be read.
 - **When the budget is empty** after at least one request, the page ends with what it has. If not even the first request
-  can be sent, the call is refused with `rate_limited` and `retry_after`, and the same `cursor` stays good. The same
-  holds for every error: a failed page changes nothing, and can be asked for again.
+  can be sent, the call is refused with `rate_limited` and `retry_after`, and the same `cursor` stays good. A read that
+  is kept out for long [is told so](#budget). The same holds for every error: a failed page changes nothing, and can be
+  asked for again.
 
 ## When something may be missing
 
@@ -426,6 +427,13 @@ one after another don't add up. A poll that the connection's limit refused count
 tries it again until it is served, or until 5 seconds after that time. Shortly before is as long as the connection's
 last background request took, at least 5 seconds, so such a request has usually ended when the poll comes. Until then
 background requests may run, so the waits of many watches don't add up either.
+
+**A reader that is kept out for long learns it.** Other requests come first, so they can use up everything. The refusal
+stays `rate_limited` with its wait. When no background request of the connection has got through for a minute beyond the
+wait that the first refused one was told, `detail` also says so, with the number of minutes. The broker counts them in
+memory, for each connection. One that gets through ends the count, and so does a pause of five minutes in which nobody
+asks. The text doesn't say whose requests they are, since other connections may share the limit. An ordinary call never
+gets it, and neither does a page that could send at least one request.
 
 **Mark new operations only.** A broker that doesn't know the mark treats the operation as an ordinary call.
 

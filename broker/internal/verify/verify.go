@@ -388,7 +388,7 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 		release, lh, err = e.c.Limiter.AcquireWithin(bucket, rate, g.Call, hold)
 	}
 	if err != nil {
-		return ck, refusedHeld(6, err, hold)
+		return ck, e.noRoom(ck, err, hold)
 	}
 	ck.release = ck.withFileRelease(release)
 	// Step 7.
@@ -422,8 +422,11 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 		}
 		if err != nil {
 			lh.Cancel()
-			return ck, refusedHeld(6, err, hold)
+			return ck, e.noRoom(ck, err, hold)
 		}
+	}
+	if ck.background {
+		e.c.Limiter.BackgroundPassed(rec.ID)
 	}
 	if r := e.wait(ctx, req.GetExecId(), ck, lh, gh, hold); r != nil {
 		return ck, r
@@ -502,6 +505,16 @@ func (e *Executor) holdBudget(req *brokerv1.ExecRequest, g grant.Grant) time.Dur
 func refusedHeld(step int, err error, hold time.Duration) *refusal {
 	r := refused(step, err)
 	r.hold = hold
+	return r
+}
+
+// noRoom is the refusal of a request that a rate, the slots or its rate group had no room for. A background read, which
+// comes after all other requests, also learns when that has kept every one of them out for long.
+func (e *Executor) noRoom(ck *checked, err error, hold time.Duration) *refusal {
+	r := refusedHeld(6, err, hold)
+	if ck.background && r.code == grant.RefusalRateLimited {
+		r.detail = e.c.Limiter.BackgroundRefused(ck.rec.ID, r.wait)
+	}
 	return r
 }
 
@@ -854,7 +867,8 @@ func (e *Executor) execute(ctx context.Context, req *brokerv1.ExecRequest, body 
 		acct := ck.rec.Account
 		if err != nil {
 			frame.Status, frame.Refusal = brokerv1.ExecResult_REFUSED, grant.RefusalCode(err)
-			if ge, ok := errors.AsType[*grant.Error](err); ok && ge.Code != grant.RefusalCeilingDenied {
+			if ge, ok := errors.AsType[*grant.Error](err); ok && ge.Code != grant.RefusalCeilingDenied &&
+				ge.Code != grant.RefusalRateLimited { // those two have an internal reason, not a text for the caller
 				frame.RefusalDetail = grant.RefusalDetail(ge.Code, ge.Reason) // state.Unreachable, state.Moved
 				if ge.Code == grant.RefusalEndpointUnreachable && strings.HasPrefix(a.Credential.GetOp(), "oauth.") {
 					e.c.Log.Warn("sign-in refused: the broker could not reach the service", "connection", ck.g.Con, "op", a.Credential.GetOp(),
