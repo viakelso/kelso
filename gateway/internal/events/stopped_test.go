@@ -121,6 +121,7 @@ func TestResumeWhileABatchOfAStopIsTaken(t *testing.T) {
 	if _, err := f.watches.Resume(f.ctx, now, f.wt.ID); err != nil {
 		t.Fatal(err)
 	}
+	f.sources.Wait() // its background sync asks too
 	asked = 0
 	f.send(batch(f.wt.Source, 1, 1, false, page(issue(1, "2026-12-06T09:01:00Z", "", nil))))
 	var got []string
@@ -159,6 +160,7 @@ func TestWatchesFromBeforeAStopArePaused(t *testing.T) {
 	if _, err := w.watches.Resume(w.ctx, now, resumed.ID); err != nil {
 		t.Fatal(err)
 	}
+	w.sources.Wait() // its background sync reads the world, which changes next
 	w.denyUnder(w.activate(2))
 	w.mayUse = func(context.Context, core.WorkspaceID) (bool, error) { return false, errors.New("no answer") }
 	if _, err := w.watches.Enforce(w.ctx, w.wsp); err == nil {
@@ -521,6 +523,7 @@ func TestACeilingLoweredWhileAWatchIsMade(t *testing.T) {
 				if _, err := w.watches.Pause(w.ctx, p, wt.ID); err != nil {
 					t.Fatal(err)
 				}
+				w.sources.Wait() // its background sync reads the world, which changes next
 				*then = lower
 				_, err = w.watches.Resume(w.ctx, p, wt.ID)
 			}

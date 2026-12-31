@@ -424,6 +424,7 @@ type SignedInDevice struct {
 	Kind             string // "device" | "agent"
 	Name             string
 	Parent           PrincipalID // agents
+	AppName          string      // agents: the app that registered it, "" if none did
 	ClientID         string
 	ClientName       string
 	CreatedAt        time.Time

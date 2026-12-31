@@ -181,8 +181,8 @@ describe("permission shortcuts", () => {
     for (const p of presets) {
       expect(presetOutcomes[p].read).toBe("allow");
       expect(["ask_person", "deny", "allow"]).toContain(presetOutcomes[p].high_risk);
-      // No shortcut allows an explicit op.
-      expect(presetOutcomes[p].explicit).toBe("needs_rule");
+      // Full access alone allows an explicit op.
+      expect(presetOutcomes[p].explicit).toBe(p === "full-access" ? "allow" : "needs_rule");
     }
     expect(presetOutcomes["trusted-writes"].write).toBe("allow");
     expect(presetOutcomes["trusted-writes"].outward).toBe("ask");

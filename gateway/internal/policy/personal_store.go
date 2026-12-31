@@ -681,13 +681,19 @@ func (s *Store) previewPersonal(ctx context.Context, p core.Principal, con core.
 	return looseningLines(ch.Reasons), nil
 }
 
-// entrySummary is an owner's entry as connection.policy_changed names it: the shortcut and the rules' ids.
+// entrySummary is an owner's entry as connection.policy_changed names it: the settings and the rules' ids.
 func entrySummary(e PersonalEntry) map[string]any {
 	ids := make([]string, 0, len(e.Rules))
 	for _, r := range e.Rules {
 		ids = append(ids, r.ID)
 	}
-	return map[string]any{"shortcut": e.Shortcut, "rules": ids}
+	out := map[string]any{"shortcut": e.Shortcut, "rules": ids}
+	for k, v := range map[string]string{"marked": e.Marked, "unknown": e.Unknown, "tool_definitions": e.ToolDefinitions} {
+		if v != "" {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // adminRefusal is err, personalConnection's refusal of p on con: an admin's read or write of a member's entry is

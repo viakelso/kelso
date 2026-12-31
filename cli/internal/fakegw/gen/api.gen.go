@@ -7591,7 +7591,7 @@ type ManagedPolicy struct {
 	// Read allow (Allowed), ask (Ask me) or deny (Forbidden).
 	Read *Permission `json:"read,omitempty"`
 
-	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 
 	// Write allow (Allowed), ask (Ask me) or deny (Forbidden).
@@ -8161,7 +8161,7 @@ type PermissionSettings struct {
 	// Services Per connection label.
 	Services *map[string]ServicePermissionSettings `json:"services,omitempty"`
 
-	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 
 	// Steering The protection against steering agents through other people's text (design 30 Protection against steering): off (the default; the taint gate raises nothing) or ask (after untrusted text, writes that reach a public sink ask). Turning it off is a loosening.
@@ -8254,11 +8254,20 @@ type PersonalPolicy struct {
 	// Kept What a loosening of the workspace by somebody else left here, until the owner follows the workspace again (followWorkspacePolicy). Absent when there was none.
 	Kept *KeptSettings `json:"kept,omitempty"`
 
+	// Marked Actions a connector marks because they reach further than their category suggests (design 30 Categories): own_choice (the default) runs one only under its own per-action setting or a rule that allows it; follow lets them follow their categories like the others. Setting follow is a loosening.
+	Marked *MarkedActions `json:"marked,omitempty"`
+
 	// Rules The owner's entries, in the permission settings' shape, for this connection only.
 	Rules *[]JSONObject `json:"rules,omitempty"`
 
-	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+	// Shortcut Here it sets the four permissions alone. Marked, unknown and tool_definitions say how far they reach; they go with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is follow, allow and any.
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
+
+	// ToolDefinitions The definitions a service's own MCP tools run on (design 31 Custom MCP servers): pinned (the default) knows a tool only on the definition the owner pinned; any lets the patterns classify a tool on whatever definition its server lists right before the call. The log then says which definition ran; nobody reviewed it. Setting any is a loosening.
+	ToolDefinitions *ToolDefinitions `json:"tool_definitions,omitempty"`
+
+	// Unknown Requests kelso doesn't recognise (design 31 Unknown requests): deny (the default) refuses them; reads lets unknown reads follow the read category and refuses unknown writes; reads_ask also lets unknown writes ask; allow lets both follow the categories, an unknown write the strictest of write, outward and high_risk. Below allow an unknown write never runs without a person.
+	Unknown *UnknownRequests `json:"unknown,omitempty"`
 }
 
 // PersonalRefusal On GET: the version can't be activated by the caller. For other members' personal connections it loosens what only their owners may: more trusted authors, reads that no longer taint, request patterns or pinned tools.
@@ -8816,7 +8825,7 @@ type ServicePermissionSettings struct {
 	// SendAsYou The connection's "Send as you"; left out, what its own four permissions' shortcut sets when it has all four, else the workspace's.
 	SendAsYou *Permission `json:"send_as_you,omitempty"`
 
-	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 
 	// Steering The protection against steering agents through other people's text (design 30 Protection against steering): off (the default; the taint gate raises nothing) or ask (after untrusted text, writes that reach a public sink ask). Turning it off is a loosening.
@@ -8875,7 +8884,7 @@ type SetupModeState struct {
 	Mode      *SetupMode `json:"mode,omitempty"`
 }
 
-// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
 type Shortcut string
 
 // SignedApprovalDecisions The app may approve and reject held calls of the person it acts for with a decision signed by its registered key (35 Client approvals; POST /v1/approvals/{approval}/client-decision). Off by default; turning it on is a widening (step-up). The app's scopes may hold approvals:decide and approvals:read_all (every approval the person may decide, not only the app's own requests) only while it is on.
@@ -8884,8 +8893,11 @@ type SignedApprovalDecisions = bool
 // SignedInDevice defines model for SignedInDevice.
 type SignedInDevice struct {
 	// Access The access it holds itself; absent when it was only lent one, which ends with the lender's.
-	Access   *AccessEnd `json:"access,omitempty"`
-	ClientId *string    `json:"client_id,omitempty"`
+	Access *AccessEnd `json:"access,omitempty"`
+
+	// AppName Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped.
+	AppName  *string `json:"app_name,omitempty"`
+	ClientId *string `json:"client_id,omitempty"`
 
 	// ClientName The registered client's display name. Display-escaped.
 	ClientName *string `json:"client_name,omitempty"`
@@ -9584,6 +9596,9 @@ type WorkspacePermissions struct {
 
 	// HighRisk allow (Allowed), ask (Ask me) or deny (Forbidden).
 	HighRisk Permission `json:"high_risk"`
+
+	// Marked Actions a connector marks because they reach further than their category suggests (design 30 Categories): own_choice (the default) runs one only under its own per-action setting or a rule that allows it; follow lets them follow their categories like the others. Setting follow is a loosening.
+	Marked MarkedActions `json:"marked"`
 
 	// Outward allow (Allowed), ask (Ask me) or deny (Forbidden).
 	Outward Permission `json:"outward"`
@@ -11663,7 +11678,7 @@ type ServerInterface interface {
 	// ListInvites Open and recent invitations.
 	// (GET /v1/admin/invites)
 	ListInvites(w http.ResponseWriter, r *http.Request)
-	// CreateInvite Invite someone with a role (step-up); the token is shown once.
+	// CreateInvite Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 	// (POST /v1/admin/invites)
 	CreateInvite(w http.ResponseWriter, r *http.Request, params CreateInviteParams)
 	// RevokeInvite Revoke an open invitation (invite.revoked).
@@ -11750,7 +11765,7 @@ type ServerInterface interface {
 	// RevokeUserRole Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds).
 	// (DELETE /v1/admin/users/{user}/roles/{role})
 	RevokeUserRole(w http.ResponseWriter, r *http.Request, user UserPath, role string, params RevokeUserRoleParams)
-	// GrantUserRole Give a user a role (step-up; a widening, held when two_person is on).
+	// GrantUserRole Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
 	// (PUT /v1/admin/users/{user}/roles/{role})
 	GrantUserRole(w http.ResponseWriter, r *http.Request, user UserPath, role string, params GrantUserRoleParams)
 	// GetWorkspaceSettings The workspace's settings: its connection settings (14 Shared and personal connections) and its limits (watches, subscriptions and approvals), each with its default and the principals near it.
@@ -11759,13 +11774,13 @@ type ServerInterface interface {
 	// UpdateWorkspaceSettings Change the workspace's connection settings (an admin or owner, with a step-up). shared_person_accounts lets shared connections hold a person's token (a Slack or Mattermost user token): off, such a connection's calls and watch deliveries are refused with person_token_shared and adopting one as shared is refused. The change applies at each connection's next call. limits change the workspace's limits (0 puts one back to its default); they apply from the next create they count. Raising an approval limit (pending_approvals_per_principal, joiners_per_approval) is a widening: while the two-person rule holds, the change is held for a second owner or admin (202 with the approval of kelso.settings.limits@1), carrying the request's other limits with it, and runs only against the limits it was asked for; it can't be combined with shared_person_accounts.
 	// (POST /v1/admin/workspace-settings)
 	UpdateWorkspaceSettings(w http.ResponseWriter, r *http.Request, params UpdateWorkspaceSettingsParams)
-	// ListAgents Agents registered under the caller's chain.
+	// ListAgents Agents registered under the caller's chain; for an app, those it registered itself.
 	// (GET /v1/agents)
 	ListAgents(w http.ResponseWriter, r *http.Request, params ListAgentsParams)
 	// CreateAgent Register an agent principal and its DPoP key under the calling device (05 Act chains).
 	// (POST /v1/agents)
 	CreateAgent(w http.ResponseWriter, r *http.Request, params CreateAgentParams)
-	// DeleteAgent Revoke an agent and every family it holds.
+	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	// (DELETE /v1/agents/{agent})
 	DeleteAgent(w http.ResponseWriter, r *http.Request, agent string)
 	// CreateAgentLogin Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
@@ -12008,7 +12023,7 @@ type ServerInterface interface {
 	// TestNotification Send a test notification to the caller's destination now.
 	// (POST /v1/me/notifications/test)
 	TestNotification(w http.ResponseWriter, r *http.Request)
-	// ListPasskeys The caller's passkeys.
+	// ListPasskeys The caller's passkeys. Only for the person themselves, never for an app or an agent.
 	// (GET /v1/me/passkeys)
 	ListPasskeys(w http.ResponseWriter, r *http.Request)
 	// AddPasskey Register another passkey for the caller (step-up).
@@ -29149,7 +29164,7 @@ type StrictServerInterface interface {
 	// ListInvites Open and recent invitations.
 	// (GET /v1/admin/invites)
 	ListInvites(ctx context.Context, request ListInvitesRequestObject) (ListInvitesResponseObject, error)
-	// CreateInvite Invite someone with a role (step-up); the token is shown once.
+	// CreateInvite Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 	// (POST /v1/admin/invites)
 	CreateInvite(ctx context.Context, request CreateInviteRequestObject) (CreateInviteResponseObject, error)
 	// RevokeInvite Revoke an open invitation (invite.revoked).
@@ -29236,7 +29251,7 @@ type StrictServerInterface interface {
 	// RevokeUserRole Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds).
 	// (DELETE /v1/admin/users/{user}/roles/{role})
 	RevokeUserRole(ctx context.Context, request RevokeUserRoleRequestObject) (RevokeUserRoleResponseObject, error)
-	// GrantUserRole Give a user a role (step-up; a widening, held when two_person is on).
+	// GrantUserRole Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
 	// (PUT /v1/admin/users/{user}/roles/{role})
 	GrantUserRole(ctx context.Context, request GrantUserRoleRequestObject) (GrantUserRoleResponseObject, error)
 	// GetWorkspaceSettings The workspace's settings: its connection settings (14 Shared and personal connections) and its limits (watches, subscriptions and approvals), each with its default and the principals near it.
@@ -29245,13 +29260,13 @@ type StrictServerInterface interface {
 	// UpdateWorkspaceSettings Change the workspace's connection settings (an admin or owner, with a step-up). shared_person_accounts lets shared connections hold a person's token (a Slack or Mattermost user token): off, such a connection's calls and watch deliveries are refused with person_token_shared and adopting one as shared is refused. The change applies at each connection's next call. limits change the workspace's limits (0 puts one back to its default); they apply from the next create they count. Raising an approval limit (pending_approvals_per_principal, joiners_per_approval) is a widening: while the two-person rule holds, the change is held for a second owner or admin (202 with the approval of kelso.settings.limits@1), carrying the request's other limits with it, and runs only against the limits it was asked for; it can't be combined with shared_person_accounts.
 	// (POST /v1/admin/workspace-settings)
 	UpdateWorkspaceSettings(ctx context.Context, request UpdateWorkspaceSettingsRequestObject) (UpdateWorkspaceSettingsResponseObject, error)
-	// ListAgents Agents registered under the caller's chain.
+	// ListAgents Agents registered under the caller's chain; for an app, those it registered itself.
 	// (GET /v1/agents)
 	ListAgents(ctx context.Context, request ListAgentsRequestObject) (ListAgentsResponseObject, error)
 	// CreateAgent Register an agent principal and its DPoP key under the calling device (05 Act chains).
 	// (POST /v1/agents)
 	CreateAgent(ctx context.Context, request CreateAgentRequestObject) (CreateAgentResponseObject, error)
-	// DeleteAgent Revoke an agent and every family it holds.
+	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	// (DELETE /v1/agents/{agent})
 	DeleteAgent(ctx context.Context, request DeleteAgentRequestObject) (DeleteAgentResponseObject, error)
 	// CreateAgentLogin Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
@@ -29494,7 +29509,7 @@ type StrictServerInterface interface {
 	// TestNotification Send a test notification to the caller's destination now.
 	// (POST /v1/me/notifications/test)
 	TestNotification(ctx context.Context, request TestNotificationRequestObject) (TestNotificationResponseObject, error)
-	// ListPasskeys The caller's passkeys.
+	// ListPasskeys The caller's passkeys. Only for the person themselves, never for an app or an agent.
 	// (GET /v1/me/passkeys)
 	ListPasskeys(ctx context.Context, request ListPasskeysRequestObject) (ListPasskeysResponseObject, error)
 	// AddPasskey Register another passkey for the caller (step-up).

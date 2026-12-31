@@ -687,7 +687,7 @@ paths:
       operationId: listPasskeys
       x-kelso-workspace: home
       x-kelso-scopes: []
-      summary: The caller's passkeys.
+      summary: The caller's passkeys. Only for the person themselves, never for an app or an agent.
       x-kelso-stability: beta
       responses:
         "200":
@@ -1169,7 +1169,7 @@ paths:
       operationId: listAgents
       x-kelso-workspace: any
       x-kelso-scopes: []
-      summary: Agents registered under the caller's chain.
+      summary: Agents registered under the caller's chain; for an app, those it registered itself.
       x-kelso-stability: beta
       x-kelso-cli: kelso agent list
       parameters:
@@ -1272,7 +1272,7 @@ paths:
       operationId: deleteAgent
       x-kelso-workspace: any
       x-kelso-scopes: []
-      summary: Revoke an agent and every family it holds.
+      summary: Revoke an agent and every family it holds. An app may revoke only those it registered itself.
       x-kelso-stability: beta
       x-kelso-cli: kelso agent remove
       parameters:
@@ -3962,8 +3962,8 @@ paths:
         The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
         source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
         (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-        poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-        connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+        poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+        same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
         max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
         workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 
@@ -5249,7 +5249,7 @@ paths:
       operationId: grantUserRole
       x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
-      summary: Give a user a role (step-up; a widening, held when two_person is on).
+      summary: Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
       x-kelso-stability: beta
       x-kelso-cli: kelso team role add
       x-kelso-step-up:
@@ -5311,7 +5311,7 @@ paths:
       operationId: createInvite
       x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
-      summary: Invite someone with a role (step-up); the token is shown once.
+      summary: Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
       x-kelso-stability: beta
       x-kelso-cli: kelso team invite
       x-kelso-step-up:
@@ -5516,7 +5516,7 @@ paths:
       x-kelso-cli: kelso connections policy set
       x-kelso-step-up:
         summary: "Change your permissions for {connection}"
-        fields: [shortcut, rules]
+        fields: [shortcut, marked, unknown, tool_definitions, rules]
       parameters:
         - $ref: "#/components/parameters/ConnectionPath"
         - $ref: "#/components/parameters/StepUpHeader"
@@ -7113,6 +7113,7 @@ components:
         kind: { type: string, enum: [device, agent] }
         name: { type: string, description: The name given at approval (device) or registration (agent). Display-escaped. }
         parent: { type: string, description: "Agents: the device or user that registered it." }
+        app_name: { type: string, description: "Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped." }
         client_id: { type: string }
         client_name: { type: string, description: The registered client's display name. Display-escaped. }
         created_at: { $ref: "#/components/schemas/Time" }
@@ -8752,8 +8753,9 @@ components:
       enum: [read-only, approve-writes, trusted-writes, reviewer-assisted, full-access]
       description: >-
         A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the
-        one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain
-        MCP server).
+        one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm),
+        full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown
+        and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
     Steering:
       type: string
       enum: [off, ask]
@@ -8894,7 +8896,7 @@ components:
         effects: { type: array, items: { type: string, enum: [outward, money, cost, destructive, security, irreversible] } }
     WorkspacePermissions:
       type: object
-      required: [shortcut, read, write, outward, high_risk]
+      required: [shortcut, read, write, outward, high_risk, marked]
       description: >-
         The workspace's own permissions, resolved, without its connections and rules (design 30). A rule of the policy
         may still ask for more or refuse.
@@ -8904,6 +8906,7 @@ components:
         write: { $ref: "#/components/schemas/Permission" }
         outward: { $ref: "#/components/schemas/Permission" }
         high_risk: { $ref: "#/components/schemas/Permission" }
+        marked: { $ref: "#/components/schemas/MarkedActions" }
         confirm_by: { $ref: "#/components/schemas/ConfirmBy" }
     PermissionSettings:
       type: object
@@ -10781,7 +10784,15 @@ components:
     PersonalPolicy:
       type: object
       properties:
-        shortcut: { $ref: "#/components/schemas/Shortcut" }
+        shortcut:
+          $ref: "#/components/schemas/Shortcut"
+          description: >-
+            Here it sets the four permissions alone. Marked, unknown and tool_definitions say how far they reach; they go
+            with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is
+            follow, allow and any.
+        marked: { $ref: "#/components/schemas/MarkedActions" }
+        unknown: { $ref: "#/components/schemas/UnknownRequests" }
+        tool_definitions: { $ref: "#/components/schemas/ToolDefinitions" }
         rules:
           type: array
           items: { $ref: "#/components/schemas/JSONObject" }

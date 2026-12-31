@@ -34,7 +34,7 @@ func (s *Server) ListSignedInDevices(ctx context.Context, _ gen.ListSignedInDevi
 		}
 		// Names and addresses came from the client: display-escaped, as the API declares.
 		g := gen.SignedInDevice{Id: string(d.ID), Kind: gen.SignedInDeviceKind(d.Kind), Name: displayLine(d.Name),
-			Parent: nonEmpty(string(d.Parent)), ClientId: nonEmpty(d.ClientID), ClientName: nonEmpty(displayLine(d.ClientName)),
+			Parent: nonEmpty(string(d.Parent)), AppName: nonEmpty(displayLine(d.AppName)), ClientId: nonEmpty(d.ClientID), ClientName: nonEmpty(displayLine(d.ClientName)),
 			CreatedAt: d.CreatedAt, LastUsedAt: d.LastUsedAt, LastAddress: nonEmpty(displayLine(d.LastAddress)),
 			Level: gen.Level(d.Level), Scopes: scopes, ExpiresAt: d.ExpiresAt}
 		if d.Connections != nil {

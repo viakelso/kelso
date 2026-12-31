@@ -82,7 +82,7 @@ func TestHeldRequestPastItsDeadlineIsRefused(t *testing.T) {
 	// 99 held calls queue ahead, so the next token is due in 10 s. The deadline runs in real time: what it leaves must
 	// outlast a pause of the machine before the request is checked.
 	for range 99 {
-		if _, err := groups.CallWithin(h.con, groupManifest(h), "core", "call", h.clock.Now(), time.Minute); err != nil {
+		if _, err := groups.CallWithin(h.con, groupManifest(h), "core", 1, "call", h.clock.Now(), time.Minute); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -127,7 +127,7 @@ func TestHeldRequestEndsWhenTheBrokerStops(t *testing.T) {
 	req, r := h.heldReq(20*time.Second, 20*time.Second)
 	// Four held calls queue ahead of it, so its token is due in 500 ms.
 	for range 4 {
-		if _, err := groups.CallWithin(h.con, groupManifest(h), "core", "call", h.clock.Now(), time.Minute); err != nil {
+		if _, err := groups.CallWithin(h.con, groupManifest(h), "core", 1, "call", h.clock.Now(), time.Minute); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -144,7 +144,7 @@ func TestHeldRequestEndsWhenTheBrokerStops(t *testing.T) {
 		t.Fatalf("log: %s", logs)
 	}
 	// Its token went back: the fifth token (500 ms) is free again, so a request held now is due then.
-	if hd, err := groups.CallWithin(h.con, groupManifest(h), "core", "call", h.clock.Now(), time.Minute); err != nil || hd.Wait != 500*time.Millisecond {
+	if hd, err := groups.CallWithin(h.con, groupManifest(h), "core", 1, "call", h.clock.Now(), time.Minute); err != nil || hd.Wait != 500*time.Millisecond {
 		t.Fatalf("after the stop: %v, wait %v", err, hd.Wait)
 	}
 }
@@ -178,7 +178,7 @@ func TestHeldRequestEndsWhenTheGatewayCancelsIt(t *testing.T) {
 	if logs := h.logs.String(); !strings.Contains(logs, `reason=canceled`) {
 		t.Fatalf("log: %s", logs)
 	}
-	if hd, err := groups.CallWithin(h.con, groupManifest(h), "core", "call", h.clock.Now(), time.Minute); err != nil || hd.Wait != 100*time.Millisecond {
+	if hd, err := groups.CallWithin(h.con, groupManifest(h), "core", 1, "call", h.clock.Now(), time.Minute); err != nil || hd.Wait != 100*time.Millisecond {
 		t.Fatalf("after the cancel: %v, wait %v", err, hd.Wait)
 	}
 	if h.exec.CancelHeld("call_x.2") {

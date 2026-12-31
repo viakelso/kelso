@@ -283,8 +283,8 @@ func TestGroupsPropertyCallsDependOnTheirConnectionAlone(t *testing.T) {
 			switch k := r.IntN(10); {
 			case k < 4:
 				hold := time.Duration(r.IntN(3)) * time.Second
-				got, err := g.CallWithin("a", m, "g", "call", now, hold)
-				want, wantErr := alone.CallWithin("a", m, "g", "call", now, hold)
+				got, err := g.CallWithin("a", m, "g", 1, "call", now, hold)
+				want, wantErr := alone.CallWithin("a", m, "g", 1, "call", now, hold)
 				if (err == nil) != (wantErr == nil) || got.Wait != want.Wait || ceiling.RetryAfter(err) != ceiling.RetryAfter(wantErr) {
 					t.Fatalf("seed %d: %v %v beside b, %v %v alone", seed, got.Wait, err, want.Wait, wantErr)
 				}
@@ -297,7 +297,7 @@ func TestGroupsPropertyCallsDependOnTheirConnectionAlone(t *testing.T) {
 			case k < 9:
 				_, _ = g.Poll("b", m, "g", float64(1+r.IntN(8)), k == 7, now)
 			default:
-				_ = g.Background("b", m, "g", now)
+				_ = g.Background("b", m, "g", 1, now)
 			}
 		}
 	}

@@ -398,7 +398,9 @@ func TestChangeSetDecide(t *testing.T) {
 	forged := c.agentP(c.agent, core.ScopeAdminPolicy, core.ScopeAdminPropose)
 	app := core.Principal{Workspace: c.wsp, ID: core.PrincipalID(ids.New(ids.PrefixApp)), Kind: ids.KindApp, Scopes: ownerScopes,
 		Chain: core.Chain{IDs: []core.PrincipalID{c.owner, core.PrincipalID(ids.New(ids.PrefixApp))}}}
-	for _, p := range []core.Principal{agent, forged, app} {
+	connected := core.Principal{Workspace: c.wsp, ID: c.owner, Kind: ids.KindUser, App: "app_x", Scopes: ownerScopes,
+		Family: core.FamilyID(ids.New(ids.PrefixFamily)), Chain: core.Chain{IDs: []core.PrincipalID{c.owner}}}
+	for _, p := range []core.Principal{agent, forged, app, connected} {
 		wantProblem(t, c.confirm(p, v.Id, v.Digest, true), http.StatusForbidden, problem.InsufficientScope)
 		for _, rq := range []struct{ path, body string }{{"/deny", ""}, {"/narrow", `{"keep":[0]}`}, {"/undo", `{}`}} {
 			var body any

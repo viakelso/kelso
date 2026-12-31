@@ -177,6 +177,9 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   `"hosted": true` in it says that the broker [serves other people's
   workspaces](40-oauth-app-use.md#standalone-or-hosted). A list without it makes the broker standalone, and the
   command says so.
+- **[For whom people agreed to a credential's use](40-oauth-app-use.md#what-an-entry-cant-do):** `kelso-broker consent
+  list` shows it, `consent withdraw` ends it for one product or for the workspace. The service isn't told. A broker
+  restored from a copy made before a withdrawal doesn't know of it: run the command that the withdrawal printed again.
 - **Origin and RP ID** are recorded once per install ([29](29-workspaces-and-teams.md#the-instance-record)); the
   gateway refuses to start if its configuration differs from the record.
 - **Auto-update** is not built in. Package managers or orchestration do it; later the broker reports available

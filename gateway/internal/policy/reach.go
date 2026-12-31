@@ -25,20 +25,35 @@ const (
 	ToolDefinitionsAny = "any"
 )
 
+// shortcutReach is what a shortcut sets the three settings to: Full access the loosest, any other the defaults.
+func shortcutReach(name string) core.PermissionReach {
+	if name == ShortcutFullAccess {
+		return core.PermissionReach{Marked: MarkedFollow, Unknown: UnknownAllow, ToolDefinitions: ToolDefinitionsAny}
+	}
+	return core.PermissionReach{Marked: MarkedOwnChoice, Unknown: UnknownDeny, ToolDefinitions: ToolDefinitionsPinned}
+}
+
+// fillReach sets those of the three settings that are empty to r's.
+func fillReach(r core.PermissionReach, marked, unknown, tools *string) {
+	*marked, *unknown, *tools = firstSet(*marked, r.Marked), firstSet(*unknown, r.Unknown), firstSet(*tools, r.ToolDefinitions)
+}
+
 // checkReach checks the two settings of the section at path; empty is not set.
 func checkReach(path, marked, tools string) error {
 	switch marked {
 	case "", MarkedOwnChoice, MarkedFollow:
 	default:
-		return perr(path+".marked", "must be own_choice or follow")
+		return perr(fieldPath(path, "marked"), "must be own_choice or follow")
 	}
 	switch tools {
 	case "", ToolDefinitionsPinned, ToolDefinitionsAny:
 	default:
-		return perr(path+".tool_definitions", "must be pinned or any")
+		return perr(fieldPath(path, "tool_definitions"), "must be pinned or any")
 	}
 	return nil
 }
+
+func fieldPath(path, field string) string { return strings.TrimPrefix(path+"."+field, ".") }
 
 // marked is the setting for marked actions on connection label ("" for the workspace's).
 func (p *Permissions) marked(label string) string {

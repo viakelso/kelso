@@ -871,6 +871,8 @@ type Querier interface {
 	LatestKeyMaterial(ctx context.Context, workspaceID string, purpose string) (WorkspaceKeyMaterial, error)
 	// Whether the default limit without use ends these accesses, with what was exchanged from them or lent.
 	LiftIdleLimit(ctx context.Context, lifted bool, workspaceID string, ids []string) error
+	// Those that an app registered for one person.
+	ListAgentsByApp(ctx context.Context, arg ListAgentsByAppParams) ([]Agent, error)
 	ListAgentsByOwner(ctx context.Context, workspaceID string, ownerUserID string, after string, lim int32) ([]Agent, error)
 	ListAgentsByParent(ctx context.Context, workspaceID string, parentID string, after string, lim int32) ([]Agent, error)
 	ListAllWorkspaceKeys(ctx context.Context, workspaceID string) ([]WorkspaceKey, error)

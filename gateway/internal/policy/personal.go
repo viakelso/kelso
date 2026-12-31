@@ -41,10 +41,15 @@ const ownerPrefix = "owner."
 const entryLabel = "entry"
 
 // PersonalEntry is the owner's entry for a personal connection: a shortcut (empty: the workspace's permission
-// settings) and rules, as in a connection's entry of the workspace document.
+// settings) and rules, as in a connection's entry of the workspace document. The stored entry keeps the shortcut's word,
+// which sets the four permissions alone: how far they reach stands beside it, so an entry that names only full-access
+// lets through what it did when it was written.
 type PersonalEntry struct {
-	Shortcut string `yaml:"shortcut" json:"shortcut,omitempty"`
-	Rules    []Rule `yaml:"rules" json:"rules,omitempty"`
+	Shortcut        string `yaml:"shortcut" json:"shortcut,omitempty"`
+	Marked          string `yaml:"marked" json:"marked,omitempty"`
+	Unknown         string `yaml:"unknown" json:"unknown,omitempty"`
+	ToolDefinitions string `yaml:"tool_definitions" json:"tool_definitions,omitempty"`
+	Rules           []Rule `yaml:"rules" json:"rules,omitempty"`
 
 	svc ServicePermissions // the shortcut, expanded (when set)
 }
@@ -78,6 +83,21 @@ func ParsePersonalEntry(src []byte) (*PersonalEntry, error) {
 	if len(e.Rules) > MaxRules {
 		return nil, perr("rules", "more than %d rules", MaxRules)
 	}
+	if e.Shortcut == "" {
+		for _, f := range [][2]string{{"marked", e.Marked}, {"unknown", e.Unknown}, {"tool_definitions", e.ToolDefinitions}} {
+			if f[1] != "" {
+				return nil, perr(f[0], "goes with a shortcut: without one the workspace's setting holds")
+			}
+		}
+	}
+	if e.Unknown != "" {
+		if err := checkUnknown("unknown", e.Unknown); err != nil {
+			return nil, err
+		}
+	}
+	if err := checkReach("", e.Marked, e.ToolDefinitions); err != nil {
+		return nil, err
+	}
 	doc := &Document{Version: 1, Connections: map[string]ConnectionPolicy{
 		entryLabel: {Shortcut: e.Shortcut, Rules: e.Rules},
 	}}
@@ -90,11 +110,12 @@ func ParsePersonalEntry(src []byte) (*PersonalEntry, error) {
 	if _, err := Compile(doc); err != nil {
 		return nil, entryError(err)
 	}
-	out := &PersonalEntry{Shortcut: e.Shortcut, Rules: doc.Connections[entryLabel].Rules}
-	if out.Shortcut != "" {
-		out.svc = doc.Permissions.Services[entryLabel]
+	e.Rules = doc.Connections[entryLabel].Rules
+	if e.Shortcut != "" {
+		e.svc = doc.Permissions.Services[entryLabel]
+		e.svc.Marked, e.svc.Unknown, e.svc.ToolDefinitions = e.Marked, e.Unknown, e.ToolDefinitions // not the word's
 	}
-	return out, nil
+	return &e, nil
 }
 
 func decodeEntry(dec *yaml.Decoder, e *PersonalEntry) (err error) {
@@ -124,16 +145,19 @@ func entryError(err error) error {
 	return err
 }
 
-// Canonical is the entry's stored form (connection_policies.document): canonical JSON of the shortcut and the rules.
+// Canonical is the entry's stored form (connection_policies.document): canonical JSON, the rules always there.
 func (e *PersonalEntry) Canonical() ([]byte, error) {
 	rules := e.Rules
 	if rules == nil {
 		rules = []Rule{}
 	}
 	return marshalNoEscape(struct {
-		Shortcut string `json:"shortcut,omitempty"`
-		Rules    []Rule `json:"rules"`
-	}{e.Shortcut, rules})
+		Shortcut        string `json:"shortcut,omitempty"`
+		Marked          string `json:"marked,omitempty"`
+		Unknown         string `json:"unknown,omitempty"`
+		ToolDefinitions string `json:"tool_definitions,omitempty"`
+		Rules           []Rule `json:"rules"`
+	}{e.Shortcut, e.Marked, e.Unknown, e.ToolDefinitions, rules})
 }
 
 // mergePersonal is doc with each personal connection's owner entry applied (see the file comment). doc is not
@@ -192,8 +216,9 @@ func (s ServicePermissions) limits() bool {
 // capByAdmin is the service entry of a personal connection whose owner set a shortcut: the owner's four permissions
 // in place of the workspace's default ones, each capped by what the admin set for this connection in
 // permissions.services.<label> (the stricter wins), so an admin narrows a member's connection through the permission
-// settings too. Who confirms keeps only what both allow; the admin's other settings (steering, send as you, ops,
-// unknown requests, marked actions, tool definitions, patterns, pins) stay, send as you capped by what the four imply.
+// settings too. How far they reach is capped the same way; what the owner leaves out is the connection's as without them.
+// Who confirms keeps only what both allow; the admin's other settings (steering, send as you, ops, patterns, pins) stay,
+// send as you capped by what the four imply.
 func capByAdmin(owner, admin ServicePermissions) ServicePermissions {
 	out := admin
 	out.CategoryPermissions, out.owners = owner.CategoryPermissions, nil
@@ -205,6 +230,15 @@ func capByAdmin(owner, admin ServicePermissions) ServicePermissions {
 		if *a != "" && a.Restrictiveness() > o.Restrictiveness() {
 			*o = *a
 		}
+	}
+	if admin.Marked != MarkedOwnChoice {
+		out.Marked = firstSet(owner.Marked, admin.Marked)
+	}
+	if admin.ToolDefinitions != ToolDefinitionsPinned {
+		out.ToolDefinitions = firstSet(owner.ToolDefinitions, admin.ToolDefinitions)
+	}
+	if owner.Unknown != "" && (admin.Unknown == "" || unknownLooseness(owner.Unknown) < unknownLooseness(admin.Unknown)) {
+		out.Unknown = owner.Unknown
 	}
 	out.ConfirmBy = owner.ConfirmBy
 	if admin.ConfirmBy != nil && owner.ConfirmBy != nil {
@@ -541,6 +575,9 @@ func projectOnto(d *Document, c PersonalConnection) *Document {
 					p.ConfirmBy = s.ConfirmBy
 				}
 			}
+			// So it is for how far they reach, each setting by itself.
+			p.Marked, p.Unknown = firstSet(s.Marked, p.Marked), firstSet(s.Unknown, p.Unknown)
+			p.ToolDefinitions = firstSet(s.ToolDefinitions, p.ToolDefinitions)
 		}
 		out.Permissions = &p
 	}

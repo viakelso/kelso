@@ -494,9 +494,7 @@ func TestConsentLeavesOutConnectionsOfOthers(t *testing.T) {
 		t.Fatalf("adding it: %v, one that isn't there: %v", hidden, missing)
 	}
 	// Disabled, it isn't offered to its members either.
-	if _, err := e.db.Admin.Exec(e.ctx, `UPDATE connections SET status = 'disabled' WHERE id = $1`, string(e.conB)); err != nil {
-		t.Fatal(err)
-	}
+	storetest.DisableConnection(t, e.db, string(e.conB))
 	if got := offered(carol); !slices.Equal(got, []core.ConnectionID{e.conA}) {
 		t.Fatalf("offered to carol while it is disabled: %v", got)
 	}

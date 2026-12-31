@@ -25,6 +25,12 @@ func RelabelConnection(t testing.TB, db *testkit.DB, id, label string) {
 	exec(t, db, `UPDATE connections SET label = $2 WHERE id = $1`, id, label)
 }
 
+// DisableConnection stops a connection as its owner or an admin does.
+func DisableConnection(t testing.TB, db *testkit.DB, id string) {
+	t.Helper()
+	exec(t, db, `UPDATE connections SET status = 'disabled' WHERE id = $1`, id)
+}
+
 // RemoveConnection leaves a connection as removing it does: its row stays and keeps the label.
 func RemoveConnection(t testing.TB, db *testkit.DB, id string) {
 	t.Helper()

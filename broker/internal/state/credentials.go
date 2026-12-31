@@ -24,7 +24,8 @@ const (
 	OpCheck         = "check"
 	OpOAuthBegin    = "oauth.begin"
 	OpOAuthComplete = "oauth.complete"
-	OpDestroy       = "destroy" // only in a broker pool's store
+	OpDestroy       = "destroy"  // only in a broker pool's store
+	opWithdraw      = "withdraw" // only in the change log
 )
 
 // Commit is a credential to store after the identity probe (06 Account pin and the account index).
@@ -101,6 +102,9 @@ type Committed struct {
 	Record []byte
 	// RecordRevision is the write that changed it (store.Tx.RecordRevision); 0 when Record is nil.
 	RecordRevision int64
+	// NoConsent says that the token entered is nobody's consent (pasteConsent), StillWithdrawn that a withdrawal goes on
+	// because of that.
+	NoConsent, StillWithdrawn bool
 }
 
 // CommitCredential stores a credential after its identity probe: the probe runs with the new secret before
@@ -282,6 +286,7 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 		}
 	}
 	var consents []store.Consent
+	var goesOn bool // a withdrawal, although a token was entered
 	var replaced heldConsents
 	if c.Consent != nil && c.App != nil {
 		one := *c.Consent
@@ -429,8 +434,8 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 			}
 			return err
 		}
-		if c.pasted != 0 {
-			if err := tx.NoteConsent(rec.ID, c.Slot, c.pastedAs, c.pasted); err != nil {
+		if c.Kind == store.KindToken {
+			if goesOn, err = s.notePaste(tx, c); err != nil {
 				return err
 			}
 		}
@@ -454,7 +459,8 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 	s.maintain()
 	s.destroyRetired(ctx) // the credential this one replaced
 	return Committed{Account: acct, Version: expect + 1, Revision: revision, Scopes: slices.Clone(c.Scopes), Expires: c.ExpiresAt,
-		ClientID: c.ClientID, Record: record, RecordRevision: written, Generation: c.Generation, AccountWas: was, ActsAsWas: actsAsWas}, nil
+		ClientID: c.ClientID, Record: record, RecordRevision: written, Generation: c.Generation, AccountWas: was, ActsAsWas: actsAsWas,
+		NoConsent: c.Kind == store.KindToken && c.pasted == 0, StillWithdrawn: goesOn}, nil
 }
 
 // mayMove refuses to move a pin that only has the same text as the answer's earlier id: it is a stable id already, or

@@ -240,7 +240,7 @@ func (q *Queries) FamilyRenewed(ctx context.Context, workspaceID string, iD stri
 }
 
 const getAgent = `-- name: GetAgent :one
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address FROM agents WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id FROM agents WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) GetAgent(ctx context.Context, workspaceID string, iD string) (Agent, error) {
@@ -257,6 +257,7 @@ func (q *Queries) GetAgent(ctx context.Context, workspaceID string, iD string) (
 		&i.CreatedAt,
 		&i.LastSeenAt,
 		&i.LastSeenAddress,
+		&i.AppID,
 	)
 	return i, err
 }
@@ -645,15 +646,16 @@ func (q *Queries) GetWorkSession(ctx context.Context, workspaceID string, iD str
 }
 
 const insertAgent = `-- name: InsertAgent :one
-INSERT INTO agents (workspace_id, id, parent_id, owner_user_id, name, jkt)
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address
+INSERT INTO agents (workspace_id, id, parent_id, app_id, owner_user_id, name, jkt)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id
 `
 
 type InsertAgentParams struct {
 	WorkspaceID string
 	ID          string
 	ParentID    string
+	AppID       *string
 	OwnerUserID string
 	Name        string
 	Jkt         string
@@ -664,6 +666,7 @@ func (q *Queries) InsertAgent(ctx context.Context, arg InsertAgentParams) (Agent
 		arg.WorkspaceID,
 		arg.ID,
 		arg.ParentID,
+		arg.AppID,
 		arg.OwnerUserID,
 		arg.Name,
 		arg.Jkt,
@@ -680,6 +683,7 @@ func (q *Queries) InsertAgent(ctx context.Context, arg InsertAgentParams) (Agent
 		&i.CreatedAt,
 		&i.LastSeenAt,
 		&i.LastSeenAddress,
+		&i.AppID,
 	)
 	return i, err
 }
@@ -1042,8 +1046,62 @@ func (q *Queries) LiftIdleLimit(ctx context.Context, lifted bool, workspaceID st
 	return err
 }
 
+const listAgentsByApp = `-- name: ListAgentsByApp :many
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id FROM agents
+WHERE workspace_id = $1 AND parent_id = $2 AND app_id = $3 AND status = 'active' AND id > $4
+ORDER BY id
+LIMIT $5
+`
+
+type ListAgentsByAppParams struct {
+	WorkspaceID string
+	ParentID    string
+	AppID       *string
+	After       string
+	Lim         int32
+}
+
+// Those that an app registered for one person.
+func (q *Queries) ListAgentsByApp(ctx context.Context, arg ListAgentsByAppParams) ([]Agent, error) {
+	rows, err := q.db.Query(ctx, listAgentsByApp,
+		arg.WorkspaceID,
+		arg.ParentID,
+		arg.AppID,
+		arg.After,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Agent{}
+	for rows.Next() {
+		var i Agent
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.ParentID,
+			&i.OwnerUserID,
+			&i.Name,
+			&i.Jkt,
+			&i.Status,
+			&i.CreatedAt,
+			&i.LastSeenAt,
+			&i.LastSeenAddress,
+			&i.AppID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentsByOwner = `-- name: ListAgentsByOwner :many
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address FROM agents
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id FROM agents
 WHERE workspace_id = $1 AND owner_user_id = $2 AND status = 'active' AND id > $3
 ORDER BY id
 LIMIT $4
@@ -1074,6 +1132,7 @@ func (q *Queries) ListAgentsByOwner(ctx context.Context, workspaceID string, own
 			&i.CreatedAt,
 			&i.LastSeenAt,
 			&i.LastSeenAddress,
+			&i.AppID,
 		); err != nil {
 			return nil, err
 		}
@@ -1086,7 +1145,7 @@ func (q *Queries) ListAgentsByOwner(ctx context.Context, workspaceID string, own
 }
 
 const listAgentsByParent = `-- name: ListAgentsByParent :many
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address FROM agents
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id FROM agents
 WHERE workspace_id = $1 AND parent_id = $2 AND status = 'active' AND id > $3
 ORDER BY id
 LIMIT $4
@@ -1117,6 +1176,7 @@ func (q *Queries) ListAgentsByParent(ctx context.Context, workspaceID string, pa
 			&i.CreatedAt,
 			&i.LastSeenAt,
 			&i.LastSeenAddress,
+			&i.AppID,
 		); err != nil {
 			return nil, err
 		}
@@ -1593,7 +1653,7 @@ func (q *Queries) ListUsableConnections(ctx context.Context, workspaceID string,
 }
 
 const listUserAgents = `-- name: ListUserAgents :many
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address FROM agents
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id FROM agents
 WHERE workspace_id = $1 AND owner_user_id = $2 AND status = 'active'
 ORDER BY created_at DESC
 LIMIT 500
@@ -1620,6 +1680,7 @@ func (q *Queries) ListUserAgents(ctx context.Context, workspaceID string, ownerU
 			&i.CreatedAt,
 			&i.LastSeenAt,
 			&i.LastSeenAddress,
+			&i.AppID,
 		); err != nil {
 			return nil, err
 		}

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"errors"
 	"slices"
 
 	"viakelso.com/kelso/broker/internal/store"
@@ -51,9 +50,12 @@ type LostApps struct {
 	Product string
 	Apps    []string
 	SignIns int // credentials with an active consent for the product
+	// Withdrawn counts the slots where the product's consent is withdrawn. That names the product too, so it doesn't
+	// stand against the apps under another one.
+	Withdrawn int
 }
 
-// LostApps tells what l would take from products, with the sign-ins that name them, and of how many credentials that can't be
+// LostApps tells what l would take from products, with the sign-ins and withdrawals that name them, and of how many credentials that can't be
 // told because they don't open.
 func (s *State) LostApps(ctx context.Context, l brokerlocal.HostList) (lost []LostApps, unread int, err error) {
 	have, err := s.HostList()
@@ -84,44 +86,27 @@ func (s *State) LostApps(ctx context.Context, l brokerlocal.HostList) (lost []Lo
 	if len(lost) == 0 {
 		return nil, 0, nil
 	}
-	type slot struct{ con, slot string }
-	var slots []slot
-	if err := s.st.View(func(tx *store.Tx) error {
-		recs, err := tx.Records()
-		for _, r := range recs {
-			for _, m := range tx.Credentials(r.ID) {
-				if m.Kind == store.KindOAuth2 {
-					slots = append(slots, slot{r.ID, m.Slot})
-				}
-			}
-		}
-		return err
-	}); err != nil {
-		return nil, 0, refuse(grant.RefusalStoreUnavailable, "")
+	slots, err := s.slotConsents(ctx, "")
+	if err != nil {
+		return nil, 0, err
 	}
 	for _, x := range slots {
-		c, err := s.st.Credential(ctx, x.con, x.slot)
-		if errors.Is(err, store.ErrNotFound) {
-			continue
-		}
-		if err != nil {
+		if x.Unreadable {
 			unread++
-			continue
 		}
-		c.Secret.Clear()
-		if err := s.st.View(func(tx *store.Tx) error {
-			states, err := tx.Consents(x.con, x.slot, c.Consents)
-			for _, e := range states {
-				if i, ok := at[e.Consumer.ID]; ok && e.Consumer.Kind == store.ConsumerProduct && !e.Withdrawn {
-					lost[i].SignIns++
-				}
+		for _, e := range x.Consents {
+			i, ok := at[e.Consumer.ID]
+			switch {
+			case !ok || e.Consumer.Kind != store.ConsumerProduct:
+			case e.Withdrawn && s.st.TakesOrders(): // it stands whatever product the list names (MayUse)
+			case e.Withdrawn:
+				lost[i].Withdrawn++
+			default:
+				lost[i].SignIns++
 			}
-			return err
-		}); err != nil {
-			unread++
 		}
 	}
-	return slices.DeleteFunc(lost, func(p LostApps) bool { return p.SignIns == 0 }), unread, nil
+	return slices.DeleteFunc(lost, func(p LostApps) bool { return p.SignIns+p.Withdrawn == 0 }), unread, nil
 }
 
 // SetHostList replaces the host's list as the local operator (`kelso-broker host-list apply`). It reports whether the list

@@ -443,7 +443,8 @@ An admin can mark sources or authors as trusted, which keeps reads from them fro
 ## Presets
 
 The presets are **shortcuts** that set the four permissions of [30](30-agent-permissions.md#shortcuts) (read, write,
-outward, risky actions); `full-access` allows all four. The table shows the same shortcuts by risk.
+outward, risky actions); `full-access` allows all four and
+sets how far that reaches ([30](30-agent-permissions.md#how-far-allow-reaches)). The table shows the same shortcuts by risk.
 
 Chosen when a connection is created (no connection exists without a policy):
 

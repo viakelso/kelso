@@ -953,7 +953,7 @@ function ConnectionLocks({ c }: { c: Connection }) {
 }
 
 /**
- * ExplicitOps lists the connector's explicit ops (no permission setting allows them) with what the active policy does
+ * ExplicitOps lists the connector's explicit ops (their category alone doesn't allow them) with what the active policy does
  * with each on this connection, from the engine's own matchers (policyCoverage): a glob or a kind-only rule counts,
  * and the permission settings' asks and refusals apply. "Add rule" opens the Policy page with a rule drafted that allows exactly that op
  * here, nothing wider; the admin tests, saves and activates it there.

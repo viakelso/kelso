@@ -4,9 +4,10 @@
 // the real kelso-browserd have passed every case of conformance/browserhost. The gateway implements it; nothing serves or
 // calls it.
 //
-// Spec: docs/design/38-browser-sessions.md (Between the gateway and the browser host, Leases, Viewers).
+// Spec: docs/design/38-browser-host.md (Between the gateway and the browser host, Streams, Leases, Viewers).
 //
-// Invariant: no message carries what a page shows, what is typed into it, a command of the agent, or profile data.
+// Invariant: no message on Connect carries what a page shows, what is typed into it, a command of the agent, or profile
+// data. Those travel only on Carry, each in a stream that belongs to one session, one number and, for a picture, one viewer.
 
 syntax = "proto3";
 
@@ -23,8 +24,19 @@ service Link {
   // still arrives on the older one counts. Each side handles the frames of one connection in their order.
   //
   // A network can drop a connection without a word. So the host's HTTP client sends pings, at least every 15 seconds, and
-  // the host ends a connection on which none of its questions about leases got an answer for 90 seconds.
+  // the host ends a connection on which none of its questions about leases got an answer for a whole lease.
   rpc Connect(stream HostFrame) returns (stream GatewayFrame);
+
+  // Carry is one stream that the gateway asked for with Open, and belongs to the Connect that the Open came on: Attach, its
+  // first frame, repeats the Open's link and stream id. One Attach for each Open. The gateway refuses a Carry whose link
+  // isn't that of the worker's present Connect, whose stream id it didn't open there, that is attached already, or that
+  // comes after the Open was refused or given up. So it may come on any connection of the worker. The worker opens it only
+  // if the profile is at the number of the Open and, for CDP, the agent has control, or, for a picture, the viewer's lease
+  // was granted. It ends when either side ends it, when the number rises, when the viewer is ended, and when the Connect it
+  // belongs to ends. Nothing on it is ever sent again on another stream.
+  //
+  // Data that nobody reads never stops control: see Limits.
+  rpc Carry(stream CarryUp) returns (stream CarryDown);
 }
 
 message HostFrame {
@@ -35,6 +47,7 @@ message HostFrame {
     TokenResult token = 4;
     ViewResult view = 5;
     Events events = 6;
+    Refused refused = 7;
   }
 }
 
@@ -46,6 +59,8 @@ message GatewayFrame {
     ViewRequest view = 4;
     EndView end_view = 5;
     EventsStored events_stored = 6;
+    Open open = 7;
+    Settings settings = 8; // the answer to Hello: the first frame, and only the first
   }
 }
 
@@ -98,7 +113,8 @@ message Agent {}
 
 // Reached answers a Want once the profile is in the wanted state. For Stopped, and for a new session, that includes that
 // the browser before is gone, and so does every failure. The host also sends one with FAILURE_GONE for the number it has reached when the browser
-// ends without being told to.
+// ends without being told to. It frees the profile at the gateway only when it answers the gateway's present number, and is
+// for Stopped or a failure: one for Running says that this session's browser runs.
 message Reached {
   string profile_id = 1;
   uint64 number = 2;
@@ -120,9 +136,10 @@ enum Failure {
 // Leases
 // ---------------------------------------------------------------------------------------------------------------
 
-// Renew asks whether a browser may go on running, or a viewer go on watching. A browser gets no way out before the first
-// answer. If none comes within 2 minutes, the session ends (FAILURE_START). The host forgets a question after 2 minutes, when
-// no answer could give any time now, and when the number rises or the browser or viewer ends.
+// Renew asks whether a browser may go on running, or a viewer go on watching, after a third of the lease (Settings), or of
+// the last grant if that was shorter. A browser gets no way out before the first answer. If none comes within one lease, the session ends (FAILURE_START). The
+// host forgets a question after one lease, when no answer could give any time now, and when the number rises or the browser
+// or viewer ends.
 message Renew {
   // Names the question. Never used twice between two starts of the host.
   uint64 request_id = 1;
@@ -132,6 +149,8 @@ message Renew {
   }
   // How long nobody has used the browser.
   google.protobuf.Duration idle = 4;
+  // For viewer_id: the profile's number that the question is for. An answer counts only while the profile is at it.
+  uint64 number = 5;
 }
 
 // Held is a profile at the number the host has reached.
@@ -141,10 +160,10 @@ message Held {
 }
 
 // RenewResult answers a Renew. The host counts the lease from when it asked, and ignores an answer to a question it didn't
-// ask, that is answered already, or that was asked for an earlier number or on an earlier connection, or 2 minutes ago.
+// ask, that is answered already, or that was asked for an earlier number or on an earlier connection, or a lease ago.
 message RenewResult {
   uint64 request_id = 1;
-  // At most 2 minutes. None, zero or less: refused, and the browser is stopped, or the viewer ended, at once. The same
+  // At most the lease of Settings. None, zero or less: refused, and the browser is stopped, or the viewer ended, at once. The same
   // happens after a longer one or one that isn't a valid duration, which is a fault of the gateway. A browser that is still starting
   // is stopped as soon as the start is over, and its way out ends with the lease that it was started with at the latest. The gateway stores the end of the lease before it answers.
   google.protobuf.Duration lease = 2;
@@ -155,6 +174,8 @@ message RenewResult {
 // ---------------------------------------------------------------------------------------------------------------
 
 // TokenRequest asks for a new token for the agent in control. It replaces the one before.
+// Nothing new uses it: the worker no longer listens, so it hands out no token, and the gateway checks its own and sends
+// Open. It goes when the present code no longer needs it.
 message TokenRequest {
   // Rises with every TokenRequest and ViewRequest on a connection. The host ignores one that doesn't, because a repeated
   // request would replace the token the agent was just given.
@@ -173,6 +194,7 @@ message TokenResult {
 
 // ViewRequest asks for a link for a new viewer. The gateway has checked who that is; whoever opens the link is that
 // viewer.
+// Nothing new uses it either: a viewer's picture is a VIEW stream.
 message ViewRequest {
   uint64 request_id = 1; // see TokenRequest
   string viewer_id = 2;
@@ -188,7 +210,7 @@ message ViewResult {
   }
 }
 
-// EndView ends one viewer with its picture, sound and input. An ended viewer never comes back.
+// EndView ends one viewer with its streams, picture and input. An ended viewer never comes back.
 message EndView {
   string viewer_id = 1;
 }
@@ -260,8 +282,8 @@ message ViewerGone {
 
 // Hello says what the host has. Where its number is higher than the gateway's, the gateway was restored from a backup and
 // has lost what happened since. It then ends the profile's session and those that wait for it, because their approvals may
-// be used up, and goes on with Stopped above the host's number. For the lease it may have given since, it waits 2 minutes
-// or for the host's word.
+// be used up, and goes on with Stopped above the host's number. The profile is uncertain until the host says PRESENCE_NONE
+// for it or answers that Stopped with Reached.
 message Hello {
   // Semver of kelso-browserd.
   string version = 1;
@@ -269,13 +291,188 @@ message Hello {
   uint32 free_slots = 2;
   // Every profile the host has a number for.
   repeated ProfileState profiles = 3;
+  Limits limits = 4;
 }
 
 message ProfileState {
   string profile_id = 1;
   uint64 number = 2;
-  // The session whose browser runs now, empty for none. A session that had started and isn't here has ended. So has one
-  // that the gateway never heard had started, if this profile is at the number that asks for its browser: the host started
-  // it, or tried to, and lost it before it could say so. The Want that comes again would only repeat the old answer.
+  // The session that the browser belongs to, or may belong to; empty for none. A session that had started and isn't named
+  // here is over for the gateway, which ends its access. So is one that the gateway never heard had started, if this
+  // profile is at the number that asks for its browser: the Want that comes again would only repeat the old answer. Neither
+  // says anything about the browser: a missing or empty session_id never means that a browser ended. Only presence does.
   string session_id = 3;
+  // Whether a browser of this profile may still be there. Only NONE and a Reached free a profile at the gateway.
+  Presence presence = 4;
+}
+
+enum Presence {
+  // From a worker that doesn't say: counts as UNSURE.
+  PRESENCE_UNSPECIFIED = 0;
+  // Docker has said that no container of this profile is left. Never said from what the worker only remembers.
+  PRESENCE_NONE = 1;
+  // The browser of session_id runs.
+  PRESENCE_RUNNING = 2;
+  // The worker can't tell, for example because Docker doesn't answer. session_id names the session it may belong to.
+  PRESENCE_UNSURE = 3;
+}
+
+// Settings answers Hello.
+message Settings {
+  // How long a lease lasts: 1 to 10 minutes, 2 by default. The host asks after a third of it. Outside: the host ends the
+  // connection, because it can't keep to it.
+  google.protobuf.Duration lease = 1;
+  Limits limits = 2;
+}
+
+// Limits are what one side's HTTP/2 receiver keeps for a Connect and its streams. Each side sends its own, and on a
+// connection the smaller of each counts for both. Zero: the default. Besides the bounds of each, streams * stream_window +
+// control, counted in 64 bits after zeros are replaced by the defaults, is at most 2^31 - 1, the largest window HTTP/2
+// allows; so with both windows at 16 MiB at most 126 streams fit. A side doesn't start with its own limits outside these
+// bounds, and ends a connection on which the other side names such limits, with an error that says which.
+//
+// The promise is that data that nobody reads can't stop control: the renewals, a Want and the end of a Connect. A receiver
+// gives each stream a window of stream_window, and its connection one of streams * stream_window + control. HTTP/2 counts
+// unread data against both, so even with every stream full there is room for control. It doesn't make the bandwidth of one
+// TCP connection larger, nor shorten what a lost packet delays.
+message Limits {
+  // Carry streams at once on the connections of one Connect, of every kind, counted from the Open until both sides have
+  // closed: also one that waits for its Attach. The gateway opens no more, and the worker refuses more (REASON_LIMIT).
+  // 32 by default, 1 to 256.
+  uint32 streams = 1;
+  // Bytes that one stream may have unread at the receiver. 1 MiB by default, 64 KiB to 16 MiB.
+  uint32 stream_window = 2;
+  // Bytes kept for the Connect itself above all streams. 1 MiB by default, 64 KiB to 16 MiB.
+  uint32 control = 3;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Streams
+// ---------------------------------------------------------------------------------------------------------------
+
+// Open asks the worker for a stream. The gateway has checked the agent's session token, or the person's sign-in and role.
+// The worker answers with a Carry that names stream_id, or with Refused. The gateway gives up on an Open that gets neither
+// within 15 seconds.
+//
+// For KIND_VIEW, a viewer belongs to a profile and a session; a stream, and each question about the viewer's lease, to a
+// number. The first Open of a viewer id registers it for the profile and the session at the Open's number, and the worker
+// asks for its first lease with Renew. The Carry comes only after that lease was granted; a refused one, or none within the
+// 15 seconds, is Refused with REASON_VIEWER. A viewer that is registered and alive gets a new stream with a later Open:
+// after a higher Want of the same session was reached, as when control moves, its lease goes on and the worker asks about it
+// for the new number. Its older stream closes. A stream or an answer for an older number stays invalid. A viewer id that
+// was registered for another profile or session, or has ended, is refused: an ended viewer stays ended.
+message Open {
+  // New for every Open on this Connect, and rising. The worker ignores one it has seen.
+  uint64 stream_id = 1;
+  Held profile = 2;
+  Kind kind = 3;
+  // For KIND_VIEW: who watches. Empty otherwise.
+  string viewer_id = 4;
+  // For KIND_VIEW: pictures a second the gateway asks for at first, within the worker's own limit. 0: the worker's default.
+  uint32 rate = 5;
+  // 16 random bytes that the gateway makes for each Connect, the same in all its Opens. Attach repeats it.
+  bytes link = 6;
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_CDP = 1;
+    KIND_VIEW = 2;
+  }
+}
+
+// Refused answers an Open that the worker didn't follow, on Connect.
+message Refused {
+  uint64 stream_id = 1;
+  Closed.Reason reason = 2;
+}
+
+// CarryUp is what the worker sends on Carry.
+message CarryUp {
+  oneof frame {
+    Attach attach = 1; // the first frame, and only the first
+    Piece cdp = 2; // a piece of one of the browser's messages
+    Picture picture = 3;
+    Closed closed = 4; // the last frame
+  }
+}
+
+// CarryDown is what the gateway sends on Carry.
+message CarryDown {
+  oneof frame {
+    Piece cdp = 1; // a piece of one of the agent's messages, at most 16 MiB in all
+    Input input = 2;
+    Pace pace = 3;
+    Closed closed = 4; // the last frame
+  }
+}
+
+// Attach names the stream that the Carry is for: the link and stream id of its Open.
+message Attach {
+  uint64 stream_id = 1;
+  bytes link = 2;
+}
+
+// Piece is a part of one WebSocket message: at most 1 MiB, and more until its last part.
+message Piece {
+  bytes data = 1;
+  bool more = 2;
+}
+
+// Picture is one picture of the screen. The worker sends at most the rate it was given, and one a second or less when
+// nothing on the screen moves.
+message Picture {
+  bytes jpeg = 1; // at most 1 MiB
+  uint32 width = 2;
+  uint32 height = 3;
+  // Rises by one per picture of this stream.
+  uint64 counter = 4;
+}
+
+// Input is what one viewer does. The worker passes it to the browser only while that viewer has control at the stream's
+// number, and drops it otherwise.
+message Input {
+  oneof event {
+    Key key = 1;
+    Pointer pointer = 2;
+    Wheel wheel = 3;
+  }
+
+  message Key {
+    uint32 keysym = 1; // X11
+    bool down = 2;
+  }
+
+  message Pointer {
+    // In the picture's pixels.
+    uint32 x = 1;
+    uint32 y = 2;
+    // 0: a move only. Otherwise 1 left, 2 middle, 3 right.
+    uint32 button = 3;
+    bool down = 4;
+  }
+
+  message Wheel {
+    int32 dx = 1;
+    int32 dy = 2;
+  }
+}
+
+// Pace is the rate of pictures that the viewer's connection takes now, within the worker's limit. 0: the worker's default.
+message Pace {
+  uint32 rate = 1;
+}
+
+// Closed ends a stream, with why. It is sent only if the stream has room for it: ending a stream never waits for it.
+message Closed {
+  Reason reason = 1;
+
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_ENDED = 1; // the session ended, or the agent or viewer went
+    REASON_NUMBER = 2; // the number rose, or the profile isn't at the number of the Open
+    REASON_VIEWER = 3; // the viewer was ended, or has no lease
+    REASON_CONTROL = 4; // CDP without the agent in control
+    REASON_LIMIT = 5; // too many streams, or a message too large
+    REASON_FAULT = 6; // anything else
+  }
 }

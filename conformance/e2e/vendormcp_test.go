@@ -178,7 +178,7 @@ func TestVendorMCPFlow(t *testing.T) {
 
 	step("a tool the owner didn't pin is refused by default, whatever its annotations say")
 	r = call(fakes.MCPToolUnknown, map[string]any{"repo": fakes.GitHubRepo})
-	if r.status != http.StatusForbidden || !strings.Contains(string(r.body), "permissions.unknown") {
+	if r.status != http.StatusForbidden || !strings.Contains(string(r.body), "permissions.services.github.unknown") {
 		t.Fatalf("unknown tool: %d %s", r.status, r.body)
 	}
 	if n := w.fakes.GitHubMCP.CallCount(fakes.MCPToolUnknown); n != 0 {

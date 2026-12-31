@@ -869,22 +869,101 @@ func TestMemberChangesHeld(t *testing.T) {
 	}
 }
 
-// While the rule holds, a new user can't start as admin, invited or managed: they join below admin and are given
-// it afterwards, which the rule holds. With the rule holding nothing, both go ahead.
-func TestNewAdminRefusedWhileRuleHolds(t *testing.T) {
+// While the rule holds, a new user, invited or managed, starts as a member only: more is given afterwards, which the rule
+// holds. With the rule holding nothing, both go ahead.
+func TestNewUserStartsAsMemberWhileRuleHolds(t *testing.T) {
 	e := newEnv(t)
-	if _, err := e.teams.Invite(e.ctx, e.a, "admin", 0); err != nil {
-		t.Fatalf("sole admin invites an admin: %v", err)
+	above := []string{"admin", "approver", "auditor"}
+	for _, role := range above {
+		if _, err := e.teams.Invite(e.ctx, e.a, role, 0); err != nil {
+			t.Fatalf("sole admin invites as %s: %v", role, err)
+		}
 	}
 	e.admin("ben")
-	if _, err := e.teams.Invite(e.ctx, e.a, "admin", 0); kelso.CodeOf(err) != problem.Conflict {
-		t.Fatalf("admin invite under the rule: %v", err)
-	}
-	if _, err := e.teams.CreateManaged(e.ctx, e.a, "Bot", []string{"admin"}); kelso.CodeOf(err) != problem.Conflict {
-		t.Fatalf("managed admin under the rule: %v", err)
+	for _, role := range above {
+		if _, err := e.teams.Invite(e.ctx, e.a, role, 0); kelso.CodeOf(err) != problem.Conflict {
+			t.Fatalf("invite as %s under the rule: %v", role, err)
+		}
+		if _, err := e.teams.CreateManaged(e.ctx, e.a, "Bot", []string{"member", role}); kelso.CodeOf(err) != problem.Conflict {
+			t.Fatalf("managed %s under the rule: %v", role, err)
+		}
 	}
 	if _, err := e.teams.Invite(e.ctx, e.a, "member", 0); err != nil {
 		t.Fatalf("member invite under the rule: %v", err)
+	}
+}
+
+// While the rule holds, no admin alone becomes, or makes a second account of their own, somebody who decides approvals or
+// reads the audit log: not by a role for themselves, for a member they invited, or for an account that was disabled.
+func TestRolesAboveMemberHeld(t *testing.T) {
+	e := newEnv(t)
+	ada, adaKey := e.admin("ada")
+	b, bKey := e.admin("ben")
+	a, owner := core.UserID(ada.ID), core.UserID(e.a.ID)
+	fx := team.New(t, e.db)
+	second := core.UserID(fx.Member(string(e.wsp), fx.Account("second"), "second", "member"))
+	old := core.UserID(fx.Member(string(e.wsp), fx.Account("old"), "old", "approver"))
+	disabled, active := core.UserDisabled, core.UserActive
+	if _, err := e.teams.Update(e.ctx, ada, old, nil, &disabled); err != nil {
+		t.Fatalf("disabling an approver, which takes away: %v", err)
+	}
+	has := func(id core.UserID, role string) bool {
+		return fx.Count(`SELECT count(*) FROM role_bindings b JOIN roles r ON r.workspace_id = b.workspace_id AND r.id = b.role_id
+			JOIN users u ON u.workspace_id = b.workspace_id AND u.id = b.user_id
+			WHERE b.workspace_id = $1 AND b.user_id = $2 AND r.name = $3 AND u.status = 'active'`, string(e.wsp), string(id), role) == 1
+	}
+	grant := func(id core.UserID, role string) func() error {
+		return func() error { _, err := e.teams.GrantRole(e.ctx, ada, id, role); return err }
+	}
+	for _, tc := range []struct {
+		name    string
+		by      core.Principal
+		key     *webauthntest.Key
+		do      func() error
+		user    core.UserID
+		role    string
+		summary string
+	}{
+		{"approver for oneself", ada, adaKey, grant(a, "approver"), a, "approver", "Give themselves (" + string(a) + ") the role approver"},
+		{"auditor for oneself", ada, adaKey, grant(a, "auditor"), a, "auditor", "Give themselves (" + string(a) + ") the role auditor"},
+		{"member for oneself", ada, adaKey, grant(a, "member"), a, "member", "Give themselves (" + string(a) + ") the role member"},
+		{"approver for another", ada, adaKey, grant(second, "approver"), second, "approver", "Give " + string(second) + " the role approver"},
+		{"auditor for another", ada, adaKey, grant(second, "auditor"), second, "auditor", "Give " + string(second) + " the role auditor"},
+		{"a disabled approver", ada, adaKey, func() error { _, err := e.teams.Update(e.ctx, ada, old, nil, &active); return err }, old, "approver", "Re-enable " + string(old)},
+		{"approver for an owner's own user", e.a, e.aKey, func() error {
+			_, err := e.teams.GrantRole(core.WithStepUp(e.ctx), e.a, owner, "approver")
+			return err
+		}, owner, "approver", "Give themselves (" + string(owner) + ") the role approver"},
+	} {
+		h := e.held(tc.do(), core.OpTeamMember)
+		if has(tc.user, tc.role) {
+			t.Fatalf("%s: a held change was made", tc.name)
+		}
+		if h.Summary != tc.summary {
+			t.Errorf("%s: summary %q", tc.name, h.Summary)
+		}
+		if _, err := e.approve(tc.by, tc.key, h.ID); kelso.CodeOf(err) != problem.NotFound {
+			t.Fatalf("%s: the requester approved their own change: %v", tc.name, err)
+		}
+		if _, err := e.approve(b, bKey, h.ID); err != nil {
+			t.Fatalf("%s: B approves: %v", tc.name, err)
+		}
+		if err := e.execute(h.ID); err != nil || !has(tc.user, tc.role) {
+			t.Fatalf("%s: the approved change: %v", tc.name, err)
+		}
+	}
+	if _, err := e.teams.RevokeRole(e.ctx, ada, a, "approver"); err != nil {
+		t.Fatalf("giving up a role of one's own: %v", err)
+	}
+	if _, err := e.teams.RevokeRole(e.ctx, ada, second, "member"); err != nil {
+		t.Fatal(err)
+	}
+	if err := grant(second, "member")(); err != nil {
+		t.Fatalf("member for another: %v", err)
+	}
+	e.store(twoperson.Off)
+	if err := grant(a, "approver")(); err != nil || !has(a, "approver") {
+		t.Fatalf("with the rule off: %v", err)
 	}
 }
 

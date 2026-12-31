@@ -120,9 +120,9 @@ const en = {
       "This account is a person's: a message or edit an agent sends here is sent as you, so the stricter of this and the row's outcome applies (Send as you on the permission settings page).",
   },
   explicit: {
-    title: "Ops that need a rule",
+    title: "Far-reaching actions",
     description:
-      "No permission setting allows these: they reach past the connection's usual targets. Each is refused here until a policy rule allows or asks for it; the settings' asks and refusals still apply. A search returns results from everything the account can read, also when your other rules allow only some repositories.",
+      "These reach past the connection's usual targets. Each needs a policy rule or a setting of its own, unless the permission settings let far-reaching actions follow their category; the settings' asks and refusals still apply. A search returns results from everything the account can read, also when your other rules allow only some repositories.",
     addRule: "Add rule",
   },
   preset: {
