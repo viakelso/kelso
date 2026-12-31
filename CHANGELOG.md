@@ -248,10 +248,7 @@ This will be the first public release. **There is no upgrade path from an instal
 - A CLI for people and agents, with profiles, a folder map and `kelso init`, and an MCP server that can serve several
   profiles. `kelso init` and `kelso folder add` say what agents in the folder get. When a child profile is removed, its
   folder uses no wider profile in its place until you confirm it with `kelso folder confirm`.
-- A public REST API and a Go SDK. `kelso mcp` uses only an exchanged token, and now also renews the sign-in once a
-  week, so that the other commands go on working; other long-lived clients can ask the SDK for it (`Client.KeepLogin`). If
-  the gateway's answer to that is lost, the refresh token isn't sent again, because that could end the exchanged token too.
-  The SDK reports `ErrLoginLost`, and the CLI asks to sign in again.
+- A public REST API and a Go SDK.
 - The contract of managed workspaces, for a product that runs a workspace for each of its customers, is in the OpenAPI
   document. No gateway serves it yet: these operations answer 501 `not_implemented`. A fake gateway and a suite
   (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
