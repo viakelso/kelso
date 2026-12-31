@@ -3,11 +3,15 @@ package callstart_test
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
+	"net"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -611,16 +615,24 @@ func TestARecordHasLimitedTime(t *testing.T) {
 }
 
 // stall holds what starts the trigger, `CREATE TRIGGER stall …` or a like constraint trigger, in the database until it is
-// let go, however often it is cancelled. So a test waits for what happens, and no time has to be long enough for it.
+// let go. The gateways opened after it can give a statement up, but not end it: their cancels never arrive. So a test
+// waits for what happens, and no time has to be long enough for it.
 func (w *world) stall(trigger string) (reached, letGo func()) {
 	w.t.Helper()
+	ctx, cancel := context.WithTimeout(w.ctx, limit)
+	w.t.Cleanup(cancel)
+	w.ctx = ctx
+	st, err := store.Open(ctx, withoutCancels(w.t, w.db.AppDSN), store.Options{})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.t.Cleanup(st.Close)
+	w.st = st
 	w.fix.Exec(`CREATE TABLE gate (opened boolean)`)
 	// Its lock is what others can see of a transaction that isn't committed.
 	w.fix.Exec(`CREATE FUNCTION stall() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS 'BEGIN
 		PERFORM pg_advisory_xact_lock_shared(''gate''::regclass::oid::bigint);
-		WHILE NOT EXISTS (SELECT 1 FROM gate) LOOP
-			BEGIN PERFORM pg_sleep(0.02); EXCEPTION WHEN query_canceled THEN NULL; END;
-		END LOOP; RETURN NEW; END'`)
+		WHILE NOT EXISTS (SELECT 1 FROM gate) LOOP PERFORM pg_sleep(0.02); END LOOP; RETURN NEW; END'`)
 	w.fix.Exec(trigger)
 	letGo = sync.OnceFunc(func() { w.fix.Exec(`INSERT INTO gate VALUES (true)`) })
 	w.t.Cleanup(letGo)
@@ -632,10 +644,57 @@ func (w *world) stall(trigger string) (reached, letGo func()) {
 	}, letGo
 }
 
-// until waits for what must happen. Its limit only ends a test that has failed.
+// withoutCancels returns dsn by way of a proxy that drops cancel requests. A trigger can't catch them all instead: one may
+// arrive between two of its protected blocks.
+func withoutCancels(t *testing.T, dsn string) string {
+	t.Helper()
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := u.Host
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go forward(c, db)
+		}
+	}()
+	u.Host = l.Addr().String()
+	return u.String()
+}
+
+// forward connects c to the database at addr, unless c brings a cancel request.
+func forward(c net.Conn, addr string) {
+	defer func() { _ = c.Close() }()
+	const cancelRequest = 80877102 // the code after the length of a connection's first message
+	first := make([]byte, 8)
+	if _, err := io.ReadFull(c, first); err != nil || binary.BigEndian.Uint32(first[4:]) == cancelRequest {
+		return
+	}
+	db, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", addr)
+	if err != nil {
+		return
+	}
+	defer func() { _ = db.Close() }()
+	go func() { _, _ = io.Copy(db, io.MultiReader(bytes.NewReader(first), c)) }()
+	_, _ = io.Copy(c, db)
+}
+
+// limit only ends a test that has failed.
+const limit = 2 * time.Minute
+
+// until waits for what must happen.
 func (w *world) until(otherwise string, done func() bool) {
 	w.t.Helper()
-	for end := time.Now().Add(2 * time.Minute); !done(); time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(limit); !done(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
 			w.t.Fatal(otherwise)
 		}
@@ -651,8 +710,13 @@ func (w *world) givenUp(r *callstart.Record, reached func()) {
 	go func() { answer <- r.Grant(ctx, "brk_a", []byte("one")) }()
 	reached()
 	leave()
-	if err := <-answer; err == nil {
-		w.t.Fatal("the start was answered")
+	select {
+	case err := <-answer:
+		if err == nil {
+			w.t.Fatal("the start was answered")
+		}
+	case <-time.After(limit):
+		w.t.Fatal("the start goes on without its caller")
 	}
 }
 
@@ -664,8 +728,8 @@ const never = time.Hour
 func TestALateCommitLeavesNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	g, b := w.gatewayWith(never, never), w.gateway()
 	reached, letGo := w.stall(`CREATE CONSTRAINT TRIGGER stall AFTER INSERT ON call_starts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION stall()`)
+	g, b := w.gatewayWith(never, never), w.gateway()
 	r := g.Open(w.call("call_a"))
 	w.givenUp(r, reached)
 	if err := w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
@@ -679,7 +743,7 @@ func TestALateCommitLeavesNothing(t *testing.T) {
 	}
 	r.Ended()
 	r.Close()
-	if n, err := g.Recover(w.ctx, w.wsp); err == nil || n != 0 || w.rows() != 0 {
+	if n, err := g.Recover(w.ctx, w.wsp); err == nil || w.ctx.Err() != nil || n != 0 || w.rows() != 0 {
 		t.Fatalf("while the commit is under way: %d (%v), %d records", n, err, w.rows())
 	}
 	letGo()
@@ -805,8 +869,8 @@ func TestRecoveryGoesOnWhereItEnded(t *testing.T) {
 func TestAStartThatStillWaitsIsNotForgotten(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	g := w.gatewayWith(never, never)
 	reached, letGo := w.stall(`CREATE TRIGGER stall BEFORE INSERT ON call_starts FOR EACH ROW EXECUTE FUNCTION stall()`)
+	g := w.gatewayWith(never, never)
 	r := g.Open(w.call("call_a"))
 	w.givenUp(r, reached)
 	if !w.end(r, nil) {
