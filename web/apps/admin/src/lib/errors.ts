@@ -45,7 +45,7 @@ const refusals: Record<string, string> = {
   change_required: "the broker holds no matching change; try again",
   local_only: "this is done only on the broker host",
   app_secret_local_only: "the OAuth app secret is set only on the broker host",
-  widening_requires_local: "widening is done only on the broker host",
+  widening_requires_local: "only the broker host may allow this much",
   store_unavailable: "the broker's store is unavailable; check the broker host",
   connection_unknown: "the broker doesn't know this connection",
   ceiling_denied: "the connection's ceiling doesn't allow it",

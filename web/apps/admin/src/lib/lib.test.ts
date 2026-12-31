@@ -104,6 +104,11 @@ describe("errors", () => {
     expect(describeError(e)).toBe("The broker refused the change: that account is already connected on another connection of this broker (account_pinned_elsewhere). Held by work-github (con_x); remove that connection first.");
   });
 
+  it("shows the gateway's way out when a connection was opened before it had an account", () => {
+    const e = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "widening_requires_local", detail: "This connection has no account yet. Connect the account on the broker's host: kelso-broker oauth start --connection con_x." } as Schemas["Problem"]);
+    expect(describeError(e)).toBe("The broker refused the change: only the broker host may allow this much (widening_requires_local). This connection has no account yet. Connect the account on the broker's host: kelso-broker oauth start --connection con_x.");
+  });
+
   it("says who can change a use that isn't permitted, and the code not at all", () => {
     const e = new ApiError(403, { type: "about:blank", title: "Use not permitted", status: 403, code: "use_not_permitted", refusal: "use_not_permitted", reason: "app_not_verified", detail: "whoever may reconnect the account signs in again" } as Schemas["Problem"]);
     expect(describeError(e)).toBe("This use of the connection isn't permitted. Whoever may reconnect the account signs in again.");

@@ -1124,7 +1124,9 @@ account on the broker host (`kelso-broker credential set`, or `kelso-broker oaut
 empty, the broker refuses a `put`, `rotate` or `oauth.begin` sent over the tunnel (`widening_requires_local`).
 Otherwise a gateway could pin any account no other connection holds, such as a second account of the same user after
 a silent re-consent, and give it more than the cap allows ([04](04-threat-model.md#compromised-gateway)). Once the
-pin is set, the account pin keeps it.
+pin is set, the account pin keeps it. The gateway adds the way out to the refusal, with its command: connect the
+account on the host. It can't say so before the attempt, because it doesn't know the broker's cap; for the same reason it
+names no way to narrow the connection until the broker accepts the sign-in.
 
 ### OAuth apps and callback routing
 

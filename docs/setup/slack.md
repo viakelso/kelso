@@ -57,6 +57,9 @@ server, Slack puts those scopes into every new token and the broker refuses it: 
 Agents then name the role: `slack@me` and `slack@bot` resolve to the person's and the bot's connection, and an op
 only a person can run (`slack.search.messages`) picks the person by itself.
 
+Connect each account before you allow changes on the broker's host (`kelso-broker ceiling apply … --allow-changes`): after
+that the first sign-in in the browser is refused ([why, and the way out](google.md#signing-in-and-signing-in-again)).
+
 ## Mentions and direct messages
 
 | Watch kind | Role | What it reports |
