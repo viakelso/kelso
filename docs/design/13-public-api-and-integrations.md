@@ -384,7 +384,8 @@ sequenceDiagram
 
 ### When an app's access ends
 
-A person connects an app once, and the app stays connected while it renews at least every 30 days. Its work session ends
+A person connects an app once, and the app stays connected while it is used: its access ends after 30 days without
+[use](05-identity-and-tokens.md#whose-use-it-is), or at an end the person chose. **A renewal isn't use.** Its work session ends
 sooner, but a renewal starts the next one by itself
 ([05](05-identity-and-tokens.md#an-apps-session-goes-on)). An app has two answers to handle, and they are part of the
 contract:
@@ -392,7 +393,8 @@ contract:
 | Answer | Means | What the app does |
 |---|---|---|
 | a request: 401 `unauthenticated`, for example with detail `session ended` | the access token is no longer accepted: expired, its session ended, or the access is gone. The answer doesn't say whether it can be renewed | renew once with the refresh token, then repeat the request with the new access token. If the token endpoint refuses, its answer decides. If the repeated request gets 401 again, stop and report it; don't renew in a loop |
-| the token endpoint, for a renewal: 400 `invalid_grant` | this refresh token is over for good: revoked, 30 days without a renewal, or its session was closed (`code: session_ended`) | delete this refresh token and its access token. If the app has none left that it can renew, ask the person to connect it again. Trying again never helps |
+| a request: 401 `authorization_inactive` or `authorization_expired`, with `can_pass: false` | the access is over: nobody used it for 30 days, or it reached its chosen end | delete its tokens and ask the person to connect the app again. A renewal doesn't help |
+| the token endpoint, for a renewal: 400 `invalid_grant` | this refresh token is over for good: revoked, its access is over (`code: authorization_inactive` or `authorization_expired`), its session was closed (`code: session_ended`), or it was exchanged and not renewed for 30 days | delete this refresh token and its access token. If the app has none left that it can renew, ask the person to connect it again. Trying again never helps |
 | the token endpoint: 400 `unauthorized_client` with `code: user_disabled` and `can_pass: true` | an admin disabled the person | keep the refresh token and try again later |
 | the token endpoint, for an exchange: 400 `invalid_grant` | the access token presented is no longer accepted | renew once, then exchange the new access token. If the renewal is refused, its answer decides. If the second exchange is refused too, stop and report it; don't renew in a loop |
 | the token endpoint: 400 `use_dpop_nonce` | the proof needs the server's nonce | repeat the request with a new proof that has the nonce from the `DPoP-Nonce` header |
@@ -402,21 +404,21 @@ contract:
 | the token endpoint, for a renewal: a 5xx, a timeout or no answer | unknown: the gateway may have renewed, and then the refresh token is used up | don't just repeat it later; see [below](#a-renewal-without-an-answer) |
 | the token endpoint, for an exchange: a 5xx, a timeout or no answer | unknown, but the token presented isn't used up by it | exchange it again |
 
-- *Proposed, not built ([ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)):* an access will end after 30
-  days without **use**, not without a renewal ([what counts](05-identity-and-tokens.md#whose-use-it-is)). Whoever runs
-  kelso can set another time, or that it never ends, and a maximum. The first refresh token will live as long as the
-  access. `GET /v1/me` and the token answer will say when the access ends if nothing more happens, and the person gets a
-  notice before. `invalid_grant` will have `code: authorization_inactive` or `authorization_expired`; both mean: ask the
-  person to connect the app again. Approvals will survive a change of session if the policy still allows them.
+- `GET /v1/me` and the token answer say in `authorization_expires_at` when the access ends if nothing more happens. Each
+  use moves it, at most about once a day; asking for it is no use.
+- *Proposed, not built ([ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)):* whoever runs kelso can set
+  another time than 30 days, or that an access never ends without use, and a maximum. The person can keep an access until
+  they end it, and gets a notice before the end. Approvals will survive a change of session if the policy still allows
+  them.
 - Renew from one place. A refresh token is good for one renewal, and using an old one ends the access.
-- An app that exchanged its token for another resource has a refresh token for each, and each runs out by itself after 30
-  days without a renewal. Renew the first one, from the connection, too, well within the 30 days: for example whenever you
-  renew an exchanged one and the first was last renewed more than a week ago. Then the app keeps all its rights.
-- If the first one did run out, the app goes on with what the exchanged token has. For more, ask the person to connect the
+- An app that exchanged its token for another resource has a refresh token for each. The first one, from the connection,
+  lives as long as the access, however long nobody renewed it, so keep it. An exchanged one ends by itself after 30 days
+  without a renewal; exchange again then. An app whose tokens have no key binding must renew each within 24 hours.
+- An app that lost the first one goes on with what the exchanged token has. For more, ask the person to connect the
   app again. Don't exchange the exchanged token to get the first one back: the result never has more rights, and after a
   few times the exchange is refused.
-- To end the access yourself, revoke every refresh token you have, the exchanged ones too. The first one alone isn't enough
-  once it has run out: the answer can be 200 although nothing was revoked.
+- To end the access yourself, revoke the first refresh token: all that was exchanged from it ends too. Without it, revoke
+  every refresh token you have.
 - After a renewal the token answer may name another `kelso_session`. Don't store it as something that stays.
 - With the old session go its pseudonyms (`[PERSON_3]`), its withheld items and its undecided approvals. Read again what is
   needed, and ask again for what still has to be done.

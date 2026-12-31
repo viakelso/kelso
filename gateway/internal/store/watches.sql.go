@@ -1811,15 +1811,16 @@ const watchesOfRevokedFamilies = `-- name: WatchesOfRevokedFamilies :many
 SELECT w.id FROM watches w
 WHERE w.workspace_id = $1 AND w.status = 'active' AND coalesce(w.principal->>'family', '') <> ''
   AND NOT EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
-                  AND f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > $2::timestamptz))
+                  AND f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > clock_timestamp()))
 ORDER BY w.id LIMIT 5000
 `
 
 // Active watches whose owner's token family (principal.family) is revoked, gone, or past its absolute end
-// (not_after: the family can never be used again). An idle expiry (expires_at) doesn't count: it slides, and a new
-// login of the same owner key reads the same subscriptions.
-func (q *Queries) WatchesOfRevokedFamilies(ctx context.Context, workspaceID string, now time.Time) ([]string, error) {
-	rows, err := q.db.Query(ctx, watchesOfRevokedFamilies, workspaceID, now)
+// (not_after: the family can never be used again). One that ended alone, for lack of a renewal, doesn't count: the access
+// goes on. An access that ends by the clock is revoked with all its families (ListEndedAccesses). The end is a time of the
+// database's clock.
+func (q *Queries) WatchesOfRevokedFamilies(ctx context.Context, workspaceID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, watchesOfRevokedFamilies, workspaceID)
 	if err != nil {
 		return nil, err
 	}

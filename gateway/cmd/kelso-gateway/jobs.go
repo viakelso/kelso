@@ -76,7 +76,7 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 				if err := g.tokens.RecordUses(ctx, wsp); err != nil {
 					return 0, err
 				}
-				due, err := g.nextDue(ctx, wsp, dues{"sources.failing_since": events.SourceFailingGrace, "token_families.not_after": 0})
+				due, err := g.nextDue(ctx, wsp, dues{"sources.failing_since": events.SourceFailingGrace, "token_families.end": 0})
 				return earlier(due, retry), err
 			}},
 		remote(local("sources", 30*time.Second, dues{"sources.exp": events.RenewEvery - events.SourceLifetime, "sources.updated_at": 0},
@@ -114,7 +114,7 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.content.Sweep(ctx, wsp); return err }),
 		local("files", sweep, dues{"file_handles.expires_at": 0, "file_stages.expires_at": 0},
 			func(ctx context.Context, wsp core.WorkspaceID) error { return g.files.Sweep(ctx, wsp) }),
-		local("signed-out devices", sweep, dues{"token_families.expires_at": 0, "token_families.not_after": 0}, g.signOutDevices),
+		local("signed-out devices", sweep, dues{"token_families.end": 0}, g.signOutDevices),
 		// Drafts are renewed before they would post, or deleted when their connection ends; and a broker is told of a stop
 		// until it confirms.
 		remote(local(keptJob, sweep, dues{"kept_items.next_try": 0, "connections.updated_at": keeper.OwedAfter},

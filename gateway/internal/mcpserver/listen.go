@@ -49,7 +49,7 @@ func (sess *session) listen(ctx context.Context, changed <-chan struct{}) (conte
 		for {
 			p, err := w.Check(ctx)
 			if err != nil {
-				if open.Err() == nil && kelso.CodeOf(err) != problem.Unauthenticated {
+				if open.Err() == nil && !problem.TokenRefused(kelso.CodeOf(err)) {
 					sess.s.cfg.Log.InfoContext(ctx, "mcp listen: ended", "err", err)
 				}
 				return

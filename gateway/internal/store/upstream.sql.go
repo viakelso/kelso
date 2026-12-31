@@ -11,6 +11,20 @@ import (
 	"time"
 )
 
+const databaseClock = `-- name: DatabaseClock :one
+SELECT now()::timestamptz AS now FROM workspaces WHERE workspace_id = $1
+`
+
+// The database's clock, on which signed_in_at and signin_required_at are written: the recheck compares a web
+// session's start (the gateway's clock) with signin_required_at through the difference. The chosen end of an access is set
+// and judged by it too (05 The clock).
+func (q *Queries) DatabaseClock(ctx context.Context, workspaceID string) (time.Time, error) {
+	row := q.db.QueryRow(ctx, databaseClock, workspaceID)
+	var now time.Time
+	err := row.Scan(&now)
+	return now, err
+}
+
 const rewrapIdPEventSecretSwap = `-- name: RewrapIdPEventSecretSwap :execrows
 UPDATE identity_providers SET events_secret_wdek = $1, events_secret_kref = $2::text
 WHERE workspace_id = $3 AND id = $4 AND events_secret_kref = $5::text AND events_secret_wdek = $6
@@ -405,19 +419,6 @@ func (q *Queries) RewrapUpstreamSessionsLeft(ctx context.Context, workspaceID st
 	var count int64
 	err := row.Scan(&count)
 	return count, err
-}
-
-const upstreamClock = `-- name: UpstreamClock :one
-SELECT now()::timestamptz AS now FROM workspaces WHERE workspace_id = $1
-`
-
-// The database's clock, on which signed_in_at and signin_required_at are written: the recheck compares a web
-// session's start (the gateway's clock) with signin_required_at through the difference.
-func (q *Queries) UpstreamClock(ctx context.Context, workspaceID string) (time.Time, error) {
-	row := q.db.QueryRow(ctx, upstreamClock, workspaceID)
-	var now time.Time
-	err := row.Scan(&now)
-	return now, err
 }
 
 const upstreamEventSeen = `-- name: UpstreamEventSeen :one

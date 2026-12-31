@@ -70,19 +70,11 @@ func TestRefreshChecksAgainAfterTheLocator(t *testing.T) {
 				t.Fatalf("%v %v", r, err)
 			}
 			at, err := b.Located(e.ctx, store.LocatorRefreshToken)
-			if err != nil || len(at) != 2 { // the sign-in's and the one left over
+			if err != nil || len(at) != 1 { // the sign-in's; the one made for the refused grant is gone
 				t.Fatalf("locators %v %v", at, err)
 			}
-			for _, id := range at {
-				if _, err := e.refreshAs(k, tokens.FormatSecret(tokens.KindRefresh, id, tokens.NewSecret())); oauthCode(err) != "invalid_grant" {
-					t.Fatalf("a made-up token with a locator: %v", err)
-				}
-			}
-			if _, err := b.SweepLocators(e.ctx, e.clock.Now().Add(365*24*time.Hour)); err != nil {
-				t.Fatal(err)
-			}
-			if at, err = b.Located(e.ctx, store.LocatorRefreshToken); err != nil || len(at) != 0 {
-				t.Fatalf("after the sweep: %v %v", at, err)
+			if _, err := e.refreshAs(k, tokens.FormatSecret(tokens.KindRefresh, at[0], tokens.NewSecret())); oauthCode(err) != "invalid_grant" {
+				t.Fatalf("a made-up token with a locator: %v", err)
 			}
 		})
 	}

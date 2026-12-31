@@ -133,8 +133,7 @@ func TestHandlesAcrossTokenFamilies(t *testing.T) {
 		err := e.st.WithWorkspace(ctx, e.wsp, func(q *store.Queries) error {
 			_, err := q.InsertTokenFamily(ctx, store.InsertTokenFamilyParams{WorkspaceID: string(e.wsp), ID: id,
 				PrincipalID: string(e.owner), ParentFamilyID: parent, RootPrincipalID: &root, Level: "standard",
-				Scopes: []string{"ops:read"}, Constraints: json.RawMessage(`{}`), DpopJkt: &jkt, Resource: &resource,
-				ExpiresAt: e.clock.Now().Add(time.Hour)})
+				Scopes: []string{"ops:read"}, Constraints: json.RawMessage(`{}`), DpopJkt: &jkt, Resource: &resource})
 			return err
 		})
 		if err != nil {

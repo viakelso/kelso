@@ -42,7 +42,7 @@ func (s *Server) ListTokenFamilies(ctx context.Context, req gen.ListTokenFamilie
 	for _, f := range list {
 		g := gen.TokenFamily{Id: string(f.ID), Principal: string(f.Principal), Parent: nonEmpty(string(f.Parent)),
 			Level: gen.Level(f.Level), Scopes: f.Scopes, Session: nonEmpty(string(f.Session)),
-			ClientId: nonEmpty(f.ClientID), CreatedAt: f.CreatedAt, ExpiresAt: f.ExpiresAt, RevokedAt: f.RevokedAt}
+			ClientId: nonEmpty(f.ClientID), CreatedAt: f.CreatedAt, ExpiresAt: timeOrNil(f.ExpiresAt), RevokedAt: f.RevokedAt}
 		if g.Scopes == nil {
 			g.Scopes = []string{}
 		}

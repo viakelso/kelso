@@ -88,8 +88,8 @@ A watch is created through the API (`POST /v1/watches`) by an app acting for a u
   an activation is being applied is evaluated too. A watch that can't be evaluated (its owner can't be rebuilt, or
   evaluation keeps failing) is paused: enforcement fails closed.
 - **Ownership and visibility.** A watch belongs to its owner principal and its act chain, like a token. Revoking the
-  owner's token family (or its passing its absolute end, `not_after`; an idle expiry doesn't count, since a new
-  login of the same owner reads the same subscriptions), narrowing it so it no longer carries `events:watch`,
+  owner's token family ([the end of its access](05-identity-and-tokens.md#the-clock) revokes it too; a family that ended alone for lack
+  of a renewal doesn't count), narrowing it so it no longer carries `events:watch`,
   disabling the connection or removing the owner's membership pauses it, within one enforcement interval (15 s by
   default): these changes don't call the watch service; the gateway's per-workspace enforcement run finds them.
   (Proposed in [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md): each round asks the

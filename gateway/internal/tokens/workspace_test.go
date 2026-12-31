@@ -31,10 +31,21 @@ func (l *locators) AddLocator(_ context.Context, kind store.LocatorKind, id stri
 		l.fail = false
 		return errors.New("the identity side is away")
 	}
-	if kind != store.LocatorRefreshToken || exp == nil {
-		return errors.New("a refresh token's locator has its kind and an expiry")
+	if kind != store.LocatorRefreshToken || exp != nil {
+		return errors.New("the locator of a refresh token bound to a key has its kind and no expiry")
 	}
 	l.rows[id] = wsp
+	return nil
+}
+
+func (l *locators) ExpireLocator(context.Context, store.LocatorKind, string, ids.WorkspaceID, time.Time) error {
+	return nil
+}
+
+func (l *locators) DropLocator(_ context.Context, _ store.LocatorKind, id string, _ ids.WorkspaceID) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.rows, id)
 	return nil
 }
 

@@ -181,8 +181,13 @@ This will be the first public release. **There is no upgrade path from an instal
   the user is enabled.
 - A watch lives as long as its subscription: deleting a subscription, revoking or disabling an app and removing a user
   delete the watches too, so none stays behind and counts against the limits.
-- An app stays connected as long as it renews at least every 30 days, also if it renews only a token it exchanged for
-  another resource. The same holds for a CLI login of which only `kelso mcp` is used. When an app's work session ends, after a day without use or after 7 days, the next
+- A sign-in, a connected app and an agent's own login end after 30 days without use, and no longer after 30 days without a
+  renewal. What only renews its tokens ends too; what is used, if only for `/mcp`, goes on, and its first refresh token with
+  it. Requests then answer 401 with the new codes `authorization_inactive` or, at a chosen end,
+  `authorization_expired`, and the token endpoint names them beside `invalid_grant`: only signing in or connecting again
+  helps. `GET /v1/me` and the token answer have the date in `authorization_expires_at`. In the first 7 days after the update
+  nothing ends for lack of use.
+- When an app's work session ends, after a day without use or after 7 days, the next
   renewal starts another one with the same taint. A session that was closed stays closed. Agents keep the limits, and for
   them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing tokens that no request
   accepts.
@@ -211,10 +216,10 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Operating it
 
-- Stop all gateways, and let their running calls end, before the first one that records its calls starts; do the same
-  before you go back to an older one. An older gateway doesn't know the records, so the two must not run at the same time,
-  and this one upgrade can't be a rolling one. The installer replaces the gateway of its host in this order by itself with
-  systemd and Compose. For `--systemd none`, several gateways and going back, see
+- Stop all gateways, and let their running calls end, before the migrations of this release run. An older gateway doesn't
+  know how the new one records calls, and the migrations remove columns that it reads, so this one upgrade can't be a
+  rolling one, and an older gateway can't go back onto the database: make a backup first. The installer stops the gateway
+  of its host before the migrations by itself with systemd and Compose. For `--systemd none`, several gateways and going back, see
   [the steps](deploy/README.md#the-release-that-records-calls).
 - Upgrade all gateways before the first broker this time. Once a Notion or Google connection has its new account id, an
   older gateway takes kelso's own writes at Notion for somebody else's, and compares the rules for a Google account with

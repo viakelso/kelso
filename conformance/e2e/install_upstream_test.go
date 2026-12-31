@@ -344,7 +344,7 @@ func TestInstallUpstreamMode(t *testing.T) {
 	if a, h := stored(); a != amr || h != hosts {
 		t.Fatalf("a re-run answered no changed the provider: amr_any %s, allowed_hosts %s\n%s", a, h, out)
 	}
-	if err == nil || !strings.Contains(out, "nothing changed") {
+	if err == nil || !strings.Contains(out, "the provider is unchanged") {
 		t.Fatalf("the re-run answered no: %v\n%s", err, out)
 	}
 

@@ -128,6 +128,7 @@ VERIFIER_URL=
 ALLOW_DOWNGRADE=0
 MIN_VERSION=
 TMP=
+GW_STOPPED=
 ECHO_OFF=
 TLS=
 BR_CA=
@@ -266,6 +267,10 @@ cleanup() {
 	[ -z "$TMP" ] || rm -rf "$TMP"
 	# The provider's client secret, should the installer stop while the host command has it.
 	[ -z "${SECRET_FILE:-}" ] || rm -f "$SECRET_FILE"
+	if [ -n "$GW_STOPPED" ]; then
+		printf '%s\n' "" "The gateway is stopped, and the upgrade isn't finished. Remove the cause and run this installer again; don't start the" \
+			"gateway by hand before that. If nothing was migrated yet, the installer of the release you had brings it back too." >&2
+	fi
 }
 
 # --- prompts -----------------------------------------------------------------------------------------------------
@@ -752,6 +757,8 @@ gateway_up() {
 	curl -fsSk --max-time 5 --connect-to "$HOST:$PORT:$_lh:$_lp" "$ORIGIN/.well-known/kelso" ||
 		curl -fsSk --max-time 5 --haproxy-protocol --connect-to "$HOST:$PORT:$_lh:$_lp" "$ORIGIN/.well-known/kelso"
 }
+
+gateway_down() { ! gateway_up; }
 
 # default_dir: where the install goes when --dir is not given (binary mode as root, binary mode as a user, compose).
 default_dir() {
@@ -1284,6 +1291,14 @@ bin_start() { # bin_start SERVICE: start it, or restart it on an upgrade
 	esac
 }
 
+bin_stop() { # bin_stop SERVICE: stop it (--systemd none: ask for that)
+	case $SYSTEMD in
+	system) systemctl stop "$1" </dev/null ;;
+	user) systemctl --user stop "$1" </dev/null ;;
+	none) say "Stop $1 now, in another terminal (--systemd none)." ;;
+	esac
+}
+
 # --- compose mode --------------------------------------------------------------------------------------------------
 
 install_compose() {
@@ -1414,12 +1429,33 @@ dc_join_token_file() {
 dc_broker() { dc exec -T broker /usr/local/bin/kelso "$@"; }
 dc_start() { dc up -d "${1#kelso-}" </dev/null; }
 
+dc_stop() { dc stop -t 60 "${1#kelso-}" </dev/null; }
+
 gw_init() { if [ "$MODE" = binary ]; then bin_gw_init; else dc_gw_init; fi; }
 broker_join() { if [ "$MODE" = binary ]; then bin_broker_join "$@"; else dc_broker_join "$@"; fi; }
 gw_join_token() { if [ "$MODE" = binary ]; then bin_gw_join_token; else dc_gw_join_token; fi; }
 join_token_file() { if [ "$MODE" = binary ]; then bin_join_token_file "$1"; else dc_join_token_file "$1"; fi; }
 broker() { if [ "$MODE" = binary ]; then bin_broker "$@"; else dc_broker "$@"; fi; }
 start() { if [ "$MODE" = binary ]; then bin_start "$1"; else dc_start "$1"; fi; }
+stop() { if [ "$MODE" = binary ]; then bin_stop "$1"; else dc_stop "$1"; fi; }
+
+# stop_old_gateway: an older gateway must be gone before the migrations: they take away columns that it reads at every
+# request, and it doesn't know how the new one records calls (docs/design/16-operations.md, Upgrades).
+stop_old_gateway() {
+	say "After the migrations an older release can't run on this database: the only way back is a backup from before."
+	say "Stopping the gateway for the upgrade…"
+	stop kelso-gateway || die "the old gateway could not be stopped; nothing was migrated. Stop it, then run the installer again"
+	_by_hand='' _wait=15
+	if [ "$MODE" = binary ] && [ "$SYSTEMD" = none ]; then _by_hand=1 _wait=300; fi
+	# Also when the service has stopped: one that was started by hand would run on.
+	(wait_until "$_wait" "it to stop" gateway_down) 2>/dev/null ||
+		die "a gateway still answers at $ORIGIN; nothing was migrated. Stop it, then run the installer again"
+	GW_STOPPED=1
+	if [ -n "$_by_hand" ]; then
+		say "It answers no more. Waiting for its running calls, which may take 30 seconds…"
+		sleep 35
+	fi
+}
 
 # join_flags: how the broker trusts the gateway's certificate (in compose, a path inside the broker's container).
 join_flags() {
@@ -1557,7 +1593,7 @@ setup_upstream() {
 	ask _ok "Are these your provider's hosts? (yes or no)" no
 	case $_ok in
 	y | yes) ;;
-	*) die "stopped before the provider is stored or the gateway starts: nothing changed. Check the issuer ($UP_ISSUER) and its discovery document, then run the installer again" ;;
+	*) die "stopped before the provider is stored or the gateway starts: the provider is unchanged. Check the issuer ($UP_ISSUER) and its discovery document, then run the installer again" ;;
 	esac
 	_accept=$(printf '%s\n' "$_hosts" | paste -sd, -)
 
@@ -1915,6 +1951,7 @@ main() {
 	# --- 3. kelso-gateway init, then serve ---
 	choose_confirm
 	say ""
+	if [ -n "$(state_get gateway)" ] && [ "$(state_get version)" != "$VERSION" ]; then stop_old_gateway; fi
 	say "Setting up the gateway (kelso-gateway init)…"
 	# Its result is one line of JSON on stdout (read here, then shown in sections); progress such as the migrations
 	# goes to stderr, shown as it is.
@@ -1958,6 +1995,7 @@ main() {
 	start kelso-gateway
 	say "Waiting for the gateway at $ORIGIN…"
 	wait_until 300 "the gateway at $ORIGIN" gateway_up
+	GW_STOPPED=
 
 	if [ "$UPGRADE" = 1 ]; then
 		# The broker joined before: an upgrade keeps its enrolment and restarts it on the new release.

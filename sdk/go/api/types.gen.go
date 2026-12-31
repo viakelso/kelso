@@ -2061,6 +2061,8 @@ const (
 	ErrorCodeApprovalClosed             ErrorCode = "approval_closed"
 	ErrorCodeApprovalExpired            ErrorCode = "approval_expired"
 	ErrorCodeAssertionInvalid           ErrorCode = "assertion_invalid"
+	ErrorCodeAuthorizationExpired       ErrorCode = "authorization_expired"
+	ErrorCodeAuthorizationInactive      ErrorCode = "authorization_inactive"
 	ErrorCodeBrokerRefused              ErrorCode = "broker_refused"
 	ErrorCodeBrokerStoreUnavailable     ErrorCode = "broker_store_unavailable"
 	ErrorCodeBrokerUnavailable          ErrorCode = "broker_unavailable"
@@ -2175,6 +2177,10 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeApprovalExpired:
 		return true
 	case ErrorCodeAssertionInvalid:
+		return true
+	case ErrorCodeAuthorizationExpired:
+		return true
+	case ErrorCodeAuthorizationInactive:
 		return true
 	case ErrorCodeBrokerRefused:
 		return true
@@ -7586,8 +7592,11 @@ type ManagingAppKeySet string
 // Me defines model for Me.
 type Me struct {
 	// Account The person's account (29 Account). It carries no verified address yet.
-	Account *Account  `json:"account,omitempty"`
-	Chain   *[]string `json:"chain,omitempty"`
+	Account *Account `json:"account,omitempty"`
+
+	// AuthorizationExpiresAt When the access that the token belongs to ends if nothing more happens. Use moves it; a renewal and this request don't. Absent when it never ends, and for a web session.
+	AuthorizationExpiresAt *Time     `json:"authorization_expires_at,omitempty"`
+	Chain                  *[]string `json:"chain,omitempty"`
 
 	// ConfirmationMethod How the caller confirms step-ups and approvals here (ADR-0027 §1): the workspace's method, or under
 	// per_person the caller's default (their passkey when they have one, otherwise at the provider when its
@@ -7725,7 +7734,7 @@ type OAuthError struct {
 	// CanPass With code: whether the same request may succeed later as it is. Keep the refresh token while it is true.
 	CanPass *bool `json:"can_pass,omitempty"`
 
-	// Code The cause, when it has a stable code of its own beside the standard error (user_disabled; session_ended with invalid_grant, when the work session is over and doesn't go on; and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it.
+	// Code The cause, when it has a stable code of its own beside the standard error (user_disabled; session_ended with invalid_grant, when the work session is over and doesn't go on; authorization_inactive and authorization_expired with invalid_grant, when the access ended without use or at the end chosen for it, and a person has to give it again; and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it.
 	Code *ErrorCode `json:"code,omitempty"`
 
 	// Detail With code, as in Problem.detail: for assertion_invalid the claim, for ceiling_denied the scope.
@@ -8968,14 +8977,16 @@ type TokenFamily struct {
 	Constraints *JSONObject `json:"constraints,omitempty"`
 	CreatedAt   Time        `json:"created_at"`
 	Dpop        *bool       `json:"dpop,omitempty"`
-	ExpiresAt   Time        `json:"expires_at"`
-	Id          string      `json:"id"`
-	Level       Level       `json:"level"`
-	Parent      *string     `json:"parent,omitempty"`
-	Principal   string      `json:"principal"`
-	RevokedAt   *Time       `json:"revoked_at,omitempty"`
-	Scopes      []string    `json:"scopes"`
-	Session     *string     `json:"session,omitempty"`
+
+	// ExpiresAt When it ends if nobody uses or renews it. Left out if it never ends.
+	ExpiresAt *Time    `json:"expires_at,omitempty"`
+	Id        string   `json:"id"`
+	Level     Level    `json:"level"`
+	Parent    *string  `json:"parent,omitempty"`
+	Principal string   `json:"principal"`
+	RevokedAt *Time    `json:"revoked_at,omitempty"`
+	Scopes    []string `json:"scopes"`
+	Session   *string  `json:"session,omitempty"`
 }
 
 // TokenFamilyPage defines model for TokenFamilyPage.
@@ -9022,7 +9033,10 @@ type TokenForm struct {
 // TokenResponse defines model for TokenResponse.
 type TokenResponse struct {
 	AccessToken string `json:"access_token"`
-	ExpiresIn   int    `json:"expires_in"`
+
+	// AuthorizationExpiresAt When the access ends if nothing more happens. Use moves it, a renewal doesn't. Absent when it never ends.
+	AuthorizationExpiresAt *Time `json:"authorization_expires_at,omitempty"`
+	ExpiresIn              int   `json:"expires_in"`
 
 	// History Only to a managing app: the history the answer was read from.
 	History         *HistoryId             `json:"history,omitempty"`
