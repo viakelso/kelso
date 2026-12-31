@@ -2475,6 +2475,15 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/me (the `GetMe` operationId).
 	GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// RemoveChosenEnd Take the chosen end off an agent's login.
+	//
+	// For a login of the user's own agent that was made with a chosen end (access.chosen). It then lasts as one that was made
+	// without an end - until it isn't used for a while, or until the user ends it if they keep the agent. A limit of whoever
+	// runs kelso still ends it. What the agent lent for a shorter time keeps its end. 404 when no end was chosen.
+	//
+	// Corresponds with DELETE /v1/me/accesses/{holder}/chosen_end (the `RemoveChosenEnd` operationId).
+	RemoveChosenEnd(ctx context.Context, holder HolderPath, params *RemoveChosenEndParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// SeeEndedAccess The user has seen that an access ended, so GET /v1/me doesn't name it any more.
 	//
 	// Only the user themselves may, as for keepAccess. It changes nothing else, and nothing for a holder without an ended
@@ -7806,6 +7815,25 @@ func (c *Client) InviteRegisterOptions(ctx context.Context, body InviteRegisterO
 // Corresponds with GET /v1/me (the `GetMe` operationId).
 func (c *Client) GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetMeRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RemoveChosenEnd Take the chosen end off an agent's login.
+//
+// For a login of the user's own agent that was made with a chosen end (access.chosen). It then lasts as one that was made
+// without an end - until it isn't used for a while, or until the user ends it if they keep the agent. A limit of whoever
+// runs kelso still ends it. What the agent lent for a shorter time keeps its end. 404 when no end was chosen.
+//
+// Corresponds with DELETE /v1/me/accesses/{holder}/chosen_end (the `RemoveChosenEnd` operationId).
+func (c *Client) RemoveChosenEnd(ctx context.Context, holder HolderPath, params *RemoveChosenEndParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveChosenEndRequest(c.Server, holder, params)
 	if err != nil {
 		return nil, err
 	}
@@ -17141,6 +17169,55 @@ func NewGetMeRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewRemoveChosenEndRequest constructs an http.Request for the RemoveChosenEnd method
+func NewRemoveChosenEndRequest(server string, holder HolderPath, params *RemoveChosenEndParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "holder", holder, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/accesses/" + pathParam0 + "/chosen_end"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewSeeEndedAccessRequest constructs an http.Request for the SeeEndedAccess method
 func NewSeeEndedAccessRequest(server string, holder HolderPath) (*http.Request, error) {
 	var err error
@@ -22051,6 +22128,17 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/me (the `GetMe` operationId).
 	GetMeWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMeResponse, error)
+
+	// RemoveChosenEndWithResponse Take the chosen end off an agent's login.
+	//
+	// For a login of the user's own agent that was made with a chosen end (access.chosen). It then lasts as one that was made
+	// without an end - until it isn't used for a while, or until the user ends it if they keep the agent. A limit of whoever
+	// runs kelso still ends it. What the agent lent for a shorter time keeps its end. 404 when no end was chosen.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/me/accesses/{holder}/chosen_end (the `RemoveChosenEnd` operationId).
+	RemoveChosenEndWithResponse(ctx context.Context, holder HolderPath, params *RemoveChosenEndParams, reqEditors ...RequestEditorFn) (*RemoveChosenEndResponse, error)
 
 	// SeeEndedAccessWithResponse The user has seen that an access ended, so GET /v1/me doesn't name it any more.
 	//
@@ -30631,6 +30719,54 @@ func (r GetMeResponse) ContentType() string {
 	return ""
 }
 
+type RemoveChosenEndResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessEnd
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RemoveChosenEndResponse) GetJSON200() *AccessEnd {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RemoveChosenEndResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RemoveChosenEndResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RemoveChosenEndResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveChosenEndResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RemoveChosenEndResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type SeeEndedAccessResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -37030,6 +37166,23 @@ func (c *ClientWithResponses) GetMeWithResponse(ctx context.Context, reqEditors 
 		return nil, err
 	}
 	return ParseGetMeResponse(rsp)
+}
+
+// RemoveChosenEndWithResponse Take the chosen end off an agent's login.
+//
+// For a login of the user's own agent that was made with a chosen end (access.chosen). It then lasts as one that was made
+// without an end - until it isn't used for a while, or until the user ends it if they keep the agent. A limit of whoever
+// runs kelso still ends it. What the agent lent for a shorter time keeps its end. 404 when no end was chosen.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/me/accesses/{holder}/chosen_end (the `RemoveChosenEnd` operationId).
+func (c *ClientWithResponses) RemoveChosenEndWithResponse(ctx context.Context, holder HolderPath, params *RemoveChosenEndParams, reqEditors ...RequestEditorFn) (*RemoveChosenEndResponse, error) {
+	rsp, err := c.RemoveChosenEnd(ctx, holder, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveChosenEndResponse(rsp)
 }
 
 // SeeEndedAccessWithResponse The user has seen that an access ended, so GET /v1/me doesn't name it any more.
@@ -43719,6 +43872,39 @@ func ParseGetMeResponse(rsp *http.Response) (*GetMeResponse, error) {
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Me
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRemoveChosenEndResponse parses an HTTP response from a RemoveChosenEndWithResponse call
+func ParseRemoveChosenEndResponse(rsp *http.Response) (*RemoveChosenEndResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemoveChosenEndResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessEnd
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

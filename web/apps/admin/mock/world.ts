@@ -1562,6 +1562,13 @@ export function handlers(w: World) {
   });
   route("PUT", "/v1/me/accesses/{holder}/until_ended", { stepUp: true }, keep(() => true));
   route("DELETE", "/v1/me/accesses/{holder}/until_ended", {}, keep(() => false));
+  route("DELETE", "/v1/me/accesses/{holder}/chosen_end", { stepUp: true }, (c) => {
+    const x = w.signedIn.find((d) => d.id === c.params.holder);
+    if (!x?.access?.chosen) throw new MockError(404, "not_found");
+    x.access = x.access.until_ended ? { unless_used: false, soon: false, until_ended: true } : { ends_at: iso(Date.now() + 30 * 86400e3), unless_used: true, soon: false, until_ended: false };
+    delete x.expires_at;
+    return x.access;
+  });
   route("POST", "/v1/agents", { status: 201 }, (c) => {
     const b = B<{ name: string; jkt: string }>(c);
     if (!b.name || b.name.length > 64 || !/^[A-Za-z0-9_-]{43}$/.test(b.jkt)) throw new MockError(400, "invalid_input", "name or jkt");
@@ -1589,7 +1596,7 @@ export function handlers(w: World) {
     for (const r of res) refresh_tokens[r === "api" ? "/v1" : "/mcp"] = "kelso_rt_" + b64url.encode(rnd(24));
     const end = ms ? { expires_at: iso(Date.now() + ms) } : {};
     const kept = b.until_ended ?? false;
-    const access: S["AccessEnd"] = ms ? { ends_at: iso(Date.now() + ms), unless_used: false, soon: false, until_ended: kept } : kept ? { unless_used: false, soon: false, until_ended: true } : { ends_at: iso(Date.now() + 30 * 86400e3), unless_used: true, soon: false, until_ended: false };
+    const access: S["AccessEnd"] = ms ? { ends_at: iso(Date.now() + ms), unless_used: false, soon: false, until_ended: kept, chosen: true } : kept ? { unless_used: false, soon: false, until_ended: true } : { ends_at: iso(Date.now() + 30 * 86400e3), unless_used: true, soon: false, until_ended: false };
     w.signedIn.push({ id: a.id, kind: "agent", name: a.name, parent: w.user, created_at: a.created_at, last_used_at: a.created_at, level: "standard", scopes, ...reach, ...(picked ? { connection_labels: Object.fromEntries(picked.map((x) => [x.id, x.label])) } : {}), ...end, access, families: res.length });
     return { agent: a, scopes, ...reach, session: id("wss_"), ...end, until_ended: kept, refresh_tokens };
   });

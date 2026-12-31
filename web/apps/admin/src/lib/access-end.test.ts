@@ -24,12 +24,15 @@ describe("soonFirst", () => {
 
 describe("accessChoices", () => {
   it("offers to keep an access only where that moves its end", () => {
-    expect(accessChoices(a)).toEqual({ keep: true, untilEnded: true, whileUsed: false });
-    expect(accessChoices({ ...a, soon: false })).toEqual({ keep: false, untilEnded: true, whileUsed: false });
-    expect(accessChoices({ ...a, unless_used: false })).toEqual({ keep: false, untilEnded: false, whileUsed: false });
+    expect(accessChoices(a)).toEqual({ keep: true, untilEnded: true, whileUsed: false, removeEnd: false });
+    expect(accessChoices({ ...a, soon: false })).toEqual({ keep: false, untilEnded: true, whileUsed: false, removeEnd: false });
+    expect(accessChoices({ ...a, unless_used: false })).toEqual({ keep: false, untilEnded: false, whileUsed: false, removeEnd: false });
+  });
+  it("offers to take an end off only where its person chose it, not under a maximum", () => {
+    expect(accessChoices({ ...a, unless_used: false, chosen: true })).toEqual({ keep: false, untilEnded: false, whileUsed: false, removeEnd: true });
   });
   it("offers the way back for one that is kept, also under a maximum", () => {
-    expect(accessChoices({ unless_used: false, soon: false, until_ended: true })).toEqual({ keep: false, untilEnded: false, whileUsed: true });
-    expect(accessChoices({ ...a, until_ended: true })).toEqual({ keep: true, untilEnded: false, whileUsed: true });
+    expect(accessChoices({ unless_used: false, soon: false, until_ended: true })).toEqual({ keep: false, untilEnded: false, whileUsed: true, removeEnd: false });
+    expect(accessChoices({ ...a, until_ended: true })).toEqual({ keep: true, untilEnded: false, whileUsed: true, removeEnd: false });
   });
 });

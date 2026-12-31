@@ -42,6 +42,7 @@ export const routes = {
   withdrawDeviceWithoutAgent: ["DELETE", "/v1/me/devices/{principal}/without_agent"],
   keepAccess: ["POST", "/v1/me/accesses/{holder}/keep"],
   keepAccessUntilEnded: ["PUT", "/v1/me/accesses/{holder}/until_ended"],
+  removeChosenEnd: ["DELETE", "/v1/me/accesses/{holder}/chosen_end"],
   keepAccessWhileUsed: ["DELETE", "/v1/me/accesses/{holder}/until_ended"],
   seeEndedAccess: ["POST", "/v1/me/accesses/{holder}/end_seen"],
   createAgent: ["POST", "/v1/agents"],
@@ -324,6 +325,8 @@ export class Api {
   keepAccess = (holder: string) => this.data<Schemas["AccessEnd"]>("keepAccess", { params: { holder } });
   /** keepAccessUntilEnded keeps it, used or not, until the caller ends it (step-up); a chosen end and a maximum stay. */
   keepAccessUntilEnded = (holder: string, stepUp: StepUpSigner) => this.data<Schemas["AccessEnd"]>("keepAccessUntilEnded", { params: { holder }, stepUp });
+  /** removeChosenEnd takes the end off that the caller chose for an agent's login (step-up); the other limits hold. */
+  removeChosenEnd = (holder: string, stepUp: StepUpSigner) => this.data<Schemas["AccessEnd"]>("removeChosenEnd", { params: { holder }, stepUp });
   /** seeEndedAccess says that the caller has seen that the access of a holder ended: getMe doesn't name it any more. */
   seeEndedAccess = (holder: string) => this.data<undefined>("seeEndedAccess", { params: { holder } });
   /** keepAccessWhileUsed takes that back: the time without use starts now. */

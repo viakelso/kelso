@@ -75,6 +75,10 @@ func (betweenRounds) ExpireLocator(context.Context, store.LocatorKind, string, i
 	return nil
 }
 
+func (betweenRounds) KeepLocator(context.Context, store.LocatorKind, string, ids.WorkspaceID) error {
+	return nil
+}
+
 func (betweenRounds) DropLocator(context.Context, store.LocatorKind, string, ids.WorkspaceID) error {
 	return nil
 }

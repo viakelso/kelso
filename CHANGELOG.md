@@ -341,6 +341,9 @@ This will be the first public release. **There is no upgrade path from an instal
   end it keeps all its logins, also one made later, unless an end is chosen for that. Each `kelso login` makes a new device,
   which has to be kept again. An agent login from the web admin's API needs no chosen end any more: `ttl` is optional, `expires_at` is absent
   without one, and `until_ended` says whether it is kept.
+- A person can take the end that they chose off an agent's login, on the Devices page or with `kelso devices keep agt_…
+  --without-end`; both take a confirmation. The agent needs no new login for it, and the longest times that whoever runs kelso
+  sets still hold. `access.chosen` in the list of devices says which agent has such an end.
 - A person is told before one of their accesses ends, at most 7 days ahead: on the home page, and by the CLI on a terminal, at
   most once a day for each: the nearest three, and how many more. `GET /v1/me` has the list (`ending_soon`) for the person, never for an agent or an app. An end
   chosen for less than a day gives no notice.

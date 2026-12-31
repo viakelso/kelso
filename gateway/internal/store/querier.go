@@ -923,6 +923,9 @@ type Querier interface {
 	// The keysets a broker that has seq missed, in the order it can accept them. One request brings a part of a very long chain.
 	KeysetsAfter(ctx context.Context, workspaceID string, seq int64) ([][]byte, error)
 	LatestKeyMaterial(ctx context.Context, workspaceID string, purpose string) (WorkspaceKeyMaterial, error)
+	// Takes the end that a person chose off these accesses, and off what was exchanged from them or lent for as long as they last. What
+	// was lent for less keeps its own.
+	LiftChosenEnd(ctx context.Context, workspaceID string, ids []string) (int64, error)
 	// Whether the default limit without use ends these accesses, with what was exchanged from them or lent.
 	LiftIdleLimit(ctx context.Context, lifted bool, workspaceID string, ids []string) error
 	// Those that an app registered for one person.
@@ -981,6 +984,8 @@ type Querier interface {
 	// A family and its descendants, by id.
 	ListTokenFamilyTree(ctx context.Context, workspaceID string, after string, lim int32, iD string) ([]ListTokenFamilyTreeRow, error)
 	ListUnsequencedAuditEntries(ctx context.Context, workspaceID string, maxRows int32) ([]ListUnsequencedAuditEntriesRow, error)
+	// The refresh tokens that a user's accesses of a holder go on with, and what was exchanged from them or lent.
+	ListUnusedRefreshTokens(ctx context.Context, workspaceID string, rootPrincipalID *string, holder string) ([]string, error)
 	// The connections a user can use, of refs (ids or labels) or, with NULL, all of them, in label order. By the rule of
 	// MemberVisibility: a personal one is its active owner's, and a shared one that lists members is theirs, by user or by a
 	// role held workspace-wide. A disabled one too, since it may be enabled again.

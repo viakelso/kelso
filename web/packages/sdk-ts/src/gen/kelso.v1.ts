@@ -648,6 +648,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/accesses/{holder}/chosen_end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Take the chosen end off an agent's login.
+         * @description For a login of the user's own agent that was made with a chosen end (access.chosen). It then lasts as one that was made
+         *     without an end - until it isn't used for a while, or until the user ends it if they keep the agent. A limit of whoever
+         *     runs kelso still ends it. What the agent lent for a shorter time keeps its end. 404 when no end was chosen.
+         */
+        delete: operations["removeChosenEnd"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/notifications": {
         parameters: {
             query?: never;
@@ -4769,6 +4791,8 @@ export interface components {
             soon: boolean;
             /** @description The user keeps it until they end it. */
             until_ended: boolean;
+            /** @description The user chose an end for this login of an agent, and can take it off (removeChosenEnd). Absent when false. */
+            chosen?: boolean;
         };
         SignedInDevice: {
             /** @description The device (dev_) or agent (agt_) principal. */
@@ -8851,6 +8875,33 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
+            path: {
+                /** @description Who holds the access - a device (dev_), an agent (agt_) or an app (app_). */
+                holder: components["parameters"]["HolderPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description When it ends now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessEnd"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    removeChosenEnd: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
             path: {
                 /** @description Who holds the access - a device (dev_), an agent (agt_) or an app (app_). */
                 holder: components["parameters"]["HolderPath"];

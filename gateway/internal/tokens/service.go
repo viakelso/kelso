@@ -218,6 +218,7 @@ const DefaultDeviceRequests = 200
 type Locators interface {
 	AddLocator(ctx context.Context, kind store.LocatorKind, publicID string, wsp ids.WorkspaceID, expires *time.Time) error
 	ExpireLocator(ctx context.Context, kind store.LocatorKind, publicID string, wsp ids.WorkspaceID, at time.Time) error
+	KeepLocator(ctx context.Context, kind store.LocatorKind, publicID string, wsp ids.WorkspaceID) error
 	DropLocator(ctx context.Context, kind store.LocatorKind, publicID string, wsp ids.WorkspaceID) error
 	Locate(ctx context.Context, kind store.LocatorKind, publicID string) (ids.WorkspaceID, error)
 }

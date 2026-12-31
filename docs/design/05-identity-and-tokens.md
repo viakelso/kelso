@@ -811,6 +811,10 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
   login: each `kelso login` makes a new device, which is kept only if its person says so again.
   Only the person can do either, never the app, and never the agent for itself. The notice ships in the same release
   as the end.
+- **The person can take a chosen end off** an agent's login, with the confirmation that making a login without an end takes:
+  a new login would give the same agent the same. It then ends by lack of use, or not even so if the agent is kept, and
+  still at every maximum of whoever runs kelso. What the agent lent for a shorter time keeps its end. A device's or an
+  app's end can't be taken off this way.
 - **After an end that came by itself** the person learns what ended and why: on the home page until they dismiss it, and
   once from each of their devices with a CLI. An ended device or agent is no longer in the lists, so without this it would
   vanish without a word. It names nothing whose holder has a newer access, no end chosen for less than a day, and nothing

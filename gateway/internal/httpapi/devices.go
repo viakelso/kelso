@@ -77,7 +77,11 @@ func (s *Server) RevokeSignedInDevice(ctx context.Context, req gen.RevokeSignedI
 
 // accessEnd is the API view of when an access ends.
 func accessEnd(e core.AccessEnd) gen.AccessEnd {
-	return gen.AccessEnd{EndsAt: e.At, UnlessUsed: e.UnlessUsed, Soon: e.Soon, UntilEnded: e.Kept}
+	g := gen.AccessEnd{EndsAt: e.At, UnlessUsed: e.UnlessUsed, Soon: e.Soon, UntilEnded: e.Kept}
+	if e.Chosen {
+		g.Chosen = &e.Chosen
+	}
+	return g
 }
 
 func (s *Server) keepAccess(ctx context.Context, holder string, how core.Keep, header *string) (gen.AccessEnd, error) {
@@ -88,7 +92,7 @@ func (s *Server) keepAccess(ctx context.Context, holder string, how core.Keep, h
 	if err != nil {
 		return gen.AccessEnd{}, err
 	}
-	if how == core.KeepUntilEnded {
+	if how == core.KeepUntilEnded || how == core.KeepWithoutChosenEnd {
 		if err := s.verifyStepUp(ctx, p, header); err != nil {
 			return gen.AccessEnd{}, err
 		}
@@ -154,6 +158,15 @@ func (s *Server) WithdrawDeviceWithoutAgent(ctx context.Context, req gen.Withdra
 		return nil, err
 	}
 	return gen.WithdrawDeviceWithoutAgent204Response{}, nil
+}
+
+// RemoveChosenEnd takes the end off that the caller chose for an agent's login (step-up: it widens).
+func (s *Server) RemoveChosenEnd(ctx context.Context, req gen.RemoveChosenEndRequestObject) (gen.RemoveChosenEndResponseObject, error) {
+	e, err := s.keepAccess(ctx, req.Holder, core.KeepWithoutChosenEnd, req.Params.KelsoStepUp)
+	if err != nil {
+		return nil, err
+	}
+	return gen.RemoveChosenEnd200JSONResponse(e), nil
 }
 
 // SeeEndedAccess takes an ended access off GET /v1/me: the person has seen it (the session suffices).

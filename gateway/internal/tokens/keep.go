@@ -15,11 +15,26 @@ import (
 )
 
 // KeepAccess implements core.DeviceAdmin. Only the person may: an agent or an app that could keep itself would never end.
-// The HTTP layer has verified the step-up of core.KeepUntilEnded.
+// The HTTP layer has verified the step-up of core.KeepUntilEnded and core.KeepWithoutChosenEnd.
 func (s *Service) KeepAccess(ctx context.Context, p core.Principal, holder string, how core.Keep) (core.AccessEnd, error) {
 	user, err := accountUser(p)
 	if err != nil {
 		return core.AccessEnd{}, err
+	}
+	if how == core.KeepWithoutChosenEnd {
+		// A refresh token's locator ends with the token (locatorEnd), which now lasts longer. The first round comes before the change:
+		// after a failure the login would end at a time that nobody sees. The second is for a token that was renewed in between.
+		if ids.Check(ids.PrefixAgent, holder) != nil {
+			return core.AccessEnd{}, errNotFound("access")
+		}
+		if err := s.keepLocators(ctx, p.Workspace, user, holder); err != nil {
+			return core.AccessEnd{}, asKelso(err)
+		}
+		defer func() {
+			if err := s.keepLocators(context.WithoutCancel(ctx), p.Workspace, user, holder); err != nil {
+				s.log.WarnContext(ctx, "locator of a refresh token not kept", "workspace", string(p.Workspace), "holder", holder, "err", err)
+			}
+		}()
 	}
 	var end core.AccessEnd
 	err = s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
@@ -52,7 +67,23 @@ func (s *Service) keepAll(ctx context.Context, q *store.Queries, p core.Principa
 	if len(accesses) == 0 {
 		return false, nil
 	}
-	if how != core.KeepNow {
+	switch how {
+	case core.KeepWithoutChosenEnd:
+		kept, err := keptAlready(ctx, q, p.Workspace, user, holder) // as a new login without an end takes it over
+		if err != nil {
+			return false, err
+		}
+		if n, err := q.LiftChosenEnd(ctx, string(p.Workspace), accesses); err != nil {
+			return false, kelso.Wrap(problem.Internal, err, "")
+		} else if n == 0 {
+			return false, nil
+		}
+		if kept {
+			if err := q.LiftIdleLimit(ctx, true, string(p.Workspace), accesses); err != nil {
+				return false, kelso.Wrap(problem.Internal, err, "")
+			}
+		}
+	case core.KeepUntilEnded, core.KeepByDefault:
 		if err := q.LiftIdleLimit(ctx, how == core.KeepUntilEnded, string(p.Workspace), accesses); err != nil {
 			return false, kelso.Wrap(problem.Internal, err, "")
 		}
@@ -69,7 +100,28 @@ func (s *Service) keepAll(ctx context.Context, q *store.Queries, p core.Principa
 }
 
 // keepAsked says in the audit log what the person asked for: until_ended alone is false for a prolonging and for a restriction.
-var keepAsked = map[core.Keep]string{core.KeepNow: "once", core.KeepUntilEnded: "until_ended", core.KeepByDefault: "while_used"}
+var keepAsked = map[core.Keep]string{core.KeepNow: "once", core.KeepUntilEnded: "until_ended", core.KeepByDefault: "while_used",
+	core.KeepWithoutChosenEnd: "without_chosen_end"}
+
+// keepLocators takes the expiry off the locators of the refresh tokens that holder goes on with.
+func (s *Service) keepLocators(ctx context.Context, wsp ids.WorkspaceID, user, holder string) error {
+	if s.locators == nil {
+		return nil
+	}
+	var tokens []string
+	if err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) (err error) {
+		tokens, err = q.ListUnusedRefreshTokens(ctx, string(wsp), &user, holder)
+		return err
+	}); err != nil {
+		return err
+	}
+	for _, id := range tokens {
+		if err := s.locators.KeepLocator(ctx, store.LocatorRefreshToken, id, wsp); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // keptAlready reports whether user keeps a living access of holder until they end it. A new one takes that over: the lists show
 // one end for each holder, and the holder goes on with the new one.
@@ -311,7 +363,7 @@ func livingAccesses(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, 
 // accessEnd says when one access ends, and whether that is near: a week before, or the last quarter of a time that is shorter
 // than four weeks. A chosen end of less than a day is never near.
 func accessEnd(a store.ListLivingAccessesRow) core.AccessEnd {
-	end := core.AccessEnd{Kept: a.IdleLifted}
+	end := core.AccessEnd{Kept: a.IdleLifted, Chosen: a.ChosenEnd != 0 && ids.Check(ids.PrefixAgent, a.PrincipalID) == nil}
 	if a.EndsAt == 0 {
 		return end
 	}

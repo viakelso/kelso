@@ -351,6 +351,24 @@ func (g *Gateway) KeepAccessUntilEnded(ctx context.Context, req gen.KeepAccessUn
 	return gen.KeepAccessUntilEnded200JSONResponse(end), nil
 }
 
+// RemoveChosenEnd takes a chosen end off an agent's login.
+func (g *Gateway) RemoveChosenEnd(_ context.Context, req gen.RemoveChosenEndRequestObject) (gen.RemoveChosenEndResponseObject, error) {
+	if !g.checkStepUp(req.Params.KelsoStepUp, kelso.StepUpRequest{Method: "DELETE", Route: "/v1/me/accesses/{holder}/chosen_end",
+		Params: map[string]string{"holder": req.Holder}}) {
+		return gen.RemoveChosenEnddefaultApplicationProblemPlusJSONResponse{Body: Prob("step_up_required", 401, ""), StatusCode: 401}, nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for i := range g.SignedIn {
+		if d := &g.SignedIn[i]; d.Id == req.Holder && d.Access != nil && d.Access.Chosen != nil {
+			at := time.Now().Add(30 * 24 * time.Hour)
+			d.Access = &gen.AccessEnd{EndsAt: &at, UnlessUsed: true}
+			return gen.RemoveChosenEnd200JSONResponse(*d.Access), nil
+		}
+	}
+	return gen.RemoveChosenEnddefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, ""), StatusCode: 404}, nil
+}
+
 // SeeEndedAccess takes nothing off: the CLI doesn't ask for it.
 func (g *Gateway) SeeEndedAccess(context.Context, gen.SeeEndedAccessRequestObject) (gen.SeeEndedAccessResponseObject, error) {
 	return gen.SeeEndedAccess204Response{}, nil
