@@ -37,13 +37,13 @@ SELECT * FROM watches
 WHERE workspace_id = @workspace_id AND id > @after AND (@subscription_id::text = '' OR subscription_id = @subscription_id::text)
 ORDER BY id LIMIT @lim;
 
--- name: WatchUpdate :exec
+-- name: WatchUpdate :execrows
 -- A watch's events, subscription, source, cap and accepted latency after an update, with the principal and decision
--- it was evaluated under. Only who may let a watch from before a reset go on gets here, so it isn't one any more.
-UPDATE watches SET events = @events::text[], subscription_id = @subscription_id::text, source_id = @source_id,
+-- it was evaluated under. None from before a reset, which may have come since the caller looked.
+UPDATE watches w SET events = @events::text[], subscription_id = @subscription_id::text, source_id = @source_id,
                    cap_s = @cap_s, max_latency_s = @max_latency_s, principal = @principal, policy_decision = @policy_decision,
-                   policy_version = @policy_version::bytea, managed_epoch = @managed_epoch, before_reset = false, updated_at = @now
-WHERE workspace_id = @workspace_id AND id = @id;
+                   policy_version = @policy_version::bytea, managed_epoch = @managed_epoch, updated_at = @now
+WHERE w.workspace_id = @workspace_id AND w.id = @id AND NOT kelso_watch_before_reset(w);
 
 -- name: WatchSetStatus :exec
 -- Pauses (paused_reason set) or resumes (NULL) a watch.
@@ -137,11 +137,12 @@ ORDER BY w.id LIMIT 5000;
 
 -- name: WatchHandOver :execrows
 -- Gives a watch to another access, unless it changed meanwhile. Without a policy version it is evaluated in the same round, for
--- its new owner; paused, it waits for that as one paused by policy. One from before a stop isn't taken up.
-UPDATE watches SET principal = @principal, policy_version = NULL, updated_at = @now,
+-- its new owner; paused, it waits for that as one paused by policy. One from before a stop isn't taken up, nor one from before a
+-- reset, which may have come since WatchesToHandOver.
+UPDATE watches w SET principal = @principal, policy_version = NULL, updated_at = @now,
                    paused_reason = CASE WHEN status = 'paused' THEN 'policy' END
-WHERE workspace_id = @workspace_id AND id = @id AND principal = @was::jsonb AND managed_epoch = @managed_epoch
-  AND (status = 'active' OR paused_reason IN ('revoked', 'policy'));
+WHERE w.workspace_id = @workspace_id AND w.id = @id AND w.principal = @was::jsonb AND w.managed_epoch = @managed_epoch
+  AND (w.status = 'active' OR w.paused_reason IN ('revoked', 'policy')) AND NOT kelso_watch_before_reset(w);
 
 -- name: WatchOwners :many
 -- The owners, each once, whose watches are active or paused by policy.
@@ -152,9 +153,10 @@ WHERE workspace_id = @workspace_id AND (status = 'active' OR paused_reason = 'po
 SELECT id FROM watches WHERE workspace_id = @workspace_id AND status = 'active' AND principal = @principal::jsonb ORDER BY id LIMIT 5000;
 
 -- name: WatchOwnerChanged :exec
--- What the access of these watches may do has changed: they are evaluated again in this round.
-UPDATE watches SET principal = @principal, policy_version = NULL, updated_at = @now
-WHERE workspace_id = @workspace_id AND principal = @was::jsonb AND (status = 'active' OR paused_reason = 'policy');
+-- What the access of these watches may do has changed: they are evaluated again in this round. None from before a reset.
+UPDATE watches w SET principal = @principal, policy_version = NULL, updated_at = @now
+WHERE w.workspace_id = @workspace_id AND w.principal = @was::jsonb AND (w.status = 'active' OR w.paused_reason = 'policy')
+  AND NOT kelso_watch_before_reset(w);
 
 -- name: WatchesOfLostStanding :many
 -- Active watches whose owner no longer stands: the root user is gone or not active, or the owner's (live) token

@@ -1167,10 +1167,10 @@ func (q *Queries) WatchGetForUpdate(ctx context.Context, workspaceID string, iD 
 }
 
 const watchHandOver = `-- name: WatchHandOver :execrows
-UPDATE watches SET principal = $1, policy_version = NULL, updated_at = $2,
+UPDATE watches w SET principal = $1, policy_version = NULL, updated_at = $2,
                    paused_reason = CASE WHEN status = 'paused' THEN 'policy' END
-WHERE workspace_id = $3 AND id = $4 AND principal = $5::jsonb AND managed_epoch = $6
-  AND (status = 'active' OR paused_reason IN ('revoked', 'policy'))
+WHERE w.workspace_id = $3 AND w.id = $4 AND w.principal = $5::jsonb AND w.managed_epoch = $6
+  AND (w.status = 'active' OR w.paused_reason IN ('revoked', 'policy')) AND NOT kelso_watch_before_reset(w)
 `
 
 type WatchHandOverParams struct {
@@ -1183,7 +1183,8 @@ type WatchHandOverParams struct {
 }
 
 // Gives a watch to another access, unless it changed meanwhile. Without a policy version it is evaluated in the same round, for
-// its new owner; paused, it waits for that as one paused by policy. One from before a stop isn't taken up.
+// its new owner; paused, it waits for that as one paused by policy. One from before a stop isn't taken up, nor one from before a
+// reset, which may have come since WatchesToHandOver.
 func (q *Queries) WatchHandOver(ctx context.Context, arg WatchHandOverParams) (int64, error) {
 	result, err := q.db.Exec(ctx, watchHandOver,
 		arg.Principal,
@@ -1461,11 +1462,12 @@ func (q *Queries) WatchLockWorkspace(ctx context.Context, workspaceID string) er
 }
 
 const watchOwnerChanged = `-- name: WatchOwnerChanged :exec
-UPDATE watches SET principal = $1, policy_version = NULL, updated_at = $2
-WHERE workspace_id = $3 AND principal = $4::jsonb AND (status = 'active' OR paused_reason = 'policy')
+UPDATE watches w SET principal = $1, policy_version = NULL, updated_at = $2
+WHERE w.workspace_id = $3 AND w.principal = $4::jsonb AND (w.status = 'active' OR w.paused_reason = 'policy')
+  AND NOT kelso_watch_before_reset(w)
 `
 
-// What the access of these watches may do has changed: they are evaluated again in this round.
+// What the access of these watches may do has changed: they are evaluated again in this round. None from before a reset.
 func (q *Queries) WatchOwnerChanged(ctx context.Context, principal json.RawMessage, now time.Time, workspaceID string, was json.RawMessage) error {
 	_, err := q.db.Exec(ctx, watchOwnerChanged,
 		principal,
@@ -1699,11 +1701,11 @@ func (q *Queries) WatchSubscriptionsLock(ctx context.Context, workspaceID string
 	return items, nil
 }
 
-const watchUpdate = `-- name: WatchUpdate :exec
-UPDATE watches SET events = $1::text[], subscription_id = $2::text, source_id = $3,
+const watchUpdate = `-- name: WatchUpdate :execrows
+UPDATE watches w SET events = $1::text[], subscription_id = $2::text, source_id = $3,
                    cap_s = $4, max_latency_s = $5, principal = $6, policy_decision = $7,
-                   policy_version = $8::bytea, managed_epoch = $9, before_reset = false, updated_at = $10
-WHERE workspace_id = $11 AND id = $12
+                   policy_version = $8::bytea, managed_epoch = $9, updated_at = $10
+WHERE w.workspace_id = $11 AND w.id = $12 AND NOT kelso_watch_before_reset(w)
 `
 
 type WatchUpdateParams struct {
@@ -1722,9 +1724,9 @@ type WatchUpdateParams struct {
 }
 
 // A watch's events, subscription, source, cap and accepted latency after an update, with the principal and decision
-// it was evaluated under. Only who may let a watch from before a reset go on gets here, so it isn't one any more.
-func (q *Queries) WatchUpdate(ctx context.Context, arg WatchUpdateParams) error {
-	_, err := q.db.Exec(ctx, watchUpdate,
+// it was evaluated under. None from before a reset, which may have come since the caller looked.
+func (q *Queries) WatchUpdate(ctx context.Context, arg WatchUpdateParams) (int64, error) {
+	result, err := q.db.Exec(ctx, watchUpdate,
 		arg.Events,
 		arg.SubscriptionID,
 		arg.SourceID,
@@ -1738,7 +1740,10 @@ func (q *Queries) WatchUpdate(ctx context.Context, arg WatchUpdateParams) error 
 		arg.WorkspaceID,
 		arg.ID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const watchesDeleteForSubscription = `-- name: WatchesDeleteForSubscription :many

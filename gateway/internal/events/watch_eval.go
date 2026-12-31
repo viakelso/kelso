@@ -227,6 +227,9 @@ func (s *Watches) apply(ctx context.Context, wsp core.WorkspaceID, r store.Watch
 		}
 		return evaluated()
 	})
+	if errors.Is(err, errByReset) {
+		return 0, nil // its agent got a new key meanwhile: it waits for the person
+	}
 	if err != nil {
 		return 0, err
 	}

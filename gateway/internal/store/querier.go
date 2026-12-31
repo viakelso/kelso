@@ -1747,7 +1747,8 @@ type Querier interface {
 	WatchGet(ctx context.Context, workspaceID string, iD string) ([]Watch, error)
 	WatchGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]Watch, error)
 	// Gives a watch to another access, unless it changed meanwhile. Without a policy version it is evaluated in the same round, for
-	// its new owner; paused, it waits for that as one paused by policy. One from before a stop isn't taken up.
+	// its new owner; paused, it waits for that as one paused by policy. One from before a stop isn't taken up, nor one from before a
+	// reset, which may have come since WatchesToHandOver.
 	WatchHandOver(ctx context.Context, arg WatchHandOverParams) (int64, error)
 	// Watches, sources and watch intake (gateway/internal/events; docs/design/23-events-and-watches.md). Every query runs
 	// inside store.WithWorkspace and also filters by @workspace_id. Lookups that may find nothing are :many (zero or one
@@ -1762,7 +1763,7 @@ type Querier interface {
 	WatchListByRoot(ctx context.Context, arg WatchListByRootParams) ([]Watch, error)
 	// Serialises the watch-count limits of a workspace across concurrent creates and resumes.
 	WatchLockWorkspace(ctx context.Context, workspaceID string) error
-	// What the access of these watches may do has changed: they are evaluated again in this round.
+	// What the access of these watches may do has changed: they are evaluated again in this round. None from before a reset.
 	WatchOwnerChanged(ctx context.Context, principal json.RawMessage, now time.Time, workspaceID string, was json.RawMessage) error
 	// The owners, each once, whose watches are active or paused by policy.
 	WatchOwners(ctx context.Context, workspaceID string) ([]json.RawMessage, error)
@@ -1786,8 +1787,8 @@ type Querier interface {
 	// the start: a weaker lock made stronger by the enqueue would deadlock two sources that feed one subscription.
 	WatchSubscriptionsLock(ctx context.Context, workspaceID string, ids []string) ([]WatchSubscriptionsLockRow, error)
 	// A watch's events, subscription, source, cap and accepted latency after an update, with the principal and decision
-	// it was evaluated under. Only who may let a watch from before a reset go on gets here, so it isn't one any more.
-	WatchUpdate(ctx context.Context, arg WatchUpdateParams) error
+	// it was evaluated under. None from before a reset, which may have come since the caller looked.
+	WatchUpdate(ctx context.Context, arg WatchUpdateParams) (int64, error)
 	// Deletes the watches feeding a subscription about to be deleted, paused ones too, and returns them with their sources,
 	// so the sources can be released (its foreign key would delete them, but release and audit nothing).
 	WatchesDeleteForSubscription(ctx context.Context, workspaceID string, subscriptionID string) ([]WatchesDeleteForSubscriptionRow, error)
