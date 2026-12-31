@@ -282,13 +282,45 @@ func TestUnlistedAppIsAnotherConsumer(t *testing.T) {
 	}
 }
 
+// The same at the end of an MCP server's own sign-in, which stores its credential by a path of its own.
+func TestLateMCPSignInTakesNobodysCredential(t *testing.T) {
+	w, _ := signInSlotWorld(t)
+	rec, err := w.state.LocalAddConnection(w.ctx, state.LocalConnection{Connector: "notion", Major: 1}) // a gateway may sign in on it
+	must(t, err)
+	con := rec.ID
+	r := w.credentialFor(t, con, usrA, &brokerv1.CredentialAction{Op: state.OpOAuthBegin, Slot: "mcp"}, nil, "app_unlisted")
+	if r.GetStatus() != brokerv1.ExecResult_OK {
+		t.Fatalf("begin: %s %s", r.GetStatus(), r.GetRefusal())
+	}
+	code, st := w.consent(r.GetCredential().GetAuthorizeUrl())
+	b, err := w.oauth.Begin(w.ctx, con, "mcp", nil, "", state.SourceLocal)
+	must(t, err)
+	c, s := w.consent(b.AuthorizeURL)
+	_, err = w.oauth.Complete(w.ctx, con, "mcp", s, c, "")
+	must(t, err)
+	held, err := w.st.Credential(w.ctx, con, "mcp")
+	must(t, err)
+	if len(held.Consents) != 1 {
+		t.Fatalf("consents %+v, so the test shows nothing", held.Consents)
+	}
+	sh := sha256.Sum256([]byte(st))
+	r = w.credential(t, con, usrA, &brokerv1.CredentialAction{Op: state.OpOAuthComplete, Slot: "mcp", OauthState: st, OauthCode: code}, sh[:])
+	if r.GetRefusal() != grant.RefusalRequestMismatch {
+		t.Errorf("%s %s, want request_mismatch", r.GetStatus(), r.GetRefusal())
+	}
+	if now, err := w.st.Credential(w.ctx, con, "mcp"); err != nil || now.Fingerprint != held.Fingerprint {
+		t.Errorf("the credential was replaced (%v)", err)
+	}
+}
+
 // A product that is renamed, or whose app moves, is told with the sign-ins it concerns. One that merely gets another name isn't.
 func TestLostAppsAreCounted(t *testing.T) {
 	w := newWorld(t)
 	list := func(id, name string, apps ...string) brokerlocal.HostList {
 		return brokerlocal.HostList{V: brokerlocal.Version, Products: []brokerlocal.Product{{ID: id, Name: name, Apps: apps}}}
 	}
-	_, err := w.state.SetHostList(list("planner", "Planner", "app_1", "app_2"))
+	_, err := w.state.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "planner", Name: "Planner", ManagingApp: "app_m",
+		Apps: []string{"app_1", "app_2"}}}})
 	must(t, err)
 	con := w.connection("github", false)
 	n, err := w.st.NewConsent()
@@ -306,6 +338,8 @@ func TestLostAppsAreCounted(t *testing.T) {
 		"removed":           {brokerlocal.HostList{V: brokerlocal.Version}, []string{"app_1", "app_2"}},
 		"one app less":      {list("planner", "", "app_1"), []string{"app_2"}},
 		"another name only": {list("planner", "Planner 2", "app_1", "app_2"), nil},
+		"another managing app": {brokerlocal.HostList{V: brokerlocal.Version, Products: []brokerlocal.Product{
+			{ID: "planner", ManagingApp: "app_m2", Apps: []string{"app_1", "app_2"}}}}, nil}, // it couldn't sign in here before either
 	} {
 		lost, unread, err := w.state.LostApps(w.ctx, tc.next)
 		if err != nil || unread != 0 || (len(lost) == 1) != (tc.apps != nil) {

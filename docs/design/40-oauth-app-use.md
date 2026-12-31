@@ -111,8 +111,12 @@ calendar alone. B can't read mail with it, and can't send raw requests or use MC
   entry ends the authorization.
 - **A withdrawn entry stays, as *withdrawn*.** Without it, an empty list would look like a credential from before this
   field, which is free for unbound uses. The decision sees the state and refuses this consumer on this connection,
-  unbound uses included. The state is kept with the connection, not with the credential: it outlives a replaced or
-  pasted credential. Only a new consent of the same consumer ends it.
+  unbound uses included. The state is kept with the connection, not with the credential: it outlives a replaced
+  credential. Only a new consent of the same consumer ends it.
+- **A newly pasted token is a new consent of the workspace,** if somebody pastes it who may manage the connection. So a
+  connector that takes only pasted tokens recovers. It ends the withdrawal of the workspace's entry, not that of a
+  product. The token that was there before never does, and neither does the same token pasted again. The broker's store
+  does this from [step 3](#order-of-work) on.
 - **A restore needs the withdrawal again.** The state lies in the broker's store, and an old copy of that file doesn't
   have it. So a withdrawal names the generation up to which it holds, and can be repeated: the restored store then
   refuses that consent and gives none of those generations again. Who remembers it outside the store and repeats it
@@ -160,8 +164,8 @@ product in the host's list. A broker that doesn't announce that it knows the fie
 - **No request can name a consumer.** Token exchange keeps the consumer of the token it starts from, however deep.
 - **It is carried unchanged** through renewals, stored approvals, sources, subscriptions, queued events, kept items,
   file handles, call records and receipts. Today a source is shared by everybody with the same connection, kind,
-  arguments and person. Consumer and the generation of its entry join that key, so that one product's watch never
-  feeds another's.
+  arguments and person. The consumer joins that key, so that one product's watch never feeds another's. The generation
+  of its entry joins it with [step 4](#order-of-work), when the gateway learns of entries.
 
 ## The host's list
 
@@ -216,7 +220,8 @@ This is the rule on a hosted install. The order matters:
 2. **If it isn't,** the workspace's policy decides, as today. No verified app, entry, statement or new sign-in is
    needed. Only where a consumer has an entry does it keep to the entry's scopes, and one whose entry is *withdrawn*
    is refused. So a GitHub connection from before, a pasted GitHub token and a credential for the calendar alone go on
-   as they are.
+   as they are. A consumer that isn't known can be any of them, so it gets no more than every entry on the credential
+   gives.
 3. **If it is,** `authorized_for` must have an entry for the consumer that covers the use. The host's permission comes
    on top and never replaces it. If a credential was authorized for product A and the host allows products A and B, B
    is refused until the person consents to B.
@@ -239,7 +244,7 @@ This is the rule on a hosted install. The order matters:
   sending included. Calendar isn't bound. On a credential that holds both, a request is free only if its **route**
   proves that it is Calendar's. An operation's name isn't proof, and a raw or MCP request that can't be placed is
   refused. Google calls sending alone sensitive, not restricted. So the host can free the route that only sends for
-  outside products too; then it counts like Calendar.
+  outside products too; then it counts like Calendar, for everybody.
 - **Others:** none so far.
 
 ### A person's own agent and a shared app
@@ -279,7 +284,7 @@ the same statement and the same question as for a history, not a second one.
 
 **One pure function** decides. It takes the credential's app and `authorized_for`, whether the use is bound, the
 consumer, the use, the host's entries and the resolved mode, and answers *allowed* or a reason. It reads and stores
-nothing. Broker and gateway use the same code, at two kinds of place:
+nothing. *Built* as `pkg/appuse`; nothing asks it yet. Broker and gateway use the same code, at two kinds of place:
 
 | Before a request leaves | Before content is handed out |
 |---|---|
@@ -307,6 +312,13 @@ sent and before anybody is asked. New reasons:
 | `shared_app_outside_product` | the host hasn't permitted this use of the shared app | whoever runs kelso |
 | `app_of_another_product` | the app belongs to another product | whoever runs kelso, if that product asks for it; otherwise use another app |
 | `app_not_verified` | the app that made the credential isn't known | an owner, by the statement; or whoever may reconnect, by signing in |
+
+**What is missing makes the answer stricter:** a mode that isn't set is hosted, so the caller turns "not set" into
+standalone. A list that wasn't read, an app without its service, and one that can't be compared with a listed app of the
+same service, because each shows only the other name, count as not verified. A consumer of any other kind isn't known.
+
+If both the table and the missing consent refuse, the reason is the table's, so that nobody signs in for something
+that is refused afterwards. For a history the reasons of [39](39-long-reads.md#possible-and-permitted) are added.
 
 The answer never names another product. `abilities` on a connection, and in the list of what a managing app can offer,
 say the same before anybody signs in.
@@ -608,7 +620,9 @@ Tests that decide:
 - On a hosted install a GitHub connection from before, a pasted GitHub token of an unknown app and a calendar-only
   credential work as before, without an entry or a statement. Slack and mail credentials without an entry are refused.
 - A's consent is withdrawn: an unbound request of A is refused too, also after the credential was replaced, after a
-  token was pasted and after a restore. A connection whose list was always empty still works for unbound uses.
+  token was pasted and after a restore. If A is the workspace, a new token that is pasted by somebody who may manage
+  the connection ends the withdrawal; the same one again doesn't. A connection whose list was always empty still works
+  for unbound uses.
 - A replaced credential is never revoked.
 - An agent made from a CLI sign-in is a person's program, also after several exchanges and with another client id in the
   request.
