@@ -438,7 +438,7 @@ func (s *service) Connect(ctx context.Context, stream *connect.BidiStream[broker
 	revoked, hangUp := s.g.revoked[p.Subject.CommonName], s.g.hangUp
 	s.g.mu.Unlock()
 	if hangUp {
-		panic(http.ErrAbortHandler)
+		panic(http.ErrAbortHandler) //nolint:forbidigo // net/http's abort sentinel, recovered by the server
 	}
 	if revoked {
 		return connect.NewError(connect.CodePermissionDenied, errors.New("broker revoked"))

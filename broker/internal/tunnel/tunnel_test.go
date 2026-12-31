@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"log/slog"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -708,7 +709,13 @@ func TestARefusalBeforeTheHelloIsLoggedWithItsReason(t *testing.T) {
 			newBroker(t, gw, func(cfg *tunnel.Config) {
 				c.refuse(gw, cfg.BrokerID)
 				cfg.Gateway = gateway(gw)
-				cfg.Gateway.DialContext = tunneltest.LateHello
+				cfg.Gateway.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+					c, err := new(net.Dialer).DialContext(ctx, network, addr)
+					if err != nil {
+						return nil, err
+					}
+					return tunneltest.LateHello(c), nil
+				}
 				cfg.Log = slog.New(slog.NewTextHandler(log, nil))
 			})
 			waitFor(t, func() bool { return strings.Count(log.String(), "tunnel: disconnected") >= 3 })

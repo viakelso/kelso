@@ -491,7 +491,7 @@ func (s *poolService) Connect(ctx context.Context, stream *connect.BidiStream[br
 	f.mu.Unlock()
 	switch {
 	case hangUp:
-		panic(http.ErrAbortHandler)
+		panic(http.ErrAbortHandler) //nolint:forbidigo // net/http's abort sentinel, recovered by the server
 	case ca != "pool":
 		return denied("not a pool")
 	case gone:

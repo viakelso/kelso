@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1354,7 +1355,13 @@ func TestARefusalBeforeThePoolsHelloHasItsReason(t *testing.T) {
 			r := newRig(t)
 			p := r.start().p
 			p.c.Gateway.Certificate = p.c.Certificates.Current
-			p.c.Gateway.DialContext = tunneltest.LateHello
+			p.c.Gateway.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				c, err := new(net.Dialer).DialContext(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				return tunneltest.LateHello(c), nil
+			}
 			c.refuse(r)
 			welcomed, err := p.connect(t.Context())
 			if welcomed || connect.CodeOf(err) != c.want {
