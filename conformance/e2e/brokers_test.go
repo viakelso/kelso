@@ -37,8 +37,8 @@ func (h *brokerHost) cmd(stdin string, args ...string) string {
 }
 
 var (
-	reBrokerID = regexp.MustCompile(`Broker:\s+(brk_[a-z0-9]+)`)
-	reSAS      = regexp.MustCompile(`SAS:\s+([0-9A-Z]{5}(?:-[0-9A-Z]{5}){3})`)
+	reBrokerID = regexp.MustCompile(`Broker:?\s+(brk_[a-z0-9]+)`)
+	reSAS      = regexp.MustCompile(`SAS:?\s+([0-9A-Z]{5}(?:-[0-9A-Z]{5}){3})`)
 )
 
 // brokerGroup returns the id of the first broker group, creating one when there is none.
@@ -112,6 +112,27 @@ func (w *world) joinBroker(b *browser, name string) *brokerHost {
 // one it recomputes from the broker's raw keys (never the gateway's string), and approves with a passkey step-up.
 func (w *world) approveJoin(b *browser, h *brokerHost, tok joinToken, p *proc) {
 	w.t.Helper()
+	w.checkSAS(b, h, tok, p)
+	b.must(http.StatusOK, request{method: "POST", route: "/v1/admin/brokers/{broker}/approve",
+		params: map[string]string{"broker": h.id}, body: map[string]any{"sas": h.sas}, stepUp: true})
+	w.waitOutput(p, regexp.MustCompile(`(Joined workspace)`), 30*time.Second)
+}
+
+// installerApproves waits until the installer (p) has approved the broker it started, with that broker's own SAS and
+// once the owner was enrolled: nobody opens the admin page for it.
+func (w *world) installerApproves(b *browser, h *brokerHost, tok joinToken, p *proc) {
+	w.t.Helper()
+	w.checkSAS(b, h, tok, p)
+	if id := w.waitOutput(p, regexp.MustCompile(`Approved broker (brk_[a-z0-9]+) in group default\.`), 60*time.Second); id != h.id {
+		w.t.Fatalf("the installer approved %s, its broker is %s", id, h.id)
+	}
+	w.waitOutput(p, regexp.MustCompile(`(Joined workspace)`), 60*time.Second)
+}
+
+// checkSAS reads the broker id and SAS a joining host prints and compares the SAS with the one it recomputes from the
+// broker's raw keys at the gateway.
+func (w *world) checkSAS(b *browser, h *brokerHost, tok joinToken, p *proc) {
+	w.t.Helper()
 	h.id = w.waitOutput(p, reBrokerID, 60*time.Second)
 	h.sas = w.waitOutput(p, reSAS, 30*time.Second)
 	var brk struct {
@@ -147,9 +168,6 @@ func (w *world) approveJoin(b *browser, h *brokerHost, tok joinToken, p *proc) {
 	if mine != h.sas {
 		w.t.Fatalf("SAS from the broker's keys %s != the host's %s", mine, h.sas)
 	}
-	b.must(http.StatusOK, request{method: "POST", route: "/v1/admin/brokers/{broker}/approve",
-		params: map[string]string{"broker": h.id}, body: map[string]any{"sas": h.sas}, stepUp: true})
-	w.waitOutput(p, regexp.MustCompile(`(Joined workspace)`), 30*time.Second)
 }
 
 // brokerConnected reports whether the gateway sees the broker's tunnel.

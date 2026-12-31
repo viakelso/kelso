@@ -585,6 +585,44 @@ func TestInterruptedJoinResumes(t *testing.T) {
 	}
 }
 
+// TestRegisterOnly: join --register-only ends as soon as the gateway holds the broker as waiting, prints the id and the
+// SAS the approval is checked with, and joins nothing. The same join run again completes it, and a broker approved by
+// then joins at once.
+func TestRegisterOnly(t *testing.T) {
+	h := newHost(t)
+	h.gw.SetPending(2)
+	args := []string{"join", "--gateway", h.gw.URL, "--token", tunneltest.JoinToken,
+		"--gateway-identity", gatewayid.Fingerprint(h.gw.GID),
+		"--trust-bundle-hash", base64.RawURLEncoding.EncodeToString(h.gw.TrustBundleHash)}
+	register := func() registration {
+		t.Helper()
+		out := h.ok("", append(args, "--register-only")...)
+		var r registration
+		if err := json.Unmarshal([]byte(out), &r); err != nil || strings.Count(out, "\n") != 1 {
+			t.Fatalf("not one line of JSON: %v\n%s", err, out)
+		}
+		return r
+	}
+	r := register()
+	id, _ := loadOrCreateIdentity(filepath.Join(h.dir, identityFile))
+	code, _ := sas.Derive(id.Public(), id.SealingPublic(), h.gw.GID, tunneltest.JoinTokenID)
+	if want := (registration{Broker: id.BrokerID(), SAS: code, Status: "pending"}); r != want {
+		t.Fatalf("registered %+v, want %+v", r, want)
+	}
+	if _, err := loadConfig(h.dir); err == nil {
+		t.Fatal("a waiting broker has joined")
+	}
+	if again := register(); again != r {
+		t.Fatalf("registered again as %+v, was %+v", again, r)
+	}
+	if out := h.ok("", args...); !strings.Contains(out, "Joined workspace") {
+		t.Fatalf("the join run again:\n%s", out)
+	}
+	if cfg, err := loadConfig(h.dir); err != nil || cfg.JoinTokenID != tunneltest.JoinTokenID {
+		t.Fatalf("config %+v %v", cfg, err)
+	}
+}
+
 func TestRevokedBeforeJoiningStartsANewIdentity(t *testing.T) {
 	h := newHost(t)
 	if err := os.MkdirAll(h.dir, 0o700); err != nil {

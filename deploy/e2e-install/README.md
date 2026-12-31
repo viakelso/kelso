@@ -29,8 +29,8 @@ and the releases in, and runs the Playwright suite `web/apps/admin/e2e-install`.
 3. The install as root: from an interactive root login shell on a terminal, or as a `systemd-run` unit with
    `PATH=/usr/bin:/bin`, its output to a file systemd creates 0644 (the installer must make it 0600). Ubuntu
    installs from the shell and upgrades as a unit; Debian the other way round.
-4. The owner opens the URL the installer printed and enrols a passkey (Chromium with a CDP virtual authenticator),
-   then types the SAS the installer printed into the waiting broker's card and approves it.
+4. The owner opens the URL the installer printed and enrols a passkey (Chromium with a CDP virtual authenticator); the
+   installer then approves the broker it started. A second broker is approved by its SAS in the admin.
 5. Every secret's mode and owner (the service state, each file private to its service user; the configuration;
    the local CA; the installer's record), and the recovery key in no log or file but the installer's own output.
 6. The CLI signs in with the line the installer printed, approved in the admin; the operator lists api.github.com in
