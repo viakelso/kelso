@@ -114,7 +114,8 @@ This will be the first public release. **There is no upgrade path from an instal
   events from durable queues, by long-poll or server-sent events.
 - Watches on connections that share a service's rate limit share one budget in kelso: those of one GitHub user, and those
   of one Slack app in one workspace, also without Socket Mode when they signed in with the app. **Watches on two such
-  connections can then be polled later than before,** and new ones refused with `poll_budget_shared`. The connection
+  connections can then be polled later than before,** also because of calls on the other one, and new ones refused with
+  `poll_budget_shared`. The connection
   page shows a watch that falls behind as degraded. Remove watches you don't need, or give them a longer
   `max_latency_s`. A Slack app used in several workspaces now has a budget in each. kelso no longer refuses a call because
   another connection of the same Slack app was busy.

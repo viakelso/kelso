@@ -119,6 +119,15 @@ func TestSlackKeys(t *testing.T) {
 	if got := k.Of(ctx, pasted); got != want {
 		t.Errorf("after the stream named the app: %q, want %q", got, want)
 	}
+	// Another token may be another app's, until a stream names its app again.
+	b.credential(pasted, "T1:U5", "")
+	if got := k.Of(ctx, pasted); got.Limit != "" {
+		t.Errorf("a new token counts with the old one's app: %q", got)
+	}
+	k.StreamApp(pasted, "A2")
+	if got := k.Of(ctx, pasted); got != k.Of(ctx, otherApp) {
+		t.Errorf("after the stream named the new token's app: %q", got)
+	}
 	// The sign-in speaks for the credential that calls carry; the stream has a token of its own.
 	k.StreamApp(otherApp, "A1")
 	if got := k.Of(ctx, otherApp); got.Limit == want.Limit {
