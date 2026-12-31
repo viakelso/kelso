@@ -31,7 +31,7 @@ func TestLintBrowsers(t *testing.T) {
 		{"another connector", "", func(m *Manifest) { m.Browsers, m.Raw = false, &Raw{} }},
 		{"raw requests", "browsers_only", func(m *Manifest) { m.Raw = &Raw{} }},
 		{"graphql", "browsers_only", func(m *Manifest) { m.GraphQL = &GraphQL{} }},
-		{"vendor tools", "browsers_only", func(m *Manifest) { m.MCP = &MCP{} }},
+		{"vendor tools", "browsers_only", func(m *Manifest) { m.MCP = MCPServers{{}} }},
 		{"webhooks", "browsers_only", func(m *Manifest) { m.Webhooks = &Webhooks{} }},
 		{"streams", "browsers_only", func(m *Manifest) { m.Streams = []Stream{{}} }},
 		{"watches", "browsers_only", func(m *Manifest) { m.Watches = map[string]WatchSpec{"pretend.session.changed": {}} }},
