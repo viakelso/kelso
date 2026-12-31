@@ -173,6 +173,9 @@ func TestHealthReport(t *testing.T) {
 				if i.Fix.Command != nil && !shellSafe(*i.Fix.Command) {
 					t.Errorf("fix command %q isn't safe to paste", *i.Fix.Command)
 				}
+				if i.Fix.Action == gen.ConnectionHealthFixActionWidenCeiling && (i.Fix.Command == nil || !strings.HasSuffix(*i.Fix.Command, " --allow-changes")) {
+					t.Errorf("the ceiling's fix command doesn't run as it is: %+v", i.Fix)
+				}
 			}
 			if string(r.State) != string(tc.state) || !slices.Equal(got, tc.want) {
 				t.Fatalf("state %s issues %v, want %s %v", r.State, got, tc.state, tc.want)

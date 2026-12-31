@@ -551,7 +551,7 @@ func callIssue(c store.Connection, e gen.ConnectionCallError, limited bool, t *h
 	case refusal == grant.RefusalCeilingDenied:
 		return issue(gen.ConnectionHealthIssueCodeCeilingDenied, gen.Warning,
 			t.ceilingDenied(op),
-			gen.ConnectionHealthFixActionWidenCeiling, t.widenCeiling, "kelso-broker ceiling apply --connection "+c.ID), true
+			gen.ConnectionHealthFixActionWidenCeiling, t.widenCeiling, allowChangesCommand(c.ID)), true
 	case e.Code == gen.ErrorCode(problem.RateLimited) && e.Detail != nil && *e.Detail == tunnelhub.InflightLimitDetail:
 		if !limited {
 			return gen.ConnectionHealthIssue{}, false

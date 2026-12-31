@@ -212,6 +212,11 @@ func (a *Admin) ownMCPSlot(c store.Connection) string {
 	return ""
 }
 
+// allowChangesCommand opens connection id for changes on its broker's host. It needs no input.
+func allowChangesCommand(id string) string {
+	return "kelso-broker ceiling apply --connection " + id + " --allow-changes"
+}
+
 func (a *Admin) connectionView(c store.Connection) gen.Connection {
 	v := gen.Connection{
 		Id: c.ID, Label: c.Label, Connector: c.Connector, ConnectorMajor: int(c.ConnectorMajor), BrokerGroup: optional(c.BrokerGroupID),
@@ -220,7 +225,7 @@ func (a *Admin) connectionView(c store.Connection) gen.Connection {
 		AccountId: c.AccountID, AccountLabel: displayLine(c.AccountLabel),
 		AccountKind: (*gen.ConnectionAccountKind)(c.AccountKind), AccountContext: displayLine(c.AccountContext), AppClientId: c.AppClientID, Env: c.Env, PresetHint: c.PresetHint,
 		RequestedCeiling: apiCeiling(c.RequestedCeiling), StoredCeiling: apiCeiling(c.StoredCeiling),
-		LocalCeilingCommand:    ptr("kelso-broker ceiling apply --connection " + c.ID + " --allow-changes"),
+		LocalCeilingCommand:    ptr(allowChangesCommand(c.ID)),
 		LocalCredentialCommand: ptr("kelso-broker credential set --connection " + c.ID + " --slot {slot}"),
 		LocalDeleteCommand:     ptr(localDeleteCommand(c.ID)),
 		LocalEnableCommand:     ptr("kelso-broker connection enable " + c.ID),
@@ -1428,8 +1433,12 @@ func (a *Admin) NarrowConnectionCeiling(ctx context.Context, req gen.NarrowConne
 		return nil, err
 	}
 	if ok, field := brokerlocal.CeilingNarrowing(rec.Ceiling, next); !ok {
+		command := allowChangesCommand(c.ID)
+		if !slices.Contains([]string{"access", "raw", "mcp", "files"}, field) { // the flag opens only these
+			command = "kelso-broker ceiling apply --connection " + c.ID + " --file FILE"
+		}
 		return nil, &kelso.Error{Code: problem.InvalidInput, Refusal: brokerlocal.CodeWideningRequiresLocal,
-			Detail: "ceiling." + field + " widens; widening is local: kelso-broker ceiling apply --connection " + c.ID}
+			Detail: "ceiling." + field + " widens; widening is local: " + command}
 	}
 	// file_hosts are local only and not in the API's ceiling: a narrowing keeps those the broker holds.
 	next.FileHosts = rec.Ceiling.FileHosts
