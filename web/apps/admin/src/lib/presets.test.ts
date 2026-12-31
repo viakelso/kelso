@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { categories, defaultShortcut, sendAsYouImplied, shortcutFour, text } from "./permissions";
-import { defaultPreset, presetOutcomes, presets, sendAsYouOutcome } from "./presets";
+import { defaultPreset, presetOutcomes, presets, sendAsYouOutcome, workspaceOutcomes } from "./presets";
 
 describe("the default shortcut", () => {
-  it("is one: the forms' preset is the settings page's default, Balanced, which is trusted-writes", () => {
+  it("is one: the forms' default is the settings page's, Balanced, which is trusted-writes", () => {
     expect(defaultPreset).toBe(defaultShortcut);
     expect(defaultPreset).toBe("trusted-writes");
     expect(text.en.shortcut[defaultPreset]).toBe("Balanced");
@@ -16,6 +16,15 @@ describe("the default shortcut", () => {
     for (const p of presets) for (const c of categories) expect([p, c, asPerm(presetOutcomes[p][c])]).toEqual([p, c, shortcutFour[p][c]]);
   });
 
+});
+
+describe("what a connection that follows the workspace does", () => {
+  it("is what each shortcut says when the workspace is set to it", () => {
+    for (const p of presets) {
+      const confirm_by = p === "reviewer-assisted" ? { write: ["person", "reviewer"], outward: ["person", "reviewer"] } : undefined;
+      expect([p, workspaceOutcomes({ shortcut: p, ...shortcutFour[p], confirm_by })]).toEqual([p, presetOutcomes[p]]);
+    }
+  });
 });
 
 describe("Send as you on the connection page", () => {

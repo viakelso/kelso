@@ -17,10 +17,10 @@ const kindContent = "content"
 
 // describe reads the members of an entry body that say what ran. A member that is absent or not a string reads as
 // "": it describes nothing, and against a receipt v2 that is a mismatch, not an unreadable entry.
-func describe(body []byte) (event, op, tier, con string) {
+func describe(body []byte) (event, op, tier, con, consumer string) {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(body, &m) != nil {
-		return "", "", "", ""
+		return "", "", "", "", ""
 	}
 	str := func(k string) string {
 		var s string
@@ -29,7 +29,7 @@ func describe(body []byte) (event, op, tier, con string) {
 		}
 		return s
 	}
-	return str("event"), str("op"), str("tier"), str("connection")
+	return str("event"), str("op"), str("tier"), str("connection"), str("consumer")
 }
 
 // credentialEvents maps the admin events of credential actions (12 What is logged) to the credential action's op,
@@ -82,11 +82,11 @@ func Executions(body []byte, seq uint64) (CallEntry, []GatewayCall, bool) {
 	if !ok {
 		return CallEntry{}, nil, false
 	}
-	event, op, tier, con := describe(body)
+	event, op, tier, con, consumer := describe(body)
 	calls := e.Calls(seq)
 	op = EntryOp(event, op, tier)
 	for i := range calls {
-		calls[i].Op, calls[i].Con = op, con
+		calls[i].Op, calls[i].Con, calls[i].Consumer = op, con, consumer
 	}
 	return e, calls, true
 }

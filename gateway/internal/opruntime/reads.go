@@ -27,6 +27,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/tlog"
 )
 
 // Declared reads (connectors/kit read.go, pkg/manifest reads.go).
@@ -903,7 +904,7 @@ func (rd *reader) send(ctx context.Context, ro manifest.Op, p *kit.Prepared, tar
 	xctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	res, err := cfg.Router.Execute(xctx, core.ExecRequest{Workspace: wsp, Broker: brk, Exec: ex, Body: p.Body})
 	cancel()
-	out := readOutcome{broker: brk, gid: gid}
+	out := readOutcome{broker: brk, gid: gid, consumer: g.Act.Consumer}
 	var resp *kit.Response
 	switch {
 	case err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)):
@@ -918,7 +919,8 @@ func (rd *reader) send(ctx context.Context, ro manifest.Op, p *kit.Prepared, tar
 		if len(r.GetReceipt()) > 0 {
 			sum := sha256.Sum256(r.GetReceipt())
 			out.receipt = sum[:]
-			rd.rt.verifyReceipt(ctx, wsp, brk, rd.call, r.GetReceipt(), gid, rh)
+			out.openings = audit.Openings(r)
+			rd.rt.verifyReceipt(ctx, wsp, brk, rd.call, r, gid, rh)
 		}
 		out.refusal = r.GetRefusal()
 		switch r.GetStatus() {
@@ -975,12 +977,14 @@ func brokerLayer(err error) string {
 
 // readOutcome is what the audit entry of a sent read records.
 type readOutcome struct {
-	broker  core.BrokerID
-	gid     []byte // nil when nothing reached a broker
-	receipt []byte
-	status  string // ok, failed, unknown
-	http    int
-	refusal string // the broker's code
+	broker   core.BrokerID
+	gid      []byte // nil when nothing reached a broker
+	receipt  []byte
+	openings []tlog.Opening
+	consumer string
+	status   string // ok, failed, unknown
+	http     int
+	refusal  string // the broker's code
 }
 
 // refuse audits a declared read the runtime refused before sending and returns err.
@@ -1024,6 +1028,7 @@ func (rd *reader) audit(ctx context.Context, ro manifest.Op, out readOutcome, er
 			f["receipt"] = hex.EncodeToString(out.receipt)
 		}
 		f["result"] = map[string]any{"status": out.status, "http": out.http}
+		audit.AddExecution(f, out.consumer, out.openings)
 	}
 	if err != nil {
 		r := map[string]any{"code": string(kelso.CodeOf(err)), "step": "read"}

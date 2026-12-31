@@ -594,13 +594,13 @@ func TestBearerFamiliesIdleSooner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.clock.Advance(25 * time.Hour)
+	e.pass(25 * time.Hour)
 	if _, err := e.svc.Token(e.ctx, e.wsp, e.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantRefreshToken, ClientID: "legacy-mcp", RefreshToken: r.RefreshToken})); oauthCode(err) != "invalid_grant" {
 		t.Fatalf("bearer refresh after a day: %v", err)
 	}
 	k := tokenstest.NewEd25519()
 	dev := e.login(e.owner, k, "ops:read")
-	e.clock.Advance(25 * time.Hour)
+	e.pass(25 * time.Hour)
 	if _, err := e.svc.Token(e.ctx, e.wsp, e.tokenReq(k, core.TokenRequest{GrantType: tokens.GrantRefreshToken, ClientID: "kelso-cli", RefreshToken: dev.RefreshToken})); err != nil {
 		t.Fatalf("DPoP refresh after a day: %v", err)
 	}

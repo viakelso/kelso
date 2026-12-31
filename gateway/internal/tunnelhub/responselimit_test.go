@@ -110,7 +110,8 @@ func TestResponseBodiesKeepToTheWindow(t *testing.T) {
 	}
 	result := func(id string, size int) *brokerv1.BrokerFrame {
 		return &brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Result{Result: &brokerv1.ExecResult{ExecId: id,
-			Status: brokerv1.ExecResult_OK, Http: &brokerv1.HttpResponse{Status: 200, BodySize: uint64(size)}}}}
+			Status: brokerv1.ExecResult_OK, Http: &brokerv1.HttpResponse{Status: 200, BodySize: uint64(size)},
+			Receipt: []byte("receipt"), ReceiptOpening: &brokerv1.ReceiptOpening{Salt: []byte("salt")}}}}
 	}
 	chunks := func(id string, data []byte) []*brokerv1.BrokerFrame {
 		var out []*brokerv1.BrokerFrame
@@ -144,6 +145,10 @@ func TestResponseBodiesKeepToTheWindow(t *testing.T) {
 		if o.err != nil || o.res.Result.GetStatus() != brokerv1.ExecResult_UNKNOWN_OUTCOME ||
 			o.res.Result.GetRefusal() != grant.RefusalResponseTooLarge {
 			t.Fatalf("%s: %v %v", id, o.res.Result, o.err)
+		}
+		// The call ran: its entry needs both, or reconciliation can't compare it.
+		if len(o.res.Result.GetReceipt()) == 0 || o.res.Result.GetReceiptOpening() == nil {
+			t.Fatalf("%s: the receipt or its opening is gone: %v", id, o.res.Result)
 		}
 	}
 	whole := func(id string, ch chan out, want []byte) {

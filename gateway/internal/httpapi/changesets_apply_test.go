@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -108,9 +109,30 @@ func TestChangeSetInterruptedApplyIsReported(t *testing.T) {
 // active policy names the connection's label.
 type renameAdmin struct {
 	httpapi.Admin
-	c     *csWorld
-	id    string
-	label string
+	c       *csWorld
+	id      string
+	label   string
+	scope   string                  // the default scope of a new connection; "" is shared
+	created []*gen.ConnectionCreate // what the create got
+	carried []string                // and the scope its context carried
+}
+
+func (a *renameAdmin) NewConnectionScope(context.Context, core.Principal) (string, error) {
+	if a.scope == "" {
+		return "shared", nil
+	}
+	return a.scope, nil
+}
+
+func (a *renameAdmin) ListConnectors(context.Context, gen.ListConnectorsRequestObject) (gen.ListConnectorsResponseObject, error) {
+	return gen.ListConnectors200JSONResponse{DefaultScope: gen.ConnectorListDefaultScopePersonal}, nil
+}
+
+func (a *renameAdmin) CreateConnection(ctx context.Context, req gen.CreateConnectionRequestObject) (gen.CreateConnectionResponseObject, error) {
+	a.created, a.carried = append(a.created, req.Body), append(a.carried, core.ConnectionScope(ctx))
+	v := a.view()
+	v.Label = req.Body.Label
+	return gen.CreateConnection201JSONResponse(v), nil
 }
 
 func (a *renameAdmin) view() gen.Connection {
@@ -190,6 +212,75 @@ func TestSetupModeUndoRenamesBack(t *testing.T) {
 	act, _ := c.pstore.Active(context.Background(), c.wsp)
 	if adm.label != "work" || !strings.Contains(act.Source, "connection: work") {
 		t.Fatalf("the connection is %q under policy %q", adm.label, act.Source)
+	}
+}
+
+// A proposed connection that names no scope shows the default one, and that is the one made, even when the default
+// changed before the person confirmed (somebody joined). One that names its scope keeps it.
+func TestChangeSetHoldsTheScopeItShows(t *testing.T) {
+	c, adm := newRenameWorld(t)
+	adm.scope = "personal"
+	v := c.proposed(c.agentP(c.agent), item("POST", "/v1/admin/connections", map[string]any{"connector": "github", "label": "gh", "broker_group": "default"}),
+		item("POST", "/v1/admin/connections", map[string]any{"connector": "github", "label": "team", "broker_group": "default", "scope": "shared"}))
+	var shown string
+	for _, f := range *v.Items[0].Diff.Fields {
+		if f.Name == "scope" {
+			shown = f.Value
+		}
+	}
+	if shown != "personal" {
+		t.Fatalf("the set shows the scope %q: %+v", shown, v.Items[0].Diff)
+	}
+	adm.scope = "shared"
+	if r := c.confirm(c.web(), v.Id, v.Digest, true); r.code != http.StatusOK {
+		t.Fatalf("confirm: %d %s", r.code, r.body)
+	}
+	if len(adm.created) != 2 || adm.created[0].Scope == nil || *adm.created[0].Scope != gen.ConnectionCreateScopePersonal ||
+		*adm.created[1].Scope != gen.ConnectionCreateScopeShared {
+		t.Fatalf("created %+v", adm.created)
+	}
+}
+
+// A member, who can't read the permission settings, is told what the workspace lets agents do, since their new
+// connection follows it; nothing about its other connections. Who can't create a connection isn't told.
+func TestConnectorsNameTheWorkspacesPermissions(t *testing.T) {
+	c, _ := newRenameWorld(t)
+	c.perms.base = json.RawMessage(`{"read":"allow","write":"allow","outward":"deny","high_risk":"ask","confirm_by":{"write":["person","reviewer"]},"services":{"hers":{"read":"deny"}}}`)
+	list := func(scopes ...string) gen.ConnectorList {
+		member := c.web()
+		member.Scopes, member.Roles = scopes, []string{"member"}
+		r := c.send(member, http.MethodGet, "/v1/catalog/connectors", nil)
+		if r.code != http.StatusOK || strings.Contains(string(r.body), "hers") {
+			t.Fatalf("list: %d %s", r.code, r.body)
+		}
+		var out gen.ConnectorList
+		r.json(&out)
+		return out
+	}
+	wp := list(core.ScopeOpsRead, core.ScopeAdminPersonalConnections).WorkspacePermissions
+	if wp == nil || wp.Shortcut != "trusted-writes" || wp.Outward != gen.PermissionDeny || wp.HighRisk != gen.PermissionAsk ||
+		wp.ConfirmBy == nil || len(*wp.ConfirmBy.Write) != 2 {
+		t.Fatalf("workspace permissions %+v", wp)
+	}
+	if wp := list(core.ScopeOpsRead).WorkspacePermissions; wp != nil {
+		t.Fatalf("told to a caller who can't create a connection: %+v", wp)
+	}
+}
+
+// Setup mode logs the scope of a connection whose request names none, and the create gets the logged one.
+func TestSetupModeLogsTheScope(t *testing.T) {
+	c, adm := newRenameWorld(t)
+	adm.scope = "personal"
+	m := c.openMode()
+	if r := c.send(c.agentP(c.agent), http.MethodPost, "/v1/admin/connections", map[string]any{"connector": "github", "label": "gh", "broker_group": "default"}); r.code != http.StatusCreated {
+		t.Fatalf("create in mode: %d %s", r.code, r.body)
+	}
+	if len(adm.carried) != 1 || adm.carried[0] != "personal" {
+		t.Fatalf("the create got %q", adm.carried)
+	}
+	r := c.send(c.web(), http.MethodGet, "/v1/admin/change-sets/"+m.ChangeSet, nil)
+	if r.code != http.StatusOK || !strings.Contains(string(r.body), `"personal"`) {
+		t.Fatalf("the log: %d %s", r.code, r.body)
 	}
 }
 

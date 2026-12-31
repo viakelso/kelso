@@ -492,7 +492,7 @@ func (s *Service) lookWithin(ctx context.Context, p core.Principal, id core.Appr
 // unsettled is err, or transient when it came because bounded, a deadline of the wait's own inside ctx, was over. That one
 // isn't wrapped: a caller takes an expired deadline for its own.
 func unsettled(ctx, bounded context.Context, err error) error {
-	if err != nil && bounded.Err() != nil && ctx.Err() == nil && kelso.CodeOf(err) != problem.Unauthenticated {
+	if err != nil && bounded.Err() != nil && ctx.Err() == nil && !problem.TokenRefused(kelso.CodeOf(err)) {
 		return kelso.New(problem.Transient, "")
 	}
 	return err

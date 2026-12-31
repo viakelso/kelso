@@ -133,6 +133,11 @@ This will be the first public release. **There is no upgrade path from an instal
   requests kelso doesn't recognise, and `tool_definitions: any` lets a service's own tools run without pinning each
   definition. The defaults stay strict, and no shortcut sets them. `kelso permissions set` has a flag for each. Update the CLI
   together with the gateway: an older one sets them back to the default with any change of the settings.
+- A new connection follows the workspace's permissions unless you pick a shortcut for it; the page used to preselect
+  *Balanced*, whatever the workspace said. While you are the workspace's only member it is personal, and stays yours when
+  others join; name the scope `shared` to share it. Page, CLI and API have the same default. The forms say what the
+  workspace's permissions let agents do now. **If your app creates connections and relies on them being shared, send
+  `scope: shared`.**
 - **Look at your policies:** a rule for an operation now also applies to the operations that cover it, as the design
   says. The same holds for data rules and for the settings of single actions. An action you set by name, by its own
   setting or an allow rule with its exact id, keeps that against the mere category of an operation it covers, as with
@@ -183,6 +188,11 @@ This will be the first public release. **There is no upgrade path from an instal
   hosts and evidence. This prepares deleting the second without the first; nothing deletes it alone yet. Exports,
   `/v1/audit/entries` and the admin page show both. Entries from before stay as they are. An older `kelso` can't verify new
   entries, so update the CLI together with the gateway.
+- A broker's receipt holds no plain hashes of a request and its answer any more, nor the account's id or the hosts of a file:
+  one salted commitment stands for them, and the gateway keeps what it stands for in the entry's `content`. The receipt also
+  names for whom the call ran, and `kelso audit reconcile` reports an entry that says something else (`consumer_mismatch`).
+  There is nothing to set: brokers begin once both sides are updated. A broker's log alone no longer shows which account was
+  used or where a file came from. An older `kelso` skips the new receipts with an alert.
 - A hash-chained audit log with signed checkpoints, which the CLI and the web admin verify, and signed receipts from
   each broker. The content of entries is removed after 400 days; what the log proves stays.
   **This starts with the update:** content that is older then is dropped within the first day and never comes back. To keep
@@ -225,8 +235,13 @@ This will be the first public release. **There is no upgrade path from an instal
 - Entries of calls in the audit log say for whom the call was: `consumer`.
 - A watch lives as long as its subscription: deleting a subscription, revoking or disabling an app and removing a user
   delete the watches too, so none stays behind and counts against the limits.
-- An app stays connected as long as it renews at least every 30 days, also if it renews only a token it exchanged for
-  another resource. The same holds for a CLI login of which only `kelso mcp` is used. When an app's work session ends, after a day without use or after 7 days, the next
+- A sign-in, a connected app and an agent's own login end after 30 days without use, and no longer after 30 days without a
+  renewal. What only renews its tokens ends too; what is used, if only for `/mcp`, goes on, and its first refresh token with
+  it. Requests then answer 401 with the new codes `authorization_inactive` or, at a chosen end,
+  `authorization_expired`, and the token endpoint names them beside `invalid_grant`: only signing in or connecting again
+  helps. `GET /v1/me` and the token answer have the date in `authorization_expires_at`. In the first 7 days after the update
+  nothing ends for lack of use.
+- When an app's work session ends, after a day without use or after 7 days, the next
   renewal starts another one with the same taint. A session that was closed stays closed. Agents keep the limits, and for
   them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing tokens that no request
   accepts.
@@ -243,10 +258,7 @@ This will be the first public release. **There is no upgrade path from an instal
 - A CLI for people and agents, with profiles, a folder map and `kelso init`, and an MCP server that can serve several
   profiles. `kelso init` and `kelso folder add` say what agents in the folder get. When a child profile is removed, its
   folder uses no wider profile in its place until you confirm it with `kelso folder confirm`.
-- A public REST API and a Go SDK. `kelso mcp` uses only an exchanged token, and now also renews the sign-in once a
-  week, so that the other commands go on working; other long-lived clients can ask the SDK for it (`Client.KeepLogin`). If
-  the gateway's answer to that is lost, the refresh token isn't sent again, because that could end the exchanged token too.
-  The SDK reports `ErrLoginLost`, and the CLI asks to sign in again.
+- A public REST API and a Go SDK.
 - The contract of managed workspaces, for a product that runs a workspace for each of its customers, is in the OpenAPI
   document. No gateway serves it yet: these operations answer 501 `not_implemented`. A fake gateway and a suite
   (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
@@ -255,10 +267,10 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Operating it
 
-- Stop all gateways, and let their running calls end, before the first one that records its calls starts; do the same
-  before you go back to an older one. An older gateway doesn't know the records, so the two must not run at the same time,
-  and this one upgrade can't be a rolling one. The installer replaces the gateway of its host in this order by itself with
-  systemd and Compose. For `--systemd none`, several gateways and going back, see
+- Stop all gateways, and let their running calls end, before the migrations of this release run. An older gateway doesn't
+  know how the new one records calls, and the migrations remove columns that it reads, so this one upgrade can't be a
+  rolling one, and an older gateway can't go back onto the database: make a backup first. The installer stops the gateway
+  of its host before the migrations by itself with systemd and Compose. For `--systemd none`, several gateways and going back, see
   [the steps](deploy/README.md#the-release-that-records-calls).
 - Upgrade all gateways before the first broker this time. Once a Notion or Google connection has its new account id, an
   older gateway takes kelso's own writes at Notion for somebody else's, and compares the rules for a Google account with

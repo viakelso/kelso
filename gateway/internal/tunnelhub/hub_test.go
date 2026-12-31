@@ -375,6 +375,7 @@ func (w *world) sessionWith(b *fakeBroker, watchProtocol uint32) *connect.BidiSt
 		f.GetWelcome().GetFileProtocol() != grant.FileProtocol || // this gateway decodes records with file fields
 		f.GetWelcome().GetOauthCallback() != testOAuthCallback || // the redirect URI the broker's sign-ins name
 		!f.GetWelcome().GetMcpResultBody() || // large MCP answers may follow in ExecBody frames
+		f.GetWelcome().GetReceiptVersion() != grant.ReceiptV4 || // receipts may come without open hashes, with their opening
 		f.GetWelcome().GetMaxResponseBody() != w.hub.MaxResponse() { // the one response size, told to the broker
 		w.t.Fatalf("welcome %v %v", f, err)
 	}

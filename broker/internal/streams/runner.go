@@ -650,7 +650,7 @@ func (r *runner) receipt(ctx context.Context, s source, acct string, status int,
 	t1 := r.h.c.Clock.Now()
 	rc := grant.Receipt{V: grant.ReceiptV2, Gid: gid, Call: grant.ReceiptCallPoll, RH: rh[:], St: uint(max(status, 0)),
 		Out: out, Ref: ref, Acct: acct, RespD: d[:], T0: ms(t0), T1: max(ms(t1), ms(t0)), Op: s.op, Con: s.rec.Con,
-		Src: s.rec.ID}
+		Src: s.rec.ID, Empty: len(pages) == 0}
 	if out == "ok" {
 		rc.Ref = ""
 	}

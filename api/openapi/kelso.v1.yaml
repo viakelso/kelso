@@ -6278,6 +6278,8 @@ components:
         - upstream_auth_failed
         - confirmation_stale
         - step_up_denied
+        - authorization_inactive
+        - authorization_expired
         - change_set_stale
         - change_set_not_allowed
         - invite_invalid
@@ -6457,8 +6459,9 @@ components:
           allOf: [{ $ref: "#/components/schemas/ErrorCode" }]
           description: >-
             The cause, when it has a stable code of its own beside the standard error (user_disabled; session_ended with
-            invalid_grant, when the work session is over and doesn't go on; and for a managing app every cause of 37
-            Refusals). Only a client that has proven who it is gets it.
+            invalid_grant, when the work session is over and doesn't go on; authorization_inactive and
+            authorization_expired with invalid_grant, when the access ended without use or at the end chosen for it, and a
+            person has to give it again; and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it.
         detail: { type: string, description: "With code, as in Problem.detail: for assertion_invalid the claim, for ceiling_denied the scope." }
         can_pass:
           type: boolean
@@ -6616,6 +6619,10 @@ components:
         scope: { type: string }
         issued_token_type: { type: string }
         kelso_session: { type: string }
+        authorization_expires_at:
+          $ref: "#/components/schemas/Time"
+          description: >-
+            When the access ends if nothing more happens. Use moves it, a renewal doesn't. Absent when it never ends.
         history: { $ref: "#/components/schemas/HistoryId", description: "Only to a managing app: the history the answer was read from." }
     DeviceAuthorization:
       type: object
@@ -6842,6 +6849,11 @@ components:
           description: >-
             A web session's absolute expiry, or when a top-level session (kelso login --admin) ends, the length chosen
             at its consent; absent for other tokens.
+        authorization_expires_at:
+          $ref: "#/components/schemas/Time"
+          description: >-
+            When the access that the token belongs to ends if nothing more happens. Use moves it; a renewal and this
+            request don't. Absent when it never ends, and for a web session.
         session_idle_timeout:
           type: integer
           minimum: 1
@@ -6921,7 +6933,7 @@ components:
 
     TokenFamily:
       type: object
-      required: [id, principal, level, scopes, created_at, expires_at]
+      required: [id, principal, level, scopes, created_at]
       properties:
         id: { type: string }
         principal: { type: string }
@@ -6937,7 +6949,9 @@ components:
         client_id: { type: string }
         dpop: { type: boolean }
         created_at: { $ref: "#/components/schemas/Time" }
-        expires_at: { $ref: "#/components/schemas/Time" }
+        expires_at:
+          $ref: "#/components/schemas/Time"
+          description: When it ends if nobody uses or renews it. Left out if it never ends.
         revoked_at: { $ref: "#/components/schemas/Time" }
     TokenFamilyPage:
       allOf:
@@ -7145,8 +7159,20 @@ components:
         ops: { type: array, items: { $ref: "#/components/schemas/CatalogOp" } }
     ConnectorList:
       type: object
-      required: [items, broker_groups]
+      required: [items, broker_groups, default_scope]
       properties:
+        default_scope:
+          type: string
+          enum: [shared, personal]
+          description: >-
+            The scope a new connection gets when its create names none: personal while the caller is the workspace's only
+            active member, else shared. A client sends the one it showed, so that somebody joining meanwhile changes
+            nothing.
+        workspace_permissions:
+          $ref: "#/components/schemas/WorkspacePermissions"
+          description: >-
+            What agents may do on a new connection that names no shortcut. Only for a caller who may create connections,
+            a member of the workspace included, who can't read the permission settings themselves.
         broker_groups:
           type: array
           description: >-
@@ -7557,14 +7583,19 @@ components:
         major: { type: integer, minimum: 1, default: 1 }
         label: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$" }
         broker_group: { type: string }
-        scope: { type: string, enum: [shared, personal], default: shared }
+        scope:
+          type: string
+          enum: [shared, personal]
+          description: >-
+            Who may use the connection. Without it: personal while the caller is the workspace's only active member, else
+            shared (the connector list's default_scope). It can't be changed later.
         owner: { type: string }
         shortcut:
           $ref: "#/components/schemas/Shortcut"
           description: >-
             A permission shortcut for this connection (design 30 Shortcuts), written out as its entry in the policy's
             permission settings. Without it the connection follows the workspace's permission settings, which start
-            at trusted-writes (Balanced); the admin's form preselects trusted-writes.
+            at trusted-writes (Balanced).
         ceiling: { $ref: "#/components/schemas/Ceiling" }
         config:
           type: object
@@ -7744,8 +7775,7 @@ components:
           $ref: "#/components/schemas/Shortcut"
           description: >-
             A permission shortcut for this connection (design 30 Shortcuts); without it the connection follows the
-            workspace's permission settings, which start at trusted-writes (Balanced); the admin's form preselects
-            trusted-writes.
+            workspace's permission settings, which start at trusted-writes (Balanced).
     SealTarget:
       type: object
       description: |
@@ -8720,6 +8750,19 @@ components:
         kind: { type: string, enum: [read, write] }
         risk: { type: integer, minimum: 1, maximum: 4 }
         effects: { type: array, items: { type: string, enum: [outward, money, cost, destructive, security, irreversible] } }
+    WorkspacePermissions:
+      type: object
+      required: [shortcut, read, write, outward, high_risk]
+      description: >-
+        The workspace's own permissions, resolved, without its connections and rules (design 30). A rule of the policy
+        may still ask for more or refuse.
+      properties:
+        shortcut: { type: string, description: 'The shortcut they match, or "custom".' }
+        read: { $ref: "#/components/schemas/Permission" }
+        write: { $ref: "#/components/schemas/Permission" }
+        outward: { $ref: "#/components/schemas/Permission" }
+        high_risk: { $ref: "#/components/schemas/Permission" }
+        confirm_by: { $ref: "#/components/schemas/ConfirmBy" }
     PermissionSettings:
       type: object
       additionalProperties: false

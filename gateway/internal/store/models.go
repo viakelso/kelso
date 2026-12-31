@@ -1122,7 +1122,6 @@ type RefreshToken struct {
 	SecretHash  []byte
 	RotatedFrom *string
 	UsedAt      *time.Time
-	ExpiresAt   time.Time
 	CreatedAt   time.Time
 }
 
@@ -1252,7 +1251,6 @@ type TokenFamily struct {
 	ClientID           *string
 	Depth              int32
 	CreatedAt          time.Time
-	ExpiresAt          time.Time
 	RevokedAt          *time.Time
 	RevokedReason      *string
 	RootPrincipalID    *string
@@ -1265,6 +1263,8 @@ type TokenFamily struct {
 	CountsFor          *string
 	LastUsedAt         *time.Time
 	UseLagS            *int32
+	NotBefore          *time.Time
+	RenewedAt          time.Time
 }
 
 type UpstreamConsumedToken struct {

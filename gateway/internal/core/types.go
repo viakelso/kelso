@@ -147,6 +147,8 @@ type Principal struct {
 	// personal access token and an agent lent by a person's sign-in. UseDue tells whether a use would be recorded now.
 	CountsFor FamilyID `json:"-"`
 	UseDue    bool     `json:"-"`
+	// AccessEnds is when Access ends if nothing more happens (05 The clock), zero for never and for a web session.
+	AccessEnds time.Time `json:"-"`
 	// ManagedEpoch counts the stops of the workspace and its managing app when the principal was checked (Standing.Epoch).
 	// What waits keeps it, and is refused once it has grown.
 	ManagedEpoch int64 `json:"-"`

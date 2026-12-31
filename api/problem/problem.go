@@ -119,6 +119,17 @@ const (
 	StepUpDenied Code = "step_up_denied" // 403: the user denied the step-up handed off to the browser
 )
 
+// The end of an access (docs/design/05-identity-and-tokens.md, The clock). Only a new authorization by the person helps.
+const (
+	AuthorizationInactive Code = "authorization_inactive" // 401: nobody used the access for the gateway's limit
+	AuthorizationExpired  Code = "authorization_expired"  // 401: the access has reached the end chosen for it
+)
+
+// TokenRefused says whether c is about the access token of the request: it is no longer accepted.
+func TokenRefused(c Code) bool {
+	return c == Unauthenticated || c == AuthorizationInactive || c == AuthorizationExpired
+}
+
 // Identity, confirmations without passkeys (ADR-0027) and teams (14), and the
 // account model's codes (29 API changes).
 const (
@@ -254,6 +265,8 @@ var registry = map[Code]Info{
 	ActorMismatch:          {http.StatusForbidden, "This account can't run this op", 2},
 	PersonTokenShared:      {http.StatusForbidden, "A person's account can't be shared", 4},
 	StepUpDenied:           {http.StatusForbidden, "Step-up denied", 4},
+	AuthorizationInactive:  {http.StatusUnauthorized, "Access ended for lack of use", 4},
+	AuthorizationExpired:   {http.StatusUnauthorized, "Access ended", 4},
 
 	ConfirmationMethodMismatch: {http.StatusConflict, "Confirmation in the wrong method", 4},
 	UpstreamUnavailable:        {http.StatusServiceUnavailable, "Identity provider unavailable", 7},
@@ -310,7 +323,7 @@ func CanPass(c Code) *bool {
 	case UserDisabled, AppStopped, WorkspaceCreating, WorkspaceSuspended, CeilingDenied, AppLimitReached, CheckUnavailable:
 		can := true
 		return &can
-	case WorkspaceDeleted, UserUnknown:
+	case WorkspaceDeleted, UserUnknown, AuthorizationInactive, AuthorizationExpired:
 		can := false
 		return &can
 	}

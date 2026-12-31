@@ -80,13 +80,14 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 	}
 	var out []core.SignedInDevice
 	err = s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		fams, err := q.ListLiveTokenFamiliesByRoot(ctx, string(p.Workspace), &user, s.now())
+		fams, err := q.ListLiveTokenFamiliesByRoot(ctx, string(p.Workspace), &user)
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		byPrincipal := map[string][]store.TokenFamily{}
+		byPrincipal := map[string][]store.ListLiveTokenFamiliesByRootRow{}
 		for _, f := range fams {
-			byPrincipal[f.PrincipalID] = append(byPrincipal[f.PrincipalID], f)
+			id := f.TokenFamily.PrincipalID
+			byPrincipal[id] = append(byPrincipal[id], f)
 		}
 		devices, err := q.ListUserDevices(ctx, string(p.Workspace), user)
 		if err != nil {
@@ -130,28 +131,31 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 }
 
 // summarise fills what a principal's live families allow, together: the union of their scopes, the highest level,
-// the union of their connection lists (nil when one family is unrestricted) and the latest expiry.
-func summarise(v *core.SignedInDevice, fams []store.TokenFamily) {
+// the union of their connection lists (nil when one family is unrestricted) and the latest expiry (nil
+// when one family has none).
+func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootRow) {
 	scopes := map[string]bool{}
 	conns := map[string]bool{}
-	unrestricted := false
+	unrestricted, never := false, false
 	v.Level = core.LevelStandard
-	for _, f := range fams {
+	for _, row := range fams {
+		f, exp := row.TokenFamily, endOf(row.EndsAt, nil)
 		for _, sc := range f.Scopes {
 			scopes[sc] = true
 		}
 		if f.Level == string(core.LevelTop) || (f.Level == string(core.LevelReviewer) && v.Level == core.LevelStandard) {
 			v.Level = core.Level(f.Level)
 		}
-		cs := familyView(f).Constraints
+		cs := familyView(f, row.EndsAt).Constraints
 		if len(cs.Connections) == 0 {
 			unrestricted = true
 		}
 		for _, c := range cs.Connections {
 			conns[c] = true
 		}
-		exp := minTime(f.ExpiresAt, f.NotAfter)
-		if v.ExpiresAt == nil || exp.After(*v.ExpiresAt) {
+		if never = never || exp.IsZero(); never {
+			v.ExpiresAt = nil
+		} else if v.ExpiresAt == nil || exp.After(*v.ExpiresAt) {
 			v.ExpiresAt = &exp
 		}
 		if v.ClientID == "" {
@@ -301,14 +305,13 @@ func (s *Service) signOutAgent(ctx context.Context, q *store.Queries, wsp core.W
 	if a.Status != "active" {
 		return nil
 	}
-	// Locked as a refresh takes them, so a refresh in flight is waited for and its slid expiry read.
+	// Locked as a refresh takes them, so a refresh in flight is waited for and its renewal read.
 	fams, err := q.LockPrincipalFamilies(ctx, string(wsp), a.ID)
 	if err != nil {
 		return kelso.Wrap(problem.Internal, err, "")
 	}
-	now := s.now()
 	for _, f := range fams {
-		if now.Before(minTime(f.ExpiresAt, f.NotAfter)) {
+		if f.Live {
 			return nil
 		}
 	}
@@ -345,21 +348,64 @@ func (s *Service) retireSignedOut(ctx context.Context, q *store.Queries, wsp cor
 // lapsedReason is the revocation reason the sweep records for a device it signs out.
 const lapsedReason = "signed out: no live sign-in"
 
-// SweepSignedOut signs out every active device that holds no live token family of its own, as a sign-out does (its
+// endAccesses revokes the accesses whose end has passed (05 The clock), each with all that hangs on it and the reason. A
+// request is refused from the end on, before this comes by.
+func (s *Service) endAccesses(ctx context.Context, wsp core.WorkspaceID) error {
+	for after := ""; ; {
+		var ended []string
+		err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+			var err error
+			ended, err = q.ListEndedAccesses(ctx, string(wsp), after, maxPageSize)
+			return err
+		})
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		for _, id := range ended {
+			err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+				byCeiling, err := q.LockEndedAccess(ctx, string(wsp), id)
+				if store.IsNotFound(err) {
+					return nil // used or revoked since
+				}
+				if err != nil {
+					return kelso.Wrap(problem.Internal, err, "")
+				}
+				reason := problem.AuthorizationInactive
+				if byCeiling {
+					reason = problem.AuthorizationExpired
+				}
+				_, err = s.revokeTree(ctx, q, wsp, id, string(reason))
+				return err
+			})
+			if err != nil {
+				return asKelso(err)
+			}
+		}
+		if len(ended) < maxPageSize {
+			return nil
+		}
+		after = ended[len(ended)-1]
+	}
+}
+
+// SweepSignedOut ends the accesses whose time is over, then signs out every active device that holds no live token family of its own, as a sign-out does (its
 // agents with it, device.signed_out audited by "system"), and returns how many. Such a device can never mint again: its
 // sign-in lapsed, or was revoked before a holder's revocation signed devices out. Devices lists only devices with a
 // live family, so this keeps the stored status, and what reads it, in step with that list. A gateway runs it in its
 // minute sweep.
 //
 // The candidates are read without locks; each is then checked again, and signed out, in a transaction of its own on
-// locked rows (sweepDevice), so a refresh that slid a family's expiry as the sweep read it keeps the device.
+// locked rows (sweepDevice), so a refresh that renewed a family as the sweep read it keeps the device.
 func (s *Service) SweepSignedOut(ctx context.Context, wsp core.WorkspaceID) (int, error) {
+	if err := s.endAccesses(ctx, wsp); err != nil {
+		return 0, err
+	}
 	total := 0
 	for after := ""; ; {
 		var lapsed []store.Device
 		err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 			var err error
-			lapsed, err = q.ListLapsedDevices(ctx, string(wsp), after, s.now(), maxPageSize)
+			lapsed, err = q.ListLapsedDevices(ctx, string(wsp), after, maxPageSize)
 			return err
 		})
 		if err != nil {
@@ -382,8 +428,8 @@ func (s *Service) SweepSignedOut(ctx context.Context, wsp core.WorkspaceID) (int
 }
 
 // sweepDevice signs device out if, on its locked rows, it is active and holds no live family, and reports whether it
-// did. The families are locked first, as a refresh takes them (it slides its family, then touches the device): a
-// refresh in flight is waited for and its slid expiry read, and the two can't deadlock. The device row is skipped when
+// did. The families are locked first, as a refresh takes them (it renews its family, then touches the device): a
+// refresh in flight is waited for and its renewal read, and the two can't deadlock. The device row is skipped when
 // another transaction holds it (a sign-out, another gateway's sweep); a later sweep takes it.
 func (s *Service) sweepDevice(ctx context.Context, wsp core.WorkspaceID, device string) (bool, error) {
 	done := false
@@ -392,9 +438,8 @@ func (s *Service) sweepDevice(ctx context.Context, wsp core.WorkspaceID, device 
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		now := s.now()
 		for _, f := range fams {
-			if now.Before(minTime(f.ExpiresAt, f.NotAfter)) {
+			if f.Live {
 				return nil
 			}
 		}
@@ -482,7 +527,11 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 			return kelso.New(problem.InvalidInput, "no scope the MCP endpoint serves")
 		}
 		cons := constraintSet{Connections: req.Connections}
-		notAfter := s.now().Add(req.TTL)
+		at, err := q.DatabaseClock(ctx, string(p.Workspace))
+		if err != nil {
+			return err
+		}
+		notAfter := at.Add(req.TTL)
 		root := core.UserID(p.ID)
 		var parent *lineage
 		out = core.AgentLogin{Agent: agentView(a), Scopes: scopes, Connections: req.Connections, ExpiresAt: notAfter,

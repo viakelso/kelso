@@ -4100,7 +4100,7 @@ export interface components {
          * @description Stable error code; the registry is api/problem.
          * @enum {string}
          */
-        ErrorCode: "invalid_input" | "unauthenticated" | "invalid_dpop" | "insufficient_scope" | "level_required" | "policy_denied" | "floor_denied" | "taint_denied" | "source_forbidden" | "not_found" | "definition_changed" | "unclassified" | "conflict" | "cursor_invalid" | "masking_required" | "too_many_pending" | "rate_limited" | "broker_unavailable" | "broker_store_unavailable" | "broker_refused" | "unknown_outcome" | "upstream_error" | "transient" | "step_up_required" | "connection_pending" | "broker_upgrade_needed" | "oauth_state_unknown" | "target_unresolved" | "withheld_by_filter" | "unknown_pseudonym" | "no_eligible_approver" | "approval_expired" | "approval_closed" | "session_inherit_required" | "tls_binding_missing" | "internal" | "watch_not_allowed" | "watch_kind_unknown" | "limit_exceeded" | "subscription_gone" | "invalid_client" | "consent_required" | "withheld_expired" | "taint_source_unknown" | "file_type_refused" | "file_too_large" | "file_handle_gone" | "file_external" | "file_too_large_for_mcp" | "file_policy_changed" | "file_changed" | "file_not_in_target" | "upload_unsupported" | "digest_missing" | "file_refused" | "profile_ambiguous" | "profile_not_allowed" | "folder_ambiguous" | "account_ambiguous" | "account_unknown" | "outside_focus" | "reauth_required" | "session_required" | "session_ended" | "not_groupable" | "actor_mismatch" | "person_token_shared" | "confirmation_method_mismatch" | "upstream_unavailable" | "upstream_auth_failed" | "confirmation_stale" | "step_up_denied" | "change_set_stale" | "change_set_not_allowed" | "invite_invalid" | "last_owner" | "floor_passkey_required" | "password_only_provider" | "not_a_member" | "personal_connection" | "upstream_hosts_changed" | "host_only" | "provider_secret_missing" | "workspace_mismatch" | "workspace_unknown" | "membership_inconsistent" | "user_disabled" | "not_implemented" | "client_approval_disabled" | "client_decision_invalid" | "client_approval_refused" | "assertion_invalid" | "app_stopped" | "workspace_creating" | "workspace_suspended" | "workspace_deleting" | "workspace_deleted" | "user_unknown" | "ceiling_denied" | "app_limit_reached" | "check_unavailable" | "connect_code_invalid";
+        ErrorCode: "invalid_input" | "unauthenticated" | "invalid_dpop" | "insufficient_scope" | "level_required" | "policy_denied" | "floor_denied" | "taint_denied" | "source_forbidden" | "not_found" | "definition_changed" | "unclassified" | "conflict" | "cursor_invalid" | "masking_required" | "too_many_pending" | "rate_limited" | "broker_unavailable" | "broker_store_unavailable" | "broker_refused" | "unknown_outcome" | "upstream_error" | "transient" | "step_up_required" | "connection_pending" | "broker_upgrade_needed" | "oauth_state_unknown" | "target_unresolved" | "withheld_by_filter" | "unknown_pseudonym" | "no_eligible_approver" | "approval_expired" | "approval_closed" | "session_inherit_required" | "tls_binding_missing" | "internal" | "watch_not_allowed" | "watch_kind_unknown" | "limit_exceeded" | "subscription_gone" | "invalid_client" | "consent_required" | "withheld_expired" | "taint_source_unknown" | "file_type_refused" | "file_too_large" | "file_handle_gone" | "file_external" | "file_too_large_for_mcp" | "file_policy_changed" | "file_changed" | "file_not_in_target" | "upload_unsupported" | "digest_missing" | "file_refused" | "profile_ambiguous" | "profile_not_allowed" | "folder_ambiguous" | "account_ambiguous" | "account_unknown" | "outside_focus" | "reauth_required" | "session_required" | "session_ended" | "not_groupable" | "actor_mismatch" | "person_token_shared" | "confirmation_method_mismatch" | "upstream_unavailable" | "upstream_auth_failed" | "confirmation_stale" | "step_up_denied" | "authorization_inactive" | "authorization_expired" | "change_set_stale" | "change_set_not_allowed" | "invite_invalid" | "last_owner" | "floor_passkey_required" | "password_only_provider" | "not_a_member" | "personal_connection" | "upstream_hosts_changed" | "host_only" | "provider_secret_missing" | "workspace_mismatch" | "workspace_unknown" | "membership_inconsistent" | "user_disabled" | "not_implemented" | "client_approval_disabled" | "client_decision_invalid" | "client_approval_refused" | "assertion_invalid" | "app_stopped" | "workspace_creating" | "workspace_suspended" | "workspace_deleting" | "workspace_deleted" | "user_unknown" | "ceiling_denied" | "app_limit_reached" | "check_unavailable" | "connect_code_invalid";
         /** @description The place whose limit refused the request, and who can change it. Absent when the refusal isn't one of a limit, or the problem doesn't say. It adds nothing to what detail and refusal name. If several limits refuse, one is named; another may remain. */
         DecidedBy: {
             /** @description kelso (a rule no setting changes), service (its own permissions), broker (the connection's ceiling), operator (the gateway's configuration), authorization (what the token was given), workspace (its policy), connection (what the owner of a personal connection set for it) or protection (the floor and the protection against steering). Values may be added; show an unknown one as it is. */
@@ -4196,7 +4196,7 @@ export interface components {
         OAuthError: {
             error: string;
             error_description?: string;
-            /** @description The cause, when it has a stable code of its own beside the standard error (user_disabled; session_ended with invalid_grant, when the work session is over and doesn't go on; and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it. */
+            /** @description The cause, when it has a stable code of its own beside the standard error (user_disabled; session_ended with invalid_grant, when the work session is over and doesn't go on; authorization_inactive and authorization_expired with invalid_grant, when the access ended without use or at the end chosen for it, and a person has to give it again; and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it. */
             code?: components["schemas"]["ErrorCode"];
             /** @description With code, as in Problem.detail: for assertion_invalid the claim, for ceiling_denied the scope. */
             detail?: string;
@@ -4320,6 +4320,8 @@ export interface components {
             scope?: string;
             issued_token_type?: string;
             kelso_session?: string;
+            /** @description When the access ends if nothing more happens. Use moves it, a renewal doesn't. Absent when it never ends. */
+            authorization_expires_at?: components["schemas"]["Time"];
             /** @description Only to a managing app: the history the answer was read from. */
             history?: components["schemas"]["HistoryId"];
         };
@@ -4503,6 +4505,8 @@ export interface components {
             account?: components["schemas"]["Account"];
             /** @description A web session's absolute expiry, or when a top-level session (kelso login --admin) ends, the length chosen at its consent; absent for other tokens. */
             session_expires_at?: components["schemas"]["Time"];
+            /** @description When the access that the token belongs to ends if nothing more happens. Use moves it; a renewal and this request don't. Absent when it never ends, and for a web session. */
+            authorization_expires_at?: components["schemas"]["Time"];
             /**
              * @description A web session's idle timeout in seconds: it ends that long after the last call that was not a background
              *     poll (22 Authentication to the API). Absent for tokens.
@@ -4571,7 +4575,8 @@ export interface components {
             client_id?: string;
             dpop?: boolean;
             created_at: components["schemas"]["Time"];
-            expires_at: components["schemas"]["Time"];
+            /** @description When it ends if nobody uses or renews it. Left out if it never ends. */
+            expires_at?: components["schemas"]["Time"];
             revoked_at?: components["schemas"]["Time"];
         };
         TokenFamilyPage: components["schemas"]["PageInfo"] & {
@@ -4771,6 +4776,13 @@ export interface components {
             ops: components["schemas"]["CatalogOp"][];
         };
         ConnectorList: {
+            /**
+             * @description The scope a new connection gets when its create names none: personal while the caller is the workspace's only active member, else shared. A client sends the one it showed, so that somebody joining meanwhile changes nothing.
+             * @enum {string}
+             */
+            default_scope: "shared" | "personal";
+            /** @description What agents may do on a new connection that names no shortcut. Only for a caller who may create connections, a member of the workspace included, who can't read the permission settings themselves. */
+            workspace_permissions?: components["schemas"]["WorkspacePermissions"];
             /** @description The broker groups a connection can go to, with those whose brokers offer no connector yet: what a client needs to ask where a new connection lives, without admin:brokers. */
             broker_groups: {
                 id: string;
@@ -5014,12 +5026,12 @@ export interface components {
             label: string;
             broker_group: string;
             /**
-             * @default shared
+             * @description Who may use the connection. Without it: personal while the caller is the workspace's only active member, else shared (the connector list's default_scope). It can't be changed later.
              * @enum {string}
              */
-            scope: "shared" | "personal";
+            scope?: "shared" | "personal";
             owner?: string;
-            /** @description A permission shortcut for this connection (design 30 Shortcuts), written out as its entry in the policy's permission settings. Without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced); the admin's form preselects trusted-writes. */
+            /** @description A permission shortcut for this connection (design 30 Shortcuts), written out as its entry in the policy's permission settings. Without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced). */
             shortcut?: components["schemas"]["Shortcut"];
             ceiling?: components["schemas"]["Ceiling"];
             /** @description The connector's config (its catalog entry's config fields), e.g. {"host": "jira.example.com"}: it decides where the credential is sent. Required by connectors whose fence takes config; refused by the others. */
@@ -5145,7 +5157,7 @@ export interface components {
             /** @enum {string} */
             scope: "shared" | "personal";
             owner?: string;
-            /** @description A permission shortcut for this connection (design 30 Shortcuts); without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced); the admin's form preselects trusted-writes. */
+            /** @description A permission shortcut for this connection (design 30 Shortcuts); without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced). */
             shortcut?: components["schemas"]["Shortcut"];
         };
         /**
@@ -5931,6 +5943,16 @@ export interface components {
             kind: "read" | "write";
             risk: number;
             effects?: ("outward" | "money" | "cost" | "destructive" | "security" | "irreversible")[];
+        };
+        /** @description The workspace's own permissions, resolved, without its connections and rules (design 30). A rule of the policy may still ask for more or refuse. */
+        WorkspacePermissions: {
+            /** @description The shortcut they match, or "custom". */
+            shortcut: string;
+            read: components["schemas"]["Permission"];
+            write: components["schemas"]["Permission"];
+            outward: components["schemas"]["Permission"];
+            high_risk: components["schemas"]["Permission"];
+            confirm_by?: components["schemas"]["ConfirmBy"];
         };
         /** @description The policy's permissions section (design 30 Policy shape). The workspace sets all four categories, or a shortcut sets those it leaves out; the stored form has no shortcut keys. */
         PermissionSettings: {

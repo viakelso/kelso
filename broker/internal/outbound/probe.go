@@ -18,6 +18,7 @@ import (
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/netguard"
 )
@@ -95,7 +96,7 @@ func (o *Outbound) Probe(ctx context.Context, req state.ProbeRequest) (state.Acc
 		}
 	}
 	if acct.ActsAs != "" {
-		if as, ok := verify.AccountID(body, []string{acct.ActsAs}, acct.Lower); ok && len(as) <= state.MaxAccountIDLen && !leaks(as, injected) {
+		if as, ok := verify.AccountID(body, []string{acct.ActsAs}, acct.Lower); ok && len(as) <= grant.MaxAccountID && !leaks(as, injected) {
 			out.ActsAs = as
 		}
 	}

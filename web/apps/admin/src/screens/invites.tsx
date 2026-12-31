@@ -94,6 +94,10 @@ export function Invites() {
   const names = useMemo(() => new Map((users.data ?? []).map((u) => [u.id, u.display_name])), [users.data]);
   const [role, setRole] = useState<string>("member");
   const settings = useLoad(() => api.getTeamSettings(), [api]);
+  const cons = useLoad(() => api.listConnections().catch(() => ({ items: [] as Schemas["Connection"][] })), [api]);
+  const kept = (cons.data?.items ?? []).filter((c) => c.status === "active");
+  // Somebody who joins can't use these, and who invites them learns it here: a scope can't be changed later.
+  const personal = kept.filter((c) => c.scope === "personal").length;
   const max = settings.data?.invite_ttl;
   const [ttl, setTtl] = useState("");
   const [amount, setAmount] = useState("3");
@@ -177,6 +181,11 @@ export function Invites() {
               </div>
             ) : null}
             {role === "admin" ? <p className="text-xs text-muted-foreground sm:col-span-2">While the two-person rule holds, nobody joins as an admin: invite them below admin, then give them admin, which a second owner or admin approves.</p> : null}
+            {personal > 0 ? (
+              <p className="text-xs text-muted-foreground sm:col-span-2" data-testid="invite-personal">
+                {personal === kept.length ? "Every connection here is personal, so whoever joins can't use any of them" : `${personal} of the ${kept.length} connections here ${personal === 1 ? "is personal, so whoever joins can't use it" : "are personal, so whoever joins can't use them"}`}: to share one, make a new connection and choose shared.
+              </p>
+            ) : null}
             <div className="sm:col-span-2">
               <ErrorAlert error={create.error} />
             </div>

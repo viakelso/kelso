@@ -259,11 +259,12 @@ stays a person's to decide even when only a rule on the read it covers asks.
   `allow`, the answer keeps only what says what was done (id, state, times, link), and [says which fields it leaves out
   and by which rule](10-content-pipeline.md#markers). An `ask` leaves them out too, also when a person approved the
   write: an approval of the write isn't one of the read. An op can have both, `covers` and `answers_with`. Data rules on
-  the read hold for the answer.
+  the read hold for the answer. The item needs no place among a token's `ops`: they list what may be called.
 - **The answer to any other write**, a raw request or a tool of a remote server, has no part kelso knows to be free of
   content. The policy is asked about a read of the connection the same way, and for a raw request on an op's route
   about the read that op answers with. Unless each is an `allow`, the answer keeps only the outcome: the HTTP status, or
-  whether the tool reported an error and its code.
+  whether the tool reported an error and its code. Here too a token's `ops` don't count, except for GraphQL: its caller
+  chooses what the answer shows, which can be other items than the changed one.
 - **A raw answer that shows more than the op.** A service can answer with an item that the op on the route leaves out of
   its output: `gitlab.mr.approve` returns the approval alone, GitLab's own answer can hold the merge request. The op
   names the read of that item (`raw_answers_with`, [09](09-connectors.md#operation-definition)), and a raw request on

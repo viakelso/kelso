@@ -551,6 +551,7 @@ case "$*" in
 	stdin
 	mig=$(printf '%s\n' "$*" | sed -n 's/.* -v \([^ ]*\):\/run\/secrets\/migrate_database_url:ro .*/\1/p')
 	case $(cat "$mig") in postgres://kelso_owner:*@postgres:5432/kelso*) ;; *) echo "no owner URL in $mig" >&2; exit 1 ;; esac
+	[ -z "${FAKE_INIT_FAILS:-}" ] || { echo "no such database" >&2; exit 1; }
 	echo "migrations: up to date" >&2
 	if [ ! -f "$log.init" ]; then
 		join=
@@ -581,7 +582,8 @@ case "$*" in
 *' run --rm -T gateway admin approve-broker --broker brk_fake --sas AAAAA-BBBBB-CCCCC-DDDDD')
 	[ -f "$log.enrolled" ] || { echo "fake docker: approved before the owner enrolled" >&2; exit 1; }
 	exit 0 ;;
-*' up -d gateway') exit 0 ;;
+*' stop -t 60 gateway') [ -z "${FAKE_STOP_FAILS:-}" ] || exit 1; : >"$log.stopped"; exit 0 ;;
+*' up -d gateway') rm -f "$log.stopped"; exit 0 ;;
 *' up -d broker') : >"$log.asked"; exit 0 ;;
 *' exec -T broker /usr/local/bin/kelso status')
 	# Asked first, no broker runs yet: status works, and says so. Then one of another release answers, not restarted
@@ -618,7 +620,7 @@ func TestInstallerComposeFlow(t *testing.T) {
 		home := t.TempDir()
 		dir, log = filepath.Join(home, "kelso"), filepath.Join(home, "docker.log")
 		env = append(installEnv(t, home, r, map[string]string{"docker": fakeDocker,
-			"curl": "#!/bin/sh\nexit 0\n"}), "FAKE_DOCKER_LOG="+log, "FAKE_GID="+fakeGID, "FAKE_ORIGIN="+origin,
+			"curl": "#!/bin/sh\n[ ! -e \"$FAKE_DOCKER_LOG.stopped\" ]\n"}), "FAKE_DOCKER_LOG="+log, "FAKE_GID="+fakeGID, "FAKE_ORIGIN="+origin,
 			"FAKE_JOINCMD="+joinCmd)
 		return env, dir, log
 	}
@@ -761,6 +763,33 @@ func TestInstallerComposeFlow(t *testing.T) {
 			t.Fatalf("re-run's docker calls:\n%s", calls)
 		}
 		waited(calls)
+		if strings.Contains(calls, " stop ") {
+			t.Errorf("a re-run of the same release stopped the gateway before its time:\n%s", calls)
+		}
+		// An older gateway is stopped before the migrations, which take away what it reads. If it can't be, none run.
+		upgrade := func(env []string) (out, calls string, err error) {
+			t.Helper()
+			asOlderRelease(t, filepath.Join(dir, "installed"))
+			before := len(readLog(t, log))
+			out, err = runInstaller(t, env, "", args...)
+			return out, readLog(t, log)[before:], err
+		}
+		if out, calls, err := upgrade(env); err != nil ||
+			!regexp.MustCompile(`(?s) stop -t 60 gateway\n.* gateway init .* up -d gateway\n`).MatchString(calls) ||
+			!strings.Contains(out, "the only way back is a backup") || strings.Contains(out, stopped) {
+			t.Errorf("an upgrade didn't stop, migrate and start the gateway, in this order: %v\n%s\n%s", err, out, calls)
+		}
+		if out, calls, err := upgrade(append(slices.Clone(env), "FAKE_STOP_FAILS=1")); err == nil ||
+			!strings.Contains(out, "nothing was migrated") || strings.Contains(calls, "gateway init") || strings.Contains(out, stopped) {
+			t.Errorf("a gateway that can't be stopped: %v\n%s\n%s", err, out, calls)
+		}
+		if out, calls, err := upgrade(append(slices.Clone(env), "FAKE_INIT_FAILS=1")); err == nil || !strings.Contains(out, stopped) ||
+			strings.Contains(calls, "up -d gateway") {
+			t.Errorf("an upgrade that fails after the stop: %v\n%s\n%s", err, out, calls)
+		}
+		if out, _, err := upgrade(env); err != nil {
+			t.Fatalf("the upgrade after that: %v\n%s", err, out)
+		}
 		for _, s := range []string{"gateway", "broker"} {
 			if got, err := os.ReadFile(filepath.Join(dir, s+".env")); err != nil || string(got) != "KELSO_TEST="+s+"\n" {
 				t.Errorf("a re-run changed %s.env: %q %v", s, got, err)
@@ -988,10 +1017,51 @@ func TestInstallerWithoutRoot(t *testing.T) {
 	if err != nil || bytes.Contains(u, []byte("User=")) || !bytes.Contains(u, []byte("ReadWritePaths="+filepath.Join(home, "kelso", "broker")+"\n")) {
 		t.Fatalf("user unit: %v\n%s", err, u)
 	}
+	// An upgrade stops the old gateway before it migrates, and migrates nothing if it can't. The set-up fails here, so it says that
+	// the gateway is stopped.
+	for exit, want := range map[string]string{"0": stopped, "1": "nothing was migrated"} {
+		asOlderRelease(t, filepath.Join(home, "kelso", "installed"))
+		calls := filepath.Join(t.TempDir(), "calls")
+		fake := installEnv(t, home, r, map[string]string{"systemctl": "#!/bin/sh\necho \"$*\" >>" + calls + "\nexit " + exit + "\n"})
+		out, _ := runInstaller(t, append(fake, "XDG_CONFIG_HOME="+filepath.Join(home, "config")), "", append(args, "--systemd", "user")...)
+		if b, err := os.ReadFile(calls); err != nil || !strings.HasPrefix(string(b), "--user stop kelso-gateway\n") ||
+			!strings.Contains(out, want) || exit == "1" && (strings.Contains(out, "Setting up the gateway") || strings.Contains(out, stopped)) {
+			t.Errorf("systemctl stop exits with %s: %v %q\n%s", exit, err, b, out)
+		}
+	}
+	// One that was started by hand answers on when its service has stopped.
+	asOlderRelease(t, filepath.Join(home, "kelso", "installed"))
+	fake := installEnv(t, home, r, map[string]string{"systemctl": "#!/bin/sh\nexit 0\n", "curl": "#!/bin/sh\nexit 0\n"})
+	out, err = runInstaller(t, append(fake, "XDG_CONFIG_HOME="+filepath.Join(home, "config")), "", append(args, "--systemd", "user")...)
+	if err == nil || !strings.Contains(out, "a gateway still answers") || strings.Contains(out, "Setting up the gateway") {
+		t.Errorf("a gateway beside its service: %v\n%s", err, out)
+	}
+	// Without a service manager the installer asks for the stop, and gives the calls that still run their time.
+	asOlderRelease(t, filepath.Join(home, "kelso", "installed"))
+	slept := filepath.Join(t.TempDir(), "slept")
+	fake = installEnv(t, home, r, map[string]string{"sleep": "#!/bin/sh\necho \"$*\" >>" + slept + "\n"})
+	out, _ = runInstaller(t, fake, "", append(args, "--systemd", "none")...)
+	if b, err := os.ReadFile(slept); err != nil || string(b) != "35\n" || !strings.Contains(out, "Stop kelso-gateway now") || !strings.Contains(out, stopped) {
+		t.Errorf("--systemd none: %v, slept %q\n%s", err, b, out)
+	}
 	out, err = runInstaller(t, env, "", append(args, "--systemd", "system")...)
 	if err == nil || !strings.Contains(out, "--systemd system needs root") {
 		t.Fatalf("system units without root: %v\n%s", err, out)
 	}
+}
+
+// stopped is what the installer says at the end of an upgrade that failed after it stopped the gateway.
+const stopped = "The gateway is stopped, and the upgrade isn't finished."
+
+// asOlderRelease makes an install's state that of a release before the one under test, whose gateway was set up.
+func asOlderRelease(t *testing.T, state string) {
+	t.Helper()
+	b, err := os.ReadFile(state)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	kept := regexp.MustCompile(`(?m)^(version|gateway) .*\n`).ReplaceAllString(string(b), "")
+	writeFile(t, state, []byte(kept+"gateway "+fakeGID+"\nversion v0.0.0-a\n"))
 }
 
 // rootFakes make the installer believe it runs as root (id -u is 0) and record what it would do as root: the
