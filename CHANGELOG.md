@@ -69,6 +69,9 @@ This will be the first public release. **There is no upgrade path from an instal
 - `"hosted": true` in the list of `kelso-broker host-list apply` says that the broker serves other people's workspaces.
   A credential that somebody made for one product is then refused to everybody else. If you run kelso for yourself, you
   set nothing.
+- `kelso-broker consent list` shows for whom people agreed to the use of each credential, and `consent withdraw` ends
+  that for one product or for the workspace. The service isn't told and the credential stays. After a restore from an
+  older copy, withdraw again: the command prints how.
 - `kelso-broker ceiling apply`, `settings apply` and `connection add` refuse an input with anything after the JSON
   document.
 - A sign-in that begins in the admin page or the CLI is recorded as the workspace's, if gateway and broker are both of
