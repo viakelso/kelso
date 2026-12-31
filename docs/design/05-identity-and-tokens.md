@@ -460,15 +460,8 @@ in, and the login's own refresh token lives as long. Everything else about the l
 revocation, its end, its scopes and limits, its user and its app. The exchanged family itself ends when nothing renews it
 for 30 days; then its holder exchanges again. An agent's family doesn't stand for the login that started it.
 
-`kelso mcp`, and a long-lived client of the Go SDK that asks for it (`Client.KeepLogin`), still renew the login's own token
-once a week, in the background, beside a renewal of the exchanged token. No access needs that any more, and it will be
-removed. The start is noted in the token store first. After a lost answer that token is given up for
-good: it is never sent again, whatever the clock says later, the exchanged token and the login's agents go on, and the
-person signs in again for the rest. This is stricter than what 13 allows an app, because the SDK doesn't know which agents
-are still needed.
-
-A renewal for a request isn't noted. Its late retry often helps, because the first try may never have arrived; but if it did,
-the retry is reuse and ends the exchanged tokens and the agents too.
+The SDK sends the same token again with the next request after a renewal that got no answer. That often helps, because the
+first try may never have arrived; but if it did, a late retry is reuse and ends the exchanged tokens and the agents too.
 
 A registered app exchanges the same way: the new family stores a connection list only
 when `kelso_constraints` names one, and otherwise follows its parent's, so the user's changes to the app's consent
