@@ -137,6 +137,11 @@ test("home: watches past what the home reads say so instead of undercounting", a
 
 test("home on a fresh install: the setup steps lead, each linking to where it is done", async ({ signedIn: page }) => {
   await page.request.post("/__mock/fresh", { headers: { "Kelso-Client": "web-admin" } });
+  let version = 0; // no policy yet
+  await page.route((u) => u.pathname === "/v1/admin/permissions", async (r) => {
+    const res = await r.fetch();
+    await r.fulfill({ response: res, json: { ...(await res.json()), version, services: [] } });
+  });
   await go(page, "/account"); // the home read the seeded world when it opened: leave and come back
   await go(page, "/");
   const setup = page.getByTestId("home-setup");
@@ -151,6 +156,11 @@ test("home on a fresh install: the setup steps lead, each linking to where it is
   // A step that isn't the current one links to its page by its title.
   await expect(setup.getByRole("link", { name: "Choose what agents may do" })).toHaveAttribute("href", "/settings/permissions");
   await expect(setup.getByRole("link", { name: "Connect an agent or app" })).toHaveAttribute("href", "/connect");
+  // Somebody chose what agents may do before the first connection: that step is done.
+  version = 1;
+  await go(page, "/account");
+  await go(page, "/");
+  await expect(setup.getByTestId("setup-permissions")).toHaveAttribute("data-state", "done");
   await setup.getByRole("link", { name: "Join a broker" }).click();
   await expect(page).toHaveURL(/\/brokers$/);
   // The empty list says what a broker is and creates the token in place.

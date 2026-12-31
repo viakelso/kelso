@@ -234,6 +234,10 @@ describe("setupSteps", () => {
     const on = setupSteps(brokerSummary([broker("on", "active", true)]), [withCred("mine", "missing")]);
     expect(on.steps.find((x) => x.id === "permissions")!.state).toBe("done");
   });
+  it("what agents may do counts once somebody chose it, also before the first connection", () => {
+    const state = (chosen: boolean) => setupSteps(brokerSummary([]), [], { chosen }).steps.find((x) => x.id === "permissions")!.state;
+    expect([state(true), state(false)]).toEqual(["done", "todo"]);
+  });
   it("a registered broker waits for its code, and its own page is where that happens", () => {
     const s = setupSteps(brokerSummary([broker("brk_new", "pending", true)]), []);
     expect(s.steps[0]).toEqual({ id: "broker", state: "waiting", to: "/brokers/brk_new" });

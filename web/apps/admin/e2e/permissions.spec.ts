@@ -148,6 +148,7 @@ test("before the first connection (no policy yet) the page shows the defaults, a
   await expect(page.getByTestId("permissions-no-policy")).toBeVisible();
   await axe(page, "permissions, no policy yet");
   await page.getByRole("radio", { name: /Read only/ }).click();
+  await expect(page.getByTestId("what-changes")).not.toContainText("No action changes");
   await page.getByTestId("save-bar").getByRole("button", { name: /^Save/ }).click();
   await expect(page.getByText(/^Saved as policy version/)).toBeVisible();
   await expect(page.getByTestId("permissions-no-policy")).toHaveCount(0);

@@ -248,7 +248,7 @@ export function Permissions() {
         </CardContent>
       </Card>
 
-      {dirty ? <WhatChanges t={t} names={names} before={base} after={draft} changes={changes} pending={after.pending || before.pending} widening={after.data?.widening} keeps={after.data?.keeps_settings ?? []} /> : null}
+      {dirty ? <WhatChanges t={t} names={names} before={base} after={draft} changes={changes} pending={after.pending || before.pending} widening={after.data?.widening} keeps={after.data?.keeps_settings ?? []} connected={view.services.length > 0} /> : null}
 
       <details className="group rounded-xl border bg-card" open={focus !== undefined || undefined}>
         <summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl px-4 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
@@ -378,7 +378,7 @@ function CategoryRow({ t, category, entry, value, onChange, disabled }: { t: Tex
   );
 }
 
-function WhatChanges({ t, names, before, after, changes, pending, widening, keeps }: { t: Text; names: Record<string, string>; before: Settings; after: Settings; changes: ActionChange[]; pending: boolean; widening: boolean | undefined; keeps: string[] }) {
+function WhatChanges({ t, names, before, after, changes, pending, widening, keeps, connected }: { t: Text; names: Record<string, string>; before: Settings; after: Settings; changes: ActionChange[]; pending: boolean; widening: boolean | undefined; keeps: string[]; connected: boolean }) {
   const cats = categoryChanges(before, after);
   const others = settingChanges(t, before, after);
   const [expanded, setExpanded] = useState(false);
@@ -434,7 +434,7 @@ function WhatChanges({ t, names, before, after, changes, pending, widening, keep
           ))}
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">{t.nothingChanges}</p>
+        <p className="text-sm text-muted-foreground">{connected ? t.nothingChanges : t.nothingYet}</p>
       )}
       {widening !== undefined && !pending ? <p className="text-sm font-medium">{widening ? t.loosens : t.tightens}</p> : null}
       {keeps.length && !pending ? (

@@ -358,6 +358,7 @@ export const text = {
     sendAsYouAsWorkspace: (v: string) => `As above (${v})`,
     whatChanges: "What changes",
     nothingChanges: "No action changes. Save to keep the new setting.",
+    nothingYet: "This holds for the services you connect.",
     becomes: { allow: "Will run without asking", ask: "Will ask you first", deny: "Will be forbidden" } as Record<Perm, string>,
     needsRule: "Will need a policy rule",
     loosens: "This loosens what agents may do: saving asks for your passkey.",
