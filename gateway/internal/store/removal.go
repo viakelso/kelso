@@ -174,10 +174,14 @@ type HomeEntry struct {
 }
 
 func (e HomeEntry) write(ctx context.Context, tx pgx.Tx) error {
+	return e.enqueue(ctx, identitydb.New(tx))
+}
+
+func (e HomeEntry) enqueue(ctx context.Context, q *identitydb.Queries) error {
 	if e.Entry == nil {
 		return nil
 	}
-	_, err := identitydb.New(tx).EnqueueAuditEntry(ctx, string(e.Home), e.Entry, nil, time.Now().UTC())
+	_, err := q.EnqueueAuditEntry(ctx, string(e.Home), e.Entry, nil, time.Now().UTC())
 	return err
 }
 

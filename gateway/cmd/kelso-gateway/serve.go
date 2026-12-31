@@ -38,6 +38,7 @@ import (
 	"viakelso.com/kelso/connectors/notion"
 	"viakelso.com/kelso/connectors/slack"
 	"viakelso.com/kelso/connectors/telegram"
+	"viakelso.com/kelso/gateway/internal/accounts"
 	"viakelso.com/kelso/gateway/internal/admin"
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/apps"
@@ -326,9 +327,10 @@ type gateway struct {
 	keepDays int              // how long the log keeps the content of its entries, 0 for ever
 	jobs     *jobs.Runner     // the background work of every workspace
 	removal  *removal.Remover // the deletions of workspaces
-	inUse    core.InUse       // whether background work may use a workspace, and under which numbers
-	keys     *keys.Manager    // ExpireRetired in the sweep
-	rewrap   *rewrap.Runner   // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
+	accounts *accounts.Remover
+	inUse    core.InUse     // whether background work may use a workspace, and under which numbers
+	keys     *keys.Manager  // ExpireRetired in the sweep
+	rewrap   *rewrap.Runner // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
 	clock    core.Clock
 	approve  *approvals.Service
 	notify   *notify.Service // approval notifications (ADR-0054)
@@ -523,6 +525,9 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		},
 		Wake: func() { g.jobs.Wake(deletionJob, cfg.Workspace) },
 		Log:  log}); err != nil {
+		return err
+	}
+	if g.accounts, err = accounts.New(accounts.Config{Home: cfg.Workspace, Store: st, Identity: g.idn, Log: log}); err != nil {
 		return err
 	}
 	if g.jobs, err = jobs.New(jobs.Config{Home: cfg.Workspace, Directory: g.idn, Exists: st.WorkspaceExists, Log: log},

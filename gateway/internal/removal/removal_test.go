@@ -477,6 +477,31 @@ func TestTwoGatewaysDeleteOneWorkspace(t *testing.T) {
 	w.gone(a)
 }
 
+// An account whose membership the identity side's index lacks waits for its removal although it is a member. When the workspace
+// goes, nobody can say any more when the membership ended, so the deletion settles that first.
+func TestTheTimeAsAMemberIsSettledBeforeTheRowsGo(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	member, left, other := w.fix.Account("m"), w.fix.Account("l"), w.fix.Account("o")
+	w.fix.Disable(string(a), w.fix.WorkspaceOnly(string(a), member, "m", store.RoleMember))
+	gone := w.fix.WorkspaceOnly(string(a), left, "l", store.RoleMember)
+	if _, err := w.idn.CountUnreachable(t.Context(), time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	w.fix.Exec(`UPDATE ` + w.fix.Ident("unreachable_accounts") + ` SET since = since - interval '29 days', waited = '29 days'`)
+	w.fix.Exec(`UPDATE users SET status = 'left', left_at = now() - interval '2 days' WHERE id = $1`, gone)
+	w.begin(a, 0)
+	w.due(a, "log")
+	w.round(0, 0)
+	w.gone(a)
+	days := func(acc string) int {
+		return w.fix.Count(`SELECT coalesce(max(round(extract(epoch FROM waited) / 86400)), 0)::int FROM `+w.fix.Ident("unreachable_accounts")+` WHERE account_id = $1`, acc)
+	}
+	if m, l, o := days(member), days(left), days(other); m != 0 || l != 2 || o != 29 {
+		t.Fatalf("waited: the member %d days, who left two days ago %d, who never was one %d; want 0, 2, 29", m, l, o)
+	}
+}
+
 // A deletion that can't go on is said, and doesn't hold up another one.
 func TestOneDeletionFails(t *testing.T) {
 	w := newWorld(t)
