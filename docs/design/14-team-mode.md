@@ -44,10 +44,11 @@ the two differ only later: a shared connection would open to whoever joins, with
 the CLI and the API have the same default; the connector list names it (`default_scope`), and the page and the CLI send
 the one they showed. A request that names none is made with the scope its passkey, its owner confirmation, its change
 set or the setup mode's log showed, never with the default worked out again, so somebody joining before the create
-changes nothing. The adopt form starts at the same default unless the broker's record is personal. In a workspace of one
+changes nothing. The adopt form starts at the same default unless the broker's record is personal; when the page can't
+learn the default it chooses nothing and asks. In a workspace of one
 the page doesn't ask: it says that the connection stays the person's, and offers to share it instead. When a second
 person joins, the connections made before stay as they are; a shared one is then a new connection, and the invite page
-says so while every connection is personal. The newcomer can't use them. A member doesn't see them either; an owner or
+says how many are personal. The newcomer can't use them. A member doesn't see them either; an owner or
 admin sees that they exist and who they belong to, marked as personal.
 
 <a id="person-token-shared"></a>**A person's token on a shared connection.** A chat account whose probe says it is a
@@ -147,7 +148,8 @@ How it works:
   rule wins, so it holds through later versions, and **every tightening holds** as before. A rule that the owner changes is
   theirs and loses the mark. The database lets anyone but the owner only add such rules: nothing removed, nothing changed,
   and an entry stays with its connection. A kept ask leaves what `top_direct` let a top token call directly as it was,
-  and nothing that the loosening itself put on that list.
+  and nothing that the loosening itself put on that list. A list too long to name in the rule's condition (4096 bytes,
+  about a hundred ops) is left out, and those calls ask until the owner follows the workspace again.
 - **Through what an op covers.** When somebody else sets an op by name, a category of what it
   [covers](07-policy-model.md#covered-ops) no longer counts. For a personal connection that category's former value is
   kept on the op itself, and where only [some calls](07-policy-model.md#covered-ops) reach the covered op, only for

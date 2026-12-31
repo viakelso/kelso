@@ -1165,13 +1165,14 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
   const [preset, setPreset] = useState<PresetChoice>("");
   const catalog = useLoad(() => api.listConnectors(), [api]);
   // The broker's host records shared unless it was told otherwise, so a shared record is no choice: it starts at the
-  // default of a new connection. A personal record is one.
-  const scope = scopeChoice ?? (c.scope === "personal" ? "personal" : (catalog.data?.default_scope ?? c.scope));
+  // default of a new connection. A personal record is one. Without the list there is no default to show, so the person chooses.
+  const scope = scopeChoice ?? (c.scope === "personal" ? "personal" : catalog.data ? (catalog.data.default_scope ?? c.scope) : "");
   const { lang, t } = useText();
   const access = accessOf(c);
   const ct = connText[lang];
   const g = glanceText[lang];
   const adopt = useAction(async () => {
+    if (!scope) return; // the form asks for it
     // The adoption names the broker record shown (its fence is what the step-up lists); none yet, the gateway refuses.
     await api.adoptConnection(c.id, { label, scope, ...(preset ? { shortcut: preset } : {}), record: c.record_digest ?? "" }, stepUp({
         title: t.adopt.stepUp,
@@ -1202,7 +1203,8 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
             <Input id="ad-label" value={label} onChange={(e) => setLabel(e.target.value)} pattern="[a-z0-9][a-z0-9\-]{0,62}" required />
           </Field>
           <Field label={t.fields.sharedOrPersonal} htmlFor="ad-scope">
-            <Select id="ad-scope" value={scope} onChange={(e) => setScope(e.target.value as "shared" | "personal")}>
+            <Select id="ad-scope" value={scope} onChange={(e) => setScope(e.target.value as "shared" | "personal")} required>
+              {scope ? null : <option value="">{t.create.choose}</option>}
               <option value="shared">{t.scope.shared}</option>
               <option value="personal">{t.scope.personal}</option>
             </Select>

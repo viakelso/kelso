@@ -56,15 +56,20 @@ test("an invite link is shown once, carries the token in its fragment, and can b
   await expect(page.getByTestId("invite").filter({ hasText: "approver" }).first()).toContainText("Revoked");
 });
 
-test("inviting somebody says that they can't use the connections there are, while every one is personal", async ({ signedIn: page }) => {
+test("inviting somebody says which connections they can't use because they are personal", async ({ signedIn: page }) => {
   await go(page, "/team/invites");
   await expect(page.getByRole("heading", { name: "Invite someone" })).toBeVisible();
-  await expect(page.getByTestId("invite-only-personal")).toHaveCount(0);
-  await team(page, { allPersonal: true });
+  await expect(page.getByTestId("invite-personal")).toHaveCount(0);
+  await team(page, { personal: true });
   await go(page, "/connections");
   await expect(page.getByTestId("personal-badge").first()).toHaveText("Personal");
   await go(page, "/team/invites");
-  await expect(page.getByTestId("invite-only-personal")).toContainText("whoever joins can't use any of them");
+  await expect(page.getByTestId("invite-personal")).toContainText(/^1 of the \d+ connections here is personal, so whoever joins can't use it: to share one, /);
+  await team(page, { allPersonal: true });
+  await go(page, "/connections");
+  await expect(page.getByTestId("personal-badge")).not.toHaveCount(1);
+  await go(page, "/team/invites");
+  await expect(page.getByTestId("invite-personal")).toContainText("Every connection here is personal, so whoever joins can't use any of them");
   await axe(page, "invites beside personal connections");
 });
 

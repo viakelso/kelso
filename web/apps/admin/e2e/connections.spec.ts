@@ -797,6 +797,22 @@ test("alone, adopting starts at personal, as a new connection does", async ({ si
   await confirmStepUp(page, "Adopt a connection created at the broker", ["Shared: the workspace's members may use it, as the policy allows."]);
 });
 
+test("without the list that names the default, adopting asks for shared or personal", async ({ signedIn: page, mockLog }) => {
+  await page.route("**/v1/catalog/connectors", (route) => route.fulfill({ status: 429, json: { code: "rate_limited", detail: "too many requests" } }));
+  await go(page, `/connections/${slack}`);
+  const choice = page.getByLabel("Shared or personal");
+  await expect(choice).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Adopt with passkey" })).toBeEnabled();
+  await page.getByRole("button", { name: "Adopt with passkey" }).click();
+  await expect(choice).toBeFocused();
+  await expect(page.getByTestId("step-up-dialog")).toHaveCount(0);
+  expect((await mockLog()).log.some((e) => e.path.endsWith("/adopt"))).toBe(false);
+  await axe(page, "adopting without a default");
+  await choice.selectOption("personal");
+  await page.getByRole("button", { name: "Adopt with passkey" }).click();
+  await confirmStepUp(page, "Adopt a connection created at the broker", ["Personal: only you, and agents acting for you, may use it."]);
+});
+
 /** created is the body of the last create the page sent. */
 const created = (log: { method: string; path: string; requestBody: string }[]) =>
   JSON.parse(log.filter((e) => e.method === "POST" && e.path === "/v1/admin/connections").at(-1)!.requestBody) as Record<string, unknown>;
