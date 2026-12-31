@@ -96,7 +96,7 @@ var identityRemoval = map[string]string{
 // identityNames are the columns on the identity side that name a workspace or something of one: by them a deletion finds
 // its rows.
 var identityNames = strings.Fields(`account_emails.verified_by account_passkeys.idp_workspace audit_outbox.workspace_id
-	broker_pools.workspace_id pool_stores.enrolment_id pool_stores.workspace_id pool_stores.follows
+	broker_pools.workspace_id pool_stores.enrolment_id pool_stores.workspace_id
 	former_pool_stores.enrolment_id former_pool_stores.workspace_id
 	credential_locators.workspace_id instance.operator_workspace managed_workspaces.workspace_id memberships.user_id
 	memberships.workspace_id
@@ -121,8 +121,8 @@ var identityOthers = map[string]string{
 		broker_pools.status broker_pools.id broker_pools.identity_pub broker_pools.sealing_pub broker_pools.sas broker_pools.version
 		broker_pools.registered_from broker_pools.run`,
 	"in the record of a pool's store, which stays": `pool_stores.pool_id pool_stores.app_id pool_stores.state
-		pool_stores.broker_id pool_stores.sealing_pub former_pool_stores.pool_id former_pool_stores.app_id former_pool_stores.state
-		former_pool_stores.broker_id`,
+		pool_stores.broker_id pool_stores.sealing_pub pool_stores.follows
+		former_pool_stores.pool_id former_pool_stores.app_id former_pool_stores.state former_pool_stores.broker_id`,
 	"in the record of the deletion, which stays": `workspace_removals.state workspace_removals.asked_by
 		workspace_removals.log_checkpoint workspace_removals.log_keys`,
 	"of the install": `instance.rp_id instance.origin gateway_leases.instance`,

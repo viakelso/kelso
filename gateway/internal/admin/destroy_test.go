@@ -88,7 +88,7 @@ func TestASignInHasItsPlaceAndNumber(t *testing.T) {
 func (w *world) ordersOf(cons ...string) {
 	w.broker.orders = tunnelhub.StoreOrders{Broker: w.broker.brk, Epoch: 4}
 	for i, con := range cons {
-		w.broker.orders.Orders = append(w.broker.orders.Orders, tunnelhub.Order{Connection: con, Slot: "default", UpTo: uint64(i + 7), //nolint:gosec // G115: small
+		w.broker.orders.Orders = append(w.broker.orders.Orders, tunnelhub.Order{Connection: con, Slot: "default", UpTo: uint64(i + 7),
 			Since: w.clock.Now(), Unheard: true})
 	}
 }

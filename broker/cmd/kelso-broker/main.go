@@ -146,7 +146,7 @@ commands:
   manage           show | set MODE | reset   (how much the gateway may manage: remote, confirmed, local; set only here)
   lock             set CONNECTION | clear CONNECTION   (a maximum ceiling the gateway can't exceed; set only here)
   limit            reset ACCOUNT | reset --all   (replace an account's limits that can't be read; in a broker pool)
-  pool             hold the stores of many workspaces in one process (kelso-broker pool, without more, lists its commands)
+  pool             setup | run | status | managing-app | ordinary | limits | store | repin   (the stores of many workspaces in one process)
   resolve HOST     print the addresses HOST resolves to, as the broker's own dial does (no state needed)
   version          print the release, the source commit and the protocols it speaks (no state needed)
 
