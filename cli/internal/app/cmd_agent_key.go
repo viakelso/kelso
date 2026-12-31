@@ -57,6 +57,11 @@ func runAgentKey(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
+	unlock, err := lockLogin(ctx, out)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if err := inv.nothingWorksIn(ctx, out); err != nil {
 		return err
 	}
@@ -202,7 +207,14 @@ func (inv *invocation) bindAgentKey(ctx context.Context, hc *http.Client, gw, ag
 				continue
 			}
 		}
-		if err := check(r, err, http.StatusOK); err != nil {
+		if err != nil || r.StatusCode() >= http.StatusInternalServerError {
+			// No answer of the gateway's own: it may have taken the code, and the key that belongs to it is lost with this command.
+			lost := *clierr.From(check(r, err, http.StatusOK))
+			lost.Hint = "the gateway may have accepted the code already. If the same code is refused now, New key on the Devices page of " +
+				"the web admin gives another one"
+			return nil, &lost
+		}
+		if err := check(r, nil, http.StatusOK); err != nil {
 			return nil, err
 		}
 		if len(r.JSON200.Logins) == 0 {

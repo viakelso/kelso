@@ -88,3 +88,51 @@ func TestAgentKeyRefusals(t *testing.T) {
 		t.Errorf("the right code: %d %s", r.code, r.err)
 	}
 }
+
+// Two commands that put a login into one directory at once: the second is refused before its code is used, and the directory holds the
+// key and the tokens of the first.
+func TestTwoAgentKeysForOneDirectory(t *testing.T) {
+	const other = "agt_ffffffffffffffffffffffffff"
+	h := newHarness(t)
+	h.g.Policy.Agents = []gen.Agent{{Id: resetAgent, Name: "triage"}, {Id: other, Name: "review"}}
+	h.g.Policy.KeyCodes = map[string]string{resetAgent: "BCDF-GHJK", other: "LMNP-QRST"}
+	dir := filepath.Join(t.TempDir(), "agent")
+	key := func(agent, code string) result {
+		return h.runIn(code+"\n", "agent", "key", agent, "--out", dir, "--gateway", h.g.URL(), "--gateway-identity", h.g.Fingerprint())
+	}
+	first := true
+	var second, imported result
+	h.g.Policy.KeyAsked = func() {
+		if first { // its command holds the directory while the gateway looks at the code
+			first = false
+			second = key(other, "LMNP-QRST")
+			imported = h.run("agent", "import", loginFileFor(t, h, h.g.Fingerprint(), map[string]string{"/v1": "kelso_rt_other"}), "--out", dir)
+		}
+	}
+	if r := key(resetAgent, "BCDF-GHJK"); r.code != 0 {
+		t.Fatalf("the first: %d %s", r.code, r.err)
+	}
+	for what, r := range map[string]result{"the second": second, "an import": imported} {
+		if r.code == 0 || !strings.Contains(r.err, "another command") {
+			t.Errorf("%s: %d %s", what, r.code, r.err)
+		}
+	}
+	if h.g.Policy.KeyCodes[other] == "" {
+		t.Error("the second used its code up")
+	}
+	if r := h.runAgent(agentRun{env: map[string]string{"KELSO_CONFIG_DIR": dir}}, "whoami"); r.code != 0 {
+		t.Errorf("whoami: %d %s", r.code, r.err)
+	}
+}
+
+// When the answer to the code is lost, the person hears that the code may be used and where another one comes from.
+func TestAgentKeyWithoutAnAnswer(t *testing.T) {
+	h := newHarness(t)
+	h.g.Policy.Agents = []gen.Agent{{Id: resetAgent, Name: "triage"}}
+	h.g.Policy.KeyCode, h.g.Policy.KeyLost = "BCDF-GHJK", true
+	dir := filepath.Join(t.TempDir(), "agent")
+	r := h.runIn("BCDF-GHJK\n", "agent", "key", resetAgent, "--out", dir, "--gateway", h.g.URL(), "--gateway-identity", h.g.Fingerprint())
+	if r.code == 0 || !strings.Contains(r.err, "may have accepted") || !strings.Contains(r.err, "New key") || strings.Contains(r.err, "BCDF") {
+		t.Fatalf("%d %s", r.code, r.err)
+	}
+}
