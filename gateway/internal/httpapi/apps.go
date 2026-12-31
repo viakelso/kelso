@@ -300,9 +300,19 @@ func (s *Server) ListMyApps(ctx context.Context, _ gen.ListMyAppsRequestObject) 
 	if err != nil {
 		return nil, err
 	}
+	var ends map[string]core.AccessEnd
+	if s.cfg.Devices != nil {
+		if ends, err = s.cfg.Devices.AccessEnds(ctx, p.Workspace, core.UserID(p.Root())); err != nil {
+			return nil, err
+		}
+	}
 	out := gen.ListMyApps200JSONResponse{Items: make([]gen.ConnectedApp, len(list))}
 	for i, c := range list {
 		out.Items[i] = connectedApp(c)
+		if end, ok := ends[string(c.App)]; ok {
+			a := accessEnd(end)
+			out.Items[i].Access = &a
+		}
 	}
 	return out, nil
 }

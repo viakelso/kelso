@@ -872,6 +872,8 @@ type Querier interface {
 	// The keysets a broker that has seq missed, in the order it can accept them. One request brings a part of a very long chain.
 	KeysetsAfter(ctx context.Context, workspaceID string, seq int64) ([][]byte, error)
 	LatestKeyMaterial(ctx context.Context, workspaceID string, purpose string) (WorkspaceKeyMaterial, error)
+	// Whether the default limit without use ends these accesses, with what was exchanged from them or lent.
+	LiftIdleLimit(ctx context.Context, lifted bool, workspaceID string, ids []string) error
 	ListAgentsByOwner(ctx context.Context, workspaceID string, ownerUserID string, after string, lim int32) ([]Agent, error)
 	ListAgentsByParent(ctx context.Context, workspaceID string, parentID string, after string, lim int32) ([]Agent, error)
 	ListAllWorkspaceKeys(ctx context.Context, workspaceID string) ([]WorkspaceKey, error)
@@ -904,6 +906,9 @@ type Querier interface {
 	ListLapsedDevices(ctx context.Context, workspaceID string, after string, lim int32) ([]Device, error)
 	// The unrevoked, unexpired families rooted at a user.
 	ListLiveTokenFamiliesByRoot(ctx context.Context, workspaceID string, rootPrincipalID *string) ([]ListLiveTokenFamiliesByRootRow, error)
+	// The accesses a user gave that still live: who holds each, when it ends if nothing more happens and by what (05 The clock). Times
+	// in seconds since 1970, and 0 where there is none.
+	ListLivingAccesses(ctx context.Context, workspaceID string, rootPrincipalID *string) ([]ListLivingAccessesRow, error)
 	// The workspace's active owners (26 Pinned approvers): brokers pin their passkeys, read through the PasskeyDirectory.
 	ListOwnerUsers(ctx context.Context, workspaceID string) ([]string, error)
 	// The sequenced passkey.registered entries of one credential (credential_id as in the entry, base64url).
@@ -946,6 +951,8 @@ type Querier interface {
 	// Serializes the inserts and the shredding of one workspace's keys (taken first in each such transaction), so a key
 	// made while the workspace is being shredded can't slip past Disable or Destroy.
 	LockKeyMaterial(ctx context.Context, workspaceID string) error
+	// The living accesses that a user gave to a holder: a device, an agent or an app.
+	LockLivingAccesses(ctx context.Context, workspaceID string, rootPrincipalID *string, holder string) ([]string, error)
 	// The staged key, locked until the end of the transaction.
 	LockNextWorkspaceKey(ctx context.Context, workspaceID string, purpose string) (WorkspaceKey, error)
 	// A principal's unrevoked families, locked, as committed: a refresh in flight is waited for and its renewal read.
@@ -1503,6 +1510,9 @@ type Querier interface {
 	UpstreamSessionSweep(ctx context.Context, workspaceID string, before time.Time) (int64, error)
 	// The logout token of a web session, removed as it is read: sign-out uses it once.
 	UpstreamSessionTake(ctx context.Context, workspaceID string, sessionID string) (UpstreamSession, error)
+	// Counts as a use now of accesses that LockLivingAccesses found, however recent the last one is: their person asked for it. It
+	// doesn't ask again whether they live: one whose default limit was just put back may be long over by its last use.
+	UseAccesses(ctx context.Context, workspaceID string, ids []string) error
 	// Marks a code used exactly once and records the family issued for it.
 	UseAuthorizationCode(ctx context.Context, usedAt *time.Time, familyID *string, workspaceID string, iD string) (AuthorizationCode, error)
 	// Marks a refresh token used exactly once: of two concurrent uses only one gets the row back (the other is reuse).

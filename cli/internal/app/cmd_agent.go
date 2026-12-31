@@ -467,8 +467,15 @@ func runAgentImport(ctx context.Context, inv *invocation) error {
 		return configError(err)
 	}
 	inv.note("Agent %s (%s) can sign in from %s; its key is in %s.", output.Clean(f.Agent.ID), output.Clean(f.Agent.Name), output.Clean(dir), ks.Name())
-	inv.note("Its login ends at %s. Delete %s now: it holds the same key and tokens.", f.ExpiresAt.UTC().Format(time.RFC3339), output.Clean(inv.str("file")))
+	if !f.ExpiresAt.IsZero() {
+		inv.note("Its login ends at %s.", f.ExpiresAt.UTC().Format(time.RFC3339))
+	}
+	inv.note("Delete %s now: it holds the same key and tokens.", output.Clean(inv.str("file")))
 	inv.note("Run it with KELSO_CONFIG_DIR=%s, e.g. `kelso mcp`; check it with `KELSO_CONFIG_DIR=%s kelso whoami`.", output.Clean(dir), output.Clean(dir))
-	return inv.print(map[string]any{"agent": map[string]string{"id": f.Agent.ID, "name": f.Agent.Name}, "config_dir": dir,
-		"scopes": f.Scopes, "connections": f.Connections, "expires_at": f.ExpiresAt, "gateway": gw, "gateway_identity": cfg.GatewayIdentity}, nil)
+	res := map[string]any{"agent": map[string]string{"id": f.Agent.ID, "name": f.Agent.Name}, "config_dir": dir,
+		"scopes": f.Scopes, "connections": f.Connections, "gateway": gw, "gateway_identity": cfg.GatewayIdentity}
+	if !f.ExpiresAt.IsZero() {
+		res["expires_at"] = f.ExpiresAt
+	}
+	return inv.print(res, nil)
 }

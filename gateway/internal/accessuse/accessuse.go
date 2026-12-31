@@ -56,7 +56,8 @@ var Routes = kinds(map[Kind][]string{
 		// They change something, or are refused when there is nothing to change. A setting that is saved again as it was is
 		// not told apart: only a person does that, not a client on a timer.
 		`
-		CompleteConnectionConfirmation AddPasskey RemovePasskey RevokeSignedInDevice PutNotificationSettings
+		CompleteConnectionConfirmation AddPasskey RemovePasskey RevokeSignedInDevice KeepAccess
+		KeepAccessUntilEnded KeepAccessWhileUsed PutNotificationSettings
 		DeleteNotificationSettings StageNotificationDestination TestNotification DecideDeviceAuthorization
 		DecideAuthorization CreateAgent CreateAgentLogin DeleteAgent CreateSession DecideApproval DecideApprovalBatch
 		DecideApprovalByClient CancelApproval CreatePolicyVersion ActivatePolicyVersion PutPermissions

@@ -42,9 +42,9 @@ func (r *recordingApps) Change(ctx context.Context, p core.Principal, id core.Ap
 	return r.Apps.Change(ctx, p, id, patch, ifMatch, su)
 }
 
-func appsWorld(t *testing.T) (*world, *recordingApps) {
+func appsWorld(t *testing.T, mod ...option) (*world, *recordingApps) {
 	reg := &recordingApps{Apps: &fakes.Apps{}}
-	w := newWorld(t, func(c *httpapi.Config) { c.Apps = reg })
+	w := newWorld(t, append(mod, func(c *httpapi.Config) { c.Apps = reg })...)
 	w.authn.Shown = func([32]byte) []string { return []string{"shown"} }
 	w.authn.StepUp = func(_ core.Principal, _ [32]byte, a core.StepUpAssertion) error {
 		if a.ChallengeID == "" {

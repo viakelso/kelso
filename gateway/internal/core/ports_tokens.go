@@ -390,8 +390,32 @@ type DeviceAdmin interface {
 	// RevokeSignedIn signs out a device (and removes its agents) or removes an agent, revoking every family each
 	// holds with their subtrees.
 	RevokeSignedIn(ctx context.Context, p Principal, id PrincipalID) error
+	// KeepAccess says how long the accesses the user gave to a holder last: a device, an agent or an app of theirs.
+	KeepAccess(ctx context.Context, p Principal, holder string, how Keep) (AccessEnd, error)
+	// AccessEnds says when the accesses end that a user gave, by holder. The caller has checked who asks.
+	AccessEnds(ctx context.Context, wsp WorkspaceID, user UserID) (map[string]AccessEnd, error)
 	// CreateAgentLogin mints login families for an agent the user registered from the web session.
 	CreateAgentLogin(ctx context.Context, p Principal, agent AgentID, req AgentLoginRequest) (AgentLogin, error)
+}
+
+// Keep is what a person can say about how long an access of theirs lasts (05 The clock).
+type Keep int
+
+const (
+	// KeepNow counts as a use now.
+	KeepNow Keep = iota + 1
+	// KeepUntilEnded lifts the default limit without use: only the person ends the access, or a maximum of whoever runs kelso.
+	KeepUntilEnded
+	// KeepByDefault lets the default limit hold again, from now on.
+	KeepByDefault
+)
+
+// AccessEnd is when an access ends if nothing more happens.
+type AccessEnd struct {
+	At         *time.Time // nil: never
+	UnlessUsed bool       // each use moves At
+	Soon       bool       // near enough to tell its person
+	Kept       bool       // KeepUntilEnded
 }
 
 // SignedInDevice is a device or an agent with what its live families allow.
@@ -410,16 +434,18 @@ type SignedInDevice struct {
 	Connections []string // nil: not limited
 	ExpiresAt   *time.Time
 	Families    int
+	Access      *AccessEnd // nil: it holds none of its own, but was lent one
 	// Stopped: somebody closed the work session of all its families, so none of them works or is renewed again.
 	Stopped bool
 }
 
 // AgentLoginRequest is what a web user asks for an agent's login.
 type AgentLoginRequest struct {
-	Connections []string // nil: every connection the user can use
-	TTL         time.Duration
-	Scopes      []string // nil: the default agent scopes within the user's roles
-	Resources   []string // "api", "mcp"; nil: both
+	Connections []string      // nil: every connection the user can use
+	TTL         time.Duration // 0: no chosen end
+	UntilEnded  bool          // as KeepUntilEnded
+	Scopes      []string      // nil: the default agent scopes within the user's roles
+	Resources   []string      // "api", "mcp"; nil: both
 	StepUp      *StepUpAssertion
 }
 
@@ -429,6 +455,7 @@ type AgentLogin struct {
 	Scopes        []string
 	Connections   []string
 	Session       SessionID
-	ExpiresAt     time.Time
+	ExpiresAt     *time.Time // the chosen end, nil for none
+	UntilEnded    bool       // asked for, or the person keeps another login of this agent already
 	RefreshTokens map[string]string
 }

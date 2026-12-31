@@ -1,5 +1,5 @@
 # Built tool binaries (make tools)
-/.bin/
+/.bin
 # Go test and coverage output
 *.test
 *.out
