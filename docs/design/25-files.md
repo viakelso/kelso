@@ -235,7 +235,8 @@ connections:
   nothing and is ignored in narrowing and clipping; `file_hosts` keep the subset rule. So the gateway can stage a
   `max_file_bytes` while files are off: a `ceiling apply` that turns files on takes `max_file_bytes` from the
   operator's input (absent means the manifest's), never from the stored record; with `--allow-changes`, which reads no
-  input, from the creation cap.
+  input, from the creation cap. The shared limit of an account then takes the smaller of its own size and the cap's: the
+  smaller may be the operator's, the larger the gateway's.
 - **Gateways first**: a gateway before file support decodes connection records and settings strictly and refuses the
   file fields, so it couldn't mirror a locally changed record, adopt the connection, or narrow it from a current
   copy. A gateway that knows files says so in `Welcome.file_protocol`; until the gateway of its session does, the
