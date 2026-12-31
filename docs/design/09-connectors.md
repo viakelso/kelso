@@ -286,6 +286,10 @@ runs no connector code, so a watch kind is data only:
 - `background: true` on a read whose calls take at most half of their rate group and of the connection's own rate, and
   never the part reserved for calls. Beside them, polls may run later, up to their cap
   ([39](39-long-reads.md#budget)). Lint refuses it on a write and on a route without a rate group;
+- `long_read: true` on a background read that gives everything written in a place since a time, page by page: one
+  approval holds [for all its pages](39-long-reads.md#one-approval-for-a-whole-read). Lint refuses it on a write, on an
+  op with effects or a file, on one that isn't `background` and in a connector without `account`; the op needs pages and a
+  preview;
 - per op (and optionally per route, for a service whose limits are per method) its `rate_group`: the group its
   calls draw from, the budget polls of that group share ([23](23-events-and-watches.md#cadence-budgets-and-backoff)).
   A manifest with one rate group binds every op to it by default; lint refuses a name `rate_groups` doesn't declare.

@@ -99,6 +99,8 @@ type Querier interface {
 	// Moves an approval from one of @from to a terminal status and deletes its sealed input (08 rule 6). Returns the
 	// row when the transition happened, nothing otherwise (compare-and-set).
 	ApprovalEnd(ctx context.Context, arg ApprovalEndParams) ([]Approval, error)
+	// The long read this approval holds for gave its requester the last page: it covers no page any more.
+	ApprovalEndRead(ctx context.Context, workspaceID string, iD string, chain []string) error
 	// Approvals that execute, with who executes them, by id after @after. One whose call is recorded (call_starts) ends with
 	// the call. One that somebody holds is passed over: it may be ending.
 	ApprovalExecuting(ctx context.Context, workspaceID string, after string, lim int32) ([]ApprovalExecutingRow, error)

@@ -17,7 +17,7 @@ import { type Access, accessOf, broken, connRef, type ConnState, connState, conn
 import { connPageText, type ConnPageText } from "../lib/connections-i18n";
 import { coverageRules, coverageTextOf, docLocks, lockText as policyLockText } from "../lib/policy";
 import { defaultPreset, opsByTier, type Outcome, type Preset, type PresetChoice, presetOutcomes, presets, presetText, sendAsYouOutcome, type Tier, workspaceOutcomes } from "../lib/presets";
-import { text as permText } from "../lib/permissions";
+import { strictReach, text as permText } from "../lib/permissions";
 import { Link, p, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { BackLink, Command, Empty, ErrorAlert, Loading, newKey, Page, PageLang, relative, when } from "../lib/ui";
@@ -1187,8 +1187,11 @@ function WorkspaceExplainer({ workspace, connector, ops }: { workspace: Schemas[
   const { lang, t: all } = useText();
   const t = all.preset;
   const shortcut = presets.find((x) => x === workspace.shortcut);
+  const p = permText[lang];
+  // Marked actions have their row among the tiers.
+  const reach = (["unknown", "tool_definitions"] as const).filter((f) => workspace[f] !== strictReach[f]).map((f) => `${p.reach[f].name}: ${p.reachValue[workspace[f]]}`);
   return (
-    <TierList testid="workspace-explainer" outcomes={workspaceOutcomes(workspace)} connector={connector} ops={ops} footer={t.workspaceFooter}>
+    <TierList testid="workspace-explainer" outcomes={workspaceOutcomes(workspace)} connector={connector} ops={ops} footer={[...(reach.length ? [t.workspaceReach(reach.join("; "))] : []), t.workspaceFooter].join(" ")}>
       {t.workspaceNow(shortcut ? permText[lang].shortcut[shortcut] : t.workspaceCustom)}
       {connector ? t.withService(connector) : null}
       {t.byCategory}

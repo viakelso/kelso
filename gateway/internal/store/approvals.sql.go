@@ -314,6 +314,18 @@ func (q *Queries) ApprovalEnd(ctx context.Context, arg ApprovalEndParams) ([]App
 	return items, nil
 }
 
+const approvalEndRead = `-- name: ApprovalEndRead :exec
+UPDATE approvals SET context = context || '{"read_ended": true}'::jsonb
+WHERE workspace_id = $1 AND id = $2 AND status = 'executed' AND chain = $3::text[]
+  AND context @> '{"long_read": true}'::jsonb
+`
+
+// The long read this approval holds for gave its requester the last page: it covers no page any more.
+func (q *Queries) ApprovalEndRead(ctx context.Context, workspaceID string, iD string, chain []string) error {
+	_, err := q.db.Exec(ctx, approvalEndRead, workspaceID, iD, chain)
+	return err
+}
+
 const approvalExecuting = `-- name: ApprovalExecuting :many
 SELECT a.id, a.executor FROM approvals a
 WHERE a.workspace_id = $1 AND a.status = 'executing' AND a.id > $2

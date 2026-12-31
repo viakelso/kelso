@@ -409,6 +409,7 @@ export const text = {
     fullAccessStill: "A new connection can still only read unless changes were allowed on its broker.",
     fullAccessStillLabel: "Still stopped",
     heldBack: (fs: readonly ReachField[]) => `Still held back: ${reachWords(fs)}.`,
+    heldBackHere: (fs: readonly ReachField[]) => `Your settings allow these, and an admin's setting for this connection or what it keeps still holds them back: ${reachWords(fs)}.`,
     reachesFurther: (name: string, fs: readonly ReachField[]) => `Reaches further than ${name}: ${reachWords(fs)}.`,
     openRest: "Allow these too",
     notReached: (labels: readonly string[]) => {

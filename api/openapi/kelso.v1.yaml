@@ -8896,7 +8896,7 @@ components:
         effects: { type: array, items: { type: string, enum: [outward, money, cost, destructive, security, irreversible] } }
     WorkspacePermissions:
       type: object
-      required: [shortcut, read, write, outward, high_risk, marked]
+      required: [shortcut, read, write, outward, high_risk, marked, unknown, tool_definitions]
       description: >-
         The workspace's own permissions, resolved, without its connections and rules (design 30). A rule of the policy
         may still ask for more or refuse.
@@ -8907,7 +8907,18 @@ components:
         outward: { $ref: "#/components/schemas/Permission" }
         high_risk: { $ref: "#/components/schemas/Permission" }
         marked: { $ref: "#/components/schemas/MarkedActions" }
+        unknown: { $ref: "#/components/schemas/UnknownRequests" }
+        tool_definitions: { $ref: "#/components/schemas/ToolDefinitions" }
         confirm_by: { $ref: "#/components/schemas/ConfirmBy" }
+    PermissionReach:
+      type: object
+      readOnly: true
+      required: [marked, unknown, tool_definitions]
+      description: How far an allowed category reaches (design 30 How far allow reaches).
+      properties:
+        marked: { $ref: "#/components/schemas/MarkedActions" }
+        unknown: { $ref: "#/components/schemas/UnknownRequests" }
+        tool_definitions: { $ref: "#/components/schemas/ToolDefinitions" }
     PermissionSettings:
       type: object
       additionalProperties: false
@@ -10798,6 +10809,11 @@ components:
           items: { $ref: "#/components/schemas/JSONObject" }
           description: The owner's entries, in the permission settings' shape, for this connection only.
         etag: { type: string, readOnly: true }
+        reach:
+          $ref: "#/components/schemas/PermissionReach"
+          description: >-
+            What holds for the connection now: the entry's values, the workspace's where it names none, capped by an
+            admin's own setting for the connection and by what it keeps.
         kept: { $ref: "#/components/schemas/KeptSettings" }
     KeptSettings:
       type: object

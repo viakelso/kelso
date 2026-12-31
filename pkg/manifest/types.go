@@ -659,6 +659,9 @@ type Op struct {
 	// Background marks a read whose calls are background work (39 Budget): at the broker they take at most half of their
 	// rate group and of the connection's own rate, and never the part reserved for calls.
 	Background bool `json:"background,omitempty"`
+	// LongRead marks a read of everything written in a place since a time, page by page (39): where it needs an approval,
+	// one holds for all its pages.
+	LongRead bool `json:"long_read,omitempty"`
 }
 
 // Route is one HTTP request shape an op may send.

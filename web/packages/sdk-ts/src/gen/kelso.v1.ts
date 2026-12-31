@@ -6038,7 +6038,15 @@ export interface components {
             outward: components["schemas"]["Permission"];
             high_risk: components["schemas"]["Permission"];
             marked: components["schemas"]["MarkedActions"];
+            unknown: components["schemas"]["UnknownRequests"];
+            tool_definitions: components["schemas"]["ToolDefinitions"];
             confirm_by?: components["schemas"]["ConfirmBy"];
+        };
+        /** @description How far an allowed category reaches (design 30 How far allow reaches). */
+        PermissionReach: {
+            marked: components["schemas"]["MarkedActions"];
+            unknown: components["schemas"]["UnknownRequests"];
+            tool_definitions: components["schemas"]["ToolDefinitions"];
         };
         /** @description The policy's permissions section (design 30 Policy shape). The workspace sets all four categories, or a shortcut sets those it leaves out; the stored form has no shortcut keys. */
         PermissionSettings: {
@@ -7469,6 +7477,8 @@ export interface components {
             /** @description The owner's entries, in the permission settings' shape, for this connection only. */
             rules?: components["schemas"]["JSONObject"][];
             readonly etag?: string;
+            /** @description What holds for the connection now: the entry's values, the workspace's where it names none, capped by an admin's own setting for the connection and by what it keeps. */
+            reach?: components["schemas"]["PermissionReach"];
             kept?: components["schemas"]["KeptSettings"];
         };
         /** @description What a loosening of the workspace by somebody else left here, until the owner follows the workspace again (followWorkspacePolicy). Absent when there was none. */
