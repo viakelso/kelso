@@ -17,7 +17,7 @@ func (w *world) mine(id, run, profile string) Browser {
 
 func (w *world) longSession() {
 	w.Helper()
-	w.exec("UPDATE browser_sessions SET state = 'active', active_at = turn_at, length_s = 14400")
+	w.exec("UPDATE browser_sessions SET state = 'active', active_at = turn_at, length_s = 14400 WHERE state = 'ready'")
 	w.exec("UPDATE browser_profiles SET lease_end = lease_end + interval '4 hours' WHERE lease_end IS NOT NULL")
 }
 
@@ -173,6 +173,7 @@ func TestProviderThatNeverConfirms(t *testing.T) {
 				}
 			}
 			w.round(1000 * time.Hour)
+			next = w.agent(w.owner.ID) // the login of the other one is over
 			for range 5 {
 				w.round(longestPause)
 			}
