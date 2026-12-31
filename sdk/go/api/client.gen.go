@@ -1345,22 +1345,26 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/admin/settings/access-limits (the `GetAccessLimits` operationId).
 	GetAccessLimits(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PutAccessLimitsWithBody Replace the workspace's limits; a longer time, or none, needs step-up.
+	// PutAccessLimitsWithBody Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
 	//
 	// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
 	// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
 	// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+	// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+	// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
 	PutAccessLimitsWithBody(ctx context.Context, params *PutAccessLimitsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PutAccessLimits Replace the workspace's limits; a longer time, or none, needs step-up.
+	// PutAccessLimits Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
 	//
 	// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
 	// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
 	// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+	// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+	// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -5686,11 +5690,13 @@ func (c *Client) GetAccessLimits(ctx context.Context, reqEditors ...RequestEdito
 	return c.Client.Do(req)
 }
 
-// PutAccessLimitsWithBody Replace the workspace's limits; a longer time, or none, needs step-up.
+// PutAccessLimitsWithBody Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
 //
 // If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
 // runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
 // goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
 //
 // Takes any type of body and a specified content type.
 //
@@ -5707,11 +5713,13 @@ func (c *Client) PutAccessLimitsWithBody(ctx context.Context, params *PutAccessL
 	return c.Client.Do(req)
 }
 
-// PutAccessLimits Replace the workspace's limits; a longer time, or none, needs step-up.
+// PutAccessLimits Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
 //
 // If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
 // runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
 // goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -21969,22 +21977,26 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/admin/settings/access-limits (the `GetAccessLimits` operationId).
 	GetAccessLimitsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAccessLimitsResponse, error)
 
-	// PutAccessLimitsWithBodyWithResponse Replace the workspace's limits; a longer time, or none, needs step-up.
+	// PutAccessLimitsWithBodyWithResponse Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
 	//
 	// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
 	// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
 	// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+	// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+	// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
 	PutAccessLimitsWithBodyWithResponse(ctx context.Context, params *PutAccessLimitsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutAccessLimitsResponse, error)
 
-	// PutAccessLimitsWithResponse Replace the workspace's limits; a longer time, or none, needs step-up.
+	// PutAccessLimitsWithResponse Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
 	//
 	// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
 	// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
 	// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+	// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+	// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -28075,6 +28087,8 @@ type PutAccessLimitsResponse struct {
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *AccessLimitsView
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *Approval
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
 	ApplicationproblemJSONDefault *Problem
 	// Headers200 the parsed response headers for an HTTP 200 response
@@ -28084,6 +28098,11 @@ type PutAccessLimitsResponse struct {
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r PutAccessLimitsResponse) GetJSON200() *AccessLimitsView {
 	return r.JSON200
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r PutAccessLimitsResponse) GetJSON202() *Approval {
+	return r.JSON202
 }
 
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
@@ -37036,11 +37055,13 @@ func (c *ClientWithResponses) GetAccessLimitsWithResponse(ctx context.Context, r
 	return ParseGetAccessLimitsResponse(rsp)
 }
 
-// PutAccessLimitsWithBodyWithResponse Replace the workspace's limits; a longer time, or none, needs step-up.
+// PutAccessLimitsWithBodyWithResponse Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
 //
 // If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
 // runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
 // goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -37053,11 +37074,13 @@ func (c *ClientWithResponses) PutAccessLimitsWithBodyWithResponse(ctx context.Co
 	return ParsePutAccessLimitsResponse(rsp)
 }
 
-// PutAccessLimitsWithResponse Replace the workspace's limits; a longer time, or none, needs step-up.
+// PutAccessLimitsWithResponse Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
 //
 // If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
 // runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
 // goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -43163,6 +43186,13 @@ func ParsePutAccessLimitsResponse(rsp *http.Response) (*PutAccessLimitsResponse,
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest Approval
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem

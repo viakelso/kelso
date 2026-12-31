@@ -12181,7 +12181,7 @@ type ServerInterface interface {
 	// GetAccessLimits The longest times that this workspace sets for the access of agents, apps and devices.
 	// (GET /v1/admin/settings/access-limits)
 	GetAccessLimits(w http.ResponseWriter, r *http.Request)
-	// PutAccessLimits Replace the workspace's limits; a longer time, or none, needs step-up.
+	// PutAccessLimits Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
 	// (PUT /v1/admin/settings/access-limits)
 	PutAccessLimits(w http.ResponseWriter, r *http.Request, params PutAccessLimitsParams)
 	// PreviewAccessLimits Whom these limits would reach, without storing them.
@@ -24744,6 +24744,20 @@ func (response PutAccessLimits200JSONResponse) VisitPutAccessLimitsResponse(w ht
 	return err
 }
 
+type PutAccessLimits202JSONResponse Approval
+
+func (response PutAccessLimits202JSONResponse) VisitPutAccessLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PutAccessLimitsdefaultApplicationProblemPlusJSONResponse struct {
 	Body       Problem
 	StatusCode int
@@ -30921,7 +30935,7 @@ type StrictServerInterface interface {
 	// GetAccessLimits The longest times that this workspace sets for the access of agents, apps and devices.
 	// (GET /v1/admin/settings/access-limits)
 	GetAccessLimits(ctx context.Context, request GetAccessLimitsRequestObject) (GetAccessLimitsResponseObject, error)
-	// PutAccessLimits Replace the workspace's limits; a longer time, or none, needs step-up.
+	// PutAccessLimits Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
 	// (PUT /v1/admin/settings/access-limits)
 	PutAccessLimits(ctx context.Context, request PutAccessLimitsRequestObject) (PutAccessLimitsResponseObject, error)
 	// PreviewAccessLimits Whom these limits would reach, without storing them.

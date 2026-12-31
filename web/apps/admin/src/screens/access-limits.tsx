@@ -10,7 +10,7 @@ import type { Lang } from "../lib/permissions";
 import { useSession } from "../lib/session";
 import { ErrorAlert } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
-import { allUsers } from "./users";
+import { allUsers, Held, heldOf } from "./users";
 
 type Preview = Schemas["AccessLimitsPreview"];
 
@@ -49,6 +49,8 @@ export function AccessLimits({ lang }: { lang: Lang }) {
   const loaded = useLoad(() => api.getAccessLimits(), [api]);
   const [draft, setDraft] = useState<{ idle?: string; age?: string } | undefined>(); // only what the person touched
   const [saved, setSaved] = useState(false);
+  // What waits for the second person, also when somebody else asked or the page was loaded again.
+  const waiting = useLoad(() => api.listApprovals({ status: ["pending"], op: "kelso.settings.access" }), [api]);
   const own = loaded.data?.data.workspace;
   const was: Limits = { idle: own?.idle_max_s ?? 0, age: own?.age_max_s ?? 0 };
   const host = loaded.data?.data.operator;
@@ -70,15 +72,18 @@ export function AccessLimits({ lang }: { lang: Lang }) {
     if (!next || !preview.data) return;
     const signer = preview.data.loosens ? stepUp({ title: t.stepUpTitle, lines: changedLines(t, was, next) }) : undefined;
     try {
-      await api.putAccessLimits(body(next), loaded.data?.etag ?? "", signer);
+      const r = await api.putAccessLimits(body(next), loaded.data?.etag ?? "", signer);
+      setSaved(!heldOf(r.data));
     } catch (e) {
       if (e instanceof ApiError && e.code === "conflict") loaded.reload();
       throw e;
     }
     setDraft(undefined);
-    setSaved(true);
+    waiting.reload();
     loaded.reload();
   });
+  // One that was asked against other limits than these can't take effect any more.
+  const held = waiting.data?.items.find((a) => a.bind?.base === `${was.idle}-${was.age}`);
   const discard = () => {
     setDraft(undefined);
     save.reset();
@@ -151,6 +156,7 @@ export function AccessLimits({ lang }: { lang: Lang }) {
             )}
           </div>
         ) : null}
+        {held ? <Held a={held} what={t.waits(Number(held.bind?.idle_max_s), Number(held.bind?.age_max_s))} /> : null}
         {conflict ? <Alert variant="destructive">{t.changed}</Alert> : <ErrorAlert error={save.error} />}
         {draft ? (
           <div className="flex flex-wrap gap-2">

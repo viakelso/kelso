@@ -863,6 +863,10 @@ of the workspace beside them: a limit that each person can lift protects nothing
   (`/v1/admin/settings/access-limits`). A shorter time needs no confirmation with a passkey; a longer one, or none,
   does. A person can't lift a limit for one of their accesses. A time longer than whoever runs kelso allows is
   refused, and if they become stricter later, the shortest holds; the other time can still be changed.
+- **Under the [two-person rule](14-team-mode.md) a longer time waits** for a second owner or admin
+  (`kelso.settings.access@1`, `202` with the approval). Until then nothing changes. Once approved it runs only while the
+  limits are still those it was asked against. A change that makes one time shorter and the other longer waits as a
+  whole; the shorter one alone holds at once.
 - **A shorter time ends nothing without a word.** An access that it would end within 7 days goes on for those 7 days,
   or until the end it had if that is sooner, so no access gets longer by it, not even by several changes. Its person
   gets the notice at once, however short the limit is and however little time it had left, and again when before the
@@ -880,9 +884,6 @@ of the workspace beside them: a limit that each person can lift protects nothing
   and a time in which kelso was off is added to it. Personal access tokens, web sessions and managed workspaces have
   other ends. The notice reaches a person only on the page, in the CLI or through a channel that they set up. A login
   that was only lent ends with the one it was lent from.
-
-*Not yet:* a second person for a longer time where the [two-person rule](14-team-mode.md) is on. Until then the
-admin's passkey alone lifts a limit.
 
 Personal access tokens, web sessions and top-level sessions have ends of their own. The clock neither lengthens nor
 shortens them.

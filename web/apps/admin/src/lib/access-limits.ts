@@ -60,6 +60,7 @@ const en = {
   discard: "Discard",
   saving: "Saving…",
   saved: "Saved.",
+  waits: (idle: number, age: number) => `the longest time without use ${idle ? spanText(idle) : "none"}, in all ${age ? spanText(age) : "none"}`,
   previewing: "Looking whom this reaches…",
   again: "Try again",
   changed: "Somebody else changed these limits in the meantime. The ones that hold now are loaded; what you entered is still here. Look at it again before you save.",
