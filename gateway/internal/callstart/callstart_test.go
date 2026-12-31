@@ -227,6 +227,44 @@ func (w *world) end(r *callstart.Record, failed error) (own bool) {
 	return own
 }
 
+// A call is one use of its caller's access, from when its first request may leave, however many follow. One that was refused
+// its start sent nothing and is none.
+func TestACallIsOneUse(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	g := w.gateway()
+	var used []core.PrincipalID
+	rec, err := callstart.New(callstart.Config{Store: g.store, Lease: g.lease, Audit: w.log, Approvals: g.appr, Keys: w.keys,
+		Used: func(_ context.Context, p core.Principal) { used = append(used, p.ID) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := rec.Open(w.call("call_a"))
+	defer r.Close()
+	if len(used) != 0 {
+		t.Fatal("used before a request left")
+	}
+	w.grant(r, "one")
+	w.grant(r, "two")
+	if !slices.Equal(used, []core.PrincipalID{"agt_a"}) {
+		t.Fatalf("used by %v", used)
+	}
+	w.end(r, nil)
+	if err := r.Grant(w.ctx, "brk_a", []byte("three")); err == nil {
+		t.Fatal("a grant after the end")
+	}
+	g.lease.broken = errors.New("no database")
+	w.leasesEnd()
+	refused := rec.Open(w.call("call_b"))
+	defer refused.Close()
+	if err := refused.Grant(w.ctx, "brk_a", []byte("four")); err == nil {
+		t.Fatal("a call began without a lease")
+	}
+	if len(used) != 1 {
+		t.Fatalf("used by %v", used)
+	}
+}
+
 // A call whose gateway is gone gets its entry from another one, once: unknown, with every grant that may have run, and
 // with it the approval and the Idempotency-Key it ran for. Until the lease has run out nobody touches it. The first
 // gateway, should it go on after all, sends nothing more and ends nothing.

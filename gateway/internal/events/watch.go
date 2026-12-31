@@ -34,6 +34,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/accessuse"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -954,6 +955,7 @@ func (s *Watches) Update(ctx context.Context, p core.Principal, id core.WatchID,
 		}
 	}
 	now := s.cfg.Clock.Now()
+	changed := false
 	err = s.cfg.Tx(ctx, p.Workspace, func(q *store.Queries) error {
 		row, err := s.load(ctx, q, p, id, false, true)
 		if err != nil {
@@ -963,6 +965,7 @@ func (s *Watches) Update(ctx context.Context, p core.Principal, id core.WatchID,
 		if patch.Subscription != nil {
 			sub = *patch.Subscription
 		}
+		changed = string(sub) != row.SubscriptionID || pl.maxLatS != int(row.MaxLatencyS) || !slices.Equal(pl.events, row.Events)
 		if err := subscriptionOwned(ctx, q, p.Workspace, sub, ownerOf(p)); err != nil {
 			return err
 		}
@@ -998,6 +1001,9 @@ func (s *Watches) Update(ctx context.Context, p core.Principal, id core.WatchID,
 	if err != nil {
 		return core.Watch{}, err
 	}
+	if changed {
+		accessuse.Count(ctx)
+	}
 	if active {
 		s.recheck(ctx, p.Workspace, id, pl.version)
 	}
@@ -1027,6 +1033,7 @@ func (s *Watches) Pause(ctx context.Context, p core.Principal, id core.WatchID) 
 		return core.Watch{}, err
 	}
 	if paused {
+		accessuse.Count(ctx)
 		s.notify(ctx, p.Workspace, row, "watch.paused", core.PauseUser)
 		s.syncSources(ctx, p.Workspace)
 	}
@@ -1111,6 +1118,7 @@ func (s *Watches) Resume(ctx context.Context, p core.Principal, id core.WatchID)
 		return core.Watch{}, err
 	}
 	if resumed {
+		accessuse.Count(ctx)
 		s.notify(ctx, p.Workspace, row, "watch.resumed", "")
 		s.recheck(ctx, p.Workspace, id, pl.version)
 		s.syncSources(ctx, p.Workspace)

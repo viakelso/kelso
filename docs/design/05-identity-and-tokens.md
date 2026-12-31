@@ -567,7 +567,8 @@ The family itself has no absolute end. If one is wanted, it caps the family's en
 ## Accesses
 
 *Proposed in [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md), not built, except a first part of [the live
-check](#the-live-check). Until then the rules above and the [lifetimes](#lifetimes-and-revocation) below hold.*
+check](#the-live-check) and [the record of the last use](#whose-use-it-is), which ends nothing yet. Until then the rules
+above and the [lifetimes](#lifetimes-and-revocation) below hold.*
 
 Four things with four lives:
 
@@ -679,6 +680,13 @@ nothing behind them.
 
 One function records use. One table names every route and every background job and says whether it counts, and a test
 fails for one that is missing.
+
+**Built:** all of this. Each token family names the access its work counts for, from when it is made, so a request needs
+no further look at the chain. The check of a request says whether a use is due, and only then is one written: about once
+a day for each access. A call counts when its first request may leave. An internal operation that a person has to approve
+counts when it runs, not when it is asked for. A setting that is saved again as it was isn't told apart from a change: a
+person does that, and no client on a timer. kelso delivers events only to readers so far, so no delivery counts yet. Until
+there are limits the lag is one day. **Not built yet:** the end itself, the limits and the notice.
 
 ### The clock
 

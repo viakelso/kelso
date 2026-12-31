@@ -55,6 +55,8 @@ type Config struct {
 	Keys      *idempotency.Keys
 	Clock     core.Clock
 	Log       *slog.Logger // default slog.Default()
+	// Used is told once of each call whose request may leave, with who asked for it (05 Whose use it is). Optional.
+	Used func(ctx context.Context, p core.Principal)
 	// Wait is how long recording one grant may take, or ending one lost call: from the wait for a connection to the commit.
 	// 0: DefaultWait. A caller's context that ends first counts.
 	Wait time.Duration
@@ -154,32 +156,41 @@ var (
 // The statement itself checks this gateway's lease, by the database's clock: a gateway that stood still for longer finds
 // its calls ended by another one. It takes no longer than Config.Wait, whatever the database does.
 func (c *Record) Grant(ctx context.Context, brk core.BrokerID, gid []byte) error {
+	first, err := c.grant(ctx, brk, gid)
+	if first && c.r.cfg.Used != nil {
+		c.r.cfg.Used(ctx, c.call.Principal)
+	}
+	return err
+}
+
+// grant is Grant, and tells whether this was the call's first.
+func (c *Record) grant(ctx context.Context, brk core.BrokerID, gid []byte) (first bool, err error) {
 	if store.Joined(ctx) {
-		return errJoined
+		return false, errJoined
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.over {
-		return errOver
+		return false, errOver
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.r.cfg.Wait)
 	defer cancel()
 	for again := range 2 {
 		if again > 0 { // the lease may only have run out while the database was away
 			if _, err := c.r.cfg.Lease.Hold(ctx); err != nil {
-				return err
+				return false, err
 			}
 		}
 		n, err := c.write(ctx, brk, gid)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if n == 1 {
-			c.granted = true
-			return nil
+			first, c.granted = !c.granted, true
+			return first, nil
 		}
 	}
-	return errTaken
+	return false, errTaken
 }
 
 // write inserts the row with its first grant, or adds a further one, and returns how many rows it wrote.

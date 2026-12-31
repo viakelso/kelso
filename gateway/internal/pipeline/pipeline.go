@@ -153,13 +153,16 @@ type Config struct {
 	// InternalOps runs approved kelso.* ops inside the gateway (core.InternalOp); an approved kelso.* op without an
 	// entry fails closed.
 	InternalOps core.InternalOps
-	Outbound    OutboundChecker
-	Emitter     Emitter
-	Audit       core.AuditLog
-	Tx          TxFunc
-	Clock       core.Clock
-	Recorder    Recorder
-	Results     *Results // optional: results of approved calls for the wait endpoint
+	// Used is told when such an op ran, with who asked for it: it counts as use of their access (05 Whose use it is). Other
+	// calls count when their request leaves (callstart.Config.Used). Optional.
+	Used     func(ctx context.Context, p core.Principal)
+	Outbound OutboundChecker
+	Emitter  Emitter
+	Audit    core.AuditLog
+	Tx       TxFunc
+	Clock    core.Clock
+	Recorder Recorder
+	Results  *Results // optional: results of approved calls for the wait endpoint
 	// OnAuditError is told when an audit entry could not be appended after the fact (a refusal's entry; the
 	// refusal still stands). Entries of executions are appended before the response and fail the call (OnLateError).
 	OnAuditError func(error)

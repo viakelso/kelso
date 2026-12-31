@@ -141,6 +141,10 @@ type Principal struct {
 	// TokenExpiresAt is when the access token the principal was verified from expires; zero for a web session. A response
 	// that outlives its request ends then, as a request would be refused.
 	TokenExpiresAt time.Time `json:"-"`
+	// CountsFor is the access whose last use this principal's work moves (05 Whose use it is): empty for a web session, a
+	// personal access token and an agent lent by a person's sign-in. UseDue tells whether a use would be recorded now.
+	CountsFor FamilyID `json:"-"`
+	UseDue    bool     `json:"-"`
 	// ManagedEpoch counts the stops of the workspace and its managing app when the principal was checked (Standing.Epoch).
 	// What waits keeps it, and is refused once it has grown.
 	ManagedEpoch int64 `json:"-"`

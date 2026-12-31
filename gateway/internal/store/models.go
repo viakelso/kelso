@@ -1228,6 +1228,9 @@ type TokenFamily struct {
 	Resource           *string
 	AppID              *string
 	ManagedKid         *string
+	CountsFor          *string
+	LastUsedAt         *time.Time
+	UseLagS            *int32
 }
 
 type UpstreamConsumedToken struct {

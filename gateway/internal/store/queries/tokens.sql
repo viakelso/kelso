@@ -23,7 +23,8 @@ SELECT * FROM token_families WHERE workspace_id = @workspace_id AND id = @id;
 -- name: GetTokenFamilyChain :many
 -- A family and its ancestors, leaf first (hop 0), each with the status of its principal and of the chain root. The
 -- walk stops after 16 hops, so a corrupted parent cycle can't loop; callers fail closed when the chain doesn't end
--- at a root family. history and manager are this side's part of the live check (37), the same in every row.
+-- at a root family. history and manager are this side's part of the live check (37), the same in every row. use_due
+-- tells whether a use would be recorded now (RecordAccessUse), so that most requests need no further statement for it.
 WITH RECURSIVE chain AS (
   SELECT f.workspace_id, f.id, f.parent_family_id, 0 AS hop
   FROM token_families f
@@ -37,6 +38,8 @@ WITH RECURSIVE chain AS (
 SELECT f.id, f.principal_id, f.parent_family_id, f.root_principal_id, f.level, f.scopes, f.constraints,
        f.constraints_version, f.wsid, f.dpop_jkt, f.client_id, f.depth, f.created_at, f.expires_at, f.not_after,
        f.auth_time, f.refreshable, f.resource, f.revoked_at, f.app_id, f.managed_kid, c.hop::integer AS hop,
+       coalesce(f.counts_for, '')::text AS counts_for,
+       coalesce(clock_timestamp() > acc.last_used_at + make_interval(secs => least(acc.use_lag_s, 86400)), false)::boolean AS use_due,
        kelso_history()::text AS history, coalesce(m.app_id, '')::text AS manager,
        coalesce(u.status, d.status, a.status, '')::text AS principal_status,
        coalesce(ru.status, '')::text AS root_status
@@ -47,7 +50,30 @@ LEFT JOIN devices d ON d.workspace_id = f.workspace_id AND d.id = f.principal_id
 LEFT JOIN agents a ON a.workspace_id = f.workspace_id AND a.id = f.principal_id
 LEFT JOIN users ru ON ru.workspace_id = f.workspace_id AND ru.id = f.root_principal_id
 LEFT JOIN workspace_manager m ON m.workspace_id = f.workspace_id
+LEFT JOIN token_families acc ON acc.workspace_id = f.workspace_id AND acc.id = f.counts_for
 ORDER BY c.hop;
+
+-- name: RecordAccessUse :execrows
+-- Records a use of a living access (05 The clock), by the database's clock, unless the last one is recent enough. The
+-- clock is read once the row is locked: an update that waited for the row evaluates its conditions again.
+UPDATE token_families SET last_used_at = clock_timestamp(), use_lag_s = 86400
+WHERE workspace_id = @workspace_id AND id = @id AND revoked_at IS NULL
+  AND (not_after IS NULL OR not_after > clock_timestamp())
+  AND clock_timestamp() > last_used_at + make_interval(secs => least(use_lag_s, 86400));
+
+-- name: AccessesOfActiveWatches :many
+-- The accesses for which a round of their watches is a use to be recorded now. A watch whose source no broker works on
+-- does nothing, and that of an agent lent by a sign-in counts for nobody (counts_for).
+SELECT DISTINCT a.id
+FROM watches w
+JOIN sources s ON s.workspace_id = w.workspace_id AND s.id = w.source_id
+JOIN token_families f ON f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
+JOIN token_families a ON a.workspace_id = f.workspace_id AND a.id = f.counts_for
+WHERE w.workspace_id = @workspace_id AND w.status = 'active'
+  AND s.status IN ('active', 'degraded') AND s.exp > clock_timestamp()
+  AND f.revoked_at IS NULL AND a.revoked_at IS NULL
+  AND clock_timestamp() > a.last_used_at + make_interval(secs => least(a.use_lag_s, 86400))
+ORDER BY a.id;
 
 -- name: SlideTokenFamily :exec
 -- Moves the idle expiry of a family on refresh; the caller caps it at not_after.

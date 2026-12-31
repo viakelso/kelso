@@ -157,6 +157,9 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 			return core.Delivery{}, err
 		}
 		e.few = few && more // until the queue was read to its end
+		if e.s.cfg.Used != nil {
+			e.s.cfg.Used(ctx, p)
+		}
 		if len(items) > 0 {
 			// Again: access may have ended before the last of them was queued. What is refused here comes again.
 			if _, _, err := e.rd.allowed(ctx); err != nil {

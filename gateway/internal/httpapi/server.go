@@ -15,6 +15,7 @@ import (
 
 	"viakelso.com/kelso/api/openapi"
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/accessuse"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/authn"
 	"viakelso.com/kelso/gateway/internal/changeset"
@@ -42,7 +43,9 @@ type Config struct {
 	Tokens        core.TokenService
 	// Access answers a token's principal as its access stands now, or refuses it: a 401 that comes after the token was
 	// admitted names the token only if this refuses it too. Without it no such answer does.
-	Access      func(ctx context.Context, p core.Principal) (core.Principal, error)
+	Access func(ctx context.Context, p core.Principal) (core.Principal, error)
+	// Used is told of each request that counts as use of its caller's access (accessuse.Routes). Optional.
+	Used        func(ctx context.Context, p core.Principal)
 	Passkeys    core.PasskeyService
 	AS          core.AuthorizationServer
 	TokenAdmin  core.TokenAdmin
@@ -552,6 +555,7 @@ func (s *Server) authMiddleware(f gen.StrictHandlerFunc, op string) gen.StrictHa
 			s.auditRefusal(r, &p, err)
 			return nil, err
 		}
+		f := s.counted(f, op, p)
 		if scopes, ok := opScopes[op]; ok && !hasAny(p, scopes) {
 			if proposeReadable[op] && p.HasScope(core.ScopeAdminPropose) {
 				return f(core.WithPrincipal(ctx, p), w, r, req)
@@ -576,6 +580,23 @@ func (s *Server) authMiddleware(f gen.StrictHandlerFunc, op string) gen.StrictHa
 			return nil, err
 		}
 		return f(core.WithPrincipal(ctx, p), w, r, req)
+	}
+}
+
+// counted tells Config.Used of a request of p that counts as use, once f has answered it. In setup mode that is the agent
+// that asked, not the person it runs as.
+func (s *Server) counted(f gen.StrictHandlerFunc, op string, p core.Principal) gen.StrictHandlerFunc {
+	kind := accessuse.Routes[op]
+	if s.cfg.Used == nil || kind == accessuse.Never {
+		return f
+	}
+	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, req any) (any, error) {
+		ctx, told := accessuse.With(ctx)
+		res, err := f(ctx, w, r, req)
+		if err == nil && (kind == accessuse.Answered || told()) {
+			s.cfg.Used(ctx, p)
+		}
+		return res, err
 	}
 }
 

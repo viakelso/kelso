@@ -65,6 +65,9 @@ func (sess *session) readFile(ctx context.Context, uri string) (mcp.Result, erro
 		}
 		return nil, sess.rpcError(ctx, err)
 	}
+	if sess.s.cfg.Used != nil {
+		sess.s.cfg.Used(ctx, sess.p)
+	}
 	return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: uri, MIMEType: b.Type, Blob: b.Data}}}, nil
 }
 

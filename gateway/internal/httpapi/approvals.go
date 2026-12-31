@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/accessuse"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -181,6 +182,9 @@ func (s *Server) ListApprovals(ctx context.Context, req gen.ListApprovalsRequest
 	list, next, err := s.cfg.Approvals.List(ctx, p, f)
 	if err != nil {
 		return nil, err
+	}
+	if len(list) > 0 {
+		accessuse.Count(ctx)
 	}
 	out := gen.ApprovalPage{Items: make([]gen.Approval, 0, len(list))}
 	out.Next, out.Complete = nextOf(next)
