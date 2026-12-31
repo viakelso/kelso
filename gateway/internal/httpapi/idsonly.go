@@ -24,7 +24,7 @@ var takesNames = map[string]bool{
 	"POST /v1/connections/{connection}/mcp":      true,
 }
 
-// bodyGroups are the body fields that name a broker group.
+// bodyGroups are the body fields that name a broker group. A new one also needs its case in groupIn.
 var bodyGroups = map[string]string{
 	"POST /v1/admin/connections":              "broker_group",
 	"POST /v1/admin/connections/confirmation": "broker_group",
@@ -33,6 +33,9 @@ var bodyGroups = map[string]string{
 
 var errConnectionName = kelso.New(problem.InvalidInput, "connection: a change names the connection by its id (con_…), not by "+
 	"its name; GET /v1/connections/{name} shows it")
+
+// heldName is what is wrong with an item that a gateway which still took names kept.
+const heldName = "names a connection or a broker group by its name, which can lead to another one by now; propose the set again"
 
 // idsOnly refuses a change on route, as the router writes it, that names a connection or a broker group by anything but its
 // id. param and field give a path value and a text of the body, "" when there is none.

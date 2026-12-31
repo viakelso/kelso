@@ -1101,6 +1101,12 @@ func (s *Server) ConfirmChangeSet(ctx context.Context, req gen.ConfirmChangeSetR
 	} else if active != v.Base {
 		return nil, kelso.New(problem.ChangeSetStale, "the policy changed since the set was proposed; propose it again")
 	}
+	// The whole set, not only the item: a later one refused while the set is applied would leave the earlier ones made.
+	for _, it := range v.Items {
+		if route, params, ok := s.routeOf(it.Method, it.Path); ok && heldIDs(route, params, it.Body) != nil {
+			return nil, kelso.New(problem.Conflict, fmt.Sprintf("item %d %s; nothing was changed", it.Index+1, heldName))
+		}
+	}
 	if err := s.verifyStepUp(ctx, p, req.Params.KelsoStepUp); err != nil {
 		return nil, err
 	}
@@ -1268,7 +1274,7 @@ func (s *Server) applyItem(ctx context.Context, p core.Principal, it changeset.I
 	}
 	if err := heldIDs(route, params, it.Body); err != nil { // kept by a gateway that still took names
 		return changeset.ItemResult{Status: changeset.ItemFailed, Problem: string(kelso.CodeOf(err)),
-			Detail: "it names a connection or a broker group by its name; propose it again"}, extra
+			Detail: "it " + heldName}, extra
 	}
 	if err := s.stillAsShown(ctx, p, e, params, it, expect, base, baseSettings); err != nil {
 		c, d := kelso.CodeOf(err), err.Error()

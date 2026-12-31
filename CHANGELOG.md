@@ -273,10 +273,10 @@ This will be the first public release. **There is no upgrade path from an instal
 - Renaming a connection, or giving its old name to another one, never changes who may do what. An answer is filtered by the
   rules of its connection also when that is renamed meanwhile. A rename makes no new policy version.
 - A change takes ids only: every API request that changes a connection or a broker group, and `broker_group` or `group` in the
-  body of one, refuses a name with `invalid_input`. So does a change set, for a proposed watch too. A proposal that still
-  holds a name when kelso is updated fails when it is confirmed; propose it again. The `kelso` commands still take names, look
-  them up and send the id; `kelso connections create --group` takes a group's name too. Reading and calling go on with
-  names. Update the CLI together with the gateway.
+  body of one, refuses a name with `invalid_input`. So does a change set, for a proposed watch too. A set that still holds a
+  name when kelso is updated is refused as a whole, before it uses your confirmation; propose it again. The `kelso` commands
+  still take names, look them up and send the id; `kelso connections create --group` takes a group's name too. Reading and
+  calling go on with names. Update the CLI together with the gateway.
 - In a policy condition `connection.label` is gone; use `connection.id`.
 
 ### People and apps

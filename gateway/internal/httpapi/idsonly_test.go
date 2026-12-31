@@ -1,7 +1,9 @@
 package httpapi_test
 
 import (
+	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -97,5 +99,72 @@ func TestAProposalTakesNoNames(t *testing.T) {
 	c.send(c.web(), http.MethodGet, "/v1/admin/change-sets", nil).json(&list)
 	if len(list.ChangeSets) != 5 {
 		t.Errorf("%d sets kept, want the five by id", len(list.ChangeSets))
+	}
+}
+
+// A set kept by a gateway that still took names is refused as a whole, before the owner's touch is used up: the items before
+// the one with a name would otherwise be made.
+func TestAKeptSetWithANameChangesNothing(t *testing.T) {
+	c, adm := newRenameWorld(t)
+	touches, check := 0, c.authn.StepUp
+	c.authn.StepUp = func(p core.Principal, h [32]byte, a core.StepUpAssertion) error { touches++; return check(p, h, a) }
+	for name, tc := range map[string]struct {
+		later map[string]any
+		old   string // what makes the later item one from before
+	}{
+		"a connection in the path": {item("POST", "/v1/admin/connections/"+adm.id+"/disable", nil),
+			`UPDATE change_set_items SET path = '/v1/admin/connections/work/disable' WHERE change_set_id = $1 AND idx = 1`},
+		"a connection in the body": {item("POST", "/v1/watches", map[string]any{"connection": adm.id, "kind": "github.issue.changed",
+			"events": []string{"issue.created"}, "subscription": ids.New(ids.PrefixSubscription)}),
+			`UPDATE change_set_items SET body = jsonb_set(body, '{connection}', '"work"') WHERE change_set_id = $1 AND idx = 1`},
+	} {
+		v := c.proposed(c.agentP(c.agent), item("POST", "/v1/admin/connections/"+adm.id+"/rename", map[string]any{"label": "home"}), tc.later)
+		if tag, err := c.db.Admin.Exec(context.Background(), tc.old, v.Id); err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("%s: %v %v", name, tag, err)
+		}
+		r := c.confirm(c.web(), v.Id, v.Digest, true)
+		wantProblem(t, r, http.StatusConflict, problem.Conflict)
+		if !strings.Contains(string(r.body), "item 2 names a connection") || !strings.Contains(string(r.body), "propose the set again") {
+			t.Errorf("%s: %s", name, r.body)
+		}
+		var got gen.ChangeSet
+		c.send(c.web(), http.MethodGet, "/v1/admin/change-sets/"+v.Id, nil).json(&got)
+		if adm.label != "work" || touches != 0 || got.Status != "proposed" || got.Items[0].Status != "pending" {
+			t.Errorf("%s: label %q, %d touches used, set %s, item 1 %s", name, adm.label, touches, got.Status, got.Items[0].Status)
+		}
+	}
+}
+
+// A body field that names a connection or a broker group isn't found by its route's path. One that this list doesn't know
+// needs a decision: an id only (bodyGroups, heldIDs), or a name too because the request changes neither.
+func TestBodyFieldsThatNameAConnectionOrAGroup(t *testing.T) {
+	known := []string{
+		"POST /v1/admin/brokers/{broker}/move group",                   // id only
+		"POST /v1/admin/connections broker_group",                      // id only
+		"POST /v1/admin/connections/confirmation broker_group",         // id only
+		"POST /v1/admin/policies/coverage connection",                  // a read
+		"POST /v1/admin/policies/draft-rule connection",                // a read
+		"POST /v1/agents/{agent}/login connections",                    // looked up once; the login keeps ids
+		"POST /v1/auth/authorize/decision connections",                 // id only, by its own check
+		"POST /v1/managed-workspaces/{ws}/connect-sessions connection", // id only, by its own check
+		"POST /v1/ops/{op} connection",                                 // a call
+		"POST /v1/policy/explain connection",                           // a read
+		"POST /v1/watches connection",                                  // id only in a change set
+	}
+	bodies, err := openapi.BodyProperties(openapi.Spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	for route, b := range bodies {
+		for _, f := range b.Names {
+			if strings.Contains(f, "connection") || strings.Contains(f, "group") {
+				found = append(found, route+" "+f)
+			}
+		}
+	}
+	slices.Sort(found)
+	if !slices.Equal(found, known) {
+		t.Errorf("body fields:\n%s\nknown:\n%s", strings.Join(found, "\n"), strings.Join(known, "\n"))
 	}
 }
