@@ -188,6 +188,8 @@ This will be the first public release. **There is no upgrade path from an instal
   provider; approving in bulk; notifications through Telegram, ntfy or a signed webhook.
 - Content filters that remove secrets, one-time codes and sign-in links, and hold back sign-in mail; data rules for
   what else to mask; release of a withheld value as an approval.
+- A read that waits for an approval works once it is approved. Before, one that needs several requests, such as a mail
+  search, failed at the second, and some reads, such as `google.message.get`, were refused instead of waiting.
 - Taint: after reading untrusted content, an agent's outward writes can be held for approval.
 - One touch approves at most 20 requests. The page offered 100 before, but couldn't confirm more than 20; an API
   client of your own could approve up to 66 with one touch, and now has to ask in parts. Each decision's entry in the

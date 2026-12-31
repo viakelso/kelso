@@ -1390,3 +1390,33 @@ func TestAnApprovedCallOutsideTheCeiling(t *testing.T) {
 		t.Fatalf("%+v", err)
 	}
 }
+
+// A read op is held without a request hash, also a wire:single one, and its statement counts the grants it was held for.
+// A raw request and a write still need the hash.
+func TestHoldReadWithoutRequestHash(t *testing.T) {
+	w := newWorld(t)
+	h := w.holdRequest(w.comment("x"))
+	h.RH = nil
+	_, err := w.svc.Hold(w.ctx, h)
+	wantCode(t, err, problem.InvalidInput)
+	h.Descriptor.Op.Kind, h.Descriptor.Tier = "read", core.TierHTTP
+	_, err = w.svc.Hold(w.ctx, h)
+	wantCode(t, err, problem.InvalidInput)
+	h.Descriptor.Tier, h.N = core.TierOp, 2
+	a, err := w.svc.Hold(w.ctx, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.approve(w.owner, w.ownerKey, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.Claim(w.ctx, w.wsp, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := w.svc.UseGrant(w.ctx, w.wsp, a.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantCode(t, w.svc.UseGrant(w.ctx, w.wsp, a.ID), problem.ApprovalClosed)
+}

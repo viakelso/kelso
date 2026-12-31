@@ -606,7 +606,8 @@ evidence = { st: bstr, ? i: uint, who: tstr, cred: bstr, wa: { ad: bstr, cdj: bs
   `smtp.submit`, the `imap.list` that finds the sent folder, `imap.append` of the sent copy), whatever the
   connection's folder settings, since its run sends each verb at most once and fewer where a setting names the
   folder ([32](32-mail.md#drafts-and-draft-send-what-is-approved-is-what-is-sent)); declared reads are not counted.
-  Any other op gets 1. If that broker is gone before execution, the statement can't be used at another broker, and
+  A read gets the most requests one run may send (50), unless it is `wire: single`: it isn't planned, so how many it
+  needs isn't known. Any other op gets 1. If that broker is gone before execution, the statement can't be used at another broker, and
   executing needs a new statement and one more touch.
 - **Challenge.** `SHA-256("kelso-approval-v2" || st)`, where `st` is the dCBOR statement (or batch). For a batch, each
   item's evidence carries its index `i`.
