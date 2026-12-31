@@ -299,8 +299,8 @@ func (n *Neko) remove(w http.ResponseWriter, r *http.Request) {
 		_ = ws.CloseNow()
 		delete(n.sockets, name)
 	}
-	if n.host == name {
-		n.host = ""
+	if n.host == name { // Neko resets control when the session in control disconnects, and lets go of its keys
+		n.host, n.held = "", map[uint32]bool{}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

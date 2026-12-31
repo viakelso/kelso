@@ -112,6 +112,7 @@ type run struct {
 	untidy             bool                 // Neko isn't as wanted: settleView is to be tried again
 	tidied             time.Duration        // when settleView last began
 	tidying            bool                 // a tick's settleView is at work
+	stale              int                  // len(view.stale), for h.mu
 }
 
 // question is a question about a lease that waits for its answer.

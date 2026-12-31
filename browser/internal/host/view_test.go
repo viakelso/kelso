@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"strings"
@@ -292,8 +293,8 @@ func TestHandBackWaitsForNeko(t *testing.T) {
 		g.HandBack(session)
 		closedBy(t, ann, "NUMBER")
 		until(t, g, session, browserhost.Agent)
-		if h, v := m.neko.Host(), m.neko.Viewers(); h != "" || len(v) != 0 {
-			t.Errorf("after the hand-back Neko gives control to %q, and has the viewers %v", h, v)
+		if h, v, held := m.neko.Host(), m.neko.Viewers(), m.neko.Held(); h != "" || len(v) != 0 || len(held) != 0 {
+			t.Errorf("after the hand-back Neko gives control to %q, has the viewers %v, and keys %v held", h, v, held)
 		}
 	})
 	t.Run("no reset, no removal", func(t *testing.T) {
@@ -304,6 +305,79 @@ func TestHandBackWaitsForNeko(t *testing.T) {
 		closedBy(t, ann, "NUMBER")
 		until(t, g, session, browserhost.Ended)
 	})
+}
+
+// The viewer in control ends, by EndView or with its lease, and Neko doesn't reset: its account is removed, and the
+// worker goes on with the session.
+func TestTheViewerInControlEndsWithoutAReset(t *testing.T) {
+	for _, how := range []string{"EndView", "lease"} {
+		t.Run(how, func(t *testing.T) {
+			g, m, session, ann := takenOver(t)
+			m.neko.Trouble(screentest.Reset, screentest.Refuse)
+			if how == "EndView" {
+				g.EndView("ann")
+			} else {
+				h := m.real.host()
+				h.mu.Lock()
+				h.viewers["ann"].until = h.cfg.Now()
+				h.mu.Unlock()
+				m.real.Tick()
+			}
+			closedBy(t, ann, "VIEWER")
+			eventually(t, "ann's account is gone", func() bool { return len(m.neko.Viewers()) == 0 })
+			if h, held := m.neko.Host(), m.neko.Held(); h != "" || len(held) != 0 {
+				t.Errorf("Neko gives control to %q, with keys %v held", h, held)
+			}
+			bob := watcher(t, g, session, "bob")
+			if _, err := bob.Picture(); err != nil || g.State(session) != browserhost.Person {
+				t.Fatalf("after that: %v, the session is %s", err, g.State(session))
+			}
+		})
+	}
+}
+
+// Accounts of ended viewers that Neko doesn't remove count against a bound: once it is reached, no viewer is let in, and
+// once Neko removes them again, viewers are.
+func TestAccountsThatWaitForRemoval(t *testing.T) {
+	g, m := connected(t)
+	n := m.neko
+	n.SetPicture(picture(t, 64, 48))
+	p, _ := g.Profiles()
+	session := g.Open(p)
+	until(t, g, session, browserhost.Agent)
+	n.Trouble(screentest.Remove, screentest.Refuse)
+	live := watcher(t, g, session, "live")
+	if _, err := live.Picture(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxPending {
+		id := fmt.Sprintf("v%d", i)
+		st := watcher(t, g, session, id)
+		if _, err := st.Picture(); err != nil {
+			t.Fatal(err)
+		}
+		g.EndView(id)
+		closedBy(t, st, "VIEWER")
+	}
+	eventually(t, "Neko was asked to remove them", func() bool { return len(n.Viewers()) == maxPending+1 })
+	if _, err := g.OpenView(session, "next", 0); !errors.Is(err, browserhost.ErrRefused) || !strings.Contains(err.Error(), "LIMIT") {
+		t.Fatalf("a viewer while %d accounts wait: %v", maxPending, err)
+	}
+	n.SetPicture(picture(t, 32, 24))
+	if _, err := live.Picture(); err != nil {
+		t.Fatalf("a viewer that was there: %v", err)
+	}
+	n.Trouble(screentest.Remove, screentest.Fine)
+	eventually(t, "the accounts are removed on a tick", func() bool {
+		m.clock.Advance(tidyEvery)
+		m.real.Tick()
+		time.Sleep(10 * time.Millisecond)
+		return len(n.Viewers()) == 1
+	})
+	next := watcher(t, g, session, "next")
+	if _, err := next.Picture(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // An account at Neko whose making had no answer is removed once Neko answers again, and a viewer's next stream gets an

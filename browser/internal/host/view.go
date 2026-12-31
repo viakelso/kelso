@@ -30,9 +30,9 @@ const (
 	giveUp = 15 * time.Second
 	// tidyEvery is how often what Neko didn't do is asked again.
 	tidyEvery = 5 * time.Second
-	// maxStale is how many accounts of uncertain making may wait for their removal. Until there are fewer, no account is
-	// made.
-	maxStale = 8
+	// maxPending is how many accounts at Neko may wait for their removal: of ended viewers, and of uncertain making. While
+	// there are as many, no new viewer is let in and no account is made.
+	maxPending = 8
 )
 
 // viewer is one person who watches a profile's browser in one session (38 Viewers). It never comes back once it has
@@ -49,7 +49,8 @@ type viewer struct {
 	waits     *waiting   // an Open that waits for its first lease
 	stream    *stream    // its stream now; nil: none
 
-	neko *screen.Viewer // its account at Neko, once one was made for a stream. The run's view.mu guards it
+	neko    *screen.Viewer // its account at Neko, once one was made for a stream. The run's view.mu guards it
+	account bool           // it has an account at Neko: neko isn't nil
 }
 
 // waiting is an Open that waits for a viewer's first lease.
@@ -82,7 +83,7 @@ func (h *Host) openView(c *conn, o *v1.Open, p *profile, r *run) v1.Closed_Reaso
 		return v1.Closed_REASON_VIEWER
 	case v != nil && number < v.number:
 		return v1.Closed_REASON_NUMBER
-	case v == nil && h.watching(r) >= h.viewerLimit():
+	case v == nil && (h.watching(r) >= h.viewerLimit() || h.pending(r) >= maxPending):
 		return v1.Closed_REASON_LIMIT
 	case c.carry == nil || c.streams >= h.streamLimit():
 		return v1.Closed_REASON_LIMIT
@@ -158,6 +159,17 @@ func (h *Host) unwait(v *viewer) {
 func (h *Host) watching(r *run) (n int) {
 	for _, v := range h.viewers {
 		if !v.ended && v.profile == r.profile && v.session == r.session {
+			n++
+		}
+	}
+	return n
+}
+
+// pending counts the accounts of a run that wait for their removal at Neko. The caller holds h.mu.
+func (h *Host) pending(r *run) int {
+	n := r.stale
+	for _, v := range h.viewers {
+		if v.ended && v.account && v.profile == r.profile && v.session == r.session {
 			n++
 		}
 	}
@@ -400,6 +412,9 @@ func (h *Host) settleView(r *run, b backend.Browser) error {
 		}
 	}
 	r.view.stale = stale
+	h.mu.Lock()
+	r.stale = len(stale)
+	h.mu.Unlock()
 	tidy = ok && len(stale) == 0
 	return nil
 }
@@ -407,6 +422,9 @@ func (h *Host) settleView(r *run, b backend.Browser) error {
 // remove removes a viewer's account at Neko, which ends its WebSocket and control with it. The stream that used it ends.
 // The caller holds r.view.mu.
 func (h *Host) remove(ctx context.Context, k *screen.Keeper, r *run, v *viewer) error {
+	if v.neko == nil { // removed already, as the one that had control
+		return nil
+	}
 	v.neko.Close()
 	if err := k.Remove(ctx, v.neko); err != nil {
 		return err
@@ -417,6 +435,7 @@ func (h *Host) remove(ctx context.Context, k *screen.Keeper, r *run, v *viewer) 
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	v.account = false
 	if v.stream != nil {
 		v.stream.close(v1.Closed_REASON_ENDED)
 		v.stream = nil
@@ -469,7 +488,7 @@ func (h *Host) account(ctx context.Context, r *run, b backend.Browser, v *viewer
 	r.view.mu.Lock()
 	defer r.view.mu.Unlock()
 	h.mu.Lock()
-	ended := v.ended
+	ended, full := v.ended, h.pending(r) >= maxPending
 	h.mu.Unlock()
 	if ended {
 		return nil, errEnded
@@ -477,8 +496,8 @@ func (h *Host) account(ctx context.Context, r *run, b backend.Browser, v *viewer
 	if v.neko != nil {
 		return v.neko, nil
 	}
-	if len(r.view.stale) >= maxStale {
-		return nil, errStale
+	if full {
+		return nil, errPending
 	}
 	k, err := h.keeper(ctx, r, b)
 	if err != nil {
@@ -489,15 +508,18 @@ func (h *Host) account(ctx context.Context, r *run, b backend.Browser, v *viewer
 		h.cfg.Log.Warn("Neko doesn't make a viewer", "error", err)
 		r.view.stale = append(r.view.stale, a)
 		h.mu.Lock()
-		r.untidy = true
+		r.untidy, r.stale = true, len(r.view.stale)
 		h.mu.Unlock()
 		return nil, err
 	}
 	v.neko = a
+	h.mu.Lock()
+	v.account = true
+	h.mu.Unlock()
 	return a, nil
 }
 
-var errStale = errors.New("host: Neko has accounts to remove first")
+var errPending = errors.New("host: Neko has accounts to remove first")
 
 var errEnded = errors.New("host: the viewer has ended")
 
