@@ -15,6 +15,8 @@ import googleManifest from "../../../../api/manifests/google/v1.json" with { typ
 import googleSetup from "../../../../api/manifests/google/setup.json" with { type: "json" };
 import atlassianManifest from "../../../../api/manifests/atlassian/v1.json" with { type: "json" };
 import atlassianSetup from "../../../../api/manifests/atlassian/setup.json" with { type: "json" };
+import linearManifest from "../../../../api/manifests/linear/v1.json" with { type: "json" };
+import linearSetup from "../../../../api/manifests/linear/setup.json" with { type: "json" };
 import slackManifest from "../../../../api/manifests/slack/v1.json" with { type: "json" };
 import slackSetup from "../../../../api/manifests/slack/setup.json" with { type: "json" };
 
@@ -89,6 +91,7 @@ const guides: Record<string, [AuthManifest, Guide]> = {
   atlassian: [atlassianManifest as AuthManifest, atlassianSetup as Guide],
   github: [githubManifest as AuthManifest, githubSetup as Guide],
   google: [googleManifest as AuthManifest, googleSetup as Guide],
+  linear: [linearManifest as AuthManifest, linearSetup as Guide],
   slack: [slackManifest as AuthManifest, slackSetup as Guide],
 };
 
