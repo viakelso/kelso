@@ -490,6 +490,7 @@ type ChangeSet struct {
 	DecidedAt    *time.Time
 	SupersededBy *string
 	SetupModeID  *string
+	PolicyLog    json.RawMessage
 }
 
 type ChangeSetItem struct {

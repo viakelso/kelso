@@ -2418,11 +2418,13 @@ paths:
         policy goes back to the version active before the set (change_set_stale when someone changed it since).
         Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
         stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-        recorded as made is undone too. Items whose undo is manual are listed and left as they are.
+        recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
+        changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
+        (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
       x-kelso-stability: beta
       x-kelso-step-up:
         summary: "Undo change set {id}"
-        fields: [items]
+        fields: [items, undo_others]
       x-kelso-cli: kelso admin change-sets undo
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
@@ -9080,6 +9082,30 @@ components:
         decided_at: { $ref: "#/components/schemas/Time" }
         superseded_by: { type: string }
         setup_mode: { type: string }
+        policy_changes_by_others:
+          type: array
+          description: >-
+            Policy versions that others made active while the setup mode was open and that its undo would undo too, in
+            their order; absent without any.
+          items: { $ref: "#/components/schemas/ChangeSetPolicyChange" }
+    ChangeSetPolicyChange:
+      type: object
+      required: [version, by, at]
+      properties:
+        version: { type: integer }
+        previous_version: { type: integer, description: The version active before it; absent when there was none. }
+        by: { type: string }
+        name: { type: string, description: "The name of the person, when by is one of the workspace." }
+        at: { $ref: "#/components/schemas/Time" }
+        lines:
+          type: array
+          description: What it changed in the policy, line by line; only for an admin, and only in the answer for one set.
+          items:
+            type: object
+            required: [op, text]
+            properties:
+              op: { type: string, enum: [" ", "+", "-"] }
+              text: { type: string }
     ChangeSetActor:
       type: object
       required: [principal]
@@ -9125,6 +9151,10 @@ components:
       additionalProperties: false
       properties:
         items: { type: array, items: { type: integer, minimum: 0 } }
+        undo_others:
+          type: boolean
+          description: >-
+            Undo the policy changes in policy_changes_by_others too. Without it an undo that would is refused.
     SetupModeOpen:
       type: object
       required: [agent, minutes]

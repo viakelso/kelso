@@ -1738,7 +1738,9 @@ export interface paths {
          *     policy goes back to the version active before the set (change_set_stale when someone changed it since).
          *     Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
          *     stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-         *     recorded as made is undone too. Items whose undo is manual are listed and left as they are.
+         *     recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
+         *     changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
+         *     (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
          */
         post: operations["undoChangeSet"];
         delete?: never;
@@ -6202,6 +6204,23 @@ export interface components {
             decided_at?: components["schemas"]["Time"];
             superseded_by?: string;
             setup_mode?: string;
+            /** @description Policy versions that others made active while the setup mode was open and that its undo would undo too, in their order; absent without any. */
+            policy_changes_by_others?: components["schemas"]["ChangeSetPolicyChange"][];
+        };
+        ChangeSetPolicyChange: {
+            version: number;
+            /** @description The version active before it; absent when there was none. */
+            previous_version?: number;
+            by: string;
+            /** @description The name of the person, when by is one of the workspace. */
+            name?: string;
+            at: components["schemas"]["Time"];
+            /** @description What it changed in the policy, line by line; only for an admin, and only in the answer for one set. */
+            lines?: {
+                /** @enum {string} */
+                op: " " | "+" | "-";
+                text: string;
+            }[];
         };
         ChangeSetActor: {
             principal: string;
@@ -6228,6 +6247,8 @@ export interface components {
         };
         ChangeSetUndo: {
             items?: number[];
+            /** @description Undo the policy changes in policy_changes_by_others too. Without it an undo that would is refused. */
+            undo_others?: boolean;
         };
         SetupModeOpen: {
             /** @description The agent's id. */

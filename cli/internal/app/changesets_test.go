@@ -150,6 +150,19 @@ func TestChangeSetDecisions(t *testing.T) {
 	if r := h.run("admin", "change-sets", "undo", id, "--item", "x"); r.code != 2 {
 		t.Fatalf("bad item: %d %s", r.code, r.err)
 	}
+	// Changes of others that the undo would undo too are named before anybody touches a passkey.
+	set, who := h.g.Sets.Sets[id], "Ann"
+	set.Status, set.Items[0].Status, set.Items[0].Undo = "ended", "applied", "policy"
+	set.PolicyChangesByOthers = &[]gen.ChangeSetPolicyChange{{Version: 7, By: "usr_ann", Name: &who, At: time.Now()}}
+	asked := len(h.g.StepUpRequests)
+	r = h.run("admin", "change-sets", "undo", id)
+	if r.code != 1 || !strings.Contains(r.err, "Ann (usr_ann) activated policy version 7 at ") || !strings.Contains(r.err, "--with-others") ||
+		len(h.g.StepUpRequests) != asked || len(h.g.Sets.Undos) != 1 {
+		t.Fatalf("undo over a change by others: %d %s %s", r.code, r.out, r.err)
+	}
+	if r = h.run("admin", "change-sets", "undo", id, "--with-others"); r.code != 0 || len(h.g.Sets.Undos) != 2 || h.g.Sets.Undos[1].UndoOthers == nil {
+		t.Fatalf("undo with the changes of others: %d %s %s", r.code, r.out, r.err)
+	}
 
 	// Deny another set.
 	h.run("--propose", "permissions", "set", "--write", "ask")

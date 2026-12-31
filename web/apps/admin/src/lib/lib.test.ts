@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
@@ -87,6 +89,9 @@ describe("errors", () => {
     expect(describeError(bare)).toBe("Someone changed this in the meantime. Reload and try again.");
     const race = new ApiError(409, { type: "about:blank", title: "Conflict", status: 409, code: "conflict", detail: "If-Match does not match the active policy version" } as Schemas["Problem"]);
     expect(describeError(race)).toBe("Someone changed this in the meantime. Reload and try again.");
+    // The page knows a race by the gateway's own words: reworded there, they would be shown as they are.
+    const gateway = readFileSync(new URL("../../../../../gateway/internal/policy/store.go", import.meta.url), "utf8");
+    expect(gateway).toContain(`kelso.New(problem.Conflict, "${race.problem!.detail}")`);
   });
 
   it("says what a transient failure with a detail waits for", () => {

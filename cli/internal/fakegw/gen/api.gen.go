@@ -824,19 +824,19 @@ func (e ChangeSetKind) Valid() bool {
 
 // Defines values for ChangeSetDiffLinesOp.
 const (
-	Empty ChangeSetDiffLinesOp = " "
-	Minus ChangeSetDiffLinesOp = "-"
-	Plus  ChangeSetDiffLinesOp = "+"
+	ChangeSetDiffLinesOpEmpty ChangeSetDiffLinesOp = " "
+	ChangeSetDiffLinesOpMinus ChangeSetDiffLinesOp = "-"
+	ChangeSetDiffLinesOpPlus  ChangeSetDiffLinesOp = "+"
 )
 
 // Valid indicates whether the value is a known member of the ChangeSetDiffLinesOp enum.
 func (e ChangeSetDiffLinesOp) Valid() bool {
 	switch e {
-	case Empty:
+	case ChangeSetDiffLinesOpEmpty:
 		return true
-	case Minus:
+	case ChangeSetDiffLinesOpMinus:
 		return true
-	case Plus:
+	case ChangeSetDiffLinesOpPlus:
 		return true
 	default:
 		return false
@@ -972,6 +972,27 @@ func (e ChangeSetItemInputMethod) Valid() bool {
 	case ChangeSetItemInputMethodPOST:
 		return true
 	case ChangeSetItemInputMethodPUT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ChangeSetPolicyChangeLinesOp.
+const (
+	ChangeSetPolicyChangeLinesOpEmpty ChangeSetPolicyChangeLinesOp = " "
+	ChangeSetPolicyChangeLinesOpMinus ChangeSetPolicyChangeLinesOp = "-"
+	ChangeSetPolicyChangeLinesOpPlus  ChangeSetPolicyChangeLinesOp = "+"
+)
+
+// Valid indicates whether the value is a known member of the ChangeSetPolicyChangeLinesOp enum.
+func (e ChangeSetPolicyChangeLinesOp) Valid() bool {
+	switch e {
+	case ChangeSetPolicyChangeLinesOpEmpty:
+		return true
+	case ChangeSetPolicyChangeLinesOpMinus:
+		return true
+	case ChangeSetPolicyChangeLinesOpPlus:
 		return true
 	default:
 		return false
@@ -5387,9 +5408,12 @@ type ChangeSet struct {
 	Loosens   bool                `json:"loosens"`
 
 	// Notes The proposer's words.
-	Notes      *string        `json:"notes,omitempty"`
-	ProposedBy ChangeSetActor `json:"proposed_by"`
-	SetupMode  *string        `json:"setup_mode,omitempty"`
+	Notes *string `json:"notes,omitempty"`
+
+	// PolicyChangesByOthers Policy versions that others made active while the setup mode was open and that its undo would undo too, in their order; absent without any.
+	PolicyChangesByOthers *[]ChangeSetPolicyChange `json:"policy_changes_by_others,omitempty"`
+	ProposedBy            ChangeSetActor           `json:"proposed_by"`
+	SetupMode             *string                  `json:"setup_mode,omitempty"`
 
 	// Status A proposal is proposed, then confirmed while its items are applied, then applied (or failed at an item);
 	// or denied, expired, or superseded by a narrowed set. A set still confirmed ten minutes after its confirmation
@@ -5534,6 +5558,28 @@ type ChangeSetNarrow struct {
 	Keep []int `json:"keep"`
 }
 
+// ChangeSetPolicyChange defines model for ChangeSetPolicyChange.
+type ChangeSetPolicyChange struct {
+	At Time   `json:"at"`
+	By string `json:"by"`
+
+	// Lines What it changed in the policy, line by line; only for an admin, and only in the answer for one set.
+	Lines *[]struct {
+		Op   ChangeSetPolicyChangeLinesOp `json:"op"`
+		Text string                       `json:"text"`
+	} `json:"lines,omitempty"`
+
+	// Name The name of the person, when by is one of the workspace.
+	Name *string `json:"name,omitempty"`
+
+	// PreviousVersion The version active before it; absent when there was none.
+	PreviousVersion *int `json:"previous_version,omitempty"`
+	Version         int  `json:"version"`
+}
+
+// ChangeSetPolicyChangeLinesOp defines model for ChangeSetPolicyChange.Lines.Op.
+type ChangeSetPolicyChangeLinesOp string
+
 // ChangeSetProposal defines model for ChangeSetProposal.
 type ChangeSetProposal struct {
 	// Base The active policy version's ETag the items build on.
@@ -5557,6 +5603,9 @@ type ChangeSetStatus string
 // ChangeSetUndo defines model for ChangeSetUndo.
 type ChangeSetUndo struct {
 	Items *[]int `json:"items,omitempty"`
+
+	// UndoOthers Undo the policy changes in policy_changes_by_others too. Without it an undo that would is refused.
+	UndoOthers *bool `json:"undo_others,omitempty"`
 }
 
 // Checkpoint defines model for Checkpoint.
