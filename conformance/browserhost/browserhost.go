@@ -13,10 +13,11 @@ import (
 	"viakelso.com/kelso/pkg/clock"
 )
 
-// Lease is how long a browser or a viewer may go on after the host asked, and renewEvery how often it asks.
+// Lease is how long a browser or a viewer may go on after the host asked: the default of Settings, which the fake gateway
+// doesn't send. renewEvery is how often the host asks: after a third of it.
 const (
 	Lease      = 2 * time.Minute
-	renewEvery = 30 * time.Second
+	renewEvery = Lease / 3
 	// maxQuestions is how many questions about one browser can be open. The answer to an earlier one couldn't give any time.
 	maxQuestions = int(Lease / renewEvery)
 	// silence is how long the host stays on a connection that brings no answer to its questions.

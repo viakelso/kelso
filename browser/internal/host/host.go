@@ -30,15 +30,9 @@ import (
 	"viakelso.com/kelso/pkg/clock"
 )
 
-const (
-	// renewEvery is how often the host asks for a new lease. One lasts deadline.Max, so three questions may get lost.
-	renewEvery = 30 * time.Second
-	// window is how many questions of a browser wait for an answer. The one before them was asked at least a whole lease ago,
-	// so its answer couldn't give any time.
-	window = int(deadline.Max / renewEvery)
-	// silence is how long a connection may bring no answer to any question: three in a row. Then it is dead, or its gateway is.
-	silence = 3 * renewEvery
-)
+// quickest is the shortest time between two questions about one lease, also after a very short grant. So the questions
+// of one lease are bounded however short a grant the gateway gives (window).
+const quickest = time.Second
 
 // Config is what a Host needs. All of it is required, except Limits.
 type Config struct {
@@ -101,12 +95,13 @@ type run struct {
 	began, used, asked time.Duration
 	questions          []question    // about its lease and for the number of now, the oldest first
 	until              time.Duration // the end of the lease; 0: no answer yet
+	granted            time.Duration // the length of the last lease given
 	browser            backend.Browser
 	lines              *journal.Session
-	moved              time.Duration     // the end that the browser knows
-	token              [sha256.Size]byte // the hash of the agent's token; zero: none
-	streams            map[uint64]*stream
-	cdp                int // CDP streams among them
+	moved              time.Duration        // the end that the browser knows
+	token              [sha256.Size]byte    // the hash of the agent's token; zero: none
+	streams            map[*stream]struct{} // a stream's id is its connection's, so two can have one id
+	cdp                int                  // CDP streams among them
 }
 
 // question is a question about a lease that waits for its answer.
@@ -116,7 +111,36 @@ type question struct {
 }
 
 // over reports whether no answer could give the browser any time now.
-func (q question) over(now time.Duration) bool { return now-q.at >= deadline.Max }
+func (q question) over(now, lease time.Duration) bool { return now-q.at >= lease }
+
+// forget drops the questions whose answer couldn't give any time now. The caller holds h.mu.
+func (h *Host) forget(qs []question) []question {
+	now, lease := h.cfg.Now(), h.lease()
+	return slices.DeleteFunc(qs, func(q question) bool { return q.over(now, lease) })
+}
+
+// lease is how long a lease lasts on the present connection: as its Settings say, or the default until they come. The
+// caller holds h.mu.
+func (h *Host) lease() time.Duration {
+	if h.conn != nil && h.conn.lease > 0 {
+		return h.conn.lease
+	}
+	return deadline.Default
+}
+
+// every is how often the host asks about a lease: after a third of it, or of the last one given if that was shorter. So
+// one question may get lost, and the answer to the next one still comes in time. The caller holds h.mu.
+func (h *Host) every(granted time.Duration) time.Duration {
+	l := h.lease()
+	if granted > 0 && granted < l {
+		l = granted
+	}
+	return max(l/3, quickest)
+}
+
+// window is how many questions of a browser or a viewer wait for an answer: those of a whole lease at the quickest pace.
+// The one before them was asked at least a lease ago, so its answer couldn't give any time. The caller holds h.mu.
+func (h *Host) window() int { return int(h.lease()/quickest) + 1 }
 
 // New returns a Host. It does nothing until it is connected.
 func New(cfg Config) *Host {
@@ -221,11 +245,11 @@ func (h *Host) Tick() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.cfg.Now()
-	if c := h.conn; c != nil && c.waits && now-c.since >= silence {
+	if c := h.conn; c != nil && c.waits && now-c.since >= h.lease() { // dead, or its gateway is
 		h.cfg.Log.Warn("the gateway answers no question, so the connection ends")
 		h.drop(c)
 	}
-	if len(h.held) > 0 && now-h.reported >= renewEvery {
+	if len(h.held) > 0 && now-h.reported >= h.every(0) {
 		h.report()
 	}
 	for _, p := range h.profiles {
@@ -234,10 +258,10 @@ func (h *Host) Tick() {
 		case r == nil || r.over:
 		case r.until > 0 && now >= r.until:
 			h.lose(p, v1.Failure_FAILURE_GONE)
-		case r.until == 0 && now-r.began >= deadline.Max: // it keeps a place that another session could have
+		case r.until == 0 && now-r.began >= h.lease(): // it keeps a place that another session could have
 			h.cfg.Log.Error("the gateway doesn't say whether a session may start", "profile", r.profile, "session", r.session)
 			h.lose(p, v1.Failure_FAILURE_START)
-		case now-r.asked >= renewEvery:
+		case now-r.asked >= h.every(r.granted):
 			h.ask(p)
 		}
 	}
@@ -563,7 +587,8 @@ func (h *Host) ask(p *profile) {
 	if !h.conn.waits {
 		h.conn.waits, h.conn.since = true, r.asked
 	}
-	r.questions = append(r.questions[max(len(r.questions)-window+1, 0):], question{h.question, r.asked})
+	r.questions = h.forget(r.questions)
+	r.questions = append(r.questions[max(len(r.questions)-h.window()+1, 0):], question{h.question, r.asked})
 	h.say(&v1.HostFrame{Frame: &v1.HostFrame_Renew{Renew: &v1.Renew{RequestId: h.question, Idle: durationpb.New(r.asked - r.used),
 		Subject: &v1.Renew_Profile{Profile: &v1.Held{ProfileId: r.profile, Number: p.want.GetNumber()}}}}})
 }
@@ -587,18 +612,18 @@ func (h *Host) renewed(a *v1.RenewResult) {
 		if h.conn != nil {
 			h.conn.waits = false
 		}
-		if q.over(now) {
+		if q.over(now, h.lease()) {
 			return
 		}
 		length := a.GetLease().AsDuration()
-		if a.GetLease() != nil && (!a.GetLease().IsValid() || length > deadline.Max) {
+		if a.GetLease() != nil && (!a.GetLease().IsValid() || length > h.lease()) {
 			h.cfg.Log.Error("the gateway gives a lease that can't be one", "profile", r.profile, "session", r.session, "lease", length)
 			length = 0
 		}
 		if length <= 0 {
 			h.lose(p, v1.Failure_FAILURE_GONE)
 		} else if until := q.at + length; until > now {
-			r.until = max(r.until, until)
+			r.until, r.granted = max(r.until, until), length
 			h.settle(p)
 		}
 		return

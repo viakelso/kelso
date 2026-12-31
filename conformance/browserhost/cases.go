@@ -36,6 +36,7 @@ var cases = []struct {
 	{name: "a lease is too long", run: leaseTooLong},
 	{name: "a lease of less than nothing", run: leaseOfLessThanNothing},
 	{name: "the gateway never answers", run: gatewayNeverAnswers},
+	{name: "half of the answers get lost", run: halfTheAnswersGetLost},
 	{name: "other hosts in a hand-over", run: otherHosts},
 	{name: "sessions end with questions open", run: endsWithQuestionsOpen},
 	{name: "a yes comes after the lease", run: yesAfterTheLease},
@@ -307,11 +308,9 @@ func gatewayNeverAnswers(w *world) {
 			w.Errorf("after %v: %q waits, with %d questions", passed, w.host.Running(w.p), n)
 		}
 	}
-	if len(w.link.toGateway.all(w, hello)) == before {
-		w.Error("the host stays on a link that brings no answer")
-	}
-	w.advance(renewEvery)
+	w.advance(renewEvery) // a whole lease without an answer
 	w.until("the session ends", func() bool { return w.host.Running(w.p) == "" })
+	w.until("the host leaves a link that brings no answer", func() bool { return len(w.link.toGateway.all(w, hello)) > before })
 	w.state(s, Ended)
 	if n := w.host.Asked(); n != 0 {
 		w.Errorf("%d questions stay", n)
@@ -332,6 +331,29 @@ func otherHosts(w *world) {
 	w.state(s, Ended)
 	if got := w.host.Running(w.p); got != "" {
 		w.Errorf("%q runs", got)
+	}
+}
+
+// Only every second answer comes, for several leases: the browser goes on, and the questions whose answer can't count any
+// more don't pile up. It stays within the time that a gateway lets a session run that no agent has used (10 minutes).
+func halfTheAnswersGetLost(w *world) {
+	s := w.open(w.p)
+	for i := range 4 * maxQuestions {
+		if i%2 == 0 {
+			w.askedAnew() // its answer is held
+			w.until("the answer is held", func() bool {
+				w.link.toHost.mu.Lock()
+				defer w.link.toHost.mu.Unlock()
+				return len(w.link.toHost.held) > 0
+			})
+			w.link.toHost.lose() // and lost
+		} else {
+			w.advance(renewEvery)
+			w.leased(w.p)
+		}
+		if n := w.host.Asked(); w.host.Running(w.p) != s || n > maxQuestions {
+			w.Fatalf("after %d questions: %q runs, with %d questions open", i+1, w.host.Running(w.p), n)
+		}
 	}
 }
 

@@ -3,12 +3,14 @@ package host
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"math/big"
 	"sync"
 	"time"
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/api/gen/kelso/browserhost/v1/browserhostv1connect"
+	"viakelso.com/kelso/browser/internal/deadline"
 )
 
 const (
@@ -28,6 +30,7 @@ type conn struct {
 	waits bool
 	since time.Duration
 
+	lease   time.Duration   // of its Settings; 0: none yet. h.mu guards it
 	ctx     context.Context // ends with the connection, and its streams with it
 	carry   carrier         // nil: no streams on this connection
 	stream  uint64          // the highest stream id of an Open. h.mu guards it and streams
@@ -171,7 +174,7 @@ func (h *Host) drop(c *conn) {
 			if r == nil {
 				continue
 			}
-			for _, st := range r.streams {
+			for st := range r.streams {
 				if st.conn == c {
 					st.close(v1.Closed_REASON_ENDED)
 				}
@@ -233,9 +236,7 @@ func (h *Host) handle(c *conn, f *v1.GatewayFrame) error {
 	case *v1.GatewayFrame_Open:
 		h.open(c, f.Open)
 	case *v1.GatewayFrame_Settings:
-		h.mu.Lock()
-		h.limits = f.Settings.GetLimits()
-		h.mu.Unlock()
+		return h.settings(c, f.Settings)
 	}
 	return nil
 }
@@ -247,4 +248,23 @@ func (c *conn) first(request uint64) bool {
 	}
 	c.seen = request
 	return true
+}
+
+// settings takes the gateway's lease and limits. Outside their bounds the host can't keep to them, so the connection ends.
+func (h *Host) settings(c *conn, s *v1.Settings) error {
+	lease := deadline.Default
+	if s.GetLease() != nil {
+		if !s.GetLease().IsValid() {
+			return errors.New("host: the gateway names a lease that isn't one")
+		}
+		lease = s.GetLease().AsDuration()
+	}
+	if err := errors.Join(checkLease(lease), CheckLimits(s.GetLimits())); err != nil {
+		h.cfg.Log.Error("the gateway's settings can't be kept", "error", err)
+		return err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c.lease, h.limits = lease, s.GetLimits()
+	return nil
 }

@@ -216,16 +216,36 @@ func TestHandOverFencesACommand(t *testing.T) {
 // Closing a run's streams closes their fences before it returns, not when each relay gets round to it: the hand-over is
 // acknowledged right after.
 func TestCloseStreamsFences(t *testing.T) {
-	r := &run{streams: map[uint64]*stream{}}
+	r, sts := &run{}, map[uint64]*stream{}
 	for id, number := range map[uint64]uint64{1: 1, 2: 2} {
 		_, end := context.WithCancelCause(t.Context())
-		r.streams[id] = &stream{id: id, number: number, end: end, fence: &cdp.Fence{}}
+		sts[id] = &stream{id: id, number: number, end: end, fence: &cdp.Fence{}}
+		r.add(sts[id])
 	}
 	r.closeStreams(2, v1.Closed_REASON_NUMBER)
 	for id, open := range map[uint64]bool{1: false, 2: true} {
-		if passed, _ := r.streams[id].fence.Pass(func() error { return nil }); passed != open {
+		if passed, _ := sts[id].fence.Pass(func() error { return nil }); passed != open {
 			t.Errorf("stream %d passes: %v", id, passed)
 		}
+	}
+}
+
+// A new connection may use a stream id again while the old stream with it is still ending. The old one's end leaves the
+// new one where a hand-over finds it: otherwise the agent's commands would pass after the hand-over was acknowledged.
+func TestAnOldStreamLeavesTheNewOneWithItsID(t *testing.T) {
+	r := &run{}
+	stream := func(c *conn) *stream {
+		_, end := context.WithCancelCause(t.Context())
+		return &stream{id: 1, number: 1, end: end, fence: &cdp.Fence{}, conn: c}
+	}
+	old, renewed := stream(&conn{}), stream(&conn{})
+	r.add(old)
+	old.close(v1.Closed_REASON_ENDED) // its connection was lost
+	r.add(renewed)
+	delete(r.streams, old) // the old stream's relay ends, as in open
+	r.closeStreams(2, v1.Closed_REASON_NUMBER)
+	if passed, _ := renewed.fence.Pass(func() error { return nil }); passed {
+		t.Error("the new stream passes a command after the hand-over")
 	}
 }
 
@@ -263,15 +283,16 @@ func TestLostConnectionFencesACommand(t *testing.T) {
 // Dropping a connection closes the fences of its streams before it returns, and leaves those of another alone.
 func TestDropFences(t *testing.T) {
 	c, other := &conn{end: func() {}}, &conn{end: func() {}}
-	r := &run{streams: map[uint64]*stream{}}
+	r, sts := &run{}, map[uint64]*stream{}
 	for id, on := range map[uint64]*conn{1: c, 2: other} {
 		_, end := context.WithCancelCause(t.Context())
-		r.streams[id] = &stream{id: id, end: end, fence: &cdp.Fence{}, conn: on}
+		sts[id] = &stream{id: id, end: end, fence: &cdp.Fence{}, conn: on}
+		r.add(sts[id])
 	}
 	h := &Host{profiles: map[string]*profile{"p": {run: r}}, conn: other}
 	h.drop(c)
 	for id, open := range map[uint64]bool{1: false, 2: true} {
-		if passed, _ := r.streams[id].fence.Pass(func() error { return nil }); passed != open {
+		if passed, _ := sts[id].fence.Pass(func() error { return nil }); passed != open {
 			t.Errorf("stream %d passes: %v", id, passed)
 		}
 	}
