@@ -51,6 +51,7 @@ type Request struct {
 	Header http.Header // the protocol's headers: Accept, Content-Type, the session and version
 	// Write says the request may change something at the service: a tool call the broker classified as a write.
 	Write bool
+	Call  bool // the call of a tool itself, not one of the session's other requests
 }
 
 // Response is the server's answer.
@@ -284,7 +285,7 @@ func (s *Session) request(ctx context.Context, method string, params map[string]
 	if err != nil {
 		return nil, nil, &Error{Reason: "request"}
 	}
-	resp, err := s.t(ctx, Request{Body: body, Header: h, Write: write})
+	resp, err := s.t(ctx, Request{Body: body, Header: h, Write: write, Call: method == "tools/call"})
 	if err != nil {
 		return nil, nil, err
 	}

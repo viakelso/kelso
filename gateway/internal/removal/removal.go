@@ -31,6 +31,7 @@ import (
 
 // Audit events, of kind admin, in the home workspace's log: the workspace's own goes with it.
 const (
+	EventDraftsLeft = "workspace.drafts_left" // workspace, items: drafts that couldn't be ended, so their services act on them
 	EventSealed     = "workspace.sealed"      // workspace, asked_by, log_size, log_root: nothing is written there any more
 	EventRemoved    = "workspace.removed"     // workspace: every row but its audit log's is gone, and its keys
 	EventLogRemoved = "workspace.log_removed" // workspace
@@ -38,6 +39,8 @@ const (
 
 // Confirmed is what Config.Outside answers when every broker and browser host confirmed.
 const Confirmed = "confirmed"
+
+var errPoolStore = errors.New("this gateway can't have the store and the credentials in it destroyed yet, so the deletion can't go on")
 
 const (
 	// roundTime is how long a round begins with further deletions, and turnTime how long it works on one. Together they are
@@ -264,27 +267,21 @@ func (r *Remover) remove(ctx context.Context, until time.Time, d store.Removal) 
 		return at("the restore", r.reopen(ctx, wsp, d))
 	}
 	grace := d.RowsAfter.Sub(d.Now)
-	if d.FinalAt == nil {
+	if !d.Stopped || d.FinalAt == nil {
 		err := at("closing the workspace", r.closeAndStop(ctx, wsp, d))
-		if grace > 0 { // before the steps that can wait for as long as the grace period lasts
+		if grace > 0 {
 			err = errors.Join(err, r.tryLog(ctx, wsp, d))
 		}
 		if err != nil {
 			return err
 		}
-		if err := r.prepare(ctx, wsp, d); err != nil {
-			return err
-		}
 	}
 	if grace > 0 {
-		if err := r.tryLog(ctx, wsp, d); err != nil { // with the entries of the steps above
-			return err
-		}
 		return waits{min(grace, logAgain)}
 	}
 	if d.OutsideAt == nil {
 		if err := r.outside(ctx, wsp, d); err != nil {
-			return at("brokers and browser hosts", err)
+			return err
 		}
 	}
 	if d.LogKeptAt == nil {
@@ -330,8 +327,19 @@ func (r *Remover) tryLog(ctx context.Context, wsp core.WorkspaceID, d store.Remo
 	return at("signing the audit log to its end", err)
 }
 
-// prepare does what comes before the grace period ends, once the workspace is closed.
-func (r *Remover) prepare(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
+// outside makes the deletion final and has everything ended and removed that isn't in the database. Nothing is stopped at a
+// broker or ended at a service before it is final: a restore gives the connections and the drafts back as they were, and no
+// gateway can enable a connection that its broker was told to disable.
+func (r *Remover) outside(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
+	if d.FinalAt == nil {
+		// A log that can't be signed to its end stops the deletion before anything is ended that can't be given back.
+		if err := r.cfg.Audit.Finish(ctx, wsp); err != nil {
+			return at("signing the audit log to its end", err)
+		}
+		if err := r.cfg.Identity.NoteRemoval(ctx, wsp, d.Generation, store.RemovalNote{Step: store.StepFinal}); err != nil {
+			return at("making it final", err)
+		}
+	}
 	if !d.Settled {
 		if err := r.settle(ctx, wsp, d); err != nil {
 			return at("its running calls", err)
@@ -342,36 +350,31 @@ func (r *Remover) prepare(ctx context.Context, wsp core.WorkspaceID, d store.Rem
 			return at("its drafts", err)
 		}
 	}
-	// Ending the authorizations at the services comes here, and then destroying the credentials (planned): both need the
-	// drafts ended, and the second no provider browser that still runs.
-	return nil
-}
-
-// outside makes the deletion final and has everything removed that isn't in the database.
-func (r *Remover) outside(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
-	if r.cfg.Outside == nil {
-		return errors.New("nothing here can remove what brokers and browser hosts have of the workspace")
+	if err := r.browsers(ctx, wsp, d); err != nil {
+		return at("its browsers at providers", err)
 	}
-	if d.FinalAt == nil {
-		// A log that can't be signed to its end stops the deletion before anything outside is removed.
-		if err := r.cfg.Audit.Finish(ctx, wsp); err != nil {
-			return fmt.Errorf("signing the audit log to its end: %w", err)
-		}
-		if err := r.cfg.Identity.NoteRemoval(ctx, wsp, d.Generation, store.RemovalNote{Step: store.StepFinal}); err != nil {
-			return err
-		}
+	// Ending the authorizations at the services comes here, and then destroying the credentials (planned). Until then a workspace
+	// with a store in a pool gets no further, whatever Outside says: its record would tell that nothing is left while the pool
+	// still holds the credentials.
+	if had, err := r.cfg.Identity.HadPoolStore(ctx, wsp); err != nil {
+		return at("its store in a broker pool", err)
+	} else if had {
+		return at("its store in a broker pool", errPoolStore)
+	}
+	if r.cfg.Outside == nil {
+		return at("brokers and browser hosts", errors.New("nothing here can remove what they have of the workspace"))
 	}
 	by, err := r.cfg.Outside(ctx, wsp)
 	if err != nil {
-		return err
+		return at("brokers and browser hosts", err)
 	}
 	if by == "" {
 		return waits{}
 	}
 	if err := r.cfg.Store.OutsideRemoved(ctx, wsp, d.Generation, by); err != nil {
-		return err
+		return at("brokers and browser hosts", err)
 	}
-	return r.cfg.Identity.NoteRemoval(ctx, wsp, d.Generation, store.RemovalNote{Step: store.StepOutside})
+	return at("brokers and browser hosts", r.cfg.Identity.NoteRemoval(ctx, wsp, d.Generation, store.RemovalNote{Step: store.StepOutside}))
 }
 
 // seal ends all writing, first on the identity side, whose entries still go to the workspace's log, and then keeps in the

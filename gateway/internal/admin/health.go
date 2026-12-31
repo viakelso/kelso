@@ -128,6 +128,7 @@ type healthSources struct {
 	watches  map[string]store.ConnectionWatchSummaryRow
 	brokers  map[string]store.Broker
 	online   map[core.BrokerID]bool
+	usage    []store.MCPUsageSinceRow // today's and yesterday's of every connection (health_usage.go)
 	// sharedPerson is the workspace's shared_person_accounts setting (14 Shared and personal connections).
 	sharedPerson bool
 }
@@ -174,6 +175,10 @@ func (a *Admin) healthSources(ctx context.Context, q *store.Queries, in core.Wor
 	for _, id := range a.cfg.Hub.Connected(in) {
 		hs.online[id] = true
 	}
+	// A limit's day may still be yesterday's here.
+	if hs.usage, err = q.MCPUsageSince(ctx, wsp, a.now().AddDate(0, 0, -1).Format(time.DateOnly)); err != nil {
+		return hs, internal(err)
+	}
 	if hs.sharedPerson, err = a.sharedPersonAllowed(ctx, q, in); err != nil {
 		return hs, err
 	}
@@ -200,8 +205,9 @@ type healthInput struct {
 	// help is the connector's setup guide troubleshooting entry by cause (its OAuth variants' entries, the first
 	// for a cause): what a refused renewal means at this service and how to fix it there, in English and other
 	// locales.
-	help map[string]manifests.GuideTrouble
-	now  time.Time
+	help  map[string]manifests.GuideTrouble
+	usage []gen.ConnectionHealthUsage // of the servers with a daily limit
+	now   time.Time
 	// locale is the language of the summaries and fix labels (a language tag; "" is English).
 	locale string
 }
@@ -240,6 +246,7 @@ func (hs healthSources) input(a *Admin, c store.Connection, now time.Time) healt
 				in.token = true
 			}
 		}
+		in.usage = usageOf(m.MCP, c, hs.usage, now)
 	}
 	if in.oauth {
 		in.help = guideHelp(c.Connector)
@@ -506,6 +513,14 @@ func report(in healthInput) gen.ConnectionHealthReport {
 		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeWatchesPausedByPolicy, gen.Warning,
 			t.pausedByPolicy(w.PausedByPolicy),
 			gen.ConnectionHealthFixActionPolicyRule, t.allowReadOp, "kelso policy show"))
+	}
+
+	if len(in.usage) > 0 {
+		r.Usage = &in.usage
+		if u := fullest(in.usage); nearLimit(u) {
+			r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeDailyLimitNear, gen.Warning,
+				t.dailyLimit(u.Server, usedByAll(u), u.Limit), gen.ConnectionHealthFixActionWait, t.untilDayEnds(u.ResetsAt), ""))
+		}
 	}
 
 	slices.SortStableFunc(r.Issues, func(x, y gen.ConnectionHealthIssue) int { return rank(x.Severity) - rank(y.Severity) })

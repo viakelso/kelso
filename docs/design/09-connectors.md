@@ -312,6 +312,11 @@ runs no connector code, so a watch kind is data only:
   or `raw.rate_cost` where no op route matches. Lint refuses a cost the group's burst never holds, and one above 1 on a
   watch's op, because polls are admitted by their number of requests.
 
+`browsers: true` marks a service that runs browsers for the gateway ([38](38-browser-sessions.md#the-adapter)). Such a
+connector has exactly six ops, `<connector>.profile.get` and `<connector>.session.` with `start`, `list`, `get`, `end` and
+`address`, and no raw, GraphQL or MCP tier and no events. Only the gateway itself calls them. Changing the mark needs a new
+major.
+
 The connector's Go code (gateway side) adds `Normalize`, which turns a batch's pages into events, and `Canonicalize`
 for the arguments. `Canonicalize` can't call the service (the gateway holds no credential): it sorts and normalises,
 and a watch kind's arguments are ids, which its argument schema documents. The manifest lint (`manifest.Lint`)
@@ -572,6 +577,41 @@ time as in RFC 3339, `provider` a short plain name and `url` an https address of
 
 **Not built yet:** no connector has such a rule. Watches and kept content don't know the use of those who asked for them, so their
 reads count as an agent's and end once a rule holds; a watch then says `provider_rule`. `abilities` and the pages don't show beforehand what a rule takes away.
+
+## A daily limit
+
+A service may allow only a number of calls a day on its MCP server, and count some tools more than once. The server's entry in the
+manifest then says so:
+
+```yaml
+mcp:
+  - id: mail
+    url: https://mcp.example.com/mail
+    daily:
+      calls: 5000
+      time_zone: America/Los_Angeles     # whose midnight ends the day
+      weights: { search_threads: 10 }    # tools that count more than once
+      url: https://example.com/limits    # where the service says so
+```
+
+- **kelso counts what it sends** to such a server: every call of a tool, by an operation or as such, with its weight, by
+  connection, day and [consumer](40-oauth-app-use.md#the-consumer). The day is that on which the gateway hands the call to the
+  broker, so a call around midnight can count for the day before its request. The broker says how often it sent the tool's own
+  request (`calls_sent`): a failed call counts, one whose answer was lost or too long too, and one repeated after a renewed
+  sign-in counts twice. What was refused before that request doesn't count, and neither do the session's other requests or the
+  list of tools. Counts are kept for 35 days.
+- **It is an estimate and is called that.** The service may count differently, and other software may use the same app there. A
+  count is written after the call, which doesn't wait for it; one that can't be written in time is lost and logged. What still
+  waits when the gateway stops is written for two more seconds, and the rest is lost without a word. So a day without a count
+  isn't shown as zero, but as one for which kelso has counted no calls.
+- **The connection's health shows it** ([22](22-user-interfaces.md)): this connection's calls and for whom they were, and the
+  sum over all of the workspace's connections to the service, since they often use one app. Of the other connections only the
+  sum is shown; with few connections it tells how much the others used. From 80 percent of the sum on, the health has the
+  warning `daily_limit_near`.
+- **kelso refuses nothing because of its own count.** The service decides, and its refusal is shown as any other.
+
+Lint: `mcp_daily`. **Not built yet:** no connector has such a limit, and whoever runs a gateway with several workspaces on one app
+can't see their sum.
 
 ## Catalog conventions
 

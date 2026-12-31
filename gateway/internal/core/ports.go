@@ -1249,6 +1249,9 @@ type OpRuntime interface {
 
 // RunRequest is one execution of an op.
 type RunRequest struct {
+	// Until, if set, is when the run's requests are over: no grant is signed after it or lasts longer. A machine that was
+	// suspended in between then sends nothing when it wakes.
+	Until      time.Time
 	Call       CallID
 	Descriptor Descriptor
 	Decision   Decision

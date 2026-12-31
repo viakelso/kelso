@@ -240,9 +240,15 @@ UPDATE browser_runs SET external_id = sqlc.narg(external_id), state = @state, ho
 WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: BrowserRunGone :execrows
--- Somebody's word that a browser is gone, which counts only in a workspace that is being deleted.
-UPDATE browser_runs r SET gone_by = @gone_by::text WHERE r.workspace_id = @workspace_id AND r.id = @id
+-- Somebody's word that a browser is gone, which counts only in a workspace that is being deleted. The first word stands.
+UPDATE browser_runs r SET gone_by = coalesce(r.gone_by, @gone_by::text) WHERE r.workspace_id = @workspace_id AND r.id = @id
   AND EXISTS (SELECT 1 FROM workspace_fences f WHERE f.workspace_id = r.workspace_id AND f.state = 'closed');
+
+-- name: BrowserRunNeverCame :execrows
+-- A person's word that nothing came of a start that they freed the profile from. Only where the provider guarantees nothing:
+-- elsewhere it is over by itself, and until then a removed connection still needs its credential for it.
+UPDATE browser_runs SET gone_by = @gone_by::text WHERE workspace_id = @workspace_id AND id = @id
+  AND state = 'freed' AND freed_by IS NOT NULL AND over_at IS NULL AND gone_by IS NULL;
 
 -- name: BrowserRunsClaim :many
 -- Takes what is due, for as long as this gateway may work on it. If it stops, the next one takes it after that.
@@ -294,6 +300,14 @@ SELECT browsers_unknown FROM connections WHERE workspace_id = @workspace_id AND 
 
 -- name: BrowsersUnknownSet :execrows
 UPDATE connections SET browsers_unknown = @n WHERE workspace_id = @workspace_id AND id = @id AND browsers_unknown = @was;
+
+-- name: BrowserRunsLeft :many
+-- What keeps the workspace from being sealed (kelso_seal_browsers), with the names that a person knows.
+SELECT r.id, r.state, r.sent_at, c.label AS provider, coalesce(p.label, '')::text AS profile, coalesce(r.external_id, '')::text AS browser
+FROM browser_runs r JOIN connections c ON c.workspace_id = r.workspace_id AND c.id = r.provider_id
+LEFT JOIN connections p ON p.workspace_id = r.workspace_id AND p.id = r.connection_id
+WHERE r.workspace_id = @workspace_id
+  AND kelso_browser_open(r.state, r.freed_by, r.gone_by, r.over_at, @now::timestamptz) ORDER BY r.sent_at, r.id;
 
 -- name: BrowsersHoldStop :one
 -- KeptHoldsStop for browsers alone.

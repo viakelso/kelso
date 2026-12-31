@@ -235,6 +235,14 @@ func (n *Neko) Viewers() []string {
 	return names
 }
 
+// Connected reports whether Neko has a WebSocket of the account: it takes one in only after its handshake, which the
+// client sees as done already.
+func (n *Neko) Connected(name string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.sockets[name] != nil
+}
+
 // Host is the viewer that has control, "" for none.
 func (n *Neko) Host() string {
 	n.mu.Lock()

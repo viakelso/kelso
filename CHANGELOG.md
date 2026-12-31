@@ -56,6 +56,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - A connector's manifest can carry a rule of the service's provider that lets AI agents in only by its MCP server from a date on
   (`provider_rules`); no connector uses that yet. A call that has no way left ends as `provider_rule` (403), before anyone is
   asked to approve it. The log entry of each call says for what `use` it was, and by which `way` it went.
+- Where a service allows only a number of calls a day on its MCP server, the health of a connection says about how much of it is
+  used today, by whom, and warns from 80 percent on (Health, `kelso connections status`). No connector has such a limit yet.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.

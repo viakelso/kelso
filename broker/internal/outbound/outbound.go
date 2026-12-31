@@ -313,7 +313,7 @@ func (o *Outbound) do(ctx context.Context, c verify.Call, rt http.RoundTripper) 
 				resp, err = o.send(ctx, c, t, cred, rt)
 				err = afterRequest(err)
 				if resp != nil {
-					resp.Injected = append(resp.Injected, injected...)
+					resp.Injected, resp.Repeated = append(resp.Injected, injected...), true
 				}
 			} else if rerr == nil {
 				next.Secret.Clear()

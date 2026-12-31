@@ -257,6 +257,21 @@ function Facts({ r, t, lang }: { r: Report; t: HealthText; lang: Lang }) {
           <dd>{t.limitedUntil(when(r.calls.rate_limited_until))}</dd>
         </div>
       ) : null}
+      {(r.usage ?? []).map((u) => (
+        <div key={u.server} className="sm:col-span-2" data-testid="health-usage">
+          <dt>{f.dailyLimit(u.server)}</dt>
+          <dd>
+            {t.usage.estimate(u.used, u.used_by_all, u.limit)}
+            <span className="text-muted-foreground">
+              {t.usage.resets(rel(u.resets_at))}
+              {u.callers.length ? ` · ${u.callers.map((c) => t.usage.caller(c.consumer, c.used)).join(", ")}` : ""}
+            </span>
+            <span className="block text-xs text-muted-foreground">
+              {t.usage.note} {t.usage.source} <PlainText text={u.source} max={200} />
+            </span>
+          </dd>
+        </div>
+      ))}
       {hasWatches(r) ? (
         <div className="sm:col-span-2" data-testid="health-watches">
           <dt>{f.watches}</dt>

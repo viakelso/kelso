@@ -41,9 +41,22 @@ type pretend struct {
 	saving   bool          // what has ended isn't saved yet
 	hangs    chan struct{} // while it is open, every start waits
 	inside   chan struct{} // gets one for each start that waits
+	before   func()        // called before a request for a session is signed
 }
 
-func (f *pretend) Account(_ context.Context, _ core.WorkspaceID, _ core.ConnectionID, profile string) (string, error) {
+// sign asks what the gateway's signer asks.
+func (f *pretend) sign(ctx context.Context) error {
+	if f.before != nil {
+		f.before()
+	}
+	j := core.JudgeFrom(ctx)
+	if j == nil {
+		return errors.New("nobody says whether the session may still have its browser")
+	}
+	return j.May(ctx)
+}
+
+func (f *pretend) Account(_ context.Context, _ core.WorkspaceID, _ core.ConnectionID, _ core.PrincipalID, profile string) (string, error) {
 	if f.asks != nil {
 		f.asks()
 	}
@@ -54,6 +67,9 @@ func (f *pretend) Account(_ context.Context, _ core.WorkspaceID, _ core.Connecti
 }
 
 func (f *pretend) Start(ctx context.Context, r Run, s Start) (Browser, error) {
+	if err := f.sign(ctx); err != nil {
+		return Browser{}, ErrNotSent
+	}
 	if hangs := f.hangs; hangs != nil {
 		f.inside <- struct{}{}
 		select {
@@ -109,7 +125,10 @@ func (f *pretend) Status(_ context.Context, r Run) (Status, error) {
 	return StatusSaved, nil
 }
 
-func (f *pretend) Address(_ context.Context, r Run) (string, error) {
+func (f *pretend) Address(ctx context.Context, r Run) (string, error) {
+	if err := f.sign(ctx); err != nil {
+		return "", err
+	}
 	return "wss://browser.example/" + r.External + "?key=" + f.secret, nil
 }
 

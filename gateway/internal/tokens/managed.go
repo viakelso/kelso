@@ -112,7 +112,7 @@ func (s *Service) Lives(ctx context.Context, p core.Principal) error {
 // asks.
 //
 // A renewal of an item kelso keeps (core.IsRenewal) goes on while the workspace rests (core.Standing.CheckRenewal), whoever
-// asked for the item. The ending of one (core.IsEnding) goes on while the workspace is being deleted (core.Standing.CheckEnding).
+// asked for the item. The ending of one (core.IsEnding) goes on once the workspace's deletion is final (core.Standing.CheckEnding).
 func (s *Service) MaySign(ctx context.Context, p core.Principal) error {
 	st := s.standing(ctx, p.Workspace)
 	renewal := core.IsRenewal(ctx)

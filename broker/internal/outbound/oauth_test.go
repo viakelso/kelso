@@ -578,6 +578,24 @@ func TestRefreshAfter401(t *testing.T) {
 	}
 }
 
+// Only the answer to a call's second request says so: whoever counts requests has one more there.
+func TestTheRepeatedRequestIsTold(t *testing.T) {
+	w := newWorld(t)
+	con := w.connection("github", false)
+	w.app(con, fakes.GitHubClient)
+	w.connectOAuth(con)
+	_, tk := stored(t, w, con)
+	w.env.Tokens.Revoke(string(tk.Access))
+	rec, _, _ := w.state.Record(con)
+	m, _ := w.state.Manifests().Get("github", 1)
+	for i, want := range []bool{true, false} {
+		resp, err := w.out.Do(w.ctx, callFor(rec, m, issueGet()))
+		if err != nil || resp.Status != http.StatusOK || resp.Repeated != want {
+			t.Fatalf("call %d: %+v, %v", i+1, resp, err)
+		}
+	}
+}
+
 // ownSignIn renews into an MCP server's own sign-in, which a plain request must not carry.
 type ownSignIn struct{ outbound.Refresher }
 

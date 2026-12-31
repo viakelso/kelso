@@ -351,6 +351,7 @@ type CeilingFacts struct {
 	Files        string   // "deny" | "read" | "allow"
 	MaxFileBytes *uint64  // nil: the manifest's limit
 	Ops          []string // op ids, "prefix.*" patterns or "*"
+	Roots        []string // the only people it works for; empty: everybody
 }
 
 // BrokerRef is the broker group of a connection.
@@ -609,6 +610,8 @@ type OpDef struct {
 	Unkeep      string   `json:"-"`
 	UnkeepField string   `json:"-"`
 	UnkeepMatch []string `json:"-"`
+	// Browser is what the op does for the gateway at a browser provider (pkg/manifest browsers.go). Nobody else can call it.
+	Browser string `json:"-"`
 	// Labels are the op's label and description for people per locale, from the connector's message catalogs
 	// (09 Labels for people); nil when the gateway has none. Label picks one.
 	Labels map[string]manifest.OpMessage `json:"-"`
