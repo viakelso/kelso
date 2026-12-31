@@ -396,9 +396,10 @@ the rate. A call that comes just after one waits until the bucket has its next r
 
 **Who waits** is known for each call and each source. A refused call counts until it is served, or until 5 seconds after
 the wait it was told. A call that joins others counts no longer than they do until it asks again, so calls that give up
-one after another don't add up. A poll that the connection's limit refused counts from 5 seconds before the scheduler
-tries it again until it is served, or until 5 seconds after that time. Until then background requests may run, so the
-waits of many watches don't add up either.
+one after another don't add up. A poll that the connection's limit refused counts from shortly before the scheduler
+tries it again until it is served, or until 5 seconds after that time. Shortly before is as long as the connection's
+last background request took, at least 5 seconds, so such a request has usually ended when the poll comes. Until then
+background requests may run, so the waits of many watches don't add up either.
 
 **Mark new operations only.** A broker that doesn't know the mark treats the operation as an ordinary call.
 

@@ -225,6 +225,46 @@ func TestBackgroundComesAfterEveryWaitingCall(t *testing.T) {
 	}
 }
 
+// A refused poll keeps the only slot free for as long before its time as the last background request took. One that its
+// rate group refused never ran and doesn't count.
+func TestBackgroundEndsBeforeAWaitingPollIsDue(t *testing.T) {
+	clock := testkit.NewClock(t0)
+	l, r := ceiling.NewLimiter(clock.Now, 32), brokerlocal.Rate{RPS: 10, Burst: 20, Concurrency: 1}
+	back := func() (release, refund func()) {
+		t.Helper()
+		release, refund, err := l.AcquireBackground("a", r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return release, refund
+	}
+	release, _ := back()
+	clock.Advance(20 * time.Second)
+	if _, err := l.AcquirePoll("a", "src", r); err == nil {
+		t.Fatal("two requests at once")
+	}
+	l.PollDue("a", "src", clock.Now().Add(time.Minute))
+	release()
+	release, refund := back()
+	refund()
+	release()
+	clock.Advance(39 * time.Second)
+	release, refund = back() // 21 s before the poll
+	refund()
+	release()
+	clock.Advance(time.Second)
+	if _, _, err := l.AcquireBackground("a", r); ceiling.RetryAfter(err) != 20*time.Second {
+		t.Fatalf("20 s before the poll: %v, wait %v", err, ceiling.RetryAfter(err))
+	}
+	clock.Advance(20 * time.Second)
+	release, err := l.AcquirePoll("a", "src", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	back()
+}
+
 // Calls that overlap every few seconds leave background work the time between them: a call refused several times waits once,
 // and calls that give up one after another don't keep it out for good.
 func TestBackgroundRunsBetweenOverlappingCalls(t *testing.T) {

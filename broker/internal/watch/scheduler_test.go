@@ -812,54 +812,72 @@ func TestBackgroundReadsLeaveTheOnlySlotToPolls(t *testing.T) {
 	}
 }
 
+// besideWatches runs watches of 30 to 300 s for a time on a connection with one request at a time, beside a call of a second
+// in every callEach seconds (0: none) and a long read whose requests take a time each, one after another (0: no read). It
+// returns the requests of the read, its longest wait for one, and the polls.
+func besideWatches(t *testing.T, watches, callEach int, took, d time.Duration) (reads int, longest time.Duration, polls int) {
+	t.Helper()
+	h := newHarness(t, withLimiter, func(h *harness) { h.slots = 1 })
+	for i := range watches {
+		rec := h.messageSource(h.conA, fmt.Sprintf("c%d", i))
+		rec.Cadence, rec.CapS = brokerlocal.Cadence{MinS: 30, MaxS: 300}, 300
+		expectApplied(t, h.source(rec))
+	}
+	rate := brokerlocal.Rate{RPS: 10, Burst: 20, Concurrency: 1} // conA's ceiling
+	var release func()
+	var ends time.Time
+	calling, last := "", h.clk.Now()
+	for s := range int(d / time.Second) {
+		h.advance(time.Second, time.Second)
+		now := h.clk.Now()
+		if release != nil && !now.Before(ends) {
+			release()
+			release = nil
+		}
+		if callEach > 0 && s%callEach == 0 {
+			calling = fmt.Sprint("call", s)
+		}
+		if calling != "" {
+			if rel, _, err := h.lim.AcquireWithin(h.conA, rate, calling, 0); err == nil {
+				release, ends, calling = rel, now.Add(time.Second), ""
+			}
+		}
+		if took == 0 {
+			continue
+		}
+		if rel, _, err := h.lim.AcquireBackground(h.conA, rate); err == nil {
+			release, ends, last = rel, now.Add(took), now.Add(took)
+			reads++
+		}
+		longest = max(longest, now.Sub(last))
+	}
+	return reads, longest, len(h.svc.requests())
+}
+
 // On a connection with one request at a time, the refused polls of many watches don't add up: a long read beside them and
-// some calls runs in the time that nobody uses, and the polls come as often as they do without it.
-func TestBackgroundReadsRunBesideManyWatches(t *testing.T) {
-	const minutes = 20
-	run := func(t *testing.T, reader bool) (reads, polls int, longest time.Duration) {
-		h := newHarness(t, withLimiter, func(h *harness) { h.slots = 1 })
-		for i := range 20 {
-			rec := h.messageSource(h.conA, fmt.Sprintf("c%d", i))
-			rec.Cadence, rec.CapS = brokerlocal.Cadence{MinS: 30, MaxS: 300}, 300
-			expectApplied(t, h.source(rec))
-		}
-		rate := brokerlocal.Rate{RPS: 10, Burst: 20, Concurrency: 1} // conA's ceiling
-		var release func()
-		calling, last := "", h.clk.Now()
-		for s := range minutes * 60 {
-			h.advance(time.Second, time.Second)
-			if release != nil { // every request takes a second
-				release()
-				release = nil
+// some calls runs in the time that nobody uses. And they find the slot free when they are due again, also when the read's
+// requests take long, so they come about as often as without it.
+func TestBackgroundReadsRunBesideWatches(t *testing.T) {
+	const d = 20 * time.Minute
+	_, _, alone := besideWatches(t, 20, 5, 0, d)
+	for _, c := range []struct {
+		took    time.Duration
+		reads   int           // at least
+		longest time.Duration // at most
+	}{
+		{time.Second, 300, time.Minute},
+		{10 * time.Second, 50, time.Minute},
+		{30 * time.Second, 20, 2 * time.Minute},
+	} {
+		t.Run(c.took.String(), func(t *testing.T) {
+			reads, longest, polls := besideWatches(t, 20, 5, c.took, d)
+			if reads < c.reads || longest > c.longest {
+				t.Errorf("%d reads, want %d; the longest wait %v", reads, c.reads, longest)
 			}
-			if s%5 == 0 {
-				calling = fmt.Sprint("call", s)
+			if polls < alone*9/10 {
+				t.Errorf("%d polls beside the read, %d without it", polls, alone)
 			}
-			if calling != "" {
-				if rel, _, err := h.lim.AcquireWithin(h.conA, rate, calling, 0); err == nil {
-					release, calling = rel, ""
-				}
-			}
-			if !reader {
-				continue
-			}
-			if rel, _, err := h.lim.AcquireBackground(h.conA, rate); err == nil {
-				release = rel
-				reads++
-				last = h.clk.Now()
-			}
-			longest = max(longest, h.clk.Now().Sub(last))
-		}
-		return reads, len(h.svc.requests()), longest
-	}
-	reads, polls, longest := run(t, true)
-	_, alone, _ := run(t, false)
-	t.Logf("%d reads, the longest wait %v; %d polls, %d without the reader", reads, longest, polls, alone)
-	if reads < minutes*60/4 || longest > 2*time.Minute {
-		t.Errorf("%d reads in %d s with calls in a fifth of them, the longest wait %v", reads, minutes*60, longest)
-	}
-	if polls < alone*3/4 {
-		t.Errorf("%d polls beside the reader, %d without it", polls, alone)
+		})
 	}
 }
 
