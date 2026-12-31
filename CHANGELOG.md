@@ -395,7 +395,7 @@ This will be the first public release. **There is no upgrade path from an instal
   [16 Operations](docs/design/16-operations.md#after-a-long-pause).
 - Install with Docker Compose or as binaries with systemd; limits, retention, request and response sizes are settings.
 - An account that belongs to no workspace any more and that nobody can sign in to is removed after 30 days in which the gateway
-  ran. `kelso-gateway admin unreachable-accounts` lists which, and when. A member's account always stays, also when the workspace's
+  ran. `kelso-gateway admin unreachable-accounts` lists the candidates, and the earliest time for each. A member's account always stays, also when the workspace's
   sign-in provider is down or was removed.
 - A Postgres on another host must present a verified certificate (`sslmode=verify-full`), unless
   `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS=true` says the network is private.

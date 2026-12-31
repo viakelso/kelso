@@ -81,32 +81,6 @@ func (q *Queries) TeamAccountMembers(ctx context.Context, workspaceID string) ([
 	return items, nil
 }
 
-const teamAccountsHere = `-- name: TeamAccountsHere :many
-SELECT DISTINCT account_id::text FROM users
-WHERE workspace_id = $1 AND account_id = ANY($2::text[]) AND status <> 'left'
-`
-
-// Those of the accounts that belong to the workspace, a disabled member too.
-func (q *Queries) TeamAccountsHere(ctx context.Context, workspaceID string, accountIds []string) ([]string, error) {
-	rows, err := q.db.Query(ctx, teamAccountsHere, workspaceID, accountIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var account_id string
-		if err := rows.Scan(&account_id); err != nil {
-			return nil, err
-		}
-		items = append(items, account_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const teamCountActiveOwners = `-- name: TeamCountActiveOwners :one
 SELECT count(DISTINCT u.id) FROM role_bindings b
 JOIN roles r ON r.workspace_id = b.workspace_id AND r.id = b.role_id
@@ -525,6 +499,39 @@ func (q *Queries) TeamLockUser(ctx context.Context, workspaceID string, iD strin
 			&i.LeftAt,
 			&i.AccountID,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const teamMembershipEnds = `-- name: TeamMembershipEnds :many
+SELECT account_id::text AS account_id, bool_or(status <> 'left' OR left_at IS NULL)::bool AS still,
+  coalesce(max(left_at), max(created_at))::timestamptz AS ended_at
+FROM users WHERE workspace_id = $1 AND account_id = ANY($2::text[]) GROUP BY account_id
+`
+
+type TeamMembershipEndsRow struct {
+	AccountID string
+	Still     bool
+	EndedAt   time.Time
+}
+
+// When the last membership of each of the accounts here ended. still: one hasn't (a disabled member's), or its end isn't known.
+func (q *Queries) TeamMembershipEnds(ctx context.Context, workspaceID string, accountIds []string) ([]TeamMembershipEndsRow, error) {
+	rows, err := q.db.Query(ctx, teamMembershipEnds, workspaceID, accountIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TeamMembershipEndsRow{}
+	for rows.Next() {
+		var i TeamMembershipEndsRow
+		if err := rows.Scan(&i.AccountID, &i.Still, &i.EndedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

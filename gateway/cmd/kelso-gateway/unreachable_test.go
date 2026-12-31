@@ -29,14 +29,14 @@ func TestAccountsNobodyCanReach(t *testing.T) {
 	}
 	acc := fix.Account("a")
 	round(other)
-	if out := cli(t, "admin", "unreachable-accounts"); !strings.Contains(out, "No account is going to be removed") {
+	if out := cli(t, "admin", "unreachable-accounts"); !strings.Contains(out, "None.") {
 		t.Errorf("before the first round of the home workspace:\n%s", out)
 	}
 	round(home)
 	fix.Exec(`UPDATE ` + fix.Ident("unreachable_accounts") + ` SET waited = '20 days'`)
 	out := cli(t, "admin", "unreachable-accounts")
 	day := time.Now().UTC().Add(10 * 24 * time.Hour)
-	if !strings.Contains(out, "1 to be removed") || !strings.Contains(out, acc+"  not before "+day.Format("2006-01-02")) {
+	if !strings.Contains(out, "1 candidates") || !strings.Contains(out, acc+"  not before "+day.Format("2006-01-02")) {
 		t.Errorf("listed:\n%s\nwant %s on %s", out, acc, day.Format("2006-01-02"))
 	}
 	if out := cli(t, "admin", "unreachable-accounts", "--json"); !strings.Contains(out, `"removed_not_before"`) || !strings.Contains(out, acc) {
@@ -64,7 +64,7 @@ func TestPrintUnreachable(t *testing.T) {
 	var out bytes.Buffer
 	at := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 	if err := printUnreachable(&out, []waitingAccount{{Unreachable: store.Unreachable{Account: "acc_a", Since: at}, NotBefore: at.AddDate(0, 0, 30)}}, 3); err != nil ||
-		!strings.Contains(out.String(), "3 to be removed, the first not before 2027-01-13") || !strings.Contains(out.String(), "… and 2 more") {
+		!strings.Contains(out.String(), "3 candidates, the first removed not before 2027-01-13") || !strings.Contains(out.String(), "… and 2 more") {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 }

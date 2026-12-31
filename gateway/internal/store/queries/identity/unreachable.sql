@@ -3,12 +3,14 @@
 
 -- name: ForgetReachable :execrows
 -- Also when what kept the account came and went between two rounds: then the time starts again.
+-- now(): a clock that was ahead can have left a since that is still to come.
 DELETE FROM unreachable_accounts u
-WHERE EXISTS (SELECT 1 FROM account_keepers k WHERE k.account_id = u.account_id AND k.ends_at > u.since);
+WHERE EXISTS (SELECT 1 FROM account_keepers k WHERE k.account_id = u.account_id AND (k.ends_at > u.since OR k.ends_at > now()));
 
 -- name: CountUnreachable :exec
--- A longer gap than max_gap_secs is time in which no gateway ran, or a clock that was set, and doesn't count.
-UPDATE unreachable_accounts SET seen_at = now(),
+-- A longer gap than max_gap_secs is time in which no gateway ran, or a clock that was set, and doesn't count. seen_at never goes
+-- back, though a round that began earlier can come here later, and a clock can be set back: the time up to it was counted.
+UPDATE unreachable_accounts SET seen_at = greatest(seen_at, now()),
   waited = waited + CASE WHEN now() - seen_at BETWEEN '0' AND make_interval(secs => @max_gap_secs::float8) THEN now() - seen_at ELSE '0' END;
 
 -- name: FindUnreachable :execrows
@@ -25,7 +27,17 @@ WHERE waited >= make_interval(secs => @wait_secs::float8) ORDER BY account_id LI
 -- Asked with the account locked (LockAccount), which nothing can be added to then.
 SELECT EXISTS (SELECT 1 FROM unreachable_accounts u
   WHERE u.account_id = @account_id AND u.waited >= make_interval(secs => @wait_secs::float8)
-    AND NOT EXISTS (SELECT 1 FROM account_keepers k WHERE k.account_id = u.account_id AND k.ends_at > u.since));
+    AND NOT EXISTS (SELECT 1 FROM account_keepers k WHERE k.account_id = u.account_id AND (k.ends_at > u.since OR k.ends_at > now())));
+
+-- name: RestartUnreachable :exec
+-- The account was a member until ended_at, so its time starts there. What it waited before is taken off as if a gateway had run
+-- for all of it, so that what is left is never too much.
+UPDATE unreachable_accounts u SET since = e.at, waited = greatest('0', u.waited - (e.at - u.since))
+FROM (SELECT @ended_at::timestamptz AS at) e
+WHERE u.account_id = @account_id AND u.since < e.at;
+
+-- name: UnreachablePage :many
+SELECT account_id FROM unreachable_accounts WHERE account_id > @after ORDER BY account_id LIMIT @most;
 
 -- name: ForgetUnreachable :exec
 DELETE FROM unreachable_accounts WHERE account_id = @account_id;

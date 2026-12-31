@@ -1,6 +1,7 @@
 package accounts_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -65,6 +66,7 @@ func (w *world) pass(d, ran time.Duration) {
 	w.t.Helper()
 	w.Exec(`UPDATE `+w.Ident("unreachable_accounts")+` SET since = since - $1::interval, seen_at = seen_at - $1::interval + $2::interval,
 		waited = waited + $2::interval`, d.String(), ran.String())
+	w.Exec(`UPDATE users SET left_at = left_at - $1::interval`, d.String())
 }
 
 func (w *world) waited(acc string) time.Duration {
@@ -80,6 +82,12 @@ func (w *world) counts(acc string) bool {
 func (w *world) there(acc string) bool {
 	w.t.Helper()
 	return w.Count(`SELECT count(*) FROM `+w.Ident("accounts")+` WHERE id = $1`, acc) == 1
+}
+
+// leave ends the workspace's side of a membership, as a leave does whose other side has no row to end.
+func (w *world) leave(wsp, user, at string) {
+	w.t.Helper()
+	w.Exec(`UPDATE users SET status = 'left', left_at = `+at+` WHERE workspace_id = $1 AND id = $2`, wsp, user)
 }
 
 // passkey gives the account one; idp is the workspace whose provider vouched for it, or "".
@@ -135,8 +143,8 @@ func TestOnlyAnAccountNobodyCanReachGoes(t *testing.T) {
 	})
 	add(gone, "nothing", func(string) {})
 	add(gone, "all of it ended", func(acc string) {
-		w.Leave(other, w.Member(other, acc, "c", store.RoleMember))
-		w.Exec(`UPDATE `+w.Ident("memberships")+` SET ended_at = `+long+` WHERE account_id = $1`, acc)
+		w.leave(other, w.Member(other, acc, "c", store.RoleMember), long)
+		w.Exec(`UPDATE `+w.Ident("memberships")+` SET status = 'ended', ended_at = `+long+` WHERE account_id = $1`, acc)
 		w.passkey(acc, "", long)
 		w.passkey(acc, other, long)
 		w.session(acc, long, soon, soon)
@@ -200,6 +208,18 @@ func TestAWayInStartsTheTimeAgain(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a session while the clock had been ahead", func(t *testing.T) {
+		w := newWorld(t)
+		acc := w.Account("a")
+		w.round()
+		w.pass(-10*24*time.Hour, 0)
+		w.session(acc, "NULL", soon, soon) // it ends before the time that the clock showed
+		w.Exec(`UPDATE ` + w.Ident("unreachable_accounts") + ` SET waited = '30 days'`)
+		w.round()
+		if !w.there(acc) || w.counts(acc) {
+			t.Fatal("an account with a live session was removed, or still counts")
+		}
+	})
 	t.Run("still there", func(t *testing.T) {
 		w := newWorld(t)
 		acc := w.Account("a")
@@ -232,8 +252,67 @@ func TestTimeInWhichKelsoWasOffDoesNotCount(t *testing.T) {
 			t.Errorf("%s: waited %v, want still %v", name, got, first)
 		}
 	}
+	// What a clock that was ahead has covered counts no second time once the clock is right again.
+	w.Exec(`UPDATE ` + w.Ident("unreachable_accounts") + ` SET seen_at = now() + interval '20 minutes'`)
+	w.round()
+	w.pass(accounts.Every, 0)
+	w.round()
+	if got := w.waited(acc) - first; got < 9*time.Minute || got > 11*time.Minute {
+		t.Errorf("30 minutes, of which 20 were counted before, added %v", got)
+	}
 	if !w.there(acc) {
 		t.Fatal("removed")
+	}
+}
+
+// Time as a member never counts, also when the index lacks the membership, so that the time began while it lasted.
+func TestTimeAsAMemberDoesNotCount(t *testing.T) {
+	const day = 24 * time.Hour
+	for _, c := range []struct {
+		name string
+		ends []time.Duration // by workspace, when after the beginning the membership there ended
+	}{
+		{"one", []time.Duration{29 * day}},
+		{"the first asked ended later", []time.Duration{29 * day, 5 * day}},
+		{"the last asked ended later", []time.Duration{5 * day, 29 * day}},
+		{"another had ended before", []time.Duration{-day, 29 * day}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorld(t)
+			acc := w.Account("a")
+			type member struct{ wsp, user string }
+			var in []member
+			for n := range c.ends {
+				in = append(in, member{w.workspace(fmt.Sprintf("w%d", n)), ""})
+			}
+			slices.SortFunc(in, func(a, b member) int { return strings.Compare(a.wsp, b.wsp) }) // as they are asked
+			for n := range in {
+				in[n].user = w.WorkspaceOnly(in[n].wsp, acc, "a", store.RoleMember)
+				w.Disable(in[n].wsp, in[n].user) // the repair of the index leaves a disabled member out
+			}
+			w.round()
+			w.pass(30*day, 30*day)
+			for n, end := range c.ends {
+				w.leave(in[n].wsp, in[n].user, fmt.Sprintf("now() - interval '%d hours'", int((30*day-end).Hours())))
+			}
+			w.round()
+			if !w.there(acc) {
+				t.Fatal("removed one day after its last membership ended")
+			}
+			if got := w.waited(acc); got < day-time.Minute || got > day+time.Minute {
+				t.Fatalf("waited %v, want the day since the last membership ended", got)
+			}
+			w.pass(28*day, 28*day)
+			w.round()
+			if !w.there(acc) {
+				t.Fatal("removed after 29 days")
+			}
+			w.pass(day, day)
+			w.round()
+			if w.there(acc) {
+				t.Fatal("still there after 30 days")
+			}
+		})
 	}
 }
 
@@ -242,10 +321,12 @@ func TestTimeInWhichKelsoWasOffDoesNotCount(t *testing.T) {
 func TestAMemberTheIndexLacksStays(t *testing.T) {
 	w := newWorld(t)
 	other := w.workspace("other")
-	active, disabled, left, none := w.Account("a"), w.Account("b"), w.Account("c"), w.Account("d")
+	active, disabled, left, none, unknown := w.Account("a"), w.Account("b"), w.Account("c"), w.Account("d"), w.Account("e")
 	w.WorkspaceOnly(w.home, active, "a", store.RoleMember)
 	w.Disable(other, w.WorkspaceOnly(other, disabled, "b", store.RoleMember))
-	w.Leave(other, w.WorkspaceOnly(other, left, "c", store.RoleMember))
+	w.leave(other, w.WorkspaceOnly(other, left, "c", store.RoleMember), long)
+	w.leave(other, w.WorkspaceOnly(other, unknown, "e", store.RoleMember), "NULL")
+	w.Exec(`UPDATE users SET created_at = now() - interval '1 year'`) // so when they joined doesn't keep them
 	w.round()
 	w.pass(accounts.Wait, accounts.Wait)
 
@@ -259,6 +340,9 @@ func TestAMemberTheIndexLacksStays(t *testing.T) {
 	w.round()
 	if !w.there(active) || !w.there(disabled) {
 		t.Error("a member's account was removed")
+	}
+	if !w.there(unknown) {
+		t.Error("an account was removed though its workspace can't say when the membership ended")
 	}
 	if w.there(left) || w.there(none) {
 		t.Error("an account that no workspace has any more stayed")

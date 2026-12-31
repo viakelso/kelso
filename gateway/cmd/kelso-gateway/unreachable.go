@@ -13,14 +13,14 @@ import (
 
 const unreachableListed = 500
 
-// waitingAccount is an account that nobody can reach, with the earliest time it is removed: a gateway that is off makes it later.
+// waitingAccount is an account that nobody seems to reach, with the earliest time it is removed: a gateway that is off makes it later.
 type waitingAccount struct {
 	store.Unreachable
 	NotBefore time.Time `json:"removed_not_before"`
 }
 
-// `kelso-gateway admin unreachable-accounts` (29 Accounts nobody can reach): how many accounts kelso is going to remove, which,
-// and when.
+// `kelso-gateway admin unreachable-accounts` (29 Accounts nobody can reach): how many accounts may be removed, which, and
+// when. They are candidates: the workspaces are asked only before a removal.
 func cmdUnreachableAccounts(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("admin unreachable-accounts", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -56,12 +56,12 @@ func cmdUnreachableAccounts(ctx context.Context, args []string, stdout, stderr i
 // printUnreachable lists the accounts, the next to go first, and how many more there are.
 func printUnreachable(w io.Writer, list []waitingAccount, total int64) error {
 	p := termout.New(w)
-	p.Section("Accounts nobody can reach")
+	p.Section("Accounts that may be removed")
 	if len(list) == 0 {
-		p.Line("None. No account is going to be removed.")
+		p.Line("None.")
 		return p.Err()
 	}
-	p.Line("%d to be removed, the first not before %s", total, list[0].NotBefore.Format(time.RFC3339))
+	p.Line("%d candidates, the first removed not before %s", total, list[0].NotBefore.Format(time.RFC3339))
 	for _, a := range list {
 		last := "never signed in"
 		if a.LastSignIn != nil {
@@ -72,6 +72,6 @@ func printUnreachable(w io.Writer, list []waitingAccount, total int64) error {
 	if more := total - int64(len(list)); more > 0 {
 		p.Line("… and %d more", more)
 	}
-	p.Note("They belong to no workspace, and have no passkey and no web session left. A member is never among them, whatever becomes of their workspace's sign-in provider (docs/design/29-workspaces-and-teams.md, Accounts nobody can reach).")
+	p.Note("As far as the list of memberships says, they belong to no workspace, and they have no passkey and no web session left. Before one is removed every workspace is asked, and a member stays, whatever becomes of the workspace's sign-in provider (docs/design/29-workspaces-and-teams.md, Accounts nobody can reach).")
 	return p.Err()
 }

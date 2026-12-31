@@ -57,6 +57,7 @@ const HOST_COMMANDS = [
   "kelso-gateway admin managing-apps", // add (its key file is root's), list, show, stop and start one from the host
   "kelso-gateway admin broker-pools", // a token, listed and taken back; a pool that never joined isn't approved
   "kelso-gateway admin audit-outbox", // the runbook's listing: every identity-side entry so far is in its log
+  "kelso-gateway admin unreachable-accounts", // none: the only account is the owner's
   "kelso-gateway admin audit-export", // the log for offline verification, to standard output: entries and checkpoints
   "kelso-gateway admin upstream", // show and test with none set; set refused when discovery fails (nothing stored)
   "kelso-gateway admin confirmations", // show the per_person default; a switch to upstream with no provider is refused
@@ -601,6 +602,8 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       expect((await asRoot("kelso-gateway version")).trim()).toBe(current);
       // The audit outbox runbook's listing (16 Operations): the enrolments and sign-ins so far all reached the log.
       expect((await asRootJSON<{ entries: unknown[] }>("kelso-gateway admin audit-outbox --json")).entries).toEqual([]);
+      // No account is a candidate for removal (29 Accounts nobody can reach): the owner is a member.
+      expect(await asRootJSON<unknown>("kelso-gateway admin unreachable-accounts --json")).toEqual({ accounts: [], total: 0 });
       // The audit export for offline verification (12 Export): JSON lines, the last one a checkpoint once one is signed.
       // Its summary goes to standard error.
       const exported = await asRootResult("kelso-gateway admin audit-export --out -");

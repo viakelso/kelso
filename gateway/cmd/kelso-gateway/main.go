@@ -77,8 +77,8 @@ commands:
   admin broker-pools  the processes that hold the stores of many workspaces: token, list, approve, revoke
   admin access-limits  when an access ends by itself: show the limits, or apply stricter ones that wait (show|apply)
   admin audit-outbox  list the audit entries not yet in their workspace's log (--deliver; --drop ID --yes)
-  admin unreachable-accounts  list the accounts that belong to no workspace and that nobody can sign in to, and when
-                    each will be removed (--json)
+  admin unreachable-accounts  list the accounts that seem to belong to no workspace and that nobody can sign in to,
+                    and when each may be removed (--json)
   admin audit-export  write the audit log up to its latest checkpoint for offline verification (--out FILE|-;
                     --from SEQ): kelso audit verify-approval --export FILE
   keys export       seal the keyring to the recovery key (--to-recovery-key --out FILE)

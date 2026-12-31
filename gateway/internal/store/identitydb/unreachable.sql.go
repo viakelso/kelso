@@ -22,11 +22,12 @@ func (q *Queries) CountAllUnreachable(ctx context.Context) (int64, error) {
 }
 
 const countUnreachable = `-- name: CountUnreachable :exec
-UPDATE unreachable_accounts SET seen_at = now(),
+UPDATE unreachable_accounts SET seen_at = greatest(seen_at, now()),
   waited = waited + CASE WHEN now() - seen_at BETWEEN '0' AND make_interval(secs => $1::float8) THEN now() - seen_at ELSE '0' END
 `
 
-// A longer gap than max_gap_secs is time in which no gateway ran, or a clock that was set, and doesn't count.
+// A longer gap than max_gap_secs is time in which no gateway ran, or a clock that was set, and doesn't count. seen_at never goes
+// back, though a round that began earlier can come here later, and a clock can be set back: the time up to it was counted.
 func (q *Queries) CountUnreachable(ctx context.Context, maxGapSecs float64) error {
 	_, err := q.db.Exec(ctx, countUnreachable, maxGapSecs)
 	return err
@@ -141,12 +142,13 @@ func (q *Queries) FindUnreachable(ctx context.Context) (int64, error) {
 const forgetReachable = `-- name: ForgetReachable :execrows
 
 DELETE FROM unreachable_accounts u
-WHERE EXISTS (SELECT 1 FROM account_keepers k WHERE k.account_id = u.account_id AND k.ends_at > u.since)
+WHERE EXISTS (SELECT 1 FROM account_keepers k WHERE k.account_id = u.account_id AND (k.ends_at > u.since OR k.ends_at > now()))
 `
 
 // Accounts that belong to no workspace and that nobody can sign in to (29 Accounts nobody can reach). Run only through
 // Identity.WithIdentity. All times are the database's, so that gateways whose clocks differ count one time.
 // Also when what kept the account came and went between two rounds: then the time starts again.
+// now(): a clock that was ahead can have left a since that is still to come.
 func (q *Queries) ForgetReachable(ctx context.Context) (int64, error) {
 	result, err := q.db.Exec(ctx, forgetReachable)
 	if err != nil {
@@ -202,10 +204,23 @@ func (q *Queries) ListUnreachable(ctx context.Context, most int32) ([]ListUnreac
 	return items, nil
 }
 
+const restartUnreachable = `-- name: RestartUnreachable :exec
+UPDATE unreachable_accounts u SET since = e.at, waited = greatest('0', u.waited - (e.at - u.since))
+FROM (SELECT $2::timestamptz AS at) e
+WHERE u.account_id = $1 AND u.since < e.at
+`
+
+// The account was a member until ended_at, so its time starts there. What it waited before is taken off as if a gateway had run
+// for all of it, so that what is left is never too much.
+func (q *Queries) RestartUnreachable(ctx context.Context, accountID string, endedAt time.Time) error {
+	_, err := q.db.Exec(ctx, restartUnreachable, accountID, endedAt)
+	return err
+}
+
 const stillUnreachable = `-- name: StillUnreachable :one
 SELECT EXISTS (SELECT 1 FROM unreachable_accounts u
   WHERE u.account_id = $1 AND u.waited >= make_interval(secs => $2::float8)
-    AND NOT EXISTS (SELECT 1 FROM account_keepers k WHERE k.account_id = u.account_id AND k.ends_at > u.since))
+    AND NOT EXISTS (SELECT 1 FROM account_keepers k WHERE k.account_id = u.account_id AND (k.ends_at > u.since OR k.ends_at > now())))
 `
 
 // Asked with the account locked (LockAccount), which nothing can be added to then.
@@ -214,4 +229,28 @@ func (q *Queries) StillUnreachable(ctx context.Context, accountID string, waitSe
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const unreachablePage = `-- name: UnreachablePage :many
+SELECT account_id FROM unreachable_accounts WHERE account_id > $1 ORDER BY account_id LIMIT $2
+`
+
+func (q *Queries) UnreachablePage(ctx context.Context, after string, most int32) ([]string, error) {
+	rows, err := q.db.Query(ctx, unreachablePage, after, most)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var account_id string
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

@@ -663,7 +663,7 @@ of keys, the index of memberships, and the removal of whatever has ended.
   back, the message names the oldest one and the gateway that runs it. A call whose gateway is gone is ended by another one;
   one that hangs in a gateway that lives on ends when that gateway is restarted.
 - **Accounts nobody can reach** are removed by a job of the home workspace after 30 days in which a gateway ran
-  ([29](29-workspaces-and-teams.md#accounts-nobody-can-reach)). `kelso-gateway admin unreachable-accounts` shows which, and when.
+  ([29](29-workspaces-and-teams.md#accounts-nobody-can-reach)). `kelso-gateway admin unreachable-accounts` lists the candidates, and the earliest time for each.
 - **A workspace that may not be used** is still tidied up, but nothing is renewed, resumed or sent for it
   ([37](37-managed-workspaces.md#background-work-while-suspended)).
 

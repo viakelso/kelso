@@ -59,24 +59,19 @@ func (r *Remover) Round(ctx context.Context) (time.Duration, error) {
 		return 0, fmt.Errorf("accounts nobody can reach: %w", err)
 	}
 	if found > 0 {
-		r.cfg.Log.WarnContext(ctx, "accounts nobody can reach will be removed", "count", found, "after", Wait.String(),
+		r.cfg.Log.WarnContext(ctx, "accounts that nobody seems to reach will be removed if that stays so", "count", found, "after", Wait.String(),
 			"list", "kelso-gateway admin unreachable-accounts")
 	}
 	due, err := r.cfg.Identity.DueUnreachable(ctx, Wait, batch)
 	if err != nil || len(due) == 0 {
 		return Every, err
 	}
-	held, err := r.members(ctx, due)
-	if err != nil {
+	// Before the transaction that removes an account, since none spans both sides. Somebody who joined a workspace in between needed
+	// a way in, and with one the account would not have waited.
+	if err := r.settle(ctx, due); err != nil {
 		return 0, fmt.Errorf("accounts nobody can reach: nothing removed, a workspace couldn't be asked: %w", err)
 	}
 	for _, acc := range due {
-		if slices.Contains(held, acc) {
-			if err := r.cfg.Identity.ForgetUnreachable(ctx, acc); err != nil {
-				return 0, err
-			}
-			continue
-		}
 		raw, err := json.Marshal(core.AuditEntry{Workspace: r.cfg.Home, Time: time.Now().UTC(), Kind: core.AuditAdmin, Event: EventRemoved,
 			Fields: map[string]any{"account": acc}})
 		if err != nil {
@@ -93,21 +88,19 @@ func (r *Remover) Round(ctx context.Context) (time.Duration, error) {
 	return Every, nil
 }
 
-// members returns those of accounts that a workspace has as a member. Without the answer of every workspace there is none.
-func (r *Remover) members(ctx context.Context, accounts []string) (held []string, err error) {
+// settle asks every workspace about the accounts. Without the answer of each one none may be removed.
+func (r *Remover) settle(ctx context.Context, accounts []string) error {
 	wsps, err := r.cfg.Identity.Workspaces(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if !slices.Contains(wsps, r.cfg.Home) {
 		wsps = append(wsps, r.cfg.Home)
 	}
 	for _, wsp := range wsps {
-		in, err := r.cfg.Store.AccountsIn(ctx, wsp, accounts)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", wsp, err)
+		if err := r.cfg.Identity.SettleUnreachable(ctx, r.cfg.Store, wsp, accounts); err != nil {
+			return fmt.Errorf("%s: %w", wsp, err)
 		}
-		held = append(held, in...)
 	}
-	return held, nil
+	return nil
 }

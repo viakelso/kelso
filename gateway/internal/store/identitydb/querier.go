@@ -28,7 +28,8 @@ type Querier interface {
 	// The workspace's stuck entries (readiness: audit_outbox): delivery failed at least once, and the entry is older
 	// than @before.
 	CountStuckAuditOutbox(ctx context.Context, workspaceID string, before time.Time) (int64, error)
-	// A longer gap than max_gap_secs is time in which no gateway ran, or a clock that was set, and doesn't count.
+	// A longer gap than max_gap_secs is time in which no gateway ran, or a clock that was set, and doesn't count. seen_at never goes
+	// back, though a round that began earlier can come here later, and a clock can be set back: the time up to it was counted.
 	CountUnreachable(ctx context.Context, maxGapSecs float64) error
 	// Account sign-in (29 Account, Passkey provenance, Web sessions): an account's passkeys,
 	// the sign-in and registration ceremonies, web sessions and their workspace grants. Run only through
@@ -78,6 +79,7 @@ type Querier interface {
 	// Accounts that belong to no workspace and that nobody can sign in to (29 Accounts nobody can reach). Run only through
 	// Identity.WithIdentity. All times are the database's, so that gateways whose clocks differ count one time.
 	// Also when what kept the account came and went between two rounds: then the time starts again.
+	// now(): a clock that was ahead can have left a since that is still to come.
 	ForgetReachable(ctx context.Context) (int64, error)
 	ForgetUnreachable(ctx context.Context, accountID string) error
 	GetAccount(ctx context.Context, id string) (Account, error)
@@ -222,6 +224,9 @@ type Querier interface {
 	RemoveSessionGrants(ctx context.Context, workspaceID string) (int64, error)
 	// The passkeys the workspace's own provider vouched for: they admit to no other workspace.
 	RemoveWorkspacePasskeys(ctx context.Context, workspaceID string) (int64, error)
+	// The account was a member until ended_at, so its time starts there. What it waited before is taken off as if a gateway had run
+	// for all of it, so that what is left is never too much.
+	RestartUnreachable(ctx context.Context, accountID string, endedAt time.Time) error
 	// Whether the deletion that a restore at this generation has just lifted was the operator's.
 	RestoredFromOperator(ctx context.Context, generation *int64, workspaceID string) (bool, error)
 	RetireManagingAppKey(ctx context.Context, now time.Time, appID string, kid string) (int64, error)
@@ -242,6 +247,7 @@ type Querier interface {
 	SweepCredentialLocators(ctx context.Context, spareS float64) (int64, error)
 	TouchAccountSession(ctx context.Context, now time.Time, idleExpiresAt time.Time, iD string) error
 	TouchAccountSignIn(ctx context.Context, now time.Time, iD string) error
+	UnreachablePage(ctx context.Context, after string, most int32) ([]string, error)
 	// An address is the person's and stays. What only the workspace's provider vouched for counts as unverified.
 	UnverifyWorkspaceEmails(ctx context.Context, workspaceID string) (int64, error)
 	UpdateManagingAppCeiling(ctx context.Context, arg UpdateManagingAppCeilingParams) error

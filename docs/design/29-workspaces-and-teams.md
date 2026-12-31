@@ -107,13 +107,22 @@ Whoever can still sign in keeps their account, in a workspace or not. A disabled
   its members, and a member's account isn't removed. So a provider that answers with errors or not at all starts no time, and an
   operator who removes one by mistake loses no account.
 - **The time starts again** when something that keeps the account comes back, also if it has ended again before kelso looked.
-- **Only time in which a gateway ran counts.** A gateway looks every half hour, by the database's clock; a gap of more than an hour
-  adds nothing.
-- **Before the removal** every workspace is asked on its own side, which decides who is a member, whether it has one with this
-  account. If one can't be asked, nothing is removed; if one has, the time starts again. Both conditions are then checked once more in
-  the transaction that removes the account, with its row locked.
-- **The operator sees it before it happens:** `kelso-gateway admin unreachable-accounts` lists how many accounts are going to be
-  removed, which, and the earliest time for each. The gateway also logs a warning when it finds new ones.
+- **Only time in which a gateway ran counts,** by the database's clock, and none of it twice: a gap of more than an hour between two
+  looks adds nothing, and neither do two gateways that look at once or a clock that is set back.
+- **Before a removal every workspace is asked on its own side,** which decides who is a member, when the last membership of this
+  account there ended. The index of memberships can lack one, and then the time began although the person was a member. If a
+  membership ended after the beginning, the time starts at its end; if it lasts, or nobody knows when it ended, it starts
+  from zero; and if a workspace can't be asked, nothing is removed. A workspace that is being deleted settles this right after
+  its seal, while its members are still known.
+- **The transaction that removes the account** locks its row and checks once more what the identity side has: the index of
+  memberships, passkeys, sessions, registrations and the time. It can't ask the workspaces, since no transaction spans both sides.
+  Somebody would have to join a workspace between that question and the removal, a moment later. A new account that joins has an
+  id of its own, and an existing one joins only by a confirmation with one of its passkeys, which has to be there still when it is
+  checked. An account with a passkey isn't waiting, so that confirmation would have to be 30 days old. Even then the member
+  would keep their membership: writing its index row makes the account again if it is missing, and an enrol code gives a way in.
+- **The operator sees it before it happens:** `kelso-gateway admin unreachable-accounts` lists how many accounts may be removed,
+  which, and the earliest time for each. They are candidates by the identity side's index; the workspaces are asked only before a
+  removal. The gateway also logs a warning when it finds new ones.
 
 The home workspace's audit log gets `account.removed_unreachable` with the account's id, and no name or address. What the workspaces keep of a former
 member (their `users` row and the entries of their logs) isn't touched.
