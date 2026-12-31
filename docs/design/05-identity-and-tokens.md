@@ -750,8 +750,9 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
   time without use: on the page and in the CLI; *later* also through [their own
   channel](../adr/0054-approval-notifications.md). The CLI says it on a terminal with any command, at most once a day,
   and names the agent. *Keep* counts as a use now. *Keep until I end it* lifts the default and takes a confirmation. It
-  holds for the holder's next logins too: a new login of the same device, agent or app takes it over from a living one that
-  the same person keeps, unless an end is chosen for the new one.
+  holds for all logins of an agent or an app: for those that live, and for a new one that is made while the same person
+  keeps a living one, unless an end is chosen for the new one. A device has no next login: each `kelso login` makes a
+  new device, which is kept only if its person says so again.
   Only the person can do either, never the app or the agent. The notice ships in the same release as the end.
 - **The agent says it too,** if the access is its own; a lent one is always near its end and says nothing. While an end
   is near, the agent's answers carry its date and a sentence to pass on to the person, once a day; `kelso mcp` and the

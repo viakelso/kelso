@@ -10161,7 +10161,7 @@ type CreateAgentLoginJSONBody struct {
 	// Ttl Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list.
 	Ttl *string `json:"ttl,omitempty"`
 
-	// UntilEnded Keep the login until the user ends it. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit.
+	// UntilEnded Keep the login until the user ends it, and the other logins of this agent. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit.
 	UntilEnded *bool `json:"until_ended,omitempty"`
 }
 

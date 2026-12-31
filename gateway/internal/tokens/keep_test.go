@@ -227,7 +227,7 @@ func TestAnAgentThatIsKeptWorksOn(t *testing.T) {
 	}
 }
 
-// A person who keeps an agent or a device until they end it keeps its next login too: the lists show one end for each holder, and
+// A person who keeps an agent until they end it keeps its next login too: the lists show one end for each holder, and
 // the holder goes on with the new login. Nothing is taken over from another holder's, from one that was closed, or by a login with a
 // chosen end.
 func TestANewLoginIsKeptLikeTheOneBefore(t *testing.T) {
@@ -268,6 +268,23 @@ func TestANewLoginIsKeptLikeTheOneBefore(t *testing.T) {
 			}
 		})
 	}
+	t.Run("the one before too", func(t *testing.T) {
+		e := setup(t)
+		web := e.web(e.owner)
+		a, k := e.agent(web, "quarterly")
+		first, err := e.svc.CreateAgentLogin(e.ctx, web, a.ID, core.AgentLoginRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tok := e.mustRefreshAt(k, first.RefreshTokens["/v1"])
+		if _, err := e.svc.CreateAgentLogin(e.ctx, web, a.ID, core.AgentLoginRequest{UntilEnded: true}); err != nil {
+			t.Fatal(err)
+		}
+		storetest.PassTime(t, e.db, 40*day)
+		if _, err := e.verify(tok.AccessToken, k, "/v1"); err != nil {
+			t.Errorf("the list says that the agent is kept, and its first login ended: %v", err)
+		}
+	})
 	t.Run("another holder's", func(t *testing.T) {
 		e := setup(t)
 		_, _, p := e.device(allScope)
