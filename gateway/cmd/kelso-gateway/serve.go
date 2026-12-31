@@ -707,7 +707,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	g.events.SetApprovals(apr) // an app's approval inbox: its events are checked per reader at delivery (35)
 	conf.Wire(apr, an)
 	tp.Use(apr, pstore)
-	if g.notify, err = notify.New(notify.Config{Store: st, Keys: km, Pending: apr, Notifier: f.notifier(), Audit: alog,
+	if g.notify, err = notify.New(notify.Config{Store: st, Keys: km, Pending: apr, Accesses: tok, Notifier: f.notifier(), Audit: alog,
 		Origin: cfg.Origin, Clock: cmp.Or(f.notifyTune.clock, clock), Log: log,
 		Wake: wakeNotify}); err != nil {
 		return err

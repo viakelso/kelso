@@ -20,7 +20,7 @@ const (
 type noticeState struct {
 	Looked time.Time            `json:"looked"`
 	Failed bool                 `json:"failed,omitempty"` // no answer to that look, or none yet
-	Shown  map[string]time.Time `json:"shown,omitempty"`  // by the holder of the access
+	Shown  map[string]time.Time `json:"shown,omitempty"`  // by the holder of the access, and for one that ended with its end
 }
 
 func (s Store) notices() (n noticeState) {
@@ -59,8 +59,9 @@ func (s Store) NoticeDue(now time.Time) (bool, error) {
 	return true, s.saveNotices(n)
 }
 
-// NoticesToShow takes the answer to a look, the holders whose access ends soon. It returns those whose notice wasn't shown in the last day, and records them as shown.
-func (s Store) NoticesToShow(now time.Time, holders []string) (map[string]bool, error) {
+// NoticesToShow takes the answer to a look: whose access ends soon, and what ended. It returns those to show now, and records them
+// as shown: one that ends soon again after a day, one that ended only once.
+func (s Store) NoticesToShow(now time.Time, holders, ended []string) (map[string]bool, error) {
 	n := s.notices()
 	due, shown := map[string]bool{}, map[string]time.Time{}
 	for _, h := range holders {
@@ -69,6 +70,13 @@ func (s Store) NoticesToShow(now time.Time, holders []string) (map[string]bool, 
 			continue
 		}
 		due[h], shown[h] = true, now.UTC()
+	}
+	for _, e := range ended {
+		at, ok := n.Shown[e]
+		if !ok {
+			due[e], at = true, now.UTC()
+		}
+		shown[e] = at
 	}
 	n.Shown, n.Failed = shown, false
 	return due, s.saveNotices(n)

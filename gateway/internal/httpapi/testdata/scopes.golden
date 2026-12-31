@@ -170,6 +170,7 @@ RevokeMyApp -
 RevokeSignedInDevice -
 RevokeTokenFamily -
 RevokeUserRole admin:users
+SeeEndedAccess -
 SetRecoveryKey admin:users
 SignOut -
 StageNotificationDestination -

@@ -863,6 +863,23 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AccessEnd" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/me/accesses/{holder}/end_seen:
+    post:
+      tags: [auth]
+      operationId: seeEndedAccess
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: The user has seen that an access ended, so GET /v1/me doesn't name it any more.
+      description: |
+        Only the user themselves may, as for keepAccess. It changes nothing else, and nothing for a holder without an ended
+        access.
+      x-kelso-stability: beta
+      x-kelso-cli: none (the home page of the web admin; the CLI says each end once)
+      parameters:
+        - $ref: "#/components/parameters/HolderPath"
+      responses:
+        "204": { description: Seen. }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/me/accesses/{holder}/until_ended:
     put:
       tags: [auth]
@@ -7013,6 +7030,13 @@ components:
             person themselves (a web session or one of their devices), never for an agent or an app. Absent when there
             is none.
           items: { $ref: "#/components/schemas/EndingAccess" }
+        ended:
+          type: array
+          description: >-
+            The caller's accesses that ended by themselves and that they haven't seen as ended (seeEndedAccess), the latest
+            first. Only for the person themselves, as ending_soon. Not for an end chosen for less than a day, nor when the
+            holder has a newer access. Absent when there is none.
+          items: { $ref: "#/components/schemas/EndedAccess" }
         session_idle_timeout:
           type: integer
           minimum: 1
@@ -7155,6 +7179,17 @@ components:
         holder: { type: string, description: "Who holds it - a device (dev_), an agent (agt_) or an app (app_)." }
         name: { type: string, description: Its name. Display-escaped. }
         access: { $ref: "#/components/schemas/AccessEnd" }
+    EndedAccess:
+      type: object
+      required: [holder, name, ended_at, reason]
+      properties:
+        holder: { type: string, description: "Who held it - a device (dev_), an agent (agt_) or an app (app_)." }
+        name: { type: string, description: Its name. Display-escaped. }
+        ended_at: { $ref: "#/components/schemas/Time" }
+        reason:
+          type: string
+          enum: [authorization_inactive, authorization_expired]
+          description: It wasn't used for a while, or it reached a chosen end or the longest time that this gateway allows.
     AccessEnd:
       type: object
       description: When an access ends if nothing more happens.

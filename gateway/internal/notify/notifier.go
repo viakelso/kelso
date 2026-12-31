@@ -42,6 +42,9 @@ const (
 	// KindKeepLeft: a connection ended, and kelso couldn't end the items it kept with it, so the service acts on each by
 	// itself (a draft posts). Keep.Left names them, by ids, times and codes.
 	KindKeepLeft Kind = "keep_left"
+	// KindEnding: agents, apps or devices of the person's stop working soon (05 The clock). Count says how many and Ends when
+	// the first does; who they are only at DetailNames.
+	KindEnding Kind = "ending"
 )
 
 // Detail levels (ADR-0054 §3).
@@ -56,6 +59,8 @@ type Line struct {
 	Who        string   `json:"who"`
 	Categories []string `json:"categories,omitempty"`
 	Service    string   `json:"service,omitempty"`
+	// Ends is when Who stops working (KindEnding), without a category or a service.
+	Ends *time.Time `json:"ends_at,omitempty"`
 }
 
 // Notification is what a Notifier delivers: ids, a count, a link and, at the names level, Lines. It never holds
@@ -70,6 +75,9 @@ type Notification struct {
 	Lines     []Line // only at DetailNames, at most MaxLines
 	Others    int    // at DetailNames, the waiting requests beyond Lines ("and N more")
 	Time      time.Time
+	Ends      *time.Time // the first end (KindEnding)
+	// ID is the same when a message is sent again because nobody knows whether it arrived; empty where that isn't known.
+	ID string
 	// Keep is what kelso can't renew, released or left (KindKeepFailing, KindKeepReleased, KindKeepLeft): ids, times
 	// and codes.
 	Keep *core.KeepNotice

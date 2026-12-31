@@ -19,7 +19,7 @@ func TestAFailedLookIsRepeatedWithinTheHour(t *testing.T) {
 	due(0, true)
 	due(59*time.Minute, false)
 	due(61*time.Minute, true)
-	if _, err := s.NoticesToShow(now.Add(61*time.Minute), nil); err != nil { // the answer: nothing ends soon
+	if _, err := s.NoticesToShow(now.Add(61*time.Minute), nil, nil); err != nil { // the answer: nothing ends soon
 		t.Fatal(err)
 	}
 	due(65*time.Minute, false)

@@ -351,6 +351,11 @@ func (g *Gateway) KeepAccessUntilEnded(ctx context.Context, req gen.KeepAccessUn
 	return gen.KeepAccessUntilEnded200JSONResponse(end), nil
 }
 
+// SeeEndedAccess takes nothing off: the CLI doesn't ask for it.
+func (g *Gateway) SeeEndedAccess(context.Context, gen.SeeEndedAccessRequestObject) (gen.SeeEndedAccessResponseObject, error) {
+	return gen.SeeEndedAccess204Response{}, nil
+}
+
 // KeepAccessWhileUsed lets an access end again when it isn't used.
 func (g *Gateway) KeepAccessWhileUsed(ctx context.Context, req gen.KeepAccessWhileUsedRequestObject) (gen.KeepAccessWhileUsedResponseObject, error) {
 	no := false

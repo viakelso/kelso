@@ -799,8 +799,9 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
   with the time and the reason (`authorization_inactive`, `authorization_expired`). Giving the access again makes a new
   one.
 - **Before the end** the person gets a notice, seven days ahead or a quarter of the limit if that is less, once for each
-  time without use: on the page and in the CLI; *later* also through [their own
-  channel](../adr/0054-approval-notifications.md). The CLI says it on a terminal with any command, at most once a day
+  time without use: on the page, in the CLI and, if they set one up, through [their own
+  channel](../adr/0054-approval-notifications.md), where one message a day covers all that
+  end soon and comes at least once for each end. The CLI says it on a terminal with any command, at most once a day
   for each access, names the nearest three, and says how many more there are. It looks at most every 5 minutes, and an hour after a look that failed: a look
   that found nothing doesn't hold back the notice of an access that ends within hours. For an end that no use moves, the
   notice says how to give the access again, and that whoever runs kelso sets the longest time. An end that the person
@@ -810,6 +811,10 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
   login: each `kelso login` makes a new device, which is kept only if its person says so again.
   Only the person can do either, never the app, and never the agent for itself. The notice ships in the same release
   as the end.
+- **After an end that came by itself** the person learns what ended and why: on the home page until they dismiss it, and
+  once from each of their devices with a CLI. An ended device or agent is no longer in the lists, so without this it would
+  vanish without a word. It names nothing whose holder has a newer access, no end chosen for less than a day, and nothing
+  that a person ended.
 - **The agent says it too,** if the access is its own; a lent one is always near its end and says nothing. While an end
   is near, the agent's answers carry its date and a sentence to pass on to the person, once a day; `kelso mcp` and the
   CLI show it. An agent that works moves the idle end by working, so this is mostly a chosen or an absolute end. After
@@ -839,9 +844,9 @@ If a refresh token had an end of its own, an access that says "never" would stil
   access that never ends.
 
 **Built:** all of this, and the three limits of whoever runs kelso with their command. Not yet: a workspace's own
-stricter limit, and the notice through the person's own channel and in an agent's answers. *Keep* and *keep until I end
+stricter limit, and the notice in an agent's answers. *Keep* and *keep until I end
 it* are on the Devices and Apps pages, in the API and in the CLI (`kelso devices keep`). `GET /v1/me` names what ends
-soon (`ending_soon`), only to the person. One function in the database, `kelso_family_end`, says when a family ends; the
+soon (`ending_soon`) and what ended (`ended`), only to the person. One function in the database, `kelso_family_end`, says when a family ends; the
 check of a request, the background work and all that is shown read it, and no table stores a date that it works out. So
 a request that comes before the background work is refused with the same reason as one after it.
 
@@ -1038,7 +1043,6 @@ Done once, in the migration, and not again at a later start:
 |---|---|
 | a stricter limit that applies by itself after 7 days | the command that shows the number and applies it |
 | shortening long lines of sessions | walking along them |
-| the notice through a person's own channels | the page, the CLI and the agent's answers |
 | [the reset](#resetting-an-agents-credentials) and the number it raises, a step of its own | ending the access and authorizing the agent anew |
 
 ### Tests that the build has to bring

@@ -247,6 +247,11 @@ func (n Notification) Title() string {
 		return "kelso: stopped keeping an item"
 	case KindKeepLeft:
 		return "kelso: could not delete the drafts of a removed connection"
+	case KindEnding:
+		if n.Count == 1 {
+			return "kelso: 1 of your agents, apps or devices stops working soon"
+		}
+		return fmt.Sprintf("kelso: %d of your agents, apps or devices stop working soon", n.Count)
 	}
 	if n.Count == 1 && !n.More {
 		return "kelso: 1 request waits for you"
@@ -274,6 +279,14 @@ func (n Notification) Body() string {
 		b.WriteString("Approvals that wait for you will be announced here. Approving always happens on the approval page, with your passkey.\n")
 	case KindResolved:
 		b.WriteString("The requests were decided, cancelled or expired.\n")
+	case KindEnding:
+		if n.Ends != nil {
+			first := "It stops"
+			if n.Count > 1 {
+				first = "The first stops"
+			}
+			fmt.Fprintf(&b, "%s on %s. Open kelso to see which, and to keep what you still need.\n", first, endTime(*n.Ends))
+		}
 	case KindKeepFailing:
 		if k := n.Keep; k != nil {
 			fmt.Fprintf(&b, "%s of %s on connection %s has failed %d times since %s (last: %s). kelso keeps trying; "+
@@ -343,13 +356,18 @@ func (n Notification) Text() string {
 	return n.Title()
 }
 
-// String renders a line: "name: write, outward (github)".
+func endTime(t time.Time) string { return t.UTC().Format("2 January 2006, 15:04 UTC") }
+
+// String renders a line: "name: write, outward (github)", or "name: 5 January 2027, 10:00 UTC" for an end.
 func (l Line) String() string {
 	who := l.Who
 	if who == "" {
 		who = "an agent"
 	}
 	s := who
+	if l.Ends != nil {
+		return s + ": " + endTime(*l.Ends)
+	}
 	if len(l.Categories) > 0 {
 		s += ": " + strings.Join(l.Categories, ", ")
 	}

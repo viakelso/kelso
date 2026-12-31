@@ -947,6 +947,10 @@ type Querier interface {
 	ListBrokerCallAuditEntries(ctx context.Context, workspaceID string, broker string, afterSeq *int64, maxRows int32) ([]AuditEntry, error)
 	// Accesses that are over and not marked yet. A top-level session has an end of its own and needs no mark.
 	ListEndedAccesses(ctx context.Context, workspaceID string, after string, lim int32) ([]string, error)
+	// The accesses a user gave that ended by themselves and that they haven't seen as ended, the latest first. None whose end they
+	// chose for less than a day (a day has a minute of play, as in accessEnd), none whose holder got a later one or still has
+	// another, and none whose agent or app they removed since.
+	ListEndedUnseen(ctx context.Context, workspaceID string, rootPrincipalID *string) ([]ListEndedUnseenRow, error)
 	// By them the identity side finds the workspace's passkey ceremonies when it is deleted.
 	ListInviteAndEnrolCodeIDs(ctx context.Context, workspaceID string) ([]string, error)
 	ListKeyMaterial(ctx context.Context, workspaceID string) ([]WorkspaceKeyMaterial, error)
@@ -1287,6 +1291,8 @@ type Querier interface {
 	RewrapWithheldValueSwap(ctx context.Context, arg RewrapWithheldValueSwapParams) (int64, error)
 	RewrapWithheldValues(ctx context.Context, workspaceID string, keep string, after string, lim int32) ([]WithheldItem, error)
 	RewrapWithheldValuesLeft(ctx context.Context, workspaceID string, keep string) (int64, error)
+	// The user has seen that the accesses of this holder ended.
+	SeeEndedAccesses(ctx context.Context, workspaceID string, rootPrincipalID *string, holder string) error
 	SequenceAuditEntries(ctx context.Context, arg SequenceAuditEntriesParams) (int64, error)
 	SessionEventInsert(ctx context.Context, workspaceID string, sessionID string, eventID string, expiresAt time.Time) error
 	SessionEventNamed(ctx context.Context, workspaceID string, sessionID string, eventID string, now time.Time) (bool, error)
@@ -1501,6 +1507,8 @@ type Querier interface {
 	// What an invite's page shows of the workspace: its name, and whether joining needs the workspace's provider (the
 	// confirmation method is upstream, ADR-0027).
 	TeamWorkspaceOffer(ctx context.Context, workspaceID string) (TeamWorkspaceOfferRow, error)
+	// The person was told that this access ends then (seconds since 1970).
+	ToldAccessEnd(ctx context.Context, endsAt int64, workspaceID string, iD string) error
 	TouchAgent(ctx context.Context, arg TouchAgentParams) error
 	// Records a sign-in or refresh by a device, at most once per interval: rows seen after @before are left alone.
 	TouchDevice(ctx context.Context, arg TouchDeviceParams) error

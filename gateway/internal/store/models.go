@@ -1027,6 +1027,9 @@ type NotifySetting struct {
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 	Failing      bool
+	EndsSentAt   *time.Time
+	EndsFailures int32
+	EndsRetryAt  *time.Time
 }
 
 type NotifyStaged struct {
@@ -1338,6 +1341,8 @@ type TokenFamily struct {
 	RenewedAt          time.Time
 	IdleLifted         bool
 	WithAccess         bool
+	ToldEnd            *time.Time
+	EndSeenAt          *time.Time
 }
 
 type UnreachableAccount struct {

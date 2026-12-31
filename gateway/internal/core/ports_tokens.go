@@ -385,6 +385,21 @@ type EndingAccess struct {
 	End    AccessEnd
 }
 
+// NearEnd is an end that a person is told of through their own channel, once.
+type NearEnd struct {
+	EndingAccess
+	Family FamilyID
+	Told   bool // of this end
+}
+
+// EndedAccess is an access that ended by itself.
+type EndedAccess struct {
+	Holder string
+	Name   string
+	At     time.Time
+	Reason problem.Code // authorization_inactive or authorization_expired
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Signed-in devices and agents (22 Screens: Account; /v1/me/devices, /v1/agents/{agent}/login)
 // ---------------------------------------------------------------------------------------------------------------
@@ -405,6 +420,11 @@ type DeviceAdmin interface {
 	EndingSoon(ctx context.Context, p Principal) ([]EndingAccess, error)
 	// StateWithoutAgent states of a device of the user that no AI agent or model is behind it, or takes that back.
 	StateWithoutAgent(ctx context.Context, p Principal, device PrincipalID, stated bool) error
+	// Ended lists the accesses of the person p that ended by themselves and that they haven't seen as ended, the latest first.
+	// An agent or an app gets none.
+	Ended(ctx context.Context, p Principal) ([]EndedAccess, error)
+	// EndSeen says that the user has seen that the accesses of a holder ended.
+	EndSeen(ctx context.Context, p Principal, holder string) error
 	// CreateAgentLogin mints login families for an agent the user registered from the web session.
 	CreateAgentLogin(ctx context.Context, p Principal, agent AgentID, req AgentLoginRequest) (AgentLogin, error)
 }

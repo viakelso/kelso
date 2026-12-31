@@ -104,34 +104,115 @@ func (s *Service) AccessEnds(ctx context.Context, wsp ids.WorkspaceID, user core
 
 // EndingSoon implements core.DeviceAdmin.
 func (s *Service) EndingSoon(ctx context.Context, p core.Principal) ([]core.EndingAccess, error) {
-	// An app acts as the user who connected it, so its kind alone looks like the person.
-	if p.App != "" || p.Kind != ids.KindUser && p.Kind != ids.KindDevice {
+	if !isPerson(p) {
 		return nil, nil
 	}
-	user := string(p.Root())
-	var out []core.EndingAccess
-	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		ends, err := accessEnds(ctx, q, p.Workspace, user)
+	ends, err := s.NearEnds(ctx, p.Workspace, core.UserID(p.Root()))
+	if len(ends) == 0 || err != nil {
+		return nil, err
+	}
+	out := make([]core.EndingAccess, len(ends))
+	for i, e := range ends {
+		out[i] = e.EndingAccess
+	}
+	return out, nil
+}
+
+// isPerson reports whether p is the person themselves, on the web or on a device of theirs. An app acts as the user who
+// connected it, so its kind alone looks like the person.
+func isPerson(p core.Principal) bool {
+	return p.App == "" && (p.Kind == ids.KindUser || p.Kind == ids.KindDevice)
+}
+
+// NearEnds lists the accesses that user gave whose end is near, the nearest first (notify.Accesses).
+func (s *Service) NearEnds(ctx context.Context, wsp ids.WorkspaceID, user core.UserID) ([]core.NearEnd, error) {
+	var out []core.NearEnd
+	err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		living, err := livingAccesses(ctx, q, wsp, string(user))
 		if err != nil {
 			return err
 		}
-		maps.DeleteFunc(ends, func(_ string, e core.AccessEnd) bool { return !e.Soon })
-		if len(ends) == 0 {
+		maps.DeleteFunc(living, func(_ string, a livingAccess) bool { return !a.end.Soon })
+		if len(living) == 0 {
 			return nil
 		}
-		names, err := holderNames(ctx, q, p.Workspace, user)
+		names, err := holderNames(ctx, q, wsp, string(user))
 		if err != nil {
 			return err
 		}
-		for holder, end := range ends {
-			out = append(out, core.EndingAccess{Holder: holder, Name: names[holder], End: end})
+		for holder, a := range living {
+			out = append(out, core.NearEnd{EndingAccess: core.EndingAccess{Holder: holder, Name: names[holder], End: a.end},
+				Family: core.FamilyID(a.row.ID), Told: a.row.ToldEnd == a.row.EndsAt})
 		}
 		return nil
 	})
-	slices.SortFunc(out, func(a, b core.EndingAccess) int {
+	slices.SortFunc(out, func(a, b core.NearEnd) int {
 		return cmp.Or(a.End.At.Compare(*b.End.At), cmp.Compare(a.Holder, b.Holder))
 	})
 	return out, asKelso(err)
+}
+
+// ToldEnds records that the person was told of ends (notify.Accesses).
+func (s *Service) ToldEnds(ctx context.Context, wsp ids.WorkspaceID, ends []core.NearEnd) error {
+	return asKelso(s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		for _, e := range ends {
+			if err := q.ToldAccessEnd(ctx, e.End.At.Unix(), string(wsp), string(e.Family)); err != nil {
+				return kelso.Wrap(problem.Internal, err, "")
+			}
+		}
+		return nil
+	}))
+}
+
+// Ended implements core.DeviceAdmin.
+func (s *Service) Ended(ctx context.Context, p core.Principal) ([]core.EndedAccess, error) {
+	if !isPerson(p) {
+		return nil, nil
+	}
+	user := string(p.Root())
+	var out []core.EndedAccess
+	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		rows, err := q.ListEndedUnseen(ctx, string(p.Workspace), &user)
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		var holders []string
+		for _, r := range rows {
+			holder := cmp.Or(r.AppID, r.PrincipalID)
+			if slices.Contains(holders, holder) {
+				continue
+			}
+			holders = append(holders, holder)
+			out = append(out, core.EndedAccess{Holder: holder, At: r.RevokedAt.UTC(), Reason: problem.Code(deref(r.RevokedReason))})
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		// A device whose access ended is signed out, so holderNames doesn't have it.
+		names, err := q.NotifyNames(ctx, string(p.Workspace), holders)
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		for _, n := range names {
+			out[slices.Index(holders, n.ID)].Name = n.Name
+		}
+		return nil
+	})
+	return out, asKelso(err)
+}
+
+// EndSeen implements core.DeviceAdmin. An unknown holder changes nothing.
+func (s *Service) EndSeen(ctx context.Context, p core.Principal, holder string) error {
+	user, err := accountUser(p)
+	if err != nil {
+		return err
+	}
+	return asKelso(s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		if err := q.SeeEndedAccesses(ctx, string(p.Workspace), &user, holder); err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		return nil
+	}))
 }
 
 // holderNames are the names of a user's devices, agents and apps.
@@ -161,9 +242,24 @@ func holderNames(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, use
 	return names, nil
 }
 
-// accessEnds says when the accesses end that user gave, by the device, agent or app that holds them. Of several of one holder
-// the one that ends last counts: until then it can work. One whose work session was closed is no access any more.
+// accessEnds says when the accesses end that user gave, by the device, agent or app that holds them.
 func accessEnds(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, user string) (map[string]core.AccessEnd, error) {
+	living, err := livingAccesses(ctx, q, wsp, user)
+	out := map[string]core.AccessEnd{}
+	for holder, a := range living {
+		out[holder] = a.end
+	}
+	return out, err
+}
+
+type livingAccess struct {
+	row store.ListLivingAccessesRow
+	end core.AccessEnd
+}
+
+// livingAccesses are the accesses that user gave, by the device, agent or app that holds them. Of several of one holder the one
+// that ends last counts: until then it can work. One whose work session was closed is no access any more.
+func livingAccesses(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, user string) (map[string]livingAccess, error) {
 	list, err := q.ListLivingAccesses(ctx, string(wsp), &user)
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
@@ -172,14 +268,14 @@ func accessEnds(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, user
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}
-	out := map[string]core.AccessEnd{}
+	out := map[string]livingAccess{}
 	for _, a := range list {
 		if slices.Contains(stopped, a.ID) {
 			continue
 		}
 		holder, end := holderOf(a), accessEnd(a)
-		if was, ok := out[holder]; !ok || was.At != nil && (end.At == nil || end.At.After(*was.At)) {
-			out[holder] = end
+		if was, ok := out[holder]; !ok || was.end.At != nil && (end.At == nil || end.At.After(*was.end.At)) {
+			out[holder] = livingAccess{a, end}
 		}
 	}
 	return out, nil

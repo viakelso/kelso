@@ -50,14 +50,23 @@ type PendingSource interface {
 	PendingFor(ctx context.Context, wsp core.WorkspaceID, u core.UserID, roles []string) ([]approvals.Pending, error)
 }
 
+// Accesses are the accesses that a person gave, for telling them before one ends. *tokens.Service implements it.
+type Accesses interface {
+	// NearEnds lists those whose end is near, the nearest first, and which of the ends the person was told of.
+	NearEnds(ctx context.Context, wsp core.WorkspaceID, u core.UserID) ([]core.NearEnd, error)
+	// ToldEnds records that the person was told of these ends.
+	ToldEnds(ctx context.Context, wsp core.WorkspaceID, ends []core.NearEnd) error
+}
+
 // Config wires a Service.
 type Config struct {
 	Store    *store.Store
 	Keys     DataKeys
 	Pending  PendingSource
+	Accesses Accesses      // optional: without it nobody is told before an access ends
 	Notifier Notifier      // nil: &Channels{}
 	Audit    core.AuditLog // optional: settings changes are logged when set
-	Origin   string        // the gateway's public origin; the link is Origin + "/approvals"
+	Origin   string        // the gateway's public origin; the link is Origin + "/approvals", or "/" for an end
 	Clock    core.Clock    // default: the system clock
 	Log      *slog.Logger  // optional
 	// Coalesce and MinInterval override the defaults (0: the default).
@@ -576,6 +585,9 @@ func (s *Service) dispatchUser(ctx context.Context, wsp core.WorkspaceID, u core
 	}
 	st := recordOf(row)
 	sent, err := s.decide(ctx, wsp, u, roles, row, &st, ps, now)
+	if err == nil {
+		sent += s.tellEnds(ctx, wsp, u, row, &st, ps, now)
+	}
 	if rerr := s.tx(ctx, wsp, func(q *store.Queries) error {
 		st.WorkspaceID, st.UserID, st.Lease, st.DestEnc = string(wsp), string(u), *row.LeaseUntil, row.DestEnc
 		n, err := q.NotifyRecord(ctx, st)
@@ -594,7 +606,7 @@ func (s *Service) dispatchUser(ctx context.Context, wsp core.WorkspaceID, u core
 func recordOf(r store.NotifySetting) store.NotifyRecordParams {
 	return store.NotifyRecordParams{NotifiedIds: r.NotifiedIds, Receipt: r.Receipt, LastSentAt: r.LastSentAt,
 		ReminderDue: r.ReminderDue, LastOkAt: r.LastOkAt, LastError: r.LastError, Failures: r.Failures, RetryAt: r.RetryAt,
-		Failing: r.Failing}
+		Failing: r.Failing, EndsSentAt: r.EndsSentAt, EndsFailures: r.EndsFailures, EndsRetryAt: r.EndsRetryAt}
 }
 
 func ptr(t time.Time) *time.Time { return &t }
@@ -715,17 +727,21 @@ func (s *Service) failed(st *store.NotifyRecordParams, ps *pass, now time.Time, 
 		st.Failing = true
 	}
 	st.Failures++
-	back := minBackoff << min(st.Failures-1, 20)
-	if back > maxBackoff || back <= 0 {
-		back = maxBackoff
-	}
-	st.RetryAt, st.LastError = ptr(now.Add(back)), code
+	st.RetryAt, st.LastError = ptr(now.Add(backoff(st.Failures, maxBackoff))), code
 	if st.Failing {
 		st.RetryAt = nil // nothing is retried until the user changes the destination or a test gets through
 	} else {
 		ps.due(*st.RetryAt)
 	}
 	return &Error{Code: code, err: err}
+}
+
+// backoff is the pause after a number of failures in a row, at most most.
+func backoff(failures int32, most time.Duration) time.Duration {
+	if back := minBackoff << min(failures-1, 20); back > 0 && back < most {
+		return back
+	}
+	return most
 }
 
 // lines builds the names-level lines: who asked (the app's name when an app asked, else the requester's), the
