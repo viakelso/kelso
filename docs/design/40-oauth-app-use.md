@@ -159,8 +159,8 @@ are **hosted**. The difference matters for a credential whose app is unknown.
 - A missing field, for example from an older version, never loosens a credential that is already bound.
 - The default is standalone. **There nothing changes:** no question, no refusal, no new sign-in, pasted tokens
   included. App and consents are recorded, but refuse nothing. Removing a connection does what it does today. Ending
-  the access at the service and erasing the log are [choices, and off](#what-ends-where). Only reading a history
-  follows [39](39-long-reads.md#possible-and-permitted) in both modes.
+  the access at the service and erasing the log are choices there, and [off](#four-different-acts). Only reading a
+  history follows [39](39-long-reads.md#possible-and-permitted) in both modes.
 
 ## Permitted use
 
@@ -173,7 +173,7 @@ Then, for a bound use:
 | App | Consumer | Operations, raw requests, MCP tools, events, files | History |
 |---|---|---|---|
 | Shared | kelso itself | yes | off; the host permits it per app |
-| Shared | a person's programs | off; the host permits it per app ([open](#open)) | off; the host permits it per app |
+| Shared | a person's programs | [yes, unless this service and use isn't cleared yet](#a-persons-own-agent-and-a-shared-app) | off; the host permits it per app |
 | Shared | a product | not available; the host permits it per app and product | off; permitted separately |
 | Product app | the same product | yes | off; the host permits it per app |
 | Product app | anybody else, kelso itself included | not available; the host permits it per consumer, if the product asks for it | not available |
@@ -186,9 +186,29 @@ Then, for a bound use:
 - **Google:** every use of a credential that holds a scope Google restricts, Drive's included, or any Gmail scope,
   sending included. Calendar isn't bound. On a credential that holds both, a request is free only if its **route**
   proves that it is Calendar's. An operation's name isn't proof, and a raw or MCP request that can't be placed is
-  refused. Google calls sending alone sensitive, not restricted. So the host can free the route that only sends; then
-  it counts like Calendar. Drafts, reading and changing mail stay bound.
+  refused. Google calls sending alone sensitive, not restricted. So the host can free the route that only sends for
+  outside products too; then it counts like Calendar.
 - **Others:** none so far.
+
+### A person's own agent and a shared app
+
+**A person may use an agent of their own through kelso's shared app.** That is an ability kelso is meant to have, for
+every service. No rule here forbids it in general.
+
+It is switched off **for one service and one use** only where it isn't certain that the service permits it, and until
+that is cleared. A new connector doesn't start switched off because another one is.
+
+| Service | Use | Now |
+|---|---|---|
+| Slack | all | off until cleared |
+| Google | with the scopes Google restricts: reading and changing mail, Drive's restricted ones | off until cleared |
+| Google | the rest, sending mail and Calendar included | on |
+| others | all | on |
+
+- The host's list holds these switches. Turning one on names what the clearance rests on. It needs no release.
+- On a credential that also holds a restricted scope, a request is let through only if its route proves that it needs
+  none.
+- While a use is off, the page and `abilities` say so before the sign-in, and name the way that works: an own app.
 
 ### An app that isn't known
 
@@ -253,18 +273,36 @@ say the same before anybody signs in.
 
 ## When an authorization ends
 
-### What ends where
+### Four different acts
 
-The rest of this section is about services with bound uses. What it does depends on the install and the app:
+| Act | What it does | What stays |
+|---|---|---|
+| **Take away** an agent's or app's access | it can't use the connection any more; a product's consent can be withdrawn with it | the connection, for everybody else |
+| **Disconnect** in kelso | nobody uses the connection any more | the authorization at the service |
+| **End the authorization** at the service | the service no longer accepts it | what kelso stored |
+| **Delete** the credential and its data | kelso no longer has them | the authorization at the service, unless it was ended |
 
-| | Hosted, shared or product app | Hosted, own app | Standalone |
-|---|---|---|---|
-| Access at the service, when the connection is removed | ended ([open](#open)) | a choice when removing; off ([open](#open)) | a choice when removing; **off** |
-| Entries of the log with the service's data | erased ([open](#open)) | a setting of an owner; off, so they stay | a setting of an owner; **off,** so they stay |
-| Queued events, kept items, files and the rest | erased | erased | as today |
+One page can offer several together, but each has a state and a result of its own, in the page, the API and the
+record. An act never claims another: "disconnected" doesn't say that the service ended anything.
 
-With both choices off, a standalone install destroys its own copy of the credential and keeps its log, as today. The
-steps below run there only as far as somebody chose them.
+**When disconnecting also ends the authorization at the service:**
+
+| | Default |
+|---|---|
+| The provider demands it | yes |
+| No other use is disturbed | yes |
+| Another connection here still uses the same authorization | not yet; the last one that goes ends it |
+| Own app, and other tools may use the same authorization | **the person chooses.** kelso can't see such tools, so the page says what else would stop. Without an answer it isn't ended, and the result says so |
+| Standalone | as today: offered as a choice, not done by itself |
+
+For shared and product apps kelso knows the uses in its own stores, and the host states others when it adds the app.
+
+**Deleting never gets in the way of ending.** If both are asked for, or a connection, a workspace or a broker's record
+is deleted while an ending is under way, the credential goes to the job that ends it. From then on it can do nothing
+else, and drafts and other cleanup are finished by the same job. It survives a restart and doesn't need the deleted
+record.
+
+This section is about services with bound uses, and about others as far as somebody chose to end or erase.
 
 ### The steps
 
@@ -273,7 +311,7 @@ steps below run there only as far as somebody chose them.
 | Slack [`app_uninstalled`](https://docs.slack.dev/reference/events/app_uninstalled/) | every credential of this app in this Slack workspace, in all workspaces here |
 | Slack [`tokens_revoked`](https://docs.slack.dev/reference/events/tokens_revoked/) | those of the users and bots it names |
 | a refused renewal (`invalid_grant`), or a refused credential that a check confirms | this credential. It doesn't prove that the app was removed |
-| the connection is removed in kelso, or its last consent is withdrawn | this connection |
+| somebody [deletes the credential](#four-different-acts) or ends the authorization, or the last consent is withdrawn | this connection |
 
 1. **Mark.** Written first, and once: app or project, installation or account, slot, generation, the event's id, and
    the end of the time for revoking. It survives a crash and is applied again after a restore. A signal about an older
@@ -282,8 +320,8 @@ steps below run there only as far as somebody chose them.
    renewal.
 3. **Settle and end drafts,** in the order that deleting a workspace has: first every call that can still make a draft,
    then the drafts. What can't be ended is named in the record.
-4. **Revoke,** then **destroy** the credential.
-5. **Erase** what the table above says, then write the record.
+4. **Revoke,** if the authorization [is to end](#four-different-acts) at the service, then **destroy** the credential.
+5. **Erase** [what may not stay](#what-may-stay-afterwards), then write the record.
 
 If the credential is dead already, steps 3 and 4 record that.
 
@@ -295,6 +333,10 @@ they no longer need and then to delete them. So kelso gets a step for it, for ea
 - **One hour at most.** The end of the hour is stored with the mark and never starts anew: not with another try, a
   restart or a restore. Each try must fit into what is left. Meanwhile the credential can do nothing else.
 - **Then it is destroyed in any case,** also after an answer that never came.
+- **A failed ending is never reported as done.** Only the service's own confirmation gives `revoked`. Anything else
+  stays an open point of the workspace, or of the host for a deleted workspace. It names the app and the account, and
+  says how to end the access at the service by hand. It closes when the service reports the end or when somebody
+  states that they did it, and the record says which. The account's name goes with it.
 - **The record says what is known:** `revoked`, `refused` or `unknown`; `not_attempted` with the reason if kelso
   didn't try.
 - **At Google a revocation ends the person's tokens for the whole project,** also those of [its other
@@ -303,20 +345,24 @@ they no longer need and then to delete them. So kelso gets a step for it, for ea
   one at a time per project and account, together with new sign-ins, across all stores of a pool. kelso can't know of
   clients outside the host's list, and says so when an app is added.
 
-### Erasing what kelso kept
+### What may stay afterwards
 
-**The list comes first.** Before anything is erased, the job stores which kept things belong to the connection and its
-generation: queued events, withheld and kept items, approvals with their summaries, previews and evidence, files and
-handles, call records, keys against repeats, entries of the log, and what the broker holds. Some of them don't name
-their connection and are found only through others.
+After an app was uninstalled or an authorization ended, **only operational data stays, and only as far as it may be
+kept. What came from the service goes.**
 
-- **Where the log is erased, entries go whole,** protected ones of approvals included, each with a record of the
-  erasure. An entry changed in part would no longer match its commitment. What kelso itself must keep goes into a new
-  entry. The log still verifies. The erased approval can no longer be proven by itself.
-- A write that is still open keeps its bare outcome until its time is over, so that a repeat can't send it twice.
-- It ends before a workspace's log is sealed.
-- **No promise about copies outside kelso:** exports, and what a caller stored. Backups run out by themselves; the
-  operator states when. The record says both.
+- **Goes:** content of the service in queued events, withheld and kept items, previews, summaries and evidence of
+  approvals, files, call records and the log. Ids and names from the service count as its content where they must be
+  deleted.
+- **May stay:** that a call happened, when, who decided and the result. A hash or a value derived from content isn't
+  harmless by itself.
+- The rest of the log stays, and stays verifiable.
+- An open write keeps its bare outcome until its time is over, so that a repeat can't send it twice.
+- Backups are part of the requirement: the operator states when they run out. kelso can't promise anything about
+  exports and what a caller stored.
+- For its own app the organisation answers itself, so an owner may choose to keep the log's entries whole. On a
+  standalone install that is the default, as today.
+
+This is the requirement only. How storage, the log's hash chain, backups and retention meet it is a design of its own.
 
 ### Events over HTTP
 
@@ -339,17 +385,31 @@ those can come from other clients of the project.
 new token all scopes the person ever granted the app, and kelso refuses a token that holds more than the sign-in asked
 for.
 
-## A second connection to one account
+## Several authorizations for one account
 
-A product's own app and a shared app are two apps, so they need two credentials. In a managed workspace that is no
-problem, because it has a store of its own. In one ordinary workspace it takes a second connection to the account,
-which the broker [refuses](06-broker-protocol-and-grants.md#account-pin-and-the-account-index) unless the operator
-allows it on its host.
+One account may rightly have several: through a shared app and a product's own, or through one app for different
+purposes. Consumers of one app share [a credential](#what-the-person-agreed-to). For the rest there can be several
+connections to one account. Today the broker
+[refuses](06-broker-protocol-and-grants.md#account-pin-and-the-account-index) the second one, so that nobody gets
+round a ceiling with it. **That protection stays, but it belongs to the account and not to the first connection,** as
+[in a pool](37-managed-workspaces.md#the-account-keeps-its-limit):
 
-**An owner may allow it too,** with the passkey the broker pinned. The confirmation names both connections, the
-account and both ceilings, and holds for this pair only. The page says what it costs: the narrower ceiling no longer
-limits the account, both poll for themselves, and revoking one may end the other. The gateway alone still can't open
-one. A managed workspace has no owner, so nothing changes there.
+- **The broker keeps a limit for each account.** At first it is the ceiling of the first connection. Each connection
+  may do what its own ceiling and the account's limit both allow, checked at every request.
+- **A further connection within the limit** needs no special permission. It can't do more than the account could
+  before, so a gateway gains nothing by making one.
+- **One that shall do more** widens the account's limit. That takes an owner's confirmation with a passkey the broker
+  pinned, or the operator on the broker host. It names the account, all its connections, and what the account may do
+  afterwards. The ceilings of the other connections stay as they are.
+- **A lock holds for the account.** So does a limit that somebody sets for the account. Whoever narrows only one
+  connection is shown what the account can still do through the others, and can narrow the account instead.
+- **Disabling or removing a connection doesn't free the account from its limit.** One that the broker host disabled
+  stops the account until the host says otherwise.
+- The connections share the service's limits per account. Each polls for itself, and ending one authorization may end
+  another; the page says so.
+
+In a managed workspace the account's limit exists already, and one connection per account stays the rule of its first
+version. Another product has a workspace and a store of its own.
 
 ## A later take-over
 
@@ -371,7 +431,7 @@ what is missing** while one of these isn't there:
 
 | Needed for | Parts |
 |---|---|
-| every bound service | the check at the broker, the check before content is handed out, product apps with an address of their own for the sign-in, ending an authorization, applying the marks after a restore |
+| every bound service | the check at the broker, the check before content is handed out, product apps with an address of their own for the sign-in, ending an authorization, erasing, applying the marks after a restore |
 | Slack also | signed events, limits and streams [per app](37-managed-workspaces.md#oauth-apps) |
 | Google also | revoking at the service, and a refused renewal that ends the authorization |
 
@@ -383,15 +443,15 @@ host. Each change is logged.
 
 | Limit | Default | Who changes it |
 |---|---|---|
-| A shared app is closed to a person's programs | closed ([open](#open)) | the host, per app |
+| A shared app is closed to a person's programs, for a use that isn't cleared | [per service and use](#a-persons-own-agent-and-a-shared-app); otherwise open | the host, per app and use |
 | A shared app is closed to outside products | closed | the host, per app and product |
 | A product's app is closed to everybody else | closed | the host, per consumer, at the product's request |
 | An unknown app is refused on a hosted install | refused | an owner, by the [statement](#an-app-that-isnt-known). The host can forbid it |
-| Sending through Gmail is a bound use | bound | the host, for sending alone |
+| Sending through Gmail is a bound use for outside products | bound | the host, for sending alone |
 | Ordinary reads through a shared app go back [30 days](39-long-reads.md#without-the-permission-of-a-shared-app) | 30 days | the host, per app: shorter, or longer with the reason |
-| One connection for each account | one | an owner, for [one pair](#a-second-connection-to-one-account); the operator on the broker host |
-| The access at the service ends with the connection | [by install and app](#what-ends-where) | own app and standalone: whoever removes the connection. Shared and product apps: the host, per app |
-| The log loses the service's data after an end | [by install and app](#what-ends-where) | own app and standalone: an owner. Shared and product apps: the host, per app |
+| All connections to an account stay within [its limit](#several-authorizations-for-one-account) | the first connection's ceiling | an owner; the operator on the broker host |
+| Disconnecting ends the authorization at the service | [by provider and other uses](#four-different-acts) | own app and standalone: whoever disconnects. Shared and product apps: the host, but not where the provider demands it |
+| The log loses the service's content after an end | [yes; standalone no](#what-may-stay-afterwards) | own app and standalone: an owner |
 
 **No switch,** because these protect other people or make the other limits hold: the app is the one the broker
 verified, or an owner's statement by name; the consumer never comes from a request; the stricter mode wins; an entry
@@ -403,9 +463,10 @@ carries over at a take-over; a service can't be turned on while a part is missin
 1. App and the list `authorized_for` on each credential, the pending sign-in that fixes them, and the host's list.
 2. The decision, the consumer, and the mode in the handshake.
 3. The check at the broker.
-4. The check before content is handed out, `abilities` and the reasons. The owner's statement and the second connection.
+4. The check before content is handed out, `abilities` and the reasons. The owner's statement.
+   The account's limit, before a second connection is possible.
 5. Taking on products: secrets and callback addresses.
-6. The list of kept things and erasing; then ending an authorization.
+6. Erasing, by the design for it; then the four acts and ending an authorization.
 7. Slack's signed events. Google's revoking.
 
 Tests that decide:
@@ -423,14 +484,21 @@ Tests that decide:
 - Broker and gateway disagree about the mode, both ways round, and one of them doesn't send it: the stricter side holds.
 - An owner states an unknown app as the workspace's own: it works for that credential and ends with a replacement. A
   gateway can't make the statement, and the host can forbid it.
-- A connection is removed on a standalone install without a choice: nothing goes to the service, and the log stays
-  whole.
+- A person's own agent uses a shared app: it works for a service without a switch, is refused for a use that isn't
+  cleared, and works there once the host turns it on.
+- A connection is removed on a standalone install without a choice: nothing goes to the service, the log stays whole,
+  and the result says that the authorization still stands.
+- A connection, its workspace or the broker's record is deleted while the service doesn't answer: the ending goes on,
+  nothing else can use the credential, and an ending that failed is an open point and never `revoked`.
+- A second connection to an account, made by the gateway alone, does nothing that the account's limit forbids, also
+  after the first was disabled or removed. An owner's confirmation widens the limit and leaves the first connection's
+  ceiling.
 - A late, pasted, swapped or restored credential inherits neither app nor `authorized_for`.
 - A permission withdrawn after the answer: no waited call, preview, file or event gives it out.
 - The gateway restarts within the hour for revoking: the hour ends when it would have.
 - A credential replaced while its predecessor ends stays as it is.
 
-## Decided and open
+## Decided
 
 **Decided by the project's owner:**
 
@@ -440,16 +508,19 @@ Tests that decide:
   raw requests included.
 - Claiming a managed workspace never widens what a credential from before may be used for. A new sign-in is possible.
 - Scopes that Google restricts are treated like Gmail.
+- A person's own agent may use a shared app. It is switched off per service and use only while the permission is
+  uncertain, now for Slack and for the rights Google restricts.
+- Taking away access, disconnecting, ending the authorization and deleting are four acts. Ending is the default where
+  the provider demands it or no other use is disturbed. For an own app the person chooses. A failed ending is never
+  reported as done, and deleting doesn't prevent it.
+- After an uninstall only operational data stays that may be kept. Content from the service goes.
+- Several authorizations for one account are legitimate, but no way round a ceiling.
 
-<a id="open"></a>**Open. Each answer only changes a default:** both ways are part of this design, and the switch between them is
-in [the table](#limits-and-their-switches).
+**Not settled here:**
 
-| Question | Default until it is answered | The other answer |
-|---|---|---|
-| May a person's programs, such as an agent they run themself, use a shared app for a bound use? | no; the host can permit it per app | yes; the host can forbid it per app |
-| Does removing a connection also end the access at the service? | shared and product apps: yes. Own app: not chosen, because the organisation may use the app elsewhere | the same choice, set the other way at first |
-| What stays in the log after an authorization through a shared or product app ended? | that a call happened, when, who decided and the result. No ids or summaries from the service | everything, as for an own app |
-
-A standalone install keeps today's behaviour whatever the answers are.
+| Point | Where |
+|---|---|
+| Whether Slack, and Google for its restricted scopes, permit a person's own agent on a shared app | to be cleared with them; the answer turns a switch |
+| How storage, hash chain, backups and retention meet [what may stay](#what-may-stay-afterwards) | a design of its own. A service with bound uses isn't turned on before it is built |
 
 The rest of this document is proposed by the maintainers and settled with this design's review.

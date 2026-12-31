@@ -508,9 +508,9 @@ salt. The commitment remains, so the chain and tree still verify. The entry show
 erasing admin, recorded as a new `admin` entry. Without the salt, the commitment doesn't reveal the erased content,
 even for short or guessable summaries.
 
-Planned: when an authorization through a shared or a product's app ends on a hosted install, the entries with the
-service's data are erased together, those of approvals included ([40](40-oauth-app-use.md#what-ends-where)). Elsewhere
-it is an owner's choice, and off. Today an entry that approval evidence rests on can't be erased.
+Planned: after an authorization has ended, only operational data stays that may be kept, and the log stays verifiable
+([40](40-oauth-app-use.md#what-may-stay-afterwards)). How the log does that is a design of its own. Today an entry
+that approval evidence rests on can't be erased.
 
 ## Export
 

@@ -28,22 +28,31 @@ ADR-0061 also says that kelso doesn't revoke a token at the service. Google's po
 4. **One pure decision for all uses,** history included, at the broker before a request leaves and at the gateway before
    content is handed out.
 5. **For bound uses a shared app is closed to outside products,** and a product's app to everybody else. Only the host
-   opens either, for one app, consumer and use, and a product's app only at the product's request.
+   opens either, for one app, consumer and use, and a product's app only at the product's request. **A person's own
+   agent may use a shared app.** That is switched off only for a service and use whose permission is uncertain, until
+   it is cleared.
 6. **Standalone or hosted is set on the broker.** The stricter side wins. A standalone install doesn't
    change: ending the access at the service and erasing the log are choices there, and off.
-7. **An authorization ends in a fixed order:** mark, fence, drafts, revoke, destroy, erase, record. Revoking has one
-   hour that never starts anew, and the credential is destroyed in any case. This replaces what design 37 said about
+7. **Taking away access, disconnecting, ending the authorization at the service and deleting are four acts,** each
+   with a result of its own. Ending is the default where the provider demands it or no other use is disturbed; for an
+   own app the person chooses.
+8. **An authorization ends in a fixed order:** mark, fence, drafts, revoke, destroy, erase, record. Revoking has one
+   hour that never starts anew, and the credential is destroyed in any case. A failed ending stays an open point
+   and is never reported as done; deleting doesn't prevent it. This replaces what design 37 said about
    revoking.
-8. **An app that can't be determined** is refused for bound uses on a hosted install until an owner states that it is
-   the workspace's own, as ADR-0064 has it for a history. The statement holds for that credential alone.
-9. **A limit that protects only the user has a switch,** and the design names who holds it. The open questions decide
-   defaults, not what is built.
-10. **A service with bound uses can be turned on for a hosted install only when every part it needs is there.**
+9. **Only operational data that may be kept stays afterwards.** Content from the service goes. How is a design of its
+   own.
+10. **Several authorizations for one account are possible.** Its limit belongs to the account, so a further connection
+    can't get round a ceiling. Only an owner or the operator widens it.
+11. **An app that can't be determined** is refused for bound uses on a hosted install until an owner states that it is
+    the workspace's own, as ADR-0064 has it for a history. The statement holds for that credential alone.
+12. **A limit that protects only the user has a switch,** and the design names who holds it.
+13. **A service with bound uses can be turned on for a hosted install only when every part it needs is there.**
 
 ## Consequences
 
 - One connection can serve the workspace's people and several products of one app. Each takes one sign-in, once. A
-  product's own app needs a second connection, which an owner may allow.
+  product's own app takes a further connection, within the account's limit.
 - Consumers of one credential share its fate: if the service ends it, it ends for all of them.
 - A consumer whose consent has fewer scopes than the credential can't send raw requests or use MCP tools on it.
 - On a hosted install a pasted token whose app can't be determined needs an owner's statement for a bound use. kelso
@@ -53,8 +62,9 @@ ADR-0061 also says that kelso doesn't revoke a token at the service. Google's po
 - Whoever runs a hosted install keeps a list of apps and products on the broker host.
 - **Accepted:** a compromised gateway can name another consumer that is allowed in the same workspace and has a
   consent, or show the person a wrong name before a sign-in. In a managed workspace it can't.
-- **Accepted:** after an authorization has ended, an erased approval can't be proven by itself any more.
-- **Accepted:** revoking may fail or stay unknown. The record says so.
+- A person's own agent can't use kelso's shared app for Slack or for the scopes Google restricts until that is cleared.
+- **Accepted:** after an hour without an answer the authorization may still stand at the service, and kelso can no
+  longer end it. It is shown as an open point, with the way to end it by hand.
 
 ## Alternatives considered
 
@@ -69,4 +79,7 @@ ADR-0061 also says that kelso doesn't revoke a token at the service. Google's po
   change. Rejected.
 - **Consent on kelso's page only,** without the service. The broker would have only the gateway's word. Rejected.
 - **A second connection for each consumer or for further scopes.** Two credentials, two ceilings and double polling,
-  for one app. Rejected as the ordinary way.
+  for one app. Possible, but not the ordinary way.
+- **One connection for each account, for good.** It keeps the ceiling safe, but forbids legitimate uses. Rejected.
+- **A general ban on people's own agents for shared apps.** Uncertainty about two services isn't a reason to limit all.
+  Rejected.
