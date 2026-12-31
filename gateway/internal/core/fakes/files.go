@@ -78,14 +78,15 @@ func (f *FileHandles) get(wsp core.WorkspaceID, id core.FileHandleID) (*fakeHand
 }
 
 // Claim implements core.FileHandles.
-func (f *FileHandles) Claim(_ context.Context, wsp core.WorkspaceID, id core.FileHandleID, chain core.Chain, jkt string) (core.FileClaim, error) {
+func (f *FileHandles) Claim(_ context.Context, p core.Principal, id core.FileHandleID, jkt string) (core.FileClaim, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	h, err := f.get(wsp, id)
+	h, err := f.get(p.Workspace, id)
 	if err != nil {
 		return core.FileClaim{}, err
 	}
-	if !sameChain(h.spec.Chain, chain) || h.spec.DPoPJKT != "" && h.spec.DPoPJKT != jkt {
+	if !sameChain(h.spec.Chain, p.Chain) || h.spec.Access != "" && h.spec.Access != p.Access ||
+		h.spec.DPoPJKT != "" && h.spec.DPoPJKT != jkt {
 		return core.FileClaim{}, notFound()
 	}
 	if h.used || h.attempts >= core.FileHandleMaxAttempts || !now(f.Clock).Before(h.spec.ExpiresAt) {

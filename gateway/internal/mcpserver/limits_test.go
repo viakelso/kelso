@@ -128,7 +128,7 @@ func TestListenEndsAfterItsTime(t *testing.T) {
 func TestListenFollowsNarrowerAccess(t *testing.T) {
 	var scopes atomic.Pointer[[]string]
 	w := newWorld(t, func(c *mcpserver.Config) {
-		c.ListenPoll = 20 * time.Millisecond
+		c.ListenPoll = mcpserver.MaxListenPoll
 		c.Access = &fakes.AccessWatcher{Current: func(_ context.Context, p core.Principal) (core.Principal, error) {
 			if s := scopes.Load(); s != nil {
 				p.Scopes = *s
@@ -157,6 +157,7 @@ func TestListenFollowsNarrowerAccess(t *testing.T) {
 	}
 	scopes.Store(&[]string{core.ScopeApprovalsWait}) // no catalog any more
 	late := untilDeadline(t)
+	soon := time.After(mcpserver.MaxListenPoll * 2 / 3) // told by the check of the access, not by the next poll of the catalog
 	for told := false; !told; {
 		select {
 		case l, ok := <-lines:
@@ -164,7 +165,7 @@ func TestListenFollowsNarrowerAccess(t *testing.T) {
 				t.Fatal("the stream ended with scopes left")
 			}
 			told = strings.Contains(l, "notifications/tools/list_changed")
-		case <-late:
+		case <-soon:
 			t.Fatal("no list_changed after a lost scope")
 		}
 	}

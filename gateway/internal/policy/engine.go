@@ -34,6 +34,8 @@ const (
 type Source interface {
 	// ActivePolicy returns the workspace's active policy.
 	ActivePolicy(ctx context.Context, wsp core.WorkspaceID) (*Policy, error)
+	// LatestPolicy is ActivePolicy as the database has it now, never from a cache.
+	LatestPolicy(ctx context.Context, wsp core.WorkspaceID) (*Policy, error)
 	// PolicyByHash returns the policy with this version hash.
 	PolicyByHash(ctx context.Context, wsp core.WorkspaceID, hash [32]byte) (*Policy, error)
 }
@@ -98,6 +100,9 @@ func (e *Engine) policyFor(ctx context.Context, wsp core.WorkspaceID, dc core.De
 	}
 	if dc.PolicyVersion != ([32]byte{}) {
 		return e.src.PolicyByHash(ctx, wsp, dc.PolicyVersion)
+	}
+	if dc.Latest {
+		return e.src.LatestPolicy(ctx, wsp)
 	}
 	return e.src.ActivePolicy(ctx, wsp)
 }
@@ -164,6 +169,11 @@ func (s *StaticSource) ActivePolicy(_ context.Context, wsp core.WorkspaceID) (*P
 		return p, nil
 	}
 	return nil, kelso.New(problem.NotFound, "no active policy")
+}
+
+// LatestPolicy implements Source.
+func (s *StaticSource) LatestPolicy(ctx context.Context, wsp core.WorkspaceID) (*Policy, error) {
+	return s.ActivePolicy(ctx, wsp)
 }
 
 // PolicyByHash implements Source.

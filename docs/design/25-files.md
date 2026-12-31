@@ -487,16 +487,19 @@ bytes themselves ([below](#local-paths-cli-and-kelso-mcp)).
 A handle is a **deferred, re-decided fetch**: the gateway stores the sealed op input, the decision's targets and the
 metadata step's **fingerprint**, and nothing else.
 
-- `GET /v1/files/{handle}` with a token of the **same chain** (the same root and leaf, a DPoP proof where the token is
-  DPoP-bound). Any other caller gets `not_found`, like an invisible connection. (Proposed in
-  [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md): besides the same chain and key, a handle needs the
-  [access](05-identity-and-tokens.md#the-live-check) it came from, not reset since.)
+- `GET /v1/files/{handle}` with a token of the **same access** and the **same chain** (the same root and leaf, a DPoP
+  proof where the token is DPoP-bound). Any other caller gets `not_found`, like an invisible connection. The
+  [access](05-identity-and-tokens.md#the-live-check) is the root token family, so the `/v1` and `/mcp` tokens of one
+  sign-in or one agent login both fetch it. Another access of the same agent doesn't, and neither does another agent
+  lent by the same sign-in, which has another chain. A handle made in a web session has no access and needs chain and key
+  alone. (Proposed in [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md): the access must not have been reset
+  since.)
 - **Lifetime** 10 minutes, and for a handle created under an approval never past the statement's `exp`
   ([Approvals](#approvals)); **one** successful transfer; at most 3 attempts in all, so at most 3 file steps. A handle
   used up or expired answers `file_handle_gone` (410). At most one attempt is open at a time: a fetch while another is
   in flight gets `conflict` (409), and an attempt that never finishes keeps the handle closed until it expires.
-- **At every fetch** the gateway re-runs the decision on the stored input with the **current** session, policy,
-  connection status and approvals, which sends the metadata step again in Describe. An `ask` that the handle's own
+- **At every fetch** the gateway re-runs the decision on the stored input with the **current** session, policy (read from
+  the database, not from a cache), connection status and approvals, which sends the metadata step again in Describe. An `ask` that the handle's own
   approval satisfies (same `dh`, not revoked, before its `exp`) counts as `allow`; anything else refuses
   (`file_policy_changed`, 409, with the outcome). Run then sends the metadata step again (needed anyway for a fresh
   signed URL), checks the binding again, and compares the fingerprint: a different size, declared type or service
@@ -568,8 +571,8 @@ kelso github release asset download owner=acme repo=api id=88 --out ./downloads/
   (kelso's private directory when it was started in `/` or `$HOME`), returning the path. The agent reads the file
   with its own tools; the taint was raised at delivery (below). It fetches the handle with the login's `/v1` token:
   its `/mcp` token is the same login's, or exchanged from it for the same principal and DPoP key (05 Resource
-  exchange), so the handle's creating chain and key match, and the handle check compares chain and key, never the
-  token's family or audience. A login without `/v1` access (an agent token for `/mcp` only) isn't offered `path`
+  exchange), so the handle's creating access, chain and key match, and the handle check compares these, never the
+  token's own family or audience. A login without `/v1` access (an agent token for `/mcp` only) isn't offered `path`
   and is refused with `file_refused`, reason `no_api_access`; a fetch that fails after the call returns the handle
   in the error's data.
 
@@ -791,7 +794,7 @@ No content, no clear file names, no file secrets. The `call` entry of a download
 | a malicious file attacks whoever opens it | type allowlist with sniffing and zip disambiguation; active content only as an attachment; handle responses `nosniff` and sandboxed; extensions replaced by the safe type's | a malicious PDF or office file is delivered as such |
 | a file name or path attacks the CLI | names screened and sanitised; the target directory opened before it is checked; `O_EXCL`, `RENAME_NOREPLACE`; private default roots | Windows not supported for local paths |
 | downloads exhaust a connection, broker or gateway | per-download cap; credit; streaming sub-limits per connection, chain and broker; minimum throughput; gateway memory budget | quota spent within those caps |
-| a handle is replayed by another principal | bound to the chain and DPoP key, single use, 10 minutes, re-decided at every fetch | — |
+| a handle is replayed by another principal, or by another access of the same one | bound to the access, the chain and the DPoP key, single use, 10 minutes, re-decided at every fetch | — |
 
 ## Uploads
 

@@ -357,7 +357,7 @@ func pinned(hash []byte) [32]byte {
 }
 
 // evaluate describes the kind's read op with the arguments for p, with ctx.watch, and asks policy under the
-// version of hash (nil: the active one).
+// version of hash (nil: the active one, as the database has it).
 func (s *Watches) evaluate(ctx context.Context, p core.Principal, con core.ConnectionRef, k *Kind, args json.RawMessage,
 	hash []byte) (core.Decision, error) {
 	def, op, err := s.cfg.Catalog.Resolve(ctx, p, string(con.ID), k.OpID, k.OpVersion)
@@ -374,7 +374,7 @@ func (s *Watches) evaluate(ctx context.Context, p core.Principal, con core.Conne
 	}
 	desc.Now = s.cfg.Clock.Now()
 	desc.Ctx = &core.DescriptorCtx{Watch: true}
-	d := s.cfg.Policy.Decide(ctx, desc, core.DecisionContext{PolicyVersion: pinned(hash)})
+	d := s.cfg.Policy.Decide(ctx, desc, core.DecisionContext{PolicyVersion: pinned(hash), Latest: hash == nil})
 	if policyUnavailable(d) {
 		// Not the policy's answer: the version couldn't be loaded. An internal failure, so re-evaluation backs off
 		// and tries again instead of recording a deny that would stick until the next activation.

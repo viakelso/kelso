@@ -25,7 +25,7 @@ import (
 
 // The handle fetch (25 Handles; GET /v1/files/{handle}). A handle is a deferred, re-decided fetch:
 //
-//  1. Claim: only a token of the creating chain (and DPoP key) may fetch; anyone else gets not_found. A handle
+//  1. Claim: only a token of the creating access and chain (and DPoP key) may fetch; anyone else gets not_found. A handle
 //     used up, expired or out of attempts is file_handle_gone. The attempt is counted first.
 //  2. The full re-decision on the stored input with the current session, policy, connection status and approvals:
 //     the op must still resolve for the requester (a disabled connection, a lost scope: file_policy_changed), its
@@ -169,7 +169,7 @@ func (f *Fetcher) Fetch(ctx context.Context, w http.ResponseWriter, p core.Princ
 	if err != nil {
 		return err
 	}
-	claim, err := f.cfg.Handles.Claim(ctx, p.Workspace, id, p.Chain, jkt)
+	claim, err := f.cfg.Handles.Claim(ctx, p, id, jkt)
 	if err != nil {
 		return err
 	}
@@ -233,7 +233,7 @@ func (ft *fetch) run(ctx context.Context, w http.ResponseWriter) error {
 	if err != nil {
 		return ft.refuse(ctx, kelso.New(problem.Internal, "descriptor hash"), nil)
 	}
-	dec := cfg.Policy.Decide(ctx, desc, core.DecisionContext{})
+	dec := cfg.Policy.Decide(ctx, desc, core.DecisionContext{Latest: true})
 	rr := core.RunRequest{Call: ft.claim.Call, Descriptor: desc, Decision: dec, Def: def, Op: op, Input: ft.in.Input,
 		DH: [32]byte(dh)}
 	bind := ft.in.Bind
@@ -261,7 +261,7 @@ func (ft *fetch) run(ctx context.Context, w http.ResponseWriter) error {
 			}
 			return ft.refuse(ctx, policyChanged(string(core.OutcomeAsk)), nil)
 		}
-		if again := cfg.Policy.Decide(ctx, desc, core.DecisionContext{Approved: true}); again.Outcome != core.OutcomeAllow {
+		if again := cfg.Policy.Decide(ctx, desc, core.DecisionContext{Approved: true, Latest: true}); again.Outcome != core.OutcomeAllow {
 			return ft.refuse(ctx, notAllowed(again), nil)
 		}
 		rr.Approval, rr.Broker, bind = ft.claim.Approval, a.Broker, a.Bind
@@ -637,7 +637,7 @@ func (f *Fetcher) Blob(ctx context.Context, p core.Principal, id core.FileHandle
 	if err != nil {
 		return Blob{}, err
 	}
-	claim, err := f.cfg.Handles.Claim(ctx, p.Workspace, id, p.Chain, jkt)
+	claim, err := f.cfg.Handles.Claim(ctx, p, id, jkt)
 	if err != nil {
 		return Blob{}, err
 	}

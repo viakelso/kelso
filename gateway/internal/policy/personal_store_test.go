@@ -332,6 +332,72 @@ func TestTopDirectUpstream(t *testing.T) {
 	e.activate(t, addLine(withTop, "rules:\n", "  - { id: d, match: { op: { kind: [write] } }, outcome: deny }\n"), false)
 }
 
+// What another gateway changed counts at once for a decision that asks for the latest version, with its message lost: the
+// document, and the owner's entry and the way of confirming, which leave the document's hash as it was. An ordinary
+// decision learns of them within MaxAge, or with the first of these.
+func TestLatestPolicyNeedsNoMessage(t *testing.T) {
+	ctx := context.Background()
+	repo := func(e *personalEnv) core.Descriptor {
+		return personalDesc("team", e.team, "shared", func(d *core.Descriptor) {
+			d.Principal.Level = core.LevelTop
+			d.Op = &core.OpRef{ID: "github.repo.delete", Version: 1, Kind: "write", Risk: 4, Effects: []string{"destructive"}, Wire: "single"}
+		})
+	}
+	withTop := strings.Replace(personalBase, "team: {}", "team: { top_direct: [github.repo.delete] }", 1)
+	for name, c := range map[string]struct {
+		desc     func(e *personalEnv) core.Descriptor
+		change   func(e *personalEnv, there *Store) error
+		sameHash bool
+		want     core.Outcome
+	}{
+		"document": {desc: repo, want: core.OutcomeDeny, change: func(e *personalEnv, there *Store) error {
+			v, err := there.Create(ctx, e.ta, e.admin, "version: 1\n"+addLine(withTop, "rules:\n", "  - { id: d, match: { op: { kind: [write] } }, outcome: deny }\n"))
+			if err == nil {
+				_, err = there.Activate(ctx, e.ta, v.Version, e.admin, "", false)
+			}
+			return err
+		}},
+		"owner's entry": {sameHash: true, want: core.OutcomeDeny, desc: func(e *personalEnv) core.Descriptor {
+			return personalDesc("mine", e.mine, "personal", func(d *core.Descriptor) {
+				d.Principal, d.Connection.Owner = e.bobP(), e.bob
+				d.Op = &core.OpRef{ID: "github.issue.list", Version: 1, Kind: "read", Risk: 1, Wire: "single"}
+			})
+		}, change: func(e *personalEnv, there *Store) error {
+			_, _, err := there.SetPersonalPolicy(ctx, e.bobP(), e.mine, []byte(`{"rules": [{"id": "never", "outcome": "deny", "match": {}}]}`), "", nil)
+			return err
+		}},
+		"way of confirming": {sameHash: true, desc: repo, want: core.OutcomeAsk, change: func(e *personalEnv, _ *Store) error {
+			e.f.Exec(`UPDATE workspaces SET settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{confirmations}', '{"method": "upstream"}') WHERE workspace_id = $1`, string(e.ta))
+			return nil
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newPersonalEnv(t, nil)
+			e.activate(t, withTop, true)
+			d := c.desc(e)
+			d.Workspace = e.ta
+			eng := NewEngine(e.s)
+			was := eng.Decide(ctx, d, core.DecisionContext{})
+			if was.Outcome != core.OutcomeAllow {
+				t.Fatalf("before: %+v", was)
+			}
+			if err := c.change(e, NewStore(StoreConfig{WithWorkspace: e.tx, Clock: e.clock, Audit: e.audit})); err != nil {
+				t.Fatal(err)
+			}
+			if got := eng.Decide(ctx, d, core.DecisionContext{}).Outcome; got != core.OutcomeAllow {
+				t.Fatalf("a remembered version: %s; the message wasn't lost", got)
+			}
+			now := eng.Decide(ctx, d, core.DecisionContext{Latest: true})
+			if now.Outcome != c.want || (now.PolicyVersion == was.PolicyVersion) != c.sameHash {
+				t.Fatalf("the latest: %+v, want %s", now, c.want)
+			}
+			if got := eng.Decide(ctx, d, core.DecisionContext{}).Outcome; got != c.want {
+				t.Fatalf("an ordinary decision after it: %s", got)
+			}
+		})
+	}
+}
+
 // Refusals are recorded although their transaction rolls back: an activation that widens mine
 // (policy.activation_refused, naming mine and the version), an admin's GET or PUT on B's entry and B's widening without
 // step-up (connection.policy_refused). connection.policy_changed carries the step-up and the entry before and after.

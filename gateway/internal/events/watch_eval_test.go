@@ -340,6 +340,10 @@ func (failingSource) ActivePolicy(context.Context, core.WorkspaceID) (*policy.Po
 	return nil, errors.New("db down")
 }
 
+func (failingSource) LatestPolicy(context.Context, core.WorkspaceID) (*policy.Policy, error) {
+	return nil, errors.New("db down")
+}
+
 func (failingSource) PolicyByHash(context.Context, core.WorkspaceID, [32]byte) (*policy.Policy, error) {
 	return nil, errors.New("db down")
 }

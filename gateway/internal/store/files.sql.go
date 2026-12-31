@@ -155,25 +155,26 @@ func (q *Queries) FileHandleFinish(ctx context.Context, arg FileHandleFinishPara
 
 const fileHandleInsert = `-- name: FileHandleInsert :exec
 
-INSERT INTO file_handles (workspace_id, id, call_id, chain_hash, dpop_jkt, input_sealed, targets, fingerprint,
+INSERT INTO file_handles (workspace_id, id, call_id, access_family_id, chain_hash, dpop_jkt, input_sealed, targets, fingerprint,
                           policy_version, approval_id, expires_at, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-        $9, $10, $11, $12)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+        $10, $11, $12, $13)
 `
 
 type FileHandleInsertParams struct {
-	WorkspaceID   string
-	ID            string
-	CallID        string
-	ChainHash     []byte
-	DpopJkt       *string
-	InputSealed   []byte
-	Targets       json.RawMessage
-	Fingerprint   json.RawMessage
-	PolicyVersion int32
-	ApprovalID    *string
-	ExpiresAt     time.Time
-	CreatedAt     time.Time
+	WorkspaceID    string
+	ID             string
+	CallID         string
+	AccessFamilyID *string
+	ChainHash      []byte
+	DpopJkt        *string
+	InputSealed    []byte
+	Targets        json.RawMessage
+	Fingerprint    json.RawMessage
+	PolicyVersion  int32
+	ApprovalID     *string
+	ExpiresAt      time.Time
+	CreatedAt      time.Time
 }
 
 // File handles (docs/design/25-files.md, Handles): file handles, the approvals a handle carries, the DPoP key a handle
@@ -183,6 +184,7 @@ func (q *Queries) FileHandleInsert(ctx context.Context, arg FileHandleInsertPara
 		arg.WorkspaceID,
 		arg.ID,
 		arg.CallID,
+		arg.AccessFamilyID,
 		arg.ChainHash,
 		arg.DpopJkt,
 		arg.InputSealed,
@@ -197,7 +199,7 @@ func (q *Queries) FileHandleInsert(ctx context.Context, arg FileHandleInsertPara
 }
 
 const fileHandleLock = `-- name: FileHandleLock :many
-SELECT workspace_id, id, call_id, chain_hash, dpop_jkt, input_sealed, targets, fingerprint, policy_version, approval_id, expires_at, attempts, open_attempt, finished_at, outcome, taint_raised, created_at FROM file_handles WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT workspace_id, id, call_id, chain_hash, dpop_jkt, input_sealed, targets, fingerprint, policy_version, approval_id, expires_at, attempts, open_attempt, finished_at, outcome, taint_raised, created_at, access_family_id FROM file_handles WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 // One handle with its row locked for the attempt being claimed.
@@ -228,6 +230,7 @@ func (q *Queries) FileHandleLock(ctx context.Context, workspaceID string, iD str
 			&i.Outcome,
 			&i.TaintRaised,
 			&i.CreatedAt,
+			&i.AccessFamilyID,
 		); err != nil {
 			return nil, err
 		}

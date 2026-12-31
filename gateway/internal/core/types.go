@@ -127,6 +127,7 @@ type Principal struct {
 	Scopes      []string      `json:"scopes,omitempty"`
 	Chain       Chain         `json:"chain"`
 	Family      FamilyID      `json:"family,omitempty"`  // token family; empty for web sessions
+	Access      FamilyID      `json:"access,omitempty"`  // the root of Family, with which it ends; empty for web sessions and in older watches
 	Session     SessionID     `json:"session,omitempty"` // work session
 	ClientID    string        `json:"client_id,omitempty"`
 	App         string        `json:"app,omitempty"`

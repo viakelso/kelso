@@ -2,9 +2,13 @@ package events_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +17,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/events"
+	"viakelso.com/kelso/gateway/internal/store"
 )
 
 func next(t *testing.T, s core.EventStream, n int) []core.Delivery {
@@ -188,12 +193,13 @@ func TestStreamAsksForItsAccessAgain(t *testing.T) {
 		queued  int // events the stream has read but not handed out when access ends
 		late    bool
 		expires bool // access ends with the token, which nothing signals
+		waits   bool // the interval passes before the stream is asked again
 
 		signal func(core.Principal) core.PrincipalID // whose end is signalled; nil: nobody's
 		want   problem.Code
 	}{
 		"quiet":    {recheck: 100 * time.Millisecond, access: refused, want: problem.Unauthenticated},
-		"buffered": {recheck: time.Nanosecond, access: refused, queued: 2, want: problem.Unauthenticated},
+		"buffered": {recheck: 500 * time.Millisecond, access: refused, queued: 2, waits: true, want: problem.Unauthenticated},
 		// Within the interval the signal alone takes back what the stream has read.
 		"buffered, token signalled": {recheck: 10 * time.Minute, access: refused, queued: 2, want: problem.Unauthenticated,
 			signal: func(p core.Principal) core.PrincipalID { return core.PrincipalID(p.Family) }},
@@ -234,6 +240,9 @@ func TestStreamAsksForItsAccessAgain(t *testing.T) {
 			}
 			if c.signal != nil {
 				w.q.AccessEnded(w.wsp, c.signal(w.appX))
+			}
+			if c.waits {
+				time.Sleep(c.recheck)
 			}
 			if c.late {
 				w.enqueue(sub.ID, w.event(src, "late", "v1", "b", core.TaintNone))
@@ -297,8 +306,9 @@ func TestStreamNeedsTheAccessCheck(t *testing.T) {
 // letters.
 func TestStreamReadsItsBufferAgain(t *testing.T) {
 	var narrow atomic.Bool
+	const recheck = 500 * time.Millisecond // long enough to prepare within it on a busy host
 	w := newWorld(t, func(cfg *events.QueueConfig) {
-		cfg.Recheck = time.Nanosecond
+		cfg.Recheck = recheck
 		cfg.Limits.MaxDeliveries = 2
 		cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
 			if narrow.Load() {
@@ -321,6 +331,7 @@ func TestStreamReadsItsBufferAgain(t *testing.T) {
 		defer func() { _ = s.Close() }()
 		got := deliveryIDs(t, next(t, s, 2))
 		w.policy.set(b, true)
+		time.Sleep(recheck)
 		got = append(got, deliveryIDs(t, next(t, s, 3))...)
 		if want := fmtIDs(evs[0], evs[1], evs[2], evs[4], evs[5]); !slices.Equal(got, want) {
 			t.Fatalf("handed out %v, want %v", got, want)
@@ -344,7 +355,12 @@ func TestStreamReadsItsBufferAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = s.Close() }()
-		if got := deliveryIDs(t, next(t, s, 3)); !slices.Equal(got, fmtIDs(evs...)) {
+		var got []string
+		for range evs {
+			got = append(got, deliveryIDs(t, next(t, s, 1))...)
+			time.Sleep(recheck) // each is read anew
+		}
+		if !slices.Equal(got, fmtIDs(evs...)) {
 			t.Fatalf("handed out %v, want %v", got, fmtIDs(evs...))
 		}
 	})
@@ -363,12 +379,321 @@ func TestStreamReadsItsBufferAgain(t *testing.T) {
 		defer func() { _ = s.Close() }()
 		next(t, s, 1) // the second is buffered
 		narrow.Store(true)
+		time.Sleep(recheck)
 		ctx, cancel := context.WithTimeout(w.ctx, 300*time.Millisecond)
 		defer cancel()
 		if d, err := s.Next(ctx); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("without the scope: %s %v", d.Event, err)
 		}
 	})
+}
+
+// slowPolicy is a DeliveryPolicy that denies a source once deny holds it. Its first answer about the source slow takes
+// until released.
+type slowPolicy struct {
+	denyPolicy
+	slow           core.SourceID
+	once           sync.Once
+	asked, release chan struct{}
+}
+
+func (p *slowPolicy) Deliverable(ctx context.Context, pr core.Principal, src core.SourceID) (bool, error) {
+	if src == p.slow {
+		p.once.Do(func() {
+			close(p.asked)
+			<-p.release
+		})
+	}
+	return p.denyPolicy.Deliverable(ctx, pr, src)
+}
+
+// The policy allowed one source and took long over the next. By then it denies the first: its events don't go out, though
+// the reader's own access was checked again just before.
+func TestEventsPreparedTooLongAgoArePreparedAgain(t *testing.T) {
+	const recheck = 300 * time.Millisecond
+	for _, c := range []struct {
+		name string
+		read func(w *world, sub core.SubscriptionID) ([]string, error)
+		want int // events answered
+	}{
+		{"stream", func(w *world, sub core.SubscriptionID) ([]string, error) {
+			s, err := w.q.Stream(w.ctx, w.appX, sub, "", false)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = s.Close() }()
+			ctx, cancel := context.WithTimeout(w.ctx, 10*time.Second)
+			defer cancel()
+			d, err := s.Next(ctx)
+			return []string{string(d.Event)}, err
+		}, 1},
+		{"long-poll", func(w *world, sub core.SubscriptionID) ([]string, error) {
+			p, err := w.q.Read(w.ctx, w.appX, sub, "", 10, 20*time.Second)
+			return rawStrings(p.Events), err
+		}, 1},
+		{"long-poll whose wait is over", func(w *world, sub core.SubscriptionID) ([]string, error) {
+			p, err := w.q.Read(w.ctx, w.appX, sub, "", 10, time.Millisecond)
+			if err != nil || len(p.Events) > 0 || !p.More {
+				return nil, fmt.Errorf("%d events, more %v, %w", len(p.Events), p.More, err)
+			}
+			p, err = w.q.Read(w.ctx, w.appX, sub, "", 10, 20*time.Second) // as a client does that is told of more
+			return rawStrings(p.Events), err
+		}, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			first, slow := newSource(), newSource()
+			pol := &slowPolicy{slow: slow, asked: make(chan struct{}), release: make(chan struct{})}
+			w := newWorld(t, func(cfg *events.QueueConfig) {
+				cfg.Recheck, cfg.Delivery = recheck, pol
+				cfg.Limits.MaxDeliveries = 1 // preparing again counts no second delivery
+			})
+			sub := w.create(w.appX, core.SubscriptionRequest{})
+			// The queue asks about its sources in the order of their first events.
+			gone, stays := w.event(first, "1", "v1", "a", core.TaintNone), w.event(slow, "2", "v1", "a", core.TaintNone)
+			w.enqueue(sub.ID, gone, stays)
+			type answer struct {
+				events []string
+				err    error
+			}
+			got := make(chan answer, 1)
+			go func() {
+				evs, err := c.read(w, sub.ID)
+				got <- answer{evs, err}
+			}()
+			<-pol.asked
+			pol.set(first, true)
+			time.Sleep(recheck)
+			close(pol.release)
+			a := <-got
+			if a.err != nil || len(a.events) != c.want {
+				t.Fatalf("answered %v, %v, want %d events", a.events, a.err, c.want)
+			}
+			for _, ev := range a.events {
+				if id := fmtIDs(stays)[0]; !strings.Contains(ev, id) {
+					t.Fatalf("handed out %s, want only %s", ev, id)
+				}
+			}
+		})
+	}
+}
+
+// What kelso prepared and then didn't hand out, because it had taken too long, is no delivery: a client that follows
+// "more" gets its events in the end, however often that happened. Else they would end as dead letters unseen.
+func TestAPreparationNobodyGotIsNoDelivery(t *testing.T) {
+	const recheck = 100 * time.Millisecond
+	for _, c := range []struct {
+		name         string
+		slowSource   bool // the policy takes long; else the last check of the access does, after the delivery was counted
+		deliveries   int  // 0: the usual limit
+		preparations int
+	}{
+		{"slow policy, usual limit", true, 0, events.MaxDeliveries + 2},
+		{"slow policy, limit of one", true, 1, 3},
+		{"slow last check, usual limit", false, 0, events.MaxDeliveries + 2},
+		{"slow last check, limit of one", false, 1, 3},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var slow atomic.Bool
+			w := newWorld(t, func(cfg *events.QueueConfig) {
+				cfg.Recheck, cfg.Limits.MaxDeliveries = recheck, c.deliveries
+				cfg.Delivery = endingPolicy{end: func() {
+					if c.slowSource && slow.Load() {
+						time.Sleep(recheck)
+					}
+				}}
+				cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
+					if !c.slowSource && slow.Load() {
+						time.Sleep(recheck)
+					}
+					return p, nil
+				}
+			})
+			sub := w.create(w.appX, core.SubscriptionRequest{})
+			ev := w.event(newSource(), "1", "v1", "a", core.TaintNone)
+			w.enqueue(sub.ID, ev)
+			slow.Store(true)
+			for i := range c.preparations {
+				page, err := w.q.Read(w.ctx, w.appX, sub.ID, "", 10, time.Millisecond)
+				if err != nil || len(page.Events) != 0 || !page.More || page.Cursor != "" {
+					t.Fatalf("request %d: %d events, more %v, cursor %q, %v", i, len(page.Events), page.More, page.Cursor, err)
+				}
+			}
+			w.tx(func(q *store.Queries) error {
+				rows, err := q.SubGetForUpdate(w.ctx, string(w.wsp), string(sub.ID))
+				if err == nil && c.slowSource && rows[0].DeliveredThrough != 0 {
+					t.Errorf("the queue counts %d as delivered", rows[0].DeliveredThrough)
+				}
+				return err
+			})
+			slow.Store(false)
+			page, err := w.q.Read(w.ctx, w.appX, sub.ID, "", 10, 20*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := pageIDs(t, page); !slices.Equal(got, fmtIDs(ev)) {
+				t.Fatalf("then %v, want %v", got, fmtIDs(ev))
+			}
+			if st, err := w.q.Get(w.ctx, w.appX, sub.ID); err != nil || st.DeadLetters != 0 {
+				t.Fatalf("dead letters: %+v %v", st, err)
+			}
+		})
+	}
+}
+
+// The same for streams: each one is refused at the last check, with an event read, before a client gets it.
+func TestAStreamThatEndsBeforeItsEventIsNoDelivery(t *testing.T) {
+	var ended atomic.Bool
+	var end atomic.Bool
+	w := newWorld(t, func(cfg *events.QueueConfig) {
+		cfg.Limits.MaxDeliveries = 1
+		cfg.Delivery = endingPolicy{end: func() { ended.Store(end.Load()) }}
+		cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
+			if ended.Load() {
+				return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+			}
+			return p, nil
+		}
+	})
+	sub := w.create(w.appX, core.SubscriptionRequest{})
+	ev := w.event(newSource(), "1", "v1", "a", core.TaintNone)
+	w.enqueue(sub.ID, ev)
+	for i := range 3 {
+		last := i == 2
+		end.Store(!last)
+		ended.Store(false)
+		s, err := w.q.Stream(w.ctx, w.appX, sub.ID, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if last {
+			if got := deliveryIDs(t, next(t, s, 1)); !slices.Equal(got, fmtIDs(ev)) {
+				t.Fatalf("the last stream got %v", got)
+			}
+		} else if d, err := s.Next(w.ctx); kelso.CodeOf(err) != problem.Unauthenticated {
+			t.Fatalf("stream %d: %s %v", i, d.Event, err)
+		}
+		_ = s.Close()
+	}
+}
+
+// lateSource is a DeliveryPolicy whose answer about one source always comes too late.
+type lateSource struct {
+	denyPolicy
+	late core.SourceID
+	by   time.Duration
+}
+
+func (p *lateSource) Deliverable(ctx context.Context, pr core.Principal, src core.SourceID) (bool, error) {
+	if src == p.late {
+		select {
+		case <-time.After(p.by):
+		case <-ctx.Done(): // as a lookup at a service ends with its caller
+			return false, ctx.Err()
+		}
+	}
+	return p.denyPolicy.Deliverable(ctx, pr, src)
+}
+
+// A source whose lookup always takes too long holds up its own events and not those queued before them, also where the
+// caller gives up before the lookup does, as the stream's heartbeat makes it. Nothing is skipped: an ack is cumulative.
+func TestASlowSourceHoldsUpOnlyWhatComesAfterIt(t *testing.T) {
+	const recheck = 200 * time.Millisecond
+	setup := func(t *testing.T) (w *world, sub core.SubscriptionID, early []core.QueuedEvent) {
+		denied, quick, other, late := newSource(), newSource(), newSource(), newSource()
+		w = newWorld(t, func(cfg *events.QueueConfig) {
+			pol := &lateSource{late: late, by: recheck * 3 / 2}
+			pol.set(denied, true)
+			cfg.Recheck, cfg.Delivery = recheck, pol
+		})
+		sub = w.create(w.appX, core.SubscriptionRequest{}).ID
+		no := w.event(denied, "0", "v1", "a", core.TaintNone)
+		early = []core.QueuedEvent{w.event(quick, "1", "v1", "a", core.TaintNone), w.event(other, "2", "v1", "a", core.TaintNone)}
+		w.enqueue(sub, no, early[0], early[1], w.event(late, "3", "v1", "a", core.TaintNone), w.event(quick, "4", "v1", "a", core.TaintNone))
+		return w, sub, early
+	}
+	for name, heartbeat := range map[string]time.Duration{"stream": 20 * time.Second, "stream, heartbeat first": recheck} {
+		t.Run(name, func(t *testing.T) {
+			w, sub, early := setup(t)
+			s, err := w.q.Stream(w.ctx, w.appX, sub, "", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			var got []core.Delivery
+			for end := time.Now().Add(20 * time.Second); len(got) < len(early) && time.Now().Before(end); {
+				ctx, cancel := context.WithTimeout(w.ctx, heartbeat)
+				d, err := s.Next(ctx)
+				cancel()
+				switch {
+				case err == nil:
+					got = append(got, d)
+				case !errors.Is(err, context.DeadlineExceeded):
+					t.Fatal(err)
+				}
+			}
+			if ids := deliveryIDs(t, got); !slices.Equal(ids, fmtIDs(early...)) {
+				t.Fatalf("handed out %v, want %v", ids, fmtIDs(early...))
+			}
+			ctx, cancel := context.WithTimeout(w.ctx, 3*recheck)
+			defer cancel()
+			if d, err := s.Next(ctx); err == nil {
+				t.Fatalf("handed out past the slow source: %s", d.Event)
+			}
+		})
+	}
+	t.Run("long-poll", func(t *testing.T) {
+		w, sub, early := setup(t)
+		var got []string
+		after := ""
+		for range early {
+			page, err := w.q.Read(w.ctx, w.appX, sub, after, 10, 10*time.Second)
+			if err != nil || !page.More {
+				t.Fatalf("more %v, %v", page.More, err)
+			}
+			got, after = append(got, pageIDs(t, page)...), page.Cursor
+		}
+		if !slices.Equal(got, fmtIDs(early...)) {
+			t.Fatalf("answered %v, want %v", got, fmtIDs(early...))
+		}
+	})
+}
+
+// A stream whose policy refused all that one preparation could hold goes on at once: what comes after it must not wait for the
+// next check of the access.
+func TestAStreamGoesOnPastWhatIsRefused(t *testing.T) {
+	refused, quick := newSource(), newSource()
+	w := newWorld(t, func(cfg *events.QueueConfig) {
+		pol := &denyPolicy{}
+		pol.set(refused, true)
+		cfg.Recheck, cfg.Delivery = time.Minute, pol
+		cfg.Limits.MaxPageBytes = 1 // a preparation holds one event
+	})
+	sub := w.create(w.appX, core.SubscriptionRequest{}).ID
+	want := w.event(quick, "3", "v1", "a", core.TaintNone)
+	w.enqueue(sub, w.event(refused, "1", "v1", "a", core.TaintNone), w.event(refused, "2", "v1", "a", core.TaintNone), want)
+	s, err := w.q.Stream(w.ctx, w.appX, sub, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx, cancel := context.WithTimeout(w.ctx, 20*time.Second)
+	defer cancel()
+	d, err := s.Next(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := deliveryIDs(t, []core.Delivery{d}); !slices.Equal(ids, fmtIDs(want)) {
+		t.Fatalf("handed out %v, want %v", ids, fmtIDs(want))
+	}
+}
+
+func rawStrings(evs []json.RawMessage) []string {
+	out := make([]string, len(evs))
+	for i, ev := range evs {
+		out[i] = string(ev)
+	}
+	return out
 }
 
 // A check that gets no answer ends a stream and a waiting long-poll soon, with an error a client retries.

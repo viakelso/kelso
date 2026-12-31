@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -72,6 +73,49 @@ func TestSSESlowReaderIsCut(t *testing.T) {
 	if !errors.Is(err, errSlowReader) {
 		t.Fatalf("pipe ended with %v", err)
 	}
+}
+
+// takenStream is an EventStream that always has an event, and says when one is taken from it.
+type takenStream struct {
+	idleStream
+	taken chan struct{}
+}
+
+func (s *takenStream) Next(context.Context) (core.Delivery, error) {
+	s.taken <- struct{}{}
+	return core.Delivery{Cursor: "cur_1", Event: []byte(`{}`)}, nil
+}
+
+// An event is taken from the stream only when the reader is ready for it. One taken before would wait for a slow reader,
+// for up to sseWriteBound, and then go out however old it is.
+func TestSSETakesNoEventBeforeItsReaderIsBack(t *testing.T) {
+	shortSSE(t, time.Second, 10*time.Second)
+	s := &Server{cfg: Config{Log: slog.New(slog.DiscardHandler)}}
+	st := &takenStream{idleStream: idleStream{closed: make(chan struct{})}, taken: make(chan struct{}, 8)}
+	pr, pw := io.Pipe()
+	go s.pumpSSE(t.Context(), st, pw)
+	buf := make([]byte, 4096)
+	readUntil := func(want string) {
+		t.Helper()
+		for {
+			n, err := pr.Read(buf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(buf[:n]), want) {
+				return
+			}
+		}
+	}
+	for i, frame := range []string{"retry:", "id: cur_1", "id: cur_1"} {
+		readUntil(frame)
+		time.Sleep(100 * time.Millisecond) // the reader is busy with that frame
+		if n := len(st.taken); n != i {
+			t.Fatalf("after frame %d: %d events taken from the stream", i, n)
+		}
+	}
+	_ = pr.Close()
+	<-st.closed
 }
 
 // leavingClient is a response writer whose client is gone after the first write, and which records write deadlines

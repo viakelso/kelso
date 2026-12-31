@@ -183,6 +183,12 @@ WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND po
 UPDATE event_queue SET deliveries = deliveries + 1
 WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND position = ANY(@positions::bigint[]);
 
+-- name: EventUnmarkDelivered :exec
+-- Takes back one delivery each of events that no reader was given. Run under SubGetForUpdate.
+UPDATE event_queue SET deliveries = deliveries - 1
+WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND position = ANY(@positions::bigint[])
+  AND deliveries > 0;
+
 -- name: EventDeletePositions :exec
 DELETE FROM event_queue
 WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND position = ANY(@positions::bigint[]);
