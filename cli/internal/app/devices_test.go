@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -78,6 +79,91 @@ func TestDevicesKeep(t *testing.T) {
 	}
 	if r := h.run("devices", "keep", lent); r.code == 0 {
 		t.Fatal("kept an agent that is only lent")
+	}
+}
+
+// A person at a terminal hears once a day which access ends soon, and how to keep it or what to do after a fixed end. A script
+// hears nothing, and the command's own output stays as it was. A look that found nothing isn't a notice: an access that gets near
+// its end on the same day is still named in time.
+func TestTheCLINoticesAnAccessThatEndsSoon(t *testing.T) {
+	h := newHarness(t)
+	agt, once := "agt_cccccccccccccccccccccccccc", "agt_dddddddddddddddddddddddddd"
+	app, laptop := "app_eeeeeeeeeeeeeeeeeeeeeeeeee", "dev_ffffffffffffffffffffffffff"
+	at := time.Now().Add(6 * 24 * time.Hour)
+	h.g.SignedIn = []gen.SignedInDevice{
+		{Id: agt, Kind: gen.SignedInDeviceKindAgent, Name: "quarterly", Access: &gen.AccessEnd{EndsAt: &at, UnlessUsed: true, Soon: true}},
+		{Id: once, Kind: gen.SignedInDeviceKindAgent, Name: "one-job", Access: &gen.AccessEnd{EndsAt: &at, Soon: true}},
+	}
+	held := h.g.SignedIn
+	h.g.SignedIn = nil
+	h.login()
+	cmd := []string{"whoami"}
+	saw := func(looked, shown time.Duration) { // as if the CLI had looked, and named quarterly, that long ago
+		t.Helper()
+		at := func(ago time.Duration) string { return time.Now().Add(-ago).UTC().Format(time.RFC3339) }
+		if err := os.WriteFile(filepath.Join(h.dir, config.NoticeFile),
+			fmt.Appendf(nil, `{"looked":%q,"shown":{%q:%q}}`, at(looked), agt, at(shown)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := h.run(cmd...); r.code != 0 || strings.Contains(r.err, "Notice") {
+		t.Fatalf("without a terminal: %d %s", r.code, r.err)
+	}
+	h.tty = true
+	if r := h.run(cmd...); r.code != 0 || strings.Contains(r.err, "Notice") {
+		t.Fatalf("nothing ends soon: %d %s", r.code, r.err)
+	}
+	if b, err := os.ReadFile(filepath.Join(h.dir, config.NoticeFile)); err != nil || strings.Contains(string(b), "failed") {
+		t.Fatalf("a look that found nothing counts as failed: %s %v", b, err)
+	}
+	h.g.SignedIn = held
+	saw(6*time.Minute, 48*time.Hour)
+	r := h.run(cmd...)
+	if r.code != 0 || !strings.Contains(r.err, "the access of quarterly ends at") || !strings.Contains(r.err, "kelso devices keep "+agt) ||
+		!strings.Contains(r.err, "the access of one-job ends at") || strings.Contains(r.err, "kelso devices keep "+once) ||
+		!strings.Contains(r.err, h.g.URL()+"/connect") || !strings.Contains(r.err, "admin access-limits show") || strings.Contains(r.out, "Notice") {
+		t.Fatalf("at a terminal: %d %s\n%s", r.code, r.err, r.out)
+	}
+	if r := h.run(cmd...); r.code != 0 || strings.Contains(r.err, "Notice") {
+		t.Fatalf("again on the same day: %d %s", r.code, r.err)
+	}
+	h.g.SignedIn = append(held, gen.SignedInDevice{Id: app, Kind: gen.SignedInDeviceKindAgent, Name: "board", Access: &gen.AccessEnd{EndsAt: &at, Soon: true}},
+		gen.SignedInDevice{Id: laptop, Kind: gen.SignedInDeviceKindDevice, Name: "laptop", Access: &gen.AccessEnd{EndsAt: &at, Soon: true}})
+	saw(6*time.Minute, time.Hour)
+	if r := h.run(cmd...); r.code != 0 || strings.Contains(r.err, "quarterly") || !strings.Contains(r.err, "connect the app again") ||
+		!strings.Contains(r.err, "kelso login, on that device") {
+		t.Fatalf("others an hour later: %d %s", r.code, r.err)
+	}
+	saw(6*time.Minute, 25*time.Hour)
+	if r := h.run(cmd...); r.code != 0 || !strings.Contains(r.err, "quarterly") {
+		t.Fatalf("a day later: %d %s", r.code, r.err)
+	}
+}
+
+// Agents set up on one day end on one day. The person hears the nearest three and how many more, once a day like the others, so
+// the result of their command stays in sight.
+func TestManyAccessesThatEndSoonAreOneShortNotice(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	h.tty = true
+	for i := range 20 {
+		at := time.Now().Add(time.Duration(24+i) * time.Hour)
+		h.g.SignedIn = append(h.g.SignedIn, gen.SignedInDevice{Id: "agt_" + strings.Repeat(string(rune('a'+i)), 26), Kind: gen.SignedInDeviceKindAgent,
+			Name: fmt.Sprintf("agent-%02d", i), Access: &gen.AccessEnd{EndsAt: &at, UnlessUsed: true, Soon: true}})
+	}
+	r := h.run("whoami")
+	if r.code != 0 || !strings.Contains(r.err, "agent-02") || strings.Contains(r.err, "agent-03") ||
+		!strings.Contains(r.err, "accesses that end soon: 17.") || !strings.Contains(r.err, h.g.URL()+"/devices") {
+		t.Fatalf("%d %s", r.code, r.err)
+	}
+	b, err := os.ReadFile(filepath.Join(h.dir, config.NoticeFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range h.g.SignedIn { // what is recorded as told says nothing for a day
+		if !strings.Contains(string(b), d.Id) {
+			t.Errorf("%s isn't recorded as told, so the next command names others", d.Name)
+		}
 	}
 }
 

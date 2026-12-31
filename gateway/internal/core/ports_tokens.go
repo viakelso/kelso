@@ -378,6 +378,13 @@ type WorkSession struct {
 	ClosedAt  *time.Time `json:"closed_at,omitempty"`
 }
 
+// EndingAccess is an access whose end is near, with the name of who holds it: a device, an agent or an app.
+type EndingAccess struct {
+	Holder string
+	Name   string
+	End    AccessEnd
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Signed-in devices and agents (22 Screens: Account; /v1/me/devices, /v1/agents/{agent}/login)
 // ---------------------------------------------------------------------------------------------------------------
@@ -394,6 +401,8 @@ type DeviceAdmin interface {
 	KeepAccess(ctx context.Context, p Principal, holder string, how Keep) (AccessEnd, error)
 	// AccessEnds says when the accesses end that a user gave, by holder. The caller has checked who asks.
 	AccessEnds(ctx context.Context, wsp WorkspaceID, user UserID) (map[string]AccessEnd, error)
+	// EndingSoon lists the accesses of the person p whose end is near, the nearest first. An agent or an app gets none.
+	EndingSoon(ctx context.Context, p Principal) ([]EndingAccess, error)
 	// StateWithoutAgent states of a device of the user that no AI agent or model is behind it, or takes that back.
 	StateWithoutAgent(ctx context.Context, p Principal, device PrincipalID, stated bool) error
 	// CreateAgentLogin mints login families for an agent the user registered from the web session.

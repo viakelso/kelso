@@ -18,6 +18,7 @@ import { useSession } from "../lib/session";
 import { ErrorAlert, Page, PageLang, relative, when } from "../lib/ui";
 import { useLoad, useNow, usePoll } from "../lib/use-async";
 import { isOwner } from "./recovery-key";
+import { EndingSoon } from "./access-end";
 
 /** NoScope stands for an area the session's scopes don't reach: it is never requested, and says so like a 403. */
 class NoScope extends Error {}
@@ -98,6 +99,7 @@ export function Home() {
       }
     >
       {steps?.steps.some((x) => x.id === "recovery") ? null : <RecoveryKeyPrompt lang={lang} />}
+      <EndingSoon lang={lang} />
       {steps ? <GetStarted s={steps} lang={lang} shortcut={nameShortcut ? perms.data?.data.shortcut : undefined} onHide={() => setHidden(true)} /> : null}
       {loaded && (!setup || setup.core) ? <Verdict needs={needs} t={t} /> : null}
       <div role="group" aria-label={t.glance} className="grid grid-cols-2 gap-2 lg:grid-cols-4">

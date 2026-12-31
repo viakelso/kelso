@@ -12,6 +12,7 @@ import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, C
 import type { Schemas } from "@kelso/sdk-ts";
 import { useEffect, useMemo, useState } from "react";
 
+import { accessEndText } from "../lib/access-end-i18n";
 import { serviceName } from "../lib/actions";
 import { useRouter } from "../lib/router";
 import { scopeInfo, scopeTitle } from "../lib/scopes";
@@ -132,6 +133,7 @@ export function Consent() {
   const [rules, setRules] = useState<ReadonlySet<string>>(new Set());
   const [services, setServices] = useState<string[]>([]);
   const [session, setSession] = useState(0);
+  const [kept, setKept] = useState(false);
   const describe = useAction(async () => {
     const d = await api.describeAuthorization(req);
     setTicked(initialTicks(d.connections));
@@ -139,6 +141,11 @@ export function Consent() {
     if (d.connections !== undefined) {
       const offered = await api.listConnectors().catch(() => ({ items: [] as Schemas["ConnectorList"]["items"] }));
       setServices(ruleServices(d, offered.items.map((x) => x.connector)));
+    }
+    // Only a hint: without an answer the page says nothing about it.
+    if (d.connections !== undefined) {
+      const mine = await api.listMyApps().catch(() => undefined);
+      setKept(mine?.items.find((a) => a.app === req.client_id)?.access?.until_ended === true);
     }
     setSession(d.top_session ? initialSession(d.top_session) : 0);
     setFound(d);
@@ -298,6 +305,7 @@ export function Consent() {
                     <PlainText escaped={found.redirect_uri} max={120} />
                   </dd>
                 </dl>
+                {kept ? <p className="text-sm">{accessEndText.en.keptApp}</p> : null}
                 <div>
                   <p className="text-sm font-medium">Requested access</p>
                   <ul className="mt-1 flex flex-col gap-1 text-sm" data-testid="consent-scopes">

@@ -793,11 +793,14 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
   one.
 - **Before the end** the person gets a notice, seven days ahead or a quarter of the limit if that is less, once for each
   time without use: on the page and in the CLI; *later* also through [their own
-  channel](../adr/0054-approval-notifications.md). The CLI says it on a terminal with any command, at most once a day,
-  and names the agent. *Keep* counts as a use now. *Keep until I end it* lifts the default and takes a confirmation. It
-  holds for all logins of an agent or an app: for those that live, and for a new one that is made while the same person
-  keeps a living one, unless an end is chosen for the new one. A device has no next login: each `kelso login` makes a
-  new device, which is kept only if its person says so again.
+  channel](../adr/0054-approval-notifications.md). The CLI says it on a terminal with any command, at most once a day
+  for each access, names the nearest three, and says how many more there are. It looks at most every 5 minutes, and an hour after a look that failed: a look
+  that found nothing doesn't hold back the notice of an access that ends within hours. For an end that no use moves, the
+  notice says how to give the access again, and that whoever runs kelso sets the longest time. An end that the person
+  chose for less than a day gives no notice. *Keep* counts as a use now. *Keep until I end it* lifts the default and
+  takes a confirmation. It holds for all logins of an agent or an app: for those that live, and for a new one
+  that is made while the same person keeps a living one, unless an end is chosen for the new one. A device has no next
+  login: each `kelso login` makes a new device, which is kept only if its person says so again.
   Only the person can do either, never the app or the agent. The notice ships in the same release as the end.
 - **The agent says it too,** if the access is its own; a lent one is always near its end and says nothing. While an end
   is near, the agent's answers carry its date and a sentence to pass on to the person, once a day; `kelso mcp` and the
@@ -828,10 +831,11 @@ If a refresh token had an end of its own, an access that says "never" would stil
   access that never ends.
 
 **Built:** all of this, and the three limits of whoever runs kelso with their command. Not yet: a workspace's own
-stricter limit and the notice. *Keep* and *keep until I end it* are on the Devices and Apps pages, in the API and in the
-CLI (`kelso devices keep`). One function in the database, `kelso_family_end`, says when a family ends; the check of a
-request, the background work and all that is shown read it, and no table stores a date that it works out. So a request
-that comes before the background work is refused with the same reason as one after it.
+stricter limit, and the notice through the person's own channel and in an agent's answers. *Keep* and *keep until I end
+it* are on the Devices and Apps pages, in the API and in the CLI (`kelso devices keep`). `GET /v1/me` names what ends
+soon (`ending_soon`), only to the person. One function in the database, `kelso_family_end`, says when a family ends; the
+check of a request, the background work and all that is shown read it, and no table stores a date that it works out. So
+a request that comes before the background work is refused with the same reason as one after it.
 
 ### Going on with a session
 

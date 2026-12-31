@@ -713,3 +713,20 @@ func TestAnAppConnectedAgainIsKept(t *testing.T) {
 		}
 	}
 }
+
+// An app acts as its person, and yet it doesn't learn which other apps, agents and devices they have, not even itself.
+func TestAnAppHearsNothingOfOtherAccesses(t *testing.T) {
+	e := setup(t)
+	asks, other := e.register(nil), e.register(nil)
+	tok := asks.connect(e.owner, "ops:read", nil)
+	other.connect(e.owner, "ops:read", nil)
+	e.pass(25 * 24 * time.Hour)
+	told, err := e.svc.EndingSoon(e.ctx, e.web(e.owner))
+	if err != nil || len(told) != 2 {
+		t.Fatalf("the person hears of %d accesses, %v", len(told), err)
+	}
+	p := e.mustVerify(asks.mustRefresh(tok.RefreshToken).AccessToken)
+	if got, err := e.svc.EndingSoon(e.ctx, p); err != nil || len(got) != 0 {
+		t.Errorf("the app hears %+v, %v", got, err)
+	}
+}
