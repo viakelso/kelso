@@ -137,6 +137,41 @@ func ceilingApplied(a *app, rec brokerlocal.ConnectionRecord, noMax bool) ceilin
 	return out
 }
 
+// changesAllowed is the answer of `ceiling apply --allow-changes`: as ceilingApplied, and that uploads stay off where the
+// ceiling leaves no second slot for them. A connection without an account that is wider than the creation cap gets its first
+// one on this host only (06), so the answer says that before a sign-in in the browser fails.
+func changesAllowed(a *app, rec brokerlocal.ConnectionRecord) ceilingAppliedJSON {
+	st, err := a.state.Settings()
+	out := ceilingApplied(a, rec, err == nil && rec.Ceiling.MaxFileBytes == nil && st.CreationCap.MaxFileBytes != nil)
+	if !brokerlocal.FilesAllowUpload(rec.Ceiling) {
+		out.Notice = "file uploads stay off: they need a rate.concurrency of at least 2"
+	}
+	if used, ok, uerr := a.state.Record(rec.ID); uerr == nil && ok {
+		if within, _ := brokerlocal.CeilingNarrowing(used.Ceiling, rec.Ceiling); !within {
+			note := "the account of this connection has limits of its own, which hold for all its connections and stay as they were, " +
+				"so this connection may do less than its ceiling says"
+			if out.Notice != "" {
+				note = out.Notice + ". " + note
+			}
+			out.Notice = note
+		}
+	}
+	most := uint64(brokerlocal.MaxFileBytes)
+	if m, ok := a.state.Manifests().Get(rec.Connector, rec.Major); ok {
+		most = m.Manifest.FileMaxBytes()
+	}
+	if err == nil && rec.Account == "" && brokerlocal.WiderThanCap(st.CreationCap, rec.Ceiling, most) {
+		notes := []string{"no account is connected yet, and this connection may now do more than a new one here, so the browser can't " +
+			"connect its first account. Connect it on this host: kelso-broker credential set --connection " + rec.ID +
+			" --slot default, or kelso-broker oauth start --connection " + rec.ID + ". Or make it read only again in the browser"}
+		if out.Notice != "" {
+			notes = append(notes, out.Notice)
+		}
+		out.Notice = strings.Join(notes, ". ")
+	}
+	return out
+}
+
 // fileHostsOf lists the file hosts in force for rec (the manifest's for its major, filled with its config, then the
 // record's own) and notes for the operator.
 func fileHostsOf(a *app, rec brokerlocal.ConnectionRecord) ([]fileHostJSON, []string) {

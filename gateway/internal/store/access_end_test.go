@@ -108,9 +108,9 @@ func TestTheUpdateEndsNoLivingAccess(t *testing.T) {
 		var reason *string
 		var ends float64
 		var lasts bool
-		if err := db.Admin.QueryRow(ctx, `SELECT revoked_reason, extract(epoch FROM kelso_family_end(f) - clock_timestamp())::float8,
+		if err := db.Admin.QueryRow(ctx, `SELECT revoked_reason, extract(epoch FROM kelso_family_end(f, w) - clock_timestamp())::float8,
 				EXISTS (SELECT 1 FROM `+db.IdentitySchema+`.credential_locators WHERE public_id = $2 AND expires_at IS NULL)
-			FROM token_families f WHERE id = $1`, "fam_"+f.id, "rt_"+f.id).Scan(&reason, &ends, &lasts); err != nil {
+			FROM token_families f JOIN workspaces w USING (workspace_id) WHERE id = $1`, "fam_"+f.id, "rt_"+f.id).Scan(&reason, &ends, &lasts); err != nil {
 			t.Fatal(err)
 		}
 		switch got := time.Duration(ends * float64(time.Second)); {
@@ -125,10 +125,10 @@ func TestTheUpdateEndsNoLivingAccess(t *testing.T) {
 	}
 
 	// Without a limit an access never ends, also one that had its days from the update.
-	exec(`CREATE OR REPLACE FUNCTION kelso_idle_limit() RETURNS interval LANGUAGE sql IMMUTABLE AS 'SELECT NULL::interval'`)
+	exec(`UPDATE workspaces SET access_idle_default_s = NULL`)
 	var never bool
-	if err := db.Admin.QueryRow(ctx, `SELECT bool_and(not_before IS NOT NULL AND kelso_family_end(f) = 'infinity')
-		FROM token_families f WHERE id IN ('fam_idle', 'fam_in_use')`).Scan(&never); err != nil || !never {
+	if err := db.Admin.QueryRow(ctx, `SELECT bool_and(not_before IS NOT NULL AND kelso_family_end(f, w) = 'infinity')
+		FROM token_families f JOIN workspaces w USING (workspace_id) WHERE id IN ('fam_idle', 'fam_in_use')`).Scan(&never); err != nil || !never {
 		t.Errorf("without a limit: ends all the same (%v)", err)
 	}
 }

@@ -164,6 +164,7 @@ const (
 	CodeAppSecretLocalOnly     = "app_secret_local_only"
 	CodeInvalidObject          = "invalid_object"
 	CodeSealMismatch           = "seal_mismatch"
+	CodeEntryUsed              = "entry_used"         // the same sealed credential came before
 	CodeConnectionUnknown      = "connection_unknown" // the broker has no such connection; for NARROW nothing else
 )
 

@@ -59,6 +59,7 @@ const HOST_COMMANDS = [
   "kelso-gateway admin audit-export", // the log for offline verification, to standard output: entries and checkpoints
   "kelso-gateway admin upstream", // show and test with none set; set refused when discovery fails (nothing stored)
   "kelso-gateway admin confirmations", // show the per_person default; a switch to upstream with no provider is refused
+  "kelso-gateway admin access-limits", // show the 30 days without use that hold when nobody set any; apply has nothing to do
   "kelso-gateway keys export", // sealed to the recovery key the owner set in the admin
   "kelso-gateway keys restore", // into an empty state directory, opened with that recovery key (its download, and stdin)
   "kelso-gateway keys rotate-root", // with the gateway stopped, before serve: every workspace's keys rewrapped
@@ -535,19 +536,23 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       expect(r.out).toContain(`running as ${BR_USER}, the owner of ${DIR}/broker`);
       expect(r.code, `${credential}:\n${r.out}`).toBe(0);
       expect(await githubSeen()).toContain("GET /user");
-      const ceiling = await shownCommand(page, /^kelso-broker ceiling apply /);
       // The OAuth app's host command is in the setup wizard's step 2, which opens once step 1 (the app at the service) is done.
       await page.getByTestId("wizard-create").getByRole("button", { name: "I've created the app: continue" }).click();
       appCommand = await shownCommand(page, /^kelso-broker credential set .*--slot app/);
-      expect(ceiling).toBe(`kelso-broker ceiling apply --connection ${con}`);
+      // The command that opens the connection is there once the broker has reported the account.
+      await expect(async () => {
+        await page.reload();
+        await expect(page.getByTestId("glance-widen")).toBeVisible({ timeout: 3000 });
+      }).toPass({ timeout: 60_000 });
+      const ceiling = await shownCommand(page, /^kelso-broker ceiling apply /);
+      expect(ceiling).toBe(`kelso-broker ceiling apply --connection ${con} --allow-changes`);
       // The broker's creation cap made it read-only; the operator widens it on the host, as the page says.
       const shown = await asRootJSON(`kelso-broker ceiling show --connection ${con}`);
       const c = (shown.ceiling ?? shown) as { access: string };
       expect(c.access).toBe("read");
-      c.access = "read_write";
-      await asRoot(ceiling, JSON.stringify(c));
+      await asRoot(ceiling);
       const after = await asRootJSON(`kelso-broker ceiling show --connection ${con}`);
-      expect((after.ceiling ?? after) as object).toMatchObject({ access: "read_write" });
+      expect((after.ceiling ?? after) as object).toEqual({ ...c, access: "read_write", raw: "allow", mcp: "allow", files: "allow" });
     });
 
     await step("an agent call is held for approval and approved in the admin", async () => {
@@ -796,6 +801,12 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       const toUpstream = await asRootResult("kelso-gateway admin confirmations set upstream --floor-passkey on");
       expect(toUpstream.code, toUpstream.out).not.toBe(0);
       expect(toUpstream.out).toMatch(/upstream provider/);
+
+      // When an access ends by itself: the built-in limits hold from the first start, so nothing waits and apply ends nothing.
+      const limits = await asRootJSON<{ holds: unknown; asked: unknown; ends: number }[]>("kelso-gateway admin access-limits show --json");
+      const builtIn = { idle_default_s: 30 * 86400, idle_max_s: 0, age_max_s: 0 };
+      expect(limits).toEqual([expect.objectContaining({ holds: builtIn, asked: builtIn, ends: 0 })]);
+      expect(await asRoot("kelso-gateway admin access-limits apply")).toContain("Nothing waits.");
 
       // init again as root: idempotent, and the state stays the gateway user's.
       expect(await asRoot("kelso-gateway init")).toContain(gid);

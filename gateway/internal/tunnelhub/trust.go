@@ -2,6 +2,7 @@ package tunnelhub
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -11,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"net/netip"
 	"strings"
@@ -65,6 +67,7 @@ type trust struct {
 	grant    GrantKeys
 	gid      []byte
 	now      func() time.Time
+	certLife time.Duration
 
 	mu  sync.Mutex
 	cas map[core.WorkspaceID]*ca // opened and registered; used only while the stored certificate is the same
@@ -76,7 +79,7 @@ type trust struct {
 }
 
 func newTrust(cfg Config) *trust {
-	t := &trust{tx: cfg.Tx, locators: cfg.Locators, data: cfg.Data, grant: cfg.Grant, gid: cfg.GID, now: cfg.Clock.Now,
+	t := &trust{tx: cfg.Tx, locators: cfg.Locators, data: cfg.Data, grant: cfg.Grant, gid: cfg.GID, now: cfg.Clock.Now, certLife: cmp.Or(cfg.CertLife, CertLife),
 		cas: map[core.WorkspaceID]*ca{}, signers: map[string]*x509.Certificate{}}
 	t.known = newLookups(knownLookups, 0, t.readCA)
 	t.strangers = newLookups(strangerLookups, strangerQueue, func(ctx context.Context, key string) (foundCA, error) {
@@ -333,7 +336,7 @@ func (t *trust) openCA(ctx context.Context, wsp core.WorkspaceID, r store.Broker
 
 // issue signs a broker client certificate for a CSR whose key is the broker's identity key: CN is the broker id,
 // the key Ed25519, the usage client authentication only.
-func (c *ca) issue(csrDER []byte, brk core.BrokerID, identityPub ed25519.PublicKey, now time.Time) ([]byte, time.Time, error) {
+func (c *ca) issue(csrDER []byte, brk core.BrokerID, identityPub ed25519.PublicKey, now time.Time, life time.Duration) ([]byte, time.Time, error) {
 	csr, err := x509.ParseCertificateRequest(csrDER)
 	if err != nil || csr.CheckSignature() != nil {
 		return nil, time.Time{}, kelso.New(problem.InvalidInput, "csr")
@@ -346,7 +349,7 @@ func (c *ca) issue(csrDER []byte, brk core.BrokerID, identityPub ed25519.PublicK
 	if err != nil {
 		return nil, time.Time{}, kelso.Wrap(problem.Internal, err, "")
 	}
-	notAfter := now.Add(CertLife)
+	notAfter := now.Add(life)
 	if notAfter.After(c.cert.NotAfter) {
 		notAfter = c.cert.NotAfter
 	}
@@ -463,6 +466,26 @@ func (t *trust) keyset(ctx context.Context, wsp core.WorkspaceID) ([]byte, error
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}
 	return doc, nil
+}
+
+// keysetsSince returns what a broker that has the keyset seq needs to reach the current one: every later keyset, oldest first,
+// each signed by a key that an earlier one brought. A broker that has the newest, or says none (seq 0), gets the current one.
+func (t *trust) keysetsSince(ctx context.Context, wsp core.WorkspaceID, seq uint64) ([][]byte, error) {
+	latest, err := t.keyset(ctx, wsp)
+	if err != nil || seq == 0 || seq > math.MaxInt64 {
+		return [][]byte{latest}, err
+	}
+	var docs [][]byte
+	if err := t.tx(ctx, wsp, func(q *store.Queries) (err error) {
+		docs, err = q.KeysetsAfter(ctx, string(wsp), int64(seq)) //nolint:gosec // checked above
+		return err
+	}); err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	if len(docs) == 0 {
+		return [][]byte{latest}, nil
+	}
+	return docs, nil
 }
 
 func sameKeys(a, b []grant.KeysetKey) bool {

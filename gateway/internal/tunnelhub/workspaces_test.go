@@ -342,7 +342,8 @@ func TestHandshakeRefusals(t *testing.T) {
 	}
 }
 
-// A certificate must be in date and for client authentication, also when the right CA signed it.
+// A certificate must be in date, also when the right CA signed it. The handshake doesn't know what is asked for, and an
+// expired certificate still renews itself (TestABrokerComesBackAfterItsCertificateExpired), so the session refuses it.
 func TestCertificateOutOfDate(t *testing.T) {
 	clock := &movable{}
 	w := newWorld(t, func(c *tunnelhub.Config) { c.Clock = clock })
@@ -352,8 +353,8 @@ func TestCertificateOutOfDate(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock.add(tunnelhub.CertLife + time.Minute)
-	if _, err := w.dial(b.tlsCert(), nil); err == nil {
-		t.Fatal("an expired certificate was accepted")
+	if err := ends(t, w.hello(b), 10*time.Second); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("a session with an expired certificate: %v", err)
 	}
 }
 
@@ -696,7 +697,7 @@ func TestUpdateInTheMiddleOfAJoin(t *testing.T) {
 	w.sql(`UPDATE broker_join_tokens SET expires_at = now() - interval '3 days' WHERE id IN ($1, $2)`, waiting.ID, expired.ID)
 	w.sql(`DELETE FROM ` + w.locators() + ` WHERE kind = 'join_token'`)
 	w.start()
-	if _, err := w.idn.SweepLocators(w.ctx, time.Now()); err != nil { // before the broker asks again
+	if _, err := w.idn.SweepLocators(w.ctx, 0); err != nil { // before the broker asks again
 		t.Fatal(err)
 	}
 	if st, err := register(b, waiting.Token); err != nil || st != brokerv1.RegisterResult_STATUS_PENDING {

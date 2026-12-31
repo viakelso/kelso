@@ -36,7 +36,7 @@ variants:
       - text: Copy the Client ID on the app's page, then choose Generate a new client secret and copy the secret (GitHub shows it once).
       - text: Enter the Client ID and the client secret in the form below, which seals them in this browser to the broker. Or set them on the broker host with this command, putting the Client ID in place of CLIENT_ID and pasting the secret when it asks; that is stricter, because the secret never passes through this page.
         show: app_secret_command
-      - text: Choose Test the sign-in below. GitHub asks you to authorize the app for these scopes; an OAuth app's scopes are requested at sign-in, not set on the app. The repo scope also reads your notifications, which the notification list and its watch use.
+      - text: Choose Test the sign-in below. GitHub asks you to authorize the app for these scopes; an OAuth app's scopes are requested at sign-in, not set on the app. This sign-in can always write, because GitHub's OAuth apps have no scope that only reads private repositories. kelso still holds a read-only connection to reading; if GitHub itself should refuse every change, paste a fine-grained personal access token with read-only permissions instead. The repo scope also reads your notifications, which the notification list and its watch use.
         show: scopes
     after: GitHub returns here after you authorize the app. The connection then shows your GitHub login as its account and its health turns ok; with expiring tokens the broker renews them on its own. To reach an organization's private repositories, its owners may have to approve the app (Settings > Third-party access).
     troubleshooting:

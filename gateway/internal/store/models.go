@@ -1269,6 +1269,8 @@ type TokenFamily struct {
 	UseLagS            *int32
 	NotBefore          *time.Time
 	RenewedAt          time.Time
+	IdleLifted         bool
+	WithAccess         bool
 }
 
 type UpstreamConsumedToken struct {
@@ -1449,6 +1451,10 @@ type Workspace struct {
 	PendingApprovalsPerPrincipal *int32
 	JoinersPerApproval           *int32
 	BrowserUnclearStart          string
+	AccessIdleDefaultS           *int32
+	AccessIdleMaxS               *int32
+	AccessAgeMaxS                *int32
+	AccessLimitsAsked            json.RawMessage
 }
 
 type WorkspaceDirectory struct {

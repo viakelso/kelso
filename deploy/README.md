@@ -123,6 +123,16 @@ at `<base>/v1.2.3`, and its manifest must name that version.
   cap applies to sessions started after the restart; sessions already issued keep their end (revoke them on the
   Devices page to end them now).
 
+- **When an access ends by itself.** A sign-in, a connected app or an agent's own login ends after 30 days without use.
+  Change it in the same file, in days (`90d`) or as a duration (`36h`), a day at least, and restart the gateway:
+  - `KELSO_ACCESS_IDLE_DEFAULT='90d'`, or `'never'`: without use, unless its person chose to keep it;
+  - `KELSO_ACCESS_IDLE_MAX='180d'`: without use, whatever its person chose. Not set: no such limit;
+  - `KELSO_ACCESS_AGE_MAX='365d'`: after it was given, used or not. Not set: no such limit.
+
+  A longer time holds from the restart on. A shorter one waits, because an access that has ended doesn't come back:
+  `kelso-gateway admin access-limits show` says how many it would end, and `… apply` makes it hold after a question.
+  Until then the old one holds, and the log says so at each start. In a new installation what is set holds at once.
+
 - **CLI downloads.** In binary mode the installer also copies the `kelso` CLI of every platform in the release,
   checked against the signed manifest, to `downloads/` and points the gateway at it (`KELSO_CLI_DOWNLOADS`). The web
   admin's "Connect a CLI or agent" page offers them with their SHA-256 checksums, and the gateway serves them at
@@ -295,7 +305,7 @@ the services. It also keeps:
   warning: passkeys are bound to the origin, and brokers and CLIs reach the gateway by it;
 - **the listen address** (`--listen`, above) and **the certificate** it made or was given (until it nears expiry, see
   Renewal);
-- **every line you added to `gateway.env` and `broker.env`**, such as `KELSO_ADMIN_SESSION_MAX` or
+- **every line you added to `gateway.env` and `broker.env`**, such as `KELSO_ADMIN_SESSION_MAX`, `KELSO_ACCESS_IDLE_DEFAULT` or
   `KELSO_BROKER_LOG_LEVEL`, and comments: the installer rewrites only its own keys (`KELSO_STATE_DIR`,
   `KELSO_ORIGIN`, `KELSO_LISTEN`, `KELSO_TLS_CERT`, `KELSO_TLS_KEY`, `KELSO_DATABASE_URL_FILE`,
   `KELSO_IDENTITY_DATABASE_URL_FILE`, `KELSO_CLI_DOWNLOADS`, `KELSO_UPSTREAM_CA_FILE`; the broker's
@@ -443,7 +453,12 @@ The installer asks once whether connections added in the browser may also change
 upload files, send requests kelso doesn't recognise and use the services' own tools; your permission settings still
 decide, but a gateway that is broken into is no longer held to reading on them. Without a yes typed at the terminal, so also with
 `--answers-from-stdin`, they are read-only. On another host, `kelso-broker join --allow-changes` is that yes. Later,
-`kelso-broker settings apply` changes the limit for new connections, and `kelso-broker ceiling apply` one connection.
+`kelso-broker settings apply` changes the limit for new connections, and `kelso-broker ceiling apply --connection con_…
+--allow-changes` opens one connection; connect its account first.
+
+With Docker Compose there is no `kelso-broker` on the host. Run the broker commands the admin shows in the install directory,
+with `docker compose exec broker /usr/local/bin/kelso` in place of `kelso-broker` (`exec -T` where a command reads standard
+input from a pipe).
 
 Prompts read the terminal, so `curl … | sh` works; `--answers-from-stdin` reads them from standard input instead,
 which can't be combined with `curl … | sh` (there standard input is the script). The script is one function called

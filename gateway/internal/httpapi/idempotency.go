@@ -219,7 +219,7 @@ func (s *Server) GetIdempotencyKey(ctx context.Context, req gen.GetIdempotencyKe
 			scopes = []string{core.ScopeEventsRead}
 		}
 		if !hasAny(p, scopes) {
-			return nil, kelso.New(problem.InsufficientScope, scopes[0])
+			return nil, core.MissingScope(p, scopes[0])
 		}
 	}
 	info(ctx).header.Set("Cache-Control", "no-store")

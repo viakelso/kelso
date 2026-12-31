@@ -84,6 +84,10 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
+		stopped, err := q.ListStoppedFamilies(ctx, string(p.Workspace), &user)
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
 		byPrincipal := map[string][]store.ListLiveTokenFamiliesByRootRow{}
 		for _, f := range fams {
 			id := f.TokenFamily.PrincipalID
@@ -108,7 +112,7 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 			} else if !store.IsNotFound(err) {
 				return kelso.Wrap(problem.Internal, err, "")
 			}
-			summarise(&v, live)
+			summarise(&v, live, stopped)
 			out = append(out, v)
 		}
 		agents, err := q.ListUserAgents(ctx, string(p.Workspace), user)
@@ -122,7 +126,7 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 			}
 			v := core.SignedInDevice{ID: core.PrincipalID(a.ID), Kind: "agent", Name: a.Name, Parent: core.PrincipalID(a.ParentID),
 				CreatedAt: a.CreatedAt, LastUsedAt: a.LastSeenAt, LastAddress: a.LastSeenAddress}
-			summarise(&v, live)
+			summarise(&v, live, stopped)
 			out = append(out, v)
 		}
 		return nil
@@ -133,13 +137,14 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 // summarise fills what a principal's live families allow, together: the union of their scopes, the highest level,
 // the union of their connection lists (nil when one family is unrestricted) and the latest expiry (nil
 // when one family has none).
-func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootRow) {
+func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootRow, stopped []string) {
 	scopes := map[string]bool{}
 	conns := map[string]bool{}
 	unrestricted, never := false, false
-	v.Level = core.LevelStandard
+	v.Level, v.Stopped = core.LevelStandard, true
 	for _, row := range fams {
 		f, exp := row.TokenFamily, endOf(row.EndsAt, nil)
+		v.Stopped = v.Stopped && slices.Contains(stopped, f.ID)
 		for _, sc := range f.Scopes {
 			scopes[sc] = true
 		}
@@ -363,18 +368,7 @@ func (s *Service) endAccesses(ctx context.Context, wsp core.WorkspaceID) error {
 		}
 		for _, id := range ended {
 			err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
-				byCeiling, err := q.LockEndedAccess(ctx, string(wsp), id)
-				if store.IsNotFound(err) {
-					return nil // used or revoked since
-				}
-				if err != nil {
-					return kelso.Wrap(problem.Internal, err, "")
-				}
-				reason := problem.AuthorizationInactive
-				if byCeiling {
-					reason = problem.AuthorizationExpired
-				}
-				_, err = s.revokeTree(ctx, q, wsp, id, string(reason))
+				_, err := markEndedAccess(ctx, q, s.audit, wsp, id, s.now())
 				return err
 			})
 			if err != nil {

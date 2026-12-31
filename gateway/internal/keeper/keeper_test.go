@@ -454,8 +454,8 @@ func TestKeeperOfASuspendedWorkspace(t *testing.T) {
 	n, log := &notices{}, &bytes.Buffer{}
 	may, keep, broken := false, false, error(nil)
 	k, err := keeper.New(keeper.Config{Items: s, Renewer: r, Lineage: lineage{}, Notifier: n, Clock: clk, Log: slog.New(slog.NewTextHandler(log, nil)),
-		InUse:   func(context.Context, core.WorkspaceID) (int64, bool, error) { return 0, may, broken },
-		MayEnd:  func(context.Context, core.WorkspaceID) (int64, bool, error) { return 0, may, broken },
+		InUse:   func(context.Context, core.WorkspaceID) (core.Begun, bool, error) { return core.Begun{}, may, broken },
+		MayEnd:  func(context.Context, core.WorkspaceID) (core.Begun, bool, error) { return core.Begun{}, may, broken },
 		MayKeep: func(context.Context, core.WorkspaceID) (bool, error) { return keep, broken }})
 	if err != nil {
 		t.Fatal(err)

@@ -25,6 +25,7 @@ const (
 	DenyFloor         = string(problem.FloorDenied)
 	DenyTaint         = string(problem.TaintDenied)
 	DenyNoApprover    = string(problem.NoEligibleApprover)
+	DenyCeiling       = string(problem.CeilingDenied)
 	maxChainDepth     = 8
 	unmatchedRuleID   = "defaults.unmatched"
 	policyErrorRuleID = "policy.unavailable"
@@ -211,7 +212,21 @@ func (s *StaticSource) PolicyByHash(_ context.Context, _ core.WorkspaceID, h [32
 // (intersectApprovers): the approver sets intersect, the largest quorum, the shortest expiry, a person with a passkey
 // or one touch when any asks for it; sets that intersect to nobody deny.
 // Decision.DecidedAs names the covered ops whose rules are part of the answer.
+//
+// A direct call in a managed workspace, with the token its product got for the user, is decided as if nothing had been
+// read: what the session read is recorded and shown, but changes no answer (37 Which work session a token has).
 func Evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext) core.Explanation {
+	if d.Principal.Ceiling == nil || d.Principal.Derived {
+		return evaluateAll(p, d, dc)
+	}
+	read := effectiveTaint(d.Session.Taint)
+	d.Session.Taint, d.Session.ConfMax, d.Session.ReadSources = core.TaintNone, "public", nil
+	x := evaluateAll(p, d, dc)
+	x.Decision.Taint = read
+	return x
+}
+
+func evaluateAll(p *Policy, d core.Descriptor, dc core.DecisionContext) core.Explanation {
 	as, ok := p.decideAs(&d, dc)
 	if !ok {
 		// A candidate that can't be read is an op the request might be and the policy can't decide as: deny.
@@ -438,6 +453,8 @@ type evaluated struct {
 //	top_direct                              each op's own entry: it relaxes that op's ask from the settings, and never
 //	                                        lifts the ask of another one, as an allow doesn't
 //	taint gate                              both: it looks at effects (a public sink, a write), which are shared
+//	the permissions of an app's ceiling     both: they speak about what a call does, and no setting by name is an answer
+//	                                        to them
 //	files                                   own only: the file is the call's, and so is the transfer's direction
 //	hard invariants                         own only: see hardInvariants
 //	approver sets that intersect to nobody  both: they come from the rules
@@ -540,7 +557,8 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 		dec.Rules = append(dec.Rules, unmatchedRuleID)
 		dec.Reasons = append(dec.Reasons, "no rule matched; defaults.unmatched is "+string(p.unmatched))
 		if d.Op != nil && d.Op.Explicit {
-			dec.Reasons = append(dec.Reasons, "explicit op: a category's allow doesn't reach it; a per-action override or a rule must")
+			dec.Reasons = append(dec.Reasons, "this action reaches further than its category suggests, so the category's "+
+				"allow doesn't reach it: its own setting, a rule or marked: follow does")
 		}
 	} else {
 		outcome = core.OutcomeAllow
@@ -591,11 +609,18 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 		x.Floor = append(x.Floor, why)
 	}
 	if outcome != core.OutcomeDeny {
+		// 31 Unknown requests: a change kelso doesn't recognise runs without a person only under unknown: allow. Describing
+		// it with a pattern makes it known, and then its category decides.
 		switch {
-		case norm.unmatchedRaw && norm.write:
-			// 31 Unknown requests: a change kelso doesn't recognise never runs without a person. Describing it with a
-			// pattern makes it known, and then its category decides.
+		case !norm.unmatchedRaw || !norm.write:
+		case p.perms.unknown(d.Connection.Label) != UnknownAllow:
 			raise(core.OutcomeAsk, "floor.unknown_write", "a change kelso doesn't recognise needs a person's approval")
+		case d.MCP != nil && d.MCP.Unpinned: // whether its definition counts is what tool_definitions says
+			raise(core.OutcomeAsk, "floor.unknown_write", "nobody reviewed and pinned this tool's definition, so it needs a person's "+
+				"approval (a pin, or tool_definitions: any, lets it follow the permissions)")
+		case p.mayBeStricter(&d, matched):
+			raise(core.OutcomeAsk, "floor.unknown_write", "some actions are set to ask or are forbidden here, and kelso can't tell whether this "+
+				"change is one of them, so it needs a person's approval (a rule that allows op.known: false lifts this)")
 		}
 	}
 	if outcome != core.OutcomeDeny && !side.covered {
@@ -634,11 +659,19 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 	}
 
 	// 6. Taint gate (taintgate.go).
-	outcome, gateAsks := taintGate(&d, norm, taint, p.perms.steering(d.Connection.Label), outcome, dec, &x.Explanation)
+	steering := p.perms.steering(d.Connection.Label)
+	if c := d.Principal.Ceiling; c != nil { // the operator's to say, not the product's
+		steering = SteeringAsk
+		if c.SteeringOff {
+			steering = SteeringOff
+		}
+	}
+	outcome, gateAsks := taintGate(&d, norm, taint, steering, outcome, dec, &x.Explanation)
 	appr.spec.Reviewers = appr.spec.Reviewers && !gateAsks
 	if !side.covered {
 		outcome = filesGate(p, &d, outcome, dec, &x.Explanation) // files.go: types, max_bytes and binary before any byte
 	}
+	outcome = ceilingGate(&d, cats, outcome, dec, &x.Explanation) // ceiling.go
 	// A high-risk call the settings allowed and a gate made ask is still a person's to decide.
 	humanOnly()
 
@@ -649,10 +682,13 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 	}
 	for _, h := range hard {
 		x.Hard = append(x.Hard, h.why)
-		if outcome != core.OutcomeDeny {
+		if outcome != core.OutcomeDeny || h.outside != "" { // the ceiling is named first: nothing below it would help
 			outcome = core.OutcomeDeny
 			dec.Relaxed = false
 			dec.DenyCode = DenyPolicy
+			if h.outside != "" {
+				dec.DenyCode, dec.CeilingOut = DenyCeiling, h.outside
+			}
 			dec.Rules = []string{h.rule}
 			dec.Reasons = []string{h.why}
 		}
@@ -831,7 +867,8 @@ func ownerCalls(p core.Principal, owner core.UserID) bool {
 	return owner != "" && string(p.Root()) == string(owner) && p.App == "" && (p.ID == p.Root() || p.ID.Kind() == ids.KindDevice)
 }
 
-type hardFinding struct{ rule, why string }
+// hardFinding is a hard limit that refuses the call; outside names what the ceiling of a managing app leaves out.
+type hardFinding struct{ rule, why, outside string }
 
 // hardInvariants are the checks in code that no policy can override (07 step 6). They belong to the call itself and are
 // checked once, against the op it really calls, never against one that op covers:
@@ -839,53 +876,59 @@ type hardFinding struct{ rule, why string }
 //   - a policy entry, the connection's scope and owner, the token's level, connections and chain, the request path: they
 //     don't depend on the op;
 //   - access: read: the kind of the called op says whether the call writes, and the broker holds it to the same;
+//   - the ceiling of the app that manages the workspace, likewise: a list of what may be called;
 //   - the token's ops: a list of what may be called. A token for github.issue.list needn't name github.pull.list,
 //     which that op covers, and one for github.pull.list alone doesn't get github.issue.list.
 //
 // A raw request with several candidates is checked against each, since any of them may be the op it calls.
 func hardInvariants(d *core.Descriptor, norm normalised, hasEntry bool) []hardFinding {
-	var out []hardFinding
+	var found []hardFinding
 	p := d.Principal
 	if !hasEntry {
 		// 07: "no connection without a policy"; a missing entry would leave the connection without its preset.
-		out = append(out, hardFinding{"hard.no_connection_policy", "the connection has no entry in the policy"})
+		found = append(found, hardFinding{"hard.no_connection_policy", "the connection has no entry in the policy", ""})
 	}
 	if d.Connection.Access == "read" && norm.write {
-		out = append(out, hardFinding{"hard.access_read", "the connection is read-only (access: read)"})
+		found = append(found, hardFinding{"hard.access_read", "the connection is read-only (access: read)", ""})
 	}
 	if d.Connection.Scope == "personal" && (d.Connection.Owner == "" || string(d.Connection.Owner) != string(p.Root())) {
-		out = append(out, hardFinding{"hard.personal_root", "a personal connection serves only chains rooted at its owner"})
+		found = append(found, hardFinding{"hard.personal_root", "a personal connection serves only chains rooted at its owner", ""})
 	} else if d.Connection.Scope != "shared" && d.Connection.Scope != "personal" {
-		out = append(out, hardFinding{"hard.connection_scope", "the connection scope is unknown"})
+		found = append(found, hardFinding{"hard.connection_scope", "the connection scope is unknown", ""})
 	}
 	switch p.Level {
 	case core.LevelStandard, core.LevelReviewer, core.LevelTop:
 	case "":
 		// Only web sessions (no token family) have no level; a token always carries one.
 		if p.Family != "" {
-			out = append(out, hardFinding{"hard.level", "the token has no level"})
+			found = append(found, hardFinding{"hard.level", "the token has no level", ""})
 		}
 	default:
-		out = append(out, hardFinding{"hard.level", "the token level is unknown"})
+		found = append(found, hardFinding{"hard.level", "the token level is unknown", ""})
 	}
 	if d.Tier == core.TierHTTP && d.HTTP != nil && !canonicalPath(d.HTTP.Path) {
-		out = append(out, hardFinding{"hard.http_path", "the request path is not in canonical form"})
+		found = append(found, hardFinding{"hard.http_path", "the request path is not in canonical form", ""})
 	}
 	if len(p.Chain.IDs) > maxChainDepth {
-		out = append(out, hardFinding{"hard.chain_depth", "the delegation chain is deeper than 8"})
+		found = append(found, hardFinding{"hard.chain_depth", "the delegation chain is deeper than 8", ""})
+	}
+	if p.Ceiling != nil {
+		if out := p.Ceiling.Outside(*d); out != "" {
+			found = append(found, hardFinding{"hard.app_ceiling", "outside the ceiling of the app that manages the workspace: " + out, out})
+		}
 	}
 	if c := p.Constraints.Ops; len(c) > 0 {
 		gs, err := compileGlobs(c, globID)
 		if err != nil || d.Op.ID == "" || !gs.match(d.Op.ID) {
-			out = append(out, hardFinding{"hard.constraints_ops", "the token's constraints don't include this op"})
+			found = append(found, hardFinding{"hard.constraints_ops", "the token's constraints don't include this op", ""})
 		}
 	}
 	if c := p.Constraints.Connections; len(c) > 0 {
 		if !hasString(c, d.Connection.Label) && !hasString(c, string(d.Connection.ID)) {
-			out = append(out, hardFinding{"hard.constraints_connections", "the token's constraints don't include this connection"})
+			found = append(found, hardFinding{"hard.constraints_connections", "the token's constraints don't include this connection", ""})
 		}
 	}
-	return out
+	return found
 }
 
 type approverResult struct {

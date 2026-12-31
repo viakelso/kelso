@@ -107,23 +107,24 @@ type serveFlags struct {
 	proxies                stringList
 	proxyProtocolFrom      []netip.Prefix // peers whose PROXY v2 header names the client (tailscale serve --tcp)
 	unboundSessions        bool
-	sessionIdle            time.Duration // web session idle timeout (0: authn's default)
-	sessionLifetime        time.Duration // web session absolute lifetime (0: authn's default)
-	adminSessionMax        time.Duration // the longest admin session (kelso login --admin --ttl) a user may choose
-	cliDownloads           string        // optional: a directory of CLI builds, <os>_<arch>/kelso
-	notifyPrivate          stringList    // hosts approval notifications may reach on private addresses (ADR-0054)
-	rawOff                 stringList    // connectors without raw requests (catalog.UseRawOff)
-	maxResponseMiB         uint64        // the largest response body a call returns (tunnelhub.Config.MaxResponse)
-	limits                 requestLimits // what a request may cost the gateway (limits.go)
-	tunnelSendTimeout      time.Duration // how long a frame to a broker may wait to be written (tunnelhub.Config.SendTimeout)
-	checkTimeout           time.Duration // how long Check now waits for the broker's probe (admin.Config.CheckTimeout)
-	trustPermissionTTL     time.Duration // how long an author's looked-up push access is kept (taint.PermissionCache)
-	idempotencyRetention   time.Duration // how long an Idempotency-Key is kept (idempotency.Keys)
-	auditRetentionDays     int           // how long the audit log keeps the content of its entries, 0 for ever (audit.Log.PruneBefore)
-	applyTimeout           time.Duration // how long applying a confirmed change set may take (changeset.Config.ApplyTimeout)
-	diffTimeout            time.Duration // how long working out a proposed item's diff may take (changeset.Config.DiffTimeout)
-	notifyTune             notifyTuning  // tests only
-	accessTTL              time.Duration // tests only: how long an access token lives (0: tokens' default)
+	sessionIdle            time.Duration       // web session idle timeout (0: authn's default)
+	sessionLifetime        time.Duration       // web session absolute lifetime (0: authn's default)
+	accessLimits           tokens.AccessLimits // when an access ends by itself (accesslimits.go)
+	adminSessionMax        time.Duration       // the longest admin session (kelso login --admin --ttl) a user may choose
+	cliDownloads           string              // optional: a directory of CLI builds, <os>_<arch>/kelso
+	notifyPrivate          stringList          // hosts approval notifications may reach on private addresses (ADR-0054)
+	rawOff                 stringList          // connectors without raw requests (catalog.UseRawOff)
+	maxResponseMiB         uint64              // the largest response body a call returns (tunnelhub.Config.MaxResponse)
+	limits                 requestLimits       // what a request may cost the gateway (limits.go)
+	tunnelSendTimeout      time.Duration       // how long a frame to a broker may wait to be written (tunnelhub.Config.SendTimeout)
+	checkTimeout           time.Duration       // how long Check now waits for the broker's probe (admin.Config.CheckTimeout)
+	trustPermissionTTL     time.Duration       // how long an author's looked-up push access is kept (taint.PermissionCache)
+	idempotencyRetention   time.Duration       // how long an Idempotency-Key is kept (idempotency.Keys)
+	auditRetentionDays     int                 // how long the audit log keeps the content of its entries, 0 for ever (audit.Log.PruneBefore)
+	applyTimeout           time.Duration       // how long applying a confirmed change set may take (changeset.Config.ApplyTimeout)
+	diffTimeout            time.Duration       // how long working out a proposed item's diff may take (changeset.Config.DiffTimeout)
+	notifyTune             notifyTuning        // tests only
+	accessTTL              time.Duration       // tests only: how long an access token lives (0: tokens' default)
 }
 
 func cmdServe(ctx context.Context, args []string, _, stderr io.Writer) error {
@@ -159,6 +160,9 @@ func cmdServe(ctx context.Context, args []string, _, stderr io.Writer) error {
 		"web admin sessions end after this long without activity, 1m to 8h, default 2h (KELSO_WEB_SESSION_IDLE)")
 	fs.DurationVar(&f.sessionLifetime, "web-session-lifetime", lifetime,
 		"web admin sessions end this long after sign-in, active or not, at most 72h (KELSO_WEB_SESSION_LIFETIME)")
+	if f.accessLimits, err = accessLimitsFromEnv(); err != nil {
+		return err
+	}
 	adminMax, err := envDuration("KELSO_ADMIN_SESSION_MAX", tokens.DefaultTopMaxTTL)
 	if err != nil {
 		return err
@@ -321,7 +325,7 @@ type gateway struct {
 	keepDays int              // how long the log keeps the content of its entries, 0 for ever
 	jobs     *jobs.Runner     // the background work of every workspace
 	removal  *removal.Remover // the deletions of workspaces
-	inUse    core.InUse       // whether background work may use a workspace, and the number of its stops
+	inUse    core.InUse       // whether background work may use a workspace, and under which numbers
 	keys     *keys.Manager    // ExpireRetired in the sweep
 	rewrap   *rewrap.Runner   // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
 	clock    core.Clock
@@ -496,7 +500,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	g.inUse = g.live.InUse
-	inUse := func(ctx context.Context, wsp core.WorkspaceID) (int64, bool, error) { return g.inUse(ctx, wsp) }
+	inUse := func(ctx context.Context, wsp core.WorkspaceID) (core.Begun, bool, error) { return g.inUse(ctx, wsp) }
 	wakeNotify := func(wsp core.WorkspaceID) { g.jobs.Wake(notifyJob, wsp) }
 	acfg := audit.Config{Host: u.Host, Pins: pins, OnError: func(err error) { log.Error("audit", "err", err.Error()) },
 		Appended: func(wsp core.WorkspaceID) { g.jobs.Happened(wsp) }}
@@ -563,14 +567,18 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	covers := contentcfg.Covers(reg)
 	pstore.UseCovers(covers)
 	engine := policy.NewEngine(pstore, policy.WithTargetCanon(targets), policy.WithCovers(covers))
-	hub, err := tunnelhub.New(tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Data: km, Grant: km,
-		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log,
+	hcfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Data: km, Grant: km,
+		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log, Audit: alog,
 		Intake: intake, Sources: g.sources, OAuthCallback: cfg.Origin + httpapi.OAuthCallbackPath,
 		MaxResponse: f.maxResponseMiB << 20, MaxRequest: f.limits.brokerRequestMiB << 20, MaxHeaders: f.limits.headerKiB << 10,
 		SendTimeout: f.tunnelSendTimeout, Presence: func(wsp core.WorkspaceID) {
 			g.jobs.Wake(statesJob, wsp)
 			g.jobs.Wake(keptJob, wsp) // what waited for the broker to end it
-		}})
+		}}
+	if err := e2eHubOptions(&hcfg, log); err != nil {
+		return err
+	}
+	hub, err := tunnelhub.New(hcfg)
 	if err != nil {
 		return err
 	}
@@ -635,6 +643,9 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	g.tokens = tok
+	if err := g.askAccessLimits(ctx, cfg.Workspace, tokens.NewAccessLimiter(st, alog, clock.Now), f.accessLimits); err != nil {
+		return err
+	}
 	if f.unboundSessions {
 		log.Warn("insecure-unbound-web-sessions: web sessions without a DPoP key are accepted (development only)")
 	}
@@ -840,7 +851,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	intake.in = g.intake
 	if g.watches, err = events.NewWatches(events.WatchConfig{Tx: st.WithWorkspace, Kinds: wkinds, Catalog: cat,
 		Describer: rt, Policy: engine, Sources: g.sources, Audit: alog, Apps: appReg, Events: g.events, Clock: clock,
-		Log: log, InUse: inUse}); err != nil {
+		Log: log, InUse: inUse, Ceiling: g.live.Ceiling}); err != nil {
 		return err
 	}
 	watchesRef.WatchService = g.watches
@@ -1184,8 +1195,8 @@ func (g *gateway) loop(ctx context.Context, f serveFlags) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			// A day is spare for clocks that differ: nothing finds a credential by its expired locator.
-			if _, err := g.idn.SweepLocators(ctx, time.Now().Add(-24*time.Hour)); err != nil {
+			// A day is spare for a gateway whose clock dated an expiry: nothing finds a credential by its expired locator.
+			if _, err := g.idn.SweepLocators(ctx, 24*time.Hour); err != nil {
 				g.log.Error("credential locator sweep", "err", err.Error())
 			}
 			if f.cert != "" {
@@ -1214,6 +1225,9 @@ func (g *gateway) reconcileMembers(ctx context.Context, wsp core.WorkspaceID) er
 // rotateDueSigningKeys rotates the signing keys whose schedule (keys.RotateEvery: token keys 90 days, grant keys 30,
 // log keys a year) has come, with the default overlap (ADR-0047), and audits each rotation. A log key is staged and
 // activated by the next checkpoint; while it waits the purpose stays due and is left alone.
+//
+// It also stores the grant keyset of a change, whoever made it. Only the key before can introduce the new one to the brokers,
+// and only until its overlap ends, whether a broker is there to ask or not.
 func (g *gateway) rotateDueSigningKeys(ctx context.Context, wsp core.WorkspaceID) error {
 	due, err := g.keys.Due(ctx, wsp)
 	if err != nil {
@@ -1246,6 +1260,11 @@ func (g *gateway) rotateDueSigningKeys(ctx context.Context, wsp core.WorkspaceID
 				Time: g.clock.Now(), Fields: f})
 		}); err != nil {
 			errs = append(errs, fmt.Errorf("audit the rotation of the %s key: %w", p, err))
+		}
+	}
+	if g.hub != nil {
+		if _, err := g.hub.Keyset(ctx, wsp); err != nil {
+			errs = append(errs, fmt.Errorf("store the grant keyset: %w", err))
 		}
 	}
 	return errors.Join(errs...)
@@ -1511,7 +1530,7 @@ func (s grantSigner) GrantSigner(ctx context.Context, wsp core.WorkspaceID, by c
 		}
 		return s.lives(ctx, by)
 	}
-	k, err := s.km.Current(ctx, wsp, keywrap.PurposeGrantSign)
+	k, err := s.km.Signer(ctx, wsp, keywrap.PurposeGrantSign)
 	if err != nil {
 		return nil, err
 	}

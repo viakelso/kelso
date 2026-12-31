@@ -139,6 +139,11 @@ type Config struct {
 	// broker in Welcome: the redirect URI its authorization requests name. Empty: Welcome names none.
 	OAuthCallback string
 
+	// CertLife is the life of the certificates the hub issues. Only the end-to-end test build sets it. 0: CertLife.
+	CertLife time.Duration
+	// Audit records a broker that came back with an expired certificate or a new join token. nil: neither is recorded.
+	Audit core.AuditLog
+
 	// Optional hooks. Intake takes WatchBatch and PollSummary frames; without it a batch is refused with a log line and
 	// never acked, so the broker keeps its cursor and re-sends. Sources is told when a broker connects
 	// (SourceManager.BrokerUp) to replay its sources; a broker whose Hello.watch_protocol is 0 gets none, and SOURCE
@@ -161,6 +166,7 @@ type Hub struct {
 	mu        sync.Mutex
 	sessions  map[sessionKey]*session
 	refusals  map[sessionKey]*refusal // refusals.go
+	lateAsks  map[sessionKey]lateAsk  // service.go
 	attempts  uint64                  // how many attempts to open a session began
 	approverF func(ctx context.Context, wsp core.WorkspaceID) (brokerlocal.ApproverSet, error)
 }
@@ -342,7 +348,7 @@ func New(cfg Config) (*Hub, error) {
 		cfg.ResponseMemory = responseMemory(cfg.MaxResponse)
 	}
 	h := &Hub{cfg: cfg, responses: newMemory(cfg.ResponseMemory), sessions: map[sessionKey]*session{},
-		refusals: map[sessionKey]*refusal{}}
+		refusals: map[sessionKey]*refusal{}, lateAsks: map[sessionKey]lateAsk{}}
 	h.trust = newTrust(cfg)
 	return h, nil
 }
@@ -382,7 +388,8 @@ func (h *Hub) Prepare(ctx context.Context, wsp core.WorkspaceID) error {
 	return nil
 }
 
-// Keyset returns a workspace's current signed keyset document.
+// Keyset returns a workspace's current signed keyset document. It stores a new one when the grant keys have changed, which
+// must happen while the key before can still sign it: no broker accepts it otherwise.
 func (h *Hub) Keyset(ctx context.Context, wsp core.WorkspaceID) ([]byte, error) {
 	return h.trust.keyset(ctx, wsp)
 }

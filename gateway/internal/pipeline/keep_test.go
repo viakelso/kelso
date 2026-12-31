@@ -448,6 +448,35 @@ func TestKeptDrafts(t *testing.T) {
 	if got := kept.ids(); d5.ID == d4.ID || !slices.Equal(got, []string{"slack.draft.renew/" + d5.ID}) {
 		t.Fatalf("after the next renewal: kept %v", got)
 	}
+
+	// The operator took Slack out of the ceiling of the app that runs the workspace. Its agent can't list drafts any
+	// more, but the draft it left is still moved on in its name, or Slack would post it. The policy is asked as before.
+	asked = nil
+	w.policy.Func = func(desc core.Descriptor, _ core.DecisionContext) core.Decision {
+		asked = append(asked, desc.Op.ID)
+		if c := desc.Principal.Ceiling; c != nil {
+			if out := c.Outside(desc); out != "" {
+				return core.Decision{Outcome: core.OutcomeDeny, DenyCode: string(problem.CeilingDenied), CeilingOut: out}
+			}
+		}
+		return core.Decision{Outcome: core.OutcomeAllow, Rules: []string{"allow-all"}}
+	}
+	creator := w.principal()
+	creator.Ceiling = &core.AppCeiling{Scopes: []string{core.ScopeOpsRead, core.ScopeOpsWrite}, Connectors: []string{"github"},
+		Operations: []string{"github.*"}}
+	if _, err := p.Call(ctx, pipeline.CallRequest{Principal: creator, Connection: "work-github", Op: "slack.draft.list",
+		Input: json.RawMessage(`{}`)}); kelso.CodeOf(err) != problem.CeilingDenied {
+		t.Fatalf("listing drafts outside the ceiling: %v", err)
+	}
+	asked = nil
+	res, err = p.Renew(ctx, pipeline.Renewal{Principal: creator, Connection: w.conn.Ref.ID, Op: "slack.draft.renew", Item: d5.ID,
+		Input: kept.items["slack.draft.renew/"+d5.ID].Input, Chain: it.Chain})
+	if err != nil || !res.Executed || res.Response.Status != pipeline.StatusOK || !slices.Contains(asked, "slack.draft.list") {
+		t.Fatalf("a renewal outside the ceiling: %v %+v, policy asked for %v", err, res, asked)
+	}
+	if got := kept.ids(); len(got) != 1 || got[0] == "slack.draft.renew/"+d5.ID {
+		t.Fatalf("after a renewal outside the ceiling: kept %v", got)
+	}
 }
 
 // Ending a kept draft (Pipeline.End) deletes it at Slack on a connection that is disabled or removed already, and under

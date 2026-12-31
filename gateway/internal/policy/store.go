@@ -542,6 +542,8 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 	}
 	var v core.PolicyVersion
 	var held *heldChange
+	var from string
+	var written bool
 	ix, err := s.opIndex(ctx, wsp)
 	if err != nil {
 		return v, err
@@ -560,7 +562,7 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 		var ap *store.PolicyVersion
 		var prev *Document
 		if found {
-			ap = &act
+			ap, from = &act, etag(act.Hash)
 			pp, err := s.compiled(act)
 			if err != nil {
 				return err
@@ -650,7 +652,7 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 			if keeps, err = s.setActive(ctx, q, wsp, row, ap, widenBase, doc, ix, author, now, o.ensured); err != nil {
 				return err
 			}
-			ap = &row
+			ap, written = &row, true
 		}
 		if v, err = s.view(row, ap, ix); err != nil {
 			return err
@@ -660,6 +662,9 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 		}
 		return o.within(q, v)
 	})
+	if err == nil && written {
+		core.PolicyWritten(ctx, from, v)
+	}
 	if err == nil && held != nil {
 		err = s.hold(ctx, wsp, held)
 	}
@@ -816,10 +821,13 @@ func (s *Store) Activate(ctx context.Context, wsp core.WorkspaceID, version int,
 	now := s.clock.Now().UTC()
 	var v core.PolicyVersion
 	var held *heldChange
+	var from string
+	var written bool
 	ix, err := s.opIndex(ctx, wsp)
 	if err != nil {
 		return v, err
 	}
+	expected := core.PolicyExpectedFrom(ctx)
 	s.beginChange(wsp) // see insertWith
 	defer s.endChange(wsp)
 	err = s.tx(ctx, wsp, func(q *store.Queries) error {
@@ -835,7 +843,7 @@ func (s *Store) Activate(ctx context.Context, wsp core.WorkspaceID, version int,
 			return err
 		}
 		switch {
-		case ifMatch == core.NoActiveVersion && found:
+		case found && (ifMatch == core.NoActiveVersion || (ifMatch == "" && expected != nil && expected.ETag == "")):
 			return kelso.New(problem.Conflict, "a policy version became active meanwhile")
 		case ifMatch != "" && ifMatch != core.NoActiveVersion &&
 			(!found || subtle.ConstantTimeCompare([]byte(etag(act.Hash)), []byte(ifMatch)) != 1):
@@ -861,7 +869,7 @@ func (s *Store) Activate(ctx context.Context, wsp core.WorkspaceID, version int,
 			if err != nil {
 				return err
 			}
-			prev, ap = pp.Document(), &act
+			prev, ap, from = pp.Document(), &act, etag(act.Hash)
 		}
 		change, _, err := s.activationChecks(ctx, q, wsp, prev, next.Document(), ix, int(row.Version), by, "")
 		if err != nil {
@@ -890,9 +898,12 @@ func (s *Store) Activate(ctx context.Context, wsp core.WorkspaceID, version int,
 			return err
 		}
 		v, err = s.view(row, &row, ix)
-		v.KeepsSettings = keeps
+		v.KeepsSettings, written = keeps, true
 		return err
 	})
+	if err == nil && written {
+		core.PolicyWritten(ctx, from, v)
+	}
 	if err == nil && held != nil {
 		return core.PolicyVersion{}, s.hold(ctx, wsp, held)
 	}
@@ -1097,8 +1108,7 @@ func (s *Store) RenameConnection(ctx context.Context, wsp core.WorkspaceID, from
 		return core.PolicyVersion{}, kelso.New(problem.InvalidInput, "connection label")
 	}
 	o := insertOpts{within: within, relabel: true}
-	expected := core.PolicyExpectedFrom(ctx)
-	if expected != nil {
+	if expected := core.PolicyExpectedFrom(ctx); expected != nil {
 		if o.ifMatch = expected.ETag; o.ifMatch == "" {
 			o.ifMatch = core.NoPolicyETag
 		}
@@ -1177,9 +1187,6 @@ func (s *Store) RenameConnection(ctx context.Context, wsp core.WorkspaceID, from
 		}
 		return ndoc, p, string(src), false, nil
 	})
-	if err == nil && expected != nil && v.Version > 0 {
-		expected.ETag = v.ETag
-	}
 	return v, err
 }
 

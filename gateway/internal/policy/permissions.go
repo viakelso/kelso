@@ -135,9 +135,13 @@ type Permissions struct {
 	// normalising drops a value equal to that.
 	SendAsYou core.Outcome `yaml:"send_as_you" json:"send_as_you,omitempty"`
 	// Unknown is the setting for requests kelso doesn't recognise (unknown.go): deny (the default, stored empty so a
-	// version stored before the setting keeps its hash), reads or reads_ask.
-	Unknown  string                        `yaml:"unknown" json:"unknown,omitempty"`
-	Services map[string]ServicePermissions `yaml:"services" json:"services,omitempty"`
+	// version stored before the setting keeps its hash), reads, reads_ask or allow.
+	Unknown string `yaml:"unknown" json:"unknown,omitempty"`
+	// Marked and ToolDefinitions: whether marked actions need their own choice, and which definition a service's tool may
+	// run on (reach.go). The defaults are stored empty, as Unknown's is.
+	Marked          string                        `yaml:"marked" json:"marked,omitempty"`
+	ToolDefinitions string                        `yaml:"tool_definitions" json:"tool_definitions,omitempty"`
+	Services        map[string]ServicePermissions `yaml:"services" json:"services,omitempty"`
 }
 
 // MarshalJSON leaves steering out when it is off, the default: the canonical JSON, and so the version hash, of a
@@ -167,11 +171,15 @@ type ServicePermissions struct {
 	Ops       map[string]OpPermission `yaml:"ops" json:"ops,omitempty"`
 	// Unknown, when set, is this connection's unknown-requests setting in place of the workspace's (unknown.go).
 	Unknown string `yaml:"unknown" json:"unknown,omitempty"`
+	// Marked and ToolDefinitions, when set, are this connection's in place of the workspace's (reach.go).
+	Marked          string `yaml:"marked" json:"marked,omitempty"`
+	ToolDefinitions string `yaml:"tool_definitions" json:"tool_definitions,omitempty"`
 	// Patterns are the owner's patterns for this connection, tried in order after the manifest's (unknown.go).
 	Patterns []Pattern `yaml:"patterns" json:"patterns,omitempty"`
 	// Tools are the vendor MCP tools the owner pinned, by name: the definition hash (manifest.ToolDefinitionHash)
 	// the owner reviewed. Only a pinned tool on its pinned definition is known; any other tool is unknown, and a
 	// pinned tool whose definition changed is refused until it is pinned again (31 Custom MCP servers; unknown.go).
+	// Under tool_definitions: any the pins decide nothing.
 	Tools map[string]string `yaml:"tools" json:"tools,omitempty"`
 
 	// owners are the categories whose value a personal connection's owner set and no admin caps (capByAdmin): only in an
@@ -181,7 +189,7 @@ type ServicePermissions struct {
 
 func (s ServicePermissions) isEmpty() bool {
 	return s.CategoryPermissions == (CategoryPermissions{}) && s.ConfirmBy == nil && s.Steering == "" && s.SendAsYou == "" &&
-		len(s.Ops) == 0 && s.Unknown == "" && len(s.Patterns) == 0 && len(s.Tools) == 0
+		len(s.Ops) == 0 && s.Unknown == "" && s.Marked == "" && s.ToolDefinitions == "" && len(s.Patterns) == 0 && len(s.Tools) == 0
 }
 
 // CategorySendAsYou names "Send as you" where a category's name goes: a rule id, a reason, a loosening.
@@ -452,6 +460,15 @@ func (d *Document) normalisePermissions() error {
 			p.Unknown = "" // the default: equal settings hash equally
 		}
 	}
+	if err := checkReach("permissions", p.Marked, p.ToolDefinitions); err != nil {
+		return err
+	}
+	if p.Marked == MarkedOwnChoice {
+		p.Marked = ""
+	}
+	if p.ToolDefinitions == ToolDefinitionsPinned {
+		p.ToolDefinitions = ""
+	}
 	if len(p.Services) > MaxConnections {
 		return perr("permissions.services", "more than %d services", MaxConnections)
 	}
@@ -494,6 +511,9 @@ func (d *Document) normalisePermissions() error {
 			if err := checkUnknown(path+".unknown", s.Unknown); err != nil {
 				return err
 			}
+		}
+		if err := checkReach(path, s.Marked, s.ToolDefinitions); err != nil {
+			return err
 		}
 		if err := checkPatterns(path+".patterns", s.Patterns); err != nil {
 			return err
@@ -595,8 +615,8 @@ type permissionResult struct {
 // the op they belong to; the floor then asks for them.
 //
 // An allow reaches every known action the manifest doesn't mark explicit (31: an op, and a raw request an op route,
-// a pattern or a pinned document classified), an unknown request the unknown-requests setting admits, and an op a
-// per-action override allows: a category's allow never opens a tier-2 tool or an explicit op. Opening a browser is
+// a pattern or a pinned document classified), one it does mark under marked: follow, an unknown request the
+// unknown-requests setting admits, and an op a per-action override allows. Opening a browser is
 // explicit, and allowed where everything is (openBrowser). ask and deny reach
 // every call, an override's included on a raw request matched to the op's route or the pattern.
 func (p *Policy) permissionRule(d *core.Descriptor, norm normalised, cats []string) permissionResult {
@@ -634,7 +654,7 @@ func (p *Policy) permissionRule(d *core.Descriptor, norm normalised, cats []stri
 	raw := d.Tier == core.TierHTTP || d.Tier == core.TierGraphQL || d.Tier == core.TierMCP
 	// The unknown-requests setting gates unknown requests before this (unknownRule): one that reaches here is
 	// admitted, and its categories decide.
-	reaches := (d.Tier == core.TierOp || raw) && !d.Op.Explicit
+	reaches := (d.Tier == core.TierOp || raw) && (!d.Op.Explicit || ws.marked(label) == MarkedFollow)
 	if d.Op.ID == core.OpBrowserOpen().ID && outcome == core.OutcomeAllow {
 		reaches = true
 		if outcome = ws.openBrowser(label); outcome != core.OutcomeAllow {
@@ -816,6 +836,7 @@ func permissionsWideningReasons(prev, next *Document) []string {
 	}
 	slices.Sort(labels)
 	out = append(out, unknownWideningReasons(pp, np, prev, next, labels)...)
+	out = append(out, reachWideningReasons(pp, np, prev, labels)...)
 	for _, l := range labels {
 		_, existed := prev.Connections[l]
 		for _, c := range manifest.Categories {
@@ -869,8 +890,8 @@ func permissionsWideningReasons(prev, next *Document) []string {
 				out = append(out, fmt.Sprintf("permissions for %s: %s is allowed", l, id))
 			default:
 				// An ask: looser than the override it replaces (a deny held whatever the op was), or than the
-				// strictest category it records, taking a category's allow as deny (an allow doesn't reach an explicit
-				// op, which then fell to defaults.unmatched).
+				// strictest category it records, taking a category's allow as deny unless marked actions followed it
+				// (else it didn't reach an explicit op, which then fell to defaults.unmatched).
 				was := core.OutcomeAsk
 				if had && existed && o.Permission.Restrictiveness() > was.Restrictiveness() {
 					was = o.Permission
@@ -882,6 +903,7 @@ func permissionsWideningReasons(prev, next *Document) []string {
 					}
 					switch {
 					case v != core.OutcomeAllow:
+					case pp.marked(l) == MarkedFollow:
 					case id == core.OpBrowserOpen().ID:
 						v = pp.openBrowser(l)
 					default:

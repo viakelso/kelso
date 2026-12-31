@@ -834,3 +834,94 @@ func TestGrantsAskAgainAfterTheLocator(t *testing.T) {
 		})
 	}
 }
+
+// A lowered ceiling works on the next use of a token given out before, names the scope it leaves out, and gives it back when it
+// is raised again. A run decided before signs nothing more.
+func TestALoweredCeiling(t *testing.T) {
+	m := setupManaged(t)
+	set := func(scopes ...string) {
+		t.Helper()
+		if _, err := m.reg.SetCeiling(m.ctx, m.app, func(c *managed.Ceiling) { c.Scopes = scopes }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m.p.Ceiling == nil || m.p.Derived || m.ap.Ceiling == nil || !m.ap.Derived {
+		t.Fatalf("the user's own token and the agent's: %+v, %+v", m.p, m.ap)
+	}
+	if err := m.svc.MaySign(m.ctx, m.p); err != nil {
+		t.Fatal(err)
+	}
+	set(core.ScopeEventsRead)
+	for name, key := range map[string]*tokenstest.Key{m.dev.AccessToken: m.dk, m.agt.AccessToken: m.ak} {
+		p := m.mustVerify(name, key)
+		if p.HasScope(core.ScopeOpsRead) {
+			t.Errorf("%s keeps a scope outside the ceiling: %v", p.ID, p.Scopes)
+		}
+		if err := core.MissingScope(p, core.ScopeOpsRead); err.Code != problem.CeilingDenied || err.Detail != core.ScopeOpsRead {
+			t.Errorf("%s: %v", p.ID, err)
+		}
+	}
+	if p, err := m.svc.Current(m.ctx, m.p); err != nil || p.HasScope(core.ScopeOpsRead) {
+		t.Errorf("an open stream: %v, %v", p.Scopes, err)
+	}
+	read := core.Descriptor{Workspace: m.wsp, Tier: core.TierOp, Op: &core.OpRef{ID: "github.issue.get", Version: 1, Kind: "read"}}
+	if _, err := m.svc.CheckLineage(m.ctx, m.wsp, m.p.Family, read); code(err) != problem.CeilingDenied {
+		t.Errorf("an approved call: %v", err)
+	}
+	if err := m.svc.MaySign(m.ctx, m.p); code(err) != problem.Conflict || !strings.Contains(err.Error(), core.NarrowedSince) {
+		t.Errorf("a run from before: %v", err)
+	}
+	if err := m.svc.MaySign(core.WithRenewal(m.ctx), m.p); err != nil {
+		t.Errorf("a kept draft: %v", err)
+	}
+	// kelso's own work has no token, only the number it began under.
+	own := core.Principal{Workspace: m.wsp, ID: core.PrincipalID(m.user), Chain: core.Chain{IDs: []core.PrincipalID{core.PrincipalID(m.user)}},
+		ManagedEpoch: m.p.ManagedEpoch, ManagedNarrowings: m.p.ManagedNarrowings}
+	refused := func(when string) {
+		t.Helper()
+		if err := m.svc.MaySign(m.ctx, own); code(err) != problem.Conflict || !strings.Contains(err.Error(), core.NarrowedSince) {
+			t.Errorf("own work from before, %s: %v", when, err)
+		}
+	}
+	refused("lowered")
+	if err := m.svc.MaySign(core.WithRenewal(m.ctx), own); err != nil {
+		t.Errorf("a kept draft in kelso's own name: %v", err)
+	}
+	now := own
+	if now.ManagedNarrowings = m.live.Standing(m.ctx, m.wsp).Narrowings; now.ManagedNarrowings != own.ManagedNarrowings+1 {
+		t.Errorf("narrowed %d times, before %d", now.ManagedNarrowings, own.ManagedNarrowings)
+	}
+	if err := m.svc.MaySign(m.ctx, now); err != nil {
+		t.Errorf("own work begun since: %v", err)
+	}
+	r := m.tokenReq(m.dk, core.TokenRequest{GrantType: tokens.GrantRefreshToken, RefreshToken: m.dev.RefreshToken, ClientID: "kelso-cli",
+		Scope: core.ScopeOpsRead})
+	_, refreshed := m.svc.Token(m.ctx, m.wsp, r)
+	_, agent := m.exchange(m.dev.AccessToken, m.a, m.ak, exch{scope: core.ScopeOpsRead})
+	r = m.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantTokenExchange, SubjectToken: m.dev.AccessToken,
+		SubjectTokenType: tokens.TokenTypeAccess, Resource: issuer + "/mcp", ClientID: "kelso-cli", Scope: core.ScopeOpsRead})
+	r.DPoP = m.proof(m.dk, r.Method, r.URL, tokenstest.ProofOpts{AccessToken: m.dev.AccessToken})
+	_, resource := m.svc.Token(m.ctx, m.wsp, r)
+	for grant, err := range map[string]error{"refresh": refreshed, "an agent's": agent, "another resource's": resource} {
+		var oe *core.OAuthError
+		if !errors.As(err, &oe) || oe.Code != "invalid_scope" || oe.Status != 400 || oe.Problem != problem.CeilingDenied ||
+			oe.Detail != core.ScopeOpsRead {
+			t.Errorf("%s token for more than the ceiling: %+v", grant, err)
+		}
+	}
+	set(core.ScopeOpsRead)
+	p := m.mustVerify(m.dev.AccessToken, m.dk)
+	if !p.HasScope(core.ScopeOpsRead) {
+		t.Errorf("the scope didn't come back: %v", p.Scopes)
+	}
+	if err := m.svc.MaySign(m.ctx, m.p); code(err) != problem.Conflict {
+		t.Errorf("narrowed and widened again: %v", err)
+	}
+	if err := m.svc.MaySign(m.ctx, p); err != nil {
+		t.Errorf("a run begun after it: %v", err)
+	}
+	p.Ceiling = nil
+	if err := m.svc.MaySign(m.ctx, p); code(err) != problem.Internal {
+		t.Errorf("a call that was decided without the ceiling: %v", err)
+	}
+}

@@ -261,7 +261,7 @@ func (s *Service) Request(ctx context.Context, p core.Principal, r OpenRequest) 
 		return Opened{}, kelso.New(problem.PolicyDenied, "a browser session needs a work session, which records that its agent has read untrusted pages")
 	}
 	if !slices.Contains(p.Scopes, core.ScopeOpsWrite) {
-		return Opened{}, kelso.New(problem.InsufficientScope, core.ScopeOpsWrite)
+		return Opened{}, core.MissingScope(p, core.ScopeOpsWrite)
 	}
 	if err := r.check(); err != nil {
 		return Opened{}, err

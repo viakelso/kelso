@@ -33,6 +33,16 @@ This will be the first public release. **There is no upgrade path from an instal
 - An operation the connection's sign-in lacks the scope for (a write on a read-only sign-in) isn't offered to agents.
 - Google has two narrower sign-ins beside the full one: calendar and sending mail, without a scope Google restricts, and
   mail and files.
+- Linear has a read-only sign-in (`oauth_app_read`) beside the full one, with the same OAuth application: Linear itself
+  then refuses every change.
+- Before a sign-in, the page and `kelso connections oauth` say what it asks the service for, and that kelso still limits
+  the connection. `--scopes` takes a scope with a comma in it as it reads: `--scopes read,write` for Linear.
+- Signing in again keeps the kind of sign-in the connection has, for example the read-only one; before, it ran the
+  connector's first. Another kind is a choice (the page, `--variant`), and both say which one is about to run. If kelso
+  doesn't know the present kind, it asks. Both also say when a sign-in asks for more than was granted last time. In the API, `beginConnectionOAuth` without `variant` then answers
+  `invalid_input`, and `credentials[].variant` names the kind.
+- A sign-in that comes back with a permission that only another kind asks for is refused at every service, not only for
+  Slack's user tokens.
 - Slack has a sign-in as the person without the scope `search:read` (`oauth_user_no_search`). With it kelso can't search
   Slack, and new direct messages take longer to arrive unless Socket Mode is set up.
 - Several accounts per service. A call that doesn't name one never picks silently between them. A connection says which
@@ -47,8 +57,8 @@ This will be the first public release. **There is no upgrade path from an instal
   one, delete and enter them again, or return to this version, which reads them again. What the older broker stored
   meanwhile is bound at the next start of this one.
 - The broker records which OAuth app made a credential, and for whom the person agreed to it. Nothing is refused
-  because of it yet. After going back to a broker from before that, sign in again for the connections that signed in
-  or renewed since, or return to this version. Pasted tokens aren't affected.
+  because of it yet. After going back to a broker from before that, the credentials that signed in or renewed since
+  can't be read: delete them there and sign in again, or return to this version. Pasted tokens aren't affected.
 - `kelso-broker host-list apply` says which apps belong to which product, on a host that serves several. It only decides
   what the broker records about a sign-in. An install without a list needs none.
 - `"hosted": true` in the list of `kelso-broker host-list apply` says that the broker serves other people's workspaces.
@@ -128,6 +138,11 @@ This will be the first public release. **There is no upgrade path from an instal
 - The gateway decides, and never holds a service credential; a separate broker holds it and makes the call.
 - Agent permissions by category (read, write, outward, high-risk), per service and per action, and a policy language
   with conditions for what they don't cover.
+- Three settings say how far an allowed category reaches, for the workspace and for one connection: `marked: follow` lets
+  the actions a connector marks (such as GitHub's search) follow their category, `unknown: allow` does the same for
+  requests kelso doesn't recognise, and `tool_definitions: any` lets a service's own tools run without pinning each
+  definition. The defaults stay strict, and no shortcut sets them. `kelso permissions set` has a flag for each. Update the CLI
+  together with the gateway: an older one sets them back to the default with any change of the settings.
 - A new connection follows the workspace's permissions unless you pick a shortcut for it; the page used to preselect
   *Balanced*, whatever the workspace said. While you are the workspace's only member it is personal, and stays yours when
   others join; name the scope `shared` to share it. Page, CLI and API have the same default. The forms say what the
@@ -238,9 +253,16 @@ This will be the first public release. **There is no upgrade path from an instal
   `authorization_expired`, and the token endpoint names them beside `invalid_grant`: only signing in or connecting again
   helps. `GET /v1/me` and the token answer have the date in `authorization_expires_at`. In the first 7 days after the update
   nothing ends for lack of use.
+- An agent with a login from the web admin no longer loses it when the answer to a renewal is lost and it asks again within
+  30 seconds.
+- Whoever runs kelso can change when an access ends by itself: `KELSO_ACCESS_IDLE_DEFAULT` (30 days without use; `never` for no
+  end), `KELSO_ACCESS_IDLE_MAX` and `KELSO_ACCESS_AGE_MAX`. A longer time holds when the gateway starts. A shorter one waits for
+  `kelso-gateway admin access-limits apply`, which says how many accesses it would end, and asks.
 - When an app's work session ends, after a day without use or after 7 days, the next
-  renewal starts another one with the same taint. A session that was closed stays closed. Agents keep the limits, and for
-  them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing tokens that no request
+  renewal starts another one with the same taint. The same holds for an agent with a login from the web admin (`kelso agent
+  import`), which now works until the end chosen for it, up to 30 days. A login that had stopped earlier than that, because its
+  session had run out, works again at its next renewal: remove the agent if you don't want that. A session that was closed
+  stays closed, and such a login shows as stopped in the list of devices (`stopped`), until you remove it. Other agents keep the limits, and for them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing tokens that no request
   accepts.
   [13](docs/design/13-public-api-and-integrations.md#when-an-apps-access-ends) says what an app does at each answer.
 - Removing a member (`DELETE /v1/admin/users/{user}`) and leaving a workspace answer 200 with a body, no longer 204: it
@@ -281,8 +303,26 @@ This will be the first public release. **There is no upgrade path from an instal
   upload files, send requests kelso doesn't recognise and use the services' own tools, within your permission settings.
   No, no answer and an unattended install keep them read-only, as before. `kelso-broker join --allow-changes` is the same
   choice for a broker on another host. Connections that exist stay as they are.
-- A connection added in the admin, except a read-only one, now asks its broker for raw requests and the service's own
-  tools too. It gets them only where the broker's host has allowed that for new connections.
+- A connection added in the admin, except a read-only one, now asks its broker for raw requests, the service's own tools
+  and uploads too. It gets them only where the broker's host has allowed that for new connections, and its page says in
+  one line what is closed, with the command for it once an account is connected. Nothing is asked for that the service doesn't have.
+- `kelso-broker ceiling apply --connection … --allow-changes` opens one connection for changes, uploads, requests kelso
+  doesn't recognise and the service's own tools. Its other limits stay. The admin page shows this command now; the one
+  it showed before waited for JSON. Update the broker before you use it.
+- A broker comes back by itself after it was switched off for more than a day, alone or with the whole installation, with
+  its connections and credentials. Before, its certificate had expired and nothing brought it back: neither a restart nor
+  a new join token, and revoking it lost its credentials. If you have such a broker, don't revoke it: update the gateway and
+  the broker and start both. `kelso-broker join --rejoin` with a new join token works for an active broker again too.
+- A broker that was away alone for more than five weeks goes on by itself too, though the gateway's grant key changed
+  meanwhile. Update the gateway and the broker; changes made before the update aren't covered. So does one that was started
+  with a clock that was ahead, once the clock is right.
+- `kelso-broker join --rejoin` refuses while the broker runs, before it uses up the join token: stop the broker first.
+  Afterwards `kelso connections credential` asks for the new code that the join printed, or takes it from `--sas`; before,
+  it refused the broker for good.
+- As a broker now comes back by itself, a copy of a broker's folder, on a lost disk or in an old backup, can connect until you revoke the
+  broker. Before, it was no use to anybody after a day. The audit log shows a renewal after expiry as
+  `broker.renewed_after_expiry`. What else expires during a long pause is in
+  [16 Operations](docs/design/16-operations.md#after-a-long-pause).
 - Install with Docker Compose or as binaries with systemd; limits, retention, request and response sizes are settings.
 - A Postgres on another host must present a verified certificate (`sslmode=verify-full`), unless
   `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS=true` says the network is private.

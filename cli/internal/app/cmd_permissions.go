@@ -23,7 +23,8 @@ var permissionValues = []string{"allow", "ask", "deny"}
 var permissionColumns = []output.Column{
 	{Header: "SCOPE", Path: "scope"}, {Header: "SHORTCUT", Path: "shortcut"}, {Header: "READ", Path: "read"},
 	{Header: "WRITE", Path: "write"}, {Header: "OUTWARD", Path: "outward"}, {Header: "RISKY ACTIONS", Path: "high_risk"},
-	{Header: "SEND AS YOU", Path: "send_as_you"}, {Header: "STEERING", Path: "steering"}, {Header: "OVERRIDES", Path: "overrides"},
+	{Header: "SEND AS YOU", Path: "send_as_you"}, {Header: "STEERING", Path: "steering"},
+	{Header: "MARKED", Path: "marked"}, {Header: "UNKNOWN", Path: "unknown"}, {Header: "TOOLS", Path: "tool_definitions"}, {Header: "OVERRIDES", Path: "overrides"},
 }
 
 func init() {
@@ -53,6 +54,7 @@ func init() {
 			"kelso permissions set --steering ask",
 			"kelso permissions set --connection work-mail --steering off",
 			"kelso permissions set --send-as-you allow",
+			"kelso permissions set --connection github-org --marked follow --unknown allow --tool-definitions any",
 		},
 		spec: argv.Spec{Flags: []argv.Flag{
 			{Name: "connection", Kind: argv.String, Help: "a connection's label: change its own settings instead of the workspace's"},
@@ -64,6 +66,9 @@ func init() {
 			{Name: "high-risk-touch", Kind: argv.String, Values: []string{"each", "group"}, Help: "one touch per risky request (each), or approvable in a group"},
 			{Name: "send-as-you", Kind: argv.String, Values: permissionValues, Help: "messages and edits an agent sends as you from your own Slack or Mattermost account (not a bot's): with outward, the stricter decides"},
 			{Name: "steering", Kind: argv.String, Values: []string{"off", "ask"}, Help: "protection against steering agents through other people's text: ask before sending or publishing after untrusted text (ask), or not (off)"},
+			{Name: "marked", Kind: argv.String, Values: []string{"own_choice", "follow"}, Help: "actions marked because they reach further than their category suggests: each needs its own setting (own_choice), or they follow their categories (follow)"},
+			{Name: "unknown", Kind: argv.String, Values: []string{"deny", "reads", "reads_ask", "allow"}, Help: "requests kelso doesn't recognise: refuse them, allow reads, allow reads and ask for changes, or let both follow the categories (allow). With allow, a change still asks where a single action or a rule on actions is stricter, as kelso can't tell whether it is that action. A rule by path, GraphQL root or tool holds for that door alone; --op or a rule on op.id holds the action back at every door"},
+			{Name: "tool-definitions", Kind: argv.String, Values: []string{"pinned", "any"}, Help: "a service's own MCP tools: known only on the definition you reviewed and pinned, or on any definition, also one nobody reviewed"},
 			{Name: "op", Kind: argv.List, Help: "a per-action override, <op id>=allow|ask|deny|inherit (with --connection)"},
 			{Name: "inherit", Kind: argv.Bool, Help: "drop the connection's own settings: it follows the workspace's (with --connection)"},
 			{Name: "locale", Kind: argv.String, Help: "language of action labels (en; a locale kelso doesn't ship gives English)"},
@@ -86,7 +91,8 @@ func permissionRows(v *api.PermissionsView) []map[string]any {
 	s := v.Settings
 	rows := []map[string]any{{"scope": "workspace", "shortcut": v.Shortcut, "read": deref((*string)(s.Read)),
 		"write": deref((*string)(s.Write)), "outward": deref((*string)(s.Outward)), "high_risk": deref((*string)(s.HighRisk)),
-		"send_as_you": string(v.SendAsYou), "steering": string(v.Steering), "overrides": ""}}
+		"send_as_you": string(v.SendAsYou), "steering": string(v.Steering), "marked": string(v.Marked), "unknown": string(v.Unknown),
+		"tool_definitions": string(v.ToolDefinitions), "overrides": ""}}
 	for _, c := range v.Services {
 		scope := c.Connection
 		if !c.Own {
@@ -107,6 +113,7 @@ func permissionRows(v *api.PermissionsView) []map[string]any {
 		rows = append(rows, map[string]any{"scope": scope, "shortcut": c.Shortcut, "read": string(c.Permissions["read"]),
 			"write": string(c.Permissions["write"]), "outward": string(c.Permissions["outward"]),
 			"high_risk": string(c.Permissions["high_risk"]), "send_as_you": string(c.SendAsYou), "steering": string(c.Steering),
+			"marked": string(c.Marked), "unknown": string(c.Unknown), "tool_definitions": string(c.ToolDefinitions),
 			"overrides": strings.Join(ovs, "; ")})
 	}
 	return rows
@@ -172,6 +179,7 @@ func (inv *invocation) applyPermissionFlags(st *api.PermissionSettings) error {
 		} else if shortcut != "" {
 			st.SendAsYou = nil // the shortcut sets it
 		}
+		inv.setReach(&st.Marked, &st.Unknown, &st.ToolDefinitions)
 		return nil
 	}
 	if st.Services == nil {
@@ -179,7 +187,8 @@ func (inv *invocation) applyPermissionFlags(st *api.PermissionSettings) error {
 	}
 	svcs := *st.Services
 	if inv.flag("inherit") {
-		if shortcut != "" || len(ops) > 0 || slices.ContainsFunc([]string{cats["read"], cats["write"], cats["outward"], cats["high_risk"], inv.str("steering"), inv.str("send_as_you")},
+		if shortcut != "" || len(ops) > 0 || slices.ContainsFunc([]string{cats["read"], cats["write"], cats["outward"], cats["high_risk"], inv.str("steering"), inv.str("send_as_you"),
+			inv.str("marked"), inv.str("unknown"), inv.str("tool_definitions")},
 			func(s string) bool { return s != "" }) {
 			return clierr.Usage("--inherit drops the connection's settings: set nothing else with it")
 		}
@@ -201,6 +210,7 @@ func (inv *invocation) applyPermissionFlags(st *api.PermissionSettings) error {
 	} else if shortcut != "" {
 		svc.SendAsYou = nil
 	}
+	inv.setReach(&svc.Marked, &svc.Unknown, &svc.ToolDefinitions)
 	for _, o := range ops {
 		id, v, ok := strings.Cut(o, "=")
 		if !ok || id == "" || !slices.Contains(append(slices.Clone(permissionValues), "inherit"), v) {
@@ -223,6 +233,19 @@ func (inv *invocation) applyPermissionFlags(st *api.PermissionSettings) error {
 	return nil
 }
 
+// setReach sets how far the permissions reach, where a flag says so.
+func (inv *invocation) setReach(marked **api.MarkedActions, unknown **api.UnknownRequests, tools **api.ToolDefinitions) {
+	if v := api.MarkedActions(inv.str("marked")); v != "" {
+		*marked = &v
+	}
+	if v := api.UnknownRequests(inv.str("unknown")); v != "" {
+		*unknown = &v
+	}
+	if v := api.ToolDefinitions(inv.str("tool_definitions")); v != "" {
+		*tools = &v
+	}
+}
+
 func setCats(cats map[string]string, read, write, outward, high **api.Permission) {
 	for name, dst := range map[string]**api.Permission{"read": read, "write": write, "outward": outward, "high_risk": high} {
 		if v := cats[name]; v != "" {
@@ -232,9 +255,10 @@ func setCats(cats map[string]string, read, write, outward, high **api.Permission
 }
 
 func runPermissionsSet(ctx context.Context, inv *invocation) error {
-	changes := []string{"connection", "shortcut", "read", "write", "outward", "high_risk", "high_risk_touch", "steering", "send_as_you", "op", "inherit"}
+	changes := []string{"connection", "shortcut", "read", "write", "outward", "high_risk", "high_risk_touch", "steering", "send_as_you",
+		"marked", "unknown", "tool_definitions", "op", "inherit"}
 	if !slices.ContainsFunc(changes, func(f string) bool { return inv.res.Set[f] }) {
-		return clierr.Usage("say what to change: --shortcut, a category (--read, --write, --outward, --high-risk), --high-risk-touch, --steering, --send-as-you, or --connection with --op or --inherit")
+		return clierr.Usage("say what to change: --shortcut, a category (--read, --write, --outward, --high-risk), --high-risk-touch, --steering, --send-as-you, --marked, --unknown, --tool-definitions, or --connection with --op or --inherit")
 	}
 	if inv.str("connection") != "" && !slices.ContainsFunc(changes[1:], func(f string) bool { return inv.res.Set[f] }) {
 		return clierr.Usage("--connection names whose settings change: say what to change too")

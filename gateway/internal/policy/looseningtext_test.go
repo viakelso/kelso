@@ -52,6 +52,8 @@ audit: { keep: 2 }
 permissions:
   shortcut: full-access
   high_risk_touch: group
+  marked: follow
+  tool_definitions: any
   steering: off
   confirm_by: { write: [person, reviewer], outward: [person, reviewer] }
   services:
@@ -72,6 +74,8 @@ permissions:
 		"permissions.write is looser", "a rule with a when condition was removed, reordered or changed (the CEL budget is shared)", "permissions.confirm_by.write adds reviewers",
 		"permissions.high_risk_touch allows high-risk requests in a group",
 		"permissions.steering turns the protection against steering off",
+		"permissions.marked lets actions that reach further than usual, such as a search over everything, follow their categories", "permissions.tool_definitions lets tools run on any definition, reviewed or not",
+		"permissions for slack: actions that reach further than usual, such as a search over everything, follow their categories", "permissions for slack: tools run on any definition, reviewed or not",
 		"permissions for github-org: high_risk is looser", "permissions for slack: reviewers may confirm write",
 		"permissions for github-org: the protection against steering is off",
 		"permissions for github-org: the override of github.issue.close was removed",

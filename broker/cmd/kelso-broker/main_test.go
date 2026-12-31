@@ -691,9 +691,86 @@ func TestRevokedBeforeJoiningStartsANewIdentity(t *testing.T) {
 	h.gw.Revoke(cfg.BrokerID)
 	if _, errs, code := h.cmd("", "join", "--rejoin", "--gateway", h.gw.URL, "--token", tunneltest.JoinToken2,
 		"--gateway-identity", gatewayid.Fingerprint(h.gw.GID),
-		"--trust-bundle-hash", base64.RawURLEncoding.EncodeToString(h.gw.TrustBundleHash)); code == 0 || !strings.Contains(errs, "revoked") {
+		"--trust-bundle-hash", base64.RawURLEncoding.EncodeToString(h.gw.TrustBundleHash)); code == 0 || !strings.Contains(errs, "revoked") ||
+		!strings.Contains(errs, "new join token") {
 		t.Fatalf("rejoin of a revoked broker: exit %d %s", code, errs)
 	}
+}
+
+// A joined broker enrols again with a new token and keeps what it holds, also when an admin moved it to another group since:
+// its credentials are sealed for the group it first joined.
+func TestAJoinedBrokerJoinsAgainWithANewToken(t *testing.T) {
+	h := newHost(t)
+	h.join()
+	h.ok("", "connection", "add", "--connector", "github", "--label", "before")
+	before, was := h.ok("", "connection", "list"), h.config()
+	h.gw.Group = "bgr_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+	h.joinWith(tunneltest.JoinToken2, "--rejoin")
+	now := h.config()
+	if now.BrokerID != was.BrokerID || now.Group != was.Group || now.JoinTokenID != tunneltest.JoinToken2ID {
+		t.Errorf("joined again as %s in %s with %s; was %s in %s", now.BrokerID, now.Group, now.JoinTokenID, was.BrokerID, was.Group)
+	}
+	if after := h.ok("", "connection", "list"); after != before {
+		t.Errorf("the connections changed:\n%s\nwere\n%s", after, before)
+	}
+}
+
+// Joining again needs the folder of a broker that is stopped. One that runs is noticed before the join token is spent.
+func TestJoiningAgainWhileTheBrokerRuns(t *testing.T) {
+	h := newHost(t)
+	h.join()
+	h.run()
+	before, _, _ := h.gw.Counts()
+	_, errs, code := h.cmd("", "join", "--rejoin", "--gateway", h.gw.URL, "--token", tunneltest.JoinToken2,
+		"--gateway-identity", gatewayid.Fingerprint(h.gw.GID),
+		"--trust-bundle-hash", base64.RawURLEncoding.EncodeToString(h.gw.TrustBundleHash))
+	if code == 0 || !strings.Contains(errs, "Stop it") || !strings.Contains(errs, "token is not used") {
+		t.Errorf("exit %d: %s", code, errs)
+	}
+	if after, _, _ := h.gw.Counts(); after != before {
+		t.Errorf("the gateway was asked %d times", after-before)
+	}
+}
+
+// The gateway made the broker active, but its answer never arrived: the next join, with a new token, goes through with the
+// same identity.
+func TestAJoinWhoseLastAnswerWasLost(t *testing.T) {
+	h := newHost(t)
+	h.join()
+	was := h.config()
+	// What the host has when the answer is lost: its identity and the token it joined with, which is spent.
+	for _, f := range []string{configFile, certFile, storeFile, keyringFile} {
+		if err := os.Remove(filepath.Join(h.dir, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gid := gatewayid.Fingerprint(h.gw.GID)
+	hash := base64.RawURLEncoding.EncodeToString(h.gw.TrustBundleHash)
+	if err := savePendingJoin(h.dir, pendingJoin{V: 1, Gateway: h.gw.URL, GatewayIdentity: gid, Token: tunneltest.JoinToken,
+		TokenID: tunneltest.JoinTokenID, TrustBundleHash: hash}); err != nil {
+		t.Fatal(err)
+	}
+	h.gw.Spend(tunneltest.JoinToken)
+	h.joinWith(tunneltest.JoinToken2)
+	if now := h.config(); now.BrokerID != was.BrokerID || now.JoinTokenID != tunneltest.JoinToken2ID {
+		t.Errorf("joined as %s with %s, was %s", now.BrokerID, now.JoinTokenID, was.BrokerID)
+	}
+}
+
+func (h *host) config() *config {
+	h.t.Helper()
+	cfg, err := loadConfig(h.dir)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return cfg
+}
+
+func (h *host) joinWith(token string, flags ...string) string {
+	h.t.Helper()
+	return h.ok("", append([]string{"join", "--gateway", h.gw.URL, "--token", token,
+		"--gateway-identity", gatewayid.Fingerprint(h.gw.GID),
+		"--trust-bundle-hash", base64.RawURLEncoding.EncodeToString(h.gw.TrustBundleHash)}, flags...)...)
 }
 
 // TestStuckJoinSaysHowOut: when the gateway refuses the token because this host's identity is pending there under

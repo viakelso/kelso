@@ -93,6 +93,7 @@ type fakeBroker struct {
 	settings     int
 	pinned       bool                     // put and rotate answer account_pinned_elsewhere
 	sealMismatch bool                     // put and rotate answer seal_mismatch
+	entryUsed    bool                     // put and rotate answer entry_used
 	unreachable  string                   // put and rotate answer endpoint_unreachable with this detail
 	checkRefusal string                   // check answers this refusal when set
 	checkHangs   bool                     // check never answers: Execute waits for its context
@@ -106,6 +107,7 @@ type fakeBroker struct {
 	pins         *brokerlocal.ApproverSet // pinned approvers; a CREATE with a statement is verified against them
 	creates      []*brokerv1.ChangeProposal
 	refreshes    []*brokerv1.ChangeProposal
+	beginRuns    string               // oauth.begin answers with this variant when none is named; "" refuses then
 	mgmt         tunnelhub.Management // what the broker reports of its management (27); zero: remote
 	creationCap  *brokerlocal.Ceiling // the cap a CREATE is clipped to; nil: brokerlocal.DefaultCreationCap
 	consumers    uint32               // Hello.consumer_protocol
@@ -365,6 +367,9 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 		if f.sealMismatch {
 			return refused(grant.RefusalSealMismatch)
 		}
+		if f.entryUsed {
+			return refused(grant.RefusalEntryUsed)
+		}
 		if a.GetSlot() == "app" { // the OAuth app's client id and secret: stored without a probe
 			res.ClientId = "Iv1.web"
 			break
@@ -392,6 +397,12 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 			res.AccountKind = f.checkKind
 		}
 	case "oauth.begin":
+		if res.Variant = a.GetVariant(); res.Variant == "" {
+			if f.beginRuns == "" {
+				return refused(grant.RefusalRequestMismatch)
+			}
+			res.Variant = f.beginRuns
+		}
 		state := string(f.brk) + "." + g.Con + "." + hex.EncodeToString(randBytes(16)) // random, as the broker's
 		f.states[state] = g.Con
 		res.State, res.AuthorizeUrl, res.ClientId = state, "https://auth.fakes.test/authorize?state="+state, "client-1"
@@ -537,7 +548,7 @@ func newWorldOfOne(t *testing.T, change func(*admin.Config)) *world {
 	brk := w.addBroker("active")
 	w.clock = fakes.NewClock(time.Now())
 	w.broker = &fakeBroker{t: t, wsp: wsp, brk: brk, now: w.clock.Now, online: true, records: map[string]brokerlocal.ConnectionRecord{},
-		held: map[string]*brokerv1.ChangeProposal{}, states: map[string]string{},
+		held: map[string]*brokerv1.ChangeProposal{}, states: map[string]string{}, beginRuns: "oauth_app",
 		ks: grant.Keyset{V: 1, Wsp: string(wsp), Seq: 1, Keys: []grant.KeysetKey{{Kid: "key_g", Alg: -8, Pub: gpub}}}}
 	gid := sha256.Sum256([]byte("gateway identity"))
 	cfg := admin.Config{Workspace: wsp, Tx: st.WithWorkspace, Hub: w.broker, Registry: githubRegistry(t),
@@ -637,13 +648,58 @@ func (w *world) holds(id string) {
 	}
 }
 
+// A broker whose operator lets new connections do everything gives one all that it asks for: everything, uploads too, unless
+// it is read-only. A ceiling that is named is asked for as it is, and nothing is asked for that the service doesn't have.
+func TestANewConnectionAsksForAllThatItsShortcutCanUse(t *testing.T) {
+	const deny, allow = brokerlocal.TierDeny, brokerlocal.TierAllow
+	open := brokerlocal.Ceiling{Access: brokerlocal.AccessReadWrite, Ops: []string{"*"}, Raw: allow, MCP: allow, Files: allow,
+		Rate: brokerlocal.Rate{RPS: 5, Burst: 20, Concurrency: 4}}
+	rate := struct {
+		Burst       int `json:"burst"`
+		Concurrency int `json:"concurrency"`
+		Rps         int `json:"rps"`
+	}{Burst: 1, Concurrency: 1, Rps: 1}
+	for _, tc := range []struct {
+		name, shortcut           string
+		named                    *gen.Ceiling
+		access, raw, mcp, upload string
+	}{
+		{"the workspace's settings", "", nil, brokerlocal.AccessReadWrite, allow, allow, allow},
+		{"full access", "full-access", nil, brokerlocal.AccessReadWrite, allow, allow, allow},
+		{"read-only", "read-only", nil, brokerlocal.AccessRead, deny, deny, ""},
+		{"a named ceiling", "full-access", &gen.Ceiling{Access: gen.CeilingAccessReadWrite, Ops: []string{"*"}, Raw: gen.CeilingRawDeny,
+			Mcp: gen.CeilingMcpRead, Rate: rate}, brokerlocal.AccessReadWrite, deny, brokerlocal.TierRead, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.broker.creationCap = &open
+			body := &gen.ConnectionCreate{BrokerGroup: "default", Connector: "github", Label: "work", Ceiling: tc.named}
+			if tc.shortcut != "" {
+				body.Shortcut = new(gen.Shortcut(tc.shortcut))
+			}
+			res, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: body})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := w.broker.records[res.(gen.CreateConnection201JSONResponse).Id].Ceiling
+			if got.Access != tc.access || got.Raw != tc.raw || got.MCP != tc.mcp || got.Files != tc.upload {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+}
+
 func TestCreateConnectionIsClippedAndRecorded(t *testing.T) {
 	w := newWorld(t)
 	c := w.create("work", gen.ShortcutTrustedWrites, nil)
 	if c.Status != gen.ConnectionStatusActive || c.Origin != gen.ConnectionOriginTunnel || c.StoredCeiling == nil ||
 		c.StoredCeiling.Access != gen.CeilingAccessRead || c.RequestedCeiling.Access != gen.CeilingAccessReadWrite ||
-		c.RequestedCeiling.Raw != gen.CeilingRawAllow || c.RequestedCeiling.Mcp != gen.CeilingMcpAllow {
+		c.RequestedCeiling.Raw != gen.CeilingRawAllow || c.RequestedCeiling.Mcp != gen.CeilingMcpAllow ||
+		*c.RequestedCeiling.Files != gen.CeilingFilesAllow || *c.StoredCeiling.Files != gen.CeilingFilesRead {
 		t.Fatalf("%+v", c)
+	}
+	if want := "kelso-broker ceiling apply --connection " + c.Id + " --allow-changes"; c.LocalCeilingCommand == nil || *c.LocalCeilingCommand != want {
+		t.Fatalf("the command that opens it: %v, want %s", c.LocalCeilingCommand, want)
 	}
 	rec := w.broker.records[c.Id]
 	if rec.Ceiling.Access != brokerlocal.AccessRead || rec.Ceiling.Raw != brokerlocal.TierDeny || rec.Ceiling.MCP != brokerlocal.TierDeny || len(rec.Fence["default"]) != 2 || rec.Scope != "shared" {
@@ -834,8 +890,16 @@ func TestNarrowOnlyNarrows(t *testing.T) {
 	_, err = w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: "work", Body: &wider})
 	var ke *kelso.Error
 	if kelso.CodeOf(err) != problem.InvalidInput || !asErr(err, &ke) || ke.Refusal != brokerlocal.CodeWideningRequiresLocal ||
-		!strings.Contains(ke.Detail, "kelso-broker ceiling apply --connection "+c.Id) {
+		!strings.HasSuffix(ke.Detail, "kelso-broker ceiling apply --connection "+c.Id+" --allow-changes") ||
+		!strings.Contains(ke.Detail, "file uploads") || !strings.Contains(ke.Detail, "--file FILE") {
 		t.Fatalf("widening: %v", err)
+	}
+	// The flag doesn't raise a rate: that takes the whole ceiling from a file.
+	faster := narrower
+	faster.Rate.Rps++
+	_, err = w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: "work", Body: &faster})
+	if !asErr(err, &ke) || !strings.HasSuffix(ke.Detail, "kelso-broker ceiling apply --connection "+c.Id+" --file FILE") {
+		t.Fatalf("a higher rate: %v", err)
 	}
 	// A stale If-Match is a conflict.
 	_, err = w.admin.NarrowConnectionCeiling(w.as(), gen.NarrowConnectionCeilingRequestObject{Connection: "work", Body: &narrower,
@@ -1476,6 +1540,22 @@ func TestCredentialSealedForAnotherServer(t *testing.T) {
 		if !strings.Contains(ke.Detail, "kelso CLI is older than the gateway") || !strings.Contains(ke.Detail, "kelso version") {
 			t.Errorf("slot %s: nothing about an old CLI: %v", slot, err)
 		}
+	}
+}
+
+// An entry that came before or was overtaken: the person is told to look first, because another one may be in place, and nothing
+// about servers or versions.
+func TestCredentialEntryUsedBefore(t *testing.T) {
+	w := newWorld(t)
+	w.create("work", gen.ShortcutReadOnly, nil)
+	w.broker.entryUsed = true
+	_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
+		Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: string(w.broker.brk), Op: gen.Put, Slot: "default",
+			Sealed: base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))}})
+	var ke *kelso.Error
+	if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != grant.RefusalEntryUsed ||
+		!strings.Contains(ke.Detail, "enter the credential again if you still want this one") || strings.Contains(ke.Detail, "CLI") {
+		t.Errorf("%v", err)
 	}
 }
 
@@ -2400,6 +2480,85 @@ func TestConnectionShowsTheConstantKind(t *testing.T) {
 	}
 	if got := w.get("work"); got.AccountKind == nil || *got.AccountKind != gen.ConnectionAccountKindBot {
 		t.Fatalf("read: kind %v", got.AccountKind)
+	}
+}
+
+// A sign-in without a named kind leaves the choice to the broker, and the answer and the audit log say which one runs. When
+// the broker doesn't know the present kind it refuses, and the answer names the connector's kinds; any other refusal, also
+// of a connection that isn't signed in, stays the broker's own.
+func TestOAuthKind(t *testing.T) {
+	w := newWorld(t)
+	preset := gen.ShortcutReadOnly
+	res, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: "gitlab", Label: "work", Shortcut: &preset,
+		Config: &map[string]string{"host": "gitlab.com"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := gen.Connection(res.(gen.CreateConnection201JSONResponse))
+	w.holds(c.Id)
+	reports := func(slots ...tunnelhub.CredentialSlot) {
+		w.broker.mu.Lock()
+		defer w.broker.mu.Unlock()
+		w.broker.mgmt.Credentials = map[string][]tunnelhub.CredentialSlot{c.Id: slots}
+	}
+	begin := func(variant string) (gen.BeginConnectionOAuth200JSONResponse, error) {
+		body := &gen.BeginConnectionOAuthJSONRequestBody{}
+		if variant != "" {
+			body.Variant = &variant
+		}
+		res, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work", Body: body})
+		if err != nil {
+			return gen.BeginConnectionOAuth200JSONResponse{}, err
+		}
+		return res.(gen.BeginConnectionOAuth200JSONResponse), nil
+	}
+
+	w.broker.beginRuns = "oauth_app_read"
+	reports(tunnelhub.CredentialSlot{Slot: "default", Kind: "oauth2", Variant: "oauth_app_read"})
+	if r, err := begin(""); err != nil || r.Variant == nil || *r.Variant != "oauth_app_read" {
+		t.Fatalf("kept: %+v %v", r, err)
+	}
+	got, err := w.admin.GetConnection(w.as(), gen.GetConnectionRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := got.(gen.GetConnection200JSONResponse).Body.Credentials; l == nil || len(*l) != 1 || (*l)[0].Variant == nil || *(*l)[0].Variant != "oauth_app_read" {
+		t.Fatalf("the connection doesn't show the kind: %+v", l)
+	}
+
+	// The fake broker's sign-ins ask for repo, read:org and openid.
+	for granted, more := range map[string]bool{"NULL": false, "'{repo}'": true, "'{}'": true, "'{repo,read:org}'": false, "'{\"read:org,repo\",api}'": false} {
+		if err := testkit.Seed(w.ctx, w.db.Admin, fstest.MapFS{"seed.sql": {Data: []byte("-- +goose Up\nUPDATE connections SET credential_scopes = " +
+			granted + " WHERE id = '" + c.Id + "';\n")}}); err != nil {
+			t.Fatal(err)
+		}
+		if r, err := begin(""); err != nil || (r.AsksMore != nil) != more {
+			t.Fatalf("granted %s last time: asks_more %v, %v", granted, r.AsksMore, err)
+		}
+	}
+
+	plan, err := w.admin.GetConnectionRefresh(w.as(), gen.GetConnectionRefreshRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := plan.(gen.GetConnectionRefresh200JSONResponse).Scopes; l == nil || !slices.Equal(*l, []string{"read_api"}) {
+		t.Fatalf("the refresh names the scopes of another kind: %v", l)
+	}
+
+	w.broker.beginRuns = "" // the broker refuses
+	reports(tunnelhub.CredentialSlot{Slot: "default", Kind: "oauth2"})
+	if _, err := begin(""); kelso.CodeOf(err) != problem.InvalidInput || !strings.Contains(err.Error(), "oauth_app, oauth_app_read") {
+		t.Fatalf("unknown kind: %v", err)
+	}
+	if r, err := begin("oauth_app"); err != nil || *r.Variant != "oauth_app" {
+		t.Fatalf("named: %+v %v", r, err)
+	}
+	for _, s := range []tunnelhub.CredentialSlot{{Slot: "default", Kind: "token"}, {Slot: "default", Kind: "oauth2", Variant: "oauth_app"}} {
+		reports(s)
+		if _, err := begin(""); refusal(err) != grant.RefusalRequestMismatch {
+			t.Fatalf("%+v: %v", s, err)
+		}
 	}
 }
 

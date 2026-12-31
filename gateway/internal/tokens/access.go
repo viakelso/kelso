@@ -257,6 +257,10 @@ func (l *lineage) familyIDs() []string {
 	return out
 }
 
+// wayBack is what helps when an access is over; the last part is for an agent with a login from the web admin.
+const wayBack = "sign in or connect the app again, or give the agent a new login (Connect a CLI or agent in the web admin, then " +
+	"kelso agent import)"
+
 var (
 	errRevoked = kelso.New(problem.Unauthenticated, "revoked")
 	// errUserDisabled is always a lateRefusal: enabling the user brings the lineage back.
@@ -264,9 +268,11 @@ var (
 	errExpired      = kelso.New(problem.Unauthenticated, "expired")
 	// errInactive and errAccessExpired are always lateRefusals: only a new authorization by the person helps.
 	errInactive = kelso.New(problem.AuthorizationInactive,
-		"nobody used this access for 30 days, this gateway's limit; sign in or connect the app again")
+		"nobody used this access for as long as this kelso allows; "+wayBack+". Who runs kelso sets that "+
+			"time with KELSO_ACCESS_IDLE_DEFAULT and KELSO_ACCESS_IDLE_MAX, and sees it with kelso-gateway admin access-limits show")
 	errAccessExpired = kelso.New(problem.AuthorizationExpired,
-		"this access has reached the end chosen for it; sign in or connect the app again")
+		"this access has reached the end chosen for it, or the greatest age that this kelso allows; "+wayBack+
+			". Who runs kelso sets that age with KELSO_ACCESS_AGE_MAX")
 	// errNothingLeft is a lineage whose effective constraints allow nothing.
 	errNothingLeft = kelso.New(problem.Unauthenticated, "constraints allow nothing")
 )
@@ -343,6 +349,9 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 			l.notAfter = &t
 		}
 	}
+	if st.Ceiling != nil { // a lowered ceiling works at once, also on tokens given out before
+		l.scopes = slices.DeleteFunc(slices.Clone(l.scopes), func(sc string) bool { return !st.Ceiling.AllowsScope(sc) })
+	}
 	if len(rows) > MaxChainLen {
 		return nil, errRevoked
 	}
@@ -384,8 +393,8 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 }
 
 // tokenMatchesFamily reports whether an access token is its family's: same subject, chain, level, session and key. l has
-// entered its session (enterSession). A token of an app that names an earlier session matches when that one went on in
-// the family's: it acts in the family's session, so a renewal doesn't cut off the tokens still in use.
+// entered its session (enterSession). A token that names an earlier session matches when that one went on in the
+// family's: it acts in the family's session, so a renewal doesn't cut off the tokens still in use.
 func tokenMatchesFamily(ctx context.Context, q *store.Queries, c accessClaims, l *lineage) (bool, error) {
 	leaf := l.leaf()
 	if c.Sub != leaf.PrincipalID || !slices.Equal(chainOfAct(c.Sub, c.Act), l.chain) || c.Kelso.Lvl != leaf.Level ||
@@ -395,7 +404,7 @@ func tokenMatchesFamily(ctx context.Context, q *store.Queries, c accessClaims, l
 	if c.Kelso.Wsid == deref(leaf.Wsid) {
 		return true, nil
 	}
-	if c.Kelso.Wsid == "" || leaf.Wsid == nil || !appOwn(l) {
+	if c.Kelso.Wsid == "" || leaf.Wsid == nil || !outlivesSession(l) {
 		return false, nil
 	}
 	ws, err := currentSession(ctx, q, l.wsp, c.Kelso.Wsid)
@@ -443,7 +452,7 @@ func (l *lineage) withinRoles(ctx context.Context, q *store.Queries) error {
 
 // principalOf builds the principal of a verified lineage. Its scopes are the lineage's, bounded by what the root
 // user's roles allow now: a role taken away narrows every token of theirs on its next use.
-func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage) (core.Principal, error) {
+func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage, st core.Standing) (core.Principal, error) {
 	leaf := l.leaf()
 	names, bound, err := userBound(ctx, q, l.wsp, string(l.root))
 	if err != nil {
@@ -467,6 +476,9 @@ func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage)
 		CountsFor:   core.FamilyID(leaf.CountsFor),
 		UseDue:      leaf.UseDue,
 		AccessEnds:  l.accessEnd(),
+
+		ManagedEpoch: st.Epoch, ManagedNarrowings: st.Narrowings, Ceiling: st.Ceiling,
+		Derived: st.App != "" && len(l.fams) > 1,
 	}
 	if leaf.AuthTime != nil {
 		p.AuthTime = *leaf.AuthTime
@@ -485,12 +497,7 @@ func (s *Service) standsNow(ctx context.Context, q *store.Queries, l *lineage, s
 	if err := usable(ws); err != nil {
 		return core.Principal{}, err
 	}
-	p, err := s.principalOf(ctx, q, l)
-	if err != nil {
-		return core.Principal{}, err
-	}
-	p.ManagedEpoch, p.ManagedNarrowings = st.Epoch, st.Narrowings
-	return p, nil
+	return s.principalOf(ctx, q, l, st)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -706,7 +713,7 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 		}
 		// The family may have been narrowed since the request: its scopes must still cover the action.
 		if sc := scopeFor(d); sc != "" && !slices.Contains(p.Scopes, sc) {
-			return kelso.New(problem.InsufficientScope, sc)
+			return core.MissingScope(p, sc)
 		}
 		// What was asked for in a session is not carried out in the one it went on in: the person decided on a request of
 		// the old one, and what it had read (its pseudonyms, its withheld items) is not there any more.
@@ -734,15 +741,8 @@ func (s *Service) RevokeFamily(ctx context.Context, wsp core.WorkspaceID, family
 	return asKelso(err)
 }
 
-// revokeTree revokes a family subtree, closes the sessions those families created, and writes the audit entry.
 func (s *Service) revokeTree(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, family, reason string) ([]string, error) {
-	reason = safeReason(reason)
-	now := s.now()
-	revoked, err := q.RevokeTokenFamilyTree(ctx, &now, &reason, string(wsp), family)
-	if err != nil {
-		return nil, kelso.Wrap(problem.Internal, err, "")
-	}
-	return revoked, s.afterRevoke(ctx, q, wsp, revoked, reason)
+	return revokeTreeAt(ctx, q, s.audit, wsp, family, reason, s.now())
 }
 
 func (s *Service) afterRevoke(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, revoked []string, reason string) error {

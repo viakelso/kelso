@@ -15,6 +15,7 @@
 //	connection list
 //	ceiling show --connection <id>
 //	ceiling apply --connection <id> [--file FILE]   (JSON on stdin by default)
+//	ceiling apply --connection <id> --allow-changes (opens it for changes; its other limits stay)
 //	settings show
 //	settings apply [--file FILE]                    (JSON on stdin by default)
 //	host-list show
@@ -453,7 +454,7 @@ func joinFlags(fs *flag.FlagSet, args []string, e *env) (joinArgs, error) {
 	fs.StringVar(&in.CAFile, "ca-file", "", "extra PEM roots for the gateway certificate")
 	var allow multi
 	fs.Var(&allow, "allow-private-host", "a service host that may resolve to a private address (repeatable)")
-	fs.BoolVar(&in.Rejoin, "rejoin", false, "enrol an already joined broker again (after its certificate expired)")
+	fs.BoolVar(&in.Rejoin, "rejoin", false, "enrol an already joined broker again, with a new join token; it keeps its identity and state")
 	if _, err := parse(fs, args, false); err != nil {
 		return in, err
 	}
@@ -706,11 +707,19 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		var file string
 		fs.StringVar(&in.Connection, "connection", "", "connection id")
 		fs.StringVar(&file, "file", "", "ceiling JSON file (default stdin)")
+		fs.BoolVar(&in.AllowChanges, "allow-changes", false, "let this connection change things, upload files, send requests kelso doesn't "+
+			"recognise and use the service's own tools; its other limits stay, and no JSON is read")
 		if _, err := parse(fs, rest, false); err != nil {
 			return err
 		}
 		if in.Connection == "" {
 			return usagef("ceiling apply: --connection is required")
+		}
+		if in.AllowChanges {
+			if file != "" {
+				return usagef("ceiling apply: --allow-changes takes no --file")
+			}
+			return call("ceiling.apply", in)
 		}
 		if err := readJSONInput(file, e, &in.Ceiling); err != nil {
 			return err
@@ -779,8 +788,8 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		var scopes string
 		fs.StringVar(&in.Connection, "connection", "", "connection id")
 		fs.StringVar(&in.Slot, "slot", "", "credential slot (default)")
-		fs.StringVar(&scopes, "scopes", "", "scopes to request, comma separated (default: the manifest's)")
-		fs.StringVar(&in.Variant, "variant", "", "the manifest's OAuth variant to run (default: the first whose scopes hold the requested ones)")
+		fs.StringVar(&scopes, "scopes", "", "scopes to request, comma separated, such as read,write (default: all of the sign-in's)")
+		fs.StringVar(&in.Variant, "variant", "", "the kind of sign-in: the manifest's OAuth variant to run (default: the kind the connection has now; for a first sign-in, the first whose scopes hold the requested ones)")
 		if _, err := parse(fs, rest, false); err != nil {
 			return err
 		}

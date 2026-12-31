@@ -1,12 +1,14 @@
 # 37. Managed workspaces
 
-> **State:** proposed; not built ([ADR-0061](../adr/0061-managed-workspaces.md)). Everything below is a requirement for
-> building it, except where a sentence says what holds today. The broker can already number sign-ins, [destroy a
+> **State:** proposed; not built ([ADR-0061](../adr/0061-managed-workspaces.md)). Everything below is a requirement
+> for building it, except where a sentence says what holds today. The broker can already number sign-ins, [destroy a
 > credential](#destroying-a-credential) and [keep an account's limit](#the-account-keeps-its-limit) in a pool's store,
-> but nothing opens such a store yet. The gateway keeps the [managing apps](#the-ceiling-and-the-stop) with their ceiling,
-> [keys](#keys) and stop, and which workspace each runs. It makes the [live check](#the-ceiling-and-the-stop) at every
-> request, token and background job of a managed workspace, but not yet before each grant and without the ceiling and the
-> limits. Nothing can make a workspace managed yet. The rest needs the runtime part of several workspaces per gateway, slice W2a of
+> but nothing opens such a store yet. The gateway keeps the [managing apps](#the-ceiling-and-the-stop) with their
+> ceiling, [keys](#keys) and stop, and which workspace each runs. It makes the [live check](#the-ceiling-and-the-stop)
+> at every request, token and background job of a managed workspace and before each grant, and holds every decision to
+> the [ceiling](#policy-within-the-ceiling). The hourly limits aren't counted yet, and an approval from before a
+> narrower ceiling can't run, but stays listed until it expires. Nothing can make a workspace managed yet. The rest
+> needs the runtime part of several workspaces per gateway, slice W2a of
 > [29](29-workspaces-and-teams.md#what-is-built), which isn't built either.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
@@ -112,10 +114,12 @@ twenty times.
 
 Watches need one more step. A broker polls a source on its own until the source expires (24 hours unless renewed,
 [23](23-events-and-watches.md#source-records)). So suspending, stopping or lowering the ceiling also releases the
-sources no longer allowed. A broker that is offline then can go on polling until they expire. What it polls is dropped
-at the gateway: it takes the batch, so that the broker doesn't send it again, and queues it for nobody. When the check can't
-be made, the gateway doesn't take the batch, and the broker sends it again later. A batch that was being screened when the
-stop came is dropped too, also if its watch was resumed before the screening was done: resuming begins new work. The
+sources no longer allowed: any change of the ceiling, also a wider one, decides the workspace's watches anew in the next
+round, and one that is no longer allowed, or no longer has `events:watch`, pauses with the reason `policy`. A broker
+that is offline then can go on polling until they expire. What it polls is dropped at the gateway: it takes the batch,
+so that the broker doesn't send it again, and queues it for nobody. When the check can't be made, the gateway doesn't
+take the batch, and the broker sends it again later. A batch that was being screened when the stop came or the ceiling
+was lowered is dropped too, also if its watch was resumed before the screening was done: resuming begins new work. The
 subscription then gets a gap.
 
 `kelso-gateway admin managing-apps stop --app <app>` ends all of an app's access from the next check on. **The boundary is
@@ -364,8 +368,8 @@ would be another signed format.
 steering](30-agent-permissions.md#protection-against-steering) is `ask` for them, for all connections. Only the operator
 turns it off, in the [ceiling](#the-ceiling-and-the-stop), because the four permissions a product sets don't include it.
 A derived token that isn't an agent's, for example for fewer scopes, stays in the session of the user's own token. So in
-an `interactive` product its reads raise the reader session too, and its own writes never meet what it read; `outward`
-and `high_risk` still ask. A model must not work with one.
+an `interactive` product its reads raise the reader session too, and its own writes never meet what it read. A model must
+not work with one.
 
 **Agents.** A product's model works with an agent's token, derived with `kelso_session=child`. In a managed workspace
 that session belongs to the key too: all agents derived under one key share one, and deriving a token again goes on in
@@ -409,8 +413,8 @@ product names no taint. Then everything is lost for this agent that depends on t
 - the note in an approval that the work has read untrusted content. The same for the mark: the note about private
   content, and a written rule that matches on it.
 
-**It never loses the question before `outward` and `high_risk`:** for every derived token that is in the
-[floor](#policy-within-the-ceiling), with or without taint.
+**It doesn't lose the question before `outward` and `high_risk`** where the policy or the ceiling asks: neither depends on
+the taint. Where both allow it, an agent sends without a question, and then nothing but the taint would have made it ask.
 
 The workspace's log records each session that begins or goes on, for whom, with which taint and from which earlier one.
 Many new ones for one user show there.
@@ -599,15 +603,37 @@ creation is what `trusted-writes` sets, or the ceiling where that is stricter. A
 refused when it is set. At every decision the strictest of the policy and the ceiling counts, so a lowered ceiling works
 at once.
 
-A product that shows a person the exact message and lets them confirm it can so send it without a second question. An
-agent must not get that by inheritance. Therefore:
+**The connectors, the operations and the doors for raw requests, GraphQL and MCP tools are a list of what may be
+called.** They are checked against the operation called, like the operations of a token, and not against what that
+operation [covers](07-policy-model.md#covered-ops). A pattern is an operation's id, or the beginning of one up to a dot
+and then `*`. kelso's own operations need their place in the list too: `kelso.browser.open` for opening a browser
+profile, `kelso.content.release` for showing a withheld value. A read that belongs to a call on the list needs no place
+there: one that a write makes as part of itself, and the item its [answer](07-policy-model.md#covered-ops) shows. The
+connector and the permission for reading hold for both. The lookup of a call's target is a read of its own and needs its
+place, as with a token's operations. A raw request needs its door and its connector; the
+patterns don't narrow what an open door lets through. The permissions speak about what a call does, so they count for
+covered operations too. No permission, per-action override, written rule or approval reaches past the list, and past
+`deny`; past `ask` only an approval does. For opening a [browser profile](38-browser-sessions.md) all four permissions
+count.
+
+The refusal is `ceiling_denied` and names the scope, the connector, the operation, the door or the category. The scopes
+hold for a token given out before, and come back when the ceiling is raised again. **What was decided before the ceiling
+was lowered gets no further grant,** also when it was raised again meanwhile: the check before each grant compares the
+number of narrowings, and a run that is stopped so ends with `conflict`, `ceiling_narrowed_since`. An approval asked for
+before then doesn't run either, and no new call joins it. The same holds for kelso's own work, such as looking up an
+author's rights for a watch: it carries the number it began under. Only the renewal of a [scheduled
+draft](#background-work-while-suspended) goes on. Deleting a kept item at its service isn't decided by the ceiling; if
+it is lowered meanwhile, the deletion begins again with the next round.
+
+**Whether an agent of a product asks before it sends or deletes follows from the policy and the ceiling,** as for
+every other call. Without the operator's word the ceiling asks for both. The product can choose something stricter for
+a workspace and never something looser, and saying that its user agreed gives it nothing. Two kinds of call differ in
+one thing, taint:
 
 - **A direct call** is one with a token that came straight from an assertion. The gateway reads this from the token's
   family record, which has no parent. It isn't a claim, and neither the length of the chain nor the kind of principal
   shows it: a token the app derives for a narrower session has the same user and a chain of one.
-- **Every other call** (an agent's, or one with any derived token) gets `ask` for `outward` and `high_risk`, or `deny`
-  where the policy says so. This is part of the [floor](07-policy-model.md#floor) of a managed workspace: no
-  permission, per-action override or written rule loosens it. Taint counts for these calls and
+- **Every other call** is an agent's, or one with any derived token. Taint counts for these calls and
   [never for a direct one](#which-work-session-a-token-has).
 - What waits for an approval keeps the caller it had. Approving it doesn't turn it into a direct call.
 
@@ -987,7 +1013,9 @@ So the limit belongs to the account, not to the credential:
    connections that already work. A new connection to the account starts under it, and nobody has to confirm anything.
    Where the limits have no person in common, the connection does nothing, because a ceiling can't say "nobody".
 3. A limit widens only as the connection's own would have: on the pool host, or through the tunnel once
-   [ADR-0043](../adr/0043-remote-widening-up-to-the-cap.md) is built and only for what the tunnel had narrowed. A lock
+   [ADR-0043](../adr/0043-remote-widening-up-to-the-cap.md) is built and only for what the tunnel had narrowed.
+   `ceiling apply --allow-changes` names changes, uploads, raw requests and the service's own tools, so it widens only these
+   and leaves the account's other limits as they are; a whole ceiling replaces them. A lock
    goes with the account too: the next connection gets it, no other connection to the account widens past it, and
    while everything is locked, a sign-in through the gateway is refused (`ceiling_locked`, which the gateway sees as
    `local_only`). [A lock ends only on the host's order](#when-an-accounts-lock-ends).

@@ -30,7 +30,7 @@ type ownerPatterns struct {
 	err  error
 }
 
-func (o *ownerPatterns) Patterns(context.Context, core.WorkspaceID, core.ConnectionRef) ([]manifest.Pattern, error) {
+func (o *ownerPatterns) Patterns(context.Context, core.WorkspaceID, core.ConnectionRef, bool) ([]manifest.Pattern, error) {
 	return o.list, o.err
 }
 

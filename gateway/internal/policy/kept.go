@@ -3,7 +3,8 @@ package policy
 // Kept settings (14 Personal connections): what a personal connection keeps when somebody else loosens the workspace.
 //
 //   - Kept: the permission settings that reach the connection (the categories, "Send as you", who confirms, single
-//     actions, requests kelso doesn't recognise, the protection against steering) and the rules naming exact op ids.
+//     actions, requests kelso doesn't recognise, marked actions, tool definitions, the protection against steering) and
+//     the rules naming exact op ids.
 //     Each former value the change would loosen is written into the owner's entry as a rule that asks or refuses,
 //     marked by its id (keptPrefix). The strictest rule wins, so a kept one holds and every later tightening does too.
 //   - Refused: more trusted authors, reads that no longer taint, and request patterns or pinned tools, when they reach
@@ -62,7 +63,19 @@ func (s *ruleSet) add(name, why string, r Rule) {
 	if holds(all, "", r) {
 		return
 	}
-	r.ID = uniqueRuleID(keptPrefix+name, all)
+	s.put(name, why, r)
+}
+
+// stand adds rule r, which matches no call and stands for a strict value (reachOf), unless a rule that does is there: one that
+// only looks the same, as its owner changed it (ownKept), stands for nothing.
+func (s *ruleSet) stand(name, why string, r Rule) {
+	if !slices.ContainsFunc(s.have, func(o Rule) bool { return strings.HasPrefix(o.ID, keptPrefix+name) }) {
+		s.put(name, why, r)
+	}
+}
+
+func (s *ruleSet) put(name, why string, r Rule) {
+	r.ID = uniqueRuleID(keptPrefix+name, append(slices.Clone(s.have), s.added...))
 	r.Reason = why
 	if tail := " (kept since " + s.since + ", when somebody else loosened the workspace)"; len(why)+len(tail) <= maxStringBytes {
 		r.Reason += tail
@@ -149,7 +162,7 @@ func (s settingsOf) decide(id string, cats []string) (v permValue, set bool) {
 		}
 		v.reviewers = v.reviewers && x.reviewers
 	}
-	explicit := s.ix.explicit(s.label, id)
+	explicit := s.ix.explicit(s.label, id) && s.p.marked(s.label) != MarkedFollow
 	if id == core.OpBrowserOpen().ID && v.outcome == core.OutcomeAllow {
 		v.outcome, explicit = s.p.openBrowser(s.label), false
 	}
@@ -312,6 +325,14 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 		set.have = c.Entry.Rules
 	}
 	was, is := newSettingsOf(prev, c.Label, ix), newSettingsOf(next, c.Label, ix)
+	if was.p.marked(c.Label) != MarkedFollow && is.p.marked(c.Label) == MarkedFollow {
+		set.stand(keptMarked, "marked actions needed a choice of their own", Rule{When: "false", Outcome: core.OutcomeDeny})
+		is.p = is.p.withMarked(c.Label, MarkedOwnChoice) // so nothing more has to be kept for them below
+	}
+	if was.p.toolDefinitions(c.Label) != ToolDefinitionsAny && is.p.toolDefinitions(c.Label) == ToolDefinitionsAny {
+		set.stand(keptTools, "tools ran only on the definition the owner pinned",
+			Rule{Match: Match{Tier: List{string(core.TierMCP)}}, When: "false", Outcome: core.OutcomeDeny})
+	}
 
 	pd, nd := projectOnto(prev, c), projectOnto(next, c)
 	before, after := allowed(pd, c), allowed(nd, c)
@@ -398,10 +419,24 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 	}
 
 	if a, b := was.p.unknown(c.Label), is.p.unknown(c.Label); unknownLooseness(b) > unknownLooseness(a) {
-		if a == UnknownDeny {
+		switch a {
+		case UnknownDeny:
 			set.add("unknown", "requests kelso doesn't recognise were Forbidden", Rule{When: "!op.known", Outcome: core.OutcomeDeny})
-		} else {
+		case UnknownReads:
 			set.add("unknown", "changes kelso doesn't recognise were Forbidden", Rule{When: "!op.known && !" + whenReads, Outcome: core.OutcomeDeny})
+		default:
+			set.add("unknown", "changes kelso doesn't recognise asked", Rule{When: "!op.known && !" + whenReads, Outcome: core.OutcomeAsk})
+		}
+	}
+	// Changes kelso doesn't recognise ask where an action is stricter (mayBeStricter). An exception the workspace makes now
+	// waits for the owner; which calls ask is decided at each call, so older exceptions go on as they were.
+	if was.p.unknown(c.Label) == UnknownAllow && is.p.unknown(c.Label) == UnknownAllow && namesOps(pd, c.Label) {
+		old := workspaceRules(pd)
+		for _, r := range workspaceRules(nd) {
+			if r.allowsUnknown() && !slices.ContainsFunc(old, func(o Rule) bool { return sameException(o, r) }) &&
+				!slices.ContainsFunc(set.have, func(k Rule) bool { return k.setsAside(&r) }) {
+				set.put(keptException, "the workspace allowed changes kelso doesn't recognise, which asked, as single actions were stricter", exceptionKept(r))
+			}
 		}
 	}
 	if was.p.steering(c.Label) != SteeringOff && is.p.steering(c.Label) == SteeringOff { // taintGate, as rules
@@ -434,6 +469,26 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 		keep(c.Label, "connections."+c.Label+".", r)
 	}
 	return set.added, copied
+}
+
+// workspaceRules are d's rules that reach connection label's calls, without its owner's.
+func workspaceRules(d *Document) []Rule {
+	out := slices.Clone(d.Rules)
+	for _, cp := range d.Connections { // d is projected onto one connection
+		out = append(out, cp.Rules...)
+	}
+	return slices.DeleteFunc(out, func(r Rule) bool { return strings.HasPrefix(r.ID, ownerPrefix) })
+}
+
+// sameException reports whether two rules differ at most in their name and reason.
+func sameException(a, b Rule) bool {
+	a.ID, b.ID, a.Reason, b.Reason = "", "", "", ""
+	return sameJSONAny(a, b)
+}
+
+func namesOps(d *Document, label string) bool {
+	return d.Permissions != nil && slices.ContainsFunc(slices.Collect(maps.Values(d.Permissions.Services[label].Ops)), OpPermission.strict) ||
+		slices.ContainsFunc(workspaceRules(d), func(r Rule) bool { return r.namesOps() })
 }
 
 func namesExactOps(m Match) bool {

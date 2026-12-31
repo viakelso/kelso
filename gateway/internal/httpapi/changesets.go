@@ -924,15 +924,15 @@ func (s *Server) applySet(ctx context.Context, cs *changeset.Service, p core.Pri
 	if err != nil {
 		return out, err
 	}
+	// Each policy write is made over the version the set was reviewed on (its base), then over the one the set's own
+	// previous item left: a policy changed beside the set, after the confirm's check, fails the item (conflict)
+	// instead of being overwritten by a diff the person reviewed against another version.
+	expected := &core.PolicyExpected{ETag: v.Base}
 	actx := core.WithAdminVia(ctx, core.AdminVia{ChangeSet: v.ID, Agent: core.PrincipalID(v.ProposedBy.Principal)})
 	var follow []changeset.FollowUp
 	var joins []joinToken
 	status := changeset.StatusApplied
 	failedAt := -1
-	// Each policy write is made over the version the set was reviewed on (its base), then over the one the set's own
-	// previous item left: a policy changed beside the set, after the confirm's check, fails the item (conflict)
-	// instead of being overwritten by a diff the person reviewed against another version.
-	expect := v.Base
 	// The permission settings as the set's permissions item was shown against them: read before any item runs, at
 	// the base the confirm checked.
 	baseSettings, err := s.settingsNow(ctx)
@@ -947,7 +947,7 @@ func (s *Server) applySet(ctx context.Context, cs *changeset.Service, p core.Pri
 	}
 	// The items' work (each recheck and request) is bounded by the same timeout; the set's own records are written
 	// after it on ctx, so a set past it is still finished, never left confirmed.
-	ictx, cancel := context.WithTimeout(actx, deadline.Sub(cs.Now()))
+	ictx, cancel := context.WithTimeout(core.WithPolicyExpected(actx, expected), deadline.Sub(cs.Now()))
 	defer cancel()
 	skip := changeset.ItemResult{Status: changeset.ItemSkipped}
 	for _, it := range v.Items {
@@ -963,7 +963,7 @@ func (s *Server) applySet(ctx context.Context, cs *changeset.Service, p core.Pri
 			}
 			continue
 		}
-		res, extra := s.applyItem(ictx, p, it, expect, v.Base, baseSettings)
+		res, extra := s.applyItem(ictx, p, it, expected.ETag, v.Base, baseSettings)
 		if extra.token != "" {
 			g := extra.group
 			joins = append(joins, joinToken{Group: &g, Index: it.Index, Token: extra.token})
@@ -981,27 +981,21 @@ func (s *Server) applySet(ctx context.Context, cs *changeset.Service, p core.Pri
 			status, failedAt = changeset.StatusFailed, it.Index
 			continue
 		}
-		// The next item builds on what this one left: the set's own policy change, never one made beside it.
-		if expect, err = s.activeETag(ctx); err != nil {
-			return out, err
-		}
 		if extra.follow != nil {
 			follow = append(follow, *extra.follow)
 		}
 	}
-	after, err := s.activeVersion(ctx)
-	if err != nil {
-		return out, err
+	// The version the set itself left (the one it found, when it changed none), not the active one: the undo rolls back from
+	// this one only, so a change made beside the set or after it stays.
+	after := before
+	if expected.Version > 0 {
+		after = strconv.Itoa(expected.Version)
 	}
 	if follow == nil {
 		follow = []changeset.FollowUp{}
 	}
-	pb, pa := before, after
-	if before == after {
-		pb, pa = "", ""
-	}
 	// A set the sweep reported interrupted meanwhile keeps the sweep's report and its one audit entry.
-	if err := cs.Finish(ctx, s.cfg.Workspace, v.ID, status, p.ID, pb, pa, follow, "change_set.applied",
+	if err := cs.Finish(ctx, s.cfg.Workspace, v.ID, status, p.ID, before, after, follow, "change_set.applied",
 		map[string]any{"failed_at": failedAt}); err != nil && !errors.Is(err, changeset.ErrApplyEnded) {
 		return out, err
 	}

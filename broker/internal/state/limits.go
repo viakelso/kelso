@@ -318,10 +318,21 @@ func (s *State) joinLimits(tx *store.Tx, rec brokerlocal.ConnectionRecord, insta
 // hostChangedCeiling makes the account's limit follow the host's own change of a connection's ceiling, which is the only
 // way it widens. Only what the host named follows: the record can say more than the account may do, since a limit can
 // have been narrowed through another connection. A lock of the account holds here too, as one of the connection does.
-func (s *State) hostChangedCeiling(tx *store.Tx, rec brokerlocal.ConnectionRecord, onlyFileHosts bool) error {
+func (s *State) hostChangedCeiling(tx *store.Tx, rec brokerlocal.ConnectionRecord, e LocalEdit) error {
 	return s.changeLimit(tx, rec, func(l *store.AccountLimit) error {
-		if onlyFileHosts {
-			l.Ceiling.FileHosts = rec.Ceiling.FileHosts
+		if e.Ceiling == nil {
+			if e.FileHosts != nil {
+				l.Ceiling.FileHosts = rec.Ceiling.FileHosts
+			}
+			if e.AllowChanges {
+				files, size := l.Ceiling.Files, l.Ceiling.MaxFileBytes
+				if err := allowChanges(tx, &l.Ceiling); err != nil {
+					return err
+				}
+				if !brokerlocal.FilesAllowUpload(rec.Ceiling) { // it got no uploads, so the account's others get none by it
+					l.Ceiling.Files, l.Ceiling.MaxFileBytes = files, size
+				}
+			}
 		} else {
 			people := l.Ceiling.RootPrincipals
 			l.Ceiling = rec.Ceiling

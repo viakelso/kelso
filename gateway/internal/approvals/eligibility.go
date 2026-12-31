@@ -57,11 +57,11 @@ func ResolveDecider(p core.Principal) (Decider, error) {
 	switch p.ID.Kind() {
 	case ids.KindUser:
 		if p.WebSession == "" && !p.HasScope(core.ScopeApprovalsDecide) {
-			return Decider{}, kelso.New(problem.InsufficientScope, core.ScopeApprovalsDecide)
+			return Decider{}, core.MissingScope(p, core.ScopeApprovalsDecide)
 		}
 	case ids.KindDevice:
 		if !p.HasScope(core.ScopeApprovalsDecide) {
-			return Decider{}, kelso.New(problem.InsufficientScope, core.ScopeApprovalsDecide)
+			return Decider{}, core.MissingScope(p, core.ScopeApprovalsDecide)
 		}
 	default:
 		return Decider{}, kelso.New(problem.InsufficientScope, "approvals are decided by users")

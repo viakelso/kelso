@@ -110,7 +110,7 @@ func (a *Admin) newSpec(ctx context.Context, p core.Principal, body *gen.Connect
 		return newSpec{}, internal(err)
 	}
 	s.confirm = takes && !manifest.WellKnownConfig(*s.m, s.config)
-	s.ceiling = presetCeiling(s.shortcut)
+	s.ceiling = presetCeiling(s.shortcut, s.m)
 	if body.Ceiling != nil {
 		if s.ceiling, err = localCeiling(*body.Ceiling); err != nil {
 			return newSpec{}, err

@@ -8,22 +8,22 @@ import { ApiError, brokerkey, connstatement, hpke, type Schemas, b64url, webauth
 import { Fragment, type ReactNode, type Ref, useEffect, useMemo, useRef, useState } from "react";
 
 import { opTitle, serviceName, withinCeiling } from "../lib/actions";
-import { accessBelow, looksNarrowing, sameCeiling, tierBelow } from "../lib/ceiling";
+import { accessBelow, looksNarrowing, noChanges, notOpen, opened, type Reach, sameCeiling, tierBelow } from "../lib/ceiling";
 import { type ConfigField, configBody, fenceFields, fillFence, needed, valueValid, wellKnown } from "../lib/connconfig";
 import { guideHref } from "../lib/guide-links";
 import { mayRead } from "../lib/home";
 import { confirmed, describeOutcome, flowOutcome, isMessage, newChannel, type OAuthOutcome, openSignIn, outcomeOf, type Pending, pendingFor, savePending, clearPending } from "../lib/oauth";
-import { accessOf, broken, connRef, type ConnState, connState, connText, type Lang, pageLang, sortConnections, stateTone } from "../lib/connstate";
+import { type Access, accessOf, broken, connRef, type ConnState, connState, connText, type Lang, pageLang, sortConnections, stateTone } from "../lib/connstate";
 import { connPageText, type ConnPageText } from "../lib/connections-i18n";
 import { coverageRules, coverageTextOf, docLocks, lockText as policyLockText } from "../lib/policy";
 import { defaultPreset, opsByTier, type Outcome, type Preset, type PresetChoice, presetOutcomes, presets, presetText, sendAsYouOutcome, type Tier, workspaceOutcomes } from "../lib/presets";
 import { text as permText } from "../lib/permissions";
 import { Link, p, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
-import { BackLink, Command, Empty, ErrorAlert, Loading, newKey, Page, PageLang, relative, shellSafe, when } from "../lib/ui";
+import { BackLink, Command, Empty, ErrorAlert, Loading, newKey, Page, PageLang, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
-import { isWizard } from "../lib/oauth-wizard";
-import { OAuthAppWizard, ServiceLink } from "./oauth-wizard";
+import { isWizard, type Kinds, kindsOf, mustChoose } from "../lib/oauth-wizard";
+import { OAuthAppWizard, ServiceLink, SignInAsks } from "./oauth-wizard";
 import { KeptNotice, PersonalMetadata } from "./connection-policy";
 import { AppAccess, AppLinkNotice, appLink, appLinkQuery, useAppLink } from "./app-access";
 import { isManager } from "./users";
@@ -538,7 +538,7 @@ export function ConnectionDetail({ id }: { id: string }) {
   const { loc } = useRouter();
   const conn = useLoad(() => api.getConnection(id), [api, id]);
   const c = conn.data?.data;
-  const signIn = useOAuthSignIn(id, c?.label ?? id, c?.health_checked_at ?? null, conn.reload, loc.query);
+  const signIn = useOAuthSignIn(id, c?.label ?? id, c ? accessOf(c) : undefined, c?.health_checked_at ?? null, conn.reload, loc.query, kindsOf(c ?? {}));
   const { lang, t } = useText();
   const d = t.details;
   if (conn.loading && !c) return <Loading what={t.loadingConnection} lang={lang} />;
@@ -678,6 +678,8 @@ function AtAGlance({ c, credentialHere }: { c: Connection; credentialHere: boole
   const lang = useMemo(() => pageLang(), []);
   const t = connText[lang];
   const g = glanceText[lang];
+  const nothing = useNoChanges(c);
+  const shut = nothing === undefined ? [] : notOpen(c);
   const st = connState(c);
   const access = c.status === "active" || c.status === "disabled" ? accessOf(c) : undefined;
   const ref = connRef(c);
@@ -715,13 +717,14 @@ function AtAGlance({ c, credentialHere }: { c: Connection; credentialHere: boole
               <dd className="flex flex-col gap-1">
                 <span className="font-medium">{t.access[access]}</span>
                 <span className="text-xs text-muted-foreground">
-                  {t.accessHint[access]} {access === "read" ? g.widen : null}
+                  {t.accessHint[access]}
                 </span>
-                {access === "read" && c.local_ceiling_command && shellSafe(c.local_ceiling_command) ? (
-                  <Code className="w-fit text-xs" data-testid="glance-widen">
-                    {c.local_ceiling_command}
-                  </Code>
+                {shut.length ? (
+                  <span className="text-xs text-muted-foreground" data-testid="glance-not-open">
+                    {nothing ? g.nothingToOpen : g.notOpen(shut)}
+                  </span>
                 ) : null}
+                {shut.length && !nothing && !c.deleted_at_broker ? <OpenOnHost c={c} shut={shut} testid="glance-widen" /> : null}
               </dd>
             </div>
           ) : null}
@@ -754,6 +757,75 @@ function AtAGlance({ c, credentialHere }: { c: Connection; credentialHere: boole
   );
 }
 
+/** useNoChanges is noChanges for connection c by the settings in force; undefined while they load. Who can't read them goes by
+ * the shortcut the connection was made with. */
+function useNoChanges(c: Connection): boolean | undefined {
+  const { api, me } = useSession();
+  const reads = mayRead(me?.scopes, "policy");
+  const own = c.scope === "personal";
+  const settings = useLoad(async () => {
+    const [view, entry] = await Promise.all([reads ? api.getPermissions() : undefined, own ? api.getPersonalPolicy(c.id) : undefined]);
+    return { service: view?.data.services.find((s) => s.connection_id === c.id), shortcut: entry?.data.shortcut };
+  }, [api, c.id, reads, own]);
+  if (settings.loading && !settings.data) return undefined;
+  if (!settings.data?.service && !settings.data?.shortcut) return c.preset_hint === "read-only";
+  return noChanges(settings.data.service, settings.data.shortcut);
+}
+
+/**
+ * OpenOnHost is how a connection is opened for changes: the command for its broker's host, why it is there, and the rest
+ * behind a detail. Not before it has an account: opened first, the broker would refuse to connect one from here (06 Local
+ * connections and the gateway). shut is what the page has just named as closed.
+ */
+function OpenOnHost({ c, shut, testid }: { c: Connection; shut?: readonly Reach[]; testid: string }) {
+  const t = openText[pageLang()];
+  if (!c.account_id) {
+    return (
+      <p className="text-xs text-muted-foreground" data-testid={`${testid}-later`}>
+        {t.accountFirst}
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-1.5" data-testid={testid}>
+      <Command label={shut?.length === Object.keys(reach).length ? t.runThem : t.run} command={c.local_ceiling_command} />
+      <p className="text-xs text-muted-foreground">{t.why}</p>
+      <details className="text-xs text-muted-foreground">
+        <summary className="cursor-pointer">{t.more}</summary>
+        <ul className="mt-1.5 flex list-disc flex-col gap-1 pl-4">
+          <li>{t.stays}</li>
+          <li>{t.where}</li>
+          <li>
+            {t.compose[0]}
+            <Code>docker compose exec broker /usr/local/bin/kelso</Code>
+            {t.compose[1]}
+            <Code>kelso-broker</Code>.
+          </li>
+          <li>{t.older}</li>
+          <li>{t.next}</li>
+        </ul>
+      </details>
+    </div>
+  );
+}
+
+const openText = {
+  en: {
+    accountFirst: "Connect the account first; then this page shows how to open it for changes.",
+    run: "This opens changes, file uploads, requests kelso doesn't recognise and the service's own tools. Run it on the computer where kelso's broker runs:",
+    runThem: "To open them, run this on the computer where kelso's broker runs:",
+    why: "It only works there, so that somebody who breaks into the gateway can't open it.",
+    more: "More about this command",
+    stays: "The connection's list of actions, its rates, people and file size stay, and your permission settings still decide each call.",
+    where: "The broker runs where kelso was installed, unless you added another.",
+    compose: ["With Docker Compose, run it in the install directory, with ", " in place of "],
+    older: "If the broker doesn't know --allow-changes, update it first.",
+    next: "A broker joined with --allow-changes opens new connections by itself, so later ones don't need this.",
+  },
+} satisfies Record<Lang, unknown>;
+
+const reach: Record<Reach, string> = { writes: "changes", uploads: "file uploads", raw: "requests kelso doesn't recognise", tools: "the service's own tools" };
+
 const glanceText = {
   en: {
     reconnect: "Reconnect",
@@ -761,7 +833,8 @@ const glanceText = {
     openBroker: "Open the broker",
     adopt: "Adopt it",
     access: "The broker allows",
-    widen: "To allow writes, run this on the broker host (widening is local only):",
+    notOpen: (shut: readonly Reach[]) => `Closed for this connection: ${shut.map((r) => reach[r]).join(", ")}.`,
+    nothingToOpen: "The permissions allow no changes, so nothing needs opening.",
     refHint: (svc: string) => `In kelso call, the CLI and MCP, with --account. A CLI profile can add an alias of its own, such as ${svc}@work.`,
   },
 } satisfies Record<Lang, unknown>;
@@ -1171,6 +1244,7 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
   const access = accessOf(c);
   const ct = connText[lang];
   const g = glanceText[lang];
+  const shut = notOpen(c);
   const adopt = useAction(async () => {
     if (!scope) return; // the form asks for it
     // The adoption names the broker record shown (its fence is what the step-up lists); none yet, the gateway refuses.
@@ -1218,13 +1292,9 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
                 <span className="font-medium">{ct.access[access]}</span>
               </span>
               <span className="text-xs text-muted-foreground">
-                {ct.accessHint[access]} {access === "read" ? g.widen : null}
+                {ct.accessHint[access]} {shut.length ? g.notOpen(shut) : null}
               </span>
-              {access === "read" && c.local_ceiling_command && shellSafe(c.local_ceiling_command) ? (
-                <Code className="w-fit text-xs" data-testid="adopt-widen">
-                  {c.local_ceiling_command}
-                </Code>
-              ) : null}
+              {shut.length ? <OpenOnHost c={c} shut={shut} testid="adopt-widen" /> : null}
             </div>
           ) : null}
           <PresetField id="ad-preset" value={preset} onChange={setPreset} connector={c.connector} ops={catalog.data?.items.find((x) => x.broker_group === c.broker_group && x.connector === c.connector)?.ops} workspace={catalog.data?.workspace_permissions} />
@@ -1517,7 +1587,7 @@ type SignIn = ReturnType<typeof useOAuthSignIn>;
  * close; a result for another connection, or one that arrives when no sign-in is out, is ignored. A result that came
  * back in this tab arrives in the query (?oauth=…&reason=…).
  */
-function useOAuthSignIn(id: string, label: string, checked: string | null, reload: () => void, query: URLSearchParams) {
+function useOAuthSignIn(id: string, label: string, access: Access | undefined, checked: string | null, reload: () => void, query: URLSearchParams, kinds: Kinds) {
   const { api } = useSession();
   const stepUp = useStepUp();
   const { t } = useText();
@@ -1536,17 +1606,24 @@ function useOAuthSignIn(id: string, label: string, checked: string | null, reloa
   // the gateway has no record (an older gateway, which kept it in one instance's memory), the address's codes stand.
   const [verified, setVerified] = useState<OAuthOutcome | null>(null);
   const [dismissed, setDismissed] = useState(false);
-  // The variant the last sign-in ran (the wizard's choice), so "Try again" runs the same one.
-  const [variant, setVariant] = useState<string | undefined>(undefined);
+  // The variant the last sign-in ran, so "Try again" runs the same one.
+  const [variant, setVariant] = useState<string | undefined>(() => pendingFor(id)?.variant);
+  // Set when a button elsewhere would sign in again and the present kind isn't known: the credential card opens for the choice.
+  const [choosing, setChoosing] = useState(false);
+  // The begun sign-in asks for more than the present one was granted (the gateway compares them).
+  const [asksMore, setAsksMore] = useState(false);
   // The slot the last sign-in filled: undefined for the connection's own sign-in, the MCP server's own slot otherwise.
   const [slot, setSlot] = useState<string | undefined>(undefined);
   const begin = useAction(async (v?: string, s?: string) => {
-    const lines = [{ label: t.fields.connection, value: label }, ...(v ? [{ label: t.fields.signIn, value: v }] : []), ...(s ? [{ label: t.fields.slot, value: s }] : [])];
+    const lines = [{ label: t.fields.connection, value: label }, ...(v ?? (s ? undefined : kinds.present) ? [{ label: t.fields.signIn, value: (v ?? kinds.present)! }] : []), ...(s ? [{ label: t.fields.slot, value: s }] : [])];
     const r = await api.beginConnectionOAuth(id, stepUp({ title: s ? t.oauth.stepUpMCP : t.oauth.stepUp, lines }), undefined, v, s);
-    setVariant(v);
+    const runs = s ? undefined : (r.variant ?? v);
+    setVariant(runs);
     setSlot(s);
+    setChoosing(false);
+    setAsksMore(r.asks_more === true);
     setRedirect(httpsOnly(r.authorize_url));
-    const p: Pending = { connection: id, at: Date.now(), checked, ...(r.flow ? { flow: r.flow } : {}) };
+    const p: Pending = { connection: id, at: Date.now(), checked, ...(r.flow ? { flow: r.flow } : {}), ...(runs ? { variant: runs } : {}) };
     savePending(p);
     setPending(p);
     setTold(null);
@@ -1609,11 +1686,24 @@ function useOAuthSignIn(id: string, label: string, checked: string | null, reloa
     if (inWindow && openSignIn(redirect.href)) setWaiting(true);
     else window.location.assign(redirect.href);
   };
+  /** again signs in again; without a kind to name the connection keeps its own, and when that isn't known the person chooses. */
+  const again = (v?: string, s?: string) => {
+    if (v || s || !mustChoose(kinds)) return void begin.run(v, s);
+    setChoosing(true);
+    document.getElementById("credential")?.scrollIntoView();
+  };
   return {
     begin,
+    again,
+    choosing,
+    stopChoosing: () => setChoosing(false),
+    asksMore,
+    kinds,
+    runs: variant,
     variant,
     slot,
     redirect,
+    readOnly: access === "read" && !slot,
     waiting,
     pending,
     outcome: dismissed ? null : (verified ?? arrived),
@@ -1643,6 +1733,7 @@ function SignInProgress({ signIn }: { signIn: SignIn }) {
             <strong>{redirect.host}</strong>
             {t.aboutToGo(redirect.host)[2]}
           </span>
+          <SignInAsks redirect={redirect} readOnly={signIn.readOnly} kinds={signIn.kinds} runs={signIn.runs} asksMore={signIn.asksMore} />
           <span className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => signIn.go(true)}>
               {t.continueTo(redirect.host)}
@@ -1741,7 +1832,7 @@ function OAuthOutcomeBanner({ c, o, signIn }: { c: Connection; o: OAuthOutcome; 
       {o.reason === "account_pinned_elsewhere" ? <Command label={t.oauth.shareAccount} command={`kelso-broker connection set ${c.id} --allow-shared-account=true`} /> : null}
       {text.retry && c.status === "active" ? (
         <div>
-          <Button size="sm" variant="outline" onClick={() => void signIn.begin.run(signIn.variant, signIn.slot)} disabled={signIn.begin.busy}>
+          <Button size="sm" variant="outline" onClick={() => signIn.again(signIn.variant, signIn.slot)} disabled={signIn.begin.busy}>
             {t.oauth.tryAgain}
           </Button>
         </div>
@@ -1815,7 +1906,7 @@ function Credential({ c, onDone, signIn, reconnect }: { c: Connection; onDone: (
   // A sign-in that went wrong (or worked with a catch) opens it too, so the wizard can show where to fix it.
   const trouble = signIn.outcome !== null && !(signIn.outcome.result === "connected" && !signIn.outcome.reason);
   // A credential the service refused opens it too: replacing it is the one thing to do.
-  const open = !c.account_id || redirect !== null || waiting || (replacing ?? (trouble || reconnect));
+  const open = !c.account_id || redirect !== null || waiting || signIn.choosing || (replacing ?? (trouble || reconnect));
   return (
     <Card id="credential" aria-labelledby="credential-h" className="scroll-mt-20">
       <CardHeader>
@@ -1828,7 +1919,15 @@ function Credential({ c, onDone, signIn, reconnect }: { c: Connection; onDone: (
         ) : null}
         {c.account_id ? (
           <div>
-            <Button size="sm" variant="outline" aria-expanded={open} onClick={() => setReplacing(!open)}>
+            <Button
+              size="sm"
+              variant="outline"
+              aria-expanded={open}
+              onClick={() => {
+                setReplacing(!open);
+                signIn.stopChoosing();
+              }}
+            >
               {open ? t.hide : t.replace}
             </Button>
           </div>
@@ -1854,7 +1953,7 @@ function Credential({ c, onDone, signIn, reconnect }: { c: Connection; onDone: (
               <p className="text-sm text-muted-foreground">{t.signInBody}</p>
               {oauthGuide ? <SetupGuide v={oauthGuide} c={c} slot={slot} onDone={onDone} /> : null}
               <div>
-                <Button variant="outline" onClick={() => void begin.run()} disabled={begin.busy}>
+                <Button variant="outline" onClick={() => signIn.again()} disabled={begin.busy}>
                   {t.startSignIn}
                 </Button>
               </div>
@@ -1987,7 +2086,7 @@ function CeilingCard({ c, etag, onDone }: { c: Connection; etag: string | undefi
         </div>
         {changed ? <JsonDiff before={stored} after={draft} /> : null}
         {changed && !narrowing ? <Alert variant="warning">{t.widens}</Alert> : null}
-        {c.deleted_at_broker ? null : <Command label={t.widenCommand} command={c.local_ceiling_command} />}
+        {c.deleted_at_broker || opened(stored) ? null : <OpenOnHost c={c} testid="ceiling-widen" />}
         <ErrorAlert error={apply.error} />
       </CardContent>
       <CardFooter>
@@ -2134,7 +2233,7 @@ function Refresh({ c, signIn, onDone }: { c: Connection; signIn: SignIn; onDone:
             {t.done}
             {done.signIn && c.status === "active" ? (
               <div className="mt-2">
-                <Button size="sm" variant="outline" onClick={() => void signIn.begin.run(signIn.variant, signIn.slot)} disabled={signIn.begin.busy}>
+                <Button size="sm" variant="outline" onClick={() => signIn.again(undefined, signIn.slot)} disabled={signIn.begin.busy}>
                   {t.signIn}
                 </Button>
               </div>

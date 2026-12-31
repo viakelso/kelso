@@ -154,6 +154,11 @@ type Principal struct {
 	ManagedEpoch int64 `json:"-"`
 	// ManagedNarrowings counts what was taken out of the app's ceiling by then (Standing.Narrowings).
 	ManagedNarrowings int64 `json:"-"`
+	// Ceiling is that of the app that manages the workspace, read with the check of the token; nil when no app does.
+	Ceiling *AppCeiling `json:"-"`
+	// Derived says that the token wasn't given out for the user's own calls but exchanged from another one. It is read from
+	// the token's family, whatever the caller says.
+	Derived bool `json:"derived,omitempty"`
 	// WebSessionExpiresAt, WebSessionIdle and WebSessionIdleExpiresAt are a web session's absolute expiry, idle timeout
 	// and current idle expiry (GET /v1/me shows them, so a reloaded page or a second tab knows when the session ends).
 	WebSessionExpiresAt     time.Time     `json:"-"`
@@ -430,6 +435,8 @@ type MCPRef struct {
 	Tool           string `json:"tool"`
 	DefinitionHash string `json:"definition_hash"`
 	Class          string `json:"class"`
+	// Unpinned: the owner hasn't pinned the tool's definition where tools need one, so the call is unknown.
+	Unpinned bool `json:"unpinned,omitempty"`
 }
 
 // SessionRef is the work-session part of a descriptor.
@@ -508,7 +515,7 @@ type Decision struct {
 	Floor         bool          `json:"floor"`      // the floor raised or set the outcome
 	Taint         Taint         `json:"taint"`      // session taint the decision saw
 	Approvers     ApproverSpec  `json:"approvers"`  // for ask: the intersection of all asking rules
-	DenyCode      string        `json:"deny_code"`  // policy_denied | floor_denied | taint_denied | no_eligible_approver | transient (the policy could not be read now)
+	DenyCode      string        `json:"deny_code"`  // policy_denied | floor_denied | taint_denied | ceiling_denied | no_eligible_approver | transient (the policy could not be read now)
 	Relaxed       bool          `json:"relaxed"`    // the top-level floor relaxation applied (audit entry)
 	ExpiresIn     time.Duration `json:"expires_in"` // for ask: the approval expiry from the rule (default 24 h)
 	// NoBatch marks an ask that can't be approved in a group (the taint gate says so): the approver signs it alone,
@@ -519,6 +526,9 @@ type Decision struct {
 	// OwnersLimit marks a deny whose first deciding rule or setting is the personal connection's owner's, and OwnerCalls that
 	// the caller is that person and not an agent of theirs. For the refusal's text only.
 	OwnersLimit, OwnerCalls bool `json:"-"`
+	// CeilingOut names what the ceiling of the managing app leaves out, for a ceiling_denied: a connector, an operation, a raw
+	// door or a category.
+	CeilingOut string `json:"-"`
 }
 
 // Clock is the time source. Tests use a fixed clock (conformance/testkit).

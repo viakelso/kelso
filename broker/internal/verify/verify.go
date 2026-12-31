@@ -72,9 +72,12 @@ type Config struct {
 	Workspace string
 	Boot      time.Time // process start; grants issued earlier are refused (step 3)
 	Now       func() time.Time
-	Keys      Keys
-	State     *state.State
-	Limiter   *ceiling.Limiter
+	// Uptime is how long the process has run. Optional: Now less Boot, which the monotonic clock measures when both are from
+	// time.Now. Boot alone is wrong for good if the host's clock was wrong at the start.
+	Uptime  func() time.Duration
+	Keys    Keys
+	State   *state.State
+	Limiter *ceiling.Limiter
 	// Groups, when set, is the rate group budget calls share with polls (ceiling.Groups): every request of a typed
 	// op, and a raw request that matches an op's route, takes one request of its route's rate group
 	// (manifest.CallRateGroup); a raw request that matches none takes one of the raw tier's group
@@ -152,6 +155,9 @@ func New(c Config) (*Executor, error) {
 	}
 	if c.Now == nil {
 		c.Now = time.Now
+	}
+	if c.Uptime == nil {
+		c.Uptime = func() time.Duration { return c.Now().Sub(c.Boot) }
 	}
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
@@ -300,7 +306,7 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 	}
 	// Steps 2 and 3.
 	now := e.c.Now()
-	boot := e.c.Boot.Add(time.Duration(e.ahead.Load()) * time.Second)
+	boot := now.Add(time.Duration(e.ahead.Load())*time.Second - e.c.Uptime())
 	if err := grant.CheckClaims(g, grant.Expect{Audience: e.c.BrokerID, Workspace: e.c.Workspace, Now: now, Boot: boot}); err != nil {
 		if grant.RefusalCode(err) == grant.RefusalWrongAudience {
 			return nil, refused(2, err)
@@ -641,23 +647,18 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 	return nil
 }
 
-// widerThanCap reports whether a connection's ceiling allows more than the broker's creation cap in any field (or
-// the settings can't be read). Only what the ceiling allows counts: how its ops are written, root_principals the
-// cap doesn't restrict, and record fields outside the ceiling (allow_shared_account) don't. A ceiling that allows
-// downloads without max_file_bytes (absent files is read) is compared at the cap in effect, the manifest's
-// max_bytes: otherwise every connection added locally with the default ceiling would be wider than the join cap's
-// 25 MiB however small the manifest's cap.
+// widerThanCap reports whether a connection's ceiling allows more than the broker's creation cap (or the settings can't be
+// read). Record fields outside the ceiling (allow_shared_account) don't count.
 func (e *Executor) widerThanCap(ck *checked) bool {
 	st, err := e.c.State.Settings()
 	if err != nil {
 		return true
 	}
-	c := ck.rec.Ceiling
-	if c.MaxFileBytes == nil && brokerlocal.FilesAllowRead(c) && ck.m != nil {
-		n := brokerlocal.EffectiveFileBytes(c, ck.m.Manifest.FileMaxBytes())
-		c.MaxFileBytes = &n
+	most := uint64(brokerlocal.MaxFileBytes)
+	if ck.m != nil {
+		most = ck.m.Manifest.FileMaxBytes()
 	}
-	return !brokerlocal.WithinCap(st.CreationCap, c) // file fields count only when files are on
+	return brokerlocal.WiderThanCap(st.CreationCap, ck.rec.Ceiling, most) // file fields count only when files are on
 }
 
 // matchRoute is step 8 for http actions: the manifest, not the gateway, says which route this is and how it is

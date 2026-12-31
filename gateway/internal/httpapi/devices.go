@@ -45,6 +45,9 @@ func (s *Server) ListSignedInDevices(ctx context.Context, _ gen.ListSignedInDevi
 			n := d.Families
 			g.Families = &n
 		}
+		if d.Stopped {
+			g.Stopped = &d.Stopped
+		}
 		out.Items = append(out.Items, g)
 	}
 	return gen.ListSignedInDevices200JSONResponse(out), nil

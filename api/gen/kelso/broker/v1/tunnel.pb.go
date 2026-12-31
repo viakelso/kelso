@@ -1796,8 +1796,11 @@ func (x *Health) GetAlerts() []string {
 }
 
 type KeysetRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	UnknownKid    string                 `protobuf:"bytes,1,opt,name=unknown_kid,json=unknownKid,proto3" json:"unknown_kid,omitempty"` // the kid that triggered the request, if any
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	UnknownKid string                 `protobuf:"bytes,1,opt,name=unknown_kid,json=unknownKid,proto3" json:"unknown_kid,omitempty"` // the kid that triggered the request, if any
+	// The seq of the keyset the broker has. The gateway answers with every later one, oldest first, or with the current one
+	// when there is none. 0, a broker before this field: with the current one alone.
+	PinnedSeq     uint64 `protobuf:"varint,2,opt,name=pinned_seq,json=pinnedSeq,proto3" json:"pinned_seq,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1837,6 +1840,13 @@ func (x *KeysetRequest) GetUnknownKid() string {
 		return x.UnknownKid
 	}
 	return ""
+}
+
+func (x *KeysetRequest) GetPinnedSeq() uint64 {
+	if x != nil {
+		return x.PinnedSeq
+	}
+	return 0
 }
 
 type Keyset struct {
@@ -2677,7 +2687,8 @@ type CredentialAction struct {
 	OauthState string   `protobuf:"bytes,4,opt,name=oauth_state,json=oauthState,proto3" json:"oauth_state,omitempty"` // oauth.complete: "<brk>.<con>.<random>"; SHA-256 of it equals the grant's sh
 	OauthCode  string   `protobuf:"bytes,5,opt,name=oauth_code,json=oauthCode,proto3" json:"oauth_code,omitempty"`    // oauth.complete: the authorization code from the gateway callback
 	Scopes     []string `protobuf:"bytes,6,rep,name=scopes,proto3" json:"scopes,omitempty"`                           // oauth.begin: requested scopes, within the manifest's list
-	// oauth.begin: the manifest's oauth2 auth variant to run (its id, e.g. "oauth_user_read"). Empty: the first
+	// oauth.begin: the manifest's oauth2 auth variant to run (its id, e.g. "oauth_user_read"). Empty: the
+	// kind of the sign-in the slot holds, and request_mismatch when that isn't known; in a slot without a sign-in the first
 	// oauth2 variant whose scopes hold every requested scope, or the first one.
 	Variant string `protobuf:"bytes,7,opt,name=variant,proto3" json:"variant,omitempty"`
 	// oauth.complete: the authorization response's iss (RFC 9207), as the callback received it; empty if none. A
@@ -2823,7 +2834,8 @@ type CredentialResult struct {
 	// account.acts_as_fixed).
 	AccountActsAsWas string `protobuf:"bytes,16,opt,name=account_acts_as_was,json=accountActsAsWas,proto3" json:"account_acts_as_was,omitempty"`
 	// Whether account_id is the account's own (CredentialSlotState.account_id_steady).
-	AccountIdSteady *bool `protobuf:"varint,17,opt,name=account_id_steady,json=accountIdSteady,proto3,oneof" json:"account_id_steady,omitempty"`
+	AccountIdSteady *bool  `protobuf:"varint,17,opt,name=account_id_steady,json=accountIdSteady,proto3,oneof" json:"account_id_steady,omitempty"`
+	Variant         string `protobuf:"bytes,18,opt,name=variant,proto3" json:"variant,omitempty"` // oauth.begin: the manifest's OAuth variant that runs; empty for an MCP server's own sign-in
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -2975,6 +2987,13 @@ func (x *CredentialResult) GetAccountIdSteady() bool {
 		return *x.AccountIdSteady
 	}
 	return false
+}
+
+func (x *CredentialResult) GetVariant() string {
+	if x != nil {
+		return x.Variant
+	}
+	return ""
 }
 
 type ExecResult struct {
@@ -3659,7 +3678,7 @@ type ChangeOutcome struct {
 	// Refusal code when status is "refused" (pkg/brokerlocal Code* constants): widening_requires_local,
 	// connection_exists, manifest_unknown, fence_requires_local, approvers_unpinned, confirmation_invalid,
 	// account_mismatch, account_renamed, account_pinned_elsewhere, account_probe_failed, app_secret_local_only, invalid_object,
-	// seal_mismatch, mode_local, ceiling_locked, confirmation_required, connection_unknown.
+	// seal_mismatch, entry_used, mode_local, ceiling_locked, confirmation_required, connection_unknown.
 	// connection_unknown for a NARROW: the broker has no such connection (06 Change proposals, Deleted on the host). It comes
 	// with record_revision and never for another reason, so the gateway stops asking for the disabling until a later record.
 	Code string              `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
@@ -3977,8 +3996,11 @@ type CredentialSlotState struct {
 	// is from before this field.
 	AccountId       string `protobuf:"bytes,9,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
 	AccountIdSteady *bool  `protobuf:"varint,10,opt,name=account_id_steady,json=accountIdSteady,proto3,oneof" json:"account_id_steady,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// A sign-in (kind oauth2) of the connector's own: the manifest's OAuth variant it ran. Empty: not known, or no such
+	// sign-in, or a broker from before this field.
+	Variant       string `protobuf:"bytes,11,opt,name=variant,proto3" json:"variant,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CredentialSlotState) Reset() {
@@ -4079,6 +4101,13 @@ func (x *CredentialSlotState) GetAccountIdSteady() bool {
 		return *x.AccountIdSteady
 	}
 	return false
+}
+
+func (x *CredentialSlotState) GetVariant() string {
+	if x != nil {
+		return x.Variant
+	}
+	return ""
 }
 
 // ConnectionLock is a connection's lock as the broker reports it (27 Locks, ADR-0039).
@@ -5004,10 +5033,12 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\ftime_unix_ms\x18\x01 \x01(\x03R\n" +
 	"timeUnixMs\x12\x1a\n" +
 	"\binflight\x18\x02 \x01(\rR\binflight\x12\x16\n" +
-	"\x06alerts\x18\x03 \x03(\tR\x06alerts\"0\n" +
+	"\x06alerts\x18\x03 \x03(\tR\x06alerts\"O\n" +
 	"\rKeysetRequest\x12\x1f\n" +
 	"\vunknown_kid\x18\x01 \x01(\tR\n" +
-	"unknownKid\"$\n" +
+	"unknownKid\x12\x1d\n" +
+	"\n" +
+	"pinned_seq\x18\x02 \x01(\x04R\tpinnedSeq\"$\n" +
 	"\x06Keyset\x12\x1a\n" +
 	"\bdocument\x18\x01 \x01(\fR\bdocument\"(\n" +
 	"\x05Drain\x12\x1f\n" +
@@ -5079,7 +5110,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\toauth_iss\x18\b \x01(\tR\boauthIss\x12\x1e\n" +
 	"\n" +
 	"generation\x18\t \x01(\x04R\n" +
-	"generation\"\xf7\x04\n" +
+	"generation\"\x91\x05\n" +
 	"\x10CredentialResult\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12#\n" +
@@ -5102,7 +5133,8 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\vaccount_was\x18\x0f \x01(\tR\n" +
 	"accountWas\x12-\n" +
 	"\x13account_acts_as_was\x18\x10 \x01(\tR\x10accountActsAsWas\x12/\n" +
-	"\x11account_id_steady\x18\x11 \x01(\bH\x00R\x0faccountIdSteady\x88\x01\x01B\x14\n" +
+	"\x11account_id_steady\x18\x11 \x01(\bH\x00R\x0faccountIdSteady\x88\x01\x01\x12\x18\n" +
+	"\avariant\x18\x12 \x01(\tR\avariantB\x14\n" +
 	"\x12_account_id_steady\"\xdb\x04\n" +
 	"\n" +
 	"ExecResult\x12\x17\n" +
@@ -5208,7 +5240,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x05locks\x18\x06 \x03(\v2\x1f.kelso.broker.v1.ConnectionLockR\x05locks\x12F\n" +
 	"\vcredentials\x18\a \x03(\v2$.kelso.broker.v1.CredentialSlotStateR\vcredentials\x12'\n" +
 	"\x0frecord_revision\x18\b \x01(\x03R\x0erecordRevision\x12!\n" +
-	"\finstall_mode\x18\t \x01(\tR\vinstallMode\"\xe7\x02\n" +
+	"\finstall_mode\x18\t \x01(\tR\vinstallMode\"\x81\x03\n" +
 	"\x13CredentialSlotState\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x12\n" +
 	"\x04slot\x18\x02 \x01(\tR\x04slot\x12\x12\n" +
@@ -5221,7 +5253,8 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\n" +
 	"account_id\x18\t \x01(\tR\taccountId\x12/\n" +
 	"\x11account_id_steady\x18\n" +
-	" \x01(\bH\x00R\x0faccountIdSteady\x88\x01\x01B\x14\n" +
+	" \x01(\bH\x00R\x0faccountIdSteady\x88\x01\x01\x12\x18\n" +
+	"\avariant\x18\v \x01(\tR\avariantB\x14\n" +
 	"\x12_account_id_steady\"[\n" +
 	"\x0eConnectionLock\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x10\n" +

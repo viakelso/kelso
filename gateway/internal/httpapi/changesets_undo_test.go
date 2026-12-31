@@ -231,6 +231,41 @@ func TestChangeSetUndoStopsBeforeAChangedPolicy(t *testing.T) {
 	}
 }
 
+// A change made while the set's later items run isn't the set's. Kept as the version the set left, the undo would take it for
+// the set's own and roll it back with the rest.
+func TestChangeSetUndoKeepsAChangeMadeWhileTheSetWasApplied(t *testing.T) {
+	c, adm := newRenameWorld(t)
+	v := c.proposed(c.agentP(c.agent), item("POST", "/v1/admin/policies", map[string]any{"source": "connection: work\nmore: true"}),
+		item("POST", "/v1/admin/connections/"+adm.id+"/disable", nil))
+	theirs := 0
+	adm.onDisable = func() { theirs = c.activate("connection: work\nmore: true\ntheirs: true").Version }
+	if r := c.confirm(c.web(), v.Id, v.Digest, true); r.code != http.StatusOK || theirs == 0 {
+		t.Fatalf("confirm: %d %s", r.code, r.body)
+	}
+	r := c.send(c.web(), http.MethodPost, "/v1/admin/change-sets/"+v.Id+"/undo", map[string]any{}, "Kelso-Step-Up", stepUpHeader())
+	if c.activeVersion() != theirs {
+		t.Fatalf("undo: %d %s; active %d, want %d", r.code, r.body, c.activeVersion(), theirs)
+	}
+	wantProblem(t, r, http.StatusConflict, problem.ChangeSetStale)
+}
+
+// A policy item that changed nothing leaves the version it found. An undo without that record would roll back whatever was
+// activated since.
+func TestChangeSetUndoOfAnUnchangedPolicyKeepsALaterChange(t *testing.T) {
+	c := newCSWorld(t)
+	c.activate("rules: []")
+	v := c.proposed(c.agentP(c.agent), item("POST", "/v1/admin/policies", map[string]any{"source": "rules: []"}))
+	if r := c.confirm(c.web(), v.Id, v.Digest, true); r.code != http.StatusOK {
+		t.Fatalf("confirm: %d %s", r.code, r.body)
+	}
+	theirs := c.activate("rules: []\ntheirs: true").Version
+	r := c.send(c.web(), http.MethodPost, "/v1/admin/change-sets/"+v.Id+"/undo", map[string]any{}, "Kelso-Step-Up", stepUpHeader())
+	if c.activeVersion() != theirs {
+		t.Fatalf("undo: %d %s; active %d, want %d", r.code, r.body, c.activeVersion(), theirs)
+	}
+	wantProblem(t, r, http.StatusConflict, problem.ChangeSetStale)
+}
+
 // A gateway that can't write the defaults back refuses the undo, and the set stays applied.
 func TestChangeSetUndoOfTheFirstPolicyWithoutDefaultsIsRefused(t *testing.T) {
 	c := newCSWorld(t)

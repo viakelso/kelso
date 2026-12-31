@@ -15,6 +15,8 @@ import googleManifest from "../../../../api/manifests/google/v1.json" with { typ
 import googleSetup from "../../../../api/manifests/google/setup.json" with { type: "json" };
 import atlassianManifest from "../../../../api/manifests/atlassian/v1.json" with { type: "json" };
 import atlassianSetup from "../../../../api/manifests/atlassian/setup.json" with { type: "json" };
+import linearManifest from "../../../../api/manifests/linear/v1.json" with { type: "json" };
+import linearSetup from "../../../../api/manifests/linear/setup.json" with { type: "json" };
 import slackManifest from "../../../../api/manifests/slack/v1.json" with { type: "json" };
 import slackSetup from "../../../../api/manifests/slack/setup.json" with { type: "json" };
 
@@ -89,6 +91,7 @@ const guides: Record<string, [AuthManifest, Guide]> = {
   atlassian: [atlassianManifest as AuthManifest, atlassianSetup as Guide],
   github: [githubManifest as AuthManifest, githubSetup as Guide],
   google: [googleManifest as AuthManifest, googleSetup as Guide],
+  linear: [linearManifest as AuthManifest, linearSetup as Guide],
   slack: [slackManifest as AuthManifest, slackSetup as Guide],
 };
 
@@ -215,7 +218,7 @@ function setupOf(connector: string): S["ConnectorSetup"] | undefined {
 }
 
 const localCommands = (id: string) => ({
-  local_ceiling_command: `kelso-broker ceiling apply --connection ${id}`,
+  local_ceiling_command: `kelso-broker ceiling apply --connection ${id} --allow-changes`,
   local_credential_command: `kelso-broker credential set --connection ${id} --slot {slot}`,
   local_delete_command: `kelso-broker connection delete --connection ${id}`,
   local_enable_command: `kelso-broker connection enable ${id}`,
@@ -1196,7 +1199,7 @@ export function handlers(w: World) {
       await w.assertion(cred.rawId, cred.response.clientDataJSON, cred.response.authenticatorData, cred.response.signature, pending.challenge);
       cid = pending.id;
     } else if (b.confirmation) throw new MockError(400, "invalid_input", "confirmation: only for a host the provider doesn't run, or a broker that asks for one");
-    const x: S["Connection"] = { id: cid, label: b.label, connector: b.connector, connector_major: b.major ?? 1, scope: b.scope ?? "shared", ...(b.scope === "personal" ? { owner: by, owner_name: w.team.users.get(by)?.display_name } : {}), broker_group: b.broker_group, broker: [...w.brokers.values()].find((x) => x.group === b.broker_group && x.status === "active")?.id, status: "active", health: "unknown", origin: "tunnel", preset_hint: b.shortcut, requested_ceiling: ceiling("read", ["*"]), stored_ceiling: ceiling("read", ["*"]), created_at: iso(Date.now()), setup: setupOf(b.connector), ...(cf ? { config: cf.config, fence: cf.fence } : b.config && Object.keys(b.config).length ? { config: b.config } : {}) };
+    const x: S["Connection"] = { id: cid, label: b.label, connector: b.connector, connector_major: b.major ?? 1, scope: b.scope ?? "shared", ...(b.scope === "personal" ? { owner: by, owner_name: w.team.users.get(by)?.display_name } : {}), broker_group: b.broker_group, broker: [...w.brokers.values()].find((x) => x.group === b.broker_group && x.status === "active")?.id, status: "active", health: "unknown", origin: "tunnel", preset_hint: b.shortcut, requested_ceiling: b.shortcut === "read-only" ? ceiling("read", ["*"]) : { ...ceiling("read_write", ["*"]), files: "allow", raw: "allow", mcp: "allow" }, stored_ceiling: ceiling("read", ["*"]), created_at: iso(Date.now()), setup: setupOf(b.connector), ...(cf ? { config: cf.config, fence: cf.fence } : b.config && Object.keys(b.config).length ? { config: b.config } : {}) };
     Object.assign(x, localCommands(x.id));
     w.connections.set(x.id, x);
     w.appsWorld.connectionAdded(x);
@@ -1342,13 +1345,19 @@ export function handlers(w: World) {
     const flow = `oaf_${b64url.encode(rnd(16))}`;
     const expires_at = iso(Date.now() + 600e3);
     w.oauthFlows.set(flow, { flow, connection: x.id, status: "pending", expires_at });
-    const slot = B<{ slot?: string }>(c).slot;
+    const { slot, variant } = B<{ slot?: string; variant?: string }>(c);
     if (slot) {
       // A vendor MCP server's own sign-in: the broker registered a client with the server's authorization server.
       if (slot !== x.mcp_sign_in_slot) throw new MockError(400, "invalid_input", "slot");
       return { authorize_url: `https://mcp.example/authorize?client_id=mcp-client-1&resource=https%3A%2F%2Fmcp.example%2Fmcp&state=${brokerKeys.broker}.${x.id}.${slot}~x`, broker: brokerKeys.broker, client_id: "mcp-client-1", flow, expires_at };
     }
-    return { authorize_url: `https://github.example/login/oauth/authorize?client_id=Iv1.mock&state=${brokerKeys.broker}.${x.id}.x`, broker: brokerKeys.broker, client_id: "Iv1.mock", flow, expires_at };
+    // Without a kind it keeps the one the connection has, as the broker does, and refuses when that isn't known.
+    const kinds = (x.setup?.variants ?? []).filter((v) => v.kind === "oauth2").map((v) => v.variant);
+    const now = x.credentials?.find((s) => s.slot === "default" && s.kind === "oauth2");
+    const runs = variant ?? (now ? now.variant : undefined) ?? (now && kinds.length > 1 ? undefined : kinds[0]);
+    if (!runs) throw new MockError(400, "invalid_input", "variant");
+    const more = now?.variant === "oauth_app_read" && runs === "oauth_app"; // the read-only kind was granted less
+    return { authorize_url: `https://github.example/login/oauth/authorize?client_id=Iv1.mock&scope=repo%20read%3Aorg&state=${brokerKeys.broker}.${x.id}.x`, broker: brokerKeys.broker, client_id: "Iv1.mock", variant: runs, ...(more ? { asks_more: true } : {}), flow, expires_at };
   });
   route("GET", "/v1/admin/connections/{connection}/oauth/{flow}", {}, (c) => {
     const f = w.oauthFlows.get(c.params.flow!);
@@ -1613,7 +1622,7 @@ export function handlers(w: World) {
     }),
     // Sets a connection's last check (health and its code), as a broker's probe would.
     http.post("*/__mock/connection", async ({ request }) => {
-      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts" | "deleted_at_broker">> & { access?: S["Ceiling"]["access"]; owner?: string; drafts_tried?: boolean };
+      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_id" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts" | "deleted_at_broker" | "connector" | "credentials" | "app_client_id">> & { access?: S["Ceiling"]["access"]; opened?: boolean; owner?: string; drafts_tried?: boolean };
       const x = w.connections.get(b.id);
       if (!x) return json({ error: "no such connection" }, 404);
       Object.assign(x, { health: b.health, health_checked_at: iso(Date.now()) });
@@ -1621,12 +1630,17 @@ export function handlers(w: World) {
       else delete x.health_code;
       if (b.account_label) x.account_label = b.account_label;
       // Chat actors and an adopted, widened connection, for the connection page's tests.
-      for (const k of ["status", "account_kind", "account_context", "preset_hint"] as const) if (b[k]) Object.assign(x, { [k]: b[k] });
+      for (const k of ["status", "account_id", "account_kind", "account_context", "preset_hint"] as const) if (b[k]) Object.assign(x, { [k]: b[k] });
+      // Another connector, signed in with one of its kinds, as the broker reports it.
+      if (b.connector) Object.assign(x, { connector: b.connector, setup: setupOf(b.connector) });
+      for (const k of ["credentials", "app_client_id"] as const) if (b[k]) Object.assign(x, { [k]: b[k] });
       // A connector whose MCP server takes its own sign-in.
       // The broker reports the connection's own credential and an empty MCP slot.
       if (b.mcp_sign_in_slot) Object.assign(x, { mcp_sign_in_slot: b.mcp_sign_in_slot, credential_slots: [...(x.credential_slots ?? ["default"]), b.mcp_sign_in_slot], credentials: [{ slot: "default", kind: "token", stored_at: iso(Date.now()) }] });
       // A shared person account the workspace refuses (chat actors, person_token_shared), as the gateway marks it.
       if (x.scope === "shared" && x.account_kind === "person" && !w.sharedPersonAccounts) x.person_token_shared = true;
+      // As `kelso-broker ceiling apply --allow-changes` on its host.
+      if (b.opened && x.stored_ceiling) x.stored_ceiling = { ...x.stored_ceiling, access: "read_write", files: "allow", raw: "allow", mcp: "allow" };
       if (b.access) x.stored_ceiling = ceiling(b.access as "read" | "read_write", ["*"]);
       // A person connection's owner: "me" is the signed-in user; owner_name is what the gateway shows other viewers.
       if (b.owner) x.owner = b.owner === "me" ? w.user : b.owner;

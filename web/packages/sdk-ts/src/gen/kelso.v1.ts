@@ -1080,9 +1080,10 @@ export interface paths {
          * Call a tool of the connection's vendor MCP server (tier 2r, design 31).
          * @description Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
          *     an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
-         *     overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default),
-         *     and never runs without a person. A pinned tool whose definition changed since is refused
-         *     (definition_changed) until it is pinned again. The broker is the MCP client: it checks the definition hash
+         *     overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
+         *     pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
+         *     settings say tool_definitions any, the patterns classify every tool, and the call runs on the definition the
+         *     server lists right before it. The broker is the MCP client: it checks the definition hash
          *     and the class against its own manifest, sends the call with the connection's credential and leak-scans the
          *     answer. The responses are those of an op call; `data` is the server's answer, `{"result": …}` or
          *     `{"error": …}`, screened like a raw response. Needs ops:read for a known read tool, else ops:write.
@@ -2291,6 +2292,7 @@ export interface paths {
          *     each line of the seal target's destination (pkg/hpke). The gateway forwards it in a ChangeProposal and a grant;
          *     it can't open it. The broker opens it only while the connection has that destination: after a change of its
          *     server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
+         *     A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
          *
          *     For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
          *     (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
@@ -2472,7 +2474,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Revoke a broker (step-up); its tunnel is closed and it must re-join. */
+        /** Revoke a broker (step-up); its tunnel is closed, and it stays revoked. */
         post: operations["revokeBroker"];
         delete?: never;
         options?: never;
@@ -4626,6 +4628,8 @@ export interface components {
             expires_at?: components["schemas"]["Time"];
             /** @description Its live token families. */
             families?: number;
+            /** @description True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list. */
+            stopped?: boolean;
         };
         CLIDownloadList: {
             /** @description The release the files belong to */
@@ -4939,7 +4943,7 @@ export interface components {
             preset_hint?: string;
             local_enable_command?: string;
             local_delete_command?: string;
-            /** @description What the broker host runs to change (widen) the stored ceiling. Widening is local only. */
+            /** @description What the broker host runs to open the stored ceiling for changes, file uploads, requests kelso doesn't recognise and the service's own tools. Its actions, rates, people and file size stay. Widening is local only. Connect the account first: a connection without one that is opened beyond the broker's limit for new connections gets its first account on that host only. */
             local_ceiling_command?: string;
             /**
              * @description What the broker host runs to set a credential, with the literal placeholder {slot} for the slot name
@@ -5004,6 +5008,8 @@ export interface components {
             expires_at?: components["schemas"]["Time"];
             /** @description When this credential was stored - put, signed in or renewed. */
             stored_at?: components["schemas"]["Time"];
+            /** @description For the connector's own sign-in (oauth2), its kind: the manifest's OAuth auth variant, which signing in again keeps. Absent when the broker doesn't know it. */
+            variant?: string;
         };
         /** @description The connection's broker reports a lock its host set on it (kelso-broker lock set; docs/design/27-platforms-and-tenancy.md, docs/adr/0039-broker-management-modes.md): no change from the gateway takes the ceiling above `max`, and only the host lifts it (kelso-broker lock clear). A full lock also keeps the credential as set on the host: the gateway may then only narrow or disable the connection. Absent while the broker isn't connected or the connection isn't locked. */
         ConnectionLock: {
@@ -5498,7 +5504,7 @@ export interface components {
             /** @description The hash of the definition the server lists now (sha256:<hex>), as a pin is written. */
             definition_hash: string;
             /**
-             * @description Whether the owner pinned this definition, pinned an earlier one (calls are refused), or none.
+             * @description Whether the owner pinned this definition, pinned an earlier one (calls are refused unless the connection's tool_definitions is any), or none.
              * @enum {string}
              */
             pin: "pinned" | "changed" | "unpinned";
@@ -5514,7 +5520,7 @@ export interface components {
                 by: "pattern" | "default";
                 pattern?: string;
             };
-            /** @description Calls are actions with the class now (pinned on this definition and classified). */
+            /** @description Calls are actions with the class now (classified */
             known: boolean;
             /** @description The tool's definition as the server lists it (name, title, description, inputSchema, annotations), screened. */
             definition: {
@@ -5888,18 +5894,32 @@ export interface components {
             };
             /** @description The connection's own setting for requests kelso doesn't recognise; left out, the workspace's. */
             unknown?: components["schemas"]["UnknownRequests"];
+            /** @description The connection's own setting for marked actions; left out, the workspace's. */
+            marked?: components["schemas"]["MarkedActions"];
+            /** @description The connection's own setting for tool definitions; left out, the workspace's. */
+            tool_definitions?: components["schemas"]["ToolDefinitions"];
             /** @description The owner's patterns (design 31 Ops, patterns, defaults), tried in order after the manifest's: a request one matches is an action with its class, reached by the categories and the per-action overrides. A read class is accepted only where the broker counts the request as a read too (GET and HEAD, GraphQL queries) until API definitions exist at the broker. Adding or changing one is a loosening. */
             patterns?: components["schemas"]["RequestPattern"][];
-            /** @description The connection's vendor MCP tools the owner pinned (design 31 Custom MCP servers): tool name to the definition hash the owner reviewed (MCPTool.definition_hash). Only a pinned tool on its pinned definition is known; a pinned tool whose definition changed is refused until it is pinned again. Pinning a tool, or pinning it again, is a loosening. */
+            /** @description The connection's vendor MCP tools the owner pinned (design 31 Custom MCP servers): tool name to the definition hash the owner reviewed (MCPTool.definition_hash). Only a pinned tool on its pinned definition is known; a pinned tool whose definition changed is refused until it is pinned again. Pinning a tool, or pinning it again, is a loosening. Under tool_definitions any the pins decide nothing. */
             tools?: {
                 [key: string]: string;
             };
         };
         /**
-         * @description Requests kelso doesn't recognise (design 31 Unknown requests): deny (the default) refuses them; reads lets unknown reads follow the read category and refuses unknown writes; reads_ask also lets unknown writes ask. An unknown write never runs without a person.
+         * @description Requests kelso doesn't recognise (design 31 Unknown requests): deny (the default) refuses them; reads lets unknown reads follow the read category and refuses unknown writes; reads_ask also lets unknown writes ask; allow lets both follow the categories, an unknown write the strictest of write, outward and high_risk. Below allow an unknown write never runs without a person.
          * @enum {string}
          */
-        UnknownRequests: "deny" | "reads" | "reads_ask";
+        UnknownRequests: "deny" | "reads" | "reads_ask" | "allow";
+        /**
+         * @description Actions a connector marks because they reach further than their category suggests (design 30 Categories): own_choice (the default) runs one only under its own per-action setting or a rule that allows it; follow lets them follow their categories like the others. Setting follow is a loosening.
+         * @enum {string}
+         */
+        MarkedActions: "own_choice" | "follow";
+        /**
+         * @description The definitions a service's own MCP tools run on (design 31 Custom MCP servers): pinned (the default) knows a tool only on the definition the owner pinned; any lets the patterns classify a tool on whatever definition its server lists right before the call. The log then says which definition ran; nobody reviewed it. Setting any is a loosening.
+         * @enum {string}
+         */
+        ToolDefinitions: "pinned" | "any";
         RequestPattern: {
             id: string;
             label?: string;
@@ -5958,6 +5978,10 @@ export interface components {
             send_as_you?: components["schemas"]["Permission"];
             /** @description Requests kelso doesn't recognise, for every connection without its own setting (deny when left out). */
             unknown?: components["schemas"]["UnknownRequests"];
+            /** @description Marked actions, for every connection without its own setting (own_choice when left out). */
+            marked?: components["schemas"]["MarkedActions"];
+            /** @description Tool definitions, for every connection without its own setting (pinned when left out). */
+            tool_definitions?: components["schemas"]["ToolDefinitions"];
             /** @description Per connection label. */
             services?: {
                 [key: string]: components["schemas"]["ServicePermissionSettings"];
@@ -5980,6 +6004,9 @@ export interface components {
             steering: components["schemas"]["Steering"];
             /** @description The workspace's "Send as you", resolved. */
             send_as_you: components["schemas"]["Permission"];
+            marked: components["schemas"]["MarkedActions"];
+            unknown: components["schemas"]["UnknownRequests"];
+            tool_definitions: components["schemas"]["ToolDefinitions"];
             services: components["schemas"]["PermissionService"][];
             /** @description The policy's own rules; they combine with the settings, the most restrictive outcome winning. */
             rules: components["schemas"]["PermissionRule"][];
@@ -6004,6 +6031,12 @@ export interface components {
             steering: components["schemas"]["Steering"];
             /** @description The connection's "Send as you", resolved. */
             send_as_you: components["schemas"]["Permission"];
+            /** @description The connection's setting for marked actions, its own value or the workspace's. */
+            marked: components["schemas"]["MarkedActions"];
+            /** @description The connection's setting for requests kelso doesn't recognise, its own value or the workspace's. */
+            unknown: components["schemas"]["UnknownRequests"];
+            /** @description The connection's setting for tool definitions, its own value or the workspace's. */
+            tool_definitions: components["schemas"]["ToolDefinitions"];
             /** @description The resolved permission per category. */
             permissions: {
                 [key: string]: components["schemas"]["Permission"];
@@ -8809,7 +8842,7 @@ export interface operations {
                 "application/json": {
                     /** @description Connection labels the agent may use. Absent - every connection the user can use. */
                     connections?: string[];
-                    /** @description Go duration, 1m to 720h: the login ends then, used or not. Its work session may end it sooner: after a day without use, and after 7 days. */
+                    /** @description Go duration, 1m to 720h: the login ends then, used or not. Its work sessions follow each other until then, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list. */
                     ttl: string;
                     scopes?: string[];
                     /** @description Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both. */
@@ -10829,7 +10862,7 @@ export interface operations {
             content: {
                 "application/json": {
                     scopes?: string[];
-                    /** @description The manifest's OAuth auth variant to run (its id, as the setup guide names it). Without it the broker runs the first OAuth variant whose scopes hold every requested scope, or the first one. */
+                    /** @description The kind of sign-in: the manifest's OAuth auth variant to run (its id, as the setup guide names it). Without it a connection that is signed in keeps the kind it has (credentials[].variant); when that kind isn't known and the connector has several, the answer is invalid_input and names them. A first sign-in without it runs the first OAuth variant whose scopes hold every requested scope, or the first one. */
                     variant?: string;
                     /** @description The credential slot to sign in to (default "default"). The slot of the connector's remote MCP server, when it has one of its own (Notion's "mcp"), runs that server's own sign-in: the broker discovers its authorization server, registers a client and signs in with PKCE (MCP authorization); its scopes are the ones the server lists, and it has no variants. */
                     slot?: string;
@@ -10847,6 +10880,10 @@ export interface operations {
                         authorize_url: string;
                         broker: string;
                         client_id?: string;
+                        /** @description The kind of sign-in that runs: the manifest's OAuth auth variant. Absent for an MCP server's own sign-in and from an older broker. */
+                        variant?: string;
+                        /** @description True when the sign-in asks for a scope that the present sign-in wasn't granted. Absent otherwise, and when the present one's scopes aren't known. */
+                        asks_more?: boolean;
                         /** @description This sign-in's id at this gateway instance, for getConnectionOAuthFlow: a client that can't see the browser's answer (the CLI) learns the outcome from it. Not the OAuth state. */
                         flow?: string;
                         /**

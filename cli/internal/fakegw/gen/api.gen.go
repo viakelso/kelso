@@ -2786,19 +2786,19 @@ func (e MCPToolClassKind) Valid() bool {
 
 // Defines values for MCPToolPin.
 const (
-	Changed  MCPToolPin = "changed"
-	Pinned   MCPToolPin = "pinned"
-	Unpinned MCPToolPin = "unpinned"
+	MCPToolPinChanged  MCPToolPin = "changed"
+	MCPToolPinPinned   MCPToolPin = "pinned"
+	MCPToolPinUnpinned MCPToolPin = "unpinned"
 )
 
 // Valid indicates whether the value is a known member of the MCPToolPin enum.
 func (e MCPToolPin) Valid() bool {
 	switch e {
-	case Changed:
+	case MCPToolPinChanged:
 		return true
-	case Pinned:
+	case MCPToolPinPinned:
 		return true
-	case Unpinned:
+	case MCPToolPinUnpinned:
 		return true
 	default:
 		return false
@@ -3069,6 +3069,24 @@ func (e ManagingAppKeySet) Valid() bool {
 	case Act:
 		return true
 	case Manage:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MarkedActions.
+const (
+	Follow    MarkedActions = "follow"
+	OwnChoice MarkedActions = "own_choice"
+)
+
+// Valid indicates whether the value is a known member of the MarkedActions enum.
+func (e MarkedActions) Valid() bool {
+	switch e {
+	case Follow:
+		return true
+	case OwnChoice:
 		return true
 	default:
 		return false
@@ -4110,8 +4128,27 @@ func (e TokenResponseTokenType) Valid() bool {
 	}
 }
 
+// Defines values for ToolDefinitions.
+const (
+	ToolDefinitionsAny    ToolDefinitions = "any"
+	ToolDefinitionsPinned ToolDefinitions = "pinned"
+)
+
+// Valid indicates whether the value is a known member of the ToolDefinitions enum.
+func (e ToolDefinitions) Valid() bool {
+	switch e {
+	case ToolDefinitionsAny:
+		return true
+	case ToolDefinitionsPinned:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UnknownRequests.
 const (
+	UnknownRequestsAllow    UnknownRequests = "allow"
 	UnknownRequestsDeny     UnknownRequests = "deny"
 	UnknownRequestsReads    UnknownRequests = "reads"
 	UnknownRequestsReadsAsk UnknownRequests = "reads_ask"
@@ -4120,6 +4157,8 @@ const (
 // Valid indicates whether the value is a known member of the UnknownRequests enum.
 func (e UnknownRequests) Valid() bool {
 	switch e {
+	case UnknownRequestsAllow:
+		return true
 	case UnknownRequestsDeny:
 		return true
 	case UnknownRequestsReads:
@@ -5984,7 +6023,7 @@ type Connection struct {
 	KeepsSettingsSince *Time  `json:"keeps_settings_since,omitempty"`
 	Label              string `json:"label"`
 
-	// LocalCeilingCommand What the broker host runs to change (widen) the stored ceiling. Widening is local only.
+	// LocalCeilingCommand What the broker host runs to open the stored ceiling for changes, file uploads, requests kelso doesn't recognise and the service's own tools. Its actions, rates, people and file size stay. Widening is local only. Connect the account first: a connection without one that is opened beyond the broker's limit for new connections gets its first account on that host only.
 	LocalCeilingCommand *string `json:"local_ceiling_command,omitempty"`
 
 	// LocalCredentialCommand What the broker host runs to set a credential, with the literal placeholder {slot} for the slot name
@@ -6616,6 +6655,9 @@ type CredentialSlotState struct {
 
 	// StoredAt When this credential was stored - put, signed in or renewed.
 	StoredAt *Time `json:"stored_at,omitempty"`
+
+	// Variant For the connector's own sign-in (oauth2), its kind: the manifest's OAuth auth variant, which signing in again keeps. Absent when the broker doesn't know it.
+	Variant *string `json:"variant,omitempty"`
 }
 
 // DeadLetter defines model for DeadLetter.
@@ -7301,11 +7343,11 @@ type MCPTool struct {
 	// DefinitionHash The hash of the definition the server lists now (sha256:<hex>), as a pin is written.
 	DefinitionHash string `json:"definition_hash"`
 
-	// Known Calls are actions with the class now (pinned on this definition and classified).
+	// Known Calls are actions with the class now (classified
 	Known bool   `json:"known"`
 	Name  string `json:"name"`
 
-	// Pin Whether the owner pinned this definition, pinned an earlier one (calls are refused), or none.
+	// Pin Whether the owner pinned this definition, pinned an earlier one (calls are refused unless the connection's tool_definitions is any), or none.
 	Pin MCPToolPin `json:"pin"`
 
 	// PinnedHash The pinned hash
@@ -7318,7 +7360,7 @@ type MCPToolClassBy string
 // MCPToolClassKind defines model for MCPTool.Class.Kind.
 type MCPToolClassKind string
 
-// MCPToolPin Whether the owner pinned this definition, pinned an earlier one (calls are refused), or none.
+// MCPToolPin Whether the owner pinned this definition, pinned an earlier one (calls are refused unless the connection's tool_definitions is any), or none.
 type MCPToolPin string
 
 // MCPToolCall defines model for MCPToolCall.
@@ -7647,6 +7689,9 @@ type ManagingAppKey struct {
 // ManagingAppKeySet defines model for ManagingAppKey.Set.
 type ManagingAppKeySet string
 
+// MarkedActions Actions a connector marks because they reach further than their category suggests (design 30 Categories): own_choice (the default) runs one only under its own per-action setting or a rule that allows it; follow lets them follow their categories like the others. Setting follow is a loosening.
+type MarkedActions string
+
 // Me defines model for Me.
 type Me struct {
 	// Account The person's account (29 Account). It carries no verified address yet.
@@ -7966,10 +8011,13 @@ type PermissionService struct {
 	ConfirmBy map[string][]string `json:"confirm_by"`
 
 	// Connection The connection's label.
-	Connection   string               `json:"connection"`
-	ConnectionId *string              `json:"connection_id,omitempty"`
-	Connector    *string              `json:"connector,omitempty"`
-	Overrides    []PermissionOverride `json:"overrides"`
+	Connection   string  `json:"connection"`
+	ConnectionId *string `json:"connection_id,omitempty"`
+	Connector    *string `json:"connector,omitempty"`
+
+	// Marked The connection's setting for marked actions, its own value or the workspace's.
+	Marked    MarkedActions        `json:"marked"`
+	Overrides []PermissionOverride `json:"overrides"`
 
 	// Own The connection has its own entry; otherwise it follows the workspace's.
 	Own bool `json:"own"`
@@ -7985,6 +8033,12 @@ type PermissionService struct {
 
 	// Steering The connection's protection against steering, its own value or the workspace's.
 	Steering Steering `json:"steering"`
+
+	// ToolDefinitions The connection's setting for tool definitions, its own value or the workspace's.
+	ToolDefinitions ToolDefinitions `json:"tool_definitions"`
+
+	// Unknown The connection's setting for requests kelso doesn't recognise, its own value or the workspace's.
+	Unknown UnknownRequests `json:"unknown"`
 }
 
 // PermissionServicePreview defines model for PermissionServicePreview.
@@ -8014,6 +8068,9 @@ type PermissionSettings struct {
 	// HighRiskTouch each (default) needs one touch per risky request; group lets them be approved in a group.
 	HighRiskTouch *PermissionSettingsHighRiskTouch `json:"high_risk_touch,omitempty"`
 
+	// Marked Marked actions, for every connection without its own setting (own_choice when left out).
+	Marked *MarkedActions `json:"marked,omitempty"`
+
 	// Outward allow (Allowed), ask (Ask me) or deny (Forbidden).
 	Outward *Permission `json:"outward,omitempty"`
 
@@ -8031,6 +8088,9 @@ type PermissionSettings struct {
 
 	// Steering The protection against steering agents through other people's text (design 30 Protection against steering): off (the default; the taint gate raises nothing) or ask (after untrusted text, writes that reach a public sink ask). Turning it off is a loosening.
 	Steering *Steering `json:"steering,omitempty"`
+
+	// ToolDefinitions Tool definitions, for every connection without its own setting (pinned when left out).
+	ToolDefinitions *ToolDefinitions `json:"tool_definitions,omitempty"`
 
 	// Unknown Requests kelso doesn't recognise, for every connection without its own setting (deny when left out).
 	Unknown *UnknownRequests `json:"unknown,omitempty"`
@@ -8076,6 +8136,9 @@ type PermissionsView struct {
 	// KeepsSettings The labels of other members' personal connections that keep the permission settings they had before the change a PUT made, until their owner follows the workspace again (followWorkspacePolicy).
 	KeepsSettings *[]string `json:"keeps_settings,omitempty"`
 
+	// Marked Actions a connector marks because they reach further than their category suggests (design 30 Categories): own_choice (the default) runs one only under its own per-action setting or a rule that allows it; follow lets them follow their categories like the others. Setting follow is a loosening.
+	Marked MarkedActions `json:"marked"`
+
 	// Rules The policy's own rules; they combine with the settings, the most restrictive outcome winning.
 	Rules []PermissionRule `json:"rules"`
 
@@ -8091,6 +8154,12 @@ type PermissionsView struct {
 
 	// Steering The protection against steering agents through other people's text (design 30 Protection against steering): off (the default; the taint gate raises nothing) or ask (after untrusted text, writes that reach a public sink ask). Turning it off is a loosening.
 	Steering Steering `json:"steering"`
+
+	// ToolDefinitions The definitions a service's own MCP tools run on (design 31 Custom MCP servers): pinned (the default) knows a tool only on the definition the owner pinned; any lets the patterns classify a tool on whatever definition its server lists right before the call. The log then says which definition ran; nobody reviewed it. Setting any is a loosening.
+	ToolDefinitions ToolDefinitions `json:"tool_definitions"`
+
+	// Unknown Requests kelso doesn't recognise (design 31 Unknown requests): deny (the default) refuses them; reads lets unknown reads follow the read category and refuses unknown writes; reads_ask also lets unknown writes ask; allow lets both follow the categories, an unknown write the strictest of write, outward and high_risk. Below allow an unknown write never runs without a person.
+	Unknown UnknownRequests `json:"unknown"`
 
 	// Version The active policy version; 0 before the first one, with the defaults.
 	Version int `json:"version"`
@@ -8648,6 +8717,9 @@ type ServicePermissionSettings struct {
 	// HighRisk allow (Allowed), ask (Ask me) or deny (Forbidden).
 	HighRisk *Permission `json:"high_risk,omitempty"`
 
+	// Marked The connection's own setting for marked actions; left out, the workspace's.
+	Marked *MarkedActions `json:"marked,omitempty"`
+
 	// Ops Per-action overrides by exact op id or pattern id.
 	Ops *map[string]OpPermission `json:"ops,omitempty"`
 
@@ -8669,7 +8741,10 @@ type ServicePermissionSettings struct {
 	// Steering The protection against steering agents through other people's text (design 30 Protection against steering): off (the default; the taint gate raises nothing) or ask (after untrusted text, writes that reach a public sink ask). Turning it off is a loosening.
 	Steering *Steering `json:"steering,omitempty"`
 
-	// Tools The connection's vendor MCP tools the owner pinned (design 31 Custom MCP servers): tool name to the definition hash the owner reviewed (MCPTool.definition_hash). Only a pinned tool on its pinned definition is known; a pinned tool whose definition changed is refused until it is pinned again. Pinning a tool, or pinning it again, is a loosening.
+	// ToolDefinitions The connection's own setting for tool definitions; left out, the workspace's.
+	ToolDefinitions *ToolDefinitions `json:"tool_definitions,omitempty"`
+
+	// Tools The connection's vendor MCP tools the owner pinned (design 31 Custom MCP servers): tool name to the definition hash the owner reviewed (MCPTool.definition_hash). Only a pinned tool on its pinned definition is known; a pinned tool whose definition changed is refused until it is pinned again. Pinning a tool, or pinning it again, is a loosening. Under tool_definitions any the pins decide nothing.
 	Tools *map[string]string `json:"tools,omitempty"`
 
 	// Unknown The connection's own setting for requests kelso doesn't recognise; left out, the workspace's.
@@ -8757,6 +8832,9 @@ type SignedInDevice struct {
 
 	// Scopes The scopes of its live families
 	Scopes []string `json:"scopes"`
+
+	// Stopped True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list.
+	Stopped *bool `json:"stopped,omitempty"`
 }
 
 // SignedInDeviceKind defines model for SignedInDevice.Kind.
@@ -9132,7 +9210,10 @@ type TokenResponse struct {
 // TokenResponseTokenType defines model for TokenResponse.TokenType.
 type TokenResponseTokenType string
 
-// UnknownRequests Requests kelso doesn't recognise (design 31 Unknown requests): deny (the default) refuses them; reads lets unknown reads follow the read category and refuses unknown writes; reads_ask also lets unknown writes ask. An unknown write never runs without a person.
+// ToolDefinitions The definitions a service's own MCP tools run on (design 31 Custom MCP servers): pinned (the default) knows a tool only on the definition the owner pinned; any lets the patterns classify a tool on whatever definition its server lists right before the call. The log then says which definition ran; nobody reviewed it. Setting any is a loosening.
+type ToolDefinitions string
+
+// UnknownRequests Requests kelso doesn't recognise (design 31 Unknown requests): deny (the default) refuses them; reads lets unknown reads follow the read category and refuses unknown writes; reads_ask also lets unknown writes ask; allow lets both follow the categories, an unknown write the strictest of write, outward and high_risk. Below allow an unknown write never runs without a person.
 type UnknownRequests string
 
 // UpstreamBeginRequest defines model for UpstreamBeginRequest.
@@ -9783,7 +9864,7 @@ type BeginConnectionOAuthJSONBody struct {
 	// Slot The credential slot to sign in to (default "default"). The slot of the connector's remote MCP server, when it has one of its own (Notion's "mcp"), runs that server's own sign-in: the broker discovers its authorization server, registers a client and signs in with PKCE (MCP authorization); its scopes are the ones the server lists, and it has no variants.
 	Slot *string `json:"slot,omitempty"`
 
-	// Variant The manifest's OAuth auth variant to run (its id, as the setup guide names it). Without it the broker runs the first OAuth variant whose scopes hold every requested scope, or the first one.
+	// Variant The kind of sign-in: the manifest's OAuth auth variant to run (its id, as the setup guide names it). Without it a connection that is signed in keeps the kind it has (credentials[].variant); when that kind isn't known and the connector has several, the answer is invalid_input and names them. A first sign-in without it runs the first OAuth variant whose scopes hold every requested scope, or the first one.
 	Variant *string `json:"variant,omitempty"`
 }
 
@@ -10008,7 +10089,7 @@ type CreateAgentLoginJSONBody struct {
 	Resources *[]CreateAgentLoginJSONBodyResources `json:"resources,omitempty"`
 	Scopes    *[]string                            `json:"scopes,omitempty"`
 
-	// Ttl Go duration, 1m to 720h: the login ends then, used or not. Its work session may end it sooner: after a day without use, and after 7 days.
+	// Ttl Go duration, 1m to 720h: the login ends then, used or not. Its work sessions follow each other until then, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list.
 	Ttl string `json:"ttl"`
 }
 
@@ -11364,7 +11445,7 @@ type ServerInterface interface {
 	// RenameBroker Name a broker for people (step-up); an empty name clears it. Brokers are still addressed by id.
 	// (POST /v1/admin/brokers/{broker}/rename)
 	RenameBroker(w http.ResponseWriter, r *http.Request, broker string, params RenameBrokerParams)
-	// RevokeBroker Revoke a broker (step-up); its tunnel is closed and it must re-join.
+	// RevokeBroker Revoke a broker (step-up); its tunnel is closed, and it stays revoked.
 	// (POST /v1/admin/brokers/{broker}/revoke)
 	RevokeBroker(w http.ResponseWriter, r *http.Request, broker string, params RevokeBrokerParams)
 	// NarrowBrokerSettings Propose narrower broker settings (creation cap, max in flight); widening is local only.
@@ -21967,6 +22048,8 @@ type BeginConnectionOAuthResponseObject interface {
 }
 
 type BeginConnectionOAuth200JSONResponse struct {
+	// AsksMore True when the sign-in asks for a scope that the present sign-in wasn't granted. Absent otherwise, and when the present one's scopes aren't known.
+	AsksMore     *bool   `json:"asks_more,omitempty"`
 	AuthorizeUrl string  `json:"authorize_url"`
 	Broker       string  `json:"broker"`
 	ClientId     *string `json:"client_id,omitempty"`
@@ -21976,6 +22059,9 @@ type BeginConnectionOAuth200JSONResponse struct {
 
 	// Flow This sign-in's id at this gateway instance, for getConnectionOAuthFlow: a client that can't see the browser's answer (the CLI) learns the outcome from it. Not the OAuth state.
 	Flow *string `json:"flow,omitempty"`
+
+	// Variant The kind of sign-in that runs: the manifest's OAuth auth variant. Absent for an MCP server's own sign-in and from an older broker.
+	Variant *string `json:"variant,omitempty"`
 }
 
 func (response BeginConnectionOAuth200JSONResponse) VisitBeginConnectionOAuthResponse(w http.ResponseWriter) error {
@@ -28613,7 +28699,7 @@ type StrictServerInterface interface {
 	// RenameBroker Name a broker for people (step-up); an empty name clears it. Brokers are still addressed by id.
 	// (POST /v1/admin/brokers/{broker}/rename)
 	RenameBroker(ctx context.Context, request RenameBrokerRequestObject) (RenameBrokerResponseObject, error)
-	// RevokeBroker Revoke a broker (step-up); its tunnel is closed and it must re-join.
+	// RevokeBroker Revoke a broker (step-up); its tunnel is closed, and it stays revoked.
 	// (POST /v1/admin/brokers/{broker}/revoke)
 	RevokeBroker(ctx context.Context, request RevokeBrokerRequestObject) (RevokeBrokerResponseObject, error)
 	// NarrowBrokerSettings Propose narrower broker settings (creation cap, max in flight); widening is local only.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -15,11 +16,12 @@ import (
 
 // Requests kelso doesn't recognise (31 Unknown requests): a raw request or tool call that no op, pattern or pinned
 // document classified. Only this setting reaches it, never a category's allow; an unknown write is in every write
-// category and never runs without a person (the floor).
+// category and, unless the setting is allow, never runs without a person (the floor).
 const (
 	UnknownDeny     = "deny"      // refused (the default)
 	UnknownReads    = "reads"     // unknown reads follow the read category; unknown writes are refused
 	UnknownReadsAsk = "reads_ask" // as reads, and unknown writes ask (never less than ask)
+	UnknownAllow    = "allow"     // unknown reads and writes follow the categories, like known ones
 )
 
 // unknownLooseness orders the settings from the strictest.
@@ -29,16 +31,18 @@ func unknownLooseness(v string) int {
 		return 1
 	case UnknownReadsAsk:
 		return 2
+	case UnknownAllow:
+		return 3
 	}
 	return 0
 }
 
 func checkUnknown(path, v string) error {
 	switch v {
-	case UnknownDeny, UnknownReads, UnknownReadsAsk:
+	case UnknownDeny, UnknownReads, UnknownReadsAsk, UnknownAllow:
 		return nil
 	}
-	return perr(path, "must be deny, reads or reads_ask")
+	return perr(path, "must be deny, reads, reads_ask or allow")
 }
 
 // unknown returns the unknown-requests setting on connection label: the service's, else the workspace's, else deny.
@@ -189,6 +193,12 @@ func checkPins(path string, pins map[string]string) error {
 	return nil
 }
 
+// AnyToolDefinition reports whether a tool of connection label runs on the definition its server has now, pinned or not
+// (tool_definitions: any).
+func (p *Policy) AnyToolDefinition(label string) bool {
+	return p.perms != nil && p.perms.toolDefinitions(label) == ToolDefinitionsAny
+}
+
 // Pins returns the vendor MCP tools pinned for connection label: tool name to the reviewed definition hash.
 func (p *Policy) Pins(label string) map[string][]byte {
 	if p.perms == nil {
@@ -233,8 +243,78 @@ func (p *Policy) Patterns(label string) []manifest.Pattern {
 	return out
 }
 
+// namesOps reports whether r asks or refuses for actions it names that may change something: what a request kelso doesn't
+// recognise could be without r seeing it. A rule on op.known says itself what it is about, and a kept rule without an op
+// matcher sees unknown requests (kept.go, whenCategory).
+func (r *Rule) namesOps() bool {
+	if r.Outcome == core.OutcomeAllow {
+		return false
+	}
+	if t := r.Match.Tier; len(t) > 0 && !slices.ContainsFunc(t, func(t string) bool { return t != string(core.TierOp) }) {
+		return false // an unknown request is no typed call
+	}
+	if o := r.Match.Op; o != nil {
+		return o.Known == nil && (len(o.Kind) == 0 || slices.ContainsFunc(o.Kind, func(k string) bool { return k != manifest.KindRead }))
+	}
+	return whenOnOps.MatchString(r.When) && !strings.Contains(r.When, "op.known") && !strings.HasPrefix(r.ID, ownerPrefix+keptPrefix)
+}
+
+var whenOnOps = regexp.MustCompile(`\bop\s*[.\[]`)
+
+// exceptionKept is the kept rule that sets aside r, an exception (allowsUnknown) the workspace made after its owner's
+// connection asked. It has r's matchers and matches no call.
+func exceptionKept(r Rule) Rule {
+	when := "false"
+	if r.When != "" && len(r.When)+len("false && ()") <= MaxWhenBytes {
+		when = "false && (" + r.When + ")"
+	}
+	r.Match.Connection = nil
+	return Rule{Match: r.Match, When: when, Outcome: core.OutcomeDeny}
+}
+
+// setsAside reports whether r, a rule of an owner's entry, is the one kept against the workspace's exception x.
+func (r *Rule) setsAside(x *Rule) bool {
+	if !strings.HasPrefix(strings.TrimPrefix(r.ID, ownerPrefix), keptPrefix+keptException) {
+		return false
+	}
+	want := exceptionKept(*x)
+	return r.When == want.When && sameJSONAny(r.Match, want.Match)
+}
+
+// allowsUnknown reports whether r is somebody's choice that requests kelso doesn't recognise run (op.known: false).
+func (r *Rule) allowsUnknown() bool {
+	return r.Outcome == core.OutcomeAllow && r.Match.Op != nil && r.Match.Op.Known != nil && !*r.Match.Op.Known
+}
+
+// mayBeStricter reports whether d, an unknown change that unknown: allow lets through, may be an action somebody set to ask
+// or deny on this connection, by its own setting or a rule that names actions: sent as a raw request or in GraphQL it isn't
+// recognised as that action. A matching rule that allows unknown requests outweighs this, on a personal connection only for
+// what the same side set: the owner's for the owner's, the workspace's for the workspace's. One of the workspace's that came
+// later than the question counts only once the owner takes it over (setsAside).
+func (p *Policy) mayBeStricter(d *core.Descriptor, matched []*compiledRule) bool {
+	owners := func(r *Rule) bool { return strings.HasPrefix(r.ID, ownerPrefix) }
+	rules := p.workspace
+	if cc := p.conns[d.Connection.Label]; cc != nil {
+		rules = slices.Concat(rules, cc.rules)
+	}
+	allowed := func(own bool) bool {
+		return slices.ContainsFunc(matched, func(r *compiledRule) bool {
+			return !r.generated && r.src.allowsUnknown() && owners(r.src) == own &&
+				(own || !slices.ContainsFunc(rules, func(k *compiledRule) bool { return k.src.setsAside(r.src) }))
+		})
+	}
+	if !allowed(false) && slices.ContainsFunc(slices.Collect(maps.Values(p.perms.Services[d.Connection.Label].Ops)), OpPermission.strict) {
+		return true
+	}
+	return slices.ContainsFunc(rules, func(r *compiledRule) bool {
+		return r.src.namesOps() && r.mayReach(d) && !allowed(owners(r.src))
+	})
+}
+
+func (o OpPermission) strict() bool { return o.Permission != core.OutcomeAllow }
+
 // unknownRule is the decision of the unknown-requests setting on an unknown request: nil when the setting admits
-// it (its categories then decide, and the floor makes an unknown write ask), else a deny naming the setting.
+// it (its categories then decide, and below allow the floor makes an unknown write ask), else a deny naming the setting.
 func (p *Policy) unknownRule(d *core.Descriptor, norm normalised) *compiledRule {
 	label := d.Connection.Label
 	v := UnknownDeny

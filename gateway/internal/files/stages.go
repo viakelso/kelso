@@ -737,7 +737,7 @@ type StageService struct {
 // Stage implements httpapi.FileStager.
 func (s StageService) Stage(ctx context.Context, p core.Principal, name, declared string, body io.Reader) (core.StageFacts, error) {
 	if !p.HasScope(core.ScopeOpsWrite) {
-		return core.StageFacts{}, kelso.New(problem.InsufficientScope, core.ScopeOpsWrite)
+		return core.StageFacts{}, core.MissingScope(p, core.ScopeOpsWrite)
 	}
 	jkt, err := s.Handles.JKT(ctx, p)
 	if err != nil {

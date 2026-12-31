@@ -518,6 +518,8 @@ func asOAuth(err error) error {
 			return refusedOAuth("invalid_grant", "The workspace has no such user.", 400, ke)
 		case problem.AuthorizationInactive, problem.AuthorizationExpired:
 			return refusedOAuth("invalid_grant", "The access has ended. A person has to give it again.", 400, ke)
+		case problem.CeilingDenied:
+			return refusedOAuth("invalid_scope", "The app may not use this scope.", 400, ke)
 		case problem.CheckUnavailable:
 			return refusedOAuth("temporarily_unavailable", "Try again later.", 503, ke)
 		case problem.Unauthenticated, problem.NotFound:
@@ -564,11 +566,11 @@ func strPtr(s string) *string {
 	return &s
 }
 
-func deref(p *string) string {
-	if p == nil {
-		return ""
+func deref[T any](p *T) (v T) {
+	if p != nil {
+		v = *p
 	}
-	return *p
+	return v
 }
 
 func minTime(a time.Time, b *time.Time) time.Time {

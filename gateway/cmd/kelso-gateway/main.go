@@ -74,6 +74,7 @@ commands:
   admin apps        register, list, show or disable third-party app clients (add --automation …; see admin apps -h)
   admin managing-apps  the apps that may run workspaces of their own: add, list, show, change, stop, start, add-key,
                     retire-key
+  admin access-limits  when an access ends by itself: show the limits, or apply stricter ones that wait (show|apply)
   admin audit-outbox  list the audit entries not yet in their workspace's log (--deliver; --drop ID --yes)
   admin audit-export  write the audit log up to its latest checkpoint for offline verification (--out FILE|-;
                     --from SEQ): kelso audit verify-approval --export FILE
@@ -140,6 +141,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 		if len(args) > 1 && args[1] == "managing-apps" {
 			return cmdManagingApps(ctx, args[2:], stdout, stderr)
+		}
+		if len(args) > 1 && args[1] == "access-limits" {
+			return cmdAccessLimits(ctx, args[2:], os.Stdin, stdout, stderr)
 		}
 		if len(args) > 1 && args[1] == "audit-outbox" {
 			return cmdAuditOutbox(ctx, args[2:], os.Stdin, stdout, stderr)

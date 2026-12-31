@@ -59,6 +59,13 @@ var BuiltinRoles = map[string][]Permission{
 // builtinOrder fixes the insertion order, so bootstrap is deterministic.
 var builtinOrder = []string{RoleOwner, RoleAdmin, RoleApprover, RoleMember, RoleAuditor}
 
+// Provision adds something to a new workspace in the transaction that makes it; its ctx is joined to that (Join).
+type Provision = func(ctx context.Context, q *Queries, wsp ids.WorkspaceID) error
+
+// OnNewWorkspace has f run for each workspace that CreateWorkspace makes from now on, after its own Provision: for what a running
+// gateway otherwise tells its workspaces only when it starts. Not safe while a workspace is being made.
+func (s *Store) OnNewWorkspace(f Provision) { s.made = f }
+
 // WorkspaceParams describe a workspace without its people.
 type WorkspaceParams struct {
 	Name string
@@ -114,7 +121,16 @@ func (s *Store) CreateWorkspace(ctx context.Context, idn *Identity, p WorkspaceP
 		if err := setupWorkspace(ctx, q, wsp, p); err != nil {
 			return err
 		}
-		return p.provision(ctx, q, wsp)
+		if err := p.provision(ctx, q, wsp); err != nil {
+			return err
+		}
+		if s.made == nil {
+			return nil
+		}
+		if err := s.made(Join(ctx, q), q, wsp); err != nil {
+			return fmt.Errorf("store: a new workspace: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
 		return "", err

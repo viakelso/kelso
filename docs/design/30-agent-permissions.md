@@ -93,12 +93,12 @@ never from the requester:
   changes access (`collaborator`, `permission`, `share`, `member`, `key`, `token`, `forward`).
 - **Explicit ops** ([09](09-connectors.md#operation-definition)) are in their category, but a category's `allow`
   doesn't reach them ([07](07-policy-model.md#presets)): an explicit op runs only under a per-action override or a
-  rule that allows it. `ask` and `deny` reach them. Opening a [browser profile](38-browser-sessions.md) asks where only
+  rule that allows it, unless [marked actions follow](#how-far-allow-reaches). `ask` and `deny` reach them. Opening a [browser profile](38-browser-sessions.md) asks where only
   some of the categories are allowed, unless risky actions are denied, and doesn't with [`full-access`](#shortcuts).
-- **Only manifest ops are reached by a category's `allow`**: a connection's ops, and raw requests matched to an op's
-  route. An unmatched raw request (a read included) and a tier-2 tool call are reached by `ask` and `deny` but never
-  by `allow`: like an explicit op, each runs only under a per-action override or a rule that allows it, so a category
-  set to `allow` never opens the raw tier or an MCP server's tools that no one looked at.
+- **A category's `allow` reaches what is known**: a connection's ops, and raw requests and tool calls that a route, a
+  pattern or a pinned definition classified ([31](31-rules-and-reach.md#decide)). Anything else is decided by the setting
+  for requests kelso doesn't recognise, so a category set to `allow` alone never opens the raw tier or an MCP server's
+  tools that no one looked at.
 - The categories are shown with every approval, on the settings page (each with the connected services' own actions
   in it) and by `kelso policy explain`.
 
@@ -116,6 +116,31 @@ What still applies under every permission, `allow` included: the connection's ce
 ([06](06-broker-protocol-and-grants.md)), the token's scopes and connections, the content pipeline and data rules
 ([10](10-content-pipeline.md)), rate limits, the audit log, the protection against steering unless the person turned
 it off ([below](#protection-against-steering)), and rules written in the policy editor.
+
+### How far allow reaches
+
+Three settings beside the four categories say how far their `allow` goes, for the workspace and for one connection. The
+default of each is the strict one. The connection's ceiling, a token's limits and the protection against steering hold as
+before.
+
+**What is guaranteed.** None of the three allows what a category asks for or refuses, nor an action kelso recognises that its
+own setting or a rule asks for or refuses. **What kelso can't tell apart:** an action sent as a raw request or in GraphQL
+that no route and no pattern describes. So with `unknown: allow` every change kelso doesn't recognise asks on a connection
+where a single action or a rule on actions is stricter, unless a rule allows `op.known: false`
+([31](31-rules-and-reach.md#unknown-requests)); full access with nothing stricter never asks.
+A rule that asks or refuses by path, GraphQL root or tool (`match.http`, `match.graphql`, `match.mcp`) holds for that door
+alone: the same action through another door isn't held back by it, and it makes no unknown change ask. To hold an action
+back at every door, give it its own setting or name it with `match.op.id`: it then holds wherever kelso recognises the
+action, and unknown changes ask. An unknown read follows *Read*, also where a single read is refused.
+
+| Setting | Values | Default |
+|---|---|---|
+| `marked` | `own_choice`: an [explicit op](09-connectors.md#operation-definition) needs its own setting or a rule. `follow`: it follows its categories like the others | `own_choice` |
+| `unknown` | what happens to [requests kelso doesn't recognise](31-rules-and-reach.md#unknown-requests): `deny`, `reads`, `reads_ask`, or `allow`, where they follow the categories | `deny` |
+| `tool_definitions` | `pinned`: a service's own tool is known only on the definition the owner pinned. `any`: its pattern makes it known on [whatever definition the server has now](31-rules-and-reach.md#custom-mcp-servers) | `pinned` |
+
+No shortcut sets them. A default is stored as absent, so it is the same version as one that doesn't name it. Setup mode
+can't set `unknown: allow` or `tool_definitions: any`.
 
 ### Advanced settings
 
@@ -234,9 +259,10 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
   the forms start at *As the workspace*, as in the CLI and the API. The settings page and the connection forms name
   the same shortcut values and mean the same four permissions; tests pin both
   (`policy.TestDefaultShortcutIsBalanced`, the admin's `lib/presets.test.ts`).
-- `full-access` reaches what every category's `allow` reaches: explicit ops, unmatched raw requests and tier-2 tools
-  still need their own choice, and it leaves the protection against steering as it is. The one exception is opening a
-  [browser profile](38-browser-sessions.md#settings): it doesn't ask where all four and "Send as you" are allowed.
+- `full-access` reaches what every category's `allow` reaches: explicit ops, unmatched raw requests and tools that
+  aren't pinned still need their own choice or [the settings for them](#how-far-allow-reaches), and it leaves the
+  protection against steering as it is. The one exception is opening a [browser
+  profile](38-browser-sessions.md#settings): it doesn't ask where all four and "Send as you" are allowed.
 - A shortcut may be applied to the workspace or to one service. Applying a looser one is a loosening (a touch whose
   dialog lists what changes, category by category).
 - `full-access` shows its explanation before the touch: "Agents can do anything your connected accounts can,
@@ -362,8 +388,8 @@ proposing grants nothing) sends a list of admin requests as one proposal:
   `change_set.applied` entry. The items applied before a stop stay applied, and the set's page offers to
   undo them as setup mode's **Undo all** does. Undoing the set that wrote the workspace's first policy brings the
   default settings back, as a version of their own; nothing is shown as undone that still holds. An undo writes only
-  over the policy it was checked against, and over what its own renames made of it: a choice somebody makes meanwhile
-  stays, and the undo stops with `change_set_stale`. `kelso admin change-sets confirm` prints the set, then exits 1 with `change_set_failed`, naming the item it stopped at, its
+  over the policy the set itself left, and over what its own renames made of it: a choice somebody makes beside the
+  set, while it is applied or later, stays, and the undo stops with `change_set_stale`. `kelso admin change-sets confirm` prints the set, then exits 1 with `change_set_failed`, naming the item it stopped at, its
   request and the gateway's reason (its problem code as the error's `detail`). A set whose `base` no longer matches
   (someone changed the policy) is refused (`change_set_stale`) and must be proposed again. A set expires after 24
   hours.
@@ -414,8 +440,8 @@ Neither a change set nor setup mode covers:
   any other (the owner grants those on the Devices screen, never in a set the agent wrote): a token minted for
   "another agent" would reach the agent that asked for it, and could outlive the mode;
 - passkeys, approvers and the confirmation method; owner transfer, members and roles; app registration;
-- in setup mode only, trust changes and turning the protection against steering off: they stay in change sets,
-  where the owner sees each one;
+- in setup mode only, trust changes, `unknown: allow`, `tool_definitions: any` and turning the protection against steering
+  off: they stay in change sets, where the owner sees each one;
 - **any approval decision**, the agent's own requests and other members' alike: setup mode is admin changes only, and
   the approval inbox refuses a setup-mode token as it refuses any agent's;
 - confirming or denying a change set, and opening, extending or ending setup mode for another agent.
@@ -491,6 +517,9 @@ permissions:
   outward: ask
   high_risk: ask
   steering: off          # off | ask: protection against steering agents through other people's text
+  marked: own_choice     # own_choice | follow: actions a connector marks (explicit ops)
+  unknown: deny          # deny | reads | reads_ask | allow: requests kelso doesn't recognise
+  tool_definitions: pinned  # pinned | any: the definitions a service's own tools run on
   high_risk_touch: each  # each | group: whether risky requests may be approved in a group
   confirm_by:            # who may decide under ask; default person
     write: [person, reviewer]
@@ -519,7 +548,7 @@ permissions:
   code. The floor's one relaxation, `top` tokens calling a floor op as `allow` per connection and op, carries over as
   a per-action override that applies only to `top` callers, so it keeps working under `high_risk: ask`.
 - `approvers.batch` goes away from rules: groups replace it ([Approving in bulk](#approving-in-bulk)).
-- Moving any value toward `allow`, or `steering` to `off`, is a widening: the new version needs a fresh touch and is a
+- Moving any value toward `allow`, `steering` to `off`, `marked` to `follow` or `tool_definitions` to `any` is a widening: the new version needs a fresh touch and is a
   kelso change.
 
 ### No migration

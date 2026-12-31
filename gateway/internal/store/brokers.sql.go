@@ -784,6 +784,74 @@ func (q *Queries) BrokerMove(ctx context.Context, groupID string, workspaceID st
 	return err
 }
 
+const brokerRejoin = `-- name: BrokerRejoin :many
+UPDATE brokers SET join_token_id = $1, join_gid = $2, sas = $3
+WHERE workspace_id = $4 AND id = $5 AND status = 'active'
+RETURNING workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, assurance, version, sas, host_claims, store_mode, state_digest, manifests, join_token_id, approved_by, approved_at, cert_not_after, last_seen, created_at, join_gid, disconnected_at, registered_from, name, runs
+`
+
+type BrokerRejoinParams struct {
+	JoinTokenID string
+	JoinGid     []byte
+	Sas         string
+	WorkspaceID string
+	ID          string
+}
+
+// An active broker joined again with a new token: its short authentication string depends on the token and on the gateway's
+// identity. It stays in its group (zero rows: it isn't active any more).
+func (q *Queries) BrokerRejoin(ctx context.Context, arg BrokerRejoinParams) ([]Broker, error) {
+	rows, err := q.db.Query(ctx, brokerRejoin,
+		arg.JoinTokenID,
+		arg.JoinGid,
+		arg.Sas,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Broker{}
+	for rows.Next() {
+		var i Broker
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.GroupID,
+			&i.IdentityPub,
+			&i.SealingPub,
+			&i.SealingPubSig,
+			&i.Status,
+			&i.Assurance,
+			&i.Version,
+			&i.Sas,
+			&i.HostClaims,
+			&i.StoreMode,
+			&i.StateDigest,
+			&i.Manifests,
+			&i.JoinTokenID,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.CertNotAfter,
+			&i.LastSeen,
+			&i.CreatedAt,
+			&i.JoinGid,
+			&i.DisconnectedAt,
+			&i.RegisteredFrom,
+			&i.Name,
+			&i.Runs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const brokerRename = `-- name: BrokerRename :exec
 UPDATE brokers SET name = $1 WHERE workspace_id = $2 AND id = $3
 `
@@ -1065,6 +1133,31 @@ func (q *Queries) KeysetLatest(ctx context.Context, workspaceID string) ([]Broke
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const keysetsAfter = `-- name: KeysetsAfter :many
+SELECT document FROM broker_keysets WHERE workspace_id = $1 AND seq > $2 ORDER BY seq LIMIT 64
+`
+
+// The keysets a broker that has seq missed, in the order it can accept them. One request brings a part of a very long chain.
+func (q *Queries) KeysetsAfter(ctx context.Context, workspaceID string, seq int64) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, keysetsAfter, workspaceID, seq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var document []byte
+		if err := rows.Scan(&document); err != nil {
+			return nil, err
+		}
+		items = append(items, document)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

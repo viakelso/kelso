@@ -41,9 +41,10 @@ type RawClassifier interface {
 		owner []manifest.Pattern) (reach.Call, core.RawRequest, error)
 }
 
-// PatternSource returns the owner's request patterns for a connection: *policy.Engine implements it.
+// PatternSource returns the owner's request patterns for a connection; latest reads them from the database, never from a
+// cache. *policy.Engine implements it.
 type PatternSource interface {
-	Patterns(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef) ([]manifest.Pattern, error)
+	Patterns(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef, latest bool) ([]manifest.Pattern, error)
 }
 
 // RawCallRequest is one raw request as the API received it.
@@ -95,7 +96,7 @@ func (r *run) raw1to6(ctx context.Context, req RawCallRequest) (*CallResponse, e
 	}
 	r.desc.Tier = req.Tier // a refusal's entry names the tier from here on
 	if !r.pr.HasScope(scope) {
-		return nil, kelso.New(problem.InsufficientScope, scope)
+		return nil, core.MissingScope(r.pr, scope)
 	}
 	r.enter(StepResolve)
 	if p.cfg.RawConnections == nil || p.cfg.RawClassifier == nil {
@@ -153,7 +154,7 @@ func (r *run) describeRaw(ctx context.Context, tier core.Tier, in reach.Input) e
 		// Without an active policy there are no patterns, and the decision denies anyway. Any other failure refuses
 		// the request: classified without the owner's patterns, a GET a write pattern names would be a read.
 		var err error
-		owner, err = p.cfg.Patterns.Patterns(ctx, r.pr.Workspace, r.def.Connection)
+		owner, err = p.cfg.Patterns.Patterns(ctx, r.pr.Workspace, r.def.Connection, false)
 		if err != nil && kelso.CodeOf(err) != problem.NotFound {
 			return err
 		}

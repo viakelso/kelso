@@ -291,6 +291,9 @@ type run struct {
 	stages  []core.StageID   // the call's staged files, once Describe resolved them
 	raw     *core.RawRequest // A raw call's request (raw.go)
 	mcp     *core.MCPCall    // 2r: a vendor tool call (mcp.go)
+	// mcpServer is the manifest whose tool patterns classified the call's tool.
+	mcpServer *manifest.Manifest
+	pinned    bool // the tool call is bound to the definition the owner pinned
 	// shape, when set, turns the runtime's output into what is screened, and wrap the screened output into the
 	// caller's: a tool listing screens the definitions alone and adds kelso's hashes and pin states after (mcp.go).
 	shape, wrap func(json.RawMessage) (json.RawMessage, error)
@@ -477,7 +480,7 @@ func (r *run) call1to6(ctx context.Context, req CallRequest) (*CallResponse, err
 		return nil, kelso.New(problem.Unauthenticated, "")
 	}
 	if !r.pr.HasScope(core.ScopeOpsRead) && !r.pr.HasScope(core.ScopeOpsWrite) {
-		return nil, kelso.New(problem.InsufficientScope, core.ScopeOpsRead)
+		return nil, core.MissingScope(r.pr, core.ScopeOpsRead)
 	}
 	// 2. Resolve.
 	r.enter(StepResolve)
@@ -499,7 +502,7 @@ func (r *run) call1to6(ctx context.Context, req CallRequest) (*CallResponse, err
 		scope = core.ScopeOpsRead
 	}
 	if !r.pr.HasScope(scope) {
-		return nil, kelso.New(problem.InsufficientScope, scope)
+		return nil, core.MissingScope(r.pr, scope)
 	}
 	if len(r.input) == 0 {
 		r.input = json.RawMessage("{}")
@@ -885,6 +888,16 @@ func (r *run) judge(ctx context.Context) error {
 	if d.Connection, err = r.p.connectionNow(ctx, d); err != nil {
 		return err
 	}
+	if d.Tier == core.TierMCP {
+		// What counts as a known tool may have changed too, while the call listed the tools. The access is asked again, as
+		// another class may need another scope.
+		if d, err = r.toolNow(ctx, d); err != nil {
+			return err
+		}
+		if d.Principal, err = r.p.cfg.Stands(ctx, d); err != nil {
+			return err
+		}
+	}
 	dec := r.p.cfg.Policy.Decide(ctx, d, core.DecisionContext{Latest: true, KeepTaint: true})
 	switch ask := dec.Outcome == core.OutcomeAsk || dec.Outcome == core.OutcomeAskJudge; {
 	case dec.Outcome == core.OutcomeAllow, ask && r.noWrite: // its plan found nothing to approve
@@ -913,7 +926,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 	res, err := p.cfg.Runtime.Run(r.using(r.judged(ctx)), rr)
 	res.File = auditedFile(res.File, "") // until the screening says what is delivered
 	if err != nil {
-		return CallResponse{}, r.refuseAfterSend(ctx, err, res)
+		return CallResponse{}, r.refuseAfterSend(ctx, r.toolChanged(err), res)
 	}
 	r.enter(StepShape)
 	out := res.Output

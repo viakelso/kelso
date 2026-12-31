@@ -810,6 +810,57 @@ func TestBackgroundReadsLeaveTheOnlySlotToPolls(t *testing.T) {
 	}
 }
 
+// On a connection with one request at a time, the refused polls of many watches don't add up: a long read beside them and
+// some calls runs in the time that nobody uses, and the polls come as often as they do without it.
+func TestBackgroundReadsRunBesideManyWatches(t *testing.T) {
+	const minutes = 20
+	run := func(t *testing.T, reader bool) (reads, polls int, longest time.Duration) {
+		h := newHarness(t, withLimiter, func(h *harness) { h.slots = 1 })
+		for i := range 20 {
+			rec := h.messageSource(h.conA, fmt.Sprintf("c%d", i))
+			rec.Cadence, rec.CapS = brokerlocal.Cadence{MinS: 30, MaxS: 300}, 300
+			expectApplied(t, h.source(rec))
+		}
+		rate := brokerlocal.Rate{RPS: 10, Burst: 20, Concurrency: 1} // conA's ceiling
+		var release func()
+		calling, last := "", h.clk.Now()
+		for s := range minutes * 60 {
+			h.advance(time.Second, time.Second)
+			if release != nil { // every request takes a second
+				release()
+				release = nil
+			}
+			if s%5 == 0 {
+				calling = fmt.Sprint("call", s)
+			}
+			if calling != "" {
+				if rel, _, err := h.lim.AcquireWithin(h.conA, rate, calling, 0); err == nil {
+					release, calling = rel, ""
+				}
+			}
+			if !reader {
+				continue
+			}
+			if rel, _, err := h.lim.AcquireBackground(h.conA, rate); err == nil {
+				release = rel
+				reads++
+				last = h.clk.Now()
+			}
+			longest = max(longest, h.clk.Now().Sub(last))
+		}
+		return reads, len(h.svc.requests()), longest
+	}
+	reads, polls, longest := run(t, true)
+	_, alone, _ := run(t, false)
+	t.Logf("%d reads, the longest wait %v; %d polls, %d without the reader", reads, longest, polls, alone)
+	if reads < minutes*60/4 || longest > 2*time.Minute {
+		t.Errorf("%d reads in %d s with calls in a fifth of them, the longest wait %v", reads, minutes*60, longest)
+	}
+	if polls < alone*3/4 {
+		t.Errorf("%d polls beside the reader, %d without it", polls, alone)
+	}
+}
+
 // TestPollsAndCallsShareTheRateGroup: op calls and polls of a connection draw from one budget per rate group
 // (23 Cadence, budgets and backoff). Calls come first: polls never take the share kept for calls, so calls at the
 // rest of the group's rate are never refused while polls run; under heavy calls, calls and polls together stay

@@ -637,7 +637,7 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		if !leaf.Refreshable {
 			return oauthErr("invalid_grant", "")
 		}
-		if cid := deref(leaf.ClientID); cid != "" && req.ClientID != cid {
+		if otherClient(leaf, req.ClientID) {
 			return oauthErr("invalid_client", "client mismatch")
 		}
 		if req.ClientID != "" {
@@ -661,6 +661,9 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 			rotate = s.grace.begin(wsp, id, now, s.cfg.RefreshGrace)
 		}
 		scopes := asked
+		if err := withinCeiling(st, scopes); err != nil {
+			return err
+		}
 		if scopes == nil {
 			scopes = l.scopes
 		} else if !subsetScopes(scopes, l.scopes) {

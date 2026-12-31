@@ -123,14 +123,56 @@ test("a read-only connection says writes are blocked and how to widen; a refused
   const glance = page.getByTestId("at-a-glance");
   await expect(glance.getByTestId("connection-state")).toHaveText("No credential");
   await expect(glance.getByRole("link", { name: "Set up the credential" })).toHaveAttribute("href", "#credential");
-  // The broker made it read only: say so, with the command that widens it, and no "Runs" beside writes it blocks.
+  // The broker made it read only: say so, and no "Runs" beside writes it blocks. The command that widens it comes once there is
+  // an account: run before, the broker would refuse the sign-in on this page.
   await expect(glance.getByTestId("glance-access")).toContainText("Read only");
-  await expect(glance.getByTestId("glance-widen")).toContainText("kelso-broker ceiling apply");
+  await expect(glance.getByTestId("glance-not-open")).toHaveText(
+    "Closed for this connection: changes, file uploads, requests kelso doesn't recognise, the service's own tools.",
+  );
+  await expect(glance.getByTestId("glance-widen-later")).toHaveText("Connect the account first; then this page shows how to open it for changes.");
+  await expect(page.getByTestId("ceiling-widen-later")).toBeVisible();
+  await expect(page.getByText(/kelso-broker ceiling apply/)).toHaveCount(0);
   const may = page.getByTestId("agents-may-do");
   await expect(may.getByTestId("may-write").getByTestId("blocked-by-ceiling")).toBeVisible();
   await expect(may.getByTestId("may-write")).not.toContainText("Runs");
   await expect(may.getByTestId("may-write")).toContainText("None while the connection is read only");
   await axe(page, "a fresh read-only connection");
+  const fresh = page.url().match(/con_\w+/)![0];
+  await page.evaluate(async (id) => {
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", account_id: "7", account_label: "octocat" }) });
+  }, fresh);
+  await go(page, "/connections");
+  await go(page, `/connections/${fresh}`);
+  const widen = glance.getByTestId("glance-widen");
+  await expect(widen).toContainText("To open them, run this on the computer where kelso's broker runs:");
+  await expect(widen.locator("[data-command]")).toHaveText(`kelso-broker ceiling apply --connection ${fresh} --allow-changes`);
+  const copy = (await widen.getByRole("button", { name: "Copy" }).boundingBox())!;
+  expect(copy.width, "Copy stays on one line on a phone").toBeGreaterThan(copy.height);
+  await expect(widen).toContainText("so that somebody who breaks into the gateway can't open it");
+  await expect(page.getByTestId("ceiling-widen")).toContainText("This opens changes, file uploads, requests kelso doesn't recognise and the service's own tools.");
+  await widen.getByText("More about this command").click();
+  await expect(widen.getByText("docker compose exec broker /usr/local/bin/kelso")).toBeVisible();
+  await axe(page, "how to open a connection");
+  // Settings that allow no changes need nothing opened.
+  await page.route("**/v1/admin/permissions*", async (r) => {
+    const res = await r.fetch();
+    const view = (await res.json()) as { services: { permissions: Record<string, string> }[] };
+    for (const s of view.services) Object.assign(s.permissions, { write: "deny", outward: "deny", high_risk: "deny" });
+    await r.fulfill({ response: res, json: view });
+  });
+  await go(page, "/connections");
+  await go(page, `/connections/${fresh}`);
+  await expect(glance.getByTestId("glance-not-open")).toHaveText("The permissions allow no changes, so nothing needs opening.");
+  await expect(widen).toHaveCount(0);
+  await page.unroute("**/v1/admin/permissions*");
+  // Once it is open, nothing on the page speaks of opening.
+  await page.evaluate(async (id) => {
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", opened: true }) });
+  }, fresh);
+  await go(page, "/connections");
+  await go(page, `/connections/${fresh}`);
+  await expect(glance.getByTestId("glance-access")).toContainText("Read and write");
+  await expect(page.getByText(/ceiling apply|how to open it/)).toHaveCount(0);
 
   // The service refuses the stored credential: the state says reconnect, and the credential form is open.
   await go(page, `/connections/${github}`);
@@ -344,6 +386,10 @@ test("OAuth start names the service host before leaving", async ({ signedIn: pag
   await page.getByRole("button", { name: "Sign in again" }).click();
   await confirmStepUp(page, "Connect an account with OAuth");
   await expect(page.getByRole("button", { name: "Continue to github.example" })).toBeVisible();
+  // What the sign-in asks for, whatever the connection's ceiling, and that kelso goes on limiting the connection.
+  await expect(page.getByTestId("sign-in-asks")).toHaveText(
+    "It asks for: repo, read:org. Whatever it grants, kelso still limits this connection to its ceiling and your permission settings.",
+  );
 });
 
 /** step opens the setup wizard's step n (an accordion: opening one closes the others). */
@@ -609,6 +655,65 @@ test("a service with several kinds of sign-in: the wizard asks which, and the si
   expect(log.find((e) => e.path.endsWith("/oauth") && e.method === "POST")?.requestBody).toContain('"variant":"oauth_user_read"');
 });
 
+test("signing in again keeps the kind the connection has, and another kind is a choice the page names", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/connections");
+  await page.evaluate(async (id) => {
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", connector: "linear", access: "read", app_client_id: "lin.mock", credentials: [{ slot: "default", kind: "oauth2", variant: "oauth_app_read" }] }) });
+  }, github);
+  await go(page, `/connections/${github}`);
+  await page.getByRole("button", { name: "Replace credential" }).click();
+  const readOnly = page.getByRole("radio", { name: /read only/ });
+  await expect(readOnly).toBeChecked();
+  await expect(page.getByTestId("oauth-wizard").locator("label", { has: readOnly })).toContainText("In use now");
+  await step(page, 3);
+  await page.getByRole("button", { name: "Sign in again" }).click();
+  await confirmStepUp(page, "Connect an account with OAuth");
+  const asks = page.getByTestId("sign-in-asks");
+  await expect(asks).toContainText("read only, the one this connection has now.");
+  await expect(asks).not.toContainText("more than was granted");
+  await expect(asks).toContainText("kelso lets this connection only read, until its broker's operator allows more.");
+
+  await page.getByRole("radio", { name: "Sign in with your own Linear OAuth application", exact: true }).check({ force: true });
+  await step(page, 3);
+  await page.getByRole("button", { name: "Sign in again" }).click();
+  await confirmStepUp(page, "Connect an account with OAuth");
+  await expect(asks).toContainText("this changes the kind; until now it is");
+  await expect(asks).toContainText("That is more than was granted last time.");
+  const { log } = await mockLog();
+  const asked = log.filter((e) => e.path.endsWith("/oauth") && e.method === "POST").map((e) => (JSON.parse(e.requestBody ?? "{}") as { variant?: string }).variant);
+  expect(asked).toEqual(["oauth_app_read", "oauth_app"]);
+});
+
+test("when the kind of the present sign-in isn't known, signing in again waits for a choice", async ({ signedIn: page, mockLog }) => {
+  const inbox = "con_gmailgmailgmailgmailgmail";
+  await go(page, "/connections");
+  await page.evaluate(async (id) => {
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", status: "active", account_id: "1", account_label: "alex", app_client_id: "goog.mock", credentials: [{ slot: "default", kind: "oauth2" }] }) });
+  }, inbox);
+  await go(page, `/connections/${inbox}`);
+  const card = page.getByTestId("connection-refresh");
+  await card.getByRole("button", { name: "Update with passkey" }).click();
+  await confirmStepUp(page, "Update a connection to its connector's defaults");
+  await card.getByRole("button", { name: "Sign in again" }).click();
+  await expect(page.getByTestId("kind-unknown")).toContainText("Choose the one to sign in with");
+  const wizard = page.getByTestId("oauth-wizard");
+  for (const r of await wizard.getByRole("radio").all()) await expect(r).not.toBeChecked();
+  await step(page, 3);
+  const start = page.getByTestId("wizard-test").getByRole("button", { name: /^(Sign in again|Test the sign-in)$/ });
+  await expect(start).toBeDisabled();
+  await axe(page, "setup wizard, unknown kind");
+  // Hide ends the choice, and the button that opened the card opens it again.
+  await page.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(wizard).toHaveCount(0);
+  await card.getByRole("button", { name: "Sign in again" }).click();
+  await step(page, 3);
+  await expect(start).toBeDisabled();
+  await wizard.getByRole("radio").nth(1).check({ force: true });
+  await expect(start).toBeEnabled();
+  const { log } = await mockLog();
+  expect(log.filter((e) => e.path.endsWith("/oauth") && e.method === "POST")).toEqual([]);
+});
+
 test("rename a connection with a passkey; the old label stays reserved", async ({ signedIn: page, mockLog }) => {
   await go(page, "/connections/work-github");
   const field = page.getByLabel("Label", { exact: true });
@@ -638,7 +743,7 @@ test("rename a connection with a passkey; the old label stays reserved", async (
 test("narrow the ceiling; widening is only a command", async ({ signedIn: page, mockLog }) => {
   await go(page, `/connections/${github}`);
   await page.getByRole("button", { name: "Replace credential" }).click();
-  await expect(page.getByText(`kelso-broker ceiling apply --connection ${github}`)).toBeVisible();
+  await expect(page.getByText(`kelso-broker ceiling apply --connection ${github} --allow-changes`)).toBeVisible();
   await page.getByRole("checkbox", { name: "github.pull.*" }).uncheck();
   await page.getByLabel("burst").fill("5");
   await page.getByRole("button", { name: "Narrow ceiling" }).click();
@@ -745,7 +850,8 @@ test("adopt a connection created at the broker", async ({ signedIn: page, mockLo
   // It starts as the workspace, and says the broker keeps it read only until widened there.
   await expect(page.getByLabel("Permission shortcut")).toHaveValue("");
   await expect(page.getByTestId("adopt-access")).toContainText("Read only");
-  await expect(page.getByTestId("adopt-widen")).toHaveText("kelso-broker ceiling apply --connection con_slackslackslackslackslack");
+  await expect(page.getByTestId("adopt-widen-later")).toHaveText("Connect the account first; then this page shows how to open it for changes.");
+  await expect(page.getByTestId("adopt-widen")).toHaveCount(0);
   await axe(page, "adopt");
   // Shared or personal, the choice the passkey confirms, is in the dialog and in what the passkey signs.
   await expect(page.getByLabel("Shared or personal")).toHaveValue("shared");
@@ -903,6 +1009,7 @@ test("MCP server sign-in: the card begins the sign-in for the server's own slot"
   await card.getByRole("button", { name: "Sign in to the MCP server" }).click();
   await confirmStepUp(page, "Sign in to the service's MCP server");
   await expect(card.getByRole("button", { name: "Continue to mcp.example" })).toBeVisible();
+  await expect(card.getByTestId("sign-in-asks")).toContainText("It names no permissions: the service decides what it grants.");
   await expect(page.locator("#credential").getByRole("button", { name: "Continue to mcp.example" })).toHaveCount(0);
   await axe(page, "connection page with an MCP sign-in");
 });

@@ -260,6 +260,9 @@ func (cl *Client) Run(ctx context.Context) error {
 	for {
 		start := time.Now()
 		welcomed, err := cl.session(ctx)
+		if Revoked(err) {
+			err = ErrRevoked
+		}
 		cl.setConnected(false)
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -320,10 +323,10 @@ func (cl *Client) session(ctx context.Context) (bool, error) {
 		}
 	}
 	if err := cl.c.Certificates.Renew(ctx, cl.c.Gateway); err != nil {
+		if cl.c.Certificates.Expired() {
+			return false, fmt.Errorf("%w: %w", ErrCertificateExpired, err)
+		}
 		cl.c.Log.Warn("tunnel: certificate renewal failed", "err", err)
-	}
-	if cl.c.Certificates.Expired() {
-		return false, ErrCertificateExpired
 	}
 	sctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)

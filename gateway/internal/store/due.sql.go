@@ -51,8 +51,9 @@ SELECT t.name::text AS name, t.at::timestamptz AS at FROM (
     WHERE 'file_stages.expires_at' = ANY ($1::text[]) AND x.workspace_id = $2
   UNION ALL
   -- Of the family alone, and of the access with all that was exchanged from it.
-  SELECT 'token_families.end' AS name, min(e.at) AS at FROM token_families x,
-      LATERAL (VALUES (kelso_family_end(x)), (kelso_family_end(x, true))) AS e(at)
+  SELECT 'token_families.end' AS name, min(e.at) AS at FROM token_families x
+    JOIN workspaces w ON w.workspace_id = x.workspace_id,
+      LATERAL (VALUES (kelso_family_end(x, w)), (kelso_family_end(x, w, true))) AS e(at)
     WHERE 'token_families.end' = ANY ($1::text[]) AND x.workspace_id = $2
       AND x.revoked_at IS NULL AND e.at > $3::timestamptz AND e.at < 'infinity'
   UNION ALL
