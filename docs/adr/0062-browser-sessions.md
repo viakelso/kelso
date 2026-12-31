@@ -34,10 +34,12 @@ keeping an image current is a product in itself, and others offer it: as a cloud
 6. **An agent connects directly where the provider's address is good for one session only,** and through a relay of kelso
    everywhere else. The direct address passes through the gateway, which is a stated exception to what a gateway may see.
 7. **A session has ended when the provider says so,** and no other session gets the profile before that and before the profile is
-   saved. A lease that has run out only starts the ending. **A start without a clear answer is never sent again** unless the
-   provider itself prevents a second one.
+   saved. A lease that has run out only starts the ending. **A start is sent once and never again,** at every provider.
+   **One exception to one browser at a time:** after a start without a clear answer the profile is free again by itself when
+   the start's time limit and one hour have passed. Whoever prefers can have it wait for a person.
 8. **The gateway ends sessions on the authority of the session's own record,** with an ordinary grant for one fixed request.
-   This authority covers ending and looking whether it has ended, nothing else.
+   This authority covers ending and reading the status, nothing else. **Searching for forgotten browsers has its own, narrower
+   one:** it only reads, and finds only the namespace of its own workspace, which is computed and so survives a restore.
 9. **What a provider can't enforce isn't offered.**
 10. **Limits that protect only the owner have a switch.** Those that protect others or the system don't.
 11. **A clean profile is the default after an expired sign-in,** the same one a choice. A person signs in by default, an agent
@@ -51,8 +53,9 @@ keeping an image current is a product in itself, and others offer it: as a cloud
 - A provider sees every page, cookie and password in its browsers. Choosing one means trusting it.
 - With the direct way kelso can't cut a connection itself. An agent whose access has ended keeps the browser until the provider
   has ended it, and a person has it alone only after the agent's session has ended.
-- A profile can stay blocked for as long as a provider doesn't answer. A person can free it on their own word. After a start that
-  stayed unknown it is freed after a long wait, which rests on an assumption about the provider.
+- A profile can stay blocked for as long as a provider doesn't answer. A person can free it on their own word. After a start without
+  a clear answer it is freed by itself after a while. If that start is still carried out later, two browsers run in one profile
+  until the late one is found and ended, and the one that saves last can replace newer sign-ins. Nobody can bring those back.
 - The first version serves one workspace of a gateway and profiles that were signed in at the provider.
 - Without an absolute time limit at the provider, a browser runs on when kelso is down.
 - A compromised gateway can open profiles within the broker's ceiling and can use the addresses that pass through it.
@@ -70,6 +73,11 @@ keeping an image current is a product in itself, and others offer it: as a cloud
   cloud providers don't need it to be useful. Rejected as a condition for starting.
 - **Only the direct way.** Leaves out browser servers without a sign-in for each session, so nearly all software for own
   machines. Rejected.
+- **Keeping a profile blocked after every unclear start until a person comes.** It has no exception. But an agent that works alone
+  would be locked out for one lost answer, and a start that is carried out hours later is much rarer than one that never arrived.
+  Rejected as the default, kept as a choice.
+- **Sending a start again where names are unique among running sessions.** The name is free again after the first session has
+  ended, so a delayed second request can start another browser. Rejected.
 - **A new kind of grant for ending.** The existing one is already bound to one exact request. A new one would need every
   broker to be updated and would protect no better against a compromised gateway, which signs both. Rejected.
 - **The approval or token of the opener as the authority to end.** Both can be gone exactly when a session has to end.

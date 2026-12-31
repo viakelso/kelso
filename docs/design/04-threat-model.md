@@ -363,6 +363,9 @@ decides who opens it, for how long, and ends it. A page can steer the agent, and
 - **Ending access** stops kelso from handing out anything more and asks the provider to end the session. An agent that is
   connected directly keeps the browser until the provider has done so. If kelso or the provider is down, only the
   provider's own time limit ends it, where there is one.
+- **A start whose answer was lost** can be carried out after its profile was given to somebody else. Then two browsers run in one
+  profile until the late one is found and ended, and newer sign-ins can be replaced
+  ([38](38-browser-sessions.md#when-an-unclear-start-frees-the-profile)).
 
 [38](38-browser-sessions.md#threats) has the full table.
 
