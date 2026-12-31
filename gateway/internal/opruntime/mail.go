@@ -124,7 +124,7 @@ func (c *runCtx) sendMail(p *kit.PreparedMail, id string) (*kit.MailResult, bool
 			c.lastVerb(brokerv1.ExecResult_UNKNOWN_OUTCOME, 0)
 			return nil, false, kelso.Wrap(problem.UnknownOutcome, err, "broker timeout")
 		}
-		c.unexecuted(true, nil, nil, nil)
+		c.unexecuted(true, nil, gid, nil)
 		return nil, true, err
 	}
 	c.addGrant(gid)

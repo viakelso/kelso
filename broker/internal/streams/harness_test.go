@@ -209,7 +209,7 @@ func newHarness(t testing.TB) *harness {
 			var nd net.Dialer
 			return nd.DialContext(ctx, network, env.Addr)
 		}}
-	if h.out, err = outbound.New(outbound.Config{Dialer: d, RootCAs: env.CA.Pool, UserAgent: "kelso-broker/test"}, h.st); err != nil {
+	if h.out, err = outbound.New(outbound.Config{Dialer: d, RootCAs: env.CA.Pool, UserAgent: "kelso-broker/test", Now: env.Clock.Now}, h.st); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(h.out.CloseIdle)

@@ -600,7 +600,7 @@ type runCtx struct {
 	grants     [][]byte
 	openings   []tlog.Opening
 	consumer   string            // for whom the grants were signed
-	way        string            // the way the last of them took (wayOf); "" for mail
+	ways       []grantWay        // the way each grant took, less those that surely sent nothing (unexecuted); none for mail
 	receipts   map[string][]byte // receipt hash by grant id: a request whose answer never came has none
 	status     int
 	httpStatus int                   // the service's last HTTP answer to a request of the op's own (0: none; unconfirmed)
@@ -620,6 +620,12 @@ type runCtx struct {
 	stopped    bool                  // after that, a request of the run's own failed without the service's answer (brokenOff)
 	lost       bool                  // nobody knows what a request of the run's own did: its answer never came (afterLoss)
 	unsigned   bool                  // the live check refused a grant for a request of the run's own (afterLoss)
+}
+
+// grantWay is the way (wayOf) of the grant gid.
+type grantWay struct {
+	gid []byte
+	way string
 }
 
 // requestCap is the most requests this run may send (kit.RequestCap): MaxRequests, or an upload's declared writes
@@ -795,7 +801,7 @@ func (c *runCtx) hold() time.Duration {
 
 // unexecuted closes a grant that sent the service nothing (openGrant): the router refused it before sending (notSent), or
 // the broker refused it with a refusal that sends nothing (sentNothing) and proved it (refusalProof). gid and rh are the
-// grant's id and request hash, which the proof's receipt must name. An approved run's grant also goes back to its statement
+// grant's id and request hash, which the proof's receipt must name (without rh if notSent). The log then names no way for it. An approved run's grant also goes back to its statement
 // (ReturnGrant) if the router refused it or ranNothing says so; any other stays counted there. A failed return leaves the
 // grant counted: the run's next grant then fails closed if the statement is used up.
 func (c *runCtx) unexecuted(notSent bool, r *brokerv1.ExecResult, gid, rh []byte) {
@@ -817,6 +823,9 @@ func (c *runCtx) unexecuted(notSent bool, r *brokerv1.ExecResult, gid, rh []byte
 		}
 	}
 	c.openGrant(-1)
+	c.mu.Lock()
+	c.ways = slices.DeleteFunc(c.ways, func(w grantWay) bool { return bytes.Equal(w.gid, gid) })
+	c.mu.Unlock()
 	if back {
 		ctx, cancel := audit.Outlive(c)
 		defer cancel()
@@ -989,7 +998,7 @@ func (c *runCtx) send(p *kit.Prepared, target string, rh []byte, id string) (res
 			return nil, false, kelso.Wrap(problem.UnknownOutcome, err, "broker timeout")
 		}
 		// The router refused before sending (no broker, in-flight limit): no grant reached a broker.
-		c.unexecuted(true, nil, nil, nil)
+		c.unexecuted(true, nil, gid, nil)
 		return nil, true, err
 	}
 	c.addGrant(gid)
@@ -1028,7 +1037,7 @@ func (c *runCtx) start(gid []byte) error {
 	if err == nil {
 		return nil
 	}
-	c.unexecuted(true, nil, nil, nil)
+	c.unexecuted(true, nil, gid, nil)
 	return c.unrecorded(err)
 }
 
@@ -1099,7 +1108,10 @@ func (c *runCtx) executions() (grants, receipts [][]byte) {
 func (c *runCtx) addOpenings(res *core.RunResult) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	res.Openings, res.Consumer, res.Way = slices.Clone(c.openings), c.consumer, c.way
+	res.Openings, res.Consumer = slices.Clone(c.openings), c.consumer
+	if n := len(c.ways); n > 0 {
+		res.Way = c.ways[n-1].way
+	}
 }
 
 func (c *runCtx) addGrant(gid []byte) {
@@ -1128,7 +1140,7 @@ func refusal(code string) error {
 			"credential wasn't entered for: an admin enters it again (kelso connections credential)"}
 	case grant.RefusalUseNotPermitted:
 		return notPermitted("")
-	case grant.RefusalProviderRule:
+	case grant.RefusalProviderRule: // refusalOf names the rule where the broker does
 		return &kelso.Error{Code: problem.ProviderRule, Refusal: code,
 			Detail: nothingWasSent + "the service's own terms don't let AI agents in this way; this is the service's rule, not a setting of kelso"}
 	case grant.RefusalRateLimited:
@@ -1154,6 +1166,8 @@ func refusalOf(r *brokerv1.ExecResult) error {
 		case grant.RefusalDefinitionChanged: // only an op's tool has a detail; nobody pinned it, so nobody can review it
 			return &kelso.Error{Code: problem.DefinitionChanged, Refusal: r.GetRefusal(), Detail: "the service changed the tool " +
 				"behind this operation, so kelso didn't call it: " + d + "; it works again once the connector is updated"}
+		case grant.RefusalProviderRule:
+			return &kelso.Error{Code: problem.ProviderRule, Refusal: r.GetRefusal(), Detail: nothingWasSent + d}
 		case grant.RefusalCredentialMoved:
 			d += " (an admin: kelso connections credential)"
 			fallthrough
@@ -1233,11 +1247,6 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 	if err := c.rt.name(&g.Act, c.m, d.Principal, d.Workspace, c.broker); err != nil { // after mod, which may replace the action
 		return nil, nil, err
 	}
-	if k := g.Act.K; k == grant.ActionHTTP || k == grant.ActionMCP {
-		c.mu.Lock()
-		c.way = wayOf(k)
-		c.mu.Unlock()
-	}
 	// A broker that lost its session meanwhile gets a grant that names nobody, and earlier receipts still name the consumer.
 	if g.Act.Consumer != "" {
 		c.mu.Lock()
@@ -1255,6 +1264,11 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 		return nil, nil, ke
 	}
 	c.openGrant(1)
+	if k := g.Act.K; k == grant.ActionHTTP || k == grant.ActionMCP {
+		c.mu.Lock()
+		c.ways = append(c.ways, grantWay{gid: gid, way: wayOf(k)})
+		c.mu.Unlock()
+	}
 	return signed, gid, nil
 }
 

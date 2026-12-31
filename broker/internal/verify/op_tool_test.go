@@ -238,7 +238,11 @@ func TestProviderRule(t *testing.T) {
 	sent := w.out.count()
 	for _, op := range []string{"github.issue.get@1", "http.raw"} {
 		for _, use := range []string{grant.UseAgent, ""} {
-			expectStatus(t, api(op, use), brokerv1.ExecResult_REFUSED, grant.RefusalProviderRule)
+			r := api(op, use)
+			expectStatus(t, r, brokerv1.ExecResult_REFUSED, grant.RefusalProviderRule)
+			if d := r.Frame.GetRefusalDetail(); !strings.Contains(d, "Demo's rule (https://demo.example/terms)") {
+				t.Errorf("detail %q", d)
+			}
 		}
 	}
 	if n := w.out.count() - sent; n != 0 {

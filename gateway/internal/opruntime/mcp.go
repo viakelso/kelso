@@ -170,7 +170,7 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte, op, id string) (out []b
 			c.addGrant(gid)
 			return nil, false, kelso.Wrap(problem.UnknownOutcome, err, "broker timeout")
 		}
-		c.unexecuted(true, nil, nil, nil)
+		c.unexecuted(true, nil, gid, nil)
 		return nil, true, err
 	}
 	c.addGrant(gid)

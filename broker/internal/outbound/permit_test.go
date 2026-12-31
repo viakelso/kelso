@@ -159,6 +159,20 @@ func TestEveryRequestAsks(t *testing.T) {
 		if n := len(w.env.Requests(fakes.HostSlack)) - before; n != 0 {
 			t.Errorf("%s: %d requests were sent", what, n)
 		}
+
+		// A rule of the service is asked in the same places. Only a use that somebody stated passes it.
+		c.Manifest.Manifest.ProviderRules = []manifest.ProviderRule{demoRule(time.Now().Add(-time.Minute))}
+		if err := send(c); code(err) != grant.RefusalProviderRule || sent(err) {
+			t.Errorf("%s, against the rule: %v", what, err)
+		}
+		if n := len(w.env.Requests(fakes.HostSlack)) - before; n != 0 {
+			t.Errorf("%s, against the rule: %d requests were sent", what, n)
+		}
+		c.Grant.Act.Use = grant.UseWithoutAgent
+		if err := send(c); code(err) != grant.RefusalUseNotPermitted {
+			t.Errorf("%s, without an agent: %v", what, err)
+		}
+		c.Manifest.Manifest.ProviderRules = nil
 	}
 	c := w.streamCall(con, http.MethodGet, url)
 	c.Grant.Act.Consumer = "app_2"

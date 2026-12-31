@@ -568,10 +568,10 @@ server (called as such, or [by an operation](31-rules-and-reach.md#operations-th
 The rule covers what kelso sends for a caller. What an app does with data it has received, kelso can't follow.
 
 Lint (`provider_rule`): `use` is `agent` and `way` is `tool`, the connector has an MCP server, there is one rule for a use, `from` is a
-time as in RFC 3339, `provider` a short plain name and `url` an https address.
+time as in RFC 3339, `provider` a short plain name and `url` an https address of at most 100 characters.
 
 **Not built yet:** no connector has such a rule. Watches and kept content don't know the use of those who asked for them, so their
-reads count as an agent's and end once a rule holds. `abilities` and the pages don't show beforehand what a rule takes away.
+reads count as an agent's and end once a rule holds; a watch then says `provider_rule`. `abilities` and the pages don't show beforehand what a rule takes away.
 
 ## Catalog conventions
 

@@ -557,7 +557,7 @@ func (h *harness) listen() {
 			var nd net.Dialer
 			return nd.DialContext(ctx, network, addr)
 		}}
-	h.outCfg = outbound.Config{Dialer: d, RootCAs: ca.Pool, UserAgent: "kelso-broker/test"}
+	h.outCfg = outbound.Config{Dialer: d, RootCAs: ca.Pool, UserAgent: "kelso-broker/test", Now: h.clk.Now}
 }
 
 // open opens the store, the state and the receipt log (again, after a restart).

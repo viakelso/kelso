@@ -1507,9 +1507,16 @@ rate tokens instead of refusing it, and a grant it refused without running doesn
 
 Step 8 begins with the rules a service has about AI agents ([09](09-connectors.md#a-providers-rule)). The broker takes them
 from its own manifest and goes by its own clock. A request, a mail verb or a tool call that such a rule keeps off its way is
-refused with `provider_rule`, before anything is sent. The use is the gateway's word, in the grant (`use`): the broker can't know
+refused with `provider_rule`, before anything is sent, and `refusal_detail` names the provider, the date and the place where the rule
+stands. The use is the gateway's word, in the grant (`use`): the broker can't know
 who holds a token. A grant without it counts as an agent's, so a gateway that is older than its broker gets refusals and never
 more than the rule allows.
+
+The broker asks again for every request as it goes out: for one that waited, one sent again after a renewal, and those without a
+grant. A poll and a stream count as an agent's. A stream that is open when a rule begins delivers nothing more and ends at the
+host's next look at its sources, at most 30 seconds later. A call whose first request was answered 401 before the rule began, and
+whose second one the rule stops, ends with that 401. A renewal, an account check and an action on a stored credential, its
+destruction among them, are no calls of an agent: a rule doesn't touch them.
 
 ### The app and the consumer
 

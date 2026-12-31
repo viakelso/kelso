@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"viakelso.com/kelso/pkg/grant"
@@ -26,6 +27,9 @@ type ProviderRule struct {
 	URL      string `json:"url"`      // where the provider says so
 }
 
+// maxRuleURL leaves room for the sentence around it in a refusal (grant.MaxRefusalDetail).
+const maxRuleURL = 100
+
 // Since is the time of From; the zero time, at which the rule already holds, if it can't be read.
 func (r *ProviderRule) Since() time.Time {
 	t, err := time.Parse(time.RFC3339, r.From)
@@ -33,6 +37,17 @@ func (r *ProviderRule) Since() time.Time {
 		return time.Time{}
 	}
 	return t
+}
+
+// Says is the rule in one sentence for people, with whose it is and where it says so. Printable ASCII, so that a broker's refusal
+// can carry it (grant.RefusalDetail).
+func (r *ProviderRule) Says() string {
+	since := r.Since().UTC().Format(time.DateOnly)
+	how := " doesn't let AI agents use its API since " + since + ", only its MCP server"
+	if r.Way != WayTool {
+		how = " doesn't let AI agents in this way since " + since
+	}
+	return r.Provider + how + ". This is " + r.Provider + "'s rule (" + r.URL + "), not a setting of kelso"
 }
 
 // Forbids returns the provider's rule that keeps calls of use off way at now, nil without one. A use that isn't known counts
@@ -90,10 +105,14 @@ func (l *linter) providerRules() {
 		if !shortText(r.Provider) {
 			bad("provider", "the provider's name: 1 to 40 letters, digits, spaces, '.', '-' or '&'")
 		}
-		if u, err := url.Parse(r.URL); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
-			bad("url", "an https address")
+		if u, err := url.Parse(r.URL); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || !printable(r.URL) || len(r.URL) > maxRuleURL {
+			bad("url", "an https address of at most %d plain characters", maxRuleURL)
 		}
 	}
+}
+
+func printable(s string) bool {
+	return !strings.ContainsFunc(s, func(c rune) bool { return c <= ' ' || c > '~' })
 }
 
 // shortText reports whether s can stand in a refusal as a name.

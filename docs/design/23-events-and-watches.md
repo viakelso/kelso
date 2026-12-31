@@ -677,8 +677,9 @@ Streams need an app-level credential at some services. The manifest declares it 
 - **Reasons** a source reports (`SourceStatus.reason`): `retry_after`, `backoff`, `poll_budget`, `poll_budget_shared`,
   `poll_late`, `unauthorized`, `forbidden`, `ceiling_denied`, `stream_url_outside_fence`, `stream_account_in_use`,
   `bot_token_in_use`, `stream_unavailable` (a kind read only by a stream whose stream can't run, for example because
-  its credential slot is empty), `stream_shared` and `stream_down` (below), and `use_not_permitted` (the watch's
-  consumer may not use the connection, [40](40-oauth-app-use.md#where-it-is-decided)).
+  its credential slot is empty), `stream_shared` and `stream_down` (below), `use_not_permitted` (the watch's
+  consumer may not use the connection, [40](40-oauth-app-use.md#where-it-is-decided)) and `provider_rule` (the service lets AI
+  agents in only by its MCP server, [09](09-connectors.md#a-providers-rule)).
 - **Kinds only a stream carries** (cursor `stream`; lint `watch_cursor_stream`). Slack has no listing of what changed:
   `conversations.history` shows an edited message at its old `ts` and leaves a deleted one out. So
   `slack.message.changed`, `slack.message.reacted` and their account-wide forms are never polled, take no poll budget,

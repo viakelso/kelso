@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,6 +64,24 @@ func TestProviderRuleLint(t *testing.T) {
 		edit(&m)
 		if fs := Lint(m); !slices.ContainsFunc(fs, func(f Finding) bool { return f.Path == name && f.Code == "provider_rule" }) {
 			t.Errorf("%s: %v", name, fs)
+		}
+	}
+}
+
+// A broker's refusal carries the rule only if it is short plain text (grant.RefusalDetail), so lint accepts no other.
+func TestProviderRuleFitsARefusal(t *testing.T) {
+	const host = "https://demo.example/"
+	for url, good := range map[string]bool{host + strings.Repeat("a", maxRuleURL-len(host)): true,
+		host + strings.Repeat("a", maxRuleURL-len(host)+1): false, host + "\u00fc": false, host + "?a b": false} {
+		m := withMCP(t)
+		m.ProviderRules = ruled("2027-02-01T00:00:00Z").ProviderRules
+		r := &m.ProviderRules[0]
+		r.Provider, r.URL = strings.Repeat("D", 40), url
+		if fs := Lint(m); (len(fs) == 0) != good {
+			t.Errorf("%s: %v", url, fs)
+		}
+		if good && grant.RefusalDetail(grant.RefusalProviderRule, r.Says()) != r.Says() {
+			t.Errorf("a refusal doesn't carry %q", r.Says())
 		}
 	}
 }

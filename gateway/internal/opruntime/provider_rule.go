@@ -37,11 +37,7 @@ func ruleRefusal(rule *manifest.ProviderRule, p core.Principal) error {
 	if rule == nil {
 		return nil
 	}
-	how := " doesn't let AI agents use its API since " + rule.Since().UTC().Format(time.DateOnly) + ", only its MCP server, which has nothing for this call. "
-	if rule.Way != manifest.WayTool {
-		how = " doesn't let AI agents in this way since " + rule.Since().UTC().Format(time.DateOnly) + ". "
-	}
-	d := nothingWasSent + rule.Provider + how + "This is " + rule.Provider + "'s rule (" + rule.URL + "), not a setting of kelso"
+	d := nothingWasSent + rule.Says()
 	if !hasAgent(p) {
 		d += "; if no AI agent or model is behind this program, its person or an admin can state that in kelso"
 	}

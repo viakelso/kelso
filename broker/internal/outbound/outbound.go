@@ -69,6 +69,8 @@ type Config struct {
 	// Log receives warnings that carry no secret (a connection with more secret values than leakscan.MaxSecrets).
 	// Default slog.Default().
 	Log *slog.Logger
+	// Now is the clock that a rule of the service begins by (state.ProviderRule); default time.Now.
+	Now func() time.Time
 }
 
 func (c Config) userAgent() string {
@@ -125,6 +127,9 @@ func New(c Config, st *store.Store) (*Outbound, error) {
 	if c.Dialer == nil || st == nil {
 		return nil, errors.New("outbound: dialer and store are required")
 	}
+	if c.Now == nil {
+		c.Now = time.Now
+	}
 	o := &Outbound{c: c, st: st, transport: transport(c), streams: newStreamTransports(c)}
 	st.OnGone(o.Forget)
 	return o, nil
@@ -141,12 +146,25 @@ func (o *Outbound) SetPermits(p Permits) { o.permits.Store(&p) }
 // permitSlot refuses a request that carries no credential, as a file host's own link does, if its slot's credential may not be
 // used for it: another request that carried it made the link.
 func (o *Outbound) permitSlot(ctx context.Context, c verify.Call) error {
+	if err := o.providerRule(c); err != nil {
+		return err
+	}
 	whom, scopes := c.Asks()
 	p := o.permits.Load()
 	if p == nil {
 		return verify.NotPermitted(errNoPermits)
 	}
 	if err := (*p).PermitSlot(ctx, c.Record.ID, c.Slot, whom, scopes); err != nil {
+		return verify.NotPermitted(err)
+	}
+	return nil
+}
+
+// providerRule refuses a request that a rule of the service keeps off its way (09 A provider's rule). The executor asks before it
+// takes a call on; here every request asks as it goes out, so also a poll, a stream, a call that waited and one that is sent
+// again. A request whose use nobody stated is an agent's.
+func (o *Outbound) providerRule(c verify.Call) error {
+	if err := state.ProviderRule(c.Manifest.Manifest, c.Grant.Act.Use, c.Way(), o.c.Now()); err != nil {
 		return verify.NotPermitted(err)
 	}
 	return nil
@@ -188,6 +206,9 @@ func credentialFailure(err error) error {
 
 // credential returns the slot's credential for a call that was checked against rec, renewed first where needed.
 func (o *Outbound) credential(ctx context.Context, c verify.Call) (store.Credential, error) {
+	if err := o.providerRule(c); err != nil { // before a renewal that would be for nothing
+		return store.Credential{}, err
+	}
 	rec, slot := c.Record, c.Slot
 	var cred store.Credential
 	var err error
@@ -221,6 +242,9 @@ func (o *Outbound) usable(c verify.Call, cred store.Credential) error {
 }
 
 func (o *Outbound) permit(c verify.Call, cred store.Credential) error {
+	if err := o.providerRule(c); err != nil {
+		return err
+	}
 	p := o.permits.Load()
 	if p == nil {
 		return verify.NotPermitted(errNoPermits)

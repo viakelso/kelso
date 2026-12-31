@@ -15,6 +15,7 @@ import (
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // stuckKeys is a key backend that can't destroy a key at the moment.
@@ -286,5 +287,25 @@ func TestDestroyIsRefusedInAnOrdinaryWorkspace(t *testing.T) {
 	}
 	if n == 0 || h.generation(h.con) != n {
 		t.Error("the credential went")
+	}
+}
+
+// A rule of the service about AI agents is about requests to it. A stored credential can be destroyed all the same, also by an
+// order that says nothing of its use.
+func TestDestroyUnderAProvidersRule(t *testing.T) {
+	h, _ := newPoolHarness(t)
+	m, ok := h.state.Manifests().Get("github", 1)
+	if !ok {
+		t.Fatal("no manifest")
+	}
+	m.Manifest.ProviderRules = []manifest.ProviderRule{{Use: grant.UseAgent, Way: manifest.WayTool, From: "2020-01-01T00:00:00Z",
+		Provider: "Demo", URL: "https://demo.example/terms"}}
+	expectStatus(t, h.execHTTP(h.sign(h.gk, h.baseGrant(h.con, "github.issue.get@1", issueGet())), issueGet()),
+		brokerv1.ExecResult_REFUSED, grant.RefusalProviderRule)
+	if r := h.destroy(h.generation(h.con)); r.GetStatus() != brokerv1.ExecResult_OK {
+		t.Fatalf("%s %s", r.GetStatus(), r.GetRefusal())
+	}
+	if h.generation(h.con) != 0 {
+		t.Error("the credential is still there")
 	}
 }

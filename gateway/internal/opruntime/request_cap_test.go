@@ -38,6 +38,7 @@ type capEnv struct {
 	router *fakes.BrokerRouter
 	conn   string
 	pub    ed25519.PublicKey // the key grants are signed with
+	bpriv  ed25519.PrivateKey
 }
 
 func newCapEnv(t *testing.T, c kit.Connector, m manifest.Manifest, answer func(method, path string) string, clock ...core.Clock) *capEnv {
@@ -49,7 +50,7 @@ func newCapEnv(t *testing.T, c kit.Connector, m manifest.Manifest, answer func(m
 	cs := conns{{Ref: core.ConnectionRef{ID: "con_c", Label: "c", Connector: c.ID, Scope: "shared"},
 		Major: c.Major, Status: catalog.StatusActive, AccountID: "owner@example.com", AccountKind: manifest.ActorBot}}
 	gpub, gpriv, _ := ed25519.GenerateKey(rand.Reader)
-	bpub, _, _ := ed25519.GenerateKey(rand.Reader)
+	bpub, bpriv, _ := ed25519.GenerateKey(rand.Reader)
 	router := &fakes.BrokerRouter{Broker: core.BrokerID(grant.BrokerID(bpub)), Func: func(req core.ExecRequest) (core.ExecResult, error) {
 		h := req.Exec.GetHttp()
 		u, err := url.Parse(h.GetUrl())
@@ -62,7 +63,7 @@ func newCapEnv(t *testing.T, c kit.Connector, m manifest.Manifest, answer func(m
 				Headers: []*brokerv1.Header{{Name: "Content-Type", Value: "application/json"}}}}, Body: []byte(body)}, nil
 	}}
 	cfg := opruntime.Config{Registry: reg, Connections: cs, Router: router,
-		Signer: signer{"key_g", gpriv}, Issuer: "https://gw.test", Cursors: keyOf(make([]byte, 32)),
+		Signer: signer{"key_g", gpriv}, Issuer: "https://gw.test", Cursors: keyOf(make([]byte, 32)), Brokers: brokerKeys{core.BrokerID(grant.BrokerID(bpub)): bpub},
 		Audit: (&auditSink{}).append,
 		Authorize: opruntime.ReadAuthorizerFunc(func(context.Context, core.Principal, core.ConnectionID, string, int,
 			json.RawMessage) error {
@@ -79,7 +80,7 @@ func newCapEnv(t *testing.T, c kit.Connector, m manifest.Manifest, answer func(m
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &capEnv{rt: rt, cat: catalog.New(reg, cs, nil), router: router, conn: "c", pub: gpub}
+	return &capEnv{rt: rt, cat: catalog.New(reg, cs, nil), router: router, conn: "c", pub: gpub, bpriv: bpriv}
 }
 
 func (e *capEnv) run(t *testing.T, opID, input string, outcome core.Outcome) (core.RunResult, error) {

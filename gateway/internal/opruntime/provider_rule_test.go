@@ -159,17 +159,45 @@ func TestProviderRuleBeginsWhileACallWaits(t *testing.T) {
 	}
 }
 
-// A broker whose manifest knows the rule before the gateway's does refuses the call. The caller learns the same code, and that
-// nothing was sent.
+// A broker whose manifest knows the rule before the gateway's does refuses the call. The caller learns whose rule it is and that
+// nothing was sent, also from a broker that doesn't name it, and the log names no way. Only the broker's signature proves that.
 func TestProviderRuleOfTheBroker(t *testing.T) {
-	e := ruleEnv(t, testkit.NewClock(ruleStart.Add(-time.Hour)))
-	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
-		return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_REFUSED,
-			Refusal: grant.RefusalProviderRule}}, nil
-	}
-	_, err := e.run(t, "demo.page.drop", `{"title":"a"}`, core.OutcomeAllow)
-	var ke *kelso.Error
-	if !errors.As(err, &ke) || ke.Code != problem.ProviderRule || !strings.Contains(ke.Detail, "othing was sent") {
-		t.Errorf("%v", err)
+	const rule = "Demo doesn't let AI agents use its API since 2027-02-01, only its MCP server. This is Demo's rule (https://demo.example/terms), not a setting of kelso"
+	for name, c := range map[string]struct {
+		detail, want, way string
+		signed            bool
+	}{
+		"named":     {rule, "Nothing was sent: " + rule, "", true},
+		"not named": {"", "the service's own terms", "", true},
+		"unsigned":  {rule, rule, manifest.WayAPI, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := ruleEnv(t, testkit.NewClock(ruleStart.Add(-time.Hour)))
+			e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+				res := &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_REFUSED,
+					Refusal: grant.RefusalProviderRule, RefusalDetail: c.detail}
+				if c.signed {
+					g, err := grant.Verify(req.Exec.GetGrant(), grant.Keyset{V: 1, Wsp: "wsp_t",
+						Keys: []grant.KeysetKey{{Kid: "key_g", Alg: grant.AlgEd25519, Pub: e.pub}}})
+					if err != nil {
+						return core.ExecResult{}, err
+					}
+					now := uint64(ruleStart.UnixMilli())
+					if res.Receipt, err = grant.SignReceipt(context.Background(), signer{g.Aud, e.bpriv}, grant.Receipt{V: grant.ReceiptV1,
+						Brk: g.Aud, Gid: g.Gid, Call: g.Call, RH: g.Act.RH, Out: "refused", Ref: res.Refusal, RespD: make([]byte, 32), T0: now, T1: now}); err != nil {
+						return core.ExecResult{}, err
+					}
+				}
+				return core.ExecResult{Result: res}, nil
+			}
+			res, err := e.run(t, "demo.page.drop", `{"title":"a"}`, core.OutcomeAllow)
+			var ke *kelso.Error
+			if !errors.As(err, &ke) || ke.Code != problem.ProviderRule || !strings.HasPrefix(ke.Detail, "Nothing was sent: ") || !strings.Contains(ke.Detail, c.want) {
+				t.Errorf("%v", err)
+			}
+			if res.Way != c.way {
+				t.Errorf("way %q", res.Way)
+			}
+		})
 	}
 }

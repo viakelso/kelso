@@ -70,7 +70,8 @@ one day while the log keeps verifying ([why, and what lies where](#deleting-cont
   whose item it renews.
 - **`use`** says for what the call was, as far as kelso knows: `agent` or `without_agent`
   ([05](05-identity-and-tokens.md#the-use-of-a-caller)). **`way`** is how it went to the service: `api`, or `tool` for a tool of
-  the service's MCP server ([09](09-connectors.md#a-providers-rule)). It is absent when nothing was sent.
+  the service's MCP server ([09](09-connectors.md#a-providers-rule)). It is absent when certainly nothing was
+  sent, and for mail.
 - **`access`** is the id of the [access](05-identity-and-tokens.md#the-clock) the caller came with: a sign-in, a connected app or
   an agent's own login. Calls, refusals and approvals name it, so that the log shows what was done with one access, also
   when the same agent had another before. It is absent without one: for a person in the web admin, a request refused before
