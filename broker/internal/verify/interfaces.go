@@ -82,7 +82,10 @@ type OutboundError struct {
 	// Sent reports whether any request byte may have reached the service. A write that was sent and then failed
 	// has an unknown outcome.
 	Sent bool
-	Err  error // the cause; never carries the credential or the request body
+	// Repeated reports whether the service had answered an earlier request of the same call with a 401, which this one
+	// repeats after a renewal. Sent is about this request alone.
+	Repeated bool
+	Err      error // the cause; never carries the credential or the request body
 	// Detail is the refusal_detail of an endpoint_unreachable refusal (the endpoint as the fence names it and how the
 	// connect failed) or a credential_moved one (the servers): built by the broker from its records and its own dial,
 	// never from a server's answer or the credential. Empty otherwise.

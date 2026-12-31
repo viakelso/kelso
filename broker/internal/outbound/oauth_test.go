@@ -599,7 +599,7 @@ func TestARefusedSecondRequestIsNoRefusal(t *testing.T) {
 	m, _ := w.state.Manifests().Get("github", 1)
 	_, err := w.out.Do(w.ctx, callFor(rec, m, issueGet()))
 	var oe *verify.OutboundError
-	if !errors.As(err, &oe) || oe.Code != grant.RefusalUpstreamError || oe.Sent {
+	if !errors.As(err, &oe) || oe.Code != grant.RefusalUpstreamError || oe.Sent || !oe.Repeated {
 		t.Fatalf("%#v", err)
 	}
 	if n := len(w.env.Requests(fakes.HostGitHubAPI)) - before; n != 1 {
