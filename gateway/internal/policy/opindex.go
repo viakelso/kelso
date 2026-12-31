@@ -15,8 +15,9 @@ type OpIndex map[string]map[string]OpCategories
 
 // OpCategories is an op's own categories, and what an override on it sets aside (07 Covered ops, Set by name).
 type OpCategories struct {
-	Own []string
-	// covered is the categories of the ops it covers; coversExplicit that one of those is explicit, so that no
+	Own    []string
+	covers []coveredOp // the ops it covers, for every call or for some
+	// covered is their categories; coversExplicit that one of those is explicit, so that no
 	// category's allow reached it. The store fills both in (withCovered).
 	covered        []string
 	coversExplicit bool
@@ -42,7 +43,8 @@ func (s *Store) withCovered(ix OpIndex) OpIndex {
 	}
 	for _, ops := range ix {
 		for id, c := range ops {
-			for _, op := range o.covers.Covered(id) {
+			c.covers = o.covers.Covered(id)
+			for _, op := range c.covers {
 				c.covered = append(c.covered, op.Categories()...)
 				c.coversExplicit = c.coversExplicit || op.Explicit
 			}
@@ -50,6 +52,18 @@ func (s *Store) withCovered(ix OpIndex) OpIndex {
 		}
 	}
 	return ix
+}
+
+// speaksAsPerson and explicit take a connection the index doesn't know as the stricter case.
+func (ix OpIndex) speaksAsPerson(label string) bool {
+	c, known := ix[label]
+	_, person := c[core.OpsAsPerson]
+	return person || !known
+}
+
+func (ix OpIndex) explicit(label, id string) bool {
+	c, known := ix[label]
+	return !known || slices.Contains(c[core.OpsExplicit].Own, id)
 }
 
 // OpCategoriesFunc returns the OpIndex of a workspace: every connection, whatever its state, with every op of its
@@ -95,6 +109,7 @@ func (ix OpIndex) with(other OpIndex) OpIndex {
 					}
 				}
 				sortCategories(merged.Own)
+				merged.covers = append(slices.Clone(merged.covers), cats.covers...)
 				merged.covered = append(slices.Clone(merged.covered), cats.covered...)
 				merged.coversExplicit = merged.coversExplicit || cats.coversExplicit
 				out[label][id] = merged

@@ -54,6 +54,8 @@ export interface PermConnection {
   label: string;
   connector: string;
   ops: S["ConnectorOp"][];
+  /** Another member's personal connection: loosening the workspace leaves it as it is. */
+  other?: boolean;
 }
 
 /** PermWorld is the active settings: trusted-writes, with one per-action override on GitHub, as version 4. */
@@ -166,7 +168,8 @@ function summary(lang: Lang, s: Settings): string {
 }
 
 /** loosens lists how next is looser than prev, as the gateway's widening check names it. */
-function loosens(prev: Settings, next: Settings, cons: PermConnection[]): string[] {
+function loosens(prev: Settings, next: Settings, all: PermConnection[]): string[] {
+  const cons = all.filter((c) => !c.other);
   const out: string[] = [];
   for (const c of cats) if (rank[next[c]!] < rank[prev[c]!]) out.push(`permissions.${c} is looser`);
   if (steeringOf(next) === "off" && steeringOf(prev) === "ask") out.push("permissions.steering is off");
@@ -183,6 +186,11 @@ function loosens(prev: Settings, next: Settings, cons: PermConnection[]): string
     }
   }
   return out;
+}
+
+/** keepsOf are the other members' personal connections that next would loosen: they keep their settings. */
+export function keepsOf(prev: Settings, next: Settings, cons: PermConnection[]): string[] {
+  return cons.filter((c) => c.other && loosens(prev, next, [{ ...c, other: false }]).some((r) => r.includes(c.label))).map((c) => c.label);
 }
 
 function actionsOf(s: Settings, con: PermConnection, lang: Lang): S["PermissionAction"][] {
@@ -259,6 +267,7 @@ function previewOf(prev: Settings, s: Settings, cons: PermConnection[], lang: La
     send_as_you: { category: "send_as_you", name: sendAsYouWords[lang][0], description: sendAsYouWords[lang][1], permission: sendAsYouOf(s) },
     widening: reasons.length > 0,
     widening_reasons: reasons,
+    ...(keepsOf(prev, s, cons).length ? { keeps_settings: keepsOf(prev, s, cons) } : {}),
     settings: s,
     categories: cats.map((c) => entry(lang, c, s[c]!)),
     services: cons.map((con) => {
@@ -285,7 +294,7 @@ function previewOf(prev: Settings, s: Settings, cons: PermConnection[], lang: La
 
 /** permissionRoutes registers the settings' routes. cons lists the connections with their ops; rules the active
  * policy's own rules. */
-export function permissionRoutes(pw: PermWorld, sw: StepUpWorld, route: Route, cons: () => PermConnection[], rules: () => S["PermissionRule"][]) {
+export function permissionRoutes(pw: PermWorld, sw: StepUpWorld, route: Route, cons: () => PermConnection[], rules: () => S["PermissionRule"][], keep: (labels: string[]) => void = () => {}) {
   route("GET", "/v1/admin/permissions", {}, () => new Response(JSON.stringify(viewOf(pw, cons(), rules())), { status: 200, headers: { "Content-Type": "application/json", ETag: pw.etag() } }));
   route("POST", "/v1/admin/permissions/preview", {}, (c) => previewOf(pw.settings, written(c.body, cons()), cons(), localeOf(c)));
   route("PUT", "/v1/admin/permissions", {}, async (c) => {
@@ -297,9 +306,11 @@ export function permissionRoutes(pw: PermWorld, sw: StepUpWorld, route: Route, c
     const stepped = await stepUpCheck(sw, c);
     if (reasons.length && !stepped) throw new MockError(401, "step_up_required", reasons.join("; "));
     pw.puts.push({ settings: next, stepUp: stepped });
+    const keeps = keepsOf(pw.settings, next, cons());
+    keep(keeps);
     pw.settings = next;
     pw.version++;
-    const v = { ...viewOf(pw, cons(), rules()), changed: true, widening: reasons.length > 0, ...(reasons.length ? { widening_reasons: reasons } : {}) };
+    const v = { ...viewOf(pw, cons(), rules()), changed: true, widening: reasons.length > 0, ...(reasons.length ? { widening_reasons: reasons } : {}), ...(keeps.length ? { keeps_settings: keeps } : {}) };
     return new Response(JSON.stringify(v), { status: 200, headers: { "Content-Type": "application/json", ETag: pw.etag() } });
   });
 }

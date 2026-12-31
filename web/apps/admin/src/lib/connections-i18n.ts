@@ -25,6 +25,21 @@ const en = {
     warning: (service: string) =>
       `This token belongs to a ${service} administrator: it can read and change everything on the server, beyond what the connection is for. Prefer an account that isn't an admin.`,
   },
+  // What a loosening of the workspace by somebody else left with a personal connection (14 Kept settings).
+  kept: {
+    badge: "keeps its settings",
+    line: "The workspace allows more now; this connection stays as it was.",
+    title: "This connection keeps the settings it had",
+    body: (since: string) => `Somebody else loosened the workspace's settings (${since}). Your personal connection keeps these; what the workspace forbids holds for it too:`,
+    loosenedTitle: "The workspace was loosened",
+    loosened: "Somebody else loosened this for every connection, also for this one. You can set what you want instead in this connection's permissions:",
+    seen: "Got it",
+    others: "It keeps the settings it had when somebody else loosened the workspace. Only its owner can let it follow the workspace again.",
+    follow: "Follow the workspace again",
+    stepUp: (label: string) => `Let ${label} follow the workspace again`,
+    stepUpLabel: "What agents may do",
+    stepUpValue: "what the workspace allows now, instead of the settings it kept",
+  },
   // A shared connection holding a person's token that the workspace doesn't allow (chat actors, person_token_shared).
   personShared: {
     title: "A person's account is shared",

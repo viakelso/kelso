@@ -555,6 +555,9 @@ func (a *Admin) ListConnections(ctx context.Context, req gen.ListConnectionsRequ
 	if err := a.withOwnerNames(ctx, out.Items); err != nil {
 		return nil, err
 	}
+	if err := a.withKeptSettings(ctx, out.Items); err != nil {
+		return nil, err
+	}
 	if err := a.withPersonShared(ctx, rows, out.Items); err != nil {
 		return nil, err
 	}
@@ -599,6 +602,27 @@ func (a *Admin) withOwnerNames(ctx context.Context, items []gen.Connection) erro
 		}
 	}
 	return nil
+}
+
+// withKeptSettings fills since when each personal connection keeps the settings it had (keeps_settings_since).
+func (a *Admin) withKeptSettings(ctx context.Context, items []gen.Connection) error {
+	if !slices.ContainsFunc(items, func(c gen.Connection) bool { return c.Scope == "personal" }) {
+		return nil
+	}
+	return a.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.PersonalPolicyKeptSince(ctx, string(a.cfg.Workspace))
+		if err != nil {
+			return internal(err)
+		}
+		for _, r := range rows {
+			for i := range items {
+				if items[i].Id == r.ConnectionID && items[i].Scope == "personal" {
+					items[i].KeepsSettingsSince = ptr(r.Since.UTC())
+				}
+			}
+		}
+		return nil
+	})
 }
 
 func compare(a, b string) int {
@@ -648,6 +672,9 @@ func (a *Admin) GetConnection(ctx context.Context, req gen.GetConnectionRequestO
 		return nil, err
 	}
 	if err := a.withOwnerNames(ctx, views); err != nil {
+		return nil, err
+	}
+	if err := a.withKeptSettings(ctx, views); err != nil {
 		return nil, err
 	}
 	view = views[0]

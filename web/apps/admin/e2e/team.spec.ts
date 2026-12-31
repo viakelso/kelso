@@ -243,6 +243,73 @@ test("the owner of a personal connection edits its policy; a widening steps up",
   expect(puts.map((x) => (JSON.parse(x.requestBody) as { shortcut: string }).shortcut)).toEqual(["read-only", "trusted-writes"]);
 });
 
+test("a personal connection that keeps its settings says so; its owner follows the workspace again with one touch", async ({ signedIn: page, mockLog }) => {
+  await team(page, { viewer: "member", personal: true, kept: true, loosened: true });
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await go(page, "/connections");
+  await expect(page.getByTestId(`connection-${bobMail}`).getByTestId("keeps-settings-badge")).toContainText("keeps its settings");
+  await go(page, `/connections/${bobMail}`);
+  const notice = page.getByTestId("keeps-settings");
+  await expect(notice).toContainText("Somebody else loosened the workspace's settings");
+  await expect(notice).toContainText("Other changes was Ask first");
+  await expect(notice).toContainText("loosened this for every connection, also for this one");
+  await expect(notice).toContainText("rule ask-mails (ask)");
+  await axe(page, "a connection that keeps its settings");
+  await notice.getByRole("button", { name: "Follow the workspace again" }).click();
+  await confirmStepUp(page, "Let bob-mail follow the workspace again", ["Other changes was Ask first"]);
+  await expect(notice).toHaveCount(0);
+  const { log } = await mockLog();
+  expect(log.filter((x) => x.path === `/v1/connections/${bobMail}/policy/follow`).map((x) => [x.method, x.status])).toEqual([["POST", 200]]);
+});
+
+test("a loosening that a personal connection doesn't keep is named to its owner, who dismisses it without a step-up", async ({ signedIn: page }) => {
+  await team(page, { viewer: "member", personal: true, loosened: true });
+  await page.reload();
+  await go(page, `/connections/${bobMail}/policy`);
+  const notice = page.getByTestId("keeps-settings");
+  await expect(notice).toContainText("rule ask-mails (ask)");
+  await expect(notice.getByRole("button", { name: "Follow the workspace again" })).toHaveCount(0);
+  await notice.getByRole("button", { name: "Got it" }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByTestId("step-up-dialog")).toHaveCount(0);
+});
+
+test("a version that trusts more on another member's personal connection is offered for the shared ones, in one step", async ({ signedIn: page, mockLog }) => {
+  await team(page, { personal: true });
+  await go(page, "/policy");
+  const src = page.getByTestId("policy-source");
+  await expect(src).toHaveValue(/version: 1/);
+  await src.fill((await src.inputValue()) + "trust:\n  connectors: { google: { domains: [corp.example] } }\n");
+  await page.getByRole("button", { name: "Save as a new version" }).click();
+  const no = page.getByTestId("policy-saved").getByTestId("policy-personal-refused");
+  await expect(no).toContainText("personal connection bob-mail: trust.connectors.google.domains");
+  await expect(page.getByTestId("policy-saved").getByRole("button", { name: "Activate with passkey" })).toBeDisabled();
+  await axe(page, "a version refused for a personal connection");
+  await no.getByRole("button", { name: "Activate for the shared connections only" }).click();
+  await confirmStepUp(page, "Activate policy version 5");
+  await expect(page.getByTestId("policy-active")).toContainText("Active: version 5");
+  await expect(src).toHaveValue(/google: \{ shared: \{ domains: \[corp\.example\] \} \}/);
+  const { log } = await mockLog();
+  expect(log.filter((x) => /\/v1\/admin\/policies\/\d+\/activate$/.test(x.path)).map((x) => [x.path, x.status])).toEqual([["/v1/admin/policies/5/activate", 200]]);
+});
+
+test("loosening the workspace names another member's personal connection, which keeps its settings", async ({ signedIn: page }) => {
+  await team(page, { personal: true });
+  await go(page, "/settings/permissions");
+  await page.getByRole("radiogroup", { name: "Outward", exact: true }).getByRole("radio", { name: "Allowed" }).click();
+  const changes = page.getByTestId("what-changes");
+  await expect(changes.getByTestId("keeps-settings")).toContainText("bob-mail");
+  await page.getByTestId("save-bar").getByRole("button", { name: "Save with passkey" }).click();
+  await expect(page.getByTestId("step-up-dialog")).toContainText("bob-mail");
+  await confirmStepUp(page, "Change what agents may do");
+  await expect(page.getByText(/^Saved as policy version/)).toBeVisible();
+  // An admin sees that it keeps its settings, and has no button for it.
+  await go(page, `/connections/${bobMail}`);
+  await expect(page.getByTestId("personal-metadata").getByTestId("keeps-settings")).toContainText("Only its owner");
+  await expect(page.getByRole("button", { name: "Follow the workspace again" })).toHaveCount(0);
+});
+
 test("an admin's view of another member's personal connection is metadata only: no policy edit, no preview", async ({ signedIn: page, mockLog }) => {
   await team(page, { personal: true });
   await go(page, `/connections/${bobMail}/policy`);

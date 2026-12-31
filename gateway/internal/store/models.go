@@ -626,6 +626,7 @@ type ConnectionPolicy struct {
 	Document     json.RawMessage
 	UpdatedBy    string
 	UpdatedAt    time.Time
+	Notice       json.RawMessage
 }
 
 type ContentRelease struct {

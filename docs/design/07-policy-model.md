@@ -186,6 +186,8 @@ on a connection (`tier: [op]`, `op.id: [<op>]`), read-only (deny writes), ask fo
 the calls through one app. A connection entry or rules list that uses YAML anchors, aliases or merge keys (`<<`) is
 refused (`invalid`, "add the rule in the editor"): a rule added there would also land in every connection sharing
 the node, or a merged-in list would be dropped, and the gateway checks after the edit that only the target changed.
+The same request with `kind: trust_shared` adds no rule: it moves what the draft trusts for whole services beyond the
+active version under `trust.connectors.<service>.shared` ([10](10-content-pipeline.md#source-trust)).
 A connection's page lists its connector's explicit ops that no rule names yet, each with an "Add rule" that drafts
 the narrow allow for that op on that connection.
 

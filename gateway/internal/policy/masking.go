@@ -341,6 +341,14 @@ func (t *Trust) normalise() error {
 		if !connectorIDRe.MatchString(id) {
 			return perr(path, "invalid connector id")
 		}
+		if s.Shared != nil {
+			if s.Shared.Shared != nil {
+				return perr(path+".shared.shared", "not nested")
+			}
+			if err := s.Shared.normalise(path + ".shared"); err != nil {
+				return err
+			}
+		}
 		if err := s.normalise(path); err != nil {
 			return err
 		}
@@ -350,6 +358,9 @@ func (t *Trust) normalise() error {
 		path := "trust.connections." + safeKey(label)
 		if !labelRe.MatchString(label) {
 			return perr(path, "invalid connection label")
+		}
+		if s.Shared != nil {
+			return perr(path+".shared", "only under trust.connectors")
 		}
 		if err := s.normalise(path); err != nil {
 			return err

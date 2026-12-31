@@ -1386,7 +1386,7 @@ func cutLast(s string, c byte) (string, string, bool) {
 // DefaultFilterConnection is the content-filter configuration of a connection without configured data rules: the
 // filter's default rules and the mailbox partition from the pinned account. Locks come only from the policy.
 func DefaultFilterConnection(c core.ConnectionRef, account string) screen.Connection {
-	sc := screen.Connection{ID: string(c.ID), Label: c.Label, Connector: c.Connector, Mode: "enforce"}
+	sc := screen.Connection{ID: string(c.ID), Label: c.Label, Connector: c.Connector, Shared: c.Scope == "shared", Mode: "enforce"}
 	if account != "" {
 		sc.Partition = map[string]string{"mailbox": account}
 	}

@@ -356,6 +356,12 @@ type OpRef struct {
 	Candidates []string `json:"candidates,omitempty"`
 }
 
+// Keys beside the op ids (which have a dot) in a connection's op categories (catalog.OpCategories, policy.OpIndex).
+const (
+	OpsExplicit = "explicit"    // lists the explicit ops, which no category's allow reaches
+	OpsAsPerson = "send_as_you" // there when the connection speaks as a person (ConnectionRef.AsPerson)
+)
+
 // Known reports whether an op, a pattern or a pinned document classified the request (31: op.known).
 func (o OpRef) Known() bool { return o.ClassifiedBy != manifest.ByDefault }
 

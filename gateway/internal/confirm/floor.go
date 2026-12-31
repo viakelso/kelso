@@ -54,11 +54,12 @@ const routeAddPasskey = "POST /v1/me/passkeys" //nolint:gosec // G101: a route, 
 // (a first one aside); and what lets changes run elevated, which can activate a widening version without a step-up of
 // its own (confirming or undoing a change set, opening or extending setup mode).
 var floorAlways = map[string]bool{
-	"PUT /v1/admin/settings/confirmations":      true,
-	"POST /v1/admin/identity-providers":         true,
-	"PUT /v1/admin/identity-providers/{idp}":    true,
-	"DELETE /v1/admin/identity-providers/{idp}": true,
-	"PUT /v1/connections/{connection}/policy":   true,
+	"PUT /v1/admin/settings/confirmations":            true,
+	"POST /v1/admin/identity-providers":               true,
+	"PUT /v1/admin/identity-providers/{idp}":          true,
+	"DELETE /v1/admin/identity-providers/{idp}":       true,
+	"PUT /v1/connections/{connection}/policy":         true,
+	"POST /v1/connections/{connection}/policy/follow": true,
 	routeAddPasskey:                           true,
 	"DELETE /v1/me/passkeys/{passkey}":        true,
 	"POST /v1/admin/change-sets/{id}/confirm": true,
