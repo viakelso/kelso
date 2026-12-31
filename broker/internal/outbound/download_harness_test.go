@@ -205,6 +205,7 @@ type fworld struct {
 	brokerID string
 	brokerPK ed25519.PublicKey
 	resolver *rebindResolver
+	receipts *receipts.Log
 }
 
 // rebindResolver answers fixed addresses, and a later answer for a host from its nth lookup on.
@@ -348,7 +349,7 @@ func newFWorld(t *testing.T) *fworld {
 		t.Fatal(err)
 	}
 	return &fworld{t: t, ctx: ctx, env: env, svc: s, state: sta, exec: ex, limiter: lim, gk: gk, brokerID: brk,
-		brokerPK: idPub, resolver: res}
+		brokerPK: idPub, resolver: res, receipts: rl}
 }
 
 func u64(n uint64) *uint64 { return &n }
@@ -410,7 +411,7 @@ func (w *fworld) grant(s step) []byte {
 	now := uint64(time.Now().Unix())
 	g := grant.Grant{V: 1, Kid: w.gk.Kid, Iss: "https://kelso.example.org", Aud: w.brokerID, Wsp: workspace, Gid: gid,
 		Iat: now, Exp: now + 60, Call: "call_1", Con: s.con,
-		Act:   grant.Action{K: grant.ActionHTTP, Op: s.op, Slot: brokerlocal.SlotDefault, RH: rh, Xfer: s.xfer},
+		Act:   grant.Action{K: grant.ActionHTTP, Op: s.op, Slot: brokerlocal.SlotDefault, RH: rh, Xfer: s.xfer, Consumer: "app_01"},
 		Cls:   grant.Class{Kind: "read", Eff: []grant.Effect{}},
 		Chain: grant.Chain{Root: root, Leaf: agent, H: ch},
 		Dec:   grant.Decision{Out: "allow", PV: bytes.Repeat([]byte{7}, 32), Rules: []string{}}}

@@ -203,8 +203,8 @@ func TestEveryEntryIsChained(t *testing.T) {
 			t.Fatalf("item %d: seq %d state %s", i, r.Seq, r.State)
 		}
 		// Insertion order is sequence order.
-		if !strings.Contains(string(r.Entry), fmt.Sprintf(`"Comment %d"`, i)) {
-			t.Fatalf("item %d out of order: %s", i, r.Entry)
+		if !strings.Contains(string(r.Content), fmt.Sprintf(`"Comment %d"`, i)) {
+			t.Fatalf("item %d out of order: %s", i, r.Content)
 		}
 		commit, _ := tlog.Commit(r.Salt, r.Entry)
 		chain = tlog.Chain(chain, commit)
@@ -341,12 +341,12 @@ func TestAppendRoundTrip(t *testing.T) {
 	page, _ := e.log.List(ctx, e.wsp, core.AuditQuery{Limit: 6})
 	want := []string{`"k\u0000":"key with NUL"`, `"n":1.5e+300`, `"big":"18446744073709551615"`, `"f":"‹unencodable›"`, `"summary":"‹truncated:`, `"\u0000"`}
 	for i, w := range want {
-		if !strings.Contains(string(page.Items[i].Entry), w) {
-			t.Errorf("entry %d lacks %s: %s", i+1, w, page.Items[i].Entry)
+		if !strings.Contains(string(page.Items[i].Content), w) {
+			t.Errorf("entry %d lacks %s: %s", i+1, w, page.Items[i].Content)
 		}
 	}
-	if !strings.Contains(string(page.Items[4].Entry), `"keep":"small"`) {
-		t.Errorf("truncation dropped a small field: %s", page.Items[4].Entry)
+	if !strings.Contains(string(page.Items[4].Content), `"keep":"small"`) {
+		t.Errorf("truncation dropped a small field: %s", page.Items[4].Content)
 	}
 }
 
@@ -381,15 +381,15 @@ func TestSensitiveNeverStored(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := fmt.Sprintf(`"password":"‹redacted:%d›"`, len(secret))
-	if !strings.Contains(string(page.Items[0].Entry), want) {
-		t.Fatalf("entry %s lacks %s", page.Items[0].Entry, want)
+	if !strings.Contains(string(page.Items[0].Content), want) {
+		t.Fatalf("content %s lacks %s", page.Items[0].Content, want)
 	}
 	// Nowhere in the audit tables, in an export, or in a printed Sensitive.
 	rows, err := e.log.View(e.wsp).Entries(ctx, 1, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dump := fmt.Sprintf("%+v %s", rows, rows[0].Entry)
+	dump := fmt.Sprintf("%+v %s %s", rows, rows[0].Entry, rows[0].Content)
 	var buf bytes.Buffer
 	if _, err := e.log.Export(ctx, e.wsp, &buf, 0); err != nil {
 		t.Fatal(err)
@@ -414,13 +414,18 @@ func TestSensitiveNeverStored(t *testing.T) {
 // with write access to the database could make.
 func TestTamperingDetected(t *testing.T) {
 	jsonEdit := func(r *store.AuditEntry) {
-		r.Body = bytes.Replace(r.Body, []byte("Comment 2"), []byte("Comment X"), 1)
+		r.Body = bytes.Replace(r.Body, []byte("con_one"), []byte("con_two"), 1)
+	}
+	contentEdit := func(r *store.AuditEntry) {
+		r.Content = bytes.Replace(r.Content, []byte("Comment 2"), []byte("Comment X"), 1)
 	}
 	for name, tc := range map[string]struct {
 		view *tamperView
 		want string
 	}{
 		"edited body":     {&tamperView{entries: edit(3, jsonEdit)}, tlog.ProblemEntryEdited},
+		"edited content":  {&tamperView{entries: edit(3, contentEdit)}, tlog.ProblemContentMismatch},
+		"content dropped": {&tamperView{entries: edit(3, func(r *store.AuditEntry) { r.Content, r.ContentSalt = nil, nil })}, tlog.ProblemContentUnrecorded},
 		"edited salt":     {&tamperView{entries: edit(3, func(r *store.AuditEntry) { r.Salt[0] ^= 1 })}, tlog.ProblemEntryEdited},
 		"deleted":         {&tamperView{entries: drop(func(s int64) bool { return s != 3 })}, tlog.ProblemEntryMissing},
 		"kind relabelled": {&tamperView{entries: edit(2, func(r *store.AuditEntry) { r.Kind = "admin" })}, tlog.ProblemEntryMismatch},
@@ -908,7 +913,7 @@ func TestPruneAndErase(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, _ := e.log.List(ctx, e.wsp, core.AuditQuery{})
-	if page.Items[4].State != "erased" || page.Items[4].Entry != nil || page.Items[0].State != "pruned" {
+	if page.Items[4].State != "erased" || page.Items[4].Entry != nil || page.Items[4].Content != nil || page.Items[4].ContentSalt != nil || page.Items[0].State != "pruned" {
 		t.Fatalf("%+v", page.Items[4])
 	}
 	last := page.Items[len(page.Items)-1]
@@ -1264,10 +1269,10 @@ func TestAppendNamesAdminVia(t *testing.T) {
 	}
 	var named int
 	for _, it := range page.Items {
-		if strings.Contains(string(it.Entry), `"via":{"agent":"agt_test","change_set":"chs_test"}`) {
+		if strings.Contains(string(it.Content), `"via":{"agent":"agt_test","change_set":"chs_test"}`) {
 			named++
-		} else if strings.Contains(string(it.Entry), `"via"`) {
-			t.Fatalf("an entry outside the set names it: %s", it.Entry)
+		} else if strings.Contains(string(audit.Body(it)), `"via"`) {
+			t.Fatalf("an entry outside the set names it: %s", audit.Body(it))
 		}
 	}
 	if named != 1 {
@@ -1311,7 +1316,7 @@ func TestPruneKeepsAppKeySets(t *testing.T) {
 			for _, it := range page.Items {
 				if tlog.EntryField(it.Entry, "event") == core.EventAppKeysSeen {
 					var f struct{ Keys []struct{ JKT string } }
-					_ = json.Unmarshal(it.Entry, &f)
+					_ = json.Unmarshal(audit.Body(it), &f)
 					left = append(left, f.Keys[0].JKT)
 					if err := e.log.Erase(ctx, e.wsp, it.Seq, "usr_admin", "x"); kelso.CodeOf(err) != problem.Conflict {
 						t.Errorf("erased app.keys_seen: %v", err)

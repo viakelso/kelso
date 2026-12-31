@@ -82,6 +82,16 @@ func (s *Server) runInSetupMode(ctx context.Context, m *changeset.Mode, agent co
 	if len(body) > 0 {
 		_ = json.Unmarshal(body, &fields)
 	}
+	if e.Kind == changeset.KindConnectionCreate {
+		var scope string
+		var err error
+		if body, fields, scope, err = s.withScope(ctx, as, body, fields); err != nil {
+			return nil, err
+		}
+		if scope != "" {
+			ctx = core.WithConnectionScope(ctx, scope) // what the log says is what is made
+		}
+	}
 	// The diff is only the log's record, never signed or rechecked: past the diff timeout the plain summary stands in.
 	dctx, cancel := context.WithTimeout(ctx, s.diffTimeout())
 	diff, derr := s.itemDiff(dctx, as, e, params, body, fields)
@@ -111,6 +121,8 @@ func (s *Server) runInSetupMode(ctx context.Context, m *changeset.Mode, agent co
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "setup mode: the change can't be logged in its set, so it isn't made")
 	}
+	// The touch that opened the mode covers what its log lists, for the opener's own personal connections too.
+	ctx = core.WithOwnerTouch(ctx, diff.Reasons)
 	resp, err := f(ctx, w, r, req)
 	if err != nil {
 		logCtx, cancel := audit.Outlive(ctx)

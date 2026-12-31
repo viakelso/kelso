@@ -2,16 +2,22 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/gatewayid"
 	"viakelso.com/kelso/pkg/grant"
 
 	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/broker/internal/tunnel/tunneltest"
 	"viakelso.com/kelso/conformance/fakes"
 )
 
@@ -288,6 +294,164 @@ func TestJoinCapFilesAfterWelcome(t *testing.T) {
 	if err := json.Unmarshal([]byte(h.ok("", "status")), &st); err != nil || st.GatewayFileProtocol != grant.FileProtocol {
 		t.Fatalf("status %+v %v", st, err)
 	}
+}
+
+// join --allow-changes opens uploads too, at the first Welcome: file fields can't be written before. That holds for a
+// host whose cap has some already, and not for a cap that its operator has changed since the join.
+func TestJoinAllowChangesOpensUploads(t *testing.T) {
+	h := joinedFilesHost(t, grant.FileProtocol)
+	capOnceRunning := func(t *testing.T) (c brokerlocal.Ceiling) { // the end of t stops the broker
+		h.t = t
+		dir := h.dir
+		t.Cleanup(func() { // after the broker has stopped
+			waitFor(t, "the control socket to close", func() bool {
+				_, err := callControl(context.Background(), dir, controlRequest{Cmd: "status", Args: json.RawMessage("{}")})
+				return errors.Is(err, errNoDaemon)
+			})
+		})
+		a := h.runFiles(grant.FileProtocol)
+		waitFor(t, "the join's choice to be settled", func() bool {
+			cfg, err := loadConfig(h.dir)
+			return err == nil && !cfg.FilesCapPending && cfg.AllowChangesCap == ""
+		})
+		st, err := a.state.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.CreationCap
+	}
+	open := func(c brokerlocal.Ceiling) bool {
+		return c.Access == brokerlocal.AccessReadWrite && c.Raw == brokerlocal.TierAllow && c.MCP == brokerlocal.TierAllow &&
+			c.Files == brokerlocal.TierAllow && c.MaxFileBytes != nil && *c.MaxFileBytes == 25<<20
+	}
+	const narrow = `{"creation_cap":{"access":"read","ops":["*"],"raw":"deny","mcp":"deny","files":"read","max_file_bytes":26214400,` +
+		`"rate":{"rps":5,"burst":20,"concurrency":4}},"max_inflight":7}`
+	for _, step := range []struct {
+		name string
+		do   func()
+		open bool
+	}{
+		{"never joined with it", func() {}, false},
+		{"joined again with it", func() { h.rejoin("--allow-changes") }, true},
+		{"narrowed", func() { h.ok(narrow, "settings", "apply") }, false},
+		{"joined with it, then the settings shown applied again", func() {
+			h.rejoin("--allow-changes")
+			if out := h.ok(h.ok("", "settings", "show"), "settings", "apply"); !strings.Contains(out, "--allow-changes") {
+				t.Errorf("nothing says that the join's choice is off: %s", out)
+			}
+		}, false},
+		{"joined with it, then settings that are refused", func() {
+			h.rejoin("--allow-changes")
+			h.fails("", strings.Replace(narrow, `"access":"read"`, `"access":"none"`, 1), "settings", "apply")
+		}, true},
+		{"narrowed again", func() { h.ok(narrow, "settings", "apply") }, false},
+		{"limits without files, then joined with it", func() {
+			t.Run("taking the file limits away", func(t *testing.T) { // which only a broker with its gateway does
+				capOnceRunning(t)
+				h.ok(strings.Replace(narrow, `"files":"read","max_file_bytes":26214400,`, "", 1), "settings", "apply")
+			})
+			h.t = t
+			h.rejoin("--allow-changes")
+		}, true},
+		{"joined with it, then without", func() { h.rejoin("--allow-changes"); h.rejoin() }, true},
+	} {
+		h.t = t
+		step.do()
+		t.Run(step.name, func(t *testing.T) {
+			if c := capOnceRunning(t); open(c) != step.open {
+				t.Fatalf("the cap: %+v", c)
+			}
+		})
+	}
+	for name, again := range map[string]func(){
+		"once":             func() {},
+		"twice":            func() { h.rejoin("--allow-changes") },
+		"again without it": func() { h.rejoin() },
+		"limits without files": func() {
+			h.ok(`{"creation_cap":{"access":"read","ops":["*"],"raw":"deny","mcp":"deny","rate":{"rps":5,"burst":20,"concurrency":4}},"max_inflight":7}`,
+				"settings", "apply")
+			h.rejoin("--allow-changes")
+		},
+	} {
+		h = newHost(t)
+		h.gw.FileProtocol = grant.FileProtocol
+		h.join("--allow-changes")
+		again()
+		t.Run("a new host joined "+name, func(t *testing.T) {
+			if c := capOnceRunning(t); !open(c) {
+				t.Fatalf("the cap: %+v", c)
+			}
+		})
+	}
+}
+
+// Settings applied while another join waits for its approval, or by a command that waited for that join's end, take back
+// what join --allow-changes left for the first Welcome: neither writes back what it had read before.
+func TestSettingsWhileAnotherJoinRuns(t *testing.T) {
+	h := newHost(t)
+	h.join("--allow-changes")
+	mark := func() string {
+		t.Helper()
+		cfg, err := loadConfig(h.dir)
+		if err != nil || !cfg.FilesCapPending {
+			t.Fatalf("config %+v %v", cfg, err)
+		}
+		return cfg.AllowChangesCap
+	}
+	left, shown := mark(), h.ok("", "settings", "show")
+	if left == "" {
+		t.Fatal("the join left nothing for the first Welcome")
+	}
+
+	registered, _, _ := h.gw.Counts()
+	h.gw.SetPending(1 << 20)
+	_, joined := h.background(context.Background(), nil, "join", "--gateway", h.gw.URL, "--token", tunneltest.JoinToken,
+		"--gateway-identity", gatewayid.Fingerprint(h.gw.GID),
+		"--trust-bundle-hash", base64.RawURLEncoding.EncodeToString(h.gw.TrustBundleHash), "--rejoin")
+	waitFor(t, "the second join to register", func() bool { n, _, _ := h.gw.Counts(); return n > registered })
+	h.ok(shown, "settings", "apply")
+	h.gw.SetPending(0)
+	if r := recv(t, "the second join to end", joined); r.code != 0 {
+		t.Fatalf("the second join: %+v", r)
+	}
+	if mark() != "" {
+		t.Error("the join that ended brought back what the settings took back")
+	}
+
+	holder, err := openApp(context.Background(), h.dir, h.opts) // a join that ends: it has the store and writes the config
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(file, []byte(shown), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waiting, applied := h.background(context.Background(), nil, "settings", "apply", "--file", file)
+	recv(t, "the settings to wait for the store", waiting)
+	holder.cfg.AllowChangesCap = left
+	if err := errors.Join(holder.cfg.save(h.dir), holder.st.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if r := recv(t, "the settings to be applied", applied); r.code != 0 || !strings.Contains(r.out, "--allow-changes") {
+		t.Fatalf("the settings: %+v", r)
+	}
+	if mark() != "" {
+		t.Error("the settings didn't see what the join had left")
+	}
+}
+
+// A broker joined twice before it met its gateway still gets the join cap's file fields.
+func TestJoinCapFilesAfterASecondJoin(t *testing.T) {
+	h := newHost(t)
+	h.gw.FileProtocol = grant.FileProtocol
+	h.join()
+	h.rejoin()
+	a := h.runFiles(grant.FileProtocol)
+	waitFor(t, "the join cap's file fields", func() bool {
+		st, err := a.state.Settings()
+		return err == nil && st.CreationCap.Files == brokerlocal.TierRead && st.CreationCap.MaxFileBytes != nil &&
+			*st.CreationCap.MaxFileBytes == 25<<20
+	})
 }
 
 // Behind a gateway before file support the cap keeps no file fields, the config keeps them pending, and a local change

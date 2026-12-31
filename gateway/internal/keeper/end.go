@@ -138,11 +138,11 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 	if err != nil {
 		return out, err
 	}
-	// Without InUse nothing is asked of a service: the items wait, and what can't be ended anyway is still given up, so that
+	// Without MayEnd nothing is asked of a service: the items wait, and what can't be ended anyway is still given up, so that
 	// the broker needn't wait for it.
-	epoch, may, err := k.cfg.InUse.Now(ctx, wsp)
+	epoch, may, err := k.cfg.MayEnd.Now(ctx, wsp)
 	if err != nil {
-		k.cfg.Log.Warn("keeper: whether the workspace may be used", "err", err.Error())
+		k.cfg.Log.Warn("keeper: whether drafts may be ended", "err", err.Error())
 	}
 	waits := func(con core.ConnectionID) {
 		if err := k.cfg.Items.EndWaits(ctx, wsp, con, now); err != nil {
@@ -214,7 +214,7 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 			by := keeperPrincipal(wsp, it)
 			by.ManagedEpoch = epoch
 			res, err := k.endOne(run, pipeline.Renewal{Principal: by, Connection: con, Op: it.Op,
-				Item: it.Item, Input: it.Input, Chain: it.Chain, Family: it.FamilyID})
+				Item: it.Item, Input: it.Input, Chain: it.Chain, Family: it.FamilyID, Consumer: it.Consumer})
 			switch {
 			case err == nil && res.Released != "":
 				left.ActsAt = time.Time{} // sooner than recorded, and the record doesn't say when

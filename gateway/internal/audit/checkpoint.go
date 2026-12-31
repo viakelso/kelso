@@ -34,6 +34,137 @@ func (l *Log) CheckpointNow(ctx context.Context, wsp core.WorkspaceID) (bool, er
 	return wrote, err
 }
 
+// Finish numbers every entry of a workspace whose deletion has come to its end and signs a checkpoint of the whole log. Nothing
+// is appended after it but by a write that began before; the seal refuses to go on then, and Finish is called again.
+func (l *Log) Finish(ctx context.Context, wsp core.WorkspaceID) error {
+	for {
+		n, err := l.Sequence(ctx, wsp)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			break
+		}
+	}
+	if _, err := l.CheckpointNow(ctx, wsp); err != nil {
+		return err
+	}
+	return l.settlePin(ctx, wsp)
+}
+
+// settlePin makes the pin and the last stored checkpoint the same when the log has no newer entry. The next checkpoint does
+// that by itself, but here none comes any more. A gateway that ended between moving its pin and storing the checkpoint left one
+// that only the pin has. One whose pins came back from an older backup has a pin behind the stored checkpoint: it moves to it
+// if a pinned key signed it and the log extends what was pinned.
+func (l *Log) settlePin(ctx context.Context, wsp core.WorkspaceID) error {
+	defer l.cfg.Pins.Lock(wsp)()
+	ks, anchor, pin, pinned, err := l.keyPins(ctx, wsp)
+	if err != nil || !pinned {
+		return err
+	}
+	ahead := "" // the stored checkpoint, if it is ahead of the pin
+	err = l.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		ahead = ""
+		last, err := q.GetLatestAuditCheckpoint(ctx, string(wsp))
+		if err != nil && !store.IsNotFound(err) {
+			return fmt.Errorf("audit: latest checkpoint: %w", err)
+		}
+		stored, hr := u64(last.TreeSize), newHashReader(ctx, q, wsp) // 0 without a stored one
+		if anchor != nil {
+			root, err := tlog.TreeRoot(anchor.Size, hr)
+			if err != nil {
+				return fmt.Errorf("audit: tree root: %w", err)
+			}
+			if root != anchor.Root {
+				return ErrFork
+			}
+			if stored < anchor.Size {
+				_, err = q.InsertAuditCheckpoint(ctx, store.InsertAuditCheckpointParams{
+					WorkspaceID: string(wsp), ID: ids.New(ids.PrefixCheckpoint), TreeSize: int64(anchor.Size), // #nosec G115 -- bounded
+					RootHash: anchor.Root[:], SignedNote: pin.Checkpoint, CreatedAt: l.now(),
+				})
+				return err
+			}
+		}
+		if stored == 0 || anchor != nil && stored == anchor.Size {
+			return nil
+		}
+		o, err := tlog.OpenPinned(last.SignedNote, ks)
+		if err != nil {
+			return fmt.Errorf("%w: the stored checkpoint: %w", ErrUnpinnedKey, err)
+		}
+		root, err := tlog.TreeRoot(o.Size, hr)
+		if err != nil {
+			return fmt.Errorf("audit: tree root: %w", err)
+		}
+		if o.Size != stored || root != o.Root {
+			return ErrFork
+		}
+		if anchor != nil {
+			proof, err := tlog.ProveConsistency(anchor.Size, o.Size, hr)
+			if err != nil {
+				return fmt.Errorf("audit: consistency proof: %w", err)
+			}
+			if err := tlog.VerifyConsistency(anchor.Size, o.Size, anchor.Root, o.Root, proof); err != nil {
+				return ErrFork
+			}
+		}
+		ahead = last.SignedNote
+		return nil
+	})
+	if err != nil {
+		l.alarm(err)
+		return err
+	}
+	if ahead == "" {
+		return nil
+	}
+	pin.Checkpoint = ahead
+	if err := l.cfg.Pins.Save(ctx, wsp, pin); err != nil {
+		return fmt.Errorf("audit: save pin: %w", err)
+	}
+	return nil
+}
+
+// End is the last checkpoint of a log that nothing is added to any more, and the keys it is checked with.
+type End struct {
+	Pin
+	Size uint64 // 0 for a log without entries, which has no checkpoint
+	Root tlog.Hash
+}
+
+// End returns the end of the log of a sealed workspace, from the pin. It is an error if that isn't where the stored log ends.
+func (l *Log) End(ctx context.Context, wsp core.WorkspaceID) (End, error) {
+	_, anchor, pin, _, err := l.keyPins(ctx, wsp)
+	if err != nil {
+		return End{}, err
+	}
+	end := End{Pin: pin}
+	if anchor != nil {
+		end.Size, end.Root = anchor.Size, anchor.Root
+	}
+	var size uint64
+	if err := l.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		head, err := q.GetAuditHead(ctx, string(wsp))
+		if store.IsNotFound(err) {
+			return nil
+		}
+		size = u64(head.TreeSize)
+		return err
+	}); err != nil {
+		return End{}, fmt.Errorf("audit: head: %w", err)
+	}
+	if size != end.Size {
+		err := fmt.Errorf("%w (signed %d, stored %d)", ErrRollback, end.Size, size)
+		if size > end.Size {
+			err = fmt.Errorf("%w (signed %d, stored %d)", ErrNotAdopted, end.Size, size)
+		}
+		l.alarm(err)
+		return End{}, err
+	}
+	return end, nil
+}
+
 // checkpoint signs one if it is due, or with force if the log grew. When the log grew and none is due yet, wait is how long
 // until one is.
 func (l *Log) checkpoint(ctx context.Context, wsp core.WorkspaceID, force bool) (wrote bool, wait time.Duration, err error) {

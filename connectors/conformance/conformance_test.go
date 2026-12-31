@@ -366,7 +366,7 @@ func TestCtxInjectsAndFilters(t *testing.T) {
 	ctx = NewCtx(t.Context(), m, mo, kit.Connection{ID: "con_x"}, &Backend{Client: env.Client(), Credential: fakes.GitHubToken}, testkit.Epoch)
 	_, err := ctx.DoRaw(ctx.Request("GET", "/user"))
 	var se *kit.Error
-	if !errors.As(err, &se) || se.Class != kit.ErrTransient {
+	if !errors.As(err, &se) || se.Class != kit.ErrTransient || !errors.Is(err, kit.ErrResponseTooLarge) {
 		t.Fatalf("cap: %v", err)
 	}
 }

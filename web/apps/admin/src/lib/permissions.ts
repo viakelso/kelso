@@ -361,6 +361,9 @@ export const text = {
     becomes: { allow: "Will run without asking", ask: "Will ask you first", deny: "Will be forbidden" } as Record<Perm, string>,
     needsRule: "Will need a policy rule",
     loosens: "This loosens what agents may do: saving asks for your passkey.",
+    keeps: (labels: string[]) =>
+      `Not for ${labels.length === 1 ? "this personal connection of another member, which keeps the settings it has until its owner follows" : "these personal connections of other members, which keep the settings they have until their owner follows"} the workspace again: ${labels.join(", ")}`,
+    keepsLabel: "Stays as it is",
     tightens: "This only tightens what agents may do: it saves at once.",
     advanced: "Advanced",
     advancedHint: "Per service, who confirms, risky actions in a group",

@@ -569,6 +569,30 @@
           "project": "issue.project_id"
         }
       },
+      "covers_when": [
+        {
+          "input": "fields.state_event",
+          "not": [
+            "reopen"
+          ],
+          "op": "gitlab.issue.close"
+        },
+        {
+          "input": "fields.state_event",
+          "not": [
+            "close"
+          ],
+          "op": "gitlab.issue.reopen"
+        },
+        {
+          "input": "fields.labels",
+          "op": "gitlab.issue.labels.update"
+        },
+        {
+          "input": "fields.assignee_ids",
+          "op": "gitlab.issue.assignees.update"
+        }
+      ],
       "effects": [
         "outward"
       ],
@@ -1847,6 +1871,22 @@
           "project": "project_id"
         }
       },
+      "covers_when": [
+        {
+          "input": "on",
+          "not": [
+            "merge_request"
+          ],
+          "op": "gitlab.issue.note.create"
+        },
+        {
+          "input": "on",
+          "not": [
+            "issue"
+          ],
+          "op": "gitlab.mr.note.create"
+        }
+      ],
       "effects": [
         "outward"
       ],
@@ -2353,7 +2393,7 @@
     ]
   },
   "title": "GitLab",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "watches": {
     "gitlab.issue.changed": {
       "cadence": {

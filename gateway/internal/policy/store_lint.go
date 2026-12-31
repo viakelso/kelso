@@ -115,7 +115,8 @@ func (s *Store) Check(ctx context.Context, wsp core.WorkspaceID, source, fixture
 // DraftRule implements core.PolicyStore.
 func (s *Store) DraftRule(ctx context.Context, wsp core.WorkspaceID, d core.PolicyRuleDraft) (core.PolicyDraft, error) {
 	source := d.Source
-	if source == "" {
+	var active *Document
+	if source == "" || d.Kind == DraftTrustShared {
 		err := s.tx(ctx, wsp, func(q *store.Queries) error {
 			row, found, err := activeRow(ctx, q, wsp)
 			if err != nil {
@@ -124,14 +125,29 @@ func (s *Store) DraftRule(ctx context.Context, wsp core.WorkspaceID, d core.Poli
 			if !found {
 				return kelso.New(problem.NotFound, "no active policy")
 			}
-			source = row.Source
+			if source == "" {
+				source = row.Source
+			}
+			if d.Kind == DraftTrustShared {
+				p, err := s.compiled(row)
+				if err != nil {
+					return err
+				}
+				active = p.Document()
+			}
 			return nil
 		})
 		if err != nil {
 			return core.PolicyDraft{}, err
 		}
 	}
-	out, err := AddRule([]byte(source), RuleDraft{Connection: d.Connection, Kind: d.Kind, Op: d.Op, App: d.App}, s.opts...)
+	var out DraftedRule
+	var err error
+	if d.Kind == DraftTrustShared {
+		out, err = ShareTrust([]byte(source), active, s.opts...)
+	} else {
+		out, err = AddRule([]byte(source), RuleDraft{Connection: d.Connection, Kind: d.Kind, Op: d.Op, App: d.App}, s.opts...)
+	}
 	if err != nil {
 		return core.PolicyDraft{}, invalid(err)
 	}

@@ -11,6 +11,7 @@ import { type AuditCheck, checkAudit, forgetAnchors } from "../lib/audit";
 import { auditText, type AuditText } from "../lib/audit-i18n";
 import { type AuditFilter, auditFilterOf, auditKinds, auditListQuery, auditQueryOf, auditRangeError, noAuditFilter } from "../lib/audit-filter";
 import { pageLang } from "../lib/connstate";
+import { wholeEntry } from "../lib/home";
 import type { Lang } from "../lib/permissions";
 import { useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
@@ -160,7 +161,7 @@ function Entries({ filter, size, t, lang }: { filter: AuditFilter; size: number;
               </span>
               {e.seq > size ? <Badge variant="warning">{t.afterCheckpoint}</Badge> : null}
             </div>
-            <div className="min-w-0 flex-1">{e.entry ? <EntryBody entry={e.entry} t={t} /> : <span className="text-muted-foreground">{t.state[e.state ?? "present"] ?? e.state}</span>}</div>
+            <div className="min-w-0 flex-1">{e.entry ? <EntryBody entry={wholeEntry(e) ?? e.entry} t={t} /> : <span className="text-muted-foreground">{t.state[e.state ?? "present"] ?? e.state}</span>}</div>
           </li>
         ))}
       </ol>
@@ -181,7 +182,7 @@ function after(p: Schemas["AuditEntryPage"]): number | undefined {
 }
 
 // The members every entry has (12 Entry shape); the event is the heading, the rest are shown as fields.
-const fixedMembers = new Set(["v", "kind", "event", "time", "tenant"]);
+const fixedMembers = new Set(["v", "kind", "event", "time", "tenant", "content_commit"]);
 
 /** entryFields lists an entry's own members as label and text: scalars as they are, objects and arrays as compact JSON. */
 export function entryFields(entry: Record<string, unknown>): [string, string][] {

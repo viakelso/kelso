@@ -18,6 +18,7 @@ import (
 	"viakelso.com/kelso/broker/internal/mail"
 	"viakelso.com/kelso/broker/internal/oauth"
 	"viakelso.com/kelso/broker/internal/outbound"
+	"viakelso.com/kelso/broker/internal/pool"
 	"viakelso.com/kelso/broker/internal/receipts"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
@@ -71,6 +72,11 @@ type options struct {
 	// hold (run --mail-max-nesting, --mail-max-answer-mib, --mail-max-reply-kib); 0: the mail transport's default.
 	mailNesting           int
 	mailAnswer, mailReply int64
+	// poolStarted is called once `pool run` serves, poolKeys replaces a pool's key backend, and poolStuck is pool.Config.Stuck
+	// (tests).
+	poolStarted func(*poolHost)
+	poolKeys    func(*localfile.Keyring) pool.Backend
+	poolStuck   time.Duration
 }
 
 // app is an opened broker: its identity, store and state, outbound, OAuth and executor.
@@ -92,6 +98,7 @@ type app struct {
 	guard *streams.Guard   // the executor's outbound: refuses op requests a long-poll stream conflicts with
 	lim   *ceiling.Limiter // shared by calls and polls
 	boot  time.Time
+	in    *poolMember // nil: a broker of its own
 
 	// Rate group budgets, shared by calls and polls.
 	groups *ceiling.Groups
@@ -158,9 +165,12 @@ func openStore(ctx context.Context, dir string, log *slog.Logger, o store.Option
 // openApp opens a joined broker's state directory. The store is locked while it is open, so only one process (the
 // running broker, or a local command when none runs) has it; openStore says how it waits for another.
 func openApp(ctx context.Context, dir string, opts options) (*app, error) {
-	cfg, id, err := loadBroker(dir)
+	cfg, _, err := loadBroker(dir)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.Pool {
+		return nil, errIsPool
 	}
 	log := opts.log
 	if log == nil {
@@ -173,6 +183,11 @@ func openApp(ctx context.Context, dir string, opts options) (*app, error) {
 	st, err := openStore(ctx, dir, log, store.Options{KeyWrapper: kr, Workspace: cfg.Workspace, BrokerGroup: cfg.Group})
 	if err != nil {
 		return nil, fmt.Errorf("store: %w", err)
+	}
+	cfg, id, err := loadBroker(dir) // as it is now: a join may have ended while this waited for the store
+	if err != nil {
+		_ = st.Close()
+		return nil, err
 	}
 	a := &app{dir: dir, opts: opts, log: log, id: id, st: st, cfg: cfg, boot: time.Now()}
 	if err := a.wire(ctx); err != nil {
@@ -207,7 +222,11 @@ func (a *app) wire(ctx context.Context) error {
 		}
 	}
 	a.srcs = watch.NewSources(ms, a.opts.watchClock)
-	s, err := state.New(ctx, state.Config{Store: a.st, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
+	var limits *store.Limits
+	if a.in != nil {
+		limits = a.in.host.limits
+	}
+	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
 		Sealing: a.id.Sealing, Prober: mail.Prober{Mail: mt, Next: out}, Signer: a.id.Signer(), Sources: a.srcs})
 	if err != nil {
 		return err
@@ -226,6 +245,12 @@ func (a *app) wire(ctx context.Context) error {
 	tb, err := s.TrustBundle()
 	if err != nil {
 		return err
+	}
+	if tb == nil && a.in != nil { // a new store
+		tb = a.in.opened.TrustBundle
+		if err := s.PinTrustBundle(tb); err != nil {
+			return err
+		}
 	}
 	keys, err := tunnel.NewKeys(a.st, tb, nil)
 	if err != nil {
@@ -272,16 +297,20 @@ func (a *app) wire(ctx context.Context) error {
 
 // gateway returns the pinned gateway connection settings.
 func (a *app) gateway() (*tunnel.Gateway, error) {
-	gid, err := a.cfg.gid()
+	return gatewayOf(a.cfg, a.opts, a.repinned)
+}
+
+func gatewayOf(cfg *config, opts options, repinned func(gid []byte)) (*tunnel.Gateway, error) {
+	gid, err := cfg.gid()
 	if err != nil {
 		return nil, err
 	}
-	roots, err := gatewayRoots(a.cfg, a.opts.gatewayRoots)
+	roots, err := gatewayRoots(cfg, opts.gatewayRoots)
 	if err != nil {
 		return nil, err
 	}
-	return &tunnel.Gateway{URL: a.cfg.Gateway, GID: gid, RootCAs: roots, BindingOnly: a.cfg.BindingOnly,
-		Proxy: http.ProxyFromEnvironment, OnRotated: a.repinned}, nil
+	return &tunnel.Gateway{URL: cfg.Gateway, GID: gid, RootCAs: roots, BindingOnly: cfg.BindingOnly,
+		Proxy: http.ProxyFromEnvironment, OnRotated: repinned}, nil
 }
 
 // gatewayRoots returns the roots for the gateway certificate: the system roots plus the config's CA file.
@@ -321,11 +350,20 @@ func (a *app) gatewayOAuthCallback(u string) {
 		return
 	}
 	a.cfg.OAuthCallback = u
-	if err := a.cfg.save(a.dir); err != nil {
+	if err := a.saveConfig(func(c *config) { c.OAuthCallback = u }); err != nil {
 		a.log.Error("could not save the gateway's OAuth callback", "err", err)
 		return
 	}
 	a.log.Info("OAuth sign-ins name the gateway's callback", "redirect_uri", u)
+}
+
+// saveConfig keeps what the gateway changed for the next start. A pool's store has no config of its own: change is made in the
+// pool's.
+func (a *app) saveConfig(change func(*config)) error {
+	if a.in == nil {
+		return a.cfg.save(a.dir)
+	}
+	return a.in.host.edit(change)
 }
 
 // repinned records a gateway identity the broker moved to through a verified rotation chain.
@@ -333,7 +371,7 @@ func (a *app) repinned(gid []byte) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.cfg.GatewayIdentity = gatewayid.Fingerprint(gid)
-	if err := a.cfg.save(a.dir); err != nil {
+	if err := a.saveConfig(func(c *config) { c.GatewayIdentity = gatewayid.Fingerprint(gid) }); err != nil {
 		a.log.Error("could not save the re-pinned gateway identity", "err", err)
 		return
 	}
@@ -358,21 +396,7 @@ func (a *app) notify() {
 
 // run serves the tunnel and the control socket until ctx ends.
 func (a *app) run(ctx context.Context) error {
-	der, err := os.ReadFile(filepath.Join(a.dir, certFile))
-	if err != nil {
-		return fmt.Errorf("certificate: %w", err)
-	}
-	tbBytes, err := a.state.TrustBundle()
-	if err != nil {
-		return err
-	}
-	tb, _, err := grant.DecodeTrustBundle(tbBytes, grant.TrustBundleHash(tbBytes))
-	if err != nil {
-		return err
-	}
-	certs, err := tunnel.NewCertificates(a.id, der, tb.BrokerCA, func(der []byte) error {
-		return writeFileAtomic(filepath.Join(a.dir, certFile), der, 0o600)
-	}, nil)
+	certs, err := a.certificates()
 	if err != nil {
 		return err
 	}
@@ -410,11 +434,16 @@ func (a *app) run(ctx context.Context) error {
 		a.log.Info("tunnel: this broker's request-size ceiling: the smaller of it and the gateway's applies",
 			"ceiling_bytes", c)
 	}
-	client, err := tunnel.NewClient(tunnel.Config{Gateway: a.gw, Watch: sch, Certificates: certs, Exec: a.exec, State: a.state,
+	var permit func(context.Context) ([]byte, error)
+	if a.in != nil {
+		permit = a.in.opened.Permit
+	}
+	client, err := tunnel.NewClient(tunnel.Config{Permit: permit, Gateway: a.gw, Watch: sch, Certificates: certs, Exec: a.exec, State: a.state,
 		Keys: a.keys, BrokerID: a.cfg.BrokerID, Version: version, MaxInflight: uint32(settings.MaxInflight), //nolint:gosec // G115: small
 		Boot: a.boot, Log: a.log, MinBackoff: a.opts.minBackoff, MaxBackoff: a.opts.maxBackoff,
 		HealthInterval: a.opts.healthInterval, GatewayClock: a.exec.SetGatewayClockAhead,
 		FileProtocol:       a.gatewayFileProtocol, // files.go
+		ReceiptVersion:     a.rl.SetGatewayReads,
 		OAuthCallback:      a.gatewayOAuthCallback,
 		MaxResponse:        a.exec.SetMaxResponse, // the response size bounds every call's answer
 		RequestLimits:      a.exec.SetRequestLimits,
@@ -427,23 +456,28 @@ func (a *app) run(ctx context.Context) error {
 	a.client, a.certs, a.sch = client, certs, sch
 	a.mu.Unlock()
 	ln, err := listenControl(ctx, a.dir)
-	if err != nil {
+	if err != nil && a.in == nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go serveControl(ctx, ln, a)
+	if err != nil { // the path may be too long for a socket: no reason to keep the workspace from its store
+		a.log.Warn("no control socket: this store takes no local command", "err", err)
+	} else {
+		go serveControl(ctx, ln, func(req controlRequest) controlResponse { return dispatch(ctx, a, req, true) })
+	}
 	schDone := make(chan struct{})
 	go func() {
 		defer close(schDone)
 		_ = sch.Run(ctx)
 	}()
-	idleDone := make(chan struct{})
+	idleDone, streamsDone := make(chan struct{}), make(chan struct{})
 	// The store closes after run returns: the scheduler first counts the receipts of the polls the end cut short, and
 	// the mail idler, which reads connections and credentials from it, ends its IDLE sessions (within mail.IdleStop).
 	defer func() {
 		cancel()
 		<-schDone
+		<-streamsDone
 		tm := time.NewTimer(mail.IdleStop)
 		defer tm.Stop()
 		select {
@@ -452,7 +486,10 @@ func (a *app) run(ctx context.Context) error {
 			a.log.Warn("mail: the IDLE sessions did not end in time; stopping without them", "waited", mail.IdleStop)
 		}
 	}()
-	go func() { _ = host.Run(ctx) }()
+	go func() {
+		defer close(streamsDone)
+		_ = host.Run(ctx)
+	}()
 	go func() {
 		defer close(idleDone)
 		_ = a.mail.Idle(ctx, mail.IdleConfig{State: a.state, Hooks: sch, Log: a.log, Changed: idleWake})
@@ -466,6 +503,28 @@ func (a *app) run(ctx context.Context) error {
 		return nil
 	}
 	return err
+}
+
+// certificates returns the broker's certificate and its renewal.
+func (a *app) certificates() (*tunnel.Certificates, error) {
+	if a.in != nil {
+		return a.in.opened.Certificates, nil
+	}
+	der, err := os.ReadFile(filepath.Join(a.dir, certFile))
+	if err != nil {
+		return nil, fmt.Errorf("certificate: %w", err)
+	}
+	tbBytes, err := a.state.TrustBundle()
+	if err != nil {
+		return nil, err
+	}
+	tb, _, err := grant.DecodeTrustBundle(tbBytes, grant.TrustBundleHash(tbBytes))
+	if err != nil {
+		return nil, err
+	}
+	return tunnel.NewCertificates(a.id, der, tb.BrokerCA, func(der []byte) error {
+		return writeFileAtomic(filepath.Join(a.dir, certFile), der, 0o600)
+	}, nil)
 }
 
 func writeFileAtomic(path string, b []byte, mode os.FileMode) error {

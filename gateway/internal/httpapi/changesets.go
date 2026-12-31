@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -501,6 +502,11 @@ func (s *Server) proposedItem(ctx context.Context, p core.Principal, i int, meth
 		}
 		return changeset.Item{}, err
 	}
+	if e.Kind == changeset.KindConnectionCreate {
+		if canon, fields, _, err = s.withScope(ctx, p, canon, fields); err != nil {
+			return changeset.Item{}, err
+		}
+	}
 	// The diff is worked out within the diff timeout: past it the proposal is refused as transient, whatever the
 	// diff came to, so a proposer can't hold the gateway on one diff for as long as it keeps its connection open.
 	tmo := s.diffTimeout()
@@ -520,6 +526,32 @@ func (s *Server) proposedItem(ctx context.Context, p core.Principal, i int, meth
 		return changeset.Item{}, err
 	}
 	return changeset.Item{Method: method, Path: path, Route: route, Kind: e.Kind, Body: canon, Diff: diff, Undo: e.Undo}, nil
+}
+
+// withScope writes the default scope into the body of a create that names neither a scope nor an owner, and returns it
+// ("" when the body stays as it is): the person sees who may use the connection, and what they confirm is what is made
+// even when somebody joins before.
+func (s *Server) withScope(ctx context.Context, p core.Principal, body json.RawMessage, fields map[string]json.RawMessage) (json.RawMessage, map[string]json.RawMessage, string, error) {
+	named := func(k string) bool { v, has := fields[k]; return has && string(v) != "null" }
+	if named("scope") || named("owner") || len(fields) == 0 || s.cfg.Admin == nil {
+		return body, fields, "", nil
+	}
+	scope, err := s.cfg.Admin.NewConnectionScope(ctx, p)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	fields = maps.Clone(fields)
+	if fields["scope"], err = json.Marshal(scope); err != nil {
+		return nil, nil, "", kelso.Wrap(problem.Internal, err, "")
+	}
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return nil, nil, "", kelso.Wrap(problem.Internal, err, "")
+	}
+	if body, err = changeset.Canonical(raw); err != nil {
+		return nil, nil, "", kelso.Wrap(problem.Internal, err, "")
+	}
+	return body, fields, scope, nil
 }
 
 // settingsNamer names a permissions item's fields as the settings page does, with the actions' labels of the
@@ -663,7 +695,13 @@ func (s *Server) itemDiff(ctx context.Context, p core.Principal, e changeset.Ent
 		if len(d.Fields) > 0 {
 			d.Summary = strings.TrimPrefix(settingsWords(d.Fields), "; ")
 		}
-		d.Reasons, d.Loosens = pv.WideningReasons, pv.Widening
+		d.Reasons = slices.Clone(pv.WideningReasons)
+		for _, r := range pv.PersonalReasons {
+			if !slices.Contains(d.Reasons, r) {
+				d.Reasons = append(d.Reasons, r)
+			}
+		}
+		d.Loosens = len(d.Reasons) > 0
 	case changeset.KindConnectionCreate:
 		// A new connection gives agents a new account to act on.
 		d.Loosens = true
@@ -682,6 +720,7 @@ func (s *Server) itemDiff(ctx context.Context, p core.Principal, e changeset.Ent
 			d.Reasons = []string{d.Summary + ": brokers may join with assurance " + strconv.Quote(a)}
 		}
 	}
+	d.Reasons = policy.WithPersonalNote(d.Reasons)
 	return d, nil
 }
 
@@ -1035,6 +1074,8 @@ func (s *Server) applyItem(ctx context.Context, p core.Principal, it changeset.I
 			return changeset.ItemResult{Status: changeset.ItemFailed, Problem: string(c), Detail: d}, extra
 		}
 	}
+	// The one touch over the set covers what it listed, for the person's own personal connections too.
+	ctx = core.WithOwnerTouch(ctx, it.Diff.Reasons)
 	status, body := s.replayItem(ctx, p, it.Method, it.Path, it.Body, ifMatch)
 	if status == http.StatusAccepted {
 		return heldItem(body, ""), extra
@@ -1338,7 +1379,7 @@ func (s *Server) UndoChangeSet(ctx context.Context, req gen.UndoChangeSetRequest
 		return nil, err
 	}
 	// The undo is the person's own act: its audit entries name the set it undoes, never the agent that proposed it.
-	uctx := core.WithAdminVia(ctx, core.AdminVia{ChangeSet: v.ID})
+	uctx := core.WithOwnerUndo(core.WithAdminVia(ctx, core.AdminVia{ChangeSet: v.ID}))
 	var undone []int
 	mark := func(it changeset.Item) error {
 		if err := cs.SetItem(ctx, s.cfg.Workspace, v.ID, it.Index, changeset.ItemResult{Status: changeset.ItemUndone, Ref: it.Ref}); err != nil {

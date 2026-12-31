@@ -29,7 +29,7 @@ import (
 const (
 	// CodeWatchKindUnknown: the kind is not a watch kind of the connection's manifest.
 	CodeWatchKindUnknown = "watch_kind_unknown"
-	// CodeSourceExists: another source already has the same connection, kind, arguments and root.
+	// CodeSourceExists: another source already has the same connection, kind, arguments, root and consumer.
 	CodeSourceExists = "source_exists"
 	// CodeSourceLimit: the broker holds MaxSources sources.
 	CodeSourceLimit = "source_limit"
@@ -281,8 +281,11 @@ func (s *Sources) ApplySource(tx *store.Tx, rec brokerlocal.SourceRecord, now ui
 		s.changed(tx, brokerlocal.SourceRecord{V: rec.V, ID: rec.ID, Con: old.Con})
 		return nil, false, nil
 	}
+	if exists && old.Consumer == "" {
+		old.Consumer = rec.Consumer // from before sources named one: it goes on where it is
+	}
 	if exists && old.Key() != rec.Key() {
-		return nil, false, refuse(brokerlocal.CodeInvalidObject, "a source's connection, kind, arguments and root can't change")
+		return nil, false, refuse(brokerlocal.CodeInvalidObject, "a source's connection, kind, arguments, root and consumer can't change")
 	}
 	if err := s.check(tx, rec); err != nil {
 		return nil, false, err
@@ -305,7 +308,7 @@ func (s *Sources) ApplySource(tx *store.Tx, rec brokerlocal.SourceRecord, now ui
 		}
 		lapsed := o.Exp <= now
 		if o.Key() == key && !lapsed {
-			return nil, false, refuse(CodeSourceExists, "same connection, kind, arguments and root")
+			return nil, false, refuse(CodeSourceExists, "same connection, kind, arguments, root and consumer")
 		}
 		if lapsed && (o.Key() == key || full) {
 			gone = append(gone, o)

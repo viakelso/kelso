@@ -41,7 +41,9 @@ func TestCompatWithPrevious(t *testing.T) {
 	// connections get it, existing ones through a connector update.
 	// 1.7.0 (uploads) adds the inject file host uploads.github.com for release assets and lets uploads reach the
 	// gateway's file ceiling, within major 1 as Slack's upload scope did (kelso is pre-release).
-	if want := []string{"compat_fence_widened", "compat_files_inject", "compat_files_limit"}; !slices.Equal(codes, want) {
+	// 1.19.0: github.pull.merge no longer covers github.pull.get (compat_op_covers), within major 1 (kelso is
+	// pre-release).
+	if want := []string{"compat_fence_widened", "compat_files_inject", "compat_files_limit", "compat_op_covers"}; !slices.Equal(codes, want) {
 		t.Errorf("compat findings %v, want %v", codes, want)
 	}
 }

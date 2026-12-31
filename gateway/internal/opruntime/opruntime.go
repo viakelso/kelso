@@ -52,6 +52,7 @@ import (
 	"viakelso.com/kelso/pkg/aead"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/tlog"
 )
 
 // Defaults.
@@ -185,8 +186,9 @@ func New(cfg Config) (*Runtime, error) {
 	return &Runtime{cfg: cfg, limits: newLimiter(cfg.ReadRate)}, nil
 }
 
-// usingSigner tells accessuse of every order that is signed. No broker runs anything without one, so no way to a service,
-// a later one neither, can do work that isn't counted as use of its caller's access.
+// usingSigner tells accessuse of every order that is signed, and the call that runs of one that isn't (core.Judge.Stopped). No
+// broker runs anything without one, so no way to a service, a later one neither, can do work that isn't counted as use of its
+// caller's access.
 type usingSigner struct{ of GrantSigner }
 
 func (s usingSigner) GrantSigner(ctx context.Context, wsp core.WorkspaceID, by core.Principal) (grant.Signer, error) {
@@ -203,8 +205,17 @@ func (s toldSigner) Sign(ctx context.Context, message []byte) ([]byte, error) {
 	sig, err := s.Signer.Sign(ctx, message)
 	if err == nil {
 		accessuse.Signed(ctx)
+	} else {
+		stopped(ctx, notSigned(err))
 	}
 	return sig, err
+}
+
+// stopped tells the call of ctx's run that the live check refused its next order. A key that can't be read isn't a refusal.
+func stopped(ctx context.Context, err *kelso.Error) {
+	if j := core.JudgeFrom(ctx); j != nil && j.Stopped != nil && err.Code != problem.Internal {
+		j.Stopped(err)
+	}
 }
 
 func (r *Runtime) entry(ctx context.Context, wsp core.WorkspaceID, def core.OpDef) (catalog.Connection, catalog.Entry, error) {
@@ -425,6 +436,7 @@ func (r *Runtime) run(ctx context.Context, call core.RunRequest) (core.RunResult
 	rc.mu.Unlock()
 	res := core.RunResult{Grants: grants, Receipts: receipts, Broker: brk, Status: status, Answered: answered,
 		Last: last, File: rc.fileObject(), UploadHosts: rc.upHosts}
+	rc.addOpenings(&res)
 	if err != nil {
 		var failed error
 		if f := rc.rd.failure(); f != nil && f.final != nil {
@@ -563,6 +575,8 @@ type runCtx struct {
 	mu         sync.Mutex
 	sent       int
 	grants     [][]byte
+	openings   []tlog.Opening
+	consumer   string            // for whom the grants were signed
 	receipts   map[string][]byte // receipt hash by grant id: a request whose answer never came has none
 	status     int
 	httpStatus int                   // the service's last HTTP answer to a request of the op's own (0: none; unconfirmed)
@@ -577,6 +591,7 @@ type runCtx struct {
 	paced      time.Duration         // How long the run waited for the ceiling's pace (pace)
 	wrote      bool                  // the service answered a write of the run's own and didn't refuse it (brokenOff)
 	earlier    bool                  // the last answer came after one that set wrote (withoutWait)
+	startBy    time.Time             // no request waits for the pace past it, zero for no such bound (StartBy)
 	stopped    bool                  // after that, a request of the run's own failed without the service's answer (brokenOff)
 	lost       bool                  // nobody knows what a request of the run's own did: its answer never came (afterLoss)
 	unsigned   bool                  // the live check refused a grant for a request of the run's own (afterLoss)
@@ -592,6 +607,7 @@ var (
 	_ kit.Ctx          = (*runCtx)(nil)
 	_ kit.CursorSealer = (*runCtx)(nil)
 	_ kit.Clock        = (*runCtx)(nil)
+	_ kit.StartLimiter = (*runCtx)(nil)
 	_ kit.Tentativer   = (*runCtx)(nil)
 )
 
@@ -668,7 +684,7 @@ func (c *runCtx) sendPaced(p *kit.Prepared, target string, rh []byte, n int) (*k
 		resp, notSent, err := c.send(p, target, rh, id)
 		wait, again := c.pace(err, attempt, notSent, &waited, id)
 		if !again {
-			return resp, err
+			return resp, marked(err)
 		}
 		t := time.NewTimer(wait)
 		select {
@@ -678,6 +694,34 @@ func (c *runCtx) sendPaced(p *kit.Prepared, target string, rh []byte, n int) (*k
 		case <-t.C:
 		}
 	}
+}
+
+// StartBy implements kit.StartLimiter.
+func (c *runCtx) StartBy(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.startBy = t
+}
+
+// marked adds the kit's mark to an error op code can go on after with less: an answer over the response limit, and a
+// request the ceiling had no room for, which was not sent.
+func marked(err error) error {
+	var ke *kelso.Error
+	if !errors.As(err, &ke) {
+		return err
+	}
+	var mark error
+	switch {
+	case ke.Refusal == grant.RefusalResponseTooLarge:
+		mark = kit.ErrResponseTooLarge
+	case ke.Code == problem.RateLimited:
+		mark = kit.ErrRateBudget
+	default:
+		return err
+	}
+	out := *ke
+	out.Err = errors.Join(ke.Err, mark)
+	return &out
 }
 
 // Pacing. An op run of many requests (google.message.search reads every message it lists: up to MaxRequests) can outrun
@@ -831,7 +875,7 @@ func (r *Runtime) refusalProof(ctx context.Context, wsp core.WorkspaceID, brk co
 	if r.cfg.Brokers == nil {
 		return errors.New("no broker keys to verify the refusal's receipt")
 	}
-	rc, err := r.checkReceipt(ctx, wsp, brk, call, b, gid, rh)
+	rc, err := r.checkReceipt(ctx, wsp, brk, call, res, gid, rh)
 	if err != nil {
 		return err
 	}
@@ -864,7 +908,7 @@ func (c *runCtx) pace(err error, attempt int, notSent bool, waited *time.Duratio
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.paced+wait > maxPaceTotal {
+	if c.paced+wait > maxPaceTotal || !c.startBy.IsZero() && time.Now().Add(wait).After(c.startBy) {
 		return 0, false
 	}
 	c.paced += wait
@@ -928,7 +972,8 @@ func (c *runCtx) send(p *kit.Prepared, target string, rh []byte, id string) (res
 	return resp, false, err
 }
 
-// useWait is how long counting a grant of an approved call may take. No client waits for such a call and could end it.
+// useWait is how long counting a grant of an approved call, or asking for the caller of a declared read, may take. No client
+// waits for an approved call and could end it.
 const useWait = 5 * time.Second
 
 // useGrant counts the next request of an approved call against its approval, before its grant is signed. When the database
@@ -977,7 +1022,7 @@ func (c *runCtx) response(res core.ExecResult, gid, rh []byte) (*kit.Response, e
 		return nil, kelso.New(problem.UnknownOutcome, "no result")
 	}
 	if len(r.GetReceipt()) > 0 {
-		c.receipt(r.GetReceipt(), gid, rh)
+		c.receipt(r, gid, rh)
 	}
 	switch r.GetStatus() {
 	case brokerv1.ExecResult_OK:
@@ -1022,6 +1067,13 @@ func (c *runCtx) executions() (grants, receipts [][]byte) {
 		}
 	}
 	return grants, receipts
+}
+
+// addOpenings sets on res what the entry records of the grants beside executions.
+func (c *runCtx) addOpenings(res *core.RunResult) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	res.Openings, res.Consumer = slices.Clone(c.openings), c.consumer
 }
 
 func (c *runCtx) addGrant(gid []byte) {
@@ -1108,6 +1160,13 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 	if mod != nil {
 		mod(&g.Act)
 	}
+	g.Act.Consumer = core.GrantConsumer(c.rt.cfg.Router, d.Principal, d.Workspace, c.broker) // after mod, which may replace the action
+	// A broker that lost its session meanwhile gets a grant that names nobody, and earlier receipts still name the consumer.
+	if g.Act.Consumer != "" {
+		c.mu.Lock()
+		c.consumer = g.Act.Consumer
+		c.mu.Unlock()
+	}
 	signed, err := grant.Sign(c, c.signer, g)
 	if err != nil {
 		ke := notSigned(err)
@@ -1122,45 +1181,56 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 	return signed, gid, nil
 }
 
-// receipt verifies a receipt when broker keys are configured and records its hash.
-func (c *runCtx) receipt(b, gid, rh []byte) {
-	sum := sha256.Sum256(b)
+// receipt verifies an answer's receipt when broker keys are configured and records its hash and opening.
+func (c *runCtx) receipt(a audit.SignedAnswer, gid, rh []byte) {
+	sum, openings := sha256.Sum256(a.GetReceipt()), audit.Openings(a)
 	c.mu.Lock()
 	if c.receipts == nil {
 		c.receipts = make(map[string][]byte)
 	}
 	c.receipts[string(gid)] = sum[:]
+	c.openings = append(c.openings, openings...)
 	c.mu.Unlock()
 	if c.rt.cfg.Brokers == nil {
 		return
 	}
-	c.rt.verifyReceipt(c, c.call.Descriptor.Workspace, c.broker, c.call.Call, b, gid, rh)
+	c.rt.verifyReceipt(c, c.call.Descriptor.Workspace, c.broker, c.call.Call, a, gid, rh)
 }
 
 // verifyReceipt checks a receipt against the broker's identity key, the grant, the request and the call when broker
 // keys are configured, and tells OnReceiptError when it doesn't verify. A caller that has gone is no reason for that, so
 // the key is read past the run's end.
-func (r *Runtime) verifyReceipt(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, call core.CallID, b, gid, rh []byte) {
+func (r *Runtime) verifyReceipt(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, call core.CallID, a audit.SignedAnswer, gid, rh []byte) {
 	if r.cfg.Brokers == nil {
 		return
 	}
 	ctx, cancel := audit.Outlive(ctx)
 	defer cancel()
-	if _, err := r.checkReceipt(ctx, wsp, brk, call, b, gid, rh); err != nil && r.cfg.OnReceiptError != nil {
+	if _, err := r.checkReceipt(ctx, wsp, brk, call, a, gid, rh); err != nil && r.cfg.OnReceiptError != nil {
 		r.cfg.OnReceiptError(wsp, brk, call, err)
 	}
 }
 
 // checkReceipt verifies a receipt under the broker's identity key (Brokers, which must be set) and checks that it
-// names the broker, the grant, the request and the call.
-func (r *Runtime) checkReceipt(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, call core.CallID, b, gid, rh []byte) (grant.Receipt, error) {
+// names the broker, the grant, the request and the call. A receipt with a commitment is checked with its opening.
+func (r *Runtime) checkReceipt(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, call core.CallID, a audit.SignedAnswer, gid, rh []byte) (grant.Receipt, error) {
 	pub, err := r.cfg.Brokers.IdentityPub(ctx, wsp, brk)
 	if err != nil {
 		return grant.Receipt{}, err
 	}
-	rc, err := grant.VerifyReceipt(b, pub)
+	rc, err := grant.VerifyReceipt(a.GetReceipt(), pub)
 	if err != nil {
 		return grant.Receipt{}, err
+	}
+	if rc.V >= grant.ReceiptV4 { // it holds no request hash: its opening does
+		o := audit.ReceiptOpening(a)
+		if o == nil {
+			return grant.Receipt{}, errors.New("receipt without its opening")
+		}
+		if err := o.Opens(rc); err != nil {
+			return grant.Receipt{}, err
+		}
+		rc.RH = o.RH
 	}
 	switch {
 	case rc.Brk != string(brk) || grant.BrokerID(pub) != string(brk):

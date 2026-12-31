@@ -16,7 +16,8 @@ func TestAnswersDontDecideTheWrite(t *testing.T) {
 	ix, n := NewCoverIndex(ms...), 0
 	for _, m := range ms {
 		for _, op := range m.Ops {
-			if op.AnswersWith == nil || slices.Contains(op.Covers, op.AnswersWith.Op) {
+			if op.AnswersWith == nil || slices.Contains(op.Covers, op.AnswersWith.Op) ||
+				slices.ContainsFunc(op.CoversWhen, func(c manifest.CoversWhen) bool { return c.Op == op.AnswersWith.Op }) {
 				continue
 			}
 			n++

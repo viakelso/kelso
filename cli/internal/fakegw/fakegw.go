@@ -178,8 +178,10 @@ type Gateway struct {
 	Creates      []gen.ConnectionCreate
 	// Connectors is what listConnectors answers; config hosts outside its well-known patterns are refused with
 	// fence_requires_local, as the gateway refuses them without an owner confirmation.
-	Connectors gen.ConnectorList
-	Renames    []gen.ConnectionRename
+	// Without a DefaultScope it is shared; with NoDefaultScope the answer names none, as an older gateway's.
+	Connectors     gen.ConnectorList
+	NoDefaultScope bool
+	Renames        []gen.ConnectionRename
 	// OAuthBegins records each beginConnectionOAuth body; AuthorizeURL is the URL begin returns (default Slack's
 	// authorize URL). OAuthPoll plays the sign-in: called with g.mu held for the n-th poll (from 1) of the
 	// flow, it returns the flow's status, result and reason ("" status: pending); it may change g.Connections. With
@@ -1399,7 +1401,11 @@ func (g *Gateway) CheckConnection(_ context.Context, req gen.CheckConnectionRequ
 // AdoptConnection adopts a connection after a step-up.
 // ListConnectors answers Connectors.
 func (g *Gateway) ListConnectors(context.Context, gen.ListConnectorsRequestObject) (gen.ListConnectorsResponseObject, error) {
-	return gen.ListConnectors200JSONResponse(g.Connectors), nil
+	l := g.Connectors
+	if l.DefaultScope == "" && !g.NoDefaultScope {
+		l.DefaultScope = gen.ConnectorListDefaultScopeShared
+	}
+	return gen.ListConnectors200JSONResponse(l), nil
 }
 
 // CreateConnection checks the step-up and creates the connection; a config host that isn't well-known is refused.

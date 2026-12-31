@@ -111,19 +111,20 @@ type Action struct {
 	Change string `cbor:"change,omitempty"`
 	Gen    uint64 `cbor:"gen,omitempty"` // destroy: every sign-in up to this number
 	SH     []byte `cbor:"sh,omitempty"`  // SHA-256 of the OAuth state (oauth.complete)
-	// Consumer is who begins a sign-in (oauth.begin): ConsumerKelso, ConsumerPrograms or an app's id, "" when the gateway
-	// can't tell. Sent only to brokers whose Hello.consumer_protocol is ConsumerProtocol.
-	Consumer string `cbor:"csm,omitempty"`
 
 	// stream.
 	Kind string `cbor:"kind,omitempty"`
 
 	// mail (ADR-0060): the verb, with Op, Slot, RH and DH.
 	Verb string `cbor:"verb,omitempty"`
+
+	// Consumer, on every kind, is who uses the connection or begins the sign-in: ConsumerKelso, ConsumerPrograms or an app's
+	// id, "" when the gateway can't tell. Sent only to brokers whose Hello.consumer_protocol is ConsumerProtocol.
+	Consumer string `cbor:"csm,omitempty"`
 }
 
 // ConsumerProtocol is the Hello.consumer_protocol of a broker that takes Action.Consumer.
-const ConsumerProtocol = 1
+const ConsumerProtocol = 2
 
 // Consumers that are no app (40 The consumer).
 const (
@@ -220,6 +221,8 @@ type Receipt struct {
 	File bool `cbor:"file,omitempty"`
 	// Empty says that a poll returned no pages. v4 only, on a poll's receipt.
 	Empty bool `cbor:"empty,omitempty"`
+	// Consumer is the grant's (Action.Consumer), "" when it names none. v4 only, never on a poll's receipt.
+	Consumer string `cbor:"csm,omitempty"`
 }
 
 // Receipt versions, and the Call value of a poll's receipt (api/cddl/receipt.cddl).

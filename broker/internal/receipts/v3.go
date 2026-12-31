@@ -15,18 +15,18 @@ import (
 // ErrNoHosts: a v3 receipt needs at least one host.
 var ErrNoHosts = errors.New("receipts: a file step receipt needs its hosts")
 
-// AppendFile signs a receipt v3 for a file step and appends it to the log (Append). r's version is set to 3; op,
+// AppendFile signs the receipt of a file step and appends it to the log (AppendOpened): version 3, or 4 with its opening. Op,
 // con and hosts must be set (grant.ValidateReceipt). At most grant.MaxReceiptHosts hosts are kept: a step never has
 // more (its first hop and at most grant.MaxFileHops redirects).
-func (l *Log) AppendFile(ctx context.Context, r grant.Receipt) ([]byte, uint64, error) {
+func (l *Log) AppendFile(ctx context.Context, r grant.Receipt) ([]byte, *grant.ReceiptOpening, error) {
 	if len(r.Hosts) == 0 {
-		return nil, 0, ErrNoHosts
+		return nil, nil, ErrNoHosts
 	}
 	r.V = grant.ReceiptV3
 	if len(r.Hosts) > grant.MaxReceiptHosts {
 		r.Hosts = r.Hosts[:grant.MaxReceiptHosts]
 	}
-	return l.Append(ctx, r)
+	return l.AppendOpened(ctx, r)
 }
 
 // Host is a hop's entry in a receipt's hosts (netguard.Target.ReceiptHost): the lower-case host, with the port

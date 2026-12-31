@@ -100,7 +100,16 @@ func TestMayUse(t *testing.T) {
 			t.Errorf("renewals, %s: %v %v", when, ok, err)
 		}
 	}
+	end := func(when string, wsp core.WorkspaceID, want bool, code problem.Code) {
+		t.Helper()
+		_, ok, err := core.InUse(s.MayEnd).Now(t.Context(), wsp)
+		if ok != want || (err != nil) != (code != "") || err != nil && kelso.CodeOf(err) != code {
+			t.Errorf("ending drafts, %s: %v %v", when, ok, err)
+		}
+	}
 	may("active", w.run, true, "")
+	end("active", w.run, true, "")
+	end("ordinary", w.ordi, true, "")
 	keep("active", w.run, true, "")
 	may("ordinary", w.ordi, true, "")
 	may("home", w.home, true, "")
@@ -113,13 +122,14 @@ func TestMayUse(t *testing.T) {
 	storetest.SetManaged(t, w.db, string(w.run), `suspended_by_operator = true`)
 	may("suspended", w.run, false, "")
 	keep("suspended", w.run, true, "")
-	storetest.SetManaged(t, w.db, string(w.run), `suspended_by_operator = false`)
+	end("suspended", w.run, false, "")
 	for until, want := range map[string]bool{"2200-01-01": true, "2000-01-01": false} {
 		storetest.SetManaged(t, w.db, string(w.run), `state = 'deleting', deleted_by = 'by_app', restorable_until = '`+until+`'`)
 		may("deleting", w.run, false, "")
 		keep("deleting, restorable until "+until, w.run, want, "")
+		end("suspended, then deleting, restorable until "+until, w.run, true, "")
 	}
-	storetest.SetManaged(t, w.db, string(w.run), `state = 'creating', deleted_by = NULL, restorable_until = NULL`)
+	storetest.SetManaged(t, w.db, string(w.run), `suspended_by_operator = false, state = 'creating', deleted_by = NULL, restorable_until = NULL`)
 	keep("creating", w.run, false, "")
 	storetest.SetManaged(t, w.db, string(w.run), `state = 'active'`)
 	if _, err := w.reg.Stop(t.Context(), w.app); err != nil {
@@ -139,6 +149,7 @@ func TestMayUse(t *testing.T) {
 		undo := storetest.LoseManager(t, w.db, string(w.run), identity)
 		may("one side lost it", w.run, false, problem.CheckUnavailable)
 		keep("one side lost it", w.run, false, problem.CheckUnavailable)
+		end("one side lost it", w.run, false, problem.CheckUnavailable)
 		undo()
 	}
 	w.idn.Close()

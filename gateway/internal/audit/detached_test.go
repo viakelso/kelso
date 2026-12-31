@@ -92,7 +92,7 @@ func (b *burst) entries(t *testing.T) (out []map[string]any) {
 	}
 	for _, r := range page.Items {
 		var e map[string]any
-		if err := json.Unmarshal(r.Entry, &e); err != nil {
+		if err := json.Unmarshal(audit.Body(r), &e); err != nil {
 			t.Fatal(err)
 		}
 		out = append(out, e)

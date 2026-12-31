@@ -173,11 +173,13 @@ What agents may do                                              Shortcuts: [Read
   what they ask before, what they can't, and the exceptions ("Agents can read and write; they ask before messaging
   people or deleting. In Mail they can't send anything."). Translated through the message catalog like every string.
 - **Shortcuts** as chips above the rows, named for people: *Read only* (`read-only`), *Ask for changes*
-  (`approve-writes`), *Balanced* (`trusted-writes`, marked "default"), *Full access* (`full-access`); *Reviewer
-  assists* (`reviewer-assisted`) sits under Advanced, beside who confirms. *Balanced* is the one default
-  ([30 Shortcuts](30-agent-permissions.md#shortcuts)): the new-connection and adopt forms preselect `trusted-writes`
-  too. A chip is checked when the four rows match it; otherwise a *Custom* label shows. Choosing a chip moves the
-  controls and the summary but saves nothing.
+  (`approve-writes`), *Balanced* (`trusted-writes`, marked "default"), *Full access* (`full-access`); *Reviewer assists*
+  (`reviewer-assisted`) sits under Advanced, beside who confirms. *Balanced* is the one default ([30
+  Shortcuts](30-agent-permissions.md#shortcuts)). The new-connection and adopt forms start at *As the workspace*, no
+  shortcut of the connection's own, say in place what the workspace's permissions do now (`workspace_permissions` of the
+  connector list, which a member may read too), and mark *Balanced* as the default among the shortcuts they offer. A
+  chip is checked when the four rows match it; otherwise a *Custom* label shows. Choosing a chip moves the controls and
+  the summary but saves nothing.
 - **Saving.** Changes are a draft until **Save**. A tightening saves at once. A loosening opens the passkey dialog,
   which lists the changes category by category ("Risky actions: Ask me → Allowed") and the summary sentence after
   them; *Full access* shows its warning there ([30](30-agent-permissions.md#shortcuts)). From a CLI with a

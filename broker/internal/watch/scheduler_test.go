@@ -123,6 +123,42 @@ func TestSourceRefusals(t *testing.T) {
 	expectApplied(t, h.source(loose))
 }
 
+// An app's source stands beside the workspace's of the same key. A source from before it was known whose it is may get its
+// consumer, and polls on from its cursor; nothing changes or takes away the consumer it has.
+func TestSourceConsumer(t *testing.T) {
+	h := newHarness(t)
+	h.svc.putIssue("p1", 1, "one")
+	old := h.issueSource(h.conA, usrA, "p1", 60)
+	expectApplied(t, h.source(old))
+	h.advance(2*time.Minute, 5*time.Second)
+	before, _, _, err := h.srcs.Committed(h.st, old.ID)
+	if err != nil || len(before) == 0 {
+		t.Fatalf("committed %x %v", before, err)
+	}
+	named := old
+	named.Consumer = "app_one"
+	expectApplied(t, h.source(named))
+	if cur, _, _, err := h.srcs.Committed(h.st, old.ID); err != nil || !bytes.Equal(cur, before) {
+		t.Errorf("the source lost its place: %x, was %x, %v", cur, before, err)
+	}
+	other := named
+	other.Consumer = "app_two"
+	for _, r := range []brokerlocal.SourceRecord{other, old} {
+		if o := h.source(r); o.GetStatus() != brokerlocal.OutcomeRefused || o.GetCode() != brokerlocal.CodeInvalidObject {
+			t.Errorf("consumer %q instead of app_one: %s %s", r.Consumer, o.GetStatus(), o.GetCode())
+		}
+	}
+	for _, consumer := range []string{"", "app_two"} {
+		r := h.issueSource(h.conA, usrA, "p1", 60)
+		r.Consumer = consumer
+		expectApplied(t, h.source(r))
+		r.ID = h.issueSource(h.conA, usrA, "p1", 60).ID
+		if o := h.source(r); o.GetCode() != watch.CodeSourceExists {
+			t.Errorf("a second source of %q: %s %s", consumer, o.GetStatus(), o.GetCode())
+		}
+	}
+}
+
 // TestFence checks that no poll leaves the fence, the kind's read routes or the source's connection's credentials,
 // whatever the service's Link header says.
 func TestFence(t *testing.T) {

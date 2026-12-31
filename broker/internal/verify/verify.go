@@ -173,18 +173,20 @@ type Result struct {
 
 // checked is what steps 1–9 established.
 type checked struct {
-	g       grant.Grant
-	rec     brokerlocal.ConnectionRecord
-	m       *state.Manifest
-	route   *manifest.RouteMatch
-	group   string // the rate group the request draws from (manifest.CallRateGroup); "" for none
-	write   bool
-	slot    string
-	signIn  string // a remote MCP action's sign-in slot, used first while it holds a credential (mcp.go)
-	header  http.Header
-	release func()
-	file    *fileStep  // a file step's host and streaming slot (files.go)
-	mail    *mailState // a mail action's verb and parsed arguments (mail.go)
+	g     grant.Grant
+	rec   brokerlocal.ConnectionRecord
+	m     *state.Manifest
+	route *manifest.RouteMatch
+	group string // the rate group the request draws from (manifest.CallRateGroup); "" for none
+	// background: the op is background work (manifest.Op.Background), so it takes only what its group can spare.
+	background bool
+	write      bool
+	slot       string
+	signIn     string // a remote MCP action's sign-in slot, used first while it holds a credential (mcp.go)
+	header     http.Header
+	release    func()
+	file       *fileStep  // a file step's host and streaming slot (files.go)
+	mail       *mailState // a mail action's verb and parsed arguments (mail.go)
 }
 
 // refusal is a failed check: the step and the code.
@@ -384,7 +386,11 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 	// is a rate refusal of step 6 (refusal receipts within the budget).
 	var gh ceiling.Hold
 	if e.c.Groups != nil && ck.group != "" {
-		gh, err = e.c.Groups.CallWithin(rec.ID, ck.m.Manifest.ForConnection(rec.Ceiling.Rate), ck.group, e.c.Now(), hold)
+		if rm := ck.m.Manifest.ForConnection(rec.Ceiling.Rate); ck.background {
+			err = e.c.Groups.Background(rec.ID, rm, ck.group, e.c.Now())
+		} else {
+			gh, err = e.c.Groups.CallWithin(rec.ID, rm, ck.group, e.c.Now(), hold)
+		}
 		if err != nil {
 			lh.Cancel()
 			return ck, refusedHeld(6, err, hold)
@@ -794,7 +800,7 @@ func (e *Executor) matchRoute(req *brokerv1.ExecRequest, body []byte, ck *checke
 		}
 		class = manifest.OpClass(match.Op)
 		ck.route = &match
-		ck.group = ck.m.Manifest.CallRateGroup(match.Op, match.Route)
+		ck.group, ck.background = ck.m.Manifest.CallRateGroup(match.Op, match.Route), match.Op.Background
 	}
 	eff := make([]string, len(g.Cls.Eff))
 	for i, x := range g.Cls.Eff {
@@ -1008,10 +1014,18 @@ func (e *Executor) sign(ctx context.Context, frame *brokerv1.ExecResult, ck *che
 	r := grant.Receipt{Gid: g.Gid, Call: g.Call, RH: actionHash(g), St: status, Out: out, Ref: frame.GetRefusal(),
 		Acct: acct, RespD: respd[:], T0: ms(t0), T1: ms(e.c.Now()), Scrub: scrub}
 	// The receipt is signed even if the caller went away: the action may have happened.
-	signed, _, err := e.c.Receipts.Append(context.WithoutCancel(ctx), receipts.ForGrant(r, g)) // v2: op and con
+	signed, opening, err := e.c.Receipts.AppendOpened(context.WithoutCancel(ctx), receipts.ForGrant(r, g)) // op and con
 	if err == nil {
-		frame.Receipt = signed
+		frame.Receipt, frame.ReceiptOpening = signed, openingFrame(opening)
 	}
+}
+
+// openingFrame is a receipt's opening as the gateway is sent it, nil for a receipt without one.
+func openingFrame(o *grant.ReceiptOpening) *brokerv1.ReceiptOpening {
+	if o == nil {
+		return nil
+	}
+	return &brokerv1.ReceiptOpening{Salt: o.Salt, Rh: o.RH, Respd: o.RespD, Acct: o.Acct, Hosts: o.Hosts}
 }
 
 func ms(t time.Time) uint64 { return uint64(max(t.UnixMilli(), 0)) }

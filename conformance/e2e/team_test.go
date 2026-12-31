@@ -190,12 +190,17 @@ func TestTeamFlow(t *testing.T) {
 		return false
 	})
 
-	// A workspace-wide version that would widen it (here: one from before it existed, without its entry) can't be
-	// activated by any admin (14 personal-connection privacy).
+	// A version from before the connection existed has no entry for it. It activates and stops the connection, as it would a
+	// shared one: nobody is told that it keeps its settings, and its agent's writes don't go through (14 When the workspace
+	// is loosened).
 	pr := admin.call(request{method: "POST", route: "/v1/admin/policies/{version}/activate", stepUp: true,
 		params: map[string]string{"version": fmt.Sprint(narrowed)}, ifMatch: activeETag(t, admin)})
-	if pr.status/100 == 2 || !strings.Contains(string(pr.body), `"personal_connection"`) {
-		t.Errorf("the admin activating a version without the member's personal connection: %d %s, want personal_connection", pr.status, pr.body)
+	if pr.status != http.StatusOK || strings.Contains(string(pr.body), "keeps_settings") {
+		t.Errorf("the admin activating a version without the member's personal connection: %d %s, want 200 without keeps_settings", pr.status, pr.body)
+	}
+	if r := pag.op(pc.Label, "slack.message.post", map[string]any{"channel": fakes.SlackGeneral, "text": "after the admin's change"}); r.status != http.StatusForbidden ||
+		!strings.Contains(string(r.body), `"policy_denied"`) {
+		t.Errorf("a write on the personal connection that the version doesn't list: %d %s, want policy_denied", r.status, r.body)
 	}
 
 	step("the member leaves: their sessions and agents end, their personal connection is disabled")

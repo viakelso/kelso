@@ -32,6 +32,9 @@ import (
 // transaction of its own. *keeper.Store implements it; without one (Config.Keeps nil) nothing is kept.
 type KeepStore interface {
 	Keep(ctx context.Context, q *store.Queries, it store.KeptPutParams) error
+	// Renewed notes on an item the call that renewed it, before Keep records what the call made. A workspace that is being
+	// deleted takes only the items of calls it knows, and the renewed draft has a new id and a new call.
+	Renewed(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, con core.ConnectionID, op, item string, call core.CallID) error
 	// Unkeep drops an item whose recorded input holds match (nil: any).
 	Unkeep(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, con core.ConnectionID, op, item string, match json.RawMessage) error
 	// Tentative records a tentative item.
@@ -71,9 +74,10 @@ type Renewal struct {
 	Op         string          // the renew op's id
 	Item       string          // the kept item's key: its id, or a TentativeItem
 	Input      json.RawMessage // its input, as kept
-	// Chain and Family are the creating requester's, kept for the renewed item.
-	Chain  []string
-	Family *string
+	// Chain, Family and Consumer are the creating requester's, kept for the renewed item.
+	Chain    []string
+	Family   *string
+	Consumer string
 }
 
 // RenewResult is what a renewal did.
@@ -170,9 +174,9 @@ func (r *run) renew1to5(ctx context.Context, rn Renewal) error {
 }
 
 // recordKeeps runs in the transaction of a successful call's audit entry: the item an unkeep op's input names is
-// dropped, and so are the call's tentative item and the item a renewal renewed; then the item a keep op's output
-// names is recorded (a renewal does both: the old item goes, the renewed one is kept), unless the output says the
-// item was released (keep.released).
+// dropped; the item a keep op's output names is recorded, unless the output says that it was released (keep.released);
+// and then the record it stands for is dropped, the call's tentative item or the item a renewal renewed. In that order:
+// once a workspace is being deleted, the database takes a new item only for one that is there.
 func (r *run) recordKeeps(ctx context.Context, q *store.Queries, output json.RawMessage) error {
 	k, ks := r.def.Keep, r.p.cfg.Keeps
 	if r.ending && ks != nil {
@@ -185,27 +189,26 @@ func (r *run) recordKeeps(ctx context.Context, q *store.Queries, output json.Raw
 		}
 		return ks.Unkeep(ctx, q, r.pr.Workspace, r.def.Connection.ID, r.renewal.Op, r.renewal.Item, nil)
 	}
-	if err := r.dropKept(ctx, q); err != nil {
-		return err
+	if r.renewal == nil { // a renew op names the item it renews, which goes last
+		if err := r.dropKept(ctx, q); err != nil {
+			return err
+		}
 	}
 	if k == nil || ks == nil {
 		return nil
 	}
-	if err := ks.Unkeep(ctx, q, r.pr.Workspace, r.def.Connection.ID, k.Renew, TentativeItem(r.call), nil); err != nil {
-		return err
+	was := TentativeItem(r.call)
+	if r.renewal != nil {
+		was = r.renewal.Item
 	}
-	if rn := r.renewal; rn != nil && rn.Item != "" {
-		if err := ks.Unkeep(ctx, q, r.pr.Workspace, r.def.Connection.ID, k.Renew, rn.Item, nil); err != nil {
-			return err
-		}
-	}
+	drop := func() error { return ks.Unkeep(ctx, q, r.pr.Workspace, r.def.Connection.ID, k.Renew, was, nil) }
 	var out map[string]any
 	if err := json.Unmarshal(output, &out); err != nil {
 		return kelso.Wrap(problem.Internal, err, "keep: the output is no object")
 	}
 	if why, _ := out[k.Released].(string); k.Released != "" && why != "" {
-		r.released = why // the renewal released the item, dropped above: nothing is kept
-		return nil
+		r.released = why // the renewal released the item: nothing is kept
+		return drop()
 	}
 	item, _ := out[k.ID].(string)
 	atS, _ := out[k.At].(string)
@@ -223,10 +226,18 @@ func (r *run) recordKeeps(ctx context.Context, q *store.Queries, output json.Raw
 	if err != nil {
 		return kelso.Wrap(problem.Internal, err, "keep")
 	}
-	chain, family := r.keptBy()
-	return ks.Keep(ctx, q, store.KeptPutParams{WorkspaceID: string(r.pr.Workspace),
+	if r.renewal != nil {
+		if err := ks.Renewed(ctx, q, r.pr.Workspace, r.def.Connection.ID, k.Renew, was, r.call); err != nil {
+			return err
+		}
+	}
+	chain, family, consumer := r.keptBy()
+	if err := ks.Keep(ctx, q, store.KeptPutParams{WorkspaceID: string(r.pr.Workspace),
 		ConnectionID: string(r.def.Connection.ID), Op: k.Renew, Item: item, Input: input, RenewAt: at.UTC(), ActsAt: actsAt(k, input),
-		CallID: string(r.call), Chain: chain, FamilyID: family, Now: r.p.cfg.Clock.Now()})
+		CallID: string(r.call), Chain: chain, FamilyID: family, Consumer: consumer, Now: r.p.cfg.Clock.Now()}); err != nil || item == was {
+		return err
+	}
+	return drop()
 }
 
 // actsAt is when the service acts on an item by itself, from its recorded input (keep.acts); nil when it doesn't say.
@@ -254,18 +265,18 @@ func (r *run) retract(ctx context.Context) error {
 	return ks.Retract(ctx, r.pr.Workspace, r.def.Connection.ID, k.Renew, TentativeItem(r.call))
 }
 
-// keptBy is the chain and token family an item this call keeps is recorded under: the caller's, or for a renewal
+// keptBy is the chain, token family and consumer an item this call keeps is recorded under: the caller's, or for a renewal
 // the creating requester's, kept across renewals.
-func (r *run) keptBy() ([]string, *string) {
+func (r *run) keptBy() ([]string, *string, string) {
 	if rn := r.renewal; rn != nil {
-		return rn.Chain, rn.Family
+		return rn.Chain, rn.Family, rn.Consumer
 	}
 	chain, family := chainIDs(r.pr.Chain), (*string)(nil)
 	if r.pr.Family != "" {
 		f := string(r.pr.Family)
 		family = &f
 	}
-	return chain, family
+	return chain, family, r.pr.Consumer()
 }
 
 // tentative commits op code's tentative record (kit.Tentative; core.RunRequest.Tentative), in a transaction of its
@@ -287,10 +298,10 @@ func (r *run) tentative(ctx context.Context, fields json.RawMessage) error {
 		return ks.Pend(ctx, r.pr.Workspace, r.def.Connection.ID, k.Renew, rn.Item, rn.Input, fields)
 	}
 	now := r.p.cfg.Clock.Now()
-	chain, family := r.keptBy()
+	chain, family, consumer := r.keptBy()
 	return ks.Tentative(ctx, r.pr.Workspace, store.KeptPutParams{WorkspaceID: string(r.pr.Workspace),
 		ConnectionID: string(r.def.Connection.ID), Op: k.Renew, Item: TentativeItem(r.call), Input: fields, ActsAt: actsAt(k, fields),
-		RenewAt: now.Add(TentativeWait).UTC(), CallID: string(r.call), Chain: chain, FamilyID: family, Now: now})
+		RenewAt: now.Add(TentativeWait).UTC(), CallID: string(r.call), Chain: chain, FamilyID: family, Consumer: consumer, Now: now})
 }
 
 // dropKept drops the item an unkeep op's input names.

@@ -22,10 +22,11 @@ import (
 )
 
 // EntryVersion is the v member of every entry.
-const EntryVersion = 1
+const EntryVersion = 2
 
 // reserved are the members Append writes itself; Fields may not set them.
-var reserved = map[string]bool{"v": true, "kind": true, "event": true, "time": true, "tenant": true, "seq": true}
+var reserved = map[string]bool{"v": true, "kind": true, "event": true, "time": true, "tenant": true, "seq": true,
+	tlog.MemberContentCommit: true}
 
 // Reserved reports whether an entry's Fields may not set the member name (Append writes it itself).
 func Reserved(name string) bool { return reserved[name] }
@@ -70,13 +71,16 @@ func (l *Log) KeyedHash(ctx context.Context, wsp core.WorkspaceID, text string) 
 
 // prepared is an entry ready to insert.
 type prepared struct {
-	id     string
-	kind   string
-	entry  []byte // canonical JSON (JCS): the committed bytes, stored as they are
-	index  []byte // the jsonb copy for the filter queries (U+0000 replaced; never read back as the entry)
-	salt   []byte
-	commit tlog.Hash
-	leaf   tlog.Hash
+	id    string
+	kind  string
+	entry []byte // canonical JSON (JCS) of the part that stays: the committed bytes, stored as they are
+	index []byte // its jsonb copy for the filter queries (U+0000 replaced; never read back as the entry)
+	salt  []byte
+	// content is the canonical JSON of the rest, which entry commits to with contentSalt. There always is one.
+	content     []byte
+	contentSalt []byte
+	commit      tlog.Hash
+	leaf        tlog.Hash
 }
 
 // Markers that replace field values Append can't log as they are. Append is total for any valid workspace, kind and
@@ -88,17 +92,18 @@ const (
 	truncatedFmt = "‹truncated:%d›"
 )
 
-// maxCutBytes is the size Append cuts an entry down to, unless it is one of uncut.
+// maxCutBytes is the size Append cuts a content down to, without the members it never cuts (kept), unless the entry is one
+// of uncut.
 const maxCutBytes = 16 << 10
 
-// uncut names the events whose fields prove something only while they are whole. Append refuses such an entry when it
-// is over tlog.MaxEntryBytes, and with it the change it records in the same transaction.
+// uncut names the events whose fields prove something only while they are whole. Append refuses such an entry when its
+// content is over tlog.MaxContentBytes, and with it the change it records in the same transaction.
 var uncut = map[string]bool{EventApprovalDecided: true}
 
-// prepare validates and canonicalises an entry and computes its commitment. Field values are normalised so that
-// what is committed round-trips exactly: a number JCS can't represent (an integer above 2^53 that isn't a float64)
-// becomes its decimal string, a value that doesn't encode becomes Unencodable, and the largest values are
-// truncated while the entry is over maxCutBytes. An entry of uncut keeps every value or is refused.
+// prepare validates an entry, splits it (parts.go), canonicalises both parts and computes their commitments. Field values
+// are normalised so that what is committed round-trips exactly: a number JCS can't represent (an integer above 2^53 that
+// isn't a float64) becomes its decimal string, a value that doesn't encode becomes Unencodable, and the largest values
+// are truncated while the content is over maxCutBytes. An entry of uncut keeps every value or is refused.
 func prepare(e core.AuditEntry, now time.Time) (prepared, error) {
 	var p prepared
 	if ids.Check(ids.PrefixWorkspace, string(e.Workspace)) != nil {
@@ -114,7 +119,7 @@ func prepare(e core.AuditEntry, now time.Time) (prepared, error) {
 	if at.IsZero() {
 		at = now
 	}
-	body := make(map[string]json.RawMessage, len(e.Fields)+5)
+	body := make(map[string]json.RawMessage, len(e.Fields))
 	for k, v := range e.Fields {
 		if reserved[k] {
 			return p, fmt.Errorf("%w: field %q is reserved", ErrBadEntry, k)
@@ -125,20 +130,31 @@ func prepare(e core.AuditEntry, now time.Time) (prepared, error) {
 		"v": EntryVersion, "kind": string(e.Kind), "event": e.Event,
 		"time": at.UTC().Format(time.RFC3339Nano), "tenant": string(e.Workspace),
 	}
+	entry, content := split(e.Event, body)
 	for k, v := range fixed {
-		body[k], _ = json.Marshal(v) // plain strings and an int
+		entry[k], _ = json.Marshal(v) // plain strings and an int
 	}
-	canon, err := canonicalBody(body, uncut[e.Event])
+	second, err := canonicalPart(content, entry, tlog.CanonicalContent, maxCutBytes, uncut[e.Event])
+	if err != nil {
+		return p, err
+	}
+	salts := make([]byte, 2*tlog.SaltSize)
+	if _, err := rand.Read(salts); err != nil {
+		return p, fmt.Errorf("audit: salt: %w", err)
+	}
+	salt, contentSalt := salts[:tlog.SaltSize:tlog.SaltSize], salts[tlog.SaltSize:]
+	contentCommit, err := tlog.ContentCommit(contentSalt, second)
+	if err != nil {
+		return p, fmt.Errorf("%w: %w", ErrBadEntry, err)
+	}
+	entry[tlog.MemberContentCommit], _ = json.Marshal(hex.EncodeToString(contentCommit[:]))
+	canon, err := canonicalPart(entry, nil, tlog.Canonical, tlog.MaxEntryBytes, false)
 	if err != nil {
 		return p, err
 	}
 	index, err := jsonbCopy(canon)
 	if err != nil {
 		return p, fmt.Errorf("%w: %w", ErrBadEntry, err)
-	}
-	salt := make([]byte, tlog.SaltSize)
-	if _, err := rand.Read(salt); err != nil {
-		return p, fmt.Errorf("audit: salt: %w", err)
 	}
 	commit, err := tlog.Commit(salt, canon)
 	if err != nil {
@@ -152,7 +168,7 @@ func prepare(e core.AuditEntry, now time.Time) (prepared, error) {
 	}
 	return prepared{
 		id: id, kind: string(e.Kind), entry: canon, index: index, salt: salt,
-		commit: commit, leaf: tlog.Leaf(commit),
+		content: second, contentSalt: contentSalt, commit: commit, leaf: tlog.Leaf(commit),
 	}, nil
 }
 
@@ -200,34 +216,49 @@ func jcsSafe(x any) any {
 	}
 }
 
-// canonicalBody canonicalises the members, truncating the largest non-reserved values while the entry is too
-// large. With whole it truncates nothing: an entry over tlog.MaxEntryBytes is tlog.ErrEntryTooLarge.
-func canonicalBody(body map[string]json.RawMessage, whole bool) ([]byte, error) {
+// canonicalPart canonicalises one part of an entry with canonical, which has the part's own limit. While the part is over
+// cut bytes, without its members in kept, it truncates the largest value. A value whose name other holds too is an object
+// that lies in both parts: it is cut inside, because a text in place of the object would contradict the other part. With
+// whole it truncates nothing, and a part over canonical's limit is tlog.ErrEntryTooLarge.
+func canonicalPart(part, other map[string]json.RawMessage, canonical func([]byte) ([]byte, error), cut int, whole bool) ([]byte, error) {
 	for {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return nil, fmt.Errorf("%w: fields don't encode as JSON", ErrBadEntry)
+		canon, err := canonical(encodeMembers(part))
+		if err != nil && (whole || !errors.Is(err, tlog.ErrEntryTooLarge)) {
+			return nil, fmt.Errorf("%w: %w", ErrBadEntry, err)
 		}
-		canon, err := tlog.Canonical(raw)
-		if err == nil && (whole || len(canon) <= maxCutBytes) {
+		size := len(canon)
+		for k := range kept {
+			size -= len(part[k])
+		}
+		if err == nil && (whole || size <= cut) {
 			return canon, nil
 		}
-		if err == nil {
-			err = tlog.ErrEntryTooLarge
-		}
-		if whole || !errors.Is(err, tlog.ErrEntryTooLarge) {
-			return nil, fmt.Errorf("%w: %w", ErrBadEntry, err)
-		}
-		big, size := "", 0
-		for k, v := range body {
-			if !reserved[k] && len(v) > size && len(v) > 32 {
-				big, size = k, len(v)
+		outer, name, big := "", "", 32 // the largest value: part[outer][name], or part[name] without outer
+		for k, v := range part {
+			if reserved[k] || kept[k] {
+				continue
+			}
+			if inner := object(v); inner != nil && other[k] != nil {
+				for k2, v2 := range inner {
+					if len(v2) > big {
+						outer, name, big = k, k2, len(v2)
+					}
+				}
+			} else if len(v) > big {
+				outer, name, big = "", k, len(v)
 			}
 		}
-		if big == "" {
-			return nil, fmt.Errorf("%w: %w", ErrBadEntry, err)
+		if name == "" {
+			return nil, fmt.Errorf("%w: %w", ErrBadEntry, tlog.ErrEntryTooLarge)
 		}
-		body[big], _ = json.Marshal(fmt.Sprintf(truncatedFmt, size))
+		mark, _ := json.Marshal(fmt.Sprintf(truncatedFmt, big))
+		if outer == "" {
+			part[name] = mark
+			continue
+		}
+		inner := object(part[outer])
+		inner[name] = mark
+		part[outer] = encodeMembers(inner)
 	}
 }
 
@@ -291,6 +322,7 @@ func (l *Log) Append(ctx context.Context, q *store.Queries, e core.AuditEntry) e
 	}
 	if err := q.InsertAuditEntry(ctx, store.InsertAuditEntryParams{
 		WorkspaceID: string(e.Workspace), ID: p.id, Kind: p.kind, Body: p.entry, Entry: p.index, Salt: p.salt,
+		Content: p.content, ContentSalt: p.contentSalt,
 		CommitHash: p.commit[:], LeafHash: p.leaf[:],
 	}); err != nil {
 		return fmt.Errorf("audit: append: %w", err)

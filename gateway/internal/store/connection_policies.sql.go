@@ -54,16 +54,20 @@ func (q *Queries) PersonalPolicyConnectionLock(ctx context.Context, workspaceID 
 
 const personalPolicyConnections = `-- name: PersonalPolicyConnections :many
 
-SELECT c.id, c.label, c.connector, coalesce(c.env, '')::text AS env, coalesce(c.owner_user_id, '')::text AS owner_user_id,
-       p.version AS entry_version, p.document AS entry_document
-FROM connections c
-LEFT JOIN connection_policies p ON p.workspace_id = c.workspace_id AND p.connection_id = c.id
-WHERE c.workspace_id = $1 AND c.scope = 'personal' AND c.owner_user_id IS NOT NULL
+SELECT coalesce(a.version_id, '')::text AS active_version, coalesce(c.id, '')::text AS id, coalesce(c.label, '')::text AS label,
+       coalesce(c.connector, '')::text AS connector, coalesce(c.env, '')::text AS env,
+       coalesce(c.owner_user_id, '')::text AS owner_user_id, p.version AS entry_version, p.document AS entry_document
+FROM workspaces w
+LEFT JOIN policy_active a ON a.workspace_id = w.workspace_id
+LEFT JOIN connections c ON c.workspace_id = w.workspace_id AND c.scope = 'personal' AND c.owner_user_id IS NOT NULL
   AND c.status IN ('pending', 'active', 'disabled')
+LEFT JOIN connection_policies p ON p.workspace_id = c.workspace_id AND p.connection_id = c.id
+WHERE w.workspace_id = $1
 ORDER BY c.id
 `
 
 type PersonalPolicyConnectionsRow struct {
+	ActiveVersion string
 	ID            string
 	Label         string
 	Connector     string
@@ -78,7 +82,9 @@ type PersonalPolicyConnectionsRow struct {
 // @workspace_id.
 // The workspace's personal connections that have an owner and aren't removed, each with its owner's entry if it has
 // one: what the effective policy and the personal-widening check read. A pending one counts: nothing may widen it
-// between its creation's check and its first call.
+// between its creation's check and its first call. Every row has the active version too (” for none), and without such
+// a connection there is one row with an empty id: read apart, a version from before a change and an entry from after it
+// could together let through what neither did.
 func (q *Queries) PersonalPolicyConnections(ctx context.Context, workspaceID string) ([]PersonalPolicyConnectionsRow, error) {
 	rows, err := q.db.Query(ctx, personalPolicyConnections, workspaceID)
 	if err != nil {
@@ -89,6 +95,7 @@ func (q *Queries) PersonalPolicyConnections(ctx context.Context, workspaceID str
 	for rows.Next() {
 		var i PersonalPolicyConnectionsRow
 		if err := rows.Scan(
+			&i.ActiveVersion,
 			&i.ID,
 			&i.Label,
 			&i.Connector,
@@ -108,7 +115,7 @@ func (q *Queries) PersonalPolicyConnections(ctx context.Context, workspaceID str
 }
 
 const personalPolicyEntry = `-- name: PersonalPolicyEntry :many
-SELECT workspace_id, connection_id, version, document, updated_by, updated_at FROM connection_policies WHERE workspace_id = $1 AND connection_id = $2
+SELECT workspace_id, connection_id, version, document, updated_by, updated_at, notice FROM connection_policies WHERE workspace_id = $1 AND connection_id = $2
 `
 
 func (q *Queries) PersonalPolicyEntry(ctx context.Context, workspaceID string, connectionID string) ([]ConnectionPolicy, error) {
@@ -127,7 +134,41 @@ func (q *Queries) PersonalPolicyEntry(ctx context.Context, workspaceID string, c
 			&i.Document,
 			&i.UpdatedBy,
 			&i.UpdatedAt,
+			&i.Notice,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const personalPolicyKeptSince = `-- name: PersonalPolicyKeptSince :many
+SELECT connection_id, (notice->>'since')::timestamptz AS since
+FROM connection_policies
+WHERE workspace_id = $1 AND notice IS NOT NULL
+  AND jsonb_path_exists(document, '$.rules[*].id ? (@ starts with "kept-")')
+`
+
+type PersonalPolicyKeptSinceRow struct {
+	ConnectionID string
+	Since        time.Time
+}
+
+// Since when each connection of the workspace that keeps settings has kept them (gateway/internal/policy/kept.go).
+func (q *Queries) PersonalPolicyKeptSince(ctx context.Context, workspaceID string) ([]PersonalPolicyKeptSinceRow, error) {
+	rows, err := q.db.Query(ctx, personalPolicyKeptSince, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PersonalPolicyKeptSinceRow{}
+	for rows.Next() {
+		var i PersonalPolicyKeptSinceRow
+		if err := rows.Scan(&i.ConnectionID, &i.Since); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -150,18 +191,19 @@ func (q *Queries) PersonalPolicySetActor(ctx context.Context, actor string, work
 }
 
 const personalPolicyUpsert = `-- name: PersonalPolicyUpsert :one
-INSERT INTO connection_policies (workspace_id, connection_id, version, document, updated_by, updated_at)
-VALUES ($1, $2, 1, $3, $4, $5)
+INSERT INTO connection_policies (workspace_id, connection_id, version, document, notice, updated_by, updated_at)
+VALUES ($1, $2, 1, $3, $4, $5, $6)
 ON CONFLICT (workspace_id, connection_id) DO UPDATE
-  SET version = connection_policies.version + 1, document = EXCLUDED.document, updated_by = EXCLUDED.updated_by,
-      updated_at = EXCLUDED.updated_at
-RETURNING workspace_id, connection_id, version, document, updated_by, updated_at
+  SET version = connection_policies.version + 1, document = EXCLUDED.document, notice = EXCLUDED.notice,
+      updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
+RETURNING workspace_id, connection_id, version, document, updated_by, updated_at, notice
 `
 
 type PersonalPolicyUpsertParams struct {
 	WorkspaceID  string
 	ConnectionID string
 	Document     json.RawMessage
+	Notice       json.RawMessage
 	UpdatedBy    string
 	UpdatedAt    time.Time
 }
@@ -171,6 +213,7 @@ func (q *Queries) PersonalPolicyUpsert(ctx context.Context, arg PersonalPolicyUp
 		arg.WorkspaceID,
 		arg.ConnectionID,
 		arg.Document,
+		arg.Notice,
 		arg.UpdatedBy,
 		arg.UpdatedAt,
 	)
@@ -182,6 +225,7 @@ func (q *Queries) PersonalPolicyUpsert(ctx context.Context, arg PersonalPolicyUp
 		&i.Document,
 		&i.UpdatedBy,
 		&i.UpdatedAt,
+		&i.Notice,
 	)
 	return i, err
 }

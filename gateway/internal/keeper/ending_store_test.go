@@ -176,7 +176,7 @@ func (w *dbWorld) gatewaysOn(n int, s keeper.Items) *gateways {
 	w.t.Helper()
 	g := &gateways{r: &dbRenewer{w: w, got: map[string]int{}}, n: &notices{}}
 	for range n {
-		k, err := keeper.New(keeper.Config{Items: s, Renewer: g.r, Lineage: lineage{}, Notifier: g.n, Clock: w.clk, InUse: core.AlwaysInUse, MayKeep: core.AlwaysUsable,
+		k, err := keeper.New(keeper.Config{Items: s, Renewer: g.r, Lineage: lineage{}, Notifier: g.n, Clock: w.clk, InUse: core.AlwaysInUse, MayEnd: core.AlwaysInUse, MayKeep: core.AlwaysUsable,
 			Audit: func(_ context.Context, _ *store.Queries, e core.AuditEntry) error {
 				g.mu.Lock()
 				defer g.mu.Unlock()
@@ -305,10 +305,10 @@ func TestRemovalOutlivesARenewal(t *testing.T) {
 	for name, write := range map[string]func(w *dbWorld, claimed store.KeptItem) error{
 		"it replaces the item": func(w *dbWorld, it store.KeptItem) error {
 			return w.st.WithWorkspace(w.t.Context(), w.wsp, func(q *store.Queries) error {
-				if err := w.s.Unkeep(w.t.Context(), q, w.wsp, core.ConnectionID(w.con), renewOp, it.Item, nil); err != nil {
+				if err := w.s.Keep(w.t.Context(), q, w.params("QCOPY", w.clk.Now().Add(100*24*time.Hour))); err != nil {
 					return err
 				}
-				return w.s.Keep(w.t.Context(), q, w.params("QCOPY", w.clk.Now().Add(100*24*time.Hour)))
+				return w.s.Unkeep(w.t.Context(), q, w.wsp, core.ConnectionID(w.con), renewOp, it.Item, nil)
 			})
 		},
 		"it keeps the item under its id": func(w *dbWorld, it store.KeptItem) error {
@@ -349,6 +349,52 @@ func TestRemovalOutlivesARenewal(t *testing.T) {
 				t.Fatalf("ended %v, rows %+v, told %d", g.r.got, w.rows(), g.told)
 			}
 		})
+	}
+}
+
+// The workspace is closed while calls are under way. What the service answers is recorded, in the order the pipeline writes it:
+// for a call's tentative item, and for a renewal that made a copy under a new id. A call that hasn't asked yet is refused.
+func TestLateAnswersInAClosedWorkspace(t *testing.T) {
+	w := newDBWorld(t)
+	ctx, con, later := t.Context(), core.ConnectionID(w.con), w.clk.Now().Add(100*24*time.Hour)
+	of := func(item, call string) store.KeptPutParams {
+		p := w.params(item, later)
+		p.CallID = call
+		return p
+	}
+	if err := w.s.Tentative(ctx, w.wsp, of("tentative:call_a", "call_a")); err != nil {
+		t.Fatal(err)
+	}
+	w.keep("QOLD", w.clk.Now())
+	if err := w.st.CloseWorkspace(ctx, w.wsp, 1, time.Hour, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s.Tentative(ctx, w.wsp, of("tentative:call_b", "call_b")); !store.IsDeleting(err) {
+		t.Errorf("a new call's record: %v", err)
+	}
+	for _, c := range []struct {
+		was, item, call string
+		renewed         bool
+	}{{"tentative:call_a", "QNEW", "call_a", false}, {"QOLD", "QCOPY", "call_c", true}} {
+		w.tx(func(q *store.Queries) error {
+			if c.renewed {
+				if err := w.s.Renewed(ctx, q, w.wsp, con, renewOp, c.was, core.CallID(c.call)); err != nil {
+					return err
+				}
+			}
+			if err := w.s.Keep(ctx, q, of(c.item, c.call)); err != nil {
+				return fmt.Errorf("%s: %w", c.item, err)
+			}
+			return w.s.Unkeep(ctx, q, w.wsp, con, renewOp, c.was, nil)
+		})
+	}
+	var got []string
+	for _, r := range w.rows() {
+		got = append(got, r.Item)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"QCOPY", "QNEW"}) {
+		t.Fatalf("recorded %v", got)
 	}
 }
 
@@ -407,7 +453,7 @@ func TestManyOwedStops(t *testing.T) {
 			w.clk.Advance(2 * time.Minute)
 			var told []core.ConnectionID
 			k, err := keeper.New(keeper.Config{Items: w.s, Renewer: &dbRenewer{w: w, got: map[string]int{}}, Lineage: lineage{}, Clock: w.clk,
-				InUse: core.AlwaysInUse, MayKeep: core.AlwaysUsable,
+				InUse: core.AlwaysInUse, MayEnd: core.AlwaysInUse, MayKeep: core.AlwaysUsable,
 				Connected: func(core.WorkspaceID) []core.BrokerID {
 					if away {
 						return []core.BrokerID{core.BrokerID(w.brk)}

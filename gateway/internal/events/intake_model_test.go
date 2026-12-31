@@ -76,24 +76,37 @@ func TestIntakeSubscribersModel(t *testing.T) {
 	}
 	w.intake.cfg.Screen = pl
 	w.watches.cfg.Limits.PerWorkspace, w.watches.cfg.Limits.PerOwner = 10000, 10000
+	k, err := w.kinds.Kind("gitlab", 1, testKind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := k.Manifest.RateGroups["rest"]
+	g.RPS *= 2 // the workspace's source and one for each app
+	k.Manifest.RateGroups["rest"] = g
 	pad := " — padding so the field is long enough to be screened as free text by the content filter."
 	texts := []string{"plain words", "Your verification code is 771204", "key AKIA" + strings.Repeat("Q", 16),
 		"call me at +1 415 555 0100", "nothing to see"}
 	kinds := []string{"", "close", "comment"}
 	allEvents := []string{"issue.updated", "issue.closed", "issue.commented"}
-	apps := []string{"", "app_board", "app_x", "app_y"}
+	// cli and desk are no apps: they share the workspace's source, each app has its own.
+	clients := []string{"cli", "desk", "app_board", "app_x"}
 	seq := 0
 	pv := 0
 	rapid.Check(t, func(rt *rapid.T) {
 		seq++
 		root := w.newUser()
 		n := rapid.IntRange(1, 4).Draw(rt, "subscribers")
-		appOrder := rapid.Permutation(apps).Draw(rt, "apps")
+		order := rapid.Permutation(clients).Draw(rt, "clients")
 		var subs []*modelSub
 		denied := map[string]bool{}
 		for i := range n {
 			roles := rapid.SliceOfDistinct(rapid.SampledFrom([]string{"viewer", "dev"}), rapid.ID[string]).Draw(rt, "roles")
-			p := w.user(root, appOrder[i], roles...)
+			app := order[i]
+			if !strings.HasPrefix(app, "app_") {
+				app = ""
+			}
+			p := w.user(root, app, roles...)
+			p.ClientID = order[i]
 			evs := rapid.SliceOfNDistinct(rapid.SampledFrom(allEvents), 1, 3, rapid.ID[string]).Draw(rt, "events")
 			thin := rapid.Bool().Draw(rt, "thin")
 			content := "full"
@@ -120,15 +133,17 @@ func TestIntakeSubscribersModel(t *testing.T) {
 		if _, err := w.watches.Reevaluate(w.ctx, w.wsp, [32]byte{byte(pv), byte(pv >> 8), 7}); err != nil {
 			rt.Fatal(err)
 		}
-		live, anyLive := subs[0].watch.Source, false
+		live := map[core.SourceID]bool{} // each source, and whether a watch that isn't denied uses it
 		for _, s := range subs {
-			anyLive = anyLive || !s.denied
+			if _, known := live[s.watch.Source]; s.denied && !known {
+				live[s.watch.Source] = false
+			}
 			if !s.denied {
 				got, err := w.watches.Get(w.ctx, s.p, s.watch.ID)
 				if err != nil {
 					rt.Fatal(err)
 				}
-				live = got.Source
+				live[got.Source] = true
 			}
 		}
 		// One page of random issues.
@@ -145,10 +160,12 @@ func TestIntakeSubscribersModel(t *testing.T) {
 			})
 		}
 		w.sync()
-		ack, err := w.intake.Batch(w.ctx, w.wsp, "brk_test", batch(live, 1, uint64(seq), false, page(items...)))
-		if err != nil || ack.GetRejected() != !anyLive || (!anyLive && ack.GetReason() != RejectForeignSource) {
-			// With every watch denied the source is gone: its batches are refused as foreign.
-			rt.Fatalf("batch (any live %v): %+v %v", anyLive, ack, err)
+		for src, used := range live {
+			ack, err := w.intake.Batch(w.ctx, w.wsp, "brk_test", batch(src, 1, uint64(seq), false, page(items...)))
+			if err != nil || ack.GetRejected() != !used || (!used && ack.GetReason() != RejectForeignSource) {
+				// With every watch of it denied a source is gone: its batches are refused as foreign.
+				rt.Fatalf("batch (used %v): %+v %v", used, ack, err)
+			}
 		}
 		for _, s := range subs {
 			got := w.readService(s.p, s.sub)

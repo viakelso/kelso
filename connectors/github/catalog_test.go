@@ -110,7 +110,7 @@ func TestCatalog(t *testing.T) {
 		"github.issue.get": {"github.pull.get"}, "github.issue.list": {"github.pull.list", "github.issue.get"},
 		"github.pull.list":         {"github.pull.get"},
 		"github.notification.list": {"github.issue.get", "github.pull.get"},
-		"github.search.issues":     {"github.issue.get"}, "github.pull.merge": {"github.pull.get"},
+		"github.search.issues":     {"github.issue.get"},
 	}
 	// Reads of other issues.
 	for _, id := range []string{

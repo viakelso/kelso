@@ -1621,6 +1621,10 @@
             "type": "string",
             "description": "the rate group the op's calls draw from; a manifest with one rate group binds every op to it by default"
           },
+          "background": {
+            "type": "boolean",
+            "description": "on a read: its calls are background work. At the broker they take at most half of their rate group, and only what other calls and polls leave."
+          },
           "bind": {
             "type": "array",
             "items": {
@@ -1667,6 +1671,37 @@
               }
             },
             "additionalProperties": false
+          },
+          "covers_when": {
+            "description": "ops a write reaches only when a call uses a part of its input: the field input is there, with a value not does not list. Several entries for one op: any of them is enough.",
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "required": [
+                "op",
+                "input"
+              ],
+              "properties": {
+                "op": {
+                  "type": "string"
+                },
+                "input": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}(\\.[A-Za-z][A-Za-z0-9_]{0,63}){0,3}$"
+                },
+                "not": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "items": {
+                    "type": "string"
+                  },
+                  "uniqueItems": true
+                }
+              },
+              "additionalProperties": false
+            },
+            "uniqueItems": true
           },
           "reads": {
             "description": "read ops of this manifest whose requests op code may send as declared reads (kit.Read): lookups, preview state, checks before a write (pkg/manifest reads.go).",

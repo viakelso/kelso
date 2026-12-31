@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
@@ -27,9 +26,6 @@ const (
 	OpOAuthComplete = "oauth.complete"
 	OpDestroy       = "destroy" // only in a broker pool's store
 )
-
-// MaxAccountIDLen bounds an account id from a probe.
-const MaxAccountIDLen = 512
 
 // Commit is a credential to store after the identity probe (06 Account pin and the account index).
 type Commit struct {
@@ -213,7 +209,7 @@ func (s *State) commit(ctx context.Context, c Commit) (Committed, error) {
 	if err != nil {
 		return Committed{}, probeRefusal(err)
 	}
-	if acct.ID == "" || len(acct.ID) > MaxAccountIDLen || strings.ContainsRune(acct.ID, 0) {
+	if !grant.AccountIDOK(acct.ID) {
 		return Committed{}, refuse(brokerlocal.CodeAccountProbeFailed, "")
 	}
 	return s.store(ctx, rec, c, acct)

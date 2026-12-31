@@ -186,6 +186,8 @@ on a connection (`tier: [op]`, `op.id: [<op>]`), read-only (deny writes), ask fo
 the calls through one app. A connection entry or rules list that uses YAML anchors, aliases or merge keys (`<<`) is
 refused (`invalid`, "add the rule in the editor"): a rule added there would also land in every connection sharing
 the node, or a merged-in list would be dropped, and the gateway checks after the edit that only the target changed.
+The same request with `kind: trust_shared` adds no rule: it moves what the draft trusts for whole services beyond the
+active version under `trust.connectors.<service>.shared` ([10](10-content-pipeline.md#source-trust)).
 A connection's page lists its connector's explicit ops that no rule names yet, each with an "Add rule" that drafts
 the narrow allow for that op on that connection.
 
@@ -257,11 +259,12 @@ stays a person's to decide even when only a rule on the read it covers asks.
   `allow`, the answer keeps only what says what was done (id, state, times, link), and [says which fields it leaves out
   and by which rule](10-content-pipeline.md#markers). An `ask` leaves them out too, also when a person approved the
   write: an approval of the write isn't one of the read. An op can have both, `covers` and `answers_with`. Data rules on
-  the read hold for the answer.
+  the read hold for the answer. The item needs no place among a token's `ops`: they list what may be called.
 - **The answer to any other write**, a raw request or a tool of a remote server, has no part kelso knows to be free of
   content. The policy is asked about a read of the connection the same way, and for a raw request on an op's route
   about the read that op answers with. Unless each is an `allow`, the answer keeps only the outcome: the HTTP status, or
-  whether the tool reported an error and its code.
+  whether the tool reported an error and its code. Here too a token's `ops` don't count, except for GraphQL: its caller
+  chooses what the answer shows, which can be other items than the changed one.
 - **A raw answer that shows more than the op.** A service can answer with an item that the op on the route leaves out of
   its output: `gitlab.mr.approve` returns the approval alone, GitLab's own answer can hold the merge request. The op
   names the read of that item (`raw_answers_with`, [09](09-connectors.md#operation-definition)), and a raw request on
@@ -270,6 +273,19 @@ stays a person's to decide even when only a rule on the read it covers asks.
   op's route, and for tools, the rules and categories for reads in general decide.
 - **The outcome is the service's.** What is left out never changes it: a failure stays a failure, an unknown outcome
   stays unknown, and nothing is filled in.
+- **Covered for some calls.** A field update closes an issue only when it sets the state. The manifest says so with
+  `covers_when` ([09](09-connectors.md#operation-definition)): `github.issue.update` covers `github.issue.close` when
+  its input has `fields.state` with a value other than `open`. With a `deny` of `github.issue.close`, an update of the
+  title goes through and one that sets `state: closed` is refused.
+  - A call uses the part when the field is there, also as `null` or an empty list, unless its value is one the manifest
+    excludes. Where several conditions name the same op, any of them is enough. The arguments are those the op's own
+    code validated; an unknown one is refused before.
+  - **When it is unclear, the rule holds**: a raw request, a value of another type or one the manifest doesn't name, a
+    field name that differs only in case, a held call whose arguments are no longer there. Text of only spaces is text.
+    Through several steps, the call's input settles the first; a later step that depends on an input counts as taken.
+  - A held call is decided again on its stored arguments. Before a call there are none: the catalog shows the op as it
+    is for a call without the part, coverage says `conditional` and gives the rule the condition `args`. Data rules
+    don't follow these covers, and only writes have them.
 - **What decided** is named: `decided_as` on the decision, the explanation and the audit entry lists the covered ops
   whose rules are part of the answer, a refusal's `detail` says "decided as", and an approval names them to the person
   who decides.
@@ -285,8 +301,8 @@ stays a person's to decide even when only a rule on the read it covers asks.
   one limited to `github.pull.list` can't call `github.issue.list`.
 - **Which manifest.** The gateway decides, with the manifests it ships. A broker reads no `covers`, so one with an
   older manifest changes nothing. The manifest check refuses an unknown name (`op_covers_unknown`) and a circle
-  (`op_covers_circle`); if one got through, the unknown name would still close the op for a rule on it, and the circle
-  would end where it closes.
+  (`op_covers_circle`), in `covers` and in `covers_when`; if one got through, the unknown name would still close the op
+  for a rule on it, and the circle would end where it closes.
 
 ### `ask_judge`
 
@@ -355,6 +371,9 @@ without agent cooperation ([10](10-content-pipeline.md#taint)):
 | `taint: base` (read any field from an untrusted author) | at least `ask` | as policy says | as policy says |
 | `taint: high` (a detector or rule hit, hidden text, marker forgery) | at least `ask`, one approval per call (no batching) | at least `ask` | as policy says |
 | any taint, tier `http`/`mcp` write | `deny` (an opaque write after untrusted input is not approvable in a meaningful way) | `deny` | as policy says |
+
+An ask of the gate is a person's to confirm. Whoever confirms a call has to be accepted by everything that asked about it,
+so a rule or a setting that asks as well and lets a reviewer agent confirm doesn't change that.
 
 An admin can mark sources or authors as trusted, which keeps reads from them from tainting
 ([10](10-content-pipeline.md#source-trust)). Classifier scores can raise taint, never lower it.

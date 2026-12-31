@@ -172,10 +172,19 @@ func EscapeJSON(b []byte) []byte {
 	return out
 }
 
-// Column is one table column: a header and a dot path into each row.
+// Column is one table column: a header and a dot path into each row. Else is the path of a row that has nothing at Path.
 type Column struct {
 	Header string
 	Path   string
+	Else   string
+}
+
+func (c Column) of(row map[string]any) string {
+	s := scalar(lookup(row, c.Path))
+	if s == "" && c.Else != "" {
+		s = scalar(lookup(row, c.Else))
+	}
+	return s
 }
 
 // Write renders v. In JSON mode v is printed as indented JSON (after --fields). In table mode, a list renders as a
@@ -230,7 +239,7 @@ func table(w io.Writer, rows []any, cols []Column) error {
 		m, _ := r.(map[string]any)
 		line := make([]string, len(cols))
 		for i, c := range cols {
-			line[i] = truncate(Clean(scalar(lookup(m, c.Path))), 60)
+			line[i] = truncate(Clean(c.of(m)), 60)
 		}
 		cells = append(cells, line)
 	}
@@ -252,7 +261,7 @@ func plain(w io.Writer, g any, cols []Column) error {
 			}
 			line := make([]string, len(cols))
 			for i, c := range cols {
-				line[i] = Clean(scalar(lookup(m, c.Path)))
+				line[i] = Clean(c.of(m))
 			}
 			b.WriteString(strings.Join(line, "\t") + "\n")
 		}
@@ -268,7 +277,7 @@ func plain(w io.Writer, g any, cols []Column) error {
 			}
 		}
 		for _, c := range cols {
-			b.WriteString(Clean(c.Path) + "\t" + Clean(scalar(lookup(x, c.Path))) + "\n")
+			b.WriteString(Clean(c.Path) + "\t" + Clean(c.of(x)) + "\n")
 		}
 	default:
 		b.WriteString(Clean(scalar(g)) + "\n")
@@ -281,7 +290,7 @@ func object(w io.Writer, m map[string]any, cols []Column) error {
 	var cells [][]string
 	if len(cols) > 0 {
 		for _, c := range cols {
-			cells = append(cells, []string{c.Header, Clean(scalar(lookup(m, c.Path)))})
+			cells = append(cells, []string{c.Header, Clean(c.of(m))})
 		}
 	} else {
 		keys := make([]string, 0, len(m))

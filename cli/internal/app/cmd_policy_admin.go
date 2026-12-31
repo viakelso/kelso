@@ -64,8 +64,10 @@ func init() {
 		examples: []string{
 			"kelso policy activate 4",
 			"kelso policy activate 3 --no-browser",
+			"kelso policy activate 4 --trust-shared",
 		},
 		spec: argv.Spec{Args: []argv.Arg{{Name: "version", Required: true}}, Flags: []argv.Flag{
+			{Name: "trust-shared", Kind: argv.Bool, Help: "if it may not trust more for other members' personal connections: trust it on the shared connections only"},
 			{Name: "no-browser", Kind: argv.Bool, Help: "don't open a browser for the passkey step"},
 		}},
 		run: func(ctx context.Context, inv *invocation) error {
@@ -91,9 +93,11 @@ func init() {
 		examples: []string{
 			"kelso policy apply policy.yaml",
 			"kelso policy apply policy.yaml --fixtures fixtures.yaml --no-browser",
+			"kelso policy apply policy.yaml --trust-shared",
 		},
 		spec: argv.Spec{Args: []argv.Arg{{Name: "file", Required: true}}, Flags: []argv.Flag{
 			{Name: "fixtures", Kind: argv.String, Help: "YAML test fixtures that must pass before anything is stored"},
+			{Name: "trust-shared", Kind: argv.Bool, Help: "if it may not trust more for other members' personal connections: trust it on the shared connections only"},
 			{Name: "no-browser", Kind: argv.Bool, Help: "don't open a browser for the passkey step"},
 		}},
 		run: runPolicyApply,
@@ -244,6 +248,24 @@ func activatePolicy(ctx context.Context, inv *invocation, s *session, n int) (*a
 	if err := check(vr, err, http.StatusOK); err != nil {
 		return nil, err
 	}
+	if no := vr.JSON200.PersonalRefusal; no != nil {
+		if !no.TrustShared || !inv.flag("trust_shared") || vr.JSON200.Source == nil {
+			hint := "leave these connections out of the change, or let their owner make it"
+			if no.TrustShared {
+				hint = "to trust it on the shared connections only: kelso policy activate " + strconv.Itoa(n) + " --trust-shared"
+			}
+			return nil, clierr.New("personal_connection", clierr.ExitDenied, "only the owner of a personal connection may loosen this for it: "+
+				output.Clean(strings.Join(no.Reasons, "; "))+"; nothing was activated", hint)
+		}
+		if n, err = trustShared(ctx, inv, s, *vr.JSON200.Source); err != nil {
+			return nil, err
+		}
+		vr, err = s.admin().GetPolicyVersionWithResponse(ctx, n)
+		if err := check(vr, err, http.StatusOK); err != nil {
+			return nil, err
+		}
+	}
+	keepsNote(inv, vr.JSON200.KeepsSettings)
 	params := &api.ActivatePolicyVersionParams{IfMatch: &etag}
 	if vr.JSON200.Widening {
 		hdr, err := inv.stepUpIfMatch(ctx, s, http.MethodPost, "/v1/admin/policies/{version}/activate",
@@ -263,6 +285,20 @@ func activatePolicy(ctx context.Context, inv *invocation, s *session, n int) (*a
 		return nil, inv.heldChange(r.JSON202)
 	}
 	return r.JSON200, nil
+}
+
+// trustShared stores src with what it newly trusts moved to the shared connections, and returns the new version.
+func trustShared(ctx context.Context, inv *invocation, s *session, src string) (int, error) {
+	d, err := s.admin().DraftPolicyRuleWithResponse(ctx, api.DraftPolicyRuleJSONRequestBody{Kind: api.PolicyRuleDraftKindTrustShared, Source: &src})
+	if err := check(d, err, http.StatusOK); err != nil {
+		return 0, err
+	}
+	v, err := pushPolicy(ctx, inv, d.JSON200.Source)
+	if err != nil {
+		return 0, err
+	}
+	inv.note("Stored version %d, which trusts it on the shared connections only%s.", v.Version, wideningNote(v))
+	return v.Version, nil
 }
 
 func runPolicyApply(ctx context.Context, inv *invocation) error {

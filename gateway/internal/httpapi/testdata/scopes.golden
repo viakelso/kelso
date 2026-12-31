@@ -62,6 +62,7 @@ EraseAuditEntry admin:audit
 ExplainPolicy admin:policy ops:read
 ExtendSetupMode -
 FetchFile -
+FollowWorkspacePolicy admin:connections admin:personal_connections
 GetActivePolicy admin:policy
 GetApp admin:apps
 GetApproval -

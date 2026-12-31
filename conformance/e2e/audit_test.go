@@ -72,6 +72,10 @@ func (w *world) readAuditLog(b *browser) servedLog {
 			if r.Seq > l.size {
 				break
 			}
+			var e struct{ V int }
+			if r.State == tlog.StatePresent && (json.Unmarshal(r.Entry, &e) != nil || e.V != 2 || r.Content == nil) {
+				w.t.Fatalf("entry %d isn't one of two parts: %s", r.Seq, raw)
+			}
 			l.entries = append(l.entries, raw)
 			since = r.Seq
 		}

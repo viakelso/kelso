@@ -24,6 +24,7 @@ import (
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/mailwire"
 	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/tlog"
 )
 
 // The file step (25 Grant and verification, Streaming): the request of the download op's file: true route, signed
@@ -168,7 +169,7 @@ func (c *runCtx) fileStep(fr *fileRequest, meta kit.FileMeta, atMost int64) (*Tr
 	}
 	gid := make([]byte, 16)
 	_, _ = rand.Read(gid) // crypto/rand.Read never fails (Go 1.24+)
-	signed, err := c.signFile(gid, slot, rh, xfer, maxb, redir, action)
+	signed, consumer, err := c.signFile(gid, slot, rh, xfer, maxb, redir, action)
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +188,7 @@ func (c *runCtx) fileStep(fr *fileRequest, meta kit.FileMeta, atMost int64) (*Tr
 	st, err := f.Streams.ExecuteStream(c, core.ExecRequest{Workspace: wsp, Broker: c.broker, Exec: ex})
 	tr := &Transfer{rt: c.rt, ctx: c, wsp: wsp, call: c.call.Call, broker: c.broker, gid: gid, rh: rh, xfer: xfer,
 		op: manifest.OpRef(c.op), con: c.call.Descriptor.Connection.ID, pointer: transferPointer(c.op), maxb: maxb,
-		exact: exact, bounded: bounded, sum: sha256.New()}
+		exact: exact, bounded: bounded, consumer: consumer, sum: sha256.New()}
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			// The grant may have reached the broker, which counts it against the approval's n: count it here too,
@@ -253,8 +254,9 @@ func transferPointer(op manifest.Op) string {
 	return op.Transfer.Pointer
 }
 
-// signFile signs the file step's grant: the download op, class read, the call's dh and decision, xfer and lim.
-func (c *runCtx) signFile(gid []byte, slot string, rh []byte, xfer string, maxb, redir uint64, action func(*grant.Action)) ([]byte, error) {
+// signFile signs the file step's grant: the download op, class read, the call's dh and decision, xfer and lim. It returns the
+// consumer the grant names too.
+func (c *runCtx) signFile(gid []byte, slot string, rh []byte, xfer string, maxb, redir uint64, action func(*grant.Action)) (signed []byte, consumer string, err error) {
 	d := c.call.Descriptor
 	now := c.rt.cfg.Clock.Now()
 	pv := c.call.Decision.PolicyVersion
@@ -272,12 +274,13 @@ func (c *runCtx) signFile(gid []byte, slot string, rh []byte, xfer string, maxb,
 	if action != nil {
 		action(&g.Act)
 	}
-	signed, err := grant.Sign(c, c.signer, g)
+	g.Act.Consumer = core.GrantConsumer(c.rt.cfg.Router, d.Principal, d.Workspace, c.broker)
+	signed, err = grant.Sign(c, c.signer, g)
 	if err != nil {
-		return nil, notSigned(err)
+		return nil, "", notSigned(err)
 	}
 	c.openGrant(1)
-	return signed, nil
+	return signed, g.Act.Consumer, nil
 }
 
 // Transfer is one file step as the gateway reads it: the bytes of the file (decoded for json_base64) in order, an
@@ -305,17 +308,19 @@ type Transfer struct {
 	sum hash.Hash
 	n   uint64
 
-	mu      sync.Mutex
-	done    bool
-	err     error
-	status  string // ok, failed, refused, unknown
-	code    problem.Code
-	refusal string
-	http    int
-	receipt []byte // SHA-256 of the receipt
-	hosts   []string
-	source  []byte // the broker's body_sha256 (the receipt's respd)
-	digest  [32]byte
+	mu       sync.Mutex
+	done     bool
+	err      error
+	status   string // ok, failed, refused, unknown
+	code     problem.Code
+	refusal  string
+	http     int
+	receipt  []byte // SHA-256 of the receipt
+	openings []tlog.Opening
+	consumer string // for whom the grant was signed
+	hosts    []string
+	source   []byte // the broker's body_sha256 (the receipt's respd)
+	digest   [32]byte
 }
 
 var _ core.FileSource = (*Transfer)(nil)
@@ -346,13 +351,13 @@ func (t *Transfer) head() error {
 	switch r.GetStatus() {
 	case brokerv1.ExecResult_OK:
 	case brokerv1.ExecResult_REFUSED:
-		t.recordEnd(r.GetReceipt())
+		t.recordEnd(r)
 		if r.GetRefusal() == grant.RefusalCeilingDenied {
 			return t.fail("refused", fileCeilingDenied(t.con))
 		}
 		return t.fail("refused", refusalOf(r))
 	case brokerv1.ExecResult_FAILED:
-		t.recordEnd(r.GetReceipt())
+		t.recordEnd(r)
 		return t.fail("failed", &kelso.Error{Code: problem.Transient, Detail: "broker: file step failed",
 			Refusal: r.GetRefusal()})
 	default:
@@ -361,7 +366,7 @@ func (t *Transfer) head() error {
 	}
 	if !r.GetStream() {
 		// A failure before the stream started: a plain result with its receipt, here an upstream status.
-		t.recordEnd(r.GetReceipt())
+		t.recordEnd(r)
 	}
 	if m := r.GetMail(); m != nil {
 		// A mail part (32 Attachments): the server answered the fetch; a NO is a message or part that is gone, or a
@@ -400,13 +405,13 @@ func (t *Transfer) fail(status string, err error) error {
 }
 
 // recordEnd keeps the receipt's hash and verifies it against the broker's identity key when one is configured.
-func (t *Transfer) recordEnd(receipt []byte) {
-	if len(receipt) == 0 {
+func (t *Transfer) recordEnd(a audit.SignedAnswer) {
+	if len(a.GetReceipt()) == 0 {
 		return
 	}
-	sum := sha256.Sum256(receipt)
-	t.receipt = sum[:]
-	t.rt.verifyReceipt(t.ctx, t.wsp, t.broker, t.call, receipt, t.gid, t.rh)
+	sum := sha256.Sum256(a.GetReceipt())
+	t.receipt, t.openings = sum[:], audit.Openings(a)
+	t.rt.verifyReceipt(t.ctx, t.wsp, t.broker, t.call, a, t.gid, t.rh)
 }
 
 // Read implements io.Reader.
@@ -466,7 +471,7 @@ func (t *Transfer) finish() error {
 		t.hosts = append([]string(nil), end.GetHosts()...)
 		t.source = append([]byte(nil), end.GetBodySha256()...)
 		t.mu.Unlock()
-		t.recordEnd(end.GetReceipt())
+		t.recordEnd(end)
 	}
 	if _, ok := t.st.Trailer(); !ok || end == nil {
 		return t.fail("failed", kelso.New(problem.Transient, "the file step ended without its trailer"))
@@ -489,7 +494,7 @@ func (t *Transfer) cut(err error) error {
 		t.hosts = append([]string(nil), end.GetHosts()...)
 		t.source = append([]byte(nil), end.GetBodySha256()...)
 		t.mu.Unlock()
-		t.recordEnd(end.GetReceipt())
+		t.recordEnd(end)
 		code := end.GetRefusal()
 		switch end.GetStatus() {
 		case brokerv1.ExecResult_REFUSED:
@@ -574,7 +579,8 @@ func (t *Transfer) Step() audit.FileStep {
 	if status != "ok" && status != "refused" {
 		status = "failed"
 	}
-	x := audit.FileStep{Broker: t.broker, Op: t.op, Connection: t.con, Grant: t.gid, Receipt: t.receipt, Status: status, BrokerRefusal: t.refusal}
+	x := audit.FileStep{Broker: t.broker, Op: t.op, Connection: t.con, Grant: t.gid, Receipt: t.receipt, Openings: t.openings, Consumer: t.consumer,
+		Status: status, BrokerRefusal: t.refusal}
 	if t.err != nil {
 		x.Refusal = string(t.code)
 	}

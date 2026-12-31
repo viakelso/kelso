@@ -36,16 +36,16 @@ func Op(a grant.Action) string {
 	return ""
 }
 
-// ForGrant returns r as the receipt v2 of an execution of grant g: v 2, op Op(g.Act) and con g.Con. A grant whose
-// op or connection is empty can't make a valid v2 receipt, and the broker must never lose a receipt over its
-// version: r is then returned as version 1, which every verifier still accepts and reconcile compares without op
-// and connection.
+// ForGrant returns r as the receipt v2 of an execution of grant g: v 2, op Op(g.Act) and con g.Con, and the grant's
+// consumer, which only a receipt that is written as version 4 keeps. A grant whose op or connection is empty can't make
+// a valid v2 receipt, and the broker must never lose a receipt over its version: r is then returned as version 1, which
+// every verifier still accepts and reconcile compares without op and connection.
 func ForGrant(r grant.Receipt, g grant.Grant) grant.Receipt {
 	op := Op(g.Act)
 	if op == "" || g.Con == "" {
 		r.V, r.Op, r.Con, r.Src = grant.ReceiptV1, "", "", ""
 		return r
 	}
-	r.V, r.Op, r.Con, r.Src = grant.ReceiptV2, op, g.Con, ""
+	r.V, r.Op, r.Con, r.Src, r.Consumer = grant.ReceiptV2, op, g.Con, "", g.Act.Consumer
 	return r
 }

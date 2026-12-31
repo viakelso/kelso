@@ -95,6 +95,12 @@ func TestMCPUnpinnedCallWithWriteScopeOnly(t *testing.T) {
 	w.p = w.with(func(c *pipeline.Config) {
 		c.RawConnections, c.RawClassifier, c.Patterns, c.MCPServers, c.Pins = w.cat, w.rt, w.patterns, w.rt, w.pins
 		c.Used = func(context.Context, core.Principal) { used++ }
+		c.Stands = func(_ context.Context, d core.Descriptor) (core.Principal, error) { // as the tokens service asks for a scope
+			if scope := map[string]string{"read": core.ScopeOpsRead, "write": core.ScopeOpsWrite}[d.Op.Kind]; !d.Principal.HasScope(scope) {
+				return core.Principal{}, kelso.New(problem.InsufficientScope, scope)
+			}
+			return d.Principal, nil
+		}
 	})
 	sent := w.mcpServer(`{"result":{"content":[]}}`)
 	resp, err := w.callTool("frobnicate", `{"x":1}`, core.ScopeOpsWrite)
@@ -123,6 +129,11 @@ func TestMCPUnpinnedCallWithWriteScopeOnly(t *testing.T) {
 		Connection: "work-github"})
 	if kelso.CodeOf(err) != problem.InsufficientScope {
 		t.Fatalf("listing with ops:write only: %v", err)
+	}
+	// An administrator lists without it.
+	if _, err = w.p.ListMCPTools(context.Background(), pipeline.MCPListRequest{Principal: w.principal(core.ScopeAdminConnections),
+		Connection: "work-github"}); err != nil {
+		t.Fatalf("an administrator's listing: %v", err)
 	}
 }
 

@@ -35,12 +35,15 @@ var (
 	ErrContentMismatch = errors.New("tlog: the content doesn't match the entry")
 )
 
+// CanonicalContent returns the JCS form of a content. It fails as Canonical does, with a content's own limit.
+func CanonicalContent(content []byte) ([]byte, error) { return canonical(content, MaxContentBytes) }
+
 // ContentCommit returns SHA-256(ContentTag ‖ salt ‖ JCS(content)).
 func ContentCommit(salt, content []byte) (Hash, error) {
 	if len(salt) != SaltSize {
 		return Hash{}, ErrBadSalt
 	}
-	c, err := canonical(content, MaxContentBytes)
+	c, err := CanonicalContent(content)
 	if err != nil {
 		return Hash{}, err
 	}
@@ -53,8 +56,11 @@ func ContentCommit(salt, content []byte) (Hash, error) {
 	return out, nil
 }
 
+// splitVersion is the version (v) from which every entry commits to a content, an empty one if nothing else.
+const splitVersion = 2
+
 // CheckContent checks a record's content against its entry, which the caller has checked (CheckRecord does both). It is
-// nil for an entry that commits to no content and has none, ErrContentMissing for one whose content isn't there, and
+// nil for an entry from before the split, which commits to no content and has none, ErrContentMissing for one whose content isn't there, and
 // ErrContentMismatch for everything else that doesn't fit.
 func CheckContent(r Record) error {
 	var m map[string]json.RawMessage
@@ -62,7 +68,10 @@ func CheckContent(r Record) error {
 		return ErrContentMismatch
 	}
 	raw, committed := m[MemberContentCommit]
+	var version float64
 	switch {
+	case !committed && json.Unmarshal(m["v"], &version) == nil && version >= splitVersion:
+		return ErrContentMismatch // or a content could be left out unnoticed
 	case !committed && r.Content == nil && r.ContentSalt == nil:
 		return nil
 	case !committed:

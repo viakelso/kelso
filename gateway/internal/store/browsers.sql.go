@@ -120,19 +120,35 @@ func (q *Queries) BrowserHostSetEvents(ctx context.Context, eventsStored int64, 
 	return err
 }
 
+const browserProfileActivate = `-- name: BrowserProfileActivate :execrows
+UPDATE connections SET status = 'active', updated_at = $1 WHERE workspace_id = $2 AND id = $3 AND status = 'pending'
+`
+
+func (q *Queries) BrowserProfileActivate(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error) {
+	result, err := q.db.Exec(ctx, browserProfileActivate, now, workspaceID, iD)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const browserProfileConnection = `-- name: BrowserProfileConnection :many
-SELECT c.workspace_id, c.id, c.label, c.connector, c.connector_major, c.connector_version, c.scope, c.owner_user_id, c.broker_group_id, c.config, c.fence, c.env, c.status, c.health, c.origin, c.requested_ceiling, c.stored_ceiling, c.record_digest, c.account_id, c.account_label, c.app_client_id, c.preset_hint, c.adopted_by, c.adopted_at, c.created_at, c.updated_at, c.broker_id, c.record, c.former_labels, c.health_checked_at, c.health_code, c.app_state, c.account_kind, c.account_context, c.account_admin, c.credential_scopes, c.scopes_run, c.scopes_revision, c.record_run, c.record_revision, c.stops, c.stops_confirmed, c.stops_noted, c.account_acts_as, c.acts_as_run, c.acts_as_revision, c.browser_host_id, c.end_stop, c.account_id_steady, c.steady_account_id, c.absent_run, c.absent_revision, c.confirmed_stop, c.confirmed_run, c.confirmed_revision, c.browser_provider_id, h.status AS host_status, h.connection AS host_connection FROM connections c
-JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
-WHERE c.workspace_id = $1 AND (c.id = $2 OR c.label = $2)
+SELECT c.workspace_id, c.id, c.label, c.connector, c.connector_major, c.connector_version, c.scope, c.owner_user_id, c.broker_group_id, c.config, c.fence, c.env, c.status, c.health, c.origin, c.requested_ceiling, c.stored_ceiling, c.record_digest, c.account_id, c.account_label, c.app_client_id, c.preset_hint, c.adopted_by, c.adopted_at, c.created_at, c.updated_at, c.broker_id, c.record, c.former_labels, c.health_checked_at, c.health_code, c.app_state, c.account_kind, c.account_context, c.account_admin, c.credential_scopes, c.scopes_run, c.scopes_revision, c.record_run, c.record_revision, c.stops, c.stops_confirmed, c.stops_noted, c.account_acts_as, c.acts_as_run, c.acts_as_revision, c.browser_host_id, c.end_stop, c.account_id_steady, c.steady_account_id, c.absent_run, c.absent_revision, c.confirmed_stop, c.confirmed_run, c.confirmed_revision, c.browser_provider_id, coalesce(h.status, v.status, '')::text AS holder_status, coalesce(h.connection, 0)::bigint AS host_connection,
+       v.owner_user_id AS provider_owner
+FROM connections c
+LEFT JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
+LEFT JOIN connections v ON v.workspace_id = c.workspace_id AND v.id = c.browser_provider_id
+WHERE c.workspace_id = $1 AND (c.id = $2 OR c.label = $2) AND c.connector = 'browser'
 `
 
 type BrowserProfileConnectionRow struct {
 	Connection     Connection
-	HostStatus     string
+	HolderStatus   string
 	HostConnection int64
+	ProviderOwner  *string
 }
 
-// The profile's connection and its host's status.
+// The profile's connection, and the status of its browser host or provider.
 func (q *Queries) BrowserProfileConnection(ctx context.Context, workspaceID string, ref string) ([]BrowserProfileConnectionRow, error) {
 	rows, err := q.db.Query(ctx, browserProfileConnection, workspaceID, ref)
 	if err != nil {
@@ -199,8 +215,9 @@ func (q *Queries) BrowserProfileConnection(ctx context.Context, workspaceID stri
 			&i.Connection.ConfirmedRun,
 			&i.Connection.ConfirmedRevision,
 			&i.Connection.BrowserProviderID,
-			&i.HostStatus,
+			&i.HolderStatus,
 			&i.HostConnection,
+			&i.ProviderOwner,
 		); err != nil {
 			return nil, err
 		}
@@ -266,6 +283,30 @@ func (q *Queries) BrowserProfileInsert(ctx context.Context, workspaceID string, 
 	return err
 }
 
+const browserProfileInsertAtProvider = `-- name: BrowserProfileInsertAtProvider :exec
+INSERT INTO browser_profiles (workspace_id, connection_id, hosts, every_site, max_file_bytes, provider, provider_account, provider_profile)
+VALUES ($1, $2, '{}', true, 0, $3::text, $4::text, $5::text)
+`
+
+type BrowserProfileInsertAtProviderParams struct {
+	WorkspaceID     string
+	ConnectionID    string
+	Provider        string
+	ProviderAccount string
+	ProviderProfile string
+}
+
+func (q *Queries) BrowserProfileInsertAtProvider(ctx context.Context, arg BrowserProfileInsertAtProviderParams) error {
+	_, err := q.db.Exec(ctx, browserProfileInsertAtProvider,
+		arg.WorkspaceID,
+		arg.ConnectionID,
+		arg.Provider,
+		arg.ProviderAccount,
+		arg.ProviderProfile,
+	)
+	return err
+}
+
 const browserProfileLock = `-- name: BrowserProfileLock :many
 
 SELECT workspace_id, connection_id, hosts, max_file_bytes, number, want, session_id, lease_end, provider, provider_account, provider_profile, every_site, unclear_start, released_at FROM browser_profiles WHERE workspace_id = $1 AND connection_id = $2 FOR UPDATE
@@ -306,6 +347,29 @@ func (q *Queries) BrowserProfileLock(ctx context.Context, workspaceID string, co
 		return nil, err
 	}
 	return items, nil
+}
+
+const browserProfileOwnerThere = `-- name: BrowserProfileOwnerThere :one
+SELECT count(*) FROM users WHERE workspace_id = $1 AND id = $2 AND status <> 'left'
+`
+
+// 1 while a profile's owner hasn't left the workspace, 0 afterwards.
+func (q *Queries) BrowserProfileOwnerThere(ctx context.Context, workspaceID string, iD string) (int64, error) {
+	row := q.db.QueryRow(ctx, browserProfileOwnerThere, workspaceID, iD)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const browserProfileRelease = `-- name: BrowserProfileRelease :exec
+UPDATE browser_profiles b SET released_at = $1::timestamptz WHERE b.workspace_id = $2 AND b.connection_id = $3
+  AND NOT EXISTS (SELECT 1 FROM browser_runs r WHERE r.workspace_id = b.workspace_id AND r.connection_id = b.connection_id AND r.holds)
+`
+
+// Lets the provider's profile be connected again, unless a browser may still be able to write it.
+func (q *Queries) BrowserProfileRelease(ctx context.Context, now time.Time, workspaceID string, connectionID string) error {
+	_, err := q.db.Exec(ctx, browserProfileRelease, now, workspaceID, connectionID)
+	return err
 }
 
 const browserProfileSet = `-- name: BrowserProfileSet :exec
@@ -364,6 +428,54 @@ func (q *Queries) BrowserProfilesDue(ctx context.Context, workspaceID string, no
 	return items, nil
 }
 
+const browserProfilesLeft = `-- name: BrowserProfilesLeft :many
+SELECT b.connection_id FROM browser_profiles b
+JOIN connections c ON c.workspace_id = b.workspace_id AND c.id = b.connection_id
+WHERE b.workspace_id = $1 AND b.provider = $2::text AND b.provider_account = $3::text
+  AND b.provider_profile = $4::text AND b.released_at IS NULL
+  AND (c.status = 'removed' OR c.status = 'pending' AND c.created_at < $5::timestamptz)
+  AND (c.owner_user_id IS NULL OR c.owner_user_id = $6::text)
+FOR NO KEY UPDATE OF b, c
+`
+
+type BrowserProfilesLeftParams struct {
+	WorkspaceID     string
+	Provider        string
+	ProviderAccount string
+	ProviderProfile string
+	Before          time.Time
+	By              string
+}
+
+// Connections to a provider's profile that were removed, or whose creation broke off, but that still keep it from being
+// connected again. The provider keeps the sign-ins, so a personal one comes back to its same owner alone.
+func (q *Queries) BrowserProfilesLeft(ctx context.Context, arg BrowserProfilesLeftParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, browserProfilesLeft,
+		arg.WorkspaceID,
+		arg.Provider,
+		arg.ProviderAccount,
+		arg.ProviderProfile,
+		arg.Before,
+		arg.By,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var connection_id string
+		if err := rows.Scan(&connection_id); err != nil {
+			return nil, err
+		}
+		items = append(items, connection_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const browserProfilesOfHost = `-- name: BrowserProfilesOfHost :many
 SELECT p.connection_id FROM browser_profiles p
 JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id
@@ -383,6 +495,284 @@ func (q *Queries) BrowserProfilesOfHost(ctx context.Context, workspaceID string,
 			return nil, err
 		}
 		items = append(items, connection_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const browserProfilesToStart = `-- name: BrowserProfilesToStart :many
+SELECT p.connection_id FROM browser_profiles p
+JOIN browser_sessions s ON s.workspace_id = p.workspace_id AND s.id = p.session_id AND s.state = 'waiting'
+WHERE p.workspace_id = $1 AND p.provider IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM browser_runs r WHERE r.workspace_id = p.workspace_id AND r.connection_id = p.connection_id
+                  AND (r.holds OR r.sent_at > $2::timestamptz))
+ORDER BY p.connection_id
+`
+
+// Profiles whose turn it is for a session that no browser has been asked for, or for which nothing was started.
+func (q *Queries) BrowserProfilesToStart(ctx context.Context, workspaceID string, since time.Time) ([]string, error) {
+	rows, err := q.db.Query(ctx, browserProfilesToStart, workspaceID, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var connection_id string
+		if err := rows.Scan(&connection_id); err != nil {
+			return nil, err
+		}
+		items = append(items, connection_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const browserRunConnection = `-- name: BrowserRunConnection :many
+SELECT connection_id FROM browser_runs WHERE workspace_id = $1 AND id = $2
+`
+
+func (q *Queries) BrowserRunConnection(ctx context.Context, workspaceID string, iD string) ([]*string, error) {
+	rows, err := q.db.Query(ctx, browserRunConnection, workspaceID, iD)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*string{}
+	for rows.Next() {
+		var connection_id *string
+		if err := rows.Scan(&connection_id); err != nil {
+			return nil, err
+		}
+		items = append(items, connection_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const browserRunHolding = `-- name: BrowserRunHolding :many
+SELECT workspace_id, id, provider_id, connection_id, session_id, number, root, external_id, state, holds, limit_s, sent_at, started_at, searched_at, ended_at, end_reason, freed_by, tries, next_try FROM browser_runs WHERE workspace_id = $1 AND connection_id = $2::text AND holds FOR UPDATE
+`
+
+// The browser that has a profile, or may have it.
+func (q *Queries) BrowserRunHolding(ctx context.Context, workspaceID string, connectionID string) ([]BrowserRun, error) {
+	rows, err := q.db.Query(ctx, browserRunHolding, workspaceID, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserRun{}
+	for rows.Next() {
+		var i BrowserRun
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.ProviderID,
+			&i.ConnectionID,
+			&i.SessionID,
+			&i.Number,
+			&i.Root,
+			&i.ExternalID,
+			&i.State,
+			&i.Holds,
+			&i.LimitS,
+			&i.SentAt,
+			&i.StartedAt,
+			&i.SearchedAt,
+			&i.EndedAt,
+			&i.EndReason,
+			&i.FreedBy,
+			&i.Tries,
+			&i.NextTry,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const browserRunInsert = `-- name: BrowserRunInsert :exec
+
+INSERT INTO browser_runs (workspace_id, id, provider_id, connection_id, session_id, number, root, state, holds, limit_s, sent_at, next_try)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+        $10, $11, $12::timestamptz)
+`
+
+type BrowserRunInsertParams struct {
+	WorkspaceID  string
+	ID           string
+	ProviderID   string
+	ConnectionID *string
+	SessionID    *string
+	Number       *int64
+	Root         string
+	State        string
+	Holds        bool
+	LimitS       *int32
+	SentAt       time.Time
+	NextTry      time.Time
+}
+
+// Browsers at a provider (browser_runs). Whoever changes one that has a profile holds the profile's lock first.
+func (q *Queries) BrowserRunInsert(ctx context.Context, arg BrowserRunInsertParams) error {
+	_, err := q.db.Exec(ctx, browserRunInsert,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.ProviderID,
+		arg.ConnectionID,
+		arg.SessionID,
+		arg.Number,
+		arg.Root,
+		arg.State,
+		arg.Holds,
+		arg.LimitS,
+		arg.SentAt,
+		arg.NextTry,
+	)
+	return err
+}
+
+const browserRunLock = `-- name: BrowserRunLock :many
+SELECT workspace_id, id, provider_id, connection_id, session_id, number, root, external_id, state, holds, limit_s, sent_at, started_at, searched_at, ended_at, end_reason, freed_by, tries, next_try FROM browser_runs WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+`
+
+func (q *Queries) BrowserRunLock(ctx context.Context, workspaceID string, iD string) ([]BrowserRun, error) {
+	rows, err := q.db.Query(ctx, browserRunLock, workspaceID, iD)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserRun{}
+	for rows.Next() {
+		var i BrowserRun
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.ProviderID,
+			&i.ConnectionID,
+			&i.SessionID,
+			&i.Number,
+			&i.Root,
+			&i.ExternalID,
+			&i.State,
+			&i.Holds,
+			&i.LimitS,
+			&i.SentAt,
+			&i.StartedAt,
+			&i.SearchedAt,
+			&i.EndedAt,
+			&i.EndReason,
+			&i.FreedBy,
+			&i.Tries,
+			&i.NextTry,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const browserRunSet = `-- name: BrowserRunSet :exec
+UPDATE browser_runs SET external_id = $1, state = $2, holds = $3, started_at = $4,
+                        searched_at = $5, ended_at = $6, end_reason = $7,
+                        freed_by = $8, tries = $9, next_try = $10
+WHERE workspace_id = $11 AND id = $12
+`
+
+type BrowserRunSetParams struct {
+	ExternalID  *string
+	State       string
+	Holds       bool
+	StartedAt   *time.Time
+	SearchedAt  *time.Time
+	EndedAt     *time.Time
+	EndReason   *string
+	FreedBy     *string
+	Tries       int32
+	NextTry     *time.Time
+	WorkspaceID string
+	ID          string
+}
+
+func (q *Queries) BrowserRunSet(ctx context.Context, arg BrowserRunSetParams) error {
+	_, err := q.db.Exec(ctx, browserRunSet,
+		arg.ExternalID,
+		arg.State,
+		arg.Holds,
+		arg.StartedAt,
+		arg.SearchedAt,
+		arg.EndedAt,
+		arg.EndReason,
+		arg.FreedBy,
+		arg.Tries,
+		arg.NextTry,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	return err
+}
+
+const browserRunsClaim = `-- name: BrowserRunsClaim :many
+UPDATE browser_runs b SET next_try = $1::timestamptz
+WHERE b.workspace_id = $2 AND b.id IN (
+  SELECT r.id FROM browser_runs r WHERE r.workspace_id = $2 AND r.next_try <= $3::timestamptz
+  ORDER BY r.next_try LIMIT $4 FOR UPDATE SKIP LOCKED)
+RETURNING b.workspace_id, b.id, b.provider_id, b.connection_id, b.session_id, b.number, b.root, b.external_id, b.state, b.holds, b.limit_s, b.sent_at, b.started_at, b.searched_at, b.ended_at, b.end_reason, b.freed_by, b.tries, b.next_try
+`
+
+// Takes what is due, for as long as this gateway may work on it. If it stops, the next one takes it after that.
+func (q *Queries) BrowserRunsClaim(ctx context.Context, until time.Time, workspaceID string, now time.Time, most int32) ([]BrowserRun, error) {
+	rows, err := q.db.Query(ctx, browserRunsClaim,
+		until,
+		workspaceID,
+		now,
+		most,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserRun{}
+	for rows.Next() {
+		var i BrowserRun
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.ProviderID,
+			&i.ConnectionID,
+			&i.SessionID,
+			&i.Number,
+			&i.Root,
+			&i.ExternalID,
+			&i.State,
+			&i.Holds,
+			&i.LimitS,
+			&i.SentAt,
+			&i.StartedAt,
+			&i.SearchedAt,
+			&i.EndedAt,
+			&i.EndReason,
+			&i.FreedBy,
+			&i.Tries,
+			&i.NextTry,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -649,4 +1039,17 @@ func (q *Queries) BrowserSessionsQueuedBy(ctx context.Context, workspaceID strin
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const browserUnclearStart = `-- name: BrowserUnclearStart :one
+SELECT coalesce(p.unclear_start, w.browser_unclear_start)::text FROM browser_profiles p JOIN workspaces w ON w.workspace_id = p.workspace_id
+WHERE p.workspace_id = $1 AND p.connection_id = $2
+`
+
+// What an unclear start does to the profile: its own choice, else the workspace's.
+func (q *Queries) BrowserUnclearStart(ctx context.Context, workspaceID string, connectionID string) (string, error) {
+	row := q.db.QueryRow(ctx, browserUnclearStart, workspaceID, connectionID)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
 }

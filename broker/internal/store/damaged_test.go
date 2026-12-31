@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	bolt "go.etcd.io/bbolt"
@@ -939,8 +940,12 @@ func TestHostRemovesADamagedRowFromAHeldStore(t *testing.T) {
 			_ = s.Close()
 			before := versions(kw, e)
 			s = mustHeld(t, dir, kw, e)
-			if err := s.CatchUp(ctx, store.Standing{Highest: 2, Retired: []store.Order{upTo(con1, 1)}}, true); !errors.Is(err, store.ErrCorrupt) {
+			err := s.CatchUp(ctx, store.Standing{Highest: 2, Retired: []store.Order{upTo(con1, 1)}}, true)
+			if !errors.Is(err, store.ErrCorrupt) {
 				t.Fatalf("%v, want ErrCorrupt", err)
+			}
+			if !strings.Contains(err.Error(), con2) || !strings.Contains(err.Error(), "default") {
+				t.Errorf("%v: the host can't tell which credential to remove", err)
 			}
 			for name, want := range map[string]error{con1: store.ErrInvalid, con3: store.ErrNotFound} { // healthy, and none
 				if err := s.RemoveDamaged(name, "default"); !errors.Is(err, want) {
@@ -1099,6 +1104,59 @@ func TestTakenKeyCountsForItsOwnChangeOnly(t *testing.T) {
 	}
 	if got := versions(kw, e); len(got) != 1 || got[0] == made {
 		t.Fatalf("keys %v: the one of the first change is still there", got)
+	}
+}
+
+// A destroyed credential that is back in the file goes with the same order again, or nothing would be confirmed any more. An
+// older order takes no newer sign-in with it.
+func TestRepeatedOrderTakesTheRowThatCameBack(t *testing.T) {
+	s, kw, _, e := enrolled(t)
+	raw := rawRow(t, s, con2)
+	if err := destroy(s, con2, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Damage(false, put("credentials", row2, raw)); err != nil {
+		t.Fatal(err)
+	}
+	before := versions(kw, e)
+	catchUp(t, s, 2, upTo(con2, 2))
+	gone(t, s, con2)
+	if got := versions(kw, e); len(got) != 1 || got[0] == before[0] {
+		t.Fatalf("keys %v, before %v, want a new one", got, before)
+	}
+	if err := signIn(s, con2, generation(t, s), "new"); err != nil {
+		t.Fatal(err)
+	}
+	catchUp(t, s, 3, upTo(con2, 2))
+	opens(t, s, con2, "new")
+}
+
+// A key that the file can't explain says more than a damaged credential beside it: the store is held, also when the host's
+// yes to a new key comes to nothing because of the credential.
+func TestUnknownKeyBesideADamagedRowHoldsTheStore(t *testing.T) {
+	ctx := context.Background()
+	for _, yes := range []bool{false, true} {
+		s, kw, _, e := enrolled(t)
+		if err := s.Damage(false, damagedRows["short row"]); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := kw.Keyring.Rotate(ctx, keywrap.WorkspaceID(e.KeySpace), keywrap.PurposeCredential); err != nil {
+			t.Fatal(err)
+		}
+		before := versions(kw, e)
+		want := store.ErrKeyUnknown
+		if yes {
+			want = store.ErrCorrupt
+		}
+		if err := s.CatchUp(ctx, store.Standing{Highest: 2}, yes); !errors.Is(err, want) {
+			t.Fatalf("the host's yes %t: %v, want %v", yes, err, want)
+		}
+		if s.Available() {
+			t.Errorf("the host's yes %t: the store stays in use", yes)
+		}
+		if got := versions(kw, e); !slices.Equal(got, before) {
+			t.Fatalf("keys %v, before %v", got, before)
+		}
 	}
 }
 

@@ -46,6 +46,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/grant/cose"
 	"viakelso.com/kelso/pkg/hpke"
 	"viakelso.com/kelso/pkg/manifest"
 
@@ -427,8 +428,26 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 		}
 		res.AccountId = "5678"
 	}
+	r, o, err := sealedReceipt(ctx, g)
 	return core.ExecResult{Run: f.run, Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_OK,
-		Credential: res, Receipt: []byte("receipt of " + req.Exec.GetExecId())}}, nil
+		Credential: res, Receipt: r, ReceiptOpening: o}}, err
+}
+
+// sealedReceipt is a receipt of version 4 for g and its opening. Its key is nobody's: the admin service keeps receipts and
+// doesn't check who signed them.
+func sealedReceipt(ctx context.Context, g grant.Grant) ([]byte, *brokerv1.ReceiptOpening, error) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	brk := grant.BrokerID(pub)
+	r, o, err := grant.Receipt{V: grant.ReceiptV2, Brk: brk, Gid: g.Gid, Call: g.Call, RH: make([]byte, 32), Out: "ok", RespD: make([]byte, 32),
+		T0: 1, T1: 1, Op: g.Act.Op, Con: g.Con, Consumer: g.Act.Consumer}.Seal(make([]byte, grant.ReceiptSaltSize))
+	if err != nil {
+		return nil, nil, err
+	}
+	b, err := grant.SignReceipt(ctx, cose.Ed25519Signer{Kid: brk, Priv: priv}, r)
+	return b, &brokerv1.ReceiptOpening{Salt: o.Salt, Rh: o.RH, Respd: o.RespD}, err
 }
 
 type world struct {
@@ -479,8 +498,28 @@ func newWorld(t *testing.T) *world {
 	return newWorldWith(t, nil)
 }
 
-// newWorldWith is newWorld with a change to the admin's config.
+// newWorldWith is newWorld with a change to the admin's config. The workspace has a second member, so a connection
+// created without a scope is shared.
 func newWorldWith(t *testing.T, change func(*admin.Config)) *world {
+	t.Helper()
+	w := newWorldOfOne(t, change)
+	w.join("colleague")
+	return w
+}
+
+// join adds an active user to the workspace.
+func (w *world) join(handle string) core.PrincipalID {
+	w.t.Helper()
+	id := ids.New(ids.PrefixUser)
+	w.q(func(q *store.Queries) error {
+		_, err := q.CreateUser(w.ctx, store.CreateUserParams{WorkspaceID: string(w.wsp), ID: id, Handle: handle})
+		return err
+	})
+	return core.PrincipalID(id)
+}
+
+// newWorldOfOne is a world whose owner is the workspace's only member.
+func newWorldOfOne(t *testing.T, change func(*admin.Config)) *world {
 	t.Helper()
 	ctx := context.Background()
 	db := testkit.NewDB(t, migrations.FS)
@@ -609,11 +648,12 @@ func TestCreateConnectionIsClippedAndRecorded(t *testing.T) {
 	w := newWorld(t)
 	c := w.create("work", gen.ShortcutTrustedWrites, nil)
 	if c.Status != gen.ConnectionStatusActive || c.Origin != gen.ConnectionOriginTunnel || c.StoredCeiling == nil ||
-		c.StoredCeiling.Access != gen.CeilingAccessRead || c.RequestedCeiling.Access != gen.CeilingAccessReadWrite {
+		c.StoredCeiling.Access != gen.CeilingAccessRead || c.RequestedCeiling.Access != gen.CeilingAccessReadWrite ||
+		c.RequestedCeiling.Raw != gen.CeilingRawAllow || c.RequestedCeiling.Mcp != gen.CeilingMcpAllow {
 		t.Fatalf("%+v", c)
 	}
 	rec := w.broker.records[c.Id]
-	if rec.Ceiling.Access != brokerlocal.AccessRead || len(rec.Fence["default"]) != 2 || rec.Scope != "shared" {
+	if rec.Ceiling.Access != brokerlocal.AccessRead || rec.Ceiling.Raw != brokerlocal.TierDeny || rec.Ceiling.MCP != brokerlocal.TierDeny || len(rec.Fence["default"]) != 2 || rec.Scope != "shared" {
 		t.Fatalf("record %+v", rec)
 	}
 	// The catalog sees it, with the broker that holds it.

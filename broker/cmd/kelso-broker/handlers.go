@@ -359,11 +359,38 @@ func settingsApply(ctx context.Context, a *app, raw json.RawMessage) (any, error
 	}
 	next := brokerlocal.BrokerSettings{V: brokerlocal.Version, CreationCap: *in.Settings.CreationCap.ceiling(),
 		MaxInflight: in.Settings.MaxInflight}
-	if err := a.state.LocalApplySettings(ctx, next); err != nil {
+	lapsed, err := a.applySettings(ctx, next)
+	if err != nil {
 		return nil, err
 	}
 	a.notify()
-	return "settings applied (max_inflight takes effect when kelso-broker run restarts)", nil
+	done := "settings applied (max_inflight takes effect when kelso-broker run restarts)"
+	if lapsed {
+		done += "\nthey replace what join --allow-changes was still to allow once the gateway answers"
+	}
+	return done, nil
+}
+
+// applySettings applies the operator's settings and drops what a join with --allow-changes left for the first Welcome,
+// also when the settings are the ones that hold already: the operator's last word counts. The mark goes first, so that a
+// crash in between leaves the narrower cap.
+func (a *app) applySettings(ctx context.Context, next brokerlocal.BrokerSettings) (lapsed bool, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	mark := a.cfg.AllowChangesCap
+	if mark == "" {
+		return false, a.state.LocalApplySettings(ctx, next)
+	}
+	a.cfg.AllowChangesCap = ""
+	if err := a.cfg.save(a.dir); err != nil {
+		a.cfg.AllowChangesCap = mark
+		return false, err
+	}
+	if err := a.state.LocalApplySettings(ctx, next); err != nil { // refused: nothing was replaced
+		a.cfg.AllowChangesCap = mark
+		return false, errors.Join(err, a.cfg.save(a.dir))
+	}
+	return true, nil
 }
 
 type credentialSetArgs struct {
@@ -612,6 +639,9 @@ func trustRepin(_ context.Context, a *app, raw json.RawMessage) (any, error) {
 	if in.GatewayIdentity == "" && in.BundleHash == "" {
 		return nil, errors.New("nothing to repin: pass --gateway-identity and/or --bundle-hash with --bundle")
 	}
+	if a.in != nil {
+		return nil, errors.New("a store trusts what its pool trusts: use kelso-broker pool repin in the pool's folder")
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	gid, err := a.cfg.gid()
@@ -722,6 +752,17 @@ func statusOf(cfg *config, id *tunnel.Identity) statusJSON {
 		out.SAS, _ = id.SAS(jg, cfg.JoinTokenID)
 	}
 	return out
+}
+
+// repin moves a pool's store to the gateway identity that its host trusts now.
+func (a *app) repin(gid []byte) {
+	a.gw.Repin(gid)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cfg.GatewayIdentity = gatewayid.Fingerprint(gid)
+	if a.client != nil {
+		a.client.Reconnect()
+	}
 }
 
 func status(_ context.Context, a *app, raw json.RawMessage) (any, error) {

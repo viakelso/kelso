@@ -22,8 +22,8 @@ func TestAuditEntryTransitions(t *testing.T) {
 	}
 	insert := func(id string) {
 		t.Helper()
-		if _, err := db.Admin.Exec(ctx, `INSERT INTO audit_entries (workspace_id, id, kind, body, entry, salt, commit_hash, leaf_hash)
-			VALUES ($1, $2, 'call', '\x7b7d', '{}', '\x00', '\x01', '\x02')`, wsp, id); err != nil {
+		if _, err := db.Admin.Exec(ctx, `INSERT INTO audit_entries (workspace_id, id, kind, body, entry, salt, commit_hash, leaf_hash,
+				content, content_salt) VALUES ($1, $2, 'call', '\x7b7d', '{}', '\x00', '\x01', '\x02', '\x7b7d', '\x03')`, wsp, id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -48,6 +48,17 @@ func TestAuditEntryTransitions(t *testing.T) {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
+	// contents is 1 when the entry id has a content or its salt.
+	contents := func(id string) (n int) {
+		t.Helper()
+		if err := db.Admin.QueryRow(ctx, "SELECT count(*) FROM audit_entries WHERE id = $1 AND (content IS NOT NULL OR content_salt IS NOT NULL)", id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if contents("aud_1") != 0 || contents("aud_2") != 1 {
+		t.Fatal("the content must go with the body, and only with it")
+	}
 	bad := []string{
 		// Sequencing twice, or partly.
 		"UPDATE audit_entries SET seq = 2 WHERE id = 'aud_1'",
@@ -61,6 +72,15 @@ func TestAuditEntryTransitions(t *testing.T) {
 		"UPDATE audit_entries SET salt = NULL, body = NULL, entry = NULL, erased_at = now() WHERE id = 'aud_2'",
 		"UPDATE audit_entries SET body = NULL WHERE id = 'aud_2'",
 		"UPDATE audit_entries SET erased_at = now() WHERE id = 'aud_2'",
+	}
+	// Nobody changes a content, or drops it alone: nothing would say that there was one.
+	for _, set := range []string{"content = '\\x7b7d7d'", "content_salt = '\\x04'", "content = NULL, content_salt = NULL"} {
+		if _, err := db.Admin.Exec(ctx, "UPDATE audit_entries SET "+set+" WHERE id = 'aud_2'"); err == nil || !strings.Contains(err.Error(), "content is immutable") {
+			t.Errorf("owner: %s: %v", set, err)
+		}
+		if err := exec("UPDATE audit_entries SET " + set + " WHERE id = 'aud_2'"); err == nil {
+			t.Errorf("kelso_app: %s accepted", set)
+		}
 	}
 	refused := func(qs []string) {
 		t.Helper()
@@ -86,6 +106,9 @@ func TestAuditEntryTransitions(t *testing.T) {
 	})
 	if err := exec("UPDATE audit_entries SET body = NULL, entry = NULL, salt = NULL, pruned_at = now() WHERE id = 'aud_2'"); err != nil {
 		t.Fatalf("pruning: %v", err)
+	}
+	if contents("aud_2") != 0 {
+		t.Error("the content outlived the body")
 	}
 	refused([]string{"UPDATE audit_entries SET pruned_at = NULL WHERE id = 'aud_2'"})
 	// The owner can't rewrite commitments either.

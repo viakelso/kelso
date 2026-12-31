@@ -27,6 +27,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/tlog"
 )
 
 // Declared reads (connectors/kit read.go, pkg/manifest reads.go).
@@ -544,38 +545,42 @@ func (rd *reader) impl(ctx context.Context, ro manifest.Op) (kit.AnyOp, error) {
 // refuses the read (call.read_refused with the authorizer's code and rule). Op code gets a fixed policy_denied.
 // A write's read authorized as part of the write returns ctx marked for its audit entries (write_reads.go).
 func (rd *reader) authorize(ctx context.Context, ro manifest.Op, input json.RawMessage) (context.Context, error) {
+	if rd.source != nil || // a trust lookup at intake: the watch source's standing authority (IntakeAuthorPush)
+		rd.decided { // a download op's reads at Run: covered by the Run's decision (download_reads.go)
+		return ctx, nil
+	}
+	p, err := rd.callerNow(ctx)
+	if err != nil {
+		return ctx, rd.notSigned(ro, err)
+	}
 	switch {
-	case rd.source != nil: // a trust lookup at intake: the watch source's standing authority (IntakeAuthorPush)
-		return ctx, nil
-	case rd.decided: // a download op's reads at Run: covered by the Run's decision (download_reads.go)
-		return ctx, nil
 	case rd.pre != nil: // a download op's metadata step in Describe: the download pre-decision
-		err := rd.rt.cfg.DownloadReads.AuthorizeDownloadRead(ctx, rd.p, rd.conn.Ref.ID, rd.op.ID, rd.op.Version, rd.pre)
+		err := rd.rt.cfg.DownloadReads.AuthorizeDownloadRead(ctx, p, rd.conn.Ref.ID, rd.op.ID, rd.op.Version, rd.pre)
 		if err == nil {
 			return ctx, nil
 		}
 		ke := asError(err)
 		return ctx, rd.refuseWith(ctx, &ro, reasonPolicy, ke.Code, ke.Rule, kelso.New(problem.PolicyDenied, "declared read"))
 	case rd.write != nil: // a write's read: the read op's pre-decision (write_reads.go)
-		bound, err := rd.rt.cfg.WriteReads.AuthorizeWriteRead(ctx, rd.p, rd.conn.Ref.ID, ro.ID, ro.Version, input, rd.write)
+		bound, err := rd.rt.cfg.WriteReads.AuthorizeWriteRead(ctx, p, rd.conn.Ref.ID, ro.ID, ro.Version, input, rd.write)
 		if err != nil {
 			ke := asError(err)
 			return ctx, rd.refuseWith(ctx, &ro, reasonWritePolicy, ke.Code, ke.Rule,
 				kelso.New(problem.PolicyDenied, errWriteReadDenied))
 		}
 		if bound {
-			if rd.ownChecked && !rd.ownAllowed(ctx, ro, input) {
+			if rd.ownChecked && !rd.ownAllowed(ctx, p, ro, input) {
 				rd.mu.Lock()
 				rd.notOwn = true
 				rd.mu.Unlock()
 			}
 			return authorizedByWrite(ctx), nil
 		}
-		if err := rd.ownRead(ctx, ro); err != nil { // not bound to the write's target: the caller's own read
+		if err := rd.ownRead(ctx, p, ro); err != nil { // not bound to the write's target: the caller's own read
 			return ctx, err
 		}
 	}
-	err := rd.rt.cfg.Authorize.AuthorizeRead(ctx, rd.p, rd.conn.Ref.ID, ro.ID, ro.Version, input)
+	err = rd.rt.cfg.Authorize.AuthorizeRead(ctx, p, rd.conn.Ref.ID, ro.ID, ro.Version, input)
 	if err == nil {
 		return ctx, nil
 	}
@@ -655,23 +660,46 @@ func (rd *reader) declared(ctx context.Context, readOp string) (manifest.Op, err
 	if rd.source != nil {
 		return ro, nil // the gateway's read for a watch source (IntakeAuthorPush): no person's token applies
 	}
-	return ro, rd.ownRead(ctx, ro)
+	return ro, rd.ownRead(ctx, rd.p, ro)
 }
 
-// ownRead checks what a declared read needs as the caller's own read of ro: ops:read and token constraints that
-// allow the read op.
+// callerNow is who makes the read, as they stand now: while a call runs, what they lost since it began counts for its reads as
+// it does for its orders. Before a call runs, they are who it came from.
+func (rd *reader) callerNow(ctx context.Context) (core.Principal, error) {
+	j := core.JudgeFrom(ctx)
+	if j == nil {
+		return rd.p, nil
+	}
+	asking, done := context.WithTimeout(ctx, useWait)
+	defer done()
+	p, err := j.Caller(asking)
+	if err != nil {
+		if asking.Err() != nil {
+			err = kelso.Wrap(problem.Transient, err, "kelso couldn't check in time who makes a read of the call, so it wasn't sent")
+		}
+		stopped(ctx, notSigned(err))
+		return core.Principal{}, err
+	}
+	// The call stays in the session that it began in, also after a renewal, and never gets a scope that its token didn't have:
+	// that can have fewer than its access.
+	p.Session, p.Chain = rd.p.Session, rd.p.Chain
+	p.Scopes = slices.DeleteFunc(slices.Clone(p.Scopes), func(s string) bool { return !rd.p.HasScope(s) })
+	return p, nil
+}
+
+// ownRead checks what a declared read needs as p's own read of ro: ops:read and token constraints that allow the read op.
 // ownAllowed reports, without refusing or auditing anything, whether the requester could make the read ro with input
 // as a read of its own: ops:read, the token's op constraints, and an outright allow (ask is not one).
-func (rd *reader) ownAllowed(ctx context.Context, ro manifest.Op, input json.RawMessage) bool {
-	return rd.p.HasScope(core.ScopeOpsRead) && tokens.OpAllowed(rd.p.Constraints, ro.ID, ro.Version) &&
-		rd.rt.cfg.Authorize != nil && rd.rt.cfg.Authorize.AuthorizeRead(ctx, rd.p, rd.conn.Ref.ID, ro.ID, ro.Version, input) == nil
+func (rd *reader) ownAllowed(ctx context.Context, p core.Principal, ro manifest.Op, input json.RawMessage) bool {
+	return p.HasScope(core.ScopeOpsRead) && tokens.OpAllowed(p.Constraints, ro.ID, ro.Version) &&
+		rd.rt.cfg.Authorize != nil && rd.rt.cfg.Authorize.AuthorizeRead(ctx, p, rd.conn.Ref.ID, ro.ID, ro.Version, input) == nil
 }
 
-func (rd *reader) ownRead(ctx context.Context, ro manifest.Op) error {
-	if !rd.p.HasScope(core.ScopeOpsRead) {
+func (rd *reader) ownRead(ctx context.Context, p core.Principal, ro manifest.Op) error {
+	if !p.HasScope(core.ScopeOpsRead) {
 		return rd.refuse(ctx, &ro, reasonScope, kelso.New(problem.InsufficientScope, core.ScopeOpsRead))
 	}
-	if !tokens.OpAllowed(rd.p.Constraints, ro.ID, ro.Version) {
+	if !tokens.OpAllowed(p.Constraints, ro.ID, ro.Version) {
 		return rd.refuse(ctx, &ro, reasonConstraint, kelso.New(problem.NotFound, "op"))
 	}
 	return nil
@@ -860,6 +888,7 @@ func (rd *reader) send(ctx context.Context, ro manifest.Op, p *kit.Prepared, tar
 		Chain: chain,
 		Dec:   grant.Decision{Out: string(core.OutcomeAllow), PV: make([]byte, 32), Rules: []string{"kelso.read." + rd.purpose}},
 	}
+	g.Act.Consumer = core.GrantConsumer(cfg.Router, rd.p, wsp, brk)
 	signed, err := grant.Sign(ctx, signer, g)
 	if err != nil {
 		return nil, rd.notSigned(ro, err)
@@ -875,7 +904,7 @@ func (rd *reader) send(ctx context.Context, ro manifest.Op, p *kit.Prepared, tar
 	xctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	res, err := cfg.Router.Execute(xctx, core.ExecRequest{Workspace: wsp, Broker: brk, Exec: ex, Body: p.Body})
 	cancel()
-	out := readOutcome{broker: brk, gid: gid}
+	out := readOutcome{broker: brk, gid: gid, consumer: g.Act.Consumer}
 	var resp *kit.Response
 	switch {
 	case err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)):
@@ -890,7 +919,8 @@ func (rd *reader) send(ctx context.Context, ro manifest.Op, p *kit.Prepared, tar
 		if len(r.GetReceipt()) > 0 {
 			sum := sha256.Sum256(r.GetReceipt())
 			out.receipt = sum[:]
-			rd.rt.verifyReceipt(ctx, wsp, brk, rd.call, r.GetReceipt(), gid, rh)
+			out.openings = audit.Openings(r)
+			rd.rt.verifyReceipt(ctx, wsp, brk, rd.call, r, gid, rh)
 		}
 		out.refusal = r.GetRefusal()
 		switch r.GetStatus() {
@@ -947,12 +977,14 @@ func brokerLayer(err error) string {
 
 // readOutcome is what the audit entry of a sent read records.
 type readOutcome struct {
-	broker  core.BrokerID
-	gid     []byte // nil when nothing reached a broker
-	receipt []byte
-	status  string // ok, failed, unknown
-	http    int
-	refusal string // the broker's code
+	broker   core.BrokerID
+	gid      []byte // nil when nothing reached a broker
+	receipt  []byte
+	openings []tlog.Opening
+	consumer string
+	status   string // ok, failed, unknown
+	http     int
+	refusal  string // the broker's code
 }
 
 // refuse audits a declared read the runtime refused before sending and returns err.
@@ -996,6 +1028,7 @@ func (rd *reader) audit(ctx context.Context, ro manifest.Op, out readOutcome, er
 			f["receipt"] = hex.EncodeToString(out.receipt)
 		}
 		f["result"] = map[string]any{"status": out.status, "http": out.http}
+		audit.AddExecution(f, out.consumer, out.openings)
 	}
 	if err != nil {
 		r := map[string]any{"code": string(kelso.CodeOf(err)), "step": "read"}

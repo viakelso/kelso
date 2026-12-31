@@ -435,38 +435,39 @@ func (q *Queries) ConnectionHasForeignMembers(ctx context.Context, workspaceID s
 
 const connectionInsert = `-- name: ConnectionInsert :one
 INSERT INTO connections (workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id,
-                         broker_group_id, browser_host_id, broker_id, config, env, status, health, origin, requested_ceiling,
+                         broker_group_id, browser_host_id, browser_provider_id, broker_id, config, env, status, health, origin, requested_ceiling,
                          account_id, account_label, app_client_id, preset_hint, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-        $9, $10, $11, $12, $13, $14, $15, $16,
-        $17, $18, $19, $20,
-        $21, $22, $22)
+        $9, $10, $11, $12, $13,
+        $14, $15, $16, $17, $18, $19, $20, $21,
+        $22, $23, $23)
 RETURNING workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision, confirmed_stop, confirmed_run, confirmed_revision, browser_provider_id
 `
 
 type ConnectionInsertParams struct {
-	WorkspaceID      string
-	ID               string
-	Label            string
-	Connector        string
-	ConnectorMajor   int32
-	ConnectorVersion string
-	Scope            string
-	OwnerUserID      *string
-	BrokerGroupID    *string
-	BrowserHostID    *string
-	BrokerID         *string
-	Config           json.RawMessage
-	Env              *string
-	Status           string
-	Health           string
-	Origin           string
-	RequestedCeiling json.RawMessage
-	AccountID        *string
-	AccountLabel     *string
-	AppClientID      *string
-	PresetHint       *string
-	Now              time.Time
+	WorkspaceID       string
+	ID                string
+	Label             string
+	Connector         string
+	ConnectorMajor    int32
+	ConnectorVersion  string
+	Scope             string
+	OwnerUserID       *string
+	BrokerGroupID     *string
+	BrowserHostID     *string
+	BrowserProviderID *string
+	BrokerID          *string
+	Config            json.RawMessage
+	Env               *string
+	Status            string
+	Health            string
+	Origin            string
+	RequestedCeiling  json.RawMessage
+	AccountID         *string
+	AccountLabel      *string
+	AppClientID       *string
+	PresetHint        *string
+	Now               time.Time
 }
 
 func (q *Queries) ConnectionInsert(ctx context.Context, arg ConnectionInsertParams) (Connection, error) {
@@ -481,6 +482,7 @@ func (q *Queries) ConnectionInsert(ctx context.Context, arg ConnectionInsertPara
 		arg.OwnerUserID,
 		arg.BrokerGroupID,
 		arg.BrowserHostID,
+		arg.BrowserProviderID,
 		arg.BrokerID,
 		arg.Config,
 		arg.Env,

@@ -1821,6 +1821,24 @@ func (e ConnectionStatus) Valid() bool {
 	}
 }
 
+// Defines values for ConnectorListDefaultScope.
+const (
+	ConnectorListDefaultScopePersonal ConnectorListDefaultScope = "personal"
+	ConnectorListDefaultScopeShared   ConnectorListDefaultScope = "shared"
+)
+
+// Valid indicates whether the value is a known member of the ConnectorListDefaultScope enum.
+func (e ConnectorListDefaultScope) Valid() bool {
+	switch e {
+	case ConnectorListDefaultScopePersonal:
+		return true
+	case ConnectorListDefaultScopeShared:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConnectorOpCategories.
 const (
 	ConnectorOpCategoriesHighRisk ConnectorOpCategories = "high_risk"
@@ -2068,6 +2086,8 @@ const (
 	ErrorCodeApprovalClosed             ErrorCode = "approval_closed"
 	ErrorCodeApprovalExpired            ErrorCode = "approval_expired"
 	ErrorCodeAssertionInvalid           ErrorCode = "assertion_invalid"
+	ErrorCodeAuthorizationExpired       ErrorCode = "authorization_expired"
+	ErrorCodeAuthorizationInactive      ErrorCode = "authorization_inactive"
 	ErrorCodeBrokerRefused              ErrorCode = "broker_refused"
 	ErrorCodeBrokerStoreUnavailable     ErrorCode = "broker_store_unavailable"
 	ErrorCodeBrokerUnavailable          ErrorCode = "broker_unavailable"
@@ -2182,6 +2202,10 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeApprovalExpired:
 		return true
 	case ErrorCodeAssertionInvalid:
+		return true
+	case ErrorCodeAuthorizationExpired:
+		return true
+	case ErrorCodeAuthorizationInactive:
 		return true
 	case ErrorCodeBrokerRefused:
 		return true
@@ -3440,9 +3464,10 @@ func (e PolicyLintCode) Valid() bool {
 
 // Defines values for PolicyRuleDraftKind.
 const (
-	PolicyRuleDraftKindAllowOp   PolicyRuleDraftKind = "allow_op"
-	PolicyRuleDraftKindAskWrites PolicyRuleDraftKind = "ask_writes"
-	PolicyRuleDraftKindReadOnly  PolicyRuleDraftKind = "read_only"
+	PolicyRuleDraftKindAllowOp     PolicyRuleDraftKind = "allow_op"
+	PolicyRuleDraftKindAskWrites   PolicyRuleDraftKind = "ask_writes"
+	PolicyRuleDraftKindReadOnly    PolicyRuleDraftKind = "read_only"
+	PolicyRuleDraftKindTrustShared PolicyRuleDraftKind = "trust_shared"
 )
 
 // Valid indicates whether the value is a known member of the PolicyRuleDraftKind enum.
@@ -3453,6 +3478,8 @@ func (e PolicyRuleDraftKind) Valid() bool {
 	case PolicyRuleDraftKindAskWrites:
 		return true
 	case PolicyRuleDraftKindReadOnly:
+		return true
+	case PolicyRuleDraftKindTrustShared:
 		return true
 	default:
 		return false
@@ -4876,7 +4903,13 @@ type AuditEntry struct {
 	// Commit SHA-256, base64url without padding (43 characters).
 	Commit Hash `json:"commit"`
 
-	// Entry The logged body. Of what an app did for a user of a managed workspace it holds `acting_user` (ActingUser).
+	// Content The second part of the logged body: summaries, hosts, digests, configuration, evidence. A member that is an object can lie in both parts, any other member only in one. Absent for an entry of version 1, whose `entry` has everything, and when the body is pruned or erased.
+	Content *JSONObject `json:"content,omitempty"`
+
+	// ContentSalt The salt of `content_commit`, which is the SHA-256 of "kelso-entry-content-v1", this salt and the canonical JSON (RFC 8785) of `content`.
+	ContentSalt *Bytes `json:"content_salt,omitempty"`
+
+	// Entry The logged body: who did what, when, on which connection and with what outcome. An entry of version 2 (`v`) commits with `content_commit` to `content`, which has the rest. Of what an app did for a user of a managed workspace the two hold `acting_user` (ActingUser).
 	Entry     *JSONObject `json:"entry,omitempty"`
 	Inclusion *Proof      `json:"inclusion,omitempty"`
 	Kind      AuditKind   `json:"kind"`
@@ -4887,7 +4920,7 @@ type AuditEntry struct {
 	// Prev SHA-256, base64url without padding (43 characters).
 	Prev *Hash `json:"prev,omitempty"`
 
-	// Redacted True when `entry` is only what the caller may see of the logged body: the metadata of an entry on another member's personal connection, an approval decision without the evidence that holds the approver's ID token (GET /v1/audit/approvals/{approval} carries it for a person who may read it), or one without its statement, which only those who may decide the approval see (getApprovalEvidence). The salt is withheld then, so the body can't be checked against `commit`; `commit`, `leaf` and `prev` are the log's, and the entry's place in the log still verifies. Absent when the body is whole, pruned or erased.
+	// Redacted True when `entry` and `content` are only what the caller may see of the logged body: the metadata of an entry on another member's personal connection, an approval decision without the evidence that holds the approver's ID token (GET /v1/audit/approvals/{approval} carries it for a person who may read it), or one without its statement, which only those who may decide the approval see (getApprovalEvidence). The salts are withheld then, so the body can't be checked against `commit`; `commit`, `leaf` and `prev` are the log's, and the entry's place in the log still verifies. Absent when the body is whole, pruned or erased.
 	Redacted *bool `json:"redacted,omitempty"`
 
 	// Salt base64url without padding.
@@ -5946,7 +5979,10 @@ type Connection struct {
 	// HealthCode The refusal or problem code of the last check when it failed; absent when health is ok or unknown.
 	HealthCode *string `json:"health_code,omitempty"`
 	Id         string  `json:"id"`
-	Label      string  `json:"label"`
+
+	// KeepsSettingsSince Personal connections, on GET and list: since when the connection keeps the settings it had, because somebody else loosened the workspace. Absent while it follows the workspace. Its owner lets it follow again (followWorkspacePolicy).
+	KeepsSettingsSince *Time  `json:"keeps_settings_since,omitempty"`
+	Label              string `json:"label"`
 
 	// LocalCeilingCommand What the broker host runs to change (widen) the stored ceiling. Widening is local only.
 	LocalCeilingCommand *string `json:"local_ceiling_command,omitempty"`
@@ -6017,7 +6053,7 @@ type ConnectionAdopt struct {
 	Record string               `json:"record"`
 	Scope  ConnectionAdoptScope `json:"scope"`
 
-	// Shortcut A permission shortcut for this connection (design 30 Shortcuts); without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced); the admin's form preselects trusted-writes.
+	// Shortcut A permission shortcut for this connection (design 30 Shortcuts); without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced).
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 }
 
@@ -6094,13 +6130,15 @@ type ConnectionCreate struct {
 	Label        string                       `json:"label"`
 	Major        *int                         `json:"major,omitempty"`
 	Owner        *string                      `json:"owner,omitempty"`
-	Scope        *ConnectionCreateScope       `json:"scope,omitempty"`
 
-	// Shortcut A permission shortcut for this connection (design 30 Shortcuts), written out as its entry in the policy's permission settings. Without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced); the admin's form preselects trusted-writes.
+	// Scope Who may use the connection. Without it: personal while the caller is the workspace's only active member, else shared (the connector list's default_scope). It can't be changed later.
+	Scope *ConnectionCreateScope `json:"scope,omitempty"`
+
+	// Shortcut A permission shortcut for this connection (design 30 Shortcuts), written out as its entry in the policy's permission settings. Without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced).
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 }
 
-// ConnectionCreateScope defines model for ConnectionCreate.Scope.
+// ConnectionCreateScope Who may use the connection. Without it: personal while the caller is the workspace's only active member, else shared (the connector list's default_scope). It can't be changed later.
 type ConnectionCreateScope string
 
 // ConnectionDrafts Drafts at a service without drafts of its own (Slack): messages scheduled far ahead, which kelso moves on before they post. Once nothing moves them on, each posts itself at its time.
@@ -6396,7 +6434,10 @@ type ConnectorList struct {
 		Id                   string `json:"id"`
 		Name                 string `json:"name"`
 	} `json:"broker_groups"`
-	Items []struct {
+
+	// DefaultScope The scope a new connection gets when its create names none: personal while the caller is the workspace's only active member, else shared. A client sends the one it showed, so that somebody joining meanwhile changes nothing.
+	DefaultScope ConnectorListDefaultScope `json:"default_scope"`
+	Items        []struct {
 		BrokerGroup string `json:"broker_group"`
 
 		// Config The config fields a new connection asks for (the newest known major), e.g. the host of a self-hosted service or a sizing setting (max_items). Absent for connectors that declare none. A field no fence template uses is a setting: it never needs an owner confirmation.
@@ -6414,7 +6455,13 @@ type ConnectorList struct {
 		// Versions Versions the group's active brokers have.
 		Versions []string `json:"versions"`
 	} `json:"items"`
+
+	// WorkspacePermissions What agents may do on a new connection that names no shortcut. Only for a caller who may create connections, a member of the workspace included, who can't read the permission settings themselves.
+	WorkspacePermissions *WorkspacePermissions `json:"workspace_permissions,omitempty"`
 }
+
+// ConnectorListDefaultScope The scope a new connection gets when its create names none: personal while the caller is the workspace's only active member, else shared. A client sends the one it showed, so that somebody joining meanwhile changes nothing.
+type ConnectorListDefaultScope string
 
 // ConnectorOp defines model for ConnectorOp.
 type ConnectorOp struct {
@@ -7196,6 +7243,16 @@ type JoinToken struct {
 	TrustBundleHash Hash `json:"trust_bundle_hash"`
 }
 
+// KeptSettings What a loosening of the workspace by somebody else left here, until the owner follows the workspace again (followWorkspacePolicy). Absent when there was none.
+type KeptSettings struct {
+	// Kept The permission settings the connection keeps, each a rule of the entry whose id begins with kept-.
+	Kept []string `json:"kept"`
+
+	// Loosened What else loosened, for this connection as for every other; the owner may set rules of their own.
+	Loosened []string `json:"loosened"`
+	Since    Time     `json:"since"`
+}
+
 // LatencyClass api/schemas/latency-classes.json.
 type LatencyClass string
 
@@ -7596,8 +7653,11 @@ type ManagingAppKeySet string
 // Me defines model for Me.
 type Me struct {
 	// Account The person's account (29 Account). It carries no verified address yet.
-	Account *Account  `json:"account,omitempty"`
-	Chain   *[]string `json:"chain,omitempty"`
+	Account *Account `json:"account,omitempty"`
+
+	// AuthorizationExpiresAt When the access that the token belongs to ends if nothing more happens. Use moves it; a renewal and this request don't. Absent when it never ends, and for a web session.
+	AuthorizationExpiresAt *Time     `json:"authorization_expires_at,omitempty"`
+	Chain                  *[]string `json:"chain,omitempty"`
 
 	// ConfirmationMethod How the caller confirms step-ups and approvals here (ADR-0027 §1): the workspace's method, or under
 	// per_person the caller's default (their passkey when they have one, otherwise at the provider when its
@@ -7735,7 +7795,7 @@ type OAuthError struct {
 	// CanPass With code: whether the same request may succeed later as it is. Keep the refresh token while it is true.
 	CanPass *bool `json:"can_pass,omitempty"`
 
-	// Code The cause, when it has a stable code of its own beside the standard error (user_disabled; session_ended with invalid_grant, when the work session is over and doesn't go on; and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it.
+	// Code The cause, when it has a stable code of its own beside the standard error (user_disabled; session_ended with invalid_grant, when the work session is over and doesn't go on; authorization_inactive and authorization_expired with invalid_grant, when the access ended without use or at the end chosen for it, and a person has to give it again; and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it.
 	Code *ErrorCode `json:"code,omitempty"`
 
 	// Detail With code, as in Problem.detail: for assertion_invalid the claim, for ceiling_denied the scope.
@@ -7989,6 +8049,9 @@ type PermissionSettingsHighRiskTouch string
 type PermissionsPreview struct {
 	Categories []PermissionCategory `json:"categories"`
 
+	// KeepsSettings The labels of other members' personal connections that keep the permission settings they have when the draft is saved, until their owner follows the workspace again (followWorkspacePolicy).
+	KeepsSettings *[]string `json:"keeps_settings,omitempty"`
+
 	// SendAsYou The workspace's "Send as you" with its name and description in the locale.
 	SendAsYou PermissionCategory         `json:"send_as_you"`
 	Services  []PermissionServicePreview `json:"services"`
@@ -8012,6 +8075,9 @@ type PermissionsPreview struct {
 type PermissionsView struct {
 	// Changed PUT only: whether a new version was activated.
 	Changed *bool `json:"changed,omitempty"`
+
+	// KeepsSettings The labels of other members' personal connections that keep the permission settings they had before the change a PUT made, until their owner follows the workspace again (followWorkspacePolicy).
+	KeepsSettings *[]string `json:"keeps_settings,omitempty"`
 
 	// Rules The policy's own rules; they combine with the settings, the most restrictive outcome winning.
 	Rules []PermissionRule `json:"rules"`
@@ -8041,11 +8107,23 @@ type PermissionsView struct {
 type PersonalPolicy struct {
 	Etag *string `json:"etag,omitempty"`
 
+	// Kept What a loosening of the workspace by somebody else left here, until the owner follows the workspace again (followWorkspacePolicy). Absent when there was none.
+	Kept *KeptSettings `json:"kept,omitempty"`
+
 	// Rules The owner's entries, in the permission settings' shape, for this connection only.
 	Rules *[]JSONObject `json:"rules,omitempty"`
 
 	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
+}
+
+// PersonalRefusal On GET: the version can't be activated by the caller. For other members' personal connections it loosens what only their owners may: more trusted authors, reads that no longer taint, request patterns or pinned tools.
+type PersonalRefusal struct {
+	// Reasons The connections by label and what it would loosen for them.
+	Reasons []string `json:"reasons"`
+
+	// TrustShared It can be once what it newly trusts holds for the shared connections only: draftPolicyRule with kind trust_shared writes that.
+	TrustShared bool `json:"trust_shared"`
 }
 
 // PolicyCheck defines model for PolicyCheck.
@@ -8119,7 +8197,7 @@ type PolicyDraft struct {
 	LintOmitted *int   `json:"lint_omitted,omitempty"`
 	Path        string `json:"path"`
 
-	// Rule The new rule's id.
+	// Rule The new rule's id; for trust_shared the section it wrote, empty when there was nothing to move.
 	Rule   string `json:"rule"`
 	Source string `json:"source"`
 }
@@ -8174,10 +8252,10 @@ type PolicyRuleDraft struct {
 	// App Only the calls made through this app: its id (app_...), never its name.
 	App *string `json:"app,omitempty"`
 
-	// Connection The connection's label (its entry in the policy).
-	Connection string `json:"connection"`
+	// Connection The connection's label (its entry in the policy); every kind but trust_shared needs it.
+	Connection *string `json:"connection,omitempty"`
 
-	// Kind allow_op: allow one exact op; read_only: refuse writes; ask_writes: ask before writes.
+	// Kind allow_op: allow one exact op; read_only: refuse writes; ask_writes: ask before writes; trust_shared: what the draft trusts for whole services beyond the active version holds for their shared connections only (trust.connectors.<service>.shared).
 	Kind PolicyRuleDraftKind `json:"kind"`
 
 	// Op allow_op: the exact op id.
@@ -8187,7 +8265,7 @@ type PolicyRuleDraft struct {
 	Source *string `json:"source,omitempty"`
 }
 
-// PolicyRuleDraftKind allow_op: allow one exact op; read_only: refuse writes; ask_writes: ask before writes.
+// PolicyRuleDraftKind allow_op: allow one exact op; read_only: refuse writes; ask_writes: ask before writes; trust_shared: what the draft trusts for whole services beyond the active version holds for their shared connections only (trust.connectors.<service>.shared).
 type PolicyRuleDraftKind string
 
 // PolicyTestResult defines model for PolicyTestResult.
@@ -8218,13 +8296,19 @@ type PolicyVersion struct {
 	// Hash SHA-256, base64url without padding (43 characters).
 	Hash Hash `json:"hash"`
 
+	// KeepsSettings The labels of other members' personal connections that keep the permission settings they have when this version is activated, until their owner follows the workspace again (followWorkspacePolicy).
+	KeepsSettings *[]string `json:"keeps_settings,omitempty"`
+
 	// Lint Lint findings: rules that save but may not do what their author meant. Given by create, get and the active version, not in lists.
 	Lint *[]PolicyLint `json:"lint,omitempty"`
 
 	// LintOmitted Findings past the first 100, which are counted and not listed.
-	LintOmitted *int    `json:"lint_omitted,omitempty"`
-	Source      *string `json:"source,omitempty"`
-	Version     int     `json:"version"`
+	LintOmitted *int `json:"lint_omitted,omitempty"`
+
+	// PersonalRefusal On GET: the version can't be activated by the caller. For other members' personal connections it loosens what only their owners may: more trusted authors, reads that no longer taint, request patterns or pinned tools.
+	PersonalRefusal *PersonalRefusal `json:"personal_refusal,omitempty"`
+	Source          *string          `json:"source,omitempty"`
+	Version         int              `json:"version"`
 
 	// Warnings Save-time checks this stored version fails, e.g. a matchesTarget value that is no longer in the connector's canonical form after an upgrade. Such rules may not work as written; the version can't be activated, and the active one keeps deciding until a fixed version is saved.
 	Warnings *[]string `json:"warnings,omitempty"`
@@ -8232,7 +8316,7 @@ type PolicyVersion struct {
 	// Widening Whether activating it in place of the active version widens the policy and so needs step-up. Always false for the active version itself.
 	Widening bool `json:"widening"`
 
-	// WideningReasons Why activating it widens the active version (widening is true): rule ids, connection labels and sections, never values. The check is a conservative diff, so an added ask rule counts as widening.
+	// WideningReasons Why activating it widens the active version (widening is true): rule ids, connection labels and sections, never values. The check is a conservative diff, so an added ask rule counts as widening. Of the personal connections, only the caller's own are among them (keeps_settings has the others).
 	WideningReasons *[]string `json:"widening_reasons,omitempty"`
 }
 
@@ -8978,14 +9062,16 @@ type TokenFamily struct {
 	Constraints *JSONObject `json:"constraints,omitempty"`
 	CreatedAt   Time        `json:"created_at"`
 	Dpop        *bool       `json:"dpop,omitempty"`
-	ExpiresAt   Time        `json:"expires_at"`
-	Id          string      `json:"id"`
-	Level       Level       `json:"level"`
-	Parent      *string     `json:"parent,omitempty"`
-	Principal   string      `json:"principal"`
-	RevokedAt   *Time       `json:"revoked_at,omitempty"`
-	Scopes      []string    `json:"scopes"`
-	Session     *string     `json:"session,omitempty"`
+
+	// ExpiresAt When it ends if nobody uses or renews it. Left out if it never ends.
+	ExpiresAt *Time    `json:"expires_at,omitempty"`
+	Id        string   `json:"id"`
+	Level     Level    `json:"level"`
+	Parent    *string  `json:"parent,omitempty"`
+	Principal string   `json:"principal"`
+	RevokedAt *Time    `json:"revoked_at,omitempty"`
+	Scopes    []string `json:"scopes"`
+	Session   *string  `json:"session,omitempty"`
 }
 
 // TokenFamilyPage defines model for TokenFamilyPage.
@@ -9032,7 +9118,10 @@ type TokenForm struct {
 // TokenResponse defines model for TokenResponse.
 type TokenResponse struct {
 	AccessToken string `json:"access_token"`
-	ExpiresIn   int    `json:"expires_in"`
+
+	// AuthorizationExpiresAt When the access ends if nothing more happens. Use moves it, a renewal doesn't. Absent when it never ends.
+	AuthorizationExpiresAt *Time `json:"authorization_expires_at,omitempty"`
+	ExpiresIn              int   `json:"expires_in"`
 
 	// History Only to a managing app: the history the answer was read from.
 	History         *HistoryId             `json:"history,omitempty"`
@@ -9126,7 +9215,7 @@ type Watch struct {
 	// PausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
 	PausedReason *WatchPausedReason `json:"paused_reason,omitempty"`
 
-	// SourceReason The broker's code for a degraded or failing source (retry_after, unauthorized, …); never content.
+	// SourceReason The broker's code for a degraded or failing source (retry_after, unauthorized, …), or `broker_outdated` for a pending one that waits for its broker's update; never content.
 	SourceReason *string            `json:"source_reason,omitempty"`
 	SourceStatus *WatchSourceStatus `json:"source_status,omitempty"`
 	Status       WatchStatus        `json:"status"`
@@ -9322,6 +9411,27 @@ type WorkspaceLimitsUpdate struct {
 	SubscriptionsPerWorkspace    *int `json:"subscriptions_per_workspace,omitempty"`
 	WatchesPerPrincipal          *int `json:"watches_per_principal,omitempty"`
 	WatchesPerWorkspace          *int `json:"watches_per_workspace,omitempty"`
+}
+
+// WorkspacePermissions The workspace's own permissions, resolved, without its connections and rules (design 30). A rule of the policy may still ask for more or refuse.
+type WorkspacePermissions struct {
+	// ConfirmBy Who may decide an ask of write and outward; person is always listed. Risky actions are a person's.
+	ConfirmBy *ConfirmBy `json:"confirm_by,omitempty"`
+
+	// HighRisk allow (Allowed), ask (Ask me) or deny (Forbidden).
+	HighRisk Permission `json:"high_risk"`
+
+	// Outward allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Outward Permission `json:"outward"`
+
+	// Read allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Read Permission `json:"read"`
+
+	// Shortcut The shortcut they match, or "custom".
+	Shortcut string `json:"shortcut"`
+
+	// Write allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Write Permission `json:"write"`
 }
 
 // WorkspaceSettings defines model for WorkspaceSettings.
@@ -9986,6 +10096,7 @@ type ListAuditEntriesParams struct {
 
 // EraseAuditEntryJSONBody defines body for EraseAuditEntry for application/json ContentType.
 type EraseAuditEntryJSONBody struct {
+	// Reason Why. This text stays in the log for good, so name no person and quote no content.
 	Reason string `json:"reason"`
 }
 
@@ -10130,6 +10241,12 @@ type PutPersonalPolicyParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 	IfMatch     *IfMatch      `json:"If-Match,omitempty"`
+}
+
+// FollowWorkspacePolicyParams defines parameters for FollowWorkspacePolicy.
+type FollowWorkspacePolicyParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
 // RequestContentReleaseJSONBody defines body for RequestContentRelease for application/json ContentType.
@@ -11616,6 +11733,9 @@ type ServerInterface interface {
 	// PutPersonalPolicy Set the owner's entry for a personal connection (owner only; step-up when it widens).
 	// (PUT /v1/connections/{connection}/policy)
 	PutPersonalPolicy(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params PutPersonalPolicyParams)
+	// FollowWorkspacePolicy Let a personal connection that keeps its settings follow the workspace again (owner only; step-up).
+	// (POST /v1/connections/{connection}/policy/follow)
+	FollowWorkspacePolicy(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params FollowWorkspacePolicyParams)
 	// ListWatchKinds The watch kinds of a connection's manifest that the caller may watch.
 	// (GET /v1/connections/{connection}/watch-kinds)
 	ListWatchKinds(w http.ResponseWriter, r *http.Request, connection ConnectionPath)
@@ -17469,6 +17589,56 @@ func (siw *ServerInterfaceWrapper) PutPersonalPolicy(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// FollowWorkspacePolicy operation middleware
+func (siw *ServerInterfaceWrapper) FollowWorkspacePolicy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "connection" -------------
+	var connection ConnectionPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "connection", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FollowWorkspacePolicyParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FollowWorkspacePolicy(w, r, connection, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListWatchKinds operation middleware
 func (siw *ServerInterfaceWrapper) ListWatchKinds(w http.ResponseWriter, r *http.Request) {
 
@@ -19648,6 +19818,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/admin/connections/{connection}/members", wrapper.PutConnectionMembers)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/connections/{connection}/policy", wrapper.GetPersonalPolicy)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/connections/{connection}/policy", wrapper.PutPersonalPolicy)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/connections/{connection}/policy/follow", wrapper.FollowWorkspacePolicy)
 
 	return m
 }
@@ -25935,6 +26106,46 @@ func (response PutPersonalPolicydefaultApplicationProblemPlusJSONResponse) Visit
 	return err
 }
 
+type FollowWorkspacePolicyRequestObject struct {
+	Connection ConnectionPath `json:"connection"`
+	Params     FollowWorkspacePolicyParams
+}
+
+type FollowWorkspacePolicyResponseObject interface {
+	VisitFollowWorkspacePolicyResponse(w http.ResponseWriter) error
+}
+
+type FollowWorkspacePolicy200JSONResponse PersonalPolicy
+
+func (response FollowWorkspacePolicy200JSONResponse) VisitFollowWorkspacePolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FollowWorkspacePolicydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response FollowWorkspacePolicydefaultApplicationProblemPlusJSONResponse) VisitFollowWorkspacePolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListWatchKindsRequestObject struct {
 	Connection ConnectionPath `json:"connection"`
 }
@@ -28776,6 +28987,9 @@ type StrictServerInterface interface {
 	// PutPersonalPolicy Set the owner's entry for a personal connection (owner only; step-up when it widens).
 	// (PUT /v1/connections/{connection}/policy)
 	PutPersonalPolicy(ctx context.Context, request PutPersonalPolicyRequestObject) (PutPersonalPolicyResponseObject, error)
+	// FollowWorkspacePolicy Let a personal connection that keeps its settings follow the workspace again (owner only; step-up).
+	// (POST /v1/connections/{connection}/policy/follow)
+	FollowWorkspacePolicy(ctx context.Context, request FollowWorkspacePolicyRequestObject) (FollowWorkspacePolicyResponseObject, error)
 	// ListWatchKinds The watch kinds of a connection's manifest that the caller may watch.
 	// (GET /v1/connections/{connection}/watch-kinds)
 	ListWatchKinds(ctx context.Context, request ListWatchKindsRequestObject) (ListWatchKindsResponseObject, error)
@@ -33372,6 +33586,33 @@ func (sh *strictHandler) PutPersonalPolicy(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutPersonalPolicyResponseObject); ok {
 		if err := validResponse.VisitPutPersonalPolicyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// FollowWorkspacePolicy operation middleware
+func (sh *strictHandler) FollowWorkspacePolicy(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params FollowWorkspacePolicyParams) {
+	var request FollowWorkspacePolicyRequestObject
+
+	request.Connection = connection
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.FollowWorkspacePolicy(ctx, request.(FollowWorkspacePolicyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FollowWorkspacePolicy")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(FollowWorkspacePolicyResponseObject); ok {
+		if err := validResponse.VisitFollowWorkspacePolicyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

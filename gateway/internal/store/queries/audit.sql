@@ -7,9 +7,10 @@
 -- name: InsertAuditEntry :exec
 -- created_at is the insert time (clock_timestamp), not the transaction start, so the sequencer's order follows the
 -- order entries were written in, also within one transaction.
--- body is the canonical entry (the committed bytes); entry is its jsonb copy for the filters.
-INSERT INTO audit_entries (workspace_id, id, kind, body, entry, salt, commit_hash, leaf_hash, created_at)
-VALUES (@workspace_id, @id, @kind, @body, @entry, @salt, @commit_hash, @leaf_hash, clock_timestamp());
+-- body is the canonical entry (the committed bytes); entry is its jsonb copy for the filters. content is the canonical
+-- second part, which body commits to with content_salt: no filter can look into it.
+INSERT INTO audit_entries (workspace_id, id, kind, body, entry, salt, content, content_salt, commit_hash, leaf_hash, created_at)
+VALUES (@workspace_id, @id, @kind, @body, @entry, @salt, @content, @content_salt, @commit_hash, @leaf_hash, clock_timestamp());
 
 -- name: EnsureAuditHead :exec
 INSERT INTO audit_heads (workspace_id, seq, prev_hash, tree_size)
@@ -80,13 +81,13 @@ LIMIT @max_rows;
 SELECT * FROM audit_entries WHERE workspace_id = @workspace_id AND seq = @seq;
 
 -- name: EraseAuditEntry :execrows
--- Drops the body and salt of one sequenced entry; the commitment, leaf and chain stay (12 Erasure).
+-- Drops the body and salt of one sequenced entry, and with them its content (the trigger audit_entries_guard); the commitment, leaf and chain stay (12 Erasure).
 UPDATE audit_entries
 SET body = NULL, entry = NULL, salt = NULL, erased_at = @erased_at, erased_by = @erased_by, erase_reason = @erase_reason
 WHERE workspace_id = @workspace_id AND seq = @seq AND salt IS NOT NULL;
 
 -- name: PruneAuditEntries :execrows
--- Drops bodies and salts of the oldest lim sequenced entries older than the retention cut-off, up to max_seq (entries a
+-- Drops bodies and salts, and with them the contents (the trigger audit_entries_guard), of the oldest lim sequenced entries older than the retention cut-off, up to max_seq (entries a
 -- signed checkpoint covers). What a younger decision may rest on stays: every passkey.registered entry, since nothing in
 -- the log says when its passkey was last used, and an app.keys_seen entry until a later one of the same app was written
 -- before keys_before (35 Audit). Nothing goes when only a few records of earlier prunings would: each pruning writes

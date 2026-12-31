@@ -42,8 +42,8 @@ const (
 	Product   = "product"
 )
 
-// Consumer is who uses a connection. The zero value isn't known, and neither is one of another form. A product without an ID is one that the host's list doesn't
-// name.
+// Consumer is who uses a connection. The zero value isn't known, and neither is one of another form. A product without an ID
+// is one that the host's list doesn't name.
 type Consumer struct{ Kind, ID string }
 
 // asks returns c if it is somebody who can ask, else the zero value.
@@ -83,15 +83,16 @@ type Entry struct {
 	Consumer  Consumer // a workspace or a product
 	Scopes    []string // nil when not known, as in Credential
 	Withdrawn bool     // and nothing since was a new consent
+	Earlier   bool     // of a credential before this one: it says that its consumer withdrew, not for whom this one is
 }
 
 // Credential is what the broker recorded of one.
 type Credential struct {
 	App     App      // without a Service, or without both names, it isn't known
 	Scopes  []string // nil when not known, empty when it has none
-	Entries []Entry
-	Pasted  bool // somebody entered it: no sign-in made it
-	Stated  bool // an owner stated for it that the app is their own
+	Entries []Entry  // a token that was entered has one of the workspace, by whoever entered it
+	Pasted  bool     // somebody entered it: no sign-in made it
+	Stated  bool     // an owner stated for it that the app is their own. That is nobody's consent
 }
 
 // Use is what is to be done. What is left out makes the answer stricter, except History.
@@ -130,10 +131,10 @@ type Host struct {
 // Decide says whether who may use c for use. The workspace's policy is another question, and is asked first.
 func Decide(c Credential, who Consumer, use Use, host Host, mode Mode) Reason {
 	who = who.asks()
-	if mode == Standalone && (use.Free || !use.History) {
-		return Permitted
+	if !host.Read && who == (Consumer{Kind: Product}) {
+		who = Consumer{} // the list may name it, and its consent may be withdrawn
 	}
-	bound := !use.Free && (use.History || !use.Sending || !host.SendingFree)
+	bound := !use.Free && (use.History || mode != Standalone && (!use.Sending || !host.SendingFree))
 	if bound {
 		// This comes before the entries, so that nobody is sent to sign in for something that is refused afterwards.
 		if r := c.appPermits(who, use, host, mode); r != Permitted {
@@ -141,6 +142,10 @@ func Decide(c Credential, who Consumer, use Use, host Host, mode Mode) Reason {
 		}
 	}
 	if mode == Standalone {
+		// Who runs kelso for themself decides about their own apps and needs no consents, but a withdrawal is meant.
+		if slices.ContainsFunc(c.Entries, func(e Entry) bool { return e.Withdrawn && (who == Consumer{} || e.Consumer.includes(who)) }) {
+			return NotAuthorizedForConsumer
+		}
 		return Permitted
 	}
 	return c.entriesPermit(who, use, bound, host)
@@ -184,11 +189,19 @@ func (c Credential) appPermits(who Consumer, use Use, host Host, mode Mode) Reas
 	return Permitted
 }
 
-// entriesPermit says whether a person agreed. A use that isn't bound needs no entry, but keeps to one that is there.
+// others reports whether the credential was made for named products and not for the workspace. Then nobody else may use it,
+// whatever the service ties to its app.
+func (c Credential) others() bool {
+	workspace := func(e Entry) bool { return e.Consumer.Kind == Workspace && !e.Withdrawn }
+	return slices.ContainsFunc(c.Entries, func(e Entry) bool { return !e.Earlier }) && !slices.ContainsFunc(c.Entries, workspace)
+}
+
+// entriesPermit says whether a person agreed. A use that isn't bound needs no entry of its consumer, unless the credential is
+// others', but keeps to one that is there.
 func (c Credential) entriesPermit(who Consumer, use Use, bound bool, host Host) Reason {
 	if who == (Consumer{}) {
 		// It can be any of them, so it gets no more than each has.
-		if bound || slices.ContainsFunc(c.Entries, func(e Entry) bool { return !c.covers(e, use) }) {
+		if bound || c.others() || slices.ContainsFunc(c.Entries, func(e Entry) bool { return !c.covers(e, use) }) {
 			return NotAuthorizedForConsumer
 		}
 		return Permitted
@@ -200,13 +213,19 @@ func (c Credential) entriesPermit(who Consumer, use Use, bound bool, host Host) 
 		return nil
 	}
 	e := entry(who)
-	if e == nil && !bound {
+	if e == nil && !bound && !c.others() {
 		return Permitted
 	}
-	if _, whose := host.app(c.App); e == nil && whose != listed {
-		// The workspace answers for its own app: its entry holds for whomever it lets use the connection, and a token that
-		// it entered, or stated to be of its own app, is such an entry.
-		if e = entry(Consumer{Kind: Kelso}); e == nil && (c.Pasted || whose == unknown) {
+	switch _, whose := host.app(c.App); {
+	case !bound:
+	case whose == listed:
+		if c.Pasted {
+			return NotAuthorizedForConsumer // the workspace doesn't answer for the app of others by entering its token
+		}
+	case e == nil:
+		// The workspace answers for its own app: its entry holds for whomever it lets use the connection. So does a token of
+		// which no consent says for whom it is, if it was entered or its app was stated.
+		if e = entry(Consumer{Kind: Kelso}); e == nil && !c.others() && (c.Pasted || whose == unknown) {
 			return Permitted
 		}
 	}

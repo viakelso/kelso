@@ -32,6 +32,7 @@ action = http-action / mcp-action / credential-action / stream-action / mail-act
 
 http-action = {
   k: "http",
+  for-whom,
   op: tstr,                      ; "github.issue.comment.create@1", or "http.raw", or "graphql.raw"
   slot: tstr,                    ; credential slot
   rh: bstr .size 32,             ; request hash, see below
@@ -81,6 +82,7 @@ upload-part = {
 ; other tool the broker lists the tools first and refuses the call (definition_changed) unless the tool hashes to tdh.
 mcp-action = {
   k: "mcp",
+  for-whom,
   srv: tstr, tool: tstr,
   tdh: bstr .size 32,            ; tool definition hash (pinned)
   ah: bstr .size 32,             ; SHA-256 of the canonical (JCS) arguments
@@ -89,25 +91,29 @@ mcp-action = {
 
 credential-action = {
   k: "credential",
+  for-whom,
   op: "put" / "rotate" / "delete" / "disable" / "check" / "oauth.begin" / "oauth.complete" / "destroy",
   ? slot: tstr,                  ; credential slot ("default", "app", …); required for put, rotate, oauth.*, destroy
   ? change: tstr,                ; change id of the ChangeProposal that carries the sealed blob (put/rotate)
   ? sh: bstr .size 32,           ; oauth.complete: SHA-256 of the exact state string
   ? gen: uint .gt 0              ; destroy: every sign-in of the slot up to this number; sent only to brokers whose
                                  ; Hello.destroy_protocol is 1
-  ? csm: consumer                ; oauth.begin: who begins the sign-in; absent when the gateway can't tell. Sent only to
-                                 ; brokers whose Hello.consumer_protocol is 1
 }
+
+; csm, on every action: who uses the connection or begins the sign-in; absent when the gateway can't tell. Sent only to
+; brokers whose Hello.consumer_protocol is 2.
+for-whom = ( ? csm: consumer )
 
 ; Who uses a connection, by the gateway's own records and never by a request: kelso itself (a signed-in web session), a
 ; person's programs, or an app registered in the workspace, by its id. Which product an app belongs to is the host's word.
 consumer = "kelso" / "programs" / tstr .regexp "app_[0-9A-Za-z]+"
 
-stream-action = { k: "stream", op: "start" / "stop", kind: tstr }
+stream-action = { k: "stream", for-whom, op: "start" / "stop", kind: tstr }
 
 ; ADR-0060: one IMAP or SMTP verb of pkg/mailwire. rh = SHA-256(dCBOR(["kelso-mail-v1", verb, JCS(args), SHA-256(body)])).
 mail-action = {
   k: "mail",
+  for-whom,
   op: tstr,                      ; "mail.message.get@1"
   slot: tstr,                    ; credential slot
   verb: tstr,                    ; "imap.fetch_meta", "smtp.submit", ...

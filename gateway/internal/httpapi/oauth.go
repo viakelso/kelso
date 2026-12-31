@@ -176,7 +176,7 @@ func (s *Server) OauthToken(ctx context.Context, req gen.OauthTokenRequestObject
 	}
 	out := gen.TokenResponse{AccessToken: res.AccessToken, TokenType: gen.TokenResponseTokenType(res.TokenType),
 		ExpiresIn: res.ExpiresIn, RefreshToken: nonEmpty(res.RefreshToken), Scope: nonEmpty(res.Scope),
-		IssuedTokenType: nonEmpty(res.IssuedTokenType), KelsoSession: nonEmpty(string(res.Session))}
+		IssuedTokenType: nonEmpty(res.IssuedTokenType), KelsoSession: nonEmpty(string(res.Session)), AuthorizationExpiresAt: timeOrNil(res.AccessEnds)}
 	return gen.OauthToken200JSONResponse(out), nil
 }
 

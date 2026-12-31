@@ -1,0 +1,428 @@
+// Package pool is a broker pool: one process that holds the stores of many workspaces (docs/design/37, Broker pool).
+package pool
+
+import (
+	"crypto/rand"
+	"encoding/base32"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	bolt "go.etcd.io/bbolt"
+
+	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/grant/dcbor"
+)
+
+// This file is the pool's register (pool.db): what its host decided, and every enrolment. A place in it is taken before a
+// folder, an identity or a key exists, and a removed workspace keeps its row for good.
+
+var (
+	// ErrNoRegister is returned for a pool without its register. Only a setup makes one: a new one would enrol every
+	// workspace again beside the stores that exist.
+	ErrNoRegister = errors.New("pool: the register is missing")
+	// ErrInvalid is returned for a name of the wrong form.
+	ErrInvalid = errors.New("pool: invalid name")
+	// ErrNotAllowed is returned for an app, or an ordinary workspace, that the host doesn't allow.
+	ErrNotAllowed = errors.New("pool: not allowed on this host")
+	// ErrFull is returned when a limit of the host is reached.
+	ErrFull = errors.New("pool: full")
+	// ErrConflict is returned for anything else than what is written already.
+	ErrConflict = errors.New("pool: contradicts the enrolment")
+	// ErrRemoved is returned for a workspace whose store is removed, or is being removed.
+	ErrRemoved = errors.New("pool: the store is removed")
+	// ErrNotFound is returned for a workspace without an enrolment.
+	ErrNotFound = errors.New("pool: no such enrolment")
+)
+
+// State is how far an enrolment is. It only moves on.
+type State uint8
+
+const (
+	Reserved State = iota + 1 // it has its place, and maybe an identity
+	Bound                     // the gateway confirmed it and the store is made: from now on a missing file is a loss
+	Removing                  // the store's keys and files are going
+	Removed                   // they are gone
+)
+
+// Entry is an enrolment. Everything but Broker and State is fixed when its place is taken, and Broker is written once.
+type Entry struct {
+	V         uint   `cbor:"v"`
+	Workspace string `cbor:"workspace"`
+	ID        string `cbor:"id"`
+	App       string `cbor:"app"`
+	Ordinary  bool   `cbor:"ordinary"`
+	Broker    string `cbor:"broker"`
+	KeySpace  string `cbor:"key_space"`
+	State     State  `cbor:"state"`
+}
+
+// Limits are the host's.
+type Limits struct {
+	Stores     uint   `cbor:"stores"`      // enrolments that aren't removed
+	Pending    uint   `cbor:"pending"`     // of these, not bound yet
+	FreeBytes  uint64 `cbor:"free_bytes"`  // stays free on the disk
+	StoreBytes uint64 `cbor:"store_bytes"` // set aside for each enrolment that isn't bound yet
+}
+
+// DefaultLimits fit one small host: a store in use takes less than 1 MiB of memory, and its file about 75 MiB when it has as many
+// orders as it can keep.
+var DefaultLimits = Limits{Stores: 500, Pending: 20, FreeBytes: 2 << 30, StoreBytes: 128 << 20}
+
+const formatRegister = 1
+
+var (
+	bucketMeta   = []byte("meta")
+	bucketApps   = []byte("apps")
+	bucketStores = []byte("stores") // by workspace
+
+	keyFormat   = []byte("format")
+	keyPool     = []byte("pool")
+	keyLimits   = []byte("limits")
+	keyOrdinary = []byte("ordinary")
+)
+
+var (
+	workspaceForm = regexp.MustCompile(`^wsp_[a-z2-7]{26}$`)
+	appForm       = regexp.MustCompile(`^app_[a-z2-7]{26}$`)
+)
+
+// Register is the open register. It is safe for concurrent use.
+type Register struct {
+	db   *bolt.DB
+	pool string
+	free func() (uint64, error)
+	busy func() func() // called when a write begins, and what it returns when it ended
+}
+
+// OpenRegister opens the register of the pool with this broker id. create makes a new one and refuses an existing file.
+func OpenRegister(path, pool string, create bool) (*Register, error) {
+	switch _, err := os.Lstat(path); {
+	case errors.Is(err, fs.ErrNotExist) && !create:
+		return nil, ErrNoRegister
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return nil, fmt.Errorf("pool: register: %w", err)
+	case err == nil && create:
+		return nil, fmt.Errorf("pool: register: %w", fs.ErrExist)
+	}
+	db, err := store.OpenFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("pool: register: %w", err)
+	}
+	r := &Register{db: db, pool: pool, free: func() (uint64, error) { return freeBytes(filepath.Dir(path)) }}
+	if create {
+		err = db.Update(r.make)
+	} else {
+		err = db.View(r.check)
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *Register) make(tx *bolt.Tx) error {
+	for _, b := range [][]byte{bucketMeta, bucketApps, bucketStores} {
+		if _, err := tx.CreateBucket(b); err != nil {
+			return err
+		}
+	}
+	m := tx.Bucket(bucketMeta)
+	return errors.Join(m.Put(keyFormat, []byte{formatRegister}), m.Put(keyPool, []byte(r.pool)), putLimits(tx, DefaultLimits))
+}
+
+func (r *Register) check(tx *bolt.Tx) error {
+	m := tx.Bucket(bucketMeta)
+	if m == nil || tx.Bucket(bucketApps) == nil || tx.Bucket(bucketStores) == nil || string(m.Get(keyFormat)) != string([]byte{formatRegister}) {
+		return errors.New("pool: the file isn't a register this version knows")
+	}
+	if string(m.Get(keyPool)) != r.pool {
+		return errors.New("pool: the register belongs to another pool")
+	}
+	return nil
+}
+
+// update runs a write, and tells busy how long it takes.
+func (r *Register) update(fn func(*bolt.Tx) error) error {
+	if r.busy != nil {
+		defer r.busy()()
+	}
+	return r.db.Update(fn)
+}
+
+// Close closes the file.
+func (r *Register) Close() error { return r.db.Close() }
+
+// AllowApp puts an app on the host's list, or takes it off. Off the list it gets no new store.
+func (r *Register) AllowApp(app string, allow bool) error {
+	if !appForm.MatchString(app) {
+		return fmt.Errorf("%w: app", ErrInvalid)
+	}
+	return r.update(func(tx *bolt.Tx) error {
+		if allow {
+			return tx.Bucket(bucketApps).Put([]byte(app), []byte{1})
+		}
+		return tx.Bucket(bucketApps).Delete([]byte(app))
+	})
+}
+
+// AllowOrdinary lets ordinary workspaces in, or no longer.
+func (r *Register) AllowOrdinary(allow bool) error {
+	return r.update(func(tx *bolt.Tx) error {
+		if allow {
+			return tx.Bucket(bucketMeta).Put(keyOrdinary, []byte{1})
+		}
+		return tx.Bucket(bucketMeta).Delete(keyOrdinary)
+	})
+}
+
+// SetLimits replaces the host's limits. What is enrolled stays.
+func (r *Register) SetLimits(l Limits) error {
+	return r.update(func(tx *bolt.Tx) error { return putLimits(tx, l) })
+}
+
+func putLimits(tx *bolt.Tx, l Limits) error {
+	b, err := dcbor.Marshal(l)
+	if err != nil {
+		return err
+	}
+	return tx.Bucket(bucketMeta).Put(keyLimits, b)
+}
+
+// Reserve returns the workspace's enrolment, and takes a place for a new one if there is none. app is empty for an ordinary
+// workspace.
+func (r *Register) Reserve(workspace, app string) (Entry, error) {
+	if !workspaceForm.MatchString(workspace) || app != "" && !appForm.MatchString(app) {
+		return Entry{}, ErrInvalid
+	}
+	free, freeErr := r.free() // outside the transaction: a disk that hangs must not hold it
+	var e Entry
+	err := r.update(func(tx *bolt.Tx) error {
+		have, ok, err := get(tx, workspace)
+		switch {
+		case err != nil:
+			return err
+		case ok && have.State >= Removing:
+			return ErrRemoved
+		case ok && have.App != app:
+			return ErrConflict
+		case ok:
+			e = have
+			return nil
+		case app == "" && tx.Bucket(bucketMeta).Get(keyOrdinary) == nil, app != "" && tx.Bucket(bucketApps).Get([]byte(app)) == nil:
+			return ErrNotAllowed
+		case freeErr != nil:
+			return fmt.Errorf("pool: free disk space: %w", freeErr)
+		}
+		if err := room(tx, free); err != nil {
+			return err
+		}
+		e = Entry{V: 1, Workspace: workspace, ID: newID(), App: app, Ordinary: app == "", KeySpace: store.NewKeySpace(), State: Reserved}
+		return put(tx, e)
+	})
+	if err != nil {
+		return Entry{}, err
+	}
+	return e, nil
+}
+
+func newID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // crypto/rand.Read never fails (Go 1.24+)
+	return "enr_" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b[:]))
+}
+
+// room returns ErrFull if one more enrolment would pass a limit.
+func room(tx *bolt.Tx, free uint64) error {
+	var l Limits
+	if err := dcbor.Unmarshal(tx.Bucket(bucketMeta).Get(keyLimits), &l); err != nil {
+		return fmt.Errorf("pool: limits: %w", err)
+	}
+	var stores, pending uint
+	if err := tx.Bucket(bucketStores).ForEach(func(k, _ []byte) error {
+		e, _, err := get(tx, string(k))
+		if e.State < Removed {
+			stores++
+		}
+		if e.State == Reserved {
+			pending++
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	switch {
+	case stores >= l.Stores:
+		return fmt.Errorf("%w: %d stores", ErrFull, stores)
+	case pending >= l.Pending:
+		return fmt.Errorf("%w: %d enrolments under way", ErrFull, pending)
+	case free < l.FreeBytes || (free-l.FreeBytes)/max(l.StoreBytes, 1) < uint64(pending)+1:
+		return fmt.Errorf("%w: too little free disk space", ErrFull)
+	}
+	return nil
+}
+
+func get(tx *bolt.Tx, workspace string) (Entry, bool, error) {
+	v := tx.Bucket(bucketStores).Get([]byte(workspace))
+	if v == nil {
+		return Entry{}, false, nil
+	}
+	var e Entry
+	if err := dcbor.Unmarshal(v, &e); err != nil || e.V != 1 || e.Workspace != workspace || e.State < Reserved || e.State > Removed {
+		return Entry{}, false, errors.New("pool: an enrolment in the register is damaged")
+	}
+	return e, true, nil
+}
+
+func put(tx *bolt.Tx, e Entry) error {
+	b, err := dcbor.Marshal(e)
+	if err != nil {
+		return err
+	}
+	return tx.Bucket(bucketStores).Put([]byte(e.Workspace), b)
+}
+
+// Get returns a workspace's enrolment, a removed one too.
+func (r *Register) Get(workspace string) (e Entry, ok bool, err error) {
+	err = r.db.View(func(tx *bolt.Tx) error { e, ok, err = get(tx, workspace); return err })
+	return e, ok, err
+}
+
+// All returns every enrolment, the removed ones too.
+func (r *Register) All() (out []Entry, err error) {
+	err = r.db.View(func(tx *bolt.Tx) error {
+		return tx.Bucket(bucketStores).ForEach(func(k, _ []byte) error {
+			e, _, err := get(tx, string(k))
+			out = append(out, e)
+			return err
+		})
+	})
+	return out, err
+}
+
+// Adopt writes the enrolment of a store that is there without one, or one that is bound over a place that was only reserved: the
+// register is older than the store's folder. The limits don't count, because nothing new is taken.
+func (r *Register) Adopt(e Entry) error {
+	if !workspaceForm.MatchString(e.Workspace) || e.ID == "" || e.Broker == "" || e.State != Reserved && e.State != Bound ||
+		e.Ordinary != (e.App == "") || e.App != "" && !appForm.MatchString(e.App) {
+		return ErrInvalid
+	}
+	return r.update(func(tx *bolt.Tx) error {
+		if have, ok, err := get(tx, e.Workspace); err != nil {
+			return err
+		} else if ok {
+			switch {
+			case have.State >= Removing:
+				return ErrRemoved
+			case have.State != Reserved || e.State != Bound:
+				return ErrConflict
+			}
+		}
+		return put(tx, e)
+	})
+}
+
+// Settings are what the host decided.
+type Settings struct {
+	Apps     []string
+	Ordinary bool
+	Limits   Limits
+}
+
+// Settings returns the host's decisions.
+func (r *Register) Settings() (s Settings, err error) {
+	err = r.db.View(func(tx *bolt.Tx) error {
+		s.Ordinary = tx.Bucket(bucketMeta).Get(keyOrdinary) != nil
+		if err := dcbor.Unmarshal(tx.Bucket(bucketMeta).Get(keyLimits), &s.Limits); err != nil {
+			return fmt.Errorf("pool: limits: %w", err)
+		}
+		return tx.Bucket(bucketApps).ForEach(func(k, _ []byte) error { s.Apps = append(s.Apps, string(k)); return nil })
+	})
+	return s, err
+}
+
+// Enrolment is what the workspace's store is made with and opened with.
+func (r *Register) Enrolment(e Entry) store.Enrolment {
+	return store.Enrolment{ID: e.ID, Pool: r.pool, Broker: e.Broker, App: e.App, Ordinary: e.Ordinary, KeySpace: e.KeySpace}
+}
+
+// change reads an enrolment, lets fn change it, and writes it back.
+func (r *Register) change(workspace string, fn func(*Entry) error) error {
+	return r.update(func(tx *bolt.Tx) error {
+		e, ok, err := get(tx, workspace)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrNotFound
+		}
+		was := e
+		if err := fn(&e); err != nil || e == was {
+			return err
+		}
+		return put(tx, e)
+	})
+}
+
+// SetBroker fixes the store's broker id.
+func (r *Register) SetBroker(workspace, broker string) error {
+	return r.change(workspace, func(e *Entry) error {
+		switch {
+		case e.State >= Removing:
+			return ErrRemoved
+		case broker == "" || e.Broker != "" && e.Broker != broker:
+			return ErrConflict
+		}
+		e.Broker = broker
+		return nil
+	})
+}
+
+// Bind notes that the gateway confirmed the enrolment and the store is made. From then on nothing makes it anew.
+func (r *Register) Bind(workspace string) error {
+	return r.change(workspace, func(e *Entry) error {
+		switch {
+		case e.State >= Removing:
+			return ErrRemoved
+		case e.Broker == "":
+			return ErrConflict
+		}
+		e.State = Bound
+		return nil
+	})
+}
+
+// Drop forgets an enrolment that isn't bound, and frees its place.
+func (r *Register) Drop(workspace string) error {
+	return r.update(func(tx *bolt.Tx) error {
+		e, ok, err := get(tx, workspace)
+		if err != nil || !ok {
+			return err
+		}
+		if e.State != Reserved {
+			return ErrConflict
+		}
+		return tx.Bucket(bucketStores).Delete([]byte(workspace))
+	})
+}
+
+// Removing notes that the store goes, before anything of it does.
+func (r *Register) Removing(workspace string) error {
+	return r.change(workspace, func(e *Entry) error { e.State = max(e.State, Removing); return nil })
+}
+
+// Removed notes that nothing of the store is left.
+func (r *Register) Removed(workspace string) error {
+	return r.change(workspace, func(e *Entry) error {
+		if e.State < Removing {
+			return ErrConflict
+		}
+		e.State = Removed
+		return nil
+	})
+}

@@ -154,7 +154,9 @@ split exists for. Here is what the design does and doesn't deliver against it.
 6. **Connect a new account up to the creation cap.** Through a consent flow, which is silent for an account that is
    signed in to the browser and already authorised the app (for example a personal GitHub account next to a work
    one), the gateway can get a connection for an account no connection holds yet. That connection gets at most the
-   cap's ceiling (read-only by default).
+   cap's ceiling: read-only by default. Where the host allowed changes for new connections (the installer's question,
+   `kelso-broker join --allow-changes`), it can write and upload there, send any request inside the fence and
+   call the service's own tools, whatever the permission settings say.
 7. **Divert credentials entered through gateway-served paths.** It can enrol a broker it controls and seal pasted
    tokens or web-started OAuth to it, or capture a pasted token before sealing
    ([06](06-broker-protocol-and-grants.md#broker-enrolment)). An OAuth app secret entered in the web admin is among
@@ -209,12 +211,14 @@ ordinary widening admin changes while it is open.
 2. Compare broker receipts with the log: `kelso-broker receipts export` on every broker host, then
    `kelso audit reconcile --broker brk_… --receipts FILE` for each ([12](12-audit-log.md#reconciliation)). A receipt
    without an entry is an action the gateway hid, a poll receipt without a batch or summary (`poll_unlogged`) a poll
-   it hid, and `op_mismatch` or `con_mismatch` an execution it described as another op or connection (receipts
-   `v: 2`; receipts from brokers before R2 carry neither). `redacted_not_personal` is an entry it redacts for you
-   on a connection you may read; check the connections in `withheld_receipts` yourself too. A result that stays
-   `incomplete` across the gateway's checkpoints means the gateway is not logging what the broker does: treat that
-   as this compromise too. An upload in `files_unfinished` has an entry that doesn't describe its file: the gateway says
-   it stopped while the upload ran. Compare the entry's `started` with when it really stopped.
+   it hid, `op_mismatch` or `con_mismatch` an execution it described as another op or connection (receipts from `v: 2`;
+   those from brokers before R2 carry neither), and `consumer_mismatch` one it described as another app's than it told
+   the broker (`v: 4`). `content_missing` is an execution whose account, answer and hosts it doesn't show: the broker's
+   log alone no longer names them, only that something else was signed. `redacted_not_personal` is an entry it redacts
+   for you on a connection you may read; check the connections in `withheld_receipts` yourself too. A result that stays
+   `incomplete` across the gateway's checkpoints means the gateway is not logging what the broker does: treat that as
+   this compromise too. An upload in `files_unfinished` has an entry that doesn't describe its file: the gateway says it
+   stopped while the upload ran. Compare the entry's `started` with when it really stopped.
 3. Check the connections' service account ids and the broker-local change log (`kelso-broker state log`, or
    `--export` for a signed copy) for changes made during the incident. Review the broker receipts for writes that no
    human approved.
@@ -241,8 +245,10 @@ on this connection until the credential is deleted or replaced by a pasted token
 an entry: it begins a sign-in without saying for whom, as an older gateway does, and has a person finish it. **What it
 had recorded stays** after the gateway is clean again. So before entries permit anything, an operator must be able to
 see and withdraw them ([40](40-oauth-app-use.md#order-of-work)). In a managed workspace the broker ignores what the
-gateway signs. The list itself can only be changed on the host. So can whether the broker [serves other people's
-workspaces](40-oauth-app-use.md#standalone-or-hosted): a gateway only learns it, and can't loosen the broker's rules.
+gateway signs. Every other grant can name somebody too: only what the gateway said, and a compromised one can name
+anybody. The broker decides nothing by it yet. The list itself can only be changed on the host. So can whether the
+broker [serves other people's workspaces](40-oauth-app-use.md#standalone-or-hosted): a gateway only learns it, and
+can't loosen the broker's rules.
 
 Also planned: while an authorization can't be ended at the service, the broker keeps its credential sealed for [up to
 7 days](40-oauth-app-use.md#revoking-at-the-service). No grant can use it. Whoever takes over the broker or its keys
@@ -292,7 +298,7 @@ and no command opens a pool's store yet.
 
 - **Can:** read every credential of that broker group and use it directly at the services, outside kelso.
 - **Cannot:** affect other groups or workspaces; mint kelso tokens; approve requests; alter the gateway's audit log.
-- **A broker pool** ([37](37-managed-workspaces.md#broker-pool), planned) serves many workspaces from one process.
+- **A broker pool** ([37](37-managed-workspaces.md#broker-pool); no gateway takes one yet) serves many workspaces from one process.
   Whoever controls it reads the credentials of all of them, whatever their separate stores and keys.
 - **Limits by design:** keep groups small (one per network or person); scope service tokens narrowly at the
   service; prefer short-lived OAuth over long-lived PATs; broker store KEK in OS keychain, TPM or KMS rather than
@@ -423,8 +429,8 @@ Watches make the broker poll on standing authority, and events carry service con
 |---|---|---|
 | injected text in an event steers the app's agents | events pass the same pipeline as read results; delivery raises the reader's session, and an agent's child session takes the app's taint and that of the events the app hands it, and an app can start no other session, so later writes meet the taint gate | with the protection against steering off (the default, [30](30-agent-permissions.md#protection-against-steering)) the gate raises nothing; an app that hands an agent content without naming it under-taints the agent; a per-app floor narrows it; an app wrongly registered as `interactive` runs a model whose own-token writes aren't gated by taint (the admin's audited attestation) |
 | an app waits for its work session to end, to write untainted after what it read | the session goes on with the old one's taint and confidentiality mark; a taint raised later by a call of the old one reaches the new one; an agent gets no new session by waiting; a token of an ended session can't be exchanged ([ADR-0063](../adr/0063-an-app-outlives-its-work-session.md)) | a person who connects the app again gives it a clean session |
-| a forgotten app keeps its access | the grant ends when the app has renewed neither its first token nor one it exchanged from it for 30 days (its agents' renewals don't count), on revocation, when an admin stops the app, or when its session is closed; `session.created` with `continues` shows every new session | an app that goes on renewing has no absolute end; [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md) (proposed, not built) counts use instead, and lets an operator, a workspace or the person set an absolute end |
-| whoever has a stolen refresh token, or an access token that still lives, with its key and, for an app, the app's credentials keeps the access alive: one exchange gives them a token that renews itself, also after the first one ran out | each request and renewal reads the whole lineage, so revoking the app's grant or signing out the device ends it at once, and so do disabling the app and closing its session; a disabled user pauses it; two holders of one refresh token meet reuse detection, but not a thief who exchanged once for a token of their own; an exchange never adds rights and is limited in depth; a ceiling (`not_after`) holds | with no ceiling, waiting doesn't end it: a person or an admin has to revoke the login or the app's grant; revoking one exchanged token leaves the others. The device stays in the list of signed-in devices, and the app among the connected ones |
+| a forgotten app keeps its access | the grant ends when nobody has [used](05-identity-and-tokens.md#whose-use-it-is) it for 30 days, for which a renewal doesn't count, on revocation, when an admin stops the app, or when its session is closed; `session.created` with `continues` shows every new session | an app that goes on working has no absolute end; [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md) (proposed, not built) lets an operator, a workspace or the person set one |
+| whoever has a stolen refresh token, or an access token that still lives, with its key and, for an app, the app's credentials keeps the access alive: one exchange gives them a token that renews itself, and what they do with it counts as use | each request and renewal reads the whole lineage, so revoking the app's grant or signing out the device ends it at once, and so do disabling the app and closing its session; a call that already runs is judged again before each further order to a broker, so it sends nothing more ([05](05-identity-and-tokens.md#the-live-check)); a disabled user pauses it; two holders of one refresh token meet reuse detection, but not a thief who exchanged once for a token of their own; an exchange never adds rights and is limited in depth; a ceiling (`not_after`) holds | with no ceiling, waiting doesn't end it: a person or an admin has to revoke the login or the app's grant; revoking one exchanged token leaves the others. The device stays in the list of signed-in devices, and the app among the connected ones |
 | an agent with an access of its own works on when nobody looks after it any more (proposed, [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)) | a person confirms each such access, so a stolen sign-in can't make one; it ends without use after 30 days, with the person's removal, or when somebody ends it; it keeps its taint for as long as it lives, and a clean session takes a confirmation where the protection against steering is on; the page shows its last use | a watch on a timer is use, so an agent that still runs doesn't end by itself; whoever stole its key can use it until the person resets it or ends the access |
 | a person was removed at the sign-in provider, and their agents and apps work on (proposed, [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)) | what the provider says stops them all: a refused token, asked for at most once an hour, or a deprovisioning event; so does disabling or removing the person in kelso; whoever runs kelso can demand a fresh sign-in every 7 days for agents and apps too | where kelso has no refresh token from the provider (`--offline-access` is off by default) and gets no events, it hears nothing: by default the agents and apps go on until the person is disabled in kelso as well |
 | whoever has an agent's key goes on after a reset (proposed) | every token family of the agent is cut off at the confirmation, before the new key exists; helpers, waiting approvals, held calls and file links end, and watches and deliveries are paused; what began under the old key carries an older number and is refused, also once the new key is bound; only the person can reset, with a code for one use in 10 minutes | orders already signed start for up to 90 seconds more; what was read before stays read; a person talked into giving away the code gives away the agent |
@@ -444,7 +450,7 @@ Watches make the broker poll on standing authority, and events carry service con
 | member uses a shared connection beyond their role | policy rules on `principal.roles`; per-connection member lists ([14](14-team-mode.md)) |
 | admin uses another user's **personal** connection | personal connections are usable only by act chains rooted at their owner; the rule is in code, not policy, and the grant carries the root principal, which the broker checks. This holds against admins who use the API. It does **not** hold against an admin who controls the gateway host, who can sign any chain and read content in transit. Owners who need that keep the connection on their own broker with a narrow ceiling; owner evidence at the broker comes with the later broker-verified approvals ([14](14-team-mode.md#shared-and-personal-connections)) |
 | admin widens policy to let their agent act unapproved | widening changes need step-up and are audit entries; the two-person rule for policy publication (a choice, offered once there are two admins; [14](14-team-mode.md#approvals-in-a-team)) |
-| admin reaches a member's personal connection through approvals, releases or policy | approvals and releases of a personal connection go to its owner only; only the owner widens its policy entry; the workspace-wide policy can only narrow it ([14](14-team-mode.md#personal-connection-privacy)) |
+| admin reaches a member's personal connection through approvals, releases or policy | approvals and releases of a personal connection go to its owner only; only the owner widens it, with their own touch; when somebody else loosens the workspace it keeps its permission settings, trusting more authors on it is refused, and every tightening holds for it; what the workspace gave everybody besides (other rules, content rules) the workspace can take back, and the owner is told ([14](14-team-mode.md#personal-connection-privacy)) |
 | admin tampers with history | witnessed checkpoints; members can run their own witness |
 | approver rubber-stamps | approval fatigue metrics, preview-open tracking, no self-approval |
 | agent probes policy with `dry_run` to find what passes unapproved | `dry_run` answers only for ops the token may call, counts against the same rate limits, and is logged; the outcome a dry run reveals is what a real call would show anyway |

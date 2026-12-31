@@ -82,6 +82,8 @@ type Join struct {
 	Poll time.Duration
 	// Pending is called once, with the gateway's (display-only) status, when the broker waits for approval.
 	Pending func()
+	// Pool joins a broker pool: its token, its certificate and the approval are for one (37 Broker pool).
+	Pool bool
 }
 
 // Joined is the outcome of an approved registration.
@@ -121,7 +123,7 @@ func (j *Join) Run(ctx context.Context) (*Joined, error) {
 		return nil, err
 	}
 	req := &brokerv1.RegisterRequest{JoinToken: j.Token, IdentityPub: j.ID.Public(), SealingPub: j.ID.SealingPublic(),
-		Csr: csr, Version: j.Version, HostClaims: j.HostClaims, SealingPubSig: j.ID.SealingSignature()}
+		Csr: csr, Version: j.Version, HostClaims: j.HostClaims, SealingPubSig: j.ID.SealingSignature(), Pool: j.Pool}
 	poll := j.Poll
 	if poll <= 0 {
 		poll = 5 * time.Second
@@ -195,13 +197,23 @@ func (j *Join) accept(res *brokerv1.RegisterResult) (*Joined, error) {
 			out.ApproversInvalid = true
 		}
 	}
-	if gc := res.GetGroupConfig(); len(gc) > 0 {
-		var cfg GroupConfig
-		if err := dcbor.Unmarshal(gc, &cfg); err == nil && cfg.V == 1 && strings.HasPrefix(cfg.Group, "bgr_") {
-			out.Group = cfg.Group
-		}
-	}
+	out.Group = ReadGroup(res.GetGroupConfig())
 	return out, nil
+}
+
+// ReadGroup returns the group that a group configuration names, "" for none.
+func ReadGroup(config []byte) string {
+	var cfg GroupConfig
+	if err := dcbor.Unmarshal(config, &cfg); err != nil || cfg.V != 1 || !strings.HasPrefix(cfg.Group, "bgr_") {
+		return ""
+	}
+	return cfg.Group
+}
+
+// ReadTrustBundle decodes a trust bundle that came over a connection to the pinned gateway, without a hash to compare.
+func ReadTrustBundle(b []byte) (grant.TrustBundle, error) {
+	tb, _, err := grant.DecodeTrustBundle(b, grant.TrustBundleHash(b))
+	return tb, err
 }
 
 // checkIssuer verifies the broker certificate chains to the trust bundle's broker CA.

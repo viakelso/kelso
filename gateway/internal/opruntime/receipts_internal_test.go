@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"testing"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 )
 
 // A run's receipts line up with its grants whatever order they arrive in, and a request whose answer never came (a
@@ -13,8 +15,8 @@ func TestExecutionsAlignReceiptsWithGrants(t *testing.T) {
 	a, b, last := []byte{1}, []byte{2}, []byte{3}
 	c.addGrant(a)
 	c.addGrant(b)
-	c.receipt([]byte("receipt b"), b, nil) // answers of concurrent requests arrive in any order
-	c.receipt([]byte("receipt a"), a, nil)
+	c.receipt(&brokerv1.ExecResult{Receipt: []byte("receipt b")}, b, nil) // answers of concurrent requests arrive in any order
+	c.receipt(&brokerv1.ExecResult{Receipt: []byte("receipt a")}, a, nil)
 	c.addGrant(last) // sent, never answered
 	grants, receipts := c.executions()
 	sum := func(s string) []byte { h := sha256.Sum256([]byte(s)); return h[:] }

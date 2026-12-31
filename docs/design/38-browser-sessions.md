@@ -244,12 +244,15 @@ browser, beside the one that has the profile by now.
 
 | Setting, for a profile or the whole workspace | What happens |
 |---|---|
-| **By itself** (default) | the profile is free again when the time limit that the start asked for and one hour more have passed, and every search was complete and empty |
+| **By itself** (default) | the profile is free again when the time limit that the start asked for and one hour more have passed, and a search after that was complete and empty. A search that shows this browser with another profile or without a usable id has failed |
 | **Wait until I free it** | the profile stays taken until a person frees it |
 
-With both, a person can free it at once in kelso: the profile's owner, or an admin for a shared one. The page says one
-sentence about it: "If the lost browser still starts, two run in this profile, and the one that saves last can replace
-newer sign-ins."
+With both, a person can free it at once in kelso: the profile's owner, or an admin for a shared one. An owner or admin of the
+workspace can also free a profile that was removed or whose owner has left the workspace; that gives them no access to its
+sign-ins. When a personal profile was removed, only its former owner can connect the same profile of the provider again;
+anybody else makes a new one there. That holds in kelso alone: whoever holds the provider's key can open every profile there
+anyway. The page says one sentence about freeing: "If the lost browser still starts, two run in this profile, and the one
+that saves last can replace newer sign-ins."
 
 **This is the one exception to "one browser at a time in a profile"** that kelso makes by itself. It is the same when a
 person frees the profile early, or when a restore from a backup has lost the attempt. No provider promises how late a
@@ -513,8 +516,8 @@ The gateway's part was written for an own browser host. This changes when the fi
 | Whose turn it is, checking access again, ending | stays, but talks to an adapter instead of a host |
 | **A lease that has run out frees the profile** | must go. It was right for a host that stops its browsers by itself. Here it only starts the ending |
 | **A profile must name a browser host and can't name a broker** | gone. It has a host or a provider's connection |
-| `browser_sessions` | stays. The stored attempts, the provider's id for the session, on whose authority it ends and the ending are in a table of their own, `browser_runs`. It exists, and nothing writes it yet |
-| `browser_profiles` | has the provider's project and profile id, unique together, and "every public site". Nothing writes them yet |
+| `browser_sessions` | stays. The stored attempts, the provider's id for the session, on whose authority it ends and the ending are in a table of their own, `browser_runs`. Nothing calls the code that writes it yet |
+| `browser_profiles` | has the provider's project and profile id, unique together, and "every public site". No provider has an adapter yet, so nobody can connect one |
 | Making a profile writes "ask" for it | gone. Without a choice of its own a profile follows the workspace: opening asks, unless all four permissions and "Send as you" are allowed. The explanation of "Full access" names browsers once a profile can be connected |
 | One workspace for the whole service | stays in the first version |
 | `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | stays and [rests](38-browser-host.md) |

@@ -27,6 +27,8 @@ type Standing struct {
 	// ComesBack is false while the workspace is being created and once it is removed for good, whatever
 	// Refusal names first.
 	ComesBack bool
+	// Deleting is set while the workspace is being deleted, whatever Refusal names first.
+	Deleting bool
 	// Epoch counts the stops of the app and of the workspace. What waits carries the one it began under.
 	Epoch int64
 	// Narrowings counts the changes that took something out of the app's ceiling.
@@ -74,6 +76,17 @@ func (s Standing) CheckRenewal(w ManagedSide) *kelso.Error {
 		return nil
 	}
 	return s.Refusal
+}
+
+// CheckEnding is Check for ending an item kelso keeps at a service. While the workspace rests that waits, but a workspace that
+// is being deleted loses its credentials next, and what isn't ended before acts by itself. So then it goes on, whoever stopped
+// the app or suspended the workspace before (37 Background work while suspended).
+func (s Standing) CheckEnding(w ManagedSide) *kelso.Error {
+	if s.Deleting && s.agrees(w) {
+		return nil
+	}
+	_, refusal := s.Check(w)
+	return refusal
 }
 
 // Check joins both sides (37 The order of the checks). revoked: the key the token depends on is retired. A refusal is told

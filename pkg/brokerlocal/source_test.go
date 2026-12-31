@@ -52,6 +52,11 @@ func TestSourceRoundTrip(t *testing.T) {
 	if other.Key() == s.Key() {
 		t.Error("two roots share a source key")
 	}
+	other = s
+	other.Consumer = "app_a"
+	if other.Key() == s.Key() {
+		t.Error("an app shares the workspace's source key")
+	}
 }
 
 func TestSourceRemoval(t *testing.T) {
@@ -66,6 +71,7 @@ func TestValidateSourceRefuses(t *testing.T) {
 	for name, m := range map[string]func(*SourceRecord){
 		"version":         func(s *SourceRecord) { s.V = 2 },
 		"id prefix":       func(s *SourceRecord) { s.ID = "con_abc" },
+		"no app":          func(s *SourceRecord) { s.Consumer = "planner" },
 		"con":             func(s *SourceRecord) { s.Con = "gitlab" },
 		"kind two parts":  func(s *SourceRecord) { s.Kind = "gitlab.issue" },
 		"kind bad":        func(s *SourceRecord) { s.Kind = "GitLab.issue.changed" },

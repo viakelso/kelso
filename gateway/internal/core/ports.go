@@ -13,7 +13,9 @@ import (
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
+	"viakelso.com/kelso/pkg/tlog"
 	"viakelso.com/kelso/screen"
 )
 
@@ -346,11 +348,17 @@ type DecisionContext struct {
 	Approved bool
 	// DryRun marks a dry-run call (logged, no approval created).
 	DryRun bool
+	// Listing marks a question about an op before any call of it (the catalog): there are no arguments, so what the op
+	// covers only for some calls is left out, and is decided with the call.
+	Listing bool
 	// PolicyVersion pins a policy version hash; zero means the active version.
 	PolicyVersion [32]byte
 	// Latest reads the active version from the database, the owners' entries and the way of confirming included, where a
 	// decision may otherwise come from a version some seconds old. For what goes on after its request was admitted.
 	Latest bool
+	// KeepTaint decides by the descriptor's taint, where the session's present one would raise it. For a running call: its
+	// input was fixed before, so what the session has read since can't have steered it.
+	KeepTaint bool
 	// Draft, when set, is a policy document evaluated instead of the stored versions (kelso policy test).
 	Draft json.RawMessage
 }
@@ -441,6 +449,13 @@ type PolicyStore interface {
 		within func(q *store.Queries, v PolicyVersion) error) (PolicyVersion, error)
 }
 
+// PersonalRefusal says why a version can't be activated: for other members' personal connections it loosens what only
+// their owners may. TrustShared: it can once what it newly trusts is moved to the shared connections (trust_shared).
+type PersonalRefusal struct {
+	Reasons     []string `json:"reasons"`
+	TrustShared bool     `json:"trust_shared"`
+}
+
 // PolicyVersion is the API view of a policy version.
 type PolicyVersion struct {
 	Version   int         `json:"version"`
@@ -450,9 +465,14 @@ type PolicyVersion struct {
 	Active    bool        `json:"active"`
 	Widening  bool        `json:"widening"` // activating it relative to the active version needs step-up
 	// WideningReasons say why it widens the active version (policy.WideningReasons); empty when Widening is false.
-	WideningReasons []string        `json:"widening_reasons,omitempty"`
-	Source          string          `json:"source,omitempty"`
-	Document        json.RawMessage `json:"document,omitempty"`
+	WideningReasons []string `json:"widening_reasons,omitempty"`
+	// KeepsSettings are the labels of other members' personal connections that activating it would loosen: they keep the
+	// settings they have until their owner follows the workspace again.
+	KeepsSettings []string `json:"keeps_settings,omitempty"`
+	// PersonalRefusal: why it can't be activated because of other members' personal connections; nil when it can.
+	PersonalRefusal *PersonalRefusal `json:"personal_refusal,omitempty"`
+	Source          string           `json:"source,omitempty"`
+	Document        json.RawMessage  `json:"document,omitempty"`
 	// Warnings are the save-time checks a stored version fails (a canonicaliser changed since it was saved): rules
 	// that may not work as written. Such a version can't be activated; the active one keeps deciding.
 	Warnings []string `json:"warnings,omitempty"`
@@ -510,7 +530,7 @@ type PolicyCheck struct {
 type PolicyRuleDraft struct {
 	Source     string
 	Connection string
-	Kind       string // allow_op, read_only, ask_writes
+	Kind       string // allow_op, read_only, ask_writes, trust_shared (no connection, no rule)
 	Op         string // allow_op: the exact op id
 	App        AppID  // optional: only the calls made through this app
 }
@@ -542,7 +562,8 @@ const (
 )
 
 // RuleCoverage is one rule that can match a call of an op on a connection. Conditions name the matchers that
-// decide per call (principal, session, targets, args, files, when); none means it matches every call.
+// decide per call (principal, session, targets, args, files, when); none means it matches every call. args also stands
+// for a rule on an op that this one covers only for some inputs.
 type RuleCoverage struct {
 	ID         string   `json:"id"`
 	Outcome    Outcome  `json:"outcome"`
@@ -882,7 +903,13 @@ type Claimed struct {
 	// RH is the exact request the approver approved (HoldRequest.RH), for wire:single holds and raw requests: a raw
 	// request runs only if it is still that request.
 	RH []byte
+	// Again judges the running call as the claim did, by what holds then (WithJudge), on the connection that conn has for the
+	// caller of now, whom it returns. It changes nothing.
+	Again func(ctx context.Context, conn ConnectionNow) (Principal, error)
 }
+
+// ConnectionNow is the connection of a running call for d.Principal, or why they may not use it any more.
+type ConnectionNow func(ctx context.Context, d Descriptor) (ConnectionRef, error)
 
 // ExecutionResult records how an approved call ended.
 type ExecutionResult struct {
@@ -997,16 +1024,21 @@ type AuditQuery struct {
 
 // AuditRecord is one sequenced entry as served (12 Entry shape plus its hashes).
 type AuditRecord struct {
-	Seq    uint64          `json:"seq"`
-	Kind   AuditKind       `json:"kind"`
-	Time   time.Time       `json:"time"`
-	Entry  json.RawMessage `json:"entry,omitempty"` // nil once pruned or erased
-	Salt   []byte          `json:"salt,omitempty"`
-	Commit []byte          `json:"commit"`
-	Leaf   []byte          `json:"leaf"`
-	Prev   []byte          `json:"prev"`  // the chain value including this entry
-	State  string          `json:"state"` // present | pruned | erased
-	// Redacted: Entry is what this reader may see of the committed body, and Salt is withheld (audit.Scoped).
+	Seq   uint64          `json:"seq"`
+	Kind  AuditKind       `json:"kind"`
+	Time  time.Time       `json:"time"`
+	Entry json.RawMessage `json:"entry,omitempty"` // nil once pruned or erased
+	Salt  []byte          `json:"salt,omitempty"`
+	// Content is the entry's second part (12 The entry), which Entry commits to with ContentSalt; nil for an entry from
+	// before the split. What describes the entry can be in either part: audit.Body has both.
+	Content     json.RawMessage `json:"content,omitempty"`
+	ContentSalt []byte          `json:"content_salt,omitempty"`
+	Commit      []byte          `json:"commit"`
+	Leaf        []byte          `json:"leaf"`
+	Prev        []byte          `json:"prev"`  // the chain value including this entry
+	State       string          `json:"state"` // present | pruned | erased
+	// Redacted: Entry and Content are what this reader may see of the committed parts, and both salts are withheld
+	// (audit.Scoped).
 	Redacted bool `json:"redacted,omitempty"`
 	// Inclusion proves the entry in the tree of a checkpoint, when the response names one (approval evidence).
 	Inclusion *AuditProof `json:"inclusion,omitempty"`
@@ -1079,6 +1111,19 @@ type BrokerRouter interface {
 	Execute(ctx context.Context, req ExecRequest) (ExecResult, error)
 	// Propose sends a ChangeProposal to a broker and waits for its ChangeOutcome.
 	Propose(ctx context.Context, wsp WorkspaceID, brk BrokerID, p *brokerv1.ChangeProposal) (ChangeOutcome, error)
+	// ConsumerProtocol returns a connected broker's Hello.consumer_protocol, 0 for one that isn't connected (GrantConsumer).
+	ConsumerProtocol(wsp WorkspaceID, brk BrokerID) uint32
+}
+
+// GrantConsumer is what a grant for brk names as its consumer when p acts: "" too for a broker that would refuse the grant for
+// a field it doesn't know. It reads nothing from the database.
+func GrantConsumer(r interface {
+	ConsumerProtocol(wsp WorkspaceID, brk BrokerID) uint32
+}, p Principal, wsp WorkspaceID, brk BrokerID) string {
+	if r.ConsumerProtocol(wsp, brk) < grant.ConsumerProtocol {
+		return ""
+	}
+	return p.Consumer()
 }
 
 // ChangeOutcome is a broker's answer to a proposal. Run is the broker's, as ExecResult.Run.
@@ -1212,8 +1257,10 @@ type RunResult struct {
 	// the router before sending, or by the broker with a proved refusal that sends nothing. False when that isn't
 	// certain. The op's declared reads don't count.
 	NothingSent bool
-	Grants      [][]byte // gids, one per request
-	Receipts    [][]byte // receipt hashes, one per grant in Grants' order: nil for a request whose receipt never came
+	Grants      [][]byte       // gids, one per request
+	Receipts    [][]byte       // receipt hashes, one per grant in Grants' order: nil for a request whose receipt never came
+	Openings    []tlog.Opening // what the commitments of Receipts stand for (12 The receipt)
+	Consumer    string         // for whom the grants were signed (GrantConsumer)
 	Broker      BrokerID
 	Status      int // last upstream status
 	// Answered says the server answered the last mail verb sent (the broker executed it; Status is its SMTP code,

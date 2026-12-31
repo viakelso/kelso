@@ -1689,6 +1689,10 @@ type ClientInterface interface {
 	// A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
 	// with unauthenticated, get a new token and ask again.
 	//
+	// The result is given only while the caller may still have it. Otherwise a read that ran has a problem instead, with
+	// the reason, and a write has its status with "[kelso:withheld read-not-allowed]" as its data; a raw request keeps
+	// the service's HTTP status beside it.
+	//
 	// Corresponds with GET /v1/approvals/{approval}/wait (the `WaitApproval` operationId).
 	WaitApproval(ctx context.Context, approval ApprovalPath, params *WaitApprovalParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -2253,6 +2257,16 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /v1/connections/{connection}/policy (the `PutPersonalPolicy` operationId).
 	PutPersonalPolicy(ctx context.Context, connection ConnectionPath, params *PutPersonalPolicyParams, body PutPersonalPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FollowWorkspacePolicy Let a personal connection that keeps its settings follow the workspace again (owner only; step-up).
+	//
+	// When somebody else loosens the workspace, a personal connection keeps the permission settings it had, as rules
+	// in its owner's entry whose ids begin with kept- (PersonalPolicy.kept). Here its owner removes those rules, and
+	// the notice with them; what the owner set themselves stays. That needs the owner's step-up when it loosens
+	// something. A connection that keeps nothing follows already: no step-up is needed.
+	//
+	// Corresponds with POST /v1/connections/{connection}/policy/follow (the `FollowWorkspacePolicy` operationId).
+	FollowWorkspacePolicy(ctx context.Context, connection ConnectionPath, params *FollowWorkspacePolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListWatchKinds The watch kinds of a connection's manifest that the caller may watch.
 	//
@@ -6187,6 +6201,10 @@ func (c *Client) CheckApprovalReturn(ctx context.Context, approval ApprovalPath,
 // A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
 // with unauthenticated, get a new token and ask again.
 //
+// The result is given only while the caller may still have it. Otherwise a read that ran has a problem instead, with
+// the reason, and a write has its status with "[kelso:withheld read-not-allowed]" as its data; a raw request keeps
+// the service's HTTP status beside it.
+//
 // Corresponds with GET /v1/approvals/{approval}/wait (the `WaitApproval` operationId).
 func (c *Client) WaitApproval(ctx context.Context, approval ApprovalPath, params *WaitApprovalParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewWaitApprovalRequest(c.Server, approval, params)
@@ -7302,6 +7320,26 @@ func (c *Client) PutPersonalPolicyWithBody(ctx context.Context, connection Conne
 // Corresponds with PUT /v1/connections/{connection}/policy (the `PutPersonalPolicy` operationId).
 func (c *Client) PutPersonalPolicy(ctx context.Context, connection ConnectionPath, params *PutPersonalPolicyParams, body PutPersonalPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutPersonalPolicyRequest(c.Server, connection, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FollowWorkspacePolicy Let a personal connection that keeps its settings follow the workspace again (owner only; step-up).
+//
+// When somebody else loosens the workspace, a personal connection keeps the permission settings it had, as rules
+// in its owner's entry whose ids begin with kept- (PersonalPolicy.kept). Here its owner removes those rules, and
+// the notice with them; what the owner set themselves stays. That needs the owner's step-up when it loosens
+// something. A connection that keeps nothing follows already: no step-up is needed.
+//
+// Corresponds with POST /v1/connections/{connection}/policy/follow (the `FollowWorkspacePolicy` operationId).
+func (c *Client) FollowWorkspacePolicy(ctx context.Context, connection ConnectionPath, params *FollowWorkspacePolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFollowWorkspacePolicyRequest(c.Server, connection, params)
 	if err != nil {
 		return nil, err
 	}
@@ -16336,6 +16374,55 @@ func NewPutPersonalPolicyRequestWithBody(server string, connection ConnectionPat
 	return req, nil
 }
 
+// NewFollowWorkspacePolicyRequest constructs an http.Request for the FollowWorkspacePolicy method
+func NewFollowWorkspacePolicyRequest(server string, connection ConnectionPath, params *FollowWorkspacePolicyParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "connection", connection, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/connections/" + pathParam0 + "/policy/follow"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListWatchKindsRequest constructs an http.Request for the ListWatchKinds method
 func NewListWatchKindsRequest(server string, connection ConnectionPath) (*http.Request, error) {
 	var err error
@@ -20650,6 +20737,10 @@ type ClientWithResponsesInterface interface {
 	// A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
 	// with unauthenticated, get a new token and ask again.
 	//
+	// The result is given only while the caller may still have it. Otherwise a read that ran has a problem instead, with
+	// the reason, and a write has its status with "[kelso:withheld read-not-allowed]" as its data; a raw request keeps
+	// the service's HTTP status beside it.
+	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/approvals/{approval}/wait (the `WaitApproval` operationId).
@@ -21250,6 +21341,18 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /v1/connections/{connection}/policy (the `PutPersonalPolicy` operationId).
 	PutPersonalPolicyWithResponse(ctx context.Context, connection ConnectionPath, params *PutPersonalPolicyParams, body PutPersonalPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*PutPersonalPolicyResponse, error)
+
+	// FollowWorkspacePolicyWithResponse Let a personal connection that keeps its settings follow the workspace again (owner only; step-up).
+	//
+	// When somebody else loosens the workspace, a personal connection keeps the permission settings it had, as rules
+	// in its owner's entry whose ids begin with kept- (PersonalPolicy.kept). Here its owner removes those rules, and
+	// the notice with them; what the owner set themselves stays. That needs the owner's step-up when it loosens
+	// something. A connection that keeps nothing follows already: no step-up is needed.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/connections/{connection}/policy/follow (the `FollowWorkspacePolicy` operationId).
+	FollowWorkspacePolicyWithResponse(ctx context.Context, connection ConnectionPath, params *FollowWorkspacePolicyParams, reqEditors ...RequestEditorFn) (*FollowWorkspacePolicyResponse, error)
 
 	// ListWatchKindsWithResponse The watch kinds of a connection's manifest that the caller may watch.
 	//
@@ -29313,6 +29416,54 @@ func (r PutPersonalPolicyResponse) ContentType() string {
 	return ""
 }
 
+type FollowWorkspacePolicyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PersonalPolicy
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r FollowWorkspacePolicyResponse) GetJSON200() *PersonalPolicy {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r FollowWorkspacePolicyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r FollowWorkspacePolicyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r FollowWorkspacePolicyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r FollowWorkspacePolicyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r FollowWorkspacePolicyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListWatchKindsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -34758,6 +34909,10 @@ func (c *ClientWithResponses) CheckApprovalReturnWithResponse(ctx context.Contex
 // A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
 // with unauthenticated, get a new token and ask again.
 //
+// The result is given only while the caller may still have it. Otherwise a read that ran has a problem instead, with
+// the reason, and a write has its status with "[kelso:withheld read-not-allowed]" as its data; a raw request keeps
+// the service's HTTP status beside it.
+//
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /v1/approvals/{approval}/wait (the `WaitApproval` operationId).
@@ -35693,6 +35848,24 @@ func (c *ClientWithResponses) PutPersonalPolicyWithResponse(ctx context.Context,
 		return nil, err
 	}
 	return ParsePutPersonalPolicyResponse(rsp)
+}
+
+// FollowWorkspacePolicyWithResponse Let a personal connection that keeps its settings follow the workspace again (owner only; step-up).
+//
+// When somebody else loosens the workspace, a personal connection keeps the permission settings it had, as rules
+// in its owner's entry whose ids begin with kept- (PersonalPolicy.kept). Here its owner removes those rules, and
+// the notice with them; what the owner set themselves stays. That needs the owner's step-up when it loosens
+// something. A connection that keeps nothing follows already: no step-up is needed.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/connections/{connection}/policy/follow (the `FollowWorkspacePolicy` operationId).
+func (c *ClientWithResponses) FollowWorkspacePolicyWithResponse(ctx context.Context, connection ConnectionPath, params *FollowWorkspacePolicyParams, reqEditors ...RequestEditorFn) (*FollowWorkspacePolicyResponse, error) {
+	rsp, err := c.FollowWorkspacePolicy(ctx, connection, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFollowWorkspacePolicyResponse(rsp)
 }
 
 // ListWatchKindsWithResponse The watch kinds of a connection's manifest that the caller may watch.
@@ -42065,6 +42238,39 @@ func ParsePutPersonalPolicyResponse(rsp *http.Response) (*PutPersonalPolicyRespo
 	}
 
 	response := &PutPersonalPolicyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PersonalPolicy
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseFollowWorkspacePolicyResponse parses an HTTP response from a FollowWorkspacePolicyWithResponse call
+func ParseFollowWorkspacePolicyResponse(rsp *http.Response) (*FollowWorkspacePolicyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &FollowWorkspacePolicyResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}

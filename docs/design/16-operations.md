@@ -50,6 +50,12 @@ The script is short and readable, and is published with its own signature. It:
    owners' passkeys when it joins ([26](26-owner-confirmed-connections.md#3-pinned-approvers)). Nobody types a code:
    the installer started this broker and has its SAS first hand, and host access is the root of trust already. Every
    other broker is approved in the admin page.
+
+   Before it prints the enrol code, it asks one question: may connections added in the browser also change things? Yes
+   joins with `--allow-changes`, which raises the broker's creation cap
+   ([06](06-broker-protocol-and-grants.md#account-pin-and-the-account-index)). Only a yes typed at a terminal counts. An
+   empty or unclear answer, `--answers-from-stdin` and an install without a terminal keep the cap read-only, with raw
+   requests and the services' own tools shut. An upgrade doesn't ask and changes nothing.
 5. Prints the URL to finish setup in the browser: enrol a passkey. Right after enrolment the owner's Home leads to
    **Account, Recovery key**: the page generates the recovery key (X25519) in the browser with WebCrypto, shows it
    once with Copy and Download (a file that says what the key is and how to restore with it), and only after "I
@@ -128,7 +134,7 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
 - **Versioning:** SemVer per release. Gateway, broker and screening service release together but are compatible
   across one minor version in each direction (N-1 ↔ N), so rolling upgrades and brokers on laptops upgraded later
   both work ([17](17-engineering-standards.md#versioning)). The one exception so far is the release that brings the
-  record of a call, below.
+  record of a call and the end of an unused access, below.
 - **Database migrations:** forward-only, expand/contract. Release N adds new columns or tables and writes both
   forms. Release N+1 drops the old ones. Migrations run as `kelso_owner` in one transaction under an advisory lock
   on the database, so two gateways never migrate it at once. `kelso_owner` is not a superuser and has no BYPASSRLS,
@@ -136,7 +142,7 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   migration that changes rows lifts `FORCE` on its tables for its own transaction and sets it again, and the
   tests migrate as such an owner. `0001_init.sql` is the baseline, the whole schema of a fresh database; every change
   after it is a new file. `kelso-gateway init` runs them when `KELSO_MIGRATE_DATABASE_URL` names the owner's URL; it is
-  idempotent, and a re-run of `install.sh` on an installed host runs it before restarting the services.
+  idempotent, and a re-run of `install.sh` on an installed host stops the gateway, runs it and starts the services again.
 - **Upgrade order:** brokers first, then the gateway side: database migrations → gateways (rolling, once more than
   one instance is supported) → screening. A new broker works with the gateway one release behind, and brokers carry
   their own manifests ([06](06-broker-protocol-and-grants.md)). A release that needs another order says so in the
@@ -144,26 +150,28 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   The broker on the gateway's own host is upgraded together with the gateway, by the installer's re-run. Later,
   the gateway reports brokers outside the window as outdated and refuses tunnels from brokers two minors behind; R2
   doesn't check broker versions.
-- **No rolling upgrade to the release that brings the [record of a call](12-audit-log.md#before-a-call),** nor back over
-  it. An older gateway doesn't know these records: it neither ends them nor keeps the `Idempotency-Key` of a recorded call,
-  so a retry could repeat a write. Older and newer gateways therefore never run at the same time:
-  - *Upgrade:* stop every older gateway and let its running calls end, then start the first new one. The migrations may run
-    before that.
-  - *Going back:* stop every new gateway, and start an older one only when `call_starts` is empty. A gateway that ended its
-    calls leaves nothing there; after a crash or a kill, a new gateway has to run once more and end what is left.
+- **No rolling upgrade to the release that brings the [record of a call](12-audit-log.md#before-a-call) and the [end of an
+  unused access](05-identity-and-tokens.md#the-clock),** nor back over it. An older gateway doesn't know the records: it
+  neither ends them nor keeps the `Idempotency-Key` of a recorded call, so a retry could repeat a write. And the migrations
+  remove the stored ends of token families and refresh tokens, which it reads at every request with a token. Before the
+  first release kelso keeps no old columns for it. One stop covers both:
+  - *Upgrade:* stop every older gateway and let its running calls end, then run the migrations, then start the first new one.
+  - *Going back:* an older gateway can't run on this schema. Restore a [backup](#backup-and-restore) from before the upgrade.
 
-  `install.sh` replaces the gateway of its own host in this order: systemd and Compose stop the old one before they start
-  the new one. It doesn't do so with `--systemd none`, doesn't know gateways on other hosts, and doesn't look into
-  `call_starts` before it goes back ([steps](../../deploy/README.md#the-release-that-records-calls)).
+  `install.sh` stops the gateway of its own host before it runs the migrations of another release. With `--systemd none` it
+  asks for that, waits until the gateway doesn't answer any more, and then for the calls that still run in it. If the
+  upgrade fails after that, it says that the gateway is stopped and how to go on. It doesn't know gateways on other hosts
+  ([steps](../../deploy/README.md#the-release-that-records-calls)).
 - **Rollback:** binaries can roll back one minor within the expand phase, except over the release above. Data-format
   changes that can't be rolled back (e.g. a re-seal) are announced in release notes, with a backup first ([Backup and
   restore](#backup-and-restore)). **A broker** that goes back to a release from before it recorded [whose app made a
   credential](40-oauth-app-use.md#the-app-on-a-credential) and which kind of sign-in it is can't use the credentials that
   were signed in or renewed with that record: it refuses them as unreadable and sends nothing. Return to the newer
   release, which reads them again, or delete each one there (`kelso-broker credential delete`) and then sign in again:
-  the older release doesn't replace what it can't read. Pasted tokens and OAuth app secrets aren't affected.
-  `install.sh` refuses a release
-  older than the installed one unless `--allow-downgrade` is given.
+  the older release doesn't replace what it can't read. Pasted tokens and OAuth app secrets aren't affected. A broker
+  that has stored [an app's own source](23-events-and-watches.md#source-records) doesn't start with a release that
+  doesn't know such sources: it takes the record for a damaged one. Return to the newer release. `install.sh` refuses a
+  release older than the installed one unless `--allow-downgrade` is given.
 - **[Products on a host that serves several](40-oauth-app-use.md#the-hosts-list):** `kelso-broker host-list apply` says
   which apps belong to which product, on each broker of the host. A product's `id` never changes, its `name` may.
   `"hosted": true` in it says that the broker [serves other people's
@@ -185,7 +193,7 @@ unreadable for good. The broker notices a copy only when the same process has th
 (a credential is destroyed, deleted or replaced by a new sign-in, or catching up brings an order) the newer file is lost
 for good. So decide which file to keep before the pool starts, and keep the pool stopped until then.
 
-For a [broker pool](37-managed-workspaces.md#broker-pool), also planned:
+For a [broker pool](37-managed-workspaces.md#broker-pool), which no gateway takes yet:
 
 - **If its disk is lost, so are the credentials.** The people concerned connect their accounts again, in stores made anew
   on the operator's order. The gateway keeps which sign-ins were destroyed, so no number comes back.
@@ -622,6 +630,12 @@ of keys, the index of memberships, and the removal of whatever has ended.
   round. Each has 5 s, a round spends about 20 s on calls, and the next one goes on where it ended.
 - **Without a database that can be written, no call with such a record reaches a service,** a read neither: for example
   while its disk is full.
+- **A workspace that is being deleted** gets no more work once both its sides are sealed
+  ([11](11-data-model-and-keys.md#deletion-and-crypto-shredding)). What a job still tries there until this gateway has seen it is
+  refused by the database, and isn't a failure. The deletions themselves are one job, in the home workspace. One that can't go
+  on is logged as `background work failed` with the workspace, and doesn't hold up the others. If a recorded call holds it
+  back, the message names the oldest one and the gateway that runs it. A call whose gateway is gone is ended by another one;
+  one that hangs in a gateway that lives on ends when that gateway is restarted.
 - **A workspace that may not be used** is still tidied up, but nothing is renewed, resumed or sent for it
   ([37](37-managed-workspaces.md#background-work-while-suspended)).
 
