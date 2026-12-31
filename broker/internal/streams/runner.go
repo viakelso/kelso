@@ -380,6 +380,7 @@ func (r *runner) up(gap *delivery) {
 
 // down tells every source told "up" that the stream is down; final also clears the statuses the runner set.
 func (r *runner) down(final bool) {
+	stuck := r.h.reasonsStuck() // not under r.mu, as in setStatus
 	r.mu.Lock()
 	r.isUp = false
 	r.joinGap = nil
@@ -389,7 +390,9 @@ func (r *runner) down(final bool) {
 	var clearIDs []string
 	if final {
 		for id := range r.status {
-			clearIDs = append(clearIDs, id)
+			if stuck[id] == "" { // the host has said why the source gets nothing, and says it once
+				clearIDs = append(clearIDs, id)
+			}
 		}
 		r.status = map[string]bool{}
 	}
@@ -694,6 +697,17 @@ func (r *runner) permit(ctx context.Context, s source) error {
 		return errConnection
 	}
 	return r.h.permit(ctx, s.rec, m, s.op, slotOf(st))
+}
+
+// notPermitted reports whether a request was refused because nobody on this stream may use the connection. The host then looks at
+// once whom that is for, and tells the sources why: without this they would hear of it at its next rescan.
+func (r *runner) notPermitted(err error) bool {
+	oe, ok := errors.AsType[*verify.OutboundError](err)
+	if !ok || oe.Code != grant.RefusalUseNotPermitted {
+		return false
+	}
+	r.h.poke()
+	return true
 }
 
 // nothing is the ticket of a batch that was dropped: nobody has to wait for it.
