@@ -27,6 +27,9 @@ This will be the first public release. **There is no upgrade path from an instal
   instance takes an access token.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
   before they are sent; and a service's own MCP tools through kelso, where it has them.
+- A service's MCP server may speak the version 2026-07-28, which has no sessions; kelso finds out by itself. If such a server
+  asks a question instead of finishing a call, the call ends as `tool_error` with `input_required` and the question's text,
+  and kelso sends no answer.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.

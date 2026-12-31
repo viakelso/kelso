@@ -162,7 +162,7 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, ck
 		}
 		return &mcpclient.Response{Status: resp.Status, Header: resp.Header, Body: body}, nil
 	}
-	out, err := e.runRemoteMCP(ctx, transport, c, ck.write)
+	out, err := e.runRemoteMCP(ctx, transport, c, ck)
 	if !manifest.PinChecked(ck.m.Manifest, slot) {
 		// The session ran on the server's own slot (its sign-in, or a token only it takes): no identity probe checked
 		// whose that credential is, so the receipt names no account rather than the connection's pinned one, and
@@ -203,7 +203,7 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, ck
 
 // runRemoteMCP opens a session and lists the tools ({"tools": […]}) or calls one ({"result": …} or {"error": …})
 // once its definition still hashes to the pinned one.
-func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *brokerv1.McpCall, write bool) ([]byte, error) {
+func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *brokerv1.McpCall, ck *checked) ([]byte, error) {
 	sess, _, err := mcpclient.Open(ctx, t, mcpClientName, "1", e.MaxResponse())
 	if err != nil {
 		return nil, err
@@ -215,6 +215,11 @@ func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *b
 		return nil, err
 	}
 	if c.GetTool() == manifest.ToolsList {
+		for _, name := range sess.Dropped {
+			if manifest.ValidToolName(name) {
+				e.c.Log.Warn("tool left out: its definition has an invalid x-mcp-header", "connection", ck.g.Con, "tool", name)
+			}
+		}
 		if tools == nil {
 			tools = []json.RawMessage{}
 		}
@@ -223,7 +228,7 @@ func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *b
 	if !pinned(tools, c.GetTool(), c.GetToolDefinitionHash()) {
 		return nil, errDefinitionChanged
 	}
-	return sess.CallTool(ctx, c.GetTool(), c.GetArguments(), write)
+	return sess.CallTool(ctx, c.GetTool(), c.GetArguments(), ck.write)
 }
 
 // pinned reports whether the server lists tool exactly once, with a definition hashing to tdh. The name is read

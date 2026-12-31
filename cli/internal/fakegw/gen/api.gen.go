@@ -5292,11 +5292,15 @@ type CallResult struct {
 
 	// Status tool_error - a vendor MCP tool call (design 31) that ran and that the server answered as failed (its
 	// result says isError, or a JSON-RPC error): data is that answer, screened like any; the call is no success.
+	// With data.input_required the tool didn't finish: the server asked the questions named there, whose text is
+	// the service's, and kelso sent no answer.
 	Status CallResultStatus `json:"status"`
 }
 
 // CallResultStatus tool_error - a vendor MCP tool call (design 31) that ran and that the server answered as failed (its
 // result says isError, or a JSON-RPC error): data is that answer, screened like any; the call is no success.
+// With data.input_required the tool didn't finish: the server asked the questions named there, whose text is
+// the service's, and kelso sent no answer.
 type CallResultStatus string
 
 // Catalog defines model for Catalog.

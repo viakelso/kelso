@@ -834,6 +834,11 @@ func (inv *invocation) toolError(res *api.CallResult) error {
 	if res.Status != api.CallResultStatusToolError {
 		return nil
 	}
+	if data, ok := res.Data.(map[string]any); ok && data["input_required"] != nil {
+		inv.note("the service's tool didn't finish: it asked a question (input_required, call %s), which is above; "+
+			"kelso sent no answer", res.Call)
+		return exitStatus(clierr.ExitOther)
+	}
 	inv.note("the service's tool answered with an error (status tool_error, call %s); its answer is above", res.Call)
 	return exitStatus(clierr.ExitOther)
 }
