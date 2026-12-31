@@ -81,14 +81,10 @@ func TestLockedConnectionRefusesCredentials(t *testing.T) {
 	c := w.create("work", gen.ShortcutReadOnly, nil)
 	w.create("other", gen.ShortcutReadOnly, nil)
 	putSlot := func(con, slot string) error {
-		target, err := w.admin.GetSealTarget(w.as(), gen.GetSealTargetRequestObject{Connection: con})
-		if err != nil {
-			t.Fatal(err)
-		}
 		sealed := base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))
-		_, err = w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: con,
-			Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: target.(gen.GetSealTarget200JSONResponse).Broker, Op: gen.Put,
-				Slot: slot, Sealed: sealed}})
+		_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: con,
+			Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: string(w.broker.brk), Op: gen.Put,
+				Slot: slot, Sealed: sealed, Number: testNumber}})
 		return err
 	}
 	put := func(con string) error { return putSlot(con, "default") }

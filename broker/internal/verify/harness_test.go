@@ -406,12 +406,16 @@ func expectStatus(t *testing.T, r verify.Result, st brokerv1.ExecResult_Status, 
 	}
 }
 
-// destination is where the harness's connection goes now, which a credential for it is sealed under.
-func (h *harness) destination() []string {
+// seal seals a credential for the harness's connection as a client does, with a number of the broker.
+func (h *harness) seal(slot, secret string) (sealed, number []byte, err error) {
 	h.t.Helper()
 	rec, _, err := h.state.Record(h.con)
 	if err != nil {
-		h.t.Fatal(err)
+		return nil, nil, err
 	}
-	return h.state.Destination(rec)
+	if number, err = h.state.EntryNumber(h.con, slot); err != nil {
+		return nil, nil, err
+	}
+	sealed, err = hpke.SealEntry(h.sealPub, number, workspace, h.brokerID, h.con, slot, h.state.Destination(rec), []byte(secret))
+	return sealed, number, err
 }

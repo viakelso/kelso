@@ -255,12 +255,14 @@ workspaces](40-oauth-app-use.md#standalone-or-hosted): a gateway only learns it,
 
 **A pasted credential passes the gateway sealed, and the broker takes each sealed entry for one change only**
 ([06](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change)). So a compromised gateway can't use an entry
-the broker has seen to put an old credential back over a newer one, or to end the workspace's withdrawal. **Not
-guaranteed:** that an entry arrives at once. One the gateway held back is new to the broker and counts as entered when
-it comes. And a broker that was restored from a backup doesn't know the entries it took since. A number of the broker
-inside what is sealed is to close both, before consents permit anything that a service ties to its app. The broker can
-give out such numbers, but the clients don't use them yet. Until they do, whoever suspects the gateway enters
-credentials on the broker's host and ends the old ones at the service.
+the broker has seen to put an old credential back over a newer one, or to end the workspace's withdrawal. Nor one it
+held back: each entry is sealed with a number that the broker gave out shortly before, and that ends after ten
+minutes, with a withdrawal, with a newer credential in the slot and when the broker restarts or is restored from a
+backup. **Not guaranteed:** that an entry arrives at once. While nothing else happens on the connection, the gateway
+can hold one back for those ten minutes, and it counts as entered when it comes. It can also drop an entry, or make
+people enter it again. And all of this is about what was sealed honestly: a page that the gateway serves sees what is
+typed in it. Whoever suspects the gateway enters credentials on the broker's host and ends the old ones at the
+service.
 
 Also planned: while an authorization can't be ended at the service, the broker keeps its credential sealed for [up to
 7 days](40-oauth-app-use.md#revoking-at-the-service). No grant can use it. Whoever takes over the broker or its keys

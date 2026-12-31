@@ -194,7 +194,7 @@ func (w *world) sealTo(b *browser, con, brokerSAS, slot string, sealFn func(*sea
 	w.t.Helper()
 	var target api.SealTarget
 	b.must(http.StatusOK, request{method: "GET", route: "/v1/admin/connections/{connection}/seal-target",
-		params: map[string]string{"connection": con}}).decode(w.t, &target)
+		params: map[string]string{"connection": con}, query: url.Values{"slot": {slot}}}).decode(w.t, &target)
 	var disc api.Discovery
 	b.must(http.StatusOK, request{method: "GET", route: "/.well-known/kelso"}).decode(w.t, &disc)
 	pinned, err := gatewayid.ParseFingerprint(w.gid)
@@ -221,7 +221,8 @@ func (w *world) sealTo(b *browser, con, brokerSAS, slot string, sealFn func(*sea
 	}
 	res := b.must(http.StatusOK, request{method: "POST", route: "/v1/admin/connections/{connection}/credentials",
 		params: map[string]string{"connection": con}, stepUp: true, body: map[string]any{
-			"broker": t.Broker, "op": "put", "slot": slot, "sealed": base64.RawURLEncoding.EncodeToString(blob)}})
+			"broker": t.Broker, "op": "put", "slot": slot, "sealed": base64.RawURLEncoding.EncodeToString(blob),
+			"number": base64.RawURLEncoding.EncodeToString(t.Number)}})
 	var md credentialMetadata
 	res.decode(w.t, &md)
 	return md

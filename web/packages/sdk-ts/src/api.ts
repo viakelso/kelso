@@ -395,7 +395,8 @@ export class Api {
   narrowConnectionCeiling = (connection: string, ceiling: Schemas["Ceiling"], ifMatch?: string) =>
     this.data<Schemas["Connection"]>("narrowConnectionCeiling", { params: { connection }, body: j(ceiling), ...(ifMatch ? { ifMatch } : {}) });
   removeConnection = (connection: string, stepUp: StepUpSigner) => this.data<Schemas["Connection"]>("removeConnection", { params: { connection }, stepUp });
-  getSealTarget = (connection: string) => this.data<Schemas["SealTarget"]>("getSealTarget", { params: { connection } });
+  /** getSealTarget asks the broker for a new number each time, for one credential in slot. */
+  getSealTarget = (connection: string, slot: string) => this.data<Schemas["SealTarget"]>("getSealTarget", { params: { connection }, query: { slot } });
   /** listHeldMail lists an intake connection's newest mail with the forwarder check's verdict (32 Held mail). */
   listHeldMail = (connection: string, b: { folder?: string; limit?: number }, stepUp: StepUpSigner) =>
     this.data<Schemas["HeldMailList"]>("listHeldMail", { params: { connection }, body: j(b), stepUp });
@@ -410,7 +411,7 @@ export class Api {
     this.data<Schemas["HeldMailDecided"]>("dropHeldMail", { params: { connection }, body: j(b), stepUp });
   /** listMCPTools lists the tools of a connection's vendor MCP server with their pin state and class (2r). */
   listMCPTools = (connection: string) => this.data<Schemas["MCPToolList"]>("listMCPTools", { params: { connection } });
-  putConnectionCredential = (connection: string, b: { broker: string; slot: string; op: "put" | "rotate"; sealed: string }, stepUp: StepUpSigner) =>
+  putConnectionCredential = (connection: string, b: { broker: string; slot: string; op: "put" | "rotate"; sealed: string; number: string }, stepUp: StepUpSigner) =>
     this.data<Schemas["CredentialMetadata"]>("putConnectionCredential", { params: { connection }, body: j(b), stepUp });
   /** slot signs in to another credential slot than the default: the connector's own MCP server's (Connection.mcp_sign_in_slot). */
   beginConnectionOAuth = (connection: string, stepUp: StepUpSigner, scopes?: string[], variant?: string, slot?: string) =>

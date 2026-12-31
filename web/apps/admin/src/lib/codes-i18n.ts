@@ -60,6 +60,7 @@ const en: { errors: Record<string, string>; refusals: Record<string, string> } =
     credential_moved: "the credential was entered for another server",
     seal_mismatch: "the credential was sealed for another server or another broker key",
     entry_used: "the same entry came before, or a newer one came meanwhile",
+    entry_ended: "storing it took too long, or something changed at the connection meanwhile",
     oauth_client_rejected: "the service refused the OAuth app's client ID or secret",
     oauth_refresh_rejected: "the service wouldn't renew the sign-in",
     oauth_code_rejected: "the service refused the sign-in code",

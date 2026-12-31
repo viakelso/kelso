@@ -109,8 +109,7 @@ func TestFullLock(t *testing.T) {
 	}
 
 	// The sealed proposal is refused at once.
-	o := e.st.Apply(context.Background(), &brokerv1.ChangeProposal{ChangeId: changeID(), Kind: state.KindCredential,
-		ConnectionId: conA, Slot: "default", Sealed: e.seal(conA, "default", canary.GitHubPAT("lock-1"))})
+	o := e.st.Apply(context.Background(), e.seal(conA, "default", canary.GitHubPAT("lock-1")).change(changeID(), conA, "default"))
 	expectOutcome(t, o, brokerlocal.OutcomeRefused, brokerlocal.CodeCeilingLocked)
 
 	// A change held before the lock is refused at its grant.
@@ -118,8 +117,7 @@ func TestFullLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := changeID()
-	if o := e.st.Apply(context.Background(), &brokerv1.ChangeProposal{ChangeId: id, Kind: state.KindCredential,
-		ConnectionId: conA, Slot: "default", Sealed: e.seal(conA, "default", canary.GitHubPAT("lock-1"))}); o != nil {
+	if o := e.st.Apply(context.Background(), e.seal(conA, "default", canary.GitHubPAT("lock-1")).change(id, conA, "default")); o != nil {
 		t.Fatalf("held proposal refused: %s", o.GetCode())
 	}
 	if _, _, err := e.st.SetLock(conA, state.LockOptions{Full: true}); err != nil {
@@ -181,8 +179,7 @@ func TestManagementModes(t *testing.T) {
 	if err := e.st.RemoteCredentialAllowed(conB, brokerlocal.SlotDefault); state.Code(err) != brokerlocal.CodeModeLocal {
 		t.Fatalf("first credential on a local broker: %v", err)
 	}
-	o := e.st.Apply(context.Background(), &brokerv1.ChangeProposal{ChangeId: changeID(), Kind: state.KindCredential,
-		ConnectionId: conB, Slot: "default", Sealed: e.seal(conB, "default", canary.GitHubPAT("mode-2"))})
+	o := e.st.Apply(context.Background(), e.seal(conB, "default", canary.GitHubPAT("mode-2")).change(changeID(), conB, "default"))
 	expectOutcome(t, o, brokerlocal.OutcomeRefused, brokerlocal.CodeModeLocal)
 	// conA pins 1001: a new token for the same account (a re-authorisation) goes in.
 	if res, err := e.putOverTunnel(conA, canary.GitHubPAT("mode-2")); err != nil || res.GetAccountId() != "1001" {
@@ -310,8 +307,7 @@ func TestLocalModeSlots(t *testing.T) {
 		t.Fatal(err)
 	}
 	propose := func(slot string, secret []byte) *brokerv1.ChangeOutcome {
-		return e.st.Apply(context.Background(), &brokerv1.ChangeProposal{ChangeId: changeID(), Kind: state.KindCredential,
-			ConnectionId: conA, Slot: slot, Sealed: e.seal(conA, slot, string(secret))})
+		return e.st.Apply(context.Background(), e.seal(conA, slot, string(secret)).change(changeID(), conA, slot))
 	}
 	allowed := func(mode string, slot string, want string) {
 		t.Helper()
@@ -343,8 +339,7 @@ func TestLocalModeSlots(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := changeID()
-	if o := e.st.Apply(context.Background(), &brokerv1.ChangeProposal{ChangeId: id, Kind: state.KindCredential,
-		ConnectionId: conA, Slot: brokerlocal.SlotApp, Sealed: e.seal(conA, brokerlocal.SlotApp, string(appBlob))}); o != nil {
+	if o := e.st.Apply(context.Background(), e.seal(conA, brokerlocal.SlotApp, string(appBlob)).change(id, conA, brokerlocal.SlotApp)); o != nil {
 		t.Fatalf("held app change refused at once: %s", o.GetCode())
 	}
 	if _, err := e.st.SetMode(brokerlocal.ModeLocal); err != nil {

@@ -36,6 +36,8 @@ func newBroker(t *testing.T) broker {
 	return broker{id: id, sealing: s}
 }
 
+var testNumber = []byte("0123456789abcdef")
+
 // destination is where the test connection goes.
 var destination = []string{"config host=git.example.org", "connector gitlab 1", "fence default https://git.example.org/api/v4/",
 	"fence oauth https://git.example.org/oauth/token", "files default https://files.example.org/"}
@@ -51,6 +53,7 @@ func (b broker) target() api.SealTarget {
 		JoinTokenId:   "join_x",
 		JoinGid:       b64.EncodeToString(gidA),
 		Suite:         Suite,
+		Number:        b64.EncodeToString(testNumber),
 	}
 }
 
@@ -79,14 +82,14 @@ func rotatedToB(t *testing.T) Gateway {
 }
 
 type sealed struct {
-	pub                 []byte
+	pub, number         []byte
 	wsp, brk, con, slot string
 	pt                  []byte
 }
 
 func funcs(rec *sealed) Funcs {
-	return Funcs{Derive: sas.Derive, HPKE: func(pub []byte, wsp, brk, con, slot string, _ []string, pt []byte) ([]byte, error) {
-		*rec = sealed{pub, wsp, brk, con, slot, bytes.Clone(pt)}
+	return Funcs{Derive: sas.Derive, HPKE: func(pub, number []byte, wsp, brk, con, slot string, _ []string, pt []byte) ([]byte, error) {
+		*rec = sealed{pub, number, wsp, brk, con, slot, bytes.Clone(pt)}
 		return []byte("blob"), nil
 	}}
 }
@@ -105,7 +108,7 @@ func TestVerifyAndSeal(t *testing.T) {
 	if err != nil || string(blob) != "blob" {
 		t.Fatalf("seal: %v", err)
 	}
-	if !bytes.Equal(rec.pub, b.sealing.PublicKey().Bytes()) || rec.wsp != "wsp_a" || rec.brk != tg.Broker ||
+	if !bytes.Equal(rec.pub, b.sealing.PublicKey().Bytes()) || !bytes.Equal(rec.number, testNumber) || rec.wsp != "wsp_a" || rec.brk != tg.Broker ||
 		rec.con != "con_c" || rec.slot != "default" || string(rec.pt) != "secret" {
 		t.Fatalf("sealed with %+v", rec)
 	}
@@ -178,10 +181,11 @@ func TestVerifyRefuses(t *testing.T) {
 		"malformed join_gid":                                          {mut: func(t *api.SealTarget) { t.JoinGid = "AAAA" }, sas: sasOf(good, gidA)},
 		"pinned keys differ":                                          {mut: func(t *api.SealTarget) { *t = otherPin }, pin: &pin},
 		"neither SAS nor pin":                                         {},
-		"suite":                                                       {mut: func(t *api.SealTarget) { t.Suite = "other" }, sas: sasOf(good, gidA)},
-		"malformed key":                                               {mut: func(t *api.SealTarget) { t.IdentityPub = "!!" }, sas: sasOf(good, gidA)},
-		"short sealing key":                                           {mut: func(t *api.SealTarget) { t.SealingPub = "AAAA" }, sas: sasOf(good, gidA)},
-		"no pinned identity":                                          {sas: sasOf(good, gidA), gw: &Gateway{}},
+		"no number, as from a gateway that knows none":                {mut: func(t *api.SealTarget) { t.Number = "" }, sas: sasOf(good, gidA)},
+		"suite":              {mut: func(t *api.SealTarget) { t.Suite = "other" }, sas: sasOf(good, gidA)},
+		"malformed key":      {mut: func(t *api.SealTarget) { t.IdentityPub = "!!" }, sas: sasOf(good, gidA)},
+		"short sealing key":  {mut: func(t *api.SealTarget) { t.SealingPub = "AAAA" }, sas: sasOf(good, gidA)},
+		"no pinned identity": {sas: sasOf(good, gidA), gw: &Gateway{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tg := good
@@ -239,16 +243,16 @@ func TestDefaultPrimitives(t *testing.T) {
 	if err != nil || bytes.Contains(blob, []byte("secret")) {
 		t.Fatalf("seal: %v", err)
 	}
-	pt, err := hpke.Open(b.sealing, "wsp_a", tg.Broker, "con_c", "default", destination, blob)
+	pt, err := hpke.OpenEntry(b.sealing, testNumber, "wsp_a", tg.Broker, "con_c", "default", destination, blob)
 	if err != nil || string(pt) != "secret" {
 		t.Fatalf("open: %v %q", err, pt)
 	}
-	if _, err := hpke.Open(b.sealing, "wsp_a", tg.Broker, "con_other", "default", destination, blob); err == nil {
+	if _, err := hpke.OpenEntry(b.sealing, testNumber, "wsp_a", tg.Broker, "con_other", "default", destination, blob); err == nil {
 		t.Fatal("opened under another connection")
 	}
 	moved := slices.Clone(destination)
 	moved[2] = "fence default https://other.example.org/api/v4/"
-	if _, err := hpke.Open(b.sealing, "wsp_a", tg.Broker, "con_c", "default", moved, blob); err == nil {
+	if _, err := hpke.OpenEntry(b.sealing, testNumber, "wsp_a", tg.Broker, "con_c", "default", moved, blob); err == nil {
 		t.Fatal("opened for another server")
 	}
 	if got := v.Servers("default"); !slices.Equal(got, []string{"https://git.example.org/api/v4/"}) {
@@ -262,6 +266,44 @@ func TestDefaultPrimitives(t *testing.T) {
 	}
 	if got := v.Servers("stream"); len(got) != 2 {
 		t.Errorf("servers of a slot without its own: %q", got)
+	}
+}
+
+// The target fetched again for a fresh number seals only what the person saw. A gateway could otherwise show one server and
+// swap it after the credential was typed.
+func TestAgainTakesOnlyANewNumber(t *testing.T) {
+	b := newBroker(t)
+	tg := b.target()
+	code, err := sas.Derive(mustB64(tg.IdentityPub), mustB64(tg.SealingPub), gidA, tg.JoinTokenId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	was, err := Default.Verify(tg, pinnedA, "con_c", code, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := b.target()
+	next.Number = b64.EncodeToString([]byte("fedcba9876543210"))
+	if got, err := Default.Again(was, next, pinnedA); err != nil || string(got.Number) != "fedcba9876543210" {
+		t.Errorf("a new number: %+v, %v", got, err)
+	}
+	other := newBroker(t).target()
+	for name, mut := range map[string]func(*api.SealTarget){
+		"server":       func(t *api.SealTarget) { t.Destination[2] = "fence default https://other.example.org/api/v4/" },
+		"file host":    func(t *api.SealTarget) { t.Destination = t.Destination[:4] },
+		"workspace":    func(t *api.SealTarget) { t.Workspace = "wsp_b" },
+		"broker":       func(t *api.SealTarget) { *t = other },
+		"joined again": func(t *api.SealTarget) { t.JoinTokenId = "join_y" },
+	} {
+		tg := b.target()
+		mut(&tg)
+		if _, err := Default.Again(was, tg, pinnedA); !errors.Is(err, ErrChanged) {
+			t.Errorf("%s: %v, want %v", name, err, ErrChanged)
+		}
+	}
+	tg.Connection = "con_other"
+	if _, err := Default.Again(was, tg, pinnedA); !errors.Is(err, ErrMismatch) {
+		t.Errorf("another connection: %v, want %v", err, ErrMismatch)
 	}
 }
 

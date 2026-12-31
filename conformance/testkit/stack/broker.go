@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -346,7 +347,7 @@ func (a *Admin) SealTo(con, brokerSAS, slot string, sealFn func(*seal.Target) ([
 	var md CredentialMetadata
 	var target api.SealTarget
 	r, err := a.Owner.Must(http.StatusOK, Request{Method: "GET", Route: "/v1/admin/connections/{connection}/seal-target",
-		Params: map[string]string{"connection": con}})
+		Params: map[string]string{"connection": con}, Query: url.Values{"slot": {slot}}})
 	if err != nil {
 		return md, err
 	}
@@ -384,7 +385,8 @@ func (a *Admin) SealTo(con, brokerSAS, slot string, sealFn func(*seal.Target) ([
 	}
 	r, err = a.Owner.Must(http.StatusOK, Request{Method: "POST", Route: "/v1/admin/connections/{connection}/credentials",
 		Params: map[string]string{"connection": con}, StepUp: true, Body: map[string]any{
-			"broker": t.Broker, "op": "put", "slot": slot, "sealed": base64.RawURLEncoding.EncodeToString(blob)}})
+			"broker": t.Broker, "op": "put", "slot": slot, "sealed": base64.RawURLEncoding.EncodeToString(blob),
+			"number": base64.RawURLEncoding.EncodeToString(t.Number)}})
 	if err != nil {
 		return md, err
 	}

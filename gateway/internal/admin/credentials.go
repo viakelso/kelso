@@ -321,6 +321,25 @@ func (a *Admin) managedHere(brk core.BrokerID, c store.Connection, slot string) 
 	return nil
 }
 
+// credentialPlace checks that slot of c takes a credential sent through the gateway, and returns the broker that holds it.
+func (a *Admin) credentialPlace(ctx context.Context, c store.Connection, slot string) (store.Broker, error) {
+	if !validSlot(slot) {
+		return store.Broker{}, kelso.New(problem.InvalidInput, "slot")
+	}
+	if slots := a.credentialSlots(c); slots != nil && !slices.Contains(slots, slot) {
+		return store.Broker{}, kelso.New(problem.InvalidInput, "slot: not a slot of the "+c.Connector+" connector, whose slots are "+
+			strings.Join(slots, ", "))
+	}
+	if c.Status != "active" {
+		return store.Broker{}, kelso.New(problem.Conflict, "the connection is not active")
+	}
+	b, err := a.holder(ctx, c)
+	if err == nil {
+		err = a.managedHere(core.BrokerID(b.ID), c, slot)
+	}
+	return b, err
+}
+
 // PutConnectionCredential puts or rotates a credential sealed to the broker (06 Putting a credential in): a
 // CREDENTIAL proposal carries the HPKE blob, and a grant naming its change id has the broker open, probe and commit
 // it. The gateway never sees the secret. For the app slot the blob is the OAuth app's client id and secret
@@ -334,22 +353,16 @@ func (a *Admin) PutConnectionCredential(ctx context.Context, req gen.PutConnecti
 	if body == nil || !validSlot(body.Slot) || (body.Op != gen.Put && body.Op != gen.Rotate) {
 		return nil, kelso.New(problem.InvalidInput, "slot and op")
 	}
-	if slots := a.credentialSlots(c); slots != nil && !slices.Contains(slots, body.Slot) {
-		return nil, kelso.New(problem.InvalidInput, "slot: not a slot of the "+c.Connector+" connector, whose slots are "+
-			strings.Join(slots, ", "))
-	}
 	sealed, err := b64.DecodeString(body.Sealed)
 	if err != nil || len(sealed) <= hpke.Overhead || len(sealed) > maxSealed {
 		return nil, kelso.New(problem.InvalidInput, "sealed")
 	}
-	if c.Status != "active" {
-		return nil, kelso.New(problem.Conflict, "the connection is not active")
+	number, err := b64.DecodeString(body.Number)
+	if err != nil || len(number) != hpke.NumberSize {
+		return nil, kelso.New(problem.InvalidInput, "number: the seal target's")
 	}
-	b, err := a.holder(ctx, c)
+	b, err := a.credentialPlace(ctx, c, body.Slot)
 	if err != nil {
-		return nil, err
-	}
-	if err := a.managedHere(core.BrokerID(b.ID), c, body.Slot); err != nil {
 		return nil, err
 	}
 	if !equalString(body.Broker, b.ID) {
@@ -361,7 +374,7 @@ func (a *Admin) PutConnectionCredential(ctx context.Context, req gen.PutConnecti
 	}
 	change := ids.New(ids.PrefixChange)
 	if err := a.cfg.Hub.Offer(ctx, a.cfg.Workspace, core.BrokerID(b.ID), &brokerv1.ChangeProposal{ChangeId: change,
-		Kind: brokerv1.ChangeProposal_CREDENTIAL, ConnectionId: c.ID, Slot: body.Slot, Sealed: sealed}); err != nil {
+		Kind: brokerv1.ChangeProposal_CREDENTIAL, ConnectionId: c.ID, Slot: body.Slot, Sealed: sealed, Number: number}); err != nil {
 		return nil, err
 	}
 	op := string(body.Op)
@@ -382,7 +395,7 @@ func (a *Admin) PutConnectionCredential(ctx context.Context, req gen.PutConnecti
 	return gen.PutConnectionCredential200JSONResponse(metadata(body.Slot, r)), nil
 }
 
-// explainSealed adds to a seal_mismatch or entry_used refusal what happened and what the person does about it.
+// explainSealed adds to a seal_mismatch, entry_used or entry_ended refusal what happened and what the person does about it.
 func explainSealed(err error) error {
 	var ke *kelso.Error
 	if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused {
@@ -392,6 +405,10 @@ func explainSealed(err error) error {
 		return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Err: err, Detail: "It was not used: this entry was sent " +
 			"before, or the connection got a newer one meanwhile. Check the connection, then enter the credential again if you " +
 			"still want this one."}
+	}
+	if ke.Refusal == grant.RefusalEntryEnded {
+		return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Err: err, Detail: "It was not used: storing it took too long, or " +
+			"something changed at the connection meanwhile. Check the connection, then enter the credential again."}
 	}
 	if ke.Refusal != grant.RefusalSealMismatch {
 		return err

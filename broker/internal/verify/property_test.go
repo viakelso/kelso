@@ -17,7 +17,6 @@ import (
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
-	"viakelso.com/kelso/pkg/hpke"
 )
 
 // counter is a spy handler: every call counts as network activity.
@@ -230,12 +229,12 @@ func runCase(rt *rapid.T, p *propEnv, kind string, on map[int]string, want strin
 			h.prober.mu.Lock()
 			h.prober.m[secret] = account
 			h.prober.mu.Unlock()
-			sealed, err := hpke.Seal(h.sealPub, workspace, h.brokerID, h.con, "default", h.destination(), []byte(secret))
+			sealed, number, err := h.seal("default", secret)
 			if err != nil {
 				rt.Fatal(err)
 			}
 			if o := h.state.Apply(h.ctx, &brokerv1.ChangeProposal{ChangeId: change, Kind: state.KindCredential,
-				ConnectionId: h.con, Slot: "default", Sealed: sealed}); o != nil {
+				ConnectionId: h.con, Slot: "default", Sealed: sealed, Number: number}); o != nil {
 				rt.Fatalf("proposal: %v", o)
 			}
 		}

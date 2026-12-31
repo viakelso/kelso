@@ -1309,23 +1309,29 @@ export function handlers(w: World) {
     x.connector === "github"
       ? ["connector github 1", "fence default https://api.github.com/", "fence oauth https://github.com/login/oauth/access_token", "files default https://uploads.github.com/"]
       : [...Object.entries(x.config ?? {}).map(([k, v]) => `config ${k}=${v}`), `connector ${x.connector} ${x.connector_major}`, ...(x.fence ?? [`https://${x.connector}.fakes.test/`]).map((u) => `fence default ${u}`)].sort();
+  // The broker's open numbers, each for one credential of a connection's slot.
+  const numbers = new Map<string, string>();
   route("GET", "/v1/admin/connections/{connection}/seal-target", {}, (c) => {
     const x = conn(c);
     const k = brokerKeys;
-    return { workspace, broker: k.broker, connection: x.id, destination: destination(x), identity_pub: k.identity_pub, sealing_pub: k.sealing_pub, sealing_pub_sig: k.sealing_pub_sig, join_token_id: "join_aaaaaaaaaaaaaaaaaaaaaaaaaa", join_gid: gatewayGID, suite: hpke.suiteName } satisfies S["SealTarget"];
+    const number = b64url.encode(rnd(16));
+    numbers.set(number, `${x.id} ${c.url.searchParams.get("slot") ?? "default"}`);
+    return { number, workspace, broker: k.broker, connection: x.id, destination: destination(x), identity_pub: k.identity_pub, sealing_pub: k.sealing_pub, sealing_pub_sig: k.sealing_pub_sig, join_token_id: "join_aaaaaaaaaaaaaaaaaaaaaaaaaa", join_gid: gatewayGID, suite: hpke.suiteName } satisfies S["SealTarget"];
   });
   route("POST", "/v1/admin/connections/{connection}/credentials", { stepUp: true }, async (c) => {
     const x = conn(c);
     managedLocally(x);
-    const b = B<{ broker: string; slot: string; op: string; sealed: string }>(c);
+    const b = B<{ broker: string; slot: string; op: string; sealed: string; number: string }>(c);
     if (x.credential_slots && !x.credential_slots.includes(b.slot)) throw new MockError(400, "invalid_input", `slot: not a slot of the ${x.connector} connector`);
     const sk = await hpke.importX25519Private(b64url.decode(brokerKeys.sealing_priv));
     let pt: Uint8Array;
     try {
-      pt = await hpke.open(sk, b64url.decode(brokerKeys.sealing_pub), hpke.info(workspace, b.broker, x.id, b.slot, ...destination(x)), b64url.decode(b.sealed));
+      pt = await hpke.open(sk, b64url.decode(brokerKeys.sealing_pub), hpke.info(b64url.decode(b.number), workspace, b.broker, x.id, b.slot, ...destination(x)), b64url.decode(b.sealed));
     } catch {
       throw new MockError(502, "broker_refused", "The connection's server or its broker's key changed after the credential was typed, so it was not used. Check the server the connection goes to now, then enter the credential again.", "seal_mismatch");
     }
+    if (numbers.get(b.number) !== `${x.id} ${b.slot}`) throw new MockError(502, "broker_refused", "It was not used: storing it took too long, or something changed at the connection meanwhile. Check the connection, then enter the credential again.", "entry_ended");
+    numbers.delete(b.number);
     if (b.slot === "app") {
       // The OAuth app: the broker takes only an app credential {client_id, secret} and stores it without a probe.
       let app: cbor.CBORValue;

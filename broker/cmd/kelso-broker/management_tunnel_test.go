@@ -68,18 +68,25 @@ func TestTunnelIgnoringManagementIsRefused(t *testing.T) {
 			t.Fatalf("%s: %s/%s, want %s/%s", what, o.GetStatus(), o.GetCode(), status, code)
 		}
 	}
-	seal := func(con, secret string) []byte {
+	sealed := func(change, con string) *brokerv1.ChangeProposal {
 		t.Helper()
 		rec, _, err := a.state.Record(con)
 		if err != nil {
 			t.Fatal(err)
 		}
-		b, err := hpke.Seal(a.id.SealingPublic(), tunneltest.Workspace, a.cfg.BrokerID, con, brokerlocal.SlotDefault, a.state.Destination(rec), []byte(secret))
+		number, err := a.state.EntryNumber(con, brokerlocal.SlotDefault)
+		if err != nil { // none where the credential would be refused
+			number = make([]byte, hpke.NumberSize)
+		}
+		b, err := hpke.SealEntry(a.id.SealingPublic(), number, tunneltest.Workspace, a.cfg.BrokerID, con, brokerlocal.SlotDefault,
+			a.state.Destination(rec), []byte(fakes.GitHubToken))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return b
+		return &brokerv1.ChangeProposal{ChangeId: change, Kind: state.KindCredential, ConnectionId: con, Slot: brokerlocal.SlotDefault,
+			Sealed: b, Number: number}
 	}
+
 	putGrant := func(execID, con, change string) *brokerv1.ExecResult {
 		t.Helper()
 		r, _ := s.Exec(t, &brokerv1.ExecRequest{ExecId: execID, Grant: h.grant(a, con, grant.Action{K: grant.ActionCredential,
@@ -104,8 +111,7 @@ func TestTunnelIgnoringManagementIsRefused(t *testing.T) {
 		ConnectionId: created.ID, Object: obj}), brokerlocal.OutcomeRefused, brokerlocal.CodeModeLocal)
 
 	// A first credential on a local broker: as a proposal, and as a grant naming it.
-	expect("first credential on a local broker", propose(&brokerv1.ChangeProposal{ChangeId: "chg_first",
-		Kind: state.KindCredential, ConnectionId: bare.ID, Slot: brokerlocal.SlotDefault, Sealed: seal(bare.ID, fakes.GitHubToken)}),
+	expect("first credential on a local broker", propose(sealed("chg_first", bare.ID)),
 		brokerlocal.OutcomeRefused, brokerlocal.CodeModeLocal)
 	if r := putGrant("x_first", bare.ID, "chg_first"); r.GetStatus() != brokerv1.ExecResult_REFUSED || r.GetRefusal() != grant.RefusalLocalOnly {
 		t.Fatalf("first credential by grant: %v", r)
@@ -122,18 +128,15 @@ func TestTunnelIgnoringManagementIsRefused(t *testing.T) {
 
 	// Re-authorising the account the connection pins goes in, until a full lock: then the held change is refused at
 	// its grant, and a new one at once.
-	send(&brokerv1.ChangeProposal{ChangeId: "chg_reauth", Kind: state.KindCredential, ConnectionId: pinned.ID,
-		Slot: brokerlocal.SlotDefault, Sealed: seal(pinned.ID, fakes.GitHubToken)}) // held: no outcome until its grant
+	send(sealed("chg_reauth", pinned.ID)) // held: no outcome until its grant
 	h.ok("", "lock", "set", pinned.ID, "--full")
 	if r := putGrant("x_locked", pinned.ID, "chg_reauth"); r.GetStatus() != brokerv1.ExecResult_REFUSED || r.GetRefusal() != grant.RefusalLocalOnly {
 		t.Fatalf("held credential on a fully locked connection: %v", r)
 	}
-	expect("credential on a fully locked connection", propose(&brokerv1.ChangeProposal{ChangeId: "chg_locked",
-		Kind: state.KindCredential, ConnectionId: pinned.ID, Slot: brokerlocal.SlotDefault, Sealed: seal(pinned.ID, fakes.GitHubToken)}),
+	expect("credential on a fully locked connection", propose(sealed("chg_locked", pinned.ID)),
 		brokerlocal.OutcomeRefused, brokerlocal.CodeCeilingLocked)
 	h.ok("", "lock", "clear", pinned.ID)
-	send(&brokerv1.ChangeProposal{ChangeId: "chg_reauth2", Kind: state.KindCredential, ConnectionId: pinned.ID,
-		Slot: brokerlocal.SlotDefault, Sealed: seal(pinned.ID, fakes.GitHubToken)})
+	send(sealed("chg_reauth2", pinned.ID))
 	if r := putGrant("x_reauth", pinned.ID, "chg_reauth2"); r.GetStatus() != brokerv1.ExecResult_OK {
 		t.Fatalf("re-authorising the pinned account on a local broker: %v", r)
 	}

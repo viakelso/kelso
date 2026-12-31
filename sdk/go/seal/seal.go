@@ -15,8 +15,9 @@
 //     string the operator read from `kelso-broker join` (or the keys, join token and join_gid equal a pin made that
 //     way earlier).
 //
-// Only then does Seal encrypt, with the HPKE info bound to workspace, broker, connection, slot and the target's
-// destination. The caller shows Target.Servers and Target.FileServers before it asks for the credential: the broker refuses the blob once the
+// Only then does Seal encrypt, with the HPKE info bound to the target's number, workspace, broker, connection, slot and the
+// target's destination. The number is good for a few minutes, so a caller fetches the target again once the credential is
+// typed (Again). The caller shows Target.Servers and Target.FileServers before it asks for the credential: the broker refuses the blob once the
 // connection goes anywhere else, so the credential reaches only servers the person saw.
 package seal
 
@@ -42,14 +43,14 @@ import (
 // Suite is the only HPKE suite a target may name.
 const Suite = "DHKEM(X25519,HKDF-SHA256)/HKDF-SHA256/AES-256-GCM"
 
-// Funcs are the primitives Verify and Seal use: pkg/sas.Derive and pkg/hpke.Seal by default. Tests may replace them.
+// Funcs are the primitives Verify and Seal use: pkg/sas.Derive and pkg/hpke.SealEntry by default. Tests may replace them.
 type Funcs struct {
 	Derive func(identityPub, sealingPub, gatewayIdentitySHA256 []byte, joinTokenID string) (string, error)
-	HPKE   func(recipientPub []byte, wsp, brk, con, slot string, destination []string, plaintext []byte) ([]byte, error)
+	HPKE   func(recipientPub, number []byte, wsp, brk, con, slot string, destination []string, plaintext []byte) ([]byte, error)
 }
 
 // Default uses the real primitives.
-var Default = Funcs{Derive: sas.Derive, HPKE: hpke.Seal}
+var Default = Funcs{Derive: sas.Derive, HPKE: hpke.SealEntry}
 
 // Pin is what a client remembers about a broker after the operator compared its short authentication string. A
 // later seal to the same broker id with different keys is refused.
@@ -90,6 +91,7 @@ func (g Gateway) checkJoinGID(join []byte) error {
 // Target is a verified seal target.
 type Target struct {
 	Workspace, Broker, Connection string
+	Number                        []byte   // the broker's, for one credential
 	Destination                   []string // brokerlocal.ConnectionRecord.Destination, as the gateway gave it
 	IdentityPub, SealingPub       []byte
 	JoinTokenID                   string
@@ -191,6 +193,10 @@ func (f Funcs) Verify(t api.SealTarget, gw Gateway, wantConnection, wantSAS stri
 	if err := checkDestination(t.Destination); err != nil {
 		return nil, err
 	}
+	number, err := b64.DecodeString(t.Number)
+	if err != nil || len(number) != hpke.NumberSize {
+		return nil, fmt.Errorf("%w: malformed number", ErrMismatch)
+	}
 	joinGID, got, err := f.joined(idPub, sealPub, t.JoinGid, t.JoinTokenId, gw)
 	if err != nil {
 		return nil, err
@@ -218,9 +224,23 @@ func (f Funcs) Verify(t api.SealTarget, gw Gateway, wantConnection, wantSAS stri
 		}
 	}
 	return &Target{
-		Workspace: t.Workspace, Broker: t.Broker, Connection: t.Connection, Destination: slices.Clone(t.Destination),
+		Workspace: t.Workspace, Broker: t.Broker, Connection: t.Connection, Number: number, Destination: slices.Clone(t.Destination),
 		IdentityPub: idPub, SealingPub: sealPub, JoinTokenID: t.JoinTokenId, JoinGID: joinGID, SAS: got,
 	}, nil
+}
+
+// ErrChanged reports a target fetched again that isn't the one the person saw, but for its number.
+var ErrChanged = errors.New("seal: the connection's server or broker changed since it was shown; nothing was sent")
+
+// Again verifies a target fetched again for a fresh number. Everything else must be as in was, which the person saw.
+func (f Funcs) Again(was *Target, t api.SealTarget, gw Gateway) (*Target, error) {
+	pin := was.Pin()
+	got, err := f.Verify(t, gw, was.Connection, "", &pin)
+	if errors.Is(err, errPin) || errors.Is(err, ErrJoinedAgain) ||
+		err == nil && (got.Workspace != was.Workspace || !slices.Equal(got.Destination, was.Destination)) {
+		return nil, ErrChanged
+	}
+	return got, err
 }
 
 // VerifyBroker checks a broker the gateway lists (a pending one, before it is approved) as Verify checks a seal
@@ -315,7 +335,7 @@ func (f Funcs) Seal(t *Target, slot string, secret []byte) ([]byte, error) {
 		}
 		clear(a.Secret)
 	}
-	blob, err := f.HPKE(t.SealingPub, t.Workspace, t.Broker, t.Connection, slot, t.Destination, secret)
+	blob, err := f.HPKE(t.SealingPub, t.Number, t.Workspace, t.Broker, t.Connection, slot, t.Destination, secret)
 	if err != nil {
 		return nil, fmt.Errorf("seal: %w", err)
 	}

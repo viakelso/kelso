@@ -107,7 +107,7 @@ func TestConnectionStateForApps(t *testing.T) {
 	}
 	if _, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
 		Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.(gen.GetSealTarget200JSONResponse).Broker, Op: gen.Put,
-			Slot: "default", Sealed: base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))}}); err != nil {
+			Slot: "default", Sealed: base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16)), Number: testNumber}}); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := w.admin.SweepConnectionStates(w.ctx, w.wsp); n != 0 || err != nil {

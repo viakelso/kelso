@@ -247,11 +247,11 @@ test("a pasted token leaves the browser only sealed to the broker", async ({ sig
   await expect(page.getByLabel("Token")).toHaveValue("");
 });
 
-test("a token typed for another server is refused, and the form shows the new one and asks again", async ({ signedIn: page, mockLog, violations }) => {
+test("a token typed for another server stays here, and the form shows the new one and asks again", async ({ signedIn: page, mockLog }) => {
   const token = githubPAT("moved");
   // The connection moved after the form showed where it goes.
   let moved = false;
-  await page.route(`**/v1/admin/connections/${github}/seal-target`, async (route) => {
+  await page.route(`**/v1/admin/connections/${github}/seal-target?*`, async (route) => {
     const res = await route.fetch();
     const body = (await res.json()) as { destination: string[] };
     if (!moved) body.destination = body.destination.map((l) => l.replace("api.github.com", "old.example.org"));
@@ -264,20 +264,50 @@ test("a token typed for another server is refused, and the form shows the new on
   await page.getByLabel("Token").fill(token);
   moved = true;
   await page.getByRole("button", { name: "Seal and store with passkey" }).click();
-  await confirmStepUp(page, /Rotate a credential|Store a credential/);
-  await expect(page.getByText(/seal_mismatch/)).toBeVisible();
-  await expect(page.getByText(/enter the credential again/)).toBeVisible();
+  await expect(page.getByText(/so nothing was sent. Check the server shown now, then enter it again/)).toBeVisible();
   await expect(page.getByTestId("sealed-for-default")).toContainText("https://api.github.com/");
   await expect(page.getByTestId("sealed-for-default")).toContainText("For files it also sends it to: https://uploads.github.com/");
   await expect(page.getByLabel("Token")).toHaveValue("");
-  expect((await mockLog()).opened).toEqual([]);
-  // A broker's refusal is a 502, which Chromium logs.
-  expect(violations.splice(0)).toEqual(["console: Failed to load resource: the server responded with a status of 502 (Bad Gateway)"]);
+  expect((await mockLog()).log.some((e) => e.path.endsWith("/credentials"))).toBe(false);
 
   await page.getByLabel("Token").fill(token);
   await page.getByRole("button", { name: "Seal and store with passkey" }).click();
   await confirmStepUp(page, /Rotate a credential|Store a credential/);
   await expect(page.getByText("Stored for octocat.")).toBeVisible();
+});
+
+test("a token that took too long to store is confirmed once more, and not typed again", async ({ signedIn: page, mockLog, violations }) => {
+  const token = githubPAT("late");
+  let late = true;
+  await page.route(`**/v1/admin/connections/${github}/credentials`, async (route) => {
+    if (!late) return route.continue();
+    late = false;
+    await route.fulfill({ status: 502, contentType: "application/problem+json", body: JSON.stringify({ type: "about:blank", title: "broker_refused", status: 502, code: "broker_refused", refusal: "entry_ended" }) });
+  });
+  await go(page, `/connections/${github}`);
+  await page.getByRole("button", { name: "Replace credential" }).click();
+  await page.getByText("Or paste a token instead").click();
+  await page.getByLabel("Token").fill(token);
+  await page.getByRole("button", { name: "Seal and store with passkey" }).click();
+  await confirmStepUp(page, /Rotate a credential|Store a credential/, undefined, /You don't have to type it again\./);
+  await confirmStepUp(page, /Rotate a credential|Store a credential/);
+  await expect(page.getByText("Stored for octocat.")).toBeVisible();
+  expect((await mockLog()).opened).toContain(createHash("sha256").update(token).digest("base64url"));
+  // A broker's refusal is a 502, which Chromium logs.
+  expect(violations.splice(0)).toEqual(["console: Failed to load resource: the server responded with a status of 502 (Bad Gateway)"]);
+});
+
+test("a broker that isn't connected is said before a token is typed", async ({ signedIn: page, violations }) => {
+  await page.route(`**/v1/admin/connections/${github}/seal-target?*`, (route) =>
+    route.fulfill({ status: 503, contentType: "application/problem+json", body: JSON.stringify({ type: "about:blank", title: "broker_unavailable", status: 503, code: "broker_unavailable", detail: "The broker is offline." }) }),
+  );
+  await go(page, `/connections/${github}`);
+  await page.getByRole("button", { name: "Replace credential" }).click();
+  await page.getByText("Or paste a token instead").click();
+  await expect(page.getByText("The broker is not connected right now.").last()).toBeVisible();
+  await expect(page.getByLabel("Token")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Seal and store with passkey" })).toBeDisabled();
+  expect(new Set(violations.splice(0))).toEqual(new Set(["console: Failed to load resource: the server responded with a status of 503 (Service Unavailable)"]));
 });
 
 test("the OAuth app's client id and secret leave the browser only sealed together; the token form never takes the app slot", async ({ signedIn: page, mockLog }) => {

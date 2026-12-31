@@ -102,14 +102,11 @@ func (s *State) makeRoom(limit int, match func(entryNumber) bool) {
 	}
 }
 
-// numbered says how an entry that comes with a number as a change stands, nil for one without. Callers hold s.mu.
-func (s *State) numbered(con, slot string, number []byte, change string, id store.EntryID) *store.Numbered {
-	if len(number) == 0 {
-		return nil
-	}
+// numbered says how an entry that comes with a number as a change stands. Callers hold s.mu.
+func (s *State) numbered(con, slot string, number []byte, change string, id store.EntryID) store.Numbered {
 	n, ok := s.numbers[string(number)]
 	ok = ok && n.con == con && n.slot == slot && !n.ended(s.now())
-	return &store.Numbered{Open: ok && n.change == "", Was: n.was, LetIn: ok && n.change == change && n.entry == id}
+	return store.Numbered{Open: ok && n.change == "", Was: n.was, LetIn: ok && n.change == change && n.entry == id}
 }
 
 // letIn ends an open number with the entry that came with it. An earlier entry of the slot is refused from now on, so its number

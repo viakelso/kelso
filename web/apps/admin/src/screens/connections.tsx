@@ -1318,9 +1318,11 @@ interface Sealing {
   pk: Uint8Array<ArrayBuffer>;
 }
 
+type API = ReturnType<typeof useSession>["api"];
+
 /** sealTarget fetches the broker key a credential is sealed to and checks it is this connection's broker's (06). */
-async function sealTarget(api: ReturnType<typeof useSession>["api"], con: string): Promise<Sealing> {
-  const target = await api.getSealTarget(con);
+async function sealTarget(api: API, con: string, slot: string): Promise<Sealing> {
+  const target = await api.getSealTarget(con, slot);
   if (target.connection !== con) throw new Error("The seal target names another connection.");
   if (target.suite !== hpke.suiteName) throw new Error("The broker uses an HPKE suite this page doesn't know.");
   return { target, pk: await brokerkey.verifySealTarget(target) };
@@ -1328,11 +1330,41 @@ async function sealTarget(api: ReturnType<typeof useSession>["api"], con: string
 
 /**
  * useSealing holds the seal target from before the person types: the credential is sealed for the servers the form shows,
- * and the broker refuses it once the connection goes to others. It is fetched again when the broker's record changes.
+ * and the broker refuses it once the connection goes to others. It is fetched again when the broker's record changes. A
+ * broker that isn't connected is told here, before anything is typed.
  */
-function useSealing(c: Connection) {
+function useSealing(c: Connection, slot: string) {
   const { api } = useSession();
-  return useLoad(() => sealTarget(api, c.id), [api, c.id, c.record_digest]);
+  return useLoad(() => sealTarget(api, c.id, slot), [api, c.id, c.record_digest, slot]);
+}
+
+/**
+ * putSealed seals bytes and stores them. The broker's number in the seal is good for a few minutes, so the target is fetched
+ * again now that the credential is typed; everything else in it must be what the form showed. If the number ended all the
+ * same, it seals and asks for the confirmation once more: that is for the sealed bytes, so the first doesn't count for these.
+ * It clears bytes.
+ */
+async function putSealed(
+  api: API,
+  shown: Sealing,
+  x: { slot: string; op: "put" | "rotate"; bytes: Uint8Array<ArrayBuffer>; changed: string; seal: (now: Sealing, number: Uint8Array<ArrayBuffer>) => Promise<Uint8Array<ArrayBuffer>>; confirm: (again: boolean) => ReturnType<ReturnType<typeof useStepUp>> },
+): Promise<Schemas["CredentialMetadata"]> {
+  const fixed = (t: Schemas["SealTarget"]) => JSON.stringify(Object.entries({ ...t, number: "" }).sort(([a], [b]) => (a < b ? -1 : 1)));
+  const once = async (again: boolean) => {
+    const now = await sealTarget(api, shown.target.connection, x.slot);
+    if (fixed(now.target) !== fixed(shown.target)) throw new Error(x.changed);
+    const { broker, connection, number } = now.target;
+    const sealed = b64url.encode(await x.seal(now, b64url.decode(number)));
+    return api.putConnectionCredential(connection, { broker, slot: x.slot, op: x.op, sealed, number }, x.confirm(again));
+  };
+  try {
+    return await once(false).catch((e: unknown) => {
+      if (e instanceof ApiError && e.problem?.refusal === "entry_ended") return once(true);
+      throw e;
+    });
+  } finally {
+    x.bytes.fill(0);
+  }
 }
 
 /**
@@ -1393,25 +1425,25 @@ function AppCredentialForm({ c, onDone }: { c: Connection; onDone: () => void })
   const replace = c.app_client_id !== undefined;
   const { t: all } = useText();
   const t = all.app;
-  const sealing = useSealing(c);
+  const sealing = useSealing(c, "app");
   const put = useAction(async () => {
     if (!sealing.data) return;
-    const { target, pk } = sealing.data;
     const bytes = secret.current?.take();
     if (!bytes) throw new Error(t.enterSecret);
-    let sealed: string;
-    try {
-      sealed = b64url.encode(await hpke.sealAppCredential(pk, target.workspace, target.broker, target.connection, target.destination, clientId, bytes));
-    } finally {
-      bytes.fill(0);
-    }
     let md: Schemas["CredentialMetadata"];
     try {
-      md = await api.putConnectionCredential(
-        c.id,
-        { broker: target.broker, slot: "app", op: replace ? "rotate" : "put", sealed },
-        stepUp({ title: replace ? t.stepUpReplace : t.stepUpSet, lines: [{ label: all.fields.connection, value: c.label }, { label: all.fields.clientId, value: clientId }, { label: all.fields.sealedTo, value: target.broker }] }),
-      );
+      md = await putSealed(api, sealing.data, {
+        slot: "app",
+        op: replace ? "rotate" : "put",
+        bytes,
+        changed: all.sealedFor.changed,
+        seal: ({ target, pk }, number) => hpke.sealAppCredential(pk, number, target.workspace, target.broker, target.connection, target.destination, clientId, bytes),
+        confirm: (again) =>
+          stepUp({
+            title: replace ? t.stepUpReplace : t.stepUpSet,
+            lines: [...(again ? [{ label: all.sealedFor.again, value: all.sealedFor.why }] : []), { label: all.fields.connection, value: c.label }, { label: all.fields.clientId, value: clientId }, { label: all.fields.sealedTo, value: sealing.data!.target.broker }],
+          }),
+      });
     } catch (e) {
       sealing.reload(); // the servers may have changed: the next try shows the ones the connection has now
       throw e;
@@ -1860,26 +1892,26 @@ function Credential({ c, onDone, signIn, reconnect }: { c: Connection; onDone: (
   const g = all.guide;
   // With an account in place the guide is folded under "Replace credential": the page leads with what is connected.
   const [replacing, setReplacing] = useState<boolean | null>(null);
-  const sealing = useSealing(c);
+  const sealing = useSealing(c, slot);
   const put = useAction(async () => {
     if (slot === "app") throw new Error(t.appSlot);
     if (!sealing.data) return;
-    const { target, pk } = sealing.data;
     const bytes = secret.current?.take();
     if (!bytes) throw new Error(t.enterToken);
-    let sealed: string;
-    try {
-      sealed = b64url.encode(await hpke.sealCredential(pk, target.workspace, target.broker, target.connection, slot, target.destination, bytes));
-    } finally {
-      bytes.fill(0);
-    }
     try {
       setStored(
-        await api.putConnectionCredential(
-          c.id,
-          { broker: target.broker, slot, op: c.account_id ? "rotate" : "put", sealed },
-          stepUp({ title: c.account_id ? t.stepUpRotate : t.stepUpStore, lines: [{ label: all.fields.connection, value: c.label }, { label: all.fields.slot, value: slot }, { label: all.fields.sealedTo, value: target.broker }] }),
-        ),
+        await putSealed(api, sealing.data, {
+          slot,
+          op: c.account_id ? "rotate" : "put",
+          bytes,
+          changed: all.sealedFor.changed,
+          seal: ({ target, pk }, number) => hpke.sealCredential(pk, number, target.workspace, target.broker, target.connection, slot, target.destination, bytes),
+          confirm: (again) =>
+            stepUp({
+              title: c.account_id ? t.stepUpRotate : t.stepUpStore,
+              lines: [...(again ? [{ label: all.sealedFor.again, value: all.sealedFor.why }] : []), { label: all.fields.connection, value: c.label }, { label: all.fields.slot, value: slot }, { label: all.fields.sealedTo, value: sealing.data!.target.broker }],
+            }),
+        }),
       );
     } catch (e) {
       sealing.reload(); // as in AppCredentialForm

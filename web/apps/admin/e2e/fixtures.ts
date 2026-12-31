@@ -182,7 +182,7 @@ export async function go(page: Page, path: string): Promise<void> {
  * confirmStepUp checks the step-up dialog shows what is being confirmed, then confirms it with the passkey and waits
  * for the answer to the request it signed: the dialog closes as soon as the passkey answers, before that request is sent.
  */
-export async function confirmStepUp(page: Page, title: string | RegExp, details?: (string | RegExp)[]): Promise<void> {
+export async function confirmStepUp(page: Page, title: string | RegExp, details?: (string | RegExp)[], next?: string | RegExp): Promise<void> {
   const dialog = page.getByRole("dialog", { name: "Confirm with your passkey" });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText(title);
@@ -193,7 +193,8 @@ export async function confirmStepUp(page: Page, title: string | RegExp, details?
   await dialog.getByRole("button", { name: "Confirm with passkey" }).click();
   // A loosening: the gateway's lines (what the passkey signs) are shown in full, then signed with a second click.
   const sign = dialog.getByRole("button", { name: "Sign with passkey" });
-  await expect.poll(async () => (await sign.isVisible()) || !(await dialog.isVisible())).toBe(true);
+  const done = async () => (next === undefined ? !(await dialog.isVisible()) : await dialog.getByText(next).isVisible());
+  await expect.poll(async () => (await sign.isVisible()) || (await done())).toBe(true);
   if (await sign.isVisible()) {
     const shown = dialog.getByTestId("step-up-details");
     for (const d of details ?? []) await expect(shown).toContainText(d);
@@ -201,7 +202,7 @@ export async function confirmStepUp(page: Page, title: string | RegExp, details?
   } else if (details?.length) {
     throw new Error("the step-up showed no details from the gateway");
   }
-  await expect(dialog).toBeHidden();
+  await expect.poll(done).toBe(true);
   await answered;
 }
 

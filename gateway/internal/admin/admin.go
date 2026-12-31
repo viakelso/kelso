@@ -40,6 +40,8 @@ type Hub interface {
 	Offer(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) error
 	// AskRecord asks a connected broker for a connection's record, which is stored when it comes. It doesn't wait.
 	AskRecord(wsp core.WorkspaceID, brk core.BrokerID, con string) error
+	// EntryNumber asks a connected broker for a number to seal a credential with, or why it gives none.
+	EntryNumber(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con, slot string) (number []byte, code string, err error)
 	Execute(ctx context.Context, req core.ExecRequest) (core.ExecResult, error)
 	Connected(wsp core.WorkspaceID) []core.BrokerID
 	// Refused returns why the gateway refuses a broker that isn't connected, or "".

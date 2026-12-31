@@ -21,7 +21,6 @@ import (
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
-	"viakelso.com/kelso/pkg/hpke"
 	"viakelso.com/kelso/pkg/tunnelwire"
 )
 
@@ -349,12 +348,12 @@ func TestCredentialActions(t *testing.T) {
 	h.prober.mu.Lock()
 	h.prober.m[newSecret] = account
 	h.prober.mu.Unlock()
-	sealed, err := hpke.Seal(h.sealPub, workspace, h.brokerID, h.con, "default", h.destination(), []byte(newSecret))
+	sealed, number, err := h.seal("default", newSecret)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if o := h.state.Apply(h.ctx, &brokerv1.ChangeProposal{ChangeId: "chg_1", Kind: state.KindCredential, ConnectionId: h.con,
-		Slot: "default", Sealed: sealed}); o != nil {
+		Slot: "default", Sealed: sealed, Number: number}); o != nil {
 		t.Fatalf("proposal refused: %v", o)
 	}
 	// A grant whose action names another change: change_required, nothing consumed.

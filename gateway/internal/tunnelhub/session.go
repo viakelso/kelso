@@ -2,6 +2,7 @@ package tunnelhub
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/x509"
 	"errors"
 	"regexp"
@@ -45,8 +46,9 @@ type session struct {
 	// tunnelwire.Window of the hub's MaxResponse, so a session's memory stays within what is in flight.
 	assembling uint64
 	changes    map[string]proposed
-	streams    streamTable              // streamed executions (stream.go)
-	uploads    map[string]*uploadCredit // the request-side credit of each upload in flight (upload.go)
+	numbers    map[string]chan *brokerv1.EntryNumber // who waits for a number, by request id
+	streams    streamTable                           // streamed executions (stream.go)
+	uploads    map[string]*uploadCredit              // the request-side credit of each upload in flight (upload.go)
 	// approverCreds are the credential ids the broker reported pinned in its last StateReport (26 Pinned
 	// approvers); nil until one arrives.
 	approverCreds [][]byte
@@ -79,7 +81,7 @@ func newSession(h *Hub, p peer, group string, hello *brokerv1.Hello) *session {
 	}
 	return &session{h: h, wsp: p.wsp, brk: p.brk, ca: p.ca, group: group, hello: hello, manifests: manifests,
 		send: make(chan *brokerv1.GatewayFrame, sendBuffer), done: make(chan struct{}),
-		execs: map[string]*pending{}, changes: map[string]proposed{}, records: newRecords()}
+		execs: map[string]*pending{}, changes: map[string]proposed{}, numbers: map[string]chan *brokerv1.EntryNumber{}, records: newRecords()}
 }
 
 func (s *session) key() sessionKey { return sessionKey{s.wsp, s.brk} }
@@ -252,6 +254,42 @@ func (s *session) propose(ctx context.Context, p *brokerv1.ChangeProposal) (core
 		return core.ChangeOutcome{}, kelso.New(problem.UnknownOutcome, "the broker disconnected before answering the change")
 	case <-ctx.Done(): // the broker has the change and may still make it
 		return core.ChangeOutcome{}, kelso.Wrap(problem.UnknownOutcome, ctx.Err(), "the broker's answer to the change was not awaited")
+	}
+}
+
+// entryNumber asks the broker for a number. Asking again is harmless, so a missing answer is no unknown outcome.
+func (s *session) entryNumber(ctx context.Context, con, slot string) (*brokerv1.EntryNumber, error) {
+	id, ch := rand.Text(), make(chan *brokerv1.EntryNumber, 1)
+	s.mu.Lock()
+	s.numbers[id] = ch
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.numbers, id)
+		s.mu.Unlock()
+	}()
+	ctx, cancel := context.WithTimeout(ctx, entryNumberTimeout)
+	defer cancel()
+	err := s.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_EntryNumberRequest{
+		EntryNumberRequest: &brokerv1.EntryNumberRequest{RequestId: id, ConnectionId: con, Slot: slot}}})
+	if err == nil {
+		select {
+		case n := <-ch:
+			return n, nil
+		case <-s.done:
+		case <-ctx.Done():
+		}
+	}
+	return nil, kelso.New(problem.BrokerUnavailable, "the broker didn't answer")
+}
+
+// onEntryNumber hands the broker's answer to whoever waits for it.
+func (s *session) onEntryNumber(n *brokerv1.EntryNumber) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ch := s.numbers[n.GetRequestId()]; ch != nil {
+		delete(s.numbers, n.GetRequestId())
+		ch <- n
 	}
 }
 

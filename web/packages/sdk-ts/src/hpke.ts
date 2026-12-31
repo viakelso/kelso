@@ -3,8 +3,8 @@
 // browser (22 Security requirements, 06 Putting a credential in); the gateway forwards the blob and can't open it.
 //
 // The sealed blob is enc ‖ ciphertext (32 bytes of encapsulated key, then AES-GCM output with its 16-byte tag), the
-// single-shot form of Go's crypto/hpke Seal/Open. info binds the blob to one workspace, broker, connection and slot
-// and to the connection's destination: "kelso-seal-v1" ‖ frame(ten) ‖ frame(brk) ‖ frame(con) ‖ frame(slot) ‖ frame(line)
+// single-shot form of Go's crypto/hpke Seal/Open. info binds the blob to one number of the broker, workspace, broker,
+// connection and slot and to the connection's destination: "kelso-entry-v1" ‖ frame(number) ‖ frame(ten) ‖ frame(brk) ‖ frame(con) ‖ frame(slot) ‖ frame(line)
 // for each destination line, frame(x) = uint32_be(len(x)) ‖ x.
 //
 // Built only on WebCrypto (X25519, HMAC-SHA-256, AES-GCM), with no third-party code, and checked against RFC 9180's
@@ -14,8 +14,10 @@
 export const kemID = 0x0020;
 export const kdfID = 0x0001;
 export const aeadID = 0x0002;
-/** The info domain-separation prefix (pkg/hpke.InfoTag). */
-export const infoTag = "kelso-seal-v1";
+/** The info domain-separation prefix (pkg/hpke.EntryTag). */
+export const infoTag = "kelso-entry-v1";
+/** The size of the broker's number (pkg/hpke.NumberSize). */
+export const numberSize = 16;
 /** suiteName is how the API names the suite (OpenAPI SealTarget.suite). */
 export const suiteName = "DHKEM(X25519,HKDF-SHA256)/HKDF-SHA256/AES-256-GCM";
 
@@ -41,9 +43,9 @@ function concat(...parts: Uint8Array<ArrayBuffer>[]): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-/** info returns the HPKE info for a sealed credential, byte-identical to pkg/hpke.Info. */
-export function info(ten: string, brk: string, con: string, slot: string, ...destination: readonly string[]): Uint8Array<ArrayBuffer> {
-  const parts: Uint8Array<ArrayBuffer>[] = [te.encode(infoTag)];
+/** info returns the HPKE info for a sealed credential, byte-identical to pkg/hpke.EntryInfo. */
+export function info(number: Uint8Array<ArrayBuffer>, ten: string, brk: string, con: string, slot: string, ...destination: readonly string[]): Uint8Array<ArrayBuffer> {
+  const parts: Uint8Array<ArrayBuffer>[] = [te.encode(infoTag), i2osp(number.length, 4), number];
   for (const s of [ten, brk, con, slot, ...destination]) {
     const b = te.encode(s);
     parts.push(i2osp(b.length, 4), b);
@@ -133,14 +135,16 @@ async function freshEphemeral(): Promise<Ephemeral> {
 export const maxPlaintext = 64 << 10;
 
 /**
- * sealCredential seals a credential the way pkg/hpke.Seal does: every binding value set, the plaintext at most
- * maxPlaintext bytes, info = info(ten, brk, con, slot, ...destination), no AAD. The broker opens it with pkg/hpke.Open,
- * under its own record's destination: pass the one the person saw when typing the credential (SealTarget.destination).
+ * sealCredential seals a credential the way pkg/hpke.SealEntry does: every binding value set, the plaintext at most
+ * maxPlaintext bytes, info = info(number, ten, brk, con, slot, ...destination), no AAD. The broker opens it with pkg/hpke.OpenEntry,
+ * under its own record's destination: pass the one the person saw when typing the credential (SealTarget.destination), and
+ * the number of a target fetched just before.
  */
-export async function sealCredential(pkR: Uint8Array<ArrayBuffer>, ten: string, brk: string, con: string, slot: string, destination: readonly string[], plaintext: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+export async function sealCredential(pkR: Uint8Array<ArrayBuffer>, number: Uint8Array<ArrayBuffer>, ten: string, brk: string, con: string, slot: string, destination: readonly string[], plaintext: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
   if (!ten || !brk || !con || !slot || !destination.length) throw new HPKEError("every binding value must be set");
+  if (number.length !== numberSize) throw new HPKEError("the seal target's number is malformed");
   if (plaintext.length > maxPlaintext) throw new HPKEError("the credential is larger than 64 KiB");
-  return seal(pkR, info(ten, brk, con, slot, ...destination), plaintext);
+  return seal(pkR, info(number, ten, brk, con, slot, ...destination), plaintext);
 }
 
 /** Bounds of an app credential (pkg/brokerlocal). */
@@ -168,10 +172,10 @@ export function appCredential(clientId: string, secret: Uint8Array<ArrayBuffer>)
 }
 
 /** sealAppCredential seals an OAuth app's client id and secret for the connection's "app" slot; it clears its copy. */
-export async function sealAppCredential(pkR: Uint8Array<ArrayBuffer>, ten: string, brk: string, con: string, destination: readonly string[], clientId: string, secret: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+export async function sealAppCredential(pkR: Uint8Array<ArrayBuffer>, number: Uint8Array<ArrayBuffer>, ten: string, brk: string, con: string, destination: readonly string[], clientId: string, secret: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
   const pt = appCredential(clientId, secret);
   try {
-    return await sealCredential(pkR, ten, brk, con, "app", destination, pt);
+    return await sealCredential(pkR, number, ten, brk, con, "app", destination, pt);
   } finally {
     pt.fill(0);
   }

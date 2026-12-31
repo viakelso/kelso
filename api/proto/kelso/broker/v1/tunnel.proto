@@ -584,8 +584,8 @@ message ChangeProposal {
   // proposal.
   bytes statement = 3;
   bytes evidence = 4;
-  // HPKE blob for credential.put/rotate (kind CREDENTIAL), sealed to the broker's sealing key with the info of
-  // pkg/hpke (ten, brk, con, slot). The broker opens it with this proposal's values and refuses a mismatch.
+  // HPKE blob for credential.put/rotate (kind CREDENTIAL), sealed to the broker's sealing key with pkg/hpke's
+  // EntryInfo (number, ten, brk, con, slot, destination). The broker opens it with this proposal's values and refuses a mismatch.
   bytes sealed = 5;
   enum Kind {
     KIND_UNSPECIFIED = 0;
@@ -614,7 +614,7 @@ message ChangeProposal {
   string connection_id = 7; // target; empty only for SETTINGS
   string slot = 8; // CREDENTIAL: "default", …; "app" seals an app-credential {client_id, secret} (broker-local.cddl)
   // CREDENTIAL: the broker's number (EntryNumber) that sealed is bound to; the broker refuses one that has ended
-  // (entry_ended). Empty: the blob is sealed without one.
+  // (entry_ended).
   bytes number = 9;
 }
 

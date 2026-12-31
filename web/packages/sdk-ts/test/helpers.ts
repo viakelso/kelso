@@ -15,7 +15,7 @@ export function testvector<T>(name: string): T {
 
 export interface HPKEVectors {
   suite_kem_kdf_aead: number[];
-  vectors: { name: string; recipient_sk: string; recipient_pk: string; ten: string; brk: string; con: string; slot: string; destination?: string[]; info: string; plaintext: string; blob: string }[];
+  vectors: { name: string; recipient_sk: string; recipient_pk: string; number: string; ten: string; brk: string; con: string; slot: string; destination?: string[]; info: string; plaintext: string; blob: string }[];
 }
 export interface SASVectors {
   vectors: { name: string; identity_pub: string; sealing_pub: string; gateway_identity_sha256: string; join_token_id: string; sealing_key_message: string; sealing_pub_sig: string; sas: string }[];
