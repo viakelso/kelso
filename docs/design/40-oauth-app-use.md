@@ -160,8 +160,8 @@ product in the host's list. A broker that doesn't announce that it knows the fie
 - **No request can name a consumer.** Token exchange keeps the consumer of the token it starts from, however deep.
 - **It is carried unchanged** through renewals, stored approvals, sources, subscriptions, queued events, kept items,
   file handles, call records and receipts. Today a source is shared by everybody with the same connection, kind,
-  arguments and person. Consumer and the generation of its entry join that key, so that one product's watch never
-  feeds another's.
+  arguments and person. The consumer joins that key, so that one product's watch never feeds another's. The generation
+  of its entry joins it with [step 4](#order-of-work), when the gateway learns of entries.
 
 ## The host's list
 
@@ -216,7 +216,8 @@ This is the rule on a hosted install. The order matters:
 2. **If it isn't,** the workspace's policy decides, as today. No verified app, entry, statement or new sign-in is
    needed. Only where a consumer has an entry does it keep to the entry's scopes, and one whose entry is *withdrawn*
    is refused. So a GitHub connection from before, a pasted GitHub token and a credential for the calendar alone go on
-   as they are.
+   as they are. A consumer that isn't known can be any of them, so it gets no more than every entry on the credential
+   gives.
 3. **If it is,** `authorized_for` must have an entry for the consumer that covers the use. The host's permission comes
    on top and never replaces it. If a credential was authorized for product A and the host allows products A and B, B
    is refused until the person consents to B.
@@ -279,7 +280,7 @@ the same statement and the same question as for a history, not a second one.
 
 **One pure function** decides. It takes the credential's app and `authorized_for`, whether the use is bound, the
 consumer, the use, the host's entries and the resolved mode, and answers *allowed* or a reason. It reads and stores
-nothing. Broker and gateway use the same code, at two kinds of place:
+nothing. *Built* as `pkg/appuse`; nothing asks it yet. Broker and gateway use the same code, at two kinds of place:
 
 | Before a request leaves | Before content is handed out |
 |---|---|
@@ -307,6 +308,9 @@ sent and before anybody is asked. New reasons:
 | `shared_app_outside_product` | the host hasn't permitted this use of the shared app | whoever runs kelso |
 | `app_of_another_product` | the app belongs to another product | whoever runs kelso, if that product asks for it; otherwise use another app |
 | `app_not_verified` | the app that made the credential isn't known | an owner, by the statement; or whoever may reconnect, by signing in |
+
+If both the table and the missing consent refuse, the reason is the table's, so that nobody signs in for something
+that is refused afterwards. For a history the reasons of [39](39-long-reads.md#possible-and-permitted) are added.
 
 The answer never names another product. `abilities` on a connection, and in the list of what a managing app can offer,
 say the same before anybody signs in.

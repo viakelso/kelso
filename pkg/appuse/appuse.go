@@ -1,0 +1,225 @@
+// Package appuse decides whether a credential may be used by somebody for something, given whose OAuth app made it and for
+// whom a person agreed to it (docs/design/40). Broker and gateway share it, so that they can't disagree. It reads and stores
+// nothing.
+package appuse
+
+import (
+	"slices"
+	"strings"
+
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+// Mode is whether an install serves other people's workspaces.
+type Mode string
+
+// Modes. Any other value counts as Hosted, so that a missing or misspelt one never loosens.
+const (
+	Standalone Mode = "standalone" // somebody runs it for themself
+	Hosted     Mode = "hosted"
+)
+
+// Reason says why a use isn't permitted. API answers carry it, so the names are a contract.
+type Reason string
+
+// Reasons.
+const (
+	Permitted Reason = ""
+
+	NotAuthorizedForConsumer Reason = "not_authorized_for_consumer" // the person didn't agree to this consumer or use
+	SharedAppOutsideProduct  Reason = "shared_app_outside_product"  // the host hasn't permitted this use of the shared app
+	AppOfAnotherProduct      Reason = "app_of_another_product"
+	AppNotVerified           Reason = "app_not_verified"   // nobody knows the app, and no owner stated that it is their own
+	OwnAppNotStated          Reason = "own_app_not_stated" // a history needs the owner's statement (39)
+	AppNotAuthorized         Reason = "app_not_authorized" // the host hasn't turned histories on for the app (39)
+)
+
+// Kinds of a Consumer.
+const (
+	Kelso     = "kelso"     // kelso itself, for a person at its pages
+	Programs  = "programs"  // a person's programs and agents
+	Workspace = "workspace" // both of these: only in an Entry or a Permission, never who asks
+	Product   = "product"
+)
+
+// Consumer is who uses a connection. The zero value isn't known. A product without an ID is one that the host's list doesn't
+// name.
+type Consumer struct{ Kind, ID string }
+
+// includes reports whether what holds for c holds for who.
+func (c Consumer) includes(who Consumer) bool {
+	return c == who && c != Consumer{} && c != Consumer{Kind: Product} ||
+		c.Kind == Workspace && (who.Kind == Kelso || who.Kind == Programs)
+}
+
+// App is an OAuth app at a service, as the broker verified it.
+type App struct {
+	Service string
+	Client  string // its client id
+	ID      string // the service's own id of it
+}
+
+// is reports whether both are the same app. One known name in common is enough: a token can show either.
+func (a App) is(b App) bool {
+	return a.Service == b.Service && (a.Client != "" && a.Client == b.Client || a.ID != "" && a.ID == b.ID)
+}
+
+// Entry is one consent of a credential.
+type Entry struct {
+	Consumer  Consumer // a workspace or a product
+	Scopes    []string // nil when not known, as in Credential
+	Withdrawn bool
+}
+
+// Credential is what the broker recorded of one.
+type Credential struct {
+	App     App      // without Client and ID it isn't known
+	Scopes  []string // nil when not known, empty when it has none
+	Entries []Entry
+	Pasted  bool // somebody entered it: no sign-in made it
+	Stated  bool // an owner stated for it that the app is their own
+}
+
+// Use is what is to be done.
+type Use struct {
+	Bound     bool // the service ties it to the app
+	History   bool // a long read
+	Sending   bool // the route can only send mail
+	Uncleared bool // it isn't certain that the service permits it to a person's own programs through a shared app
+	// Scopes are the operation's alternatives (manifest.Op.Scopes). None are known of a raw request or an MCP tool.
+	Scopes []string
+}
+
+// HostApp is an app of the host's list.
+type HostApp struct {
+	App
+	Product string // whose it is; "" for a shared one
+}
+
+// Permission is what the host permits for one of its apps beyond the defaults.
+type Permission struct {
+	App      App
+	Consumer Consumer
+	History  bool // for histories, and for them alone
+	Asked    bool // the product whose app it is asked for it
+}
+
+// Host is what the host's list says.
+type Host struct {
+	Apps         []HostApp // an app stands in it once
+	Permissions  []Permission
+	SendingFree  bool // for products, sending alone isn't bound
+	NoStatements bool // an owner can't state that an unknown app is their own
+}
+
+// Decide says whether who may use c for use. The workspace's policy is another question, and is asked first.
+func Decide(c Credential, who Consumer, use Use, host Host, mode Mode) Reason {
+	history := use.Bound && use.History
+	if mode == Standalone && !history {
+		return Permitted
+	}
+	bound := use.Bound && (use.History || !use.Sending || !host.SendingFree || who.Kind != Product)
+	if bound {
+		// This comes before the entries, so that nobody is sent to sign in for something that is refused afterwards.
+		if r := c.appPermits(who, use, host, mode); r != Permitted {
+			return r
+		}
+	}
+	if mode == Standalone {
+		return Permitted
+	}
+	return c.entriesPermit(who, use, bound, host)
+}
+
+// appPermits says what whose app it is means for a bound use.
+func (c Credential) appPermits(who Consumer, use Use, host Host, mode Mode) Reason {
+	permitted := func(history, asked bool) bool {
+		return slices.ContainsFunc(host.Permissions, func(p Permission) bool {
+			return p.App.is(c.App) && p.Consumer.includes(who) && p.History == history && (p.Asked || !asked)
+		})
+	}
+	app, listed := host.app(c.App)
+	switch {
+	case !listed && !c.App.known():
+		if !c.Stated || host.NoStatements {
+			return AppNotVerified
+		}
+		return Permitted
+	case !listed:
+		if use.History && !c.Stated {
+			return OwnAppNotStated
+		}
+		return Permitted
+	case app.Product == "":
+		open := who.Kind == Kelso || who.Kind == Programs && !use.Uncleared
+		if mode != Standalone && !open && !permitted(false, false) {
+			return SharedAppOutsideProduct
+		}
+	case who != Consumer{Kind: Product, ID: app.Product}:
+		if use.History || !permitted(false, true) {
+			return AppOfAnotherProduct
+		}
+		return Permitted
+	}
+	if use.History && !permitted(true, false) {
+		return AppNotAuthorized
+	}
+	return Permitted
+}
+
+// entriesPermit says whether a person agreed. A use that isn't bound needs no entry, but keeps to one that is there.
+func (c Credential) entriesPermit(who Consumer, use Use, bound bool, host Host) Reason {
+	if who == (Consumer{}) {
+		// It can be any of them, so it gets no more than each has.
+		if bound || slices.ContainsFunc(c.Entries, func(e Entry) bool { return !c.covers(e, use) }) {
+			return NotAuthorizedForConsumer
+		}
+		return Permitted
+	}
+	entry := func(of Consumer) *Entry {
+		if i := slices.IndexFunc(c.Entries, func(e Entry) bool { return e.Consumer.includes(of) }); i >= 0 {
+			return &c.Entries[i]
+		}
+		return nil
+	}
+	e := entry(who)
+	if e == nil && !bound {
+		return Permitted
+	}
+	if _, listed := host.app(c.App); e == nil && !listed {
+		// The workspace answers for its own app: its entry holds for whomever it lets use the connection, and a token that
+		// it entered, or stated to be of its own app, is such an entry.
+		if e = entry(Consumer{Kind: Kelso}); e == nil && (c.Pasted || !c.App.known()) {
+			return Permitted
+		}
+	}
+	if e == nil || !c.covers(*e, use) {
+		return NotAuthorizedForConsumer
+	}
+	return Permitted
+}
+
+// covers reports whether use stays within e. If the credential holds more than e, only an operation that says what it needs
+// can be told.
+func (c Credential) covers(e Entry, use Use) bool {
+	if e.Withdrawn {
+		return false
+	}
+	if c.Scopes == nil && e.Scopes == nil {
+		return true
+	}
+	holds := func(alternatives ...string) bool {
+		return e.Scopes != nil && len(alternatives) > 0 && manifest.Op{Scopes: alternatives}.HeldBy(e.Scopes)
+	}
+	return c.Scopes != nil && holds(strings.ReplaceAll(strings.Join(c.Scopes, " "), ",", " ")) || holds(use.Scopes...)
+}
+
+func (a App) known() bool { return a.Client != "" || a.ID != "" }
+
+func (h Host) app(a App) (HostApp, bool) {
+	i := slices.IndexFunc(h.Apps, func(x HostApp) bool { return x.is(a) })
+	if i < 0 {
+		return HostApp{}, false
+	}
+	return h.Apps[i], true
+}
