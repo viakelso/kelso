@@ -70,6 +70,13 @@ SELECT * FROM brokers WHERE workspace_id = @workspace_id AND group_id = @group_i
 UPDATE brokers SET status = 'active', approved_by = @approved_by::text, approved_at = @now::timestamptz
 WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending';
 
+-- name: BrokerRejoin :many
+-- An active broker joined again with a new token: its short authentication string depends on the token and on the gateway's
+-- identity. It stays in its group (zero rows: it isn't active any more).
+UPDATE brokers SET join_token_id = @join_token_id, join_gid = @join_gid, sas = @sas
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'active'
+RETURNING *;
+
 -- name: BrokerRevoke :exec
 UPDATE brokers SET status = 'revoked' WHERE workspace_id = @workspace_id AND id = @id;
 

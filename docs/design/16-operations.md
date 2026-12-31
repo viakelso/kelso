@@ -496,6 +496,23 @@ limits are fixed; together they stay below the smallest default connection pool 
   ([03](03-deployment-and-topology.md)), or behind one NAT, all clients are one network, and one machine is enough for
   such a flood.
 
+### After a long pause
+
+Kelso may be switched off for as long as you like, the whole installation or a broker on another host alone. What
+expires meanwhile, and what brings it back:
+
+| What | Lives for | Afterwards |
+|---|---|---|
+| A broker's certificate | 24 hours | [renews itself](06-broker-protocol-and-grants.md#registration) when the broker is back |
+| The grant key, with which the gateway signs what a broker may do | 30 days, then 7 more beside its successor | if gateway and broker were off together: changes at the start, and the broker follows by itself. A broker that was away **alone** for more than 37 days can miss a change; it then connects but refuses every call (`unknown_kid`). Run a new join command from the admin on its host with `--rejoin` added: it keeps its connections and credentials. Don't revoke it |
+| The gateway's identity binding | 7 days | signed again before the gateway serves |
+| The gateway's own TLS certificate | your certificate's life; 397 days for one the installer made | nothing renews it while kelso is off. Renew yours, or run the installer again ([deploy/README.md](../../deploy/README.md)). A broker that joined with `--binding-only` connects also with an expired one, browsers don't |
+| The workspace's broker CA | 10 years | every broker joins again; no command replaces the CA yet |
+| Accesses to kelso: sign-ins in the browser and the CLI, connected apps, agents' own logins | hours to [30 days without use](../adr/0066-every-access-has-a-life-of-its-own.md), if nothing else was chosen | sign in or connect again; passkeys don't expire |
+| Open approvals, proposed change sets, invitations and join tokens | minutes to 7 days | make them again |
+| Watches | a day without their broker | the gateway sets them up again when the broker is back |
+| A sign-in at a service | as the service says; some end one that isn't used for months | the connection asks for a new sign-in |
+
 ### Fair parts of several workspaces
 
 Workspaces on one gateway share its database connections, its broker sessions, and the memory for responses and files. A

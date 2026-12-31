@@ -281,6 +281,14 @@ This will be the first public release. **There is no upgrade path from an instal
   choice for a broker on another host. Connections that exist stay as they are.
 - A connection added in the admin, except a read-only one, now asks its broker for raw requests and the service's own
   tools too. It gets them only where the broker's host has allowed that for new connections.
+- A broker comes back by itself after it was switched off for more than a day, alone or with the whole installation, with
+  its connections and credentials. Before, its certificate had expired and nothing brought it back: neither a restart nor
+  a new join token, and revoking it lost its credentials. If you have such a broker, don't revoke it: update the gateway and
+  the broker and start both. `kelso-broker join --rejoin` with a new join token works for an active broker again too.
+- Because of that, a copy of a broker's folder, on a lost disk or in an old backup, can connect until you revoke the
+  broker. Before, it was no use to anybody after a day. The audit log shows a renewal after expiry as
+  `broker.renewed_after_expiry`. What else expires during a long pause is in
+  [16 Operations](docs/design/16-operations.md#after-a-long-pause).
 - Install with Docker Compose or as binaries with systemd; limits, retention, request and response sizes are settings.
 - A Postgres on another host must present a verified certificate (`sslmode=verify-full`), unless
   `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS=true` says the network is private.

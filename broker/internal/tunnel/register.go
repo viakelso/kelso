@@ -47,7 +47,7 @@ func idChars(s string) bool {
 	return true
 }
 
-// RevokedMessage is the gateway's Register refusal for a broker identity an admin revoked.
+// RevokedMessage is the gateway's Register and RenewCertificate refusal for a broker identity an admin revoked.
 const RevokedMessage = "broker revoked"
 
 // Refused reports whether the gateway answered Register with a refusal (the join token or the identity), rather
@@ -63,7 +63,7 @@ func Denied(err error) bool {
 	return connect.CodeOf(err) == connect.CodePermissionDenied && !Revoked(err)
 }
 
-// Revoked reports whether the gateway refused Register because an admin revoked this broker identity.
+// Revoked reports whether the gateway refused Register or RenewCertificate because an admin revoked this broker identity.
 func Revoked(err error) bool {
 	var ce *connect.Error
 	return errors.As(err, &ce) && ce.Code() == connect.CodePermissionDenied && ce.Message() == RevokedMessage

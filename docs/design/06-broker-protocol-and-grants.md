@@ -235,7 +235,19 @@ sequenceDiagram
   key of its own.
 - **Identity:** `brk_<base32(SHA-256(identity pub))[:26]>`, derived from the key, so it can't be reassigned.
 - **Certificates:** X.509, Ed25519, 24 h, renewed over the tunnel from 12 h before expiry. The private key never
-  leaves the broker. If renewal fails, the broker keeps trying, and after expiry it must re-join.
+  leaves the broker. If renewal fails, the broker keeps trying, also after expiry.
+- **An expired certificate renews itself and does nothing else.** A broker may be off for a weekend or for half a year. When
+  it starts or reconnects, it asks `RenewCertificate` for a new certificate with the old one, and nobody has to do
+  anything. The gateway takes the old one there however long ago it expired, if the workspace's present broker CA signed
+  it, the broker proves that it has the key, and its record is active. The TLS handshake lets such a certificate through,
+  because the procedure isn't known yet; every other procedure refuses it. The audit log has each such renewal as
+  `broker.renewed_after_expiry`, with when the certificate had expired. So the end of a certificate doesn't end a broker:
+  [revoking it](04-threat-model.md#tb2--tb3-gateway-to-broker) does. A revoked broker is told so, and what to do.
+- **An active broker joins again with a new token** if it has the same identity key and sealing key, in the same workspace.
+  That covers a join whose last answer was lost, and `kelso-broker join --rejoin`, which pins the gateway's identity
+  and keys anew. The broker keeps its id, its approval, its group, whatever group the token is for, and everything it
+  stores. Its short authentication string changes with the token, so a CLI that pinned the old one asks for it again.
+  The audit log has it as `broker.rejoined`.
 
 ### Attestation
 
