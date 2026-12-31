@@ -227,7 +227,7 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
   and mean the same four permissions; tests pin both (`policy.TestDefaultShortcutIsBalanced`, the admin's
   `lib/presets.test.ts`).
 - `full-access` reaches what every category's `allow` reaches: explicit ops, unmatched raw requests and tier-2 tools
-  still need their own choice, and it leaves the protection against steering as it is.
+  still need their own choice (proposed: except [opening a browser](38-browser-sessions.md#switches)), and it leaves the protection against steering as it is.
 - A shortcut may be applied to the workspace or to one service. Applying a looser one is a loosening (a touch whose
   dialog lists what changes, category by category).
 - `full-access` shows its explanation before the touch: "Agents can do anything your connected accounts can,

@@ -40,8 +40,8 @@ So kelso prefers a connector wherever one exists, and a browser is for the rest.
 
 ### Defaults that follow
 
-- **Opening asks,** each time ([Opening](#opening)).
-- **A profile reaches no host until somebody lists some.**
+- **Opening asks,** each time, unless the owner [switched that off](#switches) ([Opening](#opening)).
+- **A profile reaches no host until somebody lists some** or allows every public site.
 - **Opening a profile raises the agent's work session to taint `base`,** because it will read pages kelso never sees.
   With the [protection against steering](30-agent-permissions.md#protection-against-steering) on, later writes through
   connectors then ask. That setting is off by default, and this design doesn't change it.
@@ -112,9 +112,10 @@ profile writes "ask" for this action on this profile. It writes nothing where hi
 workspace or for this profile, or where something is written about this action already: opening then stays denied until
 somebody changes that on purpose.
 
-**Without asking** only if somebody allows it on purpose, for one agent on one profile. It is written with
-the general rules, not with a new kind: this action is allowed on this profile, and a rule asks for every agent but the
-one. The page for it writes both together, and a test has to show that every other agent still asks.
+**Without asking** only if somebody allows it on purpose: for every agent, with the [switch](#switches) of the profile or
+with "Full access", or for one agent on one profile. The last is written with the general rules, not with a new kind: this
+action is allowed on this profile, and a rule asks for every agent but the one. The page for it writes both together, and a
+test has to show that every other agent still asks.
 
 Reading the state of a session, fetching a token for it and closing it are plain requests of the one that opened it.
 "The one" is its token family and work session, not only its agent: two tokens of one agent can have different limits.
@@ -143,7 +144,7 @@ stateDiagram-v2
 3. **Active** starts, and the agent's time starts, when the agent connects. If its connection drops it may connect
    again until the time is up. A second connection closes the first.
 4. The session **ends** when the agent closes it, its time or the longest session (4 hours) is over, nobody has used it
-   for 10 minutes, a person ends it, or access ends.
+   for 10 minutes, a person ends it, or access ends. Both limits can be [changed or switched off](#switches).
 
 Every end is the same: the browser is stopped, whatever the reason. The next session starts a new one.
 
@@ -572,6 +573,45 @@ without being asked, and confirm it. One that can't needs a decision of its own.
 | Chromium's own sandbox is required | configuration on the browser host | no |
 
 Everything else is a constant. An agent that names no length gets 30 minutes.
+
+### Switches
+
+> **Proposed, not built.** Today opening asks for every agent without a rule of its own, and the 4 hours, the 10 minutes and
+> the list of sites are fixed.
+
+A limit that protects only the owner from themselves can be switched off. These four do:
+
+| Limit | Default | The owner can choose | What is lost |
+|---|---|---|---|
+| Opening asks | as the workspace: under "Full access" it doesn't ask, otherwise it does | ask, don't ask, never | an agent can do everything the signed-in accounts can, and nobody looks first |
+| Longest session | 4 hours | another time, or none | a forgotten session runs on, and others wait for the profile longer |
+| Time without use | 10 minutes | another time, or none | the same |
+| Sites | only those listed | every public site | a page can send what it sees to any site |
+
+- **Who and where:** on the profile's page, under its permissions, or with `kelso browser` on the command line. For a
+  personal profile only its owner, for a shared one the workspace's owners and admins. Loosening needs a touch, tightening
+  doesn't ([30](30-agent-permissions.md#rules)). An agent can prepare such a change and never make it.
+- **"Full access" includes browsers.** Whoever chose it said that agents may do anything the connected accounts can, and a
+  browser is that. So its explanation names browsers. It is the one shortcut that reaches this action; a permission set to
+  "Allowed" by hand still doesn't. The profile's own choice comes first, and so does a rule that says "ask" or "deny". Who
+  has "Full access" already when this is built is told once and keeps being asked until they confirm it.
+- **"None" is still not without an end:** the agent can close the session, a person can end it, and access that ends still
+  ends it within two minutes.
+- **When it counts:** a shorter time at the next renewal, at most 30 seconds later. A site that is taken away ends a running
+  browser, because it can't take another list. A new site counts for the next session.
+- **The gateway keeps and enforces the first three.** The host has no limit of its own for them: it only says how long nobody
+  has used the browser. The sites go to the host with the wanted state, and "every public site" is one more entry there, for
+  ports 80 and 443.
+
+**These have no switch,** because they protect others or the system:
+
+| Limit | Protects |
+|---|---|
+| Two-minute lease, one in control at a time, a second viewer never types | whoever has the profile next, and that an end is an end |
+| Private and metadata addresses | the network around the host. Only the host's operator can allow a private one, by name |
+| At most 20 sessions wait for a profile, 5 for each person, an hour at most; 10 minutes until the agent connects | the others who wait |
+| Sessions at once, memory, processes, size of the transfer folder | the machine. Its operator sets the first two |
+| Opening counts as reading foreign text (taint `base`) | other connections. It does something only with the protection against steering on, which has its own switch |
 
 ## Threats
 

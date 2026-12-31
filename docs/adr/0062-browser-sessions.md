@@ -20,7 +20,8 @@ are none, only clicks and scripts.
 ## Decision
 
 1. **kelso decides who may open a profile, not what happens in it,** and says so wherever a profile is made, allowed or
-   approved. Opening asks, unless somebody allows it on purpose for one agent on one profile.
+   approved. Opening asks, unless somebody allows it on purpose: for one agent on one profile, for a
+   whole profile, or with "Full access".
 2. **A browser host is a component of its own,** `kelso-browserd`: not the broker, not the gateway. It dials out to the
    gateway, and agents and people connect to it directly. The gateway sees no page, command, file or picture.
 3. **A profile is a connection** that names a browser host instead of a broker group. It has no operations in the
