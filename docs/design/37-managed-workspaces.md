@@ -992,7 +992,8 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
 - **Every sign-in is numbered at the gateway before anybody can use it.** Before the broker is sent a credential for a slot, or
   begins a sign-in there, the gateway keeps the place for that slot's order; without one nothing is sent. The number that the
   broker gives is stored before anybody gets the sign-in's address or hears that it is done. In a workspace that is being deleted no
-  sign-in begins.
+  sign-in begins, nor in a connection that has ended: whoever ends it orders its credentials destroyed in the same step, and a sign-in
+  after that would leave one that nobody orders.
 - **An order names the next number, not the highest one that is known.** So it covers a sign-in that began meanwhile and whose
   number hasn't arrived yet: whoever began that one is told to begin another, also when a further one began since.
 - **What a store reports is no order.** Before it is used it says up to where each slot is retired, and for a slot in use that is
@@ -1030,6 +1031,12 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   its credentials are destroyed, counted from `credentials_destroyed_at`. It is absent when the operator states
   nothing, and 0 when none is kept. Until when a backup may still hold a deleted workspace's rows is another fact,
   `backups_until`.
+- **A deleted workspace's store goes as a whole.** That is ordered once nothing begins in the workspace any more, its drafts are done
+  with, and no browser run is open. The time that is then given as `credentials_destroyed_at` means one thing: the keys in the
+  pool's present store are gone. The pool has said so at its present connection. After another one it isn't known until the pool has
+  said it again. If the pool's operator keeps backups that hold keys, those have to age out, and only the operator can say for how
+  long they are kept. The order's entry in the audit log says how many connections were ended at their service, and how many were not
+  or aren't known to be: none is yet, as the next point says.
 - **At the service.** kelso doesn't revoke the token there until [40](40-oauth-app-use.md#revoking-at-the-service) is
   built, and says so in the answer (`provider_revocation: not_attempted`). Then the answer says `ending`, `ended` or
   `could_not_be_ended`. While it is `ending`, for up to 7 days, no call can use the credential, but it isn't destroyed
@@ -1271,9 +1278,19 @@ binding yet, and names every store that is removed.
 - Without the permit of the present epoch the gateway admits no tunnel, sign-in or new order for the store, and counts no
   confirmation. A crash at any step means a new connection and step 1 again.
 - A tunnel that already runs may go on while the pool's connection is away. That is safe because a restore of the
-  gateway stops all of them. No tunnel connects again on its own: the pool allows it only while its connection is up.
+  gateway stops all of them. No tunnel connects again on its own: the pool allows it only while its connection is up. But it ends when
+  another process of the pool connects, which names another `run`: the older one may be a copy that wasn't stopped. An order to destroy
+  goes over a tunnel only if its permit came from the process that is connected now.
 - A store that is removed stays removed. The pool's word for it wins over any older order, and the gateway takes it over
   also when it has forgotten that it ordered it. If a backup brings the store back, the order to remove it comes again.
+- **The pool says that a store is gone only of one that it removed:** the workspace's present one, or one from before it, whose keys it
+  then destroys again if a backup brought them back. For any other it has an answer of its own: it doesn't have that store. That
+  proves nothing, because the store may be in a newer copy of the pool's files, so the removal stays open, and the
+  gateway asks again at each connection. If a folder without an enrolment lies there, the pool doesn't say so either: its host first
+  takes the store in (`pool store adopt`).
+- **What no pool can confirm, the operator settles,** for one store alone: `kelso-gateway admin broker-pools stores` lists what
+  waits, and `settle` takes a store for gone that its pool doesn't have, or whose pool is revoked. That is in the workspace's audit
+  log with the reason. If a pool names the store later, the order to remove it comes again.
 - **A workspace gets another store only once the old one is gone.** Its admin may revoke the store like any broker, and the
   operator may revoke the pool. Each is final for that store. A store's file can also be lost. The gateway doesn't know that: the store
   has to be revoked first. When a store is asked for again:

@@ -2,6 +2,7 @@ package tunnelhub_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -89,7 +90,23 @@ func (p *poolWorld) inUse(managed bool) (pool *fakeBroker, c *poolClient, worksp
 	ref := c.offer(s.poolKeys(p.t), enrolment, ws, app)
 	c.binding()
 	c.catchUp(ref)
+	p.connection(core.WorkspaceID(ws), s.id, conA)
+	p.connection(core.WorkspaceID(ws), s.id, conB)
 	return pool, c, core.WorkspaceID(ws), s.id
+}
+
+func (p *poolWorld) connection(wsp core.WorkspaceID, brk core.BrokerID, id string) {
+	p.t.Helper()
+	p.qIn(wsp, func(q *store.Queries) error {
+		b, err := q.BrokerGet(p.ctx, string(wsp), string(brk))
+		if err != nil || len(b) != 1 {
+			return fmt.Errorf("%d brokers %w", len(b), err)
+		}
+		_, err = q.ConnectionInsert(p.ctx, store.ConnectionInsertParams{WorkspaceID: string(wsp), ID: id, Label: id[:8], Connector: "github",
+			BrokerGroupID: &b[0].GroupID, BrokerID: &b[0].ID,
+			ConnectorMajor: 1, Scope: "shared", Config: json.RawMessage(`{}`), Status: "active", Health: "ok", Origin: "tunnel", Now: time.Now()})
+		return err
+	})
 }
 
 func (p *poolWorld) order(wsp core.WorkspaceID, connection string) {
@@ -588,6 +605,61 @@ func TestOnlyAManagedStoreTakesOrders(t *testing.T) {
 	}
 }
 
+// Whoever ends a connection orders its credentials destroyed. A sign-in that began after that would leave one that nobody orders.
+func TestAnEndedConnectionBeginsNoSignIn(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	_, _, wsp, brk := p.inUse(true)
+	begin := func(con string) error {
+		_, err := p.hub.SignInBegins(p.ctx, wsp, brk, con, "default")
+		return err
+	}
+	end := func(con, how string) {
+		t.Helper()
+		if err := storetest.TryAdmin(t, p.db, fmt.Sprintf(`UPDATE connections SET %s WHERE workspace_id = '%s' AND id = '%s'`, how, wsp, con)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	end(conA, "status = 'disabled'") // a sign-in is how it comes back
+	if err := begin(conA); err != nil {
+		t.Errorf("a disabled connection: %v", err)
+	}
+	end(conA, "status = 'removed'")
+	end(conB, "status = 'disabled', end_stop = 1")
+	for con, what := range map[string]string{conA: "a removed connection", conB: "one whose owner left", conA[:29] + "b": "one that never was"} {
+		if err := begin(con); kelso.CodeOf(err) != problem.Conflict {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+}
+
+// The sign-in looks after the order is written, and not at a connection that is just about to end.
+func TestASignInWaitsForTheEndOfItsConnection(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	_, _, wsp, brk := p.inUse(true)
+	began := make(chan error, 1)
+	if err := p.hubTx(wsp, func(ctx context.Context, q *store.Queries) error {
+		if err := p.hub.OrderDestroyed(ctx, q, wsp, conA, []string{"default"}); err != nil {
+			return err
+		}
+		go func() {
+			_, err := p.hub.SignInBegins(p.ctx, wsp, brk, conA, "default")
+			began <- err
+		}()
+		select {
+		case err := <-began:
+			return fmt.Errorf("the sign-in doesn't wait for the order: %w", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+		_, err := q.ConnectionEnd(ctx, time.Now(), string(wsp), conA)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-began; kelso.CodeOf(err) != problem.Conflict {
+		t.Errorf("a sign-in that began while its connection ended: %v", err)
+	}
+}
+
 // In a workspace that is being deleted no sign-in begins, whether its slot had one before or not. An order is still kept.
 func TestAClosedWorkspaceBeginsNoSignIn(t *testing.T) {
 	p := newPoolWorld(t, quick)
@@ -658,7 +730,7 @@ func TestARevokedStoreIsRemovedFirst(t *testing.T) {
 	if err := p.hub.WantStore(p.ctx, wsp, pool.id); kelso.CodeOf(err) != problem.Conflict {
 		t.Fatalf("a revoked store: %v", err)
 	}
-	if err := p.hub.RemoveStore(p.ctx, wsp); err != nil {
+	if err := p.hub.EndStore(p.ctx, wsp); err != nil {
 		t.Fatal(err)
 	}
 	f := c.next()
@@ -674,6 +746,144 @@ func TestARevokedStoreIsRemovedFirst(t *testing.T) {
 	if f := c.next(); f.GetEnrol().GetAfter() != enrolment {
 		t.Errorf("%v, want the wish for the store after %s", f, enrolment)
 	}
+}
+
+// ends reads StoreEnded until it answers want.
+func (p *poolWorld) ends(wsp core.WorkspaceID, want bool) *time.Time {
+	p.t.Helper()
+	for limit := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		at, err := p.hub.StoreEnded(p.ctx, wsp)
+		if err != nil {
+			p.t.Fatal(err)
+		}
+		if (at != nil) == want {
+			return at
+		}
+		if time.Now().After(limit) {
+			p.t.Fatalf("the store ended at %v, want an end: %t", at, want)
+		}
+	}
+}
+
+func (c *poolClient) removed(ref *brokerv1.StoreRef) {
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Removed{Removed: &brokerv1.StoreRemoved{Store: ref}}})
+}
+
+func (c *poolClient) told(ref *brokerv1.StoreRef) {
+	c.t.Helper()
+	if f := c.next(); f.GetRemove().GetStore().GetEnrolmentId() != ref.GetEnrolmentId() {
+		c.t.Fatalf("%v, want the order to remove the store", f)
+	}
+}
+
+// The end of a deleted workspace's store. That the keys are gone holds only while the pool that said so is still connected as it was.
+func TestTheEndOfAStore(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	if err := p.hub.EndStore(p.ctx, p.wsp); !errors.Is(err, brokerpools.ErrUnknown) {
+		t.Errorf("a workspace without a store: %v", err)
+	}
+	if _, err := p.hub.StoreEnded(p.ctx, p.wsp); !errors.Is(err, brokerpools.ErrUnknown) {
+		t.Errorf("a workspace without a store: %v", err)
+	}
+	pool, c, wsp, brk := p.inUse(true)
+	ref := refOf(wsp, brk)
+	if err := p.idn.BeginRemoval(p.ctx, wsp, 1, 0, 0, "test", store.HomeEntry{}); err != nil {
+		t.Fatal(err)
+	}
+	end := func() {
+		t.Helper()
+		if err := p.hub.EndStore(p.ctx, wsp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.ends(wsp, false)
+	end()
+	c.told(ref)
+	end() // it is repeated, and is one order
+	p.ends(wsp, false)
+	if f := storetest.OutboxFields(t, p.db, brokerpools.EventRemoval); len(f) != 1 || f[0]["not_ended_at_service"] != 2.0 || f[0]["ended_at_service"] != 0.0 {
+		t.Errorf("%v, want one entry that says that two connections aren't ended at their service", f)
+	}
+	c.removed(ref)
+	first := p.ends(wsp, true)
+	c.removed(ref)
+	if again := p.ends(wsp, true); !again.Equal(*first) {
+		t.Errorf("gone at %s, and said again at %s", first, again)
+	}
+
+	c = p.connectPool(pool)
+	p.ends(wsp, false)
+	c.removed(ref) // a pool names what it removed at each connection
+	p.ends(wsp, true)
+
+	c = p.connectPool(pool) // this one says nothing of it
+	end()
+	c.told(ref)
+	c.removed(ref)
+	p.ends(wsp, true)
+
+	// A backup of the pool brings the store back.
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Standing{Standing: &brokerv1.StoreStanding{Store: ref, Parts: 1}}})
+	c.told(ref)
+	p.ends(wsp, false)
+	c.removed(ref)
+	p.ends(wsp, true)
+}
+
+// A pool that doesn't have the store can't say that it is gone. Only the operator may, for this store alone.
+func TestTheOperatorSettlesAStore(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	pool, c, wsp, brk := p.inUse(true)
+	settle := func() error { return p.pools().Settle(p.ctx, wsp, time.Now()) }
+	if err := settle(); kelso.CodeOf(err) != problem.NotFound {
+		t.Errorf("a store in use: %v", err)
+	}
+	if err := p.hub.EndStore(p.ctx, wsp); err != nil {
+		t.Fatal(err)
+	}
+	ref := refOf(wsp, brk)
+	c.told(ref)
+	if err := settle(); kelso.CodeOf(err) != problem.InvalidInput {
+		t.Errorf("a store that its pool hasn't answered for: %v", err)
+	}
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Refusal{Refusal: &brokerv1.StoreRefusal{Store: ref, Code: brokerv1.StoreRefusal_CODE_NOT_HERE}}})
+	for limit := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if w, err := p.pools().Waiting(p.ctx); err != nil || len(w) != 1 {
+			t.Fatalf("%+v %v, want the one store", w, err)
+		} else if w[0].PoolStore.MissingAt != nil {
+			break
+		}
+		if time.Now().After(limit) {
+			t.Fatal("the operator can't see that the pool doesn't have the store")
+		}
+	}
+	p.ends(wsp, false)
+	if err := settle(); err != nil {
+		t.Fatal(err)
+	}
+	p.ends(wsp, true)
+	if w, err := p.pools().Waiting(p.ctx); err != nil || len(w) != 0 {
+		t.Errorf("%+v %v still wait", w, err)
+	}
+	c = p.connectPool(pool)
+	p.ends(wsp, true) // no word of the pool made it so
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Standing{Standing: &brokerv1.StoreStanding{Store: ref, Parts: 1}}})
+	c.told(ref)
+	p.ends(wsp, false) // the operator was wrong
+}
+
+// Of a revoked pool nobody hears any more.
+func TestTheOperatorSettlesAStoreOfARevokedPool(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	pool, _, wsp, _ := p.inUse(true)
+	if err := errors.Join(p.pools().Revoke(p.ctx, pool.id, time.Now()), p.hub.EndStore(p.ctx, wsp)); err != nil {
+		t.Fatal(err)
+	}
+	p.ends(wsp, false)
+	if err := p.pools().Settle(p.ctx, wsp, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	p.ends(wsp, true)
 }
 
 // A closed workspace gets no other store either.

@@ -82,7 +82,31 @@ WHERE workspace_id = @workspace_id AND state = 'wanted';
 -- name: PoolStoreState :exec
 UPDATE pool_stores SET state = @state, changed_at = @now::timestamptz WHERE workspace_id = @workspace_id AND state <> @state;
 
+-- name: PoolStoreGone :exec
+-- The pool said it at this epoch. Said again there, it keeps its time.
+UPDATE pool_stores SET state = 'removed', missing_at = NULL, gone_epoch = @epoch::bigint,
+                       gone_at = CASE WHEN gone_epoch = @epoch::bigint THEN gone_at ELSE @now::timestamptz END,
+                       changed_at = CASE WHEN state = 'removed' THEN changed_at ELSE @now::timestamptz END
+WHERE workspace_id = @workspace_id;
+
+-- name: PoolStoreMissing :exec
+UPDATE pool_stores SET missing_at = coalesce(missing_at, @now::timestamptz) WHERE workspace_id = @workspace_id AND state = 'removing';
+
+-- name: PoolStoreRemoveAgain :exec
+-- A removed store that is there again, or that the pool hasn't called gone at its present connection.
+UPDATE pool_stores SET state = 'removing', gone_epoch = NULL, gone_at = NULL, settled_at = NULL, changed_at = @now::timestamptz
+WHERE workspace_id = @workspace_id AND state = 'removed' AND enrolment_id IS NOT NULL;
+
+-- name: PoolStoreSettle :exec
+UPDATE pool_stores SET state = 'removed', missing_at = NULL, settled_at = @now::timestamptz, changed_at = @now::timestamptz
+WHERE workspace_id = @workspace_id AND state = 'removing';
+
+-- name: PoolStoresWaiting :many
+-- The stores that their pool still has to make or remove.
+SELECT sqlc.embed(s), p.status AS pool_status FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
+WHERE s.state IN ('wanted', 'removing') ORDER BY s.changed_at, s.workspace_id;
+
 -- name: PoolStoreAdmission :many
 -- What a store's tunnel is admitted by on this side.
-SELECT s.state, s.broker_id, p.status AS pool_status, p.epoch FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
+SELECT s.state, s.broker_id, p.status AS pool_status, p.epoch, p.run FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
 WHERE s.workspace_id = @workspace_id;

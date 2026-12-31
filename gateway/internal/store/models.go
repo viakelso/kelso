@@ -1226,6 +1226,10 @@ type PoolStore struct {
 	CreatedAt   time.Time
 	ChangedAt   time.Time
 	Follows     *string
+	GoneEpoch   *int64
+	GoneAt      *time.Time
+	MissingAt   *time.Time
+	SettledAt   *time.Time
 }
 
 type ReadTaint struct {

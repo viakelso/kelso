@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1172,6 +1173,83 @@ func TestRemovedStoreThatCameBackGoesAgain(t *testing.T) {
 	}
 	c.stop()
 	r.nothingLeft(workspaceA, space)
+}
+
+func (c *peer) order(ref *brokerv1.StoreRef) {
+	c.p.receive(c.l, &brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Remove{Remove: &brokerv1.RemoveStore{Store: ref}}})
+}
+
+// The register is from an older backup than the store. The pool must not say of what lies in its folder that it isn't here.
+func TestAStrayStoreIsNotMissing(t *testing.T) {
+	r := newRig(t)
+	before := r.copied()
+	c := r.start()
+	ref := c.inUse(workspaceA)
+	c.stop()
+	r.take(before, "pool.db")
+	c = r.start()
+	c.order(ref)
+	c.refused(brokerv1.StoreRefusal_CODE_CONFLICT)
+	if err := c.p.Adopt(context.Background(), workspaceA); err != nil {
+		t.Fatal(err)
+	}
+	c.standing()
+	c.order(ref)
+	if fr := c.next(); fr.GetRemoved() == nil {
+		t.Fatalf("%v, want removed", fr)
+	}
+	c.order(&brokerv1.StoreRef{EnrolmentId: ref.GetEnrolmentId(), Workspace: workspaceB, BrokerId: ref.GetBrokerId()})
+	c.refused(brokerv1.StoreRefusal_CODE_NOT_HERE)
+}
+
+// Of a store that the workspace had before, a backup brought the keys back. It counts as gone once they are destroyed again.
+func TestAFormerStoresKeysAreDestroyedBeforeItsAnswer(t *testing.T) {
+	r := newRig(t)
+	c := r.start()
+	ref := c.inUse(workspaceA)
+	c.signIn(workspaceA)
+	c.stop()
+	backup := r.copied()
+	space := keywrap.WorkspaceID(r.entry(workspaceA).KeySpace)
+	c = r.start()
+	c.standing()
+	c.order(ref)
+	c.next()
+	c.p.receive(c.l, &brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Enrol{Enrol: &brokerv1.EnrolStore{Workspace: workspaceA, App: app,
+		After: ref.GetEnrolmentId()}}})
+	c.offered()
+	c.stop()
+
+	r.take(backup, "keyring")
+	var stuck atomic.Bool
+	stuck.Store(true)
+	r.keys = func(b Backend) Backend { return &keptKeys{Backend: b, keeps: stuck.Load} }
+	c = r.start()
+	c.offered()
+	c.order(ref)
+	c.refused(brokerv1.StoreRefusal_CODE_UNAVAILABLE)
+	stuck.Store(false)
+	c.order(ref)
+	if fr := c.next(); !proto.Equal(fr.GetRemoved().GetStore(), ref) {
+		t.Fatalf("%v, want %v removed", fr, ref)
+	}
+	c.stop()
+	if v := r.keyring().Versions(space, keywrap.PurposeCredential); len(v) > 0 {
+		t.Errorf("keys %v are still there", v)
+	}
+}
+
+// keptKeys is a key backend that fails to destroy.
+type keptKeys struct {
+	Backend
+	keeps func() bool
+}
+
+func (k *keptKeys) ScheduleDestroy(ctx context.Context, ws keywrap.WorkspaceID, after time.Duration) error {
+	if k.keeps() {
+		return errors.New("the key backend doesn't answer")
+	}
+	return k.Backend.ScheduleDestroy(ctx, ws, after)
 }
 
 // The register is from an older backup than a store. The store isn't enrolled a second time over its folder, and comes back

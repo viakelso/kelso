@@ -422,6 +422,31 @@ func (q *Queries) ConnectionGetForUpdate(ctx context.Context, workspaceID string
 	return items, nil
 }
 
+const connectionGoesOn = `-- name: ConnectionGoesOn :many
+SELECT id FROM connections WHERE workspace_id = $1 AND id = $2 AND status <> 'removed' AND end_stop IS NULL
+`
+
+// A connection that hasn't ended for good. A disabled or pending one hasn't.
+func (q *Queries) ConnectionGoesOn(ctx context.Context, workspaceID string, iD string) ([]string, error) {
+	rows, err := q.db.Query(ctx, connectionGoesOn, workspaceID, iD)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const connectionHasForeignMembers = `-- name: ConnectionHasForeignMembers :one
 SELECT EXISTS (SELECT 1 FROM connection_members
   WHERE workspace_id = $1 AND connection_id = $2
@@ -1410,6 +1435,17 @@ UPDATE connections SET stops_noted = stops WHERE workspace_id = $1 AND id = $2
 func (q *Queries) ConnectionStopNoted(ctx context.Context, workspaceID string, iD string) error {
 	_, err := q.db.Exec(ctx, connectionStopNoted, workspaceID, iD)
 	return err
+}
+
+const connectionsAtBroker = `-- name: ConnectionsAtBroker :one
+SELECT count(*) FROM connections WHERE workspace_id = $1 AND broker_id = $2::text AND status <> 'removed'
+`
+
+func (q *Queries) ConnectionsAtBroker(ctx context.Context, workspaceID string, brokerID string) (int64, error) {
+	row := q.db.QueryRow(ctx, connectionsAtBroker, workspaceID, brokerID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const connectionsEnding = `-- name: ConnectionsEnding :exec

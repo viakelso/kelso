@@ -502,6 +502,12 @@ func (h *Hub) Execute(ctx context.Context, req core.ExecRequest) (core.ExecResul
 	if err := filePeer(req.Exec.GetGrant(), s.hello.GetFileProtocol()); err != nil { // files.go
 		return core.ExecResult{}, err
 	}
+	if core.IsDestroying(ctx) {
+		// The answer confirms something of the pool's store that is connected now, and an older copy of the pool may still run.
+		if _, err := h.stillAdmitted(ctx, s); err != nil {
+			return core.ExecResult{}, kelso.Wrap(problem.BrokerUnavailable, err, "")
+		}
+	}
 	res, err := s.execute(ctx, req)
 	if err == nil {
 		res.Manifests, res.Run = maps.Clone(s.manifests), s.run

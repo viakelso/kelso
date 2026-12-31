@@ -207,13 +207,21 @@ type Querier interface {
 	// The next one is inserted: in a closed workspace only an insert is refused.
 	PoolStoreForget(ctx context.Context, workspaceID string) error
 	PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolStore, error)
+	// The pool said it at this epoch. Said again there, it keeps its time.
+	PoolStoreGone(ctx context.Context, epoch int64, now time.Time, workspaceID string) error
 	// Before PoolStoreForget. A store that was never offered leaves nothing.
 	PoolStoreKeepFormer(ctx context.Context, now time.Time, workspaceID string) error
 	PoolStoreLock(ctx context.Context, workspaceID string) ([]PoolStore, error)
+	PoolStoreMissing(ctx context.Context, now time.Time, workspaceID string) error
+	// A removed store that is there again, or that the pool hasn't called gone at its present connection.
+	PoolStoreRemoveAgain(ctx context.Context, now time.Time, workspaceID string) error
+	PoolStoreSettle(ctx context.Context, now time.Time, workspaceID string) error
 	PoolStoreState(ctx context.Context, state string, now time.Time, workspaceID string) error
 	PoolStoreWant(ctx context.Context, workspaceID string, poolID string, appID string, now time.Time) error
 	// What the pool is still to be asked for.
 	PoolStoresOpen(ctx context.Context, poolID string) ([]PoolStore, error)
+	// The stores that their pool still has to make or remove.
+	PoolStoresWaiting(ctx context.Context) ([]PoolStoresWaitingRow, error)
 	PoolTokenUsed(ctx context.Context, now time.Time, joinTokenID string) error
 	PoolWithdraw(ctx context.Context, joinTokenID string) error
 	// The caller holds the app's row.

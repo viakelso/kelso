@@ -13,6 +13,7 @@ import (
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/brokerpools"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
 	"viakelso.com/kelso/pkg/grant"
@@ -87,6 +88,23 @@ func TestBrokerPoolCommands(t *testing.T) {
 	if out := cli(t, "admin", "broker-pools", "list"); !strings.Contains(out, "active") {
 		t.Fatalf("list:\n%s", out)
 	}
+	if out := cli(t, "admin", "broker-pools", "stores"); !strings.Contains(out, "No store waits") {
+		t.Fatalf("stores:\n%s", out)
+	}
+	wsp := string(ids.New(ids.PrefixWorkspace))
+	fix.Exec(`INSERT INTO `+db.IdentitySchema+`.pool_stores (workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at)
+		VALUES ($1, $2, 'app_aaaaaaaaaaaaaaaaaaaaaaaaaa', 'removing', 'enr_aaaaaaaaaaaaaaaaaaaaaaaaaa', 'brk_aaaaaaaaaaaaaaaaaaaaaaaaaa', '\x00', now(), now())`, wsp, id)
+	refused("hasn't said", "settle", "--workspace", wsp, "--yes")
+	fix.Exec(`UPDATE `+db.IdentitySchema+`.pool_stores SET missing_at = now() WHERE workspace_id = $1`, wsp)
+	if out := cli(t, "admin", "broker-pools", "stores"); !strings.Contains(out, wsp) || !strings.Contains(out, "doesn't have it") {
+		t.Fatalf("stores: want the one that its pool doesn't have\n%s", out)
+	}
+	refused("--yes", "settle", "--workspace", wsp)
+	refused("--workspace", "settle", "--workspace", id, "--yes")
+	if out := cli(t, "admin", "broker-pools", "settle", "--workspace", wsp, "--yes"); !strings.Contains(out, wsp) {
+		t.Fatalf("settle:\n%s", out)
+	}
+	refused("no store that is being removed", "settle", "--workspace", wsp, "--yes")
 	cli(t, "admin", "broker-pools", "revoke", "--pool", id, "--yes")
 	if out := cli(t, "admin", "broker-pools", "list"); !strings.Contains(out, "revoked") {
 		t.Fatalf("list:\n%s", out)

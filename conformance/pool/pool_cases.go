@@ -432,6 +432,14 @@ func (p *poolPeer) removed(s enrolled) {
 	}
 }
 
+// notHere hears that the pool never had this store.
+func (p *poolPeer) notHere(ref *brokerv1.StoreRef) {
+	p.g.t.Helper()
+	if r := heard(p, (*brokerv1.PoolFrame).GetRefusal); r.GetCode() != brokerv1.StoreRefusal_CODE_NOT_HERE || !same(r.GetStore(), ref) {
+		p.g.t.Fatalf("%v, want that %v isn't here", r, ref)
+	}
+}
+
 func (g *playedGateway) holds(s enrolled, con string, want bool) {
 	g.t.Helper()
 	if got := g.pool.Holds(g.t, s.ref.GetWorkspace(), con, slot); got != want {
@@ -661,7 +669,11 @@ func poolRemoval(t *testing.T, g *playedGateway) {
 	for name, ref := range others(s) {
 		t.Log(name)
 		p.remove(ref, 0)
+		if ref != nil {
+			p.notHere(ref)
+		}
 	}
+	p.remove(&brokerv1.StoreRef{EnrolmentId: "enr_x", Workspace: s.ref.GetWorkspace(), BrokerId: s.ref.GetBrokerId()}, 0)
 	p.nothing(s)
 	g.holds(s, conA, true)
 	p.remove(s.ref, 0)
@@ -737,13 +749,18 @@ func poolNextStore(t *testing.T, g *playedGateway) {
 	if again := p.offered(workspace, g.app); !same(again.ref, second.ref) {
 		t.Fatal("after a restart the pool offers another one")
 	}
+	p.remove(first.ref, 0) // the gateway hasn't heard yet that it is gone
+	p.removed(first)
 	p.bind(second, p.certificate(second))
 	if l := p.standing(second); l.Highest != 0 || len(l.Retired) != 0 {
 		t.Fatalf("a new store stands at %+v", l)
 	}
 	p.catchUp(second, poolwire.List{})
 	p.admit(second)
-	p.remove(first.ref, 0) // names a store that is gone, and mustn't reach this one
+	p.remove(first.ref, 0) // mustn't reach this one
+	p.removed(first)
+	p.remove(&brokerv1.StoreRef{EnrolmentId: after, Workspace: workspace, BrokerId: second.ref.GetBrokerId()}, 0)
+	p.refused(brokerv1.StoreRefusal_CODE_NOT_HERE)
 	if m := g.pool.SignIn(t, workspace, conA, slot); m == 0 {
 		t.Fatal("the new store gives a sign-in no number")
 	}
@@ -755,6 +772,8 @@ func poolNextStore(t *testing.T, g *playedGateway) {
 	}
 	p.enrolAfter(workspace, g.app, after) // a gateway from before the second one
 	p.removed(second)
+	p.remove(first.ref, 0)
+	p.removed(first)
 }
 
 func poolRestarts(t *testing.T, g *playedGateway) {

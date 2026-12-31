@@ -91,6 +91,10 @@ WHERE c.workspace_id = @workspace_id AND c.status IN ('disabled', 'removed') AND
                 OR kelso_browsers_left(c.workspace_id, c.id, now())))
 ORDER BY c.id LIMIT @lim;
 
+-- name: ConnectionGoesOn :many
+-- A connection that hasn't ended for good. A disabled or pending one hasn't.
+SELECT id FROM connections WHERE workspace_id = @workspace_id AND id = @id AND status <> 'removed' AND end_stop IS NULL;
+
 -- name: ConnectionStopConfirmed :execrows
 -- The broker made the gateway's disabling stop, read before it was proposed: from here on an enabling on its host counts,
 -- unless the gateway has disabled the connection again since. No row when that was confirmed before, or by a run of the
@@ -316,3 +320,6 @@ WITH held AS MATERIALIZED (
 UPDATE connections SET broker_group_id = @broker_group_id, updated_at = @now::timestamptz
 FROM held WHERE connections.workspace_id = @workspace_id AND connections.id = held.id
 RETURNING connections.id;
+
+-- name: ConnectionsAtBroker :one
+SELECT count(*) FROM connections WHERE workspace_id = @workspace_id AND broker_id = @broker_id::text AND status <> 'removed';

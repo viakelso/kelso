@@ -52,6 +52,9 @@ SELECT t.name::text AS name, t.at::timestamptz AS at FROM (
   SELECT 'oauth_flows.expires_at' AS name, min(x.expires_at) AS at FROM oauth_flows x
     WHERE 'oauth_flows.expires_at' = ANY (@columns::text[]) AND x.workspace_id = @workspace_id
   UNION ALL
+  SELECT 'sign_ins_under_way.begun_at' AS name, min(x.begun_at) AS at FROM sign_ins_under_way x
+    WHERE 'sign_ins_under_way.begun_at' = ANY (@columns::text[]) AND x.workspace_id = @workspace_id
+  UNION ALL
   SELECT 'kept_items.next_try' AS name, min(x.next_try) AS at FROM kept_items x
     WHERE 'kept_items.next_try' = ANY (@columns::text[]) AND x.workspace_id = @workspace_id
   UNION ALL

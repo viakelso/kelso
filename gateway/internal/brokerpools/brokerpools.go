@@ -11,6 +11,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"maps"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -44,6 +45,9 @@ const (
 	EventApproved = "broker_pool.approved"
 	EventRevoked  = "broker_pool.revoked"
 	EventStore    = "broker_pool.store_enrolled"
+	// EventRemoval: a workspace's store was ordered removed. EventSettled: the operator took one for gone without its pool's word.
+	EventRemoval = "broker_pool.store_removal_ordered"
+	EventSettled = "broker_pool.store_settled"
 	// EventWithdrawn: a join token that no pool had used was taken back.
 	EventWithdrawn = "broker_pool.join_token_withdrawn"
 	// EventRenewedLate: a pool renewed its certificate after it had expired. An old copy of a pool's folder would come back so too.
@@ -348,15 +352,21 @@ func (r *Records) Store(ctx context.Context, wsp core.WorkspaceID) (*Store, erro
 	return one(ctx, r, wsp, func(q *identitydb.Queries) ([]Store, error) { return q.PoolStoreGet(ctx, string(wsp)) })
 }
 
-// Holds reports whether an active pool holds this store of the workspace, and the epoch of the pool's newest connection.
-func (r *Records) Holds(ctx context.Context, wsp core.WorkspaceID, broker core.BrokerID) (epoch int64, ok bool, err error) {
+// Link is a pool's newest connection.
+type Link struct {
+	Epoch int64
+	Run   string // the process of the pool that made it
+}
+
+// Holds returns the newest connection of the active pool that holds this store of the workspace, nil if none does.
+func (r *Records) Holds(ctx context.Context, wsp core.WorkspaceID, broker core.BrokerID) (*Link, error) {
 	a, err := one(ctx, r, wsp, func(q *identitydb.Queries) ([]identitydb.PoolStoreAdmissionRow, error) {
 		return q.PoolStoreAdmission(ctx, string(wsp))
 	})
 	if err != nil || a == nil || a.State != StoreActive || a.PoolStatus != Active || a.BrokerID == nil || *a.BrokerID != string(broker) {
-		return 0, false, err
+		return nil, err
 	}
-	return a.Epoch, true, nil
+	return &Link{Epoch: a.Epoch, Run: a.Run}, nil
 }
 
 // Want asks a pool for the workspace's store, and returns what there is of it then. app is what the workspace's own side names as
@@ -489,8 +499,9 @@ func (r *Records) Bind(ctx context.Context, o Offer, now time.Time, accept func(
 }
 
 // Remove orders a managed workspace's store removed for good, and returns it. The store of an ordinary workspace is its host's to
-// remove.
-func (r *Records) Remove(ctx context.Context, wsp core.WorkspaceID, now time.Time) (st Store, err error) {
+// remove. A removed one is ordered away again if its pool hasn't called it gone at its present connection. fields go into the entry
+// of the first order.
+func (r *Records) Remove(ctx context.Context, wsp core.WorkspaceID, now time.Time, fields map[string]any) (st Store, err error) {
 	err = r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
 		rows, err := q.PoolStoreLock(ctx, string(wsp))
 		if err != nil {
@@ -506,22 +517,115 @@ func (r *Records) Remove(ctx context.Context, wsp core.WorkspaceID, now time.Tim
 		case StoreWanted: // the pool holds nothing that counts
 			return q.PoolStoreState(ctx, StoreRemoved, now, string(wsp))
 		case StoreActive:
-			return q.PoolStoreState(ctx, StoreRemoving, now, string(wsp))
+			if err := q.PoolStoreState(ctx, StoreRemoving, now, string(wsp)); err != nil {
+				return err
+			}
+			f := map[string]any{"broker": *st.BrokerID, "pool": st.PoolID}
+			maps.Copy(f, fields)
+			return audited(ctx, q, wsp, core.AuditSystem, EventRemoval, now, f)
+		case StoreRemoved:
+			if at, err := ended(ctx, q, st); err != nil || at != nil {
+				return err
+			}
+			return q.PoolStoreRemoveAgain(ctx, now, string(wsp))
 		}
 		return nil
 	})
 	return st, internalUnless(err)
 }
 
-// Gone notes that nothing is left of the workspace's store, if is says that it is the one meant. It returns what is said.
-func (r *Records) Gone(ctx context.Context, wsp core.WorkspaceID, now time.Time, is func(Store) bool) (gone bool, err error) {
+// Ended returns when the keys of the workspace's store went, nil while that isn't known.
+func (r *Records) Ended(ctx context.Context, wsp core.WorkspaceID) (at *time.Time, err error) {
+	err = r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		rows, err := q.PoolStoreGet(ctx, string(wsp))
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 {
+			return ErrUnknown
+		}
+		at, err = ended(ctx, q, rows[0])
+		return err
+	})
+	return at, internalUnless(err)
+}
+
+func ended(ctx context.Context, q *identitydb.Queries, st Store) (*time.Time, error) {
+	switch {
+	case st.State != StoreRemoved:
+		return nil, nil //nolint:nilnil // not yet
+	case st.EnrolmentID == nil: // there never was one
+		return &st.ChangedAt, nil
+	case st.SettledAt != nil:
+		return st.SettledAt, nil
+	case st.GoneEpoch == nil:
+		return nil, nil //nolint:nilnil // from before the epoch was kept
+	}
+	pools, err := q.PoolGet(ctx, st.PoolID)
+	if err != nil || len(pools) != 1 || pools[0].Epoch != *st.GoneEpoch {
+		return nil, err
+	}
+	return st.GoneAt, nil
+}
+
+// Missing notes that the pool doesn't have the store that it is ordered to remove.
+func (r *Records) Missing(ctx context.Context, wsp core.WorkspaceID, now time.Time) error {
+	return r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error { return q.PoolStoreMissing(ctx, now, string(wsp)) })
+}
+
+// CameBack notes that a store that was removed is there again.
+func (r *Records) CameBack(ctx context.Context, wsp core.WorkspaceID, now time.Time) error {
+	return r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error { return q.PoolStoreRemoveAgain(ctx, now, string(wsp)) })
+}
+
+// Waiting is a store that its pool still has to make or remove.
+type Waiting = identitydb.PoolStoresWaitingRow
+
+// Waiting returns those stores, the one that waits the longest first.
+func (r *Records) Waiting(ctx context.Context) (out []Waiting, err error) {
+	err = r.db.WithIdentity(ctx, func(q *identitydb.Queries) (err error) { out, err = q.PoolStoresWaiting(ctx); return err })
+	return out, internalUnless(err)
+}
+
+// Settle takes a store for gone on the operator's word, when its pool can't give its own: it is revoked, or doesn't have the store.
+func (r *Records) Settle(ctx context.Context, wsp core.WorkspaceID, now time.Time) error {
+	return internalUnless(r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		rows, err := q.PoolStoreLock(ctx, string(wsp))
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 || rows[0].State != StoreRemoving {
+			return kelso.New(problem.NotFound, "the workspace has no store that is being removed")
+		}
+		st := rows[0]
+		pools, err := q.PoolGet(ctx, st.PoolID)
+		if err != nil {
+			return err
+		}
+		reason := "pool_does_not_have_it"
+		if len(pools) == 1 && pools[0].Status == Revoked {
+			reason = "pool_revoked"
+		} else if st.MissingAt == nil {
+			return kelso.New(problem.InvalidInput, "its pool hasn't said that it doesn't have the store; the pool has to remove it")
+		}
+		if err := q.PoolStoreSettle(ctx, now, string(wsp)); err != nil {
+			return err
+		}
+		return audited(ctx, q, wsp, core.AuditAdmin, EventSettled, now, map[string]any{"broker": *st.BrokerID, "pool": st.PoolID,
+			"reason": reason, "via": "host"})
+	}))
+}
+
+// Gone notes that nothing is left of the workspace's store, if is says that it is the one meant. It returns what is said. epoch is that
+// of the connection at which the pool said it.
+func (r *Records) Gone(ctx context.Context, wsp core.WorkspaceID, epoch int64, now time.Time, is func(Store) bool) (gone bool, err error) {
 	err = r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
 		rows, err := q.PoolStoreLock(ctx, string(wsp))
 		if err != nil || len(rows) != 1 || !is(rows[0]) {
 			return err
 		}
 		gone = true
-		return q.PoolStoreState(ctx, StoreRemoved, now, string(wsp))
+		return q.PoolStoreGone(ctx, epoch, now, string(wsp))
 	})
 	return gone && err == nil, err
 }
