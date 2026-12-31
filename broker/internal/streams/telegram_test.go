@@ -20,6 +20,7 @@ import (
 	"viakelso.com/kelso/broker/internal/watch"
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/brokerlog"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/watchwire"
 )
@@ -113,6 +114,45 @@ func TestTelegramLongPoll(t *testing.T) {
 		// The next hold confirms; a change wakes it so the test doesn't wait out the 50 s hold.
 		return len(tg.Pending()) == 0
 	})
+}
+
+// A stream's receipt of version 4 says whether the read had anything for the source: one with an update doesn't say empty, one
+// whose answer had only another chat's does. Reconcile knows a batch the gateway hides only by that.
+func TestTelegramReceiptSaysEmpty(t *testing.T) {
+	h := newHarness(t)
+	h.rl.SetGatewayReads(grant.ReceiptV4)
+	src := h.source(h.telegramConnection(fakes.TelegramBotToken), tgKind, map[string]any{"chat_id": int64(fakes.TelegramSupergroup)})
+	h.waitFor("the fixtures' update", 5*time.Second, func() bool { return len(h.batchesOf(src)) > 0 })
+	h.waitFor("the confirming hold", 5*time.Second, func() bool {
+		qs := h.getUpdates()
+		return len(qs) >= 2 && qs[len(qs)-1].Get("offset") != ""
+	})
+	s := h.env.Telegram.Script
+	s.At(fakes.Change{At: s.Clock().Now(), Kind: fakes.ChangeMessage, Target: strconv.Itoa(fakes.TelegramChannel), Data: map[string]any{"text": "unwatched"}})
+	s.Tick()
+	empty := func() (n int) {
+		if err := h.st.View(func(tx *store.Tx) error {
+			return tx.Entries(store.ReceiptLog, 1, func(_ uint64, val []byte) error {
+				e, err := brokerlog.DecodeReceiptEntry(val)
+				if err != nil || e.Receipt == nil {
+					return err
+				}
+				if r := verifyReceipt(t, h, e.Receipt); r.V == grant.ReceiptV4 && r.Src == src && r.Out == "ok" && r.Empty {
+					n++
+				}
+				return nil
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	h.waitFor("the receipt of an answer without an update for the source", latency, func() bool { return empty() > 0 })
+	for _, b := range h.batchesOf(src) {
+		if r := verifyReceipt(t, h, b.GetReceipt()); r.V != grant.ReceiptV4 || r.Empty != (len(b.GetPages()) == 0) {
+			t.Errorf("a batch of %d pages has the receipt %+v", len(b.GetPages()), r)
+		}
+	}
 }
 
 // TestTelegramMembershipStream (manifest 1.6.0): the account-wide membership kind's source has no arguments; its

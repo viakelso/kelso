@@ -288,7 +288,7 @@ func (s *session) onResult(r *brokerv1.ExecResult) error {
 			st, code = brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalResponseTooLarge
 		}
 		deliver(p, core.ExecResult{Result: &brokerv1.ExecResult{ExecId: r.GetExecId(), Status: st, Refusal: code,
-			Receipt: r.GetReceipt()}})
+			Receipt: r.GetReceipt(), ReceiptOpening: r.GetReceiptOpening()}})
 		return nil
 	}
 	p.memory = p.counts(max(size, inline))

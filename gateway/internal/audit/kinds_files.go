@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/pkg/tlog"
 )
 
 // File download entries (docs/design/25-files.md, Audit and receipts). No content, no clear file names and no file
@@ -77,7 +78,7 @@ func FileHandleCreated(wsp core.WorkspaceID, call core.CallID, handle core.FileH
 }
 
 // FileStep is the execution of one file step, as a call entry records it, so that reconciliation reads a file.fetched
-// entry like a call entry (pkg/tlog ParseCallEntry): with deliver handle the file step, its grant and its v3 receipt
+// entry like a call entry (pkg/tlog ParseCallEntry): with deliver handle the file step, its grant and its receipt
 // happen at fetch time, after the call entry committed.
 type FileStep struct {
 	Broker        core.BrokerID
@@ -85,6 +86,8 @@ type FileStep struct {
 	Connection    core.ConnectionID // the connection, as the receipt names it
 	Grant         []byte            // the grant id (gid) sent
 	Receipt       []byte            // SHA-256 of the broker's signed receipt, when one came back
+	Openings      []tlog.Opening    // the receipt's opening (Openings)
+	Consumer      string            // for whom the grant was signed
 	Status        string            // the receipt's outcome: "ok", "refused" or "failed" (a download is never "unknown")
 	Refusal       string            // the gateway's error code, when the step failed
 	BrokerRefusal string            // the broker's own code (secret_in_file, stalled, redirect_refused, …), when it sent one
@@ -92,7 +95,7 @@ type FileStep struct {
 
 // FileFetched builds the file.fetched entry of one fetch attempt that sent a file step: the attempt's outcome, the
 // file object (bytes, sha256, sha256_source, hosts, the taint committed before the first byte) and the step's
-// broker, grant, receipt hash and result status in the shape of a call entry, so reconcile matches the step's v3
+// broker, grant, receipt hash and result status in the shape of a call entry, so reconcile matches the step's
 // receipt to it. A fetch refused before any file step is sent is file.refused instead.
 func FileFetched(wsp core.WorkspaceID, call core.CallID, handle core.FileHandleID, outcome core.FileOutcome, step FileStep,
 	f File, at time.Time) core.AuditEntry {
@@ -105,6 +108,7 @@ func FileFetched(wsp core.WorkspaceID, call core.CallID, handle core.FileHandleI
 	if len(step.Receipt) > 0 {
 		fields["receipt"] = hex.EncodeToString(step.Receipt)
 	}
+	AddExecution(fields, step.Consumer, step.Openings)
 	if step.Refusal != "" || step.BrokerRefusal != "" {
 		r := map[string]any{"code": step.Refusal}
 		if step.BrokerRefusal != "" {

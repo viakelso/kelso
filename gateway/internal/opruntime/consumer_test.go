@@ -9,6 +9,7 @@ import (
 	mailc "viakelso.com/kelso/connectors/mail"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/mailwire"
 )
 
 // Every grant of a call names who makes it: the call's own request, a read before it, a mail verb, a file step and an MCP
@@ -72,5 +73,24 @@ func TestEveryGrantOfACallNamesItsConsumer(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A broker that loses its session between two requests of a call gets a last grant that names nobody. The entry keeps the
+// consumer of the earlier ones, whose receipts name it: without it an honest log would show consumer_mismatch.
+func TestRunKeepsItsConsumer(t *testing.T) {
+	was := principal
+	t.Cleanup(func() { principal = was })
+	principal.App = "app_01"
+	answer := mailServer(250)
+	var e *mailEnv
+	e = newMailEnv(t, mailc.Connector(), func(verb string) mailwire.Result {
+		e.router.Consumers = 0
+		return answer(verb)
+	})
+	e.router.Consumers = grant.ConsumerProtocol
+	res, err := e.run(t, "mail.message.send", sendInput, core.OutcomeAllow)
+	if err != nil || len(res.Grants) < 2 || res.Consumer != "app_01" {
+		t.Fatalf("%d grants, for %q, %v", len(res.Grants), res.Consumer, err)
 	}
 }
