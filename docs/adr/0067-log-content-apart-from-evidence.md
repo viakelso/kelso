@@ -22,40 +22,39 @@ An entry or a receipt can't be split after it was written.
 
 ## Decision
 
+Two formats, before the first stable release:
+
 1. **An entry has two parts.** The first holds what may stay and a salted commitment to the second, the content. The
-   chain is computed over the first, as today.
-2. **The content's salt goes with the content.**
-3. **What isn't listed as operational is content.**
-4. **A receipt holds one salted commitment** instead of the hash of the request, the hash of the answer and the
-   account's id. The broker hands the salt and the values to the gateway and keeps neither. The gateway stores them in
-   the entry's content. So a deletion at the gateway is enough, and the broker's log is never changed.
-5. **Each deletion is an entry of its own.** Missing content without one is a verification problem.
-6. **Verification and reconciliation name deleted content** as that: not as fine, and not as a mismatch.
-7. **Old entries go whole,** and kelso says that reconciliation is lost for them. Old receipts stay until they rotate
-   out.
-8. **Content goes by itself** when the authorization of a shared app or a product's app ends. For a workspace's own app
-   it stays unless an owner or admin decides otherwise. Without any setting the log is kept as today.
-9. **The formats come first,** before the first stable release; the deletion itself before the first service that needs
-   it.
+   chain is computed over the first, as today. The content's salt goes with the content.
+2. **What stays is a list of single members.** It starts with what is shown of others' personal connections and what
+   reconciliation reads. What isn't listed is content, hosts included.
+3. **A receipt holds one salted commitment** instead of the hash of the request, the hash of the answer, the account's id
+   and the hosts of a file step. The broker hands the salt and the values to the gateway and keeps neither; the gateway
+   stores them in the entry's content. A poll's receipt has no commitment and says only whether it was empty.
+4. **An entry that names a receipt with a commitment must have its content,** or a record of the deletion must follow.
+   Checks name deleted content as that: not as fine, and not as a mismatch.
+
+The deletion is built later. The design lists what it has to fulfil. A service that demands such a deletion is not
+switched on before nothing derived from content is left behind, at the broker too.
 
 ## Consequences
 
 - After a deletion the log still proves which calls ran, of which operation, for whom and how they ended.
-- Lost with the content: comparing a file's bytes with the receipt, and proving what an approval said. For a batch of
-  approvals that evidence is lost for all of them.
-- The broker's log alone no longer shows the account's id, and can't confirm a known request or document, also when
-  nothing was deleted. That needs the gateway's log too.
-- Every kind of entry has to be sorted once, and a new member is content until somebody decides otherwise.
+- Lost with the content: comparing a file's bytes and hosts with the receipt, and proving what an approval said.
+- The broker's log alone no longer shows the account or where a file went, and can't confirm a known request or document,
+  also when nothing was deleted.
+- Receipts from before, and the broker's change log, keep their hashes. While they do, a deletion isn't complete.
+- A batch of approvals has one signature. For a connection whose content will have to go, a batch holds only its
+  approvals; for others the evidence of the whole batch is lost.
 - Older CLIs don't read new exports and new receipts. The CLI is updated first.
-- **Accepted:** the hosts of file steps stay readable and may name a customer's own server.
 - **Accepted:** earlier exports, copies at a sink, and backups until they run out still hold the content.
 - **Accepted:** a gateway that lies can delete content to avoid the comparison of a file. The deletion is in the log.
 
 ## Alternatives considered
 
-- **Delete the whole body** and say that reconciliation is lost for these calls. Less work, and enough for an install
-  that never has to delete by connection. But it loses what may stay, and whoever may end an authorization could remove
-  the traces of its use. It stays the way for old entries.
+- **Delete the whole body** and say that reconciliation is lost for these calls. Less work, but it loses what may stay,
+  and whoever may end an authorization could remove the traces of its use. The broker's receipts would keep their hashes
+  all the same. It stays the way for old entries.
 - **Delete the whole body and repeat the operational part in a new entry.** It works for old entries too and needs no
   new format. But the repeated part is what the gateway says at the time of the deletion, not what it committed to when
   the call ran, and the members have to be sorted all the same.
@@ -68,3 +67,5 @@ An entry or a receipt can't be split after it was written.
   backups. It can be added later without a change of the format.
 - **Leave content out of the log altogether.** Nobody could then see what a call did, or prove what was approved.
   Rejected.
+- **Sign a batch as a list of hashes,** so that one approval's evidence can go alone. It changes a public format and
+  every place that signs or verifies, for a case that a rule for batches covers.
