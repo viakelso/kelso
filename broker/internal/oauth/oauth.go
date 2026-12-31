@@ -93,11 +93,16 @@ type pendingAuth struct {
 	generation        uint64                       // in a broker pool's store (state.NewGeneration), else 0
 	verifier          string
 	scopes            []string
-	named             []string // those of scopes that the caller named, for an MCP server's own sign-in
-	expires           time.Time
-	variant           string  // the auth variant's id (chooseVariant); Complete refuses if the manifest lost it
-	redirect          string  // the redirect URI the authorization request named; the code exchange names it again
-	client            *Client // an MCP server's own sign-in (mcp.go): the client it registered; nil otherwise
+	// consumer is for whom the sign-in is, zero when that isn't known, and consent the number of what the person agrees to.
+	// Both are fixed when it begins: nothing in the callback or the completion can change them.
+	consumer store.Consumer
+	consent  uint64
+	clientID string   // the client the person was asked about
+	named    []string // those of scopes that the caller named, for an MCP server's own sign-in
+	expires  time.Time
+	variant  string  // the auth variant's id (chooseVariant); Complete refuses if the manifest lost it
+	redirect string  // the redirect URI the authorization request named; the code exchange names it again
+	client   *Client // an MCP server's own sign-in (mcp.go): the client it registered; nil otherwise
 	// issuer is the authorization server an MCP sign-in discovered (its metadata's issuer), for the authorization
 	// response's iss (RFC 9207); issRequired: that server says it always sends iss.
 	issuer      string
@@ -191,13 +196,16 @@ func dropCovered(scopes []string) []string {
 // scope (chooseVariant). source is state.SourceTunnel or state.SourceLocal.
 func (m *Manager) Begin(ctx context.Context, con, slot string, scopes []string, variant, source string) (Begun, error) {
 	slot = slotOf(slot)
+	consumer := m.c.State.SignInConsumer(source)
 	if rec, mf, err := m.record(con, slot); err != nil {
 		return Begun{}, err
+	} else if err := m.c.State.MaySignIn(ctx, con, slot, consumer); err != nil {
+		return Begun{}, commitRefusal(err)
 	} else if ownMCPSlot(mf.Manifest, slot) {
 		if variant != "" {
 			return Begun{}, refusal(grant.RefusalRequestMismatch, "the MCP server's own sign-in has no variants")
 		}
-		return m.beginMCP(ctx, rec, mf, slot, scopes, source)
+		return m.beginMCP(ctx, rec, mf, slot, scopes, source, consumer)
 	}
 	rec, mf, o, err := m.lookup(con, slot)
 	if err != nil {
@@ -270,8 +278,12 @@ func (m *Manager) Begin(ctx context.Context, con, slot string, scopes []string, 
 	if err != nil {
 		return Begun{}, refusal(grantCode(err), "")
 	}
+	consent, err := m.c.State.NewConsent(consumer, gen)
+	if err != nil {
+		return Begun{}, refusal(grantCode(err), "")
+	}
 	if err := m.addPending(st, pendingAuth{con: con, slot: slot, source: source, verifier: verifier, scopes: scopes,
-		variant: variant, redirect: redirect, rec: rec, generation: gen}, nil); err != nil {
+		variant: variant, redirect: redirect, rec: rec, generation: gen, consumer: consumer, consent: consent, clientID: clientID}, nil); err != nil {
 		return Begun{}, err
 	}
 	return Begun{AuthorizeURL: au.String(), State: st, ClientID: clientID, Scopes: scopes, Generation: gen}, nil
@@ -412,6 +424,12 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 		}
 		return state.Committed{}, refusal(grantCode(err), "")
 	}
+	if p.client == nil || p.client.App {
+		if id, ok, err := m.appClientID(p.rec); err == nil && ok && id != p.clientID {
+			// The person was asked about another client, and the code is that one's.
+			return state.Committed{}, refusal(grant.RefusalRequestMismatch, "the connection's OAuth app changed since the sign-in began: start again")
+		}
+	}
 	if p.client != nil {
 		// RFC 9207: the answer names the authorization server it came from; one that isn't the server this sign-in
 		// discovered (a mix-up) is refused before the code goes anywhere.
@@ -465,11 +483,13 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 		return state.Committed{}, refusal(grant.RefusalUpstreamError, "token answer")
 	}
 	defer clear(secret)
+	scopes := is.shownScopes(mf.Manifest, false, nil, is.grantedOr(p.scopes))
 	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: con, Slot: slot, Kind: store.KindOAuth2,
-		Secret: secret, ExpiresAt: is.expires, Scopes: is.shownScopes(mf.Manifest, false, nil, is.grantedOr(p.scopes)), Source: p.source, Destination: m.c.State.Destination(p.rec),
+		App: &is.app, Consent: p.agreed(is.app, scopes),
+		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Source: p.source, Destination: m.c.State.Destination(p.rec),
 		Generation: p.generation})
 	if err != nil {
-		return state.Committed{}, refusal(grantCode(err), "")
+		return state.Committed{}, commitRefusal(err)
 	}
 	if res.ClientID == "" {
 		res.ClientID = a.id
@@ -509,6 +529,26 @@ func exchangeRefusal(err error) string {
 		return grant.RefusalOAuthCodeRejected
 	}
 	return grant.RefusalUpstreamError
+}
+
+// agreed is the consent that a sign-in made with app ends with, nil when nobody knows for whom it was. granted is what the
+// credential got. Complete refused an app that isn't the one the person was asked about; one that changed since then gets none.
+func (p pendingAuth) agreed(app store.App, granted []string) *store.Consent {
+	if !p.consumer.Known() || p.clientID != app.Client {
+		return nil
+	}
+	scopes := manifest.AskedOf(p.scopes, granted)
+	return &store.Consent{Consumer: p.consumer, Scopes: scopes, NoScopes: brokerlocal.NoScopes(scopes), Generation: p.consent}
+}
+
+// commitRefusal is the refusal of a sign-in that state refused. Of the reasons only the one for another consumer is passed
+// on: others are for the operator on the host.
+func commitRefusal(err error) error {
+	var ce *state.ChangeError
+	if errors.Is(err, state.ErrOtherConsumer) && errors.As(err, &ce) {
+		return refusal(ce.Code, ce.Reason)
+	}
+	return refusal(grantCode(err), "")
 }
 
 // grantCode maps a state.CommitCredential error to the refusal code an ExecResult carries.

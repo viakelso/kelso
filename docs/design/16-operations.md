@@ -151,9 +151,13 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   `install.sh` replaces the gateway of its own host in this order: systemd and Compose stop the old one before they start
   the new one. It doesn't do so with `--systemd none`, doesn't know gateways on other hosts, and doesn't look into
   `call_starts` before it goes back ([steps](../../deploy/README.md#the-release-that-records-calls)).
-- **Rollback:** binaries can roll back one minor within the expand phase, except over the release above. Data-format changes that can't be rolled
-  back (e.g. a re-seal) are announced in release notes, with a backup first ([Backup and restore](#backup-and-restore)).
-  `install.sh` refuses a release older than the installed one unless `--allow-downgrade` is given.
+- **Rollback:** binaries can roll back one minor within the expand phase, except over the release above. Data-format
+  changes that can't be rolled back (e.g. a re-seal) are announced in release notes, with a backup first ([Backup and
+  restore](#backup-and-restore)). **A broker** that goes back to a release from before it recorded [whose app made a
+  credential](40-oauth-app-use.md#the-app-on-a-credential) can't use the credentials that were signed in or renewed
+  with that record: it refuses them as unreadable and sends nothing. Sign in again there, or return to the newer
+  release, which reads them again. Pasted tokens and OAuth app secrets aren't affected. `install.sh` refuses a release
+  older than the installed one unless `--allow-downgrade` is given.
 - **Origin and RP ID** are recorded once per install ([29](29-workspaces-and-teams.md#the-instance-record)); the
   gateway refuses to start if its configuration differs from the record.
 - **Auto-update** is not built in. Package managers or orchestration do it; later the broker reports available

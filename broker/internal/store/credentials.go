@@ -44,6 +44,10 @@ type Credential struct {
 	// Fingerprint identifies this stored credential (CredentialMeta.Fingerprint); set by the store.
 	Fingerprint [32]byte
 	Revision    int64 // CredentialMeta.Revision; set by the store
+	// App made the credential, nil when that isn't known: a pasted token, or a sign-in from before this was recorded.
+	App *App
+	// Consents say for whom a person agreed to it. Whether one still holds is what Tx.Consents says.
+	Consents []Consent
 }
 
 // Meta returns the credential's metadata without the secret.
@@ -125,11 +129,17 @@ type sealedPayload struct {
 	ClientID string   `cbor:"client_id"`
 	Servers  []string `cbor:"servers,omitempty"`
 	Gen      uint64   `cbor:"gen,omitempty"`
+	// App and Consents have no copy in the row, so a broker that doesn't know them still lists the credential and can
+	// replace or delete it. It can't open it: the decoder refuses unknown fields. They are left out when there is nothing to
+	// say, so that it opens every other credential.
+	App      *App      `cbor:"app,omitempty"`
+	Consents []Consent `cbor:"consents,omitempty"`
 }
 
 // SealedCredential is a credential version encrypted for the store, ready for Tx.PutCredential.
 type SealedCredential struct {
-	row credRow
+	row      credRow
+	consents []Consent
 }
 
 // Version returns the version the credential was sealed as.
@@ -149,7 +159,7 @@ func validCredential(c Credential) error {
 	case c.Secret.Empty() || len(c.SecretUnsent()) > MaxSecretBytes:
 		return fmt.Errorf("%w: secret size", ErrInvalid)
 	}
-	return nil
+	return validConsents(c)
 }
 
 func (s *Store) aad(con, slot, kind string, version uint32) []byte {
@@ -177,7 +187,7 @@ func (s *Store) Seal(ctx context.Context, c Credential, version uint32) (*Sealed
 		exp = c.ExpiresAt.Unix()
 	}
 	pt, err := dcbor.Marshal(sealedPayload{Secret: c.SecretUnsent(), Exp: exp, Scopes: c.Scopes, NoScopes: brokerlocal.NoScopes(c.Scopes),
-		ClientID: c.ClientID, Servers: c.Servers, Gen: c.Generation})
+		ClientID: c.ClientID, Servers: c.Servers, Gen: c.Generation, App: c.App, Consents: c.Consents})
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +203,7 @@ func (s *Store) Seal(ctx context.Context, c Credential, version uint32) (*Sealed
 	row := credRow{V: 1, Con: c.Connection, Slot: c.Slot, Kind: c.Kind, Version: version, KRef: kref,
 		WDEK: sealed.Wrapped.Ciphertext, CT: sealed.Ciphertext, Scopes: slices.Clone(c.Scopes), NoScopes: brokerlocal.NoScopes(c.Scopes),
 		ClientID: c.ClientID, Exp: exp, At: s.now().UnixMilli(), Local: c.Local, Servers: slices.Clone(c.Servers), Gen: c.Generation}
-	return &SealedCredential{row: row}, nil
+	return &SealedCredential{row: row, consents: slices.Clone(c.Consents)}, nil
 }
 
 func (t *Tx) credRow(con, slot string) (credRow, bool, error) {
@@ -254,6 +264,9 @@ func (t *Tx) PutCredential(sc *SealedCredential, expect uint32) error {
 		prev = &cur
 	}
 	if err := t.admit(sc.row, prev); err != nil {
+		return err
+	}
+	if err := t.noteConsents(sc.row.Con, sc.row.Slot, sc.consents); err != nil {
 		return err
 	}
 	creds := t.tx.Bucket(bucketCreds)
@@ -392,7 +405,7 @@ func (s *Store) open(ctx context.Context, r credRow) (Credential, error) {
 	}
 	c := Credential{Connection: r.Con, Slot: r.Slot, Kind: r.Kind, Version: r.Version, Secret: NewSecret(p.Secret),
 		Scopes: brokerlocal.ScopesOf(p.Scopes, p.NoScopes), ClientID: p.ClientID, Local: r.Local, Servers: p.Servers, Generation: p.Gen,
-		Fingerprint: sha256.Sum256(r.CT), Revision: r.Rev}
+		App: p.App, Consents: p.Consents, Fingerprint: sha256.Sum256(r.CT), Revision: r.Rev}
 	if len(p.Servers) == 0 {
 		c.Servers = slices.Clone(r.Servers) // RecordServers
 	}

@@ -1,6 +1,8 @@
 # 40. Whose OAuth app, and for whom
 
-> **State:** proposed ([ADR-0065](../adr/0065-oauth-app-and-consumer.md)). Nothing here is built.
+> **State:** proposed ([ADR-0065](../adr/0065-oauth-app-and-consumer.md)). Built is the broker's part of the
+> [first step](#order-of-work): it records the app and the consents.
+> Only a sign-in for another consumer is refused because of them.
 
 A service gives access to an **app**, and some services tie what may be done with it to that app and to the product
 that uses it. Today kelso knows which account a credential belongs to. It doesn't record which OAuth app made it, and
@@ -45,6 +47,7 @@ stream have sign-ins or tokens of their own.
 | Google | Google accepted the code, or a renewal, with that client id and secret. A renewal records the client it really used |
 
 - The app in a stream's greeting must be the app of the connection's credential.
+- A credential from before this was recorded gets its app at its next renewal, and no consent.
 - App, [consents](#what-the-person-agreed-to) and secret are **sealed together**, in one commit, with one version and
   generation. A pasted replacement, another `app` slot, a sign-in that ends late and an old backup inherit neither.
 - *Unknown* is a value of its own. It never counts as shared or a product's, and as own only
@@ -60,7 +63,7 @@ entry is one consent and holds:
 | consumer | this **workspace** and its people, or one named **product** |
 | app, account | those the broker verified when the sign-in ended |
 | scopes | what was asked for **this consumer** and granted, never the whole of the sign-in |
-| time, generation | when the person agreed; the generation is new with each consent |
+| time, generation | when the person agreed; the generation is new with each consent. In a pool's store it is the sign-in's; any other store counts its consents itself |
 | state | *active* or *withdrawn* |
 
 The workspace's entry allows kelso itself and people's programs. With the workspace's own app it also allows the apps
@@ -70,8 +73,8 @@ else.
 ### Another consumer (later)
 
 In the first version a connection has one active entry, and another consumer's sign-in on it is refused with that
-reason. On a credential whose list is empty only the workspace can sign in again. So a sign-in never has to ask for
-anything on behalf of others yet.
+reason. From [step 3](#order-of-work) on, only the workspace can sign in again on a credential whose list is empty;
+until then such a sign-in works as before. So a sign-in never has to ask for anything on behalf of others yet.
 
 1. A product wants to use a connection that the workspace uses already. The person sees kelso's page, which names the
    product, and signs in at the service **once**. The service's page names only the app.
@@ -109,7 +112,11 @@ calendar alone. B can't read mail with it, and can't send raw requests or use MC
 - **A withdrawn entry stays, as *withdrawn*.** Without it, an empty list would look like a credential from before this
   field, which is free for unbound uses. The decision sees the state and refuses this consumer on this connection,
   unbound uses included. The state is kept with the connection, not with the credential: it outlives a replaced or
-  pasted credential and a restore. Only a new consent of the same consumer ends it.
+  pasted credential. Only a new consent of the same consumer ends it.
+- **A restore needs the withdrawal again.** The state lies in the broker's store, and an old copy of that file doesn't
+  have it. So a withdrawal names the generation up to which it holds, and can be repeated: the restored store then
+  refuses that consent and gives none of those generations again. Who remembers it outside the store and repeats it
+  comes with [step 5](#order-of-work). **Until then, restoring an old copy brings an old consent back.**
 - **A managed workspace has one entry,** for its product.
 - A slot with a credential of its own has a list of its own.
 
@@ -165,9 +172,10 @@ A small list on the broker host. No API route, owner, managing app or agent can 
 | Permission | app, consumer, ability, and which authorization of the service it rests on. For a product's app also that the product asked for it |
 | Setting | the host's values for [limits that have a switch](#limits-and-their-switches) |
 
-A sign-in that comes back with another app than the expected one is refused. Changes to the list are in the broker's
-change log. How products are taken on, how their secrets are entered and which callback address they use comes later and
-doesn't change these entries.
+From [step 3](#order-of-work) on, a sign-in that comes back with another app than the expected one is refused; until
+then the broker only records the app that came. Changes to the list are in the broker's change log. How products are
+taken on, how their secrets are entered and which callback address they use comes later and doesn't change these
+entries.
 
 ## Standalone or hosted
 
@@ -564,9 +572,12 @@ beyond the fields above.
 For the first version:
 
 1. App and the list `authorized_for` on each credential, the state *withdrawn* with the connection, the pending
-   sign-in that fixes them, and the host's list.
+   sign-in that fixes them, and the host's list. *Built at the broker,* without the host's list: a sign-in on the
+   broker's host is the workspace's, and one that begins at the gateway, or in a managed workspace, records the app
+   but no consent.
 2. The decision, the consumer, and the mode in the handshake.
-3. The check at the broker.
+3. The check at the broker. It isn't turned on for any service before a withdrawal is remembered outside the broker's
+   store (step 5): otherwise a restore would permit again what was withdrawn.
 4. The check before content is handed out, `abilities` and the reasons. The owner's statement.
 5. Erasing, by the design for it; then the four acts and ending an authorization.
 6. Slack's signed events. Google's revoking.

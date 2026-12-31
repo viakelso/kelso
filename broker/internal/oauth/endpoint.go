@@ -58,7 +58,8 @@ type tokenAnswer struct {
 	TokenType    string          `json:"token_type"`
 	RefreshToken string          `json:"refresh_token"`
 	ExpiresIn    json.RawMessage `json:"expires_in"`
-	Scope        *string         `json:"scope"` // nil when the answer has none, or null
+	Scope        *string         `json:"scope"`  // nil when the answer has none, or null
+	AppID        string          `json:"app_id"` // Slack
 	Error        string          `json:"error"`
 	OK           *bool           `json:"ok"` // Slack: HTTP 200 with ok:false on errors
 }
@@ -69,6 +70,7 @@ type issued struct {
 	expires time.Time // zero when the server named no lifetime
 	scopes  []string  // nil when the answer doesn't name them, empty when it names none (brokerlocal.ScopesOf)
 	secrets []string  // what was sent and received that no scope may show (shownScopes)
+	app     store.App // the client the service accepted, and the app id its answer names (serviceApp)
 	account string    // the account the answer names at the asked pointers (identity); "" when none was asked or found
 }
 
@@ -130,6 +132,16 @@ type app struct {
 	cred store.Credential
 }
 
+// serviceApp is the app id that a token answer names, where the service documents one: Slack. Of any other service, or in
+// another form, it is nothing.
+func serviceApp(rec brokerlocal.ConnectionRecord, id string) string {
+	upper := func(r rune) bool { return r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' }
+	if rec.Connector != "slack" || len(id) > 32 || strings.ContainsFunc(id, func(r rune) bool { return !upper(r) }) {
+		return ""
+	}
+	return id
+}
+
 // tokenRequest posts a token request to the variant's token URL after checking it against the record's "oauth" fence,
 // and decodes the answer. The client secret goes in the body or a Basic header as the manifest says; h holds the
 // manifest's fixed headers, which the token endpoint gets as every request of the connector does.
@@ -138,7 +150,9 @@ func (m *Manager) tokenRequest(ctx context.Context, rec brokerlocal.ConnectionRe
 	if err != nil || !brokerlocal.InFence(rec.Fence[brokerlocal.SlotOAuth], t) {
 		return issued{}, ErrFence
 	}
-	return m.postToken(ctx, t, o, h, a, form, identity{})
+	is, err := m.postToken(ctx, t, o, h, a, form, identity{})
+	is.app.ID = serviceApp(rec, is.app.ID)
+	return is, err
 }
 
 // postToken posts a token request to t, whose fence the caller checked. ClientAuth "none" (a public client, whose
@@ -201,7 +215,7 @@ func (m *Manager) postToken(ctx context.Context, t netguard.Target, o *manifest.
 	case ans.AccessToken == "":
 		return issued{}, &refusedError{code: "no_access_token"}
 	}
-	out := issued{tokens: Tokens{Access: []byte(ans.AccessToken), Type: plain(ans.TokenType, 32)},
+	out := issued{app: store.App{Client: a.id, ID: ans.AppID}, tokens: Tokens{Access: []byte(ans.AccessToken), Type: plain(ans.TokenType, 32)},
 		secrets: []string{ans.AccessToken, ans.RefreshToken, string(secret), form.Get("code"), form.Get("code_verifier"), form.Get("refresh_token")}}
 	if ans.RefreshToken != "" {
 		out.tokens.Refresh = []byte(ans.RefreshToken)

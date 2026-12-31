@@ -58,6 +58,11 @@ type Commit struct {
 	// Generation is the sign-in's number in a broker pool's store (store.NewGeneration), given before anything was
 	// exchanged. A local credential without one gets its number before the probe.
 	Generation uint64
+	// App is the OAuth app that made the credential, nil when that isn't known. A pasted one never has any.
+	App *store.App
+	// Consent is what the person agreed to at this sign-in, nil when its consumer isn't known: consumer, scopes and
+	// generation. The commit adds app, account and time.
+	Consent *store.Consent
 }
 
 // SameDestination reports whether a and b send a credential to the same places. The file hosts need no look: they follow
@@ -266,9 +271,23 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 			return Committed{}, err
 		}
 	}
+	var consents []store.Consent
+	var replaced heldConsents
+	if c.Consent != nil && c.App != nil {
+		one := *c.Consent
+		one.App, one.Account, one.At = *c.App, acct.ID, s.now().UnixMilli()
+		if one.Account == "" && c.AccountChecked {
+			one.Account = rec.Account
+		}
+		consents = []store.Consent{one}
+		var err error
+		if replaced, err = s.heldConsents(ctx, rec.ID, c.Slot); err != nil {
+			return Committed{}, err
+		}
+	}
 	revision, err := s.st.SealAndPut(ctx, store.Credential{Connection: rec.ID, Slot: c.Slot, Kind: c.Kind, Secret: store.NewSecret(c.Secret),
 		ExpiresAt: c.ExpiresAt, Scopes: c.Scopes, ClientID: c.ClientID, Local: c.Source == SourceLocal,
-		Servers: rec.Servers(c.Slot, s.files(rec)), Generation: c.Generation}, expect, func(tx *store.Tx, put func() error) error {
+		Servers: rec.Servers(c.Slot, s.files(rec)), Generation: c.Generation, App: c.App, Consents: consents}, expect, func(tx *store.Tx, put func() error) error {
 		record, was, actsAsWas = nil, "", "" // it may run again
 		cur, ok, err := tx.Record(rec.ID)
 		if err == nil && ok && s.st.Managed() && acct.ID == "" && c.Slot != brokerlocal.SlotApp && c.Source != SourceLocal && cur.Account == "" {
@@ -289,6 +308,11 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 		}
 		if s.st.Managed() && acct.ID == "" && cur.Account != rec.Account { // the account was named meanwhile
 			return versionConflict()
+		}
+		if len(consents) > 0 {
+			if err := replaced.admit(tx, rec.ID, c.Slot, consents[0].Consumer); err != nil {
+				return err
+			}
 		}
 		next := cur
 		if id != "" {
