@@ -190,6 +190,9 @@ type lineage struct {
 
 func (l *lineage) leaf() store.GetTokenFamilyChainRow { return l.fams[0] }
 
+// access returns the root family.
+func (l *lineage) access() core.FamilyID { return core.FamilyID(l.fams[len(l.fams)-1].ID) }
+
 // app returns the registered app the lineage acts with: the nearest family's app_id ("" for none).
 func (l *lineage) app() core.AppID {
 	for _, f := range l.fams {
@@ -403,6 +406,7 @@ func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage)
 		Scopes:      intersectScopes(l.scopes, bound),
 		Chain:       core.Chain{IDs: slices.Clone(l.chain)},
 		Family:      core.FamilyID(leaf.ID),
+		Access:      l.access(),
 		Session:     core.SessionID(deref(leaf.Wsid)),
 		ClientID:    deref(leaf.ClientID),
 		App:         string(l.app()),
@@ -412,6 +416,25 @@ func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage)
 	if leaf.AuthTime != nil {
 		p.AuthTime = *leaf.AuthTime
 	}
+	return p, nil
+}
+
+// standsNow answers what a family may do now, from its verified lineage: a request, what outlives one (Current) and what
+// waited for a person (CheckLineage) all get it here. usable judges the work session (nil: none) the lineage acts in.
+func (s *Service) standsNow(ctx context.Context, q *store.Queries, l *lineage, st core.Standing,
+	usable func(*store.WorkSession) error) (core.Principal, error) {
+	ws, err := s.enterSession(ctx, q, l)
+	if err != nil {
+		return core.Principal{}, err
+	}
+	if err := usable(ws); err != nil {
+		return core.Principal{}, err
+	}
+	p, err := s.principalOf(ctx, q, l)
+	if err != nil {
+		return core.Principal{}, err
+	}
+	p.ManagedEpoch, p.ManagedNarrowings = st.Epoch, st.Narrowings
 	return p, nil
 }
 
@@ -473,23 +496,18 @@ func (s *Service) VerifyAccess(ctx context.Context, req core.AccessRequest) (cor
 		if refused != nil && c.Cnf == nil { // a bearer token proves nobody: no other fault may tell this from a revoked one
 			return refused.unproven()
 		}
-		ws, err := s.enterSession(ctx, q, l)
+		p, err = s.standsNow(ctx, q, l, st, func(ws *store.WorkSession) error {
+			if ok, err := tokenMatchesFamily(ctx, q, c, l); err != nil {
+				return err
+			} else if !ok {
+				return errRevoked
+			}
+			return s.useSession(ctx, q, ws, l.root)
+		})
 		if err != nil {
 			return err
 		}
-		if ok, err := tokenMatchesFamily(ctx, q, c, l); err != nil {
-			return err
-		} else if !ok {
-			return errRevoked
-		}
-		if err := s.useSession(ctx, q, ws, l.root); err != nil {
-			return err
-		}
-		p, err = s.principalOf(ctx, q, l)
-		if err != nil {
-			return err
-		}
-		p.TokenExpiresAt, p.ManagedEpoch, p.ManagedNarrowings = time.Unix(c.Exp, 0), st.Epoch, st.Narrowings
+		p.TokenExpiresAt = time.Unix(c.Exp, 0)
 		// The token's scope can be narrower than the family's (refresh with a narrower scope), never wider.
 		p.Scopes = intersectScopes(p.Scopes, strings.Fields(c.Scope))
 		// ip_allow: an unknown address never passes a restricted family.
@@ -546,16 +564,8 @@ func (s *Service) Current(ctx context.Context, p core.Principal) (core.Principal
 		if st.Epoch != p.ManagedEpoch {
 			return errRevoked
 		}
-		ws, err := s.enterSession(ctx, q, l)
-		if err != nil {
-			return err
-		}
-		if err := s.useSession(ctx, q, ws, l.root); err != nil {
-			return err
-		}
-		now, err = s.principalOf(ctx, q, l)
+		now, err = s.standsNow(ctx, q, l, st, func(ws *store.WorkSession) error { return s.useSession(ctx, q, ws, l.root) })
 		now.Scopes, now.TokenExpiresAt = intersectScopes(now.Scopes, p.Scopes), p.TokenExpiresAt
-		now.ManagedEpoch, now.ManagedNarrowings = st.Epoch, st.Narrowings
 		return err
 	})
 	if err != nil {
@@ -618,15 +628,11 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 		if err != nil {
 			return err
 		}
-		ws, err := s.enterSession(ctx, q, l)
+		var ws *store.WorkSession
+		p, err = s.standsNow(ctx, q, l, st, func(w *store.WorkSession) error { ws = w; return nil }) // ws is judged last
 		if err != nil {
 			return err
 		}
-		p, err = s.principalOf(ctx, q, l)
-		if err != nil {
-			return err
-		}
-		p.ManagedEpoch, p.ManagedNarrowings = st.Epoch, st.Narrowings
 		if !ConnectionAllowed(p.Constraints, d.Connection.ID, d.Connection.Label) {
 			return outsideAuthorization("constraints: connection")
 		}

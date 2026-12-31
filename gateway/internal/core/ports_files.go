@@ -59,9 +59,10 @@ type FileFingerprint struct {
 // the op input (op ref, connection id, session id and the input), so a handle needs no other column.
 type FileHandleSpec struct {
 	Call          CallID
-	Chain         Chain  // the creating chain; only a token of the same chain may fetch
-	DPoPJKT       string // the creating token's DPoP key thumbprint, "" when the token is not DPoP-bound
-	InputSealed   []byte // the op input sealed with the keywrap purpose file-handle
+	Access        FamilyID // the creating access (Principal.Access); "" binds the handle to the chain and key alone
+	Chain         Chain    // the creating chain; only a token of the same chain may fetch
+	DPoPJKT       string   // the creating token's DPoP key thumbprint, "" when the token is not DPoP-bound
+	InputSealed   []byte   // the op input sealed with the keywrap purpose file-handle
 	Targets       map[string][]string
 	Fingerprint   FileFingerprint
 	PolicyVersion int64
@@ -96,13 +97,13 @@ type FileClaim struct {
 type FileHandles interface {
 	// Create stores a handle in q's transaction (the call's), so the call entry and its handle commit together.
 	Create(ctx context.Context, q *store.Queries, wsp WorkspaceID, spec FileHandleSpec) (FileHandle, error)
-	// Claim starts a fetch attempt for chain (and jkt, which must equal the stored one when one is stored). A
-	// handle of another chain or key, or an unknown one, is not_found; an expired, used-up or exhausted handle
-	// (FileHandleMaxAttempts) is file_handle_gone; a handle with an attempt still open (a concurrent fetch) is
+	// Claim starts a fetch attempt for p's chain (and its access and jkt, which must equal the stored ones when they are
+	// stored). A handle of another access, chain or key, or an unknown one, is not_found; an expired, used-up or
+	// exhausted handle (FileHandleMaxAttempts) is file_handle_gone; a handle with an attempt still open (a concurrent fetch) is
 	// conflict. Claim counts the attempt and opens it, atomically (a conditional update of file_handles), so at
 	// most one attempt is in flight and at most one succeeds. An attempt that is never finished keeps the handle
 	// closed until it expires.
-	Claim(ctx context.Context, wsp WorkspaceID, id FileHandleID, chain Chain, jkt string) (FileClaim, error)
+	Claim(ctx context.Context, p Principal, id FileHandleID, jkt string) (FileClaim, error)
 	// MarkTainted records that the attempt committed its taint (before its first byte), for audit.
 	MarkTainted(ctx context.Context, wsp WorkspaceID, id FileHandleID) error
 	// Finish ends the open attempt claim.Attempt; any other attempt number, or a handle already delivered, is

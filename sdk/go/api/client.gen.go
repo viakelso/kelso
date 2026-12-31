@@ -1606,8 +1606,8 @@ type ClientInterface interface {
 	//
 	// decision is a compact JWS (typ kelso-approval+jwt, ES256 or EdDSA, kid of a key in the app's registered JWKS)
 	// whose claims are iss (the app), aud (kelso's issuer), sub (the person), aid (this approval), st_hash
-	// (base64url SHA-256 of the statement bytes from client-statement), decision (approve or reject), amr (passkey,
-	// totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
+	// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve
+	// or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
 	// the signature, the claims against the app's approval_max_age, that the approval is the app's own request (or,
 	// with approvals:read_all, any approval) the person may decide, what the policy asks of a client's decision (kelso_page_only, client_step_up, and
 	// under the floor or human_only a step-up other than none), the statement (built by this app for this
@@ -1626,8 +1626,8 @@ type ClientInterface interface {
 	//
 	// decision is a compact JWS (typ kelso-approval+jwt, ES256 or EdDSA, kid of a key in the app's registered JWKS)
 	// whose claims are iss (the app), aud (kelso's issuer), sub (the person), aid (this approval), st_hash
-	// (base64url SHA-256 of the statement bytes from client-statement), decision (approve or reject), amr (passkey,
-	// totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
+	// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve
+	// or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
 	// the signature, the claims against the app's approval_max_age, that the approval is the app's own request (or,
 	// with approvals:read_all, any approval) the person may decide, what the policy asks of a client's decision (kelso_page_only, client_step_up, and
 	// under the floor or human_only a step-up other than none), the statement (built by this app for this
@@ -1652,7 +1652,8 @@ type ClientInterface interface {
 	// the same person may use the statement.
 	// The statement is built as for kelso's page (06 Approval statement: broker now, iat now, exp at most 10
 	// minutes later and never past the approval's expiry, a fresh nonce) and stored; no WebAuthn challenge is made.
-	// The client signs SHA-256 of the statement bytes (statement_hash) into its decision.
+	// The client signs SHA-256 of the statement bytes (statement_hash) into its decision. A request too large to be
+	// approved gets no statement (invalid_input); the client can still reject it, without st_hash.
 	//
 	// Corresponds with POST /v1/approvals/{approval}/client-statement (the `BuildClientApprovalStatement` operationId).
 	BuildClientApprovalStatement(ctx context.Context, approval ApprovalPath, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -6043,8 +6044,8 @@ func (c *Client) CancelApproval(ctx context.Context, approval ApprovalPath, reqE
 //
 // decision is a compact JWS (typ kelso-approval+jwt, ES256 or EdDSA, kid of a key in the app's registered JWKS)
 // whose claims are iss (the app), aud (kelso's issuer), sub (the person), aid (this approval), st_hash
-// (base64url SHA-256 of the statement bytes from client-statement), decision (approve or reject), amr (passkey,
-// totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
+// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve
+// or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
 // the signature, the claims against the app's approval_max_age, that the approval is the app's own request (or,
 // with approvals:read_all, any approval) the person may decide, what the policy asks of a client's decision (kelso_page_only, client_step_up, and
 // under the floor or human_only a step-up other than none), the statement (built by this app for this
@@ -6073,8 +6074,8 @@ func (c *Client) DecideApprovalByClientWithBody(ctx context.Context, approval Ap
 //
 // decision is a compact JWS (typ kelso-approval+jwt, ES256 or EdDSA, kid of a key in the app's registered JWKS)
 // whose claims are iss (the app), aud (kelso's issuer), sub (the person), aid (this approval), st_hash
-// (base64url SHA-256 of the statement bytes from client-statement), decision (approve or reject), amr (passkey,
-// totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
+// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve
+// or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
 // the signature, the claims against the app's approval_max_age, that the approval is the app's own request (or,
 // with approvals:read_all, any approval) the person may decide, what the policy asks of a client's decision (kelso_page_only, client_step_up, and
 // under the floor or human_only a step-up other than none), the statement (built by this app for this
@@ -6109,7 +6110,8 @@ func (c *Client) DecideApprovalByClient(ctx context.Context, approval ApprovalPa
 // the same person may use the statement.
 // The statement is built as for kelso's page (06 Approval statement: broker now, iat now, exp at most 10
 // minutes later and never past the approval's expiry, a fresh nonce) and stored; no WebAuthn challenge is made.
-// The client signs SHA-256 of the statement bytes (statement_hash) into its decision.
+// The client signs SHA-256 of the statement bytes (statement_hash) into its decision. A request too large to be
+// approved gets no statement (invalid_input); the client can still reject it, without st_hash.
 //
 // Corresponds with POST /v1/approvals/{approval}/client-statement (the `BuildClientApprovalStatement` operationId).
 func (c *Client) BuildClientApprovalStatement(ctx context.Context, approval ApprovalPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -20561,8 +20563,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// decision is a compact JWS (typ kelso-approval+jwt, ES256 or EdDSA, kid of a key in the app's registered JWKS)
 	// whose claims are iss (the app), aud (kelso's issuer), sub (the person), aid (this approval), st_hash
-	// (base64url SHA-256 of the statement bytes from client-statement), decision (approve or reject), amr (passkey,
-	// totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
+	// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve
+	// or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
 	// the signature, the claims against the app's approval_max_age, that the approval is the app's own request (or,
 	// with approvals:read_all, any approval) the person may decide, what the policy asks of a client's decision (kelso_page_only, client_step_up, and
 	// under the floor or human_only a step-up other than none), the statement (built by this app for this
@@ -20581,8 +20583,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// decision is a compact JWS (typ kelso-approval+jwt, ES256 or EdDSA, kid of a key in the app's registered JWKS)
 	// whose claims are iss (the app), aud (kelso's issuer), sub (the person), aid (this approval), st_hash
-	// (base64url SHA-256 of the statement bytes from client-statement), decision (approve or reject), amr (passkey,
-	// totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
+	// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve
+	// or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
 	// the signature, the claims against the app's approval_max_age, that the approval is the app's own request (or,
 	// with approvals:read_all, any approval) the person may decide, what the policy asks of a client's decision (kelso_page_only, client_step_up, and
 	// under the floor or human_only a step-up other than none), the statement (built by this app for this
@@ -20607,7 +20609,8 @@ type ClientWithResponsesInterface interface {
 	// the same person may use the statement.
 	// The statement is built as for kelso's page (06 Approval statement: broker now, iat now, exp at most 10
 	// minutes later and never past the approval's expiry, a fresh nonce) and stored; no WebAuthn challenge is made.
-	// The client signs SHA-256 of the statement bytes (statement_hash) into its decision.
+	// The client signs SHA-256 of the statement bytes (statement_hash) into its decision. A request too large to be
+	// approved gets no statement (invalid_input); the client can still reject it, without st_hash.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -34628,8 +34631,8 @@ func (c *ClientWithResponses) CancelApprovalWithResponse(ctx context.Context, ap
 //
 // decision is a compact JWS (typ kelso-approval+jwt, ES256 or EdDSA, kid of a key in the app's registered JWKS)
 // whose claims are iss (the app), aud (kelso's issuer), sub (the person), aid (this approval), st_hash
-// (base64url SHA-256 of the statement bytes from client-statement), decision (approve or reject), amr (passkey,
-// totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
+// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve
+// or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
 // the signature, the claims against the app's approval_max_age, that the approval is the app's own request (or,
 // with approvals:read_all, any approval) the person may decide, what the policy asks of a client's decision (kelso_page_only, client_step_up, and
 // under the floor or human_only a step-up other than none), the statement (built by this app for this
@@ -34654,8 +34657,8 @@ func (c *ClientWithResponses) DecideApprovalByClientWithBodyWithResponse(ctx con
 //
 // decision is a compact JWS (typ kelso-approval+jwt, ES256 or EdDSA, kid of a key in the app's registered JWKS)
 // whose claims are iss (the app), aud (kelso's issuer), sub (the person), aid (this approval), st_hash
-// (base64url SHA-256 of the statement bytes from client-statement), decision (approve or reject), amr (passkey,
-// totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
+// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve
+// or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
 // the signature, the claims against the app's approval_max_age, that the approval is the app's own request (or,
 // with approvals:read_all, any approval) the person may decide, what the policy asks of a client's decision (kelso_page_only, client_step_up, and
 // under the floor or human_only a step-up other than none), the statement (built by this app for this
@@ -34686,7 +34689,8 @@ func (c *ClientWithResponses) DecideApprovalByClientWithResponse(ctx context.Con
 // the same person may use the statement.
 // The statement is built as for kelso's page (06 Approval statement: broker now, iat now, exp at most 10
 // minutes later and never past the approval's expiry, a fresh nonce) and stored; no WebAuthn challenge is made.
-// The client signs SHA-256 of the statement bytes (statement_hash) into its decision.
+// The client signs SHA-256 of the statement bytes (statement_hash) into its decision. A request too large to be
+// approved gets no statement (invalid_input); the client can still reject it, without st_hash.
 //
 // Returns a wrapper object for the known response body format(s).
 //

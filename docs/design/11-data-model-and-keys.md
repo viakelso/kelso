@@ -142,7 +142,10 @@ CREATE POLICY workspace_isolation ON connections
   before them (`BrokerGroupHold`, `UserHoldAll`). Two transactions with different orders can wait for each other, and
   Postgres then ends one of them. A state report is stored again then, and also when another transaction took the label of
   one of its new connections, because the broker names a connection that its host added only once. After five tries that
-  all failed, the connection is missing at the gateway until its host changes it again.
+  all failed, or another error, the gateway asks for the connection when a later report names it
+  ([06](06-broker-protocol-and-grants.md#change-proposals)). The answer is the record alone: `account_label`,
+  `account_kind`, `account_context`, `account_admin`, `app_client_id` and `preset_hint` stay unset, and 06 says what
+  brings each back.
   A workspace's mark (Deletion and crypto-shredding) is changed in a transaction of its own that has locked no row before,
   and locks none after it but the mark's.
 - **What checks it:** builds with the race detector or the `kelso_e2e` tag panic when a goroutine opens a transaction
@@ -309,8 +312,17 @@ can't, so a pool's store doesn't open with it.
   - Only functions of the schema's owner set a mark, end the keys after the seal (`keys.Manager.Shred`, then `Destroy`) and
     remove rows. They check for themselves what has to come first: the grace period, the confirmation of brokers and browser
     hosts, the end of every recorded call ([12](12-audit-log.md#before-a-call)), a log that is signed to its end. They take
-    only tables of a fixed list, a limited number of rows at a time, and the install's own workspace never. The audit log
+    only a workspace's tables, a limited number of rows at a time, and the install's own workspace never. The audit log
     stays 7 days at least after the deletion began, whoever asks, because it holds the traces of who did it.
+  - **A new table** needs no change of `kelso_remove_rows`. It takes every table with the trigger that checks the mark, which
+    `kelso_workspace_table` sets, and finds references of a table to itself in the catalog. No later migration replaces it:
+    installs can get migrations in different orders, and would end with different versions. The table still needs its place in
+    the order of removal (`store/removal.go`); a test fails without it. Rows that must outlive the workspace say so in the
+    table's migration: `COMMENT ON TRIGGER kelso_fence ON <table> IS 'stays: <reason>'`. The function then refuses them.
+    Rows that belong to the audit log say `'waits for the log: <reason>'` and go with it. Neither kind may refer to a table
+    whose rows go earlier. The function takes no partitioned or inherited table, and none that isn't the schema owner's.
+    Rows that refer to each other in a circle, in one table or over several, have no order in which they can go: a migration
+    that allows it has to bring its own way to resolve it. Tests of the schema fail on each of these.
   - This guards against bugs, wrong ids and late writers. A gateway that was taken over has both logins and could take the
     steps itself, but no sooner than the times allow.
 

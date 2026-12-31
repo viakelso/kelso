@@ -94,6 +94,53 @@ func TestCallRecordsAndRemovalInEitherOrder(t *testing.T) {
 	sameCatalog(t, "in order", testkit.NewMigratedDB(t, migrations.FS), "calls last", testkit.NewMigratedDB(t, later))
 }
 
+// replacedRemoval are the migrations that replaced kelso_remove_rows before 0040 made that needless.
+var replacedRemoval = []string{"0020_workspace_removal.sql"}
+
+const removalFromCatalog = "0040_removal_from_the_catalog.sql"
+
+// Migrations of open work land out of order: an install that is up to date gets a lower number after a higher one, a new
+// install gets them in order. A migration that replaces kelso_remove_rows would leave different functions behind on the two.
+func TestRemovalIsTheSameInEitherOrder(t *testing.T) {
+	names, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, late := fstest.MapFS{}, 0
+	for _, name := range names {
+		b, err := fs.ReadFile(migrations.FS, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		known := name == removalFromCatalog || slices.Contains(replacedRemoval, name)
+		if !known && replacesRemoval.Match(b) {
+			t.Errorf("%s changes kelso_remove_rows, which finds new tables and references by itself: leave it out (11 Deletion)", name)
+		}
+		if !known && name > "0020" && name < removalFromCatalog {
+			name = "9" + name[1:]
+			late++
+		}
+		updated[name] = &fstest.MapFile{Data: b}
+	}
+	if late == 0 {
+		t.Fatal("no migration comes late: this test shows nothing")
+	}
+	removal := func(db *testkit.DB) (out []string) {
+		for _, l := range catalog(t, db) {
+			if strings.Contains(l, "kelso_remove_rows") || strings.HasPrefix(l, "trigger") && strings.Contains(l, " kelso_fence ") {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+	a, b := removal(testkit.NewMigratedDB(t, migrations.FS)), removal(testkit.NewMigratedDB(t, updated))
+	if len(a) < 80 || !slices.Equal(a, b) {
+		t.Errorf("a new install and an updated one differ, or too little was found:\n%d %v\n%d %v", len(a), a, len(b), b)
+	}
+}
+
+var replacesRemoval = regexp.MustCompile(`(?m)^[^-\n]*kelso_remove_rows`)
+
 func sameCatalog(t *testing.T, nameA string, dbA *testkit.DB, nameB string, dbB *testkit.DB) {
 	t.Helper()
 	a, b := catalog(t, dbA), catalog(t, dbB)

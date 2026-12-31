@@ -59,7 +59,15 @@ This will be the first public release. **There is no upgrade path from an instal
 - The broker records which OAuth app made a credential, and for whom the person agreed to it. Nothing is refused
   because of it yet. After going back to a broker from before that, sign in again for the connections that signed in
   or renewed since, or return to this version. Pasted tokens aren't affected.
+- `kelso-broker host-list apply` says which apps belong to which product, on a host that serves several. It only decides
+  what the broker records about a sign-in. An install without a list needs none.
+- `kelso-broker ceiling apply`, `settings apply` and `connection add` refuse an input with anything after the JSON
+  document.
+- A sign-in that begins in the admin page or the CLI is recorded as the workspace's, if gateway and broker are both of
+  this version. With an older one on either side it works as before, without that record.
 - Files: downloads and staged uploads, with size limits and a check of what is sent against what was approved.
+- A file link works only for the access that made it: for the `/v1` and `/mcp` tokens of that sign-in or agent login, but
+  no longer for another app or a later sign-in of the same person on the same device.
 - `github.file.get` gives a file's `sha` sealed, and `github.file.put` takes only that to replace a file; GitHub's own
   blob sha is a `conflict`. `gitlab.file.get`'s `blob_id` is sealed too. Each read gives another value: to see whether a
   file changed, compare `commit`.
@@ -132,7 +140,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - One touch approves at most 20 requests. The page offered 100 before, but couldn't confirm more than 20; an API
   client of your own could approve up to 66 with one touch, and now has to ask in parts. Each decision's entry in the
   audit log now always holds its evidence whole; a request too large for that can't be approved, only denied, and says
-  so before you sign. Before, one touch over about 14 or more requests, or over fewer large ones, left entries without
+  so before you sign. An app that decides for its user rejects such a request without `st_hash`, which a reject no
+  longer needs. Before, one touch over about 14 or more requests, or over fewer large ones, left entries without
   the evidence. They stay as they are, and `kelso audit verify-approval` can't prove those decisions. An entry can now
   have 64 KiB, and names a decision's statement only inside its evidence, so update the CLI together with the gateway:
   an older one can't verify new entries.
@@ -201,6 +210,8 @@ This will be the first public release. **There is no upgrade path from an instal
   the connection (`account_mismatch`), though calls go on.
 - The installer approves the broker it started on the same host, once the owner has enrolled. There is no code to type
   for it any more; a broker on another host is still approved in the admin page with the code its join printed.
+- File links are bound to the access that made them. That holds for all links ten minutes after the last older gateway
+  stopped.
 - Install with Docker Compose or as binaries with systemd; limits, retention, request and response sizes are settings.
 - A Postgres on another host must present a verified certificate (`sslmode=verify-full`), unless
   `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS=true` says the network is private.

@@ -186,8 +186,11 @@ func verifyBundle(b tlog.ApprovalBundle, log Log) (ApprovalResult, error) {
 		v := d.Verified
 		if d.Client != nil {
 			dec := Decision{Seq: d.Seq, Decider: d.Decider, Decision: d.Decision, Method: MethodClient, App: d.App,
-				ClientKey: d.Client.Thumbprint, AMR: d.Client.AMR, Op: v.Statement.Op, Connection: v.Statement.Con,
-				Broker: v.Statement.Brk, Effects: v.Statement.Eff, IssuedAt: unix(v.Statement.Iat), ExpiresAt: unix(v.Statement.Exp)}
+				ClientKey: d.Client.Thumbprint, AMR: d.Client.AMR}
+			if d.Client.STHash != nil {
+				dec.Op, dec.Connection, dec.Broker, dec.Effects = v.Statement.Op, v.Statement.Con, v.Statement.Brk, v.Statement.Eff
+				dec.IssuedAt, dec.ExpiresAt = unix(v.Statement.Iat), unix(v.Statement.Exp)
+			}
 			if !d.Client.AuthTime.IsZero() {
 				t := d.Client.AuthTime
 				dec.AuthTime = &t

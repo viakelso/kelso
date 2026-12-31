@@ -521,6 +521,18 @@ func (q *Queries) EventStats(ctx context.Context, workspaceID string, subscripti
 	return i, err
 }
 
+const eventUnmarkDelivered = `-- name: EventUnmarkDelivered :exec
+UPDATE event_queue SET deliveries = deliveries - 1
+WHERE workspace_id = $1 AND subscription_id = $2 AND position = ANY($3::bigint[])
+  AND deliveries > 0
+`
+
+// Takes back one delivery each of events that no reader was given. Run under SubGetForUpdate.
+func (q *Queries) EventUnmarkDelivered(ctx context.Context, workspaceID string, subscriptionID string, positions []int64) error {
+	_, err := q.db.Exec(ctx, eventUnmarkDelivered, workspaceID, subscriptionID, positions)
+	return err
+}
+
 const eventWorkspaceBytes = `-- name: EventWorkspaceBytes :one
 SELECT coalesce(sum(body_bytes), 0)::bigint AS bytes FROM event_queue WHERE workspace_id = $1
 `

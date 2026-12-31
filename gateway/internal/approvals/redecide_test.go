@@ -187,3 +187,28 @@ func TestFamilylessRequester(t *testing.T) {
 		t.Fatalf("status %s", r.Status)
 	}
 }
+
+// An approved call runs under the policy as the database has it: the message about a change may be lost, and the call has
+// no later request that would notice.
+func TestApprovedCallAsksForTheLatestPolicy(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	spec := core.ApproverSpec{Roles: []string{"approver"}}
+	c := w.comment("ship it")
+	c.spec = spec
+	a := w.hold(c)
+	if _, err := w.approve(w.alice, w.aliceKey, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	var asked []core.DecisionContext
+	w.policy.Func = func(d core.Descriptor, dc core.DecisionContext) core.Decision {
+		asked = append(asked, dc)
+		return asks(spec, false)(d, dc)
+	}
+	if _, err := w.svc.Claim(w.ctx, w.wsp, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 2 || !asked[0].Latest || !asked[1].Latest || !asked[1].Approved {
+		t.Fatalf("decided with %+v", asked)
+	}
+}

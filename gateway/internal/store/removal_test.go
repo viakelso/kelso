@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/gateway/internal/store"
 )
 
 // What becomes of each table when a workspace is deleted for good. Every table of both schemas is in exactly one of the
@@ -265,6 +266,99 @@ func TestNewReferencesAreNoticed(t *testing.T) {
 				t.Fatalf("not covered by a decision: %q, want the new reference", found)
 			}
 		})
+	}
+}
+
+// selfReferences are the references of a table to itself, with the reason why no two rows can name each other, directly or
+// around a circle. Such rows could never go: kelso_remove_rows takes a row only after those that name it.
+var selfReferences = map[string]string{
+	"token_families(workspace_id, parent_family_id)": "the parent is written when the family is made and never changed, so it is always the older one",
+	"work_sessions(workspace_id, continued_by)":      "written once, and only with a session made in the same transaction, so it is always the newer one",
+}
+
+// The removal relies on more than a table's place in the order. What a later migration must not add is noticed here.
+func TestTheSchemaCanBeRemoved(t *testing.T) {
+	db, _ := open(t, 1)
+	for _, f := range unremovable(t, db) {
+		t.Error(f)
+	}
+	compareRemoval(t, selfReferencesIn(t, db), slices.Collect(maps.Keys(selfReferences)), "%s refers to its own table: say in selfReferences "+
+		"why no rows can name each other in a circle, or let its migration bring its own way to resolve one")
+}
+
+func selfReferencesIn(t *testing.T, db *testkit.DB) []string {
+	t.Helper()
+	return removalStrings(t, db, `SELECT c.relname || '(' || (SELECT string_agg(a.attname, ', ' ORDER BY x.n)
+			FROM unnest(k.conkey) WITH ORDINALITY x (ca, n) JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = x.ca) || ')'
+		FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
+		WHERE c.relnamespace = to_regnamespace($1) AND k.contype = 'f' AND k.conrelid = k.confrelid`, db.Schema)
+}
+
+// unremovable says what in the workspace schema kelso_remove_rows can't cope with.
+func unremovable(t *testing.T, db *testkit.DB) (out []string) {
+	t.Helper()
+	for _, tb := range removalStrings(t, db, `SELECT c.relname::text FROM pg_class c WHERE c.relnamespace = to_regnamespace($1)
+		AND (c.relkind = 'p' OR c.relkind = 'r' AND EXISTS (SELECT 1 FROM pg_inherits h WHERE c.oid IN (h.inhrelid, h.inhparent)))`, db.Schema) {
+		out = append(out, tb+" is partitioned or inherits: kelso_remove_rows refuses it")
+	}
+	for _, tb := range removalStrings(t, db, `WITH RECURSIVE k AS (
+			SELECT f.conrelid AS a, f.confrelid AS b FROM pg_constraint f JOIN pg_class c ON c.oid = f.conrelid
+			WHERE c.relnamespace = to_regnamespace($1) AND f.contype = 'f' AND f.conrelid <> f.confrelid),
+		reach AS (SELECT a, b FROM k UNION SELECT r.a, k.b FROM reach r JOIN k ON k.a = r.b)
+		SELECT c.relname::text FROM reach r JOIN pg_class c ON c.oid = r.a WHERE r.a = r.b ORDER BY 1`, db.Schema) {
+		out = append(out, tb+" is in a circle of foreign keys over several tables, so none of them can go first: "+
+			"its migration must bring its own way to resolve it")
+	}
+	// Through such a reference the rows would go with the other table's, or stop its removal.
+	marked := func(mark string) []string {
+		return removalStrings(t, db, `SELECT c.relname::text FROM pg_class c JOIN pg_trigger g ON g.tgrelid = c.oid AND g.tgname = 'kelso_fence'
+			WHERE c.relnamespace = to_regnamespace($1) AND obj_description(g.oid, 'pg_trigger') LIKE '`+mark+`:%'`, db.Schema)
+	}
+	stay := slices.Concat(marked("stays"), slices.Collect(maps.Keys(staysThere)))
+	wait := slices.Concat(marked("waits for the log"), store.LogRemovalOrder)
+	for _, k := range removalStrings(t, db, `SELECT DISTINCT c.relname || ' ' || p.relname FROM pg_constraint f
+		JOIN pg_class c ON c.oid = f.conrelid JOIN pg_class p ON p.oid = f.confrelid
+		WHERE c.relnamespace = to_regnamespace($1) AND f.contype = 'f' AND f.conrelid <> f.confrelid`, db.Schema) {
+		from, to, _ := strings.Cut(k, " ")
+		if slices.Contains(stay, from) && !slices.Contains(stay, to) {
+			out = append(out, from+" stays, but refers to "+to+", which goes")
+		}
+		if slices.Contains(wait, from) && !slices.Contains(wait, to) && !slices.Contains(stay, to) {
+			out = append(out, from+" waits for the log, but refers to "+to+", which goes before it")
+		}
+	}
+	return out
+}
+
+func TestWhatCannotBeRemovedIsNoticed(t *testing.T) {
+	db, _ := open(t, 1)
+	const table = `(workspace_id text NOT NULL, id int NOT NULL, other int, PRIMARY KEY (workspace_id, id)`
+	const other = `, FOREIGN KEY (workspace_id, other) REFERENCES `
+	exec(t, db.Admin, `CREATE TABLE parts `+table+`) PARTITION BY LIST (workspace_id)`)
+	exec(t, db.Admin, `CREATE TABLE heir () INHERITS (write_marks)`)
+	exec(t, db.Admin, `CREATE TABLE ring_a `+table+`)`)
+	exec(t, db.Admin, `CREATE TABLE ring_b `+table+other+`ring_a)`)
+	exec(t, db.Admin, `CREATE TABLE ring_c `+table+other+`ring_b)`)
+	exec(t, db.Admin, `ALTER TABLE ring_a ADD FOREIGN KEY (workspace_id, other) REFERENCES ring_c`)
+	exec(t, db.Admin, `CREATE TABLE own `+table+other+`own)`)
+	for tb, mark := range map[string]string{"stayer": "stays", "waiter": "waits for the log"} {
+		exec(t, db.Admin, `CREATE TABLE `+tb+` `+table+other+`own ON DELETE CASCADE)`)
+		exec(t, db.Admin, `SELECT kelso_workspace_table('`+tb+`')`)
+		exec(t, db.Admin, `COMMENT ON TRIGGER kelso_fence ON `+tb+` IS '`+mark+`: the test says so'`)
+	}
+	found := strings.Join(unremovable(t, db), "\n")
+	for _, want := range []string{"parts is partitioned", "heir is partitioned or inherits", "write_marks is partitioned or inherits",
+		"ring_a is in a circle", "ring_b is in a circle", "ring_c is in a circle", "stayer stays, but refers to own",
+		"waiter waits for the log, but refers to own"} {
+		if !strings.Contains(found, want) {
+			t.Errorf("not noticed: %s", want)
+		}
+	}
+	if strings.Contains(found, "own is in a circle") {
+		t.Error("a reference of a table to itself counts as a circle over several tables")
+	}
+	if !slices.Contains(selfReferencesIn(t, db), "own(workspace_id, other)") {
+		t.Error("the new reference of a table to itself isn't noticed")
 	}
 }
 

@@ -1,0 +1,78 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/pkg/brokerlocal"
+)
+
+// hostListJSON is the host's list as the operator writes it (api/cddl/broker-local.cddl names).
+type hostListJSON struct {
+	Products []productJSON `json:"products"`
+}
+
+type productJSON struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name,omitempty"`
+	ManagingApp string   `json:"managing_app,omitempty"`
+	Apps        []string `json:"apps,omitempty"`
+}
+
+func hostListShow(_ context.Context, a *app, raw json.RawMessage) (any, error) {
+	if err := decode(raw, &struct{}{}); err != nil {
+		return nil, err
+	}
+	l, err := a.state.HostList()
+	if err != nil {
+		return nil, err
+	}
+	out := hostListJSON{Products: []productJSON{}}
+	for _, p := range l.Products {
+		out.Products = append(out.Products, productJSON{ID: p.ID, Name: p.Name, ManagingApp: p.ManagingApp, Apps: p.Apps})
+	}
+	return out, nil
+}
+
+func hostListApply(ctx context.Context, a *app, raw json.RawMessage) (any, error) {
+	var in hostListJSON
+	if err := decode(raw, &in); err != nil {
+		return nil, err
+	}
+	if in.Products == nil {
+		return nil, usagef(`host-list apply: the input has no "products"; to empty the list, give {"products": []}`)
+	}
+	var l brokerlocal.HostList
+	for _, p := range in.Products {
+		l.Products = append(l.Products, brokerlocal.Product{ID: p.ID, Name: p.Name, ManagingApp: p.ManagingApp, Apps: p.Apps})
+	}
+	lost, unread, lostErr := a.state.LostApps(ctx, l) // a list that can't be read is replaced all the same
+	changed, err := a.state.SetHostList(l)
+	if err != nil {
+		return nil, err
+	}
+	if !changed {
+		return "host list unchanged", nil
+	}
+	return "host list applied: it counts for sign-ins that begin from now on" + lostText(lost, unread, lostErr), nil
+}
+
+// lostText warns of the sign-ins that a change of the list locks out.
+func lostText(lost []state.LostApps, unread int, err error) string {
+	if err != nil {
+		return "\nWARNING: the list before couldn't be read, so it isn't known which sign-ins this concerns"
+	}
+	var b strings.Builder
+	for _, p := range lost {
+		fmt.Fprintf(&b, "\nWARNING: %s belonged to product %s, which %d stored sign-in(s) were made for. On those connections "+
+			"nobody can sign in again through it. If you meant to rename the product, keep its id and change its name.",
+			strings.Join(p.Apps, ", "), p.Product, p.SignIns)
+	}
+	if unread > 0 {
+		fmt.Fprintf(&b, "\nWARNING: %d stored credential(s) don't open, so it isn't known whether this concerns them", unread)
+	}
+	return b.String()
+}

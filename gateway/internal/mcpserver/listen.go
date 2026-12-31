@@ -41,6 +41,8 @@ func (sess *session) listen(ctx context.Context, changed <-chan struct{}) (conte
 		}
 	})
 	var now atomic.Pointer[core.Principal] // the caller as the last check found it
+	rights := make(chan struct{}, 1)       // a check found other rights than the one before
+	last := sess.p                         // read here: the stream's watch changes it
 	go func() {
 		defer end()
 		defer w.Close()
@@ -56,6 +58,13 @@ func (sess *session) listen(ctx context.Context, changed <-chan struct{}) (conte
 				return
 			}
 			now.Store(&p)
+			if !core.SameAccess(last, p) {
+				select {
+				case rights <- struct{}{}:
+				default:
+				}
+			}
+			last = p
 			for !w.Stale() {
 				if w.Wait(open, nil, sess.s.maxListen) != nil {
 					return
@@ -63,20 +72,20 @@ func (sess *session) listen(ctx context.Context, changed <-chan struct{}) (conte
 			}
 		}
 	}()
-	go sess.watch(open, changed, sess.acked(), &now)
+	go sess.watch(open, changed, rights, sess.acked(), &now)
 	return ctx, func() { end(); cancel() }, nil
 }
 
-// watch keeps a listen stream current until ctx ends: every ListenPoll, and on every CatalogChanged, it re-reads the
-// principal's catalog and installs what changed, which the protocol layer announces to the stream as
-// notifications/tools/list_changed. now is the principal as the access check last found it: a lost role or scope changes the
-// tools like any other change.
+// watch keeps a listen stream current until ctx ends: every ListenPoll, on every CatalogChanged and once the access check
+// finds other rights, it re-reads the principal's catalog and installs what changed, which the protocol layer announces to
+// the stream as notifications/tools/list_changed. now is the principal as the access check last found it: a lost role or
+// scope changes the tools like any other change.
 //
 // changed is the change signal taken before the session read its tools; acked closes once the protocol layer has
 // registered the stream's subscription (it sends notifications/subscriptions/acknowledged after that). No rebuild
 // runs before then: a notification sent earlier would reach no subscriber, and the rebuild that installed the
 // change would leave nothing for the next one to announce. A change seen before the ack is rebuilt right after it.
-func (sess *session) watch(ctx context.Context, changed <-chan struct{}, acked <-chan struct{}, now *atomic.Pointer[core.Principal]) {
+func (sess *session) watch(ctx context.Context, changed, rights, acked <-chan struct{}, now *atomic.Pointer[core.Principal]) {
 	t := time.NewTicker(sess.s.cfg.ListenPoll)
 	defer t.Stop()
 	ready, pending := false, false
@@ -99,6 +108,8 @@ func (sess *session) watch(ctx context.Context, changed <-chan struct{}, acked <
 			}
 		case <-t.C:
 		case <-changed:
+			pending = true
+		case <-rights:
 			pending = true
 		}
 		changed = sess.s.changes()

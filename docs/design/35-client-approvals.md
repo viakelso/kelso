@@ -163,6 +163,11 @@ Two calls, both with the client's own access token for the person (DPoP-bound, `
    `POST /v1/approvals/{approval}/client-decision` with `{"decision": "<compact JWS>"}`. The answer is the approval,
    as `POST /v1/approvals/{approval}/decision` gives it.
 
+   A **reject** needs no statement, as a deny on kelso's page needs none: the client may skip step 1 and leave
+   `st_hash` out. That is the only way to reject a request too large to be approved
+   ([08 Approval fatigue](08-approvals.md#approval-fatigue)), for which `client-statement` answers `invalid_input`. An
+   approve without `st_hash` is refused.
+
 ### The signed decision
 
 A compact JWS (RFC 7515) signed with a key in the client's registered JWKS (inline or from its JWKS URL, the same
@@ -186,7 +191,7 @@ Claims (all required unless marked; unknown members are refused):
 | `aud` | kelso's issuer identifier, exactly (a string, or an array holding only it) |
 | `sub` | the approving principal: the person's user id (`usr_…`), the subject of the client's access token |
 | `aid` | the approval id, the same as the path's |
-| `st_hash` | base64url (no padding) of SHA-256 of the statement bytes from `client-statement` |
+| `st_hash` | base64url (no padding) of SHA-256 of the statement bytes from `client-statement`; a reject may leave it out |
 | `decision` | `approve` or `reject` |
 | `amr` | the step-up methods the client used, a non-empty array of `passkey`, `totp`, `password`, or `["none"]` alone |
 | `auth_time` | when the step-up happened (NumericDate); required unless `amr` is `["none"]`, where it is ignored |
@@ -248,7 +253,8 @@ In this order; the first failure answers:
 7. **Statement, replay, decision** in one transaction, with the approval row locked: the approval is open
    (`approval_expired`, `approval_closed` otherwise, as on kelso's page); a statement kelso built for this approval
    has SHA-256 equal to `st_hash`, was built by this client for this person, is unused and unexpired, and still
-   describes the approval exactly (`conflict` / `statement`, or `approval_expired` when it expired); the client's
+   describes the approval exactly (`conflict` / `statement`, or `approval_expired` when it expired; not for a reject
+   without `st_hash`, which uses up no statement); the client's
    `jti` is spent (kept until `exp`, in the same per-client table as its assertion `jti`s, under a separate hash
    domain), a second use is `client_decision_invalid` / `replayed`; the statement is consumed; the decision is
    recorded; an approve that reaches the quorum makes the approval `approved`, a reject ends it `denied` and deletes
@@ -327,7 +333,7 @@ removing either is a widening of the policy (step-up, and the two-person rule's 
 ### Audit
 
 `approval.decided` keeps its members (`approval`, `decider` (the person), `decision` (`approve` or `deny`),
-`statement` (the exact bytes), `call`, `chain`, `connection`, `op`, `floor`) and adds, for a client decision:
+`statement` (the exact bytes; none for a reject without `st_hash`), `call`, `chain`, `connection`, `op`, `floor`) and adds, for a client decision:
 
 | member | value |
 |---|---|
@@ -366,7 +372,7 @@ rests on (`audit.Config.AppKeysGrace`).
 
 `kelso audit verify-approval` (a bundle or `--export`) verifies a client decision offline: the JWS against
 `client_key.jwk`, the key's thumbprint against `jkt`, the claims against the entry (`iss` the app, `sub` the
-decider, `aid` the approval, `decision`, `st_hash` the statement's hash, the entry's time within `iat`…`exp`), and
+decider, `aid` the approval, `decision`, `st_hash` the statement's hash (a reject without one: the entry has no statement), the entry's time within `iat`…`exp`), and
 the key against the app's log: an `app.keys_seen` entry of the same app, earlier in the log, must list a key with
 that thumbprint (computed from the logged JWK, which must equal the entry's `jkt`). Any earlier set counts, not only
 the latest: instances use a fetched set until their cache entry expires. When the app's latest set before the

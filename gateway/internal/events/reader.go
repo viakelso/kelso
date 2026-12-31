@@ -89,6 +89,10 @@ func (w *accessWatch) Stale() bool {
 	}
 }
 
+// outdated reports whether events prepared since at are too old to hand out. A preparation asks the policy about one
+// source after another, which can take long: its answers count from the start.
+func (s *Queue) outdated(at time.Time) bool { return time.Since(at) >= s.cfg.Recheck }
+
 func (w *accessWatch) Wait(ctx context.Context, ch <-chan struct{}, most time.Duration) error {
 	most = min(most, w.s.cfg.Recheck-time.Since(w.asked))
 	if !w.p.TokenExpiresAt.IsZero() {

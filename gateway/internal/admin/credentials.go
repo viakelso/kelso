@@ -874,8 +874,11 @@ func (a *Admin) BeginConnectionOAuth(ctx context.Context, req gen.BeginConnectio
 	if err != nil {
 		return nil, err
 	}
-	r, ex, err := a.credential(ctx, who, core.BrokerID(b.ID), c.ID,
-		grant.Action{K: grant.ActionCredential, Op: "oauth.begin", Slot: slot},
+	act := grant.Action{K: grant.ActionCredential, Op: "oauth.begin", Slot: slot}
+	if a.cfg.Hub.ConsumerProtocol(a.cfg.Workspace, core.BrokerID(b.ID)) >= grant.ConsumerProtocol {
+		act.Consumer = p.Consumer()
+	}
+	r, ex, err := a.credential(ctx, who, core.BrokerID(b.ID), c.ID, act,
 		&brokerv1.CredentialAction{Op: "oauth.begin", Slot: slot, Scopes: scopes, Variant: variant})
 	ran := variant
 	if v := r.GetVariant(); len(v) <= 64 && variantID.MatchString(v) {

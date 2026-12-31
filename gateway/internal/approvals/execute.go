@@ -238,7 +238,7 @@ func noLease(err error) *kelso.Error {
 
 // redecide runs 08 rule 3 for a claimed approval and returns the descriptor and decision to execute under; a
 // refusal fails the approval. The requester is re-validated (its token family's lineage, or the web session of a
-// family-less user). The policy is evaluated as it is now: when it no longer asks, the call proceeds; when it still
+// family-less user). The policy is evaluated as the database has it now: when it no longer asks, the call proceeds; when it still
 // asks, the recorded approvals must satisfy the current approver rule (spec, quorum, self and floor rules, with
 // each decider's current status and roles), and only then is the approval counted (DecisionContext.Approved). A
 // narrowed rule or a raised quorum therefore fails the approval instead of running it.
@@ -314,7 +314,7 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 		dec.Outcome = core.OutcomeAllow
 		return d, dec, nil
 	}
-	dec := s.cfg.Policy.Decide(ctx, d, core.DecisionContext{})
+	dec := s.cfg.Policy.Decide(ctx, d, core.DecisionContext{Latest: true})
 	if dec.Outcome == core.OutcomeAsk {
 		if err := s.approvalsHold(ctx, rec, dec); err != nil {
 			if kelso.CodeOf(err) != problem.PolicyDenied {
@@ -327,7 +327,7 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 			return d, dec, s.failClaim(ctx, rec, string(problem.PolicyDenied),
 				"re-decision: the approvals no longer satisfy the approver rule ("+strings.Join(dec.Rules, ", ")+")", ke)
 		}
-		dec = s.cfg.Policy.Decide(ctx, d, core.DecisionContext{Approved: true})
+		dec = s.cfg.Policy.Decide(ctx, d, core.DecisionContext{Approved: true, Latest: true})
 	}
 	if dec.Outcome != core.OutcomeAllow {
 		ke := core.Denial(dec)

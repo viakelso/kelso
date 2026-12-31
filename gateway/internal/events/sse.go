@@ -3,7 +3,9 @@ package events
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -102,14 +104,17 @@ type eventStream struct {
 	counted uint64 // the last position read into buf: up to it, reading an event again is no new delivery
 	buf     []item
 	bufCh   <-chan struct{} // the wake channel when buf was filled: once it fires, buf is served only if still current
+	bufAt   time.Time       // before buf was read: a later check of the access doesn't make what the policy said any newer
+	few     bool            // the last preparation failed: readFrom.few
 	closed  bool
 }
 
 // Next implements core.EventStream: the next event, waiting without a database connection until one is queued,
 // ctx ends, or a newer stream replaces this one (core.ErrStreamReplaced). A deleted subscription ends the stream
 // with subscription_gone, and access that ended with what a request would be refused with: it is checked before every
-// read of the queue and after one that found events, so nothing queued after that is handed out. What was read before is
-// handed out for no longer than Recheck: then it is read again, so that it is what the reader may see by then.
+// read of the queue and after one that found events, so nothing queued after that is handed out. What was read is handed
+// out until Recheck after that read began, however long it took: then it is read again, so that it is what the reader may
+// see by then.
 func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -130,14 +135,20 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 		default:
 		}
 	}
-	for len(e.buf) == 0 {
-		ch := e.w.c()
+	for len(e.buf) == 0 || e.s.outdated(e.bufAt) {
+		e.buf = nil
+		ch, at := e.w.c(), time.Now()
 		p, sess, err := e.rd.allowed(ctx)
 		if err != nil {
 			return core.Delivery{}, err
 		}
-		items, _, err := e.s.deliver(ctx, p, sess, e.id, readFrom{pos: &e.pos, counted: e.counted}, streamBatch, e.epoch)
+		few := e.few
+		e.few = true
+		items, more, err := e.s.deliver(ctx, p, sess, e.id,
+			readFrom{pos: &e.pos, counted: e.counted, begun: at, few: few}, streamBatch, e.epoch)
 		switch {
+		case errors.Is(err, errOutdated):
+			continue
 		case errors.Is(err, core.ErrStreamReplaced):
 			return core.Delivery{}, core.ErrStreamReplaced
 		case kelso.CodeOf(err) == problem.NotFound:
@@ -145,14 +156,20 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 		case err != nil:
 			return core.Delivery{}, err
 		}
+		e.few = few && more // until the queue was read to its end
 		if len(items) > 0 {
-			e.counted = max(e.counted, items[len(items)-1].pos)
 			// Again: access may have ended before the last of them was queued. What is refused here comes again.
 			if _, _, err := e.rd.allowed(ctx); err != nil {
+				fresh := slices.DeleteFunc(items, func(it item) bool { return it.pos <= e.counted })
+				e.s.takeBack(ctx, p.Workspace, e.id, fresh)
 				return core.Delivery{}, err
 			}
-			e.buf, e.bufCh = items, ch
-			break
+			e.counted = max(e.counted, items[len(items)-1].pos)
+			e.buf, e.bufCh, e.bufAt = items, ch, at
+			continue
+		}
+		if more { // the events before were all dropped
+			continue
 		}
 		if err := e.rd.Wait(ctx, ch, e.s.cfg.Recheck); err != nil {
 			return core.Delivery{}, err

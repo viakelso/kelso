@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 )
 
@@ -127,6 +128,7 @@ type Principal struct {
 	Scopes      []string      `json:"scopes,omitempty"`
 	Chain       Chain         `json:"chain"`
 	Family      FamilyID      `json:"family,omitempty"`  // token family; empty for web sessions
+	Access      FamilyID      `json:"access,omitempty"`  // the root of Family, with which it ends; empty for web sessions and in older watches
 	Session     SessionID     `json:"session,omitempty"` // work session
 	ClientID    string        `json:"client_id,omitempty"`
 	App         string        `json:"app,omitempty"`
@@ -153,6 +155,21 @@ type Principal struct {
 
 // Root is the chain root.
 func (p Principal) Root() PrincipalID { return p.Chain.Root() }
+
+// Consumer is who uses a connection when p does (40 The consumer), as grant.Action.Consumer names it; "" when p doesn't
+// say, as for a request that runs in somebody else's name. It goes by what the session or the token was issued as, which
+// every token derived from it shares. A client id doesn't count: anybody can name one.
+func (p Principal) Consumer() string {
+	switch {
+	case p.App != "":
+		return p.App
+	case p.WebSession != "":
+		return grant.ConsumerKelso
+	case p.Family != "":
+		return grant.ConsumerPrograms
+	}
+	return ""
+}
 
 // HasScope reports whether the principal holds scope s.
 func (p Principal) HasScope(s string) bool {

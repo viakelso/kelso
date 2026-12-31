@@ -401,7 +401,8 @@ These are tested and release-blocking:
   loosens, in the page's language; the dialog lists them in full under its own account of the change, as what the
   passkey signs, and the passkey prompt starts only from a second confirmation. Adopting or creating a connection
   carries who may use it the same way (shared: the workspace's members; personal: only its owner and agents acting
-  for them), and the dialog's own account names the choice too.
+  for them), and the dialog's own account names the choice too. An adoption also says when the account's details are not
+  known ([06](06-broker-protocol-and-grants.md#change-proposals), Lost outcomes).
 - **Browser storage:** only UI preferences (theme, table density), and the audit log's public integrity anchors: per
   gateway origin, the pinned audit log keys with their windows and the last checkpoint verified (signed note), so
   every later audit fetch must prove consistency with it, as the CLI does ([12](12-audit-log.md)). Since R2 also the

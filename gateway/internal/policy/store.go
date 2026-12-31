@@ -164,13 +164,20 @@ func (s *Store) Invalidate(wsp core.WorkspaceID) {
 func (s *Store) ActivePolicy(ctx context.Context, wsp core.WorkspaceID) (*Policy, error) {
 	s.mu.Lock()
 	c, ok := s.active[wsp]
-	gen := s.gen[wsp]
 	ok = ok && s.changing[wsp] == 0
 	s.mu.Unlock()
-	now := s.clock.Now()
-	if ok && now.Sub(c.at) < s.MaxAge && !now.Before(c.at) {
+	if now := s.clock.Now(); ok && now.Sub(c.at) < s.MaxAge && !now.Before(c.at) {
 		return c.p, nil
 	}
+	return s.LatestPolicy(ctx, wsp)
+}
+
+// LatestPolicy implements Source. What it reads is cached for ActivePolicy.
+func (s *Store) LatestPolicy(ctx context.Context, wsp core.WorkspaceID) (*Policy, error) {
+	s.mu.Lock()
+	gen := s.gen[wsp]
+	s.mu.Unlock()
+	now := s.clock.Now()
 	var p *Policy
 	err := s.tx(ctx, wsp, func(q *store.Queries) error {
 		row, found, err := activeRow(ctx, q, wsp)

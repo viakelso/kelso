@@ -1136,9 +1136,12 @@ type Hello struct {
 	Run string `protobuf:"bytes,13,opt,name=run,proto3" json:"run,omitempty"`
 	// Only from a store of a broker pool: StorePermit.permit (pool.proto) of the pool's present connection. The gateway refuses
 	// such a store without it, and any other broker with it.
-	PoolPermit    []byte `protobuf:"bytes,14,opt,name=pool_permit,json=poolPermit,proto3" json:"pool_permit,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	PoolPermit []byte `protobuf:"bytes,14,opt,name=pool_permit,json=poolPermit,proto3" json:"pool_permit,omitempty"`
+	// 1 = the broker takes the consumer in the grant of an oauth.begin (40 The consumer). 0 = it knows no such field and
+	// would refuse the grant, so the gateway leaves it out: the sign-in works, and the broker records no consent.
+	ConsumerProtocol uint32 `protobuf:"varint,15,opt,name=consumer_protocol,json=consumerProtocol,proto3" json:"consumer_protocol,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Hello) Reset() {
@@ -1267,6 +1270,13 @@ func (x *Hello) GetPoolPermit() []byte {
 		return x.PoolPermit
 	}
 	return nil
+}
+
+func (x *Hello) GetConsumerProtocol() uint32 {
+	if x != nil {
+		return x.ConsumerProtocol
+	}
+	return 0
 }
 
 type ManifestRef struct {
@@ -4830,7 +4840,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x0eapprover_offer\x18\x0f \x01(\v2\x1e.kelso.broker.v1.ApproverOfferH\x00R\rapproverOffer\x12G\n" +
 	"\x0erecord_request\x18\x10 \x01(\v2\x1e.kelso.broker.v1.RecordRequestH\x00R\rrecordRequestB\a\n" +
 	"\x05frameJ\x04\b\t\x10\n" +
-	"J\x04\b\f\x10\rJ\x04\b\r\x10\x0eR\x0eapproval_offerR\bpoll_nowR\x0ewebhook_verify\"\xfe\x03\n" +
+	"J\x04\b\f\x10\rJ\x04\b\r\x10\x0eR\x0eapproval_offerR\bpoll_nowR\x0ewebhook_verify\"\xab\x04\n" +
 	"\x05Hello\x12\x1b\n" +
 	"\tbroker_id\x18\x01 \x01(\tR\bbrokerId\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12+\n" +
@@ -4848,7 +4858,8 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x10destroy_protocol\x18\f \x01(\rR\x0fdestroyProtocol\x12\x10\n" +
 	"\x03run\x18\r \x01(\tR\x03run\x12\x1f\n" +
 	"\vpool_permit\x18\x0e \x01(\fR\n" +
-	"poolPermit\"O\n" +
+	"poolPermit\x12+\n" +
+	"\x11consumer_protocol\x18\x0f \x01(\rR\x10consumerProtocol\"O\n" +
 	"\vManifestRef\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x16\n" +

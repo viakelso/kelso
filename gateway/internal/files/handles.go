@@ -71,7 +71,7 @@ func internal(what string, err error) error {
 // gone is file_handle_gone (410): used up, expired or out of attempts. It never says which.
 func gone() error { return kelso.New(problem.FileHandleGone, "") }
 
-// notFound answers a handle of another chain or key like an unknown one.
+// notFound answers a handle of another access, chain or key like an unknown one.
 func notFound() error { return kelso.New(problem.NotFound, "file handle") }
 
 // chainHash is the chain's SHA-256(dCBOR(ids)), computed here rather than trusted from the principal.
@@ -117,6 +117,10 @@ func (h *Handles) Create(ctx context.Context, q *store.Queries, wsp core.Workspa
 	p := store.FileHandleInsertParams{WorkspaceID: string(wsp), ID: string(id), CallID: string(spec.Call), ChainHash: ch,
 		InputSealed: spec.InputSealed, Targets: tb, Fingerprint: fb, PolicyVersion: clampVersion(spec.PolicyVersion),
 		ExpiresAt: spec.ExpiresAt, CreatedAt: now}
+	if spec.Access != "" {
+		a := string(spec.Access)
+		p.AccessFamilyID = &a
+	}
 	if spec.DPoPJKT != "" {
 		p.DpopJkt = &spec.DPoPJKT
 	}
@@ -149,15 +153,16 @@ func clampVersion(v int64) int32 {
 }
 
 // Claim implements core.FileHandles. The chain hash and the DPoP key are compared in constant time; a handle of
-// another chain or key answers not_found like an unknown one, so a handle id leaks nothing to another caller.
-// Nothing else binds it: never a token family or audience, so an /mcp token exchanged for the same principal and key
-// fetches it too. A handle created by a token that isn't DPoP-bound stores no key: any token of its chain may fetch
-// it, DPoP-bound or not, as 25 Handles allows (the 128-bit id is useless without a live token of that chain).
-func (h *Handles) Claim(ctx context.Context, wsp core.WorkspaceID, id core.FileHandleID, chain core.Chain, jkt string) (core.FileClaim, error) {
+// another access, chain or key answers not_found like an unknown one, so a handle id leaks nothing to another caller.
+// Never the token family or audience itself, so an /mcp token exchanged in the same access fetches it too. The access
+// alone isn't enough: agents lent by one sign-in share it. A handle created by a token that isn't DPoP-bound stores no
+// key: any token of its access and chain may fetch it, as 25 Handles allows (the 128-bit id is useless without one).
+func (h *Handles) Claim(ctx context.Context, p core.Principal, id core.FileHandleID, jkt string) (core.FileClaim, error) {
 	if ids.Check(ids.PrefixFileHandle, string(id)) != nil {
 		return core.FileClaim{}, notFound()
 	}
-	want, err := chainHash(chain)
+	wsp := p.Workspace
+	want, err := chainHash(p.Chain)
 	if err != nil {
 		return core.FileClaim{}, notFound()
 	}
@@ -178,7 +183,8 @@ func (h *Handles) Claim(ctx context.Context, wsp core.WorkspaceID, id core.FileH
 		}
 		sameChain := subtle.ConstantTimeCompare(r.ChainHash, want) == 1
 		sameKey := stored == "" || subtle.ConstantTimeCompare([]byte(stored), []byte(jkt)) == 1
-		if !sameChain || !sameKey {
+		sameAccess := r.AccessFamilyID == nil || *r.AccessFamilyID == string(p.Access)
+		if !sameAccess || !sameChain || !sameKey {
 			return notFound()
 		}
 		if r.FinishedAt != nil || !now.Before(r.ExpiresAt) || r.Attempts >= core.FileHandleMaxAttempts {

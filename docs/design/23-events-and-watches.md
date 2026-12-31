@@ -1253,7 +1253,8 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
 - **Reading counts, acking or not.** Every read that returns an event counts as a delivery, also a peek that never
   acks (`kelso events list`, `kelso events tail` without `--ack`), so peeking often enough at an event its consumer
   doesn't ack moves it to the dead letters sooner. It counts when the gateway reads the event from the queue, so a stream or
-  request that ends before the event was sent has used up one of its deliveries too. A peek reads by long-poll, never by stream (below), and stops
+  request that ends before the event was sent has used up one of its deliveries too. What kelso itself doesn't hand out, because
+  it took too long to prepare or the reader's access ended meanwhile, uses up none. A peek reads by long-poll, never by stream (below), and stops
   after a few events (`--count`).
 
 ### Server-sent events
@@ -1278,9 +1279,14 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
     again with its current token and `Last-Event-ID`, and misses nothing. The SDKs do that by themselves; a refusal of
     that request is final. A stream of a web session follows the session.
   - **What was read from the queue but not sent follows the reader too.** After a check it is read again from the last
-    event sent, so a lost scope, grant or source policy narrows it. That acks nothing and counts no second delivery.
-  - The 15 s are the interval with a healthy database. A check without an answer after 5 s ends the stream with
-    `transient`, and the client opens it again. Bytes already written can't be called back.
+    event sent, so a lost scope, grant or source policy narrows it. That acks nothing and counts no second delivery. The
+    policy is read from the database for it, with the owners' entries and the way of confirming. The 15 s count from
+    before the read of the queue, so events that took longer to prepare are prepared again, for one source at a time. So a
+    source whose lookup always takes too long holds up its own events and those queued after them, for an ack is cumulative,
+    but none queued before. A long poll does the same; if its wait is over by then, it answers no events and `more: true`. The next event is taken from the queue only when the
+    connection has taken the one before.
+  - The 15 s are the interval with a healthy database. A check of the access without an answer after 5 s ends the stream
+    with `transient`, and the client opens it again. While the queue or the policy can't be read, it hands out nothing. Bytes already written can't be called back.
   - The wait for an approval ([08](08-approvals.md)) and the MCP `subscriptions/listen` stream
     ([24](24-agent-interface.md#mcp)) follow the same check, narrower access included. Every answer of a wait is checked,
     also one that needed no waiting, and a read of the approval without an answer after 5 s ends the wait with `transient`.

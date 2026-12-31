@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { returnHref } from "./approvals";
 import { entryFields } from "./audit";
 import { normaliseSAS } from "./brokers";
-import { AccountWho, AdminTokenWarning, PersonSharedWarning, appCredentialCommand, checkMargin, checkWait, credentialCommand, httpsOnly, maxCheckTimeout, mcpSlotLine } from "./connections";
+import { AccountUnknownWarning, AccountWho, AdminTokenWarning, PersonSharedWarning, appCredentialCommand, checkMargin, checkWait, credentialCommand, httpsOnly, maxCheckTimeout, mcpSlotLine } from "./connections";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { authorizeParams, backTo, initialSession, normaliseCheck, recentDevice, sessionChoices, sessionText } from "./consent";
@@ -136,6 +136,11 @@ describe("AccountWho", () => {
   it("warns about an administrator's token", () => {
     expect(renderToStaticMarkup(createElement(AdminTokenWarning, { c: { connector: "mattermost", account_admin: true } }))).toMatch(/administrator: it can read and change everything/);
     expect(renderToStaticMarkup(createElement(AdminTokenWarning, { c: { connector: "mattermost" } }))).toBe("");
+  });
+  it("says that an account's details are unknown, so that no warning isn't read as no administrator", () => {
+    const html = (c: Parameters<typeof AccountUnknownWarning>[0]["c"]) => renderToStaticMarkup(createElement(AccountUnknownWarning, { c }));
+    expect(html({ account_id: "1" })).toMatch(/doesn&#x27;t mean that it is no administrator/);
+    for (const known of [{}, { account_id: "1", account_label: "alex" }, { account_id: "1", account_kind: "bot" as const }, { account_id: "1", account_admin: true }]) expect(html(known)).toBe("");
   });
   it("explains a refused shared person account and the ways out", () => {
     const out = renderToStaticMarkup(createElement(PersonSharedWarning, { c: { status: "active", person_token_shared: true } }));

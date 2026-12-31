@@ -182,8 +182,16 @@ func refusal(code, reason string) error { return &grant.Error{Code: code, Reason
 // (presentKind), and without one runs the first whose scopes hold every requested scope (chooseVariant). source is
 // state.SourceTunnel or state.SourceLocal.
 func (m *Manager) Begin(ctx context.Context, con, slot string, scopes []string, variant, source string) (Begun, error) {
+	return m.begin(ctx, con, slot, scopes, variant, source, "")
+}
+
+// begin is Begin for the consumer that the gateway signed (grant.Action.Consumer), if it named one.
+func (m *Manager) begin(ctx context.Context, con, slot string, scopes []string, variant, source, signed string) (Begun, error) {
 	slot = slotOf(slot)
-	consumer := m.c.State.SignInConsumer(source)
+	consumer, err := m.c.State.SignInConsumer(source, signed)
+	if err != nil {
+		return Begun{}, refusal(grantCode(err), "")
+	}
 	if rec, mf, err := m.record(con, slot); err != nil {
 		return Begun{}, err
 	} else if err := m.c.State.MaySignIn(ctx, con, slot, consumer); err != nil {
@@ -481,7 +489,7 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 	defer clear(secret)
 	scopes := is.shownScopes(mf.Manifest, false, nil, is.grantedOr(p.scopes))
 	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: con, Slot: slot, Kind: store.KindOAuth2,
-		App: &is.app, Consent: p.agreed(is.app, scopes),
+		App: &is.app, Consumer: p.consumer, Consent: p.agreed(is.app, scopes),
 		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Variant: p.kind, Source: p.source,
 		Destination: m.c.State.Destination(p.rec), Generation: p.generation})
 	if err != nil {
@@ -628,7 +636,7 @@ func (m *Manager) app(ctx context.Context, rec brokerlocal.ConnectionRecord) (ap
 func (m *Manager) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.CredentialAction) (*brokerv1.CredentialResult, error) {
 	switch a.GetOp() {
 	case state.OpOAuthBegin:
-		b, err := m.Begin(ctx, g.Con, a.GetSlot(), a.GetScopes(), a.GetVariant(), state.SourceTunnel)
+		b, err := m.begin(ctx, g.Con, a.GetSlot(), a.GetScopes(), a.GetVariant(), state.SourceTunnel, g.Act.Consumer)
 		if err != nil {
 			return nil, err
 		}

@@ -479,10 +479,15 @@ func (a ClientApp) KeysSeen(l *Log) tlog.Record {
 		"source": "jwks", "keys": []map[string]any{{"kid": "k1", "jkt": a.JKT, "jwk": a.JWK}}})
 }
 
-// Decide appends the approval.decided entry of a client decision jws, recording key as the verifying key.
+// Decide appends the approval.decided entry of a client decision jws, recording key as the verifying key. Without a
+// statement it is a reject that names none.
 func (a ClientApp) Decide(l *Log, approval, user string, st []byte, jws string, key ClientApp) tlog.Record {
+	decision := "approve"
+	if st == nil {
+		decision = "deny"
+	}
 	return l.Append(map[string]any{"kind": tlog.KindApproval, "event": tlog.EventApprovalDecided, "approval": approval,
-		"decider": user, "decision": "approve", "statement": st, "evidence": []byte{}, "credential_id": "",
+		"decider": user, "decision": decision, "statement": st, "evidence": []byte{}, "credential_id": "",
 		"via": "client", "app": a.ID, "client_decision": jws, "amr": []string{"totp"},
 		"client_key": map[string]any{"kid": "k1", "jkt": key.JKT, "jwk": key.JWK}})
 }

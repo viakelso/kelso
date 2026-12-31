@@ -61,6 +61,8 @@ type Commit struct {
 	Generation uint64
 	// App is the OAuth app that made the credential, nil when that isn't known. A pasted one never has any.
 	App *store.App
+	// Consumer is for whom the sign-in was (SignInConsumer). Unless it is zero, another consumer's consent refuses the commit.
+	Consumer store.Consumer
 	// Consent is what the person agreed to at this sign-in, nil when its consumer isn't known: consumer, scopes and
 	// generation. The commit adds app, account and time.
 	Consent *store.Consent
@@ -281,6 +283,8 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 			one.Account = rec.Account
 		}
 		consents = []store.Consent{one}
+	}
+	if c.Consumer != (store.Consumer{}) {
 		var err error
 		if replaced, err = s.heldConsents(ctx, rec.ID, c.Slot); err != nil {
 			return Committed{}, err
@@ -310,8 +314,8 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 		if s.st.Managed() && acct.ID == "" && cur.Account != rec.Account { // the account was named meanwhile
 			return versionConflict()
 		}
-		if len(consents) > 0 {
-			if err := replaced.admit(tx, rec.ID, c.Slot, consents[0].Consumer); err != nil {
+		if c.Consumer != (store.Consumer{}) {
+			if err := replaced.admit(tx, rec.ID, c.Slot, c.Consumer); err != nil {
 				return err
 			}
 		}

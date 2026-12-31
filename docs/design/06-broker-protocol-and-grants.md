@@ -366,6 +366,7 @@ message Hello {
   uint32 destroy_protocol = 12;             // 1: a pool's store, which takes "destroy"; 0: every other broker
   string run = 13;                          // random, new at every start of the broker, the same in all its tunnels
   bytes pool_permit = 14;                   // only from a broker pool's store: lets this tunnel in (37 Pool and gateway)
+  uint32 consumer_protocol = 15;            // 1: takes the consumer in an oauth.begin grant; 0: would refuse it
 }
 
 message ExecRequest {
@@ -480,6 +481,8 @@ credential-action = {
   ? change: tstr,                ; change id of the ChangeProposal that carries the sealed blob (put/rotate)
   ? sh: bstr .size 32,           ; oauth.complete: SHA-256 of the state the code belongs to
   ? gen: uint .gt 0              ; destroy: every sign-in of the slot up to this number (only a pool's store)
+  ? csm: "kelso" / "programs" / tstr ; oauth.begin: who begins the sign-in, or an app's id (40 The consumer); only to a
+                                 ; broker that announces consumer_protocol 1
 }
 
 stream-action = { k: "stream", op: "start" / "stop", kind: tstr }
@@ -618,6 +621,7 @@ operator can widen it**. Widening it remotely, with evidence from approvers, com
 | Broker settings | the **creation cap** for connections created over the tunnel, broker-wide rate cap | `kelso-broker join` writes the defaults; the local operator changes them |
 | Manifests | connector manifests by `id@version` and digest | first-party manifests are compiled into the signed broker binary (embedded from `api/manifests/<id>/v<major>.yaml`, [09](09-connectors.md#manifest)); installing third-party manifests locally, with their signature checked, is planned |
 | Connection records | connector and major version, the **resolved fence**, the config values that shape it, slots, the **account pin**, scope (shared or personal), owner, ceiling | the gateway or the local operator, per the table below |
+| Host's list | the products of a host that serves several, and their apps ([40](40-oauth-app-use.md#the-hosts-list)) | empty; the local operator |
 | Account index | `(connector, server, account id) → connection id`, one entry per pinned account; the server only for a connector that takes one (GitLab, Mattermost) | the broker, when a pin is set |
 | OAuth state | pending `state` values with PKCE verifiers, ≤ 10 min | the broker, on `oauth.begin` |
 | Replay state | `gid`s seen | the broker itself |
@@ -632,6 +636,7 @@ operator can widen it**. Widening it remotely, with evidence from approvers, com
 | Create a connection whose fence **takes config** (Jira, GitLab, Mattermost, `http`) | only when every config value the fence uses matches a **well-known** pattern of the manifest (Jira Cloud, GitLab.com), or with an **owner confirmation** the broker verifies against its pinned approvers ([26](26-owner-confirmed-connections.md)); clipped to the creation cap either way | `connection add` |
 | Change fence-shaping config | narrowing only (a new host never narrows, confirmed or not: [26 Editing config](26-owner-confirmed-connections.md#editing-config)) | yes; another server for a pinned account only with `--account` ([below](#account-pin-and-the-account-index)) |
 | Approver pins (owners' passkeys, [26](26-owner-confirmed-connections.md#3-pinned-approvers)) | no (offered in `Welcome` and on the broker's `ApproversRequest`, never applied by itself) | pinned at `join`; `approvers pin --expect <digest>`, `approvers clear` |
+| The host's list: which apps belong to one product ([40](40-oauth-app-use.md#the-hosts-list)) | no, and the gateway isn't told | `host-list apply` |
 | Ceiling | narrowing | `ceiling apply` |
 | Creation cap | narrowing | `settings apply` |
 | Install a third-party manifest | no | planned |
@@ -950,14 +955,24 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
 - **Lost outcomes.** For a change applied as proposed the broker reports no record, only the new digest. If the outcome
   is lost (the tunnel dropped, the gateway could not store it), the gateway has a digest without its record, and
   refuses to narrow or refresh the connection (`conflict`). It then asks for the record with
-  `RecordRequest{connection_id}`.
+  `RecordRequest{connection_id}`. It also asks when a report names a connection that it doesn't have at all: the broker
+  tells of a connection its host added only once, and that report was lost. A connection the gateway removed keeps its
+  row, so it isn't asked for again.
   - **When.** After a report, once per session for each such digest, and each time someone tries to change the
     connection. Reading a connection asks for nothing. If storing the answer fails, the session asks again, at most
     three times. A session keeps one place per connection with something left to settle, for at most 4096 of them.
   - **The answer**, `RecordAnswer{connection_id, object, record_revision, no_connection}`, is stored only if the session
     asked for that connection, and the record is from after what the gateway knows (*Order*) or its digest is the one the broker
     reported last. An older one is dropped: the report of the newer change asks again. Every answer that changes the
-    record is audited ([12](12-audit-log.md)).
+    record is audited ([12](12-audit-log.md)). A connection the gateway didn't have becomes pending, as one a report adds,
+    with its id as the label: the answer has no label, and an admin picks one at adoption. One whose owner is no user of
+    the workspace is refused, and that session doesn't ask for the same record again.
+  - **What an answer lacks.** It is the record alone. The scopes come with the next report. The account's label, kind and
+    context, and the mark that its token administers the service, come back when the broker probes the account again: with
+    a new credential or sign-in, or with **Check now** once the connection is adopted. Until then the kind counts as
+    unknown, and the adoption says, on the page and in what the passkey signs, that the account's details are not known: a
+    missing warning doesn't mean that it is no administrator. The client id of the OAuth app comes back when an admin
+    stores the app again. The preset hint doesn't come back; the admin picks a shortcut at adoption.
   - **The broker** sends no more than it does after a change on its host, and a record holds no secret. A broker before
     this frame is refused (*Order*).
   - **Known gap.** If another report comes after a caller got the outcome of a change and before the gateway stored it,
@@ -1043,7 +1058,8 @@ group ([07](07-policy-model.md#rules)). The flow:
 2. The broker reports it in its next `StateReport` as `applied_locally`, with the label and preset hint.
 3. The gateway creates a **pending** `connections` row for that broker's group. An admin adopts it in the web UI or
    with `kelso connections adopt <id>` (step-up), confirming label, scope, owner and preset. Adoption creates the
-   connection's policy entry. Until then, the gateway refuses calls to it (`connection_pending`).
+   connection's policy entry. Until then, the gateway refuses calls to it (`connection_pending`). If the report was lost,
+   the account's details can be missing ([Lost outcomes](#change-proposals)).
 4. The gateway never changes the record's ceiling or fence by adopting it.
 
 A connection created over the tunnel is the reverse: the gateway row exists first, and the broker reports the stored

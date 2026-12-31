@@ -2,6 +2,7 @@ package tunnelhub
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -350,7 +351,7 @@ func (s *session) onRecord(ctx context.Context, a *brokerv1.RecordAnswer) {
 	}
 	if err != nil {
 		s.h.cfg.Log.WarnContext(ctx, "broker record", "workspace", string(s.wsp), "broker", string(s.brk), "err", err)
-		if s.records.mayAskAgain(con) {
+		if !errors.Is(err, core.ErrRecordRefused) && s.records.mayAskAgain(con) {
 			time.AfterFunc(s.h.cfg.AskAgain, func() { s.records.want(con) })
 		}
 		return

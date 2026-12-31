@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -227,6 +228,10 @@ func (busyPolicies) ActivePolicy(context.Context, core.WorkspaceID) (*policy.Pol
 	return nil, store.ErrBusy
 }
 
+func (busyPolicies) LatestPolicy(context.Context, core.WorkspaceID) (*policy.Policy, error) {
+	return nil, store.ErrBusy
+}
+
 func (busyPolicies) PolicyByHash(context.Context, core.WorkspaceID, [32]byte) (*policy.Policy, error) {
 	return nil, store.ErrBusy
 }
@@ -236,6 +241,47 @@ type failingPublic struct{ keywrap.KeyWrapper }
 
 func (failingPublic) Public(context.Context, keywrap.KeyRef) (crypto.PublicKey, error) {
 	return nil, errors.New("no public key")
+}
+
+// A stream asks the policy in the database: with the message of a change lost, the version this gateway remembers would
+// go on handing events out.
+func TestStreamMeetsThePolicyInTheDatabase(t *testing.T) {
+	w := newWorld(t)
+	w.sink.cfg.Recheck = 50 * time.Millisecond
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	wt := w.mustCreate(p, sub, project42, "issue.updated")
+	w.sync()
+	arrive := func(n int) {
+		t.Helper()
+		if _, err := w.intake.Batch(w.ctx, w.wsp, "brk_test", batch(wt.Source, uint64(n), 1, false,
+			page(issue(n, fmt.Sprintf("2026-12-06T09:00:%02dZ", n), "updated", nil)))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := w.sink.Stream(w.ctx, p, sub, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx, cancel := context.WithTimeout(w.ctx, 10*time.Second)
+	defer cancel()
+	arrive(1)
+	if _, err := s.Next(ctx); err != nil {
+		t.Fatal(err)
+	}
+	w.policy.Func = func(_ core.Descriptor, dc core.DecisionContext) core.Decision {
+		if dc.Latest {
+			return core.Decision{Outcome: core.OutcomeDeny}
+		}
+		return core.Decision{Outcome: core.OutcomeAllow}
+	}
+	arrive(2)
+	short, done := context.WithTimeout(w.ctx, 500*time.Millisecond)
+	defer done()
+	if d, err := s.Next(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("after the change: %s %v", d.Event, err)
+	}
 }
 
 // txPolicy allows every source and writes through a transaction of its own, as a lookup's audit entry is.

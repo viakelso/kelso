@@ -95,6 +95,16 @@ approver = {
   key: bstr,                                 ; COSE_Key (ES256, EdDSA/Ed25519 or RS256 >= 2048 bits)
   ? name: tstr,                              ; display only
 }
+; The list of the broker's host (40 The host's list): which apps belong to one product. Set only by
+; `kelso-broker host-list apply` on the host, never over the tunnel, and not told to the gateway; absent = no product. An app
+; stands in it once. A change is logged as kind "settings", id "host-list".
+host-list = { v: 1, products: [* product] }
+product = {
+  id: tstr .regexp "[a-z0-9][a-z0-9-]{0,62}", ; the host's own name for it; consents name it, so it stays
+  ? name: tstr,                               ; display only
+  ? managing_app: tstr,                       ; "app_…": the app that manages this product's workspaces
+  ? apps: [+ tstr],                           ; "app_…": its apps registered in workspaces that it doesn't manage
+}
 ; How much of the broker the gateway may manage (27 Broker management modes and locks, ADR-0039). Kept by the
 ; broker beside the approver pins, set only by `kelso-broker manage …` and `kelso-broker lock …` on the host, never
 ; over the tunnel; absent = remote, nothing locked. A change is logged as kind "settings", id "management".

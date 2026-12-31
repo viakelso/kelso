@@ -95,7 +95,13 @@ credential-action = {
   ? sh: bstr .size 32,           ; oauth.complete: SHA-256 of the exact state string
   ? gen: uint .gt 0              ; destroy: every sign-in of the slot up to this number; sent only to brokers whose
                                  ; Hello.destroy_protocol is 1
+  ? csm: consumer                ; oauth.begin: who begins the sign-in; absent when the gateway can't tell. Sent only to
+                                 ; brokers whose Hello.consumer_protocol is 1
 }
+
+; Who uses a connection, by the gateway's own records and never by a request: kelso itself (a signed-in web session), a
+; person's programs, or an app registered in the workspace, by its id. Which product an app belongs to is the host's word.
+consumer = "kelso" / "programs" / tstr .regexp "app_[0-9A-Za-z]+"
 
 stream-action = { k: "stream", op: "start" / "stop", kind: tstr }
 

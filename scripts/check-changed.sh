@@ -6,7 +6,8 @@
 #
 #   Go files of a module     gofmt on them; go vet, golangci-lint and go test -race on their packages; go vet on the
 #                            packages that import them (they must still compile); the kelso_e2e variants where the
-#                            package has them; brokerdeps when broker, pkg or api changed
+#                            package has them; brokerdeps when broker, pkg or api changed; sqlguard on the packages
+#                            (its own test vets the whole workspace, and is in a package that did not change)
 #   screen, browser          also make test-timing
 #   a module's go.mod/go.sum go mod tidy -diff, and the module's packages as above, and govulncheck
 #   web/                     make web (pnpm check); web/apps/admin also make e2e-real, web/packages/sdk-ts also
@@ -169,6 +170,7 @@ for m in $(printf '%s\n' "${!modpkgs[@]}" | sort); do
 	p=${modpkgs[$m]# }
 	go_steps+=("vet $m|cd $m && go vet $p")
 	go_steps+=("lint $m|cd $m && $BIN/golangci-lint run --allow-parallel-runners --config $root/.golangci.yml $p")
+	go_steps+=("sqlguard $m|(cd gateway && go build -o $BIN/sqlguard ./internal/store/sqlguard/cmd/sqlguard) && cd $m && go vet -vettool=$BIN/sqlguard $p")
 done
 if [ ${#changed_imports[@]} -gt 0 ]; then
 	# Every workspace package that imports a changed one, directly or not, per module, not already checked above.

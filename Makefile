@@ -235,7 +235,8 @@ nobinaries:
 # The CI jobs leave nothing of check out: every Go package is in exactly one test shard (scripts/test-shards.txt), and
 # the workflow runs every shard and step and waits for every job.
 ci-guard:
-	@node --test --test-reporter=dot scripts/ci-guard.test.mjs scripts/makefile.test.mjs
+	@node --test --test-reporter=dot scripts/ci-guard.test.mjs scripts/makefile.test.mjs \
+		scripts/check-changed.test.mjs
 	@node scripts/ci-guard.mjs
 
 # The copy of Docker's default seccomp profile is the pinned one.

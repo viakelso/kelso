@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 )
@@ -82,5 +83,40 @@ func TestCurrentFollowsTheFamily(t *testing.T) {
 	p.Family = ""
 	if _, err := e.svc.Current(e.ctx, p); code(err) != problem.Unauthenticated {
 		t.Fatalf("no family: %v", err)
+	}
+}
+
+// A principal names the access it came from: the root family, for the holder's token for another resource, for an agent it
+// lent and for what is checked later alike. Another sign-in of the same person is another access.
+func TestPrincipalNamesItsAccess(t *testing.T) {
+	e := setup(t)
+	u, dk := e.addUser("ann", "member"), tokenstest.NewES256()
+	dev := e.login(u, dk, "ops:read events:read")
+	p := e.mustVerify(dev.AccessToken, dk)
+	if p.Access == "" || p.Access != p.Family {
+		t.Fatalf("a sign-in: access %q, family %q", p.Access, p.Family)
+	}
+	r, err := e.resourceExchange(dev.AccessToken, dk, dev.AccessToken, issuer+"/mcp", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcp, err := e.verify(r.AccessToken, dk, "/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, ak := e.agent(p, "helper")
+	lent := e.mustVerify(e.mustExchange(dev.AccessToken, a, ak, exch{scope: "ops:read"}).AccessToken, ak)
+	now, err := e.svc.Current(e.ctx, lent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, q := range map[string]core.Principal{"for /mcp": mcp, "lent": lent, "checked again": now} {
+		if q.Access != p.Access || q.Family == p.Family {
+			t.Errorf("%s: access %q, family %q, want access %q", name, q.Access, q.Family, p.Access)
+		}
+	}
+	k2 := tokenstest.NewES256()
+	if q := e.mustVerify(e.login(u, k2, "ops:read").AccessToken, k2); q.Access == p.Access {
+		t.Error("another sign-in has the same access")
 	}
 }

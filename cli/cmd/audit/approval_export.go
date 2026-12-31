@@ -133,7 +133,7 @@ type clientKey struct {
 }
 
 // verifyClient checks a client decision entry: the JWS verifies with the JWK the entry records and is the entry's
-// decision over the entry's statement, which names the approval and the workspace; and that key is one an
+// decision over the entry's statement, which names the approval and the workspace (a reject may have none); and that key is one an
 // app.keys_seen entry of keysSeen (the export's, before the decision) logged for the entry's app.
 func verifyClient(seq uint64, f entryFields, at time.Time, workspace, approval string, keysSeen []entryRecord) (Decision, error) {
 	out := Decision{Seq: seq, Decider: f.Decider, Decision: f.Decision, Method: MethodClient, App: f.App}
@@ -146,12 +146,14 @@ func verifyClient(seq uint64, f entryFields, at time.Time, workspace, approval s
 	if err != nil {
 		return out, err
 	}
-	st, err := evidence.DecodeStatement(f.Statement)
-	if err != nil {
-		return out, err
-	}
-	if st.Aid != approval || st.Wsp != workspace {
-		return out, reasonErr(evidence.ReasonDecisionMismatch, "the statement names another approval or workspace")
+	var st evidence.Statement
+	if d.STHash != nil {
+		if st, err = evidence.DecodeStatement(f.Statement); err != nil {
+			return out, err
+		}
+		if st.Aid != approval || st.Wsp != workspace {
+			return out, reasonErr(evidence.ReasonDecisionMismatch, "the statement names another approval or workspace")
+		}
 	}
 	anchored, replacedBy := appKeyLogged(keysSeen, f.App, d.Thumbprint)
 	if !anchored {
@@ -162,6 +164,9 @@ func verifyClient(seq uint64, f entryFields, at time.Time, workspace, approval s
 	if !d.AuthTime.IsZero() {
 		t := d.AuthTime
 		out.AuthTime = &t
+	}
+	if d.STHash == nil {
+		return out, nil // as a deny on kelso's page, it has no statement to show
 	}
 	out.Op, out.Connection, out.Broker, out.Effects = st.Op, st.Con, st.Brk, st.Eff
 	out.IssuedAt, out.ExpiresAt = unix(st.Iat), unix(st.Exp)
