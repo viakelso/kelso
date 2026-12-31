@@ -60,6 +60,7 @@ func TestAllPublicSites(t *testing.T) {
 	}{
 		{"a.test", 443, true, false}, {"x.y.example", 80, true, false}, {"a.test", 22, false, false},
 		{"104.192.141.1", 443, false, false}, {"2606:4700::1", 443, false, false}, {"", 443, false, false},
+		{"[104.192.141.1]", 443, false, false}, {"[2606:4700::1]", 443, false, false}, {"a_b.test", 443, false, false},
 		{"c.test", 8443, true, true}, {"c.test", 443, true, false},
 	} {
 		if ok, named := rs.Allow(c.host, c.port); ok != c.ok || named != c.named {

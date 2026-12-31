@@ -76,8 +76,11 @@ func (rs Rules) Allow(host string, port uint16) (ok, named bool) {
 		switch {
 		case !slices.Contains(r.ports, port):
 		case r.host == "*":
-			if _, err := netip.ParseAddr(host); err != nil && host != "" {
-				ok = true
+			// A name only: an address, also one in brackets that the dialer would take them off, has to be listed.
+			if _, err := netip.ParseAddr(host); err != nil {
+				if _, err := netguard.CheckHost(host); err == nil {
+					ok = true
+				}
 			}
 		case strings.HasPrefix(r.host, "."):
 			if strings.HasSuffix(host, r.host) {
