@@ -46,6 +46,7 @@ Missing numbers were internal notes and are not in this repository.
 | 37 | [Managed workspaces](37-managed-workspaces.md) | proposed: an outside product runs a workspace per customer, and the customer connects accounts without signing up |
 | 38 | [Browser sessions](38-browser-sessions.md) | proposed: agents use signed-in browser profiles on a host of their own; a person can watch, take over and hand back |
 | 39 | [Long reads](39-long-reads.md) | proposed: everything written in a channel or repository since a time, page by page, and what such a read can't show |
+| 40 | [Whose OAuth app, and for whom](40-oauth-app-use.md) | proposed: which app made a credential, which product uses it, where that is decided, and how an authorization ends |
 
 ## Requirements traceability
 

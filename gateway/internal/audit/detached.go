@@ -56,6 +56,12 @@ func Refused(ctx context.Context, wsp core.WorkspaceID, kind core.AuditKind, wri
 	return detached.write(ctx, detached.refused, detached.waiting, 0, wsp, kind, write)
 }
 
+type keptKey struct{}
+
+// Kept returns a context for Ran whose entry isn't lost when it can't be written: the record of the call's start stays, and
+// the entry is written from it later (callstart). The failure is neither counted nor recorded as a loss.
+func Kept(ctx context.Context) context.Context { return context.WithValue(ctx, keptKey{}, true) }
+
 type detacher struct {
 	ran, refused chan struct{}
 	waiting      chan struct{} // the refusals that wait for their turn or have it
@@ -89,6 +95,9 @@ func (d *detacher) write(ctx context.Context, turns, waiting chan struct{}, rese
 	kind core.AuditKind, write func(context.Context) error) error {
 	start, at := time.Now(), caller()
 	lost := func(err error) error {
+		if ctx.Value(keptKey{}) != nil {
+			return err
+		}
 		d.lost(ctx, wsp, kind, start, at, err)
 		return err
 	}

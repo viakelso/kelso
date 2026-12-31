@@ -746,7 +746,9 @@ one staged credential, and only these transitions, each one transaction at the b
   store.
 - **An order may name a number the store hasn't given,** after a restore. The store then goes on above it, so that a
   retired number is never given again. A number more than 2^32 ahead is refused, so that one order can't use them up. A
-  compromised gateway can still do it with many orders, and then the store takes no sign-in.
+  compromised gateway can still do it with about two million orders, which takes more than two days at the rate a store
+  takes them, and then the store takes no sign-in. That is accepted: whoever can do it can destroy every credential
+  there in one order each.
 - **A pool takes no pasted credential over the tunnel** (`put`, `rotate`). Its sender knows no generation, so one that
   arrives after a destruction would look like a new sign-in.
 - Nothing can use a staged credential: no call, watch, refresh or check. The broker drops it at its deadline by itself,
@@ -923,9 +925,13 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   its credentials are destroyed, counted from `credentials_destroyed_at`. It is absent when the operator states
   nothing, and 0 when none is kept. Until when a backup may still hold a deleted workspace's rows is another fact,
   `backups_until`.
-- **At the service.** kelso doesn't revoke the token there in the first version, and says so in the answer
-  (`provider_revocation: not_attempted`). At Google, for example, revoking can end other grants of the same user and
-  project, so each connector needs its own analysis first.
+- **At the service.** kelso doesn't revoke the token there until [40](40-oauth-app-use.md#revoking-at-the-service) is
+  built, and says so in the answer (`provider_revocation: not_attempted`). Then the answer says `ending`, `ended` or
+  `could_not_be_ended`. While it is `ending`, for up to 7 days, no call can use the credential, but it isn't destroyed
+  yet, so `destroyed_at` and `credentials_destroyed_at` stay absent. The pool keeps it under a key of its own, outside
+  the workspace's store, so an order's new store key, the end of the grace period and `grace=none` don't wait for it.
+  It holds up no new sign-in to the account. The product can have it destroyed at once. At Google revoking ends all
+  tokens of the same user and project, so it isn't tried while another connection uses them.
 - Other connections and the shared OAuth app are untouched. Restoring a workspace restores no credentials.
 
 ### The account keeps its limit
@@ -1086,6 +1092,64 @@ If only the key backend is away, there is nothing to repair.
 A pool has no pinned approvers, so it refuses connections that need an
 [owner confirmation](26-owner-confirmed-connections.md): only services on fixed or well-known hosts can be connected.
 
+A pool keeps its stores and keys in files on its host. It isn't the hosted pool of
+[ADR-0008](../adr/0008-credential-store-modes.md), whose credentials lie sealed in the gateway's database; that stays
+possible for later.
+
+### Pool and gateway
+
+The pool has one connection of its own to the gateway, the service `Pool` (`pool.proto`), beside the tunnel of each
+store. It carries what no store's tunnel can, because that begins with an open store. The messages and their refusals
+are fixed; pool and gateway aren't built.
+
+- **The pool's certificate is good for `Pool` only,** and a store's for its tunnel only. The pool has no rights in the
+  workspace it was paired from.
+- **No message names a path, a key or an OAuth client.** The gateway names a workspace and its app. The pool's host
+  decides which apps it serves, and whether ordinary workspaces.
+- **Each connection of the pool has an epoch,** which the gateway counts up, and a nonce. A frame of another epoch
+  changes nothing. A newer connection ends the older one.
+
+**Enrolling.** The gateway asks for a workspace's store. The pool answers with an offer: a random enrolment id, the store's
+public keys, and a signature by its identity key over all of that and the connection's nonce. The gateway keeps the first
+offer. The same one again gets the same binding, so a lost answer costs nothing. Other keys, another app, another
+enrolment or a replayed signature are refused. At each connection the pool offers again, unasked, every store that has no
+binding yet, and names every store that is removed.
+
+**Before a store is used,** at every connection of the pool:
+
+| | Step | Stored before the next one |
+|---|---|---|
+| 1 | The pool opens the store held and reports its highest number and what it has retired | – |
+| 2 | The gateway takes over what it didn't know | at the gateway |
+| 3 | It sends its highest number and every order, confirmed or not, with a digest of all | – |
+| 4 | The store catches up, and the pool answers with the digest | in the store and its key backend |
+| 5 | The gateway confirms these orders and makes a random permit for this epoch and store | at the gateway |
+| 6 | The store's tunnel connects and names the permit | – |
+
+- **No order falls between the word and the permit.** The gateway does step 5 in one transaction, which compares the digest
+  with what it knows at that moment. If an order or a number came since, it sends a new word instead, and the store catches
+  up again. An order after the permit goes over the store's tunnel.
+- The pool answers the frames about one store in the order in which they came.
+- Without the permit of the present epoch the gateway admits no tunnel, sign-in or new order for the store, and counts no
+  confirmation. A crash at any step means a new connection and step 1 again.
+- A tunnel that already runs may go on while the pool's connection is away. That is safe because a restore of the
+  gateway stops all of them. No tunnel connects again on its own: the pool allows it only while its connection is up.
+- A store that is removed stays removed. The pool's word for it wins over any older order, and the gateway takes it over
+  also when it has forgotten that it ordered it. If a backup brings the store back, the order to remove it comes again.
+- An ordinary workspace's store hears the highest number but no order, and refuses one. The gateway doesn't order it removed
+  either.
+
+**Everything has a limit** (`pkg/poolwire`). Both sides refuse a frame over 512 KiB before they decode it, compressed or
+not. One list, in however many parts, has at most 4 MiB, and that is also the most either side keeps for one store. Only
+one list at a time is put together on a connection. When something is full, it is refused or waits: a list that is too large
+isn't carried out in part, the store stays held, and an order to destroy is never forgotten. The gateway keeps a place for
+the order of each slot when a sign-in in it begins. A store that has no place left takes no new connection, but every
+credential in it can still be destroyed.
+
+`conformance/pool` has the refusals as cases for each side: one suite tests a gateway, and one a pool, against a gateway
+that is confused, lies or comes from an old copy. A fake of each side passes its own suite. Gateway and pool must pass
+theirs before the gateway enrols, orders or removes anything.
+
 ### After a restore
 
 A backup brings old data back. For managed workspaces that is a question of security: an old database forgets stops,
@@ -1134,8 +1198,9 @@ credentials that were destroyed since.
 
 **If database and pool are restored to the same old state, nothing notices by itself.** The operator must run the
 command before the gateway serves anyone; the instructions for restoring must say so first. A compromised gateway can
-also hide a destruction from a restored pool. So a pool's key backend must not be part of the same backup as its stores:
-a store key destroyed there stays destroyed.
+also hide a destruction from a restored pool. So today a pool's key backend must not be part of the same backup as its
+stores: a store key destroyed there stays destroyed. An encrypted backup of both together can be added later without a
+new format, because every store catches up before it is used. It would still have the gap named here.
 
 **Built at the broker:** the held store, catching up, and the enrolment record that a store is made with and never opens
 without. No command and no message uses them yet.
@@ -1147,6 +1212,9 @@ For each connector a managing app offers, kelso uses the first that exists:
 1. the managing app's own OAuth app;
 2. the host's app, if the operator allows it for this managing app;
 3. none: the connector isn't offered, and `GET …/connectors` says why.
+
+Which app may be used for whom, and what a shared app is closed to, is in [40](40-oauth-app-use.md#permitted-use): for some
+services the host's app isn't available to outside products unless the operator permits it.
 
 The same list says, in words for people, what the service will ask the person for, and whether that includes writing, so
 that a product can explain it before. Choosing between reading and writing per session comes with the first offered
@@ -1252,7 +1320,9 @@ what is possible later:
 A product can use both. To kelso, the same person in two workspaces is two unrelated users.
 
 **OAuth apps.** A connection made with the product's own OAuth app depends on that app. After a take-over the new
-sign-in therefore uses another app.
+sign-in therefore uses another app, unless the new owner allows the same product again
+([40](40-oauth-app-use.md#a-later-take-over)). With another app a Slack bot is another account, so it becomes a new
+connection.
 
 ## Lifecycle
 
@@ -1292,9 +1362,20 @@ allow is refused with that state's code:
 - **The proof.** A record remains, together with limits set on the pool host, and the app can read it: `deleted`, when
   the credentials were destroyed, when the rows were removed, and until when the operator's backups may still hold data.
   Deletions are also logged for the operator outside the workspace, because its own log goes with it. The product's
-  `external_id` may say something about a person, so kelso keeps only a keyed digest of it then. It is absent in every
-  answer about a deleted workspace, also in the list, except where the request itself names it. The product knows a
-  deleted workspace by kelso's id.
+  `external_id` may say something about a person, so kelso keeps nothing of it then, not even a hash: a deleted workspace
+  is known by kelso's id only, and a search by its `external_id` finds nothing. Entries outside the workspace name it by
+  kelso's id from the start. Only the operator's backups may still hold the `external_id`, as long as they hold the rows.
+- **What the product keeps** is kelso's id, with every deletion it ordered, and it deletes and repeats a deletion by that id
+  only. The answer is the proof, and a newer workspace with the same `external_id` isn't touched. A deletion that searches
+  by `external_id` each time would delete the workspace of a customer who has come back. After a
+  [restore](#when-the-history-changes) from an older backup, a repeat deletes the workspace again if it is back, and is
+  refused as `workspace_unknown` if the backup is older than the workspace.
+- **A search that finds nothing doesn't prove that there is nothing to delete.** A create that is still on its way, or a
+  late repeat of one, makes a workspace afterwards. A product that got no answer to a create repeats it until it has
+  kelso's id, deletes by that id, and creates nothing more for that customer. If a copy of the create arrives even later,
+  the workspace it makes is in the list of all the app's workspaces, with an id the product doesn't know. A customer who
+  comes back best gets a new `external_id`: then no late request for the old one can be taken for theirs. An empty search
+  ends no person's access either: that takes `workspace_deleted`.
 - **The log's retention** is the operator's setting per managing app. The product can't shorten it, because a thief with
   its key could then remove the traces.
 - **What the operator suspended or deleted, only the operator brings back.** The app resumes and restores only what it
@@ -1352,5 +1433,5 @@ open and aren't stored.
 
 ## Not in the first version
 
-Take-over; shared connections; services on a private host; pasted tokens; revocation at the service; OAuth apps
+Take-over; shared connections; services on a private host; pasted tokens; OAuth apps
 through the API; a broker run by someone else; counts of use; a stream of notices for the managing app; export.

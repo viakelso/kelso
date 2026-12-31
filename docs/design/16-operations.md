@@ -104,6 +104,12 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   gateway refuses `disable`, `allow`, `prefer` (the driver's default), `require` and `verify-ca`, which let whoever is
   on the path read or change what it stores. A Unix socket and loopback need no TLS. `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS=true`
   turns the check off for a network nobody else can reach, as Compose's internal one.
+- **A lost machine must not hold rows for long.** If a gateway's machine loses power or its network in the middle of a
+  transaction, the database keeps the transaction and its row locks until it notices. The gateway asks for
+  `idle_in_transaction_session_timeout=60s` on its connections, which ends it after a minute; the same parameter in the
+  database URL overrides that. A connection without a transaction stays until TCP keepalive gives up, about two hours with
+  the usual system defaults, and takes one of `max_connections`. With the database on another machine, set on the server for
+  example `tcp_keepalives_idle = 60`, `tcp_keepalives_interval = 10` and `tcp_keepalives_count = 6`.
 - Later: one YAML file per binary under the same environment overrides, with secrets as references only
   (`file:`, `env:`, `keyring:`), and a check that validates the file and reports effective values with their
   sources.
@@ -117,7 +123,8 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
 
 - **Versioning:** SemVer per release. Gateway, broker and screening service release together but are compatible
   across one minor version in each direction (N-1 ↔ N), so rolling upgrades and brokers on laptops upgraded later
-  both work ([17](17-engineering-standards.md#versioning)).
+  both work ([17](17-engineering-standards.md#versioning)). The one exception so far is the release that brings the
+  record of a call, below.
 - **Database migrations:** forward-only, expand/contract. Release N adds new columns or tables and writes both
   forms. Release N+1 drops the old ones. Migrations run as `kelso_owner` in one transaction under an advisory lock
   on the database, so two gateways never migrate it at once. `kelso_owner` is not a superuser and has no BYPASSRLS,
@@ -133,7 +140,18 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   The broker on the gateway's own host is upgraded together with the gateway, by the installer's re-run. Later,
   the gateway reports brokers outside the window as outdated and refuses tunnels from brokers two minors behind; R2
   doesn't check broker versions.
-- **Rollback:** binaries can roll back one minor within the expand phase. Data-format changes that can't be rolled
+- **No rolling upgrade to the release that brings the [record of a call](12-audit-log.md#before-a-call),** nor back over
+  it. An older gateway doesn't know these records: it neither ends them nor keeps the `Idempotency-Key` of a recorded call,
+  so a retry could repeat a write. Older and newer gateways therefore never run at the same time:
+  - *Upgrade:* stop every older gateway and let its running calls end, then start the first new one. The migrations may run
+    before that.
+  - *Going back:* stop every new gateway, and start an older one only when `call_starts` is empty. A gateway that ended its
+    calls leaves nothing there; after a crash or a kill, a new gateway has to run once more and end what is left.
+
+  `install.sh` replaces the gateway of its own host in this order: systemd and Compose stop the old one before they start
+  the new one. It doesn't do so with `--systemd none`, doesn't know gateways on other hosts, and doesn't look into
+  `call_starts` before it goes back ([steps](../../deploy/README.md#the-release-that-records-calls)).
+- **Rollback:** binaries can roll back one minor within the expand phase, except over the release above. Data-format changes that can't be rolled
   back (e.g. a re-seal) are announced in release notes, with a backup first ([Backup and restore](#backup-and-restore)).
   `install.sh` refuses a release older than the installed one unless `--allow-downgrade` is given.
 - **Origin and RP ID** are recorded once per install ([29](29-workspaces-and-teams.md#the-instance-record)); the
@@ -151,6 +169,17 @@ unreadable for good. The broker notices a copy only when the same process has th
 **Never put a newer file back after an older one was in use.** The older file goes on by itself, and at its next key change
 (a credential is destroyed, deleted or replaced by a new sign-in, or catching up brings an order) the newer file is lost
 for good. So decide which file to keep before the pool starts, and keep the pool stopped until then.
+
+For a [broker pool](37-managed-workspaces.md#broker-pool), also planned:
+
+- **If its disk is lost, so are the credentials.** The people concerned connect their accounts again, in stores made anew
+  on the operator's order. The gateway keeps which sign-ins were destroyed, so no number comes back.
+- **Never run a copy of the whole pool.** It has the same identity. The gateway then admits only the one that connected
+  last, and shows that two take turns. But the copy has the credentials too and can use them at the services. Revoke
+  the pool then, and have the accounts connected again.
+
+Also planned: after a restore, the [marks of ended authorizations](40-oauth-app-use.md#when-an-authorization-ends) are
+applied before anything runs.
 
 The design:
 
@@ -559,17 +588,25 @@ of keys, the index of memberships, and the removal of whatever has ended.
   settled only as it was read: two gateways may tell its broker the same thing, which changes nothing the second time.
 - **When one of them ends,** the others find what it left. Each looks into all workspaces at once for audit entries
   without a number every 5 s, and every 15 s for notifications that are due (an approval nobody was told of, new
-  settings, a reminder) and for interrupted approvals. A lost notification is therefore sent within about 15 s, plus the
-  time notifications always wait for more requests. A search takes one step for each workspace; how long that is with very
-  many workspaces has not been measured. Other work it left is noticed through its audit entry, or waits for
-  its due time or the hourly round.
-- **An approval belongs to the gateway that executes it.** Each running process has a random id and a lease of 30 s in
-  `gateway_leases`, by the database's clock, which it renews every 10 s and gives up when it stops. Executing an approval
-  renews the lease first and writes the id into the approval, but only if the lease still lives at that very moment. A
-  gateway without one executes nothing until it has one again, and the approval stays approved. An execution whose gateway holds no lease any more, or that names none (from a release
-  before this), becomes `unknown`: within about 45 s after a crash, and until then it shows as `executing`. If that
-  gateway was only cut off from the database, it can sign no further grant for the approval and its result is refused.
-  Stop every gateway of a release without leases before one with them starts, or its running executions are ended.
+  settings, a reminder) and for interrupted calls and approvals. A lost notification is therefore sent within about 15
+  s, plus the time notifications always wait for more requests. A search takes one step for each workspace; how long
+  that is with very many workspaces has not been measured. Other work it left is noticed through its audit entry, or
+  waits for its due time or the hourly round.
+- **A call and an approval belong to the gateway that runs them.** Each running process has a random id and a lease of
+  30 s in `gateway_leases`, by the database's clock, which it renews every 10 s and gives up when it stops. Executing an
+  approval renews the lease first and writes the id into the approval, but only if the lease still lives at that very
+  moment. The [record of a call](12-audit-log.md#before-a-call) holds the same id and is written under the same condition.
+  A gateway without a lease therefore runs no call and executes no approval until it has one again; the approval stays
+  approved. What belongs to a gateway that holds no lease any more is ended: a recorded call gets its entry with outcome
+  `unknown`, together with its approval. An executing approval without such a record, or one that names no gateway (from a
+  release before this), becomes `unknown` by itself. That takes about 45 s after a crash; until then the approval shows
+  as `executing`. If that gateway was only cut off from the database, it can sign no further grant for the call and its
+  result is refused. Stop every gateway of a release without leases before one with them starts, or its running
+  executions are ended.
+- **One that can't be ended doesn't hold up the others.** Whatever another transaction holds is passed over until a later
+  round. Each has 5 s, a round spends about 20 s on calls, and the next one goes on where it ended.
+- **Without a database that can be written, no call with such a record reaches a service,** a read neither: for example
+  while its disk is full.
 - **A workspace that may not be used** is still tidied up, but nothing is renewed, resumed or sent for it
   ([37](37-managed-workspaces.md#background-work-while-suspended)).
 

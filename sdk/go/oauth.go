@@ -112,6 +112,9 @@ func (c *Client) postForm(ctx context.Context, path string, form url.Values, pro
 		}
 		req.Header.Set("DPoP", proof)
 	}
+	if r, ok := ctx.Value(renewalKey{}).(*renewal); ok {
+		r.guard(req)
+	}
 	resp, err := c.oauth.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("kelso: %s: %w", path, err)

@@ -226,6 +226,7 @@ func (t *Transport) decide(c *client, call verify.MailCall, g *intakeGate, sd *i
 		}
 		return nil
 	}); err != nil {
+		// After the mailbox was read, unlike everywhere else: no caller is told what was sent for an owner's verb.
 		return mailwire.Result{}, fail(grant.RefusalStoreUnavailable, false, "decision not stored")
 	}
 	res.Decided = slices.Clone(call.Args.UIDs)

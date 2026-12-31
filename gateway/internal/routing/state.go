@@ -183,15 +183,19 @@ func DisabledAtBroker(c store.Connection) bool {
 	return err == nil && rec.Status == brokerlocal.StatusDisabled && !stopPending(c)
 }
 
+// reportTries bounds how often one report is stored: each try can lose to another transaction that adds connections.
+const reportTries = 5
+
 // BrokerState records one StateReport of the broker's run with that number, and returns what it leaves to do at the broker.
 func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, run int64, r *brokerv1.StateReport) (core.RecordFollowUp, error) {
-	todo, err := s.brokerState(ctx, wsp, brk, run, r)
-	if store.IsDeadlock(err) || store.IsUniqueViolation(err) {
-		// Once more: the broker reports a connection its host added only once, so it would stay missing here. Unique: the label
-		// of a new connection was taken by another transaction after this one looked.
-		todo, err = s.brokerState(ctx, wsp, brk, run, r)
+	for try := 1; ; try++ {
+		todo, err := s.brokerState(ctx, wsp, brk, run, r)
+		// Again: the broker reports a connection its host added only once, so it would stay missing here. Unique: the label of
+		// a new connection was taken by another transaction after this one looked.
+		if try == reportTries || !store.IsDeadlock(err) && !store.IsUniqueViolation(err) {
+			return todo, err
+		}
 	}
-	return todo, err
 }
 
 func (s *State) brokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, run int64, r *brokerv1.StateReport) (core.RecordFollowUp, error) {

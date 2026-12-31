@@ -195,6 +195,9 @@ sequenceDiagram
   the join command the admin copies names both: `kelso-broker join --gateway … --gateway-identity kelso-gw:… --trust-bundle-hash
   … --token …`. `RegisterResult.group_config` is the dCBOR `group-config` of `api/cddl/broker-local.cddl`:
   `{v: 1, group: "bgr_…"}`.
+- **A broker pool's token is of its own kind** (planned, [37](37-managed-workspaces.md#pool-and-gateway)). A pool says
+  in `Register` that it is one (`pool`), and the approving admin sees that it will hold the accounts of many
+  workspaces. A token for a broker never lets a pool in, nor the other way round, and the refusal doesn't use it up.
 - **An interrupted join resumes.** The first `Register` binds the token to the identity key, and the gateway
   refuses that identity with any other token while it is pending. So `kelso-broker join` saves the token it is
   joining with (`join-pending.json`, 0600, next to the identity) before it registers, and a later run on the same
@@ -357,6 +360,7 @@ message Hello {
   // 10, 11: watch_protocol, file_protocol
   uint32 destroy_protocol = 12;             // 1: a pool's store, which takes "destroy"; 0: every other broker
   string run = 13;                          // random, new at every start of the broker, the same in all its tunnels
+  bytes pool_permit = 14;                   // only from a broker pool's store: lets this tunnel in (37 Pool and gateway)
 }
 
 message ExecRequest {
@@ -1383,6 +1387,30 @@ rate tokens instead of refusing it, and a grant it refused without running doesn
   request left, and the broker's signed receipt binds it to that claim. (An identity probe also reports a sign-in
   that didn't answer in time as `endpoint_unreachable`, after its connect; a probe is a credential action, which no
   approved run sends.)
+
+- **Which refusals sent nothing.** `reached_service: no` ([13](13-public-api-and-integrations.md)) needs more codes than a
+  returned grant, and the same proof. For any action the broker gives these only before it connects: `rate_limited`,
+  `endpoint_unreachable`, `grant_invalid`, `unknown_kid`, `wrong_audience`, `grant_expired`, `connection_unknown`,
+  `store_unavailable`, `ceiling_denied`, `local_only`, `request_mismatch`, `xfer_mismatch`, `change_required`,
+  `state_mismatch`, `evidence_unsupported` and `sender_not_allowed`. For a request over HTTP or a mail verb also
+  `fence_violation`, `ssrf_blocked`, `credential_missing`, `credential_moved`, `oauth_refresh_rejected`,
+  `oauth_client_rejected` and `conflict`; in a session with an MCP server these can follow its first request. Every other
+  refusal may have come after a request, and leaves it unknown. A code belongs here only while no path of the broker gives
+  it after sending: an error of an HTTP call that has sent a request is never signed as one of these refusals. One
+  exception: the owner's decision on held mail, which reads the mailbox and then may not be stored (`store_unavailable`); it
+  is no operation, and its answer says nothing about what was sent. Except for `rate_limited`, a refusal without a receipt
+  leaves it unknown too. The broker signs none for steps 1 to 4 (`grant_invalid`, `unknown_kid`, `wrong_audience`,
+  `grant_expired`), and for steps 5 and 6 only within its budget. None of this changes how many grants an approval has left.
+
+### Planned: the app and the consumer
+
+[40](40-oauth-app-use.md) (proposed) adds a check after step 8, once the slot and the route are known: whether the app
+that made this slot's credential may be used by the consumer the grant names, and whether the person consented to that
+consumer. Later the limit that a ceiling sets belongs to the account, so that [several connections to one
+account](40-oauth-app-use.md#several-authorizations-for-one-account-later) are possible and none gets round it. Until
+then the broker refuses a second one as today. It needs new fields in grants, source records and credentials, and the
+mode (standalone or hosted) in the handshake, all behind a protocol number. A standalone broker keeps the order above
+unchanged.
 
 ## Outbound
 

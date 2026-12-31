@@ -72,7 +72,8 @@ func (s *Store) NotifyWork(ctx context.Context, wsps []ids.WorkspaceID, now time
 	return search(ctx, s, "notify work", pgx.RowTo[ids.WorkspaceID], `SELECT kelso_notify_work($1, $2)`, wsps, now)
 }
 
-// Execution says that Executor executes approvals in Workspace: a gateway's Lease, or nil from before there were leases.
+// Execution says that Executor executes approvals, or runs calls, in Workspace: a gateway's Lease, or nil from before there
+// were leases.
 type Execution struct {
 	Workspace ids.WorkspaceID
 	Executor  *string
@@ -81,6 +82,11 @@ type Execution struct {
 // OpenExecutions returns who executes approvals in wsps.
 func (s *Store) OpenExecutions(ctx context.Context, wsps []ids.WorkspaceID) ([]Execution, error) {
 	return search(ctx, s, "open executions", pgx.RowToStructByPos[Execution], `SELECT * FROM kelso_open_executions($1)`, wsps)
+}
+
+// OpenStarts returns who runs calls in wsps.
+func (s *Store) OpenStarts(ctx context.Context, wsps []ids.WorkspaceID) ([]Execution, error) {
+	return search(ctx, s, "open calls", pgx.RowToStructByPos[Execution], `SELECT * FROM kelso_open_starts($1)`, wsps)
 }
 
 // search asks one of the functions that look into many workspaces, each under row-level security, in one transaction that

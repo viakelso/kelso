@@ -395,6 +395,27 @@ type BrowserSession struct {
 	EndedAt       *time.Time
 }
 
+type CallStart struct {
+	WorkspaceID  string
+	ID           string
+	Executor     string
+	Kind         string
+	CallID       string
+	ConnectionID string
+	Connector    string
+	BrokerID     string
+	ApprovalID   *string
+	SessionID    *string
+	ClientID     *string
+	Chain        []string
+	Op           string
+	Tier         string
+	Outcome      string
+	Rules        []string
+	Grants       [][]byte
+	StartedAt    time.Time
+}
+
 type ChangeSet struct {
 	WorkspaceID  string
 	ID           string
@@ -755,6 +776,7 @@ type IdempotencyKey struct {
 	ExpiresAt      *time.Time
 	CreatedAt      time.Time
 	Response       json.RawMessage
+	CallID         *string
 }
 
 type IdentityProvider struct {

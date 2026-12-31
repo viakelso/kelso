@@ -26,6 +26,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -110,6 +111,7 @@ type Fault struct {
 	// LoseAnswer lets the service handle the request and then closes the connection, so the caller can't tell whether
 	// it was handled (a token endpoint that spent the refresh token and whose new pair never arrived).
 	LoseAnswer bool
+	Path       string // only for a request whose path ends so; the others are served meanwhile
 }
 
 // Start starts the fakes and stops them when the test ends.
@@ -294,8 +296,9 @@ func (e *Env) route(hosts map[string]http.Handler) http.Handler {
 		e.mu.Lock()
 		e.requests = append(e.requests, Recorded{Host: host, Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Header: r.Header.Clone(), Body: body, At: at})
 		var fault *Fault
-		if q := e.faults[host]; len(q) > 0 {
-			fault, e.faults[host] = &q[0], q[1:]
+		if i := slices.IndexFunc(e.faults[host], func(f Fault) bool { return strings.HasSuffix(r.URL.Path, f.Path) }); i >= 0 {
+			f := e.faults[host][i]
+			fault, e.faults[host] = &f, slices.Delete(e.faults[host], i, i+1)
 		}
 		e.mu.Unlock()
 

@@ -213,7 +213,8 @@ ordinary widening admin changes while it is open.
    `v: 2`; receipts from brokers before R2 carry neither). `redacted_not_personal` is an entry it redacts for you
    on a connection you may read; check the connections in `withheld_receipts` yourself too. A result that stays
    `incomplete` across the gateway's checkpoints means the gateway is not logging what the broker does: treat that
-   as this compromise too.
+   as this compromise too. An upload in `files_unfinished` has an entry that doesn't describe its file: the gateway says
+   it stopped while the upload ran. Compare the entry's `started` with when it really stopped.
 3. Check the connections' service account ids and the broker-local change log (`kelso-broker state log`, or
    `--export` for a signed copy) for changes made during the incident. Review the broker receipts for writes that no
    human approved.
@@ -227,6 +228,15 @@ ordinary widening admin changes while it is open.
 - receipts kept somewhere the gateway doesn't control.
 
 A gateway and a broker run by different parties (P3) need broker-verified approvals to protect actions as well.
+
+Planned ([40](40-oauth-app-use.md#what-the-broker-cant-know)): in an ordinary workspace on a hosted install a
+compromised gateway could also name another product as the caller, if the host allows that product there and the
+person has consented to it, or show the person a wrong name before a sign-in. In a managed workspace the broker knows
+the product and refuses.
+
+Also planned: while an authorization can't be ended at the service, the broker keeps its credential sealed for [up to
+7 days](40-oauth-app-use.md#revoking-at-the-service). No grant can use it. Whoever takes over the broker or its keys
+in that time has it, as every other credential there.
 
 ### A gateway that serves several workspaces
 
@@ -252,7 +262,7 @@ workspaces for customers who have no kelso account.
 | Someone who sends their own connect link to a victim | get the victim to sign in at the service | use the account, if the product completes the session only for the user signed in to it: until then the broker keeps the credential unusable, then deletes it |
 | A product that skips that check | put one person's account into another person's workspace | do it in another product's workspaces |
 | Whoever restores an old backup, or profits from one | bring back what was destroyed since, if database, stores and store keys are all restored to the same old state | do it with a store alone: a pool opens none before it has [learned what was destroyed](37-managed-workspaces.md#after-a-restore); resume a stopped app |
-| A compromised gateway | what [it can today](#compromised-gateway), in every managed workspace; enrol workspaces for a known app; destroy credentials; connect an account that is limited in one workspace again in another, up to the app's cap | widen an account by destroying and reconnecting it in its workspace; exceed a limit set on the pool host; move a workspace to another app; read a credential |
+| A compromised gateway | what [it can today](#compromised-gateway), in every managed workspace; enrol workspaces for a known app; destroy credentials, or a workspace's whole store; connect an account that is limited in one workspace again in another, up to the app's cap | widen an account by destroying and reconnecting it in its workspace; exceed a limit set on the pool host; move a workspace to another app; read a credential |
 
 The operator limits all of this with the app's ceiling, its cap on the pool host, and `admin managing-apps stop`.
 

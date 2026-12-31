@@ -126,8 +126,11 @@ type ReconcileResult struct {
 	// Learned lists executions the gateway's log records with outcome unknown and the broker settled: not
 	// findings, but executions whose result the log doesn't state.
 	Learned []tlog.Learned `json:"learned,omitempty"`
-	Notes   []string       `json:"notes,omitempty"`
-	OK      bool           `json:"ok"`
+	// FilesUnfinished lists upload steps the broker ran for calls whose gateway ended before the call did: nothing of the
+	// gateway's says what they were, so they were not compared. Not findings.
+	FilesUnfinished []tlog.UnfinishedFile `json:"files_unfinished,omitempty"`
+	Notes           []string              `json:"notes,omitempty"`
+	OK              bool                  `json:"ok"`
 }
 
 // exportEnd is the end of the period a receipt export covers, by the broker's clock.
@@ -404,6 +407,7 @@ func Reconcile(ctx context.Context, src Source, log Log, st *config.AuditState, 
 	f = res.setAside(f, undecided)
 	res.Entries -= len(res.UndecidedEntries) - n
 	f = fileFindings(f, calls, files, rs.Receipts)
+	noteUnfinished(&res, calls, files, rs.Receipts)
 	noteSkipped(&res, skipped)
 	res.Findings = append(append([]tlog.Finding{}, f...), res.Findings...)
 	tlog.SortFindings(res.Findings)

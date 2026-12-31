@@ -685,17 +685,16 @@ func (c *runCtx) hold() time.Duration {
 	return 0
 }
 
-// unexecuted closes a grant no broker executed (openGrant) and gives an approved run's back to its statement
-// (ReturnGrant): the
-// router refused it before sending (notSent), or the broker refused it with a refusal that sends nothing
-// (ranNothing) and proved it (refusalProof). A grant that may have run (an answer, a failure, an unknown outcome),
-// or whose refusal isn't proved, stays counted. gid and rh are the grant's id and request hash, which the proof's
-// receipt must name. A failed return leaves the grant counted: the run's next grant then fails closed if the
-// statement is used up.
+// unexecuted closes a grant that sent the service nothing (openGrant): the router refused it before sending (notSent), or
+// the broker refused it with a refusal that sends nothing (sentNothing) and proved it (refusalProof). gid and rh are the
+// grant's id and request hash, which the proof's receipt must name. An approved run's grant also goes back to its statement
+// (ReturnGrant) if the router refused it or ranNothing says so; any other stays counted there. A failed return leaves the
+// grant counted: the run's next grant then fails closed if the statement is used up.
 func (c *runCtx) unexecuted(notSent bool, r *brokerv1.ExecResult, gid, rh []byte) {
 	wsp := c.call.Descriptor.Workspace
+	back := c.call.Approval != "" && (notSent || ranNothing(r))
 	if !notSent {
-		if !ranNothing(r) {
+		if !sentNothing(r, c.call.Descriptor.MCP != nil) {
 			return
 		}
 		// The proof reads the broker's key as the return writes: past the run's own end, so a refusal that arrives
@@ -703,18 +702,45 @@ func (c *runCtx) unexecuted(notSent bool, r *brokerv1.ExecResult, gid, rh []byte
 		ctx, cancel := audit.Outlive(c)
 		defer cancel()
 		if err := c.rt.refusalProof(ctx, wsp, c.broker, c.call.Call, r, gid, rh); err != nil {
-			if c.call.Approval != "" && c.rt.cfg.OnGrantKept != nil {
+			if back && c.rt.cfg.OnGrantKept != nil {
 				c.rt.cfg.OnGrantKept(wsp, c.broker, c.call.Call, r.GetRefusal(), err)
 			}
 			return
 		}
 	}
 	c.openGrant(-1)
-	if c.call.Approval != "" {
+	if back {
 		ctx, cancel := audit.Outlive(c)
 		defer cancel()
 		_ = c.rt.cfg.Approvals.ReturnGrant(ctx, wsp, c.call.Approval)
 	}
+}
+
+// sentNothing reports whether a refusal says for certain that the broker sent the service nothing under the grant: the
+// broker gives these codes only before it connects. mcp is a call of a service's MCP server, which is a session of
+// several requests: there the codes about the credential and the server's address can come after the first of them.
+//
+// Every other code may come after a request, or isn't known here: response_too_large, account_mismatch and secret_in_file
+// are about an answer, definition_changed about the tool list the server sent, grant_replayed means that the grant was used
+// before, and route_mismatch is also what a mail server's expunge ends with after it read the mailbox.
+func sentNothing(r *brokerv1.ExecResult, mcp bool) bool {
+	if ranNothing(r) {
+		return true
+	}
+	if r.GetStatus() != brokerv1.ExecResult_REFUSED {
+		return false
+	}
+	switch r.GetRefusal() {
+	case grant.RefusalGrantInvalid, grant.RefusalUnknownKid, grant.RefusalWrongAudience, grant.RefusalGrantExpired,
+		grant.RefusalConnectionUnknown, grant.RefusalStoreUnavailable, grant.RefusalCeilingDenied, grant.RefusalLocalOnly,
+		grant.RefusalRequestMismatch, grant.RefusalXferMismatch, grant.RefusalChangeRequired, grant.RefusalStateMismatch,
+		grant.RefusalEvidenceUnsupported, "sender_not_allowed":
+		return true
+	case grant.RefusalFenceViolation, grant.RefusalSSRFBlocked, grant.RefusalCredentialMissing, grant.RefusalCredentialMoved,
+		grant.RefusalOAuthRefreshRejected, grant.RefusalOAuthClientRejected, grant.RefusalConflict:
+		return !mcp
+	}
+	return false
 }
 
 // ranNothing reports whether the broker's answer says its grant ran nothing at the service: refused (the status
@@ -741,7 +767,7 @@ func ranNothing(r *brokerv1.ExecResult) bool {
 	return false
 }
 
-// refusalProof checks that a refusal ranNothing accepts is the broker's signed word (06 Held requests): the frame's
+// refusalProof checks that a refusal sentNothing accepts is the broker's signed word (06 Held requests): the frame's
 // receipt verifies under the broker's identity key and names this broker, the grant gid, the request rh and the
 // call, as verifyReceipt checks every receipt, and it says out "refused" with the frame's refusal code as its ref.
 // A frame with no receipt proves only a rate_limited refusal: the broker refuses busy requests (its tunnel's
@@ -825,10 +851,8 @@ func paceWait(base time.Duration, attempt int, id string) time.Duration {
 // the router before sending (no broker, the gateway's in-flight limit): no grant reached a broker.
 func (c *runCtx) send(p *kit.Prepared, target string, rh []byte, id string) (resp *kit.Response, notSent bool, err error) {
 	wsp := c.call.Descriptor.Workspace
-	if c.call.Approval != "" {
-		if err := c.rt.cfg.Approvals.UseGrant(c, wsp, c.call.Approval); err != nil {
-			return nil, false, err
-		}
+	if err := c.useGrant(); err != nil {
+		return nil, false, err
 	}
 	signed, gid, err := c.sign(p.Slot, rh)
 	if err != nil {
@@ -846,6 +870,9 @@ func (c *runCtx) send(p *kit.Prepared, target string, rh []byte, id string) (res
 	}
 	ctx, cancel := context.WithTimeout(c, c.rt.cfg.Timeout+hold)
 	defer cancel()
+	if err := c.start(gid); err != nil {
+		return nil, false, err
+	}
 	res, err := c.rt.cfg.Router.Execute(ctx, core.ExecRequest{Workspace: wsp, Broker: c.broker, Exec: ex, Body: p.Body})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -860,6 +887,47 @@ func (c *runCtx) send(p *kit.Prepared, target string, rh []byte, id string) (res
 	c.unexecuted(false, res.Result, gid, rh)
 	resp, err = c.response(res, gid, rh)
 	return resp, false, err
+}
+
+// useWait is how long counting a grant of an approved call may take. No client waits for such a call and could end it.
+const useWait = 5 * time.Second
+
+// useGrant counts the next request of an approved call against its approval, before its grant is signed. When the database
+// doesn't answer in time nothing is signed, and the grant may count as used.
+func (c *runCtx) useGrant() error {
+	if c.call.Approval == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(c, useWait)
+	defer cancel()
+	err := c.rt.cfg.Approvals.UseGrant(ctx, c.call.Descriptor.Workspace, c.call.Approval)
+	if err != nil && ctx.Err() != nil && c.Err() == nil {
+		return c.unrecorded(err)
+	}
+	return err
+}
+
+// start commits that the request under grant gid may run (core.RunRequest.Started), as the last step before the router
+// gets it. When that fails the grant is not sent. A write that has sent another one before may have changed something, so
+// its outcome is unknown and no caller is invited to repeat it.
+func (c *runCtx) start(gid []byte) error {
+	if c.call.Started == nil {
+		return nil
+	}
+	err := c.call.Started(c, c.broker, gid)
+	if err == nil {
+		return nil
+	}
+	c.unexecuted(true, nil, nil, nil)
+	return c.unrecorded(err)
+}
+
+// unrecorded is the error of a request that wasn't sent because the database didn't take its record.
+func (c *runCtx) unrecorded(err error) error {
+	if open, ok := c.Value(openGrantsKey{}).(*atomic.Int64); ok && open.Load() > 0 && c.call.Descriptor.Op.Kind != manifest.KindRead {
+		return kelso.Wrap(problem.UnknownOutcome, err, "kelso couldn't record the call's next request, so it wasn't sent; check at the service before trying again")
+	}
+	return kelso.Wrap(problem.Transient, err, "kelso couldn't record the request, so it wasn't sent")
 }
 
 // response turns a broker's answer into the op code's response: the receipt is recorded, a refusal or failure
@@ -947,6 +1015,9 @@ func refusal(code string) error {
 	return &kelso.Error{Code: problem.BrokerRefused, Detail: code, Refusal: code}
 }
 
+// nothingWasSent begins the detail of a refusal of which that is certain.
+const nothingWasSent = "Nothing was sent: "
+
 // refusalOf maps a refused ExecResult to the caller's error (refusal), with the broker's wait (retry_after_ms, a
 // rate group's refusal) as the retry delay of rate_limited, and the servers a credential_moved refusal names.
 func refusalOf(r *brokerv1.ExecResult) error {
@@ -956,7 +1027,7 @@ func refusalOf(r *brokerv1.ExecResult) error {
 	}
 	if d := grant.RefusalDetail(r.GetRefusal(), r.GetRefusalDetail()); d != "" && r.GetRefusal() == grant.RefusalCredentialMoved {
 		return &kelso.Error{Code: problem.BrokerRefused, Refusal: r.GetRefusal(),
-			Detail: "Nothing was sent: " + d + " (an admin: kelso connections credential)"}
+			Detail: nothingWasSent + d + " (an admin: kelso connections credential)"}
 	}
 	return refusal(r.GetRefusal())
 }

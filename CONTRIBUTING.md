@@ -72,8 +72,9 @@ CI always does (it starts from a clean checkout and sets `CI`), and so does `mak
 ### CI
 
 Every pull request that is ready for review and every push to `main` runs all of `make check`, split into jobs that fit
-GitHub's free runners (4 CPUs). A draft runs only `leaks` and `lint`, so its `gate` fails; mark it ready for review to run
-the rest. A new push, a change between draft and ready, and closing or merging cancel the pull request's older run.
+GitHub's free runners (4 CPUs). A draft runs only `leaks` and `lint`, and instead of `gate` it shows
+`draft: full checks not run`. It can't be merged; mark it ready for review to run the rest. A new push, a change between
+draft and ready, and closing or merging cancel the pull request's older run.
 Another base branch starts no run: whoever changes it pushes or reruns the checks before the merge, and whoever merges
 makes sure of it. Each job calls a make target you can run yourself:
 
@@ -162,7 +163,8 @@ request. Never weaken, skip or delete a check to get a pass.
   in-process HTTPS fakes of GitHub, Slack, Gmail and an OAuth authorization server, the test CA (`env.CA.Pool`), a
   resolver map (`env.Resolve`, e.g. `api.github.com → 127.0.0.1:port`) and a dialer (`env.DialContext`) for the
   broker. Test manifests for the fakes are `fakes.Manifest(id)`. `conformance/managed` has a fake of the gateway itself,
-  for products with managed workspaces.
+  for products with managed workspaces, and `conformance/pool` one for broker pools, with the cases both must pass.
+  It has a fake pool too, with the cases that a pool must pass.
 - **No secrets.** The only credential values allowed in tests are canaries from `conformance/testkit/canary`. Each
   contains `KELSOCANARY`; assert that logs, audit entries, rows and responses don't contain it with
   `canary.AssertAbsent`.

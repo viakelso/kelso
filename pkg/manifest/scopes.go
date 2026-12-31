@@ -68,3 +68,52 @@ func (l *linter) opScopes() {
 		}
 	}
 }
+
+// identityScopes are OpenID Connect's scopes and the names under which a service grants one that was asked for by the short
+// name (Google).
+var identityScopes = map[string]string{
+	"openid": "openid", "email": "https://www.googleapis.com/auth/userinfo.email", "profile": "https://www.googleapis.com/auth/userinfo.profile",
+}
+
+// IdentityScope reports whether scope is one of OpenID Connect's, which a service may grant under another name: its absence
+// from a list of granted scopes says nothing.
+func IdentityScope(scope string) bool { _, ok := identityScopes[scope]; return ok }
+
+// OtherScopes stands in a list of granted scopes for those that aren't named (ShownScopes).
+const OtherScopes = "others"
+
+// KnowsScope reports whether the manifest names a scope, or every one of a comma-separated list: a sign-in asks for it, an
+// op needs it or the identity probe looks for it. A service's own name for an identity scope counts as that scope.
+func (m Manifest) KnowsScope(scope string) bool {
+	known := func(name string) bool {
+		for short, long := range identityScopes {
+			if name == long {
+				name = short
+			}
+		}
+		if m.MCP != nil && scopeSet(m.MCP.Scopes)[name] ||
+			m.Account != nil && m.Account.Alt != nil && slices.Contains(m.Account.Alt.WhenScopesLack, name) {
+			return true
+		}
+		return slices.ContainsFunc(m.Auth.Variants, func(v AuthVariant) bool { return v.OAuth != nil && scopeSet(v.OAuth.Scopes)[name] }) ||
+			slices.ContainsFunc(m.Ops, func(o Op) bool { return scopeSet(o.Scopes)[name] })
+	}
+	names := strings.Split(scope, ",")
+	return !slices.ContainsFunc(names, func(n string) bool { return !known(n) })
+}
+
+// ShownScopes is what is stored and shown of the scopes that a service said it granted: those the manifest names, and
+// OtherScopes if there were more. A service can write anything there, also the token it was sent. nil, not known, stays nil.
+func (m Manifest) ShownScopes(granted []string) []string { return ScopesWithin(granted, m.KnowsScope) }
+
+// ScopesWithin keeps the scopes that show allows, with OtherScopes at the end for the rest.
+func ScopesWithin(granted []string, show func(string) bool) []string {
+	if granted == nil {
+		return nil
+	}
+	out := slices.DeleteFunc(slices.Clone(granted), func(s string) bool { return s == OtherScopes || !show(s) })
+	if len(out) < len(granted) {
+		out = append(out, OtherScopes)
+	}
+	return out
+}

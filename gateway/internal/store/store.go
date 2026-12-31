@@ -76,6 +76,7 @@ func Open(ctx context.Context, dsn string, opts Options) (*Store, error) {
 	if cfg.ConnConfig.ConnectTimeout <= 0 {
 		cfg.ConnConfig.ConnectTimeout = 10 * time.Second
 	}
+	boundIdle(cfg.ConnConfig.RuntimeParams)
 	if opts.SearchPath != "" {
 		cfg.ConnConfig.RuntimeParams["search_path"] = opts.SearchPath
 	}
@@ -88,6 +89,16 @@ func Open(ctx context.Context, dsn string, opts Options) (*Store, error) {
 		return nil, err
 	}
 	return &Store{pool: newConnPool(pool, opts)}, nil
+}
+
+// boundIdle has the database end a transaction whose gateway sends nothing for a minute, unless the DSN says otherwise. No
+// transaction waits for anything on purpose; one of a machine that lost its network would hold its rows until the database
+// notices, which takes about two hours with the usual TCP settings.
+func boundIdle(params map[string]string) {
+	const name = "idle_in_transaction_session_timeout"
+	if params[name] == "" {
+		params[name] = "60s"
+	}
 }
 
 // checkRole refuses roles that row-level security doesn't bind (11 Workspace isolation: kelso_app is "neither owner

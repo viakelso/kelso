@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
@@ -131,10 +132,8 @@ func (r *Runtime) checkMCPBinaries(ctx context.Context, d core.Descriptor, out [
 // sendMCP signs a grant for one mcp action and sends it; a refusal or failure becomes the caller's error.
 func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte) ([]byte, error) {
 	wsp := c.call.Descriptor.Workspace
-	if c.call.Approval != "" {
-		if err := c.rt.cfg.Approvals.UseGrant(c, wsp, c.call.Approval); err != nil {
-			return nil, err
-		}
+	if err := c.useGrant(); err != nil {
+		return nil, err
 	}
 	signed, gid, err := c.signAction("", nil, func(act *grant.Action) {
 		*act = grant.Action{K: grant.ActionMCP, Srv: a.GetServer(), Tool: a.GetTool(),
@@ -150,6 +149,9 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte) ([]byte, error) {
 		DeadlineUnixMs: now.Add(c.rt.cfg.Timeout + hold).UnixMilli(), Action: &brokerv1.ExecRequest_Mcp{Mcp: a}}
 	ctx, cancel := context.WithTimeout(c, c.rt.cfg.Timeout+hold)
 	defer cancel()
+	if err := c.start(gid); err != nil {
+		return nil, err
+	}
 	res, err := c.rt.cfg.Router.Execute(ctx, core.ExecRequest{Workspace: wsp, Broker: c.broker, Exec: ex})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -171,7 +173,7 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte) ([]byte, error) {
 	switch r.GetStatus() {
 	case brokerv1.ExecResult_OK:
 	case brokerv1.ExecResult_REFUSED:
-		return nil, refusalOf(r)
+		return nil, mcpRefusal(r)
 	case brokerv1.ExecResult_FAILED:
 		return nil, &kelso.Error{Code: problem.Transient, Detail: "broker: request failed", Refusal: r.GetRefusal()}
 	default:
@@ -182,6 +184,16 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte) ([]byte, error) {
 		return nil, kelso.New(problem.UnknownOutcome, "no mcp result")
 	}
 	return m.GetResult(), nil
+}
+
+// mcpRefusal is refusalOf for a session with an MCP server: a credential_moved can come after its first request, so its text
+// doesn't say that nothing was sent (sentNothing).
+func mcpRefusal(r *brokerv1.ExecResult) error {
+	err := refusalOf(r)
+	if ke, ok := errors.AsType[*kelso.Error](err); ok {
+		ke.Detail = strings.TrimPrefix(ke.Detail, nothingWasSent)
+	}
+	return err
 }
 
 // MCPManifest returns the manifest of a connection's connector, for its MCP server and tool patterns.

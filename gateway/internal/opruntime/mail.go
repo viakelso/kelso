@@ -95,10 +95,8 @@ func (c *runCtx) Mail(req *kit.MailRequest) (answer *kit.MailResult, err error) 
 // sendMail signs one mail grant for a prepared verb and sends it to the broker as exec id.
 func (c *runCtx) sendMail(p *kit.PreparedMail, id string) (*kit.MailResult, bool, error) {
 	wsp := c.call.Descriptor.Workspace
-	if c.call.Approval != "" {
-		if err := c.rt.cfg.Approvals.UseGrant(c, wsp, c.call.Approval); err != nil {
-			return nil, false, err
-		}
+	if err := c.useGrant(); err != nil {
+		return nil, false, err
 	}
 	signed, gid, err := c.signAction(p.Slot, p.RH, func(a *grant.Action) { a.K, a.Verb = grant.ActionMail, p.Verb })
 	if err != nil {
@@ -115,6 +113,9 @@ func (c *runCtx) sendMail(p *kit.PreparedMail, id string) (*kit.MailResult, bool
 	}
 	ctx, cancel := context.WithTimeout(c, c.rt.cfg.Timeout+hold)
 	defer cancel()
+	if err := c.start(gid); err != nil {
+		return nil, false, err
+	}
 	res, err := c.rt.cfg.Router.Execute(ctx, core.ExecRequest{Workspace: wsp, Broker: c.broker, Exec: ex, Body: p.Body})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {

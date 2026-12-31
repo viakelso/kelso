@@ -68,6 +68,7 @@ type issued struct {
 	tokens  Tokens
 	expires time.Time // zero when the server named no lifetime
 	scopes  []string  // nil when the answer doesn't name them, empty when it names none (brokerlocal.ScopesOf)
+	secrets []string  // what was sent and received that no scope may show (shownScopes)
 	account string    // the account the answer names at the asked pointers (identity); "" when none was asked or found
 }
 
@@ -78,6 +79,42 @@ func (is issued) grantedOr(def []string) []string {
 		return def
 	}
 	return is.scopes
+}
+
+// maxScopeName is the longest name of an MCP server's scope that is kept. Names that are a URL are the longest.
+const maxScopeName = 128
+
+// minSecretPart is the shortest name that is withheld for being a part of a secret. A shorter one ("mcp" of "mcp_...") is
+// there by chance or as a prefix, and tells nothing of it.
+const minSecretPart = 8
+
+// shownScopes is what is kept of granted, which the service wrote or an earlier answer left. Those of an MCP server's own
+// sign-in have no list, so there a name must look like one and share nothing with a secret; asked are the names the caller
+// gave, which are no news to anybody.
+func (is issued) shownScopes(mf manifest.Manifest, mcp bool, asked, granted []string) []string {
+	if !mcp {
+		return mf.ShownScopes(granted)
+	}
+	return manifest.ScopesWithin(granted, func(s string) bool {
+		return mf.KnowsScope(s) || slices.Contains(asked, s) || scopeName(s) && !slices.ContainsFunc(is.secrets, func(secret string) bool {
+			return secret != "" && (strings.Contains(s, secret) || len(s) >= minSecretPart && strings.Contains(secret, s))
+		})
+	})
+}
+
+// scopeName reports whether s has the form of a scope's name: letters, digits and . _ : / * + -, beginning with one of the
+// first two or *.
+func scopeName(s string) bool {
+	if s == "" || len(s) > maxScopeName {
+		return false
+	}
+	for i, c := range []byte(s) {
+		word := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '*'
+		if !word && (i == 0 || !strings.ContainsRune("._:/+-", rune(c))) {
+			return false
+		}
+	}
+	return true
 }
 
 // identity asks a token answer who signed in: JSON pointers into it, one per account.id pointer (manifest
@@ -164,7 +201,8 @@ func (m *Manager) postToken(ctx context.Context, t netguard.Target, o *manifest.
 	case ans.AccessToken == "":
 		return issued{}, &refusedError{code: "no_access_token"}
 	}
-	out := issued{tokens: Tokens{Access: []byte(ans.AccessToken), Type: plain(ans.TokenType, 32)}}
+	out := issued{tokens: Tokens{Access: []byte(ans.AccessToken), Type: plain(ans.TokenType, 32)},
+		secrets: []string{ans.AccessToken, ans.RefreshToken, string(secret), form.Get("code"), form.Get("code_verifier"), form.Get("refresh_token")}}
 	if ans.RefreshToken != "" {
 		out.tokens.Refresh = []byte(ans.RefreshToken)
 	}
@@ -214,17 +252,17 @@ func expiresIn(raw json.RawMessage) (int64, bool) {
 }
 
 // splitScopes splits a scope string on spaces (RFC 6749) and commas (GitHub), dropping empties and duplicates. It never
-// returns nil: a string without a scope grants none.
+// returns nil: a string without a scope grants none. What isn't printable, or is too much, counts as manifest.OtherScopes.
 func splitScopes(s string) []string {
 	out := []string{}
 	seen := map[string]bool{}
 	for f := range strings.FieldsFuncSeq(s, func(r rune) bool { return r == ' ' || r == ',' }) {
-		if f = plain(f, 256); f != "" && !seen[f] {
+		if f = plain(f, 256); f == "" || len(out) >= 64 {
+			f = manifest.OtherScopes
+		}
+		if !seen[f] {
 			seen[f] = true
 			out = append(out, f)
-		}
-		if len(out) >= 64 {
-			break
 		}
 	}
 	return out

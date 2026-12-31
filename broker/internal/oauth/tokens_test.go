@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
+
+	"viakelso.com/kelso/pkg/manifest"
 
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
@@ -62,6 +65,9 @@ func TestAnswerFields(t *testing.T) {
 	}
 	if got := splitScopes("repo, read:org repo  user"); !slices.Equal(got, []string{"repo", "read:org", "user"}) {
 		t.Fatalf("splitScopes = %v", got)
+	}
+	if got := splitScopes("repo caf\u00e9 " + strings.Repeat("a", 257)); !slices.Equal(got, []string{"repo", manifest.OtherScopes}) {
+		t.Fatalf("splitScopes hides that there were others: %v", got)
 	}
 	if errorCode("invalid_grant") != "invalid_grant" || errorCode("bad\ncode") != "unknown" ||
 		errorCode("a_code_we_never_saw") != "unknown" || errorCode("") != "unknown" {

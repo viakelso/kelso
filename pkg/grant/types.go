@@ -213,6 +213,9 @@ const (
 
 // Refusal codes the broker returns in ExecResult.refusal (06 Verification order). They are part of the API: a
 // refusal reaches the caller as broker_refused with the code.
+//
+// For many of them the gateway also tells the caller that nothing was sent to the service (06 Which refusals sent nothing).
+// The broker may give such a code only before a call's first request.
 const (
 	RefusalGrantInvalid        = "grant_invalid"
 	RefusalUnknownKid          = "unknown_kid"

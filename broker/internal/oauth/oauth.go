@@ -93,6 +93,7 @@ type pendingAuth struct {
 	generation        uint64                       // in a broker pool's store (state.NewGeneration), else 0
 	verifier          string
 	scopes            []string
+	named             []string // those of scopes that the caller named, for an MCP server's own sign-in
 	expires           time.Time
 	variant           string  // the auth variant's id (chooseVariant); Complete refuses if the manifest lost it
 	redirect          string  // the redirect URI the authorization request named; the code exchange names it again
@@ -454,7 +455,7 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 		// Slack adds every user scope an app and user were ever granted to each later user token: a read-only
 		// variant can come back with write scopes. The token is not kept.
 		return state.Committed{}, refusal(grant.RefusalRequestMismatch, "the token holds scopes beyond the "+
-			"variant ("+strings.Join(ownNames(mf.Manifest, extra), ", ")+"); revoke the app's access for this user at the service, then sign in again")
+			"variant ("+strings.Join(mf.Manifest.ShownScopes(extra), ", ")+"); revoke the app's access for this user at the service, then sign in again")
 	}
 	if o.RefreshRedirectURI {
 		is.tokens.Redirect = p.redirect
@@ -465,7 +466,7 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 	}
 	defer clear(secret)
 	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: con, Slot: slot, Kind: store.KindOAuth2,
-		Secret: secret, ExpiresAt: is.expires, Scopes: is.grantedOr(p.scopes), Source: p.source, Destination: m.c.State.Destination(p.rec),
+		Secret: secret, ExpiresAt: is.expires, Scopes: is.shownScopes(mf.Manifest, false, nil, is.grantedOr(p.scopes)), Source: p.source, Destination: m.c.State.Destination(p.rec),
 		Generation: p.generation})
 	if err != nil {
 		return state.Committed{}, refusal(grantCode(err), "")

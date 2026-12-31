@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"viakelso.com/kelso/cli/cmd/audit"
@@ -166,6 +167,32 @@ func TestReconcileReceiptV3(t *testing.T) {
 		res, err := w.reconcile(t)
 		if err != nil || res.Status != audit.ReconcileMismatch || !slices.Contains(kinds(res.Findings), tlog.FindingFileMismatch) {
 			t.Errorf("%s: %+v %v", name, res, err)
+		}
+	}
+}
+
+// The upload steps of a call whose gateway ended before the call did are shown with what the broker says of them, and the
+// comparison is still ok. The same mark on a completed call is a finding.
+func TestReconcileUnfinishedUpload(t *testing.T) {
+	for status, want := range map[string]string{"unknown": audit.ReconcileOK, "ok": audit.ReconcileMismatch} {
+		w := &fileWorld{l: audittest.New(t), b: newFileBroker(t)}
+		gid := bytes.Repeat([]byte{9}, 16)
+		at := uint64(w.l.Append(map[string]any{"event": "other"}).Time.UnixMilli())
+		w.b.receipt(grant.ReceiptV3, gid, callOf(gid), []string{"files.example"}, bytes.Repeat([]byte{1}, 32), at+1)
+		f := map[string]any{"event": "call.failed", "call": callOf(gid), "broker": w.b.id, "grant": hex.EncodeToString(gid),
+			"op": "chat.file.download@1", "connection": "con_chat", "result": map[string]any{"status": status},
+			"file": map[string]any{"direction": "upload", "unfinished": true}}
+		if status == "unknown" {
+			f["refusal"] = map[string]any{"code": "gateway_restart", "step": "execute"}
+		}
+		w.l.Append(f)
+		res, err := w.reconcile(t)
+		if err != nil || res.Status != want {
+			t.Fatalf("%s: %+v %v", status, res, err)
+		}
+		if status == "unknown" && (len(res.FilesUnfinished) != 1 || res.FilesUnfinished[0].Hosts[0] != "files.example" ||
+			!slices.ContainsFunc(res.Notes, func(n string) bool { return strings.HasPrefix(n, "file_unfinished: ") })) {
+			t.Errorf("not shown: %+v", res)
 		}
 	}
 }

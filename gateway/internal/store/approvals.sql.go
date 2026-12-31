@@ -315,9 +315,10 @@ func (q *Queries) ApprovalEnd(ctx context.Context, arg ApprovalEndParams) ([]App
 }
 
 const approvalExecuting = `-- name: ApprovalExecuting :many
-SELECT id, executor FROM approvals
-WHERE workspace_id = $1 AND status = 'executing' AND id > $2
-ORDER BY id LIMIT $3
+SELECT a.id, a.executor FROM approvals a
+WHERE a.workspace_id = $1 AND a.status = 'executing' AND a.id > $2
+  AND NOT EXISTS (SELECT 1 FROM call_starts s WHERE s.workspace_id = a.workspace_id AND s.approval_id = a.id)
+ORDER BY a.id LIMIT $3 FOR UPDATE OF a SKIP LOCKED
 `
 
 type ApprovalExecutingRow struct {
@@ -325,7 +326,8 @@ type ApprovalExecutingRow struct {
 	Executor *string
 }
 
-// Approvals that execute, with who executes them, by id after @after.
+// Approvals that execute, with who executes them, by id after @after. One whose call is recorded (call_starts) ends with
+// the call. One that somebody holds is passed over: it may be ending.
 func (q *Queries) ApprovalExecuting(ctx context.Context, workspaceID string, after string, lim int32) ([]ApprovalExecutingRow, error) {
 	rows, err := q.db.Query(ctx, approvalExecuting, workspaceID, after, lim)
 	if err != nil {

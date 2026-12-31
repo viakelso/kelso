@@ -745,20 +745,74 @@ func outcomeUnknown(err error) bool {
 	return true
 }
 
-// renewalGrace is how long a renewal goes on once whoever asked for it is gone.
+// renewalGrace is how long a renewal whose token was sent goes on once whoever asked for it is gone.
 const renewalGrace = 10 * time.Second
 
-// renew is refresh for a request, which may be cancelled at any moment. The gateway may have used the token up by then, and
-// sending it again later is reuse, which ends the login. So a renewal that has begun is finished, for the store to save.
+// renew is refresh for a request, which may be cancelled at any moment. Once the token was sent, the gateway may have used
+// it up, and sending it again later is reuse, which ends the login: such a renewal is finished, for the store to save. One
+// that has sent nothing yet, for want of a connection, ends with its request.
 func (c *Client) renew(ctx context.Context, rt, resource string) (*tokenResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	going, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
-	stop := context.AfterFunc(ctx, func() { time.AfterFunc(c.grace, cancel) })
-	defer stop()
-	return c.refresh(going, rt, resource)
+	r := &renewal{asked: ctx, cancel: cancel, grace: c.grace}
+	defer context.AfterFunc(ctx, r.left)()
+	return c.refresh(context.WithValue(going, renewalKey{}, r), rt, resource)
+}
+
+type renewalKey struct{}
+
+// renewal decides for a renewal whose request was cancelled whether it still goes on.
+type renewal struct {
+	asked  context.Context // the request's, which the renewal may outlive
+	cancel func()
+	grace  time.Duration
+
+	mu   sync.Mutex
+	sent bool // the token request in hand has begun to send its body, which holds the token
+}
+
+// left is called when the request is cancelled.
+func (r *renewal) left() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.sent {
+		time.AfterFunc(r.grace, r.cancel)
+	} else {
+		r.cancel()
+	}
+}
+
+// guard makes req send its body only while the request that asked still waits. It is called for each attempt: one that
+// the gateway answered with a nonce has used nothing up.
+func (r *renewal) guard(req *http.Request) {
+	r.mu.Lock()
+	r.sent = false
+	r.mu.Unlock()
+	body, get := req.Body, req.GetBody
+	req.Body = &guardedBody{body, r}
+	req.GetBody = func() (io.ReadCloser, error) {
+		b, err := get()
+		return &guardedBody{b, r}, err
+	}
+}
+
+type guardedBody struct {
+	io.ReadCloser
+	r *renewal
+}
+
+func (b *guardedBody) Read(p []byte) (int, error) {
+	b.r.mu.Lock()
+	if err := b.r.asked.Err(); err != nil && !b.r.sent {
+		b.r.mu.Unlock()
+		return 0, err
+	}
+	b.r.sent = true
+	b.r.mu.Unlock()
+	return b.ReadCloser.Read(p)
 }
 
 // refresh redeems a refresh token for an access token for resource.

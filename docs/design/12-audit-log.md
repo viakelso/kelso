@@ -118,8 +118,8 @@ flowchart LR
 - **Entries are written in the same database transaction** as the state change they describe (approval transitions,
   policy versions). Entries for calls are written once the outcome is known, in one transaction with what ends with the
   call: its approval, the outcome under its `Idempotency-Key`, and for a fetch the file handle's attempt. A step of a call
-  (a declared read, a file step) has an entry of its own, which ends nothing of the call. A crash in between leaves an entry with
-  outcome `unknown` from the pre-execution record.
+  (a declared read, a file step) has an entry of its own, which ends nothing of the call. A gateway
+  that stops in between leaves [the record of the call](#before-a-call), which becomes an entry with outcome `unknown`.
 
 ### Write path
 
@@ -142,6 +142,36 @@ flowchart LR
 3. The tree is maintained incrementally from sequenced entries (stored as tiles per C2SP `tlog-tiles`, so proofs are
    cheap reads). Checkpoints cover sequenced entries only, and the API reports unsequenced entries as "pending".
 4. Self-hosted single-instance installs use the same path, with the same delays.
+
+### Before a call
+
+Before a request of a call leaves the gateway, a record says so in the database (table `call_starts`): the call, who asks,
+the connection, the op and its decision, the broker, and the ids of the grants that may run. Arguments, their hash, paths,
+the summary and the `Idempotency-Key` are not in it. The first request inserts it and each further one adds its grant, each
+in a commit of its own before the request leaves. Without a database that can be written, no request of a call leaves: a
+record that isn't written within 5 s is given up, and so is the count of an approval's grant.
+
+- **It says what may have run, not that it did.** A request that is recorded and then never sent gets an entry with outcome
+  `unknown` too, never one that is missing.
+- **The end of the call deletes it,** in the transaction of the call's entry and of what ends with the call. Whoever deletes
+  it owns the end. The entry has the record's id, so the log can't hold two for one call.
+- **A gateway that is gone leaves it.** Another one, or the same after its restart, then ends the call as `unknown`: the
+  entry `call.failed` with the code `gateway_restart`, all recorded grants and the time the call began (`started`); the
+  approval; and the outcome under the key, so a retry gets `unknown_outcome` and sends nothing. While the record exists no
+  gateway lets the key expire. What the call used of a limit stays used. This is
+  [background work](16-operations.md#background-work). A gateway does the same for a call of its own whose end it couldn't record.
+- **Every gateway holds a lease,** and a request is recorded only while the lease lives, by the database's clock. If a call
+  was ended as `unknown` while it still ran, its result comes too late: the caller hears `unknown_outcome`, of a read too, and
+  nothing else is written. One request that was recorded before may still leave after that. The entry already names it.
+- **A first record may be committed after all** when the gateway has given it up, sent nothing and ended the call. The
+  gateway removes it. If that gateway is gone too, another one finds this very call's entry under the record's id, removes
+  the record without a second entry, and says so in its own log.
+
+**What this covers** so far: the calls of ops, raw requests, a connected service's MCP tools, and uploads, with every request
+such a call sends for itself. **Not yet:** reads that an op declares, downloads, and what a broker does with a credential or
+with held mail. If the gateway stops while one of these runs, its entry is missing, and reconciliation finds the receipt
+without one. The gateway starting and renewing sources, polls, notifications and sign-ins have no such record; they are
+repeated or have entries of their own.
 
 ### Entries that could not be written
 
@@ -168,7 +198,8 @@ did, the caller gets `unknown_outcome`, whichever step failed, and should look a
 trying again. A call that fails after the service answered follows the same rule
 ([02](02-architecture.md#the-call-path)).
 
-If the database doesn't answer in that time, such an entry is lost. The chain is valid without it, so verification can't
+If the database doesn't answer in that time, such an entry is lost, unless it is that of a call [with a
+record](#before-a-call): that is written later, with outcome `unknown`. The chain is valid without it, so verification can't
 show it; reconciliation finds a call that has a broker receipt and no entry, but not a refusal. So the gateway says it:
 
 - its own log has an error line for each lost entry (`audit: an entry was lost`), with the workspace, the kind, the
@@ -447,6 +478,13 @@ entry records with outcome `unknown` and no receipt for (neither its `receipt` n
 `receipts`) that the broker settled as `ok` or `failed` are listed as `learned`, so the report shows every execution
 whose result the log doesn't state.
 
+An upload whose gateway stopped has an entry that can't describe the file: `file` holds only `direction` and
+`unfinished: true`. Reconciliation has nothing to compare there, so it lists each such step as `files_unfinished`, with
+the hosts and the digest of the answer from the broker's receipt. It counts as neither compared nor a finding. The mark is
+accepted only in an entry with outcome `unknown` and code `gateway_restart`; anywhere else it is a `file_mismatch`. A
+`kelso audit` that doesn't know the mark yet reports `file_mismatch` for all of them. Look at who could have stopped the
+gateway when they repeat.
+
 What reconciliation can't see: a receipt names the grant, the call, the op, the connection, the action hash (`rh`),
 the outcome and the account, but the CLI doesn't hold the grant to recompute `rh`. A gateway that logs an execution
 under its true grant, call, op and connection but describes its arguments falsely (another issue of the same
@@ -507,6 +545,10 @@ To erase personal data that leaked into a summary (a data-subject request), an a
 salt. The commitment remains, so the chain and tree still verify. The entry shows as "erased" with a reason and the
 erasing admin, recorded as a new `admin` entry. Without the salt, the commitment doesn't reveal the erased content,
 even for short or guessable summaries.
+
+Planned: after an authorization has ended, only operational data stays that may be kept, and the log stays verifiable
+([40](40-oauth-app-use.md#what-may-stay-afterwards)). How the log does that is a design of its own. Today an entry
+that approval evidence rests on can't be erased.
 
 ## Export
 

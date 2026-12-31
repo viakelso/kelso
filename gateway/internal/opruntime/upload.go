@@ -444,10 +444,8 @@ func (c *runCtx) Upload(req *kit.Request, body kit.UploadBody) (answer *kit.Resp
 			return nil, err
 		}
 	}
-	if c.call.Approval != "" {
-		if err := c.rt.cfg.Approvals.UseGrant(c, wsp, c.call.Approval); err != nil {
-			return nil, err
-		}
+	if err := c.useGrant(); err != nil {
+		return nil, err
 	}
 	signed, gid, err := c.signAction(p.Slot, rh, func(a *grant.Action) { a.Xfer, a.Up = grant.XferUpload, &up })
 	if err != nil {
@@ -480,6 +478,9 @@ func (c *runCtx) Upload(req *kit.Request, body kit.UploadBody) (answer *kit.Resp
 	ctx, cancel := context.WithTimeout(c, UploadTimeout+hold)
 	defer cancel()
 	bodyR := io.MultiReader(readers...)
+	if err := c.start(gid); err != nil {
+		return nil, err
+	}
 	res, err := u.Router.ExecuteUpload(ctx, core.ExecRequest{Workspace: wsp, Broker: c.broker, Exec: ex}, bodyR)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {

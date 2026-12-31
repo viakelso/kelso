@@ -140,8 +140,9 @@ CREATE POLICY workspace_isolation ON connections
   writes the first. An `UPDATE` locks its row too, one of several rows locks them in no defined order, and an insert locks
   the rows it refers to (`FOR KEY SHARE`): a transaction that has locked connections and then inserts takes those rows
   before them (`BrokerGroupHold`, `UserHoldAll`). Two transactions with different orders can wait for each other, and
-  Postgres then ends one of them. A state report is stored once more then, because the broker names a connection that its
-  host added only once. If that fails too, the connection is missing at the gateway until its host changes it again.
+  Postgres then ends one of them. A state report is stored again then, and also when another transaction took the label of
+  one of its new connections, because the broker names a connection that its host added only once. After five tries that
+  all failed, the connection is missing at the gateway until its host changes it again.
 - **What checks it:** builds with the race detector or the `kelso_e2e` tag panic when a goroutine opens a transaction
   while it holds one, without exceptions. A plain `go test` does not check, and no build sees a connection taken by
   another goroutine or without a transaction (a ping, a listener); the bounded wait below covers those.
