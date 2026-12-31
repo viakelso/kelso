@@ -3,6 +3,7 @@ package tokens
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -101,6 +102,64 @@ func (s *Service) AccessEnds(ctx context.Context, wsp ids.WorkspaceID, user core
 	return out, asKelso(err)
 }
 
+// EndingSoon implements core.DeviceAdmin.
+func (s *Service) EndingSoon(ctx context.Context, p core.Principal) ([]core.EndingAccess, error) {
+	if p.Kind != ids.KindUser && p.Kind != ids.KindDevice {
+		return nil, nil
+	}
+	user := string(p.Root())
+	var out []core.EndingAccess
+	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		ends, err := accessEnds(ctx, q, p.Workspace, user)
+		if err != nil {
+			return err
+		}
+		maps.DeleteFunc(ends, func(_ string, e core.AccessEnd) bool { return !e.Soon })
+		if len(ends) == 0 {
+			return nil
+		}
+		names, err := holderNames(ctx, q, p.Workspace, user)
+		if err != nil {
+			return err
+		}
+		for holder, end := range ends {
+			out = append(out, core.EndingAccess{Holder: holder, Name: names[holder], End: end})
+		}
+		return nil
+	})
+	slices.SortFunc(out, func(a, b core.EndingAccess) int {
+		return cmp.Or(a.End.At.Compare(*b.End.At), cmp.Compare(a.Holder, b.Holder))
+	})
+	return out, asKelso(err)
+}
+
+// holderNames are the names of a user's devices, agents and apps.
+func holderNames(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, user string) (map[string]string, error) {
+	devices, err := q.ListUserDevices(ctx, string(wsp), user)
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	agents, err := q.ListUserAgents(ctx, string(wsp), user)
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	apps, err := q.AppListUserConsents(ctx, string(wsp), user)
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	names := map[string]string{}
+	for _, d := range devices {
+		names[d.ID] = d.Name
+	}
+	for _, a := range agents {
+		names[a.ID] = a.Name
+	}
+	for _, a := range apps {
+		names[a.AppID] = a.Name
+	}
+	return names, nil
+}
+
 // accessEnds says when the accesses end that user gave, by the device, agent or app that holds them. Of several of one holder
 // the one that ends last counts: until then it can work. One whose work session was closed is no access any more.
 func accessEnds(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, user string) (map[string]core.AccessEnd, error) {
@@ -126,7 +185,7 @@ func accessEnds(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, user
 }
 
 // accessEnd says when one access ends, and whether that is near: a week before, or the last quarter of a time that is shorter
-// than four weeks.
+// than four weeks. A chosen end of less than a day is never near.
 func accessEnd(a store.ListLivingAccessesRow) core.AccessEnd {
 	end := core.AccessEnd{Kept: a.IdleLifted}
 	if a.EndsAt == 0 {
@@ -138,6 +197,8 @@ func accessEnd(a store.ListLivingAccessesRow) core.AccessEnd {
 	if end.UnlessUsed {
 		span = a.IdleS
 	}
-	end.Soon = a.EndsAt-a.Now <= min(7*86400, span/4)
+	// An end that its person chose for a job of a few hours is no news to them. Every other end is a day away or more, and a
+	// chosen one is counted by another clock than the start, so a day has a minute of play.
+	end.Soon = a.EndsAt-a.Now <= min(7*86400, span/4) && (end.UnlessUsed || span >= 86400-60)
 	return end
 }

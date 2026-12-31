@@ -4514,7 +4514,7 @@ type AccessEnd struct {
 	// EndsAt Absent when it doesn't end by itself.
 	EndsAt *Time `json:"ends_at,omitempty"`
 
-	// Soon ends_at is near: a week away, or less for an access that lasts less than four.
+	// Soon ends_at is near: a week away, or less for an access that lasts less than four. Never for a chosen end of less than a day.
 	Soon bool `json:"soon"`
 
 	// UnlessUsed Each use moves ends_at. If false it is a chosen end or a maximum.
@@ -6860,6 +6860,18 @@ type DraftLeft struct {
 	Retrying bool `json:"retrying"`
 }
 
+// EndingAccess defines model for EndingAccess.
+type EndingAccess struct {
+	// Access When an access ends if nothing more happens.
+	Access AccessEnd `json:"access"`
+
+	// Holder Who holds it - a device (dev_), an agent (agt_) or an app (app_).
+	Holder string `json:"holder"`
+
+	// Name Its name. Display-escaped.
+	Name string `json:"name"`
+}
+
 // ErrorCode Stable error code; the registry is api/problem.
 type ErrorCode string
 
@@ -7789,9 +7801,12 @@ type Me struct {
 	// after a switch (ADR-0027 §4).
 	ConfirmationMethodChangedAt *Time   `json:"confirmation_method_changed_at,omitempty"`
 	DisplayName                 *string `json:"display_name,omitempty"`
-	Handle                      *string `json:"handle,omitempty"`
-	Kind                        MeKind  `json:"kind"`
-	Level                       Level   `json:"level"`
+
+	// EndingSoon The caller's accesses whose end is near: their devices, agents and apps, the nearest end first. Only for the person themselves (a web session or one of their devices), never for an agent or an app. Absent when there is none.
+	EndingSoon *[]EndingAccess `json:"ending_soon,omitempty"`
+	Handle     *string         `json:"handle,omitempty"`
+	Kind       MeKind          `json:"kind"`
+	Level      Level           `json:"level"`
 
 	// PasskeyNeeded The caller confirms with a passkey and has none yet (ADR-0027 §1): the web admin asks them to add one
 	// right after they sign in, with an enrol code (a sign-in alone never adds a passkey). Absent when false.

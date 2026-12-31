@@ -6954,6 +6954,13 @@ components:
           description: >-
             When the access that the token belongs to ends if nothing more happens. Use moves it; a renewal and this
             request don't. Absent when it never ends, and for a web session.
+        ending_soon:
+          type: array
+          description: >-
+            The caller's accesses whose end is near: their devices, agents and apps, the nearest end first. Only for the
+            person themselves (a web session or one of their devices), never for an agent or an app. Absent when there
+            is none.
+          items: { $ref: "#/components/schemas/EndingAccess" }
         session_idle_timeout:
           type: integer
           minimum: 1
@@ -7089,6 +7096,13 @@ components:
           type: object
           description: The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
           additionalProperties: { type: string }
+    EndingAccess:
+      type: object
+      required: [holder, name, access]
+      properties:
+        holder: { type: string, description: "Who holds it - a device (dev_), an agent (agt_) or an app (app_)." }
+        name: { type: string, description: Its name. Display-escaped. }
+        access: { $ref: "#/components/schemas/AccessEnd" }
     AccessEnd:
       type: object
       description: When an access ends if nothing more happens.
@@ -7098,7 +7112,7 @@ components:
           description: Absent when it doesn't end by itself.
           allOf: [{ $ref: "#/components/schemas/Time" }]
         unless_used: { type: boolean, description: Each use moves ends_at. If false it is a chosen end or a maximum. }
-        soon: { type: boolean, description: "ends_at is near: a week away, or less for an access that lasts less than four." }
+        soon: { type: boolean, description: "ends_at is near: a week away, or less for an access that lasts less than four. Never for a chosen end of less than a day." }
         until_ended: { type: boolean, description: The user keeps it until they end it. }
     SignedInDevice:
       type: object

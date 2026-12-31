@@ -4564,6 +4564,8 @@ export interface components {
             session_expires_at?: components["schemas"]["Time"];
             /** @description When the access that the token belongs to ends if nothing more happens. Use moves it; a renewal and this request don't. Absent when it never ends, and for a web session. */
             authorization_expires_at?: components["schemas"]["Time"];
+            /** @description The caller's accesses whose end is near: their devices, agents and apps, the nearest end first. Only for the person themselves (a web session or one of their devices), never for an agent or an app. Absent when there is none. */
+            ending_soon?: components["schemas"]["EndingAccess"][];
             /**
              * @description A web session's idle timeout in seconds: it ends that long after the last call that was not a background
              *     poll (22 Authentication to the API). Absent for tokens.
@@ -4662,13 +4664,20 @@ export interface components {
                 [key: string]: string;
             };
         };
+        EndingAccess: {
+            /** @description Who holds it - a device (dev_), an agent (agt_) or an app (app_). */
+            holder: string;
+            /** @description Its name. Display-escaped. */
+            name: string;
+            access: components["schemas"]["AccessEnd"];
+        };
         /** @description When an access ends if nothing more happens. */
         AccessEnd: {
             /** @description Absent when it doesn't end by itself. */
             ends_at?: components["schemas"]["Time"];
             /** @description Each use moves ends_at. If false it is a chosen end or a maximum. */
             unless_used: boolean;
-            /** @description ends_at is near: a week away, or less for an access that lasts less than four. */
+            /** @description ends_at is near: a week away, or less for an access that lasts less than four. Never for a chosen end of less than a day. */
             soon: boolean;
             /** @description The user keeps it until they end it. */
             until_ended: boolean;
