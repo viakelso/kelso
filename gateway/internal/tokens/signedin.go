@@ -95,6 +95,7 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 		if err != nil {
 			return err
 		}
+		refused := unreadable(fams)
 		byPrincipal := map[string][]store.ListLiveTokenFamiliesByRootRow{}
 		for _, f := range fams {
 			id := f.TokenFamily.PrincipalID
@@ -119,7 +120,7 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 			} else if !store.IsNotFound(err) {
 				return kelso.Wrap(problem.Internal, err, "")
 			}
-			summarise(&v, live, ends, stopped)
+			summarise(&v, live, ends, stopped, refused)
 			out = append(out, v)
 		}
 		agents, err := q.ListUserAgents(ctx, string(p.Workspace), user)
@@ -137,12 +138,33 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 			}
 			v := core.SignedInDevice{ID: core.PrincipalID(a.ID), Kind: "agent", Name: a.Name, Parent: core.PrincipalID(a.ParentID),
 				AppName: apps[deref(a.AppID)], CreatedAt: a.CreatedAt, LastUsedAt: a.LastSeenAt, LastAddress: a.LastSeenAddress}
-			summarise(&v, live, ends, stopped)
+			summarise(&v, live, ends, stopped, refused)
 			out = append(out, v)
 		}
 		return nameConnections(ctx, q, p.Workspace, user, out)
 	})
 	return out, asKelso(err)
+}
+
+// unreadable are the families of fams, a user's live ones, that this gateway refuses because it can't read the limits stored for
+// them or for one they were lent from.
+func unreadable(fams []store.ListLiveTokenFamiliesByRootRow) map[string]bool {
+	parent, out := map[string]string{}, map[string]bool{}
+	for _, r := range fams {
+		parent[r.TokenFamily.ID] = deref(r.TokenFamily.ParentFamilyID)
+		if familyView(r.TokenFamily, r.EndsAt).LimitsUnreadable {
+			out[r.TokenFamily.ID] = true
+		}
+	}
+	for id := range parent {
+		for up := parent[id]; up != ""; up = parent[up] {
+			if out[up] {
+				out[id] = true
+				break
+			}
+		}
+	}
+	return out
 }
 
 // nameConnections fills the present labels of the connections of list that user can use. One they can't use any more
@@ -200,8 +222,9 @@ func appNames(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, agents
 
 // summarise fills what a principal's live families allow, together: the union of their scopes, the highest level,
 // the union of their connection lists (nil when one family is unrestricted) and of what they may do there, and the latest
-// expiry (nil when one family has none), which is never after the end of the principal's own access.
-func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootRow, ends map[string]core.AccessEnd, stopped []string) {
+// expiry (nil when one family has none), which is never after the end of the principal's own access. A family of refused
+// (unreadable) reaches nothing.
+func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootRow, ends map[string]core.AccessEnd, stopped []string, refused map[string]bool) {
 	scopes := map[string]bool{}
 	conns := map[string]bool{}
 	may, open := map[string][]string{}, map[string]bool{} // open: a family has no limit of what it may do there
@@ -217,6 +240,10 @@ func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootR
 			v.Level = core.Level(f.Level)
 		}
 		cs := familyView(f, row.EndsAt).Constraints
+		if refused[f.ID] {
+			v.LimitsUnreadable = true
+			cs = core.Constraints{Connections: []string{emptyMark}}
+		}
 		if len(cs.Connections) == 0 {
 			unrestricted = true
 		}

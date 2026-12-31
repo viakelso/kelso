@@ -64,6 +64,8 @@ test("devices names what a login reaches, also when that is nothing", async ({ s
       items: [
         { ...base, id: "agt_everythingeverythingever", name: "free" },
         { ...base, id: "agt_nothingnothingnothingnot", name: "cut-off", connections: [] },
+        { ...base, id: "agt_unreadableunreadableunre", name: "newer", connections: [], limits_unreadable: true },
+        { ...base, id: "agt_onereadableonereadableon", name: "half", connections: ["con_x"], connection_labels: { con_x: "work" }, limits_unreadable: true },
         { ...base, id: "agt_someofthemsomeofthemsome", name: "partly", connections: ["con_x", gone], connection_labels: { con_x: "work" } },
       ],
     },
@@ -71,6 +73,12 @@ test("devices names what a login reaches, also when that is nothing", async ({ s
   expect(r.ok()).toBe(true);
   await go(page, "/devices");
   await expect(page.locator("[data-id=agt_everythingeverythingever]")).toContainText("all you can use");
+  // One whose limits this gateway can't read is refused: it reaches nothing, for another reason than a login limited to nothing.
+  const newer = page.locator("[data-id=agt_unreadableunreadableunre]");
+  await expect(newer).toContainText("doesn't know the limits stored for this login and refuses it");
+  await expect(newer).not.toContainText("all you can use");
+  await expect(newer).not.toContainText("it reaches no connection");
+  await expect(page.locator("[data-id=agt_onereadableonereadableon]")).toContainText("work. This gateway doesn't know the limits stored for one of its logins");
   const none = page.locator("[data-id=agt_nothingnothingnothingnot]");
   await expect(none).toContainText("it reaches no connection");
   await expect(none).not.toContainText("all you can use");

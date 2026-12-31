@@ -10,6 +10,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 )
@@ -84,6 +85,79 @@ func TestALoginsRightsOnAConnection(t *testing.T) {
 		if d.ID == core.PrincipalID(bot.ID) && d.May != nil {
 			t.Errorf("both logins together may do %v", d.May)
 		}
+	}
+}
+
+// A login whose stored limits this gateway can't read is refused at every use. Both lists say so and show the others as they are;
+// neither shows it, or what was lent from it, as a login without a limit. It can still be taken away.
+func TestALoginWithUnreadableLimitsIsListedAsRefused(t *testing.T) {
+	e := setup(t)
+	work := e.connection("work")
+	dev, dk, dp := e.device("ops:read ops:write")
+	a, ak := e.agent(dp, "lent")
+	lent := e.mustExchange(dev.AccessToken, a, ak, exch{constraints: `{"connections":["work"]}`})
+	_, _, other := e.device("ops:read")
+	store := func(entries string) {
+		t.Helper()
+		if err := storetest.TryAdmin(t, e.db, `UPDATE token_families SET constraints = '{"connections":[`+entries+`],"ops":null,"ip_allow":null}' WHERE id = '`+string(dp.Family)+`'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, bad := range tokens.UnreadableEntries {
+		store(bad)
+		for who, use := range map[string]error{
+			"it":                    func() error { _, err := e.verify(dev.AccessToken, dk, "/v1"); return err }(),
+			"what was lent from it": func() error { _, err := e.verify(lent.AccessToken, ak, "/v1"); return err }(),
+		} {
+			if use == nil {
+				t.Errorf("%s: %s is let in", bad, who)
+			}
+		}
+		devices, err := e.svc.ListSignedIn(e.ctx, e.web(e.owner))
+		if err != nil || len(devices) != 3 {
+			t.Fatalf("%s: %d logins listed, want 3: %v", bad, len(devices), err)
+		}
+		for _, d := range devices {
+			refused := d.ID != other.ID
+			if d.LimitsUnreadable != refused || refused && (d.Connections == nil || len(d.Connections) != 0 || d.May != nil) || !refused && d.Connections != nil {
+				t.Errorf("%s: %s %s is listed as unreadable %v, reaching %v, %v", bad, d.Kind, d.ID, d.LimitsUnreadable, d.Connections, d.May)
+			}
+		}
+		families, _, err := e.svc.ListFamilies(e.ctx, e.web(e.owner), core.TokenPage{})
+		if err != nil || len(families) != 3 {
+			t.Fatalf("%s: %d families listed, want 3: %v", bad, len(families), err)
+		}
+		for _, f := range families {
+			if its := f.ID == dp.Family; f.LimitsUnreadable != its || its && len(f.Constraints.Connections) == 0 {
+				t.Errorf("%s: family %s is listed as unreadable %v, with %+v", bad, f.ID, f.LimitsUnreadable, f.Constraints)
+			}
+		}
+	}
+
+	// A second login of the same agent that can be read: the entry shows what that one reaches, and still says that one is refused.
+	bot, err := e.svc.CreateAgent(e.ctx, e.web(e.owner), "bot", tokenstest.NewES256().JKT())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := e.svc.CreateAgentLogin(e.ctx, e.web(e.owner), bot.ID, core.AgentLoginRequest{Connections: []string{"work"}, Resources: []string{"api"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := storetest.TryAdmin(t, e.db, `UPDATE token_families SET constraints = '{"connections":[7]}' WHERE id = (SELECT min(id) FROM token_families WHERE principal_id = '`+string(bot.ID)+`')`); err != nil {
+		t.Fatal(err)
+	}
+	devices, err := e.svc.ListSignedIn(e.ctx, e.web(e.owner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(devices, func(d core.SignedInDevice) bool { return d.ID == core.PrincipalID(bot.ID) }); i < 0 || !devices[i].LimitsUnreadable ||
+		!slices.Equal(devices[i].Connections, []string{work}) {
+		t.Errorf("an agent with one login of two: %+v", devices)
+	}
+
+	if err := e.svc.RevokeSignedIn(e.ctx, e.web(e.owner), dp.ID); err != nil {
+		t.Errorf("it can't be taken away: %v", err)
 	}
 }
 

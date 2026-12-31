@@ -27,10 +27,11 @@ func TestLoginSaysWhatWasGranted(t *testing.T) {
 
 func TestDevicesListAndRevoke(t *testing.T) {
 	h := newHarness(t)
-	dev := "dev_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+	dev, unreadable := "dev_bbbbbbbbbbbbbbbbbbbbbbbbbb", true
 	h.g.SignedIn = []gen.SignedInDevice{
 		{Id: dev, Kind: gen.SignedInDeviceKindDevice, Name: "laptop", Level: gen.Standard, Scopes: []string{"ops:read"}, CreatedAt: time.Now()},
-		{Id: "agt_cccccccccccccccccccccccccc", Kind: gen.SignedInDeviceKindAgent, Name: "triage", Parent: &dev, Level: gen.Standard, Scopes: []string{"ops:read"}, CreatedAt: time.Now()},
+		{Id: "agt_cccccccccccccccccccccccccc", Kind: gen.SignedInDeviceKindAgent, Name: "triage", Parent: &dev, Level: gen.Standard, Scopes: []string{"ops:read"}, CreatedAt: time.Now(),
+			LimitsUnreadable: &unreadable},
 	}
 	h.login()
 	if r := h.run("devices", "list"); r.code != 4 || !strings.Contains(r.err, "insufficient_scope") {
@@ -38,7 +39,8 @@ func TestDevicesListAndRevoke(t *testing.T) {
 	}
 	h.loginAdmin()
 	r := h.run("devices", "list")
-	if r.code != 0 || !strings.Contains(r.out, "laptop") || !strings.Contains(r.out, "triage") {
+	if r.code != 0 || !strings.Contains(r.out, "laptop") || !strings.Contains(r.out, "triage") ||
+		!strings.Contains(r.err, "triage (agt_cccccccccccccccccccccccccc): the gateway doesn't know the limits") || strings.Contains(r.err, "laptop") {
 		t.Fatalf("list: %d %s %s", r.code, r.out, r.err)
 	}
 	if r := h.run("devices", "revoke", dev); r.code != 0 || len(h.g.SignedIn) != 0 {

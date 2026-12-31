@@ -500,7 +500,8 @@ it must leave the browser in that file: the same trust as `kelso agent token` wr
 `kelso agent import` warns when the file's mode lets other users of the host read it.
 
 **Signed-in devices.** `GET /v1/me/devices` lists the user's devices and agents that hold a live family, with the
-union of their families' scopes, connections and what they may do on them, the highest level, the latest end, and the time and address of the
+union of their families' scopes, connections and what they may do on them, whether this gateway can't read the limits of one
+(`limits_unreadable`: it refuses that one, and never shows it as unlimited), the highest level, the latest end, and the time and address of the
 last sign-in or refresh (written at most once a minute per principal). `POST /v1/me/devices/{id}/revoke` revokes
 every family the device or agent holds with their subtrees; a device's agents are removed with it. Both answer a web
 session or the user's top level (`kelso login --admin`), never an ordinary device or agent token: the list shows

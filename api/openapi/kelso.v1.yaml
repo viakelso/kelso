@@ -7211,6 +7211,11 @@ components:
           description: >-
             The family's own limits; `may` in them is a ConnectionRights. Its parents' limits always apply too, so with a parent an absent list means the
             parent's, not no limit.
+        limits_unreadable:
+          type: boolean
+          description: >-
+            True when this gateway can't read the limits stored for the family, for example because a newer version wrote them. It
+            refuses the family until it is updated; `constraints` then allow nothing. Absent otherwise.
         session: { type: string }
         client_id: { type: string }
         dpop: { type: boolean }
@@ -7325,6 +7330,12 @@ components:
         may:
           description: What its families, together, may do on some of these connections.
           allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
+        limits_unreadable:
+          type: boolean
+          description: >-
+            True when this gateway can't read the limits stored for one of its families, or for one that family was lent from, for
+            example because a newer version wrote them. It refuses that family until it is updated; `connections` and `may` are
+            about the others. Absent otherwise.
         expires_at: { $ref: "#/components/schemas/Time" }
         families: { type: integer, description: Its live token families. }
         without_agent_at:

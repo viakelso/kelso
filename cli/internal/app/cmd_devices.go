@@ -37,6 +37,12 @@ func init() {
 			if err := check(r, err, http.StatusOK); err != nil {
 				return err
 			}
+			for _, d := range r.JSON200.Items {
+				if d.LimitsUnreadable != nil && *d.LimitsUnreadable {
+					inv.note("%s (%s): the gateway doesn't know the limits stored for a login of it, and refuses that login until the gateway is updated.",
+						output.Clean(d.Name), output.Clean(d.Id))
+				}
+			}
 			return inv.print(r.JSON200.Items, deviceColumns)
 		},
 	})

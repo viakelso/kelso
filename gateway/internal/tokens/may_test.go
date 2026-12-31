@@ -35,14 +35,17 @@ func TestStoredRights(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"connections":[{"id":"con_a","may":["read"]}]}`), &old); err == nil {
 		t.Error("a gateway that knows only ids reads the entry, without its limit")
 	}
-	for _, bad := range []string{`{"id":"con_a"}`, `{"id":"con_a","may":null}`, `{"may":["read"]}`, `{"id":"con_a","may":["read"],"until":"noon"}`, `""`, `null`, `7`,
-		`"con_a","con_a"`, `"con_a",{"id":"con_a","may":["read"]}`} {
+	for _, bad := range UnreadableEntries {
 		var c constraintSet
 		if err := json.Unmarshal([]byte(`{"connections":[`+bad+`]}`), &c); err == nil {
 			t.Errorf("%s is read as %+v", bad, c)
 		}
 	}
 }
+
+// UnreadableEntries are stored connections that a gateway refuses to read.
+var UnreadableEntries = []string{`{"id":"con_a"}`, `{"id":"con_a","may":null}`, `{"may":["read"]}`, `{"id":"con_a","may":["read"],"until":"noon"}`, `""`, `null`, `7`,
+	`"con_a","con_a"`, `"con_a",{"id":"con_a","may":["read"]}`}
 
 // A login never does more on a connection than any of its parents, at issue and after a parent was narrowed.
 func TestRightsNarrowAlongTheChain(t *testing.T) {

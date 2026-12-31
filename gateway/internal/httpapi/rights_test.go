@@ -25,7 +25,8 @@ func (l *logins) CreateAgentLogin(_ context.Context, _ core.Principal, _ core.Ag
 }
 
 func (l *logins) ListSignedIn(context.Context, core.Principal) ([]core.SignedInDevice, error) {
-	return []core.SignedInDevice{{Kind: "agent", Connections: []string{"con_a"}, May: map[string][]string{"con_a": {"read"}}}, {Kind: "device"}}, nil
+	return []core.SignedInDevice{{Kind: "agent", Connections: []string{"con_a"}, May: map[string][]string{"con_a": {"read"}}}, {Kind: "device"},
+		{Kind: "agent", Connections: []string{}, LimitsUnreadable: true}}, nil
 }
 
 // The limit on a connection reaches whoever makes the login as it was sent, a list without a category too, which means
@@ -45,7 +46,7 @@ func TestALoginsRightsOverTheAPI(t *testing.T) {
 		t.Errorf("%d %s, asked for %v", r.code, r.body, l.asked.May)
 	}
 	if r := w.send(p, http.MethodGet, "/v1/me/devices", nil); r.code != http.StatusOK || !strings.Contains(string(r.body), `"may":{"con_a":["read"]}`) ||
-		strings.Count(string(r.body), `"may"`) != 1 {
+		strings.Count(string(r.body), `"may"`) != 1 || strings.Count(string(r.body), `"connections":[]`) != 1 || strings.Count(string(r.body), `"limits_unreadable":true`) != 1 {
 		t.Errorf("%d %s", r.code, r.body)
 	}
 }

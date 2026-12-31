@@ -4731,6 +4731,8 @@ export interface components {
             scopes: string[];
             /** @description The family's own limits; `may` in them is a ConnectionRights. Its parents' limits always apply too, so with a parent an absent list means the parent's, not no limit. */
             constraints?: components["schemas"]["JSONObject"];
+            /** @description True when this gateway can't read the limits stored for the family, for example because a newer version wrote them. It refuses the family until it is updated; `constraints` then allow nothing. Absent otherwise. */
+            limits_unreadable?: boolean;
             session?: string;
             client_id?: string;
             dpop?: boolean;
@@ -4836,6 +4838,8 @@ export interface components {
             };
             /** @description What its families, together, may do on some of these connections. */
             may?: components["schemas"]["ConnectionRights"];
+            /** @description True when this gateway can't read the limits stored for one of its families, or for one that family was lent from, for example because a newer version wrote them. It refuses that family until it is updated; `connections` and `may` are about the others. Absent otherwise. */
+            limits_unreadable?: boolean;
             expires_at?: components["schemas"]["Time"];
             /** @description Its live token families. */
             families?: number;

@@ -346,12 +346,14 @@ type TokenFamily struct {
 	Level       Level       `json:"level"`
 	Scopes      []string    `json:"scopes"`
 	Constraints Constraints `json:"constraints"`
-	Session     SessionID   `json:"session,omitempty"`
-	ClientID    string      `json:"client_id,omitempty"`
-	DPoP        bool        `json:"dpop"`
-	CreatedAt   time.Time   `json:"created_at"`
-	ExpiresAt   time.Time   `json:"expires_at,omitzero"` // zero: never
-	RevokedAt   *time.Time  `json:"revoked_at,omitempty"`
+	// LimitsUnreadable: this gateway can't read the limits stored for it and refuses it. Constraints then allow nothing.
+	LimitsUnreadable bool       `json:"limits_unreadable,omitempty"`
+	Session          SessionID  `json:"session,omitempty"`
+	ClientID         string     `json:"client_id,omitempty"`
+	DPoP             bool       `json:"dpop"`
+	CreatedAt        time.Time  `json:"created_at"`
+	ExpiresAt        time.Time  `json:"expires_at,omitzero"` // zero: never
+	RevokedAt        *time.Time `json:"revoked_at,omitempty"`
 }
 
 // AgentRecord is the API view of an agent principal.
@@ -481,6 +483,9 @@ type SignedInDevice struct {
 	WithoutAgentAt *time.Time
 	// Stopped: somebody closed the work session of all its families, so none of them works or is renewed again.
 	Stopped bool
+	// LimitsUnreadable: this gateway can't read the limits stored for one of its families, or for one that family was lent from,
+	// and refuses that family. Connections and May are about the others.
+	LimitsUnreadable bool
 }
 
 // AgentLoginRequest is what a web user asks for an agent's login.

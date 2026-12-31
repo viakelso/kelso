@@ -9174,6 +9174,9 @@ type SignedInDevice struct {
 	LastUsedAt  *Time   `json:"last_used_at,omitempty"`
 	Level       Level   `json:"level"`
 
+	// LimitsUnreadable True when this gateway can't read the limits stored for one of its families, or for one that family was lent from, for example because a newer version wrote them. It refuses that family until it is updated; `connections` and `may` are about the others. Absent otherwise.
+	LimitsUnreadable *bool `json:"limits_unreadable,omitempty"`
+
 	// May What its families, together, may do on some of these connections.
 	May *ConnectionRights `json:"may,omitempty"`
 
@@ -9495,14 +9498,17 @@ type TokenFamily struct {
 	Dpop        *bool       `json:"dpop,omitempty"`
 
 	// ExpiresAt When it ends if nobody uses or renews it. Left out if it never ends.
-	ExpiresAt *Time    `json:"expires_at,omitempty"`
-	Id        string   `json:"id"`
-	Level     Level    `json:"level"`
-	Parent    *string  `json:"parent,omitempty"`
-	Principal string   `json:"principal"`
-	RevokedAt *Time    `json:"revoked_at,omitempty"`
-	Scopes    []string `json:"scopes"`
-	Session   *string  `json:"session,omitempty"`
+	ExpiresAt *Time  `json:"expires_at,omitempty"`
+	Id        string `json:"id"`
+	Level     Level  `json:"level"`
+
+	// LimitsUnreadable True when this gateway can't read the limits stored for the family, for example because a newer version wrote them. It refuses the family until it is updated; `constraints` then allow nothing. Absent otherwise.
+	LimitsUnreadable *bool    `json:"limits_unreadable,omitempty"`
+	Parent           *string  `json:"parent,omitempty"`
+	Principal        string   `json:"principal"`
+	RevokedAt        *Time    `json:"revoked_at,omitempty"`
+	Scopes           []string `json:"scopes"`
+	Session          *string  `json:"session,omitempty"`
 }
 
 // TokenFamilyPage defines model for TokenFamilyPage.

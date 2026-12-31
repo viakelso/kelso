@@ -366,6 +366,8 @@ This will be the first public release. **There is no upgrade path from an instal
   `POST /v1/agents/{agent}/login`. The values are `read`, `write`, `outward` and `high_risk`; `read` has to be among them. It
   holds whatever the policy allows, for operations, raw requests and a service's own tools, and `GET /v1/me/devices` shows it. The
   web admin and `kelso agent token` don't offer it yet. A login without `may` works as before.
+- A login whose stored limits a gateway can't read, for example after going back to an older version, is refused. The Devices page,
+  `kelso devices list` and the API (`limits_unreadable`) say so, and don't show it as a login without a limit.
 - The CLI and the Go SDK keep an agent's login for `/mcp` when the gateway refuses it for a while, for example while it is
   being updated. Before, the agent needed a new login.
 - An app's consent page offers only connections the person can use: a shared one with members is left out for everybody
