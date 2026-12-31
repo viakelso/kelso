@@ -165,6 +165,69 @@ func TestAnEndedAccessHandsItsWatchesOver(t *testing.T) {
 	}
 }
 
+// Whoever had an agent's old key may have made its watches. After a reset they pause, whatever else would keep, take or resume them,
+// until the agent's person lets them go on: the agent can't, nor by a change of one that no round has paused yet.
+func TestAResetPausesWatchesForThePerson(t *testing.T) {
+	for name, c := range map[string]struct {
+		before func(w *world, p core.Principal, id core.WatchID) // while the old key still works
+		round  bool                                              // a round comes before the agent is back
+	}{
+		"active":                       {round: true},
+		"before any round":             {},
+		"paused by the agent before":   {round: true, before: func(w *world, p core.Principal, id core.WatchID) { w.pauseWatch(p, id) }},
+		"another access reads as last": {round: true, before: func(w *world, _ core.Principal, _ core.WatchID) {}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.activate(1)
+			first, second := w.user(w.owner, ""), w.user(w.owner, "")
+			w.family(&first, first.Scopes...)
+			w.family(&second, second.Scopes...)
+			sub := w.subscription(first, "full")
+			wt := w.mustCreate(first, sub, project42, "issue.updated")
+			w.round()
+			if c.before != nil {
+				c.before(w, first, wt.ID)
+				w.secondReads(second, second, sub)
+			}
+			now, reason := w.clock.Now(), "credentials_reset"
+			w.q(func(q *store.Queries) error {
+				_, err := q.RevokePrincipalFamilyTrees(w.ctx, &now, &reason, string(w.wsp), string(first.ID))
+				return err
+			})
+			w.family(&second, second.Scopes...) // the access that goes on, with the new key
+			if c.round {
+				w.round()
+			}
+			if _, err := w.watches.Resume(w.ctx, second, wt.ID); c.round && kelso.CodeOf(err) != problem.Conflict {
+				t.Errorf("the agent resumed it: %v", err)
+			}
+			if _, err := w.watches.Update(w.ctx, second, wt.ID, core.WatchPatch{Events: []string{"issue.updated"}}); kelso.CodeOf(err) != problem.Conflict {
+				t.Errorf("the agent changed it: %v", err)
+			}
+			w.readRaw(second, sub)
+			w.round()
+			w.round()
+			if st, r := w.status(second, wt.ID); st != core.WatchPaused || c.before == nil && r != core.PauseReset {
+				t.Errorf("the watch: %s %s", st, r)
+			}
+			if got := w.watchFamily(wt.ID); got != first.Family {
+				t.Errorf("it belongs to %s now", got)
+			}
+			if err := w.watches.Delete(w.ctx, second, wt.ID); err != nil {
+				t.Errorf("the agent can't delete it: %v", err)
+			}
+		})
+	}
+}
+
+func (w *world) pauseWatch(p core.Principal, id core.WatchID) {
+	w.t.Helper()
+	if _, err := w.watches.Pause(w.ctx, p, id); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
 // A work session that only ran out stops nobody: its login goes on in another one, and so does the watch.
 func TestAWatchOutlivesItsWorkSession(t *testing.T) {
 	w := newWorld(t)

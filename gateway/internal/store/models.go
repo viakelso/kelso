@@ -85,6 +85,14 @@ type AgentActorJti struct {
 	ExpiresAt   time.Time
 }
 
+type AgentKeyCode struct {
+	WorkspaceID string
+	AgentID     string
+	CodeHash    []byte
+	Attempts    int32
+	ExpiresAt   time.Time
+}
+
 type App struct {
 	WorkspaceID      string
 	ID               string
@@ -1441,6 +1449,7 @@ type TokenFamily struct {
 	HeldSince          *time.Time
 	ToldIdleS          *int32
 	ToldCount          int32
+	AwaitsKey          bool
 }
 
 type UnreachableAccount struct {

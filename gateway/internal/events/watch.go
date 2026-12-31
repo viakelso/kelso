@@ -1005,6 +1005,9 @@ func (s *Watches) Update(ctx context.Context, p core.Principal, id core.WatchID,
 		if err != nil {
 			return err
 		}
+		if err := afterReset(ctx, q, row); err != nil { // the change would make it one of the new key's
+			return err
+		}
 		sub := core.SubscriptionID(row.SubscriptionID)
 		if patch.Subscription != nil {
 			sub = *patch.Subscription
@@ -1118,6 +1121,18 @@ func (s *Watches) notify(ctx context.Context, wsp core.WorkspaceID, row store.Wa
 	}
 }
 
+// errByReset: whoever had the agent's old key may have made the watch, and the agent can't tell.
+var errByReset = kelso.New(problem.Conflict, "this watch is from before the agent's new key, so only its person can let it go on; "+
+	"the agent can delete it and make a new one")
+
+func afterReset(ctx context.Context, q *store.Queries, row store.Watch) error {
+	before, err := q.WatchFromBeforeAReset(ctx, row.WorkspaceID, row.ID)
+	if err == nil && before {
+		err = errByReset
+	}
+	return err
+}
+
 // Resume implements core.WatchService: the owner resumes a paused watch. Consent and policy are evaluated again
 // for the caller (only allow resumes), and the watch takes the source of its key again.
 func (s *Watches) Resume(ctx context.Context, p core.Principal, id core.WatchID) (core.Watch, error) {
@@ -1150,6 +1165,9 @@ func (s *Watches) Resume(ctx context.Context, p core.Principal, id core.WatchID)
 	resumed := false
 	err = s.cfg.Tx(ctx, p.Workspace, func(q *store.Queries) (err error) {
 		if row, err = s.load(ctx, q, p, id, false, true); err != nil || goesOn(row) {
+			return err
+		}
+		if err := afterReset(ctx, q, row); err != nil {
 			return err
 		}
 		if err := subscriptionOwned(ctx, q, p.Workspace, core.SubscriptionID(cur.SubscriptionID), ownerOf(p)); err != nil {

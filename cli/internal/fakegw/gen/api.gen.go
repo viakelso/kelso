@@ -4323,6 +4323,7 @@ const (
 	WatchPausedReasonConsent       WatchPausedReason = "consent"
 	WatchPausedReasonMembership    WatchPausedReason = "membership"
 	WatchPausedReasonPolicy        WatchPausedReason = "policy"
+	WatchPausedReasonReset         WatchPausedReason = "reset"
 	WatchPausedReasonRevoked       WatchPausedReason = "revoked"
 	WatchPausedReasonSourceFailing WatchPausedReason = "source_failing"
 	WatchPausedReasonStopped       WatchPausedReason = "stopped"
@@ -4339,6 +4340,8 @@ func (e WatchPausedReason) Valid() bool {
 	case WatchPausedReasonMembership:
 		return true
 	case WatchPausedReasonPolicy:
+		return true
+	case WatchPausedReasonReset:
 		return true
 	case WatchPausedReasonRevoked:
 		return true
@@ -4704,6 +4707,13 @@ type Agent struct {
 	Jkt       string `json:"jkt"`
 	Name      string `json:"name"`
 	Parent    string `json:"parent"`
+}
+
+// AgentKeyCode defines model for AgentKeyCode.
+type AgentKeyCode struct {
+	// Code Shown once, as XXXX-XXXX.
+	Code      string `json:"code"`
+	ExpiresAt Time   `json:"expires_at"`
 }
 
 // AgentLogin defines model for AgentLogin.
@@ -9729,7 +9739,7 @@ type Watch struct {
 	// Owner The owner principal.
 	Owner string `json:"owner"`
 
-	// PausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
+	// PausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it.
 	PausedReason *WatchPausedReason `json:"paused_reason,omitempty"`
 
 	// SourceReason The broker's code for a degraded or failing source (retry_after, unauthorized, …), or `broker_outdated` for a pending one that waits for its broker's update; never content.
@@ -9739,7 +9749,7 @@ type Watch struct {
 	Subscription string             `json:"subscription"`
 }
 
-// WatchPausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
+// WatchPausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it.
 type WatchPausedReason string
 
 // WatchSourceStatus defines model for Watch.SourceStatus.
@@ -10569,6 +10579,16 @@ type CreateAgentParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// BindAgentKeyJSONBody defines body for BindAgentKey for application/json ContentType.
+type BindAgentKeyJSONBody struct {
+	Code string `json:"code"`
+}
+
+// BindAgentKeyParams defines parameters for BindAgentKey.
+type BindAgentKeyParams struct {
+	DPoP *DPoPHeader `json:"DPoP,omitempty"`
+}
+
 // CreateAgentLoginJSONBody defines body for CreateAgentLogin for application/json ContentType.
 type CreateAgentLoginJSONBody struct {
 	// Connections The connections the agent may use, at least one and at most 64, by id or label. Each has to be one the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every connection the user can use.
@@ -10596,6 +10616,12 @@ type CreateAgentLoginParams struct {
 
 // CreateAgentLoginJSONBodyResources defines model for CreateAgentLoginJSONBody.Resources.
 type CreateAgentLoginJSONBodyResources string
+
+// ResetAgentKeyParams defines parameters for ResetAgentKey.
+type ResetAgentKeyParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
 
 // ListApprovalsParams defines parameters for ListApprovals.
 type ListApprovalsParams struct {
@@ -11177,6 +11203,9 @@ type UpdateWorkspaceSettingsJSONRequestBody = WorkspaceSettingsUpdate
 
 // CreateAgentJSONRequestBody defines body for CreateAgent for application/json ContentType.
 type CreateAgentJSONRequestBody CreateAgentJSONBody
+
+// BindAgentKeyJSONRequestBody defines body for BindAgentKey for application/json ContentType.
+type BindAgentKeyJSONRequestBody BindAgentKeyJSONBody
 
 // CreateAgentLoginJSONRequestBody defines body for CreateAgentLogin for application/json ContentType.
 type CreateAgentLoginJSONRequestBody CreateAgentLoginJSONBody
@@ -12218,9 +12247,15 @@ type ServerInterface interface {
 	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	// (DELETE /v1/agents/{agent})
 	DeleteAgent(w http.ResponseWriter, r *http.Request, agent string)
+	// BindAgentKey Bind a new key to an agent that waits for one, with the code of its person.
+	// (POST /v1/agents/{agent}/key)
+	BindAgentKey(w http.ResponseWriter, r *http.Request, agent string, params BindAgentKeyParams)
 	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	// (POST /v1/agents/{agent}/login)
 	CreateAgentLogin(w http.ResponseWriter, r *http.Request, agent string, params CreateAgentLoginParams)
+	// ResetAgentKey Take an agent's key away and give out a code for a new one (step-up).
+	// (POST /v1/agents/{agent}/reset)
+	ResetAgentKey(w http.ResponseWriter, r *http.Request, agent string, params ResetAgentKeyParams)
 	// ListApprovals Approvals the caller may see (requested by its chain, or decidable by it).
 	// (GET /v1/approvals)
 	ListApprovals(w http.ResponseWriter, r *http.Request, params ListApprovalsParams)
@@ -16725,6 +16760,56 @@ func (siw *ServerInterfaceWrapper) DeleteAgent(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// BindAgentKey operation middleware
+func (siw *ServerInterfaceWrapper) BindAgentKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", r.PathValue("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BindAgentKeyParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "DPoP" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("DPoP")]; found {
+		var DPoP DPoPHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "DPoP", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "DPoP", valueList[0], &DPoP, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "DPoP", Err: err})
+			return
+		}
+
+		params.DPoP = &DPoP
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BindAgentKey(w, r, agent, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CreateAgentLogin operation middleware
 func (siw *ServerInterfaceWrapper) CreateAgentLogin(w http.ResponseWriter, r *http.Request) {
 
@@ -16766,6 +16851,56 @@ func (siw *ServerInterfaceWrapper) CreateAgentLogin(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateAgentLogin(w, r, agent, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResetAgentKey operation middleware
+func (siw *ServerInterfaceWrapper) ResetAgentKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", r.PathValue("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ResetAgentKeyParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResetAgentKey(w, r, agent, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -20898,6 +21033,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/agents", wrapper.ListAgents)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents", wrapper.CreateAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents/{agent}/login", wrapper.CreateAgentLogin)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents/{agent}/reset", wrapper.ResetAgentKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents/{agent}/key", wrapper.BindAgentKey)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/agents/{agent}", wrapper.DeleteAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sessions", wrapper.CreateSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sessions/{session}", wrapper.GetSession)
@@ -25564,6 +25701,49 @@ func (response DeleteAgentdefaultApplicationProblemPlusJSONResponse) VisitDelete
 	return err
 }
 
+type BindAgentKeyRequestObject struct {
+	Agent  string `json:"agent"`
+	Params BindAgentKeyParams
+	Body   *BindAgentKeyJSONRequestBody
+}
+
+type BindAgentKeyResponseObject interface {
+	VisitBindAgentKeyResponse(w http.ResponseWriter) error
+}
+
+type BindAgentKey200JSONResponse struct {
+	Logins []AgentLogin `json:"logins"`
+}
+
+func (response BindAgentKey200JSONResponse) VisitBindAgentKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BindAgentKeydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response BindAgentKeydefaultApplicationProblemPlusJSONResponse) VisitBindAgentKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateAgentLoginRequestObject struct {
 	Agent  string `json:"agent"`
 	Params CreateAgentLoginParams
@@ -25594,6 +25774,46 @@ type CreateAgentLogindefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response CreateAgentLogindefaultApplicationProblemPlusJSONResponse) VisitCreateAgentLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetAgentKeyRequestObject struct {
+	Agent  string `json:"agent"`
+	Params ResetAgentKeyParams
+}
+
+type ResetAgentKeyResponseObject interface {
+	VisitResetAgentKeyResponse(w http.ResponseWriter) error
+}
+
+type ResetAgentKey201JSONResponse AgentKeyCode
+
+func (response ResetAgentKey201JSONResponse) VisitResetAgentKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetAgentKeydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ResetAgentKeydefaultApplicationProblemPlusJSONResponse) VisitResetAgentKeyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -30767,9 +30987,15 @@ type StrictServerInterface interface {
 	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	// (DELETE /v1/agents/{agent})
 	DeleteAgent(ctx context.Context, request DeleteAgentRequestObject) (DeleteAgentResponseObject, error)
+	// BindAgentKey Bind a new key to an agent that waits for one, with the code of its person.
+	// (POST /v1/agents/{agent}/key)
+	BindAgentKey(ctx context.Context, request BindAgentKeyRequestObject) (BindAgentKeyResponseObject, error)
 	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	// (POST /v1/agents/{agent}/login)
 	CreateAgentLogin(ctx context.Context, request CreateAgentLoginRequestObject) (CreateAgentLoginResponseObject, error)
+	// ResetAgentKey Take an agent's key away and give out a code for a new one (step-up).
+	// (POST /v1/agents/{agent}/reset)
+	ResetAgentKey(ctx context.Context, request ResetAgentKeyRequestObject) (ResetAgentKeyResponseObject, error)
 	// ListApprovals Approvals the caller may see (requested by its chain, or decidable by it).
 	// (GET /v1/approvals)
 	ListApprovals(ctx context.Context, request ListApprovalsRequestObject) (ListApprovalsResponseObject, error)
@@ -34270,6 +34496,40 @@ func (sh *strictHandler) DeleteAgent(w http.ResponseWriter, r *http.Request, age
 	}
 }
 
+// BindAgentKey operation middleware
+func (sh *strictHandler) BindAgentKey(w http.ResponseWriter, r *http.Request, agent string, params BindAgentKeyParams) {
+	var request BindAgentKeyRequestObject
+
+	request.Agent = agent
+	request.Params = params
+
+	var body BindAgentKeyJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.BindAgentKey(ctx, request.(BindAgentKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BindAgentKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BindAgentKeyResponseObject); ok {
+		if err := validResponse.VisitBindAgentKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // CreateAgentLogin operation middleware
 func (sh *strictHandler) CreateAgentLogin(w http.ResponseWriter, r *http.Request, agent string, params CreateAgentLoginParams) {
 	var request CreateAgentLoginRequestObject
@@ -34297,6 +34557,33 @@ func (sh *strictHandler) CreateAgentLogin(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateAgentLoginResponseObject); ok {
 		if err := validResponse.VisitCreateAgentLoginResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResetAgentKey operation middleware
+func (sh *strictHandler) ResetAgentKey(w http.ResponseWriter, r *http.Request, agent string, params ResetAgentKeyParams) {
+	var request ResetAgentKeyRequestObject
+
+	request.Agent = agent
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ResetAgentKey(ctx, request.(ResetAgentKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResetAgentKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResetAgentKeyResponseObject); ok {
+		if err := validResponse.VisitResetAgentKeyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

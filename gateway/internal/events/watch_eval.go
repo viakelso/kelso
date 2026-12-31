@@ -329,8 +329,17 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 		if err != nil {
 			return err
 		}
-		sets = []pauseSet{{ids: con, reason: core.PauseConnection}, {ids: closed, reason: core.PauseStopped, closed: true}, {ids: rev, reason: core.PauseRevoked}, {ids: mem, reason: core.PauseMembership},
-			{ids: fail, reason: core.PauseSourceFailing}}
+		var over, reset []string
+		for _, r := range rev {
+			if r.ByReset {
+				reset = append(reset, r.ID)
+			} else {
+				over = append(over, r.ID)
+			}
+		}
+		// The reset first: with another reason the agent could resume what the old key had made.
+		sets = []pauseSet{{ids: reset, reason: core.PauseReset}, {ids: con, reason: core.PauseConnection}, {ids: closed, reason: core.PauseStopped, closed: true},
+			{ids: over, reason: core.PauseRevoked}, {ids: mem, reason: core.PauseMembership}, {ids: fail, reason: core.PauseSourceFailing}}
 		if merr == nil {
 			old, err := q.WatchesFromBeforeAStop(ctx, string(wsp), now.Stops)
 			if err != nil {
@@ -398,13 +407,20 @@ func (s *Watches) pauseAll(ctx context.Context, wsp core.WorkspaceID, ids []stri
 // pauseOf pauses the watches of an owner whose access isn't there any more.
 func (s *Watches) pauseOf(ctx context.Context, wsp core.WorkspaceID, owner json.RawMessage) error {
 	var ids []string
+	reason := core.PauseRevoked
 	if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
-		ids, err = q.WatchesOfOwner(ctx, string(wsp), owner)
+		if ids, err = q.WatchesOfOwner(ctx, string(wsp), owner); err != nil || len(ids) == 0 {
+			return err
+		}
+		reset, err := q.WatchFromBeforeAReset(ctx, string(wsp), ids[0])
+		if reset {
+			reason = core.PauseReset
+		}
 		return err
 	}); err != nil {
 		return err
 	}
-	_, err := s.pauseAll(ctx, wsp, ids, core.PauseRevoked, false, func(row store.Watch) bool { return bytes.Equal(row.Principal, owner) })
+	_, err := s.pauseAll(ctx, wsp, ids, reason, false, func(row store.Watch) bool { return bytes.Equal(row.Principal, owner) })
 	return err
 }
 

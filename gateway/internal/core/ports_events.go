@@ -193,6 +193,7 @@ const (
 	PauseMembership    WatchPauseReason = "membership"
 	PauseSourceFailing WatchPauseReason = "source_failing"
 	PauseStopped       WatchPauseReason = "stopped" // the workspace or its app was stopped since; only resuming takes it up again
+	PauseReset         WatchPauseReason = "reset"   // made with an agent's key that its person has replaced since; only the person lets it go on
 	PauseConsent       WatchPauseReason = "consent" // the app's consent narrowed (an unticked connection) or was revoked
 )
 

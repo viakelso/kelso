@@ -99,17 +99,26 @@ ORDER BY w.id LIMIT 5000;
 -- Active watches whose owner's token family (principal.family) is revoked, gone, stopped by the close of its work session, or past
 -- its absolute end (not_after): it can never be used again. One that ended alone, for lack of a renewal, doesn't count: the access
 -- goes on. An access that ends by the clock is revoked with all its families (ListEndedAccesses). The end is a time of the
--- database's clock.
-SELECT w.id FROM watches w
+-- database's clock. by_reset: the agent got a new key, and its person decides on the watch.
+SELECT w.id, EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
+                     AND f.revoked_reason = 'credentials_reset') AS by_reset
+FROM watches w
 WHERE w.workspace_id = @workspace_id AND w.status = 'active' AND coalesce(w.principal->>'family', '') <> ''
   AND NOT EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
                   AND f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > clock_timestamp())
                   AND NOT kelso_session_closed(f.workspace_id, f.wsid))
 ORDER BY w.id LIMIT 5000;
 
+-- name: WatchFromBeforeAReset :one
+-- Whether a watch belongs to an access that ended because its agent got a new key, whatever else it is paused for.
+SELECT EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = @workspace_id AND w.id = @id
+  AND (w.paused_reason = 'reset' OR EXISTS (SELECT 1 FROM token_families f
+    WHERE f.workspace_id = w.workspace_id AND f.id = w.principal->>'family' AND f.revoked_reason = 'credentials_reset')))::boolean AS before;
+
 -- name: WatchesToHandOver :many
 -- Watches whose owner's token family is over (WatchesOfRevokedFamilies) and whose subscription another living one read last:
--- the active ones, and those paused for that or by the policy, which may say yes to the other.
+-- the active ones, and those paused for that or by the policy, which may say yes to the other. None
+-- whose access ended by a reset: whoever had the old key may have made it.
 SELECT w.id, w.principal, s.read_by::text AS family FROM watches w
 JOIN subscriptions s ON s.workspace_id = w.workspace_id AND s.id = w.subscription_id
 JOIN token_families n ON n.workspace_id = s.workspace_id AND n.id = s.read_by
@@ -118,8 +127,9 @@ WHERE w.workspace_id = @workspace_id AND (w.status = 'active' OR w.paused_reason
   AND coalesce(w.principal->>'family', '') <> '' AND n.revoked_at IS NULL AND kelso_family_end(n, l) > clock_timestamp()
   AND NOT kelso_session_closed(n.workspace_id, n.wsid)
   AND NOT EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
-                  AND f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > clock_timestamp())
-                  AND NOT kelso_session_closed(f.workspace_id, f.wsid))
+                  AND (f.revoked_reason = 'credentials_reset' OR
+                       f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > clock_timestamp())
+                       AND NOT kelso_session_closed(f.workspace_id, f.wsid)))
 ORDER BY w.id LIMIT 5000;
 
 -- name: WatchHandOver :execrows

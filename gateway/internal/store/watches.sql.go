@@ -1058,6 +1058,20 @@ func (q *Queries) WatchDelete(ctx context.Context, workspaceID string, iD string
 	return err
 }
 
+const watchFromBeforeAReset = `-- name: WatchFromBeforeAReset :one
+SELECT EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = $1 AND w.id = $2
+  AND (w.paused_reason = 'reset' OR EXISTS (SELECT 1 FROM token_families f
+    WHERE f.workspace_id = w.workspace_id AND f.id = w.principal->>'family' AND f.revoked_reason = 'credentials_reset')))::boolean AS before
+`
+
+// Whether a watch belongs to an access that ended because its agent got a new key, whatever else it is paused for.
+func (q *Queries) WatchFromBeforeAReset(ctx context.Context, workspaceID string, iD string) (bool, error) {
+	row := q.db.QueryRow(ctx, watchFromBeforeAReset, workspaceID, iD)
+	var before bool
+	err := row.Scan(&before)
+	return before, err
+}
+
 const watchGet = `-- name: WatchGet :many
 SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch FROM watches WHERE workspace_id = $1 AND id = $2
 `
@@ -2004,7 +2018,9 @@ func (q *Queries) WatchesOfOwner(ctx context.Context, workspaceID string, princi
 }
 
 const watchesOfRevokedFamilies = `-- name: WatchesOfRevokedFamilies :many
-SELECT w.id FROM watches w
+SELECT w.id, EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
+                     AND f.revoked_reason = 'credentials_reset') AS by_reset
+FROM watches w
 WHERE w.workspace_id = $1 AND w.status = 'active' AND coalesce(w.principal->>'family', '') <> ''
   AND NOT EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
                   AND f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > clock_timestamp())
@@ -2012,23 +2028,28 @@ WHERE w.workspace_id = $1 AND w.status = 'active' AND coalesce(w.principal->>'fa
 ORDER BY w.id LIMIT 5000
 `
 
+type WatchesOfRevokedFamiliesRow struct {
+	ID      string
+	ByReset bool
+}
+
 // Active watches whose owner's token family (principal.family) is revoked, gone, stopped by the close of its work session, or past
 // its absolute end (not_after): it can never be used again. One that ended alone, for lack of a renewal, doesn't count: the access
 // goes on. An access that ends by the clock is revoked with all its families (ListEndedAccesses). The end is a time of the
-// database's clock.
-func (q *Queries) WatchesOfRevokedFamilies(ctx context.Context, workspaceID string) ([]string, error) {
+// database's clock. by_reset: the agent got a new key, and its person decides on the watch.
+func (q *Queries) WatchesOfRevokedFamilies(ctx context.Context, workspaceID string) ([]WatchesOfRevokedFamiliesRow, error) {
 	rows, err := q.db.Query(ctx, watchesOfRevokedFamilies, workspaceID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []WatchesOfRevokedFamiliesRow{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var i WatchesOfRevokedFamiliesRow
+		if err := rows.Scan(&i.ID, &i.ByReset); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -2148,8 +2169,9 @@ WHERE w.workspace_id = $1 AND (w.status = 'active' OR w.paused_reason IN ('revok
   AND coalesce(w.principal->>'family', '') <> '' AND n.revoked_at IS NULL AND kelso_family_end(n, l) > clock_timestamp()
   AND NOT kelso_session_closed(n.workspace_id, n.wsid)
   AND NOT EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
-                  AND f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > clock_timestamp())
-                  AND NOT kelso_session_closed(f.workspace_id, f.wsid))
+                  AND (f.revoked_reason = 'credentials_reset' OR
+                       f.revoked_at IS NULL AND (f.not_after IS NULL OR f.not_after > clock_timestamp())
+                       AND NOT kelso_session_closed(f.workspace_id, f.wsid)))
 ORDER BY w.id LIMIT 5000
 `
 
@@ -2160,7 +2182,8 @@ type WatchesToHandOverRow struct {
 }
 
 // Watches whose owner's token family is over (WatchesOfRevokedFamilies) and whose subscription another living one read last:
-// the active ones, and those paused for that or by the policy, which may say yes to the other.
+// the active ones, and those paused for that or by the policy, which may say yes to the other. None
+// whose access ended by a reset: whoever had the old key may have made it.
 func (q *Queries) WatchesToHandOver(ctx context.Context, workspaceID string) ([]WatchesToHandOverRow, error) {
 	rows, err := q.db.Query(ctx, watchesToHandOver, workspaceID)
 	if err != nil {

@@ -48,6 +48,10 @@ var stops = map[string]func(e *env, a busyAgent) error{
 	"the agent signs out": func(e *env, a busyAgent) error {
 		return e.svc.Revoke(e.ctx, e.wsp, a.token.RefreshToken, "")
 	},
+	"the person gives the agent a new key": func(e *env, a busyAgent) error {
+		_, err := e.svc.ResetAgentKey(e.ctx, e.web(e.owner), a.Agent.ID)
+		return err
+	},
 	"a used refresh token comes back":      reuse,
 	"a used one, without the grace period": reuse,
 }

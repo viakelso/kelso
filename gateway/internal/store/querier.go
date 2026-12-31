@@ -15,6 +15,7 @@ type Querier interface {
 	AccessChosenEnd(ctx context.Context, workspaceID string, iD string) (*time.Time, error)
 	// next → active; the caller retires the old active key first in the same transaction (one active per purpose).
 	ActivateWorkspaceKey(ctx context.Context, notBefore time.Time, workspaceID string, iD string) (int64, error)
+	AgentAwaitsKey(ctx context.Context, workspaceID string, agentID string) (bool, error)
 	// The agent gets an access of its own: from now on it belongs to its person, and not to the device that registered it.
 	AgentToOwner(ctx context.Context, workspaceID string, iD string, parentID string) (int64, error)
 	// Adds the time in which kelso was off, if it was longer than a day, to the lag of the last use of each access: nobody could use it
@@ -178,6 +179,7 @@ type Querier interface {
 	// (the clock created_at was taken from), or 0 when none waits. The partial index audit_entries_unsequenced answers
 	// it without a scan.
 	AuditSequencerLag(ctx context.Context, workspaceID string) (float64, error)
+	BindFamilyKey(ctx context.Context, jkt string, workspaceID string, iD string) (int64, error)
 	BrokerApprove(ctx context.Context, approvedBy string, now time.Time, workspaceID string, iD string) error
 	BrokerCAGet(ctx context.Context, workspaceID string) ([]BrokerCa, error)
 	BrokerCAInsert(ctx context.Context, arg BrokerCAInsertParams) error
@@ -692,6 +694,7 @@ type Querier interface {
 	DisableExpiredWorkspaceKeys(ctx context.Context, workspaceID string, now time.Time) ([]WorkspaceKey, error)
 	DisableKeyMaterial(ctx context.Context, workspaceID string) (int64, error)
 	DisableWorkspaceKey(ctx context.Context, workspaceID string, iD string) (int64, error)
+	DropAgentKeyCode(ctx context.Context, workspaceID string, agentID string) error
 	// behind so many records there may be more
 	// The earlier of the gateway's time and the database's: what can't be undone waits until both have come that far.
 	EarlierClock(ctx context.Context, now time.Time, workspaceID string) (time.Time, error)
@@ -785,8 +788,13 @@ type Querier interface {
 	FileHandleMarkTainted(ctx context.Context, workspaceID string, iD string) (int64, error)
 	// Deletes handles past their expiry (the sweeper; a used or expired handle answers file_handle_gone until then).
 	FileHandleSweep(ctx context.Context, workspaceID string, now time.Time) (int64, error)
+	// The family @id goes on for @was, as it is, and waits for a key. It keeps the key of the one before until then: without one it would
+	// be a family of bearer tokens.
+	FollowFamily(ctx context.Context, iD string, parent *string, workspaceID string, was string) (int64, error)
 	// The workspace's policy follows the app's choice @policy_seq from this transaction on. None when it follows a later one.
 	FollowManagedPolicy(ctx context.Context, policySeq int64, workspaceID string) (int64, error)
+	// A reset is no use of the access: its last one stays what it was (a new family counts as used when it is made).
+	FollowUse(ctx context.Context, workspaceID string, iD string, was string) error
 	// The lowest file protocol among the instances seen since @since, how many there are, and whether @instance is one.
 	GatewayInstanceFileProtocol(ctx context.Context, instance string, workspaceID string, since time.Time) (GatewayInstanceFileProtocolRow, error)
 	// Forgets instances not seen since @before (a stopped instance stops counting once its row is gone or stale).
@@ -986,6 +994,9 @@ type Querier interface {
 	LiftChosenEnd(ctx context.Context, workspaceID string, ids []string) (int64, error)
 	// Whether the default limit without use ends these accesses, with what was exchanged from them or lent.
 	LiftIdleLimit(ctx context.Context, lifted bool, workspaceID string, ids []string) error
+	// The living families of an agent's own accesses, the accesses first, each kind by the last use or the newest: what a reset lets go
+	// on, and what a new key is bound to. What was lent to the agent isn't its own.
+	ListAgentAccessFamilies(ctx context.Context, workspaceID string, agentID string) ([]ListAgentAccessFamiliesRow, error)
 	// Those that an app registered for one person.
 	ListAgentsByApp(ctx context.Context, arg ListAgentsByAppParams) ([]Agent, error)
 	ListAgentsByOwner(ctx context.Context, workspaceID string, ownerUserID string, after string, lim int32) ([]Agent, error)
@@ -1072,6 +1083,9 @@ type Querier interface {
 	LockActiveDevice(ctx context.Context, workspaceID string, iD string) (Device, error)
 	// The active key, locked until the end of the transaction, so concurrent rotations serialize.
 	LockActiveWorkspaceKey(ctx context.Context, workspaceID string, purpose string) (WorkspaceKey, error)
+	// An agent, locked: a reset, the binding of its new key and a new login of it wait for each other.
+	LockAgent(ctx context.Context, workspaceID string, iD string) (Agent, error)
+	LockAgentKeyCode(ctx context.Context, workspaceID string, agentID string) (LockAgentKeyCodeRow, error)
 	LockAlive(ctx context.Context, workspaceID string) error
 	// The head row, locked until the end of the transaction: one sequencer at a time per workspace.
 	LockAuditHead(ctx context.Context, workspaceID string) (AuditHead, error)
@@ -1155,6 +1169,7 @@ type Querier interface {
 	// (none: every member of the workspace may use it), whether the user is one of them (by user or by a role the user
 	// holds workspace-wide), and whether the user is an active member of the workspace.
 	MemberVisibility(ctx context.Context, userID string, workspaceID string, connectionID string) ([]MemberVisibilityRow, error)
+	MissAgentKeyCode(ctx context.Context, workspaceID string, agentID string) error
 	MoveFamilySession(ctx context.Context, wsid string, workspaceID string, iD string) (int64, error)
 	// Replaces a family's own constraints and scopes (the caller checked they only narrow) and bumps the constraints
 	// version, so tokens carrying the old cv are recognisable.
@@ -1285,6 +1300,7 @@ type Querier interface {
 	// ---------------------------------------------------------------------------------------------------------------
 	// Removes requests that expired before @before, so their user codes can be issued again.
 	PurgeDeviceAuthorizations(ctx context.Context, workspaceID string, before time.Time) error
+	PutAgentKeyCode(ctx context.Context, workspaceID string, agentID string, codeHash []byte, ttlS int32) (time.Time, error)
 	// Taint never decreases within a session (05 Work sessions): the new value is the higher of the two.
 	RaiseWorkSessionTaint(ctx context.Context, taint string, workspaceID string, iD string) (WorkSession, error)
 	// The live read taints of an owner's references.
@@ -1391,6 +1407,7 @@ type Querier interface {
 	// A work session and its ancestors (parent_session_id), nearest first, at most @depth of them.
 	SessionLineage(ctx context.Context, workspaceID string, iD string, depth int32) ([]SessionLineageRow, error)
 	SetAccessLimits(ctx context.Context, arg SetAccessLimitsParams) error
+	SetAgentKey(ctx context.Context, jkt string, workspaceID string, iD string) error
 	// States of an active device that no AI agent is behind it, or takes that back. Stated again, it keeps its time.
 	SetDeviceWithoutAgent(ctx context.Context, stated bool, workspaceID string, iD string, userID string) (int64, error)
 	SetOwnAccessLimits(ctx context.Context, idleMaxS *int32, ageMaxS *int32, workspaceID string) error
@@ -1725,6 +1742,8 @@ type Querier interface {
 	WatchCountSource(ctx context.Context, workspaceID string, sourceID string) (int64, error)
 	WatchCountWorkspace(ctx context.Context, workspaceID string) (int64, error)
 	WatchDelete(ctx context.Context, workspaceID string, iD string) error
+	// Whether a watch belongs to an access that ended because its agent got a new key, whatever else it is paused for.
+	WatchFromBeforeAReset(ctx context.Context, workspaceID string, iD string) (bool, error)
 	WatchGet(ctx context.Context, workspaceID string, iD string) ([]Watch, error)
 	WatchGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]Watch, error)
 	// Gives a watch to another access, unless it changed meanwhile. Without a policy version it is evaluated in the same round, for
@@ -1788,8 +1807,8 @@ type Querier interface {
 	// Active watches whose owner's token family (principal.family) is revoked, gone, stopped by the close of its work session, or past
 	// its absolute end (not_after): it can never be used again. One that ended alone, for lack of a renewal, doesn't count: the access
 	// goes on. An access that ends by the clock is revoked with all its families (ListEndedAccesses). The end is a time of the
-	// database's clock.
-	WatchesOfRevokedFamilies(ctx context.Context, workspaceID string) ([]string, error)
+	// database's clock. by_reset: the agent got a new key, and its person decides on the watch.
+	WatchesOfRevokedFamilies(ctx context.Context, workspaceID string) ([]WatchesOfRevokedFamiliesRow, error)
 	// The active watches feeding from a source (at most 32), oldest first. A paused watch holds no source.
 	WatchesOfSource(ctx context.Context, workspaceID string, sourceID string) ([]Watch, error)
 	// Active watches whose source has been failing since before @before (the grace period).
@@ -1797,7 +1816,8 @@ type Querier interface {
 	// Active watches whose connection is disabled or removed.
 	WatchesOnInactiveConnections(ctx context.Context, workspaceID string) ([]string, error)
 	// Watches whose owner's token family is over (WatchesOfRevokedFamilies) and whose subscription another living one read last:
-	// the active ones, and those paused for that or by the policy, which may say yes to the other.
+	// the active ones, and those paused for that or by the policy, which may say yes to the other. None
+	// whose access ended by a reset: whoever had the old key may have made it.
 	WatchesToHandOver(ctx context.Context, workspaceID string) ([]WatchesToHandOverRow, error)
 	WithheldDelete(ctx context.Context, workspaceID string, iD string) (int64, error)
 	// One withheld item with the owner of its subscription (event items), locked for the rest of the transaction.
