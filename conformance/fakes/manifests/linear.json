@@ -635,6 +635,7 @@
         }
       },
       "covers": [
+        "linear.issue.get",
         "linear.comment.get"
       ],
       "effects": [],

@@ -1640,6 +1640,10 @@
               "type": "string"
             }
           },
+          "raw_answers_with": {
+            "description": "a read op whose item the service's own answer on the op's routes can show while the op's output doesn't. When the policy doesn't allow that read, a raw request on those routes answers with its status only.",
+            "type": "string"
+          },
           "answers_with": {
             "description": "on a write: its answer shows the item the read op op shows. When the policy doesn't allow that read, the gateway leaves out every field keep doesn't name.",
             "type": "object",

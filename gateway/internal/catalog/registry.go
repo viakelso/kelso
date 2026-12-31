@@ -37,6 +37,8 @@ type regOp struct {
 	mop  manifest.Op
 	impl kit.AnyOp
 	def  core.OpDef // without Connection
+	// rawAnswers is Entry.RawAnswersWith.
+	rawAnswers *core.OpRef
 }
 
 // Source is one connector to register: its Go side and the manifest it runs against, with the digest of the
@@ -117,21 +119,30 @@ func NewRegistry(sources ...Source) (*Registry, error) {
 			return e.ops[i].mop.Version < e.ops[j].mop.Version
 		})
 		for _, o := range e.ops {
-			if o.mop.AnswersWith == nil {
-				continue
-			}
-			for _, read := range e.ops { // the newest version comes last
-				if read.mop.ID == o.mop.AnswersWith.Op {
-					o.def.AnswersWith = &read.def.Op
+			if a := o.mop.AnswersWith; a != nil {
+				if o.def.AnswersWith = e.newest(a.Op); o.def.AnswersWith == nil {
+					return nil, registryErr("op %s: answers_with names no op", o.mop.ID)
 				}
 			}
-			if o.def.AnswersWith == nil {
-				return nil, registryErr("op %s: answers_with names no op", o.mop.ID)
+			if id := o.mop.RawAnswersWith; id != "" {
+				if o.rawAnswers = e.newest(id); o.rawAnswers == nil {
+					return nil, registryErr("op %s: raw_answers_with names no op", o.mop.ID)
+				}
 			}
 		}
 		r.entries[k] = e
 	}
 	return r, nil
+}
+
+// newest is the newest version of the op id, as the policy decides it, once ops is sorted.
+func (e *regEntry) newest(id string) *core.OpRef {
+	for _, o := range slices.Backward(e.ops) {
+		if o.mop.ID == id {
+			return &o.def.Op
+		}
+	}
+	return nil
 }
 
 func opDef(m manifest.Manifest, mop manifest.Op, d kit.Definition) (core.OpDef, error) {
@@ -247,6 +258,8 @@ type Entry struct {
 	Impl     kit.AnyOp
 	// AnswersWith is the op's core.OpDef.AnswersWith.
 	AnswersWith *core.OpRef
+	// RawAnswersWith is the read op that manifest raw_answers_with names, nil for none.
+	RawAnswersWith *core.OpRef
 }
 
 // Op returns the registry entry of an op; version 0 picks the newest.
@@ -260,7 +273,7 @@ func (r *Registry) Op(connector string, major int, opID string, version int) (En
 		return Entry{}, false
 	}
 	return Entry{Manifest: &e.manifest, Digest: e.digest, Op: o.mop, Impl: o.impl,
-		AnswersWith: o.def.AnswersWith}, true
+		AnswersWith: o.def.AnswersWith, RawAnswersWith: o.rawAnswers}, true
 }
 
 // Manifest returns the manifest of a connector major.

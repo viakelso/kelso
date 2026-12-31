@@ -74,7 +74,7 @@ func (r *Runtime) ClassifyRaw(ctx context.Context, wsp core.WorkspaceID, con cor
 	return call, raw, nil
 }
 
-// answers returns the reads whose items the ops a raw request may be answer with.
+// answers returns the reads whose items the service's answer to a raw request can show, by the ops it may be.
 func (r *Runtime) answers(conn catalog.Connection, op core.OpRef) []core.OpRef {
 	refs := op.Candidates
 	if len(refs) == 0 && op.ClassifiedBy == manifest.ByOp {
@@ -87,12 +87,15 @@ func (r *Runtime) answers(conn catalog.Connection, op core.OpRef) []core.OpRef {
 			continue
 		}
 		e, ok := r.cfg.Registry.Op(conn.Ref.Connector, conn.Major, id, v)
-		if !ok || e.AnswersWith == nil {
+		if !ok {
 			continue
 		}
-		read := *e.AnswersWith
-		read.ClassifiedBy = manifest.ByOp
-		if !slices.ContainsFunc(out, func(o core.OpRef) bool { return o.ID == read.ID }) {
+		for _, a := range []*core.OpRef{e.AnswersWith, e.RawAnswersWith} {
+			if a == nil || slices.ContainsFunc(out, func(o core.OpRef) bool { return o.ID == a.ID }) {
+				continue
+			}
+			read := *a
+			read.ClassifiedBy = manifest.ByOp
 			out = append(out, read)
 		}
 	}

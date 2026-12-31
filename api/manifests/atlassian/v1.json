@@ -770,6 +770,7 @@
       "id": "atlassian.jira.issue.labels.update",
       "idempotency": "natural",
       "kind": "write",
+      "raw_answers_with": "atlassian.jira.issue.get",
       "reads": [
         "atlassian.jira.issue.get"
       ],
@@ -803,6 +804,7 @@
       "id": "atlassian.jira.issue.update",
       "idempotency": "natural",
       "kind": "write",
+      "raw_answers_with": "atlassian.jira.issue.get",
       "reads": [
         "atlassian.jira.issue.field.list",
         "atlassian.jira.user.lookup"

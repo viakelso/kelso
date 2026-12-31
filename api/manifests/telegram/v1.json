@@ -96,6 +96,7 @@
         "type": "telegram.chat"
       },
       "kind": "read",
+      "raw_answers_with": "telegram.update.list",
       "risk": 1,
       "routes": [
         {
@@ -322,6 +323,7 @@
       "id": "telegram.message.reply",
       "idempotency": "at_most_once",
       "kind": "write",
+      "raw_answers_with": "telegram.update.list",
       "risk": 3,
       "routes": [
         {
@@ -363,6 +365,7 @@
       "id": "telegram.message.update",
       "idempotency": "natural",
       "kind": "write",
+      "raw_answers_with": "telegram.update.list",
       "reads": [
         "telegram.chat.get",
         "telegram.chat.membership.get"
@@ -439,6 +442,7 @@
       "id": "telegram.document.send",
       "idempotency": "at_most_once",
       "kind": "write",
+      "raw_answers_with": "telegram.update.list",
       "risk": 3,
       "routes": [
         {
@@ -487,6 +491,7 @@
       "id": "telegram.media.group.send",
       "idempotency": "at_most_once",
       "kind": "write",
+      "raw_answers_with": "telegram.update.list",
       "risk": 3,
       "routes": [
         {

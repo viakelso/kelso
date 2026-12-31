@@ -330,6 +330,7 @@
         "type": "slack.channel"
       },
       "kind": "read",
+      "raw_answers_with": "slack.message.list",
       "risk": 1,
       "routes": [
         {
@@ -825,6 +826,7 @@
       "id": "slack.dm.open",
       "idempotency": "natural",
       "kind": "write",
+      "raw_answers_with": "slack.message.list",
       "risk": 2,
       "routes": [
         {

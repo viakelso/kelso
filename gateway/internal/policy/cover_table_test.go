@@ -2,6 +2,7 @@ package policy
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"viakelso.com/kelso/connectors/notion"
 	"viakelso.com/kelso/connectors/slack"
 	"viakelso.com/kelso/connectors/telegram"
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/pkg/manifest"
 )
 
@@ -96,7 +98,7 @@ var coverTable = map[string][]coverRow{
 		{"pull.get", "", ""},
 		{"pull.closing_issue.list", "issue.get", ""},
 		{"pull.review.list", "", "reviews, which no pull request read shows"},
-		{"notification.list", "", "of the issue or pull request only its title"},
+		{"notification.list", "issue.get pull.get", ""},
 		{"milestone.get", "", ""},
 		{"assignee.get", "", ""},
 		{"issue.close", "", itsItem},
@@ -151,7 +153,7 @@ var coverTable = map[string][]coverRow{
 		{"mr.approve", "", ""},
 		{"mr.unapprove", "", ""},
 		{"mr.merge", "", noText + "; github.pull.merge has a cover for the same call and keeps it, which is the stricter"},
-		{"todo.list", "issue.note.list mr.note.list", ""},
+		{"todo.list", "issue.get mr.get issue.note.list mr.note.list", ""},
 		{"todo.done", "", itsItem},
 		{"mr.pipeline.list", "", "pipelines; a merge request read shows only the last one"},
 		{"pipeline.job.list", "", "the jobs of a pipeline"},
@@ -207,7 +209,7 @@ var coverTable = map[string][]coverRow{
 		{"comment.list", "comment.get", ""},
 		{"comment.get", "", ""},
 		{"viewer.get", "", "the connected account itself"},
-		{"notification.list", "comment.get", ""},
+		{"notification.list", "issue.get comment.get", ""},
 		{"issue.create", "", ownWords},
 		{"comment.create", "", ownWords},
 		{"issue.update", "issue.get", itsItem},
@@ -524,6 +526,28 @@ func TestItemAnswersAreDeclared(t *testing.T) {
 	}
 	if declared == 0 {
 		t.Error("no write that answers with an item was found")
+	}
+}
+
+// TestInboxesFollowTheItems: an inbox shows the titles of issues and pull requests, so a rule on reading those holds for it.
+// The pairs stand here, since comparing outputs doesn't find an op that shows one field of an item.
+func TestInboxesFollowTheItems(t *testing.T) {
+	ix, ops := NewCoverIndex(catalogManifests(t)...), shippedOps(t)
+	for _, pair := range [][2]string{
+		{"github.notification.list", "github.issue.get"}, {"github.notification.list", "github.pull.get"},
+		{"gitlab.todo.list", "gitlab.issue.get"}, {"gitlab.todo.list", "gitlab.mr.get"},
+		{"linear.notification.list", "linear.issue.get"},
+	} {
+		inbox, read := pair[0], pair[1]
+		for _, outcome := range []core.Outcome{core.OutcomeDeny, core.OutcomeAsk} {
+			p := coversPolicy(t, ix, fmt.Sprintf("version: 1\nconnections: { svc: {} }\npermissions: { shortcut: full-access }\n"+
+				"rules: [ { id: inbox, match: { op: { id: [%s] } }, outcome: allow }, { id: r, match: { op: { id: [%s] } }, outcome: %s } ]\n",
+				inbox, read, outcome))
+			got := decide(p, callOf(strings.Split(inbox, ".")[0], coveredRef(ops[inbox])))
+			if got.Outcome != outcome || !slices.Contains(got.DecidedAs, read) {
+				t.Errorf("%s with %s set to %s: %s as %v", inbox, read, outcome, got.Outcome, got.DecidedAs)
+			}
+		}
 	}
 }
 

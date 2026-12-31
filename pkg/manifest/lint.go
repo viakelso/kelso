@@ -706,6 +706,7 @@ func (l *linter) ops() {
 			}
 		}
 		l.opAnswersWith(p, op)
+		l.opRawAnswersWith(p, op)
 		if op.ReplacedBy != "" && (!ids[op.ReplacedBy] || op.ReplacedBy == op.ID) {
 			l.add(p+".replaced_by", "op_replaced_by_unknown", "replaced_by %q names no other op", op.ReplacedBy)
 		}
@@ -892,6 +893,25 @@ func (l *linter) opAnswersWith(p string, op Op) {
 				l.add(p+".keep", "op_answers_with_content", "%q holds content (%s)", k, c)
 			}
 		}
+	}
+}
+
+// opRawAnswersWith checks raw_answers_with: a read of this connector other than the op and the one in answers_with, on an
+// op that raw requests can reach.
+func (l *linter) opRawAnswersWith(p string, op Op) {
+	id := op.RawAnswersWith
+	if id == "" {
+		return
+	}
+	p += ".raw_answers_with"
+	if !slices.ContainsFunc(l.m.Ops, func(o Op) bool { return o.ID == id && o.Kind == KindRead }) {
+		l.add(p, "op_raw_answers_with_unknown", "%q names no read op of this connector", id)
+	}
+	if id == op.ID || op.AnswersWith != nil && op.AnswersWith.Op == id {
+		l.add(p, "op_raw_answers_with_twice", "raw requests follow %q already", id)
+	}
+	if op.TypedOnly || l.m.Raw == nil {
+		l.add(p, "op_raw_answers_with_no_raw", "no raw request reaches the op")
 	}
 }
 

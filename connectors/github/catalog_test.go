@@ -108,8 +108,9 @@ func TestCatalog(t *testing.T) {
 	// "No side doors": ops that also return what another one returns say so (09 covers).
 	covers := map[string][]string{
 		"github.issue.get": {"github.pull.get"}, "github.issue.list": {"github.pull.list", "github.issue.get"},
-		"github.pull.list":     {"github.pull.get"},
-		"github.search.issues": {"github.issue.get"}, "github.pull.merge": {"github.pull.get"},
+		"github.pull.list":         {"github.pull.get"},
+		"github.notification.list": {"github.issue.get", "github.pull.get"},
+		"github.search.issues":     {"github.issue.get"}, "github.pull.merge": {"github.pull.get"},
 	}
 	// Reads of other issues.
 	for _, id := range []string{

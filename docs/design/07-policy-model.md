@@ -261,10 +261,13 @@ stays a person's to decide even when only a rule on the read it covers asks.
 - **The answer to any other write**, a raw request or a tool of a remote server, has no part kelso knows to be free of
   content. The policy is asked about a read of the connection the same way, and for a raw request on an op's route
   about the read that op answers with. Unless each is an `allow`, the answer keeps only the outcome: the HTTP status, or
-  whether the tool reported an error and its code. A rule on one read op by its id reaches a raw answer only when the op
-  on the request's route answers with that item (`answers_with`). For every other raw write, and for a tool, the rules
-  and categories for reads in general decide: the op `gitlab.mr.approve` answers with the approval alone, while GitLab's
-  own answer to that request can hold the merge request.
+  whether the tool reported an error and its code.
+- **A raw answer that shows more than the op.** A service can answer with an item that the op on the route leaves out of
+  its output: `gitlab.mr.approve` returns the approval alone, GitLab's own answer can hold the merge request. The op
+  names the read of that item (`raw_answers_with`, [09](09-connectors.md#operation-definition)), and a raw request on
+  its route, a read too, is treated the same way: a `deny` of `gitlab.mr.get` leaves its caller the HTTP status. A rule
+  on one read by its id reaches a raw answer through `answers_with` and `raw_answers_with` only. For raw requests on no
+  op's route, and for tools, the rules and categories for reads in general decide.
 - **The outcome is the service's.** What is left out never changes it: a failure stays a failure, an unknown outcome
   stays unknown, and nothing is filled in.
 - **What decided** is named: `decided_as` on the decision, the explanation and the audit entry lists the covered ops

@@ -120,6 +120,9 @@ func TestCompatRefused(t *testing.T) {
 			prev.Ops[2].AnswersWith = &AnswersWith{Op: "github.issue.get", Keep: []string{"id"}}
 			m.Ops[2].AnswersWith = &AnswersWith{Op: "github.issue.get", Keep: []string{"id", "url"}}
 		}},
+		{"compat_op_raw_answers_with", func(m *Manifest) {
+			prev.Ops[2].RawAnswersWith = "github.issue.get"
+		}},
 		{"compat_op_bind", func(m *Manifest) { m.Ops[2].Bind = []string{"owner"} }},
 		{"compat_op_resolve", func(m *Manifest) { m.Ops[2].Resolve = []string{"number"} }},
 		{"compat_op_route", func(m *Manifest) {

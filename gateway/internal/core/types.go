@@ -377,8 +377,8 @@ type RawRequest struct {
 	// Content is the field map of the response for the content filter (manifest Raw.ContentFor): encoded fields and
 	// the item a response is. The pipeline screens every string of a raw response as free text in any case.
 	Content *manifest.ContentMap
-	// Answers are the reads whose items the ops of the request's route answer with (OpDef.AnswersWith): what the
-	// policy says of them decides whether the caller sees the response of a write.
+	// Answers are the reads whose items the service's answer can show, as the manifest says for the ops of the request's
+	// route (answers_with, raw_answers_with): what the policy says of them decides whether the caller sees it.
 	Answers []OpRef
 }
 

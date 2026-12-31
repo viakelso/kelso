@@ -28,8 +28,9 @@ type leftOut struct {
 	failed bool     // the service reported errors in a part that is left out
 }
 
-// answerReads are the reads that show what the call's answer holds: for an op the item it answers with
-// (core.OpDef.AnswersWith), for any other write a read of the connection and the items of the ops its route may be.
+// answerReads are the reads that show what the call's answer holds beside what the call was decided as: for an op the item
+// it answers with (core.OpDef.AnswersWith), for any other write a read of the connection, and for a raw request the items
+// the service's answer can show (core.RawRequest.Answers).
 func (r *run) answerReads(raw *core.RawRequest) []core.OpRef {
 	if r.desc.Tier == core.TierOp {
 		if r.def.AnswersWith == nil {
@@ -37,21 +38,24 @@ func (r *run) answerReads(raw *core.RawRequest) []core.OpRef {
 		}
 		return []core.OpRef{*r.def.AnswersWith}
 	}
-	if r.desc.Op == nil || r.desc.Op.Kind == manifest.KindRead {
+	if r.desc.Op == nil {
 		return nil
 	}
-	reads := []core.OpRef{{ID: answerRead, Version: 1, Kind: manifest.KindRead, Risk: 1, Effects: []string{},
-		Flow: []string{}, Wire: manifest.WireSingle, ClassifiedBy: manifest.ByPattern}}
+	var reads []core.OpRef
+	if r.desc.Op.Kind != manifest.KindRead {
+		reads = append(reads, core.OpRef{ID: answerRead, Version: 1, Kind: manifest.KindRead, Risk: 1, Effects: []string{},
+			Flow: []string{}, Wire: manifest.WireSingle, ClassifiedBy: manifest.ByPattern})
+	}
 	if raw != nil {
 		reads = append(reads, raw.Answers...)
 	}
 	return reads
 }
 
-// leaveOut decides the reads of a write's answer (answerReads) on the write's own descriptor and, unless the policy allows
+// leaveOut decides the reads of an answer (answerReads) on the call's own descriptor and, unless the policy allows
 // them outright, returns the answer without the item: an op's keeps the fields KeepAnswer names, a raw request's or a
-// remote tool's only the outcome. An ask counts as not allowed: the write has run, and nobody was asked about reading.
-// It decides with the policy as it is now, also for a write approved earlier.
+// remote tool's only the outcome. An ask counts as not allowed: the call has run, and nobody was asked about that read.
+// It decides with the policy as it is now, also for a call approved earlier.
 //
 // The fields go before the screening, which so neither raises the session's taint nor stores a value for release on
 // their account; mark puts the markers in after it, since it escapes markers in text.

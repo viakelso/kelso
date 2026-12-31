@@ -702,6 +702,10 @@
           "repo": "items[*].repo"
         }
       },
+      "covers": [
+        "github.issue.get",
+        "github.pull.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",

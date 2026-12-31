@@ -4,17 +4,26 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/connectors/atlassian"
+	"viakelso.com/kelso/connectors/gitlab"
+	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/connectors/slack"
+	"viakelso.com/kelso/connectors/telegram"
+	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/reach"
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/screen"
 	"viakelso.com/kelso/screen/markers"
 )
@@ -182,6 +191,84 @@ func TestRawAnswerFollowsTheOpsRead(t *testing.T) {
 	if err != nil || strings.Contains(string(resp.Output), "vault") || !strings.Contains(resp.Screening.Note, "no-issues") {
 		t.Fatalf("the answer: %v %s", err, resp.Output)
 	}
+}
+
+// TestRawAnswerFollowsWhatTheServiceShows: some services answer a request with an item that the op on its route leaves out
+// of its output. A rule on reading that item holds for the raw answer, of a read too. It catches an item shown past a rule
+// because the op itself doesn't show it.
+func TestRawAnswerFollowsWhatTheServiceShows(t *testing.T) {
+	const message, mr, issue = "slack.message.list", "gitlab.mr.get", "atlassian.jira.issue.get"
+	for _, c := range []struct {
+		connector, method, path string
+		query                   url.Values
+		body, read              string
+	}{
+		{"gitlab", "POST", "/projects/42/merge_requests/3/approve", nil, `{}`, mr},
+		{"gitlab", "POST", "/projects/42/merge_requests/3/unapprove", nil, `{}`, mr},
+		{"gitlab", "GET", "/projects/42/merge_requests/3/approvals", nil, "", mr},
+		{"telegram", "POST", "/sendMessage", nil, `{"chat_id":7,"text":"x","reply_parameters":{"message_id":3}}`, "telegram.update.list"},
+		{"telegram", "POST", "/editMessageText", nil, `{"chat_id":7,"message_id":4,"text":"x"}`, "telegram.update.list"},
+		{"telegram", "POST", "/sendDocument", nil, `{"chat_id":7,"document":"id"}`, "telegram.update.list"},
+		{"telegram", "POST", "/sendMediaGroup", nil, `{"chat_id":7,"media":[]}`, "telegram.update.list"},
+		{"telegram", "GET", "/getChat", url.Values{"chat_id": {"7"}}, "", "telegram.update.list"},
+		{"slack", "POST", "/conversations.open", nil, `{"channel":"D1","return_im":true}`, message},
+		{"slack", "GET", "/conversations.info", url.Values{"channel": {"D1"}}, "", message},
+		{"atlassian", "PUT", "/rest/api/2/issue/ENG-1", url.Values{"returnIssue": {"true"}}, `{"fields":{}}`, issue},
+	} {
+		for _, read := range []core.Outcome{core.OutcomeAllow, core.OutcomeAsk, core.OutcomeDeny} {
+			w := newWorldReg(t, c.connector, func(conn *catalog.Connection) {
+				if c.connector == "gitlab" || c.connector == "atlassian" {
+					conn.Config = map[string]string{"host": "svc.example.com"}
+				}
+			}, connectorRegistry(t, c.connector))
+			w.router.Func = okJSON(`{"id":5,"title":"secret plan"}`)
+			w.policy.Func = func(d core.Descriptor, _ core.DecisionContext) core.Decision {
+				if d.Op != nil && d.Op.ID == c.read {
+					return core.Decision{Outcome: read, Rules: []string{"the-read"}}
+				}
+				return core.Decision{Outcome: core.OutcomeAllow, Rules: []string{"rest"}}
+			}
+			in := reach.Input{Method: c.method, Path: c.path, Query: c.query}
+			if c.body != "" {
+				in.Body, in.ContentType = []byte(c.body), "application/json"
+			}
+			resp, err := w.raw(core.TierHTTP, in)
+			if err != nil {
+				t.Errorf("%s %s: %v", c.method, c.path, err)
+				continue
+			}
+			if read == core.OutcomeAllow {
+				if !strings.Contains(string(resp.Output), "secret plan") {
+					t.Errorf("%s %s with the read allowed: %s", c.method, c.path, resp.Output)
+				}
+				continue
+			}
+			if want := fmt.Sprintf(`{"body":%q,"status":200}`, markers.ReadNotAllowed); string(resp.Output) != want ||
+				!strings.Contains(resp.Screening.Note, "the-read") {
+				t.Errorf("%s %s with the read set to %s: %s %q", c.method, c.path, read, resp.Output, resp.Screening.Note)
+			}
+		}
+	}
+}
+
+// connectorRegistry holds one shipped connector.
+func connectorRegistry(t *testing.T, id string) *catalog.Registry {
+	t.Helper()
+	mf, err := manifests.Get(id, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Decode(mf.JSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := map[string]func() kit.Connector{"atlassian": atlassian.Connector, "gitlab": gitlab.Connector,
+		"slack": slack.Connector, "telegram": telegram.Connector}[id]()
+	reg, err := catalog.NewRegistry(catalog.Source{Connector: c, Manifest: m, Digest: mf.Digest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reg
 }
 
 // TestToolAnswerKeepsOnlyTheOutcome: with reading denied, a remote tool that changes something answers with whether the

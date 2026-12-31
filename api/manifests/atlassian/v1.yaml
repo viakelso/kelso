@@ -41,7 +41,8 @@
 # slots and fence entries with `kelso connections refresh`)
 #   1.8.0  Lists and searches of issues, pages and attachments cover the plain read of one, and
 #          atlassian.jira.issue.field.list covers atlassian.jira.issue.get (09 covers).
-#          atlassian.confluence.page.update says that it answers with the page (09 answers_with).
+#          atlassian.confluence.page.update says that it answers with the page (09 answers_with), and
+#          atlassian.jira.issue.update and .labels.update that Jira's own answer can show the issue (09 raw_answers_with).
 #   1.7.0  The account says when its id is steady (09 Steady account ids): never (the id holds the site and the user).
 #   1.6.0  id_variants: a thin event names left_involvement in its changes too. In the gateway alone: the brokers' order
 #          doesn't matter.
@@ -553,6 +554,7 @@ ops:
     idempotency: natural
     bind: [project, issue, add, remove]
     reads: [atlassian.jira.issue.get]
+    raw_answers_with: atlassian.jira.issue.get
     routes:
       - { method: PUT, path: "/issue/{issue}" } # only update.labels is ever sent
     content:
@@ -573,6 +575,7 @@ ops:
     idempotency: natural
     bind: [project, issue]
     reads: [atlassian.jira.issue.field.list, atlassian.jira.user.lookup]
+    raw_answers_with: atlassian.jira.issue.get
     routes:
       - { method: PUT, path: "/issue/{issue}" }
     content:

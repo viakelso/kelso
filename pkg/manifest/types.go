@@ -594,7 +594,10 @@ type Op struct {
 	Covers      []string `json:"covers,omitempty"` // other op ids this op also reaches
 	// AnswersWith marks a write whose answer shows an item a read op shows.
 	AnswersWith *AnswersWith `json:"answers_with,omitempty"`
-	TypedOnly   bool         `json:"typed_only,omitempty"`
+	// RawAnswersWith is a read op whose item the service's own answer on the op's routes can show, while the op's output
+	// doesn't. It holds for raw requests on those routes: their caller sees only the status unless the read is allowed.
+	RawAnswersWith string `json:"raw_answers_with,omitempty"`
+	TypedOnly      bool   `json:"typed_only,omitempty"`
 	// Explicit keeps the op out of every preset: a connection's preset rules never match it,
 	// so only a rule the admin writes allows (or asks for) it. For an op that reaches past the targets a preset
 	// author thinks in (GitHub's issue search across every repository the account can read). The floor still applies.
