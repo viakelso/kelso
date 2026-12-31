@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -37,6 +38,8 @@ const (
 	EventStarted    = "managing_app.started"     // app, stop: of the last stop
 	EventKeyAdded   = "managing_app.key_added"   // app, kid, set, jkt
 	EventKeyRetired = "managing_app.key_retired" // app, kid, set, jkt
+	// EventLimitReached is written at most once an hour for an app and a limit: app, limit, per_hour.
+	EventLimitReached = "managing_app.limit_reached"
 )
 
 // Set is what a key is for. A key works for its own purpose only.
@@ -120,7 +123,8 @@ type Config struct {
 	Home     core.WorkspaceID // whose log the entries go to
 	// Connectors are the ids this gateway has. A ceiling naming another is a mistake, not a wish for later.
 	Connectors []string
-	Clock      core.Clock // default: the system clock
+	Clock      core.Clock   // default: the system clock
+	Log        *slog.Logger // where the operator is alerted. Required: without it an alert would be missed unnoticed
 }
 
 // Registry keeps the managing apps.
@@ -128,8 +132,8 @@ type Registry struct{ cfg Config }
 
 // New checks cfg and returns a Registry.
 func New(cfg Config) (*Registry, error) {
-	if cfg.Identity == nil || ids.Check(ids.PrefixWorkspace, string(cfg.Home)) != nil {
-		return nil, errors.New("managed: Identity and Home are required")
+	if cfg.Identity == nil || cfg.Log == nil || ids.Check(ids.PrefixWorkspace, string(cfg.Home)) != nil {
+		return nil, errors.New("managed: Identity, Home and Log are required")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
@@ -141,14 +145,22 @@ func (r *Registry) now() time.Time { return r.cfg.Clock.Now().UTC().Truncate(tim
 
 // tx runs fn on the identity side and audits it there: the entries fn returns are written in its transaction.
 func (r *Registry) tx(ctx context.Context, fn func(q *identitydb.Queries, now time.Time) (*core.AuditEntry, error)) error {
-	err := r.cfg.Identity.WithIdentity(ctx, func(q *identitydb.Queries) error {
+	return r.txIn(ctx, r.cfg.Identity.WithIdentity, fn)
+}
+
+// txIn is tx with the transaction that begin gives: whose line it waits in.
+func (r *Registry) txIn(ctx context.Context, begin func(context.Context, func(*identitydb.Queries) error) error,
+	fn func(q *identitydb.Queries, now time.Time) (*core.AuditEntry, error)) error {
+	err := begin(ctx, func(q *identitydb.Queries) error {
 		now := r.now()
 		e, err := fn(q, now)
 		if err != nil || e == nil {
 			return err
 		}
 		e.Workspace, e.Kind, e.Time = r.cfg.Home, core.AuditAdmin, now
-		e.Fields["via"] = "host"
+		if e.Fields["via"] == nil {
+			e.Fields["via"] = "host"
+		}
 		raw, err := json.Marshal(e)
 		if err != nil {
 			return err

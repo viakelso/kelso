@@ -162,6 +162,17 @@ func (i *Identity) WithWebSession(ctx context.Context, fn func(q *identitydb.Que
 	return i.in(ctx, "web session", fn)
 }
 
+// WithAppClient is WithIdentity for the check of a managing app's client authentication. Nobody is known yet, so it has a
+// line of its own, as WithWebSession has.
+func (i *Identity) WithAppClient(ctx context.Context, fn func(q *identitydb.Queries) error) error {
+	return i.in(ctx, "managing app client", fn)
+}
+
+// WithManagingApp is WithIdentity for work of a managing app that is known, which waits in the line of the app.
+func (i *Identity) WithManagingApp(ctx context.Context, app string, fn func(q *identitydb.Queries) error) error {
+	return i.in(ctx, app, fn)
+}
+
 // Waiting returns how many callers wait for a connection in each line. For tests: a wait in the wrong line
 // shows only under load.
 func (i *Identity) Waiting() map[string]int {

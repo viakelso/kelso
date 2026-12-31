@@ -357,8 +357,12 @@ func TestIdentityLines(t *testing.T) {
 		},
 		"locate refresh_token": func() error { _, err := idn.Locate(ctx, store.LocatorRefreshToken, "none"); return err },
 		"web session":          func() error { return idn.WithWebSession(ctx, func(*identitydb.Queries) error { return nil }) },
-		"locate enrol_code":    func() error { _, err := idn.Locate(ctx, store.LocatorEnrolCode, "none"); return err },
-		"":                     func() error { return idn.WithIdentity(ctx, func(*identitydb.Queries) error { return nil }) },
+		"managing app client":  func() error { return idn.WithAppClient(ctx, func(*identitydb.Queries) error { return nil }) },
+		"app_one": func() error {
+			return idn.WithManagingApp(ctx, "app_one", func(*identitydb.Queries) error { return nil })
+		},
+		"locate enrol_code": func() error { _, err := idn.Locate(ctx, store.LocatorEnrolCode, "none"); return err },
+		"":                  func() error { return idn.WithIdentity(ctx, func(*identitydb.Queries) error { return nil }) },
 	} {
 		before := idn.Waiting()[line]
 		wg.Go(func() {

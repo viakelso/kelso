@@ -12,7 +12,7 @@ import (
 )
 
 const getManagingApp = `-- name: GetManagingApp :one
-SELECT id, name, status, automation, mint_taint_floor, steering, scopes, connectors, operations, raw_http, raw_graphql, mcp_tools, loosest_read, loosest_write, loosest_outward, loosest_high_risk, users_per_hour, destructions_per_hour, without_grace, stops, narrowings, created_at, changed_at FROM managing_apps WHERE id = $1
+SELECT id, name, status, automation, mint_taint_floor, steering, scopes, connectors, operations, raw_http, raw_graphql, mcp_tools, loosest_read, loosest_write, loosest_outward, loosest_high_risk, users_per_hour, destructions_per_hour, without_grace, stops, narrowings, created_at, changed_at, users_alerted_at, destructions_alerted_at FROM managing_apps WHERE id = $1
 `
 
 func (q *Queries) GetManagingApp(ctx context.Context, id string) (ManagingApp, error) {
@@ -42,12 +42,14 @@ func (q *Queries) GetManagingApp(ctx context.Context, id string) (ManagingApp, e
 		&i.Narrowings,
 		&i.CreatedAt,
 		&i.ChangedAt,
+		&i.UsersAlertedAt,
+		&i.DestructionsAlertedAt,
 	)
 	return i, err
 }
 
 const getManagingAppForUpdate = `-- name: GetManagingAppForUpdate :one
-SELECT id, name, status, automation, mint_taint_floor, steering, scopes, connectors, operations, raw_http, raw_graphql, mcp_tools, loosest_read, loosest_write, loosest_outward, loosest_high_risk, users_per_hour, destructions_per_hour, without_grace, stops, narrowings, created_at, changed_at FROM managing_apps WHERE id = $1 FOR UPDATE
+SELECT id, name, status, automation, mint_taint_floor, steering, scopes, connectors, operations, raw_http, raw_graphql, mcp_tools, loosest_read, loosest_write, loosest_outward, loosest_high_risk, users_per_hour, destructions_per_hour, without_grace, stops, narrowings, created_at, changed_at, users_alerted_at, destructions_alerted_at FROM managing_apps WHERE id = $1 FOR UPDATE
 `
 
 // Every change of an app or its keys holds this row, so two at once can't add a third key or both see the old ceiling.
@@ -78,6 +80,8 @@ func (q *Queries) GetManagingAppForUpdate(ctx context.Context, id string) (Manag
 		&i.Narrowings,
 		&i.CreatedAt,
 		&i.ChangedAt,
+		&i.UsersAlertedAt,
+		&i.DestructionsAlertedAt,
 	)
 	return i, err
 }
@@ -166,6 +170,34 @@ func (q *Queries) InsertManagingAppKey(ctx context.Context, arg InsertManagingAp
 	return err
 }
 
+const keepManagingAppPlace = `-- name: KeepManagingAppPlace :execrows
+UPDATE managing_app_counts SET last_at = greatest(last_at, $1::timestamptz)
+WHERE app_id = $2 AND limited = $3 AND counted = $4 AND last_at > $5::timestamptz
+`
+
+type KeepManagingAppPlaceParams struct {
+	Now     time.Time
+	AppID   string
+	Limited string
+	Counted []byte
+	Since   time.Time
+}
+
+// Whoever is counted already keeps the place for another hour. 0: not counted within the hour.
+func (q *Queries) KeepManagingAppPlace(ctx context.Context, arg KeepManagingAppPlaceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, keepManagingAppPlace,
+		arg.Now,
+		arg.AppID,
+		arg.Limited,
+		arg.Counted,
+		arg.Since,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listManagingAppKeys = `-- name: ListManagingAppKeys :many
 SELECT app_id, kid, key_set, jwk, thumbprint, added_at, retired_at FROM managing_app_keys WHERE app_id = $1 ORDER BY added_at, kid
 `
@@ -199,7 +231,7 @@ func (q *Queries) ListManagingAppKeys(ctx context.Context, appID string) ([]Mana
 }
 
 const listManagingApps = `-- name: ListManagingApps :many
-SELECT id, name, status, automation, mint_taint_floor, steering, scopes, connectors, operations, raw_http, raw_graphql, mcp_tools, loosest_read, loosest_write, loosest_outward, loosest_high_risk, users_per_hour, destructions_per_hour, without_grace, stops, narrowings, created_at, changed_at FROM managing_apps ORDER BY created_at, id
+SELECT id, name, status, automation, mint_taint_floor, steering, scopes, connectors, operations, raw_http, raw_graphql, mcp_tools, loosest_read, loosest_write, loosest_outward, loosest_high_risk, users_per_hour, destructions_per_hour, without_grace, stops, narrowings, created_at, changed_at, users_alerted_at, destructions_alerted_at FROM managing_apps ORDER BY created_at, id
 `
 
 func (q *Queries) ListManagingApps(ctx context.Context) ([]ManagingApp, error) {
@@ -235,6 +267,8 @@ func (q *Queries) ListManagingApps(ctx context.Context) ([]ManagingApp, error) {
 			&i.Narrowings,
 			&i.CreatedAt,
 			&i.ChangedAt,
+			&i.UsersAlertedAt,
+			&i.DestructionsAlertedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -246,12 +280,95 @@ func (q *Queries) ListManagingApps(ctx context.Context) ([]ManagingApp, error) {
 	return items, nil
 }
 
+const managingAppAlerted = `-- name: ManagingAppAlerted :execrows
+UPDATE managing_apps
+SET users_alerted_at = CASE WHEN $1::text = 'users' THEN $2::timestamptz ELSE users_alerted_at END,
+    destructions_alerted_at = CASE WHEN $1 = 'destructions' THEN $2 ELSE destructions_alerted_at END
+WHERE id = $3 AND coalesce(CASE WHEN $1 = 'users' THEN users_alerted_at ELSE destructions_alerted_at END, '-infinity') <= $4::timestamptz
+`
+
+// 1: the operator wasn't told of this limit within the hour, and is told now.
+func (q *Queries) ManagingAppAlerted(ctx context.Context, limited string, now time.Time, iD string, since time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, managingAppAlerted,
+		limited,
+		now,
+		iD,
+		since,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const managingAppPlaces = `-- name: ManagingAppPlaces :one
+SELECT count(*)::bigint AS taken,
+       coalesce((array_agg(last_at ORDER BY last_at DESC))[$1::integer], 'epoch')::timestamptz AS free_after
+FROM managing_app_counts WHERE app_id = $2 AND limited = $3
+`
+
+type ManagingAppPlacesRow struct {
+	Taken     int64
+	FreeAfter time.Time
+}
+
+// How many places are taken, and when the last of those was used that must end before one is free under the limit. The caller
+// holds the app's row.
+func (q *Queries) ManagingAppPlaces(ctx context.Context, most int32, appID string, limited string) (ManagingAppPlacesRow, error) {
+	row := q.db.QueryRow(ctx, managingAppPlaces, most, appID, limited)
+	var i ManagingAppPlacesRow
+	err := row.Scan(&i.Taken, &i.FreeAfter)
+	return i, err
+}
+
+const pruneManagingAppCounts = `-- name: PruneManagingAppCounts :exec
+DELETE FROM managing_app_counts WHERE app_id = $1 AND limited = $2 AND last_at <= $3
+`
+
+// The caller holds the app's row.
+func (q *Queries) PruneManagingAppCounts(ctx context.Context, appID string, limited string, since time.Time) error {
+	_, err := q.db.Exec(ctx, pruneManagingAppCounts, appID, limited, since)
+	return err
+}
+
+const pruneManagingAppJTIs = `-- name: PruneManagingAppJTIs :exec
+DELETE FROM managing_app_jtis j USING (
+  SELECT x.app_id, x.kind, x.jti_hash FROM managing_app_jtis x WHERE x.app_id = $1 AND x.expires_at <= $2
+  ORDER BY x.expires_at LIMIT 100 FOR UPDATE SKIP LOCKED) old
+WHERE j.app_id = old.app_id AND j.kind = old.kind AND j.jti_hash = old.jti_hash
+`
+
+// SKIP LOCKED: two requests at once would otherwise wait for each other in different orders.
+func (q *Queries) PruneManagingAppJTIs(ctx context.Context, appID string, now time.Time) error {
+	_, err := q.db.Exec(ctx, pruneManagingAppJTIs, appID, now)
+	return err
+}
+
 const retireManagingAppKey = `-- name: RetireManagingAppKey :execrows
 UPDATE managing_app_keys SET retired_at = $1::timestamptz WHERE app_id = $2 AND kid = $3 AND retired_at IS NULL
 `
 
 func (q *Queries) RetireManagingAppKey(ctx context.Context, now time.Time, appID string, kid string) (int64, error) {
 	result, err := q.db.Exec(ctx, retireManagingAppKey, now, appID, kid)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const spendManagingAppJTI = `-- name: SpendManagingAppJTI :execrows
+INSERT INTO managing_app_jtis (app_id, kind, jti_hash, expires_at) VALUES ($1, $2, $3, $4)
+ON CONFLICT DO NOTHING
+`
+
+// 0: it was used before.
+func (q *Queries) SpendManagingAppJTI(ctx context.Context, appID string, kind string, jtiHash []byte, expiresAt time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, spendManagingAppJTI,
+		appID,
+		kind,
+		jtiHash,
+		expiresAt,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -282,6 +399,20 @@ func (q *Queries) StopManagingApp(ctx context.Context, now time.Time, iD string)
 	var stops int64
 	err := row.Scan(&stops)
 	return stops, err
+}
+
+const takeManagingAppPlace = `-- name: TakeManagingAppPlace :exec
+INSERT INTO managing_app_counts (app_id, limited, counted, last_at) VALUES ($1, $2, $3, $4)
+`
+
+func (q *Queries) TakeManagingAppPlace(ctx context.Context, appID string, limited string, counted []byte, now time.Time) error {
+	_, err := q.db.Exec(ctx, takeManagingAppPlace,
+		appID,
+		limited,
+		counted,
+		now,
+	)
+	return err
 }
 
 const updateManagingAppCeiling = `-- name: UpdateManagingAppCeiling :exec

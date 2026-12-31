@@ -129,6 +129,8 @@ type Querier interface {
 	InsertMembership(ctx context.Context, accountID string, workspaceID string, userID string) (Membership, error)
 	InsertSessionGrant(ctx context.Context, arg InsertSessionGrantParams) error
 	KeepCredentialLocator(ctx context.Context, kind string, publicID string) error
+	// Whoever is counted already keeps the place for another hour. 0: not counted within the hour.
+	KeepManagingAppPlace(ctx context.Context, arg KeepManagingAppPlaceParams) (int64, error)
 	// Every active passkey of the account, whatever it reaches: a registration excludes them all (credential ids are
 	// unique per instance).
 	ListAccountPasskeys(ctx context.Context, accountID string) ([]AccountPasskey, error)
@@ -166,6 +168,11 @@ type Querier interface {
 	ManagedRestored(ctx context.Context, workspaceID string, generation int64) (int64, error)
 	// An app's workspaces that still have rows, by id, after a cursor.
 	ManagedWorkspacesOf(ctx context.Context, appID string, after string, lim int32) ([]string, error)
+	// 1: the operator wasn't told of this limit within the hour, and is told now.
+	ManagingAppAlerted(ctx context.Context, limited string, now time.Time, iD string, since time.Time) (int64, error)
+	// How many places are taken, and when the last of those was used that must end before one is free under the limit. The caller
+	// holds the app's row.
+	ManagingAppPlaces(ctx context.Context, most int32, appID string, limited string) (ManagingAppPlacesRow, error)
 	// Team core, identity side (29 Membership, Leaving): the membership index rows the team
 	// writes after the workspace side, and the session grants a leave ends. Run only through Identity.WithIdentity.
 	// The index row naming a workspace's user, whatever its status.
@@ -200,6 +207,10 @@ type Querier interface {
 	PoolStoresOpen(ctx context.Context, poolID string) ([]PoolStore, error)
 	PoolTokenUsed(ctx context.Context, now time.Time, joinTokenID string) error
 	PoolWithdraw(ctx context.Context, joinTokenID string) error
+	// The caller holds the app's row.
+	PruneManagingAppCounts(ctx context.Context, appID string, limited string, since time.Time) error
+	// SKIP LOCKED: two requests at once would otherwise wait for each other in different orders.
+	PruneManagingAppJTIs(ctx context.Context, appID string, now time.Time) error
 	// Stores the sign counter of a verified assertion. The counter must increase (or stay 0 for authenticators that
 	// don't count), so two concurrent uses of one assertion can't both pass. The backup state follows the authenticator.
 	RecordAccountPasskeyUse(ctx context.Context, signCount int64, backupState bool, now time.Time, iD string) (string, error)
@@ -239,6 +250,8 @@ type Querier interface {
 	RevokeAccountSessions(ctx context.Context, now time.Time, accountID string, reason string) (int64, error)
 	// Ends the sessions a removed passkey admitted and their grants; returns how many of them were live.
 	RevokePasskeySessions(ctx context.Context, now time.Time, passkeyID string, reason string) (int64, error)
+	// 0: it was used before.
+	SpendManagingAppJTI(ctx context.Context, appID string, kind string, jtiHash []byte, expiresAt time.Time) (int64, error)
 	StartManagingApp(ctx context.Context, now time.Time, iD string) (int64, error)
 	// Asked with the account locked (LockAccount), which nothing can be added to then.
 	StillUnreachable(ctx context.Context, accountID string, waitSecs float64) (bool, error)
@@ -247,6 +260,7 @@ type Querier interface {
 	SweepCeremonies(ctx context.Context, before time.Time) (int64, error)
 	// By the database's clock, which dates the chosen end of an access.
 	SweepCredentialLocators(ctx context.Context, spareS float64) (int64, error)
+	TakeManagingAppPlace(ctx context.Context, appID string, limited string, counted []byte, now time.Time) error
 	TouchAccountSession(ctx context.Context, now time.Time, idleExpiresAt time.Time, iD string) error
 	TouchAccountSignIn(ctx context.Context, now time.Time, iD string) error
 	UnreachablePage(ctx context.Context, after string, most int32) ([]string, error)
