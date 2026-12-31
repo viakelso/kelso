@@ -12,6 +12,7 @@ package browsers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
@@ -100,6 +101,11 @@ type Config struct {
 		Current(ctx context.Context, wsp core.WorkspaceID, session core.SessionID) (core.Taint, error)
 		RaiseIn(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, session core.SessionID, to core.Taint) error
 	}
+	// Outbound refuses an opening that carries one of kelso's own tokens: its start address goes to a site, and its purpose to
+	// whoever approves.
+	Outbound interface {
+		CheckOutbound(ctx context.Context, d core.Descriptor, input json.RawMessage) error
+	}
 	Audit core.AuditLog
 	Clock core.Clock
 	Log   *slog.Logger
@@ -128,8 +134,8 @@ var _ core.InternalOp = (*Service)(nil)
 // New returns a Service.
 func New(cfg Config) (*Service, error) {
 	if cfg.Workspace == "" || cfg.Tx == nil || cfg.Tokens == nil || cfg.Members == nil || cfg.Policy == nil || cfg.Policies == nil ||
-		cfg.Approvals == nil || cfg.Taints == nil || cfg.Audit == nil {
-		return nil, errors.New("browsers: Workspace, Tx, Tokens, Members, Policy, Policies, Approvals, Taints and Audit are required")
+		cfg.Approvals == nil || cfg.Taints == nil || cfg.Outbound == nil || cfg.Audit == nil {
+		return nil, errors.New("browsers: Workspace, Tx, Tokens, Members, Policy, Policies, Approvals, Taints, Outbound and Audit are required")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
