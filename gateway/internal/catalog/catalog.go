@@ -348,6 +348,7 @@ func (c *Catalog) FieldMap(ctx context.Context, wsp core.WorkspaceID, def core.O
 // OpCategories lists, for every connection of the workspace whatever its state or who may see it, the categories of
 // the newest version of each op of its connector's major (30 Categories), by label and op id, as the permission
 // settings list them. The policy store judges per-action overrides against it (policy.OpIndex).
+// Two more keys, core.OpsExplicit and core.OpsAsPerson, say what the categories don't.
 func (c *Catalog) OpCategories(ctx context.Context, wsp core.WorkspaceID) (map[string]map[string][]string, error) {
 	all, err := c.conns.List(ctx, wsp)
 	if err != nil {
@@ -359,9 +360,15 @@ func (c *Catalog) OpCategories(ctx context.Context, wsp core.WorkspaceID) (map[s
 		if !ok {
 			continue
 		}
-		ops := map[string][]string{}
+		ops := map[string][]string{core.OpsExplicit: nil}
 		for _, op := range entry.ops { // by id and version: the newest version of each op is the last
 			ops[op.def.Op.ID] = op.def.Op.Categories()
+			if op.def.Op.Explicit {
+				ops[core.OpsExplicit] = append(ops[core.OpsExplicit], op.def.Op.ID)
+			}
+		}
+		if c.refOf(conn).AsPerson {
+			ops[core.OpsAsPerson] = nil
 		}
 		out[conn.Ref.Label] = ops
 	}

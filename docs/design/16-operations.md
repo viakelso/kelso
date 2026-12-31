@@ -50,6 +50,12 @@ The script is short and readable, and is published with its own signature. It:
    owners' passkeys when it joins ([26](26-owner-confirmed-connections.md#3-pinned-approvers)). Nobody types a code:
    the installer started this broker and has its SAS first hand, and host access is the root of trust already. Every
    other broker is approved in the admin page.
+
+   Before it prints the enrol code, it asks one question: may connections added in the browser also change things? Yes
+   joins with `--allow-changes`, which raises the broker's creation cap
+   ([06](06-broker-protocol-and-grants.md#account-pin-and-the-account-index)). Only a yes typed at a terminal counts. An
+   empty or unclear answer, `--answers-from-stdin` and an install without a terminal keep the cap read-only, with raw
+   requests and the services' own tools shut. An upgrade doesn't ask and changes nothing.
 5. Prints the URL to finish setup in the browser: enrol a passkey. Right after enrolment the owner's Home leads to
    **Account, Recovery key**: the page generates the recovery key (X25519) in the browser with WebCrypto, shows it
    once with Copy and Download (a file that says what the key is and how to restore with it), and only after "I
@@ -160,7 +166,9 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   restore](#backup-and-restore)). **A broker** that goes back to a release from before it recorded [whose app made a
   credential](40-oauth-app-use.md#the-app-on-a-credential) can't use the credentials that were signed in or renewed
   with that record: it refuses them as unreadable and sends nothing. Sign in again there, or return to the newer
-  release, which reads them again. Pasted tokens and OAuth app secrets aren't affected. `install.sh` refuses a release
+  release, which reads them again. Pasted tokens and OAuth app secrets aren't affected. A broker that has stored [an
+  app's own source](23-events-and-watches.md#source-records) doesn't start with a release that doesn't know such
+  sources: it takes the record for a damaged one. Return to the newer release. `install.sh` refuses a release
   older than the installed one unless `--allow-downgrade` is given.
 - **[Products on a host that serves several](40-oauth-app-use.md#the-hosts-list):** `kelso-broker host-list apply` says
   which apps belong to which product, on each broker of the host. A product's `id` never changes, its `name` may.
@@ -620,6 +628,12 @@ of keys, the index of memberships, and the removal of whatever has ended.
   round. Each has 5 s, a round spends about 20 s on calls, and the next one goes on where it ended.
 - **Without a database that can be written, no call with such a record reaches a service,** a read neither: for example
   while its disk is full.
+- **A workspace that is being deleted** gets no more work once both its sides are sealed
+  ([11](11-data-model-and-keys.md#deletion-and-crypto-shredding)). What a job still tries there until this gateway has seen it is
+  refused by the database, and isn't a failure. The deletions themselves are one job, in the home workspace. One that can't go
+  on is logged as `background work failed` with the workspace, and doesn't hold up the others. If a recorded call holds it
+  back, the message names the oldest one and the gateway that runs it. A call whose gateway is gone is ended by another one;
+  one that hangs in a gateway that lives on ends when that gateway is restarted.
 - **A workspace that may not be used** is still tidied up, but nothing is renewed, resumed or sent for it
   ([37](37-managed-workspaces.md#background-work-while-suspended)).
 

@@ -16,6 +16,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -109,11 +111,16 @@ func (h *host) ok(stdin string, args ...string) string {
 	return out
 }
 
-func (h *host) join() string {
+func (h *host) join(flags ...string) string {
 	h.t.Helper()
-	return h.ok("", "join", "--gateway", h.gw.URL, "--token", tunneltest.JoinToken,
+	return h.ok("", append([]string{"join", "--gateway", h.gw.URL, "--token", tunneltest.JoinToken,
 		"--gateway-identity", gatewayid.Fingerprint(h.gw.GID),
-		"--trust-bundle-hash", base64.RawURLEncoding.EncodeToString(h.gw.TrustBundleHash))
+		"--trust-bundle-hash", base64.RawURLEncoding.EncodeToString(h.gw.TrustBundleHash)}, flags...)...)
+}
+
+func (h *host) rejoin(flags ...string) string {
+	h.t.Helper()
+	return h.join(append(flags, "--rejoin")...)
 }
 
 // run starts `kelso-broker run` and returns the running app.
@@ -620,6 +627,42 @@ func TestRegisterOnly(t *testing.T) {
 	}
 	if cfg, err := loadConfig(h.dir); err != nil || cfg.JoinTokenID != tunneltest.JoinTokenID {
 		t.Fatalf("config %+v %v", cfg, err)
+	}
+}
+
+// join --allow-changes raises the cap of new connections and nothing else: the cap's other fields and the connections
+// that exist stay. A join without it leaves the cap alone, read-only on a new host.
+func TestJoinAllowChanges(t *testing.T) {
+	h := newHost(t)
+	creationCap := func() ceilingJSON {
+		t.Helper()
+		var s settingsJSON
+		if err := json.Unmarshal([]byte(h.ok("", "settings", "show")), &s); err != nil {
+			t.Fatal(err)
+		}
+		return s.CreationCap
+	}
+	h.join()
+	if c := creationCap(); c.Access != "read" || c.Raw != "deny" || c.MCP != "deny" {
+		t.Fatalf("the cap of a plain join: %+v", c)
+	}
+	h.ok(`{"creation_cap":{"access":"read","ops":["github.*"],"raw":"deny","mcp":"deny","rate":{"rps":2,"burst":3,"concurrency":1}},"max_inflight":7}`,
+		"settings", "apply")
+	h.ok("", "connection", "add", "--connector", "github", "--label", "before")
+	before := h.ok("", "connection", "list")
+
+	h.rejoin("--allow-changes")
+	want := creationCap()
+	if want.Access != "read_write" || want.Raw != "allow" || want.MCP != "allow" || !slices.Equal(want.Ops, []string{"github.*"}) ||
+		want.Rate.RPS != 2 || want.Rate.Burst != 3 || want.Rate.Concurrency != 1 {
+		t.Fatalf("the cap with --allow-changes: %+v", want)
+	}
+	if after := h.ok("", "connection", "list"); after != before {
+		t.Fatalf("a connection from before changed:\n%s\nwas\n%s", after, before)
+	}
+	h.rejoin()
+	if c := creationCap(); !reflect.DeepEqual(c, want) {
+		t.Fatalf("a join without the flag changed the cap to %+v", c)
 	}
 }
 

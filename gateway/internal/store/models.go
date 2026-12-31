@@ -626,6 +626,7 @@ type ConnectionPolicy struct {
 	Document     json.RawMessage
 	UpdatedBy    string
 	UpdatedAt    time.Time
+	Notice       json.RawMessage
 }
 
 type ContentRelease struct {
@@ -871,6 +872,7 @@ type KeptItem struct {
 	EndingSince  *time.Time
 	LeftCode     *string
 	Told         []string
+	Consumer     string
 }
 
 type KeyRewrapJob struct {
@@ -1206,6 +1208,7 @@ type Source struct {
 	FailingSince     *time.Time
 	LastBatchAt      *time.Time
 	LastGapAt        *time.Time
+	Consumer         string
 }
 
 type Subscription struct {
@@ -1506,6 +1509,10 @@ type WorkspaceRemoval struct {
 	KeysDestroyedAt        *time.Time
 	RowsRemovedAt          *time.Time
 	LogRemovedAt           *time.Time
+	FinalAt                *time.Time
+	LogCheckpoint          *string
+	LogKeys                json.RawMessage
+	LogKeptAt              *time.Time
 }
 
 type WriteMark struct {

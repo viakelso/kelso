@@ -5438,6 +5438,32 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PersonalPolicy" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/connections/{connection}/policy/follow:
+    post:
+      tags: [team]
+      operationId: followWorkspacePolicy
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:connections, admin:personal_connections]
+      summary: Let a personal connection that keeps its settings follow the workspace again (owner only; step-up).
+      description: |
+        When somebody else loosens the workspace, a personal connection keeps the permission settings it had, as rules
+        in its owner's entry whose ids begin with kept- (PersonalPolicy.kept). Here its owner removes those rules, and
+        the notice with them; what the owner set themselves stays. That needs the owner's step-up when it loosens
+        something. A connection that keeps nothing follows already: no step-up is needed.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso connections policy follow
+      x-kelso-step-up:
+        summary: "Let {connection} follow the workspace again"
+      parameters:
+        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/StepUpHeader"
+      responses:
+        "200":
+          description: The connection follows the workspace; the owner's entry without the kept rules.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonalPolicy" }
+        default: { $ref: "#/components/responses/Problem" }
   # -------------------------------------------------------------------------------------------------------------
   # Managed workspaces (37, ADR-0061). Not built yet: every operation with x-kelso-not-built answers 501
   # not_implemented without signing anybody in, looking anything up or interpreting the body.
@@ -7283,6 +7309,12 @@ components:
           description: >-
             The broker that holds the connection's record and credentials; absent until a broker has recorded it.
         env: { type: string }
+        keeps_settings_since:
+          $ref: "#/components/schemas/Time"
+          description: >-
+            Personal connections, on GET and list: since when the connection keeps the settings it had, because somebody
+            else loosened the workspace. Absent while it follows the workspace. Its owner lets it follow again
+            (followWorkspacePolicy).
         record_digest:
           type: string
           description: >-
@@ -8400,7 +8432,15 @@ components:
           items: { type: string }
           description: >-
             Why activating it widens the active version (widening is true): rule ids, connection labels and sections,
-            never values. The check is a conservative diff, so an added ask rule counts as widening.
+            never values. The check is a conservative diff, so an added ask rule counts as widening. Of the personal
+            connections, only the caller's own are among them (keeps_settings has the others).
+        keeps_settings:
+          type: array
+          items: { type: string }
+          description: >-
+            The labels of other members' personal connections that keep the permission settings they have when this version
+            is activated, until their owner follows the workspace again (followWorkspacePolicy).
+        personal_refusal: { $ref: "#/components/schemas/PersonalRefusal" }
         source: { type: string }
         document: { $ref: "#/components/schemas/JSONObject" }
         warnings:
@@ -8451,16 +8491,33 @@ components:
         lint: { type: array, items: { $ref: "#/components/schemas/PolicyLint" } }
         lint_omitted: { type: integer, description: "Findings past the first 100, which are counted and not listed." }
         fixtures: { type: array, items: { $ref: "#/components/schemas/PolicyFixtureResult" } }
+    PersonalRefusal:
+      type: object
+      readOnly: true
+      required: [reasons, trust_shared]
+      description: >-
+        On GET: the version can't be activated by the caller. For other members' personal connections it loosens what only
+        their owners may: more trusted authors, reads that no longer taint, request patterns or pinned tools.
+      properties:
+        reasons: { type: array, items: { type: string }, description: The connections by label and what it would loosen for them. }
+        trust_shared:
+          type: boolean
+          description: >-
+            It can be once what it newly trusts holds for the shared connections only: draftPolicyRule with kind
+            trust_shared writes that.
     PolicyRuleDraft:
       type: object
-      required: [connection, kind]
+      required: [kind]
       properties:
         source: { type: string, description: The draft to add to; the active version's source when absent. }
-        connection: { type: string, description: The connection's label (its entry in the policy). }
+        connection: { type: string, description: "The connection's label (its entry in the policy); every kind but trust_shared needs it." }
         kind:
           type: string
-          enum: [allow_op, read_only, ask_writes]
-          description: "allow_op: allow one exact op; read_only: refuse writes; ask_writes: ask before writes."
+          enum: [allow_op, read_only, ask_writes, trust_shared]
+          description: >-
+            allow_op: allow one exact op; read_only: refuse writes; ask_writes: ask before writes; trust_shared: what the
+            draft trusts for whole services beyond the active version holds for their shared connections only
+            (trust.connectors.<service>.shared).
         op: { type: string, description: "allow_op: the exact op id." }
         app: { type: string, description: "Only the calls made through this app: its id (app_...), never its name." }
     PolicyDraft:
@@ -8468,7 +8525,7 @@ components:
       required: [source, rule, path, lint]
       properties:
         source: { type: string }
-        rule: { type: string, description: The new rule's id. }
+        rule: { type: string, description: "The new rule's id; for trust_shared the section it wrote, empty when there was nothing to move." }
         path: { type: string }
         line: { type: integer }
         lint: { type: array, items: { $ref: "#/components/schemas/PolicyLint" } }
@@ -8696,6 +8753,12 @@ components:
         changed: { type: boolean, description: "PUT only: whether a new version was activated." }
         widening: { type: boolean, description: "PUT only: whether the change loosened the settings (and took a step-up)." }
         widening_reasons: { type: array, items: { type: string } }
+        keeps_settings:
+          type: array
+          items: { type: string }
+          description: >-
+            The labels of other members' personal connections that keep the permission settings they had before the change a
+            PUT made, until their owner follows the workspace again (followWorkspacePolicy).
     PermissionService:
       type: object
       required: [connection, own, shortcut, steering, send_as_you, permissions, confirm_by, overrides]
@@ -8994,6 +9057,12 @@ components:
           description: The workspace's "Send as you" with its name and description in the locale.
         widening: { type: boolean, description: Saving the draft loosens the active settings and needs a step-up. }
         widening_reasons: { type: array, items: { type: string } }
+        keeps_settings:
+          type: array
+          items: { type: string }
+          description: >-
+            The labels of other members' personal connections that keep the permission settings they have when the draft is
+            saved, until their owner follows the workspace again (followWorkspacePolicy).
         settings: { $ref: "#/components/schemas/PermissionSettings" }
         categories: { type: array, items: { $ref: "#/components/schemas/PermissionCategory" } }
         services:
@@ -9667,7 +9736,7 @@ components:
           description: The latency the source meets now, as its broker last reported it; absent when unknown.
         source_reason:
           type: string
-          description: The broker's code for a degraded or failing source (retry_after, unauthorized, …); never content.
+          description: The broker's code for a degraded or failing source (retry_after, unauthorized, …), or `broker_outdated` for a pending one that waits for its broker's update; never content.
         last_batch_at:
           $ref: "#/components/schemas/Time"
           description: When the gateway last accepted a batch of the source; kept on the source row, so pruning old batches keeps it.
@@ -10456,6 +10525,24 @@ components:
           items: { $ref: "#/components/schemas/JSONObject" }
           description: The owner's entries, in the permission settings' shape, for this connection only.
         etag: { type: string, readOnly: true }
+        kept: { $ref: "#/components/schemas/KeptSettings" }
+    KeptSettings:
+      type: object
+      readOnly: true
+      required: [since, kept, loosened]
+      description: >-
+        What a loosening of the workspace by somebody else left here, until the owner follows the workspace again
+        (followWorkspacePolicy). Absent when there was none.
+      properties:
+        since: { $ref: "#/components/schemas/Time" }
+        kept:
+          type: array
+          items: { type: string }
+          description: The permission settings the connection keeps, each a rule of the entry whose id begins with kept-.
+        loosened:
+          type: array
+          items: { type: string }
+          description: What else loosened, for this connection as for every other; the owner may set rules of their own.
 
     # Managed workspaces (37). Not built yet.
     ManagedExternalId:

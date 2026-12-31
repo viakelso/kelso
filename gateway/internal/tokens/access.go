@@ -621,7 +621,8 @@ func scopeFor(d core.Descriptor) string {
 // CheckLineage implements core.TokenService: at approval execution (08 rule 3) the family and every ancestor must
 // still be valid, the session it was asked for in (d.Session, when named) must still be the family's, and the stored
 // request must still be inside the family's current effective constraints. It
-// returns the requester with the session's current taint (read by the caller through the descriptor).
+// returns the requester with the session's current taint (read by the caller through the descriptor), and never with a scope
+// that d.Principal, when it names any, didn't have: the token of the request may have been narrower than its family.
 func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family core.FamilyID, d core.Descriptor) (core.Principal, error) {
 	var p core.Principal
 	st := s.standing(ctx, wsp)
@@ -655,6 +656,9 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 		// the old one, and what it had read (its pseudonyms, its withheld items) is not there any more.
 		if d.Session.ID != "" && d.Session.ID != p.Session || ws != nil && !s.sessionUsable(*ws, l.root) {
 			return kelso.New(problem.Unauthenticated, "session ended")
+		}
+		if asked := d.Principal.Scopes; len(asked) > 0 {
+			p.Scopes = intersectScopes(p.Scopes, asked)
 		}
 		return nil
 	})

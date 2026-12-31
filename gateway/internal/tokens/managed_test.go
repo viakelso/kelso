@@ -342,10 +342,18 @@ func TestAStopWithinOneCheck(t *testing.T) {
 
 // A renewal of a scheduled draft goes on while the workspace rests, whoever asked for the draft, and not where it ends for good
 // or the two sides disagree. A stop hides neither: the keeper and the signer go by the same rule in every combination, and the
-// exception is the renewal's alone.
+// exception is the renewal's alone. The ending of a draft goes on in a workspace that is being deleted, until it is gone, whoever
+// stopped or suspended it before; in every other one it waits like a call.
 func TestRenewalsWhileAWorkspaceRests(t *testing.T) {
 	m := setupManaged(t)
-	renewal := core.WithRenewal(m.ctx)
+	renewal, ending := core.WithRenewal(m.ctx), core.WithEnding(m.ctx)
+	both := func(a, b func() func()) func() func() {
+		return func() func() {
+			undoA := a()
+			undoB := b()
+			return func() { undoB(); undoA() }
+		}
+	}
 	set := func(s string) func() func() {
 		return func() func() {
 			storetest.SetManaged(t, m.db, string(m.wsp), s)
@@ -388,6 +396,9 @@ func TestRenewalsWhileAWorkspaceRests(t *testing.T) {
 			{"deleting", set(`state = 'deleting', deleted_by = 'by_app', restorable_until = '2200-01-01'`), goesOn},
 			{"deleting for good", set(`state = 'deleting', deleted_by = 'by_app', restorable_until = '2000-01-01'`), ends},
 			{"deleting without grace", set(`state = 'deleting', deleted_by = 'by_app'`), ends},
+			{"suspended by both, then deleting", set(`state = 'deleting', deleted_by = 'by_app', suspended_by_app = true, suspended_by_operator = true`), ends},
+			{"deleting, unknown to the workspace", both(set(`state = 'deleting', deleted_by = 'by_app'`), lose(false)), ends},
+			{"deleting, the workspace side restored", both(set(`state = 'deleting', deleted_by = 'by_app'`), restore(false)), ends},
 			{"deleted", set(`state = 'deleted', deleted_by = 'by_app', external_id = NULL`), ends},
 			{"creating", set(`state = 'creating'`), ends},
 			{"unknown to the workspace", lose(false), ends},
@@ -402,8 +413,15 @@ func TestRenewalsWhileAWorkspaceRests(t *testing.T) {
 			if keeps, _ := m.live.MayKeep(m.ctx, m.wsp); keeps != c.want || (err == nil) != c.want {
 				t.Errorf("stopped %v, %s: the keeper renews %v, the signer says %v; want %v", stopped, c.name, keeps, err, c.want)
 			}
-			if err := m.svc.MaySign(m.ctx, m.p); err == nil && (stopped || c.name != "in use") {
+			called := m.svc.MaySign(m.ctx, m.p)
+			if called == nil && (stopped || c.name != "in use") {
 				t.Errorf("stopped %v, %s: a call was signed", stopped, c.name)
+			}
+			_, inUse, _ := m.live.InUse(m.ctx, m.wsp)
+			_, may, _ := m.live.MayEnd(m.ctx, m.wsp)
+			deleting := strings.Contains(c.name, "deleting") && !strings.Contains(c.name, ",") || c.name == "suspended by both, then deleting"
+			if err := m.svc.MaySign(ending, m.p); may != (inUse || deleting) || (err == nil) != (called == nil || deleting) {
+				t.Errorf("stopped %v, %s: the keeper ends drafts %v, the signer says %v", stopped, c.name, may, err)
 			}
 			undo()
 		}

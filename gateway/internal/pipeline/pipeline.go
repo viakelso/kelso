@@ -33,6 +33,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -160,6 +161,9 @@ type Config struct {
 	Outbound OutboundChecker
 	Emitter  Emitter
 	Audit    core.AuditLog
+	// Stands is the caller of a request that runs, d.Principal, as they stand now: an error if their access is over or no longer
+	// covers d. With it a call is judged again before each order that is signed for it (05 The live check). Optional.
+	Stands   func(ctx context.Context, d core.Descriptor) (core.Principal, error)
 	Tx       TxFunc
 	Clock    core.Clock
 	Recorder Recorder
@@ -286,13 +290,15 @@ type run struct {
 	// shape, when set, turns the runtime's output into what is screened, and wrap the screened output into the
 	// caller's: a tool listing screens the definitions alone and adds kelso's hashes and pin states after (mcp.go).
 	shape, wrap func(json.RawMessage) (json.RawMessage, error)
-	renewal     *Renewal          // a renewal the keeper runs (keep.go)
-	joint       *Ending           // what ends with the call (CallRequest.Ending, ExecuteApproved)
-	forCall     bool              // a tool listing that a tool call makes for itself (mcp.go currentTool)
-	released    string            // the reason a renewal released its item (keep.go recordKeeps)
-	ending      bool              // renewal is ended instead of renewed (keep.go End)
-	start       *callstart.Record // set once the call runs, if Config.Starts is
-	taken       bool              // another gateway took the call for lost and has recorded its end
+	renewal     *Renewal                                                          // a renewal the keeper runs (keep.go)
+	joint       *Ending                                                           // what ends with the call (CallRequest.Ending, ExecuteApproved)
+	stopped     atomic.Pointer[kelso.Error]                                       // why the next request of the running call wasn't signed (judged)
+	forCall     bool                                                              // a tool listing that a tool call makes for itself (mcp.go currentTool)
+	released    string                                                            // the reason a renewal released its item (keep.go recordKeeps)
+	ending      bool                                                              // renewal is ended instead of renewed (keep.go End)
+	start       *callstart.Record                                                 // set once the call runs, if Config.Starts is
+	again       func(context.Context, core.ConnectionNow) (core.Principal, error) // judges an approved call again (core.Claimed.Again)
+	taken       bool                                                              // another gateway took the call for lost and has recorded its end
 }
 
 // end runs fn, which appends the entry of the call's end, and in the same transaction what ends with the call; resp and
@@ -832,6 +838,59 @@ func (r *run) using(ctx context.Context) context.Context {
 	return accessuse.WhenSigned(ctx, func(ctx context.Context) { r.p.cfg.Used(ctx, r.pr) })
 }
 
+// connectionNow is the connection of a running call as the catalog has it now for its caller, d.Principal: they still see it, it
+// is active and the call may still run on it.
+func (p *Pipeline) connectionNow(ctx context.Context, d core.Descriptor) (core.ConnectionRef, error) {
+	con := string(d.Connection.ID)
+	if d.Tier == core.TierMCP {
+		return p.cfg.RawConnections.RawConnection(ctx, d.Principal, con, manifest.ToolOp)
+	}
+	if grantOp, _, raw := grantOpOf(d.Tier); raw {
+		return p.cfg.RawConnections.RawConnection(ctx, d.Principal, con, grantOp)
+	}
+	def, _, err := p.cfg.Catalog.Resolve(ctx, d.Principal, con, d.Op.ID, d.Op.Version)
+	return def.Connection, err
+}
+
+// judged is ctx for the run of the call, whose every order is signed only if the call would still be allowed. What kelso does by
+// itself with a kept item isn't judged: it follows what was recorded before. Nor is a listing of tools, one order right after
+// its own decision: a tool call makes it for an agent that may not list, and an administrator needs no ops:read for it.
+func (r *run) judged(ctx context.Context) context.Context {
+	caller, may := func(ctx context.Context) (core.Principal, error) { return r.p.cfg.Stands(ctx, r.desc) }, r.judge
+	switch {
+	case r.renewal != nil || r.p.cfg.Stands == nil || r.desc.Tier == core.TierMCP && r.shape != nil:
+		return ctx
+	case r.again != nil:
+		caller = func(ctx context.Context) (core.Principal, error) { return r.again(ctx, r.p.connectionNow) }
+		may = func(ctx context.Context) error { _, err := caller(ctx); return err }
+	}
+	return core.WithJudge(ctx, core.Judge{May: may, Caller: caller, Stopped: func(err error) { r.stopped.Store(asKelso(err)) }})
+}
+
+// judge judges a running call that needed no approval by what holds now, but by the taint it was decided with: its input was
+// fixed before, so what another call of the session has read since can't have steered it.
+func (r *run) judge(ctx context.Context) error {
+	d := r.desc
+	now, err := r.p.cfg.Stands(ctx, d)
+	if err != nil {
+		return err
+	}
+	d.Principal, d.Now = now, r.p.cfg.Clock.Now()
+	if d.Connection, err = r.p.connectionNow(ctx, d); err != nil {
+		return err
+	}
+	dec := r.p.cfg.Policy.Decide(ctx, d, core.DecisionContext{Latest: true, KeepTaint: true})
+	switch ask := dec.Outcome == core.OutcomeAsk || dec.Outcome == core.OutcomeAskJudge; {
+	case dec.Outcome == core.OutcomeAllow, ask && r.noWrite: // its plan found nothing to approve
+		return nil
+	case ask:
+		ke := core.Denial(dec)
+		ke.Detail = "the policy changed while the call ran, and it needs an approval now; call again to ask for it"
+		return ke
+	}
+	return core.Denial(dec)
+}
+
 // execute runs steps 7 to 12 of an allowed call.
 func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, error) {
 	p := r.p
@@ -845,7 +904,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		rr.Retract = func() error { return r.retract(ctx) }
 	}
 	defer r.recordStart(&rr)()
-	res, err := p.cfg.Runtime.Run(r.using(ctx), rr)
+	res, err := p.cfg.Runtime.Run(r.using(r.judged(ctx)), rr)
 	res.File = auditedFile(res.File, "") // until the screening says what is delivered
 	if err != nil {
 		return CallResponse{}, r.refuseAfterSend(ctx, err, res)
@@ -997,6 +1056,9 @@ func (r *run) entry(kind core.AuditKind, event string) core.AuditEntry {
 	}
 	if r.pr.ClientID != "" {
 		f["client_id"] = r.pr.ClientID
+	}
+	if c := r.pr.Consumer(); c != "" {
+		f["consumer"] = c
 	}
 	if r.def.Connection.ID != "" {
 		f["connection"] = string(r.def.Connection.ID)
@@ -1163,6 +1225,14 @@ func (r *run) afterAnswer(err error, res core.RunResult) *kelso.Error {
 		r.p.cfg.OnLateError(r.call, r.step, err)
 	}
 	if len(res.Grants) > 0 && !r.isRead() && !r.rawRefused(res.Status) {
+		if no := r.stopped.Load(); no != nil {
+			why := "the call was no longer allowed (" + string(no.Code) + ")"
+			if no.Code == problem.Transient {
+				why = "kelso couldn't check whether the call was still allowed"
+			}
+			return kelso.Wrap(problem.UnknownOutcome, err, "the service answered a first request of the call, and the rest was not sent: "+
+				why+"; check at the service before trying again")
+		}
 		return kelso.Wrap(problem.UnknownOutcome, err,
 			"the service answered, but kelso could not finish the call; check at the service before trying again")
 	}
@@ -1317,7 +1387,7 @@ func cutLast(s string, c byte) (string, string, bool) {
 // DefaultFilterConnection is the content-filter configuration of a connection without configured data rules: the
 // filter's default rules and the mailbox partition from the pinned account. Locks come only from the policy.
 func DefaultFilterConnection(c core.ConnectionRef, account string) screen.Connection {
-	sc := screen.Connection{ID: string(c.ID), Label: c.Label, Connector: c.Connector, Mode: "enforce"}
+	sc := screen.Connection{ID: string(c.ID), Label: c.Label, Connector: c.Connector, Shared: c.Scope == "shared", Mode: "enforce"}
 	if account != "" {
 		sc.Partition = map[string]string{"mailbox": account}
 	}

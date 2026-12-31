@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/cli/internal/clierr"
 	"viakelso.com/kelso/cli/internal/fakegw"
 	"viakelso.com/kelso/cli/internal/fakegw/gen"
 )
@@ -231,6 +232,74 @@ func TestConnectionsPersonalPolicy(t *testing.T) {
 	}
 	if r := h.runIn(`[1]`, "connections", "policy", "set", "my-gmail", "--file", "-"); r.code != 2 {
 		t.Fatalf("not an object: exit %d", r.code)
+	}
+}
+
+// A connection that keeps its settings says so with what following would loosen; following takes one step-up bound to
+// the connection, and none when there is nothing to follow.
+func TestConnectionsPolicyFollow(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	withTeamConnections(h)
+	kept := &gen.KeptSettings{Since: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Kept: []string{"Other changes was Ask first"},
+		Loosened: []string{"rule mails (deny) is gone"}}
+	h.g.Team.Personal = map[string]gen.PersonalPolicy{personalID: {Kept: kept}}
+	if r := h.run("connections", "policy", "get", "my-gmail"); r.code != 0 || !strings.Contains(r.err, "keeps the settings it had") ||
+		!strings.Contains(r.err, "Other changes was Ask first") || !strings.Contains(r.err, "for every connection, also for this one") ||
+		!strings.Contains(r.err, "rule mails (deny) is gone") || !strings.Contains(r.err, "kelso connections policy follow "+personalID) {
+		t.Fatalf("get: %d %s", r.code, r.err)
+	}
+	const route = "/v1/connections/{connection}/policy/follow"
+	r := h.run("connections", "policy", "follow", "my-gmail", "--json")
+	if r.code != 0 || h.g.Team.SteppedUp[route] != 1 || !slices.Equal(h.g.Team.Followed, []string{personalID}) {
+		t.Fatalf("follow: %d %s %v %v", r.code, r.err, h.g.Team.SteppedUp, h.g.Team.Followed)
+	}
+	if sr := h.g.StepUpRequests[len(h.g.StepUpRequests)-1]; sr.Params == nil || (*sr.Params)["connection"] != personalID {
+		t.Fatalf("the step-up doesn't bind the connection: %+v", sr)
+	}
+	if r := h.run("connections", "policy", "follow", "my-gmail"); r.code != 0 || !strings.Contains(r.err, "follows the workspace already") ||
+		h.g.Team.SteppedUp[route] != 1 || len(h.g.Team.Followed) != 1 {
+		t.Fatalf("nothing kept: %d %s %v", r.code, r.err, h.g.Team.Followed)
+	}
+}
+
+// A version that would trust more on another member's personal connection isn't activated: the CLI names the connection
+// and the option that trusts it on the shared ones only, which stores and activates that in one step. A refusal the option
+// can't cure doesn't offer it.
+func TestPolicyTrustShared(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	h.g.Policy.Refuses = &gen.PersonalRefusal{Reasons: []string{"personal connection bob-mail: trust.connectors.google.domains adds an entry"}, TrustShared: true}
+	file := writeFile(t, "wide.yaml", "rules: [] # widen\n")
+	r := h.run("policy", "apply", file)
+	if r.code != clierr.ExitDenied || !strings.Contains(r.err, "bob-mail") || !strings.Contains(r.err, "--trust-shared") || len(h.g.Policy.Activations) != 0 {
+		t.Fatalf("refused: %d %s %v", r.code, r.err, h.g.Policy.Activations)
+	}
+	n := len(h.g.Policy.Versions)
+	r = h.run("policy", "apply", file, "--trust-shared")
+	d := h.g.Policy.Drafts
+	if r.code != 0 || len(d) != 1 || d[0].Kind != gen.PolicyRuleDraftKindTrustShared || d[0].Source == nil || !strings.Contains(*d[0].Source, "widen") ||
+		!slices.Equal(h.g.Policy.Activations, []int{n + 2}) {
+		t.Fatalf("shared only: %d %s, drafts %+v, activated %v", r.code, r.err, d, h.g.Policy.Activations)
+	}
+	h.g.Policy.Refuses.TrustShared = false
+	r = h.run("policy", "apply", file, "--trust-shared")
+	if r.code != clierr.ExitDenied || strings.Contains(r.err, "--trust-shared") || len(h.g.Policy.Activations) != 1 || len(h.g.Policy.Drafts) != 1 {
+		t.Fatalf("no such way out: %d %s", r.code, r.err)
+	}
+}
+
+// A loosening that leaves other members' personal connections as they are names them.
+func TestLooseningNamesWhatKeepsItsSettings(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	h.g.Perms.Keeps = []string{"bob-mail"}
+	if r := h.run("permissions", "set", "--shortcut", "full-access"); r.code != 0 || !strings.Contains(r.err, "keep the settings they have") || !strings.Contains(r.err, "bob-mail") {
+		t.Fatalf("permissions: %d %s", r.code, r.err)
+	}
+	h.g.Policy.Keeps = []string{"bob-mail"}
+	if r := h.run("policy", "apply", writeFile(t, "wide.yaml", "rules: [] # widen\n")); r.code != 0 || !strings.Contains(r.err, "bob-mail") {
+		t.Fatalf("policy apply: %d %s", r.code, r.err)
 	}
 }
 

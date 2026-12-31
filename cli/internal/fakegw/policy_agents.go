@@ -30,6 +30,10 @@ type PolicyState struct {
 	Drafts          []gen.PolicyRuleDraft
 	// HoldActivations answers a widening activation with 202 and its approval, as the two-person rule does.
 	HoldActivations bool
+	// Keeps are the personal connections of other members that a widening version leaves as they are.
+	Keeps []string
+	// Refuses is why a widening version can't be activated; what DraftPolicyRule answers to trust_shared can.
+	Refuses *gen.PersonalRefusal
 }
 
 // CheckPolicy records the source and answers p.Check.
@@ -51,6 +55,8 @@ func (g *Gateway) CheckPolicy(_ context.Context, req gen.CheckPolicyRequestObjec
 	return gen.CheckPolicy200JSONResponse(out), nil
 }
 
+const trustSharedMark = "# rule trust_shared"
+
 // DraftPolicyRule records the draft and adds a comment naming the rule.
 func (g *Gateway) DraftPolicyRule(_ context.Context, req gen.DraftPolicyRuleRequestObject) (gen.DraftPolicyRuleResponseObject, error) {
 	g.mu.Lock()
@@ -71,8 +77,8 @@ func (g *Gateway) DraftPolicyRule(_ context.Context, req gen.DraftPolicyRuleRequ
 	if d.App != nil {
 		id += "-" + *d.App
 	}
-	return gen.DraftPolicyRule200JSONResponse(gen.PolicyDraft{Source: src + "# rule " + id + " on " + d.Connection + "\n", Rule: id,
-		Path: "connections." + d.Connection + ".rules[0]", Lint: []gen.PolicyLint{}}), nil
+	return gen.DraftPolicyRule200JSONResponse(gen.PolicyDraft{Source: src + "# rule " + id + " on " + deref(d.Connection) + "\n", Rule: id,
+		Path: "connections." + deref(d.Connection) + ".rules[0]", Lint: []gen.PolicyLint{}}), nil
 }
 
 func (g *Gateway) policyLocked() *PolicyState {
@@ -118,6 +124,13 @@ func (g *Gateway) CreatePolicyVersion(_ context.Context, req gen.CreatePolicyVer
 		Widening: strings.Contains(src, "widen")}
 	if v.Widening {
 		v.WideningReasons = &[]string{"rule ask-before-reading (ask) is new or less restrictive"}
+		if len(p.Keeps) > 0 {
+			v.KeepsSettings = &p.Keeps
+		}
+		if p.Refuses != nil && !strings.Contains(src, trustSharedMark) {
+			no := *p.Refuses
+			v.PersonalRefusal = &no
+		}
 	}
 	p.Versions = append(p.Versions, v)
 	return gen.CreatePolicyVersion201JSONResponse(v), nil
@@ -158,6 +171,10 @@ func (g *Gateway) ActivatePolicyVersion(_ context.Context, req gen.ActivatePolic
 	if ifMatch != etagOf(p.active().Version) {
 		g.mu.Unlock()
 		return fail("precondition_failed", http.StatusPreconditionFailed)
+	}
+	if p.Versions[req.Version-1].PersonalRefusal != nil {
+		g.mu.Unlock()
+		return fail("personal_connection", http.StatusForbidden)
 	}
 	widening := p.Versions[req.Version-1].Widening
 	g.mu.Unlock()

@@ -1,6 +1,7 @@
 package taint
 
 import (
+	"slices"
 	"testing"
 
 	"viakelso.com/kelso/gateway/internal/policy"
@@ -71,6 +72,23 @@ func TestSettingsTrust(t *testing.T) {
 	}
 	if h := s.KnownHosts(mail); len(h) != 1 || h[0] != "corp.example" {
 		t.Errorf("known hosts: %v", h)
+	}
+}
+
+// What a service trusts under shared holds for its shared connections alone, beside what it trusts on all of them; a
+// connection that isn't known to be shared gets only the latter.
+func TestSettingsTrustOnSharedConnections(t *testing.T) {
+	s, err := Compile(policy.Trust{Connectors: map[string]policy.TrustSpec{"google": {Domains: policy.List{"corp.example"},
+		Shared: &policy.TrustSpec{Domains: policy.List{"partner.example"}}}}}, policy.Modes{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, shared := range []bool{true, false} {
+		con := screen.Connection{ID: "con_1", Label: "mail", Connector: "google", Shared: shared}
+		if !s.Trust(con).Trusted(trust.Author{Value: "a@corp.example"}) || s.Trust(con).Trusted(trust.Author{Value: "a@partner.example"}) != shared ||
+			slices.Contains(s.KnownHosts(con), "partner.example") != shared || !slices.Contains(s.KnownHosts(con), "corp.example") {
+			t.Errorf("shared %v: known hosts %v", shared, s.KnownHosts(con))
+		}
 	}
 }
 

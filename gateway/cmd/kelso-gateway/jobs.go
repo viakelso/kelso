@@ -22,12 +22,13 @@ import (
 
 // The jobs something other than an audit entry wakes, by name.
 const (
-	logJob    = "audit log"
-	notifyJob = "notifications"
-	leftJob   = "interrupted calls"
-	statesJob = "connection states"
-	eventsJob = "event queues"
-	keptJob   = "kept items"
+	logJob      = "audit log"
+	notifyJob   = "notifications"
+	leftJob     = "interrupted calls"
+	statesJob   = "connection states"
+	eventsJob   = "event queues"
+	keptJob     = "kept items"
+	deletionJob = "workspace deletion"
 )
 
 // logRounds is the audit log's job (12 Write path). An entry this process commits gets its number within the sequence
@@ -65,7 +66,7 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 	remote := func(j jobs.Job) jobs.Job { j.Limit, j.Timeout = 4, slow; return j }
 	var ensured sync.Map // the workspaces whose keys were completed since the start
 	var pruned sync.Map  // by workspace, the cut-off its log was last pruned to: searching it again would find nothing
-	return []jobs.Job{
+	all := []jobs.Job{
 		logRounds(l),
 		{Name: "watches", Active: true, Delay: events.EnforceInterval, MaxPause: events.EnforceInterval, Limit: 2, Timeout: slow,
 			Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
@@ -173,6 +174,29 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 		local("watch batches", time.Hour, dues{"watch_batches.accepted_at": events.BatchRetention, "write_marks.expires_at": 0},
 			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.intake.Prune(ctx, wsp); return err }),
 		local("delivery markers", time.Hour, nil, func(ctx context.Context, wsp core.WorkspaceID) error { return g.authn.PruneMarkers(ctx, wsp) }),
+	}
+	for i := range all {
+		all[i].Run = unlessDeleting(all[i].Run)
+	}
+	// The deletions of workspaces, all in the home workspace's round: one that is nearly gone has no rounds of its own.
+	return append(all, jobs.Job{Name: deletionJob, Active: true, Delay: sweep, Limit: 1, Timeout: slow,
+		Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+			if wsp != g.cfg.Workspace {
+				return 0, nil
+			}
+			return g.removal.Round(ctx)
+		}})
+}
+
+// unlessDeleting takes it as no failure of a job when the database refuses a write because the workspace is being deleted: a
+// gateway learns only within a minute that a workspace gets no more rounds.
+func unlessDeleting(run func(context.Context, core.WorkspaceID) (time.Duration, error)) func(context.Context, core.WorkspaceID) (time.Duration, error) {
+	return func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+		next, err := run(ctx, wsp)
+		if store.IsDeleting(err) {
+			return 0, nil
+		}
+		return next, err
 	}
 }
 

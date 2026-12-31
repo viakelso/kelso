@@ -51,6 +51,10 @@ type config struct {
 	// FilesCapPending: this broker was first set up with file support and its creation cap doesn't have the join cap's
 	// file fields yet; they are written at the first Welcome with file_protocol 1 (files.go).
 	FilesCapPending bool `json:"files_cap_pending,omitempty"`
+	// AllowChangesCap is the digest of the settings as join --allow-changes left them, until the first Welcome with
+	// file_protocol 1 finishes raising the cap (files.go): uploads can't be written before. Settings that the operator
+	// has changed since stay as they are.
+	AllowChangesCap string `json:"allow_changes_cap,omitempty"`
 	// OAuthCallback is the gateway's OAuth callback URL as its last Welcome named it (oauth_callback): the
 	// redirect URI of OAuth sign-ins. Empty until a gateway names one; the tunnel origin's callback stands in.
 	OAuthCallback string `json:"oauth_callback,omitempty"`

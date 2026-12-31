@@ -66,7 +66,7 @@ func TestIntakeAttribution(t *testing.T) {
 	other := w.user(w.newUser(), "")
 	subCLI, subBoard, subOther := w.subscription(cli, "full"), w.subscription(board, "full"), w.subscription(other, "full")
 	wt := w.mustCreate(cli, subCLI, project42, "issue.updated")
-	w.mustCreate(board, subBoard, project42, "issue.updated")
+	wb := w.mustCreate(board, subBoard, project42, "issue.updated")
 	wo := w.mustCreate(other, subOther, project42, "issue.updated")
 	w.sync()
 	infos, err := w.watches.Kinds(w.ctx, cli, string(w.con))
@@ -80,9 +80,16 @@ func TestIntakeAttribution(t *testing.T) {
 	w.mark(log, board)
 
 	f := fed{world: w}
-	f.send(batch(wt.Source, 1, 1, false, page(
+	// The app's watch has its own source: both poll the same changes.
+	both := func(seq uint64, items ...json.RawMessage) {
+		t.Helper()
+		for _, src := range []core.SourceID{wt.Source, wb.Source} {
+			f.send(batch(src, 1, seq, false, page(items...)))
+		}
+	}
+	both(1,
 		issue(1, "2026-12-06T09:00:30Z", "", map[string]any{"author": "u-self"}),
-		issue(2, "2026-12-06T09:00:30Z", "", map[string]any{"author": "u-self"}))))
+		issue(2, "2026-12-06T09:00:30Z", "", map[string]any{"author": "u-self"}))
 	f.send(batch(wo.Source, 1, 1, false, page(issue(1, "2026-12-06T09:00:30Z", "", map[string]any{"author": "u-self"}))))
 	byID := func(bs []Body) map[string]Body {
 		m := map[string]Body{}
@@ -117,22 +124,22 @@ func TestIntakeAttribution(t *testing.T) {
 
 	// An agent's write is shown to the app too; a change by someone else, or later than the window, has none.
 	w.mark(log, agent)
-	f.send(batch(wt.Source, 1, 2, false, page(
-		issue(1, "2026-12-06T09:01:00Z", "", map[string]any{"author": "u-self"}))))
+	both(2,
+		issue(1, "2026-12-06T09:01:00Z", "", map[string]any{"author": "u-self"}))
 	evs := w.read(board, subBoard)
 	if last := evs[len(evs)-1]; last.Actor.Via == nil || *last.Actor.Via != (attribution.Via{Kind: "agent", App: "app_board"}) {
 		t.Fatalf("board via = %+v", last.Actor.Via)
 	}
-	f.send(batch(wt.Source, 1, 3, false, page(
+	both(3,
 		issue(1, "2026-12-06T09:01:10Z", "", map[string]any{"author": "u-else"}),
-		issue(3, "2026-12-06T09:01:10Z", "", nil))))
+		issue(3, "2026-12-06T09:01:10Z", "", nil))
 	evs = w.read(cli, subCLI)
 	for _, ev := range evs[len(evs)-2:] {
 		if ev.Actor != nil && (ev.Actor.Self || ev.Actor.Via != nil) {
 			t.Fatalf("someone else's change: %+v", ev.Actor)
 		}
 	}
-	f.send(batch(wt.Source, 1, 4, false, page(issue(1, "2026-12-06T09:30:00Z", "", map[string]any{"author": "u-self"}))))
+	both(4, issue(1, "2026-12-06T09:30:00Z", "", map[string]any{"author": "u-self"}))
 	evs = w.read(cli, subCLI)
 	if last := evs[len(evs)-1]; !last.Actor.Self || last.Actor.Via != nil {
 		t.Fatalf("outside the window: %+v", last.Actor)
@@ -223,16 +230,18 @@ func TestIntakeAttributionFollowsScreening(t *testing.T) {
 	subs := map[string]core.SubscriptionID{"cli": w.subscription(cli, "full"), "maskid": w.subscription(maskID, "full"),
 		"maskactor": w.subscription(maskActor, "full"), "thin": w.subscription(cli, "none")}
 	owners := map[string]core.Principal{"cli": cli, "maskid": maskID, "maskactor": maskActor, "thin": cli}
-	var src core.SourceID
+	srcs := map[core.SourceID]bool{} // the workspace's and each app's
 	for name, sub := range subs {
-		src = w.mustCreate(owners[name], sub, project42, "issue.updated").Source
+		srcs[w.mustCreate(owners[name], sub, project42, "issue.updated").Source] = true
 	}
 	w.sync()
 	w.mark(log, core.Principal{Workspace: w.wsp, ID: "agt_runner", Kind: ids.KindAgent,
 		Chain: core.Chain{IDs: []core.PrincipalID{core.PrincipalID(w.owner), "agt_runner"}}})
 
 	f := fed{world: w}
-	f.send(batch(src, 1, 1, false, page(issue(1, "2026-12-06T09:00:30Z", "", map[string]any{"author": "u-self"}))))
+	for src := range srcs {
+		f.send(batch(src, 1, 1, false, page(issue(1, "2026-12-06T09:00:30Z", "", map[string]any{"author": "u-self"}))))
+	}
 	got := map[string]Body{}
 	for name, sub := range subs {
 		evs := w.read(owners[name], sub)

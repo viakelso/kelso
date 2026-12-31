@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -346,7 +347,8 @@ func (c *Ctx) doRaw(req *kit.Request, up *uploadStep) (*kit.Response, error) {
 		return nil, &kit.Error{Class: kit.ErrTransient, Message: "reading the response failed"}
 	}
 	if int64(len(body)) > limit {
-		return nil, &kit.Error{Class: kit.ErrTransient, Status: hresp.StatusCode, Message: "response larger than the connector's limit"}
+		return nil, fmt.Errorf("%w: %w", &kit.Error{Class: kit.ErrTransient, Status: hresp.StatusCode,
+			Message: "response larger than the connector's limit"}, kit.ErrResponseTooLarge)
 	}
 	header := c.keepHeaders(hresp.Header)
 	if !c.NoLeakScan {

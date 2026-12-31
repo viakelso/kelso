@@ -1,6 +1,6 @@
 # ADR-0064: Read everything written in a place since a time with one operation per service
 
-- Status: proposed; not built
+- Status: proposed; only the shared shape is built
 - Date: 2026-12-30
 - Deciders: owner, maintainers
 - Related: [39 Long reads](../design/39-long-reads.md) (the design), [09 Connectors](../design/09-connectors.md),
@@ -19,8 +19,9 @@ list reviews for a repository.
 ## Decision
 
 1. **One new read operation per service,** with the same input and output for all. Existing operations and watches don't
-   change. The ability belongs to the core and is open to every service with a history. kelso keeps nothing it reads
-   beyond the call.
+   change, except that ordinary reads through a shared app without the permission reach back a limited time (item 11).
+   The ability belongs to the core and is open to every service with a history. kelso keeps nothing it reads beyond the
+   call.
 2. **The position is made of times and ids.** `next` goes on within a read. `resume`, on the last page, starts the next
    one. Where GitHub takes neither (reviews), it is the number of reviews looked at, with the id of the last one as a
    condition to check, and a sign when that fails.
@@ -33,14 +34,16 @@ list reviews for a repository.
    built before the first operation.
 7. **A long read covers the reads it contains,** so a rule against one of them holds for it. That this holds, with
    tests, is a condition of the first operation.
-8. **One approval for a whole read,** at the end of the work. Until then a long read is refused where reading asks.
+8. **One approval for a whole read** where reading asks, built before the first operation.
 9. **Possible and permitted are two answers, for each connection.** The first comes from the service and the credential,
    the second from whoever answers for the app. A client sees both before it starts, and a refusal says why.
 10. **Slack through an organisation's own internal app,** after an owner of the workspace has stated that it is one.
-    The statement holds for that verified app only and ends with it. **Through a shared app it is off** until the
-    service has authorized this use. Only the app's operator turns it on, for one app.
-11. **Without the permission of a shared app, ordinary reads go back 30 days at most** and raw requests for messages are
-    refused. The broker holds this on every way to the messages. The number is kelso's first value, not the service's.
+    The statement holds for that verified app only and ends with it; where the app of a credential can't be determined,
+    it holds for that credential alone. **Through a shared app it is off** until the service has authorized this use.
+    Only the app's operator turns it on, for one app.
+11. **Without the permission of a shared app, ordinary reads go back a limited time** and raw requests for messages are
+    refused. The broker holds this on every way to the messages. The first value is 30 days. It is kelso's, not the
+    service's, and whoever runs kelso can make it shorter or longer. The service's own limits hold apart from it.
 
 ## Consequences
 
@@ -51,7 +54,6 @@ list reviews for a repository.
 - Clients keep what they read last for each item by `id`. An equal version doesn't prove equal content.
 - Connections need a budget key that is known without a live stream, and one that isn't the connection for more services
   than Slack.
-- Where reading asks, there is no long read for some time.
 - Deletions, and edits where the service doesn't list them, stay invisible to a read. Only a live stream shows them.
 - The promises depend on how the services behave, partly undocumented. The conformance test runs against fakes, so a
   change at a service can break them unnoticed.

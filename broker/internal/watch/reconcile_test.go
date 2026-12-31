@@ -28,7 +28,7 @@ func TestHonestPollsReconcile(t *testing.T) {
 
 func honestPollsReconcile(t *testing.T, version uint) {
 	h := newHarness(t)
-	h.rl.SetGatewayReads(uint32(version)) //nolint:gosec // a small constant
+	h.rl.SetGatewayReads(uint32(version))
 	h.gw.mu.Lock()
 	h.gw.autoAck = true
 	h.gw.mu.Unlock()

@@ -285,13 +285,14 @@ func checkInjectDomains(a *app, connector string, major uint, config map[string]
 // gatewayFileProtocol is told every Welcome's file_protocol (tunnel.Config.FileProtocol). At the first one with 1, a
 // broker first set up with file support (config files_cap_pending) adds the join cap's file fields to its creation cap
 // (files: read, 25 MiB; 25 Decisions): only a gateway that speaks the file protocol can decode them. A cap that already
-// has file fields, set by the operator since, is kept as it is.
+// has file fields, set by the operator since, is kept as it is. A join with --allow-changes raises the cap here too, for
+// uploads and for what it couldn't write itself.
 func (a *app) gatewayFileProtocol(v uint32) {
 	if v < grant.FileProtocol {
 		return
 	}
 	a.mu.Lock()
-	pending := a.cfg.FilesCapPending
+	pending := a.cfg.FilesCapPending || a.cfg.AllowChangesCap != ""
 	a.mu.Unlock()
 	if pending {
 		go a.writeJoinFilesCap() // off the session's handshake; it reports a local settings change
@@ -301,24 +302,38 @@ func (a *app) gatewayFileProtocol(v uint32) {
 func (a *app) writeJoinFilesCap() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.cfg.FilesCapPending {
+	if !a.cfg.FilesCapPending && a.cfg.AllowChangesCap == "" {
 		return
 	}
 	// Read, change and write in one state transaction, so a settings change applied meanwhile isn't undone.
 	_, err := a.state.LocalEditSettings(context.Background(), func(st *brokerlocal.BrokerSettings) bool {
-		if brokerlocal.HasFileFields(st.CreationCap) {
-			return false // the operator set them already
+		now, derr := settingsDigest(*st)
+		changed := false
+		if a.cfg.FilesCapPending && !brokerlocal.HasFileFields(st.CreationCap) { // else the operator set them already
+			jc := ceiling.JoinCreationCap()
+			st.CreationCap.Files, st.CreationCap.MaxFileBytes = jc.Files, jc.MaxFileBytes
+			changed = true
 		}
-		jc := ceiling.JoinCreationCap()
-		st.CreationCap.Files, st.CreationCap.MaxFileBytes = jc.Files, jc.MaxFileBytes
-		return true
+		if a.cfg.AllowChangesCap == "" {
+			return changed
+		}
+		if derr != nil || now != a.cfg.AllowChangesCap {
+			a.log.Warn("the settings changed since join --allow-changes: new connections keep to them, and nothing more is allowed")
+			return changed
+		}
+		changed = allowChanges(st) || changed || !brokerlocal.FilesAllowUpload(st.CreationCap)
+		if !brokerlocal.HasFileFields(st.CreationCap) {
+			st.CreationCap.MaxFileBytes = ceiling.JoinCreationCap().MaxFileBytes // without one, each manifest's maximum counts
+		}
+		st.CreationCap.Files = brokerlocal.TierAllow
+		return changed
 	})
 	if err != nil {
 		a.log.Warn("files: writing the join cap's file fields", "err", err)
 		return
 	}
 	next := *a.cfg
-	next.FilesCapPending = false
+	next.FilesCapPending, next.AllowChangesCap = false, ""
 	if err := next.save(a.dir); err != nil {
 		a.log.Warn("files: saving the config", "err", err)
 		return

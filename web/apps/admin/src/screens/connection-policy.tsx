@@ -9,6 +9,8 @@ import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, C
 import { ApiError, type Schemas } from "@kelso/sdk-ts";
 import { useState } from "react";
 
+import { connPageText } from "../lib/connections-i18n";
+import type { Lang } from "../lib/connstate";
 import { describe } from "../lib/errors";
 import { text as permText, type Shortcut } from "../lib/permissions";
 import { presets } from "../lib/presets";
@@ -46,12 +48,14 @@ export function ConnectionPolicy({ id }: { id: string }) {
   const conn = useLoad(async () => (await api.getConnection(id)).data, [api, id]);
   const access = conn.data ? policyAccess(viewer, conn.data) : undefined;
   const label = conn.data?.label ?? id;
+  const [followed, setFollowed] = useState(0);
   return (
     <Page title={`Permissions for ${label}`} description="What agents may do with this connection.">
       <BackLink to="/team/connections">Connection access</BackLink>
       {conn.error ? <ErrorAlert error={conn.error} /> : null}
       {conn.loading && !conn.data ? <Loading what="the connection" /> : null}
-      {conn.data && access === "owner" ? <OwnerPolicy id={id} label={label} /> : null}
+      {conn.data && access === "owner" ? <KeptNotice c={conn.data} onFollowed={() => setFollowed((n) => n + 1)} /> : null}
+      {conn.data && access === "owner" ? <OwnerPolicy key={followed} id={id} label={label} /> : null}
       {conn.data && access === "metadata" ? <PersonalMetadata c={conn.data} manager={isManager(me)} /> : null}
       {conn.data && access === "shared" ? (
         <Alert>
@@ -59,6 +63,53 @@ export function ConnectionPolicy({ id }: { id: string }) {
         </Alert>
       ) : null}
     </Page>
+  );
+}
+
+/** KeptNotice tells the owner of a personal connection what somebody else's loosening of the workspace left with it: what it
+ * keeps, with the one button that lets it follow again, and what loosened for it too. The gateway adds to the step-up what
+ * following loosens; a notice alone goes without one. */
+export function KeptNotice({ c, lang = "en", onFollowed }: { c: Pick<Schemas["Connection"], "id" | "label">; lang?: Lang; onFollowed: () => void }) {
+  const { api } = useSession();
+  const stepUp = useStepUp();
+  const t = connPageText[lang].kept;
+  const entry = useLoad(() => api.getPersonalPolicy(c.id), [api, c.id]);
+  const k = entry.data?.data.kept;
+  const follow = useAction(async () => {
+    await api.followWorkspacePolicy(c.id, k?.kept.length ? stepUp({ title: t.stepUp(c.label), lines: [{ label: t.stepUpLabel, value: t.stepUpValue }] }) : undefined);
+    entry.reload();
+    onFollowed();
+  });
+  if (!k) return null;
+  const list = (l: string[]) => (
+    <ul className="list-disc pl-5">
+      {l.map((r) => (
+        <li key={r}>
+          <PlainText text={r} max={300} />
+        </li>
+      ))}
+    </ul>
+  );
+  return (
+    <Alert className="flex flex-col items-start gap-2" data-testid="keeps-settings">
+      <p className="font-medium">{k.kept.length ? t.title : t.loosenedTitle}</p>
+      {k.kept.length ? (
+        <>
+          <p>{t.body(when(k.since))}</p>
+          {list(k.kept)}
+        </>
+      ) : null}
+      {k.loosened.length ? (
+        <>
+          <p>{t.loosened}</p>
+          {list(k.loosened)}
+        </>
+      ) : null}
+      <Button variant="outline" onClick={() => void follow.run()} disabled={follow.busy}>
+        {k.kept.length ? t.follow : t.seen}
+      </Button>
+      <ErrorAlert error={follow.error} />
+    </Alert>
   );
 }
 
@@ -102,6 +153,11 @@ export function PersonalMetadata({ c, manager }: { c: Schemas["Connection"]; man
             </>
           ) : null}
         </dl>
+        {c.keeps_settings_since ? (
+          <p className="mt-3 text-sm text-muted-foreground" data-testid="keeps-settings">
+            {connPageText.en.kept.others}
+          </p>
+        ) : null}
       </CardContent>
     </Card>
   );

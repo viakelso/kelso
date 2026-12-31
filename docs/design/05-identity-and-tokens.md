@@ -849,9 +849,8 @@ but not reset them: whoever redeems the code acts for that person, also on their
 **Built:** one calculation of an access's rights for each request, for each check of a stream or a long poll of events and
 for an approval when it runs; watches, file links, approvals and streams know the access they came from; streams and long
 polls of events, file links and an approval that runs read [the policy's version](#the-policys-version) from the database
-each time; a file link needs its access. **Not built yet:** the check before each signed order, live rights for watches
-and sources, the check of an approved call's stored result, and the reset's number. A running call goes on under the rights
-with which it began.
+each time; a file link needs its access; the check before each signed order. **Not built yet:** live rights for watches
+and sources, the check of an approved call's stored result, and the reset's number.
 
 One function answers what an access may do **now**: it lives, its person is active, the roles, the consent, the limits
 of the whole chain, and the policy that is active. If the [policy's version](#the-policys-version) or these rights
@@ -876,14 +875,27 @@ workspace also against [what holds there](37-managed-workspaces.md).
 - raw requests, a service's MCP tools, mail, and every step of a file transfer.
 
 **One place asks:** the one from which every path gets its signer, and which managed workspaces use for their check.
-This widens it to the install's own workspace and to the access. The signer knows who asks but not the request. So the
-call judges, and names what its judgement rested on: the policy's version, the roles, the consent, the limits of the
-chain, and the taint and the confidentiality mark of the session. The signer compares that with what holds now.
+This widens it to the install's own workspace and to the access. The signer knows who asks but not the request. So it
+asks the call.
 
-**If something changed between the judgement and the signature, the call is judged once more,** with its approval, and
-against the person, the limits, the taint and the confidentiality mark of now. It stops only if that judgement refuses
-or asks. So an admin who changes an unrelated rule doesn't leave a write half done. If something changes again
-meanwhile, it is judged again, within the time that the call has anyway.
+**The call is judged once more before each order,** with its approval, by the policy in the database, and against the
+person, the roles, the consent, the limits of the chain and the connection of now: the caller must still see the connection,
+and it must be active. It stops only if that judgement refuses or asks. So an admin who changes an unrelated rule doesn't
+leave a write half done. It is always judged, not only if something changed: finding out whether something did needs the same
+reads.
+
+- **The taint is that with which the call was decided,** if it needed no approval. Its input was fixed before, so what
+  another call of the same session reads meanwhile can't have steered it, and must not leave a write half done.
+- **A session that is closed or has run out stops the call,** as it refuses a new one. One that a renewal continued doesn't.
+- **A read that an operation declares** is decided for itself right before its order, by the policy in the database and for
+  the caller of now, and the call it belongs to is judged as well. One that is bound to the write's own target still needs no
+  right to read.
+- **A listing of a service's tools isn't judged again.** It is one order right after its own decision. For it the access has
+  to live.
+- **The check may take 5 seconds.** An approved call has nobody waiting who could end it. Without an answer nothing is signed.
+
+**A read that comes before the judgement,** such as one with which an operation prepares its preview, and a file link that
+is being fetched have no call to ask. For them the access has to live.
 
 <a id="the-policys-version"></a>**The policy's version** is that of the policy that really decides: the workspace's
 document, the [owners' entries](14-team-mode.md#shared-and-personal-connections) for their personal connections, and
@@ -903,7 +915,7 @@ answer says that the rest wasn't sent, and why. A rule that now asks stops the c
 
 | Place | Bound |
 |---|---|
-| a new request, a further order of a running call | the next one. For a change of the policy at most 5 seconds more, if the message to another gateway was lost. That holds for all three parts of the [policy's version](#the-policys-version): the document, the owners' entries and the way of confirming |
+| a new request, a further order of a running call | the next order for a broker, with all three parts of the [policy's version](#the-policys-version): the document, the owners' entries and the way of confirming. An answer that needs no order, such as a list of what an agent may call, may follow a change of the policy up to 5 seconds late, if the message about it was lost |
 | an order that is already signed | can't be called back. It may start for 60 seconds, and the broker accepts a clock difference of 30 more. Waiting for its turn at the broker counts into that |
 | a request that already runs | it finishes, within 30 seconds by default and 2 minutes at most |
 | a waiting approval | when it runs, by the [policy's version](#the-policys-version) in the database and not in a cache |

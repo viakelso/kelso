@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -380,7 +381,8 @@ func TestLateWritesAreRefused(t *testing.T) {
 	must(t, s.ReopenWorkspace(ctx, wsp, 2))
 	must(t, asWorkspace(ctx, db.App, wsp, strings.ReplaceAll(user, "late", "early")))
 	must(t, idn.BeginRemoval(ctx, wsp, 3, 0, 0, "test"))
-	must(t, idn.NoteRemoval(ctx, wsp, 3, store.StepOutside))
+	must(t, idn.NoteRemoval(ctx, wsp, 3, store.RemovalNote{Step: store.StepFinal}))
+	must(t, idn.NoteRemoval(ctx, wsp, 3, store.RemovalNote{Step: store.StepOutside}))
 	must(t, idn.SealRemoval(ctx, wsp, 3))
 	sealed(t, s, wsp, 3)
 
@@ -540,7 +542,8 @@ func TestOneStatementOneWorkspace(t *testing.T) {
 		refused("locators moved between workspaces", err)
 	}
 	must(t, idn.BeginRemoval(ctx, b, 1, 0, 0, "test"))
-	must(t, idn.NoteRemoval(ctx, b, 1, store.StepOutside))
+	must(t, idn.NoteRemoval(ctx, b, 1, store.RemovalNote{Step: store.StepFinal}))
+	must(t, idn.NoteRemoval(ctx, b, 1, store.RemovalNote{Step: store.StepOutside}))
 	must(t, idn.SealRemoval(ctx, b, 1))
 	if _, err := idPool.Exec(ctx, insert+locator(a, "two")+`, `+locator(b, "three")); !store.IsDeleting(err) {
 		t.Errorf("an insert for an open and a sealed workspace: %v", err)
@@ -708,30 +711,93 @@ func TestRemovalStepsAreChecked(t *testing.T) {
 		"isn't sealed")
 
 	// The identity side.
-	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.StepCredentials), "isn't there yet")
+	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepCredentials}), "no deletion at this generation")
 	must(t, idn.BeginRemoval(ctx, a, 1, time.Hour, 0, "test"))
-	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.StepOutside), "isn't there yet")
+	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepOutside}), "isn't there yet")
+	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepFinal}), "isn't there yet")
 	refusedWith(t, idn.SealRemoval(ctx, a, 1), "can still be restored")
 	must(t, idn.BeginRemoval(ctx, a, 1, 0, 0, "test"))
 	refusedWith(t, idn.SealRemoval(ctx, a, 1), "haven't confirmed")
-	must(t, idn.NoteRemoval(ctx, a, 1, store.StepOutside))
+	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepOutside}), "isn't there yet")
+	must(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepFinal}))
+	refusedWith(t, idn.UndoRemoval(ctx, a, 2), "can't be restored")
+	must(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepOutside}))
 	refusedWith(t, idn.UndoRemoval(ctx, a, 2), "can't be restored")
 	outbox := pgx.Identifier{db.IdentitySchema, "audit_outbox"}.Sanitize()
 	exec(t, db.Admin, `INSERT INTO `+outbox+` (workspace_id, entry) VALUES ($1, '{}')`, string(a))
 	refusedWith(t, idn.SealRemoval(ctx, a, 1), "entries for its audit log wait")
 	exec(t, db.Admin, `DELETE FROM `+outbox)
-	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.StepKeys), "isn't there yet")
+	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepKeys}), "isn't there yet")
 	must(t, idn.SealRemoval(ctx, a, 1))
-	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.StepRows), "isn't there yet")
-	must(t, idn.NoteRemoval(ctx, a, 1, store.StepKeys))
-	must(t, idn.NoteRemoval(ctx, a, 1, store.StepRows))
-	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.StepLog), "isn't there yet")
+	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepRows}), "isn't there yet")
+	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepKeys}), "isn't there yet")
+	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepLogKept}), "isn't there yet")
+	must(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepLogKept, Checkpoint: new(string), Keys: json.RawMessage(`[]`)}))
+	must(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepKeys}))
+	refusedWith(t, idn.RemoveWorkspace(ctx, a, 2, nil), "isn't sealed at this generation")
+	must(t, idn.RemoveWorkspace(ctx, a, 1, nil))
+	must(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepRows}))
+	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepLog}), "isn't there yet")
 	refusedWith(t, idn.UndoRemoval(ctx, a, 2), "sealed")
 	exec(t, db.Admin, `UPDATE `+pgx.Identifier{db.IdentitySchema, "instance"}.Sanitize()+` SET operator_workspace = $1`, string(b))
 	exec(t, db.Admin, `INSERT INTO `+pgx.Identifier{db.IdentitySchema, "instance"}.Sanitize()+` (rp_id, origin, operator_workspace) SELECT 'localhost', 'http://localhost', $1
 		WHERE NOT EXISTS (SELECT 1 FROM `+pgx.Identifier{db.IdentitySchema, "instance"}.Sanitize()+`)`, string(b))
 	refusedWith(t, idn.BeginRemoval(ctx, b, 1, 0, 0, "test"), "the install's own")
 	refusedWith(t, s.CloseWorkspace(ctx, b, 2, 0, 0), "workspace of the install")
+}
+
+// A restore that meets the step after which there is none waits for it and then loses. Were it to win as well, a workspace would
+// be back whose things at brokers and browser hosts are being removed.
+func TestRestoreAgainstTheFinalStep(t *testing.T) {
+	ctx := context.Background()
+	db, s := open(t, 4)
+	idn := openIdentity(t, db)
+	wsp := bootstrap(t, s, "a")
+	must(t, idn.BeginRemoval(ctx, wsp, 1, 0, 0, "test"))
+
+	in := pgx.Identifier{db.IdentitySchema}.Sanitize()
+	tx, err := db.Admin.Begin(ctx)
+	must(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, `SELECT `+in+`.kelso_removal_note($1, 1, 'final', '{}')`, string(wsp))
+	must(t, err)
+	undone := make(chan error, 1)
+	go func() { undone <- idn.UndoRemoval(ctx, wsp, 2) }()
+	for n := 0; n == 0; time.Sleep(5 * time.Millisecond) {
+		must(t, db.Admin.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
+			AND query LIKE 'SELECT kelso_removal_undo%'`).Scan(&n))
+	}
+	must(t, tx.Commit(ctx))
+	refusedWith(t, <-undone, "can't be restored")
+
+	var state string
+	must(t, db.Admin.QueryRow(ctx, `SELECT state FROM `+in+`.workspace_removals WHERE workspace_id = $1`, string(wsp)).Scan(&state))
+	if state != "closed" {
+		t.Errorf("the deletion is %s after its final step", state)
+	}
+}
+
+// What somebody chose for the workspace goes with its rows, although its own row stays with the log: also a setting that a
+// later migration adds.
+func TestClearedWorkspaceKeepsNoSetting(t *testing.T) {
+	ctx := context.Background()
+	db, s := open(t, 4)
+	a, b := bootstrap(t, s, "a"), bootstrap(t, s, "b")
+	settle(t, db, a)
+	exec(t, db.Admin, `ALTER TABLE workspaces ADD COLUMN later text NOT NULL DEFAULT 'none'`)
+	plain(t, db, `UPDATE workspaces SET later = 'chosen', invite_ttl_s = 77, shared_person_accounts = true, browser_unclear_start = 'wait',
+		settings = '{"chosen": 1}'`)
+	refusedWith(t, s.ClearWorkspace(ctx, a, 1), "isn't sealed")
+	sealed(t, s, a, 1)
+	must(t, s.ClearWorkspace(ctx, a, 1))
+	for wsp, want := range map[ids.WorkspaceID]string{a: "deleted none - false free {}", b: "b chosen 77 true wait {\"chosen\": 1}"} {
+		var got string
+		must(t, db.Admin.QueryRow(ctx, `SELECT concat_ws(' ', CASE name WHEN 'deleted' THEN name ELSE 'b' END, later, coalesce(invite_ttl_s::text, '-'),
+			shared_person_accounts::text, browser_unclear_start, settings::text) FROM workspaces WHERE workspace_id = $1`, string(wsp)).Scan(&got))
+		if got != want {
+			t.Errorf("%s has %q, want %q", wsp, got, want)
+		}
+	}
 }
 
 // The log's time is at least seven days after the deletion began, also without a grace period: whoever stole a key can't

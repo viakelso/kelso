@@ -3433,9 +3433,10 @@ func (e PolicyLintCode) Valid() bool {
 
 // Defines values for PolicyRuleDraftKind.
 const (
-	PolicyRuleDraftKindAllowOp   PolicyRuleDraftKind = "allow_op"
-	PolicyRuleDraftKindAskWrites PolicyRuleDraftKind = "ask_writes"
-	PolicyRuleDraftKindReadOnly  PolicyRuleDraftKind = "read_only"
+	PolicyRuleDraftKindAllowOp     PolicyRuleDraftKind = "allow_op"
+	PolicyRuleDraftKindAskWrites   PolicyRuleDraftKind = "ask_writes"
+	PolicyRuleDraftKindReadOnly    PolicyRuleDraftKind = "read_only"
+	PolicyRuleDraftKindTrustShared PolicyRuleDraftKind = "trust_shared"
 )
 
 // Valid indicates whether the value is a known member of the PolicyRuleDraftKind enum.
@@ -3446,6 +3447,8 @@ func (e PolicyRuleDraftKind) Valid() bool {
 	case PolicyRuleDraftKindAskWrites:
 		return true
 	case PolicyRuleDraftKindReadOnly:
+		return true
+	case PolicyRuleDraftKindTrustShared:
 		return true
 	default:
 		return false
@@ -5945,7 +5948,10 @@ type Connection struct {
 	// HealthCode The refusal or problem code of the last check when it failed; absent when health is ok or unknown.
 	HealthCode *string `json:"health_code,omitempty"`
 	Id         string  `json:"id"`
-	Label      string  `json:"label"`
+
+	// KeepsSettingsSince Personal connections, on GET and list: since when the connection keeps the settings it had, because somebody else loosened the workspace. Absent while it follows the workspace. Its owner lets it follow again (followWorkspacePolicy).
+	KeepsSettingsSince *Time  `json:"keeps_settings_since,omitempty"`
+	Label              string `json:"label"`
 
 	// LocalCeilingCommand What the broker host runs to change (widen) the stored ceiling. Widening is local only.
 	LocalCeilingCommand *string `json:"local_ceiling_command,omitempty"`
@@ -7192,6 +7198,16 @@ type JoinToken struct {
 	TrustBundleHash Hash `json:"trust_bundle_hash"`
 }
 
+// KeptSettings What a loosening of the workspace by somebody else left here, until the owner follows the workspace again (followWorkspacePolicy). Absent when there was none.
+type KeptSettings struct {
+	// Kept The permission settings the connection keeps, each a rule of the entry whose id begins with kept-.
+	Kept []string `json:"kept"`
+
+	// Loosened What else loosened, for this connection as for every other; the owner may set rules of their own.
+	Loosened []string `json:"loosened"`
+	Since    Time     `json:"since"`
+}
+
 // LatencyClass api/schemas/latency-classes.json.
 type LatencyClass string
 
@@ -7985,6 +8001,9 @@ type PermissionSettingsHighRiskTouch string
 type PermissionsPreview struct {
 	Categories []PermissionCategory `json:"categories"`
 
+	// KeepsSettings The labels of other members' personal connections that keep the permission settings they have when the draft is saved, until their owner follows the workspace again (followWorkspacePolicy).
+	KeepsSettings *[]string `json:"keeps_settings,omitempty"`
+
 	// SendAsYou The workspace's "Send as you" with its name and description in the locale.
 	SendAsYou PermissionCategory         `json:"send_as_you"`
 	Services  []PermissionServicePreview `json:"services"`
@@ -8008,6 +8027,9 @@ type PermissionsPreview struct {
 type PermissionsView struct {
 	// Changed PUT only: whether a new version was activated.
 	Changed *bool `json:"changed,omitempty"`
+
+	// KeepsSettings The labels of other members' personal connections that keep the permission settings they had before the change a PUT made, until their owner follows the workspace again (followWorkspacePolicy).
+	KeepsSettings *[]string `json:"keeps_settings,omitempty"`
 
 	// Rules The policy's own rules; they combine with the settings, the most restrictive outcome winning.
 	Rules []PermissionRule `json:"rules"`
@@ -8037,11 +8059,23 @@ type PermissionsView struct {
 type PersonalPolicy struct {
 	Etag *string `json:"etag,omitempty"`
 
+	// Kept What a loosening of the workspace by somebody else left here, until the owner follows the workspace again (followWorkspacePolicy). Absent when there was none.
+	Kept *KeptSettings `json:"kept,omitempty"`
+
 	// Rules The owner's entries, in the permission settings' shape, for this connection only.
 	Rules *[]JSONObject `json:"rules,omitempty"`
 
 	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
+}
+
+// PersonalRefusal On GET: the version can't be activated by the caller. For other members' personal connections it loosens what only their owners may: more trusted authors, reads that no longer taint, request patterns or pinned tools.
+type PersonalRefusal struct {
+	// Reasons The connections by label and what it would loosen for them.
+	Reasons []string `json:"reasons"`
+
+	// TrustShared It can be once what it newly trusts holds for the shared connections only: draftPolicyRule with kind trust_shared writes that.
+	TrustShared bool `json:"trust_shared"`
 }
 
 // PolicyCheck defines model for PolicyCheck.
@@ -8115,7 +8149,7 @@ type PolicyDraft struct {
 	LintOmitted *int   `json:"lint_omitted,omitempty"`
 	Path        string `json:"path"`
 
-	// Rule The new rule's id.
+	// Rule The new rule's id; for trust_shared the section it wrote, empty when there was nothing to move.
 	Rule   string `json:"rule"`
 	Source string `json:"source"`
 }
@@ -8170,10 +8204,10 @@ type PolicyRuleDraft struct {
 	// App Only the calls made through this app: its id (app_...), never its name.
 	App *string `json:"app,omitempty"`
 
-	// Connection The connection's label (its entry in the policy).
-	Connection string `json:"connection"`
+	// Connection The connection's label (its entry in the policy); every kind but trust_shared needs it.
+	Connection *string `json:"connection,omitempty"`
 
-	// Kind allow_op: allow one exact op; read_only: refuse writes; ask_writes: ask before writes.
+	// Kind allow_op: allow one exact op; read_only: refuse writes; ask_writes: ask before writes; trust_shared: what the draft trusts for whole services beyond the active version holds for their shared connections only (trust.connectors.<service>.shared).
 	Kind PolicyRuleDraftKind `json:"kind"`
 
 	// Op allow_op: the exact op id.
@@ -8183,7 +8217,7 @@ type PolicyRuleDraft struct {
 	Source *string `json:"source,omitempty"`
 }
 
-// PolicyRuleDraftKind allow_op: allow one exact op; read_only: refuse writes; ask_writes: ask before writes.
+// PolicyRuleDraftKind allow_op: allow one exact op; read_only: refuse writes; ask_writes: ask before writes; trust_shared: what the draft trusts for whole services beyond the active version holds for their shared connections only (trust.connectors.<service>.shared).
 type PolicyRuleDraftKind string
 
 // PolicyTestResult defines model for PolicyTestResult.
@@ -8214,13 +8248,19 @@ type PolicyVersion struct {
 	// Hash SHA-256, base64url without padding (43 characters).
 	Hash Hash `json:"hash"`
 
+	// KeepsSettings The labels of other members' personal connections that keep the permission settings they have when this version is activated, until their owner follows the workspace again (followWorkspacePolicy).
+	KeepsSettings *[]string `json:"keeps_settings,omitempty"`
+
 	// Lint Lint findings: rules that save but may not do what their author meant. Given by create, get and the active version, not in lists.
 	Lint *[]PolicyLint `json:"lint,omitempty"`
 
 	// LintOmitted Findings past the first 100, which are counted and not listed.
-	LintOmitted *int    `json:"lint_omitted,omitempty"`
-	Source      *string `json:"source,omitempty"`
-	Version     int     `json:"version"`
+	LintOmitted *int `json:"lint_omitted,omitempty"`
+
+	// PersonalRefusal On GET: the version can't be activated by the caller. For other members' personal connections it loosens what only their owners may: more trusted authors, reads that no longer taint, request patterns or pinned tools.
+	PersonalRefusal *PersonalRefusal `json:"personal_refusal,omitempty"`
+	Source          *string          `json:"source,omitempty"`
+	Version         int              `json:"version"`
 
 	// Warnings Save-time checks this stored version fails, e.g. a matchesTarget value that is no longer in the connector's canonical form after an upgrade. Such rules may not work as written; the version can't be activated, and the active one keeps deciding until a fixed version is saved.
 	Warnings *[]string `json:"warnings,omitempty"`
@@ -8228,7 +8268,7 @@ type PolicyVersion struct {
 	// Widening Whether activating it in place of the active version widens the policy and so needs step-up. Always false for the active version itself.
 	Widening bool `json:"widening"`
 
-	// WideningReasons Why activating it widens the active version (widening is true): rule ids, connection labels and sections, never values. The check is a conservative diff, so an added ask rule counts as widening.
+	// WideningReasons Why activating it widens the active version (widening is true): rule ids, connection labels and sections, never values. The check is a conservative diff, so an added ask rule counts as widening. Of the personal connections, only the caller's own are among them (keeps_settings has the others).
 	WideningReasons *[]string `json:"widening_reasons,omitempty"`
 }
 
@@ -9122,7 +9162,7 @@ type Watch struct {
 	// PausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
 	PausedReason *WatchPausedReason `json:"paused_reason,omitempty"`
 
-	// SourceReason The broker's code for a degraded or failing source (retry_after, unauthorized, …); never content.
+	// SourceReason The broker's code for a degraded or failing source (retry_after, unauthorized, …), or `broker_outdated` for a pending one that waits for its broker's update; never content.
 	SourceReason *string            `json:"source_reason,omitempty"`
 	SourceStatus *WatchSourceStatus `json:"source_status,omitempty"`
 	Status       WatchStatus        `json:"status"`
@@ -10127,6 +10167,12 @@ type PutPersonalPolicyParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 	IfMatch     *IfMatch      `json:"If-Match,omitempty"`
+}
+
+// FollowWorkspacePolicyParams defines parameters for FollowWorkspacePolicy.
+type FollowWorkspacePolicyParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
 // RequestContentReleaseJSONBody defines body for RequestContentRelease for application/json ContentType.

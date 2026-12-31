@@ -79,6 +79,10 @@ This will be the first public release. **There is no upgrade path from an instal
   stream again with `Last-Event-ID`; it misses no event. The Go and TypeScript SDKs and `kelso events tail` do that by
   themselves. A waiting long-poll ends the same way, with 401, and so does a wait for an approval
   (`GET /v1/approvals/{approval}/wait`).
+- A running call is checked again before each request it sends to the service: whether its access still lives and its work
+  session is still open, what it may do, whether it may still use the connection, and what the policy says now. If that no
+  longer allows the call, or would ask for an approval, nothing more is sent. A write that had already sent something ends
+  as `unknown_outcome`, and says that the rest was not sent and why. A change that takes nothing from the call doesn't stop it.
 - An MCP `subscriptions/listen` stream ends when its access token expires or its access ends, and after 10 minutes at
   most. A client that doesn't open a new one shows its old tool list until it asks again. `kelso mcp` opens the new one
   for its client, except where it serves several profiles, which has no such stream yet.
@@ -125,9 +129,14 @@ This will be the first public release. **There is no upgrade path from an instal
   setting or an allow rule with its exact id, keeps that against the mere category of an operation it covers, as with
   Slack's direct messages: allowed by name, they don't ask because new messages do. On a personal connection that an
   admin limits in the permission settings, the owner's own rule doesn't do that. The permission shortcuts decide as
-  before. With settings of your own where reading asks and writing is allowed, a write that looks up what a read shows,
-  such as `linear.issue.state.update`, now asks too. `decided_as` in a decision, an approval, an explanation and the
-  audit log names the operation whose rule decided ([Covered ops](docs/design/07-policy-model.md#covered-ops)).
+  before. `decided_as` in a decision, an approval, an explanation and the audit log names the operation whose rule
+  decided ([Covered ops](docs/design/07-policy-model.md#covered-ops)).
+- A change to an item follows the rules for the change, not those for reading the item. This is new for issues in
+  Linear, messages, drafts and events in Google, messages and drafts in other mail, and merging a pull request in
+  GitHub: with settings of your own where reading asks and writing is allowed, such a change doesn't ask. A rule that
+  forbids reading the item still refuses a change that has to read it first, but to forbid a change, forbid the change
+  itself. Forwarding a message, sending a draft and setting the attendees of an event pass the text on, so they still
+  follow the rules for reading it.
 - More operations say what they cover, in every connector. A rule or a single action's setting on the plain operation now
   also applies to them:
   - in Google, mail, Mattermost and Telegram, those that send cover the plain way of sending or posting, and
@@ -184,7 +193,18 @@ This will be the first public release. **There is no upgrade path from an instal
   the workspace's own OpenID Connect provider.
 - The two-person rule, under which a change that gives more power waits for a second owner or admin, holds only where
   somebody turned it on. It used to start with the second owner or admin; now the Team page asks. A workspace where it
-  held before keeps it.
+  held before keeps it: after the update, a workspace that already has two owners or admins shows the rule as turned on,
+  though nobody chose it, and the audit log has no entry about that.
+- Loosening the permission settings is no longer refused because of somebody's personal connection. The connections of
+  others keep the settings they had, by name in the answer (`keeps_settings`), and tightening holds for them as before.
+  Their owner can let them follow the workspace again on the connection's page or with `kelso connections policy follow`.
+  For your own personal connections one touch is enough, also over a change set or a setup mode that lists them.
+- What else a policy version loosens for the whole workspace (rules with conditions, content rules, files, the mode) now
+  loosens for the personal connections of others too, and their owners get a notice that names it. Trusting more authors,
+  switching off taint, and request patterns or pinned tools on somebody else's personal connection stay refused.
+- `trust.connectors.<service>.shared` trusts authors on the shared connections of a service only. When a version is refused
+  for trusting them on somebody's personal connection too, the page and `kelso policy apply --trust-shared` take that form
+  in one step.
 - Registered apps that act for a person after consent. A person can let an app use the connections they add later, add
   a connection from a link in the app, and let the app sign approvals for them.
 - An app starts no work session of its own, and its token stays in the session of its sign-in. An agent it starts gets a
@@ -192,6 +212,13 @@ This will be the first public release. **There is no upgrade path from an instal
 - A client that has proven who it is gets `user_disabled` for a disabled user's token, not the answer of a revoked one:
   at the token endpoint beside the standard `unauthorized_client`, and on requests as a 403. The token works again once
   the user is enabled.
+- Each app's watches poll by themselves: an app no longer shares a poll with another app or with the person's own programs,
+  so several apps that watch the same thing take more of the connection's poll budget. After the update a connection can be
+  over its limits: its watches go on, but a new one may be refused. **Update the brokers first.** An app that shared a poll
+  starts afresh, and gets no events before its broker is updated. The watch says so: `source_reason` is `broker_outdated`.
+- A broker that has stored such a watch of an app doesn't start any more with an older release. Going back needs the newer
+  release again ([16](docs/design/16-operations.md)).
+- Entries of calls in the audit log say for whom the call was: `consumer`.
 - A watch lives as long as its subscription: deleting a subscription, revoking or disabling an app and removing a user
   delete the watches too, so none stays behind and counts against the limits.
 - An app stays connected as long as it renews at least every 30 days, also if it renews only a token it exchanged for
@@ -237,6 +264,12 @@ This will be the first public release. **There is no upgrade path from an instal
   for it any more; a broker on another host is still approved in the admin page with the code its join printed.
 - File links are bound to the access that made them. That holds for all links ten minutes after the last older gateway
   stopped.
+- The installer asks whether connections added in the browser may also change things. Yes lets new connections write,
+  upload files, send requests kelso doesn't recognise and use the services' own tools, within your permission settings.
+  No, no answer and an unattended install keep them read-only, as before. `kelso-broker join --allow-changes` is the same
+  choice for a broker on another host. Connections that exist stay as they are.
+- A connection added in the admin, except a read-only one, now asks its broker for raw requests and the service's own
+  tools too. It gets them only where the broker's host has allowed that for new connections.
 - Install with Docker Compose or as binaries with systemd; limits, retention, request and response sizes are settings.
 - A Postgres on another host must present a verified certificate (`sslmode=verify-full`), unless
   `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS=true` says the network is private.

@@ -136,6 +136,8 @@ type Principal struct {
 	Constraints Constraints   `json:"constraints"`
 	// WebSession is set when the caller is a user with a web session (cookie), not a token.
 	WebSession string `json:"-"`
+	// ActsFor is whose work kelso itself goes on with, as Consumer names it: set only on the keeper's principal.
+	ActsFor string `json:"-"`
 	// AuthTime is the time of the last passkey assertion (web sessions, top tokens).
 	AuthTime time.Time `json:"-"`
 	// TokenExpiresAt is when the access token the principal was verified from expires; zero for a web session. A response
@@ -165,6 +167,8 @@ func (p Principal) Root() PrincipalID { return p.Chain.Root() }
 // every token derived from it shares. A client id doesn't count: anybody can name one.
 func (p Principal) Consumer() string {
 	switch {
+	case p.ActsFor != "":
+		return p.ActsFor
 	case p.App != "":
 		return p.App
 	case p.WebSession != "":
@@ -351,6 +355,12 @@ type OpRef struct {
 	// them reaches it. Empty when one op (or none) classified the request.
 	Candidates []string `json:"candidates,omitempty"`
 }
+
+// Keys beside the op ids (which have a dot) in a connection's op categories (catalog.OpCategories, policy.OpIndex).
+const (
+	OpsExplicit = "explicit"    // lists the explicit ops, which no category's allow reaches
+	OpsAsPerson = "send_as_you" // there when the connection speaks as a person (ConnectionRef.AsPerson)
+)
 
 // Known reports whether an op, a pattern or a pinned document classified the request (31: op.known).
 func (o OpRef) Known() bool { return o.ClassifiedBy != manifest.ByDefault }

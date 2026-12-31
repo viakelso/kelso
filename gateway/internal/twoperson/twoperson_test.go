@@ -1094,7 +1094,7 @@ func TestOwnerPinsOwnPersonalConnection(t *testing.T) {
 
 // The run of a held activation widens only the personal connections its owner confirmed when it was held (the
 // approval binds them): a personal connection of the owner's that the version reaches only since then (created
-// while the active version stayed the same) is refused, though the requester is its owner.
+// while the active version stayed the same) keeps its settings, though the requester is its owner.
 func TestHeldOwnerWideningCoversOnlyWhatWasConfirmed(t *testing.T) {
 	e := newEnv(t)
 	fx := team.New(t, e.db)
@@ -1127,7 +1127,35 @@ func TestHeldOwnerWideningCoversOnlyWhatWasConfirmed(t *testing.T) {
 	if _, err := e.approve(b, bKey, h.ID); err != nil {
 		t.Fatal(err)
 	}
-	// The caller goes away as the refused transaction ends: neither that nor the rollback keeps the refusal out of the log.
+	if err := e.execute(h.ID); err != nil {
+		t.Fatal(err)
+	}
+	keeps := func(con string) any {
+		return fx.Scalar(`SELECT count(*) FROM connection_policies WHERE workspace_id = $1 AND connection_id = $2 AND notice IS NOT NULL`, string(e.wsp), con)
+	}
+	if e.active() == narrow || keeps(mine) != int64(0) || keeps(later) != int64(1) {
+		t.Fatalf("active %d; notices of mine %v, of the later one %v", e.active(), keeps(mine), keeps(later))
+	}
+}
+
+// An approved activation that is refused as it runs changes nothing, and its refusal stays in the log although the
+// transaction rolled back and the caller is gone.
+func TestRefusedRunIsLogged(t *testing.T) {
+	e := newEnv(t)
+	fx := team.New(t, e.db)
+	narrow := e.version(srcNarrow)
+	if _, err := e.activate(e.a, narrow); err != nil {
+		t.Fatal(err)
+	}
+	b, bKey := e.admin("ben")
+	_, err := e.activate(e.a, e.version(strings.Replace(srcNarrow, "github-org: { shortcut: approve-writes }",
+		"github-org: { shortcut: approve-writes, top_direct: [github.repo.delete] }", 1)))
+	h := e.held(err, core.OpPolicyActivate)
+	if _, err := e.approve(b, bKey, h.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The workspace confirms upstream since then, where nothing adds top_direct.
+	fx.Exec(`UPDATE workspaces SET settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{confirmations}', '{"method": "upstream"}') WHERE workspace_id = $1`, string(e.wsp))
 	was := e.ctx
 	ctx, leave := context.WithCancel(was)
 	defer leave()
@@ -1137,8 +1165,8 @@ func TestHeldOwnerWideningCoversOnlyWhatWasConfirmed(t *testing.T) {
 	if ctx.Err() == nil {
 		t.Fatal("the activation was not refused in its transaction")
 	}
-	if kelso.CodeOf(err) != problem.PersonalConnection || !strings.Contains(err.Error(), "my-mail") {
-		t.Fatalf("the run widens %s, which the owner didn't confirm: %v", later, err)
+	if kelso.CodeOf(err) != problem.ConfirmationMethodMismatch {
+		t.Fatalf("the run adds top_direct in the upstream method: %v", err)
 	}
 	if e.active() != narrow {
 		t.Fatalf("active %d", e.active())

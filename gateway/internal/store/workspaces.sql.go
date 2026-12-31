@@ -301,6 +301,33 @@ func (q *Queries) InsertWorkspaceManager(ctx context.Context, workspaceID string
 	return err
 }
 
+const listInviteAndEnrolCodeIDs = `-- name: ListInviteAndEnrolCodeIDs :many
+SELECT i.id FROM invites i WHERE i.workspace_id = $1
+UNION ALL
+SELECT e.id FROM enrol_codes e WHERE e.workspace_id = $1
+`
+
+// By them the identity side finds the workspace's passkey ceremonies when it is deleted.
+func (q *Queries) ListInviteAndEnrolCodeIDs(ctx context.Context, workspaceID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listInviteAndEnrolCodeIDs, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRoles = `-- name: ListRoles :many
 SELECT workspace_id, id, name, builtin, permissions, created_at FROM roles WHERE workspace_id = $1 ORDER BY name
 `

@@ -40,6 +40,7 @@ one day while the log keeps verifying ([why, and what lies where](#deleting-cont
   "tenant": "wsp_7x…",
   "chain": { "root": "usr_2k9…", "leaf": "agt_5q2…", "hash": "…" },
   "client_id": "https://client.example/metadata.json",
+  "consumer": "programs",
   "session": "ws_9q…",
   "call": "call_4d…",
   "connection": "con_…", "connector": "github",
@@ -63,6 +64,9 @@ one day while the log keeps verifying ([why, and what lies where](#deleting-cont
 }
 ```
 
+- **`consumer`** says for whom the call was, as its grants do: `kelso`, `programs` or an app's id
+  ([40](40-oauth-app-use.md#the-consumer)). It is absent when the gateway doesn't know. A renewal by kelso itself names
+  whose item it renews.
 - **Summaries** are rendered from summary-safe fields only, and after masking. A `sensitive` field never reaches an
   entry: it is replaced by `‹redacted:len›` before hashing. The log is never more revealing than the response.
 - **Read calls** log identifiers, the GraphQL operation name and roots, and the **shape** of query text. Query text

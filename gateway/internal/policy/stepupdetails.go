@@ -30,6 +30,51 @@ func looseningLines(reasons []string) []string {
 	return out
 }
 
+// activationLines is what the step-up screen lists for activating next in place of prev: why it loosens the workspace,
+// and the personal connections of the person behind ctx's request that it loosens; then which ones of others keep their
+// settings, and what loosens for others too. Nothing when it loosens nothing.
+func (s *Store) activationLines(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, prev, next *Document, ix OpIndex) ([]string, error) {
+	e, err := s.personalEffect(ctx, q, wsp, prev, next, ix)
+	if err != nil {
+		return nil, err
+	}
+	if len(e.refused) > 0 {
+		return nil, kelso.New(problem.PersonalConnection, refusedDetail(e.refused, newTrust(prev, next)))
+	}
+	out := looseningLines(e.reasonsFor(wideningReasons(prev, next, ix)))
+	if len(out) > 0 {
+		for _, l := range e.keeps {
+			out = append(out, "personal connection "+l+" of another member keeps its permission settings until they follow the workspace again")
+		}
+		for _, l := range e.loosened {
+			out = append(out, "it holds for another member's connection too: "+l)
+		}
+	}
+	return out, nil
+}
+
+// linesFor is activationLines in a transaction of its own.
+func (s *Store) linesFor(ctx context.Context, wsp core.WorkspaceID, prev, next *Document, ix OpIndex) (lines []string, err error) {
+	err = s.tx(ctx, wsp, func(q *store.Queries) error {
+		lines, err = s.activationLines(ctx, q, wsp, prev, next, ix)
+		return err
+	})
+	return lines, err
+}
+
+// setReasons is what next in place of prev would loosen, for a change set's diff: who confirms the set isn't known
+// yet, so it lists every personal connection next widens, whoever owns it.
+func (s *Store) setReasons(ctx context.Context, wsp core.WorkspaceID, prev, next *Document, ix OpIndex) ([]string, error) {
+	var e personalEffect
+	if err := s.tx(ctx, wsp, func(q *store.Queries) (err error) {
+		e, err = s.personalEffect(ctx, q, wsp, prev, next, ix)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	return withPersonalReasons(wideningReasons(prev, next, ix), e.lines), nil
+}
+
 // activeFor reads the active version's document, which must be the one ifMatch names (conflict otherwise; an empty
 // ifMatch takes the active one).
 func (s *Store) activeFor(ctx context.Context, wsp core.WorkspaceID, ifMatch string) (*Document, error) {
@@ -73,7 +118,7 @@ func (s *Store) PermissionsStepUpDetails(ctx context.Context, wsp core.Workspace
 	if err != nil {
 		return nil, err
 	}
-	return looseningLines(wideningReasons(prev, next, ix)), nil
+	return s.linesFor(ctx, wsp, prev, next, ix)
 }
 
 // ActivationStepUpDetails lists what activating version over the active version ifMatch names would loosen, as
@@ -103,7 +148,7 @@ func (s *Store) ActivationStepUpDetails(ctx context.Context, wsp core.WorkspaceI
 	if err != nil {
 		return nil, err
 	}
-	return looseningLines(wideningReasons(prev, next.Document(), ix)), nil
+	return s.linesFor(ctx, wsp, prev, next.Document(), ix)
 }
 
 // DraftWidening says what storing and activating source in place of the active version would loosen, for a change
@@ -122,7 +167,7 @@ func (s *Store) DraftWidening(ctx context.Context, wsp core.WorkspaceID, source 
 	if err != nil {
 		return nil, err
 	}
-	return wideningReasons(prev, doc, ix), nil
+	return s.setReasons(ctx, wsp, prev, doc, ix)
 }
 
 // ActivationWidening is what activating version over the active one would loosen, as Activate judges it.
@@ -146,5 +191,5 @@ func (s *Store) ActivationWidening(ctx context.Context, wsp core.WorkspaceID, ve
 	}); err != nil {
 		return nil, err
 	}
-	return wideningReasons(prev, next.Document(), ix), nil
+	return s.setReasons(ctx, wsp, prev, next.Document(), ix)
 }

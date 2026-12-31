@@ -58,6 +58,24 @@ func init() {
 		}},
 		run: runConnectionPolicySet,
 	})
+	register(&command{
+		name: "connections policy follow",
+		summary: "Let your personal connection follow the workspace again, after it kept its settings because somebody " +
+			"else loosened the workspace, and remove the notice (needs your step-up when it loosens something)",
+		examples: []string{"kelso connections policy follow my-gmail", "kelso connections policy follow my-gmail --no-browser"},
+		spec:     argv.Spec{Args: []argv.Arg{{Name: "connection", Required: true}}, Flags: []argv.Flag{noBrowser}},
+		run:      runConnectionPolicyFollow,
+	})
+}
+
+// keepsNote names the personal connections of other members that keep their settings when the workspace is loosened,
+// and says what happens to them; nothing without any.
+func keepsNote(inv *invocation, labels *[]string) {
+	if labels == nil || len(*labels) == 0 {
+		return
+	}
+	inv.note("Not for these personal connections of other members, which keep the settings they have until their owner "+
+		"follows the workspace again: %s", output.Clean(strings.Join(*labels, ", ")))
 }
 
 func runConnectionMembers(ctx context.Context, inv *invocation) error {
@@ -117,7 +135,61 @@ func runConnectionPolicyGet(ctx context.Context, inv *invocation) error {
 	if err := check(r, err, http.StatusOK); err != nil {
 		return err
 	}
+	if k := r.JSON200.Kept; k != nil {
+		loosenedNote(inv, k)
+		if len(k.Kept) > 0 {
+			inv.note("The connection keeps the settings it had: %s. To loosen it too: kelso connections policy follow %s",
+				output.Clean(strings.Join(k.Kept, "; ")), id)
+		}
+	}
 	return inv.print(r.JSON200, nil)
+}
+
+// loosenedNote names what somebody else loosened for the connection as for every other.
+func loosenedNote(inv *invocation, k *api.KeptSettings) {
+	if len(k.Loosened) > 0 {
+		inv.note("Somebody else loosened this for every connection, also for this one; you can set rules of your own (kelso connections policy set): %s",
+			output.Clean(strings.Join(k.Loosened, "; ")))
+	}
+}
+
+func runConnectionPolicyFollow(ctx context.Context, inv *invocation) error {
+	conn := inv.str("connection")
+	s, err := inv.open()
+	if err != nil {
+		return err
+	}
+	id, err := inv.connectionID(ctx, s, conn)
+	if err != nil {
+		return err
+	}
+	cur, err := s.admin().GetPersonalPolicyWithResponse(ctx, id)
+	if err := check(cur, err, http.StatusOK); err != nil {
+		return err
+	}
+	if cur.JSON200.Kept == nil {
+		inv.note("%s follows the workspace already; nothing changed.", output.Clean(conn))
+		return inv.print(cur.JSON200, nil)
+	}
+	loosenedNote(inv, cur.JSON200.Kept)
+	if len(cur.JSON200.Kept.Kept) > 0 {
+		inv.note("This loosens what agents may do with it. Until now: %s", output.Clean(strings.Join(cur.JSON200.Kept.Kept, "; ")))
+	}
+	var out *api.PersonalPolicy
+	err = inv.stepUpIfAsked(ctx, s, http.MethodPost, "/v1/connections/{connection}/policy/follow", map[string]string{"connection": id},
+		nil, "", "Let "+conn+" follow the workspace again", func(hdr *string) error {
+			r, err := s.admin().FollowWorkspacePolicyWithResponse(ctx, id, &api.FollowWorkspacePolicyParams{KelsoStepUp: hdr})
+			if err := check(r, err, http.StatusOK); err != nil {
+				return err
+			}
+			out = r.JSON200
+			return nil
+		})
+	if err != nil {
+		return err
+	}
+	inv.note("%s follows the workspace again.", output.Clean(conn))
+	return inv.print(out, nil)
 }
 
 func runConnectionPolicySet(ctx context.Context, inv *invocation) error {
@@ -138,7 +210,7 @@ func runConnectionPolicySet(ctx context.Context, inv *invocation) error {
 	if err := dec.Decode(&body); err != nil {
 		return clierr.Usage("--file must hold the entry as a JSON object: {\"shortcut\": …, \"rules\": […]}")
 	}
-	body.Etag = nil // read-only: the version goes in If-Match
+	body.Etag, body.Kept = nil, nil // read-only: the version goes in If-Match
 	s, err := inv.open()
 	if err != nil {
 		return err

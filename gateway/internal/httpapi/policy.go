@@ -31,6 +31,13 @@ func genPolicyVersion(v core.PolicyVersion) (gen.PolicyVersion, error) {
 		r := slices.Clone(v.WideningReasons)
 		out.WideningReasons = &r
 	}
+	if len(v.KeepsSettings) > 0 {
+		k := slices.Clone(v.KeepsSettings)
+		out.KeepsSettings = &k
+	}
+	if r := v.PersonalRefusal; r != nil {
+		out.PersonalRefusal = &gen.PersonalRefusal{Reasons: r.Reasons, TrustShared: r.TrustShared}
+	}
 	if len(v.Lint) > 0 {
 		l, err := into[[]gen.PolicyLint](v.Lint)
 		if err != nil {
@@ -408,7 +415,7 @@ func (s *Server) DraftPolicyRule(ctx context.Context, req gen.DraftPolicyRuleReq
 	if !b.Kind.Valid() {
 		return nil, kelso.New(problem.InvalidInput, "kind")
 	}
-	d, err := s.cfg.PolicyStore.DraftRule(ctx, s.cfg.Workspace, core.PolicyRuleDraft{Source: str(b.Source), Connection: b.Connection,
+	d, err := s.cfg.PolicyStore.DraftRule(ctx, s.cfg.Workspace, core.PolicyRuleDraft{Source: str(b.Source), Connection: str(b.Connection),
 		Kind: string(b.Kind), Op: str(b.Op), App: core.AppID(str(b.App))})
 	if err != nil {
 		return nil, err

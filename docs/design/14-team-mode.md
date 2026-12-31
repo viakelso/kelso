@@ -108,13 +108,55 @@ chain: an agent of a member sees what the member sees, narrowed by its own const
   `kelso audit verify-approval`), which anyone else gets as metadata. An auditor who has to verify such a decision uses
   an [export](12-audit-log.md#export), which the gateway operator writes on the host;
 - its `connection_members` holds only the owner, and its `scope` can't change after creation;
-- its policy entry is the owner's (`PUT /v1/connections/{id}/policy`, step-up when it widens); the workspace-wide policy
-  can only narrow it (deny, ask, masking rules, locks, disable), and a workspace-wide version that would widen it can't
-  be activated, by any admin, with or without a second admin. Only its owner activates such a version, with their
-  own step-up over that request, as for their entry: an owner who is also an admin pins its vendor MCP tools or
-  loosens its permission settings this way (`kelso mcp pin`, `kelso permissions set --connection`), and the
-  activation's audit entry names it (`owner_widened`). An elevated request (a change set's item, setup mode) is not
-  that step-up, and a version that also widens another member's personal connection is refused.
+- its policy entry is the owner's (`PUT /v1/connections/{id}/policy`, step-up when it widens). The workspace-wide policy
+  narrows it for everybody (deny, ask, masking rules, locks, disable) and widens it only with its owner's own touch.
+
+<a id="kept-settings"></a>**When the workspace is loosened**, by a policy version or the permission settings:
+
+- **By the owner.** One touch of theirs counts for their own personal connections, whichever way they made the change:
+  over that request, over a [change set](30-agent-permissions.md), by opening the setup mode the change is made in, by
+  undoing a set, or by asking for an activation that the two-person rule then holds. The set, or the mode's log, lists each personal
+  connection that loosens and why. One that it didn't list keeps its settings. An agent alone never does this: without
+  its owner's touch over the set or the mode nothing counts. The activation's audit entry names the connections
+  (`owner_widened`).
+- **By somebody else.** A personal connection **keeps** its permission settings (the categories, "Send as you", who
+  confirms, single actions, requests kelso doesn't recognise, the protection against steering) and the rules that name
+  an exact action, which protects its owner from another person's loosening, and only the owner can give them up; what
+  the workspace set for everybody besides **loosens for it too** (other rules, content rules, files, the mode, one touch
+  for several risky actions), because that protection is the workspace's to give and take back, and the owner can set
+  rules of their own. **Refused**, with the connections named, is what would let a stranger's text steer the owner's agent
+  or change what a request counts as (more trusted authors, reads that no longer taint, request patterns, pinned tools):
+  that protects the owner's data, and only the owner can make the change for their connection.
+
+How it works:
+
+- **Kept settings are rules.** In the transaction of the activation, each former value that would loosen becomes a rule
+  that asks or refuses in the owner's entry, its id beginning with `kept-` and its reason saying since when. The strictest
+  rule wins, so it holds through later versions, and **every tightening holds** as before. A rule that the owner changes is
+  theirs and loses the mark. The database lets anyone but the owner only add such rules: nothing removed, nothing changed,
+  and an entry stays with its connection. A kept ask leaves what `top_direct` let a top token call directly as it was,
+  and nothing that the loosening itself put on that list.
+- **Through what an op covers.** When somebody else sets an op by name, a category of what it
+  [covers](07-policy-model.md#covered-ops) no longer counts. For a personal connection that category's former value is
+  kept on the op itself, and where only [some calls](07-policy-model.md#covered-ops) reach the covered op, only for
+  those: after an update of an issue is allowed by name, one that closes it still asks, and one that changes the title
+  doesn't. A raw request counts as reaching it, as there. A kept category is a rule, so it holds for every op that
+  covers one of the category, also one whose own setting had set the category aside: such an op can ask where it didn't
+  before, until the owner follows the workspace again.
+- **One moment.** A decision uses the version and the entries that were in force together. An older version beside a newer
+  entry could let through what neither moment did.
+- **Trust for the shared connections only.** `trust.connectors.<service>.shared` names authors who are trusted on the
+  service's shared connections, those made later too, and on no personal one
+  ([10](10-content-pipeline.md#source-trust)). An admin whose version is refused for trusting a whole service takes that
+  form in one step on the page or with `kelso policy apply --trust-shared`.
+- **Who is told.** The step-up, the page, the CLI and the answer (`keeps_settings`) name the connections that keep their
+  settings; the audit log has an entry on each (`connection.settings_kept`). The owner sees a notice on the connection with
+  what it keeps and what loosened for it too, and one button, *Follow the workspace again*
+  (`POST /v1/connections/{id}/policy/follow`, `kelso connections policy follow`): it removes the marked rules and the
+  notice, with the owner's step-up when that loosens something. Nobody else can do it, whatever their role, and nothing
+  does it by itself.
+- A version without an entry for the connection stops it, as it stops a shared one. Writing an empty entry back later
+  gives it what it had and no more.
 
 ### Approvals in a team
 

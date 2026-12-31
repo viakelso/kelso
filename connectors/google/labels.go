@@ -189,13 +189,12 @@ func describeEdit(add, remove []string) []string {
 // MessageLabelsUpdate changes a message's labels. It changes only the owner's own mailbox and repeating it gives
 // the same labels, but labels are what label-scoped data rules match (the message ops' content scope): removing a
 // label can take a message out of a rule that withholds it, and adding one can bring it under a rule that releases
-// it. So the op is risk 3 (asked under trusted-writes as well) and covers google.message.get (a policy that denies
-// reading mail closes it too), and the preview names the message with its sender, subject and labels before and
-// after. The preview reads the message as google.message.get itself (kit.ReadOp, a declared read: the manifest's
-// reads), so the gateway screens what the approver sees as that op's output, with its field map and its label
-// content scope: a label-scoped rule that withholds the message withholds its sender and subject from the preview
-// too. Run reads the message again (screenMessage: a message the filter withholds whole is never relabelled), then
-// sends the modify request, the call's whole plan.
+// it. So the op is risk 3 (asked under trusted-writes as well), and the preview names the message with its sender,
+// subject and labels before and after. The preview reads the message as google.message.get itself (kit.ReadOp, a
+// declared read: the manifest's reads), so the gateway screens what the approver sees as that op's output, with its
+// field map and its label content scope: a label-scoped rule that withholds the message withholds its sender and
+// subject from the preview too. Run reads the message again (screenMessage: a message the filter withholds whole is
+// never relabelled), then sends the modify request, the call's whole plan.
 //
 // The refused labels (TRASH, SPAM, DRAFT, SENT) are enforced here, in the gateway; the broker checks the route
 // (POST …/modify), not the body.

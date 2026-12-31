@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -198,6 +200,55 @@ func (f *FilePins) Save(ctx context.Context, wsp core.WorkspaceID, pin Pin) erro
 	}
 	if err := os.Rename(tmp.Name(), p); err != nil {
 		return fmt.Errorf("audit: write pin: %w", err)
+	}
+	return nil
+}
+
+// tornAge is how old a file of a Save must be to be a leftover of a gateway that ended before it was renamed.
+const tornAge = time.Hour
+
+// Sweep removes the pins of the workspaces that gone names among those that have one: their logs are never signed again. It
+// also removes what a Save that never ended left behind, whichever workspace's it is. A gateway that was off while a workspace
+// was deleted does it when it returns.
+func (f *FilePins) Sweep(ctx context.Context, gone func(ctx context.Context, wsps []core.WorkspaceID) ([]core.WorkspaceID, error)) error {
+	files, err := os.ReadDir(f.dir)
+	if err != nil {
+		return fmt.Errorf("audit: read the pin directory: %w", err)
+	}
+	var pinned []core.WorkspaceID
+	var errs []error
+	for _, file := range files {
+		if wsp, ok := strings.CutSuffix(file.Name(), ".pin"); ok && ids.Check(ids.PrefixWorkspace, wsp) == nil {
+			pinned = append(pinned, core.WorkspaceID(wsp))
+			continue
+		}
+		if !strings.HasPrefix(file.Name(), ".pin-") {
+			continue
+		}
+		if i, err := file.Info(); err == nil && time.Since(i.ModTime()) > tornAge {
+			errs = append(errs, removeFile(filepath.Join(f.dir, file.Name())))
+		}
+	}
+	if len(pinned) == 0 {
+		return errors.Join(errs...)
+	}
+	left, err := gone(ctx, pinned)
+	errs = append(errs, err)
+	for _, wsp := range left {
+		p, err := f.path(wsp)
+		if err == nil {
+			unlock := f.Lock(wsp)
+			err = removeFile(p)
+			unlock()
+		}
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+func removeFile(p string) error {
+	if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("audit: remove a pin: %w", err)
 	}
 	return nil
 }

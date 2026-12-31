@@ -1394,6 +1394,27 @@ func TestALostConnectionIsAskedFor(t *testing.T) {
 	w.wantStatus("after an answer", "removed")
 }
 
+// A workspace that is being deleted gets no new connection, however often the broker is asked; once restored it does.
+func TestALostConnectionIsRefusedWhileTheWorkspaceIsDeleted(t *testing.T) {
+	w := newRecordWorld(t)
+	w.con = ids.New(ids.PrefixConnection)
+	obj := w.edited(func(r *brokerlocal.ConnectionRecord) { r.ID = w.con })
+	if todo := w.report(holds(w.con, obj)); len(todo.Unknown) != 1 {
+		t.Fatalf("follow-up %+v", todo)
+	}
+	if err := w.world.st.CloseWorkspace(w.ctx, ids.WorkspaceID(w.wsp), 1, time.Hour, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.st.BrokerRecord(w.ctx, w.wsp, w.brk, w.con, obj, core.PlaceOf(1, w.last)); !errors.Is(err, core.ErrRecordRefused) || !store.IsDeleting(err) {
+		t.Errorf("answer while the workspace is being deleted: %v", err)
+	}
+	if err := w.world.st.ReopenWorkspace(w.ctx, ids.WorkspaceID(w.wsp), 2); err != nil {
+		t.Fatal(err)
+	}
+	w.answer(obj)
+	w.wantStatus("of the added connection", "pending")
+}
+
 // The owner of a lost connection can be a user this workspace never had, when the broker's store came from another
 // installation. Asking for the record again can't help, so the refusal says so instead of failing on the owner's row.
 func TestALostConnectionOfAnUnknownOwnerIsRefused(t *testing.T) {
