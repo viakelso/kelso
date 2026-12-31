@@ -23,7 +23,8 @@ ADR-0061 also says that kelso doesn't revoke a token at the service. Google's po
 2. **Each credential has a list of consents:** the workspace and its people, and any named product, each with its own
    scopes. Only a sign-in that the broker finished adds one, with what was asked for that consumer and not with all
    that the sign-in asked for. On a hosted install a **bound** use needs the consumer's consent, and the host's
-   permission comes on top. Other uses need neither and stay as they are.
+   permission comes on top. Other uses need neither and stay as they are, but a credential with consents for products
+   only is theirs alone for every use.
 3. **The gateway derives the consumer from its own records** and signs it into grants and sources. Only a signed-in web
    session is kelso itself. The CLI, `kelso mcp` and agents of a person are that person's programs.
 4. **One pure decision for all uses,** history included, at the broker before a request leaves and at the gateway before
@@ -32,9 +33,9 @@ ADR-0061 also says that kelso doesn't revoke a token at the service. Google's po
    opens either, for one app, consumer and use, and a product's app only at the product's request. **A person's own
    agent may use a shared app.** That is switched off only for a service and use whose permission is uncertain, until
    it is cleared.
-6. **Standalone or hosted is set on the broker.** The gateway learns it from there and has no setting of its
-   own; what isn't known counts as hosted. A standalone install doesn't change: ending the access at the service and
-   erasing the log are choices there, and off.
+6. **Standalone or hosted is set on the broker.** The gateway learns it from there and has no setting of its own; what
+   isn't known counts as hosted. A standalone install doesn't change, except that a withdrawn consent stays refused
+   there too: ending the access at the service and erasing the log are choices there, and off.
 7. **Taking away access, disconnecting, ending the authorization at the service and deleting are four acts,** each
    with a result of its own. Ending is the default where the provider demands it or no other use is disturbed; for an
    own app the person chooses.
@@ -48,7 +49,8 @@ ADR-0061 also says that kelso doesn't revoke a token at the service. Google's po
 10. **Several authorizations for one account are possible.** Its limit belongs to the account, so a further connection
     can't get round a ceiling. Only an owner or the operator widens it.
 11. **An app that can't be determined** is refused for bound uses on a hosted install until an owner states that it is
-    the workspace's own, as ADR-0064 has it for a history. The statement holds for that credential alone.
+    the workspace's own, as ADR-0064 has it for a history. The statement holds for that credential alone and is never a
+    consent.
 12. **A limit that protects only the user has a switch,** and the design names who holds it.
 13. **A service with bound uses can be turned on for a hosted install only when every part it needs is there.**
 
