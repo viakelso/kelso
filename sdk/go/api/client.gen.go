@@ -1011,7 +1011,8 @@ type ClientInterface interface {
 	// GetSealTarget The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
 	//
 	// Every request asks the broker for a new number, so it must be connected; the caller must be one who may put the
-	// credential. Each slot has a few open numbers: a newer one can end the oldest.
+	// credential. Each slot has a few open numbers: a newer one can end the oldest. One person gets 1,024 in ten
+	// minutes, and the broker keeps a limited number in all: beyond that the answer is rate_limited, with Retry-After.
 	//
 	// Corresponds with GET /v1/admin/connections/{connection}/seal-target (the `GetSealTarget` operationId).
 	GetSealTarget(ctx context.Context, connection ConnectionPath, params *GetSealTargetParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -4851,7 +4852,8 @@ func (c *Client) RenameConnection(ctx context.Context, connection ConnectionPath
 // GetSealTarget The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
 //
 // Every request asks the broker for a new number, so it must be connected; the caller must be one who may put the
-// credential. Each slot has a few open numbers: a newer one can end the oldest.
+// credential. Each slot has a few open numbers: a newer one can end the oldest. One person gets 1,024 in ten
+// minutes, and the broker keeps a limited number in all: beyond that the answer is rate_limited, with Retry-After.
 //
 // Corresponds with GET /v1/admin/connections/{connection}/seal-target (the `GetSealTarget` operationId).
 func (c *Client) GetSealTarget(ctx context.Context, connection ConnectionPath, params *GetSealTargetParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -20478,7 +20480,8 @@ type ClientWithResponsesInterface interface {
 	// GetSealTargetWithResponse The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
 	//
 	// Every request asks the broker for a new number, so it must be connected; the caller must be one who may put the
-	// credential. Each slot has a few open numbers: a newer one can end the oldest.
+	// credential. Each slot has a few open numbers: a newer one can end the oldest. One person gets 1,024 in ten
+	// minutes, and the broker keeps a limited number in all: beyond that the answer is rate_limited, with Retry-After.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -34557,7 +34560,8 @@ func (c *ClientWithResponses) RenameConnectionWithResponse(ctx context.Context, 
 // GetSealTargetWithResponse The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
 //
 // Every request asks the broker for a new number, so it must be connected; the caller must be one who may put the
-// credential. Each slot has a few open numbers: a newer one can end the oldest.
+// credential. Each slot has a few open numbers: a newer one can end the oldest. One person gets 1,024 in ten
+// minutes, and the broker keeps a limited number in all: beyond that the answer is rate_limited, with Retry-After.
 //
 // Returns a wrapper object for the known response body format(s).
 //

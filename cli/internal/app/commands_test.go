@@ -1058,3 +1058,42 @@ func TestWorkspaceApprovalLimits(t *testing.T) {
 		t.Fatalf("negative: %d %s", r.code, r.err)
 	}
 }
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// The secret is needed for as long as it may have to be sealed again, not while the person confirms for the last time or
+// answers what comes after it is stored.
+func TestCredentialIsClearedOnceItIsSealedForTheLastTime(t *testing.T) {
+	for ended, want := range map[int][]string{0: {"confirm: kept", "stored: cleared"}, 1: {"confirm: kept", "confirm: cleared", "stored: cleared"}} {
+		h := newHarness(t)
+		h.loginAdmin()
+		withConnection(h.g)
+		b := newBroker(t, h.g)
+		h.g.SealTarget, h.g.EntriesEnded = b.target, ended
+		secret := []byte(canary.New("cleared"))
+		var got []string
+		look := func(when string) {
+			s := "kept"
+			if strings.Trim(string(secret), "\x00") == "" {
+				s = "cleared"
+			}
+			got = append(got, when+": "+s)
+		}
+		env := h.env()
+		var errb strings.Builder
+		code := Run(t.Context(), Env{
+			Args: []string{"connections", "credential", conID, "--sas", sasFor(t, b)}, Stdin: strings.NewReader(""), Stderr: &errb,
+			Stdout:   writerFunc(func(p []byte) (int, error) { look("stored"); return len(p), nil }),
+			StdinTTY: true, StdoutTTY: true,
+			Getenv: func(k string) string { return env[k] }, HTTPClient: h.g.Client(),
+			Sleep:      func(context.Context, time.Duration) error { return nil },
+			OpenURL:    func(string) error { look("confirm"); return nil },
+			ReadSecret: func(context.Context, string) ([]byte, error) { return secret, nil },
+		})
+		if got = slices.Compact(got); code != 0 || !slices.Equal(got, want) {
+			t.Errorf("ended %d times: exit %d, %q, want %q: %s", ended, code, got, want, errb.String())
+		}
+	}
+}

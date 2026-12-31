@@ -213,9 +213,10 @@ type State struct {
 	run       string        // Run
 	limits    *store.Limits // nil: an ordinary store
 
-	mu      sync.Mutex // serialises changes (but no network call) and guards the fields below
-	pending map[string]pendingCredential
-	numbers map[string]entryNumber // the open ones, and those of entries that wait for their grant (numbers.go)
+	mu         sync.Mutex // serialises changes (but no network call) and guards the fields below
+	pending    map[string]pendingCredential
+	numbers    map[string]entryNumber // the open ones, and those of entries that wait for their grant (numbers.go)
+	numbersMax int                    // numbersInAll, less in tests
 	// numbersGiven counts them all.
 	numbersGiven uint64
 	outcomes     []*brokerv1.ChangeOutcome
@@ -288,7 +289,7 @@ func New(_ context.Context, c Config) (*State, error) {
 	}
 	s := &State{st: c.Store, ms: c.Manifests, workspace: c.Workspace, broker: c.BrokerID, sealing: c.Sealing,
 		prober: c.Prober, now: c.Now, chain: chain, sources: c.Sources, limits: c.Limits, run: rand.Text(), pending: map[string]pendingCredential{},
-		numbers: map[string]entryNumber{},
+		numbers: map[string]entryNumber{}, numbersMax: numbersInAll,
 		uses:    map[string]store.Credential{},
 		refSeen: map[string]time.Time{}, refBucket: bucket{rate: RefusalLogRate, burst: RefusalLogBurst}}
 	s.mu.Lock()

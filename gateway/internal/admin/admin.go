@@ -127,9 +127,10 @@ type Admin struct {
 	oauth *oauthStates
 
 	checkMu  sync.Mutex
-	checking map[string]bool      // connections with a Check now probe in flight (CheckConnection)
-	probed   map[string]time.Time // when a member last probed a connection without recording it (CheckConnection)
-	slots    map[string]slotCheck // the last outcome of a slot apart (checkSlotApart), by slotKey
+	checking map[string]bool                  // connections with a Check now probe in flight (CheckConnection)
+	probed   map[string]time.Time             // when a member last probed a connection without recording it (CheckConnection)
+	slots    map[string]slotCheck             // the last outcome of a slot apart (checkSlotApart), by slotKey
+	numbers  map[core.PrincipalID][]time.Time // when a person asked for numbers, oldest first (takeNumber)
 }
 
 var _ httpapi.Admin = (*Admin)(nil)
@@ -150,7 +151,7 @@ func New(cfg Config) (*Admin, error) {
 		cfg.CatalogChanged = func() {}
 	}
 	return &Admin{cfg: cfg, oauth: newOAuthStates(), checking: map[string]bool{}, probed: map[string]time.Time{},
-		slots: map[string]slotCheck{}}, nil
+		slots: map[string]slotCheck{}, numbers: map[core.PrincipalID][]time.Time{}}, nil
 }
 
 func (a *Admin) now() time.Time { return a.cfg.Clock.Now().UTC() }

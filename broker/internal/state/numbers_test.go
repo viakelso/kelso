@@ -327,3 +327,32 @@ func TestRepeatedChangeWithNumber(t *testing.T) {
 	_, err = e.send(id, entry)
 	e.refused("a failed one, a day later", err, grant.RefusalEntryEnded, tokenA)
 }
+
+// No number, open or with an entry that waits for its grant, ends for another connection's. A slot still has room for its own.
+func TestNumbersInAllEndNobodyElses(t *testing.T) {
+	e := newEnv(t)
+	consentEnv(t, e, false)
+	expectOutcome(t, e.create(e.githubRecord(conB, brokerlocal.DefaultCreationCap())), brokerlocal.OutcomeApplied, "")
+	e.st.SetNumbersInAll(6)
+	app, err := brokerlocal.MarshalAppCredential(brokerlocal.AppCredential{ClientID: "one", Secret: []byte("s-one")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, waiting, open := changeID(), e.entry(tokenA), e.sealWith(e.number(conA, "app"), conA, "app", string(app))
+	e.propose(id, waiting)
+	for range 4 {
+		e.number(conB, "default")
+	}
+	if n, err := e.st.EntryNumber(conB, "app"); state.Code(err) != grant.RefusalRateLimited || n != nil {
+		t.Errorf("a number more than are kept: %x, %v", n, err)
+	}
+	e.number(conB, "default") // in the place of its own oldest
+	if _, err := e.grant(id, "default"); err != nil {
+		t.Errorf("the entry that waited: %v", err)
+	}
+	if _, err := e.send(changeID(), open); err != nil {
+		t.Errorf("the open number: %v", err)
+	}
+	e.clock.Advance(state.NumberTTL)
+	e.number(conB, "app")
+}

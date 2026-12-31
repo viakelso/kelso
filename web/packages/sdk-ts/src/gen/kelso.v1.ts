@@ -2374,7 +2374,8 @@ export interface paths {
         /**
          * The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
          * @description Every request asks the broker for a new number, so it must be connected; the caller must be one who may put the
-         *     credential. Each slot has a few open numbers: a newer one can end the oldest.
+         *     credential. Each slot has a few open numbers: a newer one can end the oldest. One person gets 1,024 in ten
+         *     minutes, and the broker keeps a limited number in all: beyond that the answer is rate_limited, with Retry-After.
          */
         get: operations["getSealTarget"];
         put?: never;

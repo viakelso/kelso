@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/api/problem"
@@ -26,6 +27,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/screen"
 
@@ -1743,7 +1745,7 @@ func (a *Admin) TellBroker(ctx context.Context, wsp core.WorkspaceID, con core.C
 // credential is sealed for, from the broker's record. What would refuse the credential refuses the target, so that nobody types
 // one in vain. Only who may put the credential gets a target, because its number can end somebody else's.
 func (a *Admin) GetSealTarget(ctx context.Context, req gen.GetSealTargetRequestObject) (gen.GetSealTargetResponseObject, error) {
-	_, c, err := a.changeableConnection(ctx, req.Connection)
+	p, c, err := a.changeableConnection(ctx, req.Connection)
 	if err != nil {
 		return nil, err
 	}
@@ -1764,11 +1766,19 @@ func (a *Admin) GetSealTarget(ctx context.Context, req gen.GetSealTargetRequestO
 	if err != nil {
 		return nil, err
 	}
+	if wait, ok := a.takeNumber(p.Root()); !ok {
+		return nil, &kelso.Error{Code: problem.RateLimited, Detail: "too many seal targets in ten minutes", RetryAfter: wait}
+	}
 	number, code, err := a.cfg.Hub.EntryNumber(ctx, a.cfg.Workspace, core.BrokerID(b.ID), c.ID, slot)
 	if err != nil {
 		return nil, err
 	}
-	if code != "" {
+	switch code {
+	case "":
+	case grant.RefusalRateLimited:
+		return nil, &kelso.Error{Code: problem.RateLimited, Detail: "the broker waits for as many credentials as it can; try again in a minute",
+			RetryAfter: time.Minute}
+	default:
 		return nil, &kelso.Error{Code: problem.BrokerRefused, Detail: "the broker takes no credential here", Refusal: code}
 	}
 	return gen.GetSealTarget200JSONResponse{Number: b64.EncodeToString(number), Broker: b.ID, Connection: c.ID, Workspace: string(a.cfg.Workspace), Destination: rec.Destination(manifest.InjectHosts(*m, rec.Config)),

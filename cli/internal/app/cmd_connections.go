@@ -512,8 +512,9 @@ func runCredentialPut(ctx context.Context, inv *invocation) error {
 		op = "rotate"
 	}
 	// put seals for a target fetched after the typing, because the broker's number in it is good for a few minutes only. The
-	// confirmation is for exactly these sealed bytes.
-	put := func() (*api.PutConnectionCredentialResponse, error) {
+	// confirmation is for exactly these sealed bytes. The last time, nothing needs the secret once it is sealed, and the person
+	// may take long to confirm.
+	put := func(last bool) (*api.PutConnectionCredentialResponse, error) {
 		fresh, err := fetch()
 		if err != nil {
 			return nil, err
@@ -527,6 +528,9 @@ func runCredentialPut(ctx context.Context, inv *invocation) error {
 			blob, err = seal.Default.SealApp(verified, clientID, secret)
 		} else {
 			blob, err = seal.Default.Seal(verified, slot, secret)
+		}
+		if last {
+			clear(secret)
 		}
 		if err != nil {
 			return nil, err
@@ -542,11 +546,12 @@ func runCredentialPut(ctx context.Context, inv *invocation) error {
 		pr, err := s.admin().PutConnectionCredentialWithResponse(ctx, connID, &api.PutConnectionCredentialParams{KelsoStepUp: &hdr}, body)
 		return pr, check(pr, err, http.StatusOK)
 	}
-	pr, err := put()
+	pr, err := put(false)
 	if p, ok := errors.AsType[*kelso.Problem](err); ok && p.Refusal == grant.RefusalEntryEnded {
 		inv.note("The credential was not stored: it took too long, or something changed at the connection meanwhile. Confirm once more to store it now.")
-		pr, err = put()
+		pr, err = put(true)
 	}
+	clear(secret) // the questions below can wait for long
 	if err != nil {
 		return err
 	}

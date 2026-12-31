@@ -23,7 +23,8 @@ const (
 	LetInTTL = 2 * time.Minute
 	// numbersPerSlot leaves room for a few pages open at once. The oldest goes first.
 	numbersPerSlot = 4
-	numbersInAll   = 1024
+	// numbersInAll bounds the memory. The gateway gives each person a share of it (numberShare in its admin package).
+	numbersInAll = 16384
 )
 
 // entryNumber is what a number was given for, and the entry that came with it.
@@ -74,8 +75,10 @@ func (s *State) EntryNumber(con, slot string) ([]byte, error) {
 	}
 	now := s.now()
 	maps.DeleteFunc(s.numbers, func(_ string, n entryNumber) bool { return n.ended(now) })
-	s.makeRoom(numbersPerSlot, func(n entryNumber) bool { return n.change == "" && n.con == con && n.slot == slot })
-	s.makeRoom(numbersInAll, func(entryNumber) bool { return true })
+	s.makeRoom(con, slot)
+	if len(s.numbers) >= s.numbersMax {
+		return nil, refuse(grant.RefusalRateLimited, "as many numbers as are kept")
+	}
 	number := make([]byte, hpke.NumberSize)
 	_, _ = rand.Read(number)
 	s.numbersGiven++
@@ -83,21 +86,22 @@ func (s *State) EntryNumber(con, slot string) ([]byte, error) {
 	return number, nil
 }
 
-// makeRoom ends the oldest of the numbers that match until fewer than limit are left. Callers hold s.mu.
-func (s *State) makeRoom(limit int, match func(entryNumber) bool) {
+// makeRoom ends the oldest open numbers of a slot until there is room for one more. It never ends another slot's, or whoever
+// asks for many would end the entries of others. Callers hold s.mu.
+func (s *State) makeRoom(con, slot string) {
 	var ks []string
 	for k, n := range s.numbers {
-		if match(n) {
+		if n.change == "" && n.con == con && n.slot == slot {
 			ks = append(ks, k)
 		}
 	}
-	if len(ks) < limit {
+	if len(ks) < numbersPerSlot {
 		return
 	}
 	slices.SortFunc(ks, func(a, b string) int {
 		return cmp.Compare(s.numbers[a].order, s.numbers[b].order)
 	})
-	for _, k := range ks[:len(ks)-limit+1] {
+	for _, k := range ks[:len(ks)-numbersPerSlot+1] {
 		delete(s.numbers, k)
 	}
 }

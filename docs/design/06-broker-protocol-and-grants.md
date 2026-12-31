@@ -1693,8 +1693,11 @@ entered again is a new entry.
   or a restart. An entry whose number has ended is refused with `entry_ended`, and an entry without a number isn't
   taken. An entry that came in time waits two minutes for its grant, and that too is in memory only. So after a
   restart, or in a restored store, an entry that came and was never stored is refused, and only a stored one is still
-  answered as the act it was. The broker gives no number where it would refuse the entry anyway, and limits how many
-  are open per slot and in all.
+  answered as the act it was. The broker gives no number where it would refuse the entry anyway.
+- **Nobody's number ends because somebody else asks for one.** A slot has four open numbers, and a fifth ends its own
+  oldest. The broker keeps 16,384 in all and gives none beyond that (`rate_limited`). One person gets 1,024 in ten
+  minutes from the gateway, over all connections, sessions and agents, and is then told to try again later, so one
+  person can't use up what the others need.
 - **The digest of an entry goes after 24 hours,** or when the slot has got many newer ones. The number refuses the entry
   from then on, also as the same change.
 - **The person never reads about numbers.** The page and the CLI fetch one when the credential is typed, just before

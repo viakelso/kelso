@@ -4,7 +4,7 @@
 // broker host, which is stricter). Disabling is one-way from the UI; the screen shows the local command to re-enable.
 
 import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Code, Dialog, Field, Input, JsonDiff, PlainText, SecretField, type SecretFieldHandle, Select, Spinner, useStepUp } from "@kelso/ui";
-import { ApiError, brokerkey, connstatement, hpke, type Schemas, b64url, webauthn } from "@kelso/sdk-ts";
+import { ApiError, connstatement, hpke, type Schemas, webauthn } from "@kelso/sdk-ts";
 import { Fragment, type ReactNode, type Ref, useEffect, useMemo, useRef, useState } from "react";
 
 import { opTitle, serviceName, withinCeiling } from "../lib/actions";
@@ -19,6 +19,7 @@ import { coverageRules, coverageTextOf, docLocks, lockText as policyLockText } f
 import { defaultPreset, opsByTier, type Outcome, type Preset, type PresetChoice, presetOutcomes, presets, presetText, sendAsYouOutcome, type Tier, workspaceOutcomes } from "../lib/presets";
 import { strictReach, text as permText } from "../lib/permissions";
 import { Link, p, useRouter } from "../lib/router";
+import { putSealed, sealTarget } from "../lib/sealing";
 import { useSession } from "../lib/session";
 import { BackLink, Command, Empty, ErrorAlert, Loading, newKey, Page, PageLang, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
@@ -1313,21 +1314,6 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
   );
 }
 
-interface Sealing {
-  target: Schemas["SealTarget"];
-  pk: Uint8Array<ArrayBuffer>;
-}
-
-type API = ReturnType<typeof useSession>["api"];
-
-/** sealTarget fetches the broker key a credential is sealed to and checks it is this connection's broker's (06). */
-async function sealTarget(api: API, con: string, slot: string): Promise<Sealing> {
-  const target = await api.getSealTarget(con, slot);
-  if (target.connection !== con) throw new Error("The seal target names another connection.");
-  if (target.suite !== hpke.suiteName) throw new Error("The broker uses an HPKE suite this page doesn't know.");
-  return { target, pk: await brokerkey.verifySealTarget(target) };
-}
-
 /**
  * useSealing holds the seal target from before the person types: the credential is sealed for the servers the form shows,
  * and the broker refuses it once the connection goes to others. It is fetched again when the broker's record changes. A
@@ -1336,35 +1322,6 @@ async function sealTarget(api: API, con: string, slot: string): Promise<Sealing>
 function useSealing(c: Connection, slot: string) {
   const { api } = useSession();
   return useLoad(() => sealTarget(api, c.id, slot), [api, c.id, c.record_digest, slot]);
-}
-
-/**
- * putSealed seals bytes and stores them. The broker's number in the seal is good for a few minutes, so the target is fetched
- * again now that the credential is typed; everything else in it must be what the form showed. If the number ended all the
- * same, it seals and asks for the confirmation once more: that is for the sealed bytes, so the first doesn't count for these.
- * It clears bytes.
- */
-async function putSealed(
-  api: API,
-  shown: Sealing,
-  x: { slot: string; op: "put" | "rotate"; bytes: Uint8Array<ArrayBuffer>; changed: string; seal: (now: Sealing, number: Uint8Array<ArrayBuffer>) => Promise<Uint8Array<ArrayBuffer>>; confirm: (again: boolean) => ReturnType<ReturnType<typeof useStepUp>> },
-): Promise<Schemas["CredentialMetadata"]> {
-  const fixed = (t: Schemas["SealTarget"]) => JSON.stringify(Object.entries({ ...t, number: "" }).sort(([a], [b]) => (a < b ? -1 : 1)));
-  const once = async (again: boolean) => {
-    const now = await sealTarget(api, shown.target.connection, x.slot);
-    if (fixed(now.target) !== fixed(shown.target)) throw new Error(x.changed);
-    const { broker, connection, number } = now.target;
-    const sealed = b64url.encode(await x.seal(now, b64url.decode(number)));
-    return api.putConnectionCredential(connection, { broker, slot: x.slot, op: x.op, sealed, number }, x.confirm(again));
-  };
-  try {
-    return await once(false).catch((e: unknown) => {
-      if (e instanceof ApiError && e.problem?.refusal === "entry_ended") return once(true);
-      throw e;
-    });
-  } finally {
-    x.bytes.fill(0);
-  }
 }
 
 /**
