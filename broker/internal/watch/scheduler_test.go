@@ -3,7 +3,9 @@ package watch_test
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"strings"
@@ -1572,6 +1574,7 @@ func fanOutManifest(firstGroup string, scopes ...any) hopt {
 			w := m["watches"].(map[string]any)["sample.message.created"].(map[string]any)
 			delete(w, "stream")
 			w["requests_per_poll"] = 4
+			w["cursor"].(map[string]any)["render"] = "unix" // as the messages' ts: a fan-out's since is the poll's own clock
 			first := map[string]any{"op": "sample.message.list@1", "request": map[string]any{"method": "GET", "path": "/search"},
 				"list": "/matches", "id": "/channel", "item": "/ts", "at": "/ts"}
 			if firstGroup != "" {
@@ -1629,38 +1632,95 @@ func TestFanOutRecencyChargedToItsGroup(t *testing.T) {
 }
 
 // A sign-in that lacks the scopes of the recency request's op never sends it (Slack's direct messages on a sign-in
-// without search:read): the service would refuse one a poll. The turns go on. Where the scopes aren't known, it is sent.
+// without search:read): the service would refuse one a poll. Where the scopes aren't known, it is sent. Either way every
+// message arrives exactly once, also with more conversations than a poll reads and over a restart in the middle of a
+// cycle: without the request the turns alone must carry them.
 func TestFanOutRecencyNeedsItsScope(t *testing.T) {
+	// A poll reads two, so a cycle takes 16 polls: minutes, well over the 60 s by which it overlaps the last one. With a
+	// cycle about as long as the overlap, a next cycle that starts from the wrong time would lose nothing here.
+	const channels = 31
 	for _, group := range []string{"search", ""} {
 		for _, c := range []struct {
 			name   string
 			scopes []string
 			sent   bool
-		}{{"without the scope", []string{"read"}, false}, {"with it", []string{"read", "search"}, true}, {"not known", nil, true}} {
-			h := newHarness(t, withGroups, fanOutManifest(group, "search"))
-			if c.scopes != nil {
-				if _, err := h.state.LocalSetCredential(h.ctx, state.Commit{Connection: h.conA, Slot: "default",
-					Kind: store.KindToken, Secret: []byte(h.tokA), Scopes: c.scopes}); err != nil {
-					t.Fatal(err)
+		}{{"without the scope", []string{"read"}, false}, {"with it", []string{"read", "search"}, true},
+			{"no scopes", []string{}, false}, {"not known", nil, true}} {
+			t.Run(c.name+"/"+group, func(t *testing.T) {
+				h := newHarness(t, withGroups, fanOutManifest(group, "search"))
+				h.svc.searches = true
+				if c.scopes != nil {
+					if _, err := h.state.LocalSetCredential(h.ctx, state.Commit{Connection: h.conA, Slot: "default",
+						Kind: store.KindToken, Secret: []byte(h.tokA), Scopes: c.scopes}); err != nil {
+						t.Fatal(err)
+					}
 				}
-			}
-			h.svc.postMessage("c1", "hello")
-			src := h.messageSource(h.conA, "c1")
-			src.Args = args(t, map[string]any{})
-			expectApplied(t, h.source(src))
-			h.advance(3*time.Minute, time.Second)
-			lists, searches := 0, 0
-			for _, r := range h.svc.requests() {
-				switch r.Path {
-				case "/api/channels":
-					lists++
-				case "/api/search":
-					searches++
+				want := map[string]int{}
+				post := func(channel int) {
+					ch := fmt.Sprintf("c%d", channel%channels)
+					want[ch+"/"+h.svc.postMessage(ch, "hello")] = 1
 				}
-			}
-			if lists < 5 || (searches > 0) != c.sent {
-				t.Errorf("%s, group %q: %d polls, %d recency requests", c.name, group, lists, searches)
-			}
+				for i := range channels {
+					post(i)
+				}
+				src := h.messageSource(h.conA, "c1")
+				src.Args = args(t, map[string]any{})
+				expectApplied(t, h.source(src))
+				// A message every 17 s, in an order unlike the turns', and now and then two at once in one conversation.
+				run := func(n int) {
+					for i := range n {
+						h.advance(17*time.Second, time.Second)
+						post(i * 3)
+						if i%5 == 0 {
+							post(i * 3)
+						}
+					}
+				}
+				run(25)
+				h.stop()
+				for i := range channels {
+					post(i) // while the broker is down
+				}
+				h.open()
+				h.start()
+				run(25)
+				h.advance(15*time.Minute, time.Second) // the last ones' turns
+
+				got := map[string]int{}
+				batches, _, _ := h.gw.received()
+				for _, b := range batches {
+					if b.GetGap() {
+						t.Errorf("batch %d reports a gap", b.GetSeq())
+					}
+					for _, p := range b.GetPages() {
+						var page struct {
+							Channel  string    `json:"channel"`
+							Messages []message `json:"messages"`
+						}
+						if err := json.Unmarshal(p, &page); err != nil {
+							t.Fatal(err)
+						}
+						for _, m := range page.Messages {
+							got[page.Channel+"/"+m.TS]++
+						}
+					}
+				}
+				if !maps.Equal(got, want) {
+					t.Errorf("messages delivered (times each): %v, want each of %v", got, want)
+				}
+				polls, searches := 0, 0
+				for _, r := range h.svc.requests() {
+					switch r.Path {
+					case "/api/channels":
+						polls++
+					case "/api/search":
+						searches++
+					}
+				}
+				if polls < 3*channels || (searches > 0) != c.sent {
+					t.Errorf("%d polls, %d recency requests", polls, searches)
+				}
+			})
 		}
 	}
 }

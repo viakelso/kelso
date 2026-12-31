@@ -1,6 +1,7 @@
 package watch_test
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -99,6 +100,7 @@ type service struct {
 	perPage  int
 	link     func(r *http.Request) string // overrides the Link header (property tests)
 	header   http.Header                  // added to every answer
+	searches bool                         // the search finds messages, newest first; otherwise nothing
 	hold     chan struct{}                // when set, answers wait until it closes or the request ends
 }
 
@@ -157,8 +159,22 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = w.Write(b)
 	case r.Method == http.MethodGet && len(parts) == 2 && parts[0] == "api" && parts[1] == "search":
+		s.mu.Lock()
+		found := []map[string]string{}
+		for c, ms := range s.messages {
+			for _, m := range ms {
+				if s.searches {
+					found = append(found, map[string]string{"channel": c, "ts": m.TS})
+				}
+			}
+		}
+		s.mu.Unlock()
+		slices.SortFunc(found, func(a, b map[string]string) int {
+			return cmp.Or(strings.Compare(b["ts"], a["ts"]), strings.Compare(a["channel"], b["channel"]))
+		})
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"matches":[]}`))
+		b, _ := json.Marshal(map[string]any{"matches": found[:min(len(found), 20)]})
+		_, _ = w.Write(b)
 	case r.Method == http.MethodGet && len(parts) == 2 && parts[0] == "v2" && parts[1] == "updates":
 		s.listUpdates(w, r)
 	default:
