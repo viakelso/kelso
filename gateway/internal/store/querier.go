@@ -625,6 +625,8 @@ type Querier interface {
 	EventPendingGap(ctx context.Context, workspaceID string, subscriptionID string) (EventPendingGapRow, error)
 	// Events queued on one subscription and their plaintext bytes (the per-subscription caps).
 	EventStats(ctx context.Context, workspaceID string, subscriptionID string) (EventStatsRow, error)
+	// Takes back one delivery each of events that no reader was given. Run under SubGetForUpdate.
+	EventUnmarkDelivered(ctx context.Context, workspaceID string, subscriptionID string, positions []int64) error
 	EventWorkspaceBytes(ctx context.Context, workspaceID string) (int64, error)
 	// What a handle's approval says now (25 Approvals): its status, descriptor hash and bind, and its newest consumed
 	// statement's broker, expiry and grant count.

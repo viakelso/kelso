@@ -60,7 +60,13 @@ type readFrom struct {
 	pos    *uint64
 	// counted is the last position the reader was already handed from the queue: reading up to it again counts no delivery.
 	counted uint64
+	// begun is when the reader began to prepare this delivery. Past Recheck it ends with errOutdated and has changed nothing,
+	// so what isn't handed out counts as no delivery. Zero: however long it takes.
+	begun time.Time
 }
+
+// errOutdated ends a delivery that took too long to prepare: the policy's first answers in it are too old to go by.
+var errOutdated = errors.New("events: prepared for too long")
 
 // taintRank orders taints; an unknown value ranks highest (fails closed).
 func taintRank(t core.Taint) int {
@@ -182,12 +188,40 @@ func (s *Queue) deliverTx(ctx context.Context, p core.Principal, id core.Subscri
 		case from.pos != nil:
 			start = *from.pos
 		}
-		return s.deliverRows(ctx, q, p, r, ck, epoch, start, from.counted, limit, may, &items, &more, &raise)
+		if err := s.deliverRows(ctx, q, p, r, ck, epoch, start, from.counted, limit, may, &items, &more, &raise); err != nil {
+			return err
+		}
+		if !from.begun.IsZero() && s.outdated(from.begun) {
+			return errOutdated
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, false, core.TaintNone, err
 	}
 	return items, more, raise, nil
+}
+
+// takeBack makes a delivery undone that no reader was given: its events count one delivery less. The reader may be gone by
+// then.
+func (s *Queue) takeBack(ctx context.Context, wsp core.WorkspaceID, id core.SubscriptionID, items []item) {
+	if len(items) == 0 {
+		return
+	}
+	pos := make([]int64, len(items))
+	for i, it := range items {
+		pos[i] = int64(it.pos) //nolint:gosec // CHECK >= 1
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.AccessTimeout)
+	defer cancel()
+	if err := s.tx(ctx, wsp, func(q *store.Queries) error {
+		if _, err := q.SubGetForUpdate(ctx, string(wsp), string(id)); err != nil {
+			return err
+		}
+		return q.EventUnmarkDelivered(ctx, string(wsp), string(id), pos)
+	}); err != nil {
+		s.cfg.Log.WarnContext(ctx, "events: a delivery that nobody got stays counted", "subscription", string(id), "err", err)
+	}
 }
 
 // deliverRows is deliver's work inside the transaction, with the subscription row locked.
@@ -409,7 +443,7 @@ func (s *Queue) deadLetter(ctx context.Context, q *store.Queries, wsp core.Works
 // MaxWait. A waiting read holds a long-poll slot of the caller's owner and workspace (limit_exceeded long_polls) but
 // no database connection while it waits. A waiting read is checked like a stream: before each further read of the queue,
 // and before it answers events. Events that took longer than Recheck to prepare are prepared again; when the wait is over
-// by then, the answer has none and says that there are more.
+// by then, the answer has none and says that there are more. What isn't answered counts as no delivery.
 func (s *Queue) Read(ctx context.Context, p core.Principal, id core.SubscriptionID, after string, limit int,
 	wait time.Duration) (core.EventPage, error) {
 	switch {
@@ -439,28 +473,33 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 	}
 	w := s.hub.watch(p.Workspace, id)
 	defer w.done()
-	deadline := time.Now().Add(wait)
-	var counted uint64
+	deadline, wsp := time.Now().Add(wait), p.Workspace
 	for {
-		ch, at := w.c(), time.Now()
-		items, more, err := s.deliver(ctx, p, sess, id, readFrom{cursor: after, counted: counted}, limit, 0)
-		if err != nil {
+		ch, from := w.c(), readFrom{cursor: after}
+		if rd != nil {
+			from.begun = time.Now()
+		}
+		items, more, err := s.deliver(ctx, p, sess, id, from, limit, 0)
+		old := errors.Is(err, errOutdated)
+		if err != nil && !old {
 			return core.EventPage{}, err
 		}
-		if rd != nil && len(items) > 0 {
-			now, nowSess, err := rd.allowed(ctx)
+		if rd != nil && (old || len(items) > 0) {
+			p, sess, err = rd.allowed(ctx)
+			if old = old || s.outdated(from.begun); old || err != nil {
+				s.takeBack(ctx, wsp, id, items)
+			}
 			if err != nil {
 				return core.EventPage{}, err
 			}
-			if s.outdated(at) {
-				if time.Until(deadline) > 0 {
-					p, sess, counted = now, nowSess, items[len(items)-1].pos
-					continue
-				}
-				items, more = nil, true
-			}
 		}
 		left := time.Until(deadline)
+		if old {
+			if left > 0 {
+				continue
+			}
+			items, more = nil, true
+		}
 		if len(items) > 0 || left <= 0 {
 			page := core.EventPage{Events: make([]json.RawMessage, len(items)), More: more}
 			for i, it := range items {

@@ -16,6 +16,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/events"
+	"viakelso.com/kelso/gateway/internal/store"
 )
 
 func next(t *testing.T, s core.EventStream, n int) []core.Delivery {
@@ -471,6 +472,106 @@ func TestEventsPreparedTooLongAgoArePreparedAgain(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// What kelso prepared and then didn't hand out, because it had taken too long, is no delivery: a client that follows
+// "more" gets its events in the end, however often that happened. Else they would end as dead letters unseen.
+func TestAPreparationNobodyGotIsNoDelivery(t *testing.T) {
+	const recheck = 100 * time.Millisecond
+	for _, c := range []struct {
+		name         string
+		slowSource   bool // the policy takes long; else the last check of the access does, after the delivery was counted
+		deliveries   int  // 0: the usual limit
+		preparations int
+	}{
+		{"slow policy, usual limit", true, 0, events.MaxDeliveries + 2},
+		{"slow policy, limit of one", true, 1, 3},
+		{"slow last check, usual limit", false, 0, events.MaxDeliveries + 2},
+		{"slow last check, limit of one", false, 1, 3},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var slow atomic.Bool
+			w := newWorld(t, func(cfg *events.QueueConfig) {
+				cfg.Recheck, cfg.Limits.MaxDeliveries = recheck, c.deliveries
+				cfg.Delivery = endingPolicy{end: func() {
+					if c.slowSource && slow.Load() {
+						time.Sleep(recheck)
+					}
+				}}
+				cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
+					if !c.slowSource && slow.Load() {
+						time.Sleep(recheck)
+					}
+					return p, nil
+				}
+			})
+			sub := w.create(w.appX, core.SubscriptionRequest{})
+			ev := w.event(newSource(), "1", "v1", "a", core.TaintNone)
+			w.enqueue(sub.ID, ev)
+			slow.Store(true)
+			for i := range c.preparations {
+				page, err := w.q.Read(w.ctx, w.appX, sub.ID, "", 10, time.Millisecond)
+				if err != nil || len(page.Events) != 0 || !page.More || page.Cursor != "" {
+					t.Fatalf("request %d: %d events, more %v, cursor %q, %v", i, len(page.Events), page.More, page.Cursor, err)
+				}
+			}
+			w.tx(func(q *store.Queries) error {
+				rows, err := q.SubGetForUpdate(w.ctx, string(w.wsp), string(sub.ID))
+				if err == nil && c.slowSource && rows[0].DeliveredThrough != 0 {
+					t.Errorf("the queue counts %d as delivered", rows[0].DeliveredThrough)
+				}
+				return err
+			})
+			slow.Store(false)
+			page, err := w.q.Read(w.ctx, w.appX, sub.ID, "", 10, 20*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := pageIDs(t, page); !slices.Equal(got, fmtIDs(ev)) {
+				t.Fatalf("then %v, want %v", got, fmtIDs(ev))
+			}
+			if st, err := w.q.Get(w.ctx, w.appX, sub.ID); err != nil || st.DeadLetters != 0 {
+				t.Fatalf("dead letters: %+v %v", st, err)
+			}
+		})
+	}
+}
+
+// The same for streams: each one is refused at the last check, with an event read, before a client gets it.
+func TestAStreamThatEndsBeforeItsEventIsNoDelivery(t *testing.T) {
+	var ended atomic.Bool
+	var end atomic.Bool
+	w := newWorld(t, func(cfg *events.QueueConfig) {
+		cfg.Limits.MaxDeliveries = 1
+		cfg.Delivery = endingPolicy{end: func() { ended.Store(end.Load()) }}
+		cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
+			if ended.Load() {
+				return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+			}
+			return p, nil
+		}
+	})
+	sub := w.create(w.appX, core.SubscriptionRequest{})
+	ev := w.event(newSource(), "1", "v1", "a", core.TaintNone)
+	w.enqueue(sub.ID, ev)
+	for i := range 3 {
+		last := i == 2
+		end.Store(!last)
+		ended.Store(false)
+		s, err := w.q.Stream(w.ctx, w.appX, sub.ID, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if last {
+			if got := deliveryIDs(t, next(t, s, 1)); !slices.Equal(got, fmtIDs(ev)) {
+				t.Fatalf("the last stream got %v", got)
+			}
+		} else if d, err := s.Next(w.ctx); kelso.CodeOf(err) != problem.Unauthenticated {
+			t.Fatalf("stream %d: %s %v", i, d.Event, err)
+		}
+		_ = s.Close()
 	}
 }
 

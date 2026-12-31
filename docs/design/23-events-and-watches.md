@@ -1253,7 +1253,8 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
 - **Reading counts, acking or not.** Every read that returns an event counts as a delivery, also a peek that never
   acks (`kelso events list`, `kelso events tail` without `--ack`), so peeking often enough at an event its consumer
   doesn't ack moves it to the dead letters sooner. It counts when the gateway reads the event from the queue, so a stream or
-  request that ends before the event was sent has used up one of its deliveries too. A peek reads by long-poll, never by stream (below), and stops
+  request that ends before the event was sent has used up one of its deliveries too. What kelso itself doesn't hand out, because
+  it took too long to prepare or the reader's access ended meanwhile, uses up none. A peek reads by long-poll, never by stream (below), and stops
   after a few events (`--count`).
 
 ### Server-sent events

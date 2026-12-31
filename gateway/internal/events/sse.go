@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -140,8 +141,10 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 		if err != nil {
 			return core.Delivery{}, err
 		}
-		items, _, err := e.s.deliver(ctx, p, sess, e.id, readFrom{pos: &e.pos, counted: e.counted}, streamBatch, e.epoch)
+		items, _, err := e.s.deliver(ctx, p, sess, e.id, readFrom{pos: &e.pos, counted: e.counted, begun: at}, streamBatch, e.epoch)
 		switch {
+		case errors.Is(err, errOutdated):
+			continue
 		case errors.Is(err, core.ErrStreamReplaced):
 			return core.Delivery{}, core.ErrStreamReplaced
 		case kelso.CodeOf(err) == problem.NotFound:
@@ -150,11 +153,13 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 			return core.Delivery{}, err
 		}
 		if len(items) > 0 {
-			e.counted = max(e.counted, items[len(items)-1].pos)
 			// Again: access may have ended before the last of them was queued. What is refused here comes again.
 			if _, _, err := e.rd.allowed(ctx); err != nil {
+				fresh := slices.DeleteFunc(items, func(it item) bool { return it.pos <= e.counted })
+				e.s.takeBack(ctx, p.Workspace, e.id, fresh)
 				return core.Delivery{}, err
 			}
+			e.counted = max(e.counted, items[len(items)-1].pos)
 			e.buf, e.bufCh, e.bufAt = items, ch, at
 			continue
 		}
