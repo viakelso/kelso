@@ -750,8 +750,9 @@ both per connection and **unique per broker**:
   the proposal beside the ceiling the broker stored, and the connection's page names what is closed, with the command
   for it once an account is connected (before that the wider connection would take its first account on the host only,
   [Local connections and the gateway](#local-connections-and-the-gateway)). Where the settings allow no changes it says that
-  nothing needs opening. The command is `kelso-broker ceiling apply --connection <id> --allow-changes`. It opens a connection as the join's flag does the
-  cap; the ceiling's other fields stay. Uploads need a concurrency of 2. If files were off, the size comes from the cap
+  nothing needs opening. The command is `kelso-broker ceiling apply --connection <id> --allow-changes`. It opens a
+  connection as the join's flag does the cap; the ceiling's other fields stay. Uploads need a concurrency of 2. If files
+  were off, the size comes from the cap; an account's shared limit keeps its own size where that is smaller
   ([25](25-files.md#broker-local-state-downloads-are-reads)). A lock holds against it as against any widening.
 
 Together, a compromised gateway can't widen what an already connected account may do. It can still connect a **new**
@@ -1124,7 +1125,9 @@ account on the broker host (`kelso-broker credential set`, or `kelso-broker oaut
 empty, the broker refuses a `put`, `rotate` or `oauth.begin` sent over the tunnel (`widening_requires_local`).
 Otherwise a gateway could pin any account no other connection holds, such as a second account of the same user after
 a silent re-consent, and give it more than the cap allows ([04](04-threat-model.md#compromised-gateway)). Once the
-pin is set, the account pin keeps it.
+pin is set, the account pin keeps it. The gateway adds the way out to the refusal, with its command: connect the
+account on the host. It can't say so before the attempt, because it doesn't know the broker's cap; for the same reason it
+names no way to narrow the connection until the broker accepts the sign-in.
 
 ### OAuth apps and callback routing
 

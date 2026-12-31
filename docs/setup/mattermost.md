@@ -21,6 +21,10 @@ name each one without an alias ([24](../design/24-agent-interface.md#how-an-acco
 - The server's admin enables personal access tokens (System Console, Integrations, Integration Management) and, for
   a person, gives the user the permission to create one.
 
+Connect the account before you allow changes on the broker's host (`kelso-broker ceiling apply … --allow-changes`). After
+that the first token can't be pasted in the browser any more (`widening_requires_local`): set it on the broker's host, as
+step 3 below shows.
+
 ## As a bot
 
 1. In the System Console, Integrations, Bot Accounts, create a bot. Don't give it the system admin role.

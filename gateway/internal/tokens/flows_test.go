@@ -634,9 +634,10 @@ func TestCheckLineage(t *testing.T) {
 	e := setup(t)
 	dev, _, dp := e.device("ops:read ops:write")
 	a, ak := e.agent(dp, "a")
+	work := e.connection("work")
 	child := e.mustExchange(dev.AccessToken, a, ak, exch{constraints: `{"connections":["work"],"ops":["github.issue.*"]}`, session: "new"})
 	cp := e.mustVerify(child.AccessToken, ak)
-	d := core.Descriptor{Connection: core.ConnectionRef{ID: "con_x", Label: "work"}, Op: &core.OpRef{ID: "github.issue.create", Version: 1}}
+	d := core.Descriptor{Connection: core.ConnectionRef{ID: core.ConnectionID(work), Label: "work"}, Op: &core.OpRef{ID: "github.issue.create", Version: 1}}
 	p, err := e.svc.CheckLineage(e.ctx, e.wsp, cp.Family, d)
 	if err != nil || p.ID != cp.ID || p.Session != cp.Session {
 		t.Fatalf("%+v %v", p, err)
@@ -645,11 +646,11 @@ func TestCheckLineage(t *testing.T) {
 	if _, err := e.svc.CheckLineage(e.ctx, e.wsp, cp.Family, d); code(err) != problem.PolicyDenied || layer(err) != kelso.LayerAuthorization {
 		t.Fatalf("op outside: %v (%s)", err, layer(err))
 	}
-	d.Op.ID, d.Connection.Label = "github.issue.create", "private"
+	d.Op.ID, d.Connection.ID = "github.issue.create", "con_x" // the same label, another connection
 	if _, err := e.svc.CheckLineage(e.ctx, e.wsp, cp.Family, d); code(err) != problem.PolicyDenied || layer(err) != kelso.LayerAuthorization {
 		t.Fatalf("connection outside: %v (%s)", err, layer(err))
 	}
-	d.Connection.Label = "work"
+	d.Connection.ID = core.ConnectionID(work)
 	if err := e.svc.RevokeFamily(e.ctx, e.wsp, dp.Family, "gone"); err != nil {
 		t.Fatal(err)
 	}

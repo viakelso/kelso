@@ -75,7 +75,8 @@ in [24](24-agent-interface.md):
   warns that it replaces the earlier item (each command builds on the state now, not on the draft).
   `kelso admin propose [--title T] [--notes N]` sends the draft as one change set (scope `admin:propose`, which a
   device login asks for) and prints its review link; `--dry-run` shows the draft and `--discard` drops it.
-  `kelso admin change-sets list|show <id>` follow sets; `confirm`, `deny` and `undo [--item N]` are the person's,
+  `kelso admin change-sets list|show <id>` follow sets; `confirm`, `deny` and `undo [--item N]` are the person's (items count
+  from 1, as on the page; the API's `index` starts at 0),
   with a passkey step-up for confirm and undo. `kelso admin setup-mode show|end` shows and ends setup mode; it is
   turned on only in the web admin.
 - `kelso tui` (an interactive approvals inbox in the terminal) is a later addition on the same API.

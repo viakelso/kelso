@@ -416,9 +416,9 @@ func (s *Service) BeginModeItem(ctx context.Context, wsp core.WorkspaceID, m Mod
 	return idx, err
 }
 
-// FinishModeItem records that a logged change was made: what it made (ref), the active policy version after it
-// ("" when it didn't change the policy) and its follow-up.
-func (s *Service) FinishModeItem(ctx context.Context, wsp core.WorkspaceID, m Mode, idx int, ref, after string, follow *FollowUp) error {
+// FinishModeItem records that a logged change was made: what it made (ref) and its follow-up. Which policy version it left
+// is in the policy log alone (modePolicy): the active one may be somebody else's by now.
+func (s *Service) FinishModeItem(ctx context.Context, wsp core.WorkspaceID, m Mode, idx int, ref string, follow *FollowUp) error {
 	return s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		v, err := s.load(ctx, q, wsp, m.ChangeSet, true)
 		if err != nil {
@@ -433,7 +433,7 @@ func (s *Service) FinishModeItem(ctx context.Context, wsp core.WorkspaceID, m Mo
 		if follow != nil {
 			fus = append(v.FollowUps, *follow)
 		}
-		return s.finish(ctx, q, wsp, m.ChangeSet, "", "", after, fus)
+		return s.finish(ctx, q, wsp, m.ChangeSet, "", "", "", fus)
 	})
 }
 

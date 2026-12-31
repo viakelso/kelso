@@ -94,6 +94,13 @@ describe("errors", () => {
     expect(gateway).toContain(`kelso.New(problem.Conflict, "${race.problem!.detail}")`);
   });
 
+  it("says why a change set can't be undone and what to do now", () => {
+    const detail = "nothing was undone: the record of the policy changes has a gap, so it can't be said what else the undo would take back. " +
+      "Before setup mode policy version 3 was active: activate it on the Policy page or with kelso policy activate 3";
+    const e = new ApiError(409, { type: "about:blank", title: "Change set stale", status: 409, code: "change_set_stale", detail } as Schemas["Problem"]);
+    expect(describeError(e)).toBe(`N${detail.slice(1)}.`);
+  });
+
   it("says what a transient failure with a detail waits for", () => {
     const e = new ApiError(503, { type: "about:blank", title: "Temporary service error", status: 503, code: "transient", detail: "this passkey was registered moments ago and can't be used here until the workspace's audit log records it; try again in a minute" } as Schemas["Problem"]);
     expect(describeError(e)).toBe("This passkey was registered moments ago and can't be used here until the workspace's audit log records it; try again in a minute.");
@@ -102,6 +109,11 @@ describe("errors", () => {
   it("adds what to do to a pinned-account refusal: the gateway names the connection that holds it", () => {
     const e = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "account_pinned_elsewhere", detail: "Held by work-github (con_x); remove that connection first." } as Schemas["Problem"]);
     expect(describeError(e)).toBe("The broker refused the change: that account is already connected on another connection of this broker (account_pinned_elsewhere). Held by work-github (con_x); remove that connection first.");
+  });
+
+  it("shows the gateway's way out when a connection was opened before it had an account", () => {
+    const e = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "widening_requires_local", detail: "This connection has no account yet. Connect the account on the broker's host: kelso-broker oauth start --connection con_x." } as Schemas["Problem"]);
+    expect(describeError(e)).toBe("The broker refused the change: only the broker host may allow this much (widening_requires_local). This connection has no account yet. Connect the account on the broker's host: kelso-broker oauth start --connection con_x.");
   });
 
   it("says who can change a use that isn't permitted, and the code not at all", () => {

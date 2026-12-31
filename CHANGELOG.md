@@ -314,6 +314,14 @@ This will be the first public release. **There is no upgrade path from an instal
 - Whoever runs kelso can change when an access ends by itself: `KELSO_ACCESS_IDLE_DEFAULT` (30 days without use; `never` for no
   end), `KELSO_ACCESS_IDLE_MAX` and `KELSO_ACCESS_AGE_MAX`. A longer time holds when the gateway starts. A shorter one waits for
   `kelso-gateway admin access-limits apply`, which says how many accesses it would end, and asks.
+- **A token or an agent's login that is limited to connections keeps their ids.** You still write names or ids; what the API
+  returns are ids (`connections` of an agent's login and of a signed-in device, with the names of now in
+  `connection_labels`). So the login goes on after a rename. A name that no connection you can use has is refused, where it
+  was kept before and did nothing. The update turns the names in existing logins into ids and drops those that match no
+  connection; it prints how many, and of which logins. One that loses all of them reaches nothing, and Devices says so:
+  authorize it again.
+- An app's consent page offers only connections the person can use: a shared one with members is left out for everybody
+  else.
 - A person can keep a sign-in, a connected app or an agent that would end for lack of use: `kelso devices keep`, once or with
   `--until-ended`, for example for an agent that works rarely, or the same on the Devices and Apps pages. The lists of devices and
   connected apps say in `access` when each ends. Whoever keeps an agent or an app until they
@@ -354,6 +362,9 @@ This will be the first public release. **There is no upgrade path from an instal
 - A sign-in that fails because the broker can't reach the service says so (`endpoint_unreachable`): which server, how the
   connection failed, and that it is the network of the broker's host. The broker logs the same line. Before, it was
   `upstream_error` and a text about the OAuth app's settings.
+- A connection that was opened for changes on the broker's host before it had an account can't take its first one in the
+  browser. The refusal (`widening_requires_local`) now names the command that connects it on that host, and the guides say
+  the order: connect the account first.
 - Stop all gateways, and let their running calls end, before the migrations of this release run. An older gateway doesn't
   know how the new one records calls, and the migrations remove columns that it reads, so this one upgrade can't be a
   rolling one, and an older gateway can't go back onto the database: make a backup first. The installer stops the gateway

@@ -172,12 +172,33 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 				detail = "Nothing was sent: " + d
 			}
 		}
+		if code == brokerlocal.CodeWideningRequiresLocal {
+			detail = firstAccountOnHost(con, act.Op, act.Slot)
+		}
 		return nil, ex, &kelso.Error{Code: problem.BrokerRefused, Detail: detail, Refusal: code}
 	case brokerv1.ExecResult_FAILED:
 		ex.status = "failed"
 		return nil, ex, &kelso.Error{Code: problem.UpstreamError, Detail: "the broker could not complete the credential action"}
 	}
 	return nil, ex, kelso.New(problem.UnknownOutcome, "broker")
+}
+
+// firstAccountOnHost says how a connection that was opened before it had an account gets its first one (06 Local connections
+// and the gateway). Whoever reads it followed the steps in another order and has no other way to learn that.
+func firstAccountOnHost(con, op, slot string) string {
+	set := "kelso-broker credential set --connection " + con + " --slot " + slot
+	host := set
+	switch {
+	case slot == brokerlocal.SlotApp:
+		host = set + " --client-id CLIENT_ID, then kelso-broker oauth start --connection " + con
+	case op == "oauth.begin":
+		host = "kelso-broker oauth start --connection " + con
+		if slot != brokerlocal.SlotDefault {
+			host += " --slot " + slot
+		}
+	}
+	return "This connection has no account yet and may do more than its broker allows a new connection. Connect the account on " +
+		"the broker's host: " + host + ". Or make a new connection and connect its account before you allow more."
 }
 
 // signGrant signs a grant for an admin action of who at the broker holding con: the policy's active version, a new

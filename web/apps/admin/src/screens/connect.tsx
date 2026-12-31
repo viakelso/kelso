@@ -179,7 +179,7 @@ const ends = [
 const defaultScopes = ["ops:read", "ops:write", "catalog:read", "approvals:wait"];
 const optionalScopes = ["http:raw", "graphql:raw", "events:read", "events:watch", "content:release"];
 
-type Issued = { name: string; file: string; fileName: string; access?: Schemas["AccessEnd"] | undefined; scopes: string[]; connections?: string[] | undefined; resources: string };
+type Issued = { name: string; file: string; fileName: string; access?: Schemas["AccessEnd"] | undefined; scopes: string[]; connections: string; resources: string };
 
 function AgentLogin({ identity }: { identity: string | undefined }) {
   const { api } = useSession();
@@ -187,13 +187,14 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
   const conns = useLoad(() => api.listConnections(), [api]);
   const [name, setName] = useState("");
   const [all, setAll] = useState(false);
-  const [picked, setPicked] = useState<string[]>([]);
+  const [picked, setPicked] = useState<string[]>([]); // connection ids: a login keeps them, whatever the connections are called later
   const [end, setEnd] = useState<"unused" | "kept" | "chosen">("unused");
   const [ttl, setTTL] = useState("8h");
   const [scopes, setScopes] = useState<string[]>(defaultScopes);
   const [resources, setResources] = useState<"both" | "api" | "mcp">("both");
   const [issued, setIssued] = useState<Issued | null>(null);
-  const labels = (conns.data?.items ?? []).filter((c) => c.status === "active" || c.status === "pending").map((c) => c.label);
+  const usable = (conns.data?.items ?? []).filter((c) => c.status === "active" || c.status === "pending");
+  const reach = all ? "all you can use" : usable.filter((c) => picked.includes(c.id)).map((c) => c.label).join(", ");
   const create = useAction(async () => {
     const n = name.trim();
     const key = await agentKey();
@@ -208,14 +209,14 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
           title: "Give an agent a login",
           lines: [
             { label: "Agent", value: n },
-            { label: "Connections", value: all ? "all you can use" : picked.join(", ") },
+            { label: "Connections", value: reach },
             { label: "Scopes", value: ordered.join(" ") },
             { label: "Ends", value: end === "chosen" ? `after ${ttls.find((t) => t.value === ttl)?.label ?? ttl} at the latest` : end === "kept" ? "only when you end it, or at a maximum of this gateway" : "when it isn't used, if this gateway sets a time for that" },
           ],
         }),
       );
       const file = JSON.stringify(loginFile(window.location.origin, identity, key, l), null, 2) + "\n";
-      setIssued({ name: n, file, fileName: `kelso-agent-${slug(n)}.json`, scopes: l.scopes, connections: l.connections, resources });
+      setIssued({ name: n, file, fileName: `kelso-agent-${slug(n)}.json`, scopes: l.scopes, connections: reach, resources });
       setName("");
       // The end comes from the gateway: only that knows the limits of whoever runs it. The file, which is shown once, doesn't
       // wait for it.
@@ -257,13 +258,13 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
             {!all ? (
               conns.loading && !conns.data ? (
                 <Loading what="connections" />
-              ) : labels.length ? (
+              ) : usable.length ? (
                 <ul className="ms-6 flex flex-wrap gap-x-4 gap-y-1">
-                  {labels.map((l) => (
-                    <li key={l}>
+                  {usable.map((c) => (
+                    <li key={c.id}>
                       <label className="flex items-center gap-2 text-sm">
-                        <input type="checkbox" checked={picked.includes(l)} onChange={(e) => setPicked(e.target.checked ? [...picked, l] : picked.filter((x) => x !== l))} />
-                        <span className="font-mono">{l}</span>
+                        <input type="checkbox" checked={picked.includes(c.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, c.id] : picked.filter((x) => x !== c.id))} />
+                        <span className="font-mono">{c.label}</span>
                       </label>
                     </li>
                   ))}
@@ -355,7 +356,7 @@ function IssuedLogin({ issued, onDone }: { issued: Issued; onDone: () => void })
       <CardHeader>
         <CardTitle>Login for {issued.name}</CardTitle>
         <CardDescription>
-          {issued.access ? `Ends: ${endText(issued.access)}.` : accessEndText.en.onDevices} Connections: {issued.connections?.join(", ") ?? "all you can use"}. Scopes: {issued.scopes.join(" ")}.
+          {issued.access ? `Ends: ${endText(issued.access)}.` : accessEndText.en.onDevices} Connections: {issued.connections}. Scopes: {issued.scopes.join(" ")}.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">

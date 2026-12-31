@@ -29,6 +29,7 @@ type profile struct {
 	providerOwner string
 	// hostConnection is the number of the host's newest connection, to whichever gateway.
 	hostConnection int64
+	closed         bool                  // the workspace is being deleted
 	cur            *store.BrowserSession // the session that has the profile
 
 	dirty bool // row has to be stored
@@ -58,7 +59,7 @@ func (s *Service) changeIn(ctx context.Context, q *store.Queries, con string, fn
 		return notFound("browser profile")
 	}
 	p.con, p.holderOK = cons[0].Connection, cons[0].HolderStatus == "active"
-	p.hostConnection, p.providerOwner = cons[0].HostConnection, deref(cons[0].ProviderOwner)
+	p.hostConnection, p.providerOwner, p.closed = cons[0].HostConnection, deref(cons[0].ProviderOwner), cons[0].Closed
 	if id := deref(p.row.SessionID); id != "" {
 		if p.cur, err = p.session(id); err != nil {
 			return err
@@ -249,6 +250,8 @@ func (p *profile) lost(b *store.BrowserSession) (string, error) {
 // allowed is lost, with who has the session.
 func (p *profile) allowed(b *store.BrowserSession) (who core.Principal, lost string, err error) {
 	switch {
+	case p.closed:
+		return who, "workspace_closed", nil
 	case p.con.Status != "active":
 		return who, "profile_off", nil
 	case !p.holderOK && p.atProvider():

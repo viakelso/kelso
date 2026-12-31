@@ -1817,9 +1817,10 @@ export interface paths {
          *     policy goes back to the version active before the set (change_set_stale when someone changed it since).
          *     Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
          *     stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-         *     recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-         *     changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-         *     (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+         *     recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+         *     policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+         *     refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+         *     refused in any case when such a change wasn't recorded.
          */
         post: operations["undoChangeSet"];
         delete?: never;
@@ -2053,7 +2054,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching. */
+        /** Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on. */
         post: operations["renameConnection"];
         delete?: never;
         options?: never;
@@ -4388,7 +4389,7 @@ export interface components {
             client_assertion_type?: string;
             /** @description The jwt-bearer grant's user assertion (api/schemas/user-assertion.v1.json). Not built yet. */
             assertion?: string;
-            /** @description JSON constraints (connections */
+            /** @description JSON constraints (connections, ops, ttl). Connections are named by id or label; the token keeps the ids, and one the caller can't use is refused. */
             kelso_constraints?: string;
             /** @description "new" or a ws_ id to join within the lineage (neither for an app, whose own token stays in its session), or (scope agents:mint) "child": a child of the actor's family session, tainted by kelso_taint_from and the app's mint_taint_floor. */
             kelso_session?: string;
@@ -4685,7 +4686,7 @@ export interface components {
         AgentLogin: {
             agent: components["schemas"]["Agent"];
             scopes: string[];
-            /** @description Absent - every connection the user can use. */
+            /** @description Connection ids. Absent - every connection the user can use. */
             connections?: string[];
             /** @description The work session the families share. */
             session?: string;
@@ -4737,8 +4738,12 @@ export interface components {
             level: components["schemas"]["Level"];
             /** @description The scopes of its live families */
             scopes: string[];
-            /** @description The connections its families are limited to; absent when one of them is not limited. */
+            /** @description The ids of the connections its families are limited to; absent when one of them is not limited, empty when it reaches none. */
             connections?: string[];
+            /** @description The present labels of these connections, by id. One the user can no longer use is missing. */
+            connection_labels?: {
+                [key: string]: string;
+            };
             expires_at?: components["schemas"]["Time"];
             /** @description Its live token families. */
             families?: number;
@@ -6254,6 +6259,7 @@ export interface components {
             items: components["schemas"]["ChangeSetItemInput"][];
         };
         ChangeSetItem: {
+            /** @description From 0. The page, the command line and the messages count from 1. */
             index: number;
             method: string;
             path: string;
@@ -6331,7 +6337,7 @@ export interface components {
             decided_at?: components["schemas"]["Time"];
             superseded_by?: string;
             setup_mode?: string;
-            /** @description Policy versions that others made active while the setup mode was open and that its undo would undo too, in their order; absent without any. */
+            /** @description Policy versions made active outside the setup mode while it was open, by others or by the person directly, that its undo would undo too, in their order; absent without any. */
             policy_changes_by_others?: components["schemas"]["ChangeSetPolicyChange"][];
         };
         ChangeSetPolicyChange: {
@@ -9133,7 +9139,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Connection labels the agent may use. Absent - every connection the user can use. */
+                    /** @description The connections the agent may use, at least one and at most 64, by id or label. Each has to be one the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every connection the user can use. */
                     connections?: string[];
                     /** @description Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list. */
                     ttl?: string;

@@ -17,9 +17,6 @@ type Querier interface {
 	// then. One that was over when the pause began stays over, since its end moves by the pause and no further. The next use sets the lag
 	// anew. The sum ends at five years, so that the end can't overflow. Only RecordAlive may follow: until then kelso_pause adds it too.
 	AllowForPause(ctx context.Context, workspaceID string) (int64, error)
-	// The connections a user may let an app use: the workspace's active shared connections and the user's own personal
-	// ones, in label order.
-	AppConsentConnections(ctx context.Context, workspaceID string, userID string) ([]AppConsentConnectionsRow, error)
 	// The (user, app) consents that leave a connection ticked: the apps that may see it (connection.state.changed).
 	AppConsentsForConnection(ctx context.Context, workspaceID string, connection string) ([]AppConsentsForConnectionRow, error)
 	AppDeleteConsent(ctx context.Context, workspaceID string, userID string, appID string) (int64, error)
@@ -232,7 +229,8 @@ type Querier interface {
 	BrowserHostLock(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
 	BrowserHostSetEvents(ctx context.Context, eventsStored int64, workspaceID string, iD string) error
 	BrowserProfileActivate(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
-	// The profile's connection, and the status of its browser host or provider.
+	BrowserProfileAtProvider(ctx context.Context, workspaceID string, providerID string, providerProfile string) ([]string, error)
+	// The profile's connection, the status of its browser host or provider, and whether the workspace is being deleted.
 	BrowserProfileConnection(ctx context.Context, workspaceID string, ref string) ([]BrowserProfileConnectionRow, error)
 	BrowserProfileGet(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
 	BrowserProfileInsert(ctx context.Context, workspaceID string, connectionID string, hosts []string, maxFileBytes int64) error
@@ -246,6 +244,7 @@ type Querier interface {
 	BrowserProfileRelease(ctx context.Context, now time.Time, workspaceID string, connectionID string) error
 	// The wanted state with its number, the session that has the profile and its lease, in one step.
 	BrowserProfileSet(ctx context.Context, arg BrowserProfileSetParams) error
+	BrowserProfilesAtProviders(ctx context.Context, workspaceID string) ([]string, error)
 	// Profiles whose lease has run out, or with a session that has waited too long.
 	BrowserProfilesDue(ctx context.Context, workspaceID string, now time.Time, queuedBefore time.Time) ([]string, error)
 	// Connections to a provider's profile that were removed, or whose creation broke off, but that still keep it from being
@@ -254,12 +253,28 @@ type Querier interface {
 	BrowserProfilesOfHost(ctx context.Context, workspaceID string, hostID string) ([]string, error)
 	// Profiles whose turn it is for a session that no browser has been asked for, or for which nothing was started.
 	BrowserProfilesToStart(ctx context.Context, workspaceID string, since time.Time) ([]string, error)
+	// On whose authority a browser is found and ended that no session names: whose the provider is, who adopted it, whoever had a
+	// browser there last, or an owner of the workspace.
+	BrowserProviderPerson(ctx context.Context, workspaceID string, iD string) (string, error)
+	// The connections that can have browsers: also one that was disabled or removed, while a browser runs there or may still come.
+	BrowserProviders(ctx context.Context, workspaceID string, connectors []string, now time.Time) ([]string, error)
 	BrowserRunConnection(ctx context.Context, workspaceID string, iD string) ([]*string, error)
-	// The browser that has a profile, or may have it.
+	// Somebody's word that a browser is gone, which counts only in a workspace that is being deleted.
+	BrowserRunGone(ctx context.Context, goneBy string, workspaceID string, iD string) (int64, error)
+	// The browser that keeps a profile from everybody else.
 	BrowserRunHolding(ctx context.Context, workspaceID string, connectionID string) ([]BrowserRun, error)
 	// Browsers at a provider (browser_runs). Whoever changes one that has a profile holds the profile's lock first.
-	BrowserRunInsert(ctx context.Context, arg BrowserRunInsertParams) error
+	// 0 for a browser that is stored already, by another gateway at the same moment for example.
+	BrowserRunInsert(ctx context.Context, arg BrowserRunInsertParams) (int64, error)
+	// The run of a browser that a provider lists: by the mark of its start, through whichever connection it is seen, or by the id that
+	// this connection got for it. Another connection can open another account, where the same id is something else. external_id is ''
+	// for one that can't be used.
+	BrowserRunKnown(ctx context.Context, workspaceID string, iD string, externalID string, providerID string) ([]BrowserRun, error)
 	BrowserRunLock(ctx context.Context, workspaceID string, iD string) ([]BrowserRun, error)
+	// The browsers that a person freed the profile from, and that aren't settled yet, or may still come: as long as the seal counts them
+	// (kelso_browser_open), and those that aren't saved yet.
+	BrowserRunReleased(ctx context.Context, workspaceID string, connectionID string, now time.Time) ([]BrowserRun, error)
+	// Whoever said that the browser is gone was wrong if it has to be ended after that.
 	BrowserRunSet(ctx context.Context, arg BrowserRunSetParams) error
 	// Takes what is due, for as long as this gateway may work on it. If it stops, the next one takes it after that.
 	BrowserRunsClaim(ctx context.Context, until time.Time, workspaceID string, now time.Time, most int32) ([]BrowserRun, error)
@@ -283,6 +298,10 @@ type Querier interface {
 	BrowserSessionsQueuedBy(ctx context.Context, workspaceID string, connectionID string, familyID string) (int64, error)
 	// What an unclear start does to the profile: its own choice, else the workspace's.
 	BrowserUnclearStart(ctx context.Context, workspaceID string, connectionID string) (string, error)
+	// KeptHoldsStop for browsers alone.
+	BrowsersHoldStop(ctx context.Context, workspaceID string, connectionID string) (bool, error)
+	BrowsersUnknown(ctx context.Context, workspaceID string, iD string) (int32, error)
+	BrowsersUnknownSet(ctx context.Context, n int32, workspaceID string, iD string, was int32) (int64, error)
 	// Adds a grant before its request leaves. No row: the call was taken for lost, or its gateway's lease is over.
 	CallStartAppend(ctx context.Context, nextGrant []byte, workspaceID string, iD string, executor string) (int64, error)
 	// The first statement of the transaction that records the call's end: who deletes the row owns the end.
@@ -456,8 +475,8 @@ type Querier interface {
 	ConnectionDeletedAtBroker(ctx context.Context, arg ConnectionDeletedAtBrokerParams) error
 	// Removes a connection: its last stop, and what kelso keeps with it is to be ended (end_stop); no row when it is removed
 	// already. One that is ending already (its owner left) and whose broker waits for that isn't stopped anew. It keeps its
-	// label for good: policy entries and token constraints name connections by label, so a new
-	// connection under the same label would inherit them.
+	// label for good: policy entries name connections by label, so a new connection under the same
+	// label would inherit them.
 	ConnectionEnd(ctx context.Context, now time.Time, workspaceID string, iD string) ([]Connection, error)
 	// A connection by id or label.
 	ConnectionGet(ctx context.Context, workspaceID string, ref string) ([]Connection, error)
@@ -863,8 +882,8 @@ type Querier interface {
 	// Only while the item is still what the caller had in hand, one to renew or one to end: a renewal that fails after the
 	// item was marked must not put its ending off.
 	KeptFailed(ctx context.Context, arg KeptFailedParams) error
-	// Whether the broker isn't to be told yet that the gateway stopped a connection: items are still to be ended with its
-	// credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.
+	// Whether the broker isn't to be told yet that the gateway stopped a connection: items or browsers are still to be ended with
+	// its credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.
 	KeptHoldsStop(ctx context.Context, workspaceID string, connectionID string) (bool, error)
 	// Gives an item up: it is no longer to be ended, only to be told of (@until: by this run until then). Only if no one
 	// moved it since it was read (as KeptClaim), so one of several gateways records it. acts_at: NULL when it isn't known.
@@ -953,6 +972,10 @@ type Querier interface {
 	// A family and its descendants, by id.
 	ListTokenFamilyTree(ctx context.Context, workspaceID string, after string, lim int32, iD string) ([]ListTokenFamilyTreeRow, error)
 	ListUnsequencedAuditEntries(ctx context.Context, workspaceID string, maxRows int32) ([]ListUnsequencedAuditEntriesRow, error)
+	// The connections a user can use, of refs (ids or labels) or, with NULL, all of them, in label order. By the rule of
+	// MemberVisibility: a personal one is its active owner's, and a shared one that lists members is theirs, by user or by a
+	// role held workspace-wide. A disabled one too, since it may be enabled again.
+	ListUsableConnections(ctx context.Context, workspaceID string, refs []string, userID string) ([]ListUsableConnectionsRow, error)
 	// The active agents owned by a user, newest first.
 	ListUserAgents(ctx context.Context, workspaceID string, ownerUserID string) ([]Agent, error)
 	// ---------------------------------------------------------------------------------------------------------------
@@ -1278,8 +1301,8 @@ type Querier interface {
 	SetupModeExtend(ctx context.Context, expiresAt time.Time, workspaceID string, iD string) error
 	SetupModeGet(ctx context.Context, workspaceID string, iD string) (SetupMode, error)
 	SetupModeInsert(ctx context.Context, arg SetupModeInsertParams) error
-	// Logs that a policy version became active in the set of the open setup mode, if there is one. @mode is the mode the
-	// activation runs in, '' for none.
+	// Logs that a policy version became active in the set of the open setup mode, if there is one, and in that of @mode, the
+	// mode the activation runs in ('' for none): a change of the mode may still be running when the mode ends.
 	SetupModeLogPolicy(ctx context.Context, arg SetupModeLogPolicyParams) error
 	// The workspace's open mode (at most one).
 	SetupModeOpen(ctx context.Context, workspaceID string) (SetupMode, error)

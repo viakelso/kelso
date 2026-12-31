@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,7 +25,7 @@ import (
 
 var start = time.Date(2030, 1, 1, 22, 0, 0, 0, time.UTC)
 
-const click = `{"time":"2030-01-01T22:00:00.000Z","session":"brs_a","method":"Input.dispatchMouseEvent"}` + "\n"
+const click = `{"time":"2030-01-01T22:00:00.000Z","session":"brs_a","command":1,"method":"Input.dispatchMouseEvent"}` + "\n"
 
 // open opens the journal in dir, small enough to fill it: two sessions of three lines like click.
 func open(t *testing.T, dir string, c clock.Clock) *Journal {
@@ -105,7 +106,8 @@ func all(t *testing.T, dir string) string {
 
 var mouse = cdp.Record{Method: "Input.dispatchMouseEvent"}
 
-// A command is in the file when Command returns, because it is sent right after. Nobody else on the machine reads it.
+// A command is in the file when Command returns, because it is sent right after, and so is one that wasn't sent after
+// all, by its number. Nobody else on the machine reads it.
 func TestCommandIsWritten(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "journal")
 	j, err := Open(dir, clock.NewFake(start))
@@ -113,13 +115,17 @@ func TestCommandIsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := begin(t, j, "brs_a")
-	for _, r := range []cdp.Record{mouse, {Method: "Page.navigate", Session: strings.Repeat("A", 32), Origin: "https://shop.example", Blocked: true}} {
-		if err := s.Command(r); err != nil {
-			t.Fatal(err)
+	for i, r := range []cdp.Record{mouse, {Method: "Page.navigate", Session: strings.Repeat("A", 32), Origin: "https://shop.example", Blocked: true}} {
+		if n, err := s.Command(r); err != nil || n != i+1 {
+			t.Fatalf("command %d: %v", n, err)
 		}
 	}
-	want := click + `{"time":"2030-01-01T22:00:00.000Z","session":"brs_a","method":"Page.navigate","target":"` + strings.Repeat("A", 32) +
-		`","origin":"https://shop.example","blocked":true}` + "\n"
+	if err := s.Unsent(1); err != nil {
+		t.Fatal(err)
+	}
+	want := click + `{"time":"2030-01-01T22:00:00.000Z","session":"brs_a","command":2,"method":"Page.navigate","target":"` + strings.Repeat("A", 32) +
+		`","origin":"https://shop.example","blocked":true}` + "\n" +
+		`{"time":"2030-01-01T22:00:00.000Z","session":"brs_a","command":1,"unsent":true}` + "\n"
 	if got := all(t, dir); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -183,7 +189,7 @@ func TestFileThatIsNotOnTheDisk(t *testing.T) {
 	if end, err := s.File(true, ""); err == nil || end != nil {
 		t.Errorf("the file may be sent: %v", err)
 	}
-	if err := s.Command(mouse); err == nil {
+	if _, err := s.Command(mouse); err == nil {
 		t.Error("the session goes on")
 	}
 }
@@ -200,15 +206,15 @@ func TestTwoConnectionsAtOnce(t *testing.T) {
 	for range 4 {
 		wg.Go(func() {
 			for range 50 {
-				if err := s.Command(mouse); err != nil {
+				if _, err := s.Command(mouse); err != nil {
 					t.Error(err)
 				}
 			}
 		})
 	}
 	wg.Wait()
-	if got := all(t, dir); got != strings.Repeat(click, 200) {
-		t.Errorf("%d bytes, want %d", len(got), 200*len(click))
+	if got, want := all(t, dir), clicks(200); got != want {
+		t.Errorf("%d bytes, want %d", len(got), len(want))
 	}
 }
 
@@ -217,16 +223,16 @@ func TestShareOfASession(t *testing.T) {
 	dir := t.TempDir()
 	s := begin(t, open(t, dir, clock.NewFake(start)), "brs_a")
 	for range 3 {
-		if err := s.Command(mouse); err != nil {
+		if _, err := s.Command(mouse); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, r := range []cdp.Record{mouse, {}} {
-		if err := s.Command(r); !errors.Is(err, ErrShare) {
+		if _, err := s.Command(r); !errors.Is(err, ErrShare) {
 			t.Errorf("%+v: %v", r, err)
 		}
 	}
-	if got := all(t, dir); got != strings.Repeat(click, 3) {
+	if got := all(t, dir); got != clicks(3) {
 		t.Errorf("written: %s", got)
 	}
 }
@@ -243,7 +249,7 @@ func TestFullJournal(t *testing.T) {
 	}
 	for _, s := range []*Session{a, b} {
 		for range 3 {
-			if err := s.Command(mouse); err != nil {
+			if _, err := s.Command(mouse); err != nil {
 				t.Error(err)
 			}
 		}
@@ -289,7 +295,7 @@ func TestPrune(t *testing.T) {
 	dir, c := t.TempDir(), clock.NewFake(start)
 	j := open(t, dir, c)
 	s := begin(t, j, "brs_a")
-	if err := errors.Join(s.Command(mouse), s.Close(), os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("mine\n"), 0o600)); err != nil {
+	if err := errors.Join(command(s, mouse), s.Close(), os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("mine\n"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	pass(t, j, c, Keep+length)
@@ -308,7 +314,7 @@ func TestTwoPrunings(t *testing.T) {
 	j := open(t, dir, c)
 	for _, id := range []string{"brs_a", "brs_b"} {
 		s := begin(t, j, id)
-		if err := errors.Join(s.Command(mouse), s.Close()); err != nil {
+		if err := errors.Join(command(s, mouse), s.Close()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -359,13 +365,13 @@ func TestDiskThatFails(t *testing.T) {
 			ended := make(chan struct{})
 			go func() {
 				defer close(ended)
-				if err := s.Command(mouse); err == nil {
+				if _, err := s.Command(mouse); err == nil {
 					t.Error("the command may go out")
 				}
 				s.mu.Lock()
 				s.file = good
 				s.mu.Unlock()
-				if err := s.Command(mouse); err == nil {
+				if _, err := s.Command(mouse); err == nil {
 					t.Error("the next command may go out")
 				}
 				_ = s.Close()
@@ -494,7 +500,7 @@ func TestFolderThatHangs(t *testing.T) {
 			c := clock.NewFake(start)
 			j = open(t, t.TempDir(), c)
 			old := begin(t, j, "brs_o")
-			if err := errors.Join(old.Command(mouse), old.Close()); err != nil {
+			if err := errors.Join(command(old, mouse), old.Close()); err != nil {
 				t.Fatal(err)
 			}
 			pass(t, j, c, Keep+length)
@@ -525,7 +531,7 @@ func TestFolderThatHangs(t *testing.T) {
 			}()
 			<-hangs
 			soon(t, "another session", func() {
-				if err := errors.Join(a.Command(mouse), a.Close()); err != nil {
+				if err := errors.Join(command(a, mouse), a.Close()); err != nil {
 					t.Error(err)
 				}
 			})
@@ -635,7 +641,7 @@ func TestClockFarAhead(t *testing.T) {
 			dir, c := t.TempDir(), clock.NewFake(start)
 			j := open(t, dir, c)
 			s := begin(t, j, "brs_a")
-			if err := errors.Join(s.Command(mouse), s.Close()); err != nil {
+			if err := errors.Join(command(s, mouse), s.Close()); err != nil {
 				t.Fatal(err)
 			}
 			j, c = jump(t, j, c)
@@ -667,7 +673,7 @@ func TestClockBehind(t *testing.T) {
 	}
 	j = reopen(t, j, clock.NewFake(start.Add(-Keep)))
 	s := begin(t, j, "brs_a")
-	if err := errors.Join(s.Command(mouse), s.Close()); err != nil {
+	if err := errors.Join(command(s, mouse), s.Close()); err != nil {
 		t.Fatal(err)
 	}
 	if err := j.Prune(); !errors.Is(err, ErrClock) {
@@ -705,4 +711,18 @@ func TestEmptySessions(t *testing.T) {
 		}
 	}
 	_ = j.Close()
+}
+
+// clicks are the lines of n commands like mouse, by their numbers.
+func clicks(n int) string {
+	var b strings.Builder
+	for i := range n {
+		b.WriteString(strings.Replace(click, `"command":1,`, `"command":`+strconv.Itoa(i+1)+`,`, 1))
+	}
+	return b.String()
+}
+
+func command(s *Session, r cdp.Record) error {
+	_, err := s.Command(r)
+	return err
 }

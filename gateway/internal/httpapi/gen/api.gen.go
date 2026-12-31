@@ -4578,7 +4578,7 @@ type Agent struct {
 type AgentLogin struct {
 	Agent Agent `json:"agent"`
 
-	// Connections Absent - every connection the user can use.
+	// Connections Connection ids. Absent - every connection the user can use.
 	Connections *[]string `json:"connections,omitempty"`
 
 	// ExpiresAt The chosen end; absent when none was.
@@ -5470,7 +5470,7 @@ type ChangeSet struct {
 	// Notes The proposer's words.
 	Notes *string `json:"notes,omitempty"`
 
-	// PolicyChangesByOthers Policy versions that others made active while the setup mode was open and that its undo would undo too, in their order; absent without any.
+	// PolicyChangesByOthers Policy versions made active outside the setup mode while it was open, by others or by the person directly, that its undo would undo too, in their order; absent without any.
 	PolicyChangesByOthers *[]ChangeSetPolicyChange `json:"policy_changes_by_others,omitempty"`
 	ProposedBy            ChangeSetActor           `json:"proposed_by"`
 	SetupMode             *string                  `json:"setup_mode,omitempty"`
@@ -5559,8 +5559,10 @@ type ChangeSetItem struct {
 	Body *map[string]any `json:"body,omitempty"`
 
 	// Diff The gateway's own rendering of what the item changes, never the proposer's text.
-	Diff  ChangeSetDiff `json:"diff"`
-	Index int           `json:"index"`
+	Diff ChangeSetDiff `json:"diff"`
+
+	// Index From 0. The page, the command line and the messages count from 1.
+	Index int `json:"index"`
 
 	// Kind What the item changes, for the diff.
 	Kind   ChangeSetItemKind `json:"kind"`
@@ -8971,7 +8973,10 @@ type SignedInDevice struct {
 	// ClientName The registered client's display name. Display-escaped.
 	ClientName *string `json:"client_name,omitempty"`
 
-	// Connections The connections its families are limited to; absent when one of them is not limited.
+	// ConnectionLabels The present labels of these connections, by id. One the user can no longer use is missing.
+	ConnectionLabels *map[string]string `json:"connection_labels,omitempty"`
+
+	// Connections The ids of the connections its families are limited to; absent when one of them is not limited, empty when it reaches none.
 	Connections *[]string `json:"connections,omitempty"`
 	CreatedAt   Time      `json:"created_at"`
 	ExpiresAt   *Time     `json:"expires_at,omitempty"`
@@ -9340,7 +9345,7 @@ type TokenForm struct {
 	DeviceCode          *string `json:"device_code,omitempty"`
 	GrantType           string  `json:"grant_type"`
 
-	// KelsoConstraints JSON constraints (connections
+	// KelsoConstraints JSON constraints (connections, ops, ttl). Connections are named by id or label; the token keeps the ids, and one the caller can't use is refused.
 	KelsoConstraints *string `json:"kelso_constraints,omitempty"`
 
 	// KelsoSession "new" or a ws_ id to join within the lineage (neither for an app, whose own token stays in its session), or (scope agents:mint) "child": a child of the actor's family session, tainted by kelso_taint_from and the app's mint_taint_floor.
@@ -10267,7 +10272,7 @@ type CreateAgentParams struct {
 
 // CreateAgentLoginJSONBody defines body for CreateAgentLogin for application/json ContentType.
 type CreateAgentLoginJSONBody struct {
-	// Connections Connection labels the agent may use. Absent - every connection the user can use.
+	// Connections The connections the agent may use, at least one and at most 64, by id or label. Each has to be one the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every connection the user can use.
 	Connections *[]string `json:"connections,omitempty"`
 
 	// Resources Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both.
@@ -11741,7 +11746,7 @@ type ServerInterface interface {
 	// RemoveConnection Remove the gateway's connection; its broker disables it after its drafts are deleted. Deleting the broker record and secret is local.
 	// (POST /v1/admin/connections/{connection}/remove)
 	RemoveConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params RemoveConnectionParams)
-	// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+	// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	// (POST /v1/admin/connections/{connection}/rename)
 	RenameConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params RenameConnectionParams)
 	// GetSealTarget The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
@@ -29378,7 +29383,7 @@ type StrictServerInterface interface {
 	// RemoveConnection Remove the gateway's connection; its broker disables it after its drafts are deleted. Deleting the broker record and secret is local.
 	// (POST /v1/admin/connections/{connection}/remove)
 	RemoveConnection(ctx context.Context, request RemoveConnectionRequestObject) (RemoveConnectionResponseObject, error)
-	// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+	// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	// (POST /v1/admin/connections/{connection}/rename)
 	RenameConnection(ctx context.Context, request RenameConnectionRequestObject) (RenameConnectionResponseObject, error)
 	// GetSealTarget The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).

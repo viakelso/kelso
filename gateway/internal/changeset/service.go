@@ -134,14 +134,21 @@ type View struct {
 	DecidedAt    *time.Time `json:"decided_at,omitempty"`
 	SupersededBy string     `json:"superseded_by,omitempty"`
 	SetupMode    string     `json:"setup_mode,omitempty"`
-	// PolicyByOthers are the policy versions that others made active during a setup mode and that Undo all would undo too.
+	// PolicyByOthers are the policy versions made active outside a setup mode while it was open, by others or by the person
+	// directly, that Undo all would undo too. PolicyGap: there was another one that the log doesn't have.
 	PolicyByOthers []PolicyChange `json:"policy_changes_by_others,omitempty"`
+	PolicyGap      bool           `json:"-"`
 
 	// Root is the proposer's chain root; PolicyBefore and PolicyAfter the active versions around the set.
 	Root         string `json:"-"`
 	PolicyBefore string `json:"-"`
 	PolicyAfter  string `json:"-"`
 }
+
+// MovedPolicy reports whether the set activated a policy version, so that undoing its policy items goes back to the one
+// before it. A setup mode that only stored versions, or saved settings already in force, didn't; a proposed set always
+// records the version it left.
+func (v View) MovedPolicy() bool { return v.Kind != KindSetupMode || v.PolicyAfter != "" }
 
 // PolicyChange is a policy version made active while a setup mode was open.
 type PolicyChange struct {
@@ -163,27 +170,35 @@ type logged struct {
 	Own      bool      `json:"own"`
 }
 
-// modePolicy reads a setup mode's log: the changes by others since before, the version Undo all goes back to, and the
-// version that was active at the mode's end ("" without a log). What others did up to before stays, so it isn't listed.
-func modePolicy(log []logged, before string) (others []PolicyChange, last string) {
-	from := 0
+// modePolicy reads a setup mode's log, which has an entry: the version Undo all goes back to ("" for none), the changes made outside the mode
+// since that one, and the version the log ends at. What was changed up to that one stays, so it isn't listed. before is the
+// version the set noted at its first change. gap reports an entry that doesn't follow on the one before it: a change
+// nobody logged lies between them (made after the mode's end, or before the gateway kept this log), so it can't be named.
+func modePolicy(log []logged, before string) (from string, outside []PolicyChange, last string, gap bool) {
+	start := 0
 	for i, e := range log {
 		if e.Own {
 			break
 		}
 		if strconv.Itoa(e.Version) == before {
-			from = i + 1
+			start = i + 1
 		}
 	}
-	for _, e := range log[from:] {
+	if start == 0 && log[0].Previous == 0 {
+		before = "" // nothing was active then, and the set could note a version only at a later change
+	}
+	at := 0
+	if before != "" {
+		at, _ = strconv.Atoi(before) // anything else follows on nothing, which is a gap
+	}
+	for _, e := range log[start:] {
+		gap = gap || e.Previous != at
+		at = e.Version
 		if !e.Own {
-			others = append(others, PolicyChange{Version: e.Version, Previous: e.Previous, By: e.By, Name: e.Name, At: e.At.UTC()})
+			outside = append(outside, PolicyChange{Version: e.Version, Previous: e.Previous, By: e.By, Name: e.Name, At: e.At.UTC()})
 		}
 	}
-	if len(log) > 0 {
-		last = strconv.Itoa(log[len(log)-1].Version)
-	}
-	return others, last
+	return before, outside, strconv.Itoa(log[len(log)-1].Version), gap
 }
 
 // Proposal is what a proposer sends, with each item matched to its route and given its diff by the API.
@@ -425,11 +440,11 @@ func view(r store.ChangeSet, items []store.ChangeSetItem) (View, error) {
 		if err := json.Unmarshal(r.PolicyLog, &log); err != nil {
 			return View{}, kelso.Wrap(problem.Internal, err, "policy_log")
 		}
-		others, last := modePolicy(log, v.PolicyBefore)
-		if last != "" {
-			v.PolicyAfter = last
+		// Without a change of its own the mode moved no policy (MovedPolicy), whatever others did meanwhile. PolicyAfter is
+		// set beside the log only by a mode from before the gateway kept it.
+		if len(log) > 0 && (v.PolicyAfter != "" || slices.ContainsFunc(log, func(e logged) bool { return e.Own })) {
+			v.PolicyBefore, v.PolicyByOthers, v.PolicyAfter, v.PolicyGap = modePolicy(log, v.PolicyBefore)
 		}
-		v.PolicyByOthers = others
 	}
 	for _, it := range items {
 		var d Diff
@@ -445,7 +460,7 @@ func view(r store.ChangeSet, items []store.ChangeSetItem) (View, error) {
 			Ref: it.Ref, Undo: it.Undo, Prior: it.Prior, At: utc(it.At)})
 	}
 	if undo, err := Reversed(v, nil); err != nil || !slices.ContainsFunc(undo, Item.MovesPolicy) {
-		v.PolicyByOthers = nil // no undo of this set moves the policy
+		v.PolicyByOthers, v.PolicyGap = nil, false // no undo of this set moves the policy
 	}
 	return v, nil
 }
