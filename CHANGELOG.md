@@ -138,6 +138,11 @@ This will be the first public release. **There is no upgrade path from an instal
 - The gateway decides, and never holds a service credential; a separate broker holds it and makes the call.
 - Agent permissions by category (read, write, outward, high-risk), per service and per action, and a policy language
   with conditions for what they don't cover.
+- Three settings say how far an allowed category reaches, for the workspace and for one connection: `marked: follow` lets
+  the actions a connector marks (such as GitHub's search) follow their category, `unknown: allow` does the same for
+  requests kelso doesn't recognise, and `tool_definitions: any` lets a service's own tools run without pinning each
+  definition. The defaults stay strict, and no shortcut sets them. `kelso permissions set` has a flag for each. Update the CLI
+  together with the gateway: an older one sets them back to the default with any change of the settings.
 - A new connection follows the workspace's permissions unless you pick a shortcut for it; the page used to preselect
   *Balanced*, whatever the workspace said. While you are the workspace's only member it is personal, and stays yours when
   others join; name the scope `shared` to share it. Page, CLI and API have the same default. The forms say what the

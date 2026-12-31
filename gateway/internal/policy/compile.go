@@ -358,14 +358,7 @@ func (c *compiledRule) structural(d *core.Descriptor) bool {
 // callMatches reports whether the matchers on the call itself hold for d: connection, tier, action, op, http,
 // graphql and mcp. Coverage uses it alone, before any caller, argument or condition is known.
 func (c *compiledRule) callMatches(d *core.Descriptor) bool {
-	conn := d.Connection
-	if c.connLabels != nil && !c.connLabels[conn.Label] && !c.connLabels[string(conn.ID)] {
-		return false
-	}
-	if !c.connectors.ok(conn.Connector) || !c.connScopes.ok(conn.Scope) || !c.connEnvs.ok(conn.Env) {
-		return false
-	}
-	if !c.tiers.ok(string(d.Tier)) || !c.actions.ok(string(d.Action)) {
+	if !c.doorMatches(d) {
 		return false
 	}
 	if c.hasOp {
@@ -423,6 +416,22 @@ func (c *compiledRule) callMatches(d *core.Descriptor) bool {
 		}
 	}
 	return true
+}
+
+// doorMatches reports whether the matchers on the connection, the tier and the action hold for d.
+func (c *compiledRule) doorMatches(d *core.Descriptor) bool {
+	conn := d.Connection
+	if c.connLabels != nil && !c.connLabels[conn.Label] && !c.connLabels[string(conn.ID)] {
+		return false
+	}
+	return c.connectors.ok(conn.Connector) && c.connScopes.ok(conn.Scope) && c.connEnvs.ok(conn.Env) &&
+		c.tiers.ok(string(d.Tier)) && c.actions.ok(string(d.Action))
+}
+
+// mayReach reports whether c, a rule that names ops, could hold for d if d were one of them: its op, http, graphql and mcp
+// matchers and its condition are left out, as they say which action it is about.
+func (c *compiledRule) mayReach(d *core.Descriptor) bool {
+	return c.doorMatches(d) && c.callerMatches(d)
 }
 
 // callerMatches reports whether the matchers on who calls and with what hold for d: principal, session taint, files,

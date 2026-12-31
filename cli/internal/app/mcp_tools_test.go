@@ -10,16 +10,16 @@ import (
 
 func mcpToolsFixture(h *harness) {
 	hash := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
-	read := gen.MCPTool{Name: "get_issue", DefinitionHash: hash("a"), Pin: gen.Pinned, Known: true,
+	read := gen.MCPTool{Name: "get_issue", DefinitionHash: hash("a"), Pin: gen.MCPToolPinPinned, Known: true,
 		Definition: map[string]any{"name": "get_issue", "title": "Get an issue", "annotations": map[string]any{"readOnlyHint": true}}}
 	read.Class.Kind, read.Class.By, read.Class.Risk, read.Class.Effects = gen.MCPToolClassKindRead, gen.Pattern, 1, []string{}
 	p := "github.mcp.read"
 	read.Class.Pattern = &p
 	ph := hash("0")
-	changed := gen.MCPTool{Name: "create_issue", DefinitionHash: hash("b"), Pin: gen.Changed, PinnedHash: &ph,
+	changed := gen.MCPTool{Name: "create_issue", DefinitionHash: hash("b"), Pin: gen.MCPToolPinChanged, PinnedHash: &ph,
 		Definition: map[string]any{"name": "create_issue"}}
 	changed.Class.Kind, changed.Class.By, changed.Class.Risk, changed.Class.Effects = gen.MCPToolClassKindWrite, gen.Pattern, 2, []string{"outward"}
-	unknown := gen.MCPTool{Name: "rotate_deploy_keys", DefinitionHash: hash("c"), Pin: gen.Unpinned,
+	unknown := gen.MCPTool{Name: "rotate_deploy_keys", DefinitionHash: hash("c"), Pin: gen.MCPToolPinUnpinned,
 		Definition: map[string]any{"name": "rotate_deploy_keys", "annotations": map[string]any{"readOnlyHint": true}}}
 	unknown.Class.Kind, unknown.Class.By, unknown.Class.Risk, unknown.Class.Effects = gen.MCPToolClassKindWrite, gen.Default, 2, []string{}
 	h.g.MCPToolLists = map[string]gen.MCPToolList{conID: {Connection: conID, Server: "https://api.githubcopilot.com/mcp/",

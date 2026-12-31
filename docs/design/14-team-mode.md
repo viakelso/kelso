@@ -133,7 +133,8 @@ chain: an agent of a member sees what the member sees, narrowed by its own const
   its owner's touch over the set or the mode nothing counts. The activation's audit entry names the connections
   (`owner_widened`).
 - **By somebody else.** A personal connection **keeps** its permission settings (the categories, "Send as you", who
-  confirms, single actions, requests kelso doesn't recognise, the protection against steering) and the rules that name
+  confirms, single actions, requests kelso doesn't recognise, marked actions, tool definitions, the protection against
+  steering) and the rules that name
   an exact action, which protects its owner from another person's loosening, and only the owner can give them up; what
   the workspace set for everybody besides **loosens for it too** (other rules, content rules, files, the mode, one touch
   for several risky actions), because that protection is the workspace's to give and take back, and the owner can set
@@ -150,6 +151,10 @@ How it works:
   and an entry stays with its connection. A kept ask leaves what `top_direct` let a top token call directly as it was,
   and nothing that the loosening itself put on that list. A list too long to name in the rule's condition (4096 bytes,
   about a hundred ops) is left out, and those calls ask until the owner follows the workspace again.
+- **An exception for unknown requests waits for the owner.** Where [unknown writes
+  ask](31-rules-and-reach.md#unknown-requests) because an action is stricter, a workspace rule that somebody else adds to allow
+  them doesn't count for the connection. The kept rule names that exception and matches no call itself, so which calls ask is
+  still decided at each call.
 - **Through what an op covers.** When somebody else sets an op by name, a category of what it
   [covers](07-policy-model.md#covered-ops) no longer counts. For a personal connection that category's former value is
   kept on the op itself, and where only [some calls](07-policy-model.md#covered-ops) reach the covered op, only for

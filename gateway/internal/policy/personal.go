@@ -176,6 +176,9 @@ func mergePersonal(doc *Document, cons []PersonalConnection) *Document {
 		if c.Entry.Shortcut != "" {
 			perms.Services[c.Label] = capByAdmin(c.Entry.svc, perms.Services[c.Label])
 		}
+		if s := perms.Services[c.Label].withKeptReach(c.Entry.Rules); !s.isEmpty() {
+			perms.Services[c.Label] = s
+		}
 	}
 	return &out
 }
@@ -190,7 +193,7 @@ func (s ServicePermissions) limits() bool {
 // in place of the workspace's default ones, each capped by what the admin set for this connection in
 // permissions.services.<label> (the stricter wins), so an admin narrows a member's connection through the permission
 // settings too. Who confirms keeps only what both allow; the admin's other settings (steering, send as you, ops,
-// unknown requests, patterns, pins) stay, send as you capped by what the four imply.
+// unknown requests, marked actions, tool definitions, patterns, pins) stay, send as you capped by what the four imply.
 func capByAdmin(owner, admin ServicePermissions) ServicePermissions {
 	out := admin
 	out.CategoryPermissions, out.owners = owner.CategoryPermissions, nil
