@@ -82,9 +82,11 @@ until then such a sign-in works as before. So a sign-in never has to ask for any
    the pool host, elsewhere from the consumer that began it. No parameter of a request, a callback or a completion can
    supply, change or widen it.
 3. The sign-in asks the service for what the new consumer needs **and** what the other entries hold, because one
-   credential serves all. If the credential has no entries, it asks for all that the credential holds, so that its
-   unbound uses go on. The broker's pending sign-in keeps the two sets apart, and kelso's page shows them apart: what
-   the product gets, and what is asked for only so that the others go on working.
+   credential serves all. If the credential has no entries, it asks for all that the credential holds. The page then
+   asks the person for the workspace too, and the workspace gets an entry for it. Without one the credential would be
+   the product's alone, and the workspace's unbound uses would end. The broker's pending sign-in keeps the two sets
+   apart, and kelso's page shows them apart: what the product gets, and what is asked for only so that the others go
+   on working.
 4. When it ends, the broker checks that app and account are the same and that what was asked for the others was
    granted. It then replaces the credential and **adds** the entry, in one commit. The new entry gets what was asked
    for its consumer, as far as the service granted it, and nothing of the others. If the list has changed meanwhile,
@@ -124,11 +126,16 @@ calendar alone. B can't read mail with it, and can't send raw requests or use MC
 - **A managed workspace has one entry,** for its product.
 - A slot with a credential of its own has a list of its own.
 
-**A pasted token** brings no consent for a product. With an own app, verified or stated by an owner, the paste itself
-is the workspace's entry. With any other app there is none.
+**A pasted token** brings no consent for a product. The paste is the workspace's entry, and whoever asks for the
+decision passes it as one. For a [bound use](#permitted-use) it counts only with an own app, verified or stated by an
+owner.
 
 A credential whose list is empty, such as one from before this field, allows nothing for a [bound use](#permitted-use).
 For every other use nothing changes.
+
+**A credential with entries for products only is theirs alone,** unbound uses and raw requests included. The person
+agreed to that product and to nobody else, and changes it by agreeing for another. A withdrawal doesn't open it
+either. An entry that was withdrawn from an earlier credential says nothing about whom the present one is for.
 
 ### The credential before it
 
@@ -217,9 +224,13 @@ are **hosted**. The difference matters for a credential whose app is unknown.
 - A workspace that connects a broker of its own to a hosted gateway sets that broker's mode itself. Its credentials and
   apps are its own then.
 - The default is standalone. **There nothing changes:** no question, no refusal, no new sign-in, pasted tokens
-  included. App and consents are recorded, but refuse nothing. Removing a connection does what it does today. Ending
-  the access at the service and erasing the log are choices there, and [off](#four-different-acts). Only reading a
-  history follows [39](39-long-reads.md#possible-and-permitted) in both modes.
+  included. App and consents are recorded, but refuse nothing. **So the promise that a credential for one product is
+  used for nobody else is one of a hosted kelso.** Who runs kelso for themself decides about their own apps, also over
+  an entry for one product only. The one exception is a *withdrawn* entry: its consumer stays refused, and so does one
+  that isn't known while there is such an entry. Nothing is withdrawn unless somebody does it, and a new sign-in or a
+  newly pasted token ends it as on a hosted install. Removing a connection does what it does today. Ending the access
+  at the service and erasing the log are choices there, and [off](#four-different-acts). Only reading a history
+  follows [39](39-long-reads.md#possible-and-permitted) in both modes.
 
 ## Permitted use
 
@@ -227,10 +238,11 @@ This is the rule on a hosted install. The order matters:
 
 1. **Is the use bound?** The manifest says it for the service, and at Google also the credential's scopes and the route.
 2. **If it isn't,** the workspace's policy decides, as today. No verified app, entry, statement or new sign-in is
-   needed. Only where a consumer has an entry does it keep to the entry's scopes, and one whose entry is *withdrawn*
-   is refused. So a GitHub connection from before, a pasted GitHub token and a credential for the calendar alone go on
-   as they are. A consumer that isn't known can be any of them, so it gets no more than every entry on the credential
-   gives.
+   needed for a credential without entries, or with one of the workspace. A credential with entries for [products
+   only](#what-an-entry-cant-do) is refused to everybody else. Where a consumer has an entry it keeps to the entry's
+   scopes, and one whose entry is *withdrawn* is refused. So a GitHub connection from before, a pasted GitHub token
+   and a credential for the calendar alone go on as they are. A consumer that isn't known can be any of them, so it
+   gets no more than every entry on the credential gives.
 3. **If it is,** `authorized_for` must have an entry for the consumer that covers the use. The host's permission comes
    on top and never replaces it. If a credential was authorized for product A and the host allows products A and B, B
    is refused until the person consents to B.
@@ -253,7 +265,8 @@ This is the rule on a hosted install. The order matters:
   sending included. Calendar isn't bound. On a credential that holds both, a request is free only if its **route**
   proves that it is Calendar's. An operation's name isn't proof, and a raw or MCP request that can't be placed is
   refused. Google calls sending alone sensitive, not restricted. So the host can free the route that only sends for
-  outside products too; then it counts like Calendar, for everybody.
+  outside products too; then it counts like Calendar, for everybody, and a
+  credential for one product only stays that product's there too.
 - **Others:** none so far.
 
 ### A person's own agent and a shared app
@@ -288,6 +301,9 @@ the same statement and the same question as for a history, not a second one.
 - The app stays recorded as unknown. If it turns out to be a shared or a product's app, the statement ends.
 - The host can forbid such statements. A managed workspace has no owner, so it has none.
 - kelso can't check it. The owner answers for it by name.
+- **It says whose the app is, and is never a consent.** With it a credential works as one of an own app does: for whom
+  its entries say. Only one that has no entry of its own at all, as from before this field, works for everybody whom
+  the workspace allows. A credential for product A stays A's.
 
 ## Where it is decided
 
@@ -629,6 +645,9 @@ Tests that decide:
   connection is refused with a reason, and A's credential stays as it is.
 - On a hosted install a GitHub connection from before, a pasted GitHub token of an unknown app and a calendar-only
   credential work as before, without an entry or a statement. Slack and mail credentials without an entry are refused.
+- On a hosted install a credential authorized for A alone refuses B, kelso itself and a person's programs also for a use
+  that isn't bound, by an operation and by a raw request, and also after an owner stated that the app is their own.
+- A's consent is withdrawn on a standalone install: A is refused there too, and everybody else goes on.
 - A's consent is withdrawn: an unbound request of A is refused too, also after the credential was replaced, after a
   token was pasted and after a restore. If A is the workspace, a new token that is pasted by somebody who may manage
   the connection ends the withdrawal; the same one again doesn't. A connection whose list was always empty still works
@@ -667,7 +686,7 @@ Tests for the later parts:
 - After B's consent A and B both work in turn, without another sign-in.
 - A may read mail, and B signs in for the calendar only: the service is asked for both, B's entry has the calendar
   alone, and B gets no mail by an operation, a raw request or an MCP tool. The same holds when both sign in at once. Nor
-  does this product's sign-in take unbound uses from a credential whose list was empty.
+  does this product's sign-in take the workspace's unbound uses from a credential whose list was empty.
 - B's sign-in brings more scopes: A gets none of them, not by an operation, a raw request or an MCP tool, also when that
   sign-in broke off after the service had granted them.
 - Two consumers sign in at the same time: both entries are there, or one sign-in is refused. None is lost.
@@ -683,7 +702,7 @@ Tests for the later parts:
 - Outside products bring their own app for Slack and Gmail **at first**. That is where kelso starts, not a limit for
   good. Shared apps for outside products stay a goal, for uses the service has explicitly authorized.
 - App, workspace, connection and delegated permission stay separate. The restrictions hold per connection and consumer,
-  raw requests included.
+  raw requests included, also at a service that ties nothing to the app.
 - Claiming a managed workspace never widens what a credential from before may be used for. A new sign-in is possible.
 - Scopes that Google restricts are treated like Gmail.
 - A person's own agent may use a shared app. It is switched off per service and use only while the permission is
