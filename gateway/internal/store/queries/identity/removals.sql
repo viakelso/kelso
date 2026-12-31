@@ -26,6 +26,12 @@ FROM (SELECT @workspace_id::text AS id) asked
 LEFT JOIN workspace_removals r ON r.workspace_id = asked.id
 LEFT JOIN managed_workspaces w ON w.workspace_id = asked.id;
 
+-- name: RestoredFromOperator :one
+-- Whether the deletion that a restore at this generation has just lifted was the operator's.
+SELECT coalesce(r.operators_in + 1 = @generation OR r.asked_by <> w.app_id, false)::boolean AS by_operator
+FROM workspace_removals r LEFT JOIN managed_workspaces w ON w.workspace_id = r.workspace_id
+WHERE r.workspace_id = @workspace_id;
+
 -- name: RemovalHold :exec
 -- Holds the record as it is until the transaction ends. It comes first: the state of a managed workspace follows the record, and
 -- its table has no trigger that would do this.

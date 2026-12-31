@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -50,8 +51,9 @@ type world struct {
 	outside func(core.WorkspaceID) (string, error)
 	// kept is how many drafts can't be ended, withdrawn whose approvals were cancelled, last how often what was left had to be
 	// given up, and woken how often the job was.
-	kept, last, woken int
-	withdrawn         []core.WorkspaceID
+	kept, last int
+	woken      atomic.Int64
+	withdrawn  []core.WorkspaceID
 }
 
 func newWorld(t *testing.T, opts ...keys.Option) *world {
@@ -80,7 +82,7 @@ func newWorld(t *testing.T, opts ...keys.Option) *world {
 	w.home = storetest.NewWorkspace(t, db, w.st, "home", w.provision).ID
 	w.cfg = removal.Config{Home: w.home, Store: w.st, Identity: w.idn, Audit: alog, Pins: pins, Keys: w.km,
 		Outside: func(_ context.Context, wsp core.WorkspaceID) (string, error) { return w.outside(wsp) },
-		Wake:    func() { w.woken++ },
+		Wake:    func() { w.woken.Add(1) },
 		Withdraw: func(_ context.Context, wsp core.WorkspaceID, _ []string) error {
 			w.mu.Lock()
 			defer w.mu.Unlock()
@@ -429,23 +431,35 @@ func TestDeletionWithAnOlderPin(t *testing.T) {
 	w.gone(a)
 }
 
-// The gateway's pins are lost. Whether its log can be signed to the end is found out while the workspace can still be restored.
+// The gateway's pins are lost. Whether its log can be signed to the end is found out while the workspace can still be restored,
+// and again before the deletion is final.
 func TestDeletionWithoutThePin(t *testing.T) {
 	w := newWorld(t)
 	a := w.workspace("alice")
 	w.must(w.cfg.Audit.Finish(t.Context(), a))
 	w.must(os.Remove(filepath.Join(w.pins, string(a)+".pin")))
-	w.begin(a, 0)
+	w.begin(a, time.Hour)
 	w.outside = func(core.WorkspaceID) (string, error) {
 		t.Error("the brokers were asked")
 		return "", nil
 	}
-	if _, err := w.remover().Round(t.Context()); !errors.Is(err, audit.ErrNotAdopted) || !strings.Contains(err.Error(), string(a)) {
-		t.Fatalf("the round said %v", err)
+	stops := func() {
+		t.Helper()
+		if _, err := w.remover().Round(t.Context()); !errors.Is(err, audit.ErrNotAdopted) || !strings.Contains(err.Error(), string(a)) {
+			t.Fatalf("the round said %v", err)
+		}
 	}
+	stops()
 	w.must(w.idn.UndoRemoval(t.Context(), a, 2, false, store.HomeEntry{}))
 	w.must(w.st.ReopenWorkspace(t.Context(), a, 2))
 	w.append(a, 9)
+
+	w.must(w.idn.BeginRemoval(t.Context(), a, 3, 0, 0, "app_one", store.HomeEntry{}))
+	w.must(w.st.CloseWorkspace(t.Context(), a, 3, 0, 0))
+	stops()
+	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND final_at IS NULL`, string(a)); n != 1 {
+		t.Error("the deletion is final")
+	}
 }
 
 // Two gateways share a database and both do the deletions.

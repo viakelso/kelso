@@ -180,6 +180,8 @@ type Querier interface {
 	RemoveSessionGrants(ctx context.Context, workspaceID string) (int64, error)
 	// The passkeys the workspace's own provider vouched for: they admit to no other workspace.
 	RemoveWorkspacePasskeys(ctx context.Context, workspaceID string) (int64, error)
+	// Whether the deletion that a restore at this generation has just lifted was the operator's.
+	RestoredFromOperator(ctx context.Context, generation *int64, workspaceID string) (bool, error)
 	RetireManagingAppKey(ctx context.Context, now time.Time, appID string, kid string) (int64, error)
 	// Ends one session and its grants; returns how many sessions ended (0 or 1).
 	RevokeAccountSession(ctx context.Context, now time.Time, iD string, reason string) (int64, error)

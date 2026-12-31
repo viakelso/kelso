@@ -364,8 +364,8 @@ func TestLateWritesAreRefused(t *testing.T) {
 	}
 	paused, pausedIdentity := begin(db.App, `SELECT count(*) FROM users`), begin(idPool, `SELECT count(*) FROM memberships`)
 
-	must(t, idn.BeginRemoval(ctx, wsp, 1, 0, 0, "test", store.HomeEntry{}))
-	must(t, s.CloseWorkspace(ctx, wsp, 1, 0, 0))
+	must(t, idn.BeginRemoval(ctx, wsp, 1, time.Hour, 0, "test", store.HomeEntry{}))
+	must(t, s.CloseWorkspace(ctx, wsp, 1, time.Hour, 0))
 	// Closed: nothing begins, the rest goes on.
 	if err := asWorkspace(ctx, db.App, wsp, user); !store.IsDeleting(err) {
 		t.Errorf("a new user in a closed workspace: %v", err)
@@ -753,12 +753,15 @@ func TestRestoreAgainstTheFinalStep(t *testing.T) {
 	db, s := open(t, 4)
 	idn := openIdentity(t, db)
 	wsp := bootstrap(t, s, "a")
-	must(t, idn.BeginRemoval(ctx, wsp, 1, 0, 0, "test", store.HomeEntry{}))
+	must(t, idn.BeginRemoval(ctx, wsp, 1, time.Hour, 0, "test", store.HomeEntry{}))
 
 	in := pgx.Identifier{db.IdentitySchema}.Sanitize()
 	tx, err := db.Admin.Begin(ctx)
 	must(t, err)
 	defer func() { _ = tx.Rollback(ctx) }()
+	// The rest of the grace period is skipped at the same moment, or the restore would have no reason to wait.
+	_, err = tx.Exec(ctx, `UPDATE `+in+`.workspace_removals SET rows_after = clock_timestamp() WHERE workspace_id = $1`, string(wsp))
+	must(t, err)
 	_, err = tx.Exec(ctx, `SELECT `+in+`.kelso_removal_note($1, 1, 'final', '{}')`, string(wsp))
 	must(t, err)
 	undone := make(chan error, 1)

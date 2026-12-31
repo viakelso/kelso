@@ -626,7 +626,7 @@ func TestADeletionBeginsInTheGateway(t *testing.T) {
 	seed := workSeed + `;
 INSERT INTO approvals (workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, connection_id, op, tier, dh,
 	summary, policy_version, approvers, expires_at) VALUES ('@w', '@a', 'call_a', '@u', '@u', '{@u}', '\x00', 'fam_a', 'con_live', 'x.y@1', 'op', '\x00', 's', '\x00', '{}', now() + interval '1 h');
-INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level, expires_at) VALUES ('@w', 'fam_a', '@u', '@u', 'standard', now() + interval '1 h');
+INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level) VALUES ('@w', 'fam_a', '@u', '@u', 'standard');
 INSERT INTO watches (workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, cap_s, owner_principal_id,
 	chain, root_principal_id, client, principal) VALUES ('@w', 'wat_a', 'con_live', 'k', '{}', '{e}', 'sub_a', 'src_gone', 60, '@u', '{@u}', '@u', 'c', '{"family": "fam_a"}');
 INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, created_at)

@@ -263,6 +263,10 @@ func (r *Remover) remove(ctx context.Context, until time.Time, d store.Removal) 
 		}
 	}
 	if in := d.RowsAfter.Sub(d.Now); in > 0 {
+		// A log that can't be signed to its end stops the deletion later on. It is found out while the workspace can be restored.
+		if err := r.cfg.Audit.Finish(ctx, wsp); err != nil {
+			return at("signing the audit log to its end", err)
+		}
 		return waits{in}
 	}
 	if d.OutsideAt == nil {
@@ -323,8 +327,7 @@ func (r *Remover) outside(ctx context.Context, wsp core.WorkspaceID, d store.Rem
 		return errors.New("nothing here can remove what brokers and browser hosts have of the workspace")
 	}
 	if d.FinalAt == nil {
-		// A log that can't be signed to its end stops the deletion before the seal. It is found out here, where the workspace can
-		// still be restored.
+		// A log that can't be signed to its end stops the deletion before anything outside is removed.
 		if err := r.cfg.Audit.Finish(ctx, wsp); err != nil {
 			return fmt.Errorf("signing the audit log to its end: %w", err)
 		}

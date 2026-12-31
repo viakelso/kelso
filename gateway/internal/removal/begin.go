@@ -197,7 +197,13 @@ func (r *Remover) closeAndStop(ctx context.Context, wsp core.WorkspaceID, d stor
 	if err := r.cfg.Identity.MarkDeleting(ctx, wsp, d.Generation, false, store.HomeEntry{}); err != nil {
 		return err
 	}
-	if err := r.cfg.Store.CloseWorkspace(ctx, wsp, d.Generation, grace, stays); err != nil {
+	err := r.cfg.Store.CloseWorkspace(ctx, wsp, d.Generation, grace, stays)
+	if err != nil && d.Generation > 2 { // the restore before this deletion didn't get as far as this side
+		if r.cfg.Store.ReopenWorkspace(ctx, wsp, d.Generation-1) == nil {
+			err = r.cfg.Store.CloseWorkspace(ctx, wsp, d.Generation, grace, stays)
+		}
+	}
+	if err != nil {
 		return err
 	}
 	now := time.Now()

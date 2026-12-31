@@ -355,8 +355,8 @@ can't, so a pool's store doesn't open with it.
     that hangs or fails with the step, and so it does with a deletion that waits
     for brokers and browser hosts to confirm. The steps after the grace period are:
     1. **Final:** from here on a restore is refused. Exactly one of the two wins when they meet. Before it, the job signs
-       the log to its end once, so that a log for which that fails stops the deletion while the workspace can still be
-       restored. A restore begins on the identity side: the other side doesn't know of this step.
+       the log to its end once more, and a log for which that fails stops the deletion. It does so during the grace period too,
+       so that this is found out while the workspace can still be restored. A restore begins on the identity side: the other side doesn't know of this step.
     2. **Outside:** what brokers and browser hosts have is removed, and they confirm it (planned; until then no deletion gets past
        this step). An operator can go on without them; the record then has no time at which the credentials were destroyed.
        The step ends only when no connection of the workspace can be used any more: closing the workspace refuses no call.

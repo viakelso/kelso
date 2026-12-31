@@ -293,10 +293,11 @@ func TestPartlyFailedRound(t *testing.T) {
 		var logs strings.Builder
 		var broken atomic.Bool
 		broken.Store(true)
-		next := time.Second
+		var next atomic.Int64
+		next.Store(int64(time.Second))
 		w := &rounds{do: func(context.Context, ids.WorkspaceID) (time.Duration, error) {
 			if broken.Load() {
-				return 0, &jobs.Partly{Next: next, Err: errors.New("boom")}
+				return 0, &jobs.Partly{Next: time.Duration(next.Load()), Err: errors.New("boom")}
 			}
 			return time.Hour, nil
 		}}
@@ -312,7 +313,7 @@ func TestPartlyFailedRound(t *testing.T) {
 		if fs := r.Failing(); len(fs) != 1 || fs[0].Times < 5 || r.Health(t.Context()) == nil || r.Ready(home) == nil {
 			t.Errorf("failing: %+v", fs)
 		}
-		next = time.Hour
+		next.Store(int64(time.Hour))
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
 		n := w.of(home)

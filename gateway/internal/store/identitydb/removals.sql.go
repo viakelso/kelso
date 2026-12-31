@@ -339,6 +339,20 @@ func (q *Queries) RemoveWorkspacePasskeys(ctx context.Context, workspaceID strin
 	return result.RowsAffected(), nil
 }
 
+const restoredFromOperator = `-- name: RestoredFromOperator :one
+SELECT coalesce(r.operators_in + 1 = $1 OR r.asked_by <> w.app_id, false)::boolean AS by_operator
+FROM workspace_removals r LEFT JOIN managed_workspaces w ON w.workspace_id = r.workspace_id
+WHERE r.workspace_id = $2
+`
+
+// Whether the deletion that a restore at this generation has just lifted was the operator's.
+func (q *Queries) RestoredFromOperator(ctx context.Context, generation *int64, workspaceID string) (bool, error) {
+	row := q.db.QueryRow(ctx, restoredFromOperator, generation, workspaceID)
+	var by_operator bool
+	err := row.Scan(&by_operator)
+	return by_operator, err
+}
+
 const unverifyWorkspaceEmails = `-- name: UnverifyWorkspaceEmails :execrows
 UPDATE account_emails SET verified_at = NULL, verified_by = NULL WHERE verified_by = 'idp:' || $1::text
 `

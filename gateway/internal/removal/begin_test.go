@@ -21,7 +21,7 @@ import (
 // used gives the workspace what a deletion ends: tokens, and connections that work, wait to be set up, and were disabled before.
 func (w *world) used(wsp core.WorkspaceID) {
 	w.t.Helper()
-	w.fix.Exec(`INSERT INTO token_families (workspace_id, id, principal_id, level, expires_at) VALUES ($1, 'fam_a', 'usr_a', 'standard', now() + interval '1 h')`, string(wsp))
+	w.fix.Exec(`INSERT INTO token_families (workspace_id, id, principal_id, level) VALUES ($1, 'fam_a', 'usr_a', 'standard')`, string(wsp))
 	w.fix.Exec(`INSERT INTO pats (workspace_id, id, principal_id, secret_hash, expires_at) VALUES ($1, 'pat_a', 'usr_a', '\x00', now() + interval '1 h')`, string(wsp))
 	w.fix.Exec(`INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, 'bgr_a', 'a')`, string(wsp))
 	w.fix.Exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin, stops)
@@ -86,8 +86,8 @@ func TestBegin(t *testing.T) {
 	if len(w.withdrawn) != 1 || w.withdrawn[0] != a {
 		t.Errorf("approvals withdrawn in %v", w.withdrawn)
 	}
-	if w.woken != 1 {
-		t.Errorf("the job was woken %d times", w.woken)
+	if n := w.woken.Load(); n != 1 {
+		t.Errorf("the job was woken %d times", n)
 	}
 	if got := w.events(a); got != removal.EventBegun {
 		t.Errorf("told the home workspace's log %q", got)
@@ -225,10 +225,10 @@ func TestRestore(t *testing.T) {
 	}
 	w.order(removal.Order{Workspace: a, By: "app_one"})
 	w.round(removal.Grace-time.Minute, removal.Grace)
-	w.woken = 0
+	w.woken.Store(0)
 	w.must(w.remover().Restore(t.Context(), a, "app_one"))
-	if got := w.says(a); got != "open/2 open/2 creating/1" || w.woken != 1 {
-		t.Errorf("restored: %s, the job was woken %d times", got, w.woken)
+	if got := w.says(a); got != "open/2 open/2 creating/1" || w.woken.Load() != 1 {
+		t.Errorf("restored: %s, the job was woken %d times", got, w.woken.Load())
 	}
 	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("managed_workspaces")+` WHERE workspace_id = $1 AND suspended_by_app`, string(a)); n != 1 {
 		t.Error("the app's suspension is gone")
@@ -303,12 +303,12 @@ func TestBeginAndRestoreGoOnAfterACrash(t *testing.T) {
 	w.must(w.idn.UndoRemoval(t.Context(), a, 2, true, store.HomeEntry{}))
 	// Ordered again before any round: the restore is finished on the way.
 	w.order(removal.Order{Workspace: a, By: "Olga"})
-	if got := w.says(a); got != "closed/3 closed/3 deleting/by_operator/1/restorable" {
+	if got := w.says(a); got != "closed/3 closed/3 deleting/by_operator/2/restorable" {
 		t.Errorf("deleted again: %s", got)
 	}
 	w.must(w.idn.UndoRemoval(t.Context(), a, 4, false, store.HomeEntry{}))
 	w.round(0, 0)
-	if got := w.says(a); got != "open/4 open/4 active/1" {
+	if got := w.says(a); got != "open/4 open/4 active/2" {
 		t.Errorf("the restore: %s", got)
 	}
 
@@ -348,7 +348,6 @@ func TestARestoreMeetsANewOrder(t *testing.T) {
 		w.used(wsp)
 		w.order(removal.Order{Workspace: wsp, By: "app_one"})
 		w.must(w.idn.UndoRemoval(t.Context(), wsp, 2, true, store.HomeEntry{}))
-		w.round(0, removal.Grace) // finished here, but the restoring gateway doesn't know it
 		w.must(w.idn.BeginRemoval(t.Context(), wsp, 3, removal.Grace, 0, "Olga", store.HomeEntry{}))
 		list, err := w.idn.Removals(t.Context())
 		w.must(err)
@@ -359,7 +358,7 @@ func TestARestoreMeetsANewOrder(t *testing.T) {
 		}
 		if i == 0 {
 			w.round(removal.Grace-time.Minute, removal.Grace)
-			if got := w.says(wsp); got != "closed/3 closed/3 deleting/by_operator/2/restorable" {
+			if got := w.says(wsp); got != "closed/3 closed/3 deleting/by_operator/1/restorable" {
 				t.Errorf("the deletion goes on: %s", got)
 			}
 			continue
@@ -380,6 +379,9 @@ func TestAnUnfinishedRestoreSaysNothingOfTheNextDeletion(t *testing.T) {
 	w.must(w.idn.UndoRemoval(t.Context(), a, 2, true, store.HomeEntry{}))
 	w.must(w.idn.BeginRemoval(t.Context(), a, 3, removal.Grace, 0, "Olga", store.HomeEntry{})) // and that gateway ends here too
 	var ke *kelso.Error
+	if err := w.remover().Begin(t.Context(), removal.Order{Workspace: a, By: "app_one", NoGrace: true}); !errors.As(err, &ke) || ke.Detail != "by_operator" {
+		t.Errorf("the app ends the grace period of the operator's deletion: %v", err)
+	}
 	if err := w.remover().Restore(t.Context(), a, "app_one"); !errors.As(err, &ke) || ke.Detail != "by_operator" {
 		t.Errorf("the app restores the operator's deletion: %v", err)
 	}

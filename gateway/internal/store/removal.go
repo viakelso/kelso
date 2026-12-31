@@ -237,7 +237,7 @@ func (i *Identity) MarkDeleting(ctx context.Context, wsp ids.WorkspaceID, gen in
 // ErrOperatorsDeletion is that an app may neither restore what the operator deleted nor end its grace period.
 var ErrOperatorsDeletion = errors.New("the operator ordered the deletion")
 
-// UndoRemoval lifts BeginRemoval, under a higher gen. With asApp it doesn't when the operator ordered the deletion too, up to
+// UndoRemoval lifts BeginRemoval, under the next gen. With asApp it doesn't when the operator ordered the deletion too, up to
 // this moment.
 func (i *Identity) UndoRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, asApp bool, e HomeEntry) error {
 	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
@@ -247,11 +247,11 @@ func (i *Identity) UndoRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int
 		if asApp {
 			// Read under the lock, which every change of the record needs. A part of the deletion that rules a restore out has its
 			// check here too, such as a store at a broker pool that was handed over for its removal.
-			r, err := identitydb.New(tx).RemovalStanding(ctx, string(wsp))
+			operators, err := identitydb.New(tx).RestoredFromOperator(ctx, &gen, string(wsp))
 			if err != nil {
 				return err
 			}
-			if r.ByOperator {
+			if operators {
 				return ErrOperatorsDeletion
 			}
 		}
