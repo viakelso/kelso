@@ -1,6 +1,7 @@
 package fakegw
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -60,6 +61,10 @@ func written(s gen.PermissionSettings) gen.PermissionSettings {
 			if *dst == nil {
 				*dst = permOf(four[i])
 			}
+		}
+		if *s.Shortcut == "full-access" {
+			r := reach{"follow", "allow", "any"}
+			s.Marked, s.Unknown, s.ToolDefinitions = cmp.Or(s.Marked, &r.marked), cmp.Or(s.Unknown, &r.unknown), cmp.Or(s.ToolDefinitions, &r.tools)
 		}
 		s.Shortcut = nil
 	}
@@ -174,9 +179,21 @@ func (g *Gateway) permView(p *PermState) gen.PermissionsView {
 	v.Marked, v.Unknown, v.ToolDefinitions = r.marked, r.unknown, r.tools
 	for name, four := range shortcutFour {
 		if s.Read != nil && s.Write != nil && s.Outward != nil && s.HighRisk != nil && string(*s.Read) == four[0] &&
-			string(*s.Write) == four[1] && string(*s.Outward) == four[2] && string(*s.HighRisk) == four[3] && name != "reviewer-assisted" {
+			string(*s.Write) == four[1] && string(*s.Outward) == four[2] && string(*s.HighRisk) == four[3] && name != "reviewer-assisted" &&
+			(name == "full-access" || r == reach{"own_choice", "deny", "pinned"}) {
 			v.Shortcut = string(name)
 		}
+	}
+	for _, c := range g.Connections { // each with the workspace's: the fake doesn't work out a connection's own
+		four := map[string]gen.Permission{}
+		for k, p := range map[string]*gen.Permission{"read": s.Read, "write": s.Write, "outward": s.Outward, "high_risk": s.HighRisk} {
+			if p != nil {
+				four[k] = *p
+			}
+		}
+		v.Services = append(v.Services, gen.PermissionService{Connection: c.Label, ConnectionId: &c.Id, Connector: &c.Connector, Permissions: four,
+			ConfirmBy: map[string][]string{}, Overrides: []gen.PermissionOverride{}, SendAsYou: v.SendAsYou, Shortcut: v.Shortcut, Steering: v.Steering,
+			Marked: r.marked, Unknown: r.unknown, ToolDefinitions: r.tools})
 	}
 	return v
 }

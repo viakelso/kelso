@@ -1087,14 +1087,14 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/admin/invites (the `ListInvites` operationId).
 	ListInvites(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateInviteWithBody Invite someone with a role (step-up); the token is shown once.
+	// CreateInviteWithBody Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/invites (the `CreateInvite` operationId).
 	CreateInviteWithBody(ctx context.Context, params *CreateInviteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateInvite Invite someone with a role (step-up); the token is shown once.
+	// CreateInvite Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1468,7 +1468,7 @@ type ClientInterface interface {
 	// Corresponds with DELETE /v1/admin/users/{user}/roles/{role} (the `RevokeUserRole` operationId).
 	RevokeUserRole(ctx context.Context, user UserPath, role string, params *RevokeUserRoleParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GrantUserRole Give a user a role (step-up; a widening, held when two_person is on).
+	// GrantUserRole Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
 	//
 	// Corresponds with PUT /v1/admin/users/{user}/roles/{role} (the `GrantUserRole` operationId).
 	GrantUserRole(ctx context.Context, user UserPath, role string, params *GrantUserRoleParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2912,8 +2912,8 @@ type ClientInterface interface {
 	// The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 	// source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 	// (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-	// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-	// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+	// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+	// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 	// max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 	// workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 	//
@@ -2931,8 +2931,8 @@ type ClientInterface interface {
 	// The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 	// source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 	// (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-	// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-	// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+	// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+	// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 	// max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 	// workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 	//
@@ -4978,7 +4978,7 @@ func (c *Client) ListInvites(ctx context.Context, reqEditors ...RequestEditorFn)
 	return c.Client.Do(req)
 }
 
-// CreateInviteWithBody Invite someone with a role (step-up); the token is shown once.
+// CreateInviteWithBody Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 //
 // Takes any type of body and a specified content type.
 //
@@ -4995,7 +4995,7 @@ func (c *Client) CreateInviteWithBody(ctx context.Context, params *CreateInviteP
 	return c.Client.Do(req)
 }
 
-// CreateInvite Invite someone with a role (step-up); the token is shown once.
+// CreateInvite Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -5789,7 +5789,7 @@ func (c *Client) RevokeUserRole(ctx context.Context, user UserPath, role string,
 	return c.Client.Do(req)
 }
 
-// GrantUserRole Give a user a role (step-up; a widening, held when two_person is on).
+// GrantUserRole Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
 //
 // Corresponds with PUT /v1/admin/users/{user}/roles/{role} (the `GrantUserRole` operationId).
 func (c *Client) GrantUserRole(ctx context.Context, user UserPath, role string, params *GrantUserRoleParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -8743,8 +8743,8 @@ func (c *Client) ListWatches(ctx context.Context, params *ListWatchesParams, req
 // The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 // source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 // (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 // max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 // workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 //
@@ -8772,8 +8772,8 @@ func (c *Client) CreateWatchWithBody(ctx context.Context, params *CreateWatchPar
 // The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 // source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 // (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 // max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 // workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 //
@@ -20312,14 +20312,14 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/admin/invites (the `ListInvites` operationId).
 	ListInvitesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListInvitesResponse, error)
 
-	// CreateInviteWithBodyWithResponse Invite someone with a role (step-up); the token is shown once.
+	// CreateInviteWithBodyWithResponse Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/invites (the `CreateInvite` operationId).
 	CreateInviteWithBodyWithResponse(ctx context.Context, params *CreateInviteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateInviteResponse, error)
 
-	// CreateInviteWithResponse Invite someone with a role (step-up); the token is shown once.
+	// CreateInviteWithResponse Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -20723,7 +20723,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /v1/admin/users/{user}/roles/{role} (the `RevokeUserRole` operationId).
 	RevokeUserRoleWithResponse(ctx context.Context, user UserPath, role string, params *RevokeUserRoleParams, reqEditors ...RequestEditorFn) (*RevokeUserRoleResponse, error)
 
-	// GrantUserRoleWithResponse Give a user a role (step-up; a widening, held when two_person is on).
+	// GrantUserRoleWithResponse Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -22299,8 +22299,8 @@ type ClientWithResponsesInterface interface {
 	// The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 	// source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 	// (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-	// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-	// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+	// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+	// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 	// max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 	// workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 	//
@@ -22318,8 +22318,8 @@ type ClientWithResponsesInterface interface {
 	// The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 	// source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 	// (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-	// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-	// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+	// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+	// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 	// max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 	// workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 	//
@@ -34277,7 +34277,7 @@ func (c *ClientWithResponses) ListInvitesWithResponse(ctx context.Context, reqEd
 	return ParseListInvitesResponse(rsp)
 }
 
-// CreateInviteWithBodyWithResponse Invite someone with a role (step-up); the token is shown once.
+// CreateInviteWithBodyWithResponse Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -34290,7 +34290,7 @@ func (c *ClientWithResponses) CreateInviteWithBodyWithResponse(ctx context.Conte
 	return ParseCreateInviteResponse(rsp)
 }
 
-// CreateInviteWithResponse Invite someone with a role (step-up); the token is shown once.
+// CreateInviteWithResponse Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -34946,7 +34946,7 @@ func (c *ClientWithResponses) RevokeUserRoleWithResponse(ctx context.Context, us
 	return ParseRevokeUserRoleResponse(rsp)
 }
 
-// GrantUserRoleWithResponse Give a user a role (step-up; a widening, held when two_person is on).
+// GrantUserRoleWithResponse Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -37428,8 +37428,8 @@ func (c *ClientWithResponses) ListWatchesWithResponse(ctx context.Context, param
 // The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 // source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 // (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 // max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 // workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 //
@@ -37453,8 +37453,8 @@ func (c *ClientWithResponses) CreateWatchWithBodyWithResponse(ctx context.Contex
 // The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 // source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 // (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 // max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 // workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 //

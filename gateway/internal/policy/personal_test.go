@@ -204,7 +204,7 @@ func TestPersonalPermissionsCap(t *testing.T) {
 	if got := PersonalWidening(mustDoc(t, capped), mustDoc(t, personalBase), nil, cons); len(got) == 0 {
 		t.Fatal("lifting the admin's cap isn't listed")
 	}
-	looser := mustDoc(t, strings.Replace(personalBase, "shortcut: approve-writes", "shortcut: full-access", 1))
+	looser := mustDoc(t, strings.Replace(personalBase, "shortcut: approve-writes", "read: allow, write: allow, outward: allow, high_risk: allow", 1))
 	if got := PersonalWidening(mustDoc(t, personalBase), looser, nil, cons); len(got) != 0 {
 		t.Fatalf("the default, with the owner's shortcut: %v", got)
 	}
@@ -217,10 +217,19 @@ func TestPersonalPermissionsCap(t *testing.T) {
 // entry decides its four permissions.
 func TestPersonalWideningOwnerShortcut(t *testing.T) {
 	prev := mustDoc(t, personalBase)
-	next := mustDoc(t, strings.Replace(personalBase, "shortcut: approve-writes", "shortcut: full-access", 1))
+	next := mustDoc(t, strings.Replace(personalBase, "shortcut: approve-writes", "read: allow, write: allow, outward: allow, high_risk: allow", 1))
 	cons := []PersonalConnection{mine(mustEntry(t, `{"shortcut": "read-only"}`))}
 	if got := PersonalWidening(prev, next, nil, cons); len(got) != 0 {
 		t.Fatalf("the owner's shortcut decides: %v", got)
+	}
+	// How far they reach is the workspace's where the entry doesn't say it, and the owner's where it does.
+	full := mustDoc(t, strings.Replace(personalBase, "shortcut: approve-writes", "shortcut: full-access", 1))
+	if got := PersonalWidening(prev, full, nil, cons); len(got) == 0 {
+		t.Fatal("how far the permissions reach, not set by the owner, isn't listed")
+	}
+	own := []PersonalConnection{mine(mustEntry(t, `{"shortcut": "read-only", "marked": "own_choice", "unknown": "deny", "tool_definitions": "pinned"}`))}
+	if got := PersonalWidening(prev, full, nil, own); len(got) != 0 {
+		t.Fatalf("the owner's values decide: %v", got)
 	}
 	// An entry with rules only still follows the workspace's settings.
 	cons = []PersonalConnection{mine(mustEntry(t, `{"rules": [{"id": "r", "match": {"op": {"kind": ["read"]}}, "outcome": "deny"}]}`))}

@@ -91,6 +91,29 @@ func (b *broker) credential(con, account, app string) {
 	}
 }
 
+// stream stores a new token for the connection's stream and names it as the session that connects with it does.
+func (b *broker) stream(con string) ratekey.Token {
+	b.t.Helper()
+	b.n++
+	token := canary.GitHubPAT("rate-key-stream-" + string(rune('a'+b.n)))
+	if _, err := b.state.LocalSetCredential(context.Background(), state.Commit{Connection: con, Slot: "stream",
+		Kind: store.KindToken, Secret: []byte(token)}); err != nil {
+		b.t.Fatal(err)
+	}
+	by := ratekey.Token{Slot: "stream"}
+	if err := b.state.Store().View(func(tx *store.Tx) error {
+		meta, ok, err := tx.CredentialMeta(con, by.Slot)
+		if !ok {
+			b.t.Fatal("no stream token stored")
+		}
+		by.Fingerprint = meta.Fingerprint
+		return err
+	}); err != nil {
+		b.t.Fatal(err)
+	}
+	return by
+}
+
 // Slack counts an app's requests in each workspace. The app comes from the sign-in, or from the stream for a pasted
 // token; a connection whose app nobody named shares no limit, only the place.
 func TestSlackKeys(t *testing.T) {
@@ -115,12 +138,31 @@ func TestSlackKeys(t *testing.T) {
 	if got := k.Of(ctx, pasted); got.Limit != "" || got.Place != want.Place {
 		t.Errorf("an app nobody named: %q", got)
 	}
-	k.StreamApp(pasted, "A1")
+	first := b.stream(pasted)
+	k.StreamApp(pasted, first, "A1")
 	if got := k.Of(ctx, pasted); got != want {
 		t.Errorf("after the stream named the app: %q, want %q", got, want)
 	}
+	// The app is the stream token's: another token for the calls changes nothing, another one for the stream does. A stream
+	// that connected with the token before says nothing about the new one.
+	b.credential(pasted, "T1:U5", "")
+	if got := k.Of(ctx, pasted); got != want {
+		t.Errorf("after a new token for the calls: %q, want %q", got, want)
+	}
+	second := b.stream(pasted)
+	if got := k.Of(ctx, pasted); got.Limit != "" {
+		t.Errorf("a new stream token counts with the old one's app: %q", got)
+	}
+	k.StreamApp(pasted, first, "A1")
+	if got := k.Of(ctx, pasted); got.Limit != "" {
+		t.Errorf("the old stream token's app counts for the new one: %q", got)
+	}
+	k.StreamApp(pasted, second, "A2")
+	if got := k.Of(ctx, pasted); got != k.Of(ctx, otherApp) {
+		t.Errorf("after the new stream named its app: %q", got)
+	}
 	// The sign-in speaks for the credential that calls carry; the stream has a token of its own.
-	k.StreamApp(otherApp, "A1")
+	k.StreamApp(otherApp, b.stream(otherApp), "A1")
 	if got := k.Of(ctx, otherApp); got.Limit == want.Limit {
 		t.Error("the stream's app stood in for the sign-in's")
 	}

@@ -7596,7 +7596,7 @@ type ManagedPolicy struct {
 	// Read allow (Allowed), ask (Ask me) or deny (Forbidden).
 	Read *Permission `json:"read,omitempty"`
 
-	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 
 	// Write allow (Allowed), ask (Ask me) or deny (Forbidden).
@@ -8169,7 +8169,7 @@ type PermissionSettings struct {
 	// Services Per connection label.
 	Services *map[string]ServicePermissionSettings `json:"services,omitempty"`
 
-	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 
 	// Steering The protection against steering agents through other people's text (design 30 Protection against steering): off (the default; the taint gate raises nothing) or ask (after untrusted text, writes that reach a public sink ask). Turning it off is a loosening.
@@ -8262,11 +8262,20 @@ type PersonalPolicy struct {
 	// Kept What a loosening of the workspace by somebody else left here, until the owner follows the workspace again (followWorkspacePolicy). Absent when there was none.
 	Kept *KeptSettings `json:"kept,omitempty"`
 
+	// Marked Actions a connector marks because they reach further than their category suggests (design 30 Categories): own_choice (the default) runs one only under its own per-action setting or a rule that allows it; follow lets them follow their categories like the others. Setting follow is a loosening.
+	Marked *MarkedActions `json:"marked,omitempty"`
+
 	// Rules The owner's entries, in the permission settings' shape, for this connection only.
 	Rules *[]JSONObject `json:"rules,omitempty"`
 
-	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+	// Shortcut Here it sets the four permissions alone. Marked, unknown and tool_definitions say how far they reach; they go with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is follow, allow and any.
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
+
+	// ToolDefinitions The definitions a service's own MCP tools run on (design 31 Custom MCP servers): pinned (the default) knows a tool only on the definition the owner pinned; any lets the patterns classify a tool on whatever definition its server lists right before the call. The log then says which definition ran; nobody reviewed it. Setting any is a loosening.
+	ToolDefinitions *ToolDefinitions `json:"tool_definitions,omitempty"`
+
+	// Unknown Requests kelso doesn't recognise (design 31 Unknown requests): deny (the default) refuses them; reads lets unknown reads follow the read category and refuses unknown writes; reads_ask also lets unknown writes ask; allow lets both follow the categories, an unknown write the strictest of write, outward and high_risk. Below allow an unknown write never runs without a person.
+	Unknown *UnknownRequests `json:"unknown,omitempty"`
 }
 
 // PersonalRefusal On GET: the version can't be activated by the caller. For other members' personal connections it loosens what only their owners may: more trusted authors, reads that no longer taint, request patterns or pinned tools.
@@ -8824,7 +8833,7 @@ type ServicePermissionSettings struct {
 	// SendAsYou The connection's "Send as you"; left out, what its own four permissions' shortcut sets when it has all four, else the workspace's.
 	SendAsYou *Permission `json:"send_as_you,omitempty"`
 
-	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+	// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 
 	// Steering The protection against steering agents through other people's text (design 30 Protection against steering): off (the default; the taint gate raises nothing) or ask (after untrusted text, writes that reach a public sink ask). Turning it off is a loosening.
@@ -8883,7 +8892,7 @@ type SetupModeState struct {
 	Mode      *SetupMode `json:"mode,omitempty"`
 }
 
-// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+// Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
 type Shortcut string
 
 // SignedApprovalDecisions The app may approve and reject held calls of the person it acts for with a decision signed by its registered key (35 Client approvals; POST /v1/approvals/{approval}/client-decision). Off by default; turning it on is a widening (step-up). The app's scopes may hold approvals:decide and approvals:read_all (every approval the person may decide, not only the app's own requests) only while it is on.
@@ -9589,6 +9598,9 @@ type WorkspacePermissions struct {
 
 	// HighRisk allow (Allowed), ask (Ask me) or deny (Forbidden).
 	HighRisk Permission `json:"high_risk"`
+
+	// Marked Actions a connector marks because they reach further than their category suggests (design 30 Categories): own_choice (the default) runs one only under its own per-action setting or a rule that allows it; follow lets them follow their categories like the others. Setting follow is a loosening.
+	Marked MarkedActions `json:"marked"`
 
 	// Outward allow (Allowed), ask (Ask me) or deny (Forbidden).
 	Outward Permission `json:"outward"`

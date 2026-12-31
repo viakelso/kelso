@@ -70,7 +70,7 @@ test("list and the new-connection form", async ({ signedIn: page }) => {
   await expect(explain.getByTestId("preset-tier-outward")).toContainText("Refused");
   await page.getByLabel("Permission shortcut").selectOption("full-access");
   await expect(explain.getByTestId("preset-tier-high_risk")).toContainText("Runs");
-  await expect(explain.getByTestId("preset-tier-explicit")).toContainText("Needs a rule");
+  await expect(explain.getByTestId("preset-tier-explicit")).toContainText("Runs"); // full access alone reaches it
   await axe(page, "new connection");
   // Jira's ops read by their titles too (the connector's own, as the gateway's registry serves them), not their ids.
   await page.getByLabel("Service").selectOption("atlassian");

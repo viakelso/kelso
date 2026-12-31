@@ -7,6 +7,8 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
+#   1.21.0 Gmail requests count by what Google charges for them (rate_cost), within its limit of 6,000 quota units a minute
+#          for each person. Before, ten requests a second of any kind could be several times that.
 #   1.20.0 Changes to mail labels, drafts and events no longer cover the read of what they change; google.draft.send,
 #          which sends the draft, still does (09 covers), and google.calendar.event.update does for the calls that set
 #          the attendees (09 covers_when).
@@ -55,7 +57,7 @@
 # it. The account is Google's stable id from OIDC userinfo, which needs the openid and email scopes; its address,
 # lower-cased, is what rules and the ops name it by (06 Identity probe).
 id: google
-version: 1.20.0
+version: 1.21.0
 contract: 1
 title: "Google (Gmail, Calendar and Drive)"
 auth:
@@ -169,6 +171,7 @@ raw:
     - base: https://www.googleapis.com
       prefixes: ["/calendar/v3/", "/drive/v3/", "/upload/drive/v3/"]
   rate_group: gmail
+  rate_cost: 25 # messages.batchDelete and batchModify, the dearest requests without an op
   prefix_rate_groups: { "/calendar/v3/": calendar, "/drive/v3/": drive, "/upload/drive/v3/": drive }
   # Gmail sends a message's parts (data), a raw message (format=raw: raw) and an attachment (data) base64url: the
   # content filter decodes and screens them, and withholds what isn't text where the mailbox lock applies. Drive's
@@ -292,9 +295,11 @@ files:
 # Rate groups (23 Cadence, budgets and backoff). Polls may use half of each group; calls come first. Every op names
 # its group (rate_group): mail ops draw from gmail, calendar ops from calendar.
 rate_groups:
+  # Google's limit is a sum over each minute, so burst + 60 x rps stays at it: 1,500 + 1,500 = 3,000 pairs of units.
   gmail:
-    rps: 10
-    assumption: "Gmail API per-user limit of 250 quota units per second for any registered app; users.history.list costs 2 units and messages.get 5, so 10 requests per second stays inside it"
+    rps: 25
+    burst: 1500
+    assumption: "Gmail API limit of 6,000 quota units a minute for each user and project (Google's quota page, 2026-12). One request of this group's measure is 2 units, what users.history.list costs, so that a poll counts 1; rate_cost is a method's units halved and rounded up"
     poll_share: 0.5
     sources_at_cap: 50
   calendar:
@@ -314,6 +319,7 @@ ops:
   - id: google.message.list
     version: 1
     rate_group: gmail
+    rate_cost: 3
     kind: read
     scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.modify"]
     risk: 1
@@ -323,7 +329,7 @@ ops:
     covers: [google.message.get]
     routes:
       - { method: GET, path: /users/me/messages }
-      - { method: GET, path: "/users/me/messages/{id}" }
+      - { method: GET, path: "/users/me/messages/{id}", rate_cost: 10 }
     identity: { type: google.mail.message, list: /items, id: /id }
     content: &list_content
       free_text:
@@ -364,6 +370,7 @@ ops:
   - id: google.message.search
     version: 1
     rate_group: gmail
+    rate_cost: 3
     kind: read
     scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.modify"]
     risk: 1
@@ -373,12 +380,13 @@ ops:
     covers: [google.message.get]
     routes:
       - { method: GET, path: /users/me/messages }
-      - { method: GET, path: "/users/me/messages/{id}" }
+      - { method: GET, path: "/users/me/messages/{id}", rate_cost: 10 }
     identity: { type: google.mail.message, list: /items, id: /id }
     content: *list_content
   - id: google.message.get
     version: 1
     rate_group: gmail
+    rate_cost: 30
     kind: read
     scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.modify"]
     risk: 1
@@ -442,6 +450,7 @@ ops:
   - id: google.mail.attachment.download
     version: 1
     rate_group: gmail
+    rate_cost: 10
     kind: read
     scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.modify"]
     risk: 1
@@ -467,6 +476,7 @@ ops:
   - id: google.message.send
     version: 1
     rate_group: gmail
+    rate_cost: 50
     kind: write
     scopes: ["https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/gmail.modify"]
     risk: 3
@@ -481,6 +491,7 @@ ops:
   - id: google.thread.get
     version: 1
     rate_group: gmail
+    rate_cost: 20
     kind: read
     scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.modify"]
     risk: 1
@@ -489,7 +500,7 @@ ops:
     wire: single
     covers: [google.message.get]
     routes:
-      - { method: GET, path: "/users/me/threads/{id}" }
+      - { method: GET, path: "/users/me/threads/{id}", raw_rate_cost: 60 }
     identity: { type: google.mail.message, list: /items, id: /id }
     content:
       free_text:
@@ -548,6 +559,7 @@ ops:
   - id: google.message.labels.update
     version: 1
     rate_group: gmail
+    rate_cost: 3
     kind: write
     scopes: ["https://www.googleapis.com/auth/gmail.modify"]
     risk: 3
@@ -701,6 +713,7 @@ ops:
   - id: google.message.trash
     version: 1
     rate_group: gmail
+    rate_cost: 10
     kind: write
     scopes: ["https://www.googleapis.com/auth/gmail.modify"]
     risk: 3
@@ -715,6 +728,7 @@ ops:
   - id: google.message.untrash
     version: 1
     rate_group: gmail
+    rate_cost: 3
     kind: write
     scopes: ["https://www.googleapis.com/auth/gmail.modify"]
     risk: 3
@@ -735,6 +749,7 @@ ops:
   - id: google.draft.list
     version: 1
     rate_group: gmail
+    rate_cost: 3
     kind: read
     scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.modify"]
     risk: 1
@@ -744,7 +759,7 @@ ops:
     covers: [google.draft.get]
     routes:
       - { method: GET, path: /users/me/drafts }
-      - { method: GET, path: "/users/me/drafts/{id}" }
+      - { method: GET, path: "/users/me/drafts/{id}", rate_cost: 10 }
     identity: { type: google.mail.draft, list: /items, id: /id }
     content:
       free_text:
@@ -760,6 +775,7 @@ ops:
   - id: google.draft.get
     version: 1
     rate_group: gmail
+    rate_cost: 30
     kind: read
     scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.modify"]
     risk: 1
@@ -788,6 +804,7 @@ ops:
   - id: google.draft.raw.get
     version: 1
     rate_group: gmail
+    rate_cost: 30
     kind: read
     scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.modify"]
     risk: 1
@@ -815,6 +832,7 @@ ops:
   - id: google.draft.create
     version: 1
     rate_group: gmail
+    rate_cost: 5
     kind: write
     scopes: ["https://www.googleapis.com/auth/gmail.modify"]
     risk: 2
@@ -830,6 +848,7 @@ ops:
   - id: google.message.attach.send
     version: 1
     rate_group: gmail
+    rate_cost: 50
     kind: write
     scopes: ["https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/gmail.modify"]
     risk: 3
@@ -845,6 +864,7 @@ ops:
   - id: google.draft.attach.create
     version: 1
     rate_group: gmail
+    rate_cost: 5
     kind: write
     scopes: ["https://www.googleapis.com/auth/gmail.modify"]
     risk: 2
@@ -859,6 +879,7 @@ ops:
   - id: google.draft.update
     version: 1
     rate_group: gmail
+    rate_cost: 8
     kind: write
     scopes: ["https://www.googleapis.com/auth/gmail.modify"]
     risk: 2
@@ -874,6 +895,7 @@ ops:
   - id: google.draft.delete
     version: 1
     rate_group: gmail
+    rate_cost: 5
     kind: write
     scopes: ["https://www.googleapis.com/auth/gmail.modify"]
     risk: 3
@@ -889,6 +911,7 @@ ops:
   - id: google.draft.send
     version: 1
     rate_group: gmail
+    rate_cost: 50
     kind: write
     scopes: ["https://www.googleapis.com/auth/gmail.modify"]
     risk: 3

@@ -167,6 +167,11 @@ func (l *lane[F]) disconnect(conn context.Context) {
 
 var errCut = connect.NewError(connect.CodeUnavailable, errors.New("cut off"))
 
+// Carry refuses every stream: no case has streams yet.
+func (*link) Carry(context.Context, *connect.BidiStream[v1.CarryUp, v1.CarryDown]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("no streams yet"))
+}
+
 func newLink(t *testing.T, g Gateway) *link {
 	url, client := g.Address()
 	l := &link{gw: browserhostv1connect.NewLinkClient(client, url)}

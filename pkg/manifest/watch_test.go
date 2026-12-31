@@ -174,6 +174,14 @@ func TestWatchLintRules(t *testing.T) {
 		{"rate_group_poll_share", func(m *Manifest) { g := m.RateGroups["rest"]; g.PollShare = 1.5; m.RateGroups["rest"] = g }},
 		// rest: 2 rps, burst 20, poll share 0.5: a poll of 11 requests can't keep the calls' reserve.
 		{"rate_group_burst_poll", func(m *Manifest) { watch(m, iss, func(w *WatchSpec) { w.RequestsPerPoll = 11 }) }},
+		// A poll is admitted by its number of requests, so one that costs more would exceed the budget unseen.
+		{"watch_rate_cost", func(m *Manifest) {
+			for i := range m.Ops {
+				if OpRef(m.Ops[i]) == m.Watches[iss].Op {
+					m.Ops[i].RateCost = 2
+				}
+			}
+		}},
 		{"rate_group_burst", func(m *Manifest) { g := m.RateGroups["rest"]; g.Burst = -1; m.RateGroups["rest"] = g }},
 		{"stream_mechanism", func(m *Manifest) { m.Streams[0].Mechanism = "carrier_pigeon" }},
 		{"stream_connect", func(m *Manifest) { m.Streams[0].Connect = nil }},

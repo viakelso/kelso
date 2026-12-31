@@ -70,16 +70,16 @@ func TestGroupsHoldACallWithinItsBudget(t *testing.T) {
 			t.Fatalf("call %d: %v", i, err)
 		}
 	}
-	h1, err := g.CallWithin("con_a", m, "imap", "call", t0, 5*time.Second)
+	h1, err := g.CallWithin("con_a", m, "imap", 1, "call", t0, 5*time.Second)
 	if err != nil || h1.Wait != 500*time.Millisecond || h1.Reason != ceiling.ReasonRateGroup {
 		t.Fatalf("held: %v, wait %v %q", err, h1.Wait, h1.Reason)
 	}
-	h2, err := g.CallWithin("con_a", m, "imap", "call", t0, 5*time.Second)
+	h2, err := g.CallWithin("con_a", m, "imap", 1, "call", t0, 5*time.Second)
 	if err != nil || h2.Wait != time.Second {
 		t.Fatalf("held second: %v, wait %v", err, h2.Wait)
 	}
 	// Over its hold: refused with the wait, nothing taken.
-	if _, err := g.CallWithin("con_a", m, "imap", "call", t0, time.Second); ceiling.RetryAfter(err) != 1500*time.Millisecond {
+	if _, err := g.CallWithin("con_a", m, "imap", 1, "call", t0, time.Second); ceiling.RetryAfter(err) != 1500*time.Millisecond {
 		t.Fatalf("over the hold: %v, wait %v", err, ceiling.RetryAfter(err))
 	}
 	// Once both held calls are due, a poll still finds the calls' reserve gone: polls come after the held calls.
@@ -102,7 +102,7 @@ func TestGroupsHoldACallWithinItsBudget(t *testing.T) {
 		t.Fatalf("an urgent poll on an empty bucket: admitted %v, wait %v", ok, wait)
 	}
 	for i, want := range []time.Duration{1500 * time.Millisecond, 2 * time.Second} {
-		h, err := g.CallWithin("con_a", m, "imap", "call", t0, 5*time.Second)
+		h, err := g.CallWithin("con_a", m, "imap", 1, "call", t0, 5*time.Second)
 		if err != nil || h.Wait != want {
 			t.Fatalf("held call %d behind a claim of 2: %v, wait %v, want %v", i, err, h.Wait, want)
 		}
@@ -116,5 +116,39 @@ func TestGroupsHoldACallWithinItsBudget(t *testing.T) {
 	// Everything taken is paid for: at 2 s (4 requests of refill) the bucket is empty, no more.
 	if err := g.Call("con_a", m, "imap", t0.Add(2*time.Second)); ceiling.RetryAfter(err) != 500*time.Millisecond {
 		t.Fatalf("after the poll and the held calls: %v, wait %v", err, ceiling.RetryAfter(err))
+	}
+}
+
+// A request that the service weighs takes its whole cost: it waits until all of it is there, and a cancelled hold gives all
+// of it back.
+func TestGroupsCallTakesItsCost(t *testing.T) {
+	g := ceiling.NewGroups()
+	m := &manifest.Manifest{RateGroups: map[string]manifest.RateGroup{"mail": {RPS: 10, Burst: 100}}}
+	take := func(cost int, hold time.Duration) (ceiling.Hold, error) {
+		return g.CallWithin("con_a", m, "mail", cost, "call", t0, hold)
+	}
+	if _, err := take(60, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := take(60, 0); ceiling.RetryAfter(err) != 2*time.Second {
+		t.Fatalf("60 of the 40 left: %v, wait %v", err, ceiling.RetryAfter(err))
+	}
+	h, err := take(60, 5*time.Second)
+	if err != nil || h.Wait != 2*time.Second {
+		t.Fatalf("held: %v, wait %v", err, h.Wait)
+	}
+	h.Cancel()
+	if _, err := take(40, 0); err != nil {
+		t.Fatalf("after a cancel the 40 are there again: %v", err)
+	}
+	if _, err := take(1, 0); err == nil {
+		t.Fatal("the bucket is empty")
+	}
+	// Background work pays the same way from its half.
+	if err := g.Background("con_b", m, "mail", 40, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Background("con_b", m, "mail", 40, t0); ceiling.RetryAfter(err) != 6*time.Second { // 30 short at half of 10
+		t.Fatalf("past its half: %v, wait %v", err, ceiling.RetryAfter(err))
 	}
 }

@@ -293,6 +293,9 @@ func ShortcutPermissions(name string) (*Permissions, bool) {
 	if reviewers {
 		p.ConfirmBy = reviewerConfirm()
 	}
+	if name == ShortcutFullAccess {
+		fillReach(shortcutReach(name), &p.Marked, &p.Unknown, &p.ToolDefinitions)
+	}
 	return p, true
 }
 
@@ -300,11 +303,15 @@ func reviewerConfirm() *ConfirmBy {
 	return &ConfirmBy{Write: List{ConfirmPerson, ConfirmReviewer}, Outward: List{ConfirmPerson, ConfirmReviewer}}
 }
 
-// MatchShortcut names the shortcut the four permissions and confirm_by match, or "" (custom).
-func MatchShortcut(cp CategoryPermissions, cb *ConfirmBy) string {
+// MatchShortcut names the shortcut the four permissions, confirm_by and how far they reach (empty: the default) match, or ""
+// (custom). Settings that allow all four are Full access however far they reach: those from before the settings for the
+// reach are, and the page names what they hold back. Any other name would promise a reach that isn't there.
+func MatchShortcut(cp CategoryPermissions, cb *ConfirmBy, reach core.PermissionReach) string {
+	fillReach(shortcutReach(""), &reach.Marked, &reach.Unknown, &reach.ToolDefinitions)
 	for _, name := range Shortcuts {
 		want, reviewers, _ := shortcutPermissions(name)
-		if want == cp && reviewers == cb.reviewer(manifest.CategoryWrite) && reviewers == cb.reviewer(manifest.CategoryOutward) {
+		if want == cp && reviewers == cb.reviewer(manifest.CategoryWrite) && reviewers == cb.reviewer(manifest.CategoryOutward) &&
+			(name == ShortcutFullAccess || reach == shortcutReach(name)) {
 			return name
 		}
 	}
@@ -313,7 +320,8 @@ func MatchShortcut(cp CategoryPermissions, cb *ConfirmBy) string {
 
 // expandShortcut fills the categories the entry doesn't set from its shortcut, and confirm_by when the entry has
 // none: reviewers for reviewer-assisted, and for a service's other shortcuts the person alone, so a service set to
-// a shortcut doesn't inherit the workspace's reviewers. The shortcut key is then dropped.
+// a shortcut doesn't inherit the workspace's reviewers. The caller fills how far they reach the same way (fillReach) and
+// drops the shortcut key.
 func expandShortcut(path, name string, cp *CategoryPermissions, cb **ConfirmBy, service bool) error {
 	if name == "" {
 		return nil
@@ -418,6 +426,9 @@ func (d *Document) normalisePermissions() error {
 	if err := expandShortcut("permissions", p.Shortcut, &p.CategoryPermissions, &p.ConfirmBy, false); err != nil {
 		return err
 	}
+	if p.Shortcut != "" {
+		fillReach(shortcutReach(p.Shortcut), &p.Marked, &p.Unknown, &p.ToolDefinitions)
+	}
 	p.Shortcut = ""
 	for _, c := range manifest.Categories {
 		v := p.Get(c)
@@ -482,6 +493,9 @@ func (d *Document) normalisePermissions() error {
 		}
 		if err := expandShortcut(path, s.Shortcut, &s.CategoryPermissions, &s.ConfirmBy, true); err != nil {
 			return err
+		}
+		if s.Shortcut != "" {
+			fillReach(shortcutReach(s.Shortcut), &s.Marked, &s.Unknown, &s.ToolDefinitions)
 		}
 		s.Shortcut = ""
 		for _, c := range manifest.Categories {

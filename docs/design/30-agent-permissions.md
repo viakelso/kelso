@@ -139,8 +139,9 @@ action, and unknown changes ask. An unknown read follows *Read*, also where a si
 | `unknown` | what happens to [requests kelso doesn't recognise](31-rules-and-reach.md#unknown-requests): `deny`, `reads`, `reads_ask`, or `allow`, where they follow the categories | `deny` |
 | `tool_definitions` | `pinned`: a service's own tool is known only on the definition the owner pinned. `any`: its pattern makes it known on [whatever definition the server has now](31-rules-and-reach.md#custom-mcp-servers) | `pinned` |
 
-No shortcut sets them. A default is stored as absent, so it is the same version as one that doesn't name it. Setup mode
-can't set `unknown: allow` or `tool_definitions: any`.
+A [shortcut](#shortcuts) writes all three out: `full-access` the loosest values, every other the defaults. For the workspace
+a default is stored as absent, so it is the same version as one that doesn't name it; a connection keeps its own. Setup mode
+can't set `unknown: allow` or `tool_definitions: any`, so it can't apply `full-access` either.
 
 ### Advanced settings
 
@@ -259,12 +260,22 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
   the forms start at *As the workspace*, as in the CLI and the API. The settings page and the connection forms name
   the same shortcut values and mean the same four permissions; tests pin both
   (`policy.TestDefaultShortcutIsBalanced`, the admin's `lib/presets.test.ts`).
-- `full-access` reaches what every category's `allow` reaches: explicit ops, unmatched raw requests and tools that
-  aren't pinned still need their own choice or [the settings for them](#how-far-allow-reaches), and it leaves the
-  protection against steering as it is. The one exception is opening a [browser
-  profile](38-browser-sessions.md#settings): it doesn't ask where all four and "Send as you" are allowed.
+- `full-access` also writes out [how far `allow` reaches](#how-far-allow-reaches): `marked: follow`, `unknown: allow` and
+  `tool_definitions: any`. What it does stands in the settings, never in the name alone: settings that allow all four
+  without these three, such as those made before them, show as *Full access* and stay as they are. The page then says what
+  is still held back, with one button that adds it, which is a loosening like any other. It leaves the protection against
+  steering as it is. The one exception is opening a
+  [browser profile](38-browser-sessions.md#settings): it doesn't ask where all four and "Send as you" are allowed.
+- Settings that match any other shortcut but for a looser reach are *Custom*: the name of a strict set-up would promise what
+  isn't there. The page names the shortcut and what goes beyond it ("Reaches further than Balanced: requests kelso doesn't
+  recognise.").
+- The owner's entry of a [personal connection](14-team-mode.md) keeps the shortcut's word, for the four permissions alone.
+  The three settings stand beside it in the entry; one that names only `full-access` lets through what it did before. An
+  admin's own setting for that connection caps them as it caps the four.
 - A shortcut may be applied to the workspace or to one service. Applying a looser one is a loosening (a touch whose
   dialog lists what changes, category by category).
+- A connection with values of its own, as any shortcut writes them, keeps them when the workspace's change, also when that
+  is a tightening. The page says so under the workspace's settings, and the CLI after a change, with the connections' names.
 - `full-access` shows its explanation before the touch: "Agents can do anything your connected accounts can,
   including deleting and sending, without asking. kelso still keeps your credentials away from them, screens
   content and logs every call, but it can't undo what an agent did." Below it, the page and the dialog say what still

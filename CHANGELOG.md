@@ -73,6 +73,9 @@ This will be the first public release. **There is no upgrade path from an instal
   document.
 - A sign-in that begins in the admin page or the CLI is recorded as the workspace's, if gateway and broker are both of
   this version. With an older one on either side it works as before, without that record.
+- Gmail requests count by what Google charges for them: reading a whole message is thirty times as much as asking for news.
+  Together they stay within Google's limit of 6,000 units a minute for each person. An idle connection can read 50 whole
+  messages at once and then 50 a minute; before, Google could refuse requests that kelso had let through.
 - Files: downloads and staged uploads, with size limits and a check of what is sent against what was approved.
 - A file link works only for the access that made it: for the `/v1` and `/mcp` tokens of that sign-in or agent login, but
   no longer for another app or a later sign-in of the same person on the same device.
@@ -114,7 +117,8 @@ This will be the first public release. **There is no upgrade path from an instal
   events from durable queues, by long-poll or server-sent events.
 - Watches on connections that share a service's rate limit share one budget in kelso: those of one GitHub user, and those
   of one Slack app in one workspace, also without Socket Mode when they signed in with the app. **Watches on two such
-  connections can then be polled later than before,** and new ones refused with `poll_budget_shared`. The connection
+  connections can then be polled later than before,** also because of calls on the other one, and new ones refused with
+  `poll_budget_shared`. The connection
   page shows a watch that falls behind as degraded. Remove watches you don't need, or give them a longer
   `max_latency_s`. A Slack app used in several workspaces now has a budget in each. kelso no longer refuses a call because
   another connection of the same Slack app was busy.
@@ -153,8 +157,14 @@ This will be the first public release. **There is no upgrade path from an instal
 - Three settings say how far an allowed category reaches, for the workspace and for one connection: `marked: follow` lets
   the actions a connector marks (such as GitHub's search) follow their category, `unknown: allow` does the same for
   requests kelso doesn't recognise, and `tool_definitions: any` lets a service's own tools run without pinning each
-  definition. The defaults stay strict, and no shortcut sets them. `kelso permissions set` has a flag for each. Update the CLI
-  together with the gateway: an older one sets them back to the default with any change of the settings.
+  definition. The defaults stay strict. `kelso permissions set` has a flag for each, and the permissions page shows them
+  under Advanced. Update the CLI together with the gateway: an older one sets them back to the default with any change of
+  the settings.
+- **Full access is full.** The shortcut now writes those three settings out as well, for the workspace, a service and a
+  personal connection. Nothing changes for settings that allow everything today: the page says in one line what is still
+  held back and opens it with one button. Every other shortcut sets the three back to their defaults.
+  Settings with the categories of another shortcut and a further reach show as *Custom*, with a line on what goes beyond.
+  Page and CLI name the connections that keep their own values when the workspace's change.
 - A new connection follows the workspace's permissions unless you pick a shortcut for it; the page used to preselect
   *Balanced*, whatever the workspace said. While you are the workspace's only member it is personal, and stays yours when
   others join; name the scope `shared` to share it. Page, CLI and API have the same default. The forms say what the
@@ -240,6 +250,9 @@ This will be the first public release. **There is no upgrade path from an instal
   somebody turned it on. It used to start with the second owner or admin; now the Team page asks. A workspace where it
   held before keeps it: after the update, a workspace that already has two owners or admins shows the rule as turned on,
   though nobody chose it, and the audit log has no entry about that.
+- While the two-person rule holds, it covers every role but `member`. An admin who gives themselves `approver` or `auditor`, or
+  gives it to anybody else, waits for a second owner or admin, and so does letting a disabled one back in. New users join as
+  `member` only. With the rule off nothing changes.
 - Loosening the permission settings is no longer refused because of somebody's personal connection. The connections of
   others keep the settings they had, by name in the answer (`keeps_settings`), and tightening holds for them as before.
   Their owner can let them follow the workspace again on the connection's page or with `kelso connections policy follow`.

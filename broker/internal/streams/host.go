@@ -50,6 +50,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/broker/internal/outbound"
+	"viakelso.com/kelso/broker/internal/ratekey"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
@@ -115,7 +116,7 @@ const (
 type Scheduler interface {
 	StreamState(sourceID string, up bool)
 	StreamStatus(sourceID, state, reason string, expected time.Duration)
-	StreamApp(ctx context.Context, con, app string)
+	StreamApp(ctx context.Context, con string, by ratekey.Token, app string)
 }
 
 // Outbound performs the stream's requests through steps 10 and 11 (outbound.Outbound).

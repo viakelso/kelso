@@ -61,7 +61,7 @@ func TestUnknownRequestsOnlyBySetting(t *testing.T) {
 	generic := mustPolicy(t, `
 version: 1
 connections: { github-org: {} }
-permissions: { shortcut: full-access }
+permissions: { read: allow, write: allow, outward: allow, high_risk: allow }
 rules:
   - {id: reads, match: {op: {kind: read}}, outcome: allow}
   - {id: cel-reads, match: {}, when: 'op.kind == "read"', outcome: allow}

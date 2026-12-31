@@ -197,6 +197,11 @@ type linkService struct{ s *Service }
 
 type stream = connect.BidiStream[v1.HostFrame, v1.GatewayFrame]
 
+// Carry refuses every stream: the gateway sends no Open yet.
+func (linkService) Carry(context.Context, *connect.BidiStream[v1.CarryUp, v1.CarryDown]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("no streams yet"))
+}
+
 // Connect is one connection of a host.
 func (ls linkService) Connect(ctx context.Context, st *stream) error {
 	s := ls.s

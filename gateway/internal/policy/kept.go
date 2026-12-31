@@ -429,12 +429,13 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 		}
 	}
 	// Changes kelso doesn't recognise ask where an action is stricter (mayBeStricter). An exception the workspace makes now
-	// waits for the owner; which calls ask is decided at each call, so older exceptions go on as they were.
+	// waits for the owner, unless one that holds here already allows as much; which calls ask is decided at each call, so
+	// older exceptions go on as they were.
 	if was.p.unknown(c.key()) == UnknownAllow && is.p.unknown(c.key()) == UnknownAllow && namesOps(pd, c.key()) {
-		old := workspaceRules(pd)
+		waits := func(r Rule) bool { return slices.ContainsFunc(set.have, func(k Rule) bool { return k.setsAside(&r) }) }
+		old := slices.DeleteFunc(workspaceRules(pd), func(o Rule) bool { return !o.allowsUnknown() || waits(o) })
 		for _, r := range workspaceRules(nd) {
-			if r.allowsUnknown() && !slices.ContainsFunc(old, func(o Rule) bool { return sameException(o, r) }) &&
-				!slices.ContainsFunc(set.have, func(k Rule) bool { return k.setsAside(&r) }) {
+			if r.allowsUnknown() && !waits(r) && !slices.ContainsFunc(old, func(o Rule) bool { return noWider(r, o) }) {
 				set.put(keptException, "the workspace allowed changes kelso doesn't recognise, which asked, as single actions were stricter", exceptionKept(r))
 			}
 		}
@@ -480,10 +481,26 @@ func workspaceRules(d *Document) []Rule {
 	return slices.DeleteFunc(out, func(r Rule) bool { return strings.HasPrefix(r.ID, ownerPrefix) })
 }
 
-// sameException reports whether two rules differ at most in their name and reason.
-func sameException(a, b Rule) bool {
-	a.ID, b.ID, a.Reason, b.Reason = "", "", "", ""
-	return sameJSONAny(a, b)
+// noWider reports whether allow rule n lets through nothing on a connection that o, which reaches it too, doesn't. It may miss
+// one that isn't wider: only a matcher that o doesn't have, and a shorter list of the same names, paths or methods, count as
+// narrower.
+func noWider(n, o Rule) bool {
+	if o.When != "" && n.When != o.When {
+		return false
+	}
+	shorter := func(n, o List) bool {
+		return len(o) == 0 || len(n) > 0 && !slices.ContainsFunc(n, func(x string) bool { return !slices.Contains(o, x) })
+	}
+	a, b := n.Match, o.Match
+	if !shorter(a.Tier, b.Tier) || !shorter(a.Action, b.Action) ||
+		b.HTTP != nil && (a.HTTP == nil || !shorter(a.HTTP.Methods, b.HTTP.Methods) || !shorter(a.HTTP.Path, b.HTTP.Path)) ||
+		b.GraphQL != nil && (a.GraphQL == nil || !shorter(a.GraphQL.Type, b.GraphQL.Type) || !shorter(a.GraphQL.Roots, b.GraphQL.Roots)) ||
+		b.MCP != nil && (a.MCP == nil || !shorter(a.MCP.Server, b.MCP.Server) || !shorter(a.MCP.Tool, b.MCP.Tool)) {
+		return false
+	}
+	return sameJSONAny(a.Op, b.Op) && (b.Principal == nil || sameJSONAny(a.Principal, b.Principal)) &&
+		(b.Session == nil || sameJSONAny(a.Session, b.Session)) && (len(b.Targets) == 0 || sameJSONAny(a.Targets, b.Targets)) &&
+		(len(b.Args) == 0 || sameJSONAny(a.Args, b.Args)) && (b.File == nil || sameJSONAny(a.File, b.File))
 }
 
 func namesOps(d *Document, label string) bool {

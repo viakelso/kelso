@@ -475,7 +475,7 @@ func (s *Server) ListConnectors(ctx context.Context, req gen.ListConnectorsReque
 	if err := json.Unmarshal(v.Settings, &wp); err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}
-	wp.Shortcut = v.Shortcut
+	wp.Shortcut, wp.Marked = v.Shortcut, gen.MarkedActions(v.Marked)
 	list.WorkspacePermissions = &wp
 	return list, nil
 }

@@ -2757,8 +2757,8 @@ export interface paths {
          * @description The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
          *     source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
          *     (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-         *     poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-         *     connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+         *     poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+         *     same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
          *     max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
          *     workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
          *
@@ -3540,7 +3540,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Give a user a role (step-up; a widening, held when two_person is on). */
+        /** Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself). */
         put: operations["grantUserRole"];
         post?: never;
         /** Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds). */
@@ -3560,7 +3560,7 @@ export interface paths {
         /** Open and recent invitations. */
         get: operations["listInvites"];
         put?: never;
-        /** Invite someone with a role (step-up); the token is shown once. */
+        /** Invite someone with a role (step-up; only as member while two_person holds); the token is shown once. */
         post: operations["createInvite"];
         delete?: never;
         options?: never;
@@ -5938,7 +5938,7 @@ export interface components {
          */
         Permission: "allow" | "ask" | "deny";
         /**
-         * @description A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+         * @description A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
          * @enum {string}
          */
         Shortcut: "read-only" | "approve-writes" | "trusted-writes" | "reviewer-assisted" | "full-access";
@@ -6040,6 +6040,7 @@ export interface components {
             write: components["schemas"]["Permission"];
             outward: components["schemas"]["Permission"];
             high_risk: components["schemas"]["Permission"];
+            marked: components["schemas"]["MarkedActions"];
             confirm_by?: components["schemas"]["ConfirmBy"];
         };
         /** @description The policy's permissions section (design 30 Policy shape). The workspace sets all four categories, or a shortcut sets those it leaves out; the stored form has no shortcut keys. */
@@ -7463,7 +7464,11 @@ export interface components {
             users: string[];
         };
         PersonalPolicy: {
+            /** @description Here it sets the four permissions alone. Marked, unknown and tool_definitions say how far they reach; they go with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is follow, allow and any. */
             shortcut?: components["schemas"]["Shortcut"];
+            marked?: components["schemas"]["MarkedActions"];
+            unknown?: components["schemas"]["UnknownRequests"];
+            tool_definitions?: components["schemas"]["ToolDefinitions"];
             /** @description The owner's entries, in the permission settings' shape, for this connection only. */
             rules?: components["schemas"]["JSONObject"][];
             readonly etag?: string;

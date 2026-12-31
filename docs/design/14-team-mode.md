@@ -153,8 +153,10 @@ How it works:
   about a hundred ops) is left out, and those calls ask until the owner follows the workspace again.
 - **An exception for unknown requests waits for the owner.** Where [unknown writes
   ask](31-rules-and-reach.md#unknown-requests) because an action is stricter, a workspace rule that somebody else adds to allow
-  them doesn't count for the connection. The kept rule names that exception and matches no call itself, so which calls ask is
-  still decided at each call.
+  them doesn't count for the connection. An edit of one that holds there keeps nothing where the new one is no wider for
+  this connection: it has the same condition or one more, and the same matchers, shorter lists of them or more of them. A
+  wider one waits as a whole. The kept rule names the exception and matches no call itself, so which calls ask is still
+  decided at each call.
 - **Through what an op covers.** When somebody else sets an op by name, a category of what it
   [covers](07-policy-model.md#covered-ops) no longer counts. For a personal connection that category's former value is
   kept on the op itself, and where only [some calls](07-policy-model.md#covered-ops) reach the covered op, only for
@@ -191,6 +193,14 @@ How it works:
   admin isn't blocked. Once a second owner or admin joins, the Team page asks whether the rule should hold; until
   somebody answers, each of them can widen alone, with their own confirmation and an audit entry. The rule doesn't
   start by itself, or changes the first admin makes alone would be held from the day a second one joins.
+- **It covers members too.** While it holds, these wait for a second owner or admin (`kelso.team.member@1`):
+  - giving any role but `member`, to anybody, and any role to oneself;
+  - re-enabling somebody who has more than `member`;
+  - taking `owner` or `admin` from another member, disabling or removing them.
+
+  So nobody alone becomes the one who decides approvals or reads the audit log, or gives that to a second account of
+  their own. A new user joins as `member` only and is given more afterwards; an older invite with more is refused when it
+  is used, and stays open. Taking other roles away, and giving up one's own, goes ahead at once.
 
 ### Members leaving
 

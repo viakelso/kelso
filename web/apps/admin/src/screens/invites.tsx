@@ -109,9 +109,9 @@ export function Invites() {
   const [amount, setAmount] = useState("3");
   const [unit, setUnit] = useState<Unit>("days");
   const custom = ttl === "custom" ? customTtl(amount, unit, max) : undefined;
-  // The rule refuses a new admin while it holds (two owners or admins and the rule on): offer admin then too, held.
+  // While the rule holds (two owners or admins and the rule on), a new user joins as a member only.
   const managers = (users.data ?? []).filter((u) => u.status === "active" && u.roles.some((r) => r === "owner" || r === "admin")).length;
-  const adminRefused = settings.data?.two_person === "on" && managers >= 2;
+  const memberOnly = settings.data?.two_person === "on" && managers >= 2;
   const [made, setMade] = useState<Invite | null>(null);
   const [copied, setCopied] = useState(false);
   const create = useAction(async () => {
@@ -155,8 +155,8 @@ export function Invites() {
             <Field label="Role" htmlFor="inv-role" hint={roleWords[role]}>
               <Select id="inv-role" value={role} onChange={(e) => setRole(e.target.value)}>
                 {inviteRoles.map((r) => (
-                  <option key={r} value={r} disabled={r === "admin" && adminRefused}>
-                    {r === "admin" && adminRefused ? "admin (not while the two-person rule holds)" : r}
+                  <option key={r} value={r} disabled={r !== "member" && memberOnly}>
+                    {r !== "member" && memberOnly ? `${r} (not while the two-person rule holds)` : r}
                   </option>
                 ))}
               </Select>
@@ -186,7 +186,7 @@ export function Invites() {
                 ) : null}
               </div>
             ) : null}
-            {role === "admin" ? <p className="text-xs text-muted-foreground sm:col-span-2">While the two-person rule holds, nobody joins as an admin: invite them below admin, then give them admin, which a second owner or admin approves.</p> : null}
+            {memberOnly ? <p className="text-xs text-muted-foreground sm:col-span-2">While the two-person rule holds, everybody joins as a member: give them another role afterwards, which a second owner or admin approves.</p> : null}
             {personal > 0 ? (
               <p className="text-xs text-muted-foreground sm:col-span-2" data-testid="invite-personal">
                 {which}: to share one, make a new connection and choose shared.
