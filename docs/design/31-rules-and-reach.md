@@ -184,6 +184,9 @@ permissions:
   ask or deny, or a rule that reaches the call names actions (`match.op` without `known`, or a condition on `op`) and asks
   or refuses. Sent as a raw request or in GraphQL, such an action may not be recognised, and kelso can't tell which unknown
   write it is, so a person looks at each. The question says so. Rules on reads alone or on another tier don't count.
+  **Nor does a rule that names a path, a GraphQL root or a tool** (`match.http`, `match.graphql`, `match.mcp`) and no op: it
+  holds for that door alone. A refused path doesn't stop a mutation with the same effect, nor make it ask. To hold an
+  action back at every door, give it its own setting or a rule with `match.op.id`.
   A rule that allows `op.known: false` is an explicit choice and lifts this question, never a refusal or another ask of the
   same call. On a personal connection the owner's rule lifts it only for what the owner set, the workspace's for what the
   workspace set. Such a rule that somebody else adds to the workspace doesn't reach a personal connection on which unknown

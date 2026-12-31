@@ -127,8 +127,11 @@ before.
 own setting or a rule asks for or refuses. **What kelso can't tell apart:** an action sent as a raw request or in GraphQL
 that no route and no pattern describes. So with `unknown: allow` every change kelso doesn't recognise asks on a connection
 where a single action or a rule on actions is stricter, unless a rule allows `op.known: false`
-([31](31-rules-and-reach.md#unknown-requests)); full access with nothing stricter never asks. An unknown read follows *Read*,
-also where a single read is refused.
+([31](31-rules-and-reach.md#unknown-requests)); full access with nothing stricter never asks.
+A rule that asks or refuses by path, GraphQL root or tool (`match.http`, `match.graphql`, `match.mcp`) holds for that door
+alone: the same action through another door isn't held back by it, and it makes no unknown change ask. To hold an action
+back at every door, give it its own setting or name it with `match.op.id`: it then holds wherever kelso recognises the
+action, and unknown changes ask. An unknown read follows *Read*, also where a single read is refused.
 
 | Setting | Values | Default |
 |---|---|---|

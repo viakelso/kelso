@@ -251,6 +251,28 @@ func TestUnknownAllowAsksWhereAnActionIsStricter(t *testing.T) {
 	}
 }
 
+// A refusal by path or GraphQL root holds for that door alone; one that names the op holds at each where kelso recognises it.
+func TestUnknownAllowRefusalByDoor(t *testing.T) {
+	at := func(rule string) *Policy {
+		return mustPolicy(t, "version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: full-access, unknown: allow }\nrules: [{ id: r, match: { "+
+			rule+" }, outcome: deny }]\n")
+	}
+	path, root := raw("DELETE", "/x"), gql("mutation", "mergePullRequest")
+	for _, c := range []struct {
+		rule       string
+		path, root core.Outcome
+	}{
+		{"http: { methods: [DELETE], path: [/x] }", core.OutcomeDeny, core.OutcomeAllow},
+		{"graphql: { roots: [mergePullRequest] }", core.OutcomeAllow, core.OutcomeDeny},
+		{"op: { id: [github.pull.merge] }", core.OutcomeAsk, core.OutcomeAsk},
+	} {
+		p := at(c.rule)
+		if a, b := decide(p, desc(path)).Outcome, decide(p, desc(root)).Outcome; a != c.path || b != c.root {
+			t.Errorf("%s: raw %s, mutation %s; want %s, %s", c.rule, a, b, c.path, c.root)
+		}
+	}
+}
+
 // The owner of a personal connection can't set aside what the workspace forbids there by allowing unknown requests, and the
 // workspace can't set aside what the owner forbids; a workspace rule by somebody else leaves the owner's connection asking.
 func TestUnknownAllowOnAPersonalConnection(t *testing.T) {
