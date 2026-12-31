@@ -208,7 +208,8 @@ func (s *Service) StepUpOptions(ctx context.Context, p core.Principal, req core.
 	if err := s.issue(keyIssue+string(p.Root()), now); err != nil {
 		return core.WebAuthnOptions{}, err
 	}
-	exp := now.Add(core.StepUpTTL)
+	ttl := core.StepUpLifetime(p, req)
+	exp := now.Add(ttl)
 	ch, err := s.stepUpChallenge(ctx, bind, requestHash, exp)
 	if err != nil {
 		return core.WebAuthnOptions{}, err
@@ -229,7 +230,7 @@ func (s *Service) StepUpOptions(ctx context.Context, p core.Principal, req core.
 		if err != nil {
 			return internal("create challenge", err)
 		}
-		pk, err := rp.RequestOptions(ch, allow, int(core.StepUpTTL/time.Millisecond))
+		pk, err := rp.RequestOptions(ch, allow, int(ttl/time.Millisecond))
 		if err != nil {
 			return internal("request options", err)
 		}

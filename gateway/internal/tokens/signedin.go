@@ -654,7 +654,8 @@ func (s *Service) checkAgentLogin(ctx context.Context, q *store.Queries, p core.
 var errAgentNameTaken = kelso.New(problem.Conflict, "you have an agent with this name already; choose another one or remove it first")
 
 // AgentLoginStepUpDetails says what a person confirms when their CLI asks for an agent's login. They may read it on a phone, away from
-// the machine that asks: which agent, on which machine, for which connections and until when. The page of the web admin has said it.
+// the machine that asks: which agent, on which machine, what it may do, for which connections and until when. The page of the web admin
+// has said it.
 func (s *Service) AgentLoginStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, req core.AgentLoginRequest) ([]string, error) {
 	if !isDevice(p) {
 		return nil, nil
@@ -666,34 +667,78 @@ func (s *Service) AgentLoginStepUpDetails(ctx context.Context, p core.Principal,
 		if err != nil {
 			return err
 		}
-		d, err := q.GetDevice(ctx, string(p.Workspace), string(p.ID))
-		if err != nil {
-			return kelso.Wrap(problem.Internal, err, "")
-		}
-		out = []string{
-			"Agent: " + l.agent.Name + " (" + l.agent.ID + "), with a login of its own",
-			"Machine: " + d.Name + " (" + d.ID + "), where you signed kelso in",
-		}
-		switch {
-		case l.cons.Connections == nil:
-			out = append(out, "Connections: all that you can use, also those you add later")
-		case len(l.connections) == 0: // the CLI's own login is limited to some that are gone
-			out = append(out, "Connections: none that you can use now")
-		}
-		for _, c := range l.connections {
-			out = append(out, "Connection: "+c.Label+" ("+c.Connector+", "+c.ID+")")
-		}
-		switch {
-		case req.TTL != 0:
-			out = append(out, "Until: "+req.TTL.String()+" after it is made, used or not")
-		case req.UntilEnded:
-			out = append(out, "Until: you end it, also if the agent doesn't work for a long time")
-		default:
-			out = append(out, "Until: you end it, or the agent hasn't worked for 30 days (or the time that whoever runs kelso has set)")
-		}
-		return nil
+		out, err = l.lines(ctx, q, p, req)
+		return err
 	})
 	return out, st.Fault(asKelso(err), p.DPoP)
+}
+
+// lines are what a person confirms of l. They say what l really gives, also where the request leaves it out: the rest comes from the
+// sign-in that asks, and a change of it before the confirmation is used changes the lines.
+func (l agentLogin) lines(ctx context.Context, q *store.Queries, p core.Principal, req core.AgentLoginRequest) ([]string, error) {
+	d, err := q.GetDevice(ctx, string(p.Workspace), string(p.ID))
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	out := []string{
+		"Agent: " + l.agent.Name + " (" + l.agent.ID + "), with a login of its own",
+		"Machine: " + d.Name + " (" + d.ID + "), where you signed kelso in",
+		"Rights: " + rightsLine(l.scopes),
+	}
+	limit := func(what string, list []string) {
+		switch {
+		case list == nil:
+		case len(list) == 0 || slices.Contains(list, emptyMark):
+			out = append(out, what+": none")
+		default:
+			out = append(out, what+": "+strings.Join(list, ", "))
+		}
+	}
+	limit("Only these operations", l.cons.Ops)
+	limit("Only from these addresses", l.cons.IPAllow)
+	switch {
+	case !l.resources["mcp"]:
+		out = append(out, "Only over the API, not over MCP")
+	case !l.resources["api"]:
+		out = append(out, "Only over MCP, not over the API")
+	}
+	switch {
+	case l.cons.Connections == nil:
+		out = append(out, "Connections: all that you can use, also those you add later")
+	case len(l.connections) == 0: // the CLI's own login is limited to some that are gone
+		out = append(out, "Connections: none that you can use now")
+	}
+	for _, c := range l.connections {
+		out = append(out, "Connection: "+c.Label+" ("+c.Connector+", "+c.ID+")")
+	}
+	switch {
+	case req.TTL != 0:
+		out = append(out, "Until: "+req.TTL.String()+" after it is made, used or not")
+	case req.UntilEnded:
+		out = append(out, "Until: you end it, also if the agent doesn't work for a long time")
+	default:
+		out = append(out, "Until: you end it, or the agent hasn't worked for 30 days (or the time that whoever runs kelso has set)")
+	}
+	return out, nil
+}
+
+// rightsLine says in words what scopes allow, and names them unless they are what an agent gets by default.
+func rightsLine(scopes []string) string {
+	read, write := slices.Contains(scopes, core.ScopeOpsRead), slices.Contains(scopes, core.ScopeOpsWrite)
+	words := "may neither read nor write"
+	switch {
+	case read && write:
+		words = "may read and write"
+	case read:
+		words = "may read, not write"
+	case write:
+		words = "may write, not read"
+	}
+	sorted := slices.Sorted(slices.Values(scopes))
+	if slices.Equal(sorted, slices.Sorted(slices.Values(agentDefaultScopes))) {
+		return words
+	}
+	return words + " (" + strings.Join(sorted, ", ") + ")"
 }
 
 // CreateAgentLogin implements core.DeviceAdmin. The HTTP layer has verified the step-up over the exact request.
@@ -703,6 +748,15 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 		l, err := s.checkAgentLogin(ctx, q, p, st, agent, req)
 		if err != nil {
 			return err
+		}
+		if isDevice(p) {
+			lines, err := l.lines(ctx, q, p, req)
+			if err != nil {
+				return err
+			}
+			if err := core.ShownMatches(ctx, lines); err != nil {
+				return err
+			}
 		}
 		a, root, scopes, resources := l.agent, l.root, l.scopes, l.resources
 		if a.ParentID != a.OwnerUserID { // else it would end with the CLI's login, as what is lent does

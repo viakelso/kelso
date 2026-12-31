@@ -166,8 +166,8 @@ func TestWhoMayGiveAnAgentALogin(t *testing.T) {
 	}
 }
 
-// The person may confirm on a phone, away from the machine that asks. So the confirmation says which agent, on which machine, for which
-// connections and until when.
+// The person may confirm on a phone, away from the machine that asks. So the confirmation says which agent, on which machine, what it
+// may do, for which connections and until when, also what the request leaves out.
 func TestWhatAPersonConfirmsForAnAgentLogin(t *testing.T) {
 	e := setup(t)
 	mail := e.connection("mail")
@@ -177,9 +177,11 @@ func TestWhatAPersonConfirmsForAnAgentLogin(t *testing.T) {
 		req  core.AgentLoginRequest
 		want []string
 	}{
-		"the default":  {want: []string{"all that you can use", "hasn't worked for 30 days", "whoever runs kelso"}},
+		"the default":  {want: []string{"rights: may read and write\n", "all that you can use", "hasn't worked for 30 days", "whoever runs kelso"}},
 		"until ended":  {req: core.AgentLoginRequest{UntilEnded: true}, want: []string{"until: you end it, also"}},
 		"a chosen end": {req: core.AgentLoginRequest{TTL: 48 * time.Hour, Connections: []string{"mail"}}, want: []string{"48h0m0s", "mail (", mail}},
+		"limited": {req: core.AgentLoginRequest{Scopes: []string{"ops:read"}, Ops: []string{"mail.*", "git.*"}, Resources: []string{"mcp"}},
+			want: []string{"rights: may read, not write (ops:read)\n", "only these operations: git.*, mail.*\n", "only over mcp"}},
 	} {
 		lines, err := e.svc.AgentLoginStepUpDetails(e.ctx, dp, a.ID, c.req)
 		if err != nil {
@@ -198,5 +200,59 @@ func TestWhatAPersonConfirmsForAnAgentLogin(t *testing.T) {
 	}
 	if countEvents(e, "agent.login_issued") != 0 {
 		t.Error("asking made a login")
+	}
+}
+
+// What the request leaves out comes from the CLI's own sign-in: the confirmation says it, and when it changes before the confirmation
+// is used, no login is made.
+func TestAnAgentLoginGivesWhatWasConfirmed(t *testing.T) {
+	for name, c := range map[string]struct {
+		change string // of the CLI's sign-in, while the person is asked
+		want   []string
+	}{
+		"nothing changes":   {want: []string{"Rights: may read and write", "Only these operations: mail.*", "Only from these addresses: 10.0.0.0/8"}},
+		"fewer rights":      {change: `scopes = '{ops:read,catalog:read,approvals:wait}'`},
+		"no limit any more": {change: `constraints = constraints - 'ops' - 'ip_allow'`},
+		"another limit":     {change: `constraints = jsonb_set(constraints, '{ops}', '["git.*"]')`},
+		"from other places": {change: `constraints = jsonb_set(constraints, '{ip_allow}', '["0.0.0.0/0"]')`},
+		"a smaller scope":   {change: `scopes = '{ops:read,ops:write}'`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			mail := e.connection("mail")
+			_, _, dp := e.device(cliScope)
+			a, _ := e.agent(dp, "worker")
+			set := func(what string) {
+				t.Helper()
+				if err := storetest.TryAdmin(t, e.db, `UPDATE token_families SET `+what+` WHERE id = '`+string(dp.Family)+`'`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			set(`constraints = '{"connections":["` + mail + `"],"ops":["mail.*"],"ip_allow":["10.0.0.0/8"]}'`)
+			lines, err := e.svc.AgentLoginStepUpDetails(e.ctx, dp, a.ID, core.AgentLoginRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range c.want {
+				if !slices.Contains(lines, want) {
+					t.Errorf("%q is missing in %q", want, lines)
+				}
+			}
+			ctx, _ := core.WithStepUpShown(e.ctx)
+			core.VerifiedStepUpShown(ctx, lines)
+			if c.change != "" {
+				set(c.change)
+			}
+			l, err := e.svc.CreateAgentLogin(ctx, dp, a.ID, core.AgentLoginRequest{})
+			if c.change == "" {
+				if err != nil || len(l.RefreshTokens) != 2 {
+					t.Errorf("%v", err)
+				}
+				return
+			}
+			if code(err) != problem.Conflict || countEvents(e, "agent.login_issued") != 0 {
+				t.Errorf("%v, with %d logins", err, countEvents(e, "agent.login_issued"))
+			}
+		})
 	}
 }

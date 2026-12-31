@@ -75,7 +75,7 @@ that manages workspaces ([37](37-managed-workspaces.md)) can't carry the stateme
   the gateway.
 - **Step-up**: any change that widens access needs a fresh assertion bound to the exact request. The challenge is
   `HMAC(session, SHA-256(JCS({method, route, params, body-without-secrets, expected_version, workspace})), nonce,
-  exp=120s)`, single-use. The body is the full body as sent, except that a write-only value (a provider's client
+  exp=120s)`, single-use (10 minutes when the CLI asks for [an agent's login](#an-agents-own-access)). The body is the full body as sent, except that a write-only value (a provider's client
   secret) is replaced by its digest, `"sha256:" + base64url(SHA-256(JCS(value)))`: the challenge stores and the
   hand-off shows that form, never the secret ([36 Step-up request hash](36-contracts.md#step-up-request-hash)). What
   needs step-up: secrets entered, any widening of policy, fence or tokens, broker joins, accepting tier-2 tools,
@@ -637,11 +637,16 @@ the person and not a device, so signing out the device or signing in again doesn
 
 - **The confirmation is not a preference.** Without it, whoever has a stolen sign-in could make an access that outlives
   it.
+- **The confirmation says what the login really gives:** the agent, the machine, what it may do, the connections and the end,
+  and the operations, addresses and interfaces where they are limited. What the request leaves out comes from the sign-in
+  that asks. If any of it changes before the confirmation is used, kelso makes no login and the person confirms again.
 - **Lending is chosen on purpose,** for short jobs: `kelso agent token --lent`, for 8 hours by default as today. Without
   the option the command asks for the confirmation, and `--ttl` is the chosen end of the agent's own access. It prints the
   link on standard error and waits for as long as the confirmation lives, also without a terminal, since an agent may run
-  it for a person who can open the link elsewhere. If nobody confirms, it removes the agent it registered, fails and names
-  both ways, so no agent is lent by accident and then stops after hours. An
+  it for a person who can open the link elsewhere. This confirmation lives for 10 minutes instead of 2, because the link is
+  often passed on to somebody who isn't watching; at an identity provider it lives for 5, the most that
+  [ADR-0027](../adr/0027-confirmations-without-passkeys.md) allows. If nobody confirms, the command removes the agent it
+  registered, fails and names both ways, so no agent is lent by accident and then stops after hours. An
   app's agents are always lent. A lent agent ends with the access it hangs on, and its session keeps its limits.
 - A [child profile](24-agent-interface.md#soft-and-hard-limits-per-folder) can be either. `kelso profile init` offers
   its own access first too, and with it the child needs no person each week.
@@ -1096,7 +1101,9 @@ Done once, in the migration, and not again at a later start:
   all. So does disabling the person in kelso. A provider that doesn't answer ends nothing. A watch that delivers and
   never renews.
 - **Agent's own access:** refused without a confirmation, also with a stolen sign-in; `--ttl` without `--lent` sets its
-  end; the command without a terminal and without `--lent` lends nothing.
+  end; the command without a terminal and without `--lent` lends nothing. The confirmation shows the rights and the limits
+  that the request leaves out; when they change before it is used, no login is made. An output that fails after the login is
+  saved removes nothing.
 - **Update:** a consent with nothing living; a living exchanged token under a dead first one; a second start; a limit of
   1 day, of which nothing ends in the 7 days; a chosen end within them.
 

@@ -372,9 +372,10 @@ This will be the first public release. **There is no upgrade path from an instal
 - `kelso agent token` now gives an agent a login of its own, as the web admin does. You confirm it once in a browser, on any
   device, and it goes on when your own sign-in ends: until you end it, or until the agent hasn't worked for 30 days or the time
   that whoever runs kelso has set. `--until-ended` keeps it also then, and `--ttl` (1m to 720h) ends it at a time you choose. The
-  confirmation names the agent, the machine, the connections and the end. **This breaks scripts that nobody watches:** they need
+  confirmation names the agent, the machine, what it may do, the connections and the end. **This breaks scripts that nobody watches:** they need
   the new `--lent`, which lends the agent a part of your own sign-in without a confirmation, as before (8 hours by default, at most
-  168h). Without it the command waits for the confirmation and fails if nobody gives it. In the output, `expires_at` is there
+  168h). Without it the command waits for the confirmation, for 10 minutes (5 at an identity provider), and fails if nobody gives
+  it. In the output, `expires_at` is there
   only with a chosen end, `lent` says which of the two it is, and `connections` and `ops` take the place of `constraints` for a login
   of its own. Agents set up before go on as they are.
 - `kelso agent list` and `kelso agent remove` also cover your agents with a login of their own, whichever way they were made.

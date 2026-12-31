@@ -770,7 +770,8 @@ func (inv *invocation) confirmAs(ctx context.Context, s *session, by confirmer, 
 	if !inv.flag("no_browser") && inv.env.OpenURL != nil && inv.env.StdoutTTY {
 		_ = inv.env.OpenURL(link)
 	}
-	deadline := inv.env.Now().Add(5 * time.Minute)
+	// The gateway says when the confirmation has expired; this only ends the wait for one that never does.
+	deadline := inv.env.Now().Add(15 * time.Minute)
 	for {
 		if err := inv.env.Sleep(ctx, 2*time.Second); err != nil {
 			return "", err

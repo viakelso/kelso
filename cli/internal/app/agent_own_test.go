@@ -1,6 +1,7 @@
 package app
 
 import (
+	"io"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/cli/internal/config"
+	"viakelso.com/kelso/cli/internal/fakegw/gen"
 	kelso "viakelso.com/kelso/sdk/go"
 )
 
@@ -138,5 +140,50 @@ func TestAgentTokenConfirmedAtTheIdentityProvider(t *testing.T) {
 	h.g.UpstreamStepUp = true
 	if r := h.run("agent", "token", "triage", "--connections", "all", "--out", filepath.Join(t.TempDir(), "a")); r.code != 0 || len(h.g.Policy.Logins) != 1 {
 		t.Fatalf("%d %s", r.code, r.err)
+	}
+}
+
+// A closed pipe at the end doesn't cost the agent the login that is already saved and works.
+func TestAgentTokenKeepsTheAgentWhenItsOutputFails(t *testing.T) {
+	for name, flags := range map[string][]string{"a login of its own": nil, "lent": {"--lent"}} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.login()
+			out := filepath.Join(t.TempDir(), "agent")
+			var saved bool
+			h.stdout = writerFunc(func([]byte) (int, error) {
+				toks, err := (config.Store{Dir: out}).Tokens().Load(t.Context())
+				saved = err == nil && toks.Refresh != ""
+				return 0, io.ErrClosedPipe
+			})
+			r := h.run(append([]string{"agent", "token", "triage", "--connections", "all", "--out", out, "--json"}, flags...)...)
+			if r.code != 1 || !strings.Contains(r.err, "is set up and can sign in") {
+				t.Errorf("%d %s", r.code, r.err)
+			}
+			if !saved || len(h.g.Policy.Removed) != 0 || slices.ContainsFunc(h.g.Sessions, func(s gen.WorkSession) bool { return s.ClosedAt != nil }) {
+				t.Errorf("saved %v, removed %v, sessions %+v", saved, h.g.Policy.Removed, h.g.Sessions)
+			}
+			ag := &harness{t: t, g: h.g, dir: out}
+			if r := ag.run("connections", "list"); r.code != 0 {
+				t.Errorf("the agent's login: %d %s", r.code, r.err)
+			}
+		})
+	}
+}
+
+// Without --connections the refusal shows the command that works, to be repeated as it is.
+func TestAgentTokenShowsTheWholeCommand(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	out := filepath.Join(t.TempDir(), "my agent")
+	for name, extra := range map[string][]string{"missing": nil, "empty": {"--connections", ""}, "empty, in one word": {"--connections="}} {
+		r := h.run(append([]string{"agent", "token", "triage", "--ops", "github.issue.*", "--out", out}, extra...)...)
+		want := "kelso agent token --connections all triage --ops 'github.issue.*' --out '" + out + "'"
+		if r.code != 2 || !strings.Contains(r.err, want) || len(h.g.Policy.Agents) != 0 {
+			t.Errorf("%s: %d %s", name, r.code, r.err)
+		}
+	}
+	if r := h.run("agent", "token", "--connections", "all", "triage", "--ops", "github.issue.*", "--out", out); r.code != 0 {
+		t.Errorf("the shown command: %d %s", r.code, r.err)
 	}
 }

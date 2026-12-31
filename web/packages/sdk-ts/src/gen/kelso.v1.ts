@@ -905,14 +905,16 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
-         * @description A user's web session only, with a passkey step-up: the agent must have been registered under the user
-         *     itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+         * Give an agent that the caller registered an access of its own (step-up). Shown once.
+         * @description A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+         *     outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+         *     for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+         *     end it. The
          *     gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
          *     user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
          *     may give an agent) and the connection constraint asked for, and the end asked for. The answer
-         *     carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-         *     import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+         *     carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+         *     import`, and `kelso agent token` keeps them in the agent's directory.
          */
         post: operations["createAgentLogin"];
         delete?: never;
@@ -9311,6 +9313,8 @@ export interface operations {
                 "application/json": {
                     /** @description The connections the agent may use, at least one and at most 64, by id or label. Each has to be one the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every connection the user can use. */
                     connections?: string[];
+                    /** @description The ops the agent may call, by id or glob (github.issue.*). Absent - all that its scopes allow. */
+                    ops?: string[];
                     /** @description Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list. */
                     ttl?: string;
                     /** @description Keep the login until the user ends it, and the other logins of this agent. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit. */
