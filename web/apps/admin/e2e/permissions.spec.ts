@@ -102,22 +102,24 @@ test("settings that allow everything from before say what is held back, and one 
   await expect(held).toHaveCount(0);
   await page.getByRole("radio", { name: /Full access/ }).click();
   await expect(held).toHaveCount(0);
-  // Taken back under Advanced, as settings from before the three are.
+  // Taken back under Advanced, as settings from before the four are.
   await advanced(page).click();
   const reach = page.getByTestId("reach").last();
   await reach.getByLabel("Far-reaching actions").selectOption("own_choice");
   await reach.getByLabel("A service's own tools").selectOption("pinned");
-  await expect(held).toHaveText(/^Still held back: actions a service marks as far-reaching, tools you haven't reviewed\./);
+  await reach.getByLabel("Sign-in codes, links and keys").selectOption("hold");
+  await expect(held).toHaveText(/^Still held back: actions a service marks as far-reaching, tools you haven't reviewed, sign-in codes, links and keys\./);
   await expect(page.getByRole("radio", { name: /Full access/ })).toHaveAttribute("aria-checked", "true");
   await held.getByRole("button", { name: "Allow these too" }).click();
   await expect(held).toHaveCount(0);
   await expect(page.getByTestId("what-changes")).toContainText("A service's own tools: Only the version you reviewed → Any version, reviewed or not");
+  await expect(page.getByTestId("what-changes")).toContainText("Sign-in codes, links and keys: Held back → Reach the agent, marked");
   await page.getByRole("button", { name: "Save with passkey" }).click();
   await expect(page.getByRole("dialog", { name: "Confirm with your passkey" })).toContainText("Refused → Follow the categories");
   await confirmStepUp(page, "Change what agents may do");
   await expect(page.getByText("Saved as policy version 5.")).toBeVisible();
   const put = (await mockLog()).log.filter((x) => x.method === "PUT" && x.path.startsWith("/v1/admin/permissions"));
-  expect(JSON.parse(put[0]!.requestBody)).toMatchObject({ marked: "follow", unknown: "allow", tool_definitions: "any" });
+  expect(JSON.parse(put[0]!.requestBody)).toMatchObject({ marked: "follow", unknown: "allow", tool_definitions: "any", sensitive: "mark" });
 });
 
 test("the categories of a shortcut with the reach of full access are Custom, and the page says what reaches further", async ({ signedIn: page }) => {
@@ -125,7 +127,7 @@ test("the categories of a shortcut with the reach of full access are Custom, and
   const shortcuts = page.getByRole("region", { name: "Shortcuts" });
   await page.getByRole("radio", { name: /Full access/ }).click();
   for (const c of ["Outward", "Risky actions"]) await row(page, c).getByRole("radio", { name: "Ask me" }).click();
-  await expect(shortcuts.getByTestId("reaches-further")).toHaveText("Reaches further than Balanced: actions a service marks as far-reaching, requests kelso doesn't recognise, tools you haven't reviewed.");
+  await expect(shortcuts.getByTestId("reaches-further")).toHaveText("Reaches further than Balanced: actions a service marks as far-reaching, requests kelso doesn't recognise, tools you haven't reviewed, sign-in codes, links and keys.");
   await expect(page.getByRole("radio", { name: /Balanced/ })).toHaveAttribute("aria-checked", "false");
   await expect(shortcuts.getByText("Custom", { exact: true })).toBeVisible();
   await page.getByRole("radio", { name: /Balanced/ }).click();

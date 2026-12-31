@@ -65,11 +65,11 @@ describe("how far allow reaches", () => {
     expect(heldBack(full)).toEqual([]);
     expect(same(applyShortcut(full, "trusted-writes"), base)).toBe(true);
     // A service's other shortcut says so itself, or it would follow the workspace's.
-    expect(reachOf(applyShortcut(full, "trusted-writes", "mail"), "mail")).toEqual({ marked: "own_choice", unknown: "deny", tool_definitions: "pinned" });
+    expect(reachOf(applyShortcut(full, "trusted-writes", "mail"), "mail")).toEqual({ marked: "own_choice", unknown: "deny", tool_definitions: "pinned", sensitive: "hold" });
   });
   it("names what settings from before hold back, and one step opens it", () => {
-    expect(heldBack(old)).toEqual(["marked", "unknown", "tool_definitions"]);
-    expect(heldBack({ ...old, unknown: "allow" })).toEqual(["marked", "tool_definitions"]);
+    expect(heldBack(old)).toEqual(["marked", "unknown", "tool_definitions", "sensitive"]);
+    expect(heldBack({ ...old, unknown: "allow" })).toEqual(["marked", "tool_definitions", "sensitive"]);
     expect(heldBack(base)).toEqual([]);
     expect(heldBack(setReach(old, fullReach))).toEqual([]);
     expect(same(setReach(setReach(old, { marked: "follow" }), { marked: "own_choice" }), old)).toBe(true);
@@ -79,7 +79,7 @@ describe("how far allow reaches", () => {
     const left: Settings = { ...base, ...fullReach };
     const name = (s: Settings, label?: string) => shortcutOf(fourOf(s, label), s.confirm_by, sendAsYouOf(s, label), reachOf(s, label));
     expect(name(left)).toBe("custom");
-    expect(beyond(left)).toEqual({ shortcut: "trusted-writes", fields: ["marked", "unknown", "tool_definitions"] });
+    expect(beyond(left)).toEqual({ shortcut: "trusted-writes", fields: ["marked", "unknown", "tool_definitions", "sensitive"] });
     expect(beyond({ ...base, unknown: "reads" })).toEqual({ shortcut: "trusted-writes", fields: ["unknown"] });
     expect(name(old)).toBe("full-access");
     for (const s of [base, old, applyShortcut(base, "full-access"), setCategory(left, "write", "deny")]) expect(beyond(s)).toBeUndefined();
@@ -153,6 +153,7 @@ describe("what changes", () => {
       { label: "Far-reaching actions", value: "Need your choice → Follow their category" },
       { label: "Requests kelso doesn't recognise", value: "Refused → Follow the categories" },
       { label: "A service's own tools", value: "Only the version you reviewed → Any version, reviewed or not" },
+      { label: "Sign-in codes, links and keys", value: "Held back → Reach the agent, marked" },
       { label: "Full access", value: t.fullAccess },
       { label: "Still stopped", value: t.fullAccessStill },
       { label: "After the change", value: "Agents can do anything." },

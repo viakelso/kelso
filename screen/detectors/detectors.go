@@ -32,7 +32,7 @@ type Span struct {
 
 // Builtin lists the kinds with a built-in detector.
 var Builtin = []string{screen.KindSecret, screen.KindOTP, screen.KindAuthLink, screen.KindEmail, screen.KindPhone,
-	screen.KindCard, screen.KindIBAN, screen.KindIP, screen.KindURLToken}
+	screen.KindCard, screen.KindIBAN, screen.KindIP, screen.KindURLToken, screen.KindKelsoToken}
 
 // Supported reports whether kind has a built-in detector in this version. Person, address, org and national ids
 // need NER or per-country plugins (later).
@@ -79,13 +79,13 @@ func (c Custom) Find(text string) []Span {
 // Detect runs the built-in detectors for kinds on text and returns their spans sorted by start. Unknown kinds are
 // ignored (see Supported).
 func Detect(text string, kinds []string) []Span {
-	out, _ := DetectContext(context.Background(), text, kinds)
+	out, _ := DetectContext(context.Background(), text, kinds, "")
 	return out
 }
 
-// DetectContext is Detect that checks ctx before each detector and returns ctx's error, with no spans, once it
+// DetectContext is Detect for text at a gateway with this issuer (KelsoTokens; "" where it isn't known) that checks ctx before each detector and returns ctx's error, with no spans, once it
 // is done: a caller must then treat the text as unscreened.
-func DetectContext(ctx context.Context, text string, kinds []string) ([]Span, error) {
+func DetectContext(ctx context.Context, text string, kinds []string, issuer string) ([]Span, error) {
 	var out []Span
 	for _, k := range kinds {
 		if err := ctx.Err(); err != nil {
@@ -110,6 +110,8 @@ func DetectContext(ctx context.Context, text string, kinds []string) ([]Span, er
 			out = append(out, IPs(text)...)
 		case screen.KindURLToken:
 			out = append(out, URLTokens(text)...)
+		case screen.KindKelsoToken:
+			out = append(out, KelsoTokens(text, issuer)...)
 		}
 	}
 	slices.SortStableFunc(out, func(a, b Span) int {

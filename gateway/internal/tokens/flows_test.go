@@ -20,6 +20,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 	"viakelso.com/kelso/pkg/keywrap"
+	"viakelso.com/kelso/screen/detectors"
 )
 
 const loopback = "http://127.0.0.1:53682/callback"
@@ -500,6 +501,19 @@ func TestMetadata(t *testing.T) {
 	}
 	if _, err := tokens.New(tokens.Config{Issuer: "http://kelso.example"}, tokens.Deps{Store: e.st, Keys: e.keys}); err == nil {
 		t.Fatal("http issuer accepted")
+	}
+}
+
+// The filter finds a token as this service signs it, with and without knowing the issuer: it knows only the compact form, so
+// one that the signing library wrote differently would reach an agent (10 Sensitive text).
+func TestSignedTokenIsFoundByTheFilter(t *testing.T) {
+	e := setup(t)
+	dev, _, _ := e.device("ops:read")
+	text := "Bearer " + dev.AccessToken + ", and more"
+	for _, iss := range []string{issuer, ""} {
+		if got := detectors.KelsoTokens(text, iss); len(got) != 1 || text[got[0].Start:got[0].End] != dev.AccessToken {
+			t.Errorf("issuer %q: %d finds, want the whole token", iss, len(got))
+		}
 	}
 }
 

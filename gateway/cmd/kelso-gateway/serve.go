@@ -576,6 +576,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	pstore.UseFieldMaps(contentcfg.FieldMaps(reg))
 	covers := contentcfg.Covers(reg)
 	pstore.UseCovers(covers)
+	pstore.UseConnectorLocks(contentcfg.Locks(reg))
 	engine := policy.NewEngine(pstore, policy.WithTargetCanon(targets), policy.WithCovers(covers))
 	hcfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Pools: brokerpools.New(g.idn), Data: km, Grant: km,
 		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log, Audit: alog,
@@ -707,7 +708,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	g.cursors, g.values, g.tags = cursorKeys{km, cursorKeyLabel}, cursorKeys{km, valueKeyLabel}, contentTagKeys{km}
-	if g.files, err = files.Wire(files.WireConfig{Tx: st.WithWorkspace, Workspace: cfg.Workspace, Instance: files.InstanceName(), Release: version, Keys: km, Wrapper: kr, Hub: hub, Namer: alog, Sniffer: files.Sniffer{}, Clock: clock, Rules: engine, Sessions: an,
+	if g.files, err = files.Wire(files.WireConfig{Tx: st.WithWorkspace, Workspace: cfg.Workspace, Instance: files.InstanceName(), Release: version, Keys: km, Wrapper: kr, Hub: hub, Namer: alog, Sniffer: files.Sniffer{}, Clock: clock, Rules: engine, Issuer: cfg.Origin, Sessions: an,
 		// file.staged and file.stage_deleted (25 Audit); the name only as its length and keyed hash.
 		OnStaged: func(ctx context.Context, p core.Principal, f core.StageFacts) {
 			e := audit.StagedEntry(ctx, alog, p, f, clock.Now())
@@ -774,7 +775,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	// The withheld store and content release (kelso.content.release@1).
 	if g.content, err = content.New(content.Config{Tx: st.WithWorkspace, Keys: km, Audit: alog, Approvals: apr,
 		Policy: tg.Policy(engine), Connections: conns, Taints: g.taint, Raise: g.taint, Filter: filter.New(), Clock: clock,
-		Log: log, Filters: contentcfg.New(contentcfg.Config{Policies: pstore, Connections: conns}),
+		Log: log, Filters: contentcfg.New(contentcfg.Config{Policies: pstore, Connections: conns, Issuer: cfg.Origin}),
 		MaxResponse: g.hub.MaxResponse()}); err != nil { // the largest kept value follows the response size
 		return err
 	}
@@ -798,7 +799,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		FieldMaps: cat, Audit: alog, Tx: st.WithWorkspace, Clock: clock, Results: results,
 		Stands:         callers.stands,
 		Outbound:       pipeline.SecretCheck{}, // kelso's own tokens never leave
-		FilterConfig:   contentcfg.New(contentcfg.Config{Policies: pstore, Connections: conns}),
+		FilterConfig:   contentcfg.New(contentcfg.Config{Policies: pstore, Connections: conns, Issuer: cfg.Origin}),
 		Writes:         marks,
 		Keeps:          keeper.Store{Tx: st.WithWorkspace},       // kept items (pseudo-drafts)
 		RawConnections: cat, RawClassifier: rt, Patterns: engine, // Raw requests

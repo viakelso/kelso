@@ -19,7 +19,7 @@ test("the active version, the versions and a diff; activating a widening one tak
   await expect(gh).toContainText(`principal.app: [${board}]`);
   await expect(page.getByTestId("policy-check")).toContainText("Valid.");
   // The mailbox lock line is on the page, in plain words.
-  await expect(page.getByTestId("policy-lock-inbox")).toContainText("sign-in links, sign-in mail and one-time codes never reach agents (mailbox: every mailbox)");
+  await expect(page.getByTestId("policy-lock-inbox")).toContainText("sign-in links, sign-in mail and one-time codes that kelso recognises are held back (mailbox: every mailbox)");
   await axe(page, "policy");
   await go(page, "/connections/con_gmailgmailgmailgmailgmail");
   await expect(page.getByTestId("connection-locks")).toContainText("sign-in mail");

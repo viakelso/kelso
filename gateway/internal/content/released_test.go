@@ -215,6 +215,71 @@ func TestPreviewUsesTheApproversProfile(t *testing.T) {
 	}
 }
 
+// Where sensitive text is let through, the agent gets a released body with its code, and whoever approves is told that
+// something is hidden from them instead of seeing it. Where it is held back nobody gets it and nothing is said.
+func TestPreviewNamesWhatItHides(t *testing.T) {
+	const code = "739204"
+	for _, sensitive := range []string{"", screen.SensitiveMark} {
+		w := newWorld(t)
+		w.sensitive = sensitive
+		w.rules = []screen.DataRule{{Name: "bodies", Match: screen.Match{Path: "body"}, Action: screen.ActionWithhold}}
+		id := w.screened(w.agent, issueGet, screen.FieldMap{FreeText: []string{"body"}}, map[string]any{"body": "Deploy blocked. Your verification code is " + code})[0]
+		a, err := w.svc.Request(w.ctx, w.agent, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := w.apr.View(w.ctx, w.owner, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, let := v.Approval.Preview, sensitive != ""
+		if strings.Contains(p.Text, code) || !strings.Contains(p.Text, "Deploy blocked") ||
+			strings.Contains(strings.Join(p.RiskNotes, " "), "hidden from you") != let {
+			t.Errorf("sensitive %q: preview %+v", sensitive, p)
+		}
+		w.approve(a.ID)
+		resp, err := w.p.ExecuteApproved(w.ctx, w.wsp, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(resp.Internal.Result), code); got != let {
+			t.Errorf("sensitive %q: released %s", sensitive, resp.Internal.Result)
+		}
+	}
+}
+
+// The filter never stores a value with a token of kelso's own. One stored while the token was taken for another issuer's
+// shows it neither in the preview nor when it is released, under either value of the setting.
+func TestReleaseNeverHoldsAKelsoToken(t *testing.T) {
+	const gw = "https://gw.example"
+	own := canary.JWT("own", "at+jwt", gw)
+	for _, sensitive := range []string{"", screen.SensitiveMark} {
+		w := newWorld(t)
+		w.sensitive, w.issuer = sensitive, "https://idp.example"
+		w.rules = []screen.DataRule{{Name: "bodies", Match: screen.Match{Path: "body"}, Action: screen.ActionWithhold}}
+		id := w.screened(w.agent, issueGet, screen.FieldMap{FreeText: []string{"body"}}, map[string]any{"body": "Deploy blocked. Token " + own})[0]
+		w.issuer = gw
+		a, err := w.svc.Request(w.ctx, w.agent, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := w.apr.View(w.ctx, w.owner, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.approve(a.ID)
+		resp, err := w.p.ExecuteApproved(w.ctx, w.wsp, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for what, text := range map[string]string{"preview": v.Approval.Preview.Text, "released value": string(resp.Internal.Result)} {
+			if strings.Contains(text, own) || !strings.Contains(text, "Deploy blocked") {
+				t.Errorf("sensitive %q: the %s is %s", sensitive, what, text)
+			}
+		}
+	}
+}
+
 // askAll is a policy whose rules already ask for every release, letting reviewer agents and the requester decide.
 type askAll struct{ core.PolicyEngine }
 

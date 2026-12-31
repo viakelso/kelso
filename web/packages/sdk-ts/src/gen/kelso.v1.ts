@@ -3198,7 +3198,8 @@ export interface paths {
          *     complete. Text-like files are screened first and sent transformed with Kelso-Transformed true. Taint is
          *     committed before the first byte. An app that hands the file to an agent names the handle in kelso_taint_from,
          *     within 7 days, also when the content was withheld. Kelso-Untrusted says why the content is untrusted beyond the session's
-         *     taint: injection (the injection screen hit the text) or unscreened (binary content sent as it is); a client
+         *     taint: injection (the injection screen hit the text), unscreened (binary content sent as it is) or sensitive (either,
+         *     with a sign-in code, link or key that kelso recognised and the connection lets through); a client
          *     that writes the file says so to its user, since the bytes carry no delimiters.
          */
         get: operations["fetchFile"];
@@ -5981,7 +5982,7 @@ export interface components {
          */
         Permission: "allow" | "ask" | "deny";
         /**
-         * @description A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
+         * @description A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown, tool_definitions and sensitive where they are left out: follow, allow, any and mark for full-access, the defaults for the others.
          * @enum {string}
          */
         Shortcut: "read-only" | "approve-writes" | "trusted-writes" | "reviewer-assisted" | "full-access";
@@ -6023,6 +6024,8 @@ export interface components {
             marked?: components["schemas"]["MarkedActions"];
             /** @description The connection's own setting for tool definitions; left out, the workspace's. */
             tool_definitions?: components["schemas"]["ToolDefinitions"];
+            /** @description The connection's own setting for sensitive text; left out, the workspace's. */
+            sensitive?: components["schemas"]["SensitiveText"];
             /** @description The owner's patterns (design 31 Ops, patterns, defaults), tried in order after the manifest's: a request one matches is an action with its class, reached by the categories and the per-action overrides. A read class is accepted only where the broker counts the request as a read too (GET and HEAD, GraphQL queries) until API definitions exist at the broker. Adding or changing one is a loosening. */
             patterns?: components["schemas"]["RequestPattern"][];
             /** @description The connection's vendor MCP tools the owner pinned (design 31 Custom MCP servers): tool name to the definition hash the owner reviewed (MCPTool.definition_hash). Only a pinned tool on its pinned definition is known; a pinned tool whose definition changed is refused until it is pinned again. Pinning a tool, or pinning it again, is a loosening. Under tool_definitions any the pins decide nothing. */
@@ -6045,6 +6048,11 @@ export interface components {
          * @enum {string}
          */
         ToolDefinitions: "pinned" | "any";
+        /**
+         * @description Sign-in codes, sign-in links, sign-in mail and secrets that kelso recognises in what a service returns (design 10 Sensitive text): hold (the default) takes them out; mark lets them reach the agent and names each in the screening, and logs and approval previews still leave them out. kelso marks what it recognises; it can miss some. Its own tokens and stored credentials are taken out under either. Setting mark is a loosening.
+         * @enum {string}
+         */
+        SensitiveText: "hold" | "mark";
         RequestPattern: {
             id: string;
             label?: string;
@@ -6086,6 +6094,7 @@ export interface components {
             marked: components["schemas"]["MarkedActions"];
             unknown: components["schemas"]["UnknownRequests"];
             tool_definitions: components["schemas"]["ToolDefinitions"];
+            sensitive: components["schemas"]["SensitiveText"];
             confirm_by?: components["schemas"]["ConfirmBy"];
         };
         /** @description How far an allowed category reaches (design 30 How far allow reaches). */
@@ -6093,6 +6102,7 @@ export interface components {
             marked: components["schemas"]["MarkedActions"];
             unknown: components["schemas"]["UnknownRequests"];
             tool_definitions: components["schemas"]["ToolDefinitions"];
+            sensitive: components["schemas"]["SensitiveText"];
         };
         /** @description The policy's permissions section (design 30 Policy shape). The workspace sets all four categories, or a shortcut sets those it leaves out; the stored form has no shortcut keys. */
         PermissionSettings: {
@@ -6116,6 +6126,8 @@ export interface components {
             marked?: components["schemas"]["MarkedActions"];
             /** @description Tool definitions, for every connection without its own setting (pinned when left out). */
             tool_definitions?: components["schemas"]["ToolDefinitions"];
+            /** @description Sensitive text, for every connection without its own setting (hold when left out). */
+            sensitive?: components["schemas"]["SensitiveText"];
             /** @description Per connection label. */
             services?: {
                 [key: string]: components["schemas"]["ServicePermissionSettings"];
@@ -6141,6 +6153,7 @@ export interface components {
             marked: components["schemas"]["MarkedActions"];
             unknown: components["schemas"]["UnknownRequests"];
             tool_definitions: components["schemas"]["ToolDefinitions"];
+            sensitive: components["schemas"]["SensitiveText"];
             services: components["schemas"]["PermissionService"][];
             /** @description The policy's own rules; they combine with the settings, the most restrictive outcome winning. */
             rules: components["schemas"]["PermissionRule"][];
@@ -6171,6 +6184,10 @@ export interface components {
             unknown: components["schemas"]["UnknownRequests"];
             /** @description The connection's setting for tool definitions, its own value or the workspace's. */
             tool_definitions: components["schemas"]["ToolDefinitions"];
+            /** @description The connection's setting for sensitive text, its own value or the workspace's. */
+            sensitive: components["schemas"]["SensitiveText"];
+            /** @description Sensitive is mark, and a lock or a data rule of the policy still holds some of that text back here. */
+            sensitive_held_by_rule: boolean;
             /** @description The resolved permission per category. */
             permissions: {
                 [key: string]: components["schemas"]["Permission"];
@@ -7531,11 +7548,14 @@ export interface components {
             users: string[];
         };
         PersonalPolicy: {
-            /** @description Here it sets the four permissions alone. Marked, unknown and tool_definitions say how far they reach; they go with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is follow, allow and any. */
+            /** @description Here it sets the four permissions alone. Marked, unknown, tool_definitions and sensitive say how far they reach; they go with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is follow, allow, any and mark. */
             shortcut?: components["schemas"]["Shortcut"];
             marked?: components["schemas"]["MarkedActions"];
             unknown?: components["schemas"]["UnknownRequests"];
             tool_definitions?: components["schemas"]["ToolDefinitions"];
+            sensitive?: components["schemas"]["SensitiveText"];
+            /** @description Sensitive text is let through, and a lock or a data rule of the workspace's policy still holds some of it back. */
+            readonly sensitive_held_by_rule?: boolean;
             /** @description The owner's entries, in the permission settings' shape, for this connection only. */
             rules?: components["schemas"]["JSONObject"][];
             readonly etag?: string;
@@ -12588,7 +12608,7 @@ export interface operations {
                     "Cache-Control"?: "no-store";
                     "Kelso-Transformed"?: boolean;
                     /** @description Why the content is untrusted beyond the session's taint; absent when nothing more is known. */
-                    "Kelso-Untrusted"?: "injection" | "unscreened";
+                    "Kelso-Untrusted"?: "injection" | "unscreened" | "sensitive";
                     /** @description The exact size in bytes */
                     "Kelso-File-Size"?: number;
                     Trailer?: "Repr-Digest";

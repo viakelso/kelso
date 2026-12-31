@@ -2346,7 +2346,8 @@ type ClientInterface interface {
 	// complete. Text-like files are screened first and sent transformed with Kelso-Transformed true. Taint is
 	// committed before the first byte. An app that hands the file to an agent names the handle in kelso_taint_from,
 	// within 7 days, also when the content was withheld. Kelso-Untrusted says why the content is untrusted beyond the session's
-	// taint: injection (the injection screen hit the text) or unscreened (binary content sent as it is); a client
+	// taint: injection (the injection screen hit the text), unscreened (binary content sent as it is) or sensitive (either,
+	// with a sign-in code, link or key that kelso recognised and the connection lets through); a client
 	// that writes the file says so to its user, since the bytes carry no delimiters.
 	//
 	// Corresponds with GET /v1/files/{handle} (the `FetchFile` operationId).
@@ -7557,7 +7558,8 @@ func (c *Client) ListCLIDownloads(ctx context.Context, reqEditors ...RequestEdit
 // complete. Text-like files are screened first and sent transformed with Kelso-Transformed true. Taint is
 // committed before the first byte. An app that hands the file to an agent names the handle in kelso_taint_from,
 // within 7 days, also when the content was withheld. Kelso-Untrusted says why the content is untrusted beyond the session's
-// taint: injection (the injection screen hit the text) or unscreened (binary content sent as it is); a client
+// taint: injection (the injection screen hit the text), unscreened (binary content sent as it is) or sensitive (either,
+// with a sign-in code, link or key that kelso recognised and the connection lets through); a client
 // that writes the file says so to its user, since the bytes carry no delimiters.
 //
 // Corresponds with GET /v1/files/{handle} (the `FetchFile` operationId).
@@ -21806,7 +21808,8 @@ type ClientWithResponsesInterface interface {
 	// complete. Text-like files are screened first and sent transformed with Kelso-Transformed true. Taint is
 	// committed before the first byte. An app that hands the file to an agent names the handle in kelso_taint_from,
 	// within 7 days, also when the content was withheld. Kelso-Untrusted says why the content is untrusted beyond the session's
-	// taint: injection (the injection screen hit the text) or unscreened (binary content sent as it is); a client
+	// taint: injection (the injection screen hit the text), unscreened (binary content sent as it is) or sensitive (either,
+	// with a sign-in code, link or key that kelso recognised and the connection lets through); a client
 	// that writes the file says so to its user, since the bytes carry no delimiters.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -36657,7 +36660,8 @@ func (c *ClientWithResponses) ListCLIDownloadsWithResponse(ctx context.Context, 
 // complete. Text-like files are screened first and sent transformed with Kelso-Transformed true. Taint is
 // committed before the first byte. An app that hands the file to an agent names the handle in kelso_taint_from,
 // within 7 days, also when the content was withheld. Kelso-Untrusted says why the content is untrusted beyond the session's
-// taint: injection (the injection screen hit the text) or unscreened (binary content sent as it is); a client
+// taint: injection (the injection screen hit the text), unscreened (binary content sent as it is) or sensitive (either,
+// with a sign-in code, link or key that kelso recognised and the connection lets through); a client
 // that writes the file says so to its user, since the bytes carry no delimiters.
 //
 // Returns a wrapper object for the known response body format(s).

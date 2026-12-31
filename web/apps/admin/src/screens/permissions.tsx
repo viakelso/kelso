@@ -173,6 +173,7 @@ export function Permissions() {
   const four = fourOf(draft);
   const current = shortcutOf(four, draft.confirm_by, sendAsYouOf(draft), reachOf(draft));
   const ownServices = (after.data ?? before.data)?.services.filter((s) => s.own).length ?? view.services.filter((s) => s.own).length;
+  const byRule = view.services.filter((s) => s.sensitive_held_by_rule).map((s) => s.connection);
   const steeringDiffers = view.services.some((s) => steeringOf(draft, s.connection) !== steeringOf(draft));
   const focus = loc.query.get("connection") ?? undefined;
 
@@ -207,6 +208,11 @@ export function Permissions() {
           </Alert>
         ) : null}
         <HeldBack t={t} draft={draft} edit={edit} disabled={!canEdit} />
+        {byRule.length ? (
+          <p className="text-sm text-muted-foreground" data-testid="held-by-rule">
+            {t.sensitiveByRule(byRule.join(", "))}
+          </p>
+        ) : null}
       </section>
 
       <Card>
@@ -680,7 +686,7 @@ function HeldBack({ t, draft, label, edit, disabled }: Edit) {
   );
 }
 
-/** ReachSettings are the three settings for how far an allowed category reaches, for the workspace or one service. */
+/** ReachSettings are the four settings for how far an allowed category reaches, for the workspace or one service. */
 function ReachSettings({ t, draft, label, edit, disabled }: Edit) {
   const id = useId();
   const ws = reachOf(draft);
@@ -693,7 +699,7 @@ function ReachSettings({ t, draft, label, edit, disabled }: Edit) {
         </h3>
         {label ? null : <p className="text-sm text-muted-foreground">{t.reachHint}</p>}
       </div>
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2">
         {reachFields.map((f) => (
           <Field key={f} label={t.reach[f].name} htmlFor={`${id}-${f}`} hint={label ? undefined : t.reach[f].hint}>
             <Select id={`${id}-${f}`} value={label ? (own?.[f] ?? "") : ws[f]} onChange={(e) => edit((s) => setReach(s, { [f]: e.target.value || undefined }, label))} disabled={disabled}>

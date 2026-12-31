@@ -190,7 +190,7 @@ What agents may do                                              Shortcuts: [Read
   them; *Full access* shows its warning there ([30](30-agent-permissions.md#shortcuts)). From a CLI with a
   software key the same dialog is the browser hand-off page.
 - **Still held back.** Where all four are allowed and [how far that reaches](30-agent-permissions.md#how-far-allow-reaches)
-  is set stricter, one line under the shortcuts names what stays shut, with one button that opens it. The three settings
+  is set stricter, one line under the shortcuts names what stays shut, with one button that opens it. The four settings
   themselves are in Advanced, for all services and in each one's block.
 - **Protection against steering** ([30](30-agent-permissions.md#protection-against-steering)) is a three-way
   control under the rows with its honest description always visible, not in a tooltip. *Per service* moves the

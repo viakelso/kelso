@@ -97,7 +97,7 @@ document: a design change that touches a boundary updates this file in the same 
 | Threat | Example | Mitigation |
 |---|---|---|
 | T | injected instructions in an issue comment steer the agent | taint by provenance → approval for outward writes; screening adds friction; random-keyed delimiters ([10](10-content-pipeline.md)) |
-| I | one-time codes, secrets, personal data reach the agent's context and its model provider | filters: OTP item classification, secret detectors, PII paths and detectors, pseudonyms ([10](10-content-pipeline.md#filters)) |
+| I | one-time codes, secrets, personal data reach the agent's context and its model provider | filters: OTP item classification, secret detectors, PII paths and detectors, pseudonyms ([10](10-content-pipeline.md#filters)). They find what they recognise and can miss some; a person may let codes and secrets through, marked (`sensitive: mark`, [below](#malicious-connector-or-mcp-server)) |
 | T | forged markers (`[PERSON_3]`, `[kelso:…]`) planted in source text | marker look-alikes escaped before markers are inserted; detokeniser accepts only labels issued to this work session |
 | I | text made to look like a MIME message or HTTP response, so that what follows the headers is not read | detectors read such text both decoded and as it is; a part they can't read counts as unscreened, or is withheld under a `never_pass` lock ([10](10-content-pipeline.md#normalisation)) |
 | T | hidden text (zero-width, tag characters, BiDi, HTML comments) | normalisation flags hidden text as a deterministic rule hit |
@@ -122,7 +122,7 @@ document: a design change that touches a boundary updates this file in the same 
   requests (spam).
 - **Cannot:** exceed its token's constraints (intersection of the act chain); approve its own requests; see
   credentials; write outward after reading untrusted content without approval (taint); read OTPs or secrets that
-  filters remove; widen anything by editing policy (needs an admin with passkey step-up).
+  filters recognise, unless a person lets them through (`sensitive: mark`); widen anything by editing policy (needs an admin with passkey step-up).
 - **Detection:** per-session anomaly signals (approval-request rate, denied-call rate) can be derived from the audit
   log.
 - **Residual:** data the agent may read and send to its own model provider; abuse of allowed-without-approval
@@ -340,6 +340,13 @@ and no command opens a pool's store yet.
   description tells the agent, is not stopped. What holds: the class comes from the pattern for the tool's name, never
   from the server; the broker's ceiling, its check of the class and its fence; the screening of descriptions and answers;
   and the log, which has the hash of the definition that ran. That is a record, not a check.
+- **Codes and keys let through.** Under `sensitive: mark` ([10](10-content-pipeline.md#sensitive-text)), which *Full access*
+  sets, sign-in codes, sign-in links and keys that a service returns reach the agent and its model provider. Whoever steers
+  such an agent can use them, for example to sign in to another account of the person. What holds: the connection's own
+  credential and kelso's own tokens never pass where kelso recognises them (it can't look into archives, unknown encodings
+  or parts beyond the limit); every other find is marked in the answer and in the log, which keeps the mark and not
+  the text; turning it on needs a passkey that names it, is never done in setup mode, and doesn't happen by itself to a connection
+  that exists.
 - **Changes nobody described.** Under `unknown: allow` a raw request or tool call that kelso can't classify runs without a
   person where every write category is allowed, and its login may change things (`ops:write`). Where a single action or a rule on actions is stricter it asks, since it may be
   that action; a rule that allows `op.known: false` lifts that. An unknown read may be one that is refused by name. The broker's ceiling, the fence, the protection against steering where it

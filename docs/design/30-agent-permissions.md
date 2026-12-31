@@ -119,11 +119,11 @@ it off ([below](#protection-against-steering)), and rules written in the policy 
 
 ### How far allow reaches
 
-Three settings beside the four categories say how far their `allow` goes, for the workspace and for one connection. The
+Four settings beside the four categories say how far their `allow` goes, for the workspace and for one connection. The
 default of each is the strict one. The connection's ceiling, a token's limits and the protection against steering hold as
 before.
 
-**What is guaranteed.** None of the three allows what a category asks for or refuses, nor an action kelso recognises that its
+**What is guaranteed.** None of the four allows what a category asks for or refuses, nor an action kelso recognises that its
 own setting or a rule asks for or refuses. **What kelso can't tell apart:** an action sent as a raw request or in GraphQL
 that no route and no pattern describes. So with `unknown: allow` every change kelso doesn't recognise asks on a connection
 where a single action or a rule on actions is stricter, unless a rule allows `op.known: false`
@@ -137,11 +137,12 @@ action, and unknown changes ask. An unknown read follows *Read*, also where a si
 |---|---|---|
 | `marked` | `own_choice`: an [explicit op](09-connectors.md#operation-definition) needs its own setting or a rule. `follow`: it follows its categories like the others | `own_choice` |
 | `unknown` | what happens to [requests kelso doesn't recognise](31-rules-and-reach.md#unknown-requests): `deny`, `reads`, `reads_ask`, or `allow`, where they follow the categories | `deny` |
+| `sensitive` | sign-in codes, sign-in links, sign-in mail and keys that kelso recognises in what a service returns. `hold`: taken out. `mark`: they reach the agent, marked ([10](10-content-pipeline.md#sensitive-text)); whoever tricks this agent can use such a code | `hold` |
 | `tool_definitions` | `pinned`: a service's own tool is known only on the definition the owner pinned. `any`: its pattern makes it known on [whatever definition the server has now](31-rules-and-reach.md#custom-mcp-servers) | `pinned` |
 
-A [shortcut](#shortcuts) writes all three out: `full-access` the loosest values, every other the defaults. For the workspace
+A [shortcut](#shortcuts) writes all four out: `full-access` the loosest values, every other the defaults. For the workspace
 a default is stored as absent, so it is the same version as one that doesn't name it; a connection keeps its own. Setup mode
-can't set `unknown: allow` or `tool_definitions: any`, so it can't apply `full-access` either.
+can't set `unknown: allow`, `tool_definitions: any` or `sensitive: mark`, so it can't apply `full-access` either.
 
 ### Advanced settings
 
@@ -260,9 +261,9 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
   the forms start at *As the workspace*, as in the CLI and the API. The settings page and the connection forms name
   the same shortcut values and mean the same four permissions; tests pin both
   (`policy.TestDefaultShortcutIsBalanced`, the admin's `lib/presets.test.ts`).
-- `full-access` also writes out [how far `allow` reaches](#how-far-allow-reaches): `marked: follow`, `unknown: allow` and
-  `tool_definitions: any`. What it does stands in the settings, never in the name alone: settings that allow all four
-  without these three, such as those made before them, show as *Full access* and stay as they are. The page then says what
+- `full-access` also writes out [how far `allow` reaches](#how-far-allow-reaches): `marked: follow`, `unknown: allow`,
+  `tool_definitions: any` and `sensitive: mark`. What it does stands in the settings, never in the name alone: settings that allow all four
+  without these four, such as those made before them, show as *Full access* and stay as they are. The page then says what
   is still held back, with one button that adds it, which is a loosening like any other. It leaves the protection against
   steering as it is. The one exception is opening a
   [browser profile](38-browser-sessions.md#settings): it doesn't ask where all four and "Send as you" are allowed.
@@ -270,7 +271,7 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
   isn't there. The page names the shortcut and what goes beyond it ("Reaches further than Balanced: requests kelso doesn't
   recognise.").
 - The owner's entry of a [personal connection](14-team-mode.md) keeps the shortcut's word, for the four permissions alone.
-  The three settings stand beside it in the entry; one that names only `full-access` lets through what it did before. An
+  The four settings stand beside it in the entry; one that names only `full-access` lets through what it did before. An
   admin's own setting for that connection caps them as it caps the four.
 - A shortcut may be applied to the workspace or to one service. Applying a looser one is a loosening (a touch whose
   dialog lists what changes, category by category).
@@ -466,7 +467,7 @@ Neither a change set nor setup mode covers:
   any other (the owner grants those on the Devices screen, never in a set the agent wrote): a token minted for
   "another agent" would reach the agent that asked for it, and could outlive the mode;
 - passkeys, approvers and the confirmation method; owner transfer, members and roles; app registration;
-- in setup mode only, trust changes, `unknown: allow`, `tool_definitions: any` and turning the protection against steering
+- in setup mode only, trust changes, `unknown: allow`, `tool_definitions: any`, `sensitive: mark` and turning the protection against steering
   off: they stay in change sets, where the owner sees each one;
 - **any approval decision**, the agent's own requests and other members' alike: setup mode doesn't include this right, and
   the approval inbox refuses a setup-mode token;
@@ -547,6 +548,7 @@ permissions:
   marked: own_choice     # own_choice | follow: actions a connector marks (explicit ops)
   unknown: deny          # deny | reads | reads_ask | allow: requests kelso doesn't recognise
   tool_definitions: pinned  # pinned | any: the definitions a service's own tools run on
+  sensitive: hold        # hold | mark: sign-in codes, links and keys that kelso recognises
   high_risk_touch: each  # each | group: whether risky requests may be approved in a group
   confirm_by:            # who may decide under ask; default person
     write: [person, reviewer]
@@ -575,8 +577,8 @@ permissions:
   code. The floor's one relaxation, `top` tokens calling a floor op as `allow` per connection and op, carries over as
   a per-action override that applies only to `top` callers, so it keeps working under `high_risk: ask`.
 - `approvers.batch` goes away from rules: groups replace it ([Approving in bulk](#approving-in-bulk)).
-- Moving any value toward `allow`, `steering` to `off`, `marked` to `follow` or `tool_definitions` to `any` is a widening: the new version needs a fresh touch and is a
-  kelso change.
+- Moving any value toward `allow`, `steering` to `off`, `marked` to `follow`, `tool_definitions` to `any` or
+  `sensitive` to `mark` is a widening: the new version needs a fresh touch and is a kelso change.
 
 ### No migration
 
