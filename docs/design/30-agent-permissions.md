@@ -361,8 +361,9 @@ proposing grants nothing) sends a list of admin requests as one proposal:
   the set's row in turn, so an apply that ends after the report writes nothing over it and adds no second
   `change_set.applied` entry. The items applied before a stop stay applied, and the set's page offers to
   undo them as setup mode's **Undo all** does. Undoing the set that wrote the workspace's first policy brings the
-  default settings back, as a version of their own; nothing is shown as undone that still holds. `kelso admin
-  change-sets confirm` prints the set, then exits 1 with `change_set_failed`, naming the item it stopped at, its
+  default settings back, as a version of their own; nothing is shown as undone that still holds. An undo writes only
+  over the policy it was checked against, and over what its own renames made of it: a choice somebody makes meanwhile
+  stays, and the undo stops with `change_set_stale`. `kelso admin change-sets confirm` prints the set, then exits 1 with `change_set_failed`, naming the item it stopped at, its
   request and the gateway's reason (its problem code as the error's `detail`). A set whose `base` no longer matches
   (someone changed the policy) is refused (`change_set_stale`) and must be proposed again. A set expires after 24
   hours.

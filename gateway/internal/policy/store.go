@@ -1096,7 +1096,14 @@ func (s *Store) RenameConnection(ctx context.Context, wsp core.WorkspaceID, from
 	if !labelRe.MatchString(from) || !labelRe.MatchString(to) || idLike(to) || from == to {
 		return core.PolicyVersion{}, kelso.New(problem.InvalidInput, "connection label")
 	}
-	return s.insertWith(ctx, wsp, by, true, "policy.connection_renamed", insertOpts{within: within, relabel: true}, func(prev *Document) (*Document, *Policy, string, bool, error) {
+	o := insertOpts{within: within, relabel: true}
+	expected := core.PolicyExpectedFrom(ctx)
+	if expected != nil {
+		if o.ifMatch = expected.ETag; o.ifMatch == "" {
+			o.ifMatch = core.NoPolicyETag
+		}
+	}
+	v, err := s.insertWith(ctx, wsp, by, true, "policy.connection_renamed", o, func(prev *Document) (*Document, *Policy, string, bool, error) {
 		if prev == nil {
 			return nil, nil, "", true, nil
 		}
@@ -1170,6 +1177,10 @@ func (s *Store) RenameConnection(ctx context.Context, wsp core.WorkspaceID, from
 		}
 		return ndoc, p, string(src), false, nil
 	})
+	if err == nil && expected != nil && v.Version > 0 {
+		expected.ETag = v.ETag
+	}
+	return v, err
 }
 
 // idLike reports whether a label has the form of a connection id. Policy matchers (data rules, locks, trust, modes)

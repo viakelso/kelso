@@ -443,7 +443,8 @@ type PolicyStore interface {
 	// refused (conflict) while any rule's condition (when) may read connection.label. within runs in the same
 	// transaction (the connection row's rename), so the connection never runs under a label its policy doesn't
 	// know. Called by the connection rename, which carries its own step-up; the policy is unchanged when nothing
-	// names the old label, and within still runs.
+	// names the old label, and within still runs. A PolicyExpected in ctx binds the rename to that active version (conflict
+	// otherwise) and is moved to the one the rename leaves.
 	RenameConnection(ctx context.Context, wsp WorkspaceID, from, to string, by PrincipalID,
 		within func(q *store.Queries, v PolicyVersion) error) (PolicyVersion, error)
 }
