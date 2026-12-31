@@ -213,7 +213,7 @@ func (c *Record) insert(ctx context.Context, q *store.Queries, key *Key) (int64,
 	row := store.CallStartInsertParams{WorkspaceID: string(p.Workspace), ID: c.id, Executor: c.r.cfg.Lease.ID(),
 		Kind: kind, CallID: string(c.call.ID), ConnectionID: string(c.call.Connection.ID), Connector: c.call.Connection.Connector,
 		BrokerID: string(c.first.broker), ApprovalID: some(string(c.call.Approval)), SessionID: some(string(p.Session)),
-		ClientID: some(p.ClientID), Chain: chain, Op: c.call.Op, Tier: c.call.Tier, Outcome: string(c.call.Decision.Outcome),
+		ClientID: some(p.ClientID), Access: some(string(p.Access)), Chain: chain, Op: c.call.Op, Tier: c.call.Tier, Outcome: string(c.call.Decision.Outcome),
 		Rules: append([]string{}, c.call.Decision.Rules...), FirstGrant: c.first.grant, Now: c.r.cfg.Clock.Now()}
 	if key != nil {
 		row.KeyScope, row.Key, row.KeyHash = &key.Scope, &key.Key, key.Hash[:]
@@ -516,7 +516,7 @@ func (r *Records) entry(wsp core.WorkspaceID, row store.CallStart) core.AuditEnt
 		}
 		f["grants"] = gs
 	}
-	for name, v := range map[string]*string{"session": row.SessionID, "client_id": row.ClientID, "approval": row.ApprovalID} {
+	for name, v := range map[string]*string{"access": row.Access, "session": row.SessionID, "client_id": row.ClientID, "approval": row.ApprovalID} {
 		if v != nil {
 			f[name] = *v
 		}

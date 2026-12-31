@@ -8,6 +8,18 @@ func (h *Host) SetReconcileGate(f func()) {
 	h.mu.Unlock()
 }
 
+// Ended reports whether no stream is left, once those that were ended have cleaned up.
+func (h *Host) Ended() bool {
+	h.mu.Lock()
+	n := len(h.runs)
+	h.mu.Unlock()
+	if n > 0 {
+		return false
+	}
+	h.wg.Wait()
+	return true
+}
+
 // HeldBack counts the long-poll answers the host's streams left unconfirmed for a source not taken up yet.
 func (h *Host) HeldBack() int64 {
 	h.mu.Lock()

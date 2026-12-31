@@ -295,7 +295,7 @@ func TestAuthenticatedRefusalsHaveTheirOwnBudget(t *testing.T) {
 		t.Helper()
 		before := len(w.refusals.Entries())
 		p := w.principal(core.ScopeAuditRead) // no scope this surface serves
-		p.App = app
+		p.App, p.Access = app, "fam_root"
 		h := []string{"Authorization", "Bearer canary-unknown"}
 		if app != "" {
 			h = w.as(p)
@@ -305,7 +305,13 @@ func TestAuthenticatedRefusalsHaveTheirOwnBudget(t *testing.T) {
 				t.Fatalf("%q: %d %s", app, r.code, r.body)
 			}
 		}
-		return len(w.refusals.Entries()) - before
+		got := w.refusals.Entries()[before:]
+		for _, e := range got {
+			if app != "" && e.Fields["access"] != "fam_root" {
+				t.Fatalf("a refusal of %q doesn't name the access: %v", app, e.Fields)
+			}
+		}
+		return len(got)
 	}
 	for _, app := range []string{"app_a", "app_b", "", "app_c"} {
 		if n := entries(app); n != 3 {

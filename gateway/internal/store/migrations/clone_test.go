@@ -76,20 +76,21 @@ func TestCallRecordsAndRemovalInEitherOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const calls = "0018_call_starts.sql"
+	// 0055 adds a column to the records of calls, so it comes after them in both orders.
+	last := map[string]string{"0018_call_starts.sql": "9998_call_starts.sql", "0055_call_start_access.sql": "9999_call_start_access.sql"}
 	later := fstest.MapFS{}
 	for _, name := range names {
 		b, err := fs.ReadFile(migrations.FS, name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if name == calls {
-			name = "9999_call_starts.sql"
+		if n := last[name]; n != "" {
+			name = n
 		}
 		later[name] = &fstest.MapFile{Data: b}
 	}
-	if later["9999_call_starts.sql"] == nil || later["0020_workspace_removal.sql"] == nil {
-		t.Fatal("one of the two migrations is missing")
+	if later["9998_call_starts.sql"] == nil || later["9999_call_start_access.sql"] == nil || later["0020_workspace_removal.sql"] == nil {
+		t.Fatal("one of the migrations is missing")
 	}
 	sameCatalog(t, "in order", testkit.NewMigratedDB(t, migrations.FS), "calls last", testkit.NewMigratedDB(t, later))
 }

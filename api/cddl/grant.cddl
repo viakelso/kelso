@@ -130,7 +130,7 @@ class = {
 }
 
 chain = {
-  root: tstr,                    ; principal on whose authority it acts ("usr_…")
+  root: tstr,                    ; principal on whose authority it acts ("usr_…", "agt_…" or "app_…")
   leaf: tstr,                    ; immediate caller ("agt_…")
   h: bstr .size 32               ; SHA-256 over dCBOR of the list of all chain ids, root first
 }

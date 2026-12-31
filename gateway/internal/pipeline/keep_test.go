@@ -289,7 +289,7 @@ func TestKeptDrafts(t *testing.T) {
 	}
 	es := w.audit.Entries()
 	e := es[len(es)-1]
-	if e.Event != "call.completed" || e.Fields["renewal"] == nil || e.Fields["consumer"] != "kelso" ||
+	if e.Event != "call.completed" || e.Fields["renewal"] == nil || e.Fields["consumer"] != "kelso" || e.Fields["access"] != nil ||
 		e.Fields["chain"].(map[string]any)["leaf"] != "svc_kelsokeeperaaaaaaaaaaaaaa" {
 		t.Fatalf("audit %+v", e)
 	}

@@ -21,7 +21,7 @@ app that reads its own entries is shown a file's digest only where it is of what
 | `refusal` | refused before execution: authn failure (rate-capped), policy deny, broker refusal; `call.read_refused`, a declared read the gateway refused before signing it (a broker's refusal of a declared read is a `call.read` entry, so reconciliation matches its receipt) |
 | `approval` | created, decided (with the evidence and, inside it, the signed statement `st`, [06](06-broker-protocol-and-grants.md#approval-statement)), expired, executed, failed, unknown |
 | `content` | release of withheld items, detokenisation, filter-unavailable events |
-| `admin` | any change: policy versions, connections, members, brokers, apps, tokens minted/revoked, ceilings, step-ups (with the summary the user saw); a ceiling changed at the broker (`kelso-broker ceiling apply`, a clip) is `connection.ceiling_changed` with the ceiling before and after (its `file_hosts` included), recorded when the broker's state report brings it; a record the broker answered with after the outcome of a change was lost is `connection.record_changed` (status `answered`), with both digests and every field that changed; a disabling the broker made later than the gateway, and every one that follows a removal, is `connection.disabled_at_broker`; a broker's word that it has no such connection, because its host deleted it, is `connection.deleted_at_broker`, once for each deletion; a broker's store from before disablings it had confirmed is `broker.store_restored`, with how many connections it is told to disable again; an enabling on the broker's host is `connection.enabled_at_broker`, and a change there that has the connection active but enabled nothing, because the gateway had disabled it and the broker hadn't confirmed that yet, is `connection.kept_disabled`, once per disabling; what became of the drafts kelso kept with a connection that was removed, or whose owner left, is `connection.drafts_ended`, with how many were deleted at the service and the ids, times and codes of those that are left |
+| `admin` | any change: policy versions, connections, members, brokers, apps, tokens minted/revoked, a new agent with whose it is and who made it (`agent.created`: `owner`, `by`), ceilings, step-ups (with the summary the user saw); a ceiling changed at the broker (`kelso-broker ceiling apply`, a clip) is `connection.ceiling_changed` with the ceiling before and after (its `file_hosts` included), recorded when the broker's state report brings it; a record the broker answered with after the outcome of a change was lost is `connection.record_changed` (status `answered`), with both digests and every field that changed; a disabling the broker made later than the gateway, and every one that follows a removal, is `connection.disabled_at_broker`; a broker's word that it has no such connection, because its host deleted it, is `connection.deleted_at_broker`, once for each deletion; a broker's store from before disablings it had confirmed is `broker.store_restored`, with how many connections it is told to disable again; an enabling on the broker's host is `connection.enabled_at_broker`, and a change there that has the connection active but enabled nothing, because the gateway had disabled it and the broker hadn't confirmed that yet, is `connection.kept_disabled`, once per disabling; what became of the drafts kelso kept with a connection that was removed, or whose owner left, is `connection.drafts_ended`, with how many were deleted at the service and the ids, times and codes of those that are left |
 | `auth` | sign-ins, failed assertions (rate-capped), device approvals, token family revocations, `passkey.registered` (with the public key) and removed |
 | `config` | applied config bundles (source, hash, signer) |
 | `system` | `audit.entries_lost`, entries that could not be written ([below](#entries-that-could-not-be-written)); key rotations, checkpoint publications, witness cosignatures received, log key changes |
@@ -39,6 +39,7 @@ one day while the log keeps verifying ([why, and what lies where](#deleting-cont
   "kind": "call", "event": "call.completed",
   "tenant": "wsp_7x…",
   "chain": { "root": "usr_2k9…", "leaf": "agt_5q2…", "hash": "…" },
+  "access": "fam_…",
   "client_id": "https://client.example/metadata.json",
   "consumer": "programs",
   "session": "ws_9q…",
@@ -67,6 +68,11 @@ one day while the log keeps verifying ([why, and what lies where](#deleting-cont
 - **`consumer`** says for whom the call was, as its grants do: `kelso`, `programs` or an app's id
   ([40](40-oauth-app-use.md#the-consumer)). It is absent when the gateway doesn't know. A renewal by kelso itself names
   whose item it renews.
+- **`access`** is the id of the [access](05-identity-and-tokens.md#the-clock) the caller came with: a sign-in, a connected app or
+  an agent's own login. Calls, refusals and approvals name it, so that the log shows what was done with one access, also
+  when the same agent had another before. It is absent without one: for a person in the web admin, a request refused before
+  anybody was recognised, and a renewal by kelso itself. The entries of an approval name the access of the request, whoever
+  decided or ended it; a decision of an app that kelso refused (`approval.client_refused`) names the app's.
 - **Summaries** are rendered from summary-safe fields only, and after masking. A `sensitive` field never reaches an
   entry: it is replaced by `‹redacted:len›` before hashing. The log is never more revealing than the response.
 - **Read calls** log identifiers, the GraphQL operation name and roots, and the **shape** of query text. Query text
@@ -173,8 +179,8 @@ flowchart LR
 
 ### Before a call
 
-Before a request of a call leaves the gateway, a record says so in the database (table `call_starts`): the call, who asks,
-the connection, the op and its decision, the broker, and the ids of the grants that may run. Arguments, their hash, paths,
+Before a request of a call leaves the gateway, a record says so in the database (table `call_starts`): the call, who asks and with
+which access, the connection, the op and its decision, the broker, and the ids of the grants that may run. Arguments, their hash, paths,
 the summary and the `Idempotency-Key` are not in it. The first request inserts it and each further one adds its grant, each
 in a commit of its own before the request leaves. Without a database that can be written, no request of a call leaves: a
 record that isn't written within 5 s is given up, and so is the count of an approval's grant.
@@ -649,7 +655,7 @@ the two lists that exist: what others see of an entry on a [personal connection]
 | Part of the log | Members that stay |
 |---|---|
 | Every entry | version, kind, event, time, workspace, connection id, connector, for whom it ran ([consumer](40-oauth-app-use.md#the-consumer)) |
-| Who | ids of the chain's root and leaf and its hash; session, client id, the ids of an [app](35-client-approvals.md#audit) and of a [broker pool](37-managed-workspaces.md#pool-and-gateway) |
+| Who | ids of the chain's root and leaf and its hash; the [access](#entry-shape), session, client id, the ids of an [app](35-client-approvals.md#audit) and of a [broker pool](37-managed-workspaces.md#pool-and-gateway) |
 | Call, refusal, declared read | call, op, tier, broker, approval id, the ids of grants, the hashes of signed receipts; status, outcome, `http`, `answered`, `last`; the refusal codes, the gateway's and the broker's |
 | Decision | its outcome; for an approval also who decided and with which passkey (`credential_id`) |
 | File step | direction, side, what bound its link, `unfinished` |

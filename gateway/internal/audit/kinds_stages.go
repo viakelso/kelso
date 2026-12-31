@@ -33,6 +33,7 @@ func StagedEntry(ctx context.Context, namer FileNamer, p core.Principal, f core.
 	if f.Unscanned != "" {
 		fields["unscanned"] = f.Unscanned
 	}
+	AddAccess(fields, p.Access)
 	return core.AuditEntry{Workspace: p.Workspace, Kind: core.AuditCall, Event: EventFileStaged, Time: now,
 		Fields: fields}
 }
