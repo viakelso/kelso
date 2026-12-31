@@ -213,9 +213,12 @@ type State struct {
 	run       string        // Run
 	limits    *store.Limits // nil: an ordinary store
 
-	mu       sync.Mutex // serialises changes (but no network call) and guards the fields below
-	pending  map[string]pendingCredential
-	outcomes []*brokerv1.ChangeOutcome
+	mu      sync.Mutex // serialises changes (but no network call) and guards the fields below
+	pending map[string]pendingCredential
+	numbers map[string]entryNumber // the open ones (numbers.go)
+	// numbersGiven counts them all.
+	numbersGiven uint64
+	outcomes     []*brokerv1.ChangeOutcome
 
 	offer *brokerlocal.ApproverSet // Welcome.approvers of the current gateway session, never pinned by itself
 
@@ -258,7 +261,9 @@ func (b *bucket) take(now time.Time) bool {
 type pendingCredential struct {
 	rec     brokerlocal.ConnectionRecord // as it was when the change was held
 	slot    string
-	sealed  []byte // nil: it didn't open, and the grant that names it is answered seal_mismatch
+	sealed  []byte // nil: the grant that names it is answered refused
+	number  []byte // that sealed is bound to
+	refused string
 	expires time.Time
 }
 
@@ -283,6 +288,7 @@ func New(_ context.Context, c Config) (*State, error) {
 	}
 	s := &State{st: c.Store, ms: c.Manifests, workspace: c.Workspace, broker: c.BrokerID, sealing: c.Sealing,
 		prober: c.Prober, now: c.Now, chain: chain, sources: c.Sources, limits: c.Limits, run: rand.Text(), pending: map[string]pendingCredential{},
+		numbers: map[string]entryNumber{},
 		uses:    map[string]store.Credential{},
 		refSeen: map[string]time.Time{}, refBucket: bucket{rate: RefusalLogRate, burst: RefusalLogBurst}}
 	s.mu.Lock()
@@ -401,6 +407,8 @@ func grantRefusal(err error) string {
 		return grant.RefusalSealMismatch
 	case brokerlocal.CodeEntryUsed:
 		return grant.RefusalEntryUsed
+	case brokerlocal.CodeEntryEnded:
+		return grant.RefusalEntryEnded
 	case brokerlocal.CodeAppSecretLocalOnly, brokerlocal.CodeCeilingLocked:
 		return grant.RefusalLocalOnly
 	case grant.RefusalChangeRequired, grant.RefusalStoreUnavailable, grant.RefusalConnectionUnknown,

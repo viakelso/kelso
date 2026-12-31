@@ -519,6 +519,8 @@ func (s *State) holdCredential(p *brokerv1.ChangeProposal) error {
 		return refuse(grant.RefusalLocalOnly, "a broker pool takes no pasted credential over the tunnel")
 	case s.sealing == nil:
 		return refuse(brokerlocal.CodeSealMismatch, "no sealing key")
+	case len(p.GetNumber()) != 0 && len(p.GetNumber()) != hpke.NumberSize:
+		return refuse(brokerlocal.CodeInvalidObject, "number")
 	}
 	rec, ok, err := s.Record(p.GetConnectionId())
 	if err != nil || !ok {
@@ -530,12 +532,15 @@ func (s *State) holdCredential(p *brokerv1.ChangeProposal) error {
 	if err := s.RemoteCredentialAllowed(rec.ID, p.GetSlot()); err != nil { // 27: a full lock, or local mode
 		return err
 	}
-	pt, err := s.unseal(rec, p.GetSlot(), p.GetSealed())
-	if err != nil {
-		if err := s.hold(p.GetChangeId(), pendingCredential{rec: rec, slot: p.GetSlot()}); err != nil {
+	refused := func(code string) error {
+		if err := s.hold(p.GetChangeId(), pendingCredential{rec: rec, slot: p.GetSlot(), refused: code}); err != nil {
 			return err
 		}
-		return refuse(brokerlocal.CodeSealMismatch, "")
+		return refuse(code, "")
+	}
+	pt, err := s.unseal(rec, p.GetSlot(), p.GetNumber(), p.GetSealed())
+	if err != nil {
+		return refused(brokerlocal.CodeSealMismatch)
 	}
 	if p.GetSlot() == brokerlocal.SlotApp {
 		a, err := brokerlocal.DecodeAppCredential(pt)
@@ -548,11 +553,15 @@ func (s *State) holdCredential(p *brokerv1.ChangeProposal) error {
 	clear(pt)
 	// It counts from now, because the gateway can delay the grant past a withdrawal. One that was used before is held all the
 	// same: the grant's answer is what the person sees.
-	_, err = s.st.TakeEntry(rec.ID, p.GetSlot(), p.GetChangeId(), store.NewEntryID(p.GetSealed()))
-	if err != nil && !errors.Is(err, store.ErrEntryUsed) {
+	_, err = s.st.TakeEntry(rec.ID, p.GetSlot(), p.GetChangeId(), store.NewEntryID(p.GetSealed()), s.numbered(rec.ID, p.GetSlot(), p.GetNumber()))
+	switch {
+	case errors.Is(err, store.ErrEntryEnded):
+		return refused(brokerlocal.CodeEntryEnded)
+	case err != nil && !errors.Is(err, store.ErrEntryUsed):
 		return refuse(grant.RefusalStoreUnavailable, "")
 	}
-	return s.hold(p.GetChangeId(), pendingCredential{rec: rec, slot: p.GetSlot(), sealed: slices.Clone(p.GetSealed())})
+	delete(s.numbers, string(p.GetNumber()))
+	return s.hold(p.GetChangeId(), pendingCredential{rec: rec, slot: p.GetSlot(), sealed: slices.Clone(p.GetSealed()), number: slices.Clone(p.GetNumber())})
 }
 
 // hold keeps a credential change for PendingTTL. Callers hold s.mu.

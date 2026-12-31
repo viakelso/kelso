@@ -17,6 +17,18 @@ const (
 // InfoTag is the domain-separation prefix of the info string.
 const InfoTag = "kelso-seal-v1"
 
+// EntryTag is InfoTag for a credential that is sealed with a number of the broker.
+const EntryTag = "kelso-entry-v1"
+
+// NumberSize is the size of such a number.
+const NumberSize = 16
+
+// EntryInfo is Info under EntryTag with the broker's number in the first frame. So whoever relays the blob can't pass it off
+// as sealed later than it was, and one kind never opens as the other.
+func EntryInfo(number []byte, wsp, brk, con, slot string, destination ...string) []byte {
+	return framed(EntryTag, append([]string{string(number), wsp, brk, con, slot}, destination...))
+}
+
 // Info returns the HPKE info for a sealed credential:
 //
 //	info = "kelso-seal-v1" ‖ frame(ten) ‖ frame(brk) ‖ frame(con) ‖ frame(slot) ‖ frame(line) for each destination line
@@ -27,13 +39,16 @@ const InfoTag = "kelso-seal-v1"
 // destination (brokerlocal.ConnectionRecord.Destination), and refuses a mismatch (seal_mismatch). A credential always
 // has a destination; only a blob that goes to no service (a keyring export) has none.
 func Info(wsp, brk, con, slot string, destination ...string) []byte {
-	frames := append([]string{wsp, brk, con, slot}, destination...)
-	n := len(InfoTag)
+	return framed(InfoTag, append([]string{wsp, brk, con, slot}, destination...))
+}
+
+func framed(tag string, frames []string) []byte {
+	n := len(tag)
 	for _, s := range frames {
 		n += 4 + len(s)
 	}
 	b := make([]byte, 0, n)
-	b = append(b, InfoTag...)
+	b = append(b, tag...)
 	for _, s := range frames {
 		b = binary.BigEndian.AppendUint32(b, uint32(len(s))) //nolint:gosec // ids, hosts and paths are short; len fits in uint32
 		b = append(b, s...)

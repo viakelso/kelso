@@ -800,6 +800,14 @@ func (s *session) handle(ctx context.Context, f *brokerv1.GatewayFrame) *time.Du
 		}
 		s.send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_RecordAnswer{RecordAnswer: &brokerv1.RecordAnswer{
 			ConnectionId: id, Object: obj, RecordRevision: revision, NoConnection: none}}})
+	case *brokerv1.GatewayFrame_EntryNumberRequest:
+		q := fr.EntryNumberRequest
+		a := &brokerv1.EntryNumber{RequestId: q.GetRequestId()}
+		var err error
+		if a.Number, err = s.cl.c.State.EntryNumber(q.GetConnectionId(), q.GetSlot()); err != nil {
+			a.Code = state.Code(err)
+		}
+		s.send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_EntryNumber{EntryNumber: a}})
 	case *brokerv1.GatewayFrame_Drain:
 		d := time.Duration(fr.Drain.GetDeadlineMs()) * time.Millisecond
 		if d <= 0 || d > MaxDrain {

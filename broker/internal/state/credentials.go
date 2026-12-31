@@ -567,7 +567,7 @@ func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.C
 			return nil, &grant.Error{Code: grant.RefusalChangeRequired, Reason: "no held change for this grant"}
 		}
 		if pc.sealed == nil { // holdCredential reported it
-			return nil, &grant.Error{Code: grant.RefusalSealMismatch}
+			return nil, credentialRefusal(refuse(pc.refused, ""))
 		}
 		c := Commit{Connection: g.Con, Slot: slot, Kind: store.KindToken, Source: SourceTunnel, ChangeID: a.GetChangeId(),
 			Destination: s.Destination(pc.rec), PastedBy: g.Act.Consumer}
@@ -575,7 +575,7 @@ func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.C
 			s.reportCredential(c, Committed{}, refuse(brokerlocal.CodeSealMismatch, ""))
 			return nil, &grant.Error{Code: grant.RefusalSealMismatch}
 		}
-		secret, err := s.unseal(pc.rec, pc.slot, pc.sealed)
+		secret, err := s.unseal(pc.rec, pc.slot, pc.number, pc.sealed)
 		if err != nil {
 			s.reportCredential(c, Committed{}, refuse(brokerlocal.CodeSealMismatch, ""))
 			return nil, &grant.Error{Code: grant.RefusalSealMismatch}
@@ -590,12 +590,19 @@ func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.C
 			secret, c.Kind, c.ClientID = a.Secret, store.KindApp, a.ClientID
 		}
 		id := store.NewEntryID(pc.sealed)
-		entry, err := s.st.TakeEntry(g.Con, slot, a.GetChangeId(), id)
+		var by *store.Numbered
+		if len(pc.number) != 0 {
+			by = &store.Numbered{} // it was used when the change came
+		}
+		entry, err := s.st.TakeEntry(g.Con, slot, a.GetChangeId(), id, by)
 		if err != nil {
 			clear(secret)
 			code := grant.RefusalStoreUnavailable
-			if errors.Is(err, store.ErrEntryUsed) {
+			switch {
+			case errors.Is(err, store.ErrEntryUsed):
 				code = brokerlocal.CodeEntryUsed
+			case errors.Is(err, store.ErrEntryEnded):
+				code = brokerlocal.CodeEntryEnded
 			}
 			err = refuse(code, "")
 			s.reportCredential(c, Committed{}, err)
@@ -616,7 +623,7 @@ func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.C
 		if err != nil {
 			// The same change can run twice at once, when it is repeated before its answer came. If the other one has stored it,
 			// that is this one's answer too.
-			if e, eerr := s.st.TakeEntry(g.Con, slot, a.GetChangeId(), id); eerr == nil && e.Stored {
+			if e, eerr := s.st.TakeEntry(g.Con, slot, a.GetChangeId(), id, by); eerr == nil && e.Stored {
 				if res, err = s.storedBefore(ctx, g.Con, slot); err == nil {
 					return s.Result(g.Con, res), nil
 				}
@@ -673,8 +680,11 @@ func (s *State) storedBefore(ctx context.Context, con, slot string) (Committed, 
 	return res, nil
 }
 
-// unseal opens a blob sealed for slot of rec, at the destination rec has.
-func (s *State) unseal(rec brokerlocal.ConnectionRecord, slot string, sealed []byte) ([]byte, error) {
+// unseal opens a blob sealed for slot of rec, at the destination rec has, with a number or without.
+func (s *State) unseal(rec brokerlocal.ConnectionRecord, slot string, number, sealed []byte) ([]byte, error) {
+	if len(number) != 0 {
+		return hpke.OpenEntry(s.sealing, number, s.workspace, s.broker, rec.ID, slot, s.Destination(rec), sealed)
+	}
 	return hpke.Open(s.sealing, s.workspace, s.broker, rec.ID, slot, s.Destination(rec), sealed)
 }
 

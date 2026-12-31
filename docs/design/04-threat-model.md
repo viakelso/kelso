@@ -258,8 +258,9 @@ workspaces](40-oauth-app-use.md#standalone-or-hosted): a gateway only learns it,
 the broker has seen to put an old credential back over a newer one, or to end the workspace's withdrawal. **Not
 guaranteed:** that an entry arrives at once. One the gateway held back is new to the broker and counts as entered when
 it comes. And a broker that was restored from a backup doesn't know the entries it took since. A number of the broker
-inside what is sealed is to close both, before consents permit anything that a service ties to its app. Until then,
-whoever suspects the gateway enters credentials on the broker's host and ends the old ones at the service.
+inside what is sealed is to close both, before consents permit anything that a service ties to its app. The broker can
+give out such numbers, but the clients don't use them yet. Until they do, whoever suspects the gateway enters
+credentials on the broker's host and ends the old ones at the service.
 
 Also planned: while an authorization can't be ended at the service, the broker keeps its credential sealed for [up to
 7 days](40-oauth-app-use.md#revoking-at-the-service). No grant can use it. Whoever takes over the broker or its keys

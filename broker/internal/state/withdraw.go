@@ -132,6 +132,7 @@ func (s *State) WithdrawConsent(ctx context.Context, con, slot string, whose sto
 func (s *State) withdraw(con, slot string, whose store.Consumer, upTo uint64) (uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.endNumbers(con, "") // what was sealed until now comes from before the withdrawal, whenever it arrives
 	err := s.update(func(tx *store.Tx) error {
 		rec, ok, err := tx.Record(con)
 		switch {

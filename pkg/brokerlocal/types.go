@@ -165,6 +165,7 @@ const (
 	CodeInvalidObject          = "invalid_object"
 	CodeSealMismatch           = "seal_mismatch"
 	CodeEntryUsed              = "entry_used"         // the same sealed credential came before
+	CodeEntryEnded             = "entry_ended"        // the number it is sealed with is no longer good
 	CodeConnectionUnknown      = "connection_unknown" // the broker has no such connection; for NARROW nothing else
 )
 
