@@ -51,6 +51,17 @@ person joins, the connections made before stay as they are; a shared one is then
 says how many are personal. The newcomer can't use them. A member doesn't see them either; an owner or
 admin sees that they exist and who they belong to, marked as personal.
 
+<a id="who-sees"></a>**Who sees that it exists.** Only somebody who can use a connection finds it: in the lists of the
+page, the CLI and the API (`GET /v1/connections`, its health, the events about it) and by its id or name. To anybody else,
+and to their agents and apps, it answers like one that isn't there: they learn no name and try nothing that can't work.
+An owner or admin sees all of them, since they manage them, and an auditor every shared one, whose log entries they read
+and compare with the brokers' receipts ([12](12-audit-log.md)). One they can't use themselves is marked (`no_access`) and
+isn't offered for their agents and apps. An approval names its connection to whoever may decide it.
+
+The wider view is the person's, in the web admin and with their own CLI, and goes to an agent only with `admin:propose`, whose
+proposals are about these connections. Every other agent and app of an owner, admin or auditor finds what its person may use,
+within the limits of its own token.
+
 <a id="person-token-shared"></a>**A person's token on a shared connection.** A chat account whose probe says it is a
 person (a Slack or Mattermost user token: `account.kind`, [06](06-broker-protocol-and-grants.md#identity-probe))
 reads that person's direct messages and posts as them; shared, it would let everyone it is shared with act as them.

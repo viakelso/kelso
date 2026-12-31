@@ -118,7 +118,10 @@ func upSection(s string) (string, bool) {
 // serialize, the lock comes before any read or write, and a failing migration leaves nothing behind: either all
 // pending migrations land or none. A migration already applied whose file changed is refused with
 // ErrMigrationChanged before anything runs. pool must connect as the schema owner, never as kelso_app.
-func Migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) (MigrateResult, error) {
+//
+// conv are the conversions that belong to migrations of fsys. What they can't convert fails the call, and leaves nothing
+// behind either.
+func Migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS, conv ...Conversion) (MigrateResult, error) {
 	all, err := ParseMigrations(fsys)
 	if err != nil {
 		return MigrateResult{}, err
@@ -178,6 +181,14 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) (MigrateResult
 		}
 		res.Applied = append(res.Applied, m)
 	}
+	for _, c := range conv {
+		if !slices.ContainsFunc(res.Applied, func(m Migration) bool { return m.Version == c.After }) {
+			continue
+		}
+		if err := eachWorkspace(ctx, tx, c.Run); err != nil {
+			return MigrateResult{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return MigrateResult{}, fmt.Errorf("store: migrate: commit: %w", err)
 	}
@@ -209,27 +220,18 @@ func history(ctx context.Context, tx pgx.Tx) (map[int64][32]byte, error) {
 
 // MigrateDSN opens a short-lived pool as the owning role (dsn), runs Migrate and closes it. Unlike Open it doesn't
 // refuse privileged roles: migrations need the owner.
-func MigrateDSN(ctx context.Context, dsn string, opts Options, fsys fs.FS) (MigrateResult, error) {
-	cfg, err := parseDSN(dsn, opts)
-	if err != nil {
-		return MigrateResult{}, err
-	}
-	cfg.MaxConns = 1
+func MigrateDSN(ctx context.Context, dsn string, opts Options, fsys fs.FS, conv ...Conversion) (MigrateResult, error) {
 	var notes []string
-	cfg.ConnConfig.OnNotice = func(_ *pgconn.PgConn, n *pgconn.Notice) {
+	pool, err := ownerPool(ctx, dsn, opts, func(_ *pgconn.PgConn, n *pgconn.Notice) {
 		if n.SeverityUnlocalized == "WARNING" {
 			notes = append(notes, n.Message)
 		}
-	}
-	if opts.SearchPath != "" {
-		cfg.ConnConfig.RuntimeParams["search_path"] = opts.SearchPath
-	}
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	})
 	if err != nil {
-		return MigrateResult{}, fmt.Errorf("store: connect: %w", redact(err))
+		return MigrateResult{}, err
 	}
 	defer pool.Close()
-	res, err := Migrate(ctx, pool, fsys)
+	res, err := Migrate(ctx, pool, fsys, conv...)
 	if err != nil {
 		return res, err
 	}

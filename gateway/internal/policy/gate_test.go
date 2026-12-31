@@ -116,7 +116,7 @@ func TestEveryActivationAsksTheGate(t *testing.T) {
 	// A new connection under the workspace's settings goes ahead; a looser shortcut is a second version, held, and
 	// the connection keeps the workspace's settings meanwhile.
 	n, nh := len(g.checks), len(g.holds)
-	if _, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: "slack-y", Scope: "shared"}, "", nil, owner); err != nil || len(g.holds) != nh {
+	if _, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{ID: conID("slack-y"), Label: "slack-y", Scope: "shared"}, "", nil, owner); err != nil || len(g.holds) != nh {
 		t.Fatalf("new connection under the settings: %v %+v", err, g.holds[nh:])
 	}
 	if len(g.checks) != n+1 || g.checks[n].Widening {
@@ -134,16 +134,16 @@ func TestEveryActivationAsksTheGate(t *testing.T) {
 		return page.Items[0].Version
 	}
 	last := newest()
-	v, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: "slack-x", Scope: "shared"}, "approve-writes", nil, owner)
+	v, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{ID: conID("slack-x"), Label: "slack-x", Scope: "shared"}, "approve-writes", nil, owner)
 	if err != nil || !v.Active || len(g.holds) != nh || v.Version != last+1 || newest() != v.Version {
 		t.Fatalf("a shortcut no looser than the settings: %+v %v %+v", v, err, g.holds[nh:])
 	}
-	v, err = s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: "slack-z", Scope: "shared"}, "full-access", nil, owner)
+	v, err = s.EnsureConnection(ctx, e.ta, core.ConnectionRef{ID: conID("slack-z"), Label: "slack-z", Scope: "shared"}, "full-access", nil, owner)
 	if err != nil || !v.Active || len(g.holds) != nh+1 || g.holds[nh].ActiveETag != v.ETag {
 		t.Fatalf("a looser shortcut: %+v %v %+v", v, err, g.holds[nh:])
 	}
 	for _, r := range g.holds[nh].Reasons {
-		if !strings.Contains(r, "slack-z") {
+		if !strings.Contains(byLabel(r), "slack-z") {
 			t.Fatalf("the shortcut's reasons: %v", g.holds[nh].Reasons)
 		}
 	}

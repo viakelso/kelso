@@ -132,7 +132,7 @@ func drawDesc(t *rapid.T) core.Descriptor {
 	if rapid.IntRange(0, 5).Draw(t, "raw?") == 0 {
 		raw(rapid.SampledFrom([]string{"GET", "POST"}).Draw(t, "method"), "/x")(&d)
 	}
-	d.Connection.Label = rapid.SampledFrom([]string{"github-org", "slack"}).Draw(t, "label")
+	conn(rapid.SampledFrom([]string{"github-org", "slack"}).Draw(t, "label"))(&d)
 	if rapid.Bool().Draw(t, "targets?") {
 		d.Targets["repo"] = rapid.SliceOfN(rapid.SampledFrom([]string{"a", "b", "c"}), 0, 3).Draw(t, "repos")
 	}
@@ -146,7 +146,7 @@ func drawDesc(t *rapid.T) core.Descriptor {
 }
 
 func compileGen(t *rapid.T, g genDoc) *Policy {
-	_, p, err := parse([]byte(g.yaml()))
+	_, p, err := parseNamed([]byte(g.yaml()))
 	if err != nil {
 		t.Fatalf("generated document does not parse: %v\n%s", err, g.yaml())
 	}
@@ -185,9 +185,9 @@ func TestPropertyFloorNeverAllowsWithoutRelaxation(t *testing.T) {
 			return
 		}
 		if dec.Outcome == core.OutcomeAllow {
-			cc := p.conns[d.Connection.Label]
-			settings := p.perms.effective(d.Connection.Label, manifest.CategoryHighRisk) == core.OutcomeAllow ||
-				p.perms.Services[d.Connection.Label].Ops[d.Op.ID].Permission == core.OutcomeAllow
+			cc := p.conns[string(d.Connection.ID)]
+			settings := p.perms.effective(string(d.Connection.ID), manifest.CategoryHighRisk) == core.OutcomeAllow ||
+				p.perms.Services[string(d.Connection.ID)].Ops[d.Op.ID].Permission == core.OutcomeAllow
 			relaxed := dec.Relaxed && d.Principal.Level == core.LevelTop && cc != nil && cc.topDirect[d.Op.ID] && !norm.unmatchedRaw
 			if !settings && !relaxed {
 				t.Fatalf("critical op allowed without relaxation: %+v\n%s", dec, g.yaml())

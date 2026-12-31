@@ -16,7 +16,7 @@ const setupBase = "version: 1\nconnections: { billing: {}, github-org: {} }\n"
 
 func setupDoc(t *testing.T, extra string) *Document {
 	t.Helper()
-	d, _, err := parse([]byte(setupBase + extra))
+	d, _, err := parseNamed([]byte(setupBase + extra))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,14 +44,14 @@ func TestSetupExcludedReasons(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := SetupExcludedReasons(setupDoc(t, c.prev), setupDoc(t, c.next))
-			joined := strings.Join(got, "; ")
+			joined := byLabel(strings.Join(got, "; "))
 			if c.want == "" && len(got) > 0 || c.want != "" && !strings.Contains(joined, c.want) {
 				t.Fatalf("want %q, got %q", c.want, got)
 			}
 		})
 	}
 	// A new connection that follows the workspace's protection turns nothing off.
-	prev, err := ParseDocument([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow, steering: ask }\n"))
+	prev, err := documentNamed([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow, steering: ask }\n"))
 	if err != nil {
 		t.Fatal(err)
 	}

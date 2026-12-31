@@ -154,7 +154,7 @@ func newWorld(t *testing.T) *world {
 	w.dev = core.FamilyID(ids.New(ids.PrefixFamily))
 	w.agent = w.agentIn(w.session("", own))
 
-	doc, err := policy.ParseDocument([]byte(`{version: 1, connections: {github: {shortcut: trusted-writes}}}`))
+	doc, err := policy.ParseDocument([]byte(`{version: 1, connections: {` + string(w.con.Ref.ID) + `: {shortcut: trusted-writes}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -99,9 +99,9 @@ test("each connection says whether agents can use it, and what they may do in th
   await expect(card.getByTestId("connection-state")).toHaveText("Ready");
   await expect(card.getByTestId("connection-access")).toHaveText("Read and write");
   await expect(card.getByTestId("connection-ref")).toHaveText("github@work-github");
-  await expect(page.getByTestId("connection-con_slackslackslackslackslack")).toContainText("waiting for you to adopt it");
-  await expect(page.getByTestId("connection-con_slackslackslackslackslack").getByTestId("connection-state")).toHaveText("Pending");
-  await expect(page.getByTestId("connection-con_gmailgmailgmailgmailgmail")).toContainText("Disabled: agents can't use it.");
+  await expect(page.getByTestId("connection-con_slackslackslackslackslacks")).toContainText("waiting for you to adopt it");
+  await expect(page.getByTestId("connection-con_slackslackslackslackslacks").getByTestId("connection-state")).toHaveText("Pending");
+  await expect(page.getByTestId("connection-con_gmailgmailgmailgmailgmailg")).toContainText("Disabled: agents can't use it.");
   // What needs the owner comes first; what is off comes last.
   await expect.poll(() => page.locator("[data-testid^=connection-con_]").evaluateAll((els) => els.map((e) => e.getAttribute("data-state")))).toEqual(["pending", "ready", "disabled"]);
   await expect(page.getByTestId("connections-need-you")).toHaveText("1 connection needs you.");
@@ -548,7 +548,7 @@ test("a refusal names the reason and the host command; a callback with no connec
 });
 
 test("a connection shows its connector's setup guide: links, this gateway's callback URL, the scopes, the commands", async ({ signedIn: page }) => {
-  await go(page, "/connections/con_slackslackslackslackslack");
+  await go(page, "/connections/con_slackslackslackslackslacks");
   const origin = mockIssuer;
   // The credential card shows once the connection created at the broker is adopted.
   await page.getByLabel("Permission shortcut").selectOption("approve-writes");
@@ -564,7 +564,7 @@ test("a connection shows its connector's setup guide: links, this gateway's call
   await expect(oauth.getByRole("button", { name: /copy/i }).first()).toBeVisible();
   await expect(oauth.getByText("channels:read groups:read channels:history groups:history chat:write")).toBeVisible();
   await step(page, 2);
-  await expect(oauth.getByText("kelso-broker credential set --connection con_slackslackslackslackslack --slot app --kind app --client-id CLIENT_ID")).toBeVisible();
+  await expect(oauth.getByText("kelso-broker credential set --connection con_slackslackslackslackslacks --slot app --kind app --client-id CLIENT_ID")).toBeVisible();
   await step(page, 3);
   await expect(oauth).toContainText("When it worked:");
   // The token path, folded under the wizard: which token, where it is, and the broker host's command for it; the
@@ -573,7 +573,7 @@ test("a connection shows its connector's setup guide: links, this gateway's call
   const token = page.getByTestId("setup-token");
   await expect(token).toContainText("xoxb-");
   await expect(token.getByText("channels:read groups:read channels:history groups:history chat:write")).toBeVisible();
-  await expect(token.getByText("kelso-broker credential set --connection con_slackslackslackslackslack --slot default")).toBeVisible();
+  await expect(token.getByText("kelso-broker credential set --connection con_slackslackslackslackslacks --slot default")).toBeVisible();
   await axe(page, "setup guide");
 
   // GitHub asks for the gateway's address as the homepage too, and its token path is a personal access token.
@@ -679,7 +679,7 @@ test("the wizard waits with a hint for a service that shows its own error page; 
 });
 
 test("a service with several kinds of sign-in: the wizard asks which, and the sign-in starts that one", async ({ signedIn: page, mockLog }) => {
-  await go(page, "/connections/con_slackslackslackslackslack");
+  await go(page, "/connections/con_slackslackslackslackslacks");
   await page.getByLabel("Permission shortcut").selectOption("approve-writes");
   await page.getByRole("button", { name: "Adopt with passkey" }).click();
   await confirmStepUp(page, "Adopt a connection created at the broker");
@@ -727,7 +727,7 @@ test("signing in again keeps the kind the connection has, and another kind is a 
 });
 
 test("when the kind of the present sign-in isn't known, signing in again waits for a choice", async ({ signedIn: page, mockLog }) => {
-  const inbox = "con_gmailgmailgmailgmailgmail";
+  const inbox = "con_gmailgmailgmailgmailgmailg";
   await go(page, "/connections");
   await page.evaluate(async (id) => {
     await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", status: "active", account_id: "1", account_label: "alex", app_client_id: "goog.mock", credentials: [{ slot: "default", kind: "oauth2" }] }) });
@@ -775,7 +775,7 @@ test("rename a connection with a passkey; the old label stays reserved", async (
   expect(stepUps.at(-1)?.summary).toContain("From: work-github");
   expect(stepUps.at(-1)?.summary).toContain("To: gh-work");
   // Another connection can't take the retired label.
-  await go(page, "/connections/con_gmailgmailgmailgmailgmail");
+  await go(page, "/connections/con_gmailgmailgmailgmailgmailg");
   await page.getByLabel("Label", { exact: true }).fill("work-github");
   await page.getByRole("button", { name: "Rename with passkey" }).click();
   await confirmStepUp(page, "Rename a connection");
@@ -888,7 +888,7 @@ test("a connection deleted on the broker's host says so, and offers no command t
 });
 
 test("adopt a connection created at the broker", async ({ signedIn: page, mockLog }) => {
-  await go(page, "/connections/con_slackslackslackslackslack");
+  await go(page, "/connections/con_slackslackslackslackslacks");
   // It starts as the workspace, and says the broker keeps it read only until widened there.
   await expect(page.getByLabel("Permission shortcut")).toHaveValue("");
   await expect(page.getByTestId("adopt-access")).toContainText("Read only");
@@ -910,7 +910,7 @@ test("adopt a connection created at the broker", async ({ signedIn: page, mockLo
 
 // Chat actors on the connection page: a person's Slack account says it acts as you, and what it sends is governed by
 // "Send as you" too, which a reviewer never confirms, whatever the outward row says under reviewer-assisted.
-const slack = "con_slackslackslackslackslack";
+const slack = "con_slackslackslackslackslacks";
 const asPerson = async (page: import("@playwright/test").Page, preset: string) => {
   await go(page, "/connections");
   await page.evaluate(
@@ -1024,7 +1024,7 @@ test("the longest health line, a broker offline with a long account, wraps insid
 });
 
 test("a connection created under an older connector version is updated to its defaults with a passkey", async ({ signedIn: page, mockLog }) => {
-  const inbox = "con_gmailgmailgmailgmailgmail";
+  const inbox = "con_gmailgmailgmailgmailgmailg";
   await go(page, `/connections/${inbox}`);
   const card = page.getByTestId("connection-refresh");
   await expect(card).toContainText("1.6.0 → 1.7.0");

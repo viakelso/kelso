@@ -7,6 +7,7 @@ import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, C
 import { ApiError, connstatement, hpke, type Schemas, webauthn } from "@kelso/sdk-ts";
 import { Fragment, type ReactNode, type Ref, useEffect, useMemo, useRef, useState } from "react";
 
+import { showNames } from "../lib/connection-names";
 import { opTitle, serviceName, withinCeiling } from "../lib/actions";
 import { accessBelow, looksNarrowing, noChanges, notOpen, opened, type Reach, sameCeiling, tierBelow } from "../lib/ceiling";
 import { type ConfigField, configBody, fenceFields, fillFence, needed, valueValid, wellKnown } from "../lib/connconfig";
@@ -137,6 +138,11 @@ export function Connections() {
                       {c.scope === "personal" ? (
                         <Badge variant="outline" data-testid="personal-badge">
                           {t.personal}
+                        </Badge>
+                      ) : null}
+                      {c.no_access ? (
+                        <Badge variant="outline" title={t.noAccessHint} data-testid="no-access-badge">
+                          {t.noAccess}
                         </Badge>
                       ) : null}
                       {access ? (
@@ -576,6 +582,7 @@ export function ConnectionDetail({ id }: { id: string }) {
       } actions={<BackLink to="/connections">{t.allConnections}</BackLink>}>
       {signIn.outcome && (signIn.outcome.result !== "connected" || signIn.verified || confirmed(signIn.pending, c)) ? <OAuthOutcomeBanner c={c} o={signIn.outcome} signIn={signIn} /> : null}
       <ErrorAlert error={conn.error} />
+      {c.no_access ? <Alert data-testid="no-access">{connText[lang].noAccessHint}</Alert> : null}
       <AppAccess c={c} query={loc.query} lang={lang} />
       <AdminTokenWarning c={c} lang={lang} />
       {c.scope === "personal" ? <KeptNotice c={c} lang={lang} onFollowed={conn.reload} /> : null}
@@ -924,13 +931,13 @@ function AgentsMayDo({ c }: { c: Connection }) {
 }
 
 /**
- * ConnectionLocks shows the active policy's locks on this connection (masking.locks naming its label or id): what never
+ * ConnectionLocks shows the active policy's locks on this connection (masking.locks): what never
  * reaches agents from it, whatever the other rules say. A connection without one shows nothing.
  */
 function ConnectionLocks({ c }: { c: Connection }) {
   const { api } = useSession();
   const active = useLoad(() => api.getActivePolicy(), [api]);
-  const locks = docLocks(active.data?.data.document).filter((l) => l.connection === c.label || l.connection === c.id);
+  const locks = docLocks(active.data?.data.document).filter((l) => l.connection === c.id);
   if (!locks.length) return null;
   return (
     <Card data-testid="connection-locks">
@@ -991,7 +998,7 @@ function ExplicitOps({ c }: { c: Connection }) {
                     </Badge>
                     {o.status === "needs_rule" || o.status === "conditional" ? (
                       <Button asChild size="sm" variant="outline">
-                        <Link to={`/policy?${new URLSearchParams({ draft: "allow_op", connection: c.label, op: o.op }).toString()}`}>{t.explicit.addRule}</Link>
+                        <Link to={`/policy?${new URLSearchParams({ draft: "allow_op", connection: c.id, op: o.op }).toString()}`}>{t.explicit.addRule}</Link>
                       </Button>
                     ) : null}
                   </span>
@@ -1001,7 +1008,7 @@ function ExplicitOps({ c }: { c: Connection }) {
                     </span>
                   ) : o.rules.length ? (
                     <span className="text-xs text-muted-foreground">
-                      <PlainText text={coverageRules(o, lang)} max={300} />
+                      <PlainText text={showNames(new Map([[c.id, `${c.connector}@${c.label}`]]), coverageRules(o, lang))} max={300} />
                     </span>
                   ) : (
                     <span className="text-xs text-muted-foreground">{ct.detail}</span>
@@ -2283,14 +2290,10 @@ function Rename({ c, onDone }: { c: Connection; onDone: () => void }) {
         {changed ? (
           <Alert data-testid="rename-effects">
             {t.effects[0]}
-            <Code>connection.label</Code>
+            <Code>{c.label}</Code>
             {t.effects[1]}
-            <Code>connection.id</Code>
+            <Code>{c.label}</Code>
             {t.effects[2]}
-            <Code>{c.label}</Code>
-            {t.effects[3]}
-            <Code>{c.label}</Code>
-            {t.effects[4]}
           </Alert>
         ) : null}
         <ErrorAlert error={rename.error} />

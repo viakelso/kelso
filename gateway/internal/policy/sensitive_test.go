@@ -18,7 +18,7 @@ func locksOn(doc *Document, label string) int {
 	n := 0
 	if doc.Masking != nil {
 		for _, l := range doc.Masking.Locks {
-			if l.Connection == label {
+			if l.Connection == string(conID(label)) {
 				n++
 			}
 		}
@@ -41,7 +41,7 @@ masking:
     - { connection: team, scope: { mailbox: "a@example.com" }, never_pass: [otp] }
 `, true)
 	const mark, hold = `{"shortcut": "trusted-writes", "sensitive": "mark"}`, `{"shortcut": "trusted-writes"}`
-	const lost = "the lock of connection team"
+	lost := "the lock of connection " + string(e.team)
 	named := func(rs []string) bool {
 		return slices.ContainsFunc(rs, func(r string) bool { return strings.Contains(r, lost) }) && slices.ContainsFunc(rs, func(r string) bool { return strings.Contains(r, "reach agents, marked") })
 	}
@@ -63,10 +63,8 @@ masking:
 	if view, err = e.s.PutPermissions(ctx, e.ta, e.admin, json.RawMessage(mark), nil, view.ETag, true, "en"); err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range view.Services {
-		if s.Connection == "team" && !s.SensitiveHeldByRule {
-			t.Error("the view doesn't name the lock that a person wrote")
-		}
+	if i := slices.IndexFunc(view.Services, func(s core.PermissionService) bool { return s.ConnectionID == string(e.team) }); i < 0 || !view.Services[i].SensitiveHeldByRule {
+		t.Error("the view doesn't name the lock that a person wrote")
 	}
 	doc := func() *Document {
 		_, d, err := e.s.activeState(ctx, e.ta)
@@ -84,7 +82,7 @@ masking:
 		t.Fatal(err)
 	}
 	for label, want := range map[string]string{"mine": "", "team": screen.SensitiveMark} {
-		if c, _ := p.FilterConnection(core.ConnectionRef{Label: label}); c.Sensitive != want || len(c.Locks) != 1 {
+		if c, _ := p.FilterConnection(core.ConnectionRef{ID: conID(label)}); c.Sensitive != want || len(c.Locks) != 1 {
 			t.Errorf("%s: %+v", label, c)
 		}
 	}
@@ -125,7 +123,9 @@ masking:
 		t.Error("another connection's lock, or the document's, went")
 	}
 	rs := personalReasons(mergePersonal(doc, []PersonalConnection{con("")}), mergePersonal(doc, []PersonalConnection{open}), nil, open)
-	if !slices.ContainsFunc(rs, func(r string) bool { return strings.Contains(r, "the lock of connection mine is removed") }) {
+	if !slices.ContainsFunc(rs, func(r string) bool {
+		return strings.Contains(r, "the lock of connection "+string(mineID)+" is removed")
+	}) {
 		t.Errorf("the owner's confirmation doesn't name the lock: %q", rs)
 	}
 	capped := mustDoc(t, `connections: { mine: {} }
@@ -138,7 +138,7 @@ masking: { locks: [{ connection: mine, scope: { mailbox: "*" }, never_pass: [otp
 	other := mustDoc(t, `connections: { mine: {} }
 masking: { locks: [{ connection: mine, scope: { mailbox: "*" }, never_pass: [otp] }] }
 `)
-	if m := mergePersonal(other, []PersonalConnection{open}); locksOn(m, "mine") != 1 || !heldByRule(m, core.ConnectionRef{Label: "mine"}) {
+	if m := mergePersonal(other, []PersonalConnection{open}); locksOn(m, "mine") != 1 || !heldByRule(m, core.ConnectionRef{ID: mineID}) {
 		t.Error("a lock that a person wrote went, or isn't named")
 	}
 }
@@ -157,7 +157,7 @@ func TestNewConnectionsOwnLock(t *testing.T) {
 		{"balanced under full access", "shared", ShortcutTrustedWrites, "permissions: { shortcut: full-access }", 1},
 		{"a person's own", scopePersonal, ShortcutFullAccess, "", 1},
 	} {
-		doc, _, err := ensureDoc(mustDoc(t, "connections: { x: {} }\n"+c.perms+"\n"), core.ConnectionRef{Label: "mail", Scope: c.scope}, c.shortcut, []core.DefaultLock{mailLock})
+		doc, _, err := ensureDoc(mustDoc(t, "connections: { x: {} }\n"+c.perms+"\n"), core.ConnectionRef{ID: conID("mail"), Label: "mail", Scope: c.scope}, c.shortcut, []core.DefaultLock{mailLock})
 		if err != nil || locksOn(doc, "mail") != c.want {
 			t.Errorf("%s: %v %+v", c.name, err, doc)
 		}

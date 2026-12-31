@@ -11,6 +11,8 @@ import (
 func TestPermissionsShowAndSet(t *testing.T) {
 	h := newHarness(t)
 	h.loginAdmin()
+	withGitHubAccount(h)
+	h.g.Connections[0].Label = "github-org"
 	h.g.StepUpAfter = 1
 
 	r := h.run("permissions", "show", "--locale", "de")
@@ -69,7 +71,7 @@ func TestPermissionsShowAndSet(t *testing.T) {
 		t.Fatalf("override: %d %s %s", r.code, r.out, r.err)
 	}
 	last := h.g.Perms.Puts[len(h.g.Perms.Puts)-1]
-	ops := (*last.Services)["github-org"].Ops
+	ops := (*last.Services)[conID].Ops
 	if ops == nil || (*ops)["github.repo.delete"].Permission != "allow" || (*ops)["github.repo.delete"].Categories != nil ||
 		(*ops)["github.issue.list"].Permission != "deny" {
 		t.Fatalf("overrides sent: %+v", last.Services)
@@ -96,7 +98,7 @@ func TestPermissionsShowAndSet(t *testing.T) {
 	}
 	r = h.run("permissions", "set", "--connection", "github-org", "--steering", "ask")
 	if last := h.g.Perms.Puts[len(h.g.Perms.Puts)-1]; r.code != 0 || last.Services == nil ||
-		(*last.Services)["github-org"].Steering == nil || *(*last.Services)["github-org"].Steering != "ask" {
+		(*last.Services)[conID].Steering == nil || *(*last.Services)[conID].Steering != "ask" {
 		t.Fatalf("service steering: %d %s %s", r.code, r.out, r.err)
 	}
 
@@ -109,7 +111,7 @@ func TestPermissionsShowAndSet(t *testing.T) {
 	}
 	r = h.run("permissions", "set", "--connection", "github-org", "--send-as-you", "ask")
 	if last := h.g.Perms.Puts[len(h.g.Perms.Puts)-1]; r.code != 0 || len(h.g.StepUpRequests) != steps+1 ||
-		(*last.Services)["github-org"].SendAsYou == nil || *(*last.Services)["github-org"].SendAsYou != "ask" {
+		(*last.Services)[conID].SendAsYou == nil || *(*last.Services)[conID].SendAsYou != "ask" {
 		t.Fatalf("service send as you: %d %s %s", r.code, r.out, r.err)
 	}
 
@@ -121,14 +123,24 @@ func TestPermissionsShowAndSet(t *testing.T) {
 		t.Fatalf("reach: %d %s %s", r.code, r.out, r.err)
 	}
 	r = h.run("permissions", "set", "--connection", "github-org", "--marked", "own_choice", "--unknown", "deny", "--tool-definitions", "pinned", "--sensitive", "hold")
-	if svc := (*h.g.Perms.Puts[len(h.g.Perms.Puts)-1].Services)["github-org"]; r.code != 0 || svc.Marked == nil || *svc.Marked != "own_choice" ||
+	if svc := (*h.g.Perms.Puts[len(h.g.Perms.Puts)-1].Services)[conID]; r.code != 0 || svc.Marked == nil || *svc.Marked != "own_choice" ||
 		svc.Unknown == nil || *svc.Unknown != "deny" || svc.ToolDefinitions == nil || *svc.ToolDefinitions != "pinned" ||
 		svc.Sensitive == nil || *svc.Sensitive != "hold" {
 		t.Fatalf("service reach: %d %s %s", r.code, r.out, r.err)
 	}
 
-	// Usage errors change nothing.
+	// A connection can be given by its id, and one that isn't there is refused before anything is sent.
 	puts := len(h.g.Perms.Puts)
+	if r := h.run("permissions", "set", "--connection", conID, "--read", "ask"); r.code != 0 || len(h.g.Perms.Puts) != puts+1 ||
+		(*h.g.Perms.Puts[puts].Services)[conID].Read == nil {
+		t.Fatalf("by id: %d %s", r.code, r.err)
+	}
+	if r := h.run("permissions", "set", "--connection", "nobody", "--read", "ask"); r.code == 0 || len(h.g.Perms.Puts) != puts+1 {
+		t.Fatalf("no such connection: %d %s", r.code, r.err)
+	}
+
+	// Usage errors change nothing.
+	puts = len(h.g.Perms.Puts)
 	for _, args := range [][]string{
 		{"permissions", "set"},
 		{"permissions", "set", "--op", "github.repo.delete=allow"},
@@ -181,6 +193,8 @@ func TestConnectionCreateShortcut(t *testing.T) {
 func TestPermissionsSetPrintsEveryLooseningReason(t *testing.T) {
 	h := newHarness(t)
 	h.loginAdmin()
+	withGitHubAccount(h)
+	h.g.Connections[0].Label = "github-org"
 	h.g.StepUpAfter = 1
 	args := []string{"permissions", "set", "--connection", "github-org"}
 	var ids []string
@@ -202,7 +216,7 @@ func TestPermissionsSetPrintsEveryLooseningReason(t *testing.T) {
 		t.Fatalf("the test needs a prompt over 500 characters: %d", len([]rune(prompt)))
 	}
 	for _, id := range ids {
-		if !strings.Contains(prompt, "permissions for github-org: "+id+" is allowed") {
+		if !strings.Contains(prompt, "permissions for github@github-org: "+id+" is allowed") {
 			t.Fatalf("prompt leaves out %s:\n%s", id, prompt)
 		}
 	}
@@ -231,6 +245,8 @@ func TestPermissionsSetBeforeTheFirstConnection(t *testing.T) {
 func TestShortcutSetsReach(t *testing.T) {
 	h := newHarness(t)
 	h.loginAdmin()
+	withConnection(h.g)
+	h.g.Connections[0].Label = "work-github"
 	for _, scope := range [][]string{nil, {"--connection", "work-github"}} {
 		for _, args := range [][]string{{"--marked", "follow", "--unknown", "reads"}, {"--shortcut", "approve-writes", "--unknown", "reads"}} {
 			if r := h.run(append(append([]string{"permissions", "set"}, args...), scope...)...); r.code != 0 {
@@ -240,7 +256,7 @@ func TestShortcutSetsReach(t *testing.T) {
 		put := h.g.Perms.Puts[len(h.g.Perms.Puts)-1]
 		marked, unknown := put.Marked, put.Unknown
 		if scope != nil {
-			svc := (*put.Services)["work-github"]
+			svc := (*put.Services)[conID]
 			marked, unknown = svc.Marked, svc.Unknown
 		}
 		if marked != nil || unknown == nil || *unknown != "reads" {
@@ -254,6 +270,10 @@ func TestShortcutSetsReach(t *testing.T) {
 func TestWorkspaceChangeNamesConnectionsWithOwnValues(t *testing.T) {
 	h := newHarness(t)
 	h.loginAdmin()
+	withConnection(h.g)
+	chat := h.g.Connections[0]
+	h.g.Connections[0].Label, chat.Label, chat.Id = "work-github", "chat", "con_chatchatchatchatchatchatch"
+	h.g.Connections = append(h.g.Connections, chat)
 	set := func(args ...string) string {
 		t.Helper()
 		r := h.run(append([]string{"permissions", "set"}, args...)...)

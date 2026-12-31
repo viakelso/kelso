@@ -23,9 +23,9 @@ import (
 
 const trustAndMode = `
 version: 1
-connections: { work-mail: { shortcut: read-only } }
+connections: { ` + string(mailID) + `: { shortcut: read-only } }
 trust: { connectors: { google: { domains: [corp.example] } } }
-modes: { connections: { work-mail: { mode: MODE } } }
+modes: { connections: { ` + string(mailID) + `: { mode: MODE } } }
 `
 
 // Three mails: a colleague's (trusted domain), a stranger's with a forged kelso marker (an injection that blocks),
@@ -128,7 +128,7 @@ func TestEventsAreScreenedUnderTheirOwnWorkspace(t *testing.T) {
 	trusting.set(t, strings.Replace(trustAndMode, "MODE", "audit", 1))
 	strict.set(t, `
 version: 1
-connections: { work-mail: { shortcut: read-only } }
+connections: { `+string(mailID)+`: { shortcut: read-only } }
 `)
 	def := core.OpDef{Connection: mail, Op: core.OpRef{ID: "google.message.list", Version: 1, Kind: "read", Risk: 1,
 		Effects: []string{}, Wire: "multi"}, Title: "List messages"}

@@ -40,6 +40,9 @@ import {
   sendAsYouOf,
   setSendAsYou,
   setSteering,
+  serviceKey,
+  serviceName,
+  serviceNames,
   settingChanges,
   setTouch,
   type Settings,
@@ -150,7 +153,7 @@ export function Permissions() {
     setSaving(true);
     setSaveError(undefined);
     const body = normalise(draft);
-    const signer = () => stepUp({ title: t.stepUpTitle, words: t.stepUp, locale: lang, lines: [...stepUpLines(t, names, base, body, changes, after.data!.summary), ...(after.data!.keeps_settings?.length ? [{ label: t.keepsLabel, value: t.keeps(after.data!.keeps_settings) }] : [])] });
+    const signer = () => stepUp({ title: t.stepUpTitle, words: t.stepUp, locale: lang, lines: [...stepUpLines(t, names, base, body, changes, after.data!.summary, serviceNames(after.data)), ...(after.data!.keeps_settings?.length ? [{ label: t.keepsLabel, value: t.keeps(after.data!.keeps_settings) }] : [])] });
     try {
       let r;
       try {
@@ -173,8 +176,9 @@ export function Permissions() {
   const four = fourOf(draft);
   const current = shortcutOf(four, draft.confirm_by, sendAsYouOf(draft), reachOf(draft));
   const ownServices = (after.data ?? before.data)?.services.filter((s) => s.own).length ?? view.services.filter((s) => s.own).length;
-  const byRule = view.services.filter((s) => s.sensitive_held_by_rule).map((s) => s.connection);
-  const steeringDiffers = view.services.some((s) => steeringOf(draft, s.connection) !== steeringOf(draft));
+  const shown = serviceNames(view);
+  const byRule = view.services.filter((s) => s.sensitive_held_by_rule).map((s) => shown[serviceKey(s)] ?? s.connection);
+  const steeringDiffers = view.services.some((s) => steeringOf(draft, serviceKey(s)) !== steeringOf(draft));
   const focus = loc.query.get("connection") ?? undefined;
 
   return (
@@ -237,7 +241,7 @@ export function Permissions() {
             onChange={(p) => edit((s) => setSendAsYou(s, p))}
             disabled={!canEdit}
           />
-          <NotReached t={t} labels={ownCategories(draft)} />
+          <NotReached t={t} services={ownCategories(draft)} names={serviceNames(prev)} />
           {view.rules.length ? (
             <p className="pt-3 text-sm text-muted-foreground">
               {t.rulesNote(view.rules.length)}{" "}
@@ -266,7 +270,7 @@ export function Permissions() {
         </CardContent>
       </Card>
 
-      {dirty ? <WhatChanges t={t} names={names} before={base} after={draft} changes={changes} pending={after.pending || before.pending} widening={after.data?.widening} keeps={after.data?.keeps_settings ?? []} connected={view.services.length > 0} /> : null}
+      {dirty ? <WhatChanges t={t} names={names} services={serviceNames(prev)} before={base} after={draft} changes={changes} pending={after.pending || before.pending} widening={after.data?.widening} keeps={after.data?.keeps_settings ?? []} connected={view.services.length > 0} /> : null}
 
       <details className="group rounded-xl border bg-card" open={focus !== undefined || undefined}>
         <summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl px-4 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
@@ -281,7 +285,7 @@ export function Permissions() {
         </summary>
         <div className="flex flex-col gap-6 border-t px-4 py-4">
           <Services t={t} draft={draft} preview={prev} focus={focus} edit={edit} disabled={!canEdit} />
-          <ReachSettings t={t} draft={draft} edit={edit} disabled={!canEdit} />
+          <ReachSettings t={t} draft={draft} names={serviceNames(prev)} edit={edit} disabled={!canEdit} />
           <Confirmers t={t} draft={draft} edit={edit} disabled={!canEdit} />
         </div>
       </details>
@@ -405,9 +409,9 @@ function CategoryRow({ t, category, entry, value, onChange, disabled }: { t: Tex
   );
 }
 
-function WhatChanges({ t, names, before, after, changes, pending, widening, keeps, connected }: { t: Text; names: Record<string, string>; before: Settings; after: Settings; changes: ActionChange[]; pending: boolean; widening: boolean | undefined; keeps: string[]; connected: boolean }) {
-  const cats = categoryChanges(before, after);
-  const others = settingChanges(t, before, after);
+function WhatChanges({ t, names, services, before, after, changes, pending, widening, keeps, connected }: { t: Text; names: Record<string, string>; services: Record<string, string>; before: Settings; after: Settings; changes: ActionChange[]; pending: boolean; widening: boolean | undefined; keeps: string[]; connected: boolean }) {
+  const cats = categoryChanges(before, after, services);
+  const others = settingChanges(t, before, after, services);
   const [expanded, setExpanded] = useState(false);
   const few = 8;
   const groups = [...perms.map((p) => ({ title: t.becomes[p], tone: p, items: changes.filter((c) => c.to === p) })), { title: t.needsRule, tone: "rule" as const, items: changes.filter((c) => c.to === undefined) }].filter((g) => g.items.length);
@@ -486,7 +490,7 @@ function Services({ t, draft, preview, focus, edit, disabled }: { t: Text; draft
       {services.length === 0 ? <p className="text-sm text-muted-foreground">{t.noServices}</p> : null}
       <div className="flex flex-col gap-2">
         {services.map((s) => (
-          <ServiceBlock key={s.connection} t={t} service={s} draft={draft} open={focus === s.connection} edit={edit} disabled={disabled} />
+          <ServiceBlock key={serviceKey(s)} t={t} service={s} draft={draft} open={focus === serviceKey(s) || focus === s.connection} edit={edit} disabled={disabled} />
         ))}
       </div>
     </section>
@@ -494,7 +498,8 @@ function Services({ t, draft, preview, focus, edit, disabled }: { t: Text; draft
 }
 
 function ServiceBlock({ t, service, draft, open, edit, disabled }: { t: Text; service: ServicePreview; draft: Settings; open: boolean; edit: (f: (s: Settings) => Settings) => void; disabled: boolean }) {
-  const label = service.connection;
+  const label = serviceKey(service);
+  const name = serviceName(service);
   const id = useId();
   const own = draft.services?.[label];
   const four = fourOf(draft, label);
@@ -505,14 +510,13 @@ function ServiceBlock({ t, service, draft, open, edit, disabled }: { t: Text; se
   const follow = reachOf(draft, label).marked === "follow";
   const explicit = follow ? [] : service.categories.flatMap((c) => (c.actions ?? []).filter((a) => a.explicit));
   return (
-    <details className="group/svc rounded-lg border" open={open || undefined} data-service={label}>
+    <details className="group/svc rounded-lg border" open={open || undefined} data-service={service.connection}>
       <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg px-3 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
         <span className="flex min-w-0 items-center gap-2">
           <span aria-hidden="true" className="transition-transform group-open/svc:rotate-90">
             ›
           </span>
-          <span className="font-medium [overflow-wrap:anywhere]">{label}</span>
-          {service.connector ? <span className="text-sm text-muted-foreground">{service.connector}</span> : null}
+          <span className="font-medium [overflow-wrap:anywhere]">{name}</span>
         </span>
         <span className="flex flex-wrap gap-1.5 text-xs">
           {differs.length ? differs.map((c) => <Badge key={c} variant="secondary">{`${service.categories.find((x) => x.category === c)?.name ?? c}: ${t.perm[four[c]]}`}</Badge>) : <span className="text-muted-foreground">{sc === "inherit" ? t.asWorkspace : t.own}</span>}
@@ -522,7 +526,7 @@ function ServiceBlock({ t, service, draft, open, edit, disabled }: { t: Text; se
       <div className="flex flex-col gap-4 border-t px-3 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span id={`${id}-sc`} className="sr-only">
-            {t.shortcuts} · {label}
+            {t.shortcuts} · {name}
           </span>
           <ShortcutPicker t={t} value={sc} onChange={(x) => edit((s) => applyShortcut(s, x, label))} inherit={() => edit((s) => resetService(s, label))} disabled={disabled} labelledBy={`${id}-sc`} withReviewer />
         </div>
@@ -667,7 +671,7 @@ function ActionRow({ t, label, action, catName, edit, disabled }: { t: Text; lab
   );
 }
 
-type Edit = { t: Text; draft: Settings; label?: string; edit: (f: (s: Settings) => Settings) => void; disabled: boolean };
+type Edit = { t: Text; draft: Settings; label?: string; names?: Record<string, string>; edit: (f: (s: Settings) => Settings) => void; disabled: boolean };
 
 /** HeldBack names what settings that allow all four categories still keep shut, with one button that opens it, or what
  * settings with the categories of another shortcut let through beyond it. */
@@ -687,7 +691,7 @@ function HeldBack({ t, draft, label, edit, disabled }: Edit) {
 }
 
 /** ReachSettings are the four settings for how far an allowed category reaches, for the workspace or one service. */
-function ReachSettings({ t, draft, label, edit, disabled }: Edit) {
+function ReachSettings({ t, draft, label, names = {}, edit, disabled }: Edit) {
   const id = useId();
   const ws = reachOf(draft);
   const own = label ? draft.services?.[label] : undefined;
@@ -713,15 +717,16 @@ function ReachSettings({ t, draft, label, edit, disabled }: Edit) {
           </Field>
         ))}
       </div>
-      {label ? null : <NotReached t={t} labels={ownReach(draft)} />}
+      {label ? null : <NotReached t={t} services={ownReach(draft)} names={names} />}
     </section>
   );
 }
 
 /** NotReached names the services that keep their own values when the workspace's above it change: a tightening doesn't
  * close them either. */
-function NotReached({ t, labels }: { t: Text; labels: string[] }) {
-  if (!labels.length) return null;
+function NotReached({ t, services, names }: { t: Text; services: string[]; names: Record<string, string> }) {
+  if (!services.length) return null;
+  const labels = services.map((s) => names[s] ?? s).sort();
   return <p className="pt-3 text-sm text-muted-foreground [overflow-wrap:anywhere]" data-testid="not-reached">{t.notReached(labels)}</p>;
 }
 

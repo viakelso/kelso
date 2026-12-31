@@ -77,7 +77,7 @@ func TestRawRequestsFlow(t *testing.T) {
 	step("a request nothing classifies is refused before it is sent")
 	before := w.countRequests(fakes.HostGitHubAPI, "GET", "/user/emails")
 	r = raw("http", map[string]any{"method": "GET", "path": "/user/emails"})
-	if r.status != http.StatusForbidden || !strings.Contains(string(r.body), "permissions.services.github.unknown") {
+	if r.status != http.StatusForbidden || !strings.Contains(string(r.body), "permissions.services."+gh.ID+".unknown") {
 		t.Fatalf("unknown request: %d %s", r.status, r.body)
 	}
 	if w.countRequests(fakes.HostGitHubAPI, "GET", "/user/emails") != before {
@@ -90,7 +90,7 @@ func TestRawRequestsFlow(t *testing.T) {
 		t.Fatalf("pinned query: %d %s", r.status, r.body)
 	}
 	r = raw("graphql", map[string]any{"query": "query { viewer { login } }"})
-	if r.status != http.StatusForbidden || !strings.Contains(string(r.body), "permissions.services.github.unknown") {
+	if r.status != http.StatusForbidden || !strings.Contains(string(r.body), "permissions.services."+gh.ID+".unknown") {
 		t.Fatalf("unpinned query, unknown requests denied: %d %s", r.status, r.body)
 	}
 	// The owner lets agents read what kelso doesn't know (a loosening: a passkey step-up). The gateway now allows
@@ -102,7 +102,7 @@ func TestRawRequestsFlow(t *testing.T) {
 	}
 	pr.decode(t, &view)
 	// On the connection: made with a shortcut, it has a value of its own, which the workspace's doesn't change.
-	view.Settings["services"].(map[string]any)["github"].(map[string]any)["unknown"] = "reads"
+	view.Settings["services"].(map[string]any)[gh.ID].(map[string]any)["unknown"] = "reads"
 	b.must(http.StatusOK, request{method: "PUT", route: "/v1/admin/permissions", body: view.Settings, stepUp: true,
 		ifMatch: pr.header.Get("ETag")})
 	gqlBefore := w.countRequests(fakes.HostGitHubAPI, "POST", "/graphql")
@@ -247,7 +247,7 @@ func TestRawTiersSlackGoogle(t *testing.T) {
 	posts := w.countRequests(fakes.HostSlack, "GET", "/api/chat.postMessage")
 	r := raw("slack", map[string]any{"method": "GET", "path": "/chat.postMessage",
 		"query": map[string]any{"channel": []string{"C1"}, "text": []string{"hi"}}})
-	if r.status != http.StatusForbidden || !strings.Contains(string(r.body), "permissions.services.slack.unknown") {
+	if r.status != http.StatusForbidden || !strings.Contains(string(r.body), "permissions.services."+slack.ID+".unknown") {
 		t.Fatalf("GET chat.postMessage: %d %s", r.status, r.body)
 	}
 	if w.countRequests(fakes.HostSlack, "GET", "/api/chat.postMessage") != posts {

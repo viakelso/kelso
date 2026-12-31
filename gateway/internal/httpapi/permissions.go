@@ -33,23 +33,23 @@ func (s *Server) permissionsPort(ctx context.Context) (core.Principal, []core.Pe
 // id and version order), in the catalog's order.
 func permissionConnections(defs []core.OpDef) []core.PermissionConnection {
 	var out []core.PermissionConnection
-	at := map[string]int{}
-	ops := map[string]map[string]int{}
+	at := map[core.ConnectionID]int{}
+	ops := map[core.ConnectionID]map[string]int{}
 	for _, d := range defs {
-		label := d.Connection.Label
-		i, ok := at[label]
+		con := d.Connection.ID
+		i, ok := at[con]
 		if !ok {
 			i = len(out)
-			at[label] = i
-			ops[label] = map[string]int{}
+			at[con] = i
+			ops[con] = map[string]int{}
 			out = append(out, core.PermissionConnection{Connection: d.Connection})
 		}
 		c := &out[i]
-		if j, seen := ops[label][d.Op.ID]; seen {
+		if j, seen := ops[con][d.Op.ID]; seen {
 			c.Ops[j] = d
 			continue
 		}
-		ops[label][d.Op.ID] = len(c.Ops)
+		ops[con][d.Op.ID] = len(c.Ops)
 		c.Ops = append(c.Ops, d)
 	}
 	return out
@@ -100,11 +100,12 @@ func (s *Server) PutPermissions(ctx context.Context, req gen.PutPermissionsReque
 	v, err := s.cfg.Permissions.PutPermissions(ctx, p.Workspace, p.ID, json.RawMessage(info(ctx).body), cons,
 		str(req.Params.IfMatch), stepped, requestLocale(ctx, req.Params.Locale))
 	if a, ok := heldApproval(err); ok { // a loosening under the two-person rule
-		return gen.PutPermissions202JSONResponse(genApproval(a, nil)), nil
+		return gen.PutPermissions202JSONResponse(s.policyApproval(ctx, a)), nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, s.namedRefusal(ctx, err)
 	}
+	v.WideningReasons = s.showNames(ctx, v.WideningReasons)
 	out, err := into[gen.PermissionsView](v)
 	if err != nil {
 		return nil, err
@@ -126,6 +127,7 @@ func (s *Server) PreviewPermissions(ctx context.Context, req gen.PreviewPermissi
 	if err != nil {
 		return nil, err
 	}
+	v.WideningReasons = s.showNames(ctx, v.WideningReasons)
 	out, err := into[gen.PermissionsPreview](v)
 	if err != nil {
 		return nil, err

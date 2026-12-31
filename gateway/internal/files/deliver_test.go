@@ -584,7 +584,7 @@ func (f rulesFunc) FileRules(_ context.Context, _ core.WorkspaceID, con core.Con
 // The content gate applies the allowlist after the sniff and decides the binary floor from the author's trust.
 func TestContentGate(t *testing.T) {
 	settings, err := taint.Compile(policy.Trust{Connections: map[string]policy.TrustSpec{
-		"docs": {Authors: policy.List{"alice"}}}}, policy.Modes{})
+		"con_docs": {Authors: policy.List{"alice"}}}}, policy.Modes{})
 	if err != nil {
 		t.Fatal(err)
 	}

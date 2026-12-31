@@ -988,8 +988,8 @@ type Querier interface {
 	ListUnsequencedAuditEntries(ctx context.Context, workspaceID string, maxRows int32) ([]ListUnsequencedAuditEntriesRow, error)
 	// The connections a user can use, of refs (ids or labels) or, with NULL, all of them, in label order. By the rule of
 	// MemberVisibility: a personal one is its active owner's, and a shared one that lists members is theirs, by user or by a
-	// role held workspace-wide. A disabled one too, since it may be enabled again.
-	ListUsableConnections(ctx context.Context, workspaceID string, refs []string, userID string) ([]ListUsableConnectionsRow, error)
+	// role held workspace-wide. A disabled one too, since it may be enabled again, and a removed one with @removed.
+	ListUsableConnections(ctx context.Context, workspaceID string, removed bool, refs []string, userID string) ([]ListUsableConnectionsRow, error)
 	// The active agents owned by a user, newest first.
 	ListUserAgents(ctx context.Context, workspaceID string, ownerUserID string) ([]Agent, error)
 	// ---------------------------------------------------------------------------------------------------------------
@@ -1183,6 +1183,14 @@ type Querier interface {
 	PolicyLock(ctx context.Context, workspaceID string) error
 	PolicyNextVersion(ctx context.Context, workspaceID string) (int32, error)
 	PolicySetActive(ctx context.Context, workspaceID string, versionID string, updatedBy string, updatedAt time.Time) error
+	// The queries of the update to documents that hold ids (policy.Upgrade). They name their columns, all of the first
+	// schema: the check before an update reads a database that the newer migrations haven't reached.
+	PolicyUpgradeActive(ctx context.Context, workspaceID string) ([]PolicyUpgradeActiveRow, error)
+	PolicyUpgradeConnections(ctx context.Context, workspaceID string) ([]PolicyUpgradeConnectionsRow, error)
+	// What owners wrote for their personal connections.
+	PolicyUpgradeEntries(ctx context.Context, workspaceID string) ([]PolicyUpgradeEntriesRow, error)
+	// The owner's entry in its new form. The caller acts as the owner (PersonalPolicySetActor).
+	PolicyUpgradeEntry(ctx context.Context, arg PolicyUpgradeEntryParams) (int64, error)
 	PolicyVersionByHash(ctx context.Context, workspaceID string, hash []byte) ([]PolicyVersion, error)
 	PolicyVersionByID(ctx context.Context, workspaceID string, iD string) ([]PolicyVersion, error)
 	// Lookups that may find nothing are :many (zero or one row), so callers outside store need no driver error types.

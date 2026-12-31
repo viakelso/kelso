@@ -13,6 +13,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/authn"
 	"viakelso.com/kelso/gateway/internal/changeset"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -840,7 +841,7 @@ func TestChangeSetPermissionsItemShowsOnlyTheChange(t *testing.T) {
 	c.activate("rules: []")
 	c.perms.base = json.RawMessage(`{"read":"allow","write":"allow","outward":"ask","high_risk":"ask","high_risk_touch":"each",` +
 		`"services":{"slack":{"write":"allow"},"telegram":{"write":"allow"}}}`)
-	c.perms.services = []core.PermissionServicePreview{{Connection: "github", Categories: []core.PermissionCategory{
+	c.perms.services = []core.PermissionServicePreview{{Connection: "github", ConnectionID: "github", Categories: []core.PermissionCategory{
 		{Category: "high_risk", Name: "Risky actions", Actions: []core.PermissionAction{{Label: "Delete issues", Ops: []string{"github.issue.delete"}}}},
 	}}}
 	doc := func(svc string) map[string]any {
@@ -929,14 +930,12 @@ func TestChangeSetRefusesAPolicyItemAfterAConnectionWritesThePolicy(t *testing.T
 	act := item("POST", "/v1/admin/policies/1/activate", nil)
 	perms := item("PUT", "/v1/admin/permissions", map[string]any{"write": "deny"})
 	for name, items := range map[string][]map[string]any{
-		"rename, then policy":            {rename, pol},
-		"rename, then activation":        {rename, act},
-		"rename, then permissions":       {rename, perms},
 		"create, then policy":            {create, pol},
+		"create, then activation":        {create, act},
 		"create, then permissions":       {create, perms},
 		"adopt, then policy":             {adopt, pol},
 		"create, between them":           {pol, create, perms},
-		"rename, before a workspace one": {rename, item("POST", "/v1/admin/workspace-settings", map[string]any{"shared_person_accounts": false}), pol},
+		"create, before a workspace one": {create, item("POST", "/v1/admin/workspace-settings", map[string]any{"shared_person_accounts": false}), pol},
 	} {
 		r := c.propose(agent, items...)
 		if r.code != http.StatusForbidden || !strings.Contains(string(r.body), "change_set_not_allowed") || !strings.Contains(string(r.body), "before") {
@@ -944,6 +943,7 @@ func TestChangeSetRefusesAPolicyItemAfterAConnectionWritesThePolicy(t *testing.T
 		}
 	}
 	c.proposed(agent, pol, rename)
+	c.proposed(agent, rename, pol)
 	c.proposed(agent, perms, create)
 }
 
@@ -1051,6 +1051,10 @@ func TestChangeSetPolicyDiffOverTheStoreChangesOneLine(t *testing.T) {
 		ps = policy.NewStore(policy.StoreConfig{WithWorkspace: c.st.WithWorkspace, Clock: c.clock, Log: slog.New(slog.DiscardHandler)})
 		cfg.PolicyStore = ps
 	})
+	fx, group := team.New(t, c.db), ids.New(ids.PrefixBrokerGroup)
+	fx.Exec(`INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, $2, $2)`, string(c.wsp), group)
+	fx.Exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin)
+		VALUES ($1, $2, 'github-org', 'github', 1, $3, 'active', 'local')`, string(c.wsp), ids.New(ids.PrefixConnection), group)
 	ctx := context.Background()
 	src := `
 version: 1

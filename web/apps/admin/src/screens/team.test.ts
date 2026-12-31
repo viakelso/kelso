@@ -14,7 +14,8 @@ import { customTtl, durationText, inviteState, lifetimeChoices } from "./invites
 import { tokenFromFragment, waysFor, webAddress } from "./invite-accept";
 import { policyAccess } from "./connection-policy";
 import { droppedOnSave, membersWiden } from "./members";
-import { allConnections, allUsers, heldOf, isManager, leaveConsequences, roleActions } from "./users";
+import { allConnections } from "../lib/connection-names";
+import { allUsers, heldOf, isManager, leaveConsequences, roleActions } from "./users";
 import { confirmWords, methodOf } from "../lib/confirm-words";
 
 type User = Schemas["TeamUser"];

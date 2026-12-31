@@ -51,7 +51,7 @@ func TestPersonalPermNarrowOverridden(t *testing.T) {
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
-	if got := eff.doc.Permissions.Services["mine"].CategoryPermissions; got != d.Permissions.Services["mine"].CategoryPermissions {
+	if got := eff.doc.Permissions.Services[string(conID("mine"))].CategoryPermissions; got != d.Permissions.Services[string(conID("mine"))].CategoryPermissions {
 		t.Fatalf("the owner's full-access overrode the admin's read-only for mine: %+v", got)
 	}
 }
@@ -102,7 +102,7 @@ func TestPersonalAskOverrideIx(t *testing.T) {
 		"permissions: { shortcut: approve-writes, services: { mine: { "+svc+" } } }", 1))
 	next := mustDoc(t, strings.Replace(personalBase, "permissions: { shortcut: approve-writes }",
 		"permissions: { shortcut: approve-writes, services: { mine: { "+svc+", ops: { github.repo.delete: { permission: ask, categories: [write] } } } } }", 1))
-	ix := OpIndex{"mine": {"github.repo.delete": {Own: []string{"high_risk", "write"}}}, "team": {}}
+	ix := OpIndex{string(conID("mine")): {"github.repo.delete": {Own: []string{"high_risk", "write"}}}, string(conID("team")): {}}
 	ch := ClassifyChange(prev, next, ix, []PersonalConnection{mine(nil)})
 	t.Logf("change: widening=%v reasons=%v personal=%v", ch.Widening, ch.Reasons, ch.PersonalWidening)
 	if ch.Widening && len(ch.PersonalWidening) == 0 {

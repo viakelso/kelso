@@ -64,7 +64,7 @@ func TestUntrustedAuthorGivesBaseAndOutwardWriteAsks(t *testing.T) {
 // the decision, and nothing asks.
 func TestSteeringOffRaisesNothingButKeepsTheTaint(t *testing.T) {
 	w := newWorldWith(t, collaboratorsTrusted(), policy.Modes{},
-		`{version: 1, connections: {work-github: {}}, permissions: {shortcut: trusted-writes, outward: allow}}`)
+		`{version: 1, connections: {CONNECTION: {}}, permissions: {shortcut: trusted-writes, outward: allow}}`)
 	p := w.actor(nil, ids.KindUser)
 	if resp := w.read(p, apiUntrusted); resp.Status != pipeline.StatusOK || w.current(p.Session) != core.TaintBase {
 		t.Fatalf("read: %s, session %s", resp.Status, w.current(p.Session))

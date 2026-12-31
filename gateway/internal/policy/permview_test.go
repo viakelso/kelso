@@ -22,7 +22,7 @@ func permCons() []core.PermissionConnection {
 			Title: id, Labels: map[string]manifest.OpMessage{"en": {Label: en, Description: en + "."}}}
 	}
 	return []core.PermissionConnection{{
-		Connection: core.ConnectionRef{ID: "con_github", Label: "github-org", Connector: "github", Access: "read_write"},
+		Connection: core.ConnectionRef{ID: conID("github-org"), Label: "github-org", Connector: "github", Access: "read_write"},
 		Ops: []core.OpDef{
 			def("github.issue.list", "read", 1, nil, false, "Read issues"),
 			def("github.search.issues", "read", 1, nil, true, "Search all issues"),
@@ -156,7 +156,7 @@ func TestStorePermissions(t *testing.T) {
 	}
 	// A per-action override sent without categories records the op's current ones; allowing a risky action is a
 	// loosening.
-	ov := json.RawMessage(`{"shortcut":"approve-writes","services":{"github-org":{"ops":{"github.repo.delete":{"permission":"allow"}}}}}`)
+	ov := json.RawMessage(`{"shortcut":"approve-writes","services":{"` + string(conID("github-org")) + `":{"ops":{"github.repo.delete":{"permission":"allow"}}}}}`)
 	if _, err := s.PutPermissions(ctx, e.ta, owner, ov, cons, tight.ETag, false, "en"); code(err) != problem.StepUpRequired {
 		t.Fatalf("allow override without step-up: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestStorePermissions(t *testing.T) {
 	}
 
 	// An override set when the op was in fewer categories stops applying, and both views say so.
-	stale := json.RawMessage(`{"shortcut":"approve-writes","services":{"github-org":{"ops":{"github.repo.delete":{"permission":"allow","categories":["write"]}}}}}`)
+	stale := json.RawMessage(`{"shortcut":"approve-writes","services":{"` + string(conID("github-org")) + `":{"ops":{"github.repo.delete":{"permission":"allow","categories":["write"]}}}}}`)
 	// (Recording other categories counts as a loosening: the widening check doesn't know which are fewer.)
 	if _, err := s.PutPermissions(ctx, e.ta, owner, stale, cons, loose.ETag, true, "en"); err != nil {
 		t.Fatal(err)
@@ -200,7 +200,7 @@ func TestStorePermissions(t *testing.T) {
 	// The protection against steering: ask for the workspace with one service off previews as such; turning it on
 	// applies at once, turning it off again is a loosening.
 	steer := json.RawMessage(`{"shortcut":"approve-writes","steering":"ask"}`)
-	stp, err := s.PreviewPermissions(ctx, e.ta, json.RawMessage(`{"shortcut":"approve-writes","steering":"ask","services":{"github-org":{"steering":"off"}}}`), cons, "en")
+	stp, err := s.PreviewPermissions(ctx, e.ta, json.RawMessage(`{"shortcut":"approve-writes","steering":"ask","services":{"`+string(conID("github-org"))+`":{"steering":"off"}}}`), cons, "en")
 	if err != nil || stp.Steering != SteeringAsk || stp.Services[0].Steering != SteeringOff {
 		t.Fatalf("steering preview: %+v %v", stp, err)
 	}
@@ -221,8 +221,8 @@ func TestStorePermissions(t *testing.T) {
 		"unknown field":   `{"read":"allow","write":"allow","outward":"ask","high_risk":"ask","steer":"off"}`,
 		"bad permission":  `{"shortcut":"approve-writes","write":"maybe"}`,
 		"missing":         `{"read":"allow"}`,
-		"unknown service": `{"shortcut":"approve-writes","services":{"nope":{"read":"deny"}}}`,
-		"unknown op":      `{"shortcut":"approve-writes","services":{"github-org":{"ops":{"github.nope.get":{"permission":"allow"}}}}}`,
+		"unknown service": `{"shortcut":"approve-writes","services":{"` + string(conID("nope")) + `":{"read":"deny"}}}`,
+		"unknown op":      `{"shortcut":"approve-writes","services":{"` + string(conID("github-org")) + `":{"ops":{"github.nope.get":{"permission":"allow"}}}}}`,
 		"two objects":     `{"shortcut":"approve-writes"} {}`,
 		"bad steering":    `{"shortcut":"approve-writes","steering":"maybe"}`,
 	} {
@@ -284,8 +284,8 @@ func TestPermissionsBeforeTheFirstConnection(t *testing.T) {
 			if _, err := s.PutPermissions(ctx, e.ta, owner, body, nil, view.ETag, true, "en"); code(err) != problem.Conflict {
 				t.Fatalf("a second first version: %v", err)
 			}
-			for _, con := range []core.ConnectionRef{{ID: "con_shared", Label: "shared", Scope: "shared"},
-				{ID: "con_own", Label: "own", Scope: "personal", Owner: core.UserID(owner)}} {
+			for _, con := range []core.ConnectionRef{{ID: conID("shared"), Label: "shared", Scope: "shared"},
+				{ID: conID("own"), Label: "own", Scope: "personal", Owner: core.UserID(owner)}} {
 				if _, err := s.EnsureConnection(ctx, e.ta, con, "", nil, owner); err != nil {
 					t.Fatal(err)
 				}
@@ -361,7 +361,7 @@ func TestPutPermissionsOverrideCategoriesNotTheOps(t *testing.T) {
 		t.Fatal(err)
 	}
 	// trusted-writes: read allow (which doesn't reach the explicit search), outward ask.
-	body := json.RawMessage(`{"shortcut":"trusted-writes","services":{"github-org":{"ops":{
+	body := json.RawMessage(`{"shortcut":"trusted-writes","services":{"` + string(conID("github-org")) + `":{"ops":{
 		"github.search.issues":{"permission":"ask","categories":["outward"]}}}}}`)
 	pv, err := s.PreviewPermissions(ctx, e.ta, body, cons, "en")
 	if err != nil {
@@ -452,7 +452,7 @@ func TestStepUpDetails(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Many reasons, one made up of categories that aren't the op's: every one is listed, none cut.
-	body := json.RawMessage(`{"shortcut":"full-access","high_risk_touch":"group","steering":"off","services":{"github-org":{"ops":{
+	body := json.RawMessage(`{"shortcut":"full-access","high_risk_touch":"group","steering":"off","services":{"` + string(conID("github-org")) + `":{"ops":{
 		"github.search.issues":{"permission":"ask","categories":["outward"]},
 		"github.repo.delete":{"permission":"allow"}}}}}`)
 	lines, err := s.PermissionsStepUpDetails(ctx, e.ta, body, act.ETag)
@@ -468,7 +468,7 @@ func TestStepUpDetails(t *testing.T) {
 		want = append(want, "- "+r)
 	}
 	if !slices.Equal(lines, want) || len(lines) < 6 ||
-		!slices.Contains(lines, "- permissions for github-org: the override of github.search.issues is looser") {
+		!slices.Contains(allByLabel(lines), "- permissions for github-org: the override of github.search.issues is looser") {
 		t.Fatalf("details:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}
 	if _, err := s.PermissionsStepUpDetails(ctx, e.ta, body, `"stale"`); code(err) != problem.Conflict {
@@ -490,7 +490,7 @@ permissions:
 		t.Fatal(err)
 	}
 	lines, err = s.ActivationStepUpDetails(ctx, e.ta, strconv.Itoa(v2.Version), act.ETag)
-	if err != nil || !slices.Equal(lines, []string{LooseningHeading, "- permissions for github-org: the override of github.search.issues is looser"}) {
+	if err != nil || !slices.Equal(allByLabel(lines), []string{LooseningHeading, "- permissions for github-org: the override of github.search.issues is looser"}) {
 		t.Fatalf("activation details: %q %v", lines, err)
 	}
 	if _, err := s.ActivationStepUpDetails(ctx, e.ta, "99", act.ETag); code(err) != problem.NotFound {

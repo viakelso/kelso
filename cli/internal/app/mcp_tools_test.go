@@ -63,7 +63,7 @@ func TestMCPToolsPinAndCall(t *testing.T) {
 	}
 	h.g.MCPToolLists[conID] = l
 	put := h.g.Perms.Puts[len(h.g.Perms.Puts)-1]
-	tools := (*put.Services)["work"].Tools
+	tools := (*put.Services)[conID].Tools
 	if tools == nil || len(*tools) != 1 || (*tools)["create_issue"] != "sha256:"+strings.Repeat("b", 64) {
 		t.Fatalf("pins sent: %+v", put.Services)
 	}
@@ -72,7 +72,7 @@ func TestMCPToolsPinAndCall(t *testing.T) {
 	if r.code != 0 || len(h.g.StepUpRequests) != 2 {
 		t.Fatalf("pin --all: %d %s %s", r.code, r.out, r.err)
 	}
-	if tools := (*h.g.Perms.Puts[len(h.g.Perms.Puts)-1].Services)["work"].Tools; tools == nil || len(*tools) != 3 {
+	if tools := (*h.g.Perms.Puts[len(h.g.Perms.Puts)-1].Services)[conID].Tools; tools == nil || len(*tools) != 3 {
 		t.Fatalf("pin --all sent: %+v", tools)
 	}
 
@@ -81,7 +81,7 @@ func TestMCPToolsPinAndCall(t *testing.T) {
 	if r.code != 0 || len(h.g.StepUpRequests) != 2 {
 		t.Fatalf("unpin: %d %s %s", r.code, r.out, r.err)
 	}
-	if tools := (*h.g.Perms.Puts[len(h.g.Perms.Puts)-1].Services)["work"].Tools; tools == nil || len(*tools) != 2 {
+	if tools := (*h.g.Perms.Puts[len(h.g.Perms.Puts)-1].Services)[conID].Tools; tools == nil || len(*tools) != 2 {
 		t.Fatalf("unpin sent: %+v", tools)
 	}
 
@@ -123,7 +123,7 @@ func TestCredentialPinToolsPinsTheShownDefinitions(t *testing.T) {
 	if r.code != 0 || len(h.g.Perms.Puts) == 0 {
 		t.Fatalf("credential --pin-tools: %d %s %s", r.code, r.out, r.err)
 	}
-	tools := (*h.g.Perms.Puts[len(h.g.Perms.Puts)-1].Services)["work"].Tools
+	tools := (*h.g.Perms.Puts[len(h.g.Perms.Puts)-1].Services)[conID].Tools
 	if tools == nil || (*tools)["rotate_deploy_keys"] != "sha256:"+strings.Repeat("c", 64) {
 		t.Fatalf("pinned: %+v", tools)
 	}

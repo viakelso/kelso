@@ -81,11 +81,11 @@ const contentFixtures = `
 `
 
 func TestContentFixtures(t *testing.T) {
-	_, p, err := parse([]byte(contentPolicy), WithFieldMaps(firstPartyIndex(t)))
+	_, p, err := parseNamed([]byte(contentPolicy), WithFieldMaps(firstPartyIndex(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := RunFixtures(p, []byte(contentFixtures))
+	res, err := RunFixtures(p, []byte(contentFixtures), testConnections)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestContentFixtures(t *testing.T) {
 }
 
 func TestContentFixtureErrors(t *testing.T) {
-	_, p, err := parse([]byte(contentPolicy), WithFieldMaps(firstPartyIndex(t)))
+	_, p, err := parseNamed([]byte(contentPolicy), WithFieldMaps(firstPartyIndex(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,14 +119,14 @@ func TestContentFixtureErrors(t *testing.T) {
 		`[ { name: x, content: { connection: { label: m, connector: google }, op: google.message.list, absent: [a] } } ]`:                                    "fixtures[0].content.output",
 		`[ { name: x, content: { connection: { label: m, connector: google }, op: google.message.list, output: {}, absent: [a], partition: { box: a } } } ]`: "fixtures[0].content.partition.box",
 	} {
-		_, err := RunFixtures(p, []byte(src))
+		_, err := RunFixtures(p, []byte(src), testConnections)
 		var pe *ParseError
 		if !errors.As(err, &pe) || pe.Path != path {
 			t.Errorf("%s: got %v, want an error at %s", src, err, path)
 		}
 	}
 	// An op no connector declares a field map for fails the fixture.
-	res, err := RunFixtures(p, []byte(`[ { name: x, content: { connection: { label: m, connector: google }, op: google.nothing.get, output: {}, absent: [a] } } ]`))
+	res, err := RunFixtures(p, []byte(`[ { name: x, content: { connection: { label: m, connector: google }, op: google.nothing.get, output: {}, absent: [a] } } ]`), testConnections)
 	if err != nil || res[0].Passed {
 		t.Fatalf("%v %+v", err, res)
 	}
@@ -135,7 +135,7 @@ func TestContentFixtureErrors(t *testing.T) {
 // Canary (17 Testing): with data rules configured, a canary secret in an op output is in no output, log rendering,
 // screening block or marker, and a canary in the document is in no error.
 func TestContentCanary(t *testing.T) {
-	_, p, err := parse([]byte(contentPolicy), WithFieldMaps(firstPartyIndex(t)))
+	_, p, err := parseNamed([]byte(contentPolicy), WithFieldMaps(firstPartyIndex(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestContentCanary(t *testing.T) {
 			t.Errorf("canary in the %s: %s", name, b)
 		}
 	}
-	_, err = ParseDocument([]byte("version: 1\nmasking: { rules: [ { name: x, match: { value: { equals: \"" + secret + "\", glob: \"" + secret + "\" } }, action: drop } ] }\n"))
+	_, err = documentNamed([]byte("version: 1\nmasking: { rules: [ { name: x, match: { value: { equals: \"" + secret + "\", glob: \"" + secret + "\" } }, action: drop } ] }\n"))
 	if err == nil || strings.Contains(err.Error(), canary.Marker) {
 		t.Fatalf("error %v", err)
 	}

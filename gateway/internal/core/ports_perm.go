@@ -75,8 +75,8 @@ type PermissionReach struct {
 
 // PermissionService is one connection's resolved settings.
 type PermissionService struct {
-	Connection   string `json:"connection"` // the label
-	ConnectionID string `json:"connection_id,omitempty"`
+	Connection   string `json:"connection"`              // the label; the id when the caller can't see the connection
+	ConnectionID string `json:"connection_id,omitempty"` // the key of its entry in the settings
 	Connector    string `json:"connector,omitempty"`
 	// Own says the connection has its own entry in the settings; otherwise it follows the workspace's.
 	Own       bool    `json:"own"`

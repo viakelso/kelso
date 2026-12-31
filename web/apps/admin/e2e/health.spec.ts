@@ -31,7 +31,7 @@ test("the health page shows each connection's state, facts and fixes", async ({ 
   // A denied call: the fix is a policy rule, with the command that explains the decision.
   const denied = card.locator('[data-testid="health-issue"][data-code="policy_denied"]');
   await expect(denied).toContainText("The policy denied the last call (github.pull.merge)");
-  await expect(denied.getByRole("link", { name: "Draft the rule" })).toHaveAttribute("href", "/policy?draft=allow_op&connection=work-github&op=github.pull.merge");
+  await expect(denied.getByRole("link", { name: "Draft the rule" })).toHaveAttribute("href", `/policy?draft=allow_op&connection=${github}&op=github.pull.merge`);
   await expect(denied.locator("[data-command]")).toHaveText("kelso policy explain --connection work-github --op github.pull.merge");
 
   // A failing event source: the fix is a check of the credential, run from here.
@@ -45,7 +45,7 @@ test("the health page shows each connection's state, facts and fixes", async ({ 
   await tiles.getByRole("button", { name: /^Inactive/ }).click();
   await expect(tiles.getByRole("button", { name: /^Inactive/ })).toHaveAttribute("aria-pressed", "true");
   await expect(cards).toHaveCount(2);
-  await expect(page.locator('[data-code="disabled"] [data-command]')).toHaveText("kelso-broker connection enable con_gmailgmailgmailgmailgmail");
+  await expect(page.locator('[data-code="disabled"] [data-command]')).toHaveText("kelso-broker connection enable con_gmailgmailgmailgmailgmailg");
   await expect(page.locator('[data-code="pending"]').getByRole("link", { name: "Adopt it" })).toHaveAttribute("href", "/connections");
   await axe(page, "health, inactive only");
   await tiles.getByRole("button", { name: /^Working/ }).click();

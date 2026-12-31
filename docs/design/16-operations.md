@@ -162,6 +162,13 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   asks for that, waits until the gateway doesn't answer any more, and then for the calls that still run in it. If the
   upgrade fails after that, it says that the gateway is stopped and how to go on. It doesn't know gateways on other hosts
   ([steps](../../deploy/README.md#the-release-that-records-calls)).
+- **The release that stores [connections by id](07-policy-model.md#connections-by-id) in the policy.** The migration
+  converts the active policy, the personal entries and nothing else, in its own transaction: a new version by the
+  gateway, with the audit entry `policy.converted`. Older versions stay as they were; they can be read, and not
+  activated again. What has no exact conversion (a name that leads to no connection or to several, a condition that uses
+  `connection.label` in a way that has no equal by id) stops it before anything changes, and names every such place in
+  every workspace at once, with what to write instead. `kelso-gateway init --check` of the new release says the same on the
+  running installation, and changes nothing; `install.sh` runs it before it stops the old gateway.
 - **Rollback:** binaries can roll back one minor within the expand phase, except over the release above. Data-format
   changes that can't be rolled back (e.g. a re-seal) are announced in release notes, with a backup first ([Backup and
   restore](#backup-and-restore)). **A broker** that goes back to a release from before it recorded [whose app made a

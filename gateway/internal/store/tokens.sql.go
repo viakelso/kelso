@@ -1745,17 +1745,17 @@ func (q *Queries) ListTokenFamilyTree(ctx context.Context, workspaceID string, a
 
 const listUsableConnections = `-- name: ListUsableConnections :many
 SELECT c.id, c.label, c.connector, c.status FROM connections c
-WHERE c.workspace_id = $1 AND c.status <> 'removed'
-  AND ($2::text[] IS NULL OR c.id = ANY($2::text[]) OR c.label = ANY($2::text[]))
+WHERE c.workspace_id = $1 AND (c.status <> 'removed' OR $2::bool)
+  AND ($3::text[] IS NULL OR c.id = ANY($3::text[]) OR c.label = ANY($3::text[]))
   AND (c.scope <> 'personal' AND NOT EXISTS (SELECT 1 FROM connection_members m
                                              WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)
-       OR EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = c.workspace_id AND u.id = $3::text AND u.status = 'active')
-          AND CASE WHEN c.scope = 'personal' THEN c.owner_user_id = $3::text
+       OR EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = c.workspace_id AND u.id = $4::text AND u.status = 'active')
+          AND CASE WHEN c.scope = 'personal' THEN c.owner_user_id = $4::text
                    ELSE EXISTS (SELECT 1 FROM connection_members m
                                 WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id
-                                  AND (m.principal_id = $3::text
+                                  AND (m.principal_id = $4::text
                                        OR m.role_id IN (SELECT b.role_id FROM role_bindings b
-                                                        WHERE b.workspace_id = c.workspace_id AND b.user_id = $3::text
+                                                        WHERE b.workspace_id = c.workspace_id AND b.user_id = $4::text
                                                           AND b.scope = 'workspace'))) END)
 ORDER BY c.label, c.id
 `
@@ -1769,9 +1769,14 @@ type ListUsableConnectionsRow struct {
 
 // The connections a user can use, of refs (ids or labels) or, with NULL, all of them, in label order. By the rule of
 // MemberVisibility: a personal one is its active owner's, and a shared one that lists members is theirs, by user or by a
-// role held workspace-wide. A disabled one too, since it may be enabled again.
-func (q *Queries) ListUsableConnections(ctx context.Context, workspaceID string, refs []string, userID string) ([]ListUsableConnectionsRow, error) {
-	rows, err := q.db.Query(ctx, listUsableConnections, workspaceID, refs, userID)
+// role held workspace-wide. A disabled one too, since it may be enabled again, and a removed one with @removed.
+func (q *Queries) ListUsableConnections(ctx context.Context, workspaceID string, removed bool, refs []string, userID string) ([]ListUsableConnectionsRow, error) {
+	rows, err := q.db.Query(ctx, listUsableConnections,
+		workspaceID,
+		removed,
+		refs,
+		userID,
+	)
 	if err != nil {
 		return nil, err
 	}

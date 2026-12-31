@@ -26,7 +26,7 @@ export const scopeInfo: Record<string, ScopeInfo> = {
   "content:release": { title: "Ask to release held content", detail: "Ask for items content screening withheld to be released.", tier: "use" },
   "approvals:read_all": { title: "See all your approvals", detail: "See every approval you may decide, with what it would do, not only the app's own requests, so the app can ask you to decide them. Only for an app your admin trusts with signed approval decisions.", tier: "decide" },
   "approvals:decide": { title: "Decide approvals", detail: "Approve or deny requests for you: with your passkey on kelso's page, or, for an app your admin trusts with signed approval decisions, after the app's own check.", tier: "decide" },
-  "audit:read": { title: "Read the audit log", detail: "Read and verify the audit log.", tier: "use" },
+  "audit:read": { title: "Read the audit log", detail: "Read and verify the audit log, and list the connections it is about.", tier: "use" },
   "admin:policy": { title: "Change policy", detail: "Write and activate policy versions (each activation needs your passkey).", tier: "admin" },
   "admin:connections": { title: "Manage connections", detail: "Create, change and remove connections and their credentials.", tier: "admin" },
   "admin:personal_connections": { title: "Manage your personal connections", detail: "Create, change and remove your own personal connections and their credentials.", tier: "admin" },

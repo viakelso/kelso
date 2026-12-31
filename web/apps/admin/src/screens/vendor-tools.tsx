@@ -123,11 +123,11 @@ export function VendorTools({ c, lang }: { c: Connection; lang: Lang }) {
     const cur = await api.getPermissions();
     const settings: Settings = structuredClone(cur.data.settings);
     const services = { ...(settings.services ?? {}) };
-    const svc = { ...(services[c.label] ?? {}) };
+    const svc = { ...(services[c.id] ?? {}) };
     const pins: Record<string, string> = Object.fromEntries(Object.entries(svc.tools ?? {}).filter(([n]) => !unpin.includes(n)));
     for (const t of pin) pins[t.name] = t.definition_hash;
     svc.tools = Object.keys(pins).length ? pins : undefined;
-    services[c.label] = svc;
+    services[c.id] = svc;
     settings.services = services;
     // Pinning loosens (a passkey step-up over the exact change); unpinning only tightens.
     const signer = () =>

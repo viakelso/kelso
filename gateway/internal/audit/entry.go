@@ -297,6 +297,10 @@ func noNUL(x any) any {
 	}
 }
 
+// AppendOnly returns a Log that only appends, for a process that changes the database while no gateway runs. The next
+// gateway numbers the entries and signs over them.
+func AppendOnly(now func() time.Time) *Log { return &Log{cfg: Config{Now: now}} }
+
 // Append implements core.AuditLog: it inserts the entry in the caller's transaction. The sequencer assigns its
 // sequence number within ≤ 50 ms of the commit. It fails only for an invalid workspace, kind or event (caller bugs),
 // a database error, or an entry of uncut that is too large (tlog.ErrEntryTooLarge); no other field value makes it fail

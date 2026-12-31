@@ -13,9 +13,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
-	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/screen"
 	"viakelso.com/kelso/screen/detectors"
 	"viakelso.com/kelso/screen/filter"
@@ -162,8 +160,8 @@ func (r *DataRule) normalise(path string) error {
 }
 
 func (m *DataRuleMatch) normalise(path string) error {
-	if m.Connection != "" && !labelRe.MatchString(m.Connection) {
-		return perr(path+".connection", "must be a connection label or id")
+	if m.Connection != "" && !idLike(m.Connection) {
+		return perr(path+".connection", notConnectionID)
 	}
 	var err error
 	if m.Op, err = normGlobs(path+".op", m.Op, globID); err != nil {
@@ -256,8 +254,8 @@ func (m *DataRuleMatch) normalise(path string) error {
 }
 
 func (l *Lock) normalise(path string) error {
-	if l.Connection != "*" && !labelRe.MatchString(l.Connection) {
-		return perr(path+".connection", "required: a connection label or id, or *")
+	if l.Connection != "*" && !idLike(l.Connection) {
+		return perr(path+".connection", "required: a connection's id, or *")
 	}
 	if err := normScope(path+".scope", l.Scope); err != nil {
 		return err
@@ -356,8 +354,8 @@ func (t *Trust) normalise() error {
 	}
 	for label, s := range t.Connections {
 		path := "trust.connections." + safeKey(label)
-		if !labelRe.MatchString(label) {
-			return perr(path, "invalid connection label")
+		if !idLike(label) {
+			return perr(path, notConnectionID)
 		}
 		if s.Shared != nil {
 			return perr(path+".shared", "only under trust.connectors")
@@ -408,8 +406,8 @@ func (m *Modes) normalise() error {
 	}
 	for label, s := range m.Connections {
 		path := "modes.connections." + safeKey(label)
-		if !labelRe.MatchString(label) {
-			return perr(path, "invalid connection label")
+		if !idLike(label) {
+			return perr(path, notConnectionID)
 		}
 		if !slices.Contains(validModes, string(s.Mode)) {
 			return perr(path+".mode", "required: enforce, audit or permissive")
@@ -442,7 +440,7 @@ type contentConfig struct {
 }
 
 type contentRule struct {
-	connection string // label or id; "" for every connection
+	connection string // an id; "" for every connection
 	rule       screen.DataRule
 }
 
@@ -517,7 +515,7 @@ func (r DataRule) screenRule() screen.DataRule {
 }
 
 // FilterConnection returns the content-filter configuration of a connection under this policy (10 Data rules): the
-// workspace-wide data rules and those naming the connection by label or id, the locks naming it (or "*"; a
+// workspace-wide data rules and those naming the connection, the locks naming it (or "*"; a
 // connector's own locks are the document's like any other: sensitive.go), whether recognised sensitive text is let through,
 // and the connection's mode from the modes section ("enforce" when it names none). ok is false when the document
 // configures nothing for the connection: the caller then keeps the default (pipeline.DefaultFilterConnection), which
@@ -558,17 +556,15 @@ func (p *Policy) LetsSensitiveThrough(con core.ConnectionRef) bool {
 // own.
 const DefaultMode = ModeEnforce
 
-// ModeOf returns the mode the modes section gives a connection (its entry by label or id, else modes.default), or ""
+// ModeOf returns the mode the modes section gives a connection (its entry, else modes.default), or ""
 // when the section names none. Scopes are the taint package's: they narrow the mode per partition at screening time.
 func (p *Policy) ModeOf(con core.ConnectionRef) Mode {
 	m := p.doc.Modes
 	if m == nil {
 		return ""
 	}
-	for _, n := range connectionNames(con) {
-		if s, found := m.Connections[n]; found {
-			return s.Mode
-		}
+	if s, found := m.Connections[entryKey(con)]; found {
+		return s.Mode
 	}
 	return m.Default
 }
@@ -618,53 +614,6 @@ func (p *Policy) ExplainContent(d core.Descriptor) []core.ContentExplanation {
 			Classes: slices.Clone(l.NeverPass)})
 	}
 	return out
-}
-
-// renameContent moves the content sections' references to a connection label from one label to another: data rules
-// and locks naming it, and its trust and modes entries. A section that already names the new label is a conflict,
-// as for policy rules (Store.RenameConnection): it would start applying to the renamed connection unseen.
-func (d *Document) renameContent(from, to string) (bool, error) {
-	conflict := func(what string) error {
-		return kelso.New(problem.Conflict, what+" already names the new label, so the rename would apply it to this connection; change it first")
-	}
-	changed := false
-	if m := d.Masking; m != nil {
-		for i := range m.Rules {
-			switch m.Rules[i].Match.Connection {
-			case to:
-				return false, conflict("masking rule " + m.Rules[i].Name)
-			case from:
-				m.Rules[i].Match.Connection, changed = to, true
-			}
-		}
-		for i := range m.Locks {
-			switch m.Locks[i].Connection {
-			case to:
-				return false, conflict("a masking lock")
-			case from:
-				m.Locks[i].Connection, changed = to, true
-			}
-		}
-	}
-	if t := d.Trust; t != nil {
-		if _, ok := t.Connections[to]; ok {
-			return false, conflict("trust.connections")
-		}
-		if s, ok := t.Connections[from]; ok {
-			delete(t.Connections, from)
-			t.Connections[to], changed = s, true
-		}
-	}
-	if m := d.Modes; m != nil {
-		if _, ok := m.Connections[to]; ok {
-			return false, conflict("modes.connections")
-		}
-		if s, ok := m.Connections[from]; ok {
-			delete(m.Connections, from)
-			m.Connections[to], changed = s, true
-		}
-	}
-	return changed, nil
 }
 
 // knownPartitions are the partitions a policy compiled with these field maps accepts: Partitions, and every one an

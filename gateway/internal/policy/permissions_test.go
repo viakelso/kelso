@@ -40,7 +40,7 @@ func mcpUnknown(d *core.Descriptor) {
 // A document without a permissions section gets the default shortcut written out; shortcuts are expanded and never
 // stored, so a shortcut and its values hash the same.
 func TestPermissionsWrittenOut(t *testing.T) {
-	doc, err := ParseDocument([]byte("version: 1\n"))
+	doc, err := documentNamed([]byte("version: 1\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,11 +48,11 @@ func TestPermissionsWrittenOut(t *testing.T) {
 	if p := doc.Permissions; p == nil || p.CategoryPermissions != want || p.HighRiskTouch != HighRiskTouchEach || p.Shortcut != "" {
 		t.Fatalf("default: %+v", doc.Permissions)
 	}
-	a, err := ParseDocument([]byte("version: 1\nconnections: {gh: {shortcut: reviewer-assisted}}\npermissions: {shortcut: approve-writes}\n"))
+	a, err := documentNamed([]byte("version: 1\nconnections: {gh: {shortcut: reviewer-assisted}}\npermissions: {shortcut: approve-writes}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := ParseDocument([]byte(`version: 1
+	b, err := documentNamed([]byte(`version: 1
 connections: {gh: {}}
 permissions:
   read: allow
@@ -79,7 +79,7 @@ permissions:
 		t.Fatalf("a shortcut was stored: %s", c)
 	}
 	// An empty service entry is dropped.
-	c, err := ParseDocument([]byte("version: 1\nconnections: {gh: {}}\npermissions: {shortcut: trusted-writes, services: {gh: {}}}\n"))
+	c, err := documentNamed([]byte("version: 1\nconnections: {gh: {}}\npermissions: {shortcut: trusted-writes, services: {gh: {}}}\n"))
 	if err != nil || c.Permissions.Services != nil {
 		t.Fatalf("empty entry: %+v %v", c.Permissions, err)
 	}
@@ -110,7 +110,7 @@ permissions:
 	}
 	for _, c := range cases {
 		x := Evaluate(p, c.d, core.DecisionContext{})
-		if x.Decision.Outcome != c.want || !slices.Contains(x.Decision.Rules, c.rule) {
+		if x.Decision.Outcome != c.want || !slices.Contains(allByLabel(x.Decision.Rules), c.rule) {
 			t.Errorf("%s: %+v", c.name, x.Decision)
 		}
 	}
@@ -339,12 +339,12 @@ permissions:
 			return strings.Replace(s, "mail: {} }", "mail: {}, slack: { shortcut: read-only } }", 1)
 		}, true},
 	}
-	prev, err := ParseDocument([]byte(base))
+	prev, err := documentNamed([]byte(base))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range cases {
-		next, err := ParseDocument([]byte(c.edit(base)))
+		next, err := documentNamed([]byte(c.edit(base)))
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -357,7 +357,7 @@ permissions:
 // Coverage lists the permission settings' rule as generated.
 func TestPermissionsCoverage(t *testing.T) {
 	p := mustPolicy(t, "version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: approve-writes }\n")
-	con := core.ConnectionRef{Label: "github-org", Connector: "github", Scope: "shared"}
+	con := core.ConnectionRef{ID: conID("github-org"), Label: "github-org", Connector: "github", Scope: "shared"}
 	cov := p.Coverage(con, core.OpRef{ID: "github.issue.delete", Kind: "write", Risk: 2, Effects: []string{"destructive"}})
 	if cov.Status != core.CoverageCovered || len(cov.Rules) != 1 || cov.Rules[0].ID != "permissions.high_risk" || !cov.Rules[0].Preset {
 		t.Fatalf("%+v", cov)

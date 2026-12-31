@@ -161,10 +161,9 @@ Below the four, folded by default:
   category to the op, for example `write` gaining the `destructive` effect, the override stops applying, the op
   follows its stricter categories, and the page marks it "Changed since you set it" until the person sets it again
   (a loosening, with a touch). So an upgrade can't carry an old `allow` onto a more dangerous op.
-- **Overrides follow the connection, not its label.** A rename rewrites `services.<label>` with the connection's entry
-  in the same version, and is refused while an entry already names the new label, as for rules
-  ([07 Connection rename](07-policy-model.md#policy-lifecycle)); so renaming connections (an admin change, not a
-  kelso change) can never move a looser entry onto another connection or a stricter one off it.
+- **Overrides follow the connection, not its label.** `services` holds connections by id
+  ([07](07-policy-model.md#connections-by-id)), so renaming connections (an admin change, not a kelso change) can never
+  move a looser entry onto another connection or a stricter one off it.
 - **Action names come from the manifest.** Every op carries a short user-facing label and a one-line description
   ([09](09-connectors.md#operation-definition)), translatable: English is required, other locales
   ship as the connector's message catalog and fall back to English. Ops that differ only in ways people don't see
@@ -206,7 +205,7 @@ publishes anything, and refuses opaque writes after it.
 | **Per service** | each connection is set to Ask or Off on its own; the workspace's value is the default for new connections |
 
 In the policy it is `permissions.steering` (`off` or `ask`) and, per connection,
-`permissions.services.<label>.steering`, which wins over the workspace's for that connection; a connection without
+`permissions.services.<connection>.steering`, which wins over the workspace's for that connection; a connection without
 its own value follows the workspace's. The settings page shows **Per service** when any connection's value differs
 from the workspace's. When it is off for a call's connection the gate raises nothing, its opaque-write refusal
 included: what the permission settings, the floor and rules say decides, and the explanation says the gate was off.
@@ -234,7 +233,7 @@ yet). Reactions are risk-2 writes, not `outward`, so they don't count; edits of 
 strictest of it and the call's categories decides, so `outward: allow` lets the bot post freely and still asks
 before an agent posts as the human.
 
-- In the policy it is `permissions.send_as_you` and, per connection, `permissions.services.<label>.send_as_you`.
+- In the policy it is `permissions.send_as_you` and, per connection, `permissions.services.<connection>.send_as_you`.
   Left out, it is what the four permissions' shortcut sets: **Allowed** for `full-access` (full access means full),
   **Forbidden** for `read-only`, **Ask me** otherwise; a connection that sets all four of its own follows its own
   four, else the workspace's. A value equal to that is left out of the stored version, so a version stored before
@@ -375,11 +374,16 @@ proposing grants nothing) sends a list of admin requests as one proposal:
   or an activation optionally followed by the permission settings: another would be applied over the first one's
   result and undo its change unseen, and is refused (`change_set_not_allowed`; give both changes in one item). The
   permission settings after a version or an activation are refused as well when that version holds other settings,
-  and so is any such item after a connection's creation, adoption or rename, which writes the policy itself (put it
+  and so is any such item after a connection's creation or adoption, which writes the policy itself (put it
   before the connection's change): either could never apply. Before writing such an item the gateway checks again
   that what it changes over the set's earlier items is what was shown (the version's lines again, the settings it
   was shown against, an activation only over the base and with its lines again); otherwise the item fails and the
   set stops there.
+- **A connection and its rules in one set.** The gateway gives a connection that the set creates its id when the set is
+  proposed. A policy version earlier in the set may name the connection, and holds that id from then on; the
+  connection gets the same id when the set is applied, so it never runs without the rules the owner confirmed. The
+  names in a policy item are replaced by ids at the proposal too: what the owner confirms leads to the same
+  connections whatever is renamed meanwhile. Undoing a rename and undoing a policy item are independent of each other.
 - The owner reviews it on `/change-sets/{id}`, which renders the diff from the gateway's own data, never from text
   the agent wrote (the agent's `title` and notes are shown as the agent's words), and confirms **the whole set with
   one touch** bound to the set's digest (the passkey dialog lists each change's summary and each line a policy or
@@ -408,7 +412,7 @@ proposing grants nothing) sends a list of admin requests as one proposal:
   `change_set.applied` entry. The items applied before a stop stay applied, and the set's page offers to
   undo them as setup mode's **Undo all** does. Undoing the set that wrote the workspace's first policy brings the
   default settings back, as a version of their own; nothing is shown as undone that still holds. An undo writes only
-  over the policy the set itself left, and over what its own renames made of it: a choice somebody makes beside the
+  over the policy the set itself left: a choice somebody makes beside the
   set, while it is applied or later, stays, and the undo stops with `change_set_stale`. `kelso admin change-sets confirm` prints the set, then exits 1 with `change_set_failed`, naming the item it stopped at, its
   request and the gateway's reason (its problem code as the error's `detail`). A set whose `base` no longer matches
   (someone changed the policy) is refused (`change_set_stale`) and must be proposed again. A set expires after 24
@@ -478,7 +482,7 @@ These need the owner's own touch on their own page. Everything else on the
 may be proposed and confirmed with one touch, or applied in setup mode: the owner's touch over the diff, or over the
 mode, is the person deciding. **The two-person rule holds in setup mode too**: a change that needs a second owner or admin
 is held for them, and the rest goes on. The mode's log shows it as not applied, with the approval. Once approved it is made
-outside the mode, so Undo all doesn't cover it.
+outside the mode, so Undo all doesn't cover it, and a set with such a change is never shown as undone.
 
 ## Approving in bulk
 
@@ -552,7 +556,7 @@ permissions:
   high_risk_touch: each  # each | group: whether risky requests may be approved in a group
   confirm_by:            # who may decide under ask; default person
     write: [person, reviewer]
-  services:              # per connection (label), any of the above
+  services:              # per connection (written by name, stored by id), any of the above
     mail-work:
       outward: deny
     github-org:
@@ -563,14 +567,13 @@ permissions:
         github.repo.transfer: deny
 ```
 
-- A connection entry may name a shortcut (`connections.<label>.shortcut`), shorthand for
-  `permissions.services.<label>.shortcut` in a document written by hand; both are written out on save, so the stored
+- A connection entry may name a shortcut (`connections.<connection>.shortcut`), shorthand for
+  `permissions.services.<connection>.shortcut` in a document written by hand; both are written out on save, so the stored
   version holds the four values.
-- A service entry needs a connection entry with its label, so a looser entry can't wait for the next connection
-  given that label.
+- A service entry needs an entry of the same connection under `connections`.
 
 - The section compiles to one generated rule per call, with the deciding entry as its id (`permissions.outward`,
-  `permissions.services.github-org.ops.github.issue.delete`), so `kelso policy explain` and the audit name it.
+  `permissions.services.con_….ops.github.issue.delete`), so `kelso policy explain` and the audit name it.
 - The section replaces each connection's `preset` key, and a policy document without it is invalid: every new
   workspace starts with it written out at `trusted-writes` ([No migration](#no-migration)).
 - The floor's minimum becomes the `high_risk` permission ([07](07-policy-model.md#floor)); its other rows stay in

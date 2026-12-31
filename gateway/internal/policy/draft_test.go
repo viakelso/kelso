@@ -41,7 +41,7 @@ func TestAddRule(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := AddRule([]byte(draftBase), c.d)
+			got, err := addRuleNamed([]byte(draftBase), c.d)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -53,11 +53,11 @@ func TestAddRule(t *testing.T) {
 					t.Errorf("the new source lost %q:\n%s", keep, got.Source)
 				}
 			}
-			doc, err := ParseDocument([]byte(got.Source))
+			doc, err := documentNamed([]byte(got.Source))
 			if err != nil {
 				t.Fatalf("the new source doesn't parse: %v\n%s", err, got.Source)
 			}
-			rules := doc.Connections[c.d.Connection].Rules
+			rules := doc.Connections[string(conID(c.d.Connection))].Rules
 			r := rules[len(rules)-1]
 			if r.ID != c.id || r.Outcome != c.outcome {
 				t.Fatalf("rule = %+v", r)
@@ -82,7 +82,7 @@ func TestAddRule(t *testing.T) {
 // (which allows no explicit op).
 func TestAddRuleAllowsOnlyThatOp(t *testing.T) {
 	base := "version: 1\nconnections:\n  github-org:\n    shortcut: trusted-writes\n"
-	got, err := AddRule([]byte(base), RuleDraft{Connection: "github-org", Kind: DraftAllowOp, Op: "github.search.code", App: appTriage})
+	got, err := addRuleNamed([]byte(base), RuleDraft{Connection: "github-org", Kind: DraftAllowOp, Op: "github.search.code", App: appTriage})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestAddRuleRefuses(t *testing.T) {
 		"invalid source":     {"version: [", RuleDraft{Connection: "slack", Kind: DraftReadOnly}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := AddRule([]byte(c.src), c.d)
+			_, err := addRuleNamed([]byte(c.src), c.d)
 			var pe *ParseError
 			if !errors.As(err, &pe) {
 				t.Fatalf("err = %v, want a ParseError", err)
@@ -144,14 +144,14 @@ func TestUniqueRuleID(t *testing.T) {
 // A generated version's source is canonical JSON; the draft comes back as block YAML.
 func TestAddRuleToJSONSource(t *testing.T) {
 	src := `{"version":1,"defaults":{"unmatched":"deny"},"connections":{"slack":{"shortcut":"read-only"}}}`
-	got, err := AddRule([]byte(src), RuleDraft{Connection: "slack", Kind: DraftAskWrites})
+	got, err := addRuleNamed([]byte(src), RuleDraft{Connection: "slack", Kind: DraftAskWrites})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(got.Source, "\"") || !strings.Contains(got.Source, "\n  slack:\n    shortcut: read-only\n") {
 		t.Fatalf("source is not block YAML:\n%s", got.Source)
 	}
-	if _, err := ParseDocument([]byte(got.Source)); err != nil {
+	if _, err := documentNamed([]byte(got.Source)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -167,11 +167,19 @@ func TestAddRuleRefusesSharedYAML(t *testing.T) {
 		"an anchored entry":     "version: 1\nconnections:\n  a: &e\n    shortcut: read-only\n  b: *e\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := AddRule([]byte(src), RuleDraft{Connection: "a", Kind: DraftAllowOp, Op: "o.y"})
+			_, err := addRuleNamed([]byte(src), RuleDraft{Connection: "a", Kind: DraftAllowOp, Op: "o.y"})
 			var pe *ParseError
 			if !errors.As(err, &pe) || !strings.Contains(pe.Msg, "anchors") {
 				t.Fatalf("got %v", err)
 			}
 		})
 	}
+}
+
+// addRuleNamed is AddRule for a source and a draft with names; what it returns has names.
+func addRuleNamed(src []byte, d RuleDraft) (DraftedRule, error) {
+	d.Connection = string(conID(d.Connection))
+	got, err := AddRule(byID(src), d)
+	got.Source, got.Path = byLabel(got.Source), byLabel(got.Path)
+	return got, err
 }

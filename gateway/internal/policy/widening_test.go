@@ -73,13 +73,13 @@ rules:
 			return s + "  - { id: t, match: { targets: { repo: [a] } }, outcome: allow }\n"
 		}, true},
 	}
-	prev, err := ParseDocument([]byte(base))
+	prev, err := documentNamed([]byte(base))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			next, err := ParseDocument([]byte(tc.edit(base)))
+			next, err := documentNamed([]byte(tc.edit(base)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -124,7 +124,7 @@ func TestFixtures(t *testing.T) {
   expect: allow
   deny_code: policy_denied
 `
-	res, err := RunFixtures(p, []byte(src))
+	res, err := RunFixtures(p, []byte(src), testConnections)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestFixtures(t *testing.T) {
 		"- {name: a, expect: allow, descriptor: {}, extra: 1}",
 		"name: not a list",
 	} {
-		if _, err := RunFixtures(p, []byte(bad)); err == nil {
+		if _, err := RunFixtures(p, []byte(bad), testConnections); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
 	}

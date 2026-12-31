@@ -407,8 +407,8 @@ type PolicyExpected struct {
 
 type policyExpectedKey struct{}
 
-// WithPolicyExpected returns ctx, whose policy writes move e. A rename is made over e only, and an activation that names no
-// version is refused when one became active that e doesn't know.
+// WithPolicyExpected returns ctx, whose policy writes move e. An activation that names no version is refused when one became
+// active while e expects none.
 func WithPolicyExpected(ctx context.Context, e *PolicyExpected) context.Context {
 	return context.WithValue(ctx, policyExpectedKey{}, e)
 }

@@ -37,7 +37,6 @@ const (
 type (
 	celConnection struct {
 		ID        string    `cel:"id"`
-		Label     string    `cel:"label"`
 		Connector string    `cel:"connector"`
 		Env       string    `cel:"env"`
 		Scope     string    `cel:"scope"`
@@ -283,6 +282,10 @@ func compileWhen(src string, restrictive, exactOps bool, targetCheck targetCheck
 	}
 	a, iss := env.Compile(src)
 	if iss != nil && iss.Err() != nil {
+		if reads, err := whenMayReadLabel(src); err == nil && reads && strings.Contains(src, "label") {
+			return nil, fmt.Errorf("a condition can't read connection.label, because a name can change: compare connection.id "+
+				"with the connection's id: %w", iss.Err())
+		}
 		return nil, iss.Err()
 	}
 	if !a.OutputType().IsExactType(cel.BoolType) {
@@ -467,7 +470,7 @@ func newActivation(d *core.Descriptor) *celActivation {
 	vars := map[string]any{
 		"workspace": string(d.Workspace),
 		"connection": celConnection{
-			ID: string(c.ID), Label: c.Label, Connector: c.Connector, Env: c.Env, Scope: c.Scope,
+			ID: string(c.ID), Connector: c.Connector, Env: c.Env, Scope: c.Scope,
 			Owner: string(c.Owner), Access: c.Access,
 			Broker: celBroker{Group: string(c.Broker.Group), Labels: nonNilMap(c.Broker.Labels), Assurance: c.Broker.Assurance},
 		},
@@ -596,14 +599,13 @@ func normaliseValue(v any, depth int) any {
 	}
 }
 
-// whenMayReadLabel reports whether a condition may read the connection's label (whenMayRead). A rename refuses such
-// a condition (07 Policy lifecycle): a label built at run time, matched by prefix or spelt with escapes would
-// silently change meaning.
+// whenMayReadLabel reports whether a condition may read the connection's label (whenMayRead), which only documents from
+// before connections were held by id can (conditionByID).
 func whenMayReadLabel(src string) (bool, error) { return whenMayRead(src, "label") }
 
 // connectionNameFields are the fields of the connection variable that name one connection, or one person's: a
 // condition reading them can single out a connection that doesn't exist yet (withoutNames).
-var connectionNameFields = []string{"label", "id", "owner"}
+var connectionNameFields = []string{"id", "owner"}
 
 // whenMayRead reports whether a condition may read any of the connection variable's fields: it selects one of
 // them, or uses the connection variable other than to select another field (passed whole, indexed, or in a
@@ -618,7 +620,7 @@ func whenMayRead(src string, fields ...string) (bool, error) {
 		return false, iss.Err()
 	}
 	idents := map[int64]bool{} // ids of `connection` identifiers
-	other := map[int64]bool{}  // ids of `connection` identifiers that only select a field other than label
+	other := map[int64]bool{}  // ids of `connection` identifiers that only select a field other than fields
 	ast.PreOrderVisit(a.NativeRep().Expr(), ast.NewExprVisitor(func(e ast.Expr) {
 		switch e.Kind() {
 		case ast.IdentKind:

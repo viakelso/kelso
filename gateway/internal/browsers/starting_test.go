@@ -173,12 +173,12 @@ func provided(t *testing.T) (w *world, f *pretend, con string) {
 	f = &pretend{longest: 6 * time.Hour, within: 10 * time.Minute, now: w.clock.Now, secret: canary.New("address")}
 	w.cfg.Providers = map[string]Provider{"acme": f}
 	w.restart()
-	w.rules(allowed, "shop")
 	w.connect("acme", "")
 	con, err := w.at("shop", "external")
 	if err != nil {
 		t.Fatal(err)
 	}
+	w.rules(allowed, "shop")
 	return w, f, con
 }
 

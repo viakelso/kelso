@@ -15,7 +15,7 @@ func TestSettingsModes(t *testing.T) {
 	s, err := Compile(policy.Trust{}, policy.Modes{
 		Default: policy.ModeAudit,
 		Connections: map[string]policy.ModeSpec{
-			"work-github": {Mode: policy.ModeEnforce, Scopes: map[string]policy.Mode{
+			"con_gh": {Mode: policy.ModeEnforce, Scopes: map[string]policy.Mode{
 				"repo:acme/security-*": policy.ModePermissive, "repo:acme/security-core": policy.ModeEnforce}},
 			"con_quiet": {Mode: policy.ModePermissive, Taint: &off},
 		},
@@ -56,7 +56,7 @@ func TestSettingsModes(t *testing.T) {
 func TestSettingsTrust(t *testing.T) {
 	s, err := Compile(policy.Trust{
 		Connectors:  map[string]policy.TrustSpec{"github": {Collaborators: true, Orgs: policy.List{"acme"}}},
-		Connections: map[string]policy.TrustSpec{"mail": {Domains: policy.List{"corp.example"}}},
+		Connections: map[string]policy.TrustSpec{"con_2": {Domains: policy.List{"corp.example"}}},
 	}, policy.Modes{})
 	if err != nil {
 		t.Fatal(err)

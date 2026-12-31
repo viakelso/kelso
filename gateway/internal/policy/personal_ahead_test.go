@@ -8,7 +8,6 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
-	"viakelso.com/kelso/gateway/internal/core/ids"
 )
 
 // What an admin wrote ahead for a label is checked when a member creates (or adopts) a personal connection with
@@ -18,7 +17,9 @@ func TestPersonalWrittenAhead(t *testing.T) {
 	e := newPersonalEnv(t, nil)
 	ctx := context.Background()
 	w := string(e.ta)
-	id := core.ConnectionID(ids.New(ids.PrefixConnection))
+	id := conID("gh")
+	// Only a change set that creates the connection can write for it ahead: it has the id from when the set is proposed.
+	planned := core.WithNewConnections(ctx, []core.NewConnection{{ID: id, Label: "gh", Connector: "github"}})
 	gh := core.ConnectionRef{ID: id, Label: "gh", Connector: "github", Scope: "personal", Owner: e.bob}
 	withGH := func(entry, services string) string {
 		src := strings.Replace(personalBase, "team: {}, mine: {}", "team: {}, mine: {}, gh: "+entry, 1)
@@ -44,7 +45,7 @@ func TestPersonalWrittenAhead(t *testing.T) {
 				t.Fatalf("%s: %v", name, err)
 			}
 			for _, want := range wants {
-				if !strings.Contains(err.Error(), want) {
+				if !strings.Contains(byLabel(err.Error()), want) {
 					t.Fatalf("%s: %q doesn't name %q", name, err, want)
 				}
 			}
@@ -55,7 +56,7 @@ func TestPersonalWrittenAhead(t *testing.T) {
 	}
 
 	// The reviewer's case: an allow on writes and full-access, written ahead.
-	e.activate(t, withGH("{ rules: [ { id: all, match: { op: { kind: [write] } }, outcome: allow } ] }", "{ shortcut: full-access }"), true)
+	e.activateIn(planned, t, withGH("{ rules: [ { id: all, match: { op: { kind: [write] } }, outcome: allow } ] }", "{ shortcut: full-access }"), true)
 	refused("allow and full-access", "connections.gh.all", "permissions for gh")
 	if !slices.ContainsFunc(e.audit.Entries(), func(a core.AuditEntry) bool {
 		return a.Event == "policy.connection_refused" && a.Fields["label"] == "gh" && a.Fields["owner"] == string(e.bob)
@@ -63,18 +64,18 @@ func TestPersonalWrittenAhead(t *testing.T) {
 		t.Fatalf("policy.connection_refused: %+v", e.audit.Entries())
 	}
 	// Full-access alone is still looser than read-only.
-	e.activate(t, withGH("{}", "{ shortcut: full-access }"), true)
+	e.activateIn(planned, t, withGH("{}", "{ shortcut: full-access }"), true)
 	refused("full-access", "permissions for gh")
 	// So are a rule naming the label elsewhere, a weaker mode and a trusted domain, written ahead by label or by id.
-	e.activate(t, addLine(personalBase, "rules:\n", "  - { id: by-label, match: { connection: { label: [gh, team] }, op: { kind: [write] } }, outcome: allow }\n"), true)
+	e.activateIn(planned, t, addLine(personalBase, "rules:\n", "  - { id: by-label, match: { connection: { label: [gh, team] }, op: { kind: [write] } }, outcome: allow }\n"), true)
 	refused("a matcher naming gh", "by-label")
-	e.activate(t, strings.Replace(personalBase, "mine: { mode: enforce }", "mine: { mode: enforce }\n    gh: { mode: permissive }", 1), true)
+	e.activateIn(planned, t, strings.Replace(personalBase, "mine: { mode: enforce }", "mine: { mode: enforce }\n    gh: { mode: permissive }", 1), true)
 	refused("a permissive mode")
-	e.activate(t, strings.Replace(personalBase, "connections: { mine: { domains: [corp.example] } }", "connections: { mine: { domains: [corp.example] }, "+string(id)+": { domains: [x.example] } }", 1), true)
+	e.activateIn(planned, t, strings.Replace(personalBase, "connections: { mine: { domains: [corp.example] } }", "connections: { mine: { domains: [corp.example] }, "+string(id)+": { domains: [x.example] } }", 1), true)
 	refused("trust by id")
 
 	// What narrows stays: a deny on reads and a stricter service entry, written ahead, are kept and applied.
-	e.activate(t, withGH("{ rules: [ { id: no-reads, match: { op: { kind: [read] } }, outcome: deny } ] }", "{ read: deny, write: deny, outward: deny, high_risk: deny, send_as_you: deny }"), true)
+	e.activateIn(planned, t, withGH("{ rules: [ { id: no-reads, match: { op: { kind: [read] } }, outcome: deny } ] }", "{ read: deny, write: deny, outward: deny, high_risk: deny, send_as_you: deny }"), true)
 	if err := e.s.CheckConnection(ctx, e.ta, gh, ShortcutReadOnly, nil, core.PrincipalID(e.bob)); err != nil {
 		t.Fatalf("a narrowing written ahead: %v", err)
 	}
@@ -102,7 +103,7 @@ func TestPersonalWrittenAhead(t *testing.T) {
 func TestPersonalCreatedWithShortcut(t *testing.T) {
 	e := newPersonalEnv(t, nil)
 	ctx := context.Background()
-	gh := core.ConnectionRef{ID: core.ConnectionID(ids.New(ids.PrefixConnection)), Label: "gh", Connector: "github", Scope: "personal", Owner: e.bob}
+	gh := core.ConnectionRef{ID: conID("gh"), Label: "gh", Connector: "github", Scope: "personal", Owner: e.bob}
 	if _, err := e.s.EnsureConnection(ctx, e.ta, gh, ShortcutReadOnly, nil, core.PrincipalID(e.bob)); err != nil {
 		t.Fatal(err)
 	}
@@ -110,15 +111,16 @@ func TestPersonalCreatedWithShortcut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := servicesEntry(a.Document(), "gh"); s == nil || s.Read != "allow" || s.Write != "deny" {
+	if s := servicesEntry(a.Document(), string(gh.ID)); s == nil || s.Read != "allow" || s.Write != "deny" {
 		t.Fatalf("gh's service entry: %+v", s)
 	}
+	seedConnections(t, e.db, string(e.ta), "ci")
 	e.activate(t, strings.Replace(personalBase, "team: {}, mine: {}", "team: {}, mine: {}, ci: {}", 1), true)
-	ci := core.ConnectionRef{Label: "ci", Connector: "github", Scope: "shared"}
+	ci := core.ConnectionRef{ID: conID("ci"), Label: "ci", Connector: "github", Scope: "shared"}
 	if _, err := e.s.EnsureConnection(ctx, e.ta, ci, ShortcutFullAccess, nil, e.admin); err != nil {
 		t.Fatal(err)
 	}
-	if a, _ = e.s.ActivePolicy(ctx, e.ta); servicesEntry(a.Document(), "ci") != nil {
+	if a, _ = e.s.ActivePolicy(ctx, e.ta); servicesEntry(a.Document(), string(ci.ID)) != nil {
 		t.Fatal("a shared connection's entry written ahead gained the shortcut")
 	}
 }

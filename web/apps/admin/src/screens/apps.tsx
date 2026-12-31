@@ -660,7 +660,7 @@ export function AppDetail({ id }: { id: string }) {
 
 /** ConnectedApps is the user's own consents, with revoke. */
 function ConnectedApps({ lang }: { lang: Lang }) {
-  const { api, me } = useSession();
+  const { api } = useSession();
   const at = appsText[lang];
   const t = at.connected;
   const mine = useLoad(() => api.listMyApps(), [api]);
@@ -678,8 +678,8 @@ function ConnectedApps({ lang }: { lang: Lang }) {
     mine.reload();
   });
   const catalog = useLoad(() => api.listConnectors().catch(() => ({ items: [] as Schemas["ConnectorList"]["items"] })), [api]);
-  // What the user may let an app use, as the consent page offers it: shared connections and their own.
-  const usable = (cons.data?.items ?? []).filter((c) => c.status === "active" && (c.scope !== "personal" || c.owner === me?.principal));
+  // What the user may let an app use, as the consent page offers it.
+  const usable = (cons.data?.items ?? []).filter((c) => c.status === "active" && !c.no_access);
   const services = [...new Set([...(catalog.data?.items ?? []).map((x) => x.connector), ...usable.map((c) => c.connector)])].sort();
   const items = soonFirst(mine.data?.items ?? []);
   return (

@@ -5,6 +5,7 @@
 // over the statement bytes, and HPKE-sealed credentials it opens with the broker's key. It records every exchange so
 // the canary tests can search them. Not shipped: the build includes only src/.
 
+import { githubID } from "./ids";
 import { mockIssuer } from "./issuer";
 import { b64url, cbor, connstatement, display, hpke, recovery, type Schemas, statement, stepup } from "@kelso/sdk-ts";
 import { http, HttpResponse } from "msw/http";
@@ -48,7 +49,7 @@ export const brokerKeys = {
   sealing_priv: "VrF9SypDHAJqCzD1ajZnzw4mN4v0YgxkvnLgbYfZa-Q",
 };
 export const workspace = mockWorkspace;
-export const githubID = "con_bbbbbbbbbbbbbbbbbbbbbbbbbb";
+export { githubID };
 export const nonce = "mock-dpop-nonce-1";
 
 export interface Exchange {
@@ -341,12 +342,12 @@ export class World {
     const conn = (c: Partial<S["Connection"]> & Pick<S["Connection"], "id" | "label" | "connector" | "status">): S["Connection"] => ({ connector_major: 1, scope: "shared", broker_group: this.groups[0]!.id, broker: brokerKeys.broker, health: "ok", origin: "tunnel", created_at: iso(now - 3600e3), credential_slots: ["app", "default"], setup: setupOf(c.connector), ...localCommands(c.id), ...c });
     this.retiredLabels = new Map();
     // The inbox was created before the Google connector reached Drive.
-    this.stale = new Map([["con_gmailgmailgmailgmailgmail", ["https://www.googleapis.com/drive/v3/"]]]);
+    this.stale = new Map([["con_gmailgmailgmailgmailgmailg", ["https://www.googleapis.com/drive/v3/"]]]);
     this.connections = new Map(
       [
         conn({ id: githubID, label: "work-github", connector: "github", status: "active", account_id: "1", account_label: "octocat", health_checked_at: iso(now - 7200e3), requested_ceiling: ceiling("read_write", ["github.issue.*", "github.pull.*"]), stored_ceiling: ceiling("read_write", ["github.issue.*", "github.pull.*"]) }),
-        conn({ id: "con_slackslackslackslackslack", label: "team-slack", connector: "slack", status: "pending", origin: "local", health: "unknown", stored_ceiling: ceiling("read", ["*"]), record_digest: "9d3b6a0c1e7f4a2b8c5d0e6f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b" }),
-        conn({ id: "con_gmailgmailgmailgmailgmail", label: "inbox", connector: "google", status: "disabled", health: "offline", local_enable_command: "kelso-broker connection enable con_gmailgmailgmailgmailgmail", stored_ceiling: ceiling("read", ["*"]) }),
+        conn({ id: "con_slackslackslackslackslacks", label: "team-slack", connector: "slack", status: "pending", origin: "local", health: "unknown", stored_ceiling: ceiling("read", ["*"]), record_digest: "9d3b6a0c1e7f4a2b8c5d0e6f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b" }),
+        conn({ id: "con_gmailgmailgmailgmailgmailg", label: "inbox", connector: "google", status: "disabled", health: "offline", local_enable_command: "kelso-broker connection enable con_gmailgmailgmailgmailgmailg", stored_ceiling: ceiling("read", ["*"]) }),
       ].map((c) => [c.id, c]),
     );
     const ap = (a: Partial<S["Approval"]> & Pick<S["Approval"], "id" | "op" | "summary">): S["Approval"] => ({
@@ -377,7 +378,7 @@ export class World {
         ap({ id: "apr_deceptivedeceptivedecept", op: "github.repo.delete_branch@1", summary: "Delete branch acme/apiі:‮niam", effects: ["destructive"], categories: ["high_risk"], single_reason: "taint", bind: { owner: "acme", repo: "apiі", branch: "‮niam" }, context: { taint: "base" }, rules: ["destructive-needs-approval"] }),
         // History.
         ap({ id: "apr_donedonedonedonedonedonedo", op: "github.issue.comment@1", summary: "Comment on acme/web#9", status: "executed", can_decide: false, created_at: iso(now - 7200e3), executed_at: iso(now - 7100e3), result_summary: "Comment created" }),
-        ap({ id: "apr_deniedslackdeniedslackde", op: "slack.chat.post@1", summary: "Post in #general", connection: "con_slackslackslackslackslack", connection_label: "team-slack", status: "denied", can_decide: false, created_at: iso(now - 3 * 3600e3), bind: { channel: "C024BE91L" }, preview: { text: "Deploying now, hold merges." }, decisions: [{ by: this.user, level: "top", verdict: "deny", at: iso(now - 3 * 3600e3 + 60e3), comment: "Not in #general, use #deploys." }] }),
+        ap({ id: "apr_deniedslackdeniedslackde", op: "slack.chat.post@1", summary: "Post in #general", connection: "con_slackslackslackslackslacks", connection_label: "team-slack", status: "denied", can_decide: false, created_at: iso(now - 3 * 3600e3), bind: { channel: "C024BE91L" }, preview: { text: "Deploying now, hold merges." }, decisions: [{ by: this.user, level: "top", verdict: "deny", at: iso(now - 3 * 3600e3 + 60e3), comment: "Not in #general, use #deploys." }] }),
         ap({ id: "apr_expiredexpiredexpiredexp", op: "github.issue.close@1", summary: "Close acme/api#300", status: "expired", can_decide: false, created_at: iso(now - 3 * 86400e3), expires_at: iso(now - 2 * 86400e3), bind: { owner: "acme", repo: "api", number: "300" } }),
         ap({ id: "apr_cancelledcancelledcancel", op: "github.issue.comment@1", summary: "Comment on acme/web#2", requester: { root: this.user, leaf: "dev_laptoplaptoplaptoplaptop", chain: [this.user, "dev_laptoplaptoplaptoplaptop"] }, status: "cancelled", can_decide: false, created_at: iso(now - 5 * 3600e3), bind: { owner: "acme", repo: "web", number: "2" } }),
       ].map((a) => [a.id, a]),
@@ -826,6 +827,7 @@ export function handlers(w: World) {
       const c = [...w.connections.values()].find((x) => (x.id === key || x.label === key) && x.status === "active");
       return c ? { id: c.id, label: c.label, ops: opsOf(c.connector) } : undefined;
     },
+    () => [...w.connections.values()],
   );
   // What agents may do (mock/permissions.ts): the settings page.
   permissionRoutes(
@@ -1101,9 +1103,19 @@ export function handlers(w: World) {
     return x;
   };
   const etag = (x: S["Connection"]) => `"${JSON.stringify(x.stored_ceiling ?? null).length}-${x.stored_ceiling?.ops.length ?? 0}-${x.stored_ceiling?.access ?? ""}"`;
-  route("GET", "/v1/connections", {}, () => ({ items: [...w.connections.values()].filter((x) => x.status !== "removed").map((x) => ({ ...x, state: stateOf(w, x) })), complete: true }));
+  // 14 Shared and personal connections: a connection as the viewer sees it, marked when only their role shows it, or
+  // undefined when they may not know of it.
+  const seenBy = (c: Ctx, x: S["Connection"]): S["Connection"] | undefined => {
+    const by = w.sessions.get(c.session!)!.user;
+    const roles = w.team.users.get(by)?.roles ?? [];
+    const members = w.team.members.get(x.id);
+    if (x.scope === "personal" ? x.owner === by : !members || members.everyone || members.users.includes(by)) return x;
+    return roles.includes("owner") || roles.includes("admin") || (roles.includes("auditor") && x.scope === "shared") ? { ...x, no_access: true } : undefined;
+  };
+  route("GET", "/v1/connections", {}, (c) => ({ items: [...w.connections.values()].filter((x) => x.status !== "removed").flatMap((x) => seenBy(c, x) ?? []).map((x) => ({ ...x, state: stateOf(w, x) })), complete: true }));
   route("GET", "/v1/connections/{connection}", {}, (c) => {
-    const x = conn(c, true);
+    const x = seenBy(c, conn(c, true));
+    if (!x) throw new MockError(404, "not_found");
     return json({ ...x, state: stateOf(w, x) }, 200, { ETag: etag(x) });
   });
   // Configured hosts (26 Owner-confirmed connections): a well-known host is created with the step-up; any other host

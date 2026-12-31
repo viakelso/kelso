@@ -107,6 +107,8 @@ test("Undo all of an ended setup mode with a change whose log was never finished
   await expect(page.getByRole("status").filter({ hasText: "Undone." })).toHaveCount(0);
   await expect(page.getByRole("status").filter({ hasText: "Undo all undid what it could" })).toBeVisible();
   await expect(unfinished).toContainText("check it and undo it by hand");
+  // Nothing is left that it covers: offered again, it would take a passkey and then be refused.
+  await expect(page.getByTestId("undo-set")).toHaveCount(0);
 });
 
 test("Undo all names what was changed in the policy outside setup mode, and undoes it only when asked for that too", async ({ signedIn: page, mockLog }) => {

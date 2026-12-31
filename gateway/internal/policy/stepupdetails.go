@@ -160,7 +160,7 @@ func (s *Store) ActivationStepUpDetails(ctx context.Context, wsp core.WorkspaceI
 // set's diff (30 A proposed change set): the reasons, as Activate judges them. A draft that doesn't parse is
 // invalid_input naming the problem.
 func (s *Store) DraftWidening(ctx context.Context, wsp core.WorkspaceID, source string) ([]string, error) {
-	doc, _, err := parse([]byte(source), s.opts...)
+	_, doc, _, err := s.parseSource(ctx, wsp, source)
 	if err != nil {
 		return nil, kelso.Wrap(problem.InvalidInput, err, "source")
 	}

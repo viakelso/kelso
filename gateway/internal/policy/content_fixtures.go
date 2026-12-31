@@ -87,7 +87,7 @@ var markerRe = regexp.MustCompile(screen.MarkerPattern)
 
 func (f *ContentFixture) check(path string) error {
 	c := f.Connection
-	if c.Label == "" || !labelRe.MatchString(c.Label) || (c.ID != "" && !labelRe.MatchString(c.ID)) {
+	if c.Label == "" || !labelRe.MatchString(c.Label) || (c.ID != "" && !idLike(c.ID)) {
 		return perr(path+".connection", "needs a label (and optionally an id)")
 	}
 	if !connectorIDRe.MatchString(c.Connector) {

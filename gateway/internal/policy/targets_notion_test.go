@@ -33,12 +33,12 @@ func TestNotionDatabaseRuleOnPageOps(t *testing.T) {
 	}
 	decideWith := func(t *testing.T, src string, d core.Descriptor) core.Outcome {
 		t.Helper()
-		_, p, err := parse([]byte(src), WithTargetCanon(canon))
+		_, p, err := parseNamed([]byte(src), WithTargetCanon(canon))
 		if err != nil {
 			t.Fatalf("parse: %v", err)
 		}
-		if p.conns["github-org"] == nil {
-			p.conns["github-org"] = &compiledConn{topDirect: map[string]bool{}}
+		if p.conns[string(conID("github-org"))] == nil {
+			p.conns[string(conID("github-org"))] = &compiledConn{topDirect: map[string]bool{}}
 		}
 		return decide(p, d).Outcome
 	}

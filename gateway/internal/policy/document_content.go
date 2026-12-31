@@ -30,7 +30,7 @@ type DataRule struct {
 
 // DataRuleMatch is a data rule's match. Present fields AND together.
 type DataRuleMatch struct {
-	Connection string              `yaml:"connection" json:"connection,omitempty"` // label or id; empty = every connection
+	Connection string              `yaml:"connection" json:"connection,omitempty"` // an id; empty = every connection
 	Op         List                `yaml:"op" json:"op,omitempty"`                 // globs
 	Path       string              `yaml:"path" json:"path,omitempty"`             // output path; empty = every free-text field
 	Scope      map[string]string   `yaml:"scope" json:"scope,omitempty"`           // partitions: mailbox, project, channel, …

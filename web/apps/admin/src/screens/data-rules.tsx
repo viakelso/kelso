@@ -5,6 +5,7 @@
 
 import { Alert, Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, PlainText } from "@kelso/ui";
 
+import { useConnectionNames } from "../lib/connection-names";
 import { Link } from "../lib/router";
 import { useSession } from "../lib/session";
 import { Empty, ErrorAlert, Loading, Page } from "../lib/ui";
@@ -74,6 +75,7 @@ export function DataRules() {
   const { api, me } = useSession();
   const manager = isManager(me);
   const pol = useLoad(async () => (manager ? (await api.getActivePolicy()).data : undefined), [api, manager]);
+  const name = useConnectionNames();
   const rules = dataRulesOf(pol.data?.document);
   const locks = locksOf(pol.data?.document);
   return (
@@ -111,7 +113,7 @@ export function DataRules() {
                       <dl className="grid grid-cols-1 gap-x-3 text-sm sm:grid-cols-[6rem_1fr]">
                         <dt className="text-xs leading-5 text-muted-foreground">Where</dt>
                         <dd className="min-w-0 [overflow-wrap:anywhere]">
-                          <PlainText text={r.where} max={80} />
+                          <PlainText text={name(r.where)} max={80} />
                         </dd>
                         <dt className="text-xs leading-5 text-muted-foreground">When</dt>
                         <dd className="min-w-0 [overflow-wrap:anywhere]">
@@ -136,7 +138,7 @@ export function DataRules() {
                   {locks.map((l, i) => (
                     <li key={i} data-testid="data-lock" className="flex flex-col gap-1.5 p-3 sm:flex-row sm:items-center sm:justify-between">
                       <span className="text-sm font-medium">
-                        <PlainText text={l.connection} max={80} />
+                        <PlainText text={name(l.connection)} max={80} />
                         {l.scope ? <span className="ml-2 text-xs text-muted-foreground">{l.scope}</span> : null}
                       </span>
                       <span className="flex flex-wrap gap-1">

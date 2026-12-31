@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 
@@ -59,6 +60,83 @@ func genPolicyVersion(v core.PolicyVersion) (gen.PolicyVersion, error) {
 	return out, nil
 }
 
+// policyVersion is v with the names of connections where a person reads why it widens.
+func (s *Server) policyVersion(ctx context.Context, v core.PolicyVersion) (gen.PolicyVersion, error) {
+	v.WideningReasons, v.Warnings = s.showNames(ctx, v.WideningReasons), s.showNames(ctx, v.Warnings)
+	v.Lint = s.lintNames(ctx, v.Lint)
+	if v.PersonalRefusal != nil {
+		r := *v.PersonalRefusal
+		r.Reasons = s.showNames(ctx, r.Reasons)
+		v.PersonalRefusal = &r
+	}
+	return genPolicyVersion(v)
+}
+
+func (s *Server) explanation(ctx context.Context, ex core.Explanation) gen.Explanation {
+	ex.Decision.Reasons = s.showNames(ctx, ex.Decision.Reasons)
+	return genExplanation(ex)
+}
+
+// showNames is lines, which name connections by id, for a person to read.
+func (s *Server) showNames(ctx context.Context, lines []string) []string {
+	if s.cfg.Names == nil {
+		return lines
+	}
+	return s.cfg.Names.ShowNames(ctx, s.cfg.Workspace, lines)
+}
+
+// lintNames is lint for a person to read.
+func (s *Server) lintNames(ctx context.Context, lint []core.PolicyLint) []core.PolicyLint {
+	texts := make([]string, 0, 2*len(lint))
+	for _, l := range lint {
+		texts = append(texts, l.Path, l.Message)
+	}
+	texts = s.showNames(ctx, texts)
+	lint = slices.Clone(lint)
+	for i := range lint {
+		lint[i].Path, lint[i].Message = texts[2*i], texts[2*i+1]
+	}
+	return lint
+}
+
+// policyApproval is a held policy change with the names of connections in what it loosens.
+func (s *Server) policyApproval(ctx context.Context, a core.Approval) gen.Approval {
+	return genApproval(s.withPolicyNames(ctx, a), nil)
+}
+
+// withPolicyNames names the connections in the text of a held policy change. The text of any other approval is what a
+// call sends, which stays as it is.
+func (s *Server) withPolicyNames(ctx context.Context, a core.Approval) core.Approval {
+	if a.Op == core.OpPolicyActivate {
+		a.Preview.Text = s.showNames(ctx, []string{a.Preview.Text})[0]
+	}
+	return a
+}
+
+// namedRefusal is err with the names of connections where it says what a policy change loosens. A refusal of a name that
+// leads to several connections lists their ids, and keeps them.
+func (s *Server) namedRefusal(ctx context.Context, err error) error {
+	var ke *kelso.Error
+	if !errors.As(err, &ke) || ke.Code != problem.StepUpRequired && ke.Code != problem.PersonalConnection {
+		return err
+	}
+	named := *ke
+	named.Detail = s.showNames(ctx, []string{ke.Detail})[0]
+	return &named
+}
+
+// sourceWithNames replaces v's source by the one with names, when names asks for it.
+func (s *Server) sourceWithNames(ctx context.Context, v *core.PolicyVersion, names *gen.PolicyNamesQuery) (err error) {
+	if names == nil || !*names {
+		return nil
+	}
+	if s.cfg.Names == nil {
+		return unavailable("names")
+	}
+	v.Source, err = s.cfg.Names.SourceWithNames(ctx, s.cfg.Workspace, v.Source)
+	return err
+}
+
 // ListPolicyVersions lists the stored policy versions, newest first.
 func (s *Server) ListPolicyVersions(ctx context.Context, req gen.ListPolicyVersionsRequestObject) (gen.ListPolicyVersionsResponseObject, error) {
 	limit := 0
@@ -72,7 +150,7 @@ func (s *Server) ListPolicyVersions(ctx context.Context, req gen.ListPolicyVersi
 	out := gen.PolicyVersionPage{Items: make([]gen.PolicyVersion, 0, len(pg.Items))}
 	out.Next, out.Complete = nextOf(pg.Next)
 	for _, v := range pg.Items {
-		g, err := genPolicyVersion(v)
+		g, err := s.policyVersion(ctx, v)
 		if err != nil {
 			return nil, err
 		}
@@ -95,17 +173,20 @@ func (s *Server) CreatePolicyVersion(ctx context.Context, req gen.CreatePolicyVe
 	if err != nil {
 		return nil, err
 	}
-	g, err := genPolicyVersion(v)
+	g, err := s.policyVersion(ctx, v)
 	return gen.CreatePolicyVersion201JSONResponse(g), err
 }
 
 // GetActivePolicy returns the active version with its ETag (the If-Match of an activation).
-func (s *Server) GetActivePolicy(ctx context.Context, _ gen.GetActivePolicyRequestObject) (gen.GetActivePolicyResponseObject, error) {
+func (s *Server) GetActivePolicy(ctx context.Context, req gen.GetActivePolicyRequestObject) (gen.GetActivePolicyResponseObject, error) {
 	v, err := s.cfg.PolicyStore.Active(ctx, s.cfg.Workspace)
 	if err != nil {
 		return nil, err
 	}
-	g, err := genPolicyVersion(v)
+	if err := s.sourceWithNames(ctx, &v, req.Params.Names); err != nil {
+		return nil, err
+	}
+	g, err := s.policyVersion(ctx, v)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +199,10 @@ func (s *Server) GetPolicyVersion(ctx context.Context, req gen.GetPolicyVersionR
 	if err != nil {
 		return nil, err
 	}
-	g, err := genPolicyVersion(v)
+	if err := s.sourceWithNames(ctx, &v, req.Params.Names); err != nil {
+		return nil, err
+	}
+	g, err := s.policyVersion(ctx, v)
 	return gen.GetPolicyVersion200JSONResponse(g), err
 }
 
@@ -135,12 +219,12 @@ func (s *Server) ActivatePolicyVersion(ctx context.Context, req gen.ActivatePoli
 	}
 	v, err := s.cfg.PolicyStore.Activate(ctx, s.cfg.Workspace, req.Version, p.ID, str(req.Params.IfMatch), stepped)
 	if a, ok := heldApproval(err); ok { // the two-person rule
-		return gen.ActivatePolicyVersion202JSONResponse(genApproval(a, nil)), nil
+		return gen.ActivatePolicyVersion202JSONResponse(s.policyApproval(ctx, a)), nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, s.namedRefusal(ctx, err)
 	}
-	g, err := genPolicyVersion(v)
+	g, err := s.policyVersion(ctx, v)
 	return gen.ActivatePolicyVersion200JSONResponse(g), err
 }
 
@@ -189,7 +273,14 @@ func (s *Server) ExplainPolicy(ctx context.Context, req gen.ExplainPolicyRequest
 	}
 	dc := core.DecisionContext{DryRun: true}
 	if b.Source != nil {
-		if dc.Draft, err = json.Marshal(*b.Source); err != nil {
+		source := *b.Source
+		// Which names exist is for those who may read the policy; anyone else writes ids.
+		if s.cfg.Names != nil && p.HasScope(core.ScopeAdminPolicy) {
+			if source, err = s.cfg.Names.SourceWithIDs(ctx, s.cfg.Workspace, source); err != nil {
+				return nil, err
+			}
+		}
+		if dc.Draft, err = json.Marshal(source); err != nil {
 			return nil, kelso.New(problem.InvalidInput, "source")
 		}
 	}
@@ -197,7 +288,7 @@ func (s *Server) ExplainPolicy(ctx context.Context, req gen.ExplainPolicyRequest
 	if err != nil {
 		return nil, err
 	}
-	return gen.ExplainPolicy200JSONResponse(genExplanation(ex)), nil
+	return gen.ExplainPolicy200JSONResponse(s.explanation(ctx, ex)), nil
 }
 
 // whatIf replaces the descriptor principal's kind, level, app and roles with those given (ExplainPrincipal). The
@@ -368,6 +459,7 @@ func (s *Server) TestPolicy(ctx context.Context, req gen.TestPolicyRequestObject
 	if err != nil {
 		return nil, err
 	}
+	res.Lint = s.lintNames(ctx, res.Lint)
 	out, err := into[gen.PolicyTestResult](res)
 	if err != nil {
 		return nil, err
@@ -396,6 +488,7 @@ func (s *Server) CheckPolicy(ctx context.Context, req gen.CheckPolicyRequestObje
 	if err != nil {
 		return nil, err
 	}
+	c.Lint = s.lintNames(ctx, c.Lint)
 	out, err := into[gen.PolicyCheck](c)
 	if err != nil {
 		return nil, err
@@ -420,6 +513,7 @@ func (s *Server) DraftPolicyRule(ctx context.Context, req gen.DraftPolicyRuleReq
 	if err != nil {
 		return nil, err
 	}
+	d.Lint = s.lintNames(ctx, d.Lint)
 	out, err := into[gen.PolicyDraft](d)
 	if err != nil {
 		return nil, err

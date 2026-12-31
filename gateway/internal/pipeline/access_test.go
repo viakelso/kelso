@@ -16,7 +16,7 @@ import (
 // says, before anything reaches the broker; reads on it still run.
 func TestWriteOnAReadConnectionIsRefusedBeforeSending(t *testing.T) {
 	w := newWorldWith(t, func(c *catalog.Connection) { c.Ref.Access = "read" })
-	doc, err := policy.ParseDocument([]byte("version: 1\nconnections:\n  work-github: { shortcut: trusted-writes }\n" +
+	doc, err := policy.ParseDocument([]byte("version: 1\nconnections:\n  " + string(w.conn.Ref.ID) + ": { shortcut: trusted-writes }\n" +
 		"rules: [{id: everything, match: {}, outcome: allow}]\n"))
 	if err != nil {
 		t.Fatal(err)
