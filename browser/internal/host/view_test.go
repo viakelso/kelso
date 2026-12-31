@@ -3,6 +3,7 @@ package host
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"image"
@@ -536,4 +537,71 @@ func TestTheKeepersSignInOutlastsAStream(t *testing.T) {
 	if n := m.neko.SignIns(screentest.KeeperName); n != 1 { // a sign-in cut short is made again
 		t.Errorf("the keeper signed in %d times", n)
 	}
+}
+
+// A give that Neko refuses is asked again on a tick, on the same stream: the person in control would otherwise type into
+// nothing without a word.
+func TestARefusedGiveIsAskedAgain(t *testing.T) {
+	g, m := connected(t)
+	m.neko.SetPicture(picture(t, 64, 48))
+	p, _ := g.Profiles()
+	session := g.Open(p)
+	until(t, g, session, browserhost.Agent)
+	m.neko.Trouble(screentest.Give, screentest.Refuse)
+	g.TakeOver(session, "ann")
+	until(t, g, session, browserhost.Person)
+	ann := watcher(t, g, session, "ann")
+	if _, err := ann.Picture(); err != nil { // connected, and Neko was asked to give
+		t.Fatal(err)
+	}
+	m.neko.Trouble(screentest.Give, screentest.Fine)
+	eventually(t, "Neko gives control to ann on a tick", func() bool {
+		m.clock.Advance(tidyEvery)
+		m.real.Tick()
+		time.Sleep(10 * time.Millisecond)
+		return m.neko.Host() != ""
+	})
+	if err := ann.Input(key('b')); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the key arrives", func() bool {
+		return slices.ContainsFunc(m.neko.Typed(), func(e screentest.Event) bool { return string(e.Payload) == `{"keysym":98}` })
+	})
+}
+
+// A key held down is let go when control is given anew for a viewer's new stream, also when the old stream ends only after
+// the new one is connected: here because its pictures wait for a gateway that doesn't read them.
+func TestAKeyHeldIsLetGoOverANewStream(t *testing.T) {
+	g, m, session, _ := takenOver(t)
+	var noise [4][]byte // pictures that differ and don't shrink, so that the old stream's window fills
+	for i := range noise {
+		img := image.NewGray(image.Rect(0, 0, 1024, 768))
+		_, _ = rand.Read(img.Pix)
+		var b bytes.Buffer
+		if err := jpeg.Encode(&b, img, &jpeg.Options{Quality: 90}); err != nil {
+			t.Fatal(err)
+		}
+		noise[i] = b.Bytes()
+	}
+	done := make(chan struct{})
+	changing := make(chan struct{})
+	go func() {
+		defer close(changing)
+		for i := 0; ; i++ {
+			select {
+			case <-done:
+				return
+			case <-time.After(50 * time.Millisecond):
+				m.neko.SetPicture(noise[i%len(noise)])
+			}
+		}
+	}()
+	time.Sleep(5 * time.Second) // ann's first stream reads nothing
+	again := watcher(t, g, session, "ann")
+	close(done)
+	<-changing
+	if _, err := again.Picture(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the key that ann held is let go", func() bool { return len(m.neko.Held()) == 0 })
 }

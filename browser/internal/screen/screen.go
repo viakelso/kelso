@@ -172,8 +172,17 @@ func (v *Viewer) Connect(ctx context.Context) (closeIt func(), err error) {
 	if err != nil {
 		return nil, err
 	}
+	return v.use(ctx, ws)
+}
+
+// use makes ws the viewer's WebSocket.
+func (v *Viewer) use(ctx context.Context, ws *websocket.Conn) (closeIt func(), err error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if ctx.Err() != nil { // a stream that ended while it dialled would otherwise close the WebSocket of the next
+		_ = ws.CloseNow()
+		return nil, ctx.Err()
+	}
 	if v.ws != nil {
 		_ = v.ws.CloseNow()
 	}

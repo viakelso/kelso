@@ -384,7 +384,8 @@ func (h *Host) settleView(r *run, b backend.Browser) error {
 	if err != nil {
 		return err
 	}
-	if hv := r.view.holder; hv != nil && hv != give {
+	// Also when only the stream changes: a key that the old one held down is let go.
+	if hv := r.view.holder; hv != nil && (hv != give || r.view.given != giveSt) {
 		if err := k.Reset(ctx); err != nil {
 			h.cfg.Log.Warn("Neko doesn't take control back, so the account that has it is removed", "error", err)
 			if err := h.remove(ctx, k, r, hv); err != nil {
@@ -402,7 +403,7 @@ func (h *Host) settleView(r *run, b backend.Browser) error {
 		r.view.holder, r.view.given = give, giveSt // also if the answer is lost
 		if err := k.Give(ctx, give.neko); err != nil {
 			h.cfg.Log.Warn("Neko doesn't give control", "error", err)
-			ok = false
+			r.view.given, ok = nil, false // asked again on the next tick
 		}
 	}
 	for _, v := range gone {
@@ -562,7 +563,9 @@ func (h *Host) picture(ctx context.Context, open carrier, st *stream, link []byt
 	// seconds after it ends, also from a viewer that hasn't typed yet.
 	closeWS, err := nv.Connect(ctx)
 	if err != nil {
-		h.cfg.Log.Warn("Neko doesn't connect a viewer", "error", err)
+		if ctx.Err() == nil { // not when the stream ended meanwhile, as when a newer one replaces it
+			h.cfg.Log.Warn("Neko doesn't connect a viewer", "error", err)
+		}
 		return
 	}
 	if !st.fence.Cut(closeWS) { // a send to Neko that hangs ends when the stream closes
