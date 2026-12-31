@@ -467,11 +467,11 @@ func (p *profile) run(id string) (*store.BrowserRun, error) {
 // Uncertain is a browser of a profile of which nobody can tell what it does.
 type Uncertain struct {
 	Run string // what Free and SayEnded take
-	// Released says that a person has freed the profile from it. Otherwise it keeps the profile from everybody.
-	Released bool
-	Since    time.Time
-	Reason   string
-	// Until is when it ends by itself, nil if only the provider's word or a person ends it.
+	// ReleasedBy is who has freed the profile from it. Empty for the one that keeps the profile from everybody.
+	ReleasedBy core.PrincipalID
+	Since      time.Time
+	Reason     string
+	// Until is when it is over by itself, nil if only the provider's word or a person says so.
 	Until *time.Time
 }
 
@@ -485,7 +485,7 @@ func (p *profile) uncertain() (*Uncertain, error) {
 }
 
 func (p *profile) describe(r *store.BrowserRun) (*Uncertain, error) {
-	u := &Uncertain{Run: r.ID, Released: r.FreedBy != nil, Since: *r.UncertainSince}
+	u := &Uncertain{Run: r.ID, ReleasedBy: core.PrincipalID(deref(r.FreedBy)), Since: *r.UncertainSince}
 	switch r.State {
 	case runEnding:
 		u.Reason = "the provider hasn't confirmed that its last browser has ended"
@@ -500,7 +500,7 @@ func (p *profile) describe(r *store.BrowserRun) (*Uncertain, error) {
 		if err != nil {
 			return nil, err
 		}
-		if choice == "free" {
+		if choice == "free" || r.FreedBy != nil {
 			u.Until = r.OverAt
 		}
 	}
@@ -520,7 +520,8 @@ func (p *profile) uncertainText() (string, error) {
 	return "the browser profile is uncertain since " + u.Since.Format(time.RFC3339) + ": " + u.Reason + "; " + who + " can release it", nil
 }
 
-// Uncertain tells whoever may free a profile why it is kept, and which browsers it was freed from that may still run or save.
+// Uncertain tells whoever may free a profile why it is kept, and which browsers it was freed from that may still
+// come, run or save.
 func (s *Service) Uncertain(ctx context.Context, by core.Principal, ref string) (out []Uncertain, err error) {
 	err = s.managed(ctx, by, ref, func(p *profile) error {
 		u, err := p.uncertain()
@@ -530,7 +531,7 @@ func (s *Service) Uncertain(ctx context.Context, by core.Principal, ref string) 
 		if u != nil {
 			out = append(out, *u)
 		}
-		released, err := p.q.BrowserRunReleased(p.ctx, p.row.WorkspaceID, p.row.ConnectionID)
+		released, err := p.q.BrowserRunReleased(p.ctx, p.row.WorkspaceID, p.row.ConnectionID, p.now)
 		if err != nil {
 			return err
 		}

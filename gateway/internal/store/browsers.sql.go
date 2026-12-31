@@ -882,12 +882,14 @@ func (q *Queries) BrowserRunLock(ctx context.Context, workspaceID string, iD str
 
 const browserRunReleased = `-- name: BrowserRunReleased :many
 SELECT workspace_id, id, provider_id, connection_id, session_id, number, root, external_id, state, holds, limit_s, sent_at, started_at, searched_at, ended_at, end_reason, freed_by, tries, next_try, gone_by, over_at, uncertain_since FROM browser_runs WHERE workspace_id = $1 AND connection_id = $2::text
-  AND state IN ('ending', 'ended') AND freed_by IS NOT NULL ORDER BY sent_at, id
+  AND freed_by IS NOT NULL AND (state = 'ended' OR kelso_browser_open(state, freed_by, gone_by, over_at, $3::timestamptz))
+ORDER BY sent_at, id
 `
 
-// The known browsers that a person freed the profile from, and that aren't settled yet.
-func (q *Queries) BrowserRunReleased(ctx context.Context, workspaceID string, connectionID string) ([]BrowserRun, error) {
-	rows, err := q.db.Query(ctx, browserRunReleased, workspaceID, connectionID)
+// The browsers that a person freed the profile from, and that aren't settled yet, or may still come: as long as the seal counts them
+// (kelso_browser_open), and those that aren't saved yet.
+func (q *Queries) BrowserRunReleased(ctx context.Context, workspaceID string, connectionID string, now time.Time) ([]BrowserRun, error) {
+	rows, err := q.db.Query(ctx, browserRunReleased, workspaceID, connectionID, now)
 	if err != nil {
 		return nil, err
 	}

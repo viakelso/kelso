@@ -178,7 +178,7 @@ func TestProviderThatNeverConfirms(t *testing.T) {
 				w.round(longestPause)
 			}
 			seen, err := w.s().Uncertain(w.ctx, w.owner, "shop")
-			if err != nil || len(seen) != 1 || !strings.Contains(seen[0].Reason, c.reason) || seen[0].Until != nil || seen[0].Released {
+			if err != nil || len(seen) != 1 || !strings.Contains(seen[0].Reason, c.reason) || seen[0].Until != nil || seen[0].ReleasedBy != "" {
 				t.Fatalf("the owner sees %+v, %v", seen, err)
 			}
 			u := seen[0]
@@ -203,7 +203,7 @@ func TestProviderThatNeverConfirms(t *testing.T) {
 			id := w.open(next)
 			w.isOver(id, stateReady, "")
 			seen, err = w.s().Uncertain(w.ctx, w.owner, "shop")
-			if err != nil || len(seen) != 1 || seen[0].Run != u.Run || !seen[0].Released || seen[0].Reason != u.Reason || !seen[0].Since.Equal(u.Since) {
+			if err != nil || len(seen) != 1 || seen[0].Run != u.Run || seen[0].ReleasedBy != w.owner.ID || seen[0].Reason != u.Reason || !seen[0].Since.Equal(u.Since) {
 				t.Errorf("after the release the owner sees %+v, %v", seen, err)
 			}
 			f.stuck, f.unsaid = nil, nil
@@ -463,6 +463,66 @@ func TestWordNamesItsBrowser(t *testing.T) {
 			if said, freed := len(w.said(EventSaidEnded)), len(w.said(EventProfileFreed)); said != 1 || freed != 1 {
 				t.Errorf("the log has %d and %d entries", said, freed)
 			}
+		})
+	}
+}
+
+// A lost start that a person freed the profile from may still come, also when others had the profile after it. It is shown until
+// the provider guarantees that it is over, and nobody can say that it has ended: nobody ever saw its browser.
+func TestReleasedStartIsShown(t *testing.T) {
+	for name, within := range map[string]time.Duration{"guaranteed": 10 * time.Minute, "not guaranteed": 0} {
+		t.Run(name, func(t *testing.T) {
+			w, f, _ := provided(t)
+			f.within, f.stuck, f.unsaid = within, errLost, errLost
+			f.start = func(Run) (bool, error) { return false, errLost }
+			sent, p := w.clock.Now(), w.agent(w.owner.ID)
+			id := w.open(p)
+			f.start = nil
+			var released []string
+			for range 3 { // the lost start, and two browsers that never end
+				released = append(released, w.shown("shop"))
+				if len(released) > 1 {
+					if err := w.s().Close(w.ctx, p, id); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
+					t.Fatal(err)
+				}
+				w.s().starts.Wait()
+				if len(released) > 1 {
+					id = w.open(p)
+				}
+			}
+			w.isOver(id, stateReady, "")
+			lost := released[0]
+			shown := func(want []string) (start *Uncertain) {
+				t.Helper()
+				seen, err := w.s().Uncertain(w.ctx, w.owner, "shop")
+				if err != nil || len(seen) != len(want) {
+					t.Fatalf("%+v, %v", seen, err)
+				}
+				for i, u := range seen {
+					if !slices.Contains(want, u.Run) || u.ReleasedBy != w.owner.ID || !u.Since.Equal(sent) {
+						t.Errorf("%+v", u)
+					}
+					if u.Run == lost {
+						start = &seen[i]
+					}
+				}
+				return start
+			}
+			u := shown(released)
+			if u == nil || !strings.Contains(u.Reason, "no clear answer") || (u.Until != nil) != (within > 0) ||
+				u.Until != nil && !u.Until.Equal(sent.Add(f.over(askedLimit))) {
+				t.Fatalf("the start is shown as %+v", u)
+			}
+			w.refused(w.s().SayEnded(w.ctx, w.owner, "shop", lost), problem.Conflict)
+			w.clock.Advance(f.over(askedLimit))
+			if within > 0 {
+				released = released[1:]
+			}
+			shown(released)
 		})
 	}
 }
