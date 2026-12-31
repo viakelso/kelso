@@ -357,7 +357,7 @@ func TestLostAppsAreCounted(t *testing.T) {
 		}
 	}
 	w.withdraw(con, store.Consumer{Kind: store.ConsumerProduct, ID: "planner"}, n)
-	if lost, _, err := w.state.LostApps(w.ctx, brokerlocal.HostList{V: brokerlocal.Version}); err != nil || len(lost) != 0 {
-		t.Errorf("a withdrawn consent counts: %+v, %v", lost, err)
+	if lost, _, err := w.state.LostApps(w.ctx, brokerlocal.HostList{V: brokerlocal.Version}); err != nil || len(lost) != 1 || lost[0].SignIns != 0 || lost[0].Withdrawn != 1 {
+		t.Errorf("a withdrawn consent counts as one that nobody can sign in for again, or isn't counted: %+v, %v", lost, err)
 	}
 }
