@@ -143,8 +143,8 @@ func TestMayUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	may("started", w.run, true, "")
-	if n, ok, err := s.InUse(t.Context(), w.run); n != 1 || !ok || err != nil {
-		t.Errorf("the number of stops with the answer: %d %v %v", n, ok, err)
+	if n, ok, err := s.InUse(t.Context(), w.run); n.Stops != 1 || n.Narrowings != 0 || !ok || err != nil {
+		t.Errorf("the number of stops with the answer: %+v %v %v", n, ok, err)
 	}
 	for _, identity := range []bool{true, false} {
 		undo := storetest.LoseManager(t, w.db, string(w.run), identity)
@@ -223,10 +223,12 @@ func TestStandingCarriesTheCeiling(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		want := base
-		want.Narrowings = a.Narrowings
 		c.want(&want)
 		if got, err := s.Ceiling(t.Context(), w.run); err != nil || got == nil || !reflect.DeepEqual(*got, want) {
 			t.Errorf("%s: %+v %v, want %+v", name, got, err, want)
+		}
+		if n, may, err := s.InUse(t.Context(), w.run); n.Narrowings != a.Narrowings || !may || err != nil {
+			t.Errorf("%s: own work begins under %+v %v %v, want %d", name, n, may, err, a.Narrowings)
 		}
 	}
 	for name, wsp := range map[string]core.WorkspaceID{"ordinary": w.ordi, "home": w.home} {

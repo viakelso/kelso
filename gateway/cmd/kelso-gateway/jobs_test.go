@@ -124,7 +124,7 @@ func TestEveryJobServesEveryWorkspace(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			home, other, _ := newSides(t)
 			ctx, fix := t.Context(), team.New(t, home.db)
-			home.inUse = func(context.Context, core.WorkspaceID) (int64, bool, error) { return 0, usable, nil }
+			home.inUse = func(context.Context, core.WorkspaceID) (core.Begun, bool, error) { return core.Begun{}, usable, nil }
 			end := time.Now().Add(30 * time.Minute).Truncate(time.Second) // as the database keeps it
 			exec := func(s *side, sql string) {
 				t.Helper()
@@ -441,7 +441,7 @@ func TestNotificationsOfASuspendedWorkspace(t *testing.T) {
 	round := func(may bool, broken error, want int) {
 		t.Helper()
 		clock.Advance(notify.DefaultCoalesce + time.Minute)
-		home.inUse = func(context.Context, core.WorkspaceID) (int64, bool, error) { return 0, may, broken }
+		home.inUse = func(context.Context, core.WorkspaceID) (core.Begun, bool, error) { return core.Begun{}, may, broken }
 		if _, err := home.notifyRound(ctx, wsp); (err != nil) != (broken != nil) {
 			t.Fatalf("a round: %v", err)
 		}

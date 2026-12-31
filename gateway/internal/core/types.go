@@ -152,6 +152,8 @@ type Principal struct {
 	// ManagedEpoch counts the stops of the workspace and its managing app when the principal was checked (Standing.Epoch).
 	// What waits keeps it, and is refused once it has grown.
 	ManagedEpoch int64 `json:"-"`
+	// ManagedNarrowings counts what was taken out of the app's ceiling by then (Standing.Narrowings).
+	ManagedNarrowings int64 `json:"-"`
 	// Ceiling is that of the app that manages the workspace, read with the check of the token; nil when no app does.
 	Ceiling *AppCeiling `json:"-"`
 	// Derived says that the token wasn't given out for the user's own calls but exchanged from another one. It is read from

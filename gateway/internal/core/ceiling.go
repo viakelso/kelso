@@ -23,17 +23,6 @@ type AppCeiling struct {
 	Read, Write, Outward, HighRisk Outcome
 	// SteeringOff takes back the protection against steering for derived tokens.
 	SteeringOff bool
-	// Narrowings counts the changes that took something out of it (Standing.Narrowings). What was decided under an older
-	// number gets no further grant.
-	Narrowings int64
-}
-
-// Lowered is Narrowings, and 0 where no app manages the workspace.
-func (c *AppCeiling) Lowered() int64 {
-	if c == nil {
-		return 0
-	}
-	return c.Narrowings
 }
 
 // AllowsScope reports whether a token may carry a scope. The raw doors have scopes of their own, which the doors decide.

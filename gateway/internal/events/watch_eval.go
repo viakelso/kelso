@@ -25,8 +25,9 @@ const (
 )
 
 // Reevaluate implements core.WatchService: pv is the hash of the policy version just activated (zero: none is
-// active). Every active watch, and every watch paused by policy, whose stored policy version isn't pv is evaluated
-// again for its owner (the principal it was created or last resumed with) under pv. An active watch that no
+// active). Every active watch, and every watch paused by policy, that was last decided under another version or, where an
+// app manages the workspace, under another ceiling is evaluated again for its owner (the principal it was created or last
+// resumed with) under the present ones. An active watch that no
 // longer gets allow is paused (reason policy, watch.paused); one paused by policy that gets allow again resumes
 // (watch.resumed), on the source of its key. A watch whose connection or op is no longer visible to its owner, or
 // whose owner can't be rebuilt, counts as not allowed. In a workspace that may not be used none resumes, and the paused
@@ -43,20 +44,51 @@ func (s *Watches) Reevaluate(ctx context.Context, wsp core.WorkspaceID, pv [32]b
 	return n, err
 }
 
+// terms are what a watch is decided under now: the active policy version (nil: none), the ceiling of the managing app (nil:
+// none) with the number of its narrowings, and what the watch keeps of both (decidedUnder).
+type terms struct {
+	hash       []byte
+	ceiling    *core.AppCeiling
+	narrowings int64
+	under      []byte
+}
+
+// termsOf reads the ceiling. began is from before that: a ceiling lowered in between then refuses the grants of the evaluation.
+func (s *Watches) termsOf(ctx context.Context, wsp core.WorkspaceID, hash []byte, began core.Begun) (terms, error) {
+	c, err := s.cfg.Ceiling(ctx, wsp)
+	if err != nil { // a watch isn't judged without it, neither to pause nor to resume
+		return terms{}, err
+	}
+	under, err := decidedUnder(hash, c)
+	return terms{hash, c, began.Narrowings, under}, err
+}
+
+func (s *Watches) present(ctx context.Context, wsp core.WorkspaceID) (terms, error) {
+	began, _, err := s.cfg.InUse.Now(ctx, wsp)
+	if err != nil {
+		return terms{}, err
+	}
+	hash, err := s.activeHash(ctx, wsp)
+	if err != nil {
+		return terms{}, err
+	}
+	return s.termsOf(ctx, wsp, hash, began)
+}
+
 // reevaluate also returns how long until a watch whose evaluation failed may be tried again, 0 when none waits.
 func (s *Watches) reevaluate(ctx context.Context, wsp core.WorkspaceID, hash []byte) (paused int, wait time.Duration, err error) {
 	after := ""
-	epoch, may, merr := s.cfg.InUse.Now(ctx, wsp)
+	began, may, merr := s.cfg.InUse.Now(ctx, wsp)
 	errs := []error{merr}
-	ceiling, err := s.cfg.Ceiling(ctx, wsp)
-	if err != nil { // a watch isn't judged without it, neither to pause nor to resume
+	now, err := s.termsOf(ctx, wsp, hash, began)
+	if err != nil {
 		return 0, 0, errors.Join(merr, err)
 	}
 	for {
 		var rows []store.Watch
 		if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
 			rows, err = q.WatchesForReevaluation(ctx, store.WatchesForReevaluationParams{WorkspaceID: string(wsp), After: after,
-				Resume: may, Epoch: epoch, Hash: hash, Lim: reevalPage})
+				Resume: may, Epoch: began.Stops, Hash: now.under, Lim: reevalPage})
 			return err
 		}); err != nil {
 			return paused, 0, err
@@ -68,7 +100,7 @@ func (s *Watches) reevaluate(ctx context.Context, wsp core.WorkspaceID, hash []b
 				}
 				continue
 			}
-			n, err := s.reevaluateOne(ctx, wsp, r, hash, ceiling)
+			n, err := s.reevaluateOne(ctx, wsp, r, now)
 			paused += n
 			if err != nil {
 				errs = append(errs, err)
@@ -125,17 +157,17 @@ func ownerPrincipal(r store.Watch) (core.Principal, error) {
 	return p, nil
 }
 
-// reevaluateOne evaluates one watch under hash and applies the outcome. A watch whose owner can't be rebuilt is
+// reevaluateOne evaluates one watch under now and applies the outcome. A watch whose owner can't be rebuilt is
 // paused at once; one whose evaluation fails internally maxEvalFailures times in a row is paused too (fail
 // closed), and is otherwise tried again later with backoff.
-func (s *Watches) reevaluateOne(ctx context.Context, wsp core.WorkspaceID, r store.Watch, hash []byte, ceiling *core.AppCeiling) (int, error) {
+func (s *Watches) reevaluateOne(ctx context.Context, wsp core.WorkspaceID, r store.Watch, now terms) (int, error) {
 	p, err := ownerPrincipal(r)
-	p.Ceiling = ceiling
+	p.Ceiling, p.ManagedNarrowings = now.ceiling, now.narrowings
 	if err != nil {
 		s.cfg.Log.WarnContext(ctx, "watch paused: its owner can't be rebuilt", "watch", r.ID)
-		return s.apply(ctx, wsp, r, hash, false, plan{}, core.Principal{}, false)
+		return s.apply(ctx, wsp, r, now.under, false, plan{}, core.Principal{}, false)
 	}
-	allowed, pl, err := s.allowedFor(ctx, p, r, hash)
+	allowed, pl, err := s.allowedFor(ctx, p, r, now.hash)
 	if err != nil {
 		if s.failed(r.ID) < maxEvalFailures {
 			return 0, err
@@ -143,17 +175,17 @@ func (s *Watches) reevaluateOne(ctx context.Context, wsp core.WorkspaceID, r sto
 		// Fail closed, and keep trying with backoff: the version isn't recorded, so a later run that can evaluate
 		// it resumes it on allow.
 		s.cfg.Log.WarnContext(ctx, "watch paused: its evaluation keeps failing", "watch", r.ID, "err", err.Error())
-		return s.apply(ctx, wsp, r, hash, false, plan{}, p, true)
+		return s.apply(ctx, wsp, r, now.under, false, plan{}, p, true)
 	}
 	s.succeeded(r.ID)
-	return s.apply(ctx, wsp, r, hash, allowed, pl, p, false)
+	return s.apply(ctx, wsp, r, now.under, allowed, pl, p, false)
 }
 
-// apply records a re-evaluation's outcome for a watch: pause, resume, and the decision and version it was made
+// apply records a re-evaluation's outcome for a watch: pause, resume, and the decision and what it was made
 // under (not with retry: an internal failure's pause is evaluated again later). A watch that changed since it was
-// read is left alone: whatever changed it stored the version it was evaluated under, and a run that finds that
-// version stale evaluates it again.
-func (s *Watches) apply(ctx context.Context, wsp core.WorkspaceID, r store.Watch, hash []byte, allowed bool, pl plan,
+// read is left alone: whatever changed it stored what it was evaluated under, and a run that finds that
+// stale evaluates it again.
+func (s *Watches) apply(ctx context.Context, wsp core.WorkspaceID, r store.Watch, under []byte, allowed bool, pl plan,
 	p core.Principal, retry bool) (int, error) {
 	active := r.Status == string(core.WatchActive)
 	var row store.Watch
@@ -169,7 +201,7 @@ func (s *Watches) apply(ctx context.Context, wsp core.WorkspaceID, r store.Watch
 				return nil
 			}
 			return q.WatchSetEvaluated(ctx, store.WatchSetEvaluatedParams{PolicyDecision: decisionJSON(pl.decision),
-				PolicyVersion: hash, Now: s.cfg.Clock.Now(), WorkspaceID: string(wsp), ID: r.ID})
+				PolicyVersion: under, Now: s.cfg.Clock.Now(), WorkspaceID: string(wsp), ID: r.ID})
 		}
 		switch {
 		case active && !allowed:
@@ -182,7 +214,7 @@ func (s *Watches) apply(ctx context.Context, wsp core.WorkspaceID, r store.Watch
 			if err := subscriptionOwned(ctx, q, wsp, core.SubscriptionID(row.SubscriptionID), ownerOf(p)); err != nil {
 				return evaluated()
 			}
-			pl.version = hash
+			pl.under = under
 			if err := s.resume(ctx, q, wsp, row, p, pl); err != nil {
 				if kelso.CodeOf(err) == problem.LimitExceeded {
 					return evaluated() // stays paused: resuming would break a limit
@@ -209,8 +241,12 @@ func (s *Watches) apply(ctx context.Context, wsp core.WorkspaceID, r store.Watch
 }
 
 // allowedFor evaluates a stored watch for p under hash. Errors that mean the owner can no longer see the connection
-// or the op, or describe the arguments, are a refusal; only internal failures are errors.
+// or the op, or describe the arguments, are a refusal; only internal failures are errors. A ceiling that takes events:watch
+// away allows none: the stored owner still has the scope, so that the watch resumes when it is given back.
 func (s *Watches) allowedFor(ctx context.Context, p core.Principal, r store.Watch, hash []byte) (bool, plan, error) {
+	if p.Ceiling != nil && !p.Ceiling.AllowsScope(core.ScopeEventsWatch) {
+		return false, plan{}, nil
+	}
 	con, err := s.cfg.Catalog.Connection(ctx, p, r.ConnectionID)
 	if err != nil {
 		return false, plan{}, internalOnly(err)
@@ -219,7 +255,7 @@ func (s *Watches) allowedFor(ctx context.Context, p core.Principal, r store.Watc
 	if err != nil {
 		return false, plan{}, internalOnly(err)
 	}
-	pl := plan{con: con, kind: k, args: r.Args, version: hash}
+	pl := plan{con: con, kind: k, args: r.Args}
 	if pl.events, pl.capS, pl.maxLatS, err = watchCap(k, r.Events, int(r.MaxLatencyS), true); err != nil {
 		return false, plan{}, nil
 	}
@@ -267,7 +303,7 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 		reason core.WatchPauseReason
 	}
 	var sets []pauseSet
-	stops, _, merr := s.cfg.InUse.Now(ctx, wsp) // the number holds also while the workspace may not be used
+	now, _, merr := s.cfg.InUse.Now(ctx, wsp) // the numbers hold also while the workspace may not be used
 	if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		con, err := q.WatchesOnInactiveConnections(ctx, string(wsp))
 		if err != nil {
@@ -288,7 +324,7 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 		sets = []pauseSet{{con, core.PauseConnection}, {rev, core.PauseRevoked}, {mem, core.PauseMembership},
 			{fail, core.PauseSourceFailing}}
 		if merr == nil {
-			old, err := q.WatchesFromBeforeAStop(ctx, string(wsp), stops)
+			old, err := q.WatchesFromBeforeAStop(ctx, string(wsp), now.Stops)
 			if err != nil {
 				return err
 			}
@@ -307,7 +343,7 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 			err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 				rows, err := q.WatchGetForUpdate(ctx, string(wsp), id)
 				if err != nil || len(rows) == 0 || rows[0].Status != string(core.WatchActive) ||
-					set.reason == core.PauseStopped && rows[0].ManagedEpoch >= stops { // resumed meanwhile
+					set.reason == core.PauseStopped && rows[0].ManagedEpoch >= now.Stops { // resumed meanwhile
 					return err
 				}
 				row, done = rows[0], true
@@ -329,10 +365,10 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 	return n, errors.Join(errs...)
 }
 
-// Round keeps one workspace's watches in line: it runs Enforce, and evaluates every watch whose stored policy version
-// isn't the active one. Enforce comes first, because for a watch from before a stop the evaluation would blame the policy, and
-// again after it, because a policy may have taken up a watch that something else keeps paused. It returns how long until a
-// watch whose evaluation failed is tried again, 0 when none waits. Policy activations, token revocations, membership and
+// Round keeps one workspace's watches in line: it runs Enforce, and evaluates every watch that was decided
+// under another policy version or ceiling than the present one. Enforce comes first, because for a watch from before a stop
+// the evaluation would blame the policy, and again after it, because a policy may have taken up a watch that something else
+// keeps paused. It returns how long until a watch whose evaluation failed is tried again, 0 when none waits. Policy activations, token revocations, membership and
 // connection changes don't call the watch service: the gateway's background work runs Round within EnforceInterval of each.
 func (s *Watches) Round(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
 	_, eerr := s.Enforce(ctx, wsp)

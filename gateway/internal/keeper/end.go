@@ -140,7 +140,7 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 	}
 	// Without MayEnd nothing is asked of a service: the items wait, and what can't be ended anyway is still given up, so that
 	// the broker needn't wait for it.
-	epoch, may, err := k.cfg.MayEnd.Now(ctx, wsp)
+	began, may, err := k.cfg.MayEnd.Now(ctx, wsp)
 	if err != nil {
 		k.cfg.Log.Warn("keeper: whether drafts may be ended", "err", err.Error())
 	}
@@ -212,7 +212,7 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 			it.NextTry = until
 			tried++
 			by := keeperPrincipal(wsp, it)
-			by.ManagedEpoch = epoch
+			by.ManagedEpoch, by.ManagedNarrowings = began.Stops, began.Narrowings
 			res, err := k.endOne(run, pipeline.Renewal{Principal: by, Connection: con, Op: it.Op,
 				Item: it.Item, Input: it.Input, Chain: it.Chain, Family: it.FamilyID, Consumer: it.Consumer})
 			switch {
@@ -319,7 +319,7 @@ func leftCode(lastError string) string {
 }
 
 // liveRefusal reports that the live check refused the ending, or couldn't be made: it waits until the workspace may be used
-// again, and that says nothing about the service.
+// again, or for the next round where only the ceiling was lowered meanwhile, and that says nothing about the service.
 func liveRefusal(err error) bool {
 	var ke *kelso.Error
 	if !errors.As(err, &ke) {
@@ -329,7 +329,7 @@ func liveRefusal(err error) bool {
 	case problem.AppStopped, problem.WorkspaceSuspended, problem.WorkspaceDeleting, problem.CheckUnavailable:
 		return true
 	case problem.Conflict:
-		return ke.Detail == core.StoppedSince
+		return ke.Detail == core.StoppedSince || ke.Detail == core.NarrowedSince
 	}
 	return false
 }

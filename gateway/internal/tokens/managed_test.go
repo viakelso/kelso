@@ -306,7 +306,7 @@ func TestStopAndStartOfAManagingApp(t *testing.T) {
 	if _, err := m.reg.SetCeiling(m.ctx, m.app, func(c *managed.Ceiling) { c.Loosest.Write = core.OutcomeAsk }); err != nil {
 		t.Fatal(err)
 	}
-	if p := m.mustVerify(m.dev.AccessToken, m.dk); p.Ceiling.Lowered() != now.Ceiling.Lowered()+1 || p.ManagedEpoch != now.ManagedEpoch {
+	if p := m.mustVerify(m.dev.AccessToken, m.dk); p.ManagedNarrowings != now.ManagedNarrowings+1 || p.ManagedEpoch != now.ManagedEpoch {
 		t.Fatalf("a narrowed ceiling: %+v, before %+v", p, now)
 	}
 	// An approval compares this number with the one it was asked for under.
@@ -873,6 +873,26 @@ func TestALoweredCeiling(t *testing.T) {
 	}
 	if err := m.svc.MaySign(core.WithRenewal(m.ctx), m.p); err != nil {
 		t.Errorf("a kept draft: %v", err)
+	}
+	// kelso's own work has no token, only the number it began under.
+	own := core.Principal{Workspace: m.wsp, ID: core.PrincipalID(m.user), Chain: core.Chain{IDs: []core.PrincipalID{core.PrincipalID(m.user)}},
+		ManagedEpoch: m.p.ManagedEpoch, ManagedNarrowings: m.p.ManagedNarrowings}
+	refused := func(when string) {
+		t.Helper()
+		if err := m.svc.MaySign(m.ctx, own); code(err) != problem.Conflict || !strings.Contains(err.Error(), core.NarrowedSince) {
+			t.Errorf("own work from before, %s: %v", when, err)
+		}
+	}
+	refused("lowered")
+	if err := m.svc.MaySign(core.WithRenewal(m.ctx), own); err != nil {
+		t.Errorf("a kept draft in kelso's own name: %v", err)
+	}
+	now := own
+	if now.ManagedNarrowings = m.live.Standing(m.ctx, m.wsp).Narrowings; now.ManagedNarrowings != own.ManagedNarrowings+1 {
+		t.Errorf("narrowed %d times, before %d", now.ManagedNarrowings, own.ManagedNarrowings)
+	}
+	if err := m.svc.MaySign(m.ctx, now); err != nil {
+		t.Errorf("own work begun since: %v", err)
 	}
 	r := m.tokenReq(m.dk, core.TokenRequest{GrantType: tokens.GrantRefreshToken, RefreshToken: m.dev.RefreshToken, ClientID: "kelso-cli",
 		Scope: core.ScopeOpsRead})

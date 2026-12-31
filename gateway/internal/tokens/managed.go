@@ -103,8 +103,8 @@ func (s *Service) Lives(ctx context.Context, p core.Principal) error {
 // MaySign is the live check right before a grant is signed for p (37 The live check). It asks again what the request was
 // checked for when it came: a run can last for minutes and sign many grants. Work that began before a stop isn't taken up
 // after the start: p carries the number of stops it began under, also where it has no token (kelso's own work, which without
-// a number counts as begun before the first stop). The same goes for a ceiling lowered since the call was decided: what was
-// decided under the old one gets no further signature. Never call it for the home workspace, which no app runs, nor in a
+// a number counts as begun before the first stop). The same goes for a ceiling lowered since the call was decided or kelso's own
+// work began: it gets no further signature. Never call it for the home workspace, which no app runs, nor in a
 // transaction.
 //
 // The number of stops is read first, on its own: no transaction spans both sides of the database. A stop that commits after that
@@ -148,10 +148,10 @@ func (s *Service) MaySign(ctx context.Context, p core.Principal) error {
 	case keeps:
 	case p.ManagedEpoch != st.Epoch:
 		return kelso.New(problem.Conflict, core.StoppedSince)
-	case p.Family == "" || st.App == "": // kelso's own work isn't decided by the ceiling: it only acts on what was recorded
-	case p.Ceiling == nil: // decided without it
+	case st.App == "":
+	case p.Family != "" && p.Ceiling == nil: // decided without it
 		return kelso.Wrap(problem.Internal, errors.New("tokens: a managed caller without its app's ceiling"), "")
-	case p.Ceiling.Narrowings != st.Narrowings:
+	case p.ManagedNarrowings != st.Narrowings:
 		return kelso.New(problem.Conflict, core.NarrowedSince)
 	}
 	return nil
