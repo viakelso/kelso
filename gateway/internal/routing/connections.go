@@ -54,7 +54,7 @@ func (c *Connections) List(ctx context.Context, wsp core.WorkspaceID) ([]catalog
 }
 
 // Get returns a connection by id or label; not_found when there is none (or it was removed, unless ctx ends what kelso
-// keeps there: core.WithEnding).
+// has there: core.IsWindingUp).
 func (c *Connections) Get(ctx context.Context, wsp core.WorkspaceID, ref string) (catalog.Connection, error) {
 	var out catalog.Connection
 	err := c.tx(ctx, wsp, func(q *store.Queries) error {
@@ -62,7 +62,7 @@ func (c *Connections) Get(ctx context.Context, wsp core.WorkspaceID, ref string)
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		if len(rows) != 1 || rows[0].Status == catalog.StatusRemoved && !core.IsEnding(ctx) {
+		if len(rows) != 1 || rows[0].Status == catalog.StatusRemoved && !core.IsWindingUp(ctx) {
 			return kelso.New(problem.NotFound, "connection")
 		}
 		gs, err := q.BrokerGroupGet(ctx, string(wsp), deref(rows[0].BrokerGroupID))
@@ -122,11 +122,12 @@ func ConnectionOf(r store.Connection, g *store.BrokerGroup) catalog.Connection {
 		Ops          []string `json:"ops"`
 		Files        *string  `json:"files"`
 		MaxFileBytes *uint64  `json:"max_file_bytes"`
+		Roots        []string `json:"root_principals"`
 	}
 	if len(r.StoredCeiling) > 0 && json.Unmarshal(r.StoredCeiling, &ceiling) == nil {
 		ref.Access = ceiling.Access
 		if ceiling.Files != nil { // stored since the files fields; before, unknown
-			ref.Ceiling = &core.CeilingFacts{Files: *ceiling.Files, MaxFileBytes: ceiling.MaxFileBytes, Ops: ceiling.Ops}
+			ref.Ceiling = &core.CeilingFacts{Files: *ceiling.Files, MaxFileBytes: ceiling.MaxFileBytes, Ops: ceiling.Ops, Roots: ceiling.Roots}
 		}
 	}
 	c := catalog.Connection{Ref: ref, Major: int(r.ConnectorMajor), Status: r.Status, Config: ConfigOf(r.Config),

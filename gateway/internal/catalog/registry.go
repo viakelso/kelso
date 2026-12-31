@@ -168,6 +168,7 @@ func opDef(m manifest.Manifest, mop manifest.Op, d kit.Definition) (core.OpDef, 
 		def.KeepAnswer = slices.Clone(a.Keep) // AnswersWith: New, which has every op
 	}
 	def.Ends = m.Ends(mop.ID)
+	def.Browser = m.BrowserRole(mop.ID)
 	if k, ok := m.RenewKeep(mop.Unkeep); ok {
 		def.Unkeep, def.UnkeepField = mop.Unkeep, k.ID
 		for _, f := range mop.Bind {

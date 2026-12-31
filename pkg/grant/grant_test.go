@@ -234,6 +234,8 @@ func TestValidate(t *testing.T) {
 		}, true},
 		"a call for an app":             {func(g *Grant) { g.Act.Consumer = "app_01" }, true},
 		"a call for nobody that exists": {func(g *Grant) { g.Act.Consumer = "planner" }, false},
+		"a use without an agent":        {func(g *Grant) { g.Act.Use = UseWithoutAgent }, true},
+		"a use nobody knows":            {func(g *Grant) { g.Act.Use = "Agent" }, false},
 		"credential destroy": {func(g *Grant) {
 			g.Act = Action{K: ActionCredential, Op: "destroy", Slot: "default", Gen: 7}
 		}, true},

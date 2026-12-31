@@ -124,7 +124,7 @@ func (c *runCtx) sendMail(p *kit.PreparedMail, id string) (*kit.MailResult, bool
 			c.lastVerb(brokerv1.ExecResult_UNKNOWN_OUTCOME, 0)
 			return nil, false, kelso.Wrap(problem.UnknownOutcome, err, "broker timeout")
 		}
-		c.unexecuted(true, nil, nil, nil)
+		c.unexecuted(true, nil, gid, nil)
 		return nil, true, err
 	}
 	c.addGrant(gid)
@@ -308,7 +308,9 @@ func (rd *reader) readMail(ctx context.Context, ro manifest.Op, req *kit.MailReq
 		Chain: chain,
 		Dec:   grant.Decision{Out: string(core.OutcomeAllow), PV: make([]byte, 32), Rules: []string{"kelso.read." + rd.purpose}},
 	}
-	g.Act.Consumer = core.GrantConsumer(cfg.Router, rd.p, wsp, brk)
+	if err := rd.rt.name(&g.Act, rd.m, rd.p, wsp, brk); err != nil {
+		return fail(err)
+	}
 	signed, err := grant.Sign(ctx, signer, g)
 	if err != nil {
 		return nil, rd.notSigned(ro, err)

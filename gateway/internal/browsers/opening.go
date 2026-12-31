@@ -192,7 +192,7 @@ func (s *Service) providerFor(ctx context.Context, p core.Principal, in Profile)
 	}
 	call, cancel := context.WithTimeout(ctx, callTime)
 	defer cancel()
-	if account, err = at.Account(call, s.cfg.Workspace, core.ConnectionID(con.ID), in.External); err != nil {
+	if account, err = at.Account(call, s.cfg.Workspace, core.ConnectionID(con.ID), p.Root(), in.External); err != nil {
 		return con, "", asKelso(err)
 	}
 	return con, account, nil

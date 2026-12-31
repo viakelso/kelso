@@ -684,11 +684,35 @@ func (e *Executor) widerThanCap(ck *checked) bool {
 	return brokerlocal.WiderThanCap(st.CreationCap, ck.rec.Ceiling, most) // file fields count only when files are on
 }
 
+// providerRule refuses a request on a way that a rule of the service keeps such calls off (09 A provider's rule), by the
+// broker's own manifest and clock. A grant that says nothing of its use counts as an agent's. An action on a stored credential
+// is no request of a caller to the service: a rule never keeps one from being destroyed.
+func (e *Executor) providerRule(ck *checked) *refusal {
+	way := manifest.WayAPI
+	switch ck.g.Act.K {
+	case grant.ActionHTTP, grant.ActionMail:
+	case grant.ActionMCP:
+		way = manifest.WayTool
+	default:
+		return nil
+	}
+	if ck.m == nil {
+		return nil
+	}
+	if err := state.ProviderRule(ck.m.Manifest, ck.g.Act.Use, way, e.c.Now()); err != nil {
+		return &refusal{step: 8, code: state.Code(err), detail: state.ReasonOf(err)}
+	}
+	return nil
+}
+
 // matchRoute is step 8 for http actions: the manifest, not the gateway, says which route this is and how it is
 // classified. A raw request may not carry a "_method" override (09 Raw HTTP) or a compressed body the broker can't
 // look into: some stacks take "_method" as the real method, so a request classified as a read could run a write.
 func (e *Executor) matchRoute(req *brokerv1.ExecRequest, body []byte, ck *checked) *refusal {
 	hr := req.GetHttp()
+	if r := e.providerRule(ck); r != nil {
+		return r
+	}
 	if req.GetMail() != nil {
 		return e.matchMailRoute(body, ck) // mail.go
 	}
@@ -965,7 +989,7 @@ func (e *Executor) executeHTTP(ctx context.Context, hr *brokerv1.HttpRequest, bo
 		case !sent && (code == grant.RefusalFenceViolation || code == grant.RefusalSSRFBlocked || code == grant.RefusalConflict ||
 			code == grant.RefusalOAuthRefreshRejected || code == grant.RefusalOAuthClientRejected ||
 			code == grant.RefusalCredentialMissing || code == grant.RefusalCredentialMoved || code == grant.RefusalUseNotPermitted ||
-			code == grant.RefusalStoreUnavailable):
+			code == grant.RefusalProviderRule || code == grant.RefusalStoreUnavailable):
 			// Only while nothing was sent: the gateway tells the caller so for these codes (06 Which refusals sent nothing).
 			// Where the service refused to renew the OAuth credential, or the slot holds none for this server, only a new
 			// sign-in or credential fixes it, so the gateway's health says so.

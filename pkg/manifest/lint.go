@@ -94,10 +94,12 @@ func Lint(m Manifest) []Finding {
 	l.patterns() // patterns.go
 	l.mcp()      // tier 2r (mcp.go)
 	l.ops()
+	l.lintBrowsers()      // browsers.go
 	l.surfaces()          // surfaces.go
 	l.watches()           // lint_watch.go
 	l.rateGroupsOfCalls() // rategroups.go
 	l.lintRateShare()
+	l.providerRules() // provider_rules.go
 	l.subjects()
 	l.files()    // lint_files.go
 	l.lintMail() // ADR-0060 (mail.go)

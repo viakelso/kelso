@@ -238,8 +238,6 @@ func (i *Identity) MarkDeleting(ctx context.Context, wsp ids.WorkspaceID, gen in
 				}
 			}
 		}
-		// A store of the workspace at a broker pool is marked here, in this transaction: from "deleting" on it takes no
-		// credential any more (37 Destroying a credential). No pool can be used yet.
 		_, err = q.ManagedDeleting(ctx, string(wsp), gen)
 		return err
 	})
@@ -285,8 +283,7 @@ func (i *Identity) UndoRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int
 			return err
 		}
 		if asApp {
-			// Read under the lock, which every change of the record needs. A part of the deletion that rules a restore out has its
-			// check here too, such as a store at a broker pool that was handed over for its removal.
+			// Read under the lock, which every change of the record needs.
 			operators, err := identitydb.New(tx).RestoredFromOperator(ctx, &gen, string(wsp))
 			if err != nil {
 				return err
@@ -311,9 +308,30 @@ func (i *Identity) Removing(ctx context.Context, wsp ids.WorkspaceID) (r Removal
 	return r, err
 }
 
-// StepRemoval records, once, that one of the steps before StepFinal is done.
-func (i *Identity) StepRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, step RemovalStep) error {
-	return i.removal(ctx, wsp, `SELECT kelso_removal_step($1, $2, $3)`, gen, string(step))
+// HadPoolStore reports whether a broker pool was ever asked for a store of the workspace. The answer stays when the store is gone.
+func (i *Identity) HadPoolStore(ctx context.Context, wsp ids.WorkspaceID) (had bool, err error) {
+	err = i.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		rows, err := q.PoolStoreGet(ctx, string(wsp))
+		had = len(rows) > 0
+		return err
+	})
+	return had, err
+}
+
+// StepRemoval records, once, that one of the steps that NoteRemoval doesn't know is done, and writes the entries with it.
+func (i *Identity) StepRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, step RemovalStep, entries ...HomeEntry) error {
+	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		var first bool
+		if err := tx.QueryRow(ctx, `SELECT kelso_removal_step($1, $2, $3)`, string(wsp), gen, string(step)).Scan(&first); err != nil || !first {
+			return err
+		}
+		for _, e := range entries {
+			if err := e.write(ctx, tx); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // SealRemoval ends all writing for the workspace on the identity side for good.

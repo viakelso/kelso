@@ -188,7 +188,7 @@ func line(p Problem) string {
 			s += " (" + d + ")"
 		}
 		s += "."
-	case problem.UseNotPermitted: // the detail says who can change it
+	case problem.UseNotPermitted, problem.ProviderRule: // the detail says who can change it, or whose rule it is
 		s = with(p.Title) + ". Don't retry; tell the user."
 	case problem.UnknownOutcome:
 		s = "The write may or may not have happened. Check its effect before retrying."

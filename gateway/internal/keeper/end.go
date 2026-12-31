@@ -304,6 +304,21 @@ func (k *Keeper) EndAll(ctx context.Context, wsp core.WorkspaceID, last bool) (o
 	return open, nil
 }
 
+// GivenUp are the items that were given up and that nobody was told of yet. While the workspace is closed that is every one that
+// its deletion gave up: tellGiven waits.
+func GivenUp(ctx context.Context, q *store.Queries, wsp core.WorkspaceID) ([]core.KeptLeft, error) {
+	rows, err := q.KeptGivenUp(ctx, string(wsp))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]core.KeptLeft, len(rows))
+	for i, it := range rows {
+		out[i] = leftOf(it)
+		out[i].Code, out[i].Retrying = *it.LeftCode, false
+	}
+	return out, nil
+}
+
 func rowKey(it store.KeptItem) string { return it.ConnectionID + "\x00" + it.Op + "\x00" + it.Item }
 
 // endOne ends one item. A rate limit that is over soon (the broker's own, a few requests a second) is waited for: most

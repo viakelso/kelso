@@ -116,6 +116,11 @@ SELECT * FROM kept_items
 WHERE workspace_id = @workspace_id AND connection_id = ANY(@connection_ids::text[])
 ORDER BY acts_at NULLS FIRST, connection_id, item;
 
+-- name: KeptGivenUp :many
+-- What a service acts on by itself, because nobody could end it, the first to act first.
+SELECT * FROM kept_items WHERE workspace_id = @workspace_id AND left_code IS NOT NULL
+ORDER BY acts_at NULLS FIRST, connection_id, item;
+
 -- name: KeptHoldsStop :one
 -- Whether the broker isn't to be told yet that the gateway stopped a connection: items or browsers are still to be ended with
 -- its credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.

@@ -68,8 +68,8 @@ install never sees the word "workspace".
 Deleting a workspace (planned) is an owner action with a fresh confirmation and a typed phrase, runs the leave
 procedure for every member, and crypto-shreds the workspace
 ([11](11-data-model-and-keys.md#deletion-and-crypto-shredding)) after a grace period (default 7 days, during which
-an owner can undo it). Accounts survive; their other memberships are untouched. One that nobody can reach afterwards goes
-[after a time](#accounts-nobody-can-reach).
+an owner can undo it and gets the connections back as they were). Accounts survive; their other memberships are untouched. One
+that nobody can reach afterwards goes [after a time](#accounts-nobody-can-reach).
 
 ### Account
 

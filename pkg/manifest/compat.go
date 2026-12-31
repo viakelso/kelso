@@ -67,6 +67,9 @@ func CompatFindings(prev, next Manifest) []Finding {
 		p.ActsAs != "" && (p.ActsAs != n.ActsAs || p.ActsAsFixed != n.ActsAsFixed)) {
 		l.add("account.stable_id", "compat_account", "the pins were made with it; a minor version may add it, changing it, acts_as or acts_as_fixed needs a new major")
 	}
+	if prev.Browsers != next.Browsers {
+		l.add("browsers", "compat_browsers", "it decides who can call the ops; changing it needs a new major")
+	}
 	if !jsonEqual(prev.Partitions, next.Partitions) {
 		l.add("partitions", "compat_partitions", "partitions changed")
 	}

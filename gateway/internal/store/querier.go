@@ -283,7 +283,7 @@ type Querier interface {
 	// The connections that can have browsers: also one that was disabled or removed, while a browser runs there or may still come.
 	BrowserProviders(ctx context.Context, workspaceID string, connectors []string, now time.Time) ([]string, error)
 	BrowserRunConnection(ctx context.Context, workspaceID string, iD string) ([]*string, error)
-	// Somebody's word that a browser is gone, which counts only in a workspace that is being deleted.
+	// Somebody's word that a browser is gone, which counts only in a workspace that is being deleted. The first word stands.
 	BrowserRunGone(ctx context.Context, goneBy string, workspaceID string, iD string) (int64, error)
 	// The browser that keeps a profile from everybody else.
 	BrowserRunHolding(ctx context.Context, workspaceID string, connectionID string) ([]BrowserRun, error)
@@ -295,6 +295,9 @@ type Querier interface {
 	// for one that can't be used.
 	BrowserRunKnown(ctx context.Context, workspaceID string, iD string, externalID string, providerID string) ([]BrowserRun, error)
 	BrowserRunLock(ctx context.Context, workspaceID string, iD string) ([]BrowserRun, error)
+	// A person's word that nothing came of a start that they freed the profile from. Only where the provider guarantees nothing:
+	// elsewhere it is over by itself, and until then a removed connection still needs its credential for it.
+	BrowserRunNeverCame(ctx context.Context, goneBy string, workspaceID string, iD string) (int64, error)
 	// The browsers that a person freed the profile from, and that aren't settled yet, or may still come: as long as the seal counts them
 	// (kelso_browser_open), and those that aren't saved yet.
 	BrowserRunReleased(ctx context.Context, workspaceID string, connectionID string, now time.Time) ([]BrowserRun, error)
@@ -302,6 +305,8 @@ type Querier interface {
 	BrowserRunSet(ctx context.Context, arg BrowserRunSetParams) error
 	// Takes what is due, for as long as this gateway may work on it. If it stops, the next one takes it after that.
 	BrowserRunsClaim(ctx context.Context, until time.Time, workspaceID string, now time.Time, most int32) ([]BrowserRun, error)
+	// What keeps the workspace from being sealed (kelso_seal_browsers), with the names that a person knows.
+	BrowserRunsLeft(ctx context.Context, workspaceID string, now time.Time) ([]BrowserRunsLeftRow, error)
 	// The approval that a session waits for.
 	BrowserSessionAsked(ctx context.Context, approvalID string, workspaceID string, iD string) error
 	// The reason it was ending for stays.
@@ -505,6 +510,8 @@ type Querier interface {
 	// A connection by id or label.
 	ConnectionGet(ctx context.Context, workspaceID string, ref string) ([]Connection, error)
 	ConnectionGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]Connection, error)
+	// A connection that hasn't ended for good. A disabled or pending one hasn't.
+	ConnectionGoesOn(ctx context.Context, workspaceID string, iD string) ([]string, error)
 	// Whether a connection has a member other than owner (any role member counts): such a connection can't be made
 	// personal for owner (the trigger function kelso_connection_scope_fixed refuses it).
 	ConnectionHasForeignMembers(ctx context.Context, workspaceID string, connectionID string, owner string) (bool, error)
@@ -598,6 +605,8 @@ type Querier interface {
 	// the fix is a rule), and how many connections share its poll budget (0: a budget of its own) with how many of its
 	// sources that budget slows (poll_budget_shared). Times are Unix seconds, 0 for none (an aggregate over no value).
 	ConnectionWatchSummary(ctx context.Context, workspaceID string, connectionID *string) ([]ConnectionWatchSummaryRow, error)
+	// Removed ones too, whose access at the service nobody ended; but not those that never became one (ConnectionAbandon).
+	ConnectionsAtBroker(ctx context.Context, workspaceID string, brokerID string) (int64, error)
 	// What kelso keeps with these connections is to be ended, also what is recorded later: they have been stopped for good. 0:
 	// by a stop that isn't the ending's own, so that nothing holds it back from the broker (KeptHoldsStop).
 	ConnectionsEnding(ctx context.Context, workspaceID string, ids []string) error
@@ -744,10 +753,11 @@ type Querier interface {
 	// Records a renewal: what was exchanged, lent or isn't bound to a key ends without one (kelso_family_end). It returns the end that
 	// was chosen for the family, as it is under the lock.
 	FamilyRenewed(ctx context.Context, workspaceID string, iD string) (*time.Time, error)
+	FenceClosed(ctx context.Context, workspaceID string) (bool, error)
 	FenceClosedAt(ctx context.Context, workspaceID string, generation int64) (bool, error)
 	// What the beginning of a workspace's deletion ends on the workspace side (11 Deletion and crypto-shredding). Each can be
 	// repeated.
-	// Holds the workspace's mark as it is until the transaction ends. It comes before FenceClosedAt.
+	// Holds the workspace's mark as it is until the transaction ends. It comes before FenceClosed and FenceClosedAt.
 	FenceHold(ctx context.Context, workspaceID string) error
 	// Until when this side keeps the audit log, and the time by which that counts.
 	FenceLogAfter(ctx context.Context, workspaceID string) (FenceLogAfterRow, error)
@@ -928,6 +938,8 @@ type Querier interface {
 	// Only while the item is still what the caller had in hand, one to renew or one to end: a renewal that fails after the
 	// item was marked must not put its ending off.
 	KeptFailed(ctx context.Context, arg KeptFailedParams) error
+	// What a service acts on by itself, because nobody could end it, the first to act first.
+	KeptGivenUp(ctx context.Context, workspaceID string) ([]KeptItem, error)
 	// Whether the broker isn't to be told yet that the gateway stopped a connection: items or browsers are still to be ended with
 	// its credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.
 	KeptHoldsStop(ctx context.Context, workspaceID string, connectionID string) (bool, error)
@@ -981,8 +993,8 @@ type Querier interface {
 	// The sequenced approval entries of one approval.
 	ListApprovalAuditEntries(ctx context.Context, workspaceID string, approval string) ([]AuditEntry, error)
 	ListAuditCheckpoints(ctx context.Context, workspaceID string, fromSize int64, toSize int64, maxRows int32) ([]AuditCheckpoint, error)
-	// The numbers of the entries that still have a content, of one connection or, with none, those of seqs.
-	ListAuditContentSeqs(ctx context.Context, workspaceID string, connection string, seqs []int64, maxRows int32) ([]int64, error)
+	// The numbers after after_seq of the entries that still have a content, of one connection or, with none, those of seqs.
+	ListAuditContentSeqs(ctx context.Context, arg ListAuditContentSeqsParams) ([]int64, error)
 	ListAuditCosignatures(ctx context.Context, workspaceID string, checkpointID string) ([]AuditCosignature, error)
 	// Sequenced entries after after_seq, optionally filtered by kind, connection and principal (root or leaf of the
 	// chain), and written in [since, until) (audit_entries_time). Pruned and erased entries match only the kind and
@@ -1279,11 +1291,13 @@ type Querier interface {
 	// nothing, nor does that of a login that was stopped, and that of an agent lent by a sign-in counts for nobody (counts_for).
 	// A row that somebody holds is left to the next round: waiting for each could take longer than the round has.
 	RecordUseByWatches(ctx context.Context, workspaceID string) error
+	// The browsers at a provider that run or may still run, by the rule of the seal (0043), oldest first.
+	RemovalBrowsers(ctx context.Context, workspaceID string) ([]RemovalBrowsersRow, error)
 	RemovalRevokeFamilies(ctx context.Context, now time.Time, workspaceID string) (int64, error)
 	RemovalRevokePATs(ctx context.Context, now time.Time, workspaceID string) (int64, error)
 	// Stops every connection for good, as MemberDisableConnection does: its broker is told once what kelso keeps with it is ended.
-	// One that was stopped before keeps its stop, which nothing holds back (as ConnectionsEnding).
-	RemovalStopConnections(ctx context.Context, now time.Time, workspaceID string) ([]string, error)
+	// One that was stopped before keeps its stop, which nothing holds back (as ConnectionsEnding). Those in but are left out.
+	RemovalStopConnections(ctx context.Context, now time.Time, workspaceID string, but []string) ([]string, error)
 	// A new code replaces every unused code of the same user.
 	RetireEnrolCodes(ctx context.Context, now time.Time, workspaceID string, userID string) (int64, error)
 	// Active → retiring: still usable to unwrap and verify, never to wrap or sign. retire_after NULL means "until
@@ -1751,6 +1765,8 @@ type Querier interface {
 	WatchesFromBeforeAStop(ctx context.Context, workspaceID string, epoch int64) ([]string, error)
 	// The active watches of a chain; an empty client matches every client of the root, no connections every connection.
 	WatchesOfChain(ctx context.Context, workspaceID string, rootPrincipalID string, client string, connections []string) ([]Watch, error)
+	// All active watches of a workspace that is being deleted.
+	WatchesOfClosedWorkspace(ctx context.Context, workspaceID string) ([]string, error)
 	// Active watches whose owner no longer stands: the root user is gone or not active, or the owner's (live) token
 	// family no longer carries the events:watch scope (narrowed).
 	WatchesOfLostStanding(ctx context.Context, workspaceID string) ([]string, error)

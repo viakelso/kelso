@@ -455,7 +455,8 @@ routes:
 - **A question from the service** ends the call as `source_forbidden`; nothing was changed.
 - **An approval binds the tool's arguments** as it binds a JSON body.
 
-One operation can have routes of both kinds. An operation with a tool route can't yet be a
+One operation can have routes of both kinds. It takes the API unless a rule of the provider keeps the caller off it
+([09](09-connectors.md#a-providers-rule)); its code asks `kit.ByTool`. An operation with a tool route can't yet be a
 [declared read](09-connectors.md#declared-reads) of another, carry a file or be a watch's poll.
 
 ### MCP servers with and without sessions

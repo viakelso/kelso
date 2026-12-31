@@ -127,8 +127,9 @@ func (s *Standings) Standing(ctx context.Context, wsp core.WorkspaceID) core.Sta
 		return core.Standing{Refusal: core.CheckUnavailable(err)}
 	}
 	out := core.Standing{App: core.AppID(r.AppID), Epoch: r.Epoch, Narrowings: r.Narrowings, ActKids: r.ActKids, History: r.History}
-	out.ComesBack = r.History == s.history && (r.State == "active" || r.State == "deleting" && !s.forGood(r))
+	out.ComesBack = r.History == s.history && (r.State == "active" || r.State == "deleting" && !r.Final)
 	out.Deleting = r.History == s.history && r.State == "deleting"
+	out.Final = out.Deleting && r.Final
 	if r.AppID != "" {
 		out.Ceiling = &core.AppCeiling{Scopes: r.Scopes, Connectors: r.Connectors, Operations: r.Operations, RawHTTP: r.RawHttp,
 			RawGraphQL: r.RawGraphql, MCPTools: r.McpTools, SteeringOff: r.Steering == "off", Read: core.Outcome(r.LoosestRead),
@@ -136,7 +137,7 @@ func (s *Standings) Standing(ctx context.Context, wsp core.WorkspaceID) core.Sta
 	}
 	switch {
 	case r.AppID == "" && r.Removing:
-		return core.Standing{Refusal: &kelso.Error{Code: problem.WorkspaceDeleting, Final: r.Final}, ComesBack: !r.Final, Deleting: true}
+		return core.Standing{Refusal: &kelso.Error{Code: problem.WorkspaceDeleting, Final: r.Final}, ComesBack: !r.Final, Deleting: true, Final: r.Final}
 	case r.AppID == "":
 		return core.Standing{}
 	case r.AppStatus != "active":
@@ -149,7 +150,7 @@ func (s *Standings) Standing(ctx context.Context, wsp core.WorkspaceID) core.Sta
 	return out
 }
 
-// forGood reports that a deletion can no longer be undone.
+// forGood is what a caller is told: that the time to undo a deletion is over. What is ended or renewed goes by the record alone.
 func (s *Standings) forGood(r identitydb.GetManagedStandingRow) bool {
 	return r.RestorableUntil == nil || !s.clock.Now().Before(*r.RestorableUntil)
 }
@@ -187,7 +188,7 @@ func (s *Standings) InUse(ctx context.Context, wsp core.WorkspaceID) (now core.B
 	return now, err == nil && refusal == nil, err
 }
 
-// MayEnd implements core.InUse for ending what kelso keeps at a service, which goes on while the workspace is being deleted.
+// MayEnd implements core.InUse for ending what kelso keeps at a service, which goes on once the workspace's deletion is final.
 func (s *Standings) MayEnd(ctx context.Context, wsp core.WorkspaceID) (now core.Begun, may bool, err error) {
 	now, refusal, err := s.own(ctx, wsp, core.Standing.CheckEnding)
 	return now, err == nil && refusal == nil, err
