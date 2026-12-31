@@ -5063,6 +5063,250 @@
     "version": 1
   },
   {
+    "id": "github.repo.activity.list",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The next value of the previous page; omit for the first page.",
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "limit": {
+          "description": "Items per page; the op picks a default and a maximum.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Repository name without the owner, in lower case.",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "owner": {
+          "description": "Repository owner: a user or organisation login, in lower case.",
+          "maxLength": 39,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+          "x-kelso": [
+            "summary",
+            "target"
+          ]
+        },
+        "resume": {
+          "description": "The resume of an earlier read of the same place: read on from where it ended. Give either since or resume.",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "since": {
+          "description": "Read what was written since this time (RFC 3339). Give either since or resume.",
+          "format": "date-time",
+          "maxLength": 64,
+          "type": "string",
+          "x-kelso": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "owner",
+        "name"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "continues": {
+          "description": "The id of the item whose replies or reviews go on in the next page.",
+          "type": "string"
+        },
+        "covered_until": {
+          "description": "On the last page: this read gives what the service showed up to this time.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "incomplete": {
+          "description": "Every reason complete is false where a next doesn't say it: withheld (the op left items out; omitted counts them where a count may be shown), service_timeout (the service answered only part of the results; ask again or narrow the query), service_cap (the service lets no more of the results be read; narrow the query). Only withheld alone means every other item is listed.",
+          "items": {
+            "enum": [
+              "withheld",
+              "service_timeout",
+              "service_cap"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "description": "When it was written.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "author": {
+                "type": "string"
+              },
+              "author_association": {
+                "description": "What the author is to the place, as the service says.",
+                "type": "string"
+              },
+              "changed_at": {
+                "description": "When it last changed, if the service says.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "number": {
+                "description": "The number of the issue or pull request: of the item itself, or of the one it belongs to.",
+                "type": "integer"
+              },
+              "parent": {
+                "description": "The id of the item this one belongs to.",
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "truncated": {
+                "additionalProperties": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "description": "Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut.",
+                "type": "object"
+              },
+              "type": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "version": {
+                "description": "The item's state, as in a watch event for it.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "kind",
+              "at"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "type": "string"
+        },
+        "not_covered": {
+          "description": "What this read can't show, or where it may have missed something. Take a word you don't know as: something may be missing.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "days": {
+                "type": "integer"
+              },
+              "ids": {
+                "description": "The items it is about. Absent when it may be any, or too many to list.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "kinds": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "time": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "what": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "what"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "omitted": {
+          "description": "Items of this page the op left out (withheld), so complete is false; absent when it counted none.",
+          "type": "integer"
+        },
+        "place": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "type": "object"
+        },
+        "resume": {
+          "description": "On the last page: pass it as resume to read on from here later.",
+          "type": "string"
+        },
+        "since": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "place",
+        "since",
+        "items",
+        "complete",
+        "not_covered"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Read everything written in {owner}/{name} since {since}",
+    "version": 1
+  },
+  {
     "id": "github.repo.collaborator.permission",
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

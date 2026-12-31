@@ -22,6 +22,10 @@ type ItemIdentity struct {
 	// Type is the item type, fully qualified: "<connector>.<noun>" ("gitlab.issue", "google.mail.message"). It is the
 	// only spelling: eventref, kit.Subject.Type, kit.WatchSpec.Item and the watch kinds' nouns all use it.
 	Type string `json:"type"`
+	// TypeAt, for an op whose items are of several types, is a JSON pointer to an item's own type, relative to the item
+	// (a string). Type is then what the read is mostly of. An item whose type isn't one of the connector's has no
+	// reference (TypeOf).
+	TypeAt string `json:"type_at,omitempty"`
 	// List is a JSON pointer to the items in the op's output: an array is a list of items, an object is one item;
 	// "" is the whole output.
 	List string `json:"list,omitempty"`
@@ -39,6 +43,22 @@ type ItemIdentity struct {
 	Version      string `json:"version,omitempty"`
 	VersionOrder string `json:"version_order,omitempty"`
 }
+
+// TypeOf returns the type of an item that names at as its own (the value at TypeAt), "" for one that isn't a type of the
+// same connector. Without TypeAt every item has Type.
+func (id ItemIdentity) TypeOf(at string) string {
+	if id.TypeAt == "" {
+		return id.Type
+	}
+	connector, _, _ := strings.Cut(id.Type, ".")
+	if len(at) > MaxItemTypeLen || !strings.HasPrefix(at, connector+".") || !validItemType(at) {
+		return ""
+	}
+	return at
+}
+
+// MaxItemTypeLen bounds an item type read from an output.
+const MaxItemTypeLen = 128
 
 // How two versions of one item compare (ItemIdentity.VersionOrder, PollItem.VersionOrder; 23 Item versions). Versions
 // of different items never compare.

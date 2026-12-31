@@ -78,6 +78,8 @@ func (l *linter) watches() {
 			switch {
 			case op.Identity == nil:
 				l.add(p+".op", "watch_op_identity", "a watch kind's read op declares its item identity")
+			case op.Identity.TypeAt != "":
+				l.add(p+".op", "watch_op_identity", "a watch kind's read op has items of one type (no type_at)")
 			case op.Identity.ID != w.Item.ID:
 				l.add(p+".item.id", "watch_item_id", "item.id must equal the op's identity id %q", op.Identity.ID)
 			case op.Identity.Type != ItemType(name):

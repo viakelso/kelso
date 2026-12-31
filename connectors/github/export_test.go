@@ -5,3 +5,6 @@ const DefaultMaxItems = defaultMaxItems
 
 // IssueLinkFromURL is issueLinkFromURL, for the parent link test.
 var IssueLinkFromURL = issueLinkFromURL
+
+// ProvenRepoActivityList is RepoActivityList without the sign that reviews may be missing.
+var ProvenRepoActivityList = repoActivityList()

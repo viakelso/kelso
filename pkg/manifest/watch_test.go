@@ -141,6 +141,8 @@ func TestWatchLintRules(t *testing.T) {
 		{"op_identity_type", func(m *Manifest) { m.Ops[0].Identity.Type = "sample" }},
 		{"op_identity_pointer", func(m *Manifest) { m.Ops[0].Identity.ID = "id" }},
 		{"op_identity_pointer", func(m *Manifest) { m.Ops[0].Identity.List = "messages" }},
+		{"op_identity_type_at", func(m *Manifest) { m.Ops[0].Identity.TypeAt = "type" }},
+		{"watch_op_identity", func(m *Manifest) { m.Ops[0].Identity.TypeAt = "/type" }},
 		{"op_identity_write", func(m *Manifest) { m.Ops[1].Kind = KindWrite }},
 		{"op_identity_scope", func(m *Manifest) { m.Ops[1].Identity.Scope = "Channel" }},
 		{"watch_item_scope", func(m *Manifest) { m.Ops[1].Identity.Scope = "thread" }},

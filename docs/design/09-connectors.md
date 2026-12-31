@@ -292,7 +292,10 @@ runs no connector code, so a watch kind is data only:
 - `long_read: true` on a background read that gives everything written in a place since a time, page by page: one
   approval holds [for all its pages](39-long-reads.md#one-approval-for-a-whole-read). Lint refuses it on a write, on an
   op with effects or a file, on one that isn't `background` and in a connector without `account`; the op needs pages and a
-  preview;
+  preview. Each of its routes has `raw_reads`: the reads whose content a request there returns, all of them covered by the
+  op. A raw request on the route counts as all of those reads and what they cover, not as the long read, for the policy and
+  for the operations that a token or a ceiling allows, also where the route of another op fits the path. Lint
+  refuses a route without it, and a covered read that no route returns;
 - per op (and optionally per route, for a service whose limits are per method) its `rate_group`: the group its
   calls draw from, the budget polls of that group share ([23](23-events-and-watches.md#cadence-budgets-and-backoff)).
   A manifest with one rate group binds every op to it by default; lint refuses a name `rate_groups` doesn't declare.
@@ -875,6 +878,14 @@ search, attachment upload and download). It refuses a Data Center connection (`i
   comments, and new pages are published.
 - **An update names the version it read.** If the page moved on, it is refused with `conflict` before any write, so an
   agent never overwrites a change it didn't see. Archived, draft and trashed pages aren't written to.
+
+### Long reads
+
+`github.repo.activity.list` (GitHub 1.21.0; `owner`, `name`, one of `since` and `resume`, `limit`, `cursor`) gives
+everything written or changed in a repository since a time. [39](39-long-reads.md) has its output, its order, what it
+covers and what it can't show. It reads the repository's issues, issue comments and review comments by their last change,
+and the reviews of each pull request it gives. Its items are of several types, so its identity names where each item's own
+type stands (`type_at`).
 
 ### Links between items
 

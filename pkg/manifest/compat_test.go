@@ -131,6 +131,7 @@ func TestCompatRefused(t *testing.T) {
 		{"compat_op_route", func(m *Manifest) { m.Ops[0].Routes[0].Slot = "oauth" }},
 		{"compat_op_route", func(m *Manifest) { m.Ops[0].Routes[0].Base = "https://api.github.com/v4/" }},
 		{"compat_op_route", func(m *Manifest) { m.Ops[6].Routes[0].DeleteBody = true }},
+		{"compat_op_route", func(m *Manifest) { m.Ops[0].Routes[0].RawReads = []string{"github.issue.get"} }},
 		{"compat_op_route", func(m *Manifest) { m.Ops[2].Routes[0].Documents = []string{"sha256:0000"} }},
 		{"compat_op_idempotency", func(m *Manifest) { m.Ops[2].Idempotency = IdempotencyNatural }},
 		{"compat_op_wire", func(m *Manifest) { m.Ops[2].Wire = WireMulti }},

@@ -143,6 +143,12 @@ func TestConformance(t *testing.T) {
 			{Name: "notification_list_participating", Op: "github.notification.list", Input: `{"all":true,"participating":true,"since":"2026-01-15T09:30:00Z","limit":1}`, Pages: 1},
 			{Name: "notification_list_bad_since", Op: "github.notification.list", Input: `{"since":"yesterday"}`, WantError: "invalid_input"},
 
+			// Long reads
+			{Name: "repo_activity_list", Op: "github.repo.activity.list", Input: `{"owner":"kelso-test","name":"site","since":"2026-01-01T00:00:00Z"}`},
+			{Name: "repo_activity_list_paged", Op: "github.repo.activity.list", Input: `{"owner":"kelso-test","name":"site","since":"2026-01-01T00:00:00Z","limit":3}`, Pages: 3},
+			{Name: "repo_activity_list_no_start", Op: "github.repo.activity.list", Input: `{"owner":"kelso-test","name":"site"}`, WantError: "invalid_input"},
+			{Name: "repo_activity_list_not_found", Op: "github.repo.activity.list", Input: `{"owner":"kelso-test","name":"nope","since":"2026-01-01T00:00:00Z"}`, WantError: "not_found"},
+
 			// Common writes
 			{Name: "issue_close", Op: "github.issue.close", Input: `{` + widgets + `,"number":1,"reason":"not_planned"}`},
 			{Name: "issue_close_again", Op: "github.issue.close", Input: `{` + widgets + `,"number":6}`},

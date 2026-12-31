@@ -46,6 +46,9 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
+#   1.21.0 Long reads (39): github.repo.activity.list. An item names its own type (identity.type_at), so its reference
+#          is the one the other reads of it give. In the gateway alone, but an older broker runs it as an ordinary
+#          call, without the limits for background work: upgrade the brokers first.
 #   1.20.0 rate_share: the connections of one GitHub user share one budget, as GitHub counts them.
 #   1.19.0 github.pull.merge no longer covers github.pull.get (09 covers).
 #   1.18.0 github.issue.update covers closing, reopening, label and assignee ops for the calls that set those fields,
@@ -73,7 +76,7 @@
 #   1.4.0  Rate groups of calls: every op names the group it draws from. The gateway and the broker upgrade together.
 #   1.2.0  Writes resolve the repository's numeric id (Renames, above).
 id: github
-version: 1.20.0
+version: 1.21.0
 contract: 1
 title: GitHub
 
@@ -468,6 +471,33 @@ ops:
       authors: { "items[*].body": "items[*].author" }
       scope: { repo: "items[*].repo" }
     identity: { type: github.review, list: /items, id: /id }
+
+  # --- long reads (39-long-reads.md) ---
+  # Everything written or changed in a repository since a time. An item is of the type the other reads give it: a pull
+  # request is a github.issue here, since GitHub's list has only its id as an issue. It covers the reads whose content
+  # it returns; review comments on code have no read of their own.
+  - id: github.repo.activity.list
+    version: 1
+    rate_group: core
+    kind: read
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    background: true
+    long_read: true
+    covers: [github.issue.list, github.pull.list, github.issue.comment.list, github.pull.review.list]
+    routes:
+      # github.issue.list covers the pull requests in it. The comments of a repository are also those on pull requests. A
+      # review comment belongs to a review.
+      - { method: GET, path: "/repos/{owner}/{name}/issues", raw_reads: [github.issue.list] }
+      - { method: GET, path: "/repos/{owner}/{name}/issues/comments", raw_reads: [github.issue.comment.list, github.pull.list] }
+      - { method: GET, path: "/repos/{owner}/{name}/pulls/comments", raw_reads: [github.pull.review.list] }
+      - { method: GET, path: "/repos/{owner}/{name}/pulls/{number}/reviews", raw_reads: [github.pull.review.list] }
+    content:
+      free_text: ["items[*].title", "items[*].text"]
+      authors: { "items[*].title": "items[*].author", "items[*].text": "items[*].author" }
+      scope: { repo: place.id }
+    identity: { type: github.issue, type_at: /type, list: /items, id: /id, version: /version, version_order: time }
 
   # --- notifications ---
   # The account's notification threads across every repository it can see. It takes no owner or repository, so it
