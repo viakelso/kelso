@@ -249,7 +249,9 @@ browser, beside the one that has the profile by now.
 
 With both, a person can free it at once in kelso: the profile's owner, or an admin for a shared one. An owner or admin of the
 workspace can also free a profile that was removed or whose owner has left the workspace; that gives them no access to its
-sign-ins. The page says one sentence about it: "If the lost browser still starts, two run in this profile, and the one
+sign-ins. When a personal profile was removed, only its former owner can connect the same profile of the provider again;
+anybody else makes a new one there. That holds in kelso alone: whoever holds the provider's key can open every profile there
+anyway. The page says one sentence about freeing: "If the lost browser still starts, two run in this profile, and the one
 that saves last can replace newer sign-ins."
 
 **This is the one exception to "one browser at a time in a profile"** that kelso makes by itself. It is the same when a

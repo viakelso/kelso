@@ -434,6 +434,7 @@ JOIN connections c ON c.workspace_id = b.workspace_id AND c.id = b.connection_id
 WHERE b.workspace_id = $1 AND b.provider = $2::text AND b.provider_account = $3::text
   AND b.provider_profile = $4::text AND b.released_at IS NULL
   AND (c.status = 'removed' OR c.status = 'pending' AND c.created_at < $5::timestamptz)
+  AND (c.owner_user_id IS NULL OR c.owner_user_id = $6::text)
 FOR NO KEY UPDATE OF b, c
 `
 
@@ -443,10 +444,11 @@ type BrowserProfilesLeftParams struct {
 	ProviderAccount string
 	ProviderProfile string
 	Before          time.Time
+	By              string
 }
 
 // Connections to a provider's profile that were removed, or whose creation broke off, but that still keep it from being
-// connected again.
+// connected again. The provider keeps the sign-ins, so a personal one comes back to its same owner alone.
 func (q *Queries) BrowserProfilesLeft(ctx context.Context, arg BrowserProfilesLeftParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, browserProfilesLeft,
 		arg.WorkspaceID,
@@ -454,6 +456,7 @@ func (q *Queries) BrowserProfilesLeft(ctx context.Context, arg BrowserProfilesLe
 		arg.ProviderAccount,
 		arg.ProviderProfile,
 		arg.Before,
+		arg.By,
 	)
 	if err != nil {
 		return nil, err

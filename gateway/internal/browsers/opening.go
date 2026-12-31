@@ -96,7 +96,7 @@ func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profil
 			}
 		}
 		if in.Provider != "" {
-			if err := s.giveUp(ctx, q, provider.Connector, account, in.External); err != nil {
+			if err := s.giveUp(ctx, q, p.ID, provider.Connector, account, in.External); err != nil {
 				return err
 			}
 		}
@@ -131,7 +131,7 @@ func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profil
 		err = q.BrowserProfileInsertAtProvider(ctx, store.BrowserProfileInsertAtProviderParams{WorkspaceID: wsp, ConnectionID: string(ref.ID),
 			Provider: provider.Connector, ProviderAccount: account, ProviderProfile: in.External})
 		if store.IsUniqueViolation(err) {
-			return kelso.New(problem.Conflict, "the provider's profile is or was connected already")
+			return kelso.New(problem.Conflict, "the provider's profile is or was connected already; make a new one there")
 		}
 		return err
 	}); err != nil {
@@ -141,7 +141,8 @@ func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profil
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		_ = s.tx(ctx, func(q *store.Queries) error {
-			return errors.Join(q.BrowserProfileRelease(ctx, s.now(), wsp, string(ref.ID)), q.ConnectionAbandon(ctx, s.now(), wsp, string(ref.ID)))
+			// The provider's profile stays taken until giveUp has looked at whose it is.
+			return q.ConnectionAbandon(ctx, s.now(), wsp, string(ref.ID))
 		})
 		return "", err
 	}
@@ -157,11 +158,11 @@ func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profil
 }
 
 // giveUp lets a provider's profile be connected again after its connection was removed, or was never finished. While a
-// browser may still write it, it stays taken.
-func (s *Service) giveUp(ctx context.Context, q *store.Queries, provider, account, external string) error {
+// browser may still write it, it stays taken. So does a personal one for anybody but its owner: its sign-ins are still there.
+func (s *Service) giveUp(ctx context.Context, q *store.Queries, by core.PrincipalID, provider, account, external string) error {
 	wsp := string(s.cfg.Workspace)
 	left, err := q.BrowserProfilesLeft(ctx, store.BrowserProfilesLeftParams{WorkspaceID: wsp, Provider: provider, ProviderAccount: account,
-		ProviderProfile: external, Before: s.now().Add(-makeTime)})
+		ProviderProfile: external, Before: s.now().Add(-makeTime), By: string(by)})
 	for _, con := range left {
 		err = errors.Join(err, q.BrowserProfileRelease(ctx, s.now(), wsp, con), q.ConnectionAbandon(ctx, s.now(), wsp, con))
 	}

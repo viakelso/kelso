@@ -240,7 +240,7 @@ type Querier interface {
 	// Profiles whose lease has run out, or with a session that has waited too long.
 	BrowserProfilesDue(ctx context.Context, workspaceID string, now time.Time, queuedBefore time.Time) ([]string, error)
 	// Connections to a provider's profile that were removed, or whose creation broke off, but that still keep it from being
-	// connected again.
+	// connected again. The provider keeps the sign-ins, so a personal one comes back to its same owner alone.
 	BrowserProfilesLeft(ctx context.Context, arg BrowserProfilesLeftParams) ([]string, error)
 	BrowserProfilesOfHost(ctx context.Context, workspaceID string, hostID string) ([]string, error)
 	// Profiles whose turn it is for a session that no browser has been asked for, or for which nothing was started.

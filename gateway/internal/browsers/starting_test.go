@@ -578,6 +578,12 @@ func (p policies) EnsureConnection(ctx context.Context, wsp core.WorkspaceID, co
 	return v, err
 }
 
+type noPolicies struct{}
+
+func (noPolicies) EnsureConnection(context.Context, core.WorkspaceID, core.ConnectionRef, string, []core.DefaultLock, core.PrincipalID) (core.PolicyVersion, error) {
+	return core.PolicyVersion{}, errLost
+}
+
 // A provider's profile isn't lost with a connection that was never finished, or that was removed.
 func TestProvidersProfileIsConnectedAgain(t *testing.T) {
 	w, f, con := provided(t)
@@ -610,6 +616,51 @@ func TestProvidersProfileIsConnectedAgain(t *testing.T) {
 	w.exec("UPDATE connections SET status = 'removed' WHERE id = '%s'", con)
 	if _, err := w.at("other", "external"); kelso.CodeOf(err) != problem.Conflict {
 		t.Errorf("with a browser that may turn up: %v", err)
+	}
+}
+
+// The provider keeps the sign-ins, so whoever connects a removed profile again has those of its former owner.
+func TestRemovedProfileComesBackToItsOwnerAlone(t *testing.T) {
+	w, _, _ := provided(t)
+	bob := w.owner
+	bob.ID, bob.Roles = w.member("bob"), []string{store.RoleAdmin}
+	bob.Chain = core.Chain{IDs: []core.PrincipalID{bob.ID}}
+	connect := func(ctx context.Context, by core.Principal, label string, personal bool) (core.ConnectionID, error) {
+		return w.s().CreateProfile(ctx, by, Profile{Label: label, Provider: "acme", External: "external-2", Personal: personal})
+	}
+	othersRefused := func(when string) {
+		t.Helper()
+		for _, personal := range []bool{true, false} {
+			if _, err := connect(w.ctx, w.owner, "taken-over", personal); kelso.CodeOf(err) != problem.Conflict {
+				t.Errorf("%s, for another admin, personal %v: %v", when, personal, err)
+			}
+		}
+	}
+	con, err := connect(w.ctx, bob, "his", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.exec("UPDATE connections SET status = 'removed' WHERE id = '%s'", con)
+	othersRefused("removed")
+
+	made := w.cfg.Policies
+	ctx, hangUp := context.WithCancel(w.ctx)
+	w.cfg.Policies = policies{made, func(core.ConnectionID) { hangUp() }}
+	w.restart()
+	if _, err := connect(ctx, bob, "his-second", true); err == nil {
+		t.Fatal("finished without its caller")
+	}
+	w.cfg.Policies = noPolicies{}
+	w.restart()
+	w.clock.Advance(makeTime + time.Second)
+	if _, err := connect(w.ctx, bob, "his-third", true); err == nil {
+		t.Fatal("finished without a policy")
+	}
+	w.cfg.Policies = made
+	w.restart()
+	othersRefused("after two attempts of his that broke off")
+	if _, err := connect(w.ctx, bob, "his-fourth", true); err != nil {
+		t.Errorf("its owner: %v", err)
 	}
 }
 

@@ -22,12 +22,13 @@ UPDATE browser_profiles b SET released_at = @now::timestamptz WHERE b.workspace_
 
 -- name: BrowserProfilesLeft :many
 -- Connections to a provider's profile that were removed, or whose creation broke off, but that still keep it from being
--- connected again.
+-- connected again. The provider keeps the sign-ins, so a personal one comes back to its same owner alone.
 SELECT b.connection_id FROM browser_profiles b
 JOIN connections c ON c.workspace_id = b.workspace_id AND c.id = b.connection_id
 WHERE b.workspace_id = @workspace_id AND b.provider = @provider::text AND b.provider_account = @provider_account::text
   AND b.provider_profile = @provider_profile::text AND b.released_at IS NULL
   AND (c.status = 'removed' OR c.status = 'pending' AND c.created_at < @before::timestamptz)
+  AND (c.owner_user_id IS NULL OR c.owner_user_id = @by::text)
 FOR NO KEY UPDATE OF b, c;
 
 -- name: BrowserProfileActivate :execrows
