@@ -474,6 +474,7 @@ export const text = {
       names: (names: string) => `${names}, within what each of them was given.`,
       none: "None of your agents or apps that this page knows of.",
       unread: "Your signed-in agents and apps couldn't be read. It holds for all of them.",
+      unknown: "This page can't tell which of your agents and apps can use the change.",
       others: "Other members' agents and apps can use it too, within what they were given. They aren't named here.",
     },
     tightens: "This only tightens what agents may do: it saves at once.",
