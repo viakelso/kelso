@@ -1,6 +1,7 @@
 package events
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -284,6 +285,38 @@ type world struct {
 	lowered int64            // how often that ceiling was, so far
 	pl      *pipeline.Pipeline
 	subs    map[core.SubscriptionID]core.Principal // every subscription made, with its owner
+	holders map[core.FamilyID]core.Principal       // what the token families of the world may do now
+	refused error                                  // what Standing answers for everyone, if set
+	readers int                                    // how often QueueConfig.Reader was told
+	entries []byte                                 // what decides beside the policy document
+}
+
+// deciding is WatchConfig.PolicyVersion: the document's hash, and what the test put beside it.
+func (w *world) deciding(_ context.Context, _ core.WorkspaceID, doc []byte) ([]byte, error) {
+	return append(bytes.Clone(doc), w.entries...), nil
+}
+
+// standsNow answers what a token family may do now, as the token service does.
+func (w *world) standsNow(ctx context.Context, wsp core.WorkspaceID, fam core.FamilyID) (core.Principal, error) {
+	var f store.TokenFamily
+	if err := w.st.WithWorkspace(ctx, wsp, func(q *store.Queries) (err error) {
+		f, err = q.GetTokenFamily(ctx, string(wsp), string(fam))
+		return err
+	}); err != nil && !store.IsNotFound(err) {
+		return core.Principal{}, err
+	}
+	if w.refused != nil {
+		return core.Principal{}, w.refused
+	}
+	p, ok := w.holders[fam]
+	if !ok || f.RevokedAt != nil {
+		return core.Principal{}, kelso.New(problem.Unauthenticated, "revoked")
+	}
+	p.ManagedEpoch, p.Ceiling = w.stops, w.ceiling
+	if c := w.ceiling; c != nil {
+		p.Scopes = slices.DeleteFunc(slices.Clone(p.Scopes), func(sc string) bool { return !c.AllowsScope(sc) })
+	}
+	return p, nil
 }
 
 func newWorld(t *testing.T) *world {
@@ -343,7 +376,8 @@ func newWorldWith(t *testing.T, opts store.Options, wrapper func(*store.Store) k
 
 	ceiling := func(context.Context, core.WorkspaceID) (*core.AppCeiling, error) { return w.ceiling, nil }
 	w.watches, err = NewWatches(WatchConfig{Tx: st.WithWorkspace, Kinds: w.kinds, Catalog: w.cat, Describer: &fakes.OpRuntime{},
-		Policy: w.policy, Sources: w.sources, Audit: w.audit, Events: w.sink, Clock: w.clock, InUse: inUse, Ceiling: ceiling})
+		Policy: w.policy, Sources: w.sources, Audit: w.audit, Events: w.sink, Clock: w.clock, InUse: inUse,
+		Standing: w.standsNow, PolicyVersion: w.deciding, Ceiling: ceiling})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,6 +386,7 @@ func newWorldWith(t *testing.T, opts store.Options, wrapper func(*store.Store) k
 	if err != nil {
 		t.Fatal(err)
 	}
+	w.sink.cfg.Reader = func(core.WorkspaceID) { w.readers++ }
 	w.sink.cfg.Delivery, w.sink.cfg.Sources = w.watches, w.sources // the queue checks deliveries with the watches' policy
 	w.intake, err = NewIntake(IntakeConfig{Tx: st.WithWorkspace, Kinds: w.kinds, Catalog: w.cat, Screen: w.pl, Sink: w.sink,
 		Audit: w.audit, Clock: w.clock, InUse: inUse})
@@ -558,7 +593,7 @@ func (w *world) activate(n int) [32]byte {
 	if _, err := ps.Activate(w.ctx, w.wsp, v.Version, core.PrincipalID(w.owner), "", true); err != nil {
 		w.t.Fatal(err)
 	}
-	h, err := w.watches.activeHash(w.ctx, w.wsp)
+	h, _, err := w.watches.activeHash(w.ctx, w.wsp)
 	if err != nil || len(h) != 32 {
 		w.t.Fatalf("active hash %x: %v", h, err)
 	}
@@ -583,6 +618,10 @@ func (w *world) familyUntil(p *core.Principal, notAfter *time.Time, scopes ...st
 		return err
 	})
 	p.Family = core.FamilyID(id)
+	if w.holders == nil {
+		w.holders = map[core.FamilyID]core.Principal{}
+	}
+	w.holders[p.Family] = *p
 }
 
 // status returns a watch's status and pause reason as its owner sees it.

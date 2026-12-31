@@ -97,8 +97,9 @@ func maxTaintOf(a, b core.Taint) core.Taint {
 //
 //   - events delivered MaxDeliveries times already go to the dead letters (subscription.dead_lettered);
 //   - a system event addressed to admins goes only to a reader holding its scope, and is dropped otherwise;
-//   - a source event goes only when DeliveryPolicy allows the reader the source's read op now; a denied one is
-//     dropped and counted in the audit; without a DeliveryPolicy it stays queued, undelivered;
+//   - a source event goes only when DeliveryPolicy allows it now. One that it holds back stays queued, out of the way of
+//     what comes after it, and goes to the end of the queue once a reader may have it; one that it refuses is dropped and
+//     counted in the audit; without a DeliveryPolicy it stays queued, undelivered;
 //   - an approval event that reached an app's approval inbox (visibility scope approvals:read_all) goes only to a
 //     reader that sees the approval now (QueueConfig.Approvals: GET's rule, the app's setting included), and is
 //     dropped otherwise;
@@ -125,8 +126,8 @@ func (s *Queue) deliver(ctx context.Context, p core.Principal, sess core.Session
 			ask.sources = ask.sources[:1]
 		}
 		for _, src := range ask.sources {
-			ok, err := s.cfg.Delivery.Deliverable(ctx, p, src)
-			may[src] = verdict{ok: ok, err: err}
+			v, err := s.cfg.Delivery.Deliverable(ctx, p, id, src)
+			may[src] = verdict{is: v, err: err}
 		}
 	}
 	if err != nil {
@@ -144,7 +145,7 @@ func (s *Queue) deliver(ctx context.Context, p core.Principal, sess core.Session
 type verdicts map[core.SourceID]verdict
 
 type verdict struct {
-	ok  bool
+	is  Verdict
 	err error // fails the read only when the scan reaches an event of the source
 }
 
@@ -160,8 +161,9 @@ func (*undecided) Error() string { return "events: delivery policy not asked yet
 func (s *Queue) deliverTx(ctx context.Context, p core.Principal, id core.SubscriptionID, from readFrom, limit int,
 	epoch int64, may verdicts) (items []item, more bool, raise core.Taint, err error) {
 	wsp := p.Workspace
+	another := false // than before read it, and could take its watches
 	err = s.tx(ctx, wsp, func(q *store.Queries) error {
-		items, more, raise = nil, false, core.TaintNone
+		items, more, raise, another = nil, false, core.TaintNone, false
 		rows, err := q.SubGetForUpdate(ctx, string(wsp), string(id))
 		if err != nil {
 			return err
@@ -199,10 +201,16 @@ func (s *Queue) deliverTx(ctx context.Context, p core.Principal, id core.Subscri
 		if !from.begun.IsZero() && s.outdated(from.begun) {
 			return errOutdated
 		}
+		if another = p.Family != "" && (r.ReadBy == nil || *r.ReadBy != string(p.Family)) && mayOwn(p) == nil; another {
+			return q.SubSetReadBy(ctx, string(p.Family), string(wsp), string(id))
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, false, core.TaintNone, err
+	}
+	if another && s.cfg.Reader != nil {
+		s.cfg.Reader(wsp)
 	}
 	return items, more, raise, nil
 }
@@ -253,6 +261,7 @@ func (s *Queue) deliverRows(ctx context.Context, q *store.Queries, p core.Princi
 	var (
 		dek     []byte
 		dropped []int64
+		held    []int64
 		dead    []store.EventPageRow
 		denied  = map[string]int{} // per source
 		byTaint = map[core.Taint][]core.Ref{}
@@ -261,7 +270,7 @@ func (s *Queue) deliverRows(ctx context.Context, q *store.Queries, p core.Princi
 	scan := start
 	budget := 4*limit + 16      // rows looked at per call, dropped ones included
 	bytes := s.lim.MaxPageBytes // plaintext bytes per call: the first event comes however large
-	exhausted := false
+	exhausted, looked := false, false
 scanLoop:
 	for len(*items) < limit && budget > 0 && bytes > 0 {
 		want := limit - len(*items) + 1
@@ -299,7 +308,7 @@ scanLoop:
 				}
 				v, seen := may[core.SourceID(*e.SourceID)]
 				if !seen {
-					if from.few && len(*items)+len(dropped)+len(dead) > 0 {
+					if from.few && len(*items)+len(dropped)+len(held)+len(dead) > 0 {
 						*more = true
 						break scanLoop
 					}
@@ -308,9 +317,14 @@ scanLoop:
 				if v.err != nil {
 					return queueInternal("delivery policy", v.err)
 				}
-				if !v.ok {
+				switch v.is {
+				case Allow:
+				case Refuse:
 					denied[*e.SourceID]++
 					dropped = append(dropped, e.Position)
+					continue
+				default:
+					held = append(held, e.Position)
 					continue
 				}
 			}
@@ -350,7 +364,19 @@ scanLoop:
 		if len(page) < want {
 			// Short because the queue ends, unless the byte bound cut it (then EventCountAfter tells).
 			exhausted = pageBytes < pageMax
-			break
+			if !exhausted || looked || s.cfg.Delivery == nil {
+				break
+			}
+			// At the end of the queue: what an earlier read held back comes after it.
+			looked = true
+			free, err := s.releaseHeld(ctx, q, r, from.few && len(*items)+len(dropped)+len(held)+len(dead) > 0, may, denied, more)
+			if err != nil {
+				return err
+			}
+			if !free {
+				break
+			}
+			exhausted = false
 		}
 	}
 	if !*more && !exhausted {
@@ -363,6 +389,11 @@ scanLoop:
 	}
 	if err := s.deadLetter(ctx, q, wsp, r, dead, now); err != nil {
 		return err
+	}
+	if len(held) > 0 {
+		if err := q.EventHold(ctx, string(wsp), r.ID, held); err != nil {
+			return err
+		}
 	}
 	if len(dropped) > 0 {
 		if err := q.EventDeletePositions(ctx, string(wsp), r.ID, dropped); err != nil {
@@ -399,6 +430,51 @@ scanLoop:
 		}
 	}
 	return nil
+}
+
+// releaseHeld puts the events that earlier reads held back, and that this reader may have now, at the end of the queue, and drops
+// those that nobody gets any more. It reports whether some may be read now. A source with no verdict yet ends the read, to
+// ask; with later it is left to the next read (more). One whose check fails stays held.
+func (s *Queue) releaseHeld(ctx context.Context, q *store.Queries, r store.Subscription, later bool, may verdicts, denied map[string]int, more *bool) (bool, error) {
+	rows, err := q.EventHeldSources(ctx, r.WorkspaceID, r.ID)
+	if err != nil {
+		return false, err
+	}
+	var ask []core.SourceID
+	var free, gone []string
+	n := 0
+	for _, h := range rows {
+		switch v, seen := may[core.SourceID(h.SourceID)]; {
+		case !seen:
+			ask = append(ask, core.SourceID(h.SourceID))
+		case v.err != nil:
+		case v.is == Allow:
+			free, n = append(free, h.SourceID), n+int(h.N)
+		case v.is == Refuse:
+			gone = append(gone, h.SourceID)
+			denied[h.SourceID] += int(h.N)
+		}
+	}
+	if len(ask) > 0 {
+		if later {
+			*more = true
+			return false, nil
+		}
+		return false, &undecided{sources: ask}
+	}
+	if len(gone) > 0 {
+		if err := q.EventDropHeld(ctx, r.WorkspaceID, r.ID, gone); err != nil {
+			return false, err
+		}
+	}
+	if len(free) == 0 {
+		return false, nil
+	}
+	first, err := q.SubReserve(ctx, int64(n), r.WorkspaceID, r.ID)
+	if err != nil {
+		return false, err
+	}
+	return true, q.EventRelease(ctx, first, r.WorkspaceID, r.ID, free)
 }
 
 // undecidedIn returns the sources of page's deliverable events that have no verdict yet, each once.

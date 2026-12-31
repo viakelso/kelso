@@ -860,8 +860,9 @@ but not reset them: whoever redeems the code acts for that person, also on their
 **Built:** one calculation of an access's rights for each request, for each check of a stream or a long poll of events and
 for an approval when it runs; watches, file links, approvals and streams know the access they came from; streams and long
 polls of events, file links and an approval that runs read [the policy's version](#the-policys-version) from the database
-each time; a file link needs its access; the check before each signed order, and of an approved call's kept result.
-**Not built yet:** live rights for watches and sources, and the reset's number.
+each time; a file link needs its access; the check before each signed order, and of an approved call's kept result; a watch
+has the rights of its access of now, follows [the policy's version](#the-policys-version), and goes to another access when
+its own ends. **Not built yet:** the reset's number.
 
 One function answers what an access may do **now**: it lives, its person is active, the roles, the consent, the limits
 of the whole chain, and the policy that is active. If the [policy's version](#the-policys-version) or these rights
@@ -933,7 +934,7 @@ answer says that the rest wasn't sent, and why. A rule that now asks stops the c
 | the result of an approved call | each answer that has it: the reader still sees the connection, the access that reads covers the call by its own roles, scopes and limits of now, and the policy allows it with the approval it had, on the connection as it is now. That holds as well for a person who reads on their own device what their agent's call brought: it is their content, so the agent's access isn't asked, and its end hides nothing from them. The separate reads that filled a write's answer have to be allowed outright, as when it ran: nobody approved them. Else a read is refused, and a write says how it ended, and for a raw request how the service answered (its HTTP status, or that it reported errors), without the content. What the session has read since doesn't count. A check without an answer hands nothing out, and the error says to wait again. An ended access gets nothing |
 | an event stream, a long poll of events | 15 seconds, counted for prepared events from before they were read from the queue: what is older by the time it would go out is prepared again. An event whose sending has begun is finished. The policy's version comes from the database and not from a cache. When the access ends or the person is disabled: at once with the message about it, after at most 15 seconds if that is lost |
 | an MCP stream | the same for the access. It says only that the list of tools changed, and every call is decided anew. The list follows narrowed rights after at most 15 seconds, and another change whose message was lost after at most 30, plus the time to build it |
-| a watch | its next round, about every 15 seconds; later under load. Until rights are live for watches, that holds for an access that was revoked or is past its fixed end, for a lost `events:watch` and for a changed policy document. What it still finds isn't delivered, because delivery has its own check |
+| a watch | its next round, about every 15 seconds; later under load. What it still finds isn't delivered, because delivery has its own check |
 | a source shared by several watches | the ended watch leaves it in that round. Others of the same person go on |
 | a source at a broker that is offline | the broker may go on asking the service until the source runs out, 24 hours at most. Nothing of it is delivered |
 | a file link | the next fetch. A transfer that runs may go on for 10 minutes |

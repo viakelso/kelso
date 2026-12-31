@@ -542,7 +542,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	if g.events, err = events.NewQueue(events.QueueConfig{Store: st, Keys: km, Wrapper: kr, Audit: alog,
 		Taints: g.taint, Apps: appsRef, Clock: clock, Log: log,
-		Queued: func(wsp core.WorkspaceID) { g.jobs.Wake(eventsJob, wsp) }}); err != nil {
+		Queued: func(wsp core.WorkspaceID) { g.jobs.Wake(eventsJob, wsp) },
+		Reader: func(wsp core.WorkspaceID) { g.jobs.Wake(watchJob, wsp) }}); err != nil {
 		return err
 	}
 	reg, targets, srcs, err := registry()
@@ -859,7 +860,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	intake.in = g.intake
 	if g.watches, err = events.NewWatches(events.WatchConfig{Tx: st.WithWorkspace, Kinds: wkinds, Catalog: cat,
-		Describer: rt, Policy: engine, Sources: g.sources, Audit: alog, Apps: appReg, Events: g.events, Clock: clock,
+		Describer: rt, Policy: engine, Standing: tok.Standing, PolicyVersion: pstore.DecidingVersion,
+		Sources: g.sources, Audit: alog, Apps: appReg, Events: g.events, Clock: clock,
 		Log: log, InUse: inUse, Ceiling: g.live.Ceiling}); err != nil {
 		return err
 	}

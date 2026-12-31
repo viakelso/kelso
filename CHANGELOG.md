@@ -285,6 +285,11 @@ This will be the first public release. **There is no upgrade path from an instal
 - A broker that has stored such a watch of an app doesn't start any more with an older release. Going back needs the newer
   release again ([16](docs/design/16-operations.md)).
 - Entries of calls in the audit log say for whom the call was: `consumer`.
+- A watch follows what its sign-in may do now: narrowed rights, an owner who sets their connection to "never", and a changed
+  way of confirming pause it within about 15 seconds, not only a changed policy. When its sign-in ends, another one of the
+  same person and client that reads the subscription takes the watch over instead of leaving it paused.
+  Closing the work session of an agent stops its watches too. Events that wait while the policy pauses a watch are kept, and
+  come when it goes on.
 - Entries of calls, refusals and approvals in the audit log name the access they were made with (`access`), and the entry of a
   new agent says whose it is (`owner`) and who made it (`by`).
 - A watch lives as long as its subscription: deleting a subscription, revoking or disabling an app and removing a user

@@ -767,6 +767,7 @@ type EventQueue struct {
 	CreatedAt       time.Time
 	ExpiresAt       time.Time
 	VisibilityScope *string
+	Held            bool
 }
 
 type FileHandle struct {
@@ -1282,6 +1283,7 @@ type Subscription struct {
 	StreamEpoch      int64
 	CreatedAt        time.Time
 	App              string
+	ReadBy           *string
 }
 
 type TaintReaderSession struct {

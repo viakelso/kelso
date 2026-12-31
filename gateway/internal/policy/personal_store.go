@@ -114,16 +114,43 @@ func confirmUpstream(ctx context.Context, q *store.Queries, wsp core.WorkspaceID
 	return up, nil
 }
 
+// decidingBeside is a digest of what decides beside the document: the owners' entries, and whether the workspace confirms through
+// its sign-in provider, which it returns too.
+func decidingBeside(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, entries personalEntries) (digest [32]byte, upstream bool, err error) {
+	if upstream, err = confirmUpstream(ctx, q, wsp); err != nil {
+		return digest, false, err
+	}
+	digest = entries.digest
+	if upstream {
+		digest[0] ^= 1 // a different key for the same entries in the other method
+	}
+	return digest, upstream, nil
+}
+
+// DecidingVersion is a hash of all that decides now: the document with hash document, the owners' entries and the way of
+// confirming. The document's own hash stays the same when an owner changes theirs.
+func (s *Store) DecidingVersion(ctx context.Context, wsp core.WorkspaceID, document []byte) ([]byte, error) {
+	var digest [32]byte
+	if err := s.tx(ctx, wsp, func(q *store.Queries) error {
+		entries, err := s.personalEntries(ctx, q, wsp)
+		if err != nil {
+			return err
+		}
+		digest, _, err = decidingBeside(ctx, q, wsp, entries)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	v := sha256.Sum256(slices.Concat(digest[:], document))
+	return v[:], nil
+}
+
 // effective is base with what the workspace adds to it at decision time: the owners' entries of its personal
 // connections (WithPersonal), and top_direct made inert in the upstream confirmation method. It keeps base's hash.
 func (s *Store) effective(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, base *Policy, entries personalEntries) (*Policy, error) {
-	upstream, err := confirmUpstream(ctx, q, wsp)
+	digest, upstream, err := decidingBeside(ctx, q, wsp, entries)
 	if err != nil {
 		return nil, err
-	}
-	digest := entries.digest
-	if upstream {
-		digest[0] ^= 1 // a different key for the same entries in the other method
 	}
 	key := effKey{wsp, base.Hash()}
 	s.mu.Lock()
