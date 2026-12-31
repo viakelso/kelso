@@ -55,8 +55,11 @@ export function Home() {
     return devices.items.length + (apps?.items.length ?? 0);
   }, [api, may("apps")]);
   const [hidden, setHidden] = useSetupHidden();
+  // Only before the first active connection does it matter whether somebody chose what agents may do.
+  const unused = !hidden && may("policy") && health.data !== undefined && !health.data.items.some((r) => r.state !== "inactive");
+  const perms = useLoad(() => (unused ? api.getPermissions(lang) : Promise.resolve(undefined)), [api, lang, unused]);
   const all = [approvals, health, brokers, watches, audit];
-  const reload = (background: boolean) => [...all, recovery, clients].forEach((l) => l.reload({ background }));
+  const reload = (background: boolean) => [...all, recovery, clients, perms].forEach((l) => l.reload({ background }));
   usePoll(() => reload(true), 30_000);
 
   const pending = approvals.data ? pendingSummary(approvals.data.items, approvals.data.complete) : undefined;
@@ -69,14 +72,12 @@ export function Home() {
   const loaded = all.every((l) => l.data !== undefined || l.error !== undefined);
   // First run: until its steps are done, or the owner hides them, the home leads with them; the verdict joins once a
   // connection works.
-  const setup = bs && health.data ? setupSteps(bs, health.data.items, { ...(recovery.data ? { recoveryKey: recovery.data.set } : {}), ...(clients.data !== undefined ? { clients: clients.data } : {}) }) : undefined;
+  const setup = bs && health.data ? setupSteps(bs, health.data.items, { ...(perms.data ? { chosen: perms.data.data.version > 0 } : {}), ...(recovery.data ? { recoveryKey: recovery.data.set } : {}), ...(clients.data !== undefined ? { clients: clients.data } : {}) }) : undefined;
   const steps = setup && !setup.done && !hidden ? setup : undefined;
-  // The shortcut in force is named only on its own step, when that step is next: before a connection exists a new
-  // gateway may have no active policy yet, and the home doesn't ask for what it won't show.
-  const nameShortcut = steps?.steps.find((x) => x.state !== "done")?.id === "permissions" && may("policy");
+  // The shortcut in force is named only on its own step, when that step is next.
+  const nameShortcut = steps?.steps.find((x) => x.state !== "done")?.id === "permissions";
   const ht = healthText[lang].home;
   const t = homeText[lang];
-  const perms = useLoad(() => (nameShortcut ? api.getPermissions(lang) : Promise.resolve(undefined)), [api, lang, nameShortcut]);
   return (
     <PageLang value={lang}>
     <div lang={lang} className="contents" data-testid="home-page">
@@ -97,7 +98,7 @@ export function Home() {
       }
     >
       {steps?.steps.some((x) => x.id === "recovery") ? null : <RecoveryKeyPrompt lang={lang} />}
-      {steps ? <GetStarted s={steps} lang={lang} shortcut={perms.data?.data.shortcut} onHide={() => setHidden(true)} /> : null}
+      {steps ? <GetStarted s={steps} lang={lang} shortcut={nameShortcut ? perms.data?.data.shortcut : undefined} onHide={() => setHidden(true)} /> : null}
       {loaded && (!setup || setup.core) ? <Verdict needs={needs} t={t} /> : null}
       <div role="group" aria-label={t.glance} className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         <Tile to="/approvals" label={t.tiles.approvals} value={pending ? `${pending.count}${pending.more ? "+" : ""}` : undefined} tone={pending?.count ? "warn" : "ok"} hidden={forbidden(approvals.error)} />

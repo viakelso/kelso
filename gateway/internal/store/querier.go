@@ -202,6 +202,9 @@ type Querier interface {
 	// caller re-checks the group it reads here.
 	BrokerLockShare(ctx context.Context, workspaceID string, iD string) ([]Broker, error)
 	BrokerMove(ctx context.Context, groupID string, workspaceID string, iD string) error
+	// An active broker joined again with a new token: its short authentication string depends on the token and on the gateway's
+	// identity. It stays in its group (zero rows: it isn't active any more).
+	BrokerRejoin(ctx context.Context, arg BrokerRejoinParams) ([]Broker, error)
 	BrokerRename(ctx context.Context, name string, workspaceID string, iD string) error
 	BrokerRevoke(ctx context.Context, workspaceID string, iD string) error
 	// The number of a run that connected before (zero or one row). Runs after BrokerHello. seen_at is always the database's

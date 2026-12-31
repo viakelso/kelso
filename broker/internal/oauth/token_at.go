@@ -3,6 +3,7 @@ package oauth
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"viakelso.com/kelso/pkg/manifest"
 )
@@ -85,29 +86,30 @@ func chooseVariant(m manifest.Manifest, name string, scopes []string, first *man
 		if len(scopes) == 0 {
 			break
 		}
-		all := true
-		for _, s := range scopes {
-			all = all && slices.Contains(v.OAuth.Scopes, s)
-		}
-		if all {
+		if _, all := manifest.AskedScopes(v.OAuth.Scopes, scopes); all {
 			return v.ID, v.OAuth, true
 		}
 	}
 	return firstID, first, true
 }
 
-// beyondVariant lists the granted scopes a user-token variant (token_at /authed_user) doesn't list, at most 8: such
-// a token is wider than the variant the admin chose (Slack user scopes accumulate per app and user), and Complete
-// refuses it. Other variants answer what was asked and are not checked here.
-func beyondVariant(o *manifest.OAuth, granted []string) []string {
-	if o.TokenAt != manifest.TokenAtUser {
-		return nil
-	}
+// beyondVariant lists the granted scopes, at most 8, that make a token wider than the variant the admin chose; Complete
+// refuses it. A user token (token_at /authed_user) may hold only what its variant lists: Slack user scopes accumulate per
+// app and user. Any other may not hold what only another variant asks for the same way, such as the write scope after a
+// read-only sign-in; a scope that no variant lists says nothing about the choice.
+func beyondVariant(m manifest.Manifest, o *manifest.OAuth, granted []string) []string {
 	var out []string
 	for _, s := range granted {
-		if !slices.Contains(o.Scopes, s) && len(out) < 8 {
+		if len(out) < 8 && !lists(o, s) && (o.TokenAt == manifest.TokenAtUser || slices.ContainsFunc(m.Auth.Variants, func(v manifest.AuthVariant) bool {
+			return v.OAuth != nil && sameToken(o, v.OAuth) && lists(v.OAuth, s)
+		})) {
 			out = append(out, s)
 		}
 	}
 	return out
+}
+
+// lists reports whether the variant asks for the scope, by itself or within a comma-separated entry (Linear).
+func lists(o *manifest.OAuth, scope string) bool {
+	return slices.ContainsFunc(o.Scopes, func(e string) bool { return slices.Contains(strings.Split(e, ","), scope) })
 }

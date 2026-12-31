@@ -13,7 +13,7 @@ import { type ConfigField, configBody, fenceFields, fillFence, needed, valueVali
 import { guideHref } from "../lib/guide-links";
 import { mayRead } from "../lib/home";
 import { confirmed, describeOutcome, flowOutcome, isMessage, newChannel, type OAuthOutcome, openSignIn, outcomeOf, type Pending, pendingFor, savePending, clearPending } from "../lib/oauth";
-import { accessOf, broken, connRef, type ConnState, connState, connText, type Lang, pageLang, sortConnections, stateTone } from "../lib/connstate";
+import { type Access, accessOf, broken, connRef, type ConnState, connState, connText, type Lang, pageLang, sortConnections, stateTone } from "../lib/connstate";
 import { connPageText, type ConnPageText } from "../lib/connections-i18n";
 import { coverageRules, coverageTextOf, docLocks, lockText as policyLockText } from "../lib/policy";
 import { defaultPreset, opsByTier, type Outcome, type Preset, type PresetChoice, presetOutcomes, presets, presetText, sendAsYouOutcome, type Tier, workspaceOutcomes } from "../lib/presets";
@@ -22,8 +22,8 @@ import { Link, p, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { BackLink, Command, Empty, ErrorAlert, Loading, newKey, Page, PageLang, relative, shellSafe, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
-import { isWizard } from "../lib/oauth-wizard";
-import { OAuthAppWizard, ServiceLink } from "./oauth-wizard";
+import { isWizard, type Kinds, kindsOf, mustChoose } from "../lib/oauth-wizard";
+import { OAuthAppWizard, ServiceLink, SignInAsks } from "./oauth-wizard";
 import { KeptNotice, PersonalMetadata } from "./connection-policy";
 import { AppAccess, AppLinkNotice, appLink, appLinkQuery, useAppLink } from "./app-access";
 import { isManager } from "./users";
@@ -538,7 +538,7 @@ export function ConnectionDetail({ id }: { id: string }) {
   const { loc } = useRouter();
   const conn = useLoad(() => api.getConnection(id), [api, id]);
   const c = conn.data?.data;
-  const signIn = useOAuthSignIn(id, c?.label ?? id, c?.health_checked_at ?? null, conn.reload, loc.query);
+  const signIn = useOAuthSignIn(id, c?.label ?? id, c ? accessOf(c) : undefined, c?.health_checked_at ?? null, conn.reload, loc.query, kindsOf(c ?? {}));
   const { lang, t } = useText();
   const d = t.details;
   if (conn.loading && !c) return <Loading what={t.loadingConnection} lang={lang} />;
@@ -1202,7 +1202,7 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
           <Field label={t.fields.label} htmlFor="ad-label">
             <Input id="ad-label" value={label} onChange={(e) => setLabel(e.target.value)} pattern="[a-z0-9][a-z0-9\-]{0,62}" required />
           </Field>
-          <Field label={t.fields.sharedOrPersonal} htmlFor="ad-scope">
+          <Field label={t.fields.sharedOrPersonal} htmlFor="ad-scope" hint={t.create.scopeHint}>
             <Select id="ad-scope" value={scope} onChange={(e) => setScope(e.target.value as "shared" | "personal")} required>
               {scope ? null : <option value="">{t.create.choose}</option>}
               <option value="shared">{t.scope.shared}</option>
@@ -1517,7 +1517,7 @@ type SignIn = ReturnType<typeof useOAuthSignIn>;
  * close; a result for another connection, or one that arrives when no sign-in is out, is ignored. A result that came
  * back in this tab arrives in the query (?oauth=…&reason=…).
  */
-function useOAuthSignIn(id: string, label: string, checked: string | null, reload: () => void, query: URLSearchParams) {
+function useOAuthSignIn(id: string, label: string, access: Access | undefined, checked: string | null, reload: () => void, query: URLSearchParams, kinds: Kinds) {
   const { api } = useSession();
   const stepUp = useStepUp();
   const { t } = useText();
@@ -1536,17 +1536,24 @@ function useOAuthSignIn(id: string, label: string, checked: string | null, reloa
   // the gateway has no record (an older gateway, which kept it in one instance's memory), the address's codes stand.
   const [verified, setVerified] = useState<OAuthOutcome | null>(null);
   const [dismissed, setDismissed] = useState(false);
-  // The variant the last sign-in ran (the wizard's choice), so "Try again" runs the same one.
-  const [variant, setVariant] = useState<string | undefined>(undefined);
+  // The variant the last sign-in ran, so "Try again" runs the same one.
+  const [variant, setVariant] = useState<string | undefined>(() => pendingFor(id)?.variant);
+  // Set when a button elsewhere would sign in again and the present kind isn't known: the credential card opens for the choice.
+  const [choosing, setChoosing] = useState(false);
+  // The begun sign-in asks for more than the present one was granted (the gateway compares them).
+  const [asksMore, setAsksMore] = useState(false);
   // The slot the last sign-in filled: undefined for the connection's own sign-in, the MCP server's own slot otherwise.
   const [slot, setSlot] = useState<string | undefined>(undefined);
   const begin = useAction(async (v?: string, s?: string) => {
-    const lines = [{ label: t.fields.connection, value: label }, ...(v ? [{ label: t.fields.signIn, value: v }] : []), ...(s ? [{ label: t.fields.slot, value: s }] : [])];
+    const lines = [{ label: t.fields.connection, value: label }, ...(v ?? (s ? undefined : kinds.present) ? [{ label: t.fields.signIn, value: (v ?? kinds.present)! }] : []), ...(s ? [{ label: t.fields.slot, value: s }] : [])];
     const r = await api.beginConnectionOAuth(id, stepUp({ title: s ? t.oauth.stepUpMCP : t.oauth.stepUp, lines }), undefined, v, s);
-    setVariant(v);
+    const runs = s ? undefined : (r.variant ?? v);
+    setVariant(runs);
     setSlot(s);
+    setChoosing(false);
+    setAsksMore(r.asks_more === true);
     setRedirect(httpsOnly(r.authorize_url));
-    const p: Pending = { connection: id, at: Date.now(), checked, ...(r.flow ? { flow: r.flow } : {}) };
+    const p: Pending = { connection: id, at: Date.now(), checked, ...(r.flow ? { flow: r.flow } : {}), ...(runs ? { variant: runs } : {}) };
     savePending(p);
     setPending(p);
     setTold(null);
@@ -1609,11 +1616,24 @@ function useOAuthSignIn(id: string, label: string, checked: string | null, reloa
     if (inWindow && openSignIn(redirect.href)) setWaiting(true);
     else window.location.assign(redirect.href);
   };
+  /** again signs in again; without a kind to name the connection keeps its own, and when that isn't known the person chooses. */
+  const again = (v?: string, s?: string) => {
+    if (v || s || !mustChoose(kinds)) return void begin.run(v, s);
+    setChoosing(true);
+    document.getElementById("credential")?.scrollIntoView();
+  };
   return {
     begin,
+    again,
+    choosing,
+    stopChoosing: () => setChoosing(false),
+    asksMore,
+    kinds,
+    runs: variant,
     variant,
     slot,
     redirect,
+    readOnly: access === "read" && !slot,
     waiting,
     pending,
     outcome: dismissed ? null : (verified ?? arrived),
@@ -1643,6 +1663,7 @@ function SignInProgress({ signIn }: { signIn: SignIn }) {
             <strong>{redirect.host}</strong>
             {t.aboutToGo(redirect.host)[2]}
           </span>
+          <SignInAsks redirect={redirect} readOnly={signIn.readOnly} kinds={signIn.kinds} runs={signIn.runs} asksMore={signIn.asksMore} />
           <span className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => signIn.go(true)}>
               {t.continueTo(redirect.host)}
@@ -1741,7 +1762,7 @@ function OAuthOutcomeBanner({ c, o, signIn }: { c: Connection; o: OAuthOutcome; 
       {o.reason === "account_pinned_elsewhere" ? <Command label={t.oauth.shareAccount} command={`kelso-broker connection set ${c.id} --allow-shared-account=true`} /> : null}
       {text.retry && c.status === "active" ? (
         <div>
-          <Button size="sm" variant="outline" onClick={() => void signIn.begin.run(signIn.variant, signIn.slot)} disabled={signIn.begin.busy}>
+          <Button size="sm" variant="outline" onClick={() => signIn.again(signIn.variant, signIn.slot)} disabled={signIn.begin.busy}>
             {t.oauth.tryAgain}
           </Button>
         </div>
@@ -1815,7 +1836,7 @@ function Credential({ c, onDone, signIn, reconnect }: { c: Connection; onDone: (
   // A sign-in that went wrong (or worked with a catch) opens it too, so the wizard can show where to fix it.
   const trouble = signIn.outcome !== null && !(signIn.outcome.result === "connected" && !signIn.outcome.reason);
   // A credential the service refused opens it too: replacing it is the one thing to do.
-  const open = !c.account_id || redirect !== null || waiting || (replacing ?? (trouble || reconnect));
+  const open = !c.account_id || redirect !== null || waiting || signIn.choosing || (replacing ?? (trouble || reconnect));
   return (
     <Card id="credential" aria-labelledby="credential-h" className="scroll-mt-20">
       <CardHeader>
@@ -1828,7 +1849,15 @@ function Credential({ c, onDone, signIn, reconnect }: { c: Connection; onDone: (
         ) : null}
         {c.account_id ? (
           <div>
-            <Button size="sm" variant="outline" aria-expanded={open} onClick={() => setReplacing(!open)}>
+            <Button
+              size="sm"
+              variant="outline"
+              aria-expanded={open}
+              onClick={() => {
+                setReplacing(!open);
+                signIn.stopChoosing();
+              }}
+            >
               {open ? t.hide : t.replace}
             </Button>
           </div>
@@ -1854,7 +1883,7 @@ function Credential({ c, onDone, signIn, reconnect }: { c: Connection; onDone: (
               <p className="text-sm text-muted-foreground">{t.signInBody}</p>
               {oauthGuide ? <SetupGuide v={oauthGuide} c={c} slot={slot} onDone={onDone} /> : null}
               <div>
-                <Button variant="outline" onClick={() => void begin.run()} disabled={begin.busy}>
+                <Button variant="outline" onClick={() => signIn.again()} disabled={begin.busy}>
                   {t.startSignIn}
                 </Button>
               </div>
@@ -2134,7 +2163,7 @@ function Refresh({ c, signIn, onDone }: { c: Connection; signIn: SignIn; onDone:
             {t.done}
             {done.signIn && c.status === "active" ? (
               <div className="mt-2">
-                <Button size="sm" variant="outline" onClick={() => void signIn.begin.run(signIn.variant, signIn.slot)} disabled={signIn.begin.busy}>
+                <Button size="sm" variant="outline" onClick={() => signIn.again(undefined, signIn.slot)} disabled={signIn.begin.busy}>
                   {t.signIn}
                 </Button>
               </div>

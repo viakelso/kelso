@@ -235,7 +235,19 @@ sequenceDiagram
   key of its own.
 - **Identity:** `brk_<base32(SHA-256(identity pub))[:26]>`, derived from the key, so it can't be reassigned.
 - **Certificates:** X.509, Ed25519, 24 h, renewed over the tunnel from 12 h before expiry. The private key never
-  leaves the broker. If renewal fails, the broker keeps trying, and after expiry it must re-join.
+  leaves the broker. If renewal fails, the broker keeps trying, also after expiry.
+- **An expired certificate renews itself and does nothing else.** A broker may be off for a weekend or for half a year. When
+  it starts or reconnects, it asks `RenewCertificate` for a new certificate with the old one, and nobody has to do
+  anything. The gateway takes the old one there however long ago it expired, if the workspace's present broker CA signed
+  it, the broker proves that it has the key, and its record is active. The TLS handshake lets such a certificate through,
+  because the procedure isn't known yet; every other procedure refuses it. The audit log has each such renewal as
+  `broker.renewed_after_expiry`, with when the certificate had expired. So the end of a certificate doesn't end a broker:
+  [revoking it](04-threat-model.md#tb2--tb3-gateway-to-broker) does. A revoked broker is told so, and what to do.
+- **An active broker joins again with a new token** if it has the same identity key and sealing key, in the same workspace.
+  That covers a join whose last answer was lost, and `kelso-broker join --rejoin`, which pins the gateway's identity
+  and keys anew. The broker keeps its id, its approval, its group, whatever group the token is for, and everything it
+  stores. Its short authentication string changes with the token, so a CLI that pinned the old one asks for it again.
+  The audit log has it as `broker.rejoined`.
 
 ### Attestation
 
@@ -1049,6 +1061,8 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
     disabled, and the operator enables it once more after the broker has confirmed.
   - **Limit.** A restore isn't seen if the restored store passes the place before the gateway hears of its first writes: it
     was edited while it couldn't reach the gateway, and then restarted, or more changes piled up than the broker keeps.
+    Nor is it seen when the disabling's place isn't known. An edit on the broker's host, a lock included, then makes the
+    connection active at the gateway again.
 - **Enabling** is a change on the broker's host. It enables the connection at the gateway, audited as
   `connection.enabled_at_broker`, unless a disabling waits for its confirmation. Then the connection stays disabled
   (`connection.kept_disabled`, once per disabling), the broker is sent the disabling, and the operator enables the
@@ -1156,8 +1170,10 @@ setup guide (api/manifests/<id>/setup.yaml; the gateway adds each step's `phase`
    client ID the broker reports. Nothing about the security model changes: the broker holds the secret, the gateway
    relays the code.
 3. **Sign in to test it**: the ordinary `oauth.begin`, with the variant the owner picked when the connector has
-   several (Slack's bot and user tokens), which runs the whole round trip: the authorize page, the callback, the code
-   exchange with the secret and the verifier, the identity probe.
+   several (Slack's bot and user tokens, Linear's read-only one), which runs the whole round trip: the authorize page,
+   the callback, the code exchange with the secret and the verifier, the identity probe. For a connection that is signed
+   in, the wizard starts at the kind it has now ([09](09-connectors.md#manifest)). If that isn't known, it says so and
+   starts nothing before the person has chosen; so do the buttons after an update of the connection and after a failure.
 
 A connector without an OAuth variant (Telegram, whose manifest has a token only) has no wizard: adding one is a new
 auth variant, so a new major once kelso is released ([Manifest versions](#manifest-versions)). GitHub's is an OAuth
@@ -1181,6 +1197,18 @@ on another device, never an embedded one (section 8.12).
    otherwise send the owner to a look-alike sign-in page of its own and collect the account's password (phishing;
    the broker's account pin and the app secret don't help against that). For a connector or major the CLI doesn't
    know, it prints the address with a warning and doesn't open it.
+
+   Before the address it says what the sign-in asks for, read from the address itself, and that kelso still limits the
+   connection: a sign-in asks for all rights of its kind, whatever the connection's ceiling. The web admin says the same
+   before it leaves for the service.
+
+   Both also say which kind of sign-in runs, as the broker answered, and whether that is the one the connection has now or
+   a change. Without `--variant` the broker keeps the present kind. When the broker doesn't know it and the connector has
+   several, the CLI asks on a terminal; without one it exits 2 and names the option and the kinds.
+
+   `--scopes` takes scopes as a person types them, separated by commas or spaces. A manifest's scope entry can be a
+   comma-separated set (Linear's `read,write`): a list that names no entries one by one means the entry that is exactly
+   that set. Anything else is refused (`request_mismatch`), and the CLI names what the sign-in can be asked for.
 3. The service answers the gateway's callback, which ends the browser's trip at the result page, as for the web
    admin, and records the outcome under the flow's id (`flow` in the begin answer, `oaf_` and 128 random bits, not
    the state).
@@ -1244,7 +1272,8 @@ first, as usual.
   notion 1.12.0 and gitlab 1.13.0 added OAuth variants in the same way: a connection made before them has neither the
   `app` slot nor the token endpoint in its fence, so it can't start that sign-in until an owner refreshes it.
   google 1.16.0 added two OAuth variants that ask for less than the first; their token endpoint and `app` slot are the
-  first one's, so an existing connection can use them without a refresh.
+  first one's, so an existing connection can use them without a refresh. linear 1.17.0 added a read-only one in the
+  same way.
 - **Connection records pin `connector` and `major`**, not the minor. The broker checks routes against its newest
   manifest of that major. Upgrading a broker within a major therefore needs no change to records, and it isn't a
   widening of broker-local state: the release that adds a route is itself reviewed and signed.

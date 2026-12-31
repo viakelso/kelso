@@ -344,6 +344,10 @@ test("OAuth start names the service host before leaving", async ({ signedIn: pag
   await page.getByRole("button", { name: "Sign in again" }).click();
   await confirmStepUp(page, "Connect an account with OAuth");
   await expect(page.getByRole("button", { name: "Continue to github.example" })).toBeVisible();
+  // What the sign-in asks for, whatever the connection's ceiling, and that kelso goes on limiting the connection.
+  await expect(page.getByTestId("sign-in-asks")).toHaveText(
+    "It asks for: repo, read:org. Whatever it grants, kelso still limits this connection to its ceiling and your permission settings.",
+  );
 });
 
 /** step opens the setup wizard's step n (an accordion: opening one closes the others). */
@@ -609,6 +613,65 @@ test("a service with several kinds of sign-in: the wizard asks which, and the si
   expect(log.find((e) => e.path.endsWith("/oauth") && e.method === "POST")?.requestBody).toContain('"variant":"oauth_user_read"');
 });
 
+test("signing in again keeps the kind the connection has, and another kind is a choice the page names", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/connections");
+  await page.evaluate(async (id) => {
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", connector: "linear", access: "read", app_client_id: "lin.mock", credentials: [{ slot: "default", kind: "oauth2", variant: "oauth_app_read" }] }) });
+  }, github);
+  await go(page, `/connections/${github}`);
+  await page.getByRole("button", { name: "Replace credential" }).click();
+  const readOnly = page.getByRole("radio", { name: /read only/ });
+  await expect(readOnly).toBeChecked();
+  await expect(page.getByTestId("oauth-wizard").locator("label", { has: readOnly })).toContainText("In use now");
+  await step(page, 3);
+  await page.getByRole("button", { name: "Sign in again" }).click();
+  await confirmStepUp(page, "Connect an account with OAuth");
+  const asks = page.getByTestId("sign-in-asks");
+  await expect(asks).toContainText("read only, the one this connection has now.");
+  await expect(asks).not.toContainText("more than was granted");
+  await expect(asks).toContainText("kelso lets this connection only read, until its broker's operator allows more.");
+
+  await page.getByRole("radio", { name: "Sign in with your own Linear OAuth application", exact: true }).check({ force: true });
+  await step(page, 3);
+  await page.getByRole("button", { name: "Sign in again" }).click();
+  await confirmStepUp(page, "Connect an account with OAuth");
+  await expect(asks).toContainText("this changes the kind; until now it is");
+  await expect(asks).toContainText("That is more than was granted last time.");
+  const { log } = await mockLog();
+  const asked = log.filter((e) => e.path.endsWith("/oauth") && e.method === "POST").map((e) => (JSON.parse(e.requestBody ?? "{}") as { variant?: string }).variant);
+  expect(asked).toEqual(["oauth_app_read", "oauth_app"]);
+});
+
+test("when the kind of the present sign-in isn't known, signing in again waits for a choice", async ({ signedIn: page, mockLog }) => {
+  const inbox = "con_gmailgmailgmailgmailgmail";
+  await go(page, "/connections");
+  await page.evaluate(async (id) => {
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", status: "active", account_id: "1", account_label: "alex", app_client_id: "goog.mock", credentials: [{ slot: "default", kind: "oauth2" }] }) });
+  }, inbox);
+  await go(page, `/connections/${inbox}`);
+  const card = page.getByTestId("connection-refresh");
+  await card.getByRole("button", { name: "Update with passkey" }).click();
+  await confirmStepUp(page, "Update a connection to its connector's defaults");
+  await card.getByRole("button", { name: "Sign in again" }).click();
+  await expect(page.getByTestId("kind-unknown")).toContainText("Choose the one to sign in with");
+  const wizard = page.getByTestId("oauth-wizard");
+  for (const r of await wizard.getByRole("radio").all()) await expect(r).not.toBeChecked();
+  await step(page, 3);
+  const start = page.getByTestId("wizard-test").getByRole("button", { name: /^(Sign in again|Test the sign-in)$/ });
+  await expect(start).toBeDisabled();
+  await axe(page, "setup wizard, unknown kind");
+  // Hide ends the choice, and the button that opened the card opens it again.
+  await page.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(wizard).toHaveCount(0);
+  await card.getByRole("button", { name: "Sign in again" }).click();
+  await step(page, 3);
+  await expect(start).toBeDisabled();
+  await wizard.getByRole("radio").nth(1).check({ force: true });
+  await expect(start).toBeEnabled();
+  const { log } = await mockLog();
+  expect(log.filter((e) => e.path.endsWith("/oauth") && e.method === "POST")).toEqual([]);
+});
+
 test("rename a connection with a passkey; the old label stays reserved", async ({ signedIn: page, mockLog }) => {
   await go(page, "/connections/work-github");
   const field = page.getByLabel("Label", { exact: true });
@@ -803,6 +866,7 @@ test("without the list that names the default, adopting asks for shared or perso
   const choice = page.getByLabel("Shared or personal");
   await expect(choice).toHaveValue("");
   await expect(page.getByRole("button", { name: "Adopt with passkey" })).toBeEnabled();
+  await expect(page.getByText("Shared: the gateway's members may use it, as the policy allows. Personal: only you")).toBeVisible();
   await page.getByRole("button", { name: "Adopt with passkey" }).click();
   await expect(choice).toBeFocused();
   await expect(page.getByTestId("step-up-dialog")).toHaveCount(0);
@@ -902,6 +966,7 @@ test("MCP server sign-in: the card begins the sign-in for the server's own slot"
   await card.getByRole("button", { name: "Sign in to the MCP server" }).click();
   await confirmStepUp(page, "Sign in to the service's MCP server");
   await expect(card.getByRole("button", { name: "Continue to mcp.example" })).toBeVisible();
+  await expect(card.getByTestId("sign-in-asks")).toContainText("It names no permissions: the service decides what it grants.");
   await expect(page.locator("#credential").getByRole("button", { name: "Continue to mcp.example" })).toHaveCount(0);
   await axe(page, "connection page with an MCP sign-in");
 });

@@ -84,10 +84,10 @@ func (l *link) write() {
 // connect runs one connection until it ends. It reports whether the gateway welcomed the pool.
 func (p *Pool) connect(ctx context.Context) (welcomed bool, err error) {
 	if err := p.c.Certificates.Renew(ctx, p.c.Gateway); err != nil {
+		if p.c.Certificates.Expired() {
+			return false, fmt.Errorf("%w: %w", tunnel.ErrCertificateExpired, err)
+		}
 		p.c.Log.Warn("pool: certificate renewal failed", "err", err)
-	}
-	if p.c.Certificates.Expired() {
-		return false, tunnel.ErrCertificateExpired
 	}
 	ctx, end := context.WithCancelCause(ctx)
 	defer end(nil)

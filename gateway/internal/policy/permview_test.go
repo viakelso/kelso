@@ -3,6 +3,7 @@ package policy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -221,33 +222,101 @@ func TestStorePermissions(t *testing.T) {
 	}
 }
 
-// Before the first policy version (a fresh workspace) the settings read and preview as the defaults the first
-// connection's version will hold; a change waits for that version.
-func TestPermissionsBeforeTheFirstVersion(t *testing.T) {
+// Before the first version the settings are the defaults, and what is saved over them is the first version: a loosening
+// of the defaults needs the step-up and says what it loosens, a tightening doesn't. The first connection keeps both.
+func TestPermissionsBeforeTheFirstConnection(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		shortcut string
+		loosens  bool
+		write    core.Outcome
+		highRisk core.Outcome
+	}{
+		{ShortcutFullAccess, true, core.OutcomeAllow, core.OutcomeAllow},
+		{ShortcutReadOnly, false, core.OutcomeDeny, core.OutcomeDeny},
+		{DefaultShortcut, false, core.OutcomeAllow, core.OutcomeAsk}, // chosen as they are: the first version all the same
+	} {
+		t.Run(tc.shortcut, func(t *testing.T) {
+			e := newStoreEnv(t, nil)
+			s, body := e.s, json.RawMessage(`{"shortcut": "`+tc.shortcut+`"}`)
+			view, err := s.Permissions(ctx, e.ta, nil, "en")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if view.Version != 0 || view.ETag != core.NoPolicyETag || view.Shortcut != DefaultShortcut || view.Steering != SteeringOff ||
+				len(view.Services) != 0 || len(view.Rules) != 0 {
+				t.Fatalf("view: %+v", view)
+			}
+			pv, err := s.PreviewPermissions(ctx, e.ta, body, nil, "en")
+			if err != nil || pv.Widening != tc.loosens || pv.Shortcut != tc.shortcut {
+				t.Fatalf("preview: %+v %v", pv, err)
+			}
+			lines, err := s.PermissionsStepUpDetails(ctx, e.ta, body, view.ETag)
+			if err != nil || (len(lines) > 1) != tc.loosens {
+				t.Fatalf("step-up lines: %q %v", lines, err)
+			}
+			if _, err := s.PutPermissions(ctx, e.ta, owner, body, nil, `"x"`, true, "en"); code(err) != problem.Conflict {
+				t.Fatalf("another ETag: %v", err)
+			}
+			if tc.loosens {
+				if _, err := s.PutPermissions(ctx, e.ta, owner, body, nil, view.ETag, false, "en"); code(err) != problem.StepUpRequired {
+					t.Fatalf("loosened without a step-up: %v", err)
+				}
+				if v, err := s.Permissions(ctx, e.ta, nil, "en"); err != nil || v.Version != 0 {
+					t.Fatalf("a refused change was stored: %+v %v", v, err)
+				}
+			}
+			first, err := s.PutPermissions(ctx, e.ta, owner, body, nil, view.ETag, tc.loosens, "en")
+			if err != nil || first.Version != 1 || first.Shortcut != tc.shortcut || !*first.Changed || *first.Widening != tc.loosens {
+				t.Fatalf("first version: %+v %v", first, err)
+			}
+			// The ETag said that there is no version: the second of two first choices doesn't replace the other.
+			if _, err := s.PutPermissions(ctx, e.ta, owner, body, nil, view.ETag, true, "en"); code(err) != problem.Conflict {
+				t.Fatalf("a second first version: %v", err)
+			}
+			for _, con := range []core.ConnectionRef{{ID: "con_shared", Label: "shared", Scope: "shared"},
+				{ID: "con_own", Label: "own", Scope: "personal", Owner: core.UserID(owner)}} {
+				if _, err := s.EnsureConnection(ctx, e.ta, con, "", nil, owner); err != nil {
+					t.Fatal(err)
+				}
+			}
+			after, err := s.Permissions(ctx, e.ta, nil, "en")
+			if err != nil || after.Shortcut != tc.shortcut || len(after.Services) != 2 {
+				t.Fatalf("after the first connections: %+v %v", after, err)
+			}
+			for _, c := range after.Services {
+				if c.Own || c.Permissions["write"] != tc.write || c.Permissions["high_risk"] != tc.highRisk {
+					t.Errorf("%s: %+v", c.Connection, c)
+				}
+			}
+		})
+	}
+}
+
+// The two-person rule holds a first version that loosens the defaults, and only that; approved, it is activated while
+// there is still none.
+func TestFirstPermissionsAskTheGate(t *testing.T) {
 	e := newStoreEnv(t, nil)
 	ctx := context.Background()
-	s, cons := e.s, permCons()
-	view, err := s.Permissions(ctx, e.ta, cons, "en")
-	if err != nil {
-		t.Fatal(err)
+	g := &recordingGate{held: core.Approval{ID: "apr_held"}}
+	s := NewStore(StoreConfig{WithWorkspace: e.tx, Clock: e.clock, Audit: e.audit, Gate: g})
+	var h *core.HeldError
+	if _, err := s.PutPermissions(ctx, e.ta, owner, json.RawMessage(`{"shortcut":"full-access"}`), nil, core.NoPolicyETag, true, "en"); !errors.As(err, &h) ||
+		len(g.holds) != 1 || g.holds[0].ActiveETag != "" {
+		t.Fatalf("loosening: %v %+v", err, g.holds)
 	}
-	if view.Version != 0 || view.ETag != "" || view.Shortcut != DefaultShortcut || view.Steering != SteeringOff ||
-		len(view.Services) != 0 || len(view.Rules) != 0 {
-		t.Fatalf("view: %+v", view)
+	if v, err := s.Permissions(ctx, e.ta, nil, "en"); err != nil || v.Version != 0 || v.Shortcut != DefaultShortcut {
+		t.Fatalf("a held change is active: %+v %v", v, err)
 	}
-	var settings map[string]any
-	if err := json.Unmarshal(view.Settings, &settings); err != nil || len(settings) == 0 {
-		t.Fatalf("settings: %s %v", view.Settings, err)
+	if v, err := s.PutPermissions(ctx, e.tb, owner, json.RawMessage(`{"shortcut":"read-only"}`), nil, core.NoPolicyETag, false, "en"); err != nil ||
+		v.Shortcut != ShortcutReadOnly || len(g.holds) != 1 {
+		t.Fatalf("tightening: %+v %v %+v", v, err, g.holds)
 	}
-	pv, err := s.PreviewPermissions(ctx, e.ta, json.RawMessage(`{"shortcut": "full-access"}`), cons, "en")
-	if err != nil {
-		t.Fatal(err)
+	if _, err := e.s.Activate(ctx, e.ta, g.holds[0].Version, owner, core.NoActiveVersion, true); err != nil {
+		t.Fatalf("approved: %v", err)
 	}
-	if !pv.Widening || pv.Shortcut != ShortcutFullAccess {
-		t.Fatalf("preview: %+v", pv)
-	}
-	if _, err := s.PutPermissions(ctx, e.ta, owner, json.RawMessage(`{"shortcut": "approve-writes"}`), cons, `"x"`, true, "en"); code(err) != problem.NotFound {
-		t.Fatalf("put before the first version: %v", err)
+	if v, err := s.Permissions(ctx, e.ta, nil, "en"); err != nil || v.Shortcut != ShortcutFullAccess {
+		t.Fatalf("approved: %+v %v", v, err)
 	}
 }
 

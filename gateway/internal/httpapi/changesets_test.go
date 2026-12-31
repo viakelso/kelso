@@ -359,6 +359,33 @@ func TestChangeSetPropose(t *testing.T) {
 	}
 }
 
+// An agent can propose the permission settings before the first connection: the set is based on there being no policy,
+// and its item applies only while that holds.
+func TestChangeSetFirstPermissions(t *testing.T) {
+	c := newCSWorld(t)
+	agent := c.agentP(c.agent)
+	propose := func() gen.ChangeSet {
+		t.Helper()
+		r := c.send(agent, http.MethodPost, "/v1/admin/change-sets", map[string]any{"title": "t", "base": core.NoPolicyETag,
+			"items": []any{item("PUT", "/v1/admin/permissions", map[string]any{"shortcut": "full-access"})}})
+		if r.code != http.StatusCreated {
+			t.Fatalf("propose: %d %s", r.code, r.body)
+		}
+		var v gen.ChangeSet
+		r.json(&v)
+		return v
+	}
+	stale := propose()
+	v := propose()
+	if r := c.confirm(c.web(), v.Id, v.Digest, true); r.code != http.StatusOK || c.perms.ifMatch != core.NoPolicyETag || !c.perms.stepUp {
+		t.Fatalf("confirm: %d %s (If-Match %q)", r.code, r.body, c.perms.ifMatch)
+	}
+	c.activate("rules: []")
+	wantProblem(t, c.confirm(c.web(), stale.Id, stale.Digest, true), http.StatusConflict, problem.ChangeSetStale)
+	wantProblem(t, c.send(agent, http.MethodPost, "/v1/admin/change-sets", map[string]any{"title": "t", "base": core.NoPolicyETag,
+		"items": []any{item("PUT", "/v1/admin/permissions", map[string]any{"shortcut": "full-access"})}}), http.StatusConflict, problem.ChangeSetStale)
+}
+
 func TestChangeSetDecide(t *testing.T) {
 	c := newCSWorld(t)
 	c.activate("rules: []")
@@ -925,6 +952,8 @@ func (settingsPolicy) DraftWidening(context.Context, core.WorkspaceID, string) (
 func (settingsPolicy) ActivationWidening(context.Context, core.WorkspaceID, int) ([]string, error) {
 	return nil, nil
 }
+
+func (settingsPolicy) DefaultSource() (string, error) { return "rules: []", nil }
 
 func (f settingsPolicy) DraftSettings(_ context.Context, _ core.WorkspaceID, source string) (json.RawMessage, error) {
 	if strings.Contains(source, "write: deny") {

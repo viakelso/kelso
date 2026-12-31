@@ -2,6 +2,7 @@ package tunnelhub
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -65,6 +66,7 @@ type trust struct {
 	grant    GrantKeys
 	gid      []byte
 	now      func() time.Time
+	certLife time.Duration
 
 	mu  sync.Mutex
 	cas map[core.WorkspaceID]*ca // opened and registered; used only while the stored certificate is the same
@@ -76,7 +78,7 @@ type trust struct {
 }
 
 func newTrust(cfg Config) *trust {
-	t := &trust{tx: cfg.Tx, locators: cfg.Locators, data: cfg.Data, grant: cfg.Grant, gid: cfg.GID, now: cfg.Clock.Now,
+	t := &trust{tx: cfg.Tx, locators: cfg.Locators, data: cfg.Data, grant: cfg.Grant, gid: cfg.GID, now: cfg.Clock.Now, certLife: cmp.Or(cfg.CertLife, CertLife),
 		cas: map[core.WorkspaceID]*ca{}, signers: map[string]*x509.Certificate{}}
 	t.known = newLookups(knownLookups, 0, t.readCA)
 	t.strangers = newLookups(strangerLookups, strangerQueue, func(ctx context.Context, key string) (foundCA, error) {
@@ -339,7 +341,7 @@ func validCSR(csrDER []byte, brk core.BrokerID, identityPub ed25519.PublicKey) b
 
 // issue signs a broker client certificate for a CSR whose key is the broker's identity key: CN is the broker id,
 // the key Ed25519, the usage client authentication only.
-func (c *ca) issue(csrDER []byte, brk core.BrokerID, identityPub ed25519.PublicKey, now time.Time) ([]byte, time.Time, error) {
+func (c *ca) issue(csrDER []byte, brk core.BrokerID, identityPub ed25519.PublicKey, now time.Time, life time.Duration) ([]byte, time.Time, error) {
 	if !validCSR(csrDER, brk, identityPub) {
 		return nil, time.Time{}, kelso.New(problem.InvalidInput, "csr")
 	}
@@ -347,7 +349,7 @@ func (c *ca) issue(csrDER []byte, brk core.BrokerID, identityPub ed25519.PublicK
 	if err != nil {
 		return nil, time.Time{}, kelso.Wrap(problem.Internal, err, "")
 	}
-	notAfter := now.Add(CertLife)
+	notAfter := now.Add(life)
 	if notAfter.After(c.cert.NotAfter) {
 		notAfter = c.cert.NotAfter
 	}

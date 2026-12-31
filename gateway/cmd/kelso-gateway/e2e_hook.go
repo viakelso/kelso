@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/audit"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
 )
 
 // e2eCheckpointEnv names the variable of the end-to-end hook. This file is compiled only with the kelso_e2e build
@@ -40,5 +41,25 @@ func e2eAuditOptions(c *audit.Config, log *slog.Logger) error {
 	log.Warn("end-to-end test build: the audit log checkpoints every "+d.String()+" ("+e2eCheckpointEnv+
 		"); never run this binary in production", "checkpoint_interval", d.String())
 	c.CheckpointInterval = d
+	return nil
+}
+
+// e2eCertLifeEnv names the variable that shortens the brokers' certificates.
+const e2eCertLifeEnv = "KELSO_E2E_BROKER_CERT_LIFE"
+
+// e2eHubOptions gives the brokers' certificates the life KELSO_E2E_BROKER_CERT_LIFE (a Go duration, 1s to 24h), so that a
+// test can wait until one has expired. The broker's process has only the real clock.
+func e2eHubOptions(c *tunnelhub.Config, log *slog.Logger) error {
+	raw := os.Getenv(e2eCertLifeEnv)
+	if raw == "" {
+		return nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < time.Second || d > tunnelhub.CertLife {
+		return fmt.Errorf("%s: want a duration from 1s to %s, got %q", e2eCertLifeEnv, tunnelhub.CertLife, raw)
+	}
+	log.Warn("end-to-end test build: broker certificates live "+d.String()+" ("+e2eCertLifeEnv+
+		"); never run this binary in production", "cert_life", d.String())
+	c.CertLife = d
 	return nil
 }

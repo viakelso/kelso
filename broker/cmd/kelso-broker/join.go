@@ -197,12 +197,17 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 			res, err = attempt(id, fresh)
 		}
 		if err != nil && tunnel.Denied(err) {
-			// The gateway binds a join token to the first identity that uses it, and an identity to its token: an
-			// earlier join of this host that is still pending or active at the gateway under another token (one
-			// consumed or deleted since) blocks this one. Revoking it lets the next join start fresh. The gateway
+			if joined { // an active broker joins again with any token, and revoking it would cost its accounts
+				return fmt.Errorf("%w\nCheck that the join token is new and unused, and of the workspace this broker %s is in. "+
+					"Don't revoke the broker: a revoked one stays revoked, and its accounts would have to be connected again",
+					err, id.BrokerID())
+			}
+			// The gateway binds a join token to the first identity that uses it, and an identity that waits for its
+			// approval to its token: an earlier join of this host that is still pending at the gateway under another
+			// token (one deleted since) blocks this one. Revoking it lets the next join start fresh. The gateway
 			// gives the same answer for an unknown, expired or used-up token, so both causes are named.
 			return fmt.Errorf("%w\nCheck that the join token is new and unused. If it is, this host's broker %s may be "+
-				"pending or active at the gateway with another join token: revoke it in the admin (Brokers), then run "+
+				"waiting for its approval at the gateway with another join token: revoke it in the admin (Brokers), then run "+
 				"the join again with a new token", err, id.BrokerID())
 		}
 		if err != nil {
@@ -210,6 +215,10 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 		}
 	}
 	cfg.BrokerID, cfg.Workspace, cfg.Group = res.BrokerID, res.Workspace, res.Group
+	// The store's credentials are sealed for the group this broker first joined. An admin may have moved it since.
+	if prev, err := loadConfig(dir); err == nil && prev.Workspace == cfg.Workspace && prev.Group != "" {
+		cfg.Group = prev.Group
+	}
 	cfg.GatewayIdentity = gatewayid.Fingerprint(res.GID)
 	save := func() error {
 		if err := writeFileAtomic(filepath.Join(dir, certFile), res.Certificate, 0o600); err != nil {
@@ -317,7 +326,7 @@ func savePendingJoin(dir string, p pendingJoin) error {
 // admin revoked it on purpose.
 func replaceIdentity(dir string, joined bool, stdout io.Writer) (*tunnel.Identity, error) {
 	if joined {
-		return nil, errors.New("an admin revoked this broker; it cannot join again with this identity")
+		return nil, tunnel.ErrRevoked
 	}
 	path := filepath.Join(dir, identityFile)
 	// The revoked key is kept beside the state, not deleted: it is what the gateway's records of that broker name.
