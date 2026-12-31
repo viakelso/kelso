@@ -80,7 +80,7 @@ func (e *env) restore(copied []byte) {
 	if err := e.store.Close(); err != nil {
 		e.t.Fatal(err)
 	}
-	if err := os.WriteFile(path, copied, 0o600); err != nil {
+	if err := os.WriteFile(path, copied, 0o600); err != nil { //nolint:gosec // G703: the path is the test store's own
 		e.t.Fatal(err)
 	}
 	kr, err := localfile.New(filepath.Join(filepath.Dir(path), "keyring"))
