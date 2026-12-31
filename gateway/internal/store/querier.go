@@ -942,8 +942,8 @@ type Querier interface {
 	// The sequenced approval entries of one approval.
 	ListApprovalAuditEntries(ctx context.Context, workspaceID string, approval string) ([]AuditEntry, error)
 	ListAuditCheckpoints(ctx context.Context, workspaceID string, fromSize int64, toSize int64, maxRows int32) ([]AuditCheckpoint, error)
-	// The numbers of the entries that still have a content, of one connection or, with none, those of seqs.
-	ListAuditContentSeqs(ctx context.Context, workspaceID string, connection string, seqs []int64, maxRows int32) ([]int64, error)
+	// The numbers after after_seq of the entries that still have a content, of one connection or, with none, those of seqs.
+	ListAuditContentSeqs(ctx context.Context, arg ListAuditContentSeqsParams) ([]int64, error)
 	ListAuditCosignatures(ctx context.Context, workspaceID string, checkpointID string) ([]AuditCosignature, error)
 	// Sequenced entries after after_seq, optionally filtered by kind, connection and principal (root or leaf of the
 	// chain), and written in [since, until) (audit_entries_time). Pruned and erased entries match only the kind and

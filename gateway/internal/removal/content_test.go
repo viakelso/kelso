@@ -20,12 +20,15 @@ import (
 func (w *world) sealedLog(handle string, connections ...string) core.WorkspaceID {
 	w.t.Helper()
 	wsp := w.workspace(handle)
-	for _, con := range connections {
-		w.must(w.st.WithWorkspace(w.t.Context(), wsp, func(q *store.Queries) error {
-			return w.cfg.Audit.Append(w.t.Context(), q, core.AuditEntry{Workspace: wsp, Kind: core.AuditCall, Event: "call", Time: time.Now(),
-				Fields: map[string]any{"connection": con, "call": "call_" + con, "summary": "words of " + handle + " by " + con}})
-		}))
-	}
+	w.must(w.st.WithWorkspace(w.t.Context(), wsp, func(q *store.Queries) error {
+		for _, con := range connections {
+			if err := w.cfg.Audit.Append(w.t.Context(), q, core.AuditEntry{Workspace: wsp, Kind: core.AuditCall, Event: "call", Time: time.Now(),
+				Fields: map[string]any{"connection": con, "call": "call_" + con, "summary": "words of " + handle + " by " + con}}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
 	w.begin(wsp, 0)
 	w.round(week-time.Hour, week)
 	return wsp
@@ -142,6 +145,19 @@ func TestContentsOfSingleEntriesGo(t *testing.T) {
 	}
 	if rep := w.verify(a, true); !rep.OK() || !slices.Equal(rep.ContentDeleted, []uint64{2, 4}) {
 		t.Errorf("%+v", rep)
+	}
+}
+
+// More than one batch goes in one order, each with a record of its own, and no entry between two batches is passed over.
+func TestContentsOfALargeLogGo(t *testing.T) {
+	w := newWorld(t)
+	const calls = store.RemovalBatch + 2
+	a := w.sealedLog("alice", slices.Repeat([]string{"con_one"}, calls)...)
+	if n, err := w.remover().RemoveContents(t.Context(), removal.Contents{Workspace: a, Connection: "con_one", By: "Olga", Reason: "r"}); err != nil || n != calls {
+		t.Fatalf("%d of %d, %v", n, calls, err)
+	}
+	if rep := w.verify(a, true); !rep.OK() || rep.NContentDeleted != calls || w.records() != 2 {
+		t.Errorf("%d records: %+v", w.records(), rep.Problems)
 	}
 }
 
