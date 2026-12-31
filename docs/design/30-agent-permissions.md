@@ -93,7 +93,8 @@ never from the requester:
   changes access (`collaborator`, `permission`, `share`, `member`, `key`, `token`, `forward`).
 - **Explicit ops** ([09](09-connectors.md#operation-definition)) are in their category, but a category's `allow`
   doesn't reach them ([07](07-policy-model.md#presets)): an explicit op runs only under a per-action override or a
-  rule that allows it. `ask` and `deny` reach them.
+  rule that allows it. `ask` and `deny` reach them. Opening a [browser profile](38-browser-sessions.md) asks where only
+  some of the categories are allowed, and doesn't with [`full-access`](#shortcuts).
 - **Only manifest ops are reached by a category's `allow`**: a connection's ops, and raw requests matched to an op's
   route. An unmatched raw request (a read included) and a tier-2 tool call are reached by `ask` and `deny` but never
   by `allow`: like an explicit op, each runs only under a per-action override or a rule that allows it, so a category
@@ -227,8 +228,8 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
   and mean the same four permissions; tests pin both (`policy.TestDefaultShortcutIsBalanced`, the admin's
   `lib/presets.test.ts`).
 - `full-access` reaches what every category's `allow` reaches: explicit ops, unmatched raw requests and tier-2 tools
-  still need their own choice, and it leaves the protection against steering as it is. Planned: opening a
-  [browser profile](38-browser-sessions.md#settings) is the one explicit op it reaches.
+  still need their own choice, and it leaves the protection against steering as it is. The one exception is opening a
+  [browser profile](38-browser-sessions.md#settings): it doesn't ask where all four and "Send as you" are allowed.
 - A shortcut may be applied to the workspace or to one service. Applying a looser one is a loosening (a touch whose
   dialog lists what changes, category by category).
 - `full-access` shows its explanation before the touch: "Agents can do anything your connected accounts can,

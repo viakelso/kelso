@@ -590,7 +590,8 @@ type permissionResult struct {
 //
 // An allow reaches every known action the manifest doesn't mark explicit (31: an op, and a raw request an op route,
 // a pattern or a pinned document classified), an unknown request the unknown-requests setting admits, and an op a
-// per-action override allows: a category's allow never opens a tier-2 tool or an explicit op. ask and deny reach
+// per-action override allows: a category's allow never opens a tier-2 tool or an explicit op. Opening a browser is
+// explicit, and allowed where everything is (openBrowser). ask and deny reach
 // every call, an override's included on a raw request matched to the op's route or the pattern.
 func (p *Policy) permissionRule(d *core.Descriptor, norm normalised, cats []string) permissionResult {
 	if p.perms == nil {
@@ -628,6 +629,12 @@ func (p *Policy) permissionRule(d *core.Descriptor, norm normalised, cats []stri
 	// The unknown-requests setting gates unknown requests before this (unknownRule): one that reaches here is
 	// admitted, and its categories decide.
 	reaches := (d.Tier == core.TierOp || raw) && !d.Op.Explicit
+	if d.Op.ID == core.OpBrowserOpen().ID && outcome == core.OutcomeAllow {
+		reaches = true
+		if outcome = ws.openBrowser(label); outcome != core.OutcomeAllow {
+			reason = "permission settings: opening a browser asks unless every action is allowed"
+		}
+	}
 	var note string
 	// An override names an op or a pattern, so it applies to a call of that op and to a raw request matched to its
 	// route or the pattern, so a forbidden action stays forbidden whichever door it comes through.
@@ -724,6 +731,25 @@ func (p *Permissions) effective(label, c string) core.Outcome {
 		}
 	}
 	return p.Get(c)
+}
+
+// openBrowser is what the settings say about opening the browser profile label, without an override. Whoever may open one
+// may do everything its signed-in accounts can do, so high-risk actions being allowed isn't enough: everything has to be.
+// Anything less asks, except a denial.
+func (p *Permissions) openBrowser(label string) core.Outcome {
+	out := p.effective(label, manifest.CategoryHighRisk)
+	if out != core.OutcomeAllow {
+		return out
+	}
+	for _, c := range manifest.Categories {
+		if p.effective(label, c) != core.OutcomeAllow {
+			return core.OutcomeAsk
+		}
+	}
+	if p.sendAsYou(label) != core.OutcomeAllow {
+		return core.OutcomeAsk
+	}
+	return core.OutcomeAllow
 }
 
 // steering returns the protection against steering on connection label: the service's value, or the workspace's.
@@ -846,7 +872,11 @@ func permissionsWideningReasons(prev, next *Document) []string {
 					if existed {
 						v = pp.effective(l, c)
 					}
-					if v == core.OutcomeAllow {
+					switch {
+					case v != core.OutcomeAllow:
+					case id == core.OpBrowserOpen().ID:
+						v = pp.openBrowser(l)
+					default:
 						v = core.OutcomeDeny
 					}
 					if v.Restrictiveness() > was.Restrictiveness() {

@@ -515,7 +515,7 @@ The gateway's part was written for an own browser host. This changes when the fi
 | **A profile must name a browser host and can't name a broker** | must go, with a new migration. It names a provider's connection |
 | `browser_sessions` | gets the provider's id for the session, the opener's chain, and the stored attempts and ending |
 | `browser_profiles` | gets the provider's project and profile id, unique together, and "every public site" |
-| Making a profile writes "ask" for it | goes. Without a choice of its own a profile follows the workspace |
+| Making a profile writes "ask" for it | gone. Without a choice of its own a profile follows the workspace: opening asks, unless all four permissions and "Send as you" are allowed. The explanation of "Full access" names browsers once a profile can be connected |
 | One workspace for the whole service | stays in the first version |
 | `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | stays and [rests](38-browser-host.md) |
 
