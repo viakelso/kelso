@@ -366,6 +366,7 @@ message Hello {
   uint32 destroy_protocol = 12;             // 1: a pool's store, which takes "destroy"; 0: every other broker
   string run = 13;                          // random, new at every start of the broker, the same in all its tunnels
   bytes pool_permit = 14;                   // only from a broker pool's store: lets this tunnel in (37 Pool and gateway)
+  uint32 consumer_protocol = 15;            // 1: takes the consumer in an oauth.begin grant; 0: would refuse it
 }
 
 message ExecRequest {
@@ -480,6 +481,8 @@ credential-action = {
   ? change: tstr,                ; change id of the ChangeProposal that carries the sealed blob (put/rotate)
   ? sh: bstr .size 32,           ; oauth.complete: SHA-256 of the state the code belongs to
   ? gen: uint .gt 0              ; destroy: every sign-in of the slot up to this number (only a pool's store)
+  ? csm: "kelso" / "programs" / tstr ; oauth.begin: who begins the sign-in, or an app's id (40 The consumer); only to a
+                                 ; broker that announces consumer_protocol 1
 }
 
 stream-action = { k: "stream", op: "start" / "stop", kind: tstr }
@@ -618,6 +621,7 @@ operator can widen it**. Widening it remotely, with evidence from approvers, com
 | Broker settings | the **creation cap** for connections created over the tunnel, broker-wide rate cap | `kelso-broker join` writes the defaults; the local operator changes them |
 | Manifests | connector manifests by `id@version` and digest | first-party manifests are compiled into the signed broker binary (embedded from `api/manifests/<id>/v<major>.yaml`, [09](09-connectors.md#manifest)); installing third-party manifests locally, with their signature checked, is planned |
 | Connection records | connector and major version, the **resolved fence**, the config values that shape it, slots, the **account pin**, scope (shared or personal), owner, ceiling | the gateway or the local operator, per the table below |
+| Host's list | the products of a host that serves several, and their apps ([40](40-oauth-app-use.md#the-hosts-list)) | empty; the local operator |
 | Account index | `(connector, server, account id) → connection id`, one entry per pinned account; the server only for a connector that takes one (GitLab, Mattermost) | the broker, when a pin is set |
 | OAuth state | pending `state` values with PKCE verifiers, ≤ 10 min | the broker, on `oauth.begin` |
 | Replay state | `gid`s seen | the broker itself |
@@ -632,6 +636,7 @@ operator can widen it**. Widening it remotely, with evidence from approvers, com
 | Create a connection whose fence **takes config** (Jira, GitLab, Mattermost, `http`) | only when every config value the fence uses matches a **well-known** pattern of the manifest (Jira Cloud, GitLab.com), or with an **owner confirmation** the broker verifies against its pinned approvers ([26](26-owner-confirmed-connections.md)); clipped to the creation cap either way | `connection add` |
 | Change fence-shaping config | narrowing only (a new host never narrows, confirmed or not: [26 Editing config](26-owner-confirmed-connections.md#editing-config)) | yes; another server for a pinned account only with `--account` ([below](#account-pin-and-the-account-index)) |
 | Approver pins (owners' passkeys, [26](26-owner-confirmed-connections.md#3-pinned-approvers)) | no (offered in `Welcome` and on the broker's `ApproversRequest`, never applied by itself) | pinned at `join`; `approvers pin --expect <digest>`, `approvers clear` |
+| The host's list: which apps belong to one product ([40](40-oauth-app-use.md#the-hosts-list)) | no, and the gateway isn't told | `host-list apply` |
 | Ceiling | narrowing | `ceiling apply` |
 | Creation cap | narrowing | `settings apply` |
 | Install a third-party manifest | no | planned |

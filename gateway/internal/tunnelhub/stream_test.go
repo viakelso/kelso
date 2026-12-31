@@ -433,6 +433,13 @@ func TestExecuteStreamRefusesOldBroker(t *testing.T) {
 	if _, ok := h.FileProtocol("wsp_01", "brk_none"); ok {
 		t.Fatal("FileProtocol of an unconnected broker")
 	}
+	if p := h.ConsumerProtocol("wsp_01", "brk_aaaa"); p != 0 {
+		t.Fatalf("ConsumerProtocol = %d of a broker that announced none", p)
+	}
+	s.hello.ConsumerProtocol = 1
+	if p, none := h.ConsumerProtocol("wsp_01", "brk_aaaa"), h.ConsumerProtocol("wsp_01", "brk_none"); p != 1 || none != 0 {
+		t.Fatalf("ConsumerProtocol = %d, %d of an unconnected broker", p, none)
+	}
 }
 
 // Calls and downloads that come at once for a broker's last place don't both get it. They are held up at the memory's lock,

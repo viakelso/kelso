@@ -17,6 +17,8 @@
 //	ceiling apply --connection <id> [--file FILE]   (JSON on stdin by default)
 //	settings show
 //	settings apply [--file FILE]                    (JSON on stdin by default)
+//	host-list show
+//	host-list apply [--file FILE]                   (JSON on stdin by default)
 //	credential set --connection <id> [--slot S] [--kind token|app] [--client-id ID]   (secret on stdin)
 //	credential set --connection <id> --slot app --app-from <connection>              (share an OAuth app)
 //	credential delete --connection <id> [--slot S]
@@ -135,6 +137,7 @@ commands:
   receipts         export
   trust            repin | revoke-key
   approvers        show | pin | clear   (owner passkeys that may confirm self-hosted connections)
+  host-list        show | apply          (which apps belong to which product, on a host that serves several; set only here)
   manage           show | set MODE | reset   (how much the gateway may manage: remote, confirmed, local; set only here)
   lock             set CONNECTION | clear CONNECTION   (a maximum ceiling the gateway can't exceed; set only here)
   limit            reset ACCOUNT | reset --all   (replace an account's limits that can't be read; in a broker pool)
@@ -429,7 +432,7 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 	cmd, sub := args[0], ""
 	rest := args[1:]
 	grouped := map[string]bool{"connection": true, "ceiling": true, "settings": true, "credential": true, "oauth": true,
-		"state": true, "trust": true, "receipts": true, "approvers": true, "manage": true, "lock": true, "limit": true}
+		"state": true, "trust": true, "receipts": true, "approvers": true, "host-list": true, "manage": true, "lock": true, "limit": true}
 	if grouped[cmd] {
 		if len(rest) == 0 {
 			return usagef("%s: missing subcommand", cmd)
@@ -797,6 +800,22 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 			return err
 		}
 		return call("approvers.pin", in)
+	case "host-list show":
+		if _, err := parse(fs, rest, false); err != nil {
+			return err
+		}
+		return call("host-list.show", struct{}{})
+	case "host-list apply":
+		var in hostListJSON
+		var file string
+		fs.StringVar(&file, "file", "", "the whole list as JSON, as host-list show prints it (default stdin)")
+		if _, err := parse(fs, rest, false); err != nil {
+			return err
+		}
+		if err := readJSONInput(file, e, &in); err != nil {
+			return err
+		}
+		return call("host-list.apply", in)
 	case "manage show":
 		if _, err := parse(fs, rest, false); err != nil {
 			return err

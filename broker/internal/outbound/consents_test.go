@@ -1,10 +1,12 @@
 package outbound_test
 
 import (
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"testing"
 
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/conformance/fakes"
@@ -176,5 +178,42 @@ func TestRenewalKeepsConsents(t *testing.T) {
 	must(t, err)
 	if got.App == nil || got.App.Client != fakes.GitHubClient.ID || len(got.Consents) != 0 {
 		t.Errorf("a credential from before: app %+v, consents %+v", got.App, got.Consents)
+	}
+}
+
+// A sign-in through the gateway is for whom the gateway signed, and of an app only the host's list says whose it is. One
+// that isn't signed, or whose app the list doesn't name, works as before and records no consent.
+func TestSignedConsumerIsRecorded(t *testing.T) {
+	w := newWorld(t)
+	_, err := w.state.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "planner", Apps: []string{"app_listed"}}}})
+	must(t, err)
+	for signed, want := range map[string]store.Consumer{
+		"":                     {},
+		grant.ConsumerKelso:    store.Workspace,
+		grant.ConsumerPrograms: store.Workspace,
+		"app_listed":           {Kind: store.ConsumerProduct, ID: "planner"},
+		"app_unlisted":         {},
+	} {
+		rec, err := w.state.LocalAddConnection(w.ctx, state.LocalConnection{Connector: "github", Major: 1, AllowSharedAccount: true})
+		must(t, err)
+		w.app(rec.ID, fakes.GitHubClient)
+		r := w.credentialFor(t, rec.ID, usrA, &brokerv1.CredentialAction{Op: state.OpOAuthBegin, Slot: "default"}, nil, signed)
+		if r.GetStatus() != brokerv1.ExecResult_OK {
+			t.Fatalf("%q: begin: %s %s", signed, r.GetStatus(), r.GetRefusal())
+		}
+		code, st := w.consent(r.GetCredential().GetAuthorizeUrl())
+		sh := sha256.Sum256([]byte(st))
+		r = w.credential(t, rec.ID, usrA, &brokerv1.CredentialAction{Op: state.OpOAuthComplete, Slot: "default", OauthState: st, OauthCode: code}, sh[:])
+		if r.GetStatus() != brokerv1.ExecResult_OK {
+			t.Fatalf("%q: complete: %s %s", signed, r.GetStatus(), r.GetRefusal())
+		}
+		var got store.Consumer
+		c := w.credentialOf(rec.ID)
+		if len(c.Consents) == 1 {
+			got = c.Consents[0].Consumer
+		}
+		if got != want || len(c.Consents) > 1 || c.App == nil {
+			t.Errorf("signed %q: consents %+v, app %+v, want %+v", signed, c.Consents, c.App, want)
+		}
 	}
 }

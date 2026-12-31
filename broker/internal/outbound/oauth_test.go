@@ -299,13 +299,19 @@ func TestOAuthOverGrants(t *testing.T) {
 // credential runs a credential action through the executor under a grant whose chain is rooted at root.
 func (w *world) credential(t *testing.T, con, root string, a *brokerv1.CredentialAction, sh []byte) *brokerv1.ExecResult {
 	t.Helper()
+	return w.credentialFor(t, con, root, a, sh, "")
+}
+
+// credentialFor is credential with the consumer that the gateway signs.
+func (w *world) credentialFor(t *testing.T, con, root string, a *brokerv1.CredentialAction, sh []byte, consumer string) *brokerv1.ExecResult {
+	t.Helper()
 	gid := make([]byte, 16)
 	_, _ = rand.Read(gid)
 	ch, _ := grant.ChainHash(root)
 	now := uint64(time.Now().Unix())
 	g := grant.Grant{V: 1, Kid: w.gk.Kid, Iss: "https://kelso.example.org", Aud: w.brokerID, Wsp: workspace, Gid: gid,
 		Iat: now, Exp: now + 60, Call: "call_c", Con: con,
-		Act:   grant.Action{K: grant.ActionCredential, Op: a.GetOp(), Slot: "default", Change: a.GetChangeId(), SH: sh},
+		Act:   grant.Action{K: grant.ActionCredential, Op: a.GetOp(), Slot: "default", Change: a.GetChangeId(), SH: sh, Consumer: consumer},
 		Cls:   grant.Class{Kind: "write", Eff: []grant.Effect{}},
 		Chain: grant.Chain{Root: root, Leaf: root, H: ch},
 		Dec:   grant.Decision{Out: "allow", PV: bytes.Repeat([]byte{7}, 32), Rules: []string{}}}

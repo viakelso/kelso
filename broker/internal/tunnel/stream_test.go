@@ -170,8 +170,12 @@ func TestHelloAnnouncesDestruction(t *testing.T) {
 	} {
 		gw := tunneltest.Start(t)
 		newBrokerStore(t, gw, tc.edit)
-		if got := gw.Session(t).Hello.GetDestroyProtocol(); got != tc.want {
+		hello := gw.Session(t).Hello
+		if got := hello.GetDestroyProtocol(); got != tc.want {
 			t.Errorf("%s: destroy_protocol %d, want %d", name, got, tc.want)
+		}
+		if got := hello.GetConsumerProtocol(); got != grant.ConsumerProtocol {
+			t.Errorf("%s: consumer_protocol %d: no sign-in through the gateway would get a consent", name, got)
 		}
 	}
 }

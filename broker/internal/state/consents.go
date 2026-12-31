@@ -12,14 +12,32 @@ import (
 // reason may be shown to whoever began the sign-in.
 var ErrOtherConsumer = errors.New("state: the credential is another consumer's")
 
-// SignInConsumer is for whom a sign-in begins, by what this broker knows itself, never by a request. An operator on the
-// broker's host acts for the workspace. A managed workspace's only consumer is its product, whatever the operator does. The
-// zero value isn't known, and such a sign-in records no consent.
-func (s *State) SignInConsumer(source string) store.Consumer {
-	if source == SourceLocal && !s.st.TakesOrders() {
-		return store.Workspace
+// SignInConsumer is for whom a sign-in begins, never by a request. A managed workspace's only consumer is the product that
+// the host's list names for its managing app, whatever the gateway signed or an operator does. Elsewhere an operator on the
+// broker's host acts for the workspace, and a sign-in through the gateway is for whom it signed (grant.Action.Consumer): of
+// an app the host's list says which product it belongs to. The zero value isn't known, and such a sign-in records no
+// consent.
+func (s *State) SignInConsumer(source, signed string) (store.Consumer, error) {
+	managed := s.st.TakesOrders()
+	switch {
+	case managed:
+	case source == SourceLocal, signed == grant.ConsumerKelso, signed == grant.ConsumerPrograms:
+		return store.Workspace, nil
+	case signed == "":
+		return store.Consumer{}, nil
 	}
-	return store.Consumer{}
+	list, err := s.HostList()
+	if err != nil {
+		return store.Consumer{}, err
+	}
+	product := list.ProductOf(signed)
+	if managed {
+		product = list.ProductManagedBy(s.st.ManagingApp())
+	}
+	if product == "" {
+		return store.Consumer{}, nil
+	}
+	return store.Consumer{Kind: store.ConsumerProduct, ID: product}, nil
 }
 
 // NewConsent gives the consent of a sign-in that begins its number: in a broker pool's store the sign-in's own. It is 0 for a

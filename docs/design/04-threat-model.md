@@ -234,6 +234,12 @@ compromised gateway could also name another product as the caller, if the host a
 person has consented to it, or show the person a wrong name before a sign-in. In a managed workspace the broker knows
 the product and refuses.
 
+Part of this is there already: the gateway signs for whom a sign-in begins, and the broker records it. In an ordinary
+workspace a compromised gateway can have a consent recorded for the wrong consumer: for the workspace, or for a
+product of the host's list. Nothing is permitted by such an entry yet. All it does is that a sign-in for another
+consumer on this connection is refused until the credential is deleted or replaced by a pasted token.
+In a managed workspace the broker ignores what the gateway signs. The list itself can only be changed on the host.
+
 Also planned: while an authorization can't be ended at the service, the broker keeps its credential sealed for [up to
 7 days](40-oauth-app-use.md#revoking-at-the-service). No grant can use it. Whoever takes over the broker or its keys
 in that time has it, as every other credential there.

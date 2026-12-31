@@ -616,7 +616,7 @@ func (s *session) hello() error {
 	}
 	h := &brokerv1.Hello{BrokerId: c.BrokerID, Version: c.Version, ProtocolVersions: []uint32{ProtocolMajor},
 		StateDigest: digest[:], Manifests: c.State.ManifestRefs(), StoreMode: "local", MaxInflight: c.MaxInflight,
-		BootTimeUnix: c.Boot.Unix(), Run: c.State.Run()}
+		BootTimeUnix: c.Boot.Unix(), Run: c.State.Run(), ConsumerProtocol: grant.ConsumerProtocol}
 	if c.Watch != nil {
 		h.WatchProtocol = watch.Protocol
 	}

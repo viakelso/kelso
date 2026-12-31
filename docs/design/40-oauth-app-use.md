@@ -1,7 +1,7 @@
 # 40. Whose OAuth app, and for whom
 
-> **State:** proposed ([ADR-0065](../adr/0065-oauth-app-and-consumer.md)). Built is the broker's part of the
-> [first step](#order-of-work): it records the app and the consents.
+> **State:** proposed ([ADR-0065](../adr/0065-oauth-app-and-consumer.md)). Built is the
+> [first step](#order-of-work): kelso records the app, for whom a person agreed, and the host's list of products.
 > Only a sign-in for another consumer is refused because of them.
 
 A service gives access to an **app**, and some services tie what may be done with it to that app and to the product
@@ -143,7 +143,9 @@ renewals. So this design relies on neither answer:
 
 ## The consumer
 
-The gateway derives the consumer from its own records and signs it into every grant and source.
+The gateway derives the consumer from its own records and signs it into every grant and source. *Built* for the grant
+that begins a sign-in: it names kelso itself, a person's programs, or the app by its id, and the broker finds the app's
+product in the host's list. A broker that doesn't announce that it knows the field gets none, and records no consent.
 
 | Record | Consumer |
 |---|---|
@@ -163,7 +165,17 @@ The gateway derives the consumer from its own records and signs it into every gr
 
 ## The host's list
 
-A small list on the broker host. No API route, owner, managing app or agent can change it.
+A small list on the broker host. No API route, owner, managing app or agent can change it. *Built* are the products:
+`kelso-broker host-list apply --file <file>` replaces the list, `host-list show` prints it, and the gateway isn't told
+of it. An app stands in it once.
+
+```json
+{"products": [{"id": "planner", "managing_app": "app_…", "apps": ["app_…"]}]}
+```
+
+A product keeps its id for good, because consents name it: under another id it is another consumer. An app that the list
+doesn't name is recorded without a consent. Today an app's token can't begin a sign-in at all, because no app gets the
+scope for it.
 
 | Entry | Holds |
 |---|---|
@@ -572,9 +584,9 @@ beyond the fields above.
 For the first version:
 
 1. App and the list `authorized_for` on each credential, the state *withdrawn* with the connection, the pending
-   sign-in that fixes them, and the host's list. *Built at the broker,* without the host's list: a sign-in on the
-   broker's host is the workspace's, and one that begins at the gateway, or in a managed workspace, records the app
-   but no consent.
+   sign-in that fixes them, and the host's list with its products. *Built.* A broker pool keeps the list for all its
+   stores; until it does, a managed workspace's sign-in records the app but no consent. The list's other entries come
+   with the step that reads them.
 2. The decision, the consumer, and the mode in the handshake.
 3. The check at the broker. It isn't turned on for any service before a withdrawal is remembered outside the broker's
    store (step 5): otherwise a restore would permit again what was withdrawn.

@@ -325,7 +325,8 @@ func TestAppClientGrants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the app's agent delegates: %v", err)
 	}
-	if sp := e.mustVerify(st.AccessToken, subk); sp.App != string(app.App) || len(sp.Chain.IDs) != len(ap.Chain.IDs)+2 {
+	if sp := e.mustVerify(st.AccessToken, subk); sp.App != string(app.App) || len(sp.Chain.IDs) != len(ap.Chain.IDs)+2 ||
+		sp.Consumer() != string(app.App) {
 		t.Fatalf("sub-agent %+v", sp)
 	}
 	c, v = code("ops:read")

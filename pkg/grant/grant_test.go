@@ -211,6 +211,19 @@ func TestValidate(t *testing.T) {
 		"credential oauth.begin without slot": {func(g *Grant) {
 			g.Act = Action{K: ActionCredential, Op: "oauth.begin"}
 		}, false},
+		"sign-in of an app": {func(g *Grant) {
+			g.Act = Action{K: ActionCredential, Op: "oauth.begin", Slot: "default", Consumer: "app_01"}
+		}, true},
+		"sign-in of nobody that exists": {func(g *Grant) {
+			g.Act = Action{K: ActionCredential, Op: "oauth.begin", Slot: "default", Consumer: "workspace"}
+		}, false},
+		"sign-in of an app without an id": {func(g *Grant) {
+			g.Act = Action{K: ActionCredential, Op: "oauth.begin", Slot: "default", Consumer: "app_"}
+		}, false},
+		"another credential action with a consumer": {func(g *Grant) {
+			g.Act = Action{K: ActionCredential, Op: "check", Consumer: ConsumerKelso}
+		}, false},
+		"http with a consumer": {func(g *Grant) { g.Act.Consumer = ConsumerKelso }, false},
 		"credential destroy": {func(g *Grant) {
 			g.Act = Action{K: ActionCredential, Op: "destroy", Slot: "default", Gen: 7}
 		}, true},

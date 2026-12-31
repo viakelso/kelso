@@ -48,6 +48,8 @@ var handlers = map[string]handler{
 	"approvers.show":     {run: approversShow},
 	"approvers.pin":      {run: approversPin, daemon: true},
 	"approvers.clear":    {run: approversClear},
+	"host-list.show":     {run: hostListShow},
+	"host-list.apply":    {run: hostListApply},
 	"manage.show":        {run: manageShow},
 	"manage.set":         {run: manageSet},
 	"manage.reset":       {run: manageReset},
