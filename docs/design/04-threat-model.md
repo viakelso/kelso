@@ -331,6 +331,10 @@ and no command opens a pool's store yet.
   the broker's proxy (fence, method gate per tool class, leak scan). Tools are pinned by definition hash, start
   unclassified and denied, and are re-reviewed on change. Tool descriptions are screened as untrusted text
   ([09](09-connectors.md#tier-2-sandboxed-mcp-servers)).
+- **A question instead of a result.** A service's own server can answer a call with a question for the person. Its text could
+  steer the agent, or have it answer for the person. It is delimited as untrusted, the address and state needed to
+  answer stay at the broker, and kelso sends no answer
+  ([31](31-rules-and-reach.md#mcp-servers-with-and-without-sessions)).
 - **Tools without a review.** With `pinned`, a tool nobody pinned asks at least, also at a server no pattern describes. An owner may let a service's own tools run on any definition (`tool_definitions: any`,
   [30](30-agent-permissions.md#how-far-allow-reaches)). Then a server that changes what a tool does, or what its
   description tells the agent, is not stopped. What holds: the class comes from the pattern for the tool's name, never
