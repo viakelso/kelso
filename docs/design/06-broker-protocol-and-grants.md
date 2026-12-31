@@ -950,14 +950,18 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
 - **Lost outcomes.** For a change applied as proposed the broker reports no record, only the new digest. If the outcome
   is lost (the tunnel dropped, the gateway could not store it), the gateway has a digest without its record, and
   refuses to narrow or refresh the connection (`conflict`). It then asks for the record with
-  `RecordRequest{connection_id}`.
+  `RecordRequest{connection_id}`. It also asks when a report names a connection that it doesn't have at all: the broker
+  tells of a connection its host added only once, and that report was lost. A connection the gateway removed keeps its
+  row, so it isn't asked for again.
   - **When.** After a report, once per session for each such digest, and each time someone tries to change the
     connection. Reading a connection asks for nothing. If storing the answer fails, the session asks again, at most
     three times. A session keeps one place per connection with something left to settle, for at most 4096 of them.
   - **The answer**, `RecordAnswer{connection_id, object, record_revision, no_connection}`, is stored only if the session
     asked for that connection, and the record is from after what the gateway knows (*Order*) or its digest is the one the broker
     reported last. An older one is dropped: the report of the newer change asks again. Every answer that changes the
-    record is audited ([12](12-audit-log.md)).
+    record is audited ([12](12-audit-log.md)). A connection the gateway didn't have becomes pending, as one a report adds,
+    with its id as the label: the answer has no label, and an admin picks one at adoption. Its scopes come with the next
+    report.
   - **The broker** sends no more than it does after a change on its host, and a record holds no secret. A broker before
     this frame is refused (*Order*).
   - **Known gap.** If another report comes after a caller got the outcome of a change and before the gateway stored it,

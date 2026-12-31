@@ -183,19 +183,23 @@ func DisabledAtBroker(c store.Connection) bool {
 	return err == nil && rec.Status == brokerlocal.StatusDisabled && !stopPending(c)
 }
 
-// reportTries bounds how often one report is stored: each try can lose to another transaction that adds connections.
-const reportTries = 5
+// storeTries bounds how often one report or answer is stored: each try can lose to another transaction that adds connections.
+const storeTries = 5
 
-// BrokerState records one StateReport of the broker's run with that number, and returns what it leaves to do at the broker.
-func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, run int64, r *brokerv1.StateReport) (core.RecordFollowUp, error) {
-	for try := 1; ; try++ {
-		todo, err := s.brokerState(ctx, wsp, brk, run, r)
-		// Again: the broker reports a connection its host added only once, so it would stay missing here. Unique: the label of
-		// a new connection was taken by another transaction after this one looked.
-		if try == reportTries || !store.IsDeadlock(err) && !store.IsUniqueViolation(err) {
+// stored runs a transaction that can add connections, and runs it again when another one that adds some ended it. Unique:
+// the label of a new connection was taken by another transaction after this one looked.
+func stored(try func() (core.RecordFollowUp, error)) (core.RecordFollowUp, error) {
+	for n := 1; ; n++ {
+		todo, err := try()
+		if n == storeTries || !store.IsDeadlock(err) && !store.IsUniqueViolation(err) {
 			return todo, err
 		}
 	}
+}
+
+// BrokerState records one StateReport of the broker's run with that number, and returns what it leaves to do at the broker.
+func (s *State) BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, run int64, r *brokerv1.StateReport) (core.RecordFollowUp, error) {
+	return stored(func() (core.RecordFollowUp, error) { return s.brokerState(ctx, wsp, brk, run, r) })
 }
 
 func (s *State) brokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, run int64, r *brokerv1.StateReport) (core.RecordFollowUp, error) {
@@ -442,15 +446,30 @@ func (s *State) auditStatus(ctx context.Context, q *store.Queries, wsp core.Work
 // crossed a newer change, whose report asks again. The outcome of the change that made it was lost, so an entry says what
 // the record changes, if anything. It never makes a connection active: whoever disabled it, an answer is no decision to
 // enable it.
+//
+// A connection the gateway doesn't have becomes pending, as one a report adds: that report was lost, and the broker names the
+// connection's label only there, so its id stands for it.
 func (s *State) BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, object []byte, at core.RecordPlace) (core.RecordFollowUp, error) {
 	rec, err := brokerlocal.DecodeRecord(object)
 	if err != nil || rec.ID != con {
 		return core.RecordFollowUp{}, errors.New("routing: a broker answered with an undecodable record or another connection's")
 	}
+	return stored(func() (core.RecordFollowUp, error) { return s.brokerRecord(ctx, wsp, brk, con, rec, object, at) })
+}
+
+func (s *State) brokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, rec brokerlocal.ConnectionRecord,
+	object []byte, at core.RecordPlace) (core.RecordFollowUp, error) {
 	d := sha256.Sum256(object)
 	var todo core.RecordFollowUp
-	err = s.tx(ctx, wsp, func(q *store.Queries) error {
+	err := s.tx(ctx, wsp, func(q *store.Queries) error {
 		todo = core.RecordFollowUp{}
+		if rows, err := q.ConnectionGet(ctx, string(wsp), con); err != nil {
+			return err
+		} else if len(rows) == 0 {
+			if added, err := s.lostAddition(ctx, q, wsp, brk, rec, object, at); err != nil || added {
+				return err
+			}
+		}
 		rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), con)
 		if err != nil || len(rows) != 1 || rows[0].Status == catalog.StatusRemoved && !stopPending(rows[0]) {
 			return err
@@ -481,6 +500,33 @@ func (s *State) BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core
 		return core.RecordFollowUp{}, err
 	}
 	return todo, nil
+}
+
+// lostAddition adds the connection of an answer that the gateway doesn't have, and audits it. It reports false when
+// another transaction has added it by now. It locks in the order of a report.
+func (s *State) lostAddition(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, rec brokerlocal.ConnectionRecord,
+	object []byte, at core.RecordPlace) (bool, error) {
+	bs, err := q.BrokerLockReport(ctx, string(wsp), string(brk))
+	if err != nil {
+		return false, err
+	}
+	if len(bs) != 1 {
+		return false, errors.New("routing: an answer from an unknown broker")
+	}
+	if _, err := q.BrokerGroupHold(ctx, string(wsp), bs[0].GroupID); err != nil {
+		return false, err
+	}
+	if _, err := q.UserHoldAll(ctx, string(wsp), only(ids.PrefixUser, []string{rec.Owner})); err != nil {
+		return false, err
+	}
+	if rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), rec.ID); err != nil || len(rows) != 0 {
+		return false, err
+	}
+	now := s.now()
+	if err := s.adoptable(ctx, q, wsp, bs[0], rec, &brokerv1.ChangeOutcome{Object: object}, source{at: &at}, now); err != nil {
+		return false, err
+	}
+	return true, s.auditRecord(ctx, q, wsp, brk, store.Connection{Label: rec.ID}, rec, sha256.Sum256(object))
 }
 
 // auditRecord audits a record a broker answered with: both digests, and every field it changes.
@@ -598,13 +644,18 @@ func DeletedAtBroker(ctx context.Context, q *store.Queries, log core.AuditLog, w
 }
 
 // digest stores the digest o of the record brk holds, and adds to todo what follows: a record to ask for, or a disabling
-// the broker doesn't have. A connection the gateway doesn't have, or has removed and its broker disabled, needs neither.
+// the broker doesn't have. A connection the gateway has removed and its broker disabled needs neither. One the gateway
+// doesn't have at all was added on the host by a change whose report was lost: a removed one keeps its row.
 func (s *State) digest(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, o *brokerv1.ObjectDigest,
 	at core.RecordPlace, now time.Time, todo *core.RecordFollowUp) error {
 	con, d := o.GetId(), o.GetSha256()
 	rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), con)
-	if err != nil || len(rows) != 1 {
+	if err != nil {
 		return err
+	}
+	if len(rows) == 0 {
+		todo.Unknown = append(todo.Unknown, o)
+		return nil
 	}
 	c := rows[0]
 	if !mayHold(c, brk) {

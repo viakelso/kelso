@@ -1322,3 +1322,63 @@ func TestAnUndoneStopIsNotMadeAgain(t *testing.T) {
 		t.Errorf("status %s, stop %d, owed %v, entries %v", c.Status, c.Stops, routing.StopOwed(c), w.events())
 	}
 }
+
+// A connection was added on the broker's host while the gateway couldn't store the report, and the broker tells of an
+// addition only once. A later report that names it makes the gateway ask, and the answer adds it as a report would have: an
+// admin still has to adopt it.
+func TestALostConnectionIsAskedFor(t *testing.T) {
+	w := newRecordWorld(t)
+	first := w.con
+	w.con = ids.New(ids.PrefixConnection)
+	obj := record(t, w.con)
+	away := errors.New("the database is away")
+	lost := routing.NewState(func(context.Context, core.WorkspaceID, func(*store.Queries) error) error { return away }, nil)
+	if _, err := sendReport(lost, w.ctx, w.wsp, w.brk, 1, change("applied_locally", w.con, obj)); !errors.Is(err, away) {
+		t.Fatal(err)
+	}
+
+	todo := w.report(holds(w.con, obj))
+	if len(todo.Unknown) != 1 || todo.Unknown[0].GetId() != w.con || len(todo.Disable) != 0 {
+		t.Fatalf("follow-up %+v", todo)
+	}
+	if _, err := w.st.BrokerRecord(w.ctx, w.wsp, "brk_nobody", w.con, obj, core.PlaceOf(1, w.last)); err == nil {
+		t.Error("an unknown broker added a connection")
+	}
+	browser := w.edited(func(r *brokerlocal.ConnectionRecord) { r.ID, r.Connector = w.con, core.ConnectorBrowser })
+	if _, err := w.st.BrokerRecord(w.ctx, w.wsp, w.brk, w.con, browser, core.PlaceOf(1, w.last)); err == nil {
+		t.Error("an answer added a browser profile")
+	}
+
+	// Two sessions of the broker can answer at once.
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			if _, err := w.st.BrokerRecord(w.ctx, w.wsp, w.brk, w.con, obj, core.PlaceOf(1, w.last)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	c := w.row()
+	if c.Status != "pending" || c.Origin != "local" || c.Label != w.con || c.BrokerID == nil || *c.BrokerID != string(w.brk) ||
+		string(c.Record) != string(obj) {
+		t.Errorf("added %+v", c)
+	}
+	es := w.log.Entries()
+	if len(es) != 1 || es[0].Event != routing.EventRecordChanged || es[0].Fields["connection"] != w.con || es[0].Fields["from_digest"] != nil {
+		t.Errorf("entries %+v", es)
+	}
+	both := holds(w.con, obj)
+	both.Objects = append(both.Objects, holds(first, w.original).GetObjects()...)
+	if todo := w.report(both); len(todo.Unknown) != 0 {
+		t.Errorf("asked again: %v", todo.Unknown)
+	}
+
+	// Removed on purpose, it is not asked for and not added again.
+	w.setStatus("removed")
+	if todo := w.report(holds(w.con, w.edited(func(r *brokerlocal.ConnectionRecord) { r.ID = w.con; narrower(r) }))); len(todo.Unknown) != 0 {
+		t.Errorf("asked for a removed connection: %v", todo.Unknown)
+	}
+	w.answer(obj)
+	w.wantStatus("after an answer", "removed")
+}
