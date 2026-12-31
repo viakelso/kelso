@@ -334,6 +334,10 @@ test("OAuth start names the service host before leaving", async ({ signedIn: pag
   await page.getByRole("button", { name: "Sign in again" }).click();
   await confirmStepUp(page, "Connect an account with OAuth");
   await expect(page.getByRole("button", { name: "Continue to github.example" })).toBeVisible();
+  // What the sign-in asks for, whatever the connection's ceiling, and that kelso goes on limiting the connection.
+  await expect(page.getByTestId("sign-in-asks")).toHaveText(
+    "It asks for: repo, read:org. Whatever it grants, kelso still limits this connection to its ceiling and your permission settings.",
+  );
 });
 
 /** step opens the setup wizard's step n (an accordion: opening one closes the others). */
@@ -829,6 +833,7 @@ test("MCP server sign-in: the card begins the sign-in for the server's own slot"
   await card.getByRole("button", { name: "Sign in to the MCP server" }).click();
   await confirmStepUp(page, "Sign in to the service's MCP server");
   await expect(card.getByRole("button", { name: "Continue to mcp.example" })).toBeVisible();
+  await expect(card.getByTestId("sign-in-asks")).toContainText("It names no permissions: the service decides what it grants.");
   await expect(page.locator("#credential").getByRole("button", { name: "Continue to mcp.example" })).toHaveCount(0);
   await axe(page, "connection page with an MCP sign-in");
 });

@@ -13,7 +13,7 @@ import { type ConfigField, configBody, fenceFields, fillFence, needed, valueVali
 import { guideHref } from "../lib/guide-links";
 import { mayRead } from "../lib/home";
 import { confirmed, describeOutcome, flowOutcome, isMessage, newChannel, type OAuthOutcome, openSignIn, outcomeOf, type Pending, pendingFor, savePending, clearPending } from "../lib/oauth";
-import { accessOf, broken, connRef, type ConnState, connState, connText, type Lang, pageLang, sortConnections, stateTone } from "../lib/connstate";
+import { type Access, accessOf, broken, connRef, type ConnState, connState, connText, type Lang, pageLang, sortConnections, stateTone } from "../lib/connstate";
 import { connPageText, type ConnPageText } from "../lib/connections-i18n";
 import { coverageRules, coverageTextOf, docLocks, lockText as policyLockText } from "../lib/policy";
 import { defaultPreset, opsByTier, type Preset, presetOutcomes, presets, presetText, sendAsYouOutcome } from "../lib/presets";
@@ -23,7 +23,7 @@ import { useSession } from "../lib/session";
 import { BackLink, Command, Empty, ErrorAlert, Loading, newKey, Page, PageLang, relative, shellSafe, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { isWizard } from "../lib/oauth-wizard";
-import { OAuthAppWizard, ServiceLink } from "./oauth-wizard";
+import { OAuthAppWizard, ServiceLink, SignInAsks } from "./oauth-wizard";
 import { PersonalMetadata } from "./connection-policy";
 import { AppAccess, AppLinkNotice, appLink, appLinkQuery, useAppLink } from "./app-access";
 import { isManager } from "./users";
@@ -515,7 +515,7 @@ export function ConnectionDetail({ id }: { id: string }) {
   const { loc } = useRouter();
   const conn = useLoad(() => api.getConnection(id), [api, id]);
   const c = conn.data?.data;
-  const signIn = useOAuthSignIn(id, c?.label ?? id, c?.health_checked_at ?? null, conn.reload, loc.query);
+  const signIn = useOAuthSignIn(id, c?.label ?? id, c ? accessOf(c) : undefined, c?.health_checked_at ?? null, conn.reload, loc.query);
   const { lang, t } = useText();
   const d = t.details;
   if (conn.loading && !c) return <Loading what={t.loadingConnection} lang={lang} />;
@@ -1442,7 +1442,7 @@ type SignIn = ReturnType<typeof useOAuthSignIn>;
  * close; a result for another connection, or one that arrives when no sign-in is out, is ignored. A result that came
  * back in this tab arrives in the query (?oauth=…&reason=…).
  */
-function useOAuthSignIn(id: string, label: string, checked: string | null, reload: () => void, query: URLSearchParams) {
+function useOAuthSignIn(id: string, label: string, access: Access | undefined, checked: string | null, reload: () => void, query: URLSearchParams) {
   const { api } = useSession();
   const stepUp = useStepUp();
   const { t } = useText();
@@ -1539,6 +1539,7 @@ function useOAuthSignIn(id: string, label: string, checked: string | null, reloa
     variant,
     slot,
     redirect,
+    readOnly: access === "read" && !slot,
     waiting,
     pending,
     outcome: dismissed ? null : (verified ?? arrived),
@@ -1568,6 +1569,7 @@ function SignInProgress({ signIn }: { signIn: SignIn }) {
             <strong>{redirect.host}</strong>
             {t.aboutToGo(redirect.host)[2]}
           </span>
+          <SignInAsks redirect={redirect} readOnly={signIn.readOnly} />
           <span className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => signIn.go(true)}>
               {t.continueTo(redirect.host)}

@@ -8,6 +8,22 @@ import type { Lang } from "./permissions";
 
 export const oauthChannel = "kelso-oauth";
 
+/**
+ * askedScopes is what a sign-in asks the service for, read from the address the browser is about to open: the scopes of
+ * Slack's user token are in a parameter of their own, Linear separates its scopes with commas, and Google's are
+ * addresses, whose last part is the name people know.
+ */
+export function askedScopes(authorize: URL): string[] {
+  const names = ["scope", "user_scope"].flatMap((p) => (authorize.searchParams.get(p) ?? "").split(/[ ,]+/)).filter(Boolean);
+  return [...new Set(names.map(shortScope))];
+}
+
+function shortScope(s: string): string {
+  if (!s.startsWith("https://") || !URL.canParse(s)) return s;
+  const u = new URL(s);
+  return u.pathname.split("/").filter(Boolean).at(-1) ?? u.host;
+}
+
 export type OAuthResult = "connected" | "denied" | "refused" | "error";
 
 export interface OAuthOutcome {

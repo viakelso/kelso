@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/conformance/fakes"
+	"viakelso.com/kelso/pkg/grant"
 )
 
 // linearTeams is linear.team.list's request: its one pinned document, as connectors/linear sends it.
@@ -32,12 +34,17 @@ func linearTeams(t *testing.T) httpReq {
 func TestLinearOAuthScopes(t *testing.T) {
 	w := newWorld(t)
 	for _, tc := range []struct {
-		ask  []string
-		want string
-	}{{nil, "read,write"}, {[]string{"read", "read,write"}, "read,write"}, {[]string{"read"}, "read"}} {
+		variant string
+		ask     []string
+		want    string
+	}{
+		{"", nil, "read,write"}, {"", []string{"read", "read,write"}, "read,write"}, {"", []string{"read"}, "read"},
+		{"", []string{"read", "write"}, "read,write"}, {"oauth_app", []string{"read write"}, "read,write"},
+		{"oauth_app_read", nil, "read"},
+	} {
 		con := w.connection("linear", true)
 		w.app(con, fakes.LinearClient)
-		b, err := w.oauth.Begin(w.ctx, con, "", tc.ask, "", state.SourceLocal)
+		b, err := w.oauth.Begin(w.ctx, con, "", tc.ask, tc.variant, state.SourceLocal)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -51,6 +58,29 @@ func TestLinearOAuthScopes(t *testing.T) {
 			t.Fatalf("%v: %+v %v", tc.ask, c, err)
 		}
 		expect(t, w.call(con, "linear.team.list@1", linearTeams(t), "read"), brokerv1.ExecResult_OK, "")
+	}
+}
+
+// Scopes that mean no entry of the sign-in are refused before the person is sent anywhere, with what it can be asked
+// for: never replaced by an entry that asks for more.
+func TestLinearOAuthScopesRefused(t *testing.T) {
+	w := newWorld(t)
+	con := w.connection("linear", true)
+	w.app(con, fakes.LinearClient)
+	for _, tc := range []struct {
+		variant string
+		ask     []string
+		says    string
+	}{
+		{"", []string{"write"}, "read or read,write"},
+		{"", []string{"read", "write", "admin"}, "read or read,write"},
+		{"", []string{","}, "read or read,write"},
+		{"oauth_app_read", []string{"read", "write"}, "only read"},
+	} {
+		b, err := w.oauth.Begin(w.ctx, con, "", tc.ask, tc.variant, state.SourceLocal)
+		if refusal(err) != grant.RefusalRequestMismatch || b.AuthorizeURL != "" || !strings.HasSuffix(err.Error(), tc.says) {
+			t.Errorf("%s %q: %+v %v", tc.variant, tc.ask, b, err)
+		}
 	}
 }
 

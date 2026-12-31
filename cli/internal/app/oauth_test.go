@@ -85,6 +85,81 @@ func TestConnectionsOAuthWaitsForTheGatewaysAnswer(t *testing.T) {
 	}
 }
 
+// Before the address, the CLI says what the sign-in asks for and that kelso goes on limiting the connection: a sign-in
+// asks for every right of its kind, on a read-only connection too.
+func TestConnectionsOAuthSaysWhatItAsksFor(t *testing.T) {
+	h := oauthHarness(t)
+	h.g.OAuthPoll = func(int) (string, string, string) { connect(h.g); return "done", "connected", "" }
+	limited := "kelso still limits this connection to its ceiling and your permission settings."
+	for _, tc := range []struct {
+		access      gen.CeilingAccess
+		slot, query string
+		want        string
+	}{
+		{"read_write", "", "scope=chat%3Awrite+im%3Ahistory", "The sign-in asks for: chat:write, im:history. Whatever it grants, " + limited},
+		{"read", "", "user_scope=read%2Cwrite", "The sign-in asks for: read, write. Whatever it grants, kelso lets this connection only read"},
+		{"read", "mcp", "scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive", "The sign-in asks for: drive. Whatever it grants, " + limited},
+		{"", "", "scope=a%1B%5B2Jb", "The sign-in asks for: ab. Whatever it grants, " + limited},
+		{"", "", "", "The sign-in names no permissions: the service decides what it grants. Whatever it grants, " + limited},
+	} {
+		h.g.Connections[0].StoredCeiling = nil
+		if tc.access != "" {
+			h.g.Connections[0].StoredCeiling = &gen.Ceiling{Access: tc.access, Ops: []string{"*"}, Raw: "deny", Mcp: "deny"}
+		}
+		h.g.AuthorizeURL = "https://slack.com/oauth/v2/authorize?" + tc.query
+		args := []string{"connections", "oauth", "work"}
+		if tc.slot != "" {
+			args = append(args, "--slot", tc.slot)
+		}
+		r := h.run(args...)
+		says, address := strings.Index(r.err, tc.want), strings.Index(r.err, "Sign in at slack.com")
+		if r.code != 0 || says < 0 || address < says {
+			t.Errorf("%s %s: %d, want %q before the address:\n%s", tc.access, tc.query, r.code, tc.want, r.err)
+		}
+	}
+}
+
+// --scopes read,write is Linear's one scope entry with a comma in it, however it is typed. What means no entry goes to
+// the broker as typed, since its manifest can be newer, and its refusal then says what --scopes can be.
+func TestConnectionsOAuthScopesWithAComma(t *testing.T) {
+	h := oauthHarness(t)
+	h.g.Connections[0].Connector = "linear"
+	h.g.AuthorizeURL = "https://linear.app/oauth/authorize?scope=read%2Cwrite"
+	h.g.OAuthPoll = func(int) (string, string, string) { connect(h.g); return "done", "connected", "" }
+	for typed, want := range map[string]string{"read,write": "read,write", "write read": "read,write", "read": "read"} {
+		h.g.OAuthBegins = nil
+		r := h.run("connections", "oauth", "work", "--scopes", typed)
+		if r.code != 0 || len(h.g.OAuthBegins) != 1 || !slices.Equal(*h.g.OAuthBegins[0].Scopes, []string{want}) {
+			t.Errorf("%s: %d %+v %s", typed, r.code, h.g.OAuthBegins, r.err)
+		}
+	}
+
+	h.g.OAuthRefusal = "request_mismatch"
+	for _, tc := range []struct{ variant, typed, says, not string }{
+		{"oauth_app", "write", "oauth_app: read or read,write", "oauth_app_read:"},
+		{"oauth_app_read", "read,write", "oauth_app_read: only read", "oauth_app:"},
+	} {
+		h.g.OAuthBegins = nil
+		r := h.run("connections", "oauth", "work", "--variant", tc.variant, "--scopes", tc.typed)
+		if r.code != 2 || !strings.Contains(r.err, "exactly these scopes: "+tc.typed) || !strings.Contains(r.err, tc.says) || strings.Contains(r.err, tc.not) {
+			t.Errorf("%s %s: %d %s", tc.variant, tc.typed, r.code, r.err)
+		}
+		if len(h.g.OAuthBegins) != 1 || strings.Join(*h.g.OAuthBegins[0].Scopes, ",") != tc.typed {
+			t.Errorf("%s: the broker wasn't asked as typed: %+v", tc.typed, h.g.OAuthBegins)
+		}
+	}
+	// Another refusal, or one of scopes this CLI knows, isn't blamed on them.
+	r := h.run("connections", "oauth", "work", "--scopes", "read,write")
+	if r.code != 4 || strings.Contains(r.err, "exactly these scopes") {
+		t.Errorf("known scopes: %d %s", r.code, r.err)
+	}
+	h.g.OAuthRefusal = "change_required"
+	r = h.run("connections", "oauth", "work", "--scopes", "write")
+	if r.code != 4 || strings.Contains(r.err, "exactly these scopes") {
+		t.Errorf("another refusal: %d %s", r.code, r.err)
+	}
+}
+
 func containsPrefix(list []string, p string) bool {
 	for _, s := range list {
 		if strings.HasPrefix(s, p) {

@@ -12,7 +12,7 @@ import { useId, useMemo, useState, type ReactNode } from "react";
 import { wizardText, type WizardText } from "../lib/connections-i18n";
 import { pageLang } from "../lib/connstate";
 import { guideHref } from "../lib/guide-links";
-import type { OAuthOutcome } from "../lib/oauth";
+import { askedScopes, type OAuthOutcome } from "../lib/oauth";
 import { done, fixPhase, openPhase, type Phase, phases, type Step, stepsOf, type Trouble, troubleCode, troubleFor, type Variant } from "../lib/oauth-wizard";
 import { Command } from "../lib/ui";
 
@@ -20,6 +20,8 @@ import { Command } from "../lib/ui";
 export interface WizardSignIn {
   begin: { run: (variant?: string) => Promise<void>; busy: boolean; error: unknown };
   redirect: URL | null;
+  /** the connection's ceiling lets only reads through, and it is the connection's own sign-in */
+  readOnly: boolean;
   waiting: boolean;
   outcome: OAuthOutcome | null;
   go: (inWindow: boolean) => void;
@@ -225,6 +227,28 @@ function StepList({ steps, start, value }: { steps: Step[]; start: number; value
   );
 }
 
+/**
+ * SignInAsks says what the sign-in asks the service for and that this isn't what agents get: a sign-in asks for all
+ * rights of its kind, whatever the connection's ceiling.
+ */
+export function SignInAsks({ redirect, readOnly }: { redirect: URL; readOnly: boolean }) {
+  const t = useWizardText();
+  const asked = askedScopes(redirect);
+  return (
+    <span data-testid="sign-in-asks">
+      {asked.length ? (
+        <>
+          {t.asksFor}
+          <PlainText text={asked.join(", ")} />.
+        </>
+      ) : (
+        t.asksForNothing
+      )}{" "}
+      {readOnly ? t.stillReadOnly : t.stillLimited}
+    </span>
+  );
+}
+
 /** ServiceLink opens a page of the service's console (a first-party guide link), or shows its address to copy. */
 export function ServiceLink({ link, bundled }: { link: { label: string; url: string }; bundled: string | undefined }) {
   const t = useWizardText();
@@ -291,6 +315,7 @@ function SignInStep({
             <strong>{redirect.host}</strong>
             {t.aboutToGo[1]}
           </span>
+          <SignInAsks redirect={redirect} readOnly={signIn.readOnly} />
           <span className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => signIn.go(true)}>
               {t.continueTo(redirect.host)}

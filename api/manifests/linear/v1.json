@@ -38,6 +38,24 @@
       },
       {
         "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "oauth_app_read",
+        "kind": "oauth2",
+        "oauth": {
+          "authorize_url": "https://linear.app/oauth/authorize",
+          "client_auth": "post",
+          "pkce": "S256",
+          "refresh": true,
+          "scopes": [
+            "read"
+          ],
+          "token_url": "https://api.linear.app/oauth/token"
+        }
+      },
+      {
+        "header": {
           "name": "Authorization"
         },
         "id": "api_key",
@@ -1264,7 +1282,7 @@
     }
   },
   "title": "Linear",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "watches": {
     "linear.comment.created": {
       "cadence": {

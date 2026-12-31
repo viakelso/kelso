@@ -17,6 +17,7 @@ import (
 	"viakelso.com/kelso/cli/internal/argv"
 	"viakelso.com/kelso/cli/internal/clierr"
 	"viakelso.com/kelso/cli/internal/output"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 	kelso "viakelso.com/kelso/sdk/go"
 	"viakelso.com/kelso/sdk/go/api"
@@ -41,7 +42,7 @@ func init() {
 		},
 		spec: argv.Spec{Args: []argv.Arg{{Name: "connection", Required: true}}, Flags: []argv.Flag{
 			{Name: "variant", Kind: argv.String, Help: "the kind of sign-in, as kelso oauth-app setup lists them (default: the connector's first)"},
-			{Name: "scopes", Kind: argv.List, Help: "scopes to ask for (default: the variant's, from its manifest)"},
+			{Name: "scopes", Kind: argv.List, Help: "scopes to ask for, such as read,write (default: all of the sign-in's, from its manifest)"},
 			{Name: "slot", Kind: argv.String, Help: `the credential slot to sign in to (default "default"); the slot of the connector's own MCP server (Notion's "mcp") signs in to that server, which kelso registers with by itself, or signs in to with the connection's own OAuth app when the server registers no clients (Slack's)`},
 			{Name: "no-browser", Kind: argv.Bool, Help: "don't open a browser: print the addresses (and a QR code on a terminal) to open on any device"},
 		}},
@@ -90,10 +91,12 @@ func runConnectionsOAuth(ctx context.Context, inv *invocation) error {
 	if v := inv.str("variant"); v != "" {
 		body.Variant = &v
 	}
+	slot := inv.str("slot")
+	var wrongScopes error
 	if l, _ := inv.res.Values["scopes"].([]string); inv.res.Set["scopes"] && len(l) > 0 {
+		l, wrongScopes = signInScopes(before.Connector, before.ConnectorMajor, slot, inv.str("variant"), l)
 		body.Scopes = &l
 	}
-	slot := inv.str("slot")
 	if slot != "" {
 		body.Slot = &slot
 	}
@@ -105,6 +108,11 @@ func runConnectionsOAuth(ctx context.Context, inv *invocation) error {
 	}
 	r, err := s.admin().BeginConnectionOAuthWithResponse(ctx, id, &api.BeginConnectionOAuthParams{KelsoStepUp: &hdr}, body)
 	if err := check(r, err, http.StatusOK); err != nil {
+		// Only the broker, whose manifest can be newer than this one, says no; the gateway doesn't pass on why.
+		var p *kelso.Problem
+		if wrongScopes != nil && errors.As(err, &p) && p.Refusal == grant.RefusalRequestMismatch {
+			return wrongScopes
+		}
 		return err
 	}
 	u, err := url.Parse(r.JSON200.AuthorizeUrl)
@@ -127,6 +135,7 @@ func runConnectionsOAuth(ctx context.Context, inv *invocation) error {
 			"don't sign in there; tell the gateway's operator")
 	}
 	link := u.String()
+	inv.note("%s", signInAsks(u, before, slot))
 	inv.note("Sign in at %s to connect %s (%s). The service sends its answer to the gateway; this command waits for it.\n  %s",
 		u.Hostname(), output.Clean(before.Label), id, link)
 	if !known {
@@ -375,6 +384,70 @@ func describeOAuth(result, reason string) (title, detail string, warning bool) {
 		}
 		return "Sign-in did not complete", detail, false
 	}
+}
+
+// signInScopes returns the scope entries of the connector's sign-in that the typed list means, chosen as the broker
+// chooses (manifest.AskedScopes; without a variant, the first that has them). When this CLI's manifest has none, it
+// returns the list as typed and the error to show if the broker refuses it. The connector's MCP server has its own
+// scopes, which no manifest lists.
+func signInScopes(connector string, major int, slot, variant string, typed []string) ([]string, error) {
+	mf, err := manifests.Get(connector, major)
+	if err != nil {
+		return typed, nil
+	}
+	m, err := manifest.Decode(mf.JSON)
+	if err != nil || (slot != "" && slot == m.MCPSignInSlot()) {
+		return typed, nil
+	}
+	var choices []string
+	for _, v := range m.Auth.Variants {
+		if v.OAuth == nil || (variant != "" && v.ID != variant) {
+			continue
+		}
+		if l, ok := manifest.AskedScopes(v.OAuth.Scopes, typed); ok {
+			return l, nil
+		}
+		choices = append(choices, v.ID+": "+manifest.ScopeChoices(v.OAuth.Scopes))
+	}
+	if len(choices) == 0 {
+		return typed, nil // no such variant: not about scopes
+	}
+	return typed, clierr.New("invalid_input", clierr.ExitUsage,
+		"no sign-in of "+output.Clean(connector)+" can be asked for exactly these scopes: "+output.Clean(strings.Join(typed, ",")),
+		"what --scopes can be, by --variant: "+strings.Join(choices, "; "))
+}
+
+// signInAsks says what the sign-in at u asks the service for, and that this isn't what agents get: a sign-in asks for
+// all rights of its kind, whatever the connection's ceiling.
+func signInAsks(u *url.URL, c *api.Connection, slot string) string {
+	var asked []string
+	for _, p := range []string{manifest.ScopeParamScope, manifest.ScopeParamUser} {
+		for _, s := range strings.FieldsFunc(u.Query().Get(p), func(r rune) bool { return r == ' ' || r == ',' }) {
+			if s = shortScope(s); !slices.Contains(asked, s) {
+				asked = append(asked, s)
+			}
+		}
+	}
+	text := "The sign-in names no permissions: the service decides what it grants"
+	if len(asked) > 0 {
+		text = "The sign-in asks for: " + output.Clean(strings.Join(asked, ", "))
+	}
+	if (slot == "" || slot == "default") && c.StoredCeiling != nil && c.StoredCeiling.Access == api.CeilingAccessRead {
+		return text + ". Whatever it grants, kelso lets this connection only read, until its broker's operator allows more."
+	}
+	return text + ". Whatever it grants, kelso still limits this connection to its ceiling and your permission settings."
+}
+
+// shortScope is a scope as people know it: Google's are addresses, whose last part is the name.
+func shortScope(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return s
+	}
+	if p := strings.Trim(u.Path, "/"); p != "" {
+		return p[strings.LastIndex(p, "/")+1:]
+	}
+	return u.Host
 }
 
 // authorizeHosts returns the hosts of the connector's OAuth authorize endpoints in its manifest, and whether this

@@ -185,7 +185,8 @@ func dropCovered(scopes []string) []string {
 }
 
 // Begin starts an authorization for a connection's slot ("default" when empty). scopes must be within the
-// manifest's list; none means all of them. An entry another requested entry covers is dropped (dropCovered).
+// manifest's list, as listed or as a person types them (manifest.AskedScopes); none means all of them. An entry another
+// requested entry covers is dropped (dropCovered).
 // variant names the manifest's oauth2 auth variant to run; empty runs the first whose scopes hold every requested
 // scope (chooseVariant). source is state.SourceTunnel or state.SourceLocal.
 func (m *Manager) Begin(ctx context.Context, con, slot string, scopes []string, variant, source string) (Begun, error) {
@@ -201,6 +202,9 @@ func (m *Manager) Begin(ctx context.Context, con, slot string, scopes []string, 
 	rec, mf, o, err := m.lookup(con, slot)
 	if err != nil {
 		return Begun{}, err
+	}
+	if len(scopes) > 64 {
+		return Begun{}, refusal(grant.RefusalRequestMismatch, "too many scopes")
 	}
 	variant, o, ok := chooseVariant(mf.Manifest, variant, scopes, o) // token_at.go
 	if !ok {
@@ -221,13 +225,9 @@ func (m *Manager) Begin(ctx context.Context, con, slot string, scopes []string, 
 	if len(scopes) == 0 {
 		scopes = slices.Clone(o.Scopes)
 	}
-	if len(scopes) > 64 {
-		return Begun{}, refusal(grant.RefusalRequestMismatch, "too many scopes")
-	}
-	for _, s := range scopes {
-		if !slices.Contains(o.Scopes, s) {
-			return Begun{}, refusal(grant.RefusalRequestMismatch, "scope outside the manifest's list")
-		}
+	if scopes, ok = manifest.AskedScopes(o.Scopes, scopes); !ok {
+		return Begun{}, refusal(grant.RefusalRequestMismatch, "scope outside the manifest's list: the sign-in "+variant+
+			" can be asked for "+manifest.ScopeChoices(o.Scopes))
 	}
 	scopes = dropCovered(slices.Compact(slices.Sorted(slices.Values(scopes))))
 	au, err := netguard.ParseURL(o.AuthorizeURL)

@@ -32,7 +32,7 @@
         },
         {
           "show": "scopes",
-          "text": "Choose Test the sign-in below and authorize the application for your workspace. It asks for the scopes the connection's ceiling needs, read alone for a read-only connection (Linear itself then refuses every change), or read,write for comments, state, assignee, label and reaction changes."
+          "text": "Choose Test the sign-in below and authorize the application for your workspace. It asks Linear for read and write, also when kelso holds the connection to reading. If Linear itself should refuse every change, use the read-only sign-in instead; the same application serves both."
         },
         {
           "text": "Uploaded files: linear.upload.download needs no further scope and is off until the broker host's operator turns downloads on for this connection (kelso-broker ceiling apply with files: read). Files are fetched from uploads.linear.app with this connection's credential, as Linear documents (checked 2026-12); kelso never asks Linear for signed file URLs. A file can be downloaded through an issue when the issue references its URL: in the description, in one of its first 50 attachments, or in one of the first 100 comments Linear returns in creation order (Linear doesn't document the direction, so in a longer thread some comments are not searched, and a file referenced only there is refused). That proves the URL appears in the issue, not that the file was uploaded to the issue's team: a URL pasted into the issue from elsewhere in the workspace is downloadable through it. A file referenced in the description counts as the issue creator's, although anyone who may edit the description can add it. Files whose names hold ';', '\\' or a %XX escape are not listed and can't be downloaded."
@@ -81,7 +81,7 @@
           "when": "access_denied"
         },
         {
-          "text": "Linear refused a scope the sign-in asked for. Start the sign-in again; if it persists, the connection's ceiling asks for a scope this connector version doesn't know.",
+          "text": "Linear refused a scope the sign-in asked for. It asks for read and write, which every Linear application may ask for. Start the sign-in again.",
           "when": "invalid_scope"
         },
         {
@@ -92,7 +92,97 @@
       "variant": "oauth_app"
     },
     {
-      "after": "The broker checks the key with Linear's viewer query and the connection shows your workspace as its account. The key acts as you, with your access in every team you belong to, writes included. The broker still refuses every change on a read-only connection, but for a read-only connection prefer the OAuth application with the read scope, or a key Linear limits to read access, so that Linear refuses changes too.",
+      "after": "Linear returns here after you authorize the application. The connection then shows your workspace as its account and reads only. Linear rotates the application's refresh token on every renewal; the broker keeps only the newest.",
+      "secret": {
+        "asks": "the client secret of your Linear OAuth application (its Client ID goes in --client-id)",
+        "link": {
+          "label": "linear.app/settings/api",
+          "url": "https://linear.app/settings/api"
+        },
+        "where": "Linear Settings > API > OAuth applications > your application"
+      },
+      "steps": [
+        {
+          "link": {
+            "label": "linear.app/settings/api/applications/new",
+            "url": "https://linear.app/settings/api/applications/new"
+          },
+          "text": "In Linear, open Settings > API and create a new OAuth application. Give it a name (people see it as the author of comments and changes it makes) and a developer URL."
+        },
+        {
+          "show": "callback",
+          "text": "Paste this gateway's callback URL exactly as a Callback URL, and save."
+        },
+        {
+          "text": "Copy the application's Client ID and Client Secret."
+        },
+        {
+          "show": "app_secret_command",
+          "text": "On the broker host, set the client secret with this command, putting the Client ID in place of CLIENT_ID; paste the secret when it asks (it is read from standard input and never passes through this page)."
+        },
+        {
+          "show": "scopes",
+          "text": "Choose Test the sign-in below and authorize the application for your workspace. It asks Linear for read only, so Linear itself refuses every change, whatever the connection's ceiling allows. The same application serves the sign-in that also writes; to change things later, sign in again with that one."
+        },
+        {
+          "text": "Uploaded files: linear.upload.download needs no further scope and is off until the broker host's operator turns downloads on for this connection (kelso-broker ceiling apply with files: read). Files are fetched from uploads.linear.app with this connection's credential, as Linear documents (checked 2026-12); kelso never asks Linear for signed file URLs. A file can be downloaded through an issue when the issue references its URL: in the description, in one of its first 50 attachments, or in one of the first 100 comments Linear returns in creation order (Linear doesn't document the direction, so in a longer thread some comments are not searched, and a file referenced only there is refused). That proves the URL appears in the issue, not that the file was uploaded to the issue's team: a URL pasted into the issue from elsewhere in the workspace is downloadable through it. A file referenced in the description counts as the issue creator's, although anyone who may edit the description can add it. Files whose names hold ';', '\\' or a %XX escape are not listed and can't be downloaded."
+        }
+      ],
+      "title": "Sign in with your own Linear OAuth application, read only",
+      "troubleshooting": [
+        {
+          "link": {
+            "label": "linear.app/settings/api",
+            "url": "https://linear.app/settings/api"
+          },
+          "text": "Linear showed its own error page and never came back here. A page about the redirect URI means the application's Callback URLs don't hold this gateway's callback URL: add it in the application's settings and save. A page saying the client is unknown means the Client ID is wrong.",
+          "when": "no_return"
+        },
+        {
+          "link": {
+            "label": "linear.app/settings/api",
+            "url": "https://linear.app/settings/api"
+          },
+          "text": "Linear says the redirect URI is not one of the application's Callback URLs. Add this gateway's callback URL exactly, save, and start the sign-in again.",
+          "when": "redirect_uri_mismatch"
+        },
+        {
+          "link": {
+            "label": "linear.app/settings/api",
+            "url": "https://linear.app/settings/api"
+          },
+          "text": "Linear refused the code because it was issued for another redirect URI. The application's Callback URLs must hold this gateway's callback URL exactly as shown in step 1.",
+          "when": "oauth_redirect_mismatch"
+        },
+        {
+          "link": {
+            "label": "linear.app/settings/api",
+            "url": "https://linear.app/settings/api"
+          },
+          "text": "Linear refused the application's credentials: the client secret doesn't belong to this Client ID, or it was rotated. Copy the Client ID and the current Client Secret from the application's page and enter them again in step 2.",
+          "when": "oauth_client_rejected"
+        },
+        {
+          "text": "The service did not accept the authorization code: it expired (sign-in answers are good for a few minutes), it was used already, or it was issued to another sign-in. Start the sign-in again and finish it in one go.",
+          "when": "oauth_code_rejected"
+        },
+        {
+          "text": "You chose Cancel on Linear's page, so nothing changed. Start the sign-in again and authorize the application for your workspace.",
+          "when": "access_denied"
+        },
+        {
+          "text": "Linear refused a scope the sign-in asked for. It asks for read, which every Linear application may ask for. Start the sign-in again.",
+          "when": "invalid_scope"
+        },
+        {
+          "text": "Linear granted less than read, so operations will fail. Start the sign-in again and authorize the application.",
+          "when": "scopes_missing"
+        }
+      ],
+      "variant": "oauth_app_read"
+    },
+    {
+      "after": "The broker checks the key with Linear's viewer query and the connection shows your workspace as its account. The key acts as you, with your access in every team you belong to, writes included. The broker still refuses every change on a read-only connection, but for a read-only connection prefer the read-only sign-in with an OAuth application, or a key Linear limits to read access, so that Linear refuses changes too.",
       "secret": {
         "asks": "a Linear personal API key (lin_api_…)",
         "link": {

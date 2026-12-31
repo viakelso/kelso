@@ -186,6 +186,7 @@ type Gateway struct {
 	OAuthBegins  []gen.BeginConnectionOAuthJSONRequestBody
 	AuthorizeURL string
 	OAuthPoll    func(n int) (status, result, reason string)
+	OAuthRefusal string // the broker refuses to begin, with this code
 	OAuthNoFlow  bool
 	oauthPolls   int
 	// Brokers and Groups are what the broker admin routes answer from and change.
@@ -1315,6 +1316,11 @@ func (g *Gateway) BeginConnectionOAuth(_ context.Context, req gen.BeginConnectio
 		g.OAuthBegins = append(g.OAuthBegins, *req.Body)
 	} else {
 		g.OAuthBegins = append(g.OAuthBegins, gen.BeginConnectionOAuthJSONRequestBody{})
+	}
+	if g.OAuthRefusal != "" {
+		p := Prob("broker_refused", 403, "")
+		p.Refusal = &g.OAuthRefusal
+		return gen.BeginConnectionOAuthdefaultApplicationProblemPlusJSONResponse{Body: p, StatusCode: 403}, nil
 	}
 	g.oauthPolls = 0
 	u := g.AuthorizeURL

@@ -84,11 +84,7 @@ func chooseVariant(m manifest.Manifest, name string, scopes []string, first *man
 		if len(scopes) == 0 {
 			break
 		}
-		all := true
-		for _, s := range scopes {
-			all = all && slices.Contains(v.OAuth.Scopes, s)
-		}
-		if all {
+		if _, all := manifest.AskedScopes(v.OAuth.Scopes, scopes); all {
 			return v.ID, v.OAuth, true
 		}
 	}

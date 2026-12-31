@@ -1340,7 +1340,7 @@ export function handlers(w: World) {
       if (slot !== x.mcp_sign_in_slot) throw new MockError(400, "invalid_input", "slot");
       return { authorize_url: `https://mcp.example/authorize?client_id=mcp-client-1&resource=https%3A%2F%2Fmcp.example%2Fmcp&state=${brokerKeys.broker}.${x.id}.${slot}~x`, broker: brokerKeys.broker, client_id: "mcp-client-1", flow, expires_at };
     }
-    return { authorize_url: `https://github.example/login/oauth/authorize?client_id=Iv1.mock&state=${brokerKeys.broker}.${x.id}.x`, broker: brokerKeys.broker, client_id: "Iv1.mock", flow, expires_at };
+    return { authorize_url: `https://github.example/login/oauth/authorize?client_id=Iv1.mock&scope=repo%20read%3Aorg&state=${brokerKeys.broker}.${x.id}.x`, broker: brokerKeys.broker, client_id: "Iv1.mock", flow, expires_at };
   });
   route("GET", "/v1/admin/connections/{connection}/oauth/{flow}", {}, (c) => {
     const f = w.oauthFlows.get(c.params.flow!);
