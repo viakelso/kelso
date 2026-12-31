@@ -54,7 +54,9 @@ and Docker restarts the worker.
   and proxies are containers beside it on the same Docker.
 - **What lasts is on volumes.** The worker's certificate, its [memory](#what-the-host-remembers) and its
   [journal](#the-journal) are on a Docker volume of their own, which no browser mounts. A new worker container finds them
-  there, stops every browser it finds and continues no session. The sockets of each session are in a folder of another
+  there, stops every browser it finds and continues no session. A worker locks its volume before it touches Docker, so a
+  second one with the same volume ends at once. Two workers on one Docker need different names: one that starts stops
+  every browser of its name. The sockets of each session are in a folder of another
   volume, mounted into that session's browser by sub-path. Docker resolves a folder that is bound by its path on its own
   machine, not in the worker, so the worker doesn't bind folders by path.
 - **The machine's own addresses** are refused to browsers. In a container the worker's network interfaces aren't the
@@ -565,7 +567,10 @@ The journal on the worker has two lines per [file](#files) and one per command: 
 of the page. No path, because paths carry names and codes. Never typed text, scripts, page content or pictures. The
 agent chooses the method, session and origin, so each must have a certain form and has an upper length, but within those
 the journal holds what the agent wrote. A command is written **before** it is sent, and when the journal can't be
-written, nothing is sent.
+written, nothing is sent. So a command's line is an attempt. One that was written down but not sent, because control
+moved or the connection ended meanwhile, gets a second line that says so, and that is certain where it stands. Without
+it the outcome is unknown, as after a crash between the two: nothing that reads the journal may take a missing line
+for "sent".
 
 It is written by the worker, about itself: it helps to understand what happened, and somebody who controls the worker can
 change it. Session events and files are also in the gateway's [audit log](12-audit-log.md).
