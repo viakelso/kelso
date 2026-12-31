@@ -8,6 +8,7 @@ import (
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
+	mailc "viakelso.com/kelso/connectors/mail"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/opruntime"
@@ -189,12 +190,14 @@ func TestNothingSentOnlyWhenCertain(t *testing.T) {
 				Status: brokerv1.ExecResult_REFUSED, Refusal: code, RetryAfterMs: 60000}}, nil
 		}
 	}
-	signed := func(mutate func(*grant.Receipt)) func(*env, core.ExecRequest) (core.ExecResult, error) {
+	signedAs := func(code string, mutate func(*grant.Receipt)) func(*env, core.ExecRequest) (core.ExecResult, error) {
 		return func(e *env, req core.ExecRequest) (core.ExecResult, error) {
 			return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_REFUSED,
-				Refusal: grant.RefusalRateLimited, RetryAfterMs: 60000,
-				Receipt: e.refusalReceipt(t, req, grant.RefusalRateLimited, mutate)}}, nil
+				Refusal: code, RetryAfterMs: 60000, Receipt: e.refusalReceipt(t, req, code, mutate)}}, nil
 		}
+	}
+	signed := func(mutate func(*grant.Receipt)) func(*env, core.ExecRequest) (core.ExecResult, error) {
+		return signedAs(grant.RefusalRateLimited, mutate)
 	}
 	status := func(st brokerv1.ExecResult_Status) func(*env, core.ExecRequest) (core.ExecResult, error) {
 		return func(_ *env, req core.ExecRequest) (core.ExecResult, error) {
@@ -208,14 +211,18 @@ func TestNothingSentOnlyWhenCertain(t *testing.T) {
 		"no broker": {func(*env, core.ExecRequest) (core.ExecResult, error) {
 			return core.ExecResult{}, kelso.New(problem.BrokerUnavailable, "")
 		}, true},
-		"rate refusal":         {refused(grant.RefusalRateLimited), true},
-		"signed rate refusal":  {signed(nil), true},
-		"receipt says it ran":  {signed(func(r *grant.Receipt) { r.Out, r.Ref = "ok", "" }), false},
-		"unproved unreachable": {refused(grant.RefusalEndpointUnreachable), false},
-		"another refusal":      {refused(grant.RefusalCeilingDenied), false},
-		"failed":               {status(brokerv1.ExecResult_FAILED), false},
-		"unknown":              {status(brokerv1.ExecResult_UNKNOWN_OUTCOME), false},
-		"no result":            {func(*env, core.ExecRequest) (core.ExecResult, error) { return core.ExecResult{}, nil }, false},
+		"rate refusal":               {refused(grant.RefusalRateLimited), true},
+		"signed rate refusal":        {signed(nil), true},
+		"receipt says it ran":        {signed(func(r *grant.Receipt) { r.Out, r.Ref = "ok", "" }), false},
+		"unproved unreachable":       {refused(grant.RefusalEndpointUnreachable), false},
+		"unproved ceiling":           {refused(grant.RefusalCeilingDenied), false},
+		"ceiling":                    {signedAs(grant.RefusalCeilingDenied, nil), true},
+		"credential moved":           {signedAs(grant.RefusalCredentialMoved, nil), true},
+		"receipt of another refusal": {signedAs(grant.RefusalCeilingDenied, func(r *grant.Receipt) { r.Ref = grant.RefusalAccountMismatch }), false},
+		"answer of another account":  {signedAs(grant.RefusalAccountMismatch, nil), false},
+		"failed":                     {status(brokerv1.ExecResult_FAILED), false},
+		"unknown":                    {status(brokerv1.ExecResult_UNKNOWN_OUTCOME), false},
+		"no result":                  {func(*env, core.ExecRequest) (core.ExecResult, error) { return core.ExecResult{}, nil }, false},
 		"timeout": {func(*env, core.ExecRequest) (core.ExecResult, error) {
 			return core.ExecResult{}, context.DeadlineExceeded
 		}, false},
@@ -227,6 +234,33 @@ func TestNothingSentOnlyWhenCertain(t *testing.T) {
 			res, err := e.run(t, "github.repo.get", `{"owner":"acme","name":"api"}`)
 			if err == nil || res.NothingSent != tc.want {
 				t.Fatalf("nothing sent %v, want %v (%v)", res.NothingSent, tc.want, err)
+			}
+		})
+	}
+}
+
+// Once one request of a call went out, a later one that is refused before sending doesn't make it a call that sent nothing.
+// The call's declared read doesn't count. A refusal other than for the rate doesn't go back to the approval's statement.
+func TestARefusalAfterARequestIsNotNothingSent(t *testing.T) {
+	for name, c := range map[string]struct {
+		from int // the first request that is refused; 0 is the declared read
+		want bool
+	}{"the first of its own": {1, true}, "the second": {2, false}} {
+		t.Run(name, func(t *testing.T) {
+			e := newMailEnv(t, mailc.Connector(), mailServer(250))
+			answer, n := e.router.Func, 0
+			e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+				if n++; n > c.from {
+					return e.refusal(req, grant.RefusalCeilingDenied, "", true)
+				}
+				return answer(req)
+			}
+			res, err := e.runApproved(t, "mail.message.trash", `{"id":"INBOX/9/4"}`)
+			if kelso.CodeOf(err) != problem.BrokerRefused || res.NothingSent != c.want || n != c.from+1 {
+				t.Fatalf("nothing sent %v, want %v (%v after %d requests)", res.NothingSent, c.want, err, n)
+			}
+			if e.approvals.used != c.from || e.approvals.returned != 0 {
+				t.Fatalf("%d grants counted, %d returned", e.approvals.used, e.approvals.returned)
 			}
 		})
 	}
