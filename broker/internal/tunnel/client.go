@@ -983,9 +983,10 @@ func resultFrames(id string, res verify.Result, mcpBody bool, maxResponse uint64
 		if st == brokerv1.ExecResult_OK {
 			st, code = brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalResponseTooLarge
 		}
-		fr = &brokerv1.ExecResult{ExecId: id, Status: st, Refusal: code, Receipt: fr.GetReceipt()}
+		fr = &brokerv1.ExecResult{ExecId: id, Status: st, Refusal: code, Receipt: fr.GetReceipt(),
+			ReceiptOpening: fr.GetReceiptOpening()} // kept nowhere else: without it the entry could never be compared
 		if proto.Size(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Result{Result: fr}}) > MaxFrame {
-			fr.Receipt = nil
+			fr.Receipt, fr.ReceiptOpening = nil, nil // a receipt alone would be reported as one whose content is missing
 		}
 		body = nil
 	}
