@@ -577,6 +577,7 @@ type runCtx struct {
 	paced      time.Duration         // How long the run waited for the ceiling's pace (pace)
 	wrote      bool                  // the service answered a write of the run's own and didn't refuse it (brokenOff)
 	earlier    bool                  // the last answer came after one that set wrote (withoutWait)
+	startBy    time.Time             // no request waits for the pace past it, zero for no such bound (StartBy)
 	stopped    bool                  // after that, a request of the run's own failed without the service's answer (brokenOff)
 	lost       bool                  // nobody knows what a request of the run's own did: its answer never came (afterLoss)
 	unsigned   bool                  // the live check refused a grant for a request of the run's own (afterLoss)
@@ -592,6 +593,7 @@ var (
 	_ kit.Ctx          = (*runCtx)(nil)
 	_ kit.CursorSealer = (*runCtx)(nil)
 	_ kit.Clock        = (*runCtx)(nil)
+	_ kit.StartLimiter = (*runCtx)(nil)
 	_ kit.Tentativer   = (*runCtx)(nil)
 )
 
@@ -668,7 +670,7 @@ func (c *runCtx) sendPaced(p *kit.Prepared, target string, rh []byte, n int) (*k
 		resp, notSent, err := c.send(p, target, rh, id)
 		wait, again := c.pace(err, attempt, notSent, &waited, id)
 		if !again {
-			return resp, err
+			return resp, marked(err)
 		}
 		t := time.NewTimer(wait)
 		select {
@@ -678,6 +680,34 @@ func (c *runCtx) sendPaced(p *kit.Prepared, target string, rh []byte, n int) (*k
 		case <-t.C:
 		}
 	}
+}
+
+// StartBy implements kit.StartLimiter.
+func (c *runCtx) StartBy(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.startBy = t
+}
+
+// marked adds the kit's mark to an error op code can go on after with less: an answer over the response limit, and a
+// request the ceiling had no room for, which was not sent.
+func marked(err error) error {
+	var ke *kelso.Error
+	if !errors.As(err, &ke) {
+		return err
+	}
+	var mark error
+	switch {
+	case ke.Refusal == grant.RefusalResponseTooLarge:
+		mark = kit.ErrResponseTooLarge
+	case ke.Code == problem.RateLimited:
+		mark = kit.ErrRateBudget
+	default:
+		return err
+	}
+	out := *ke
+	out.Err = errors.Join(ke.Err, mark)
+	return &out
 }
 
 // Pacing. An op run of many requests (google.message.search reads every message it lists: up to MaxRequests) can outrun
@@ -864,7 +894,7 @@ func (c *runCtx) pace(err error, attempt int, notSent bool, waited *time.Duratio
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.paced+wait > maxPaceTotal {
+	if c.paced+wait > maxPaceTotal || !c.startBy.IsZero() && time.Now().Add(wait).After(c.startBy) {
 		return 0, false
 	}
 	c.paced += wait
